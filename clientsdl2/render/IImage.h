@@ -105,6 +105,11 @@ public:
 	virtual void setOverlayColor(const ColorRGBA & color) = 0;
 	virtual void setEffectColor(const ColorRGBA & color) = 0;
 
+	/// Returns the resource that provided the image, if it was loaded from game data.
+	virtual ResourcePath getSourcePath() const { return {}; }
+	virtual int getSourceFrame() const { return -1; }
+	virtual int getSourceGroup() const { return -1; }
+
 	virtual ~IImage() = default;
 };
 

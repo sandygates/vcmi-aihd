@@ -12,7 +12,9 @@
 #include "IImage.h"
 #include "lib/Point.h"
 
+#include <condition_variable>
 #include <functional>
+#include <mutex>
 
 class JsonNode;
 
@@ -40,6 +42,8 @@ class SDLImageShared final : public ISharedImage, public std::enable_shared_from
 
 	std::atomic_bool upscalingInProgress = false;
 	bool asyncUpscale = true;
+	mutable std::mutex upscalingMutex;
+	mutable std::condition_variable upscalingFinished;
 
 	/// Set when the source surface already holds color multiplied by its alpha, as compositing
 	/// onto a transparent surface leaves it - such a texture must not be multiplied a second time
@@ -61,6 +65,7 @@ class SDLImageShared final : public ISharedImage, public std::enable_shared_from
 	void savePalette();
 
 	void optimizeSurface();
+	void waitUntilLoaded() const;
 
 	/// Runs the generator on the part of the image that has pixels. The result equals running it on the whole surface padded to a multiple of 4 rows
 	std::shared_ptr<SDLImageShared> generateCropped(const std::function<SDL_Surface *(SDL_Surface *)> & generate, int border, double shearX) const;

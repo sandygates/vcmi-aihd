@@ -336,6 +336,25 @@ const SDL_Palette * ScalableImageShared::getPalette() const
 	return scaled[1].body[0]->getPalette();
 }
 
+ResourcePath ScalableImageShared::getSourcePath() const
+{
+	if(locator.image)
+		return *locator.image;
+	if(locator.defFile)
+		return *locator.defFile;
+	return {};
+}
+
+int ScalableImageShared::getSourceFrame() const
+{
+	return locator.defFrame;
+}
+
+int ScalableImageShared::getSourceGroup() const
+{
+	return locator.defGroup;
+}
+
 std::shared_ptr<ScalableImageInstance> ScalableImageShared::createImageReference()
 {
 	return std::make_shared<ScalableImageInstance>(shared_from_this(), locator.layer);
@@ -380,6 +399,21 @@ Point ScalableImageInstance::dimensions() const
 	if (scaledImage)
 		return scaledImage->dimensions();
 	return image->dimensions();
+}
+
+ResourcePath ScalableImageInstance::getSourcePath() const
+{
+	return image->getSourcePath();
+}
+
+int ScalableImageInstance::getSourceFrame() const
+{
+	return image->getSourceFrame();
+}
+
+int ScalableImageInstance::getSourceGroup() const
+{
+	return image->getSourceGroup();
 }
 
 void ScalableImageInstance::setAlpha(uint8_t value)

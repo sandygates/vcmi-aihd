@@ -114,6 +114,10 @@ public:
 
 	const SDL_Palette * getPalette() const;
 
+	ResourcePath getSourcePath() const;
+	int getSourceFrame() const;
+	int getSourceGroup() const;
+
 	/// Estimated memory footprint, for cache accounting
 	size_t bytesUsed() const override;
 	void releaseMemory() override;
@@ -145,6 +149,9 @@ public:
 	bool isTransparent(const Point & coords) const override;
 	Rect contentRect() const override;
 	Point dimensions() const override;
+	ResourcePath getSourcePath() const override;
+	int getSourceFrame() const override;
+	int getSourceGroup() const override;
 	void setAlpha(uint8_t value) override;
 	void draw(SDL_Surface * where, const Point & pos, const Rect * src, int scalingFactor) const override;
 	bool drawTexture(SDL_Renderer * renderer, const Point & pos, const Rect * src, int scalingFactor) const override;

@@ -12,6 +12,7 @@
 #include "gui/TextAlignment.h"
 #include "lib/Rect.h"
 #include "lib/Color.h"
+#include "render/ImageSourceOverlay.h"
 
 struct SDL_Surface;
 struct SDL_Texture;
@@ -33,6 +34,12 @@ class Canvas
 
 	/// Upscaler awareness. Must be first member for initialization
 	CanvasScalingPolicy scalingPolicy;
+
+	/// Whether image draws are reported to the image source overlay
+	bool trackImageSources = false;
+
+	/// Image draws recorded for this canvas, shared by clipped views of the same surface
+	std::shared_ptr<ImageSourceRecords> imageSourceRecords;
 
 	/// Target surface. Null when this canvas draws onto a GPU render target instead.
 	SDL_Surface * surface;
@@ -74,6 +81,9 @@ class Canvas
 
 	Point transformPos(const Point & input);
 	Point transformSize(const Point & input);
+	void registerImageSource(const IImage & image, const Point & pos, const Point & size);
+	void registerImageSource(const ResourcePath & source, const Rect & area, int frame, int group);
+	void propagateImageSources(const Canvas & source, const Point & pos, const Point & targetSize);
 
 public:
 	Canvas & operator = (const Canvas & other) = delete;
@@ -157,6 +167,14 @@ public:
 
 	/// fills canvas with texture
 	void fillTexture(const std::shared_ptr<IImage>& image);
+
+	/// Makes this canvas report image draws to the image source overlay
+	void enableImageSourceTracking();
+
+	/// Removes image draw records from this clipped canvas area
+	void clearImageSourceRecords();
+
+	const ImageSourceRecords & getImageSourceRecords() const;
 
 	int getScalingFactor() const;
 

@@ -548,6 +548,22 @@ std::shared_ptr<CAnimation> RenderHandler::loadAnimation(const AnimationPath & p
 	return std::make_shared<CAnimation>(path, getAnimationLayout(path, 1, mode), mode);
 }
 
+std::optional<ResourcePath> RenderHandler::findHdImageResource(const ImagePath & path)
+{
+	auto result = hdImageLoader->find(path);
+	if(!result)
+		return std::nullopt;
+	return std::get<0>(*result);
+}
+
+std::optional<ResourcePath> RenderHandler::findHdAnimationResource(const AnimationPath & path, int frame, int group)
+{
+	auto result = hdImageLoader->find(getAnimationFrameName(path, frame, group));
+	if(!result)
+		return std::nullopt;
+	return std::get<0>(*result);
+}
+
 void RenderHandler::addImageListEntries(const EntityService * service)
 {
 	service->forEachBase([this](const Entity * entity, bool & stop)

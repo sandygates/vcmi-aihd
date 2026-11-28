@@ -712,7 +712,9 @@ void ScreenHandler::clearScreen()
 
 Canvas ScreenHandler::getScreenCanvas() const
 {
-	return Canvas::createFromSurface(screen, CanvasScalingPolicy::AUTO);
+	Canvas result = Canvas::createFromSurface(screen, CanvasScalingPolicy::AUTO);
+	result.enableImageSourceTracking();
+	return result;
 }
 
 Canvas ScreenHandler::getLayerCanvas(GpuRenderLayer)

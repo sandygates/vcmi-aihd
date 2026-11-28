@@ -30,6 +30,7 @@
 #include "render/Colors.h"
 #include "render/IFont.h"
 #include "render/EFont.h"
+#include "render/ImageSourceOverlay.h"
 #include "render/ScreenHandler.h"
 #include "render/RenderHandler.h"
 #include "GameEngineUser.h"
@@ -153,10 +154,15 @@ void GameEngine::updateFrame()
 	// before the redraw, so that a window that was only covered can reclaim its layer
 	screenHandlerInstance->clearReleasedLayers();
 
+	if(ImageSourceOverlay::beginFrame())
+		windows().totalRedraw();
 	windows().simpleRedraw();
 
 	if (settings["video"]["performanceOverlay"]["show"].Bool())
 		drawPerformanceOverlay();
+
+	Canvas sourceOverlayTarget = screenHandler().getScreenCanvas();
+	ImageSourceOverlay::draw(sourceOverlayTarget);
 
 	screenHandlerInstance->updateScreenTexture();
 

@@ -22,6 +22,7 @@
 #include "render/IFont.h"
 #include "render/IRenderHandler.h"
 #include "render/Graphics.h"
+#include "render/ImageSourceOverlay.h"
 
 #include "../GameEngine.h"
 #include "render/IScreenHandler.h"
@@ -185,6 +186,7 @@ void MapViewCache::updateTile(const std::shared_ptr<IMapRendererContext> & conte
 	}
 
 	Canvas target = getTile(coordinates);
+	target.clearImageSourceRecords();
 
 	const uint32_t placeholdersBefore = ENGINE->renderHandler().getPlaceholderDrawCount();
 
@@ -194,6 +196,7 @@ void MapViewCache::updateTile(const std::shared_ptr<IMapRendererContext> & conte
 	}
 	else
 	{
+		intermediate->clearImageSourceRecords();
 		mapRenderer->renderTile(*context, *intermediate, coordinates, true);
 		target.drawScaled(*intermediate, Point(0, 0), model->getCacheTileSize());
 	}
@@ -231,6 +234,9 @@ void MapViewCache::update(const std::shared_ptr<IMapRendererContext> & context)
 		tilesUpToDate.resize(boost::extents[dimensions.w][dimensions.h]);
 		tilesUpToDate = newCache;
 	}
+
+	if(ImageSourceOverlay::isEnabled() && terrain->getImageSourceRecords().empty())
+		std::fill_n(terrainChecksum.data(), terrainChecksum.num_elements(), TileChecksum{});
 
 	// Refresh whatever the renderer can resolve once instead of per tile
 	mapRenderer->prepareFrame(*context);

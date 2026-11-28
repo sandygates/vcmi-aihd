@@ -93,6 +93,7 @@ set(vcmiclientcommon_SRCS
 	render/Graphics.cpp
 	render/IFont.cpp
 	render/ImageLocator.cpp
+	render/ImageSourceOverlay.cpp
 	render/hdEdition/HdImageLoader.cpp
 	render/hdEdition/PakLoader.cpp
 	render/hdEdition/DdsFormat.cpp
@@ -319,6 +320,7 @@ set(vcmiclientcommon_HEADERS
 	render/IFont.h
 	render/IImageLoader.h
 	render/ImageLocator.h
+	render/ImageSourceOverlay.h
 	render/IRenderHandler.h
 	render/hdEdition/HdImageLoader.h
 	render/hdEdition/PakLoader.h

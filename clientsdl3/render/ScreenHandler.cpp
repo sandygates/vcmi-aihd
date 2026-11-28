@@ -24,6 +24,7 @@
 #include "gui/WindowHandler.h"
 #include "Canvas.h"
 #include "SDLImage.h"
+#include "render/ImageSourceOverlay.h"
 #include "render/IRenderHandler.h"
 
 #include "lib/CConfigHandler.h"
@@ -918,9 +919,15 @@ void ScreenHandler::clearScreen()
 Canvas ScreenHandler::getScreenCanvas() const
 {
 	if(isGpuRenderingEnabled())
-		return Canvas::createFromRenderTarget(screenTarget, getLogicalResolution(), CanvasScalingPolicy::AUTO);
+	{
+		Canvas result = Canvas::createFromRenderTarget(screenTarget, getLogicalResolution(), CanvasScalingPolicy::AUTO);
+		result.enableImageSourceTracking();
+		return result;
+	}
 
-	return Canvas::createFromSurface(screen, CanvasScalingPolicy::AUTO);
+	Canvas result = Canvas::createFromSurface(screen, CanvasScalingPolicy::AUTO);
+	result.enableImageSourceTracking();
+	return result;
 }
 
 bool ScreenHandler::isGpuRenderingEnabled() const
@@ -939,7 +946,9 @@ Canvas ScreenHandler::getLayerCanvas(GpuRenderLayer layer)
 	// this layer is drawn the ordinary way from now on
 	presentedCanvases.at(index) = PresentedCanvas{};
 
-	return Canvas::createFromRenderTarget(layerTextures.at(index), getLogicalResolution(), CanvasScalingPolicy::AUTO);
+	Canvas result = Canvas::createFromRenderTarget(layerTextures.at(index), getLogicalResolution(), CanvasScalingPolicy::AUTO);
+	result.enableImageSourceTracking();
+	return result;
 }
 
 void ScreenHandler::releaseLayer(GpuRenderLayer layer)
@@ -1052,6 +1061,17 @@ void ScreenHandler::presentFromCanvas(GpuRenderLayer layer, const Canvas & sourc
 
 	presented.source = source.getRenderTargetTexture();
 	presented.regions = presented.source ? regions : std::vector<PresentedRegion>{};
+
+	if(presented.source)
+	{
+		for(const PresentedRegion & region : presented.regions)
+			ImageSourceOverlay::registerCanvasRegion(
+				source.getImageSourceRecords(),
+				region.source,
+				region.target,
+				source.getScalingFactor(),
+				getScalingFactor());
+	}
 
 	// What is registered here is drawn instead of the layer, so the layer has to stop being
 	// composited - otherwise whatever it held last stays on screen on top of it. Only while it is

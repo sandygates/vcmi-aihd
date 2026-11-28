@@ -362,8 +362,7 @@ void SDLImageShared::optimizeSurface()
 
 std::shared_ptr<const ISharedImage> SDLImageShared::scaleInteger(int factor, SDL_Palette * palette, EImageBlitMode mode) const
 {
-	if(upscalingInProgress)
-		throw std::runtime_error("Attempt to access images that is still being loaded!");
+	waitUntilLoaded();
 
 	if (factor <= 0)
 		throw std::runtime_error("Unable to scale by integer value of " + std::to_string(factor));
@@ -393,7 +392,10 @@ std::shared_ptr<SDLImageShared> SDLImageShared::createScaled(const SDLImageShare
 {
 	auto self = std::make_shared<SDLImageShared>(nullptr);
 	self->sourceName = from->sourceName;
-	self->upscalingInProgress = true;
+	{
+		std::lock_guard guard(self->upscalingMutex);
+		self->upscalingInProgress = true;
+	}
 
 	auto scaler = std::make_shared<SDLImageScaler>(from->surf, Rect(from->margins, from->fullSize), true);
 
@@ -407,7 +409,11 @@ std::shared_ptr<SDLImageShared> SDLImageShared::createScaled(const SDLImageShare
 		self->surf = scaler->acquireResultSurface();
 		self->fullSize = scaler->getResultDimensions().dimensions();
 		self->margins = scaler->getResultDimensions().topLeft();
-		self->upscalingInProgress = false;
+		{
+			std::lock_guard guard(self->upscalingMutex);
+			self->upscalingInProgress = false;
+		}
+		self->upscalingFinished.notify_all();
 	};
 
 	if(settings["video"]["asyncUpscaling"].Bool() && from->getAsyncUpscale())
@@ -446,6 +452,12 @@ bool SDLImageShared::isLoading() const
 	return upscalingInProgress;
 }
 
+void SDLImageShared::waitUntilLoaded() const
+{
+	std::unique_lock guard(upscalingMutex);
+	upscalingFinished.wait(guard, [this]{ return !upscalingInProgress.load(); });
+}
+
 void SDLImageShared::setAsyncUpscale(bool on)
 {
 	asyncUpscale = on;
@@ -458,8 +470,10 @@ bool SDLImageShared::getAsyncUpscale() const
 
 std::shared_ptr<const ISharedImage> SDLImageShared::scaleTo(const Point & size, SDL_Palette * palette) const
 {
-	if(upscalingInProgress)
-		throw std::runtime_error("Attempt to access images that is still being loaded!");
+	waitUntilLoaded();
+
+	if (!surf)
+		return shared_from_this();
 
 	if (palette && CSDL_Ext::getPalette(surf))
 		SDL_SetSurfacePalette(surf, palette);

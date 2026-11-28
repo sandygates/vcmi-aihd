@@ -19,12 +19,14 @@
 #include "IImage.h"
 #include "render/Graphics.h"
 #include "render/IFont.h"
+#include "render/ImageSourceOverlay.h"
 
 #include <SDL_surface.h>
 #include <SDL_pixels.h>
 
 Canvas::Canvas(SDL_Surface * surface, CanvasScalingPolicy scalingPolicy):
 	scalingPolicy(scalingPolicy),
+	imageSourceRecords(std::make_shared<ImageSourceRecords>()),
 	surface(surface),
 	renderArea(0,0, surface->w, surface->h)
 {
@@ -33,6 +35,8 @@ Canvas::Canvas(SDL_Surface * surface, CanvasScalingPolicy scalingPolicy):
 
 Canvas::Canvas(const Canvas & other):
 	scalingPolicy(other.scalingPolicy),
+	trackImageSources(other.trackImageSources),
+	imageSourceRecords(other.imageSourceRecords),
 	surface(other.surface),
 	renderArea(other.renderArea)
 {
@@ -41,6 +45,8 @@ Canvas::Canvas(const Canvas & other):
 
 Canvas::Canvas(Canvas && other):
 	scalingPolicy(other.scalingPolicy),
+	trackImageSources(other.trackImageSources),
+	imageSourceRecords(std::move(other.imageSourceRecords)),
 	surface(other.surface),
 	renderArea(other.renderArea)
 {
@@ -56,6 +62,7 @@ Canvas::Canvas(const Canvas & other, const Rect & newClipRect):
 
 Canvas::Canvas(const Point & size, CanvasScalingPolicy scalingPolicy):
 	scalingPolicy(scalingPolicy),
+	imageSourceRecords(std::make_shared<ImageSourceRecords>()),
 	surface(CSDL_Ext::newSurface(size * getScalingFactor())),
 	renderArea(Point(0,0), size * getScalingFactor())
 {
@@ -78,6 +85,64 @@ Point Canvas::transformPos(const Point & input)
 Point Canvas::transformSize(const Point & input)
 {
 	return input * getScalingFactor();
+}
+
+void Canvas::registerImageSource(const IImage & image, const Point & pos, const Point & size)
+{
+	if (!ImageSourceOverlay::isEnabled())
+		return;
+
+	const int scalingFactor = getScalingFactor();
+	registerImageSource(
+		image.getSourcePath(),
+		Rect(transformPos(pos) / scalingFactor, size),
+		image.getSourceFrame(),
+		image.getSourceGroup());
+}
+
+void Canvas::registerImageSource(const ResourcePath & source, const Rect & area, int frame, int group)
+{
+	if(!ImageSourceOverlay::isEnabled() || source.empty())
+		return;
+
+	const int scalingFactor = getScalingFactor();
+	const Rect redrawArea(renderArea.topLeft() / scalingFactor, renderArea.dimensions() / scalingFactor);
+	imageSourceRecords->push_back({source, area, redrawArea, frame, group});
+
+	if(trackImageSources)
+		ImageSourceOverlay::registerSourcePath(source, area, frame, group);
+}
+
+void Canvas::propagateImageSources(const Canvas & source, const Point & pos, const Point & targetSize)
+{
+	if(!ImageSourceOverlay::isEnabled() || !source.imageSourceRecords)
+		return;
+
+	const int sourceScale = source.getScalingFactor();
+	const Rect sourceArea(source.renderArea.topLeft() / sourceScale, source.renderArea.dimensions() / sourceScale);
+	const Point sourceSize = sourceArea.dimensions();
+
+	if(sourceSize.x <= 0 || sourceSize.y <= 0)
+		return;
+
+	const Point destination = transformPos(pos) / getScalingFactor();
+
+	for(const ImageSourceRecord & record : *source.imageSourceRecords)
+	{
+		if(!record.area.intersectionTest(sourceArea))
+			continue;
+
+		const Rect clipped = record.area.intersect(sourceArea);
+		const Point relativePosition = clipped.topLeft() - sourceArea.topLeft();
+		const Point relativeSize = clipped.dimensions();
+		const Point scaledPosition = relativePosition * targetSize / sourceSize;
+		const Point scaledSize = relativeSize * targetSize / sourceSize;
+
+		if(scaledSize.x <= 0 || scaledSize.y <= 0)
+			continue;
+
+		registerImageSource(record.source, Rect(destination + scaledPosition, scaledSize), record.frame, record.group);
+	}
 }
 
 Canvas Canvas::createFromSurface(SDL_Surface * surface, CanvasScalingPolicy scalingPolicy)
@@ -111,13 +176,17 @@ void Canvas::draw(IVideoInstance & video, const Point & pos)
 void Canvas::draw(const IImage& image, const Point & pos)
 {
 	image.draw(surface, transformPos(pos), nullptr, getScalingFactor());
+	registerImageSource(image, pos, image.dimensions());
 }
 
 void Canvas::draw(const std::shared_ptr<IImage>& image, const Point & pos)
 {
 	assert(image);
 	if (image)
+	{
 		image->draw(surface, transformPos(pos), nullptr, getScalingFactor());
+		registerImageSource(*image, pos, image->dimensions());
+	}
 }
 
 void Canvas::draw(const std::shared_ptr<IImage>& image, const Point & pos, const Rect & sourceRect)
@@ -125,12 +194,16 @@ void Canvas::draw(const std::shared_ptr<IImage>& image, const Point & pos, const
 	Rect realSourceRect = sourceRect * getScalingFactor();
 	assert(image);
 	if (image)
+	{
 		image->draw(surface, transformPos(pos), &realSourceRect, getScalingFactor());
+		registerImageSource(*image, pos, sourceRect.dimensions());
+	}
 }
 
 void Canvas::draw(const Canvas & image, const Point & pos)
 {
 	CSDL_Ext::blitSurface(image.surface, image.renderArea, surface, transformPos(pos));
+	propagateImageSources(image, pos, image.renderArea.dimensions() / image.getScalingFactor());
 }
 
 void Canvas::drawTransparent(const Canvas & image, const Point & pos, double transparency)
@@ -143,12 +216,14 @@ void Canvas::drawTransparent(const Canvas & image, const Point & pos, double tra
 	CSDL_Ext::blitSurface(image.surface, image.renderArea, surface, transformPos(pos));
 	SDL_SetSurfaceAlphaMod(image.surface, 255);
 	SDL_SetSurfaceBlendMode(image.surface, oldMode);
+	propagateImageSources(image, pos, image.renderArea.dimensions() / image.getScalingFactor());
 }
 
 void Canvas::drawScaled(const Canvas & image, const Point & pos, const Point & targetSize)
 {
 	SDL_Rect targetRect = CSDL_Ext::toSDL(Rect(transformPos(pos), transformSize(targetSize)));
 	SDL_BlitScaled(image.surface, nullptr, surface, &targetRect);
+	propagateImageSources(image, pos, targetSize);
 }
 
 void Canvas::drawPoint(const Point & dest, const ColorRGBA & color)
@@ -224,6 +299,13 @@ void Canvas::fillTexture(const std::shared_ptr<IImage>& image)
 	assert(image);
 	if (!image)
 		return;
+
+	const int scalingFactor = getScalingFactor();
+	registerImageSource(
+		image->getSourcePath(),
+		Rect(renderArea.topLeft() / scalingFactor, renderArea.dimensions() / scalingFactor),
+		image->getSourceFrame(),
+		image->getSourceGroup());
 		
 	Rect imageArea(Point(0, 0), image->dimensions());
 	for (int y=0; y < surface->h; y+= imageArea.h)
@@ -231,6 +313,30 @@ void Canvas::fillTexture(const std::shared_ptr<IImage>& image)
 		for (int x=0; x < surface->w; x+= imageArea.w)
 			image->draw(surface, Point(renderArea.x + x * getScalingFactor(), renderArea.y + y * getScalingFactor()), nullptr, getScalingFactor());
 	}
+}
+
+void Canvas::enableImageSourceTracking()
+{
+	trackImageSources = true;
+}
+
+void Canvas::clearImageSourceRecords()
+{
+	if(imageSourceRecords->empty())
+		return;
+
+	const int scalingFactor = getScalingFactor();
+	const Rect area(renderArea.topLeft() / scalingFactor, renderArea.dimensions() / scalingFactor);
+
+	std::erase_if(*imageSourceRecords, [&area](const ImageSourceRecord & record)
+	{
+		return record.redrawArea.intersectionTest(area);
+	});
+}
+
+const ImageSourceRecords & Canvas::getImageSourceRecords() const
+{
+	return *imageSourceRecords;
 }
 
 Rect Canvas::getRenderArea() const

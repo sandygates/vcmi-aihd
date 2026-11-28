@@ -47,6 +47,10 @@ public:
 	/// Loads animation using given path
 	virtual std::shared_ptr<CAnimation> loadAnimation(const AnimationPath & path, EImageBlitMode mode) = 0;
 
+	/// Returns the PAK that provides an HD Edition image, if present
+	virtual std::optional<ResourcePath> findHdImageResource(const ImagePath & path) = 0;
+	virtual std::optional<ResourcePath> findHdAnimationResource(const AnimationPath & path, int frame, int group) = 0;
+
 	/// Returns font with specified identifer
 	virtual std::shared_ptr<const IFont> loadFont(EFonts font) = 0;
 

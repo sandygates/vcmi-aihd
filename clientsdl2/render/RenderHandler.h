@@ -88,6 +88,9 @@ public:
 
 	std::shared_ptr<CAnimation> loadAnimation(const AnimationPath & path, EImageBlitMode mode) override;
 
+	std::optional<ResourcePath> findHdImageResource(const ImagePath & path) override;
+	std::optional<ResourcePath> findHdAnimationResource(const AnimationPath & path, int frame, int group) override;
+
 	std::shared_ptr<CanvasImage> createImage(const Point & size, CanvasScalingPolicy scalingPolicy) override;
 
 	/// Returns font with specified identifer

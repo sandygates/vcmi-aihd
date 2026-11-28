@@ -119,6 +119,11 @@ public:
 	/// Like draw(), but onto the renderer's current target. False when there is no texture yet.
 	virtual bool drawTexture(SDL_Renderer * renderer, const Point & pos, const Rect * src, int scalingFactor) const = 0;
 
+	/// Returns the resource that provided the image, if it was loaded from game data.
+	virtual ResourcePath getSourcePath() const { return {}; }
+	virtual int getSourceFrame() const { return -1; }
+	virtual int getSourceGroup() const { return -1; }
+
 	virtual ~IImage() = default;
 };
 
