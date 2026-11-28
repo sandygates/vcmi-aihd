@@ -424,29 +424,31 @@ std::shared_ptr<SDLImageShared> RenderHandler::loadScaledImage(const ImageLocato
 	};
 
 	ImagePath pathToLoad;
+	ImagePath hdFramePath;
 	Point defMargins(0, 0);
 	Point defFullSize(0, 0);
 
 	if(locator.defFile)
 	{
-		auto remappedLocator = getLocatorForAnimationFrame(*locator.defFile, locator.defFrame, locator.defGroup, locator.scalingFactor, locator.layer);
-		// we expect that .def's are only used for 1x data, upscaled assets should use standalone images
-		if (!remappedLocator.image)
+		if(
+			settings["video"]["useHdTextures"].Bool()
+			&& locator.scalingFactor > 1
+			&& CResourceHandler::get("core")->existsResource(*locator.defFile)
+		)
 		{
-			if(!settings["video"]["useHdTextures"].Bool() || locator.scalingFactor == 1)
-				return nullptr;
-
-			if(!CResourceHandler::get("core")->existsResource(*locator.defFile)) // HD mod supports only core
-				return nullptr;
-
 			auto info = getAnimationSpriteDef(*locator.defFile, locator.defFrame, locator.defGroup);
 			defMargins = Point(info.second.leftMargin, info.second.topMargin);
 			defFullSize = Point(info.second.fullWidth, info.second.fullHeight);
 
-			auto pathForDefFrame = getAnimationFrameName(*locator.defFile, locator.defFrame, locator.defGroup);
-			if(hdImageLoader->exists(pathForDefFrame))
-				pathToLoad = pathForDefFrame;
+			const ImagePath candidate = getAnimationFrameName(*locator.defFile, locator.defFrame, locator.defGroup);
+			if(hdImageLoader->exists(candidate))
+				hdFramePath = candidate;
 		}
+
+		auto remappedLocator = getLocatorForAnimationFrame(*locator.defFile, locator.defFrame, locator.defGroup, locator.scalingFactor, locator.layer);
+		// we expect that .def's are only used for 1x data, upscaled assets should use standalone images
+		if (!remappedLocator.image)
+			pathToLoad = hdFramePath;
 		else
 			pathToLoad = *remappedLocator.image;
 	}
@@ -483,6 +485,11 @@ std::shared_ptr<SDLImageShared> RenderHandler::loadScaledImage(const ImageLocato
 
 	std::shared_ptr<SDLImageShared> img = nullptr;
 
+	if(!img && !hdFramePath.empty() && settings["video"]["useHdTextures"].Bool() && locator.scalingFactor > 1)
+	{
+		if((!isOverlay || !isShadow) || overlay || shadow)
+			img = hdImageLoader->getImage(hdFramePath, defFullSize, defMargins, shadow, overlay);
+	}
 	if(!img && CResourceHandler::get()->existsResource(imagePathSprites) && (settings["video"]["useHdTextures"].Bool() || locator.scalingFactor == 1))
 		img = std::make_shared<SDLImageShared>(imagePathSprites, optimizeImage);
 	if(!img && CResourceHandler::get()->existsResource(imagePathData) && (settings["video"]["useHdTextures"].Bool() || locator.scalingFactor == 1))
