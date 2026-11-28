@@ -82,4 +82,9 @@ TEST(ResourcePathTest, KeepsExtensionOfDifferentType)
 	EXPECT_EQ(ResourcePath("Fonts/CALLI10R.FNT.txt").getName(), "FONTS/CALLI10R.FNT");
 }
 
+TEST(ResourcePathTest, RecognizesOpenTypeFont)
+{
+	EXPECT_EQ(ResourcePath("Data/Font.otf").getType(), EResType::TTF_FONT);
+}
+
 }
