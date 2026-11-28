@@ -15,12 +15,14 @@
 #include "VCMIDirs.h"
 #include "texts/TextOperations.h"
 #include <boost/stacktrace.hpp>
+#include <atomic>
+#include <csignal>
 
-#if defined(NDEBUG) && !defined(VCMI_ANDROID)
+#if defined(VCMI_WINDOWS) || (defined(NDEBUG) && !defined(VCMI_ANDROID))
 #define USE_ON_TERMINATE
 #endif
 
-#if defined(NDEBUG) && defined(VCMI_WINDOWS)
+#if defined(VCMI_WINDOWS)
 #define USE_UNHANDLED_EXCEPTION_FILTER
 #define CREATE_MEMORY_DUMP
 #endif
@@ -53,6 +55,13 @@ constexpr int32_t CONSOLE_TEAL = FOREGROUND_GREEN | FOREGROUND_BLUE | FOREGROUND
 
 #ifdef CREATE_MEMORY_DUMP
 
+static std::atomic_bool crashReportStarted{false};
+
+static bool beginCrashReport()
+{
+	return !crashReportStarted.exchange(true);
+}
+
 static void createMemoryDump(MINIDUMP_EXCEPTION_INFORMATION * meinfo)
 {
 	//create file where dump will be placed
@@ -80,11 +89,23 @@ static void createMemoryDump(MINIDUMP_EXCEPTION_INFORMATION * meinfo)
 			| MiniDumpWithThreadInfo);
 	}
 
-	MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), dfile, dumpType, meinfo, nullptr, nullptr);
+	const bool dumpWritten = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), dfile, dumpType, meinfo, nullptr, nullptr);
 	CloseHandle(dfile);
+	if(!dumpWritten)
+		logGlobal->error("Failed to write crash dump file %s", TextOperations::filesystemPathToUtf8(dumpPath));
 	MessageBoxA(0, "VCMI has crashed. We are sorry. File with information about encountered problem has been created.", "VCMI Crashhandler", MB_OK | MB_ICONERROR);
 }
 
+#endif
+
+#if defined(USE_ON_TERMINATE)
+static void logCallStack()
+{
+	logGlobal->error("Call stack information:");
+	std::stringstream stream;
+	stream << boost::stacktrace::stacktrace();
+	logGlobal->error("%s", stream.str());
+}
 #endif
 
 #ifdef USE_UNHANDLED_EXCEPTION_FILTER
@@ -93,6 +114,8 @@ const char* exceptionName(DWORD exc)
 #define EXC_CASE(EXC)	case EXCEPTION_##EXC : return "EXCEPTION_" #EXC
 	switch (exc)
 	{
+		case 0xE06D7363: return "EXCEPTION_CPP";
+		case 0xC0000409: return "EXCEPTION_FAST_FAIL";
 		EXC_CASE(ACCESS_VIOLATION);
 		EXC_CASE(DATATYPE_MISALIGNMENT);
 		EXC_CASE(BREAKPOINT);
@@ -123,9 +146,13 @@ const char* exceptionName(DWORD exc)
 
 LONG WINAPI onUnhandledException(EXCEPTION_POINTERS* exception)
 {
+	if(!beginCrashReport())
+		return EXCEPTION_EXECUTE_HANDLER;
+
 	logGlobal->error("Disaster happened.");
 
 	PEXCEPTION_RECORD einfo = exception->ExceptionRecord;
+	logGlobal->error("Exception: %s (0x%08lx) at %p", exceptionName(einfo->ExceptionCode), einfo->ExceptionCode, (void*)einfo->ExceptionAddress);
 
 	if (einfo->ExceptionCode == EXCEPTION_ACCESS_VIOLATION)
 	{
@@ -133,6 +160,7 @@ LONG WINAPI onUnhandledException(EXCEPTION_POINTERS* exception)
 	}
 	const DWORD threadId = ::GetCurrentThreadId();
 	logGlobal->error("Thread ID: %d", threadId);
+	logCallStack();
 
 	//exception info to be placed in the dump
 	MINIDUMP_EXCEPTION_INFORMATION meinfo = {threadId, exception, TRUE};
@@ -148,6 +176,9 @@ LONG WINAPI onUnhandledException(EXCEPTION_POINTERS* exception)
 #ifdef USE_ON_TERMINATE
 [[noreturn]] static void onTerminate()
 {
+	if(!beginCrashReport())
+		std::abort();
+
 	logGlobal->error("Disaster happened.");
 	try
 	{
@@ -170,10 +201,7 @@ LONG WINAPI onUnhandledException(EXCEPTION_POINTERS* exception)
 		logGlobal->error("Reason: unknown exception!");
 	}
 
-	logGlobal->error("Call stack information:");
-	std::stringstream stream;
-	stream << boost::stacktrace::stacktrace();
-	logGlobal->error("%s", stream.str());
+	logCallStack();
 
 #ifdef CREATE_MEMORY_DUMP
 	const DWORD threadId = ::GetCurrentThreadId();
@@ -182,6 +210,21 @@ LONG WINAPI onUnhandledException(EXCEPTION_POINTERS* exception)
 	createMemoryDump(nullptr);
 #endif
 	std::abort();
+}
+#endif
+
+#if defined(USE_UNHANDLED_EXCEPTION_FILTER) && defined(CREATE_MEMORY_DUMP)
+static void onAbort(int signal)
+{
+	if(!beginCrashReport())
+		return;
+
+	logGlobal->error("Abort requested with signal %d.", signal);
+	logCallStack();
+
+	const DWORD threadId = ::GetCurrentThreadId();
+	logGlobal->error("Thread ID: %d", threadId);
+	createMemoryDump(nullptr);
 }
 #endif
 
@@ -290,6 +333,10 @@ CConsoleHandler::CConsoleHandler(const std::function<void(const std::string &, b
 
 #ifdef USE_UNHANDLED_EXCEPTION_FILTER
 	SetUnhandledExceptionFilter(onUnhandledException);
+#endif
+
+#if defined(USE_UNHANDLED_EXCEPTION_FILTER) && defined(CREATE_MEMORY_DUMP)
+	std::signal(SIGABRT, onAbort);
 #endif
 
 #ifdef USE_ON_TERMINATE
