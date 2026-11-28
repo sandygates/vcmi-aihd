@@ -103,6 +103,19 @@ if(MSVC)
 	option(ENABLE_COPY_CONAN_RUNTIME_DLLS "Copy Conan runtime DLLs to target output (and run windeployqt for Qt apps) on Windows" ON)
 endif()
 
+if(WIN32)
+	set(VCMI_LAUNCHER_BUILD_SUFFIX "" CACHE STRING
+		"Suffix for launcher, VCMI_lib, and VCMI_vcmiqt output names")
+	if(VCMI_LAUNCHER_BUILD_SUFFIX AND NOT VCMI_LAUNCHER_BUILD_SUFFIX MATCHES "^[A-Za-z0-9._-]+$")
+		message(FATAL_ERROR
+			"VCMI_LAUNCHER_BUILD_SUFFIX may contain only letters, digits, dots, underscores, and hyphens")
+	endif()
+
+	set(VCMI_LAUNCHER_OUTPUT_NAME "VCMI_launcher${VCMI_LAUNCHER_BUILD_SUFFIX}")
+	set(VCMI_LIB_OUTPUT_NAME "VCMI_lib${VCMI_LAUNCHER_BUILD_SUFFIX}")
+	set(VCMI_QT_OUTPUT_NAME "VCMI_vcmiqt${VCMI_LAUNCHER_BUILD_SUFFIX}")
+endif()
+
 include(CMakeDependentOption)
 
 if(IOS OR ANDROID)
@@ -976,7 +989,7 @@ if(WIN32)
 	endif()
 
 	if(ENABLE_LAUNCHER)
-		set(VCMI_MAIN_EXECUTABLE "VCMI_launcher")
+		set(VCMI_MAIN_EXECUTABLE "${VCMI_LAUNCHER_OUTPUT_NAME}")
 	else()
 		set(VCMI_MAIN_EXECUTABLE "VCMI_client")
 	endif()

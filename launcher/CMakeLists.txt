@@ -158,7 +158,7 @@ endif()
 
 if(WIN32)
 	set(VCMI_FILE_DESCRIPTION "VCMI Launcher")
-	set(VCMI_ORIGINAL_FILENAME "VCMI_launcher.exe")
+	set(VCMI_ORIGINAL_FILENAME "${VCMI_LAUNCHER_OUTPUT_NAME}.exe")
 	set(VCMI_ICON_RESOURCE "IDI_ICON1 ICON \"${CMAKE_CURRENT_SOURCE_DIR}/VCMI_launcher.ico\"")
 	set(launcher_ICON "${CMAKE_CURRENT_BINARY_DIR}/VCMI_launcher_versioninfo.rc")
 	configure_file("${CMAKE_SOURCE_DIR}/win/WindowsFileInfo.rc.in" "${launcher_ICON}" @ONLY)
@@ -236,8 +236,8 @@ target_sources(vcmilauncher PRIVATE
 if(WIN32)
 	set_target_properties(vcmilauncher
 		PROPERTIES
-			OUTPUT_NAME "VCMI_launcher"
-			PROJECT_LABEL "VCMI_launcher"
+			OUTPUT_NAME "${VCMI_LAUNCHER_OUTPUT_NAME}"
+			PROJECT_LABEL "${VCMI_LAUNCHER_OUTPUT_NAME}"
 	)
 
 	# FIXME: Can't to get CMP0020 working with Vcpkg and CMake 3.8.2

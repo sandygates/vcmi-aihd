@@ -63,15 +63,15 @@ target_compile_definitions(vcmi PUBLIC
 
 if(WIN32 AND NOT ENABLE_STATIC_LIBS)
 	set(VCMI_FILE_DESCRIPTION "VCMI Core Library")
-	set(VCMI_ORIGINAL_FILENAME "VCMI_lib.dll")
+	set(VCMI_ORIGINAL_FILENAME "${VCMI_LIB_OUTPUT_NAME}.dll")
 	set(VCMI_ICON_RESOURCE "")
 	set(vcmi_ICON "${CMAKE_CURRENT_BINARY_DIR}/VCMI_lib_versioninfo.rc")
 	configure_file("${CMAKE_SOURCE_DIR}/win/WindowsFileInfo.rc.in" "${vcmi_ICON}" @ONLY)
 	target_sources(vcmi PRIVATE ${vcmi_ICON})
 	set_target_properties(vcmi
 		PROPERTIES
-			OUTPUT_NAME "VCMI_lib"
-			PROJECT_LABEL "VCMI_lib"
+			OUTPUT_NAME "${VCMI_LIB_OUTPUT_NAME}"
+			PROJECT_LABEL "${VCMI_LIB_OUTPUT_NAME}"
 	)
 endif()
 
