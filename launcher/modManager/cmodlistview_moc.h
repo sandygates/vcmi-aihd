@@ -42,6 +42,7 @@ class CModListView : public QWidget
 	QStringList enqueuedModDownloads;
 	QStringList enqueuedDownloadFiles;
 	QHash<QString, QString> enqueuedDownloadDescriptions;
+	QSet<QString> quietDownloadFiles;
 	QString activeDownloadFile;
 	void setupModModel();
 	void setupFilterModel();
@@ -141,7 +142,7 @@ protected:
 
 public:
 	void downloadMod(const ModState & mod);
-	void downloadFile(QString file, QUrl url, QString description, qint64 sizeBytes = 0);
+	void downloadFile(QString file, QUrl url, QString description, qint64 sizeBytes = 0, bool quiet = false);
 	void installFiles(QStringList mods, bool removeGithubSuffix = false);
 
 	void showExternalProgress(const QString & format, int current, int max);

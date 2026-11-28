@@ -213,7 +213,7 @@ void CModListView::loadRepositories()
 		auto hashed = QCryptographicHash::hash(entry.toUtf8(), QCryptographicHash::Md5);
 		auto hashedStr = QString::fromUtf8(hashed.toHex());
 
-		downloadFile(hashedStr + ".json", entry, tr("mods repository index"));
+		downloadFile(hashedStr + ".json", entry, tr("mods repository index"), 0, true);
 	}
 }
 
@@ -841,7 +841,7 @@ void CModListView::downloadMod(const ModState & mod)
 	downloadFile(mod.getID() + ".zip", mod.getDownloadUrl(), mod.getName(), mod.getDownloadSizeBytes());
 }
 
-void CModListView::downloadFile(QString file, QUrl url, QString description, qint64 sizeBytes)
+void CModListView::downloadFile(QString file, QUrl url, QString description, qint64 sizeBytes, bool quiet)
 {
 	if(!dlManager)
 	{
@@ -860,6 +860,8 @@ void CModListView::downloadFile(QString file, QUrl url, QString description, qin
 
 	enqueuedDownloadDescriptions[file] = description;
 	enqueuedDownloadFiles.push_back(file);
+	if(quiet)
+		quietDownloadFiles.insert(file);
 	if(activeDownloadFile.isEmpty())
 		activeDownloadFile = file;
 
@@ -934,12 +936,42 @@ void CModListView::downloadFinished(QStringList savedFiles, QStringList failedFi
 	// if all files were d/loaded there should be no errors. And on failure there must be an error
 	assert(failedFiles.empty() == errors.empty());
 
+	QStringList visibleFailedFiles;
+	QStringList visibleErrors;
+	QStringList quietFailedFiles;
+	for(int i = 0; i < failedFiles.size(); ++i)
+	{
+		const QString fileName = QFileInfo(failedFiles[i]).fileName();
+		const QString error = errors.value(i);
+		if(quietDownloadFiles.contains(fileName))
+		{
+			logGlobal->warn("Repository refresh failed for %s: %s", fileName.toStdString(), error.toStdString());
+			quietFailedFiles.push_back(failedFiles[i]);
+		}
+		else
+		{
+			visibleFailedFiles.push_back(failedFiles[i]);
+			visibleErrors.push_back(error);
+		}
+	}
+
+	QStringList installableSavedFiles;
+	QStringList quietSavedFiles;
+	for(const QString & file : savedFiles)
+	{
+		if(quietDownloadFiles.contains(QFileInfo(file).fileName()))
+			quietSavedFiles.push_back(file);
+		else
+			installableSavedFiles.push_back(file);
+	}
+
 	bool retryRepositories = false;
 	QStringList modsToRetry;
 
-	if(dlManager->hasCertificateErrors() && !settings["launcher"]["ignoreSslErrors"].Bool() && askToIgnoreSslErrors())
+	if(!visibleFailedFiles.empty() && dlManager->hasCertificateErrors() && !settings["launcher"]["ignoreSslErrors"].Bool()
+		&& askToIgnoreSslErrors())
 	{
-		for(const auto & file : failedFiles)
+		for(const auto & file : visibleFailedFiles)
 		{
 			const QString modName = QFileInfo(file).completeBaseName();
 			if(file.endsWith(".zip", Qt::CaseInsensitive) && enqueuedModDownloads.contains(modName))
@@ -952,13 +984,12 @@ void CModListView::downloadFinished(QStringList savedFiles, QStringList failedFi
 	}
 	else if(savedFiles.empty())
 	{
-		// no successfully downloaded mods
-		QMessageBox::warning(this, title, firstLine + errors.join("\n"), QMessageBox::Ok, QMessageBox::Ok);
+		if(!visibleFailedFiles.empty())
+			QMessageBox::warning(this, title, firstLine + visibleErrors.join("\n"), QMessageBox::Ok, QMessageBox::Ok);
 	}
-	else if(!failedFiles.empty())
+	else if(!visibleFailedFiles.empty())
 	{
-		// some mods were not downloaded
-		int result = QMessageBox::warning (this, title, firstLine + errors.join("\n") + lastLine,
+		int result = QMessageBox::warning(this, title, firstLine + visibleErrors.join("\n") + lastLine,
 							QMessageBox::Yes | QMessageBox::No, QMessageBox::No );
 
 		if(result == QMessageBox::Yes)
@@ -980,10 +1011,14 @@ void CModListView::downloadFinished(QStringList savedFiles, QStringList failedFi
 	ui->progressBar->setMaximum(0);
 	ui->progressBar->setValue(0);
 
+	// Keep the previous repository cache when any background refresh file is missing.
+	if(quietFailedFiles.empty())
+		installableSavedFiles += quietSavedFiles;
+
 	if(doInstallFiles)
 	{
-		installFiles(savedFiles);
-		for(const auto & file : savedFiles)
+		installFiles(installableSavedFiles);
+		for(const auto & file : installableSavedFiles)
 		{
 			if(file.endsWith(".zip", Qt::CaseInsensitive))
 			{
@@ -992,6 +1027,9 @@ void CModListView::downloadFinished(QStringList savedFiles, QStringList failedFi
 			}
 		}
 	}
+
+	for(const QString & file : savedFiles + failedFiles)
+		quietDownloadFiles.remove(QFileInfo(file).fileName());
 
 	Helper::keepScreenOn(false);
 	hideProgressBar();
@@ -1197,12 +1235,24 @@ void CModListView::installFiles(QStringList files, bool removeGithubSuffix)
 					auto modDescriptionUrl = std::as_const(modEntry)["descriptionURL"];
 					if(!modJsonUrl.isNull())
 					{
-						downloadFile(QString::fromStdString(modName + ".json"), QString::fromStdString(modJsonUrl.String()), tr("mods repository index"));
+						downloadFile(
+							QString::fromStdString(modName + ".json"),
+							QString::fromStdString(modJsonUrl.String()),
+							tr("mods repository index"),
+							0,
+							quietDownloadFiles.contains(QFileInfo(filename).fileName())
+						);
 						repositoryFilesEnqueued = true;
 					}
 					if(!modDescriptionUrl.isNull())
 					{
-						downloadFile(QString::fromStdString(modName + ".md"), QString::fromStdString(modDescriptionUrl.String()), tr("mods repository index"));
+						downloadFile(
+							QString::fromStdString(modName + ".md"),
+							QString::fromStdString(modDescriptionUrl.String()),
+							tr("mods repository index"),
+							0,
+							quietDownloadFiles.contains(QFileInfo(filename).fileName())
+						);
 						repositoryFilesEnqueued = true;
 					}
 
@@ -1694,6 +1744,7 @@ void CModListView::on_abortButton_clicked()
 	enqueuedModDownloads.clear();
 	enqueuedDownloadFiles.clear();
 	enqueuedDownloadDescriptions.clear();
+	quietDownloadFiles.clear();
 	activeDownloadFile.clear();
 	Helper::keepScreenOn(false);
 	hideProgressBar();
