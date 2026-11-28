@@ -1,0 +1,369 @@
+{
+  "background": {
+    "animation": "SPRITES/TWCRPORT",
+    "group": 0,
+    "frame": 0
+  },
+  "frames": [
+    {
+      "frame": 1,
+      "icon": "UN32LTCR",
+      "creature": "archer",
+      "animation": "SPRITES/CLCBOW",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 2,
+      "icon": "UN32GRIF",
+      "creature": "griffin",
+      "animation": "SPRITES/CGRIFF",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 5,
+      "icon": "UN32SWOR",
+      "creature": "swordsman",
+      "animation": "SPRITES/CSWORD",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 6,
+      "icon": "UN32BALL",
+      "creature": "ballista",
+      "animation": "SPRITES/SMBAL",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 7,
+      "icon": "UN32CAVA",
+      "creature": "cavalier",
+      "animation": "SPRITES/CCAVLR",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 12,
+      "icon": "UN32MONK",
+      "creature": "monk",
+      "animation": "SPRITES/CMONKK",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 17,
+      "icon": "UN32DWAR",
+      "creature": "dwarf",
+      "animation": "SPRITES/CDWARF",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 19,
+      "icon": "UN32TREE",
+      "creature": "dendroidGuard",
+      "animation": "SPRITES/CTREE",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 21,
+      "icon": "UN32WELF",
+      "creature": "woodElf",
+      "animation": "SPRITES/CELF",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 22,
+      "icon": "UN32UNIC",
+      "creature": "unicorn",
+      "animation": "SPRITES/CUNICO",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 31,
+      "icon": "UN32PEGA",
+      "creature": "pegasus",
+      "animation": "SPRITES/CPEGAS",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 32,
+      "icon": "UN32GARG",
+      "creature": "stoneGargoyle",
+      "animation": "SPRITES/CGARGO",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 33,
+      "icon": "UN32GENI",
+      "creature": "genie",
+      "animation": "SPRITES/CGENIE",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 34,
+      "icon": "UN32GOLE",
+      "creature": "ironGolem",
+      "animation": "SPRITES/CSGOLE",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 37,
+      "icon": "UN32NAGA",
+      "creature": "naga",
+      "animation": "SPRITES/CNAGA",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 44,
+      "icon": "UN32MAGE",
+      "creature": "mage",
+      "animation": "SPRITES/CMAGE",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 48,
+      "icon": "UN32HELL",
+      "creature": "hellHound",
+      "animation": "SPRITES/CHHOUN",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 49,
+      "icon": "UN32EFRE",
+      "creature": "efreet",
+      "animation": "SPRITES/CEFREE",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 50,
+      "icon": "UN32DEMO",
+      "creature": "demon",
+      "animation": "SPRITES/COHDEM",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 51,
+      "icon": "UN32IMPS",
+      "creature": "imp",
+      "animation": "SPRITES/CIMP",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 53,
+      "icon": "UN32GOGS",
+      "creature": "gog",
+      "animation": "SPRITES/CGOG",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 55,
+      "icon": "UN32PITF",
+      "creature": "pitFiend",
+      "animation": "SPRITES/CPFIEN",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 64,
+      "icon": "UN32ZOMB",
+      "creature": "walkingDead",
+      "animation": "SPRITES/CZOMBI",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 65,
+      "icon": "UN32VAMP",
+      "creature": "vampire",
+      "animation": "SPRITES/CVAMP",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 66,
+      "icon": "UN32LICH",
+      "creature": "lich",
+      "animation": "SPRITES/CLICH",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 67,
+      "icon": "UN32WIGH",
+      "creature": "wight",
+      "animation": "SPRITES/CWIGHT",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 68,
+      "icon": "UN32DKNI",
+      "creature": "blackKnight",
+      "animation": "SPRITES/CBKNIG",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 71,
+      "icon": "UN32SKEL",
+      "creature": "skeleton",
+      "animation": "SPRITES/CSKELE",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 80,
+      "icon": "UN32HARP",
+      "creature": "harpy",
+      "animation": "SPRITES/CHARPY",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 82,
+      "icon": "UN32MINO",
+      "creature": "minotaur",
+      "animation": "SPRITES/CMINOT",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 83,
+      "icon": "UN32BEHO",
+      "creature": "beholder",
+      "animation": "SPRITES/CBEHOL",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 86,
+      "icon": "UN32MANT",
+      "creature": "manticore",
+      "animation": "SPRITES/CMCORE",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 87,
+      "icon": "UN32TROG",
+      "creature": "troglodyte",
+      "animation": "SPRITES/CTROGL",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 96,
+      "icon": "UN32CYCL",
+      "creature": "cyclop",
+      "animation": "SPRITES/CCYCLR",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 98,
+      "icon": "UN32ORCS",
+      "creature": "orc",
+      "animation": "SPRITES/CORC",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 99,
+      "icon": "UN32ROCS",
+      "creature": "roc",
+      "animation": "SPRITES/CROC",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 100,
+      "icon": "UN32GOBL",
+      "creature": "goblin",
+      "animation": "SPRITES/CGOBLI",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 101,
+      "icon": "UN32OGRE",
+      "creature": "ogre",
+      "animation": "SPRITES/COGRE",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 103,
+      "icon": "UN32WOLF",
+      "creature": "goblinWolfRider",
+      "animation": "SPRITES/CBWLFR",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 112,
+      "icon": "UN32BASI",
+      "creature": "basilisk",
+      "animation": "SPRITES/CBASIL",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 113,
+      "icon": "UN32GNOL",
+      "creature": "gnoll",
+      "animation": "SPRITES/CGNOLL",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 114,
+      "icon": "UN32LIZA",
+      "creature": "lizardman",
+      "animation": "SPRITES/CPLIZA",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 116,
+      "icon": "UN32GORG",
+      "creature": "gorgon",
+      "animation": "SPRITES/CCGORG",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 117,
+      "icon": "UN32DFLY",
+      "creature": "serpentFly",
+      "animation": "SPRITES/CDRFLY",
+      "group": 2,
+      "sourceFrame": 0
+    },
+    {
+      "frame": 119,
+      "icon": "UN32WYVE",
+      "creature": "wyvern",
+      "animation": "SPRITES/CWYVER",
+      "group": 2,
+      "sourceFrame": 0
+    }
+  ]
+}

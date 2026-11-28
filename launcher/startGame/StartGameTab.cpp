@@ -28,6 +28,40 @@
 #include "../../vcmiqt/MessageBox.h"
 #include "../../vcmiqt/convpathqstring.h"
 
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QProcess>
+#include <QSettings>
+
+namespace
+{
+QString findHighResGeneratorGui()
+{
+	const QString configured = QSettings(QStringLiteral("VCMI"), QStringLiteral("HighResGenerator"))
+								   .value(QStringLiteral("guiExecutable"))
+								   .toString();
+	if(QFileInfo(configured).isFile())
+		return QFileInfo(configured).absoluteFilePath();
+
+	const QString environmentPath = qEnvironmentVariable("VCMI_HIGH_RES_GENERATOR_GUI").trimmed();
+	if(QFileInfo(environmentPath).isFile())
+		return QFileInfo(environmentPath).absoluteFilePath();
+
+	const QDir applicationDir(QCoreApplication::applicationDirPath());
+	const QStringList candidates = {
+		applicationDir.filePath(QStringLiteral("vcmihighresgen_gui.exe")),
+		applicationDir.filePath(QStringLiteral("highresgen/vcmihighresgen_gui.exe"))
+	};
+	for(const QString & candidate : candidates)
+	{
+		if(QFileInfo(candidate).isFile())
+			return QFileInfo(candidate).absoluteFilePath();
+	}
+	return {};
+}
+}
+
 void StartGameTab::changeEvent(QEvent *event)
 {
 	if(event->type() == QEvent::LanguageChange)
@@ -583,6 +617,86 @@ void StartGameTab::on_buttonInstallHdEdition_clicked()
 		modView->enableModByName(modName);
 		refreshState();
 	}
+}
+
+void StartGameTab::on_buttonGenerateHighResMod_clicked()
+{
+	const QString executable = findHighResGeneratorGui();
+	if(executable.isEmpty())
+	{
+		MessageBoxCustom::critical(
+			this,
+			tr("High-resolution generator"),
+			tr("The high-resolution generator executable was not found.")
+		);
+		return;
+	}
+
+	if(highResGeneratorProcess && highResGeneratorProcess->state() != QProcess::NotRunning)
+	{
+		MessageBoxCustom::information(
+			this,
+			tr("High-resolution generator"),
+			tr("The high-resolution generator is already running.")
+		);
+		return;
+	}
+
+	auto * process = new QProcess(this);
+	highResGeneratorProcess = process;
+	process->setProgram(executable);
+	process->setWorkingDirectory(QCoreApplication::applicationDirPath());
+	connect(
+		process,
+		&QProcess::errorOccurred,
+		this,
+		[this, process, executable](QProcess::ProcessError error)
+		{
+			if(error != QProcess::FailedToStart)
+				return;
+			if(highResGeneratorProcess == process)
+				highResGeneratorProcess = nullptr;
+			process->deleteLater();
+			MessageBoxCustom::critical(this, tr("High-resolution generator"), tr("Failed to start %1").arg(executable));
+		}
+	);
+	connect(
+		process,
+		qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
+		this,
+		[this, process](int, QProcess::ExitStatus)
+		{
+			if(highResGeneratorProcess == process)
+				highResGeneratorProcess = nullptr;
+			process->deleteLater();
+			refreshState();
+		}
+	);
+	process->start();
+}
+
+void StartGameTab::on_buttonGenerateHighResModHelp_clicked()
+{
+	QString message = tr(
+		"This option creates a graphical mod from the static image resources that are already imported into VCMI. "
+		"Images are enlarged with the bundled Real-ESRGAN backend.\n\n"
+		"Real-ESRGAN output is denoised with an edge-aware filter before x2, x3, and x4 assets are written. "
+		"Use the checkboxes in the resource tree to select categories or the All resources root. "
+		"Clicking elsewhere in a tree row only navigates and does not change selection. "
+			"Select one or more files in the browser and drag them onto a second-level tree folder to move them between folders. "
+			"Use Save tree to persist the two-level folder structure and file mapping. "
+		"Each category includes its matching static images and DEF animations. "
+		"Legacy assets are separated into campaign, town-screen, adventure-map, interface, terrain, battle-effect, and unknown groups. "
+		"These groups are unchecked until you select them. "
+		"Choose x2, x3, and/or x4 output scales; x2 is selected by default. "
+		"Real-ESRGAN uses native x4 inference once, smooth downscales for x2 and x3, and writes x4 directly when selected. "
+		"Generation shows elapsed time, completed work, overall acceleration, estimated remaining time, and the predicted finish time. "
+		"Output size and duration estimates use the latest completed resource record, then category averages, then type defaults. "
+		"Acceleration is reported for single-instance and multithreaded runs. "
+		"Each generated file is committed atomically, so an interrupted mod remains usable. "
+		"Starting the same generation again skips files that already exist and records per-file timings in generation-log.csv."
+	);
+	MessageBoxCustom::information(this, ui->buttonGenerateHighResMod->text(), message);
 }
 
 void StartGameTab::on_buttonPresetExport_clicked()

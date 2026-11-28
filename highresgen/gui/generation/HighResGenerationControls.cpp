@@ -1,0 +1,259 @@
+/*
+ * HighResGenerationControls.cpp, part of VCMI engine
+ *
+ * Authors: listed in file AUTHORS in main folder
+ *
+ * License: GNU General Public License v2.0 or later
+ * Full text of license available in license.txt file, in main folder
+ *
+ */
+
+#include "StdInc.h"
+
+#include "../common/HighResDialogHelpers.h"
+#include "../dialog/HighResModDialog.h"
+#include "../widgets/HighResWidgets.h"
+#include "WorkerProcessController.h"
+
+#include "../../core/editors/animation-mapping/AnimationMappingEditorServer.h"
+
+using namespace HighResUi;
+
+void HighResModDialog::updateEstimateLabel()
+{
+	if(generationController->state.showLastRunSummary && generationController->state.lastRunDurationMs >= 0 && generationController->state.lastRunSizeBytes >= 0)
+	{
+		estimateLabel->setText(
+			tr("Last run: actual time %1 | output size %2")
+				.arg(formatEstimatedDuration(generationController->state.lastRunDurationMs))
+				.arg(formatEstimatedSize(generationController->state.lastRunSizeBytes))
+		);
+		return;
+	}
+
+	if(resourceModel->selectedResourceKeys.isEmpty())
+	{
+		estimateLabel->setText(
+			tr("Selected: %1 | Tasks: %2 | Estimated size: %3 | Estimated time: %4")
+				.arg(0)
+				.arg(0)
+				.arg(QStringLiteral("-"))
+				.arg(QStringLiteral("-"))
+		);
+		return;
+	}
+	QString timeText;
+	if(selectionLocked)
+	{
+		const QString finish = generationController->state.expectedFinishAt.isValid()
+			? formatRunStartTime(generationController->state.expectedFinishAt)
+			: tr("pending measurement");
+		estimateLabel->setText(
+			tr("Selected: %1 | Tasks: %2 | Estimated size: %3 | Start time: %4 | Estimated finish: %5")
+				.arg(resourceModel->selectedResourceKeys.size())
+				.arg(generationController->state.currentTaskCount)
+				.arg(formatEstimatedSize(generationController->state.frozenEstimateBytes))
+				.arg(formatRunStartTime(generationController->state.runStartedAt))
+				.arg(finish)
+		);
+		return;
+	}
+	else if(generationController->state.currentEstimateMs > 0)
+	{
+		QString duration = formatEstimatedDuration(generationController->state.currentEstimateMs);
+		if(multithreadCheckBox->isChecked())
+			duration = tr("%1 (single instance)").arg(duration);
+		if(generationController->state.benchmarkRunning)
+			timeText = tr("Estimated time: %1 (calibration in progress)").arg(duration);
+		else if(generationController->state.benchmarkFailed)
+			timeText = tr("Estimated time: %1 (reference timing)").arg(duration);
+		else
+			timeText = tr("Estimated time: %1").arg(duration);
+	}
+	else if(generationController->state.benchmarkRunning)
+		timeText = tr("Timing: calibration in progress");
+	else
+		timeText = tr("Timing: calibration failed");
+	estimateLabel->setText(
+		tr("Selected: %1 | Tasks: %2 | Estimated size: %3 | %4")
+			.arg(resourceModel->selectedResourceKeys.size())
+			.arg(generationController->state.currentTaskCount)
+			.arg(formatEstimatedSize(generationController->state.currentEstimateBytes))
+			.arg(timeText)
+	);
+}
+
+
+void HighResModDialog::updateElapsedTime()
+{
+	if(!selectionLocked || !generationController->state.runElapsedTimer.isValid())
+	{
+		progressBar->clearGenerationMetrics();
+		return;
+	}
+
+	const QDateTime now = QDateTime::currentDateTime();
+	qint64 remainingMs = generationController->state.expectedFinishAt.isValid()
+		? std::max<qint64>(0, now.msecsTo(generationController->state.expectedFinishAt))
+		: -1;
+	if(progressBar->value() >= progressBar->maximum())
+		remainingMs = 0;
+
+	QString center;
+	if(generationController->state.currentTotal > 0)
+	{
+		center = generationController->state.currentAcceleration > 0
+			? tr("%1/%2 | %3x")
+				  .arg(generationController->state.currentCompleted)
+				  .arg(generationController->state.currentTotal)
+				  .arg(QString::number(generationController->state.currentAcceleration, 'f', 2))
+			: tr("%1/%2 | --").arg(generationController->state.currentCompleted).arg(generationController->state.currentTotal);
+	}
+	progressBar->setGenerationMetrics(
+		tr("Elapsed %1").arg(formatEstimatedDuration(std::max<qint64>(0, generationController->state.runElapsedTimer.elapsed()))),
+		center,
+		remainingMs >= 0
+			? tr("ETA %1").arg(formatEstimatedDuration(remainingMs))
+			: tr("ETA --")
+	);
+}
+
+
+void HighResModDialog::updateStartButtonState()
+{
+	startButton->setEnabled(
+		resourceModel->treeReady && !generationController->workerProcess->isRunning() && !generationController->state.benchmarkRunning && !generationController->state.realEsrganPath.isEmpty()
+		&& !resourceModel->selectedResourceKeys.isEmpty() && !selectedScales().empty()
+	);
+	scheduleEstimate();
+}
+
+
+void HighResModDialog::setStatusText(const QString & status)
+{
+	currentStatus = status;
+	QString display = status.simplified();
+	progressBar->setStatusText(display);
+	progressBar->setToolTip(display);
+}
+
+
+void HighResModDialog::logStartupInfo(const QString & message) const
+{
+	QMetaObject::invokeMethod(
+		generationController->generator,
+		[generator = generationController->generator, message]()
+		{
+			generator->logSessionInfo(message);
+		},
+		Qt::QueuedConnection
+	);
+}
+
+
+void HighResModDialog::benchmarkPerformance()
+{
+	generationController->state.benchmarkRunning = true;
+	generationController->state.benchmarkSucceeded = false;
+	generationController->state.benchmarkFailed = false;
+	generationController->state.cpuBackendActive = false;
+	multithreadCheckBox->setEnabled(true);
+	faceRestorationCheckBox->setEnabled(generationController->state.faceRestorationAvailable);
+	faceRestorationDeviceComboBox->setEnabled(generationController->state.faceRestorationAvailable);
+	if(generationController->state.realEsrganPath.isEmpty())
+	{
+		generationController->state.benchmarkRunning = false;
+		generationController->state.benchmarkFailed = true;
+		setStatusText(tr("Performance benchmark failed; using reference timing."));
+		updateStartButtonState();
+		return;
+	}
+
+	setStatusText(tr("Benchmarking the current Real-ESRGAN backend..."));
+	QMetaObject::invokeMethod(
+		generationController->generator,
+		[generator = generationController->generator, backendPath = generationController->state.realEsrganPath]()
+		{
+			generator->benchmark(backendPath);
+		},
+		Qt::QueuedConnection
+	);
+}
+
+
+void HighResModDialog::openAnimationMappingEditor()
+{
+	if(!animationMappingServer)
+		animationMappingServer = new AnimationMappingEditorServer(qApp);
+
+	QString error;
+	if(!animationMappingServer->start(error))
+	{
+		QMessageBox::critical(
+			this,
+			tr("Animation frame mapping"),
+			tr("Failed to start the local mapping page: %1").arg(error)
+		);
+		return;
+	}
+	if(!QDesktopServices::openUrl(animationMappingServer->url()))
+	{
+		QMessageBox::warning(
+			this,
+			tr("Animation frame mapping"),
+			tr("Failed to open the mapping page in the default browser.")
+		);
+	}
+}
+
+
+void HighResModDialog::setBusy(bool busy)
+{
+	selectionLocked = busy;
+	scale2CheckBox->setEnabled(!busy);
+	scale3CheckBox->setEnabled(!busy);
+	scale4CheckBox->setEnabled(!busy);
+	multithreadCheckBox->setEnabled(!busy);
+	faceRestorationCheckBox->setEnabled(!busy && generationController->state.faceRestorationAvailable);
+	faceRestorationDeviceComboBox->setEnabled(!busy && generationController->state.faceRestorationAvailable);
+	categoryTree->setEnabled(resourceModel->treeReady);
+	saveTreeButton->setEnabled(resourceModel->treeReady && !busy);
+	resourceTable->setEnabled(true);
+	previewScrollArea->setEnabled(true);
+	previewZoom->setEnabled(true);
+	estimateLabel->setEnabled(!busy);
+	startButton->setEnabled(false);
+	cancelButton->setEnabled(busy);
+	setSelectionLocked(busy);
+	updateElapsedTime();
+	if(busy)
+		updateEstimateLabel();
+	updatePreviewPlaybackControls();
+	if(!busy)
+	{
+		updateStartButtonState();
+		if(resourceTable->currentRow() >= 0)
+			resourceSelected(resourceTable->currentRow(), 0);
+	}
+}
+
+
+void HighResModDialog::setSelectionLocked(bool locked)
+{
+	selectionLocked = locked;
+	categoryTree->setEnabled(resourceModel->treeReady);
+	saveTreeButton->setEnabled(resourceModel->treeReady && !locked);
+	selectAllTreeButton->setEnabled(resourceModel->treeReady && !locked);
+	selectRecommendedTreeButton->setEnabled(resourceModel->treeReady && !locked);
+	clearTreeSelectionButton->setEnabled(resourceModel->treeReady && !locked);
+	resourceTable->setEnabled(true);
+	static_cast<SelectionTreeWidget *>(categoryTree)->setCheckboxLocked(locked);
+	if(!locked)
+	{
+		updateResourceTableHeaderState();
+		if(resourceModel->treeReady)
+			refreshGenerationStatus();
+		return;
+	}
+	updateResourceTableHeaderState();
+}

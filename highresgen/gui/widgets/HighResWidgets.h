@@ -1,0 +1,265 @@
+/*
+ * HighResWidgets.h, part of VCMI engine
+ *
+ * Authors: listed in file AUTHORS in main folder
+ *
+ * License: GNU General Public License v2.0 or later
+ * Full text of license available in license.txt file, in main folder
+ *
+ */
+#pragma once
+
+#include <QFrame>
+#include <QHeaderView>
+#include <QLabel>
+#include <QProgressBar>
+#include <QStyledItemDelegate>
+#include <QTableWidget>
+#include <QTreeWidget>
+
+#include <array>
+#include <functional>
+
+class QListWidget;
+class QMimeData;
+class QPushButton;
+class QScrollArea;
+class QSpinBox;
+class QStackedWidget;
+class QToolButton;
+
+namespace HighResUi
+{
+inline constexpr int GroupIndexRole = Qt::UserRole;
+inline constexpr int NodePathRole = Qt::UserRole + 1;
+inline constexpr int TotalResourcesRole = Qt::UserRole + 2;
+inline constexpr int GeneratedResourcesRole = Qt::UserRole + 3;
+inline constexpr int StatusReadyRole = Qt::UserRole + 4;
+inline constexpr int GroupNameRole = Qt::UserRole + 5;
+inline constexpr int FolderNameRole = Qt::UserRole + 6;
+inline constexpr int ResourceRowRole = Qt::UserRole + 7;
+inline constexpr char ResourceMimeType[] = "application/x-vcmi-highres-resources";
+inline constexpr char TreeNodeMimeType[] = "application/x-vcmi-highres-tree-node";
+}
+
+/// Resource table that exports selected rows through a custom MIME payload.
+class ResourceTableWidget : public QTableWidget
+{
+public:
+	using QTableWidget::QTableWidget;
+
+	void setMimeDataFactory(std::function<QMimeData *()> factory);
+
+protected:
+	void startDrag(Qt::DropActions) override;
+
+private:
+	std::function<QMimeData *()> mimeDataFactory;
+};
+
+/// Item delegate that prevents selection focus decoration from obscuring row state.
+class FocuslessItemDelegate : public QStyledItemDelegate
+{
+public:
+	using QStyledItemDelegate::QStyledItemDelegate;
+
+	void initStyleOption(QStyleOptionViewItem * option, const QModelIndex & index) const override;
+};
+
+/// Resource tree with checkbox locking and resource or node drag-and-drop handlers.
+class SelectionTreeWidget : public QTreeWidget
+{
+public:
+	using QTreeWidget::QTreeWidget;
+
+	void setCheckboxLocked(bool locked);
+	void setResourceDropHandlers(
+		std::function<bool(QTreeWidgetItem *)> canDrop,
+		std::function<void(QTreeWidgetItem *, const QStringList &)> drop
+	);
+	void setNodeDropHandler(std::function<bool(QTreeWidgetItem *, QTreeWidgetItem *, bool)> drop);
+
+protected:
+	void mousePressEvent(QMouseEvent * event) override;
+	void mouseReleaseEvent(QMouseEvent * event) override;
+	void startDrag(Qt::DropActions) override;
+	void dragEnterEvent(QDragEnterEvent * event) override;
+	void dragMoveEvent(QDragMoveEvent * event) override;
+	void dropEvent(QDropEvent * event) override;
+
+private:
+	bool canDropTreeNode(const QTreeWidgetItem * source, const QTreeWidgetItem * target) const;
+	bool dropAfter(const QTreeWidgetItem * source, const QTreeWidgetItem * target, const QDropEvent * event) const;
+	static QPoint eventPosition(const QDragMoveEvent * event);
+	static QPoint eventPosition(const QDropEvent * event);
+
+	bool checkboxLocked = false;
+	std::function<bool(QTreeWidgetItem *)> canDropHandler;
+	std::function<void(QTreeWidgetItem *, const QStringList &)> dropHandler;
+	std::function<bool(QTreeWidgetItem *, QTreeWidgetItem *, bool)> nodeDropHandler;
+	QTreeWidgetItem * draggedNode = nullptr;
+};
+
+/// Image label that supports split previews and interactive split positioning.
+class PreviewLabel : public QLabel
+{
+public:
+	explicit PreviewLabel(QWidget * parent = nullptr);
+	PreviewLabel(const QString & text, QWidget * parent = nullptr);
+
+	void setSplitImages(const QPixmap & left, const QPixmap & right);
+	void clearSplitImages();
+	bool hasPreview() const;
+	bool hasSplitPreview() const;
+	const QPixmap & splitLeftPreview() const;
+	const QPixmap & splitRightPreview() const;
+	QPixmap regularPreview() const;
+	void copyPreviewFrom(const PreviewLabel & source);
+	void setSplitPosition(qreal position);
+	void setDoubleClickHandler(std::function<void()> handler);
+
+protected:
+	void paintEvent(QPaintEvent * event) override;
+	void mousePressEvent(QMouseEvent * event) override;
+	void mouseMoveEvent(QMouseEvent * event) override;
+	void mouseReleaseEvent(QMouseEvent * event) override;
+	void mouseDoubleClickEvent(QMouseEvent * event) override;
+	void leaveEvent(QEvent * event) override;
+
+private:
+	static constexpr qreal splitHitHalfWidth = 5.0;
+
+	QRect contentRect() const;
+	static QPointF mousePosition(const QMouseEvent * event);
+	void updateSplitPosition(qreal x);
+	int splitX() const;
+	bool isInSplitHitArea(const QPointF & position) const;
+	void updateCursor(const QPointF & position);
+
+	QPixmap splitLeft;
+	QPixmap splitRight;
+	qreal splitPosition = 0.5;
+	bool splitEnabled = false;
+	bool dragging = false;
+	std::function<void()> doubleClickHandler;
+};
+
+/// Handles mouse panning and wheel zoom on the preview scroll area.
+class PreviewInteractionFilter : public QObject
+{
+public:
+	PreviewInteractionFilter(QScrollArea * scrollArea, QSpinBox * zoom, QObject * parent);
+
+protected:
+	bool eventFilter(QObject * watched, QEvent * event) override;
+
+private:
+	static QPoint globalMousePosition(const QMouseEvent * event);
+
+	QScrollArea * scrollArea;
+	QSpinBox * zoom;
+	QPoint lastMousePosition;
+	bool panning = false;
+};
+
+/// Frame navigation and playback controls shared by embedded and popup previews.
+class PreviewPlaybackControls : public QWidget
+{
+public:
+	explicit PreviewPlaybackControls(QWidget * parent = nullptr);
+
+	void setFrameCount(int count);
+	void setFrameIndex(int index);
+	void setPlaying(bool playing);
+
+	QToolButton * previousFrameButton;
+	QToolButton * playPauseButton;
+	QToolButton * nextFrameButton;
+	QToolButton * stopButton;
+	QLabel * frameLabel;
+	QSpinBox * frameSpin;
+	QLabel * intervalLabel;
+	QSpinBox * intervalSpin;
+	QLabel * rateLabel;
+
+private:
+	void updateRateLabel();
+};
+
+/// Composite preview panel with mode controls, scrolling, and playback widgets.
+class PreviewPanel : public QFrame
+{
+public:
+	PreviewPanel(
+		QWidget * parent = nullptr,
+		QScrollArea * existingScrollArea = nullptr,
+		PreviewLabel * existingLabel = nullptr,
+		QListWidget * existingSelectionList = nullptr,
+		QSpinBox * existingZoom = nullptr,
+		QPushButton * existingOriginal = nullptr,
+		QPushButton * existingOriginalScaled = nullptr,
+		QPushButton * existingHd = nullptr,
+		QPushButton * existingSplit = nullptr,
+		QPushButton * existingSideBySide = nullptr,
+		PreviewPlaybackControls * existingPlayback = nullptr
+	);
+
+	void showSinglePreview();
+	void showMultiplePreview();
+	std::array<QPushButton *, 5> modeButtons() const;
+
+	QScrollArea * scrollArea;
+	PreviewLabel * label;
+	QListWidget * selectionList;
+	QStackedWidget * previewStack;
+	QSpinBox * zoom;
+	QPushButton * originalButton;
+	QPushButton * originalScaledButton;
+	QPushButton * hdButton;
+	QPushButton * splitButton;
+	QPushButton * sideBySideButton;
+	PreviewPlaybackControls * playback;
+};
+
+/// Header view that exposes a selectable check state for resource table columns.
+class CheckableHeaderView : public QHeaderView
+{
+public:
+	explicit CheckableHeaderView(Qt::Orientation orientation, QWidget * parent = nullptr);
+
+	void setToggleHandler(std::function<void(Qt::CheckState)> handler);
+	void setCheckEnabled(bool enabled);
+	void setCheckState(Qt::CheckState state);
+
+protected:
+	void mousePressEvent(QMouseEvent * event) override;
+
+private:
+	static QPoint mousePosition(const QMouseEvent * event);
+	void updateLabel();
+
+	std::function<void(Qt::CheckState)> toggleHandler;
+	Qt::CheckState checkState = Qt::Unchecked;
+	bool checkEnabled = false;
+};
+
+/// Progress bar that renders status text and elapsed/remaining generation metrics.
+class ProgressBar : public QProgressBar
+{
+public:
+	explicit ProgressBar(QWidget * parent = nullptr);
+
+	void setStatusText(const QString & status);
+	void setGenerationMetrics(const QString & elapsed, const QString & center, const QString & remaining);
+	void clearGenerationMetrics();
+
+protected:
+	void paintEvent(QPaintEvent * event) override;
+
+private:
+	QString statusText;
+	QString elapsedText;
+	QString centerText;
+	QString remainingText;
+	bool metricsVisible = false;
+};

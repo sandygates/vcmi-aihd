@@ -1,0 +1,62 @@
+/*
+ * HighResResourceModel.h, part of VCMI engine
+ *
+ * Authors: listed in file AUTHORS in main folder
+ *
+ * License: GNU General Public License v2.0 or later
+ * Full text of license available in license.txt file, in main folder
+ *
+ */
+#pragma once
+
+#include "../../core/generation/HighResModGenerator.h"
+
+#include <QHash>
+#include <QSet>
+#include <QVector>
+
+#include <map>
+#include <vector>
+
+/// Holds resource tree data, catalog indexes, selection, and generated-state caches.
+class HighResResourceModel final
+{
+public:
+	/// Node in the user-editable resource tree.
+	struct Folder
+	{
+		QString name;
+		QString tooltip;
+		std::vector<ResourcePath> files;
+		std::vector<Folder> children;
+		bool selectedByDefault = true;
+		bool marked = false;
+		bool skipGeneration = false;
+		HighResModGenerator::EAlgorithm algorithm = HighResModGenerator::EAlgorithm::XBRZ;
+	};
+
+	struct Group
+	{
+		QString name;
+		std::vector<Folder> folders;
+	};
+
+	std::vector<ResourcePath> selectedResources() const;
+	/// Clears caches that depend on the current generated mod contents.
+	void clearGeneratedState();
+
+	QHash<QString, HighResModGenerator::ResourceInfo> resourceInfoCache;
+	QHash<QString, QString> resourceReferences;
+	/// Maps the stable resource cache key back to the resource path.
+	QHash<QString, ResourcePath> resourceLookup;
+	QHash<QString, quint8> generatedScaleMasks;
+	std::map<HighResModGenerator::EResourceCategory, std::vector<ResourcePath>> resourceCatalog;
+	std::vector<Group> resourceTreeGroups;
+	QVector<ResourcePath> listedResources;
+	QSet<QString> selectedResourceKeys;
+	QSet<QString> generatedResourceKeys;
+	QSet<QString> generationExcludedResourceKeys;
+	int resourceInfoIndex = 0;
+	bool selectionInitialized = false;
+	bool treeReady = false;
+};

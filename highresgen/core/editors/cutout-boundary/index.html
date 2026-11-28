@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>抠图边界编辑</title>
+  <link rel="stylesheet" href="styles.css?20261125-1">
+  <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js" defer></script>
+  <script src="app.js?20261125-1" defer></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="title-block">
+      <span class="eyebrow">CUTOUT BOUNDARY</span>
+      <h1>抠图边界编辑</h1>
+    </div>
+    <div class="save-block">
+      <span class="save-status is-saved" id="save-status" aria-live="polite">已保存</span>
+      <span class="save-path" id="save-path">配置：加载中</span>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <aside class="tool-panel">
+      <div class="panel-section selection-section">
+        <label class="field">
+          <span>源资源</span>
+          <select id="source-select"></select>
+        </label>
+        <label class="field">
+          <span>源帧</span>
+          <select id="frame-select"></select>
+        </label>
+      </div>
+
+      <div class="panel-section">
+        <div class="segmented" role="group" aria-label="绘制类型">
+          <button class="segment is-active" id="include-mode" type="button" aria-pressed="true">
+            <i data-lucide="plus" aria-hidden="true"></i>
+            外轮廓
+          </button>
+          <button class="segment" id="exclude-mode" type="button" aria-pressed="false">
+            <i data-lucide="minus" aria-hidden="true"></i>
+            孔洞
+          </button>
+        </div>
+        <div class="action-row">
+          <button class="button button-primary" id="finish-button" type="button" disabled>
+            <i data-lucide="check" aria-hidden="true"></i>
+            完成
+          </button>
+          <button class="button button-secondary" id="cancel-button" type="button" disabled>
+            <i data-lucide="x" aria-hidden="true"></i>
+            取消
+          </button>
+        </div>
+        <div class="action-row">
+          <button class="button button-secondary" id="undo-button" type="button" disabled>
+            <i data-lucide="undo-2" aria-hidden="true"></i>
+            撤销
+          </button>
+          <button class="button button-secondary" id="delete-button" type="button" disabled>
+            <i data-lucide="trash-2" aria-hidden="true"></i>
+            删除
+          </button>
+          <button class="button button-secondary" id="clear-button" type="button" disabled>
+            <i data-lucide="eraser" aria-hidden="true"></i>
+            清空
+          </button>
+        </div>
+      </div>
+
+      <div class="panel-section path-section">
+        <div class="section-heading">
+          <h2>边界路径</h2>
+          <span id="path-count">0</span>
+        </div>
+        <div class="path-list" id="path-list"></div>
+      </div>
+
+      <div class="zoom-row" role="group" aria-label="画布缩放">
+        <button class="icon-button" id="zoom-out" type="button" aria-label="缩小" data-tooltip="缩小">
+          <i data-lucide="minus" aria-hidden="true"></i>
+        </button>
+        <button class="button button-ghost" id="zoom-fit" type="button">适应</button>
+        <span class="zoom-value" id="zoom-value">100%</span>
+        <button class="icon-button" id="zoom-in" type="button" aria-label="放大" data-tooltip="放大">
+          <i data-lucide="plus" aria-hidden="true"></i>
+        </button>
+      </div>
+    </aside>
+
+    <section class="canvas-panel">
+      <div class="canvas-toolbar">
+        <div class="image-meta" id="image-meta"></div>
+        <label class="overlay-toggle">
+          <input id="overlay-toggle" type="checkbox" checked>
+          <span>边界覆盖</span>
+        </label>
+      </div>
+      <div class="canvas-stage" id="canvas-stage">
+        <canvas id="editor-canvas" aria-label="抠图边界编辑画布"></canvas>
+        <div class="canvas-empty" id="canvas-empty">正在加载高分源图</div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

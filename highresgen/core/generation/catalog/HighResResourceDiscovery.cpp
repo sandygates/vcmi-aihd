@@ -1,0 +1,295 @@
+/*
+ * HighResResourceDiscovery.cpp, part of VCMI engine
+ *
+ * Authors: listed in file AUTHORS in main folder
+ *
+ * License: GNU General Public License v2.0 or later
+ * Full text of license available in license.txt file, in main folder
+ *
+ */
+#include "StdInc.h"
+
+#include "../HighResModGenerator.h"
+#include "../internal/HighResGenerationInternal.h"
+
+#include "../../composition/FlagPortComposer.h"
+#include "../../composition/ForegroundComposer.h"
+#include "../../imaging/ImageDenoiser.h"
+
+#include "../../../../lib/constants/EntityIdentifiers.h"
+#include "../../../../lib/filesystem/Filesystem.h"
+#include "../../../../lib/logging/CLogger.h"
+#include "../../../../lib/modding/ModScope.h"
+
+#include <QDirIterator>
+#include <QFile>
+#include <QImageReader>
+
+#include <algorithm>
+#include <set>
+
+using namespace HighResGenerationInternal;
+std::map<HighResModGenerator::EResourceCategory, int> HighResModGenerator::categoryCounts()
+{
+	std::map<EResourceCategory, int> result;
+	for(const auto & [category, resources] : categorizedResources())
+		result[category] = static_cast<int>(resources.size());
+	return result;
+}
+
+std::map<HighResModGenerator::EResourceCategory, std::vector<ResourcePath>>
+HighResModGenerator::categorizedResources(const std::function<void(int, int)> & progress)
+{
+	std::map<EResourceCategory, std::vector<ResourcePath>> result;
+	const ISimpleResourceLoader * builtinResources = CResourceHandler::get(ModScope::scopeBuiltin());
+	if(!builtinResources)
+		return result;
+
+	const auto resources = builtinResources->getFilteredFiles(
+		[](const ResourcePath & resource)
+		{
+			if(resource.getType() == EResType::IMAGE)
+				return !scaledResourcePath(resource, supportedScales.front()).isEmpty();
+			return resource.getType() == EResType::ANIMATION;
+		}
+	);
+
+	const int resourceCount = static_cast<int>(resources.size());
+	int processedCount = 0;
+	for(const ResourcePath & resource : resources)
+	{
+		result[categoryForResource(resource)].push_back(resource);
+		++processedCount;
+		if(progress && (processedCount % 128 == 0 || processedCount == resourceCount))
+			progress(processedCount, resourceCount);
+	}
+	for(auto & [category, categoryResources] : result)
+	{
+		std::sort(
+			categoryResources.begin(),
+			categoryResources.end(),
+			[](const ResourcePath & lhs, const ResourcePath & rhs)
+			{
+				return resourceNameLess(lhs.getOriginalName(), rhs.getOriginalName());
+			}
+		);
+	}
+	return result;
+}
+
+std::vector<ResourcePath> HighResModGenerator::resourcesForCategories(const std::set<EResourceCategory> & categories)
+{
+	std::vector<ResourcePath> result;
+	const auto categorized = categorizedResources();
+	for(const auto & [category, resources] : categorized)
+	{
+		if(categories.contains(category))
+			result.insert(result.end(), resources.begin(), resources.end());
+	}
+	std::sort(
+		result.begin(),
+		result.end(),
+		[](const ResourcePath & lhs, const ResourcePath & rhs)
+		{
+			return resourceNameLess(lhs.getOriginalName(), rhs.getOriginalName());
+		}
+	);
+	return result;
+}
+
+std::vector<ResourcePath> HighResModGenerator::cutoutAffectedResources()
+{
+	std::vector<ResourcePath> result = resourcesForCategories({EResourceCategory::MAIN_MENU});
+	const auto add = [&result](const std::string & name, EResType type)
+	{
+		const ResourcePath resource(name, type);
+		const auto existing = std::find_if(
+			result.begin(),
+			result.end(),
+			[&resource](const ResourcePath & candidate)
+			{
+				return candidate.getType() == resource.getType() && candidate.getName() == resource.getName();
+			}
+		);
+		if(existing == result.end())
+			result.push_back(resource);
+	};
+
+	for(const char * name : {
+			"SPRITES/ILCK22",
+			"SPRITES/ILCK30",
+			"SPRITES/ILCK42",
+			"SPRITES/ILCKB",
+			"SPRITES/ILCKS",
+			"SPRITES/IMRL30",
+			"SPRITES/IMRL42",
+			"SPRITES/IMRLB",
+			"SPRITES/FLAGPORT",
+			"SPRITES/CPRSMALL",
+			"SPRITES/UN32",
+			"SPRITES/UN44",
+			"SPRITES/RESOURCE",
+			"SPRITES/SMALRES",
+			"SPRITES/SPELLINT",
+		})
+	{
+		add(name, EResType::ANIMATION);
+	}
+	add("DATA/ADSTATHR", EResType::IMAGE);
+
+	std::sort(
+		result.begin(),
+		result.end(),
+		[](const ResourcePath & lhs, const ResourcePath & rhs)
+		{
+			return resourceNameLess(lhs.getOriginalName(), rhs.getOriginalName());
+		}
+	);
+	return result;
+}
+
+std::vector<HighResModGenerator::ForegroundCutoutSource> HighResModGenerator::foregroundCutoutSources()
+{
+	std::vector<ForegroundCutoutSource> result;
+	for(const HighResForegroundComposer::Rule & rule : configuredForegroundRules())
+	{
+		if(rule.transparent)
+			continue;
+		result.push_back({
+			ResourcePath(rule.source, EResType::ANIMATION),
+			rule.targets,
+			rule.sourceUpscaleFactor,
+		});
+	}
+	return result;
+}
+
+bool HighResModGenerator::inspectResource(const ResourcePath & resource, ResourceInfo & info)
+{
+	static QHash<QString, ResourceInfo> cache;
+	const QString cacheKey = QString::fromStdString(resource.getName()) + QLatin1Char('|')
+		+ QString::number(static_cast<int>(resource.getType()));
+	const auto cached = cache.constFind(cacheKey);
+	if(cached != cache.constEnd())
+	{
+		info = cached.value();
+		return true;
+	}
+
+	try
+	{
+		const ISimpleResourceLoader * loader = CResourceHandler::get(ModScope::scopeBuiltin());
+		if(!loader)
+			return false;
+		const auto resourceStream = loader->load(resource);
+		if(!resourceStream)
+			return false;
+		auto rawData = resourceStream->readAll();
+		if(rawData.second <= 0 || rawData.second > std::numeric_limits<int>::max())
+			return false;
+
+		const QByteArray data(reinterpret_cast<const char *>(rawData.first.get()), static_cast<int>(rawData.second));
+		info = ResourceInfo();
+		info.resource = resource;
+		info.byteSize = rawData.second;
+		info.animation = resource.getType() == EResType::ANIMATION;
+
+		if(info.animation)
+		{
+			QString error;
+			const bool result = inspectDefAnimation(data, info.dimensions, info.frameCount, error);
+			if(result)
+				cache.insert(cacheKey, info);
+			return result;
+		}
+
+		if(isH3Pcx(data))
+		{
+			if(!hasBytes(data, 0, 12))
+				return false;
+			const auto * bytes = reinterpret_cast<const uchar *>(data.constData());
+			info.dimensions = QSize(static_cast<int>(readUInt32LE(bytes + 4)), static_cast<int>(readUInt32LE(bytes + 8)));
+			if(info.dimensions.isValid())
+			{
+				cache.insert(cacheKey, info);
+				return true;
+			}
+			return false;
+		}
+
+		QBuffer buffer;
+		buffer.setData(data);
+		buffer.open(QIODevice::ReadOnly);
+		QImageReader reader(&buffer);
+		reader.setDecideFormatFromContent(true);
+		info.dimensions = reader.size();
+		if(info.dimensions.isValid())
+		{
+			cache.insert(cacheKey, info);
+			return true;
+		}
+		return false;
+	}
+	catch(const std::exception & exception)
+	{
+		logGlobal->warn("HD mod generation: failed to inspect %s: %s", resource.getName(), exception.what());
+		return false;
+	}
+}
+
+bool HighResModGenerator::loadResourcePreview(const ResourcePath & resource, QVector<QImage> & frames, ResourceInfo & info)
+{
+	frames.clear();
+	try
+	{
+		const ISimpleResourceLoader * loader = CResourceHandler::get(ModScope::scopeBuiltin());
+		if(!loader)
+			return false;
+		const auto resourceStream = loader->load(resource);
+		if(!resourceStream)
+			return false;
+		auto rawData = resourceStream->readAll();
+		if(rawData.second <= 0 || rawData.second > std::numeric_limits<int>::max())
+			return false;
+
+		const QByteArray data(reinterpret_cast<const char *>(rawData.first.get()), static_cast<int>(rawData.second));
+		info = ResourceInfo();
+		info.resource = resource;
+		info.byteSize = rawData.second;
+		info.animation = resource.getType() == EResType::ANIMATION;
+
+		if(info.animation)
+		{
+			std::map<size_t, std::vector<QImage>> decodedFrames;
+			QString error;
+			if(!decodeDefAnimation(data, decodedFrames, error))
+				return false;
+
+			for(auto & [group, groupFrames] : decodedFrames)
+			{
+				for(QImage & frame : groupFrames)
+				{
+					if(!frames.empty() && frames.front().size() != frame.size())
+						frame = frame.scaled(frames.front().size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+					frames.push_back(std::move(frame));
+				}
+			}
+			info.frameCount = frames.size();
+			info.dimensions = frames.isEmpty() ? QSize() : frames.front().size();
+			return !frames.empty();
+		}
+
+		QImage image;
+		if(!decodeImage(data, image))
+			return false;
+		info.dimensions = image.size();
+		info.frameCount = 1;
+		frames.push_back(std::move(image));
+		return true;
+	}
+	catch(const std::exception & exception)
+	{
+		logGlobal->warn("HD mod generation: failed to load preview for %s: %s", resource.getName(), exception.what());
+		return false;
+	}
+}

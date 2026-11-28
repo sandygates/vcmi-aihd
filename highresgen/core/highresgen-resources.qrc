@@ -1,0 +1,15 @@
+<RCC>
+    <qresource prefix="/highres/animation-mapping">
+        <file alias="index.html">editors/animation-mapping/index.html</file>
+        <file alias="app.js">editors/animation-mapping/app.js</file>
+        <file alias="styles.css">editors/animation-mapping/styles.css</file>
+    </qresource>
+    <qresource prefix="/highres">
+        <file alias="non-cacheable-content-hashes.json">resources/non-cacheable-content-hashes.json</file>
+    </qresource>
+    <qresource prefix="/highres/cutout-boundary">
+        <file alias="index.html">editors/cutout-boundary/index.html</file>
+        <file alias="app.js">editors/cutout-boundary/app.js</file>
+        <file alias="styles.css">editors/cutout-boundary/styles.css</file>
+    </qresource>
+</RCC>

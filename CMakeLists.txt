@@ -91,6 +91,7 @@ else()
 		option(ENABLE_STATIC_LIBS "Link libvcmi statically into client/server applications" OFF)
 	endif()
 	option(ENABLE_LAUNCHER "Enable compilation of launcher" ON)
+	option(ENABLE_HIGH_RES_GENERATOR "Build the standalone high-resolution graphics generator" ON)
 endif()
 
 if(IOS)
@@ -705,7 +706,7 @@ if(WIN32 AND USING_CONAN AND EXISTS "${CONAN_RUNTIME_LIBS_FILE}")
 	endif()
 endif()
 
-if(ENABLE_LAUNCHER OR ENABLE_EDITOR)
+if(ENABLE_LAUNCHER OR ENABLE_EDITOR OR ENABLE_HIGH_RES_GENERATOR)
 	if(ANDROID)
 		# required by Qt, see Qt5AndroidSupport.cmake
 		set(QT_ANDROID_APPLICATION_BINARY vcmiclient)
@@ -839,7 +840,7 @@ else()
 endif()
 
 # common Qt paths
-if(ENABLE_LAUNCHER OR ENABLE_EDITOR)
+if(ENABLE_LAUNCHER OR ENABLE_EDITOR OR ENABLE_HIGH_RES_GENERATOR)
 	get_target_property(qmakePath Qt${QT_VERSION_MAJOR}::qmake IMPORTED_LOCATION)
 	get_filename_component(qtBinDir "${qmakePath}/../" ABSOLUTE)
 endif()
@@ -868,12 +869,16 @@ if (ENABLE_CLIENT OR ENABLE_SERVER)
 	add_subdirectory(server)
 endif()
 
-if(ENABLE_LAUNCHER OR ENABLE_EDITOR)
+if(ENABLE_LAUNCHER OR ENABLE_EDITOR OR ENABLE_HIGH_RES_GENERATOR)
 	add_subdirectory(vcmiqt)
 endif()
 
 if(ENABLE_LAUNCHER)
 	add_subdirectory(launcher)
+endif()
+
+if(WIN32 AND ENABLE_HIGH_RES_GENERATOR AND NOT ENABLE_SINGLE_APP_BUILD)
+	add_subdirectory(highresgen)
 endif()
 
 if(ENABLE_EDITOR)

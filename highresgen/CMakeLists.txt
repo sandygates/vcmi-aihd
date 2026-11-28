@@ -1,0 +1,21 @@
+set(HIGH_RES_GENERATOR_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+set(HIGH_RES_GENERATOR_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+set(HIGH_RES_GENERATOR_CORE_DIR "${HIGH_RES_GENERATOR_DIR}/core")
+set(HIGH_RES_GENERATOR_GUI_DIR "${HIGH_RES_GENERATOR_DIR}/gui")
+set(HIGH_RES_GENERATOR_WORKER_DIR "${HIGH_RES_GENERATOR_DIR}/worker")
+set(HIGH_RES_GENERATOR_RUNTIME_DIR "${HIGH_RES_GENERATOR_DIR}/runtime")
+
+if(NOT WIN32)
+	message(FATAL_ERROR "The standalone high-resolution generator is currently supported on Windows only")
+endif()
+
+set(CMAKE_POLICY_VERSION_MINIMUM "3.5" CACHE STRING "" FORCE)
+
+# Runtime helpers are defined before targets that attach their post-build packaging.
+add_subdirectory(dependencies)
+add_subdirectory(core)
+add_subdirectory(runtime)
+add_subdirectory(worker)
+add_subdirectory(gui)
+
+highresgen_install_runtime()

@@ -19,6 +19,7 @@ class StartGameTab;
 enum class ETranslationStatus : int8_t;
 
 class MainWindow;
+class QProcess;
 
 class StartGameTab : public QWidget
 {
@@ -58,6 +59,8 @@ private slots:
 	void on_buttonMissingCampaignsHelp_clicked();
 	void on_buttonInstallHdEditionHelp_clicked();
 	void on_buttonInstallHdEdition_clicked();
+	void on_buttonGenerateHighResMod_clicked();
+	void on_buttonGenerateHighResModHelp_clicked();
 	void on_buttonPresetExport_clicked();
 	void on_buttonPresetImport_clicked();
 	void on_buttonPresetNew_clicked();
@@ -73,4 +76,5 @@ private:
 	void importPreparedFiles(const QStringList & files);
 
 	Ui::StartGameTab * ui;
+	QProcess * highResGeneratorProcess = nullptr;
 };

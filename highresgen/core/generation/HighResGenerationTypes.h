@@ -1,0 +1,199 @@
+/*
+ * HighResGenerationTypes.h, part of VCMI engine
+ *
+ * Authors: listed in file AUTHORS in main folder
+ *
+ * License: GNU General Public License v2.0 or later
+ * Full text of license available in license.txt file, in main folder
+ *
+ */
+
+#pragma once
+
+#include "../../../Global.h"
+
+#include "../../../lib/filesystem/ResourcePath.h"
+
+#include <QByteArray>
+#include <QHash>
+#include <QJsonObject>
+#include <QSize>
+#include <QString>
+
+#include <algorithm>
+#include <array>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace HighResGeneration
+{
+inline constexpr std::array<int, 3> supportedScales = {2, 3, 4};
+
+enum class EAlgorithm
+{
+	REALESRGAN,
+	DIFFBIR,
+	DIFFBIR_STABLE,
+	XBRZ
+};
+
+enum class EFaceRestorationDevice
+{
+	AUTO,
+	GPU,
+	CPU
+};
+
+enum class EResourceCategory
+{
+	HERO_PORTRAITS,
+	HERO_PORTRAIT_LARGE,
+	HERO_PORTRAIT_SMALL,
+	HERO_ICONS,
+	HERO_ANIMATIONS,
+	HERO_FLAGS,
+	CREATURES,
+	TOWNS,
+	BUILDINGS,
+	MINES,
+	ARTIFACTS,
+	ARTIFACT_IMAGES,
+	TERRAIN_TILES,
+	TERRAIN,
+	INTERFACE,
+	MAIN_MENU,
+	SPELLS,
+	SPELL_EFFECTS,
+	SKILLS,
+	BATTLE,
+	BATTLEFIELDS,
+	SIEGE_BATTLEFIELDS,
+	SIEGE_BACKGROUNDS,
+	BOATS,
+	BOAT_FLAGS,
+	CAMPAIGNS,
+	DWELLINGS,
+	MAP_OBJECTS,
+	RESOURCES,
+	OTHER,
+	EXPANSION,
+	PUZZLE_MAPS,
+	CAMPAIGN_REGIONS,
+	CAMPAIGN_MAP_BACKGROUNDS,
+	CAMPAIGN_MAP_REGIONS,
+	CAMPAIGN_BONUS_ICONS,
+	CAMPAIGN_SELECTION_ICONS,
+	CAMPAIGN_LEGACY,
+	ADVENTURE_LEGACY,
+	MAP_OBJECTS_LEGACY,
+	ADVENTURE_MAP_OBJECTS,
+	MAP_OBJECT_OBSTACLES,
+	TOWN_LEGACY,
+	TOWN_BACKGROUNDS,
+	TOWN_BUILDING_OVERLAYS,
+	MAGIC_SCHOOL_BUILDING,
+	MAGIC_SCHOOL,
+	TOWN_INTERFACE,
+	INTERFACE_LEGACY,
+	TERRAIN_LEGACY,
+	BATTLE_EFFECTS,
+	UNKNOWN_IMAGES,
+	UNKNOWN_ANIMATIONS,
+	UNKNOWN
+};
+
+struct Workload
+{
+	qint64 cpuUs = 0;
+	qint64 gpuUs = 0;
+	qint64 ioUs = 0;
+	qint64 bytes = 0;
+
+	qint64 totalUs() const
+	{
+		return cpuUs + gpuUs + ioUs;
+	}
+
+	Workload & operator+=(const Workload & other)
+	{
+		cpuUs += other.cpuUs;
+		gpuUs += other.gpuUs;
+		ioUs += other.ioUs;
+		bytes += other.bytes;
+		return *this;
+	}
+
+	Workload & operator-=(const Workload & other)
+	{
+		cpuUs = std::max<qint64>(0, cpuUs - other.cpuUs);
+		gpuUs = std::max<qint64>(0, gpuUs - other.gpuUs);
+		ioUs = std::max<qint64>(0, ioUs - other.ioUs);
+		bytes = std::max<qint64>(0, bytes - other.bytes);
+		return *this;
+	}
+};
+
+struct Options
+{
+	EAlgorithm algorithm = EAlgorithm::REALESRGAN;
+	QString backendPath;
+	std::set<EResourceCategory> categories;
+	std::vector<ResourcePath> selectedResources;
+	std::vector<int> scales = {2};
+	qint64 expectedDurationMs = -1;
+	Workload totalWorkload;
+	std::map<ResourcePath, Workload> resourceWorkloads;
+	bool multithreaded = false;
+	bool faceRestoration = false;
+	EFaceRestorationDevice faceRestorationDevice = EFaceRestorationDevice::AUTO;
+	QString faceRestorationModelPath;
+};
+
+struct ResourceInfo
+{
+	ResourcePath resource;
+	qint64 byteSize = 0;
+	QSize dimensions;
+	int frameCount = 1;
+	bool animation = false;
+};
+
+struct GeneratedResourceInfo
+{
+	bool generated = false;
+	bool partial = false;
+	int completedScales = 0;
+	QSize resolution;
+	QString previewPath;
+	QString outputDirectory;
+};
+
+struct ForegroundCutoutSource
+{
+	ResourcePath source;
+	std::vector<std::string> targets;
+	int upscaleFactor = 1;
+};
+
+struct GenerationEstimate
+{
+	qint64 estimatedBytes = 0;
+	qint64 estimatedMs = 0;
+	qint64 taskCount = 0;
+	int selectedResources = 0;
+	int exactResources = 0;
+	int fallbackResources = 0;
+	int defaultResources = 0;
+	int modelProfiles = 0;
+	Workload totalWorkload;
+	std::map<ResourcePath, Workload> resourceWorkloads;
+};
+
+struct AnimationMappingReview
+{
+	QJsonObject data;
+	QHash<QString, QByteArray> assets;
+};
+}
