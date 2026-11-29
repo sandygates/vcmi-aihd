@@ -89,6 +89,7 @@ struct ScaledAsset
 	AssetKind kind = AssetKind::IMAGE;
 	std::vector<ScaledFrame> frames;
 	std::shared_ptr<const void> layout;
+	std::map<std::string, std::string> attributes;
 };
 
 struct EncodedArtifact

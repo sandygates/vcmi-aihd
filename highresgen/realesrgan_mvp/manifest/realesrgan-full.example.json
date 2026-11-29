@@ -1,0 +1,157 @@
+{
+  "$schema": "./manifest.schema.json",
+  "manifestVersion": 1,
+  "job": {
+    "id": "realesrgan-full",
+    "name": "Real-ESRGAN full generation",
+    "description": "Example manifest containing the settings exposed by the complex generator UI."
+  },
+  "requiredCapabilities": [
+    "realesrgan",
+    "pcx",
+    "def",
+    "alphaMask",
+    "quantization",
+    "png",
+    "zip",
+    "lod"
+  ],
+  "groups": [
+    {
+      "id": "castle-creature-pack",
+      "pack": {
+        "path": "town/creature/content.zip",
+        "format": "zip",
+        "deterministic": true
+      },
+      "files": [
+        {
+          "id": "archer-image",
+          "archive": "DATA/H3ab_1.lod",
+          "entry": "DATA/CREATURES/ARCHER.PCX",
+          "type": "image",
+          "output": "DATA4X/CREATURES/ARCHER.PNG",
+          "category": "CREATURES",
+          "algorithm": "realesrgan",
+          "scales": [
+            4
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sprites-loose",
+      "outputDirectory": "sprites",
+      "files": [
+        {
+          "id": "sprite-scan",
+          "path": "content/Sprites",
+          "mode": "directory",
+          "type": "animation",
+          "recursive": true,
+          "include": [
+            "**/*.def"
+          ],
+          "exclude": [],
+          "category": "SPRITES",
+          "scales": [
+            2,
+            3,
+            4
+          ]
+        }
+      ]
+    }
+  ],
+  "mappings": [
+    {
+      "action": "replaceResource",
+      "source": {
+        "group": "castle-creature-pack",
+        "file": "archer-image"
+      },
+      "target": {
+        "resourceId": "DATA/CREATURES/ARCHER.PCX",
+        "kind": "image"
+      },
+      "scales": [
+        4
+      ],
+      "processing": {
+        "algorithm": "realesrgan",
+        "operations": [],
+        "metadata": {}
+      }
+    }
+  ],
+  "selection": {
+    "categories": [],
+    "includeResources": [],
+    "excludeResources": []
+  },
+  "output": {
+    "directory": "generated-mod",
+    "contentDirectory": "content",
+    "format": "png",
+    "resume": true,
+    "overwrite": false,
+    "cacheDirectory": "generated-mod/.cache",
+    "workDirectory": "generated-mod/.work",
+    "mod": {
+      "id": "vcmi.hd.realesrgan",
+      "name": "HD Graphics (Real-ESRGAN)",
+      "description": "Generated high-resolution graphics.",
+      "author": "VCMI",
+      "version": "1.0",
+      "contact": "https://vcmi.eu"
+    }
+  },
+  "generation": {
+    "scales": [
+      2,
+      3,
+      4
+    ],
+    "pipeline": {
+      "upscale": "realesrgan",
+      "reconstruct": "none",
+      "downscale": "area"
+    },
+    "realesrgan": {
+      "executable": "",
+      "modelDirectory": "",
+      "model": "realesrgan-x4plus",
+      "gpuDevice": 0,
+      "tileSize": 0,
+      "tta": false
+    },
+    "quantization": {
+      "mode": "source",
+      "bits": 8
+    },
+    "animations": {
+      "enabled": true,
+      "writeLayouts": true
+    },
+    "unsupportedPolicy": "reject"
+  },
+  "execution": {
+    "multithreaded": false,
+    "maxInferenceWorkers": 1,
+    "maxCpuWorkers": 4,
+    "batching": {
+      "maxItems": 4,
+      "maxWaitMs": 2000,
+      "maxConcurrentGroups": 2,
+      "maxPendingItems": 32
+    },
+    "cacheMode": "reuse",
+    "continueOnError": true,
+    "cancelFile": "generated-mod/.cancel"
+  },
+  "reporting": {
+    "textLog": "generated-mod/generation.log",
+    "timingCsv": "generated-mod/timing.csv",
+    "progress": "jsonl"
+  }
+}

@@ -1,0 +1,636 @@
+/*
+ * GenerationWorkerClient.cpp, part of VCMI engine
+ *
+ * Authors: listed in file AUTHORS in main folder
+ *
+ * License: GNU General Public License v2.0 or later
+ * Full text of license available in license.txt file, in main folder
+ *
+ */
+#include "GenerationWorkerClient.h"
+
+#include "ControlProtocol.h"
+#include "ManifestCodec.h"
+#include "PathUtils.h"
+#include "RealEsrganProcess.h"
+
+#include "json.hpp"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <fstream>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace
+{
+class Handle
+{
+public:
+	Handle() = default;
+	explicit Handle(HANDLE value)
+		: value(value)
+	{}
+
+	~Handle()
+	{
+		if(value != nullptr && value != INVALID_HANDLE_VALUE)
+			CloseHandle(value);
+	}
+
+	Handle(const Handle &) = delete;
+	Handle & operator=(const Handle &) = delete;
+
+	Handle(Handle && other) noexcept
+		: value(other.value)
+	{
+		other.value = nullptr;
+	}
+
+	Handle & operator=(Handle && other) noexcept
+	{
+		if(this != &other)
+		{
+			if(value != nullptr && value != INVALID_HANDLE_VALUE)
+				CloseHandle(value);
+			value = other.value;
+			other.value = nullptr;
+		}
+		return *this;
+	}
+
+	HANDLE get() const
+	{
+		return value;
+	}
+
+private:
+	HANDLE value = nullptr;
+};
+
+std::wstring quoteArgument(const std::wstring & value)
+{
+	std::wstring result = L"\"";
+	size_t backslashes = 0;
+	for(const wchar_t character : value)
+	{
+		if(character == L'\\')
+		{
+			++backslashes;
+			continue;
+		}
+		if(character == L'"')
+		{
+			result.append(backslashes * 2 + 1, L'\\');
+			result.push_back(character);
+			backslashes = 0;
+			continue;
+		}
+		result.append(backslashes, L'\\');
+		backslashes = 0;
+		result.push_back(character);
+	}
+	result.append(backslashes * 2, L'\\');
+	result.push_back(L'"');
+	return result;
+}
+
+void appendArgument(std::wstring & command, const std::wstring & argument)
+{
+	if(!command.empty())
+		command.push_back(L' ');
+	command += quoteArgument(argument);
+}
+
+void appendOption(
+	std::wstring & command,
+	const std::wstring & name,
+	const std::filesystem::path & value
+)
+{
+	if(value.empty())
+		return;
+	appendArgument(command, name);
+	appendArgument(command, value.wstring());
+}
+
+HighResMvp::GenerationEvent eventFromJson(const discord::json::Value & value)
+{
+	HighResMvp::GenerationEvent event;
+	const discord::json::Value * typeValue = value.get("type");
+	const std::string type = typeValue != nullptr && typeValue->is_string()
+		? typeValue->str()
+		: "log";
+	if(type == "progress")
+		event.kind = HighResMvp::GenerationEventKind::PROGRESS;
+	else if(type == "resource")
+		event.kind = HighResMvp::GenerationEventKind::RESOURCE_GENERATED;
+	else if(type == "warning")
+		event.kind = HighResMvp::GenerationEventKind::WARNING;
+	else if(type == "error")
+		event.kind = HighResMvp::GenerationEventKind::ERROR_MESSAGE;
+	else
+		event.kind = HighResMvp::GenerationEventKind::LOG;
+
+	const auto readString = [&value](const char * key)
+	{
+		const discord::json::Value * field = value.get(key);
+		return field != nullptr && field->is_string() ? field->str() : std::string{};
+	};
+	const auto readInteger = [&value](const char * key)
+	{
+		const discord::json::Value * field = value.get(key);
+		return field != nullptr && field->is_number()
+			? static_cast<int64_t>(field->num())
+			: int64_t{0};
+	};
+
+	event.stage = readString("stage");
+	event.assetId = readString("asset");
+	event.message = readString("message");
+	event.completed = static_cast<size_t>(
+		std::max<int64_t>(0, readInteger("completed"))
+	);
+	event.total = static_cast<size_t>(std::max<int64_t>(0, readInteger("total")));
+	event.scale = static_cast<int>(readInteger("scale"));
+	return event;
+}
+
+void consumeMessage(
+	const std::string & message,
+	HighResMvp::GenerationEventSink & events,
+	HighResMvp::GenerationRunSummary & summary,
+	bool & terminal
+)
+{
+	if(message.empty())
+		return;
+	discord::json::Value value;
+	if(!discord::json::parse(message, value) || !value.is_object())
+	{
+		events.report(HighResMvp::GenerationEvent{
+			HighResMvp::GenerationEventKind::LOG,
+			{},
+			{},
+			message,
+		});
+		return;
+	}
+
+	const discord::json::Value * typeValue = value.get("type");
+	const std::string type = typeValue != nullptr && typeValue->is_string()
+		? typeValue->str()
+		: std::string{};
+	if(type != "finished" && type != "canceled" && type != "failed")
+	{
+		events.report(eventFromJson(value));
+		return;
+	}
+
+	terminal = true;
+	summary.cancelled = type == "canceled";
+	const auto integer = [&value](const char * key)
+	{
+		const discord::json::Value * field = value.get(key);
+		return field != nullptr && field->is_number()
+			? static_cast<int64_t>(field->num())
+			: int64_t{0};
+	};
+	summary.exitCode = static_cast<int>(integer("exitCode"));
+	summary.generated = static_cast<size_t>(
+		std::max<int64_t>(0, integer("generated"))
+	);
+	summary.skipped = static_cast<size_t>(
+		std::max<int64_t>(0, integer("skipped"))
+	);
+	summary.failed = static_cast<size_t>(
+		std::max<int64_t>(0, integer("failed"))
+	);
+	if(const discord::json::Value * output = value.get("output");
+		output != nullptr && output->is_string())
+	{
+		summary.outputDirectory = HighResMvp::pathFromUtf8(output->str());
+	}
+	if(const discord::json::Value * mod = value.get("mod");
+		mod != nullptr && mod->is_string())
+	{
+		summary.modId = mod->str();
+	}
+	if(type == "failed")
+	{
+		summary.exitCode = summary.exitCode == 0 ? 1 : summary.exitCode;
+		if(const discord::json::Value * error = value.get("message");
+			error != nullptr && error->is_string())
+		{
+			events.report(HighResMvp::GenerationEvent{
+				HighResMvp::GenerationEventKind::ERROR_MESSAGE,
+				{},
+				{},
+				error->str(),
+			});
+		}
+	}
+}
+
+std::string makeSubmitMessage(const HighResMvp::GenerationJob & job)
+{
+	const std::string encodedJob = HighResMvp::encodeGenerationJob(job);
+	discord::json::Value jobValue;
+	if(!discord::json::parse(encodedJob, jobValue))
+		throw std::runtime_error("Failed to encode generation job.");
+
+	discord::json::Value root;
+	root.set_object();
+	discord::json::Value type;
+	type.set_string("submit");
+	root.obj()["type"] = std::move(type);
+	discord::json::Value baseDirectory;
+	baseDirectory.set_string(job.baseDirectory.generic_string());
+	root.obj()["baseDirectory"] = std::move(baseDirectory);
+	root.obj()["job"] = std::move(jobValue);
+	return discord::json::stringify(root);
+}
+
+std::wstring makePipeName()
+{
+	return L"\\\\.\\pipe\\vcmi-highres-"
+		+ std::to_wstring(GetCurrentProcessId())
+		+ L"-"
+		+ std::to_wstring(GetTickCount64());
+}
+
+bool readAvailablePipe(
+	HANDLE pipe,
+	std::string & bytes,
+	std::string & error
+)
+{
+	DWORD available = 0;
+	if(!PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr))
+	{
+		error = "Failed to query the control pipe: "
+			+ std::to_string(GetLastError());
+		return false;
+	}
+	if(available == 0)
+		return true;
+	std::array<char, 8192> chunk{};
+	DWORD read = 0;
+	if(!ReadFile(
+		pipe,
+		chunk.data(),
+		static_cast<DWORD>(chunk.size()),
+		&read,
+		nullptr))
+	{
+		error = "Failed to read the control pipe: "
+			+ std::to_string(GetLastError());
+		return false;
+	}
+	bytes.append(chunk.data(), read);
+	return true;
+}
+}
+
+namespace HighResMvp
+{
+GenerationWorkerClient::GenerationWorkerClient(
+	std::filesystem::path workerExecutable
+)
+	: workerExecutable(std::move(workerExecutable))
+{}
+
+GenerationRunSummary GenerationWorkerClient::run(
+	const GenerationJob & job,
+	const GenerationRunOptions & options,
+	GenerationEventSink & events,
+	HighResPipeline::CancellationToken & cancellation
+)
+{
+	try
+	{
+		return runImpl(job, options, events, cancellation);
+	}
+	catch(const std::exception & exception)
+	{
+		events.report(GenerationEvent{
+			GenerationEventKind::ERROR_MESSAGE,
+			{},
+			{},
+			exception.what(),
+		});
+		return GenerationRunSummary{.exitCode = 1};
+	}
+	catch(...)
+	{
+		events.report(GenerationEvent{
+			GenerationEventKind::ERROR_MESSAGE,
+			{},
+			{},
+			"Unknown generation worker failure.",
+		});
+		return GenerationRunSummary{.exitCode = 1};
+	}
+}
+
+GenerationRunSummary GenerationWorkerClient::runImpl(
+	const GenerationJob & job,
+	const GenerationRunOptions & options,
+	GenerationEventSink & events,
+	HighResPipeline::CancellationToken & cancellation
+)
+{
+	if(!std::filesystem::is_regular_file(workerExecutable))
+	{
+		events.report(GenerationEvent{
+			GenerationEventKind::ERROR_MESSAGE,
+			{},
+			{},
+			"Generation worker executable does not exist.",
+		});
+		return GenerationRunSummary{.exitCode = 1};
+	}
+	if(job.baseDirectory.empty())
+	{
+		events.report(GenerationEvent{
+			GenerationEventKind::ERROR_MESSAGE,
+			{},
+			{},
+			"GenerationJob.baseDirectory is required for a process worker.",
+		});
+		return GenerationRunSummary{.exitCode = 1};
+	}
+
+	const std::wstring pipeName = makePipeName();
+	std::wstring command;
+	appendArgument(command, workerExecutable.wstring());
+	appendArgument(command, L"--control-pipe");
+	appendArgument(command, pipeName);
+	appendOption(command, L"--realesrgan", options.realEsrganPath);
+	appendOption(command, L"--model-dir", options.modelDirectory);
+	if(options.model)
+	{
+		appendArgument(command, L"--model");
+		appendArgument(command, *options.model);
+	}
+	if(options.gpu)
+	{
+		appendArgument(command, L"--gpu");
+		appendArgument(command, std::to_wstring(*options.gpu));
+	}
+	if(options.force)
+		appendArgument(command, L"--force");
+
+	SECURITY_ATTRIBUTES attributes{};
+	attributes.nLength = sizeof(attributes);
+	attributes.bInheritHandle = TRUE;
+	Handle nullInput(CreateFileW(
+		L"NUL",
+		GENERIC_READ,
+		FILE_SHARE_READ | FILE_SHARE_WRITE,
+		&attributes,
+		OPEN_EXISTING,
+		FILE_ATTRIBUTE_NORMAL,
+		nullptr
+	));
+	Handle nullOutput(CreateFileW(
+		L"NUL",
+		GENERIC_WRITE,
+		FILE_SHARE_READ | FILE_SHARE_WRITE,
+		&attributes,
+		OPEN_EXISTING,
+		FILE_ATTRIBUTE_NORMAL,
+		nullptr
+	));
+	if(nullInput.get() == INVALID_HANDLE_VALUE
+		|| nullOutput.get() == INVALID_HANDLE_VALUE)
+	{
+		events.report(GenerationEvent{
+			GenerationEventKind::ERROR_MESSAGE,
+			{},
+			{},
+			"Failed to open the worker process standard handles.",
+		});
+		return GenerationRunSummary{.exitCode = 1};
+	}
+
+	STARTUPINFOW startup{};
+	startup.cb = sizeof(startup);
+	startup.dwFlags = STARTF_USESTDHANDLES;
+	startup.hStdInput = nullInput.get();
+	startup.hStdOutput = nullOutput.get();
+	startup.hStdError = nullOutput.get();
+	PROCESS_INFORMATION processInfo{};
+	std::wstring mutableCommand = command;
+	if(!CreateProcessW(
+		nullptr,
+		mutableCommand.data(),
+		nullptr,
+		nullptr,
+		TRUE,
+		CREATE_NO_WINDOW,
+		nullptr,
+		job.baseDirectory.c_str(),
+		&startup,
+		&processInfo))
+	{
+		events.report(GenerationEvent{
+			GenerationEventKind::ERROR_MESSAGE,
+			{},
+			{},
+			"Failed to start generation worker.",
+		});
+		return GenerationRunSummary{.exitCode = 1};
+	}
+	Handle process(processInfo.hProcess);
+	Handle thread(processInfo.hThread);
+
+	Handle pipe;
+	const auto connectDeadline =
+		std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	while(true)
+	{
+		HANDLE candidate = CreateFileW(
+			pipeName.c_str(),
+			GENERIC_READ | GENERIC_WRITE,
+			0,
+			nullptr,
+			OPEN_EXISTING,
+			0,
+			nullptr
+		);
+		if(candidate != INVALID_HANDLE_VALUE)
+		{
+			pipe = Handle(candidate);
+			break;
+		}
+		const DWORD error = GetLastError();
+		if(error != ERROR_FILE_NOT_FOUND && error != ERROR_PIPE_BUSY)
+			break;
+		if(WaitForSingleObject(process.get(), 0) == WAIT_OBJECT_0)
+			break;
+		if(std::chrono::steady_clock::now() >= connectDeadline)
+			break;
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+	if(pipe.get() == nullptr || pipe.get() == INVALID_HANDLE_VALUE)
+	{
+		DWORD exitCode = 1;
+		GetExitCodeProcess(process.get(), &exitCode);
+		events.report(GenerationEvent{
+			GenerationEventKind::ERROR_MESSAGE,
+			{},
+			{},
+			"Failed to connect to the generation worker control pipe.",
+		});
+		return GenerationRunSummary{.exitCode = static_cast<int>(exitCode)};
+	}
+
+	DWORD pipeMode = PIPE_READMODE_BYTE | PIPE_WAIT;
+	if(!SetNamedPipeHandleState(
+		pipe.get(),
+		&pipeMode,
+		nullptr,
+		nullptr))
+	{
+		events.report(GenerationEvent{
+			GenerationEventKind::ERROR_MESSAGE,
+			{},
+			{},
+			"Failed to configure the generation worker control pipe.",
+		});
+		return GenerationRunSummary{.exitCode = 1};
+	}
+
+	std::string protocolError;
+	if(!writeControlMessage(pipe.get(), makeSubmitMessage(job), protocolError))
+	{
+		events.report(GenerationEvent{
+			GenerationEventKind::ERROR_MESSAGE,
+			{},
+			{},
+			protocolError,
+		});
+		TerminateProcess(process.get(), 1);
+		return GenerationRunSummary{.exitCode = 1};
+	}
+
+	GenerationRunSummary summary;
+	std::string frameBuffer;
+	bool terminal = false;
+	bool cancelRequested = false;
+	std::chrono::steady_clock::time_point cancelDeadline;
+	DWORD exitCode = 1;
+
+	while(true)
+	{
+		std::string readError;
+		if(!readAvailablePipe(pipe.get(), frameBuffer, readError))
+		{
+			if(!terminal && WaitForSingleObject(process.get(), 0) != WAIT_OBJECT_0)
+			{
+				events.report(GenerationEvent{
+					GenerationEventKind::ERROR_MESSAGE,
+					{},
+					{},
+					readError,
+				});
+			}
+			break;
+		}
+		while(true)
+		{
+			std::string message;
+			const FrameExtractStatus status = extractControlFrame(
+				frameBuffer,
+				message,
+				protocolError
+			);
+			if(status == FrameExtractStatus::INCOMPLETE)
+				break;
+			if(status == FrameExtractStatus::INVALID)
+			{
+				events.report(GenerationEvent{
+					GenerationEventKind::ERROR_MESSAGE,
+					{},
+					{},
+					protocolError,
+				});
+				TerminateProcess(process.get(), 1);
+				break;
+			}
+			consumeMessage(message, events, summary, terminal);
+		}
+
+		if(cancellation.isCancelled() && !cancelRequested && !terminal)
+		{
+			cancelRequested = true;
+			cancelDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			discord::json::Value cancel;
+			cancel.set_object();
+			discord::json::Value type;
+			type.set_string("cancel");
+			cancel.obj()["type"] = std::move(type);
+			if(!writeControlMessage(
+				pipe.get(),
+				discord::json::stringify(cancel),
+				protocolError))
+			{
+				events.report(GenerationEvent{
+					GenerationEventKind::ERROR_MESSAGE,
+					{},
+					{},
+					protocolError,
+				});
+			}
+		}
+		if(cancelRequested
+			&& std::chrono::steady_clock::now() >= cancelDeadline
+			&& WaitForSingleObject(process.get(), 0) == WAIT_TIMEOUT)
+		{
+			TerminateProcess(process.get(), 130);
+		}
+
+		if(WaitForSingleObject(process.get(), 20) == WAIT_OBJECT_0)
+		{
+			readAvailablePipe(pipe.get(), frameBuffer, readError);
+			while(true)
+			{
+				std::string message;
+				const FrameExtractStatus status = extractControlFrame(
+					frameBuffer,
+					message,
+					protocolError
+				);
+				if(status != FrameExtractStatus::MESSAGE)
+					break;
+				consumeMessage(message, events, summary, terminal);
+			}
+			break;
+		}
+	}
+
+	if(WaitForSingleObject(process.get(), 5000) == WAIT_TIMEOUT)
+		TerminateProcess(process.get(), 1);
+	GetExitCodeProcess(process.get(), &exitCode);
+	summary.exitCode = terminal ? summary.exitCode : static_cast<int>(exitCode);
+	summary.cancelled = summary.cancelled || cancelRequested;
+	if(!terminal && !summary.cancelled)
+	{
+		events.report(GenerationEvent{
+			GenerationEventKind::ERROR_MESSAGE,
+			{},
+			{},
+			"Generation worker exited without a terminal event.",
+		});
+		summary.exitCode = summary.exitCode == 0 ? 1 : summary.exitCode;
+	}
+	return summary;
+}
+}

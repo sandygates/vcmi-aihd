@@ -1,0 +1,485 @@
+/*
+ * ManifestCodec.cpp, part of VCMI engine
+ *
+ * Authors: listed in file AUTHORS in main folder
+ *
+ * License: GNU General Public License v2.0 or later
+ * Full text of license available in license.txt file, in main folder
+ *
+ */
+#include "ManifestCodec.h"
+
+#include "json.hpp"
+
+#include <fstream>
+#include <stdexcept>
+#include <utility>
+
+namespace
+{
+using discord::json::Value;
+
+std::string inputModeName(HighResMvp::ManifestInputMode value)
+{
+	switch(value)
+	{
+	case HighResMvp::ManifestInputMode::AUTO:
+		return "auto";
+	case HighResMvp::ManifestInputMode::FILE:
+		return "file";
+	case HighResMvp::ManifestInputMode::DIRECTORY:
+		return "directory";
+	}
+	throw std::logic_error("Invalid input mode.");
+}
+
+std::string inputTypeName(HighResMvp::ManifestInputType value)
+{
+	switch(value)
+	{
+	case HighResMvp::ManifestInputType::AUTO:
+		return "auto";
+	case HighResMvp::ManifestInputType::IMAGE:
+		return "image";
+	case HighResMvp::ManifestInputType::ANIMATION:
+		return "animation";
+	}
+	throw std::logic_error("Invalid input type.");
+}
+
+std::string inputAlgorithmName(HighResMvp::InputAlgorithm value)
+{
+	switch(value)
+	{
+	case HighResMvp::InputAlgorithm::INHERIT:
+		return "realesrgan";
+	case HighResMvp::InputAlgorithm::REALESRGAN:
+		return "realesrgan";
+	case HighResMvp::InputAlgorithm::XBRZ:
+		return "xbrz";
+	case HighResMvp::InputAlgorithm::SKIP:
+		return "skip";
+	}
+	throw std::logic_error("Invalid input algorithm.");
+}
+
+std::string upscaleName(HighResMvp::UpscaleMethod value)
+{
+	switch(value)
+	{
+	case HighResMvp::UpscaleMethod::REALESRGAN:
+		return "realesrgan";
+	case HighResMvp::UpscaleMethod::XBRZ:
+		return "xbrz";
+	case HighResMvp::UpscaleMethod::NONE:
+		return "none";
+	}
+	throw std::logic_error("Invalid upscale method.");
+}
+
+std::string reconstructName(HighResMvp::ReconstructMethod value)
+{
+	switch(value)
+	{
+	case HighResMvp::ReconstructMethod::NONE:
+		return "none";
+	case HighResMvp::ReconstructMethod::DIFFBIR:
+		return "diffbir";
+	case HighResMvp::ReconstructMethod::DIFFBIR_STABLE:
+		return "diffbir-stable";
+	}
+	throw std::logic_error("Invalid reconstruct method.");
+}
+
+std::string downscaleName(HighResMvp::DownscaleMethod value)
+{
+	switch(value)
+	{
+	case HighResMvp::DownscaleMethod::AREA:
+		return "area";
+	}
+	throw std::logic_error("Invalid downscale method.");
+}
+
+std::string quantizationName(HighResMvp::QuantizationMode value)
+{
+	switch(value)
+	{
+	case HighResMvp::QuantizationMode::SOURCE:
+		return "source";
+	case HighResMvp::QuantizationMode::FIXED:
+		return "fixed";
+	case HighResMvp::QuantizationMode::NONE:
+		return "none";
+	}
+	throw std::logic_error("Invalid quantization mode.");
+}
+
+std::string unsupportedPolicyName(HighResMvp::UnsupportedPolicy value)
+{
+	switch(value)
+	{
+	case HighResMvp::UnsupportedPolicy::REJECT:
+		return "reject";
+	case HighResMvp::UnsupportedPolicy::WARN:
+		return "warn";
+	case HighResMvp::UnsupportedPolicy::IGNORE_UNSUPPORTED:
+		return "ignore";
+	}
+	throw std::logic_error("Invalid unsupported policy.");
+}
+
+std::string cacheModeName(HighResMvp::CacheMode value)
+{
+	switch(value)
+	{
+	case HighResMvp::CacheMode::REUSE:
+		return "reuse";
+	case HighResMvp::CacheMode::REFRESH:
+		return "refresh";
+	case HighResMvp::CacheMode::DISABLED:
+		return "disabled";
+	}
+	throw std::logic_error("Invalid cache mode.");
+}
+
+Value stringValue(std::string value)
+{
+	Value result;
+	result.set_string(std::move(value));
+	return result;
+}
+
+Value integerValue(int64_t value)
+{
+	Value result;
+	result.set_integer(value);
+	return result;
+}
+
+Value booleanValue(bool value)
+{
+	Value result;
+	result.set_bool(value);
+	return result;
+}
+
+Value stringArray(const std::vector<std::string> & values)
+{
+	Value result;
+	result.set_array();
+	for(const std::string & value : values)
+		result.arr().push_back(stringValue(value));
+	return result;
+}
+
+Value scaleArray(const std::vector<int> & scales)
+{
+	Value result;
+	result.set_array();
+	for(const int scale : scales)
+		result.arr().push_back(integerValue(scale));
+	return result;
+}
+
+Value encodeInput(const HighResMvp::ManifestInput & input)
+{
+	Value result;
+	result.set_object();
+	auto & object = result.obj();
+	object["id"] = stringValue(input.id);
+	if(!input.path.empty())
+		object["path"] = stringValue(input.path);
+	else
+	{
+		object["archive"] = stringValue(input.archive);
+		object["entry"] = stringValue(input.entry);
+	}
+	object["mode"] = stringValue(inputModeName(input.mode));
+	object["type"] = stringValue(inputTypeName(input.type));
+	object["recursive"] = booleanValue(input.recursive);
+	if(!input.include.empty())
+		object["include"] = stringArray(input.include);
+	if(!input.exclude.empty())
+		object["exclude"] = stringArray(input.exclude);
+	if(!input.output.empty())
+		object["output"] = stringValue(input.output);
+	if(!input.category.empty())
+		object["category"] = stringValue(input.category);
+	if(input.algorithm != HighResMvp::InputAlgorithm::INHERIT)
+		object["algorithm"] = stringValue(inputAlgorithmName(input.algorithm));
+	if(!input.scales.empty())
+		object["scales"] = scaleArray(input.scales);
+	object["skip"] = booleanValue(input.skip);
+	return result;
+}
+
+Value encodeMapping(const HighResMvp::ManifestMapping & mapping)
+{
+	Value result;
+	result.set_object();
+	auto & object = result.obj();
+	object["action"] = stringValue(mapping.action);
+
+	Value source;
+	source.set_object();
+	source.obj()["group"] = stringValue(mapping.source.group);
+	source.obj()["file"] = stringValue(mapping.source.file);
+	if(mapping.source.groupIndex)
+		source.obj()["groupIndex"] = integerValue(*mapping.source.groupIndex);
+	if(mapping.source.frameIndex)
+		source.obj()["frameIndex"] = integerValue(*mapping.source.frameIndex);
+	object["source"] = std::move(source);
+
+	Value target;
+	target.set_object();
+	target.obj()["resourceId"] = stringValue(mapping.target.resourceId);
+	if(!mapping.target.group.empty())
+		target.obj()["group"] = stringValue(mapping.target.group);
+	if(!mapping.target.file.empty())
+		target.obj()["file"] = stringValue(mapping.target.file);
+	if(!mapping.target.kind.empty())
+		target.obj()["kind"] = stringValue(mapping.target.kind);
+	if(mapping.target.groupIndex)
+		target.obj()["groupIndex"] = integerValue(*mapping.target.groupIndex);
+	if(mapping.target.frameIndex)
+		target.obj()["frameIndex"] = integerValue(*mapping.target.frameIndex);
+	if(mapping.target.canvas)
+	{
+		Value canvas;
+		canvas.set_object();
+		canvas.obj()["width"] = integerValue(mapping.target.canvas->width);
+		canvas.obj()["height"] = integerValue(mapping.target.canvas->height);
+		canvas.obj()["left"] = integerValue(mapping.target.canvas->left);
+		canvas.obj()["top"] = integerValue(mapping.target.canvas->top);
+		target.obj()["canvas"] = std::move(canvas);
+	}
+	object["target"] = std::move(target);
+	if(!mapping.scales.empty())
+		object["scales"] = scaleArray(mapping.scales);
+
+	Value processing;
+	processing.set_object();
+	if(!mapping.processing.algorithm.empty())
+		processing.obj()["algorithm"] = stringValue(mapping.processing.algorithm);
+	Value operations;
+	operations.set_array();
+	for(const std::string & type : mapping.processing.operationTypes)
+	{
+		Value operation;
+		operation.set_object();
+		operation.obj()["type"] = stringValue(type);
+		operations.arr().push_back(std::move(operation));
+	}
+	processing.obj()["operations"] = std::move(operations);
+	Value metadata;
+	metadata.set_object();
+	processing.obj()["metadata"] = std::move(metadata);
+	object["processing"] = std::move(processing);
+	return result;
+}
+}
+
+namespace HighResMvp
+{
+GenerationJob decodeGenerationJob(
+	std::string_view json,
+	const std::filesystem::path & manifestPath
+)
+{
+	return parseManifest(json, manifestPath);
+}
+
+GenerationJob loadGenerationJob(const std::filesystem::path & manifestPath)
+{
+	return loadManifest(manifestPath);
+}
+
+std::string encodeGenerationJob(const GenerationJob & job)
+{
+	Value root;
+	root.set_object();
+	auto & object = root.obj();
+	object["manifestVersion"] = integerValue(job.manifestVersion);
+	if(!job.jobId.empty() || !job.jobName.empty() || !job.jobDescription.empty())
+	{
+		Value jobObject;
+		jobObject.set_object();
+		if(!job.jobId.empty())
+			jobObject.obj()["id"] = stringValue(job.jobId);
+		if(!job.jobName.empty())
+			jobObject.obj()["name"] = stringValue(job.jobName);
+		if(!job.jobDescription.empty())
+			jobObject.obj()["description"] = stringValue(job.jobDescription);
+		object["job"] = std::move(jobObject);
+	}
+	if(!job.requiredCapabilities.empty())
+		object["requiredCapabilities"] = stringArray(job.requiredCapabilities);
+
+	Value groups;
+	groups.set_array();
+	for(const ManifestGroup & group : job.groups)
+	{
+		Value groupObject;
+		groupObject.set_object();
+		groupObject.obj()["id"] = stringValue(group.id);
+		if(group.pack)
+		{
+			Value pack;
+			pack.set_object();
+			pack.obj()["path"] = stringValue(group.pack->path);
+			pack.obj()["format"] = stringValue("zip");
+			pack.obj()["deterministic"] = booleanValue(group.pack->deterministic);
+			groupObject.obj()["pack"] = std::move(pack);
+		}
+		if(!group.outputDirectory.empty())
+			groupObject.obj()["outputDirectory"] = stringValue(group.outputDirectory);
+		Value files;
+		files.set_array();
+		for(const ManifestInput & input : group.files)
+			files.arr().push_back(encodeInput(input));
+		groupObject.obj()["files"] = std::move(files);
+		groups.arr().push_back(std::move(groupObject));
+	}
+	object["groups"] = std::move(groups);
+
+	if(!job.mappings.empty())
+	{
+		Value mappings;
+		mappings.set_array();
+		for(const ManifestMapping & mapping : job.mappings)
+			mappings.arr().push_back(encodeMapping(mapping));
+		object["mappings"] = std::move(mappings);
+	}
+
+	Value selection;
+	selection.set_object();
+	if(!job.selection.categories.empty())
+		selection.obj()["categories"] = stringArray(job.selection.categories);
+	if(!job.selection.includeResources.empty())
+		selection.obj()["includeResources"] = stringArray(job.selection.includeResources);
+	if(!job.selection.excludeResources.empty())
+		selection.obj()["excludeResources"] = stringArray(job.selection.excludeResources);
+	object["selection"] = std::move(selection);
+
+	Value output;
+	output.set_object();
+	output.obj()["directory"] = stringValue(job.output.directory);
+	output.obj()["contentDirectory"] = stringValue(job.output.contentDirectory);
+	output.obj()["format"] = stringValue("png");
+	output.obj()["resume"] = booleanValue(job.output.resume);
+	output.obj()["overwrite"] = booleanValue(job.output.overwrite);
+	if(!job.output.cacheDirectory.empty())
+		output.obj()["cacheDirectory"] = stringValue(job.output.cacheDirectory);
+	if(!job.output.workDirectory.empty())
+		output.obj()["workDirectory"] = stringValue(job.output.workDirectory);
+	if(!job.output.mod.id.empty()
+		|| !job.output.mod.name.empty()
+		|| !job.output.mod.description.empty()
+		|| !job.output.mod.author.empty()
+		|| !job.output.mod.version.empty()
+		|| !job.output.mod.contact.empty())
+	{
+		Value mod;
+		mod.set_object();
+		if(!job.output.mod.id.empty())
+			mod.obj()["id"] = stringValue(job.output.mod.id);
+		if(!job.output.mod.name.empty())
+			mod.obj()["name"] = stringValue(job.output.mod.name);
+		if(!job.output.mod.description.empty())
+			mod.obj()["description"] = stringValue(job.output.mod.description);
+		if(!job.output.mod.author.empty())
+			mod.obj()["author"] = stringValue(job.output.mod.author);
+		if(!job.output.mod.version.empty())
+			mod.obj()["version"] = stringValue(job.output.mod.version);
+		if(!job.output.mod.contact.empty())
+			mod.obj()["contact"] = stringValue(job.output.mod.contact);
+		output.obj()["mod"] = std::move(mod);
+	}
+	object["output"] = std::move(output);
+
+	Value generation;
+	generation.set_object();
+	generation.obj()["scales"] = scaleArray(job.generation.scales);
+	Value pipeline;
+	pipeline.set_object();
+	pipeline.obj()["upscale"] = stringValue(
+		upscaleName(job.generation.pipeline.upscale)
+	);
+	pipeline.obj()["reconstruct"] = stringValue(
+		reconstructName(job.generation.pipeline.reconstruct)
+	);
+	pipeline.obj()["downscale"] = stringValue(
+		downscaleName(job.generation.pipeline.downscale)
+	);
+	generation.obj()["pipeline"] = std::move(pipeline);
+	Value realesrgan;
+	realesrgan.set_object();
+	if(!job.generation.realesrgan.executable.empty())
+		realesrgan.obj()["executable"] = stringValue(job.generation.realesrgan.executable);
+	if(!job.generation.realesrgan.modelDirectory.empty())
+	{
+		realesrgan.obj()["modelDirectory"] = stringValue(
+			job.generation.realesrgan.modelDirectory
+		);
+	}
+	realesrgan.obj()["model"] = stringValue(job.generation.realesrgan.model);
+	realesrgan.obj()["gpuDevice"] = integerValue(job.generation.realesrgan.gpuDevice);
+	realesrgan.obj()["tileSize"] = integerValue(job.generation.realesrgan.tileSize);
+	realesrgan.obj()["tta"] = booleanValue(job.generation.realesrgan.tta);
+	generation.obj()["realesrgan"] = std::move(realesrgan);
+	Value quantization;
+	quantization.set_object();
+	quantization.obj()["mode"] = stringValue(
+		quantizationName(job.generation.quantization.mode)
+	);
+	quantization.obj()["bits"] = integerValue(job.generation.quantization.bits);
+	generation.obj()["quantization"] = std::move(quantization);
+	Value animations;
+	animations.set_object();
+	animations.obj()["enabled"] = booleanValue(job.generation.animations.enabled);
+	animations.obj()["writeLayouts"] = booleanValue(
+		job.generation.animations.writeLayouts
+	);
+	generation.obj()["animations"] = std::move(animations);
+	generation.obj()["unsupportedPolicy"] = stringValue(
+		unsupportedPolicyName(job.generation.unsupportedPolicy)
+	);
+	object["generation"] = std::move(generation);
+
+	Value execution;
+	execution.set_object();
+	execution.obj()["multithreaded"] = booleanValue(job.execution.multithreaded);
+	execution.obj()["maxInferenceWorkers"] = integerValue(
+		job.execution.maxInferenceWorkers
+	);
+	execution.obj()["maxCpuWorkers"] = integerValue(job.execution.maxCpuWorkers);
+	execution.obj()["cacheMode"] = stringValue(
+		cacheModeName(job.execution.cacheMode)
+	);
+	execution.obj()["continueOnError"] = booleanValue(
+		job.execution.continueOnError
+	);
+	if(!job.execution.cancelFile.empty())
+		execution.obj()["cancelFile"] = stringValue(job.execution.cancelFile);
+	object["execution"] = std::move(execution);
+
+	return discord::json::stringify(root);
+}
+
+void saveGenerationJob(
+	const std::filesystem::path & manifestPath,
+	const GenerationJob & job
+)
+{
+	std::filesystem::create_directories(manifestPath.parent_path());
+	std::ofstream output(manifestPath, std::ios::binary | std::ios::trunc);
+	if(!output)
+		throw std::runtime_error("Failed to open manifest for writing.");
+	const std::string json = encodeGenerationJob(job);
+	output.write(json.data(), static_cast<std::streamsize>(json.size()));
+	output.close();
+	if(!output)
+		throw std::runtime_error("Failed to write manifest.");
+}
+}

@@ -1,0 +1,719 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vcmi.eu/schemas/highres-generator-manifest-v1.json",
+  "title": "VCMI High-Resolution Generator Manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "manifestVersion",
+    "groups",
+    "output",
+    "generation"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "manifestVersion": {
+      "const": 1
+    },
+    "job": {
+      "$ref": "#/$defs/job"
+    },
+    "requiredCapabilities": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "groups": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/group"
+      }
+    },
+    "mappings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/mapping"
+      }
+    },
+    "selection": {
+      "$ref": "#/$defs/selection"
+    },
+    "output": {
+      "$ref": "#/$defs/output"
+    },
+    "generation": {
+      "$ref": "#/$defs/generation"
+    },
+    "execution": {
+      "$ref": "#/$defs/execution"
+    },
+    "reporting": {
+      "$ref": "#/$defs/reporting"
+    }
+  },
+  "$defs": {
+    "algorithm": {
+      "enum": [
+        "realesrgan",
+        "diffbir",
+        "diffbir-stable",
+        "xbrz",
+        "skip"
+      ]
+    },
+    "scale": {
+      "enum": [
+        2,
+        3,
+        4
+      ]
+    },
+    "scales": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/scale"
+      }
+    },
+    "job": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      }
+    },
+    "pack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "format"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "format": {
+          "enum": [
+            "zip"
+          ]
+        },
+        "deterministic": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "files"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pack": {
+          "$ref": "#/$defs/pack"
+        },
+        "outputDirectory": {
+          "type": "string",
+          "minLength": 1
+        },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/input"
+          }
+        }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "path"
+          ]
+        },
+        {
+          "required": [
+            "archive",
+            "entry"
+          ]
+        }
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "archive": {
+          "type": "string",
+          "minLength": 1
+        },
+        "entry": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mode": {
+          "enum": [
+            "auto",
+            "file",
+            "directory"
+          ]
+        },
+        "type": {
+          "enum": [
+            "auto",
+            "image",
+            "animation"
+          ]
+        },
+        "recursive": {
+          "type": "boolean"
+        },
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "output": {
+          "type": "string",
+          "minLength": 1
+        },
+        "category": {
+          "type": "string"
+        },
+        "algorithm": {
+          "$ref": "#/$defs/algorithm"
+        },
+        "scales": {
+          "$ref": "#/$defs/scales"
+        },
+        "skip": {
+          "type": "boolean"
+        }
+      }
+    },
+    "mapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "source",
+        "target"
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "replaceResource",
+            "replaceFrame",
+            "createFrame",
+            "composeFrame",
+            "alias"
+          ]
+        },
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "group",
+            "file"
+          ],
+          "properties": {
+            "group": {
+              "type": "string",
+              "minLength": 1
+            },
+            "file": {
+              "type": "string",
+              "minLength": 1
+            },
+            "groupIndex": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "frameIndex": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "target": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "resourceId"
+          ],
+          "properties": {
+            "group": {
+              "type": "string"
+            },
+            "file": {
+              "type": "string"
+            },
+            "resourceId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "kind": {
+              "enum": [
+                "image",
+                "animation"
+              ]
+            },
+            "groupIndex": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "frameIndex": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "canvas": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "width",
+                "height"
+              ],
+              "properties": {
+                "width": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "left": {
+                  "type": "integer"
+                },
+                "top": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "scales": {
+          "$ref": "#/$defs/scales"
+        },
+        "processing": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "algorithm": {
+              "$ref": "#/$defs/algorithm"
+            },
+            "operations": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "additionalProperties": true
+              }
+            },
+            "metadata": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
+        }
+      }
+    },
+    "selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "includeResources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "excludeResources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "mod": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "contact": {
+          "type": "string"
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "directory"
+      ],
+      "properties": {
+        "directory": {
+          "type": "string",
+          "minLength": 1
+        },
+        "contentDirectory": {
+          "type": "string",
+          "minLength": 1
+        },
+        "format": {
+          "enum": [
+            "png"
+          ],
+          "default": "png"
+        },
+        "resume": {
+          "type": "boolean"
+        },
+        "overwrite": {
+          "type": "boolean"
+        },
+        "cacheDirectory": {
+          "type": "string",
+          "minLength": 1
+        },
+        "workDirectory": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mod": {
+          "$ref": "#/$defs/mod"
+        }
+      }
+    },
+    "realesrgan": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "executable": {
+          "type": "string"
+        },
+        "modelDirectory": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "gpuDevice": {
+          "type": "integer",
+          "minimum": -1
+        },
+        "tileSize": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tta": {
+          "type": "boolean"
+        }
+      }
+    },
+    "diffbir": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pythonExecutable": {
+          "type": "string"
+        },
+        "backendPath": {
+          "type": "string"
+        },
+        "inferenceScript": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "sampler": {
+          "type": "string"
+        },
+        "steps": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cfgScale": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "precision": {
+          "enum": [
+            "fp16",
+            "fp32"
+          ]
+        },
+        "device": {
+          "type": "string"
+        },
+        "positivePrompt": {
+          "type": "string"
+        },
+        "negativePrompt": {
+          "type": "string"
+        }
+      }
+    },
+    "xbrz": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scale": {
+          "$ref": "#/$defs/scale"
+        }
+      }
+    },
+    "faceRestoration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "device": {
+          "enum": [
+            "auto",
+            "cpu",
+            "gpu"
+          ]
+        },
+        "modelPath": {
+          "type": "string"
+        }
+      }
+    },
+    "quantization": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "source",
+            "fixed",
+            "none"
+          ]
+        },
+        "bits": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        }
+      }
+    },
+    "animations": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "writeLayouts": {
+          "type": "boolean"
+        }
+      }
+    },
+    "pipeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "upscale": {
+          "enum": [
+            "realesrgan",
+            "none"
+          ]
+        },
+        "reconstruct": {
+          "enum": [
+            "none",
+            "diffbir",
+            "diffbir-stable"
+          ]
+        },
+        "downscale": {
+          "enum": [
+            "area"
+          ]
+        }
+      }
+    },
+    "generation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scales"
+      ],
+      "properties": {
+        "scales": {
+          "$ref": "#/$defs/scales"
+        },
+        "pipeline": {
+          "$ref": "#/$defs/pipeline"
+        },
+        "realesrgan": {
+          "$ref": "#/$defs/realesrgan"
+        },
+        "quantization": {
+          "$ref": "#/$defs/quantization"
+        },
+        "animations": {
+          "$ref": "#/$defs/animations"
+        },
+        "unsupportedPolicy": {
+          "enum": [
+            "reject",
+            "warn",
+            "ignore"
+          ]
+        }
+      }
+    },
+    "batching": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxItems": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxWaitMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxConcurrentGroups": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxPendingItems": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "multithreaded": {
+          "type": "boolean"
+        },
+        "maxInferenceWorkers": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxCpuWorkers": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "batching": {
+          "$ref": "#/$defs/batching"
+        },
+        "cacheMode": {
+          "enum": [
+            "reuse",
+            "refresh",
+            "disabled"
+          ]
+        },
+        "continueOnError": {
+          "type": "boolean"
+        },
+        "cancelFile": {
+          "type": "string"
+        }
+      }
+    },
+    "reporting": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "textLog": {
+          "type": "string"
+        },
+        "timingCsv": {
+          "type": "string"
+        },
+        "progress": {
+          "enum": [
+            "text",
+            "jsonl",
+            "none"
+          ]
+        }
+      }
+    }
+  }
+}

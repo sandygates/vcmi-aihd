@@ -1,0 +1,892 @@
+/*
+ * Manifest.cpp, part of VCMI engine
+ *
+ * Authors: listed in file AUTHORS in main folder
+ *
+ * License: GNU General Public License v2.0 or later
+ * Full text of license available in license.txt file, in main folder
+ *
+ */
+#include "Manifest.h"
+
+#include "PathUtils.h"
+#include "json.hpp"
+
+#include <algorithm>
+#include <fstream>
+#include <map>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+
+namespace
+{
+using discord::json::Value;
+
+[[noreturn]] void fail(const std::string & context, const std::string & message)
+{
+	throw std::invalid_argument(context + ": " + message);
+}
+
+const Value & requireObject(const Value & value, const std::string & context)
+{
+	if(!value.is_object())
+		fail(context, "expected an object.");
+	return value;
+}
+
+const Value & requireArray(const Value & value, const std::string & context)
+{
+	if(!value.is_array())
+		fail(context, "expected an array.");
+	return value;
+}
+
+const Value & requireString(const Value & value, const std::string & context)
+{
+	if(!value.is_string())
+		fail(context, "expected a string.");
+	return value;
+}
+
+const Value & requireBoolean(const Value & value, const std::string & context)
+{
+	if(!value.is_bool())
+		fail(context, "expected a boolean.");
+	return value;
+}
+
+int64_t requireInteger(const Value & value, const std::string & context)
+{
+	if(!value.is_integer())
+		fail(context, "expected an integer.");
+	return value.num();
+}
+
+std::string getString(const Value & object, const char * key)
+{
+	const Value * value = object.get(key);
+	if(value == nullptr)
+		return {};
+	return requireString(*value, key).str();
+}
+
+std::string requireNonEmptyString(const Value & object, const char * key, const std::string & context)
+{
+	const Value * value = object.get(key);
+	if(value == nullptr)
+		fail(context, std::string("missing required field '") + key + "'.");
+	const std::string result = requireString(*value, std::string(context) + "." + key).str();
+	if(result.empty())
+		fail(context, std::string("field '") + key + "' must not be empty.");
+	return result;
+}
+
+bool getBoolean(const Value & object, const char * key, bool defaultValue)
+{
+	const Value * value = object.get(key);
+	if(value == nullptr)
+		return defaultValue;
+	return requireBoolean(*value, key).bval();
+}
+
+int64_t getInteger(const Value & object, const char * key, int64_t defaultValue, int64_t minimum)
+{
+	const Value * value = object.get(key);
+	if(value == nullptr)
+		return defaultValue;
+	const int64_t result = requireInteger(*value, key);
+	if(result < minimum)
+		fail(key, "value is below the minimum.");
+	return result;
+}
+
+std::vector<std::string> getStringArray(const Value & object, const char * key)
+{
+	std::vector<std::string> result;
+	const Value * value = object.get(key);
+	if(value == nullptr)
+		return result;
+	for(const Value & item : requireArray(*value, key).arr())
+		result.push_back(requireString(item, key).str());
+	return result;
+}
+
+void ensureAllowedKeys(
+	const Value & object,
+	const std::set<std::string> & allowed,
+	const std::string & context
+)
+{
+	for(const auto & [key, value] : object.obj())
+	{
+		(void)value;
+		if(!allowed.contains(key))
+			fail(context, "unknown field '" + key + "'.");
+	}
+}
+
+std::vector<int> parseScales(const Value & value, const std::string & context)
+{
+	std::vector<int> result;
+	for(const Value & item : requireArray(value, context).arr())
+	{
+		const int64_t scale = requireInteger(item, context);
+		if(scale < 2 || scale > 4)
+			fail(context, "scale must be 2, 3, or 4.");
+		result.push_back(static_cast<int>(scale));
+	}
+	std::sort(result.begin(), result.end());
+	if(std::adjacent_find(result.begin(), result.end()) != result.end())
+		fail(context, "scales must be unique.");
+	return result;
+}
+
+HighResMvp::ManifestInputMode parseInputMode(const std::string & value)
+{
+	if(value == "auto")
+		return HighResMvp::ManifestInputMode::AUTO;
+	if(value == "file")
+		return HighResMvp::ManifestInputMode::FILE;
+	if(value == "directory")
+		return HighResMvp::ManifestInputMode::DIRECTORY;
+	fail("input.mode", "unknown value '" + value + "'.");
+}
+
+HighResMvp::ManifestInputType parseInputType(const std::string & value)
+{
+	if(value == "auto")
+		return HighResMvp::ManifestInputType::AUTO;
+	if(value == "image")
+		return HighResMvp::ManifestInputType::IMAGE;
+	if(value == "animation")
+		return HighResMvp::ManifestInputType::ANIMATION;
+	fail("input.type", "unknown value '" + value + "'.");
+}
+
+HighResMvp::OutputFormat parseOutputFormat(const std::string & value)
+{
+	if(value == "png")
+		return HighResMvp::OutputFormat::PNG;
+	fail("output.format", "unknown value '" + value + "'.");
+}
+
+HighResMvp::ArchiveFormat parseArchiveFormat(const std::string & value)
+{
+	if(value == "zip")
+		return HighResMvp::ArchiveFormat::ZIP;
+	fail("pack.format", "unknown value '" + value + "'.");
+}
+
+HighResMvp::UpscaleMethod parseUpscaleMethod(const std::string & value)
+{
+	if(value == "realesrgan")
+		return HighResMvp::UpscaleMethod::REALESRGAN;
+	if(value == "xbrz")
+		return HighResMvp::UpscaleMethod::XBRZ;
+	if(value == "none")
+		return HighResMvp::UpscaleMethod::NONE;
+	fail("generation.pipeline.upscale", "unknown value '" + value + "'.");
+}
+
+HighResMvp::ReconstructMethod parseReconstructMethod(const std::string & value)
+{
+	if(value == "none")
+		return HighResMvp::ReconstructMethod::NONE;
+	if(value == "diffbir")
+		return HighResMvp::ReconstructMethod::DIFFBIR;
+	if(value == "diffbir-stable")
+		return HighResMvp::ReconstructMethod::DIFFBIR_STABLE;
+	fail("generation.pipeline.reconstruct", "unknown value '" + value + "'.");
+}
+
+HighResMvp::DownscaleMethod parseDownscaleMethod(const std::string & value)
+{
+	if(value == "area")
+		return HighResMvp::DownscaleMethod::AREA;
+	fail("generation.pipeline.downscale", "unknown value '" + value + "'.");
+}
+
+HighResMvp::InputAlgorithm parseInputAlgorithm(const std::string & value)
+{
+	if(value.empty() || value == "inherit")
+		return HighResMvp::InputAlgorithm::INHERIT;
+	if(value == "realesrgan")
+		return HighResMvp::InputAlgorithm::REALESRGAN;
+	if(value == "xbrz")
+		return HighResMvp::InputAlgorithm::XBRZ;
+	if(value == "skip")
+		return HighResMvp::InputAlgorithm::SKIP;
+	fail("input.algorithm", "unknown value '" + value + "'.");
+}
+
+HighResMvp::QuantizationMode parseQuantizationMode(const std::string & value)
+{
+	if(value == "source")
+		return HighResMvp::QuantizationMode::SOURCE;
+	if(value == "fixed")
+		return HighResMvp::QuantizationMode::FIXED;
+	if(value == "none")
+		return HighResMvp::QuantizationMode::NONE;
+	fail("generation.quantization.mode", "unknown value '" + value + "'.");
+}
+
+HighResMvp::UnsupportedPolicy parseUnsupportedPolicy(const std::string & value)
+{
+	if(value == "reject")
+		return HighResMvp::UnsupportedPolicy::REJECT;
+	if(value == "warn")
+		return HighResMvp::UnsupportedPolicy::WARN;
+	if(value == "ignore")
+		return HighResMvp::UnsupportedPolicy::IGNORE_UNSUPPORTED;
+	fail("generation.unsupportedPolicy", "unknown value '" + value + "'.");
+}
+
+HighResMvp::CacheMode parseCacheMode(const std::string & value)
+{
+	if(value == "reuse")
+		return HighResMvp::CacheMode::REUSE;
+	if(value == "refresh")
+		return HighResMvp::CacheMode::REFRESH;
+	if(value == "disabled")
+		return HighResMvp::CacheMode::DISABLED;
+	fail("execution.cacheMode", "unknown value '" + value + "'.");
+}
+
+HighResMvp::ManifestInput parseInput(const Value & value, size_t index)
+{
+	const std::string context = "groups[].files[" + std::to_string(index) + "]";
+	ensureAllowedKeys(
+		requireObject(value, context),
+		{
+			"id",
+			"path",
+			"archive",
+			"entry",
+			"mode",
+			"type",
+			"recursive",
+			"include",
+			"exclude",
+			"output",
+			"category",
+			"algorithm",
+			"scales",
+			"skip",
+		},
+		context
+	);
+
+	HighResMvp::ManifestInput result;
+	result.id = requireNonEmptyString(value, "id", context);
+	result.path = getString(value, "path");
+	result.archive = getString(value, "archive");
+	result.entry = getString(value, "entry");
+	result.mode = parseInputMode(getString(value, "mode").empty() ? "auto" : getString(value, "mode"));
+	result.type = parseInputType(getString(value, "type").empty() ? "auto" : getString(value, "type"));
+	result.recursive = getBoolean(value, "recursive", false);
+	result.include = getStringArray(value, "include");
+	result.exclude = getStringArray(value, "exclude");
+	result.output = getString(value, "output");
+	result.category = getString(value, "category");
+	result.algorithm = parseInputAlgorithm(getString(value, "algorithm"));
+	result.skip = getBoolean(value, "skip", false);
+	if(const Value * scales = value.get("scales"))
+		result.scales = parseScales(*scales, context + ".scales");
+	return result;
+}
+
+HighResMvp::ManifestGroup parseGroup(const Value & value, size_t index)
+{
+	const std::string context = "groups[" + std::to_string(index) + "]";
+	ensureAllowedKeys(
+		requireObject(value, context),
+		{"id", "pack", "outputDirectory", "files"},
+		context
+	);
+
+	HighResMvp::ManifestGroup result;
+	result.id = requireNonEmptyString(value, "id", context);
+	result.outputDirectory = getString(value, "outputDirectory");
+	if(const Value * pack = value.get("pack"))
+	{
+		const std::string packContext = context + ".pack";
+		ensureAllowedKeys(
+			requireObject(*pack, packContext),
+			{"path", "format", "deterministic"},
+			packContext
+		);
+		HighResMvp::ManifestPack parsedPack;
+		parsedPack.path = requireNonEmptyString(*pack, "path", packContext);
+		const std::string format = getString(*pack, "format");
+		parsedPack.format = parseArchiveFormat(format.empty() ? "zip" : format);
+		parsedPack.deterministic = getBoolean(*pack, "deterministic", true);
+		result.pack = std::move(parsedPack);
+	}
+
+	const Value * files = value.get("files");
+	if(files == nullptr)
+		fail(context, "missing required field 'files'.");
+	for(const Value & file : requireArray(*files, context + ".files").arr())
+		result.files.push_back(parseInput(file, result.files.size()));
+	return result;
+}
+
+HighResMvp::ManifestMappingSource parseMappingSource(const Value & value)
+{
+	ensureAllowedKeys(
+		requireObject(value, "mapping.source"),
+		{"group", "file", "groupIndex", "frameIndex"},
+		"mapping.source"
+	);
+	HighResMvp::ManifestMappingSource result;
+	result.group = requireNonEmptyString(value, "group", "mapping.source");
+	result.file = requireNonEmptyString(value, "file", "mapping.source");
+	if(value.get("groupIndex") != nullptr)
+		result.groupIndex = static_cast<size_t>(
+			getInteger(value, "groupIndex", 0, 0)
+		);
+	if(value.get("frameIndex") != nullptr)
+		result.frameIndex = static_cast<size_t>(
+			getInteger(value, "frameIndex", 0, 0)
+		);
+	return result;
+}
+
+HighResMvp::ManifestMappingTarget parseMappingTarget(const Value & value)
+{
+	ensureAllowedKeys(
+		requireObject(value, "mapping.target"),
+		{
+			"group",
+			"file",
+			"resourceId",
+			"kind",
+			"groupIndex",
+			"frameIndex",
+			"canvas",
+		},
+		"mapping.target"
+	);
+	HighResMvp::ManifestMappingTarget result;
+	result.group = getString(value, "group");
+	result.file = getString(value, "file");
+	result.resourceId = requireNonEmptyString(value, "resourceId", "mapping.target");
+	result.kind = getString(value, "kind");
+	if(value.get("groupIndex") != nullptr)
+		result.groupIndex = static_cast<size_t>(
+			getInteger(value, "groupIndex", 0, 0)
+		);
+	if(value.get("frameIndex") != nullptr)
+		result.frameIndex = static_cast<size_t>(
+			getInteger(value, "frameIndex", 0, 0)
+		);
+	if(const Value * canvas = value.get("canvas"))
+	{
+		ensureAllowedKeys(
+			requireObject(*canvas, "mapping.target.canvas"),
+			{"width", "height", "left", "top"},
+			"mapping.target.canvas"
+		);
+		HighResMvp::ManifestCanvas parsedCanvas;
+		parsedCanvas.width = static_cast<uint32_t>(
+			getInteger(*canvas, "width", 1, 1)
+		);
+		parsedCanvas.height = static_cast<uint32_t>(
+			getInteger(*canvas, "height", 1, 1)
+		);
+		parsedCanvas.left = static_cast<int>(
+			getInteger(*canvas, "left", 0, -2147483647LL)
+		);
+		parsedCanvas.top = static_cast<int>(
+			getInteger(*canvas, "top", 0, -2147483647LL)
+		);
+		result.canvas = parsedCanvas;
+	}
+	return result;
+}
+
+HighResMvp::ManifestMapping parseMapping(const Value & value, size_t index)
+{
+	const std::string context = "mappings[" + std::to_string(index) + "]";
+	ensureAllowedKeys(
+		requireObject(value, context),
+		{"action", "source", "target", "scales", "processing"},
+		context
+	);
+	HighResMvp::ManifestMapping result;
+	result.action = requireNonEmptyString(value, "action", context);
+	const Value * source = value.get("source");
+	const Value * target = value.get("target");
+	if(source == nullptr || target == nullptr)
+		fail(context, "source and target are required.");
+	result.source = parseMappingSource(*source);
+	result.target = parseMappingTarget(*target);
+	if(const Value * scales = value.get("scales"))
+		result.scales = parseScales(*scales, context + ".scales");
+	if(const Value * processing = value.get("processing"))
+	{
+		ensureAllowedKeys(
+			requireObject(*processing, context + ".processing"),
+			{"algorithm", "operations", "metadata"},
+			context + ".processing"
+		);
+		result.processing.algorithm = getString(*processing, "algorithm");
+		if(const Value * operations = processing->get("operations"))
+		{
+			for(const Value & operation : requireArray(*operations, context + ".processing.operations").arr())
+			{
+				const Value & object = requireObject(
+					operation,
+					context + ".processing.operations[]"
+				);
+				result.processing.operationTypes.push_back(
+					requireNonEmptyString(
+						object,
+						"type",
+						context + ".processing.operations[]"
+					)
+				);
+			}
+		}
+		if(const Value * metadata = processing->get("metadata"))
+			requireObject(*metadata, context + ".processing.metadata");
+	}
+	return result;
+}
+}
+
+namespace HighResMvp
+{
+GenerationJob parseManifest(std::string_view json, const std::filesystem::path & path)
+{
+	Value root;
+	if(!discord::json::parse(json, root))
+		fail("manifest", "invalid JSON.");
+	ensureAllowedKeys(
+		requireObject(root, "manifest"),
+		{
+			"$schema",
+			"manifestVersion",
+			"job",
+			"requiredCapabilities",
+			"groups",
+			"mappings",
+			"selection",
+			"output",
+			"generation",
+			"execution",
+			"reporting",
+		},
+		"manifest"
+	);
+
+	GenerationJob result;
+	result.manifestPath = std::filesystem::absolute(path).lexically_normal();
+	result.baseDirectory = result.manifestPath.parent_path();
+	const Value * version = root.get("manifestVersion");
+	if(version == nullptr)
+		fail("manifest", "missing required field 'manifestVersion'.");
+	result.manifestVersion = static_cast<int>(
+		requireInteger(*version, "manifestVersion")
+	);
+
+	if(const Value * job = root.get("job"))
+	{
+		ensureAllowedKeys(
+			requireObject(*job, "job"),
+			{"id", "name", "description"},
+			"job"
+		);
+		result.jobId = getString(*job, "id");
+		result.jobName = getString(*job, "name");
+		result.jobDescription = getString(*job, "description");
+	}
+	result.requiredCapabilities = getStringArray(root, "requiredCapabilities");
+
+	const Value * groups = root.get("groups");
+	if(groups == nullptr)
+		fail("manifest", "missing required field 'groups'.");
+	for(const Value & group : requireArray(*groups, "groups").arr())
+		result.groups.push_back(parseGroup(group, result.groups.size()));
+
+	if(const Value * mappings = root.get("mappings"))
+	{
+		for(const Value & mapping : requireArray(*mappings, "mappings").arr())
+			result.mappings.push_back(parseMapping(mapping, result.mappings.size()));
+	}
+
+	if(const Value * selection = root.get("selection"))
+	{
+		ensureAllowedKeys(
+			requireObject(*selection, "selection"),
+			{"categories", "includeResources", "excludeResources"},
+			"selection"
+		);
+		result.selection.categories = getStringArray(*selection, "categories");
+		result.selection.includeResources = getStringArray(*selection, "includeResources");
+		result.selection.excludeResources = getStringArray(*selection, "excludeResources");
+	}
+
+	const Value * output = root.get("output");
+	if(output == nullptr)
+		fail("manifest", "missing required field 'output'.");
+	ensureAllowedKeys(
+		requireObject(*output, "output"),
+		{
+			"directory",
+			"contentDirectory",
+			"format",
+			"resume",
+			"overwrite",
+			"cacheDirectory",
+			"workDirectory",
+			"mod",
+		},
+		"output"
+	);
+	result.output.directory = requireNonEmptyString(*output, "directory", "output");
+	result.output.contentDirectory = getString(*output, "contentDirectory");
+	if(result.output.contentDirectory.empty())
+		result.output.contentDirectory = "content";
+	const std::string outputFormat = getString(*output, "format");
+	result.output.format = parseOutputFormat(
+		outputFormat.empty() ? "png" : outputFormat
+	);
+	result.output.resume = getBoolean(*output, "resume", true);
+	result.output.overwrite = getBoolean(*output, "overwrite", false);
+	result.output.cacheDirectory = getString(*output, "cacheDirectory");
+	result.output.workDirectory = getString(*output, "workDirectory");
+	if(const Value * mod = output->get("mod"))
+	{
+		ensureAllowedKeys(
+			requireObject(*mod, "output.mod"),
+			{"id", "name", "description", "author", "version", "contact"},
+			"output.mod"
+		);
+		result.output.mod.id = getString(*mod, "id");
+		result.output.mod.name = getString(*mod, "name");
+		result.output.mod.description = getString(*mod, "description");
+		result.output.mod.author = getString(*mod, "author");
+		result.output.mod.version = getString(*mod, "version");
+		result.output.mod.contact = getString(*mod, "contact");
+	}
+
+	const Value * generation = root.get("generation");
+	if(generation == nullptr)
+		fail("manifest", "missing required field 'generation'.");
+	ensureAllowedKeys(
+		requireObject(*generation, "generation"),
+		{
+			"scales",
+			"pipeline",
+			"realesrgan",
+			"quantization",
+			"animations",
+			"unsupportedPolicy",
+		},
+		"generation"
+	);
+	const Value * scales = generation->get("scales");
+	if(scales == nullptr)
+		fail("generation", "missing required field 'scales'.");
+	result.generation.scales = parseScales(*scales, "generation.scales");
+	if(const Value * pipeline = generation->get("pipeline"))
+	{
+		ensureAllowedKeys(
+			requireObject(*pipeline, "generation.pipeline"),
+			{"upscale", "reconstruct", "downscale"},
+			"generation.pipeline"
+		);
+		const std::string upscale = getString(*pipeline, "upscale");
+		const std::string reconstruct = getString(*pipeline, "reconstruct");
+		const std::string downscale = getString(*pipeline, "downscale");
+		result.generation.pipeline.upscale =
+			parseUpscaleMethod(upscale.empty() ? "realesrgan" : upscale);
+		result.generation.pipeline.reconstruct =
+			parseReconstructMethod(reconstruct.empty() ? "none" : reconstruct);
+		result.generation.pipeline.downscale =
+			parseDownscaleMethod(downscale.empty() ? "area" : downscale);
+	}
+	if(const Value * realesrgan = generation->get("realesrgan"))
+	{
+		ensureAllowedKeys(
+			requireObject(*realesrgan, "generation.realesrgan"),
+			{"executable", "modelDirectory", "model", "gpuDevice", "tileSize", "tta"},
+			"generation.realesrgan"
+		);
+		result.generation.realesrgan.executable = getString(*realesrgan, "executable");
+		result.generation.realesrgan.modelDirectory = getString(*realesrgan, "modelDirectory");
+		result.generation.realesrgan.model =
+			getString(*realesrgan, "model").empty()
+			? "realesrgan-x4plus"
+			: getString(*realesrgan, "model");
+		result.generation.realesrgan.gpuDevice = static_cast<int>(
+			getInteger(*realesrgan, "gpuDevice", -1, -1)
+		);
+		result.generation.realesrgan.tileSize = static_cast<int>(
+			getInteger(*realesrgan, "tileSize", 0, 0)
+		);
+		result.generation.realesrgan.tta = getBoolean(*realesrgan, "tta", false);
+	}
+	if(const Value * quantization = generation->get("quantization"))
+	{
+		ensureAllowedKeys(
+			requireObject(*quantization, "generation.quantization"),
+			{"mode", "bits"},
+			"generation.quantization"
+		);
+		const std::string mode = getString(*quantization, "mode");
+		result.generation.quantization.mode =
+			parseQuantizationMode(mode.empty() ? "source" : mode);
+		result.generation.quantization.bits = static_cast<int>(
+			getInteger(*quantization, "bits", 8, 1)
+		);
+		if(result.generation.quantization.bits > 8)
+			fail("generation.quantization.bits", "bits must be between 1 and 8.");
+	}
+	if(const Value * animations = generation->get("animations"))
+	{
+		ensureAllowedKeys(
+			requireObject(*animations, "generation.animations"),
+			{"enabled", "writeLayouts"},
+			"generation.animations"
+		);
+		result.generation.animations.enabled = getBoolean(*animations, "enabled", true);
+		result.generation.animations.writeLayouts =
+			getBoolean(*animations, "writeLayouts", true);
+	}
+	{
+		const std::string policy = getString(*generation, "unsupportedPolicy");
+		result.generation.unsupportedPolicy =
+			parseUnsupportedPolicy(policy.empty() ? "reject" : policy);
+	}
+
+	if(const Value * execution = root.get("execution"))
+	{
+		ensureAllowedKeys(
+			requireObject(*execution, "execution"),
+			{
+				"multithreaded",
+				"maxInferenceWorkers",
+				"maxCpuWorkers",
+				"batching",
+				"cacheMode",
+				"continueOnError",
+				"cancelFile",
+			},
+			"execution"
+		);
+		result.execution.multithreaded = getBoolean(*execution, "multithreaded", false);
+		result.execution.maxInferenceWorkers = static_cast<int>(
+			getInteger(*execution, "maxInferenceWorkers", 1, 1)
+		);
+		result.execution.maxCpuWorkers = static_cast<int>(
+			getInteger(*execution, "maxCpuWorkers", 1, 1)
+		);
+		const std::string cacheMode = getString(*execution, "cacheMode");
+		result.execution.cacheMode =
+			parseCacheMode(cacheMode.empty() ? "reuse" : cacheMode);
+		result.execution.continueOnError =
+			getBoolean(*execution, "continueOnError", false);
+		result.execution.cancelFile = getString(*execution, "cancelFile");
+		if(const Value * batching = execution->get("batching"))
+		{
+			ensureAllowedKeys(
+				requireObject(*batching, "execution.batching"),
+				{
+					"maxItems",
+					"maxWaitMs",
+					"maxConcurrentGroups",
+					"maxPendingItems",
+				},
+				"execution.batching"
+			);
+		}
+	}
+
+	if(const Value * reporting = root.get("reporting"))
+	{
+		ensureAllowedKeys(
+			requireObject(*reporting, "reporting"),
+			{"textLog", "timingCsv", "progress"},
+			"reporting"
+		);
+	}
+
+	validateManifest(result);
+	return result;
+}
+
+GenerationJob loadManifest(const std::filesystem::path & path)
+{
+	std::ifstream input(path, std::ios::binary);
+	if(!input)
+		throw std::invalid_argument("Failed to open manifest: " + path.string());
+	std::ostringstream contents;
+	contents << input.rdbuf();
+	if(!input.good() && !input.eof())
+		throw std::invalid_argument("Failed to read manifest: " + path.string());
+	std::string json = contents.str();
+	if(json.size() >= 3
+		&& static_cast<unsigned char>(json[0]) == 0xef
+		&& static_cast<unsigned char>(json[1]) == 0xbb
+		&& static_cast<unsigned char>(json[2]) == 0xbf)
+	{
+		json.erase(0, 3);
+	}
+	return parseManifest(json, path);
+}
+
+std::filesystem::path resolveManifestPath(
+	const GenerationJob & manifest,
+	const std::string & value
+)
+{
+	const std::filesystem::path relative = pathFromUtf8(value);
+	if(relative.is_absolute())
+		return relative.lexically_normal();
+	return (manifest.baseDirectory / relative).lexically_normal();
+}
+
+std::string resolveManifestRelativePath(
+	const GenerationJob & manifest,
+	const std::string & value
+)
+{
+	return resolveManifestPath(manifest, value).generic_string();
+}
+
+void validateManifest(const GenerationJob & manifest)
+{
+	if(manifest.manifestVersion != 1)
+		fail("manifestVersion", "only version 1 is supported.");
+	if(manifest.groups.empty())
+		fail("groups", "at least one group is required.");
+	if(manifest.generation.scales.empty())
+		fail("generation.scales", "at least one scale is required.");
+	if(manifest.output.format != OutputFormat::PNG)
+		fail("output.format", "only png output is supported.");
+
+	const auto requireRelativePath = [](const std::string & path, const std::string & context)
+	{
+		if(path.empty())
+			return;
+		const std::filesystem::path parsed = pathFromUtf8(path);
+		if(parsed.is_absolute() || parsed.has_root_name() || parsed.has_root_directory())
+			fail(context, "path must be relative.");
+		for(const std::filesystem::path & part : parsed)
+		{
+			if(part == L"..")
+				fail(context, "path must not contain '..'.");
+		}
+	};
+	requireRelativePath(manifest.output.directory, "output.directory");
+	requireRelativePath(manifest.output.contentDirectory, "output.contentDirectory");
+	requireRelativePath(manifest.output.cacheDirectory, "output.cacheDirectory");
+	requireRelativePath(manifest.output.workDirectory, "output.workDirectory");
+
+	static const std::set<std::string> capabilities{
+		"realesrgan",
+		"pcx",
+		"def",
+		"alphaMask",
+		"quantization",
+		"png",
+		"zip",
+		"lod",
+	};
+	for(const std::string & capability : manifest.requiredCapabilities)
+	{
+		if(!capabilities.contains(capability))
+			fail("requiredCapabilities", "unsupported capability '" + capability + "'.");
+	}
+
+	if(manifest.generation.pipeline.downscale != DownscaleMethod::AREA)
+		fail("generation.pipeline.downscale", "only area is supported.");
+
+	std::set<std::string> groupIds;
+	std::set<std::string> fileIds;
+	std::map<std::string, std::set<std::string>> filesByGroup;
+	for(const ManifestGroup & group : manifest.groups)
+	{
+		if(!groupIds.insert(group.id).second)
+			fail("groups", "duplicate group id '" + group.id + "'.");
+		if(group.files.empty())
+			fail("group " + group.id, "at least one file is required.");
+		requireRelativePath(group.outputDirectory, "group.outputDirectory");
+		if(group.pack)
+		{
+			requireRelativePath(group.pack->path, "group.pack.path");
+			if(group.pack->format != ArchiveFormat::ZIP)
+				fail("group.pack.format", "only zip is supported.");
+		}
+
+		for(const ManifestInput & input : group.files)
+		{
+			if(input.id.empty())
+				fail("group " + group.id, "file id must not be empty.");
+			if(!fileIds.insert(input.id).second)
+				fail("groups", "duplicate file id '" + input.id + "'.");
+			filesByGroup[group.id].insert(input.id);
+
+			const bool hasPath = !input.path.empty();
+			const bool hasArchive = !input.archive.empty() || !input.entry.empty();
+			if(hasPath == hasArchive)
+				fail(
+					"group " + group.id + ", file " + input.id,
+					"file must contain either path or archive plus entry."
+				);
+			if(hasArchive && (input.archive.empty() || input.entry.empty()))
+				fail(
+					"group " + group.id + ", file " + input.id,
+					"archive and entry must be provided together."
+				);
+			requireRelativePath(input.path, "input.path");
+			requireRelativePath(input.archive, "input.archive");
+			requireRelativePath(input.output, "input.output");
+			if(hasArchive && input.mode == ManifestInputMode::DIRECTORY)
+				fail("input.mode", "archive inputs must use file mode.");
+			if(input.type == ManifestInputType::AUTO && input.mode == ManifestInputMode::DIRECTORY)
+				fail("input.type", "directory inputs require image or animation type.");
+			for(const int scale : input.scales)
+			{
+				if(scale < 2 || scale > 4)
+					fail("input.scales", "scale must be 2, 3, or 4.");
+			}
+		}
+	}
+
+	static const std::set<std::string> actions{
+		"replaceResource",
+		"replaceFrame",
+		"createFrame",
+		"composeFrame",
+		"alias",
+	};
+	for(const ManifestMapping & mapping : manifest.mappings)
+	{
+		if(!actions.contains(mapping.action))
+			fail("mapping.action", "unknown value '" + mapping.action + "'.");
+		const auto group = filesByGroup.find(mapping.source.group);
+		if(group == filesByGroup.end())
+			fail("mapping.source.group", "unknown group '" + mapping.source.group + "'.");
+		if(!group->second.contains(mapping.source.file))
+			fail("mapping.source.file", "unknown file '" + mapping.source.file + "'.");
+		if(mapping.action == "replaceFrame"
+			&& (!mapping.source.groupIndex || !mapping.source.frameIndex))
+			fail(
+				"mapping.source",
+				"replaceFrame requires groupIndex and frameIndex."
+			);
+	}
+
+	if(manifest.generation.animations.enabled
+		&& manifest.generation.animations.writeLayouts)
+	{
+		return;
+	}
+	if(manifest.generation.animations.writeLayouts)
+		fail("generation.animations", "writeLayouts requires animations to be enabled.");
+}
+}
