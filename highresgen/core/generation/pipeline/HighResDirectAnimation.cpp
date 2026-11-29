@@ -21,16 +21,31 @@ HighResDirect::AnimationPreparationResult HighResModGenerator::prepareDirectAnim
 )
 {
 	const ISimpleResourceLoader * loader = CResourceHandler::get(ModScope::scopeBuiltin());
-	const auto readAnimation = [loader](const ResourcePath & path, QByteArray & data)
+	const auto readAnimation = [loader](const ResourcePath & path, QByteArray & data, QString & readError)
 	{
-		const auto resourceStream = loader->load(path);
-		if(!resourceStream)
+		try
+		{
+			const auto resourceStream = loader->load(path);
+			if(!resourceStream)
+			{
+				readError = QStringLiteral("Resource %1 is unavailable.").arg(QString::fromStdString(path.getName()));
+				return false;
+			}
+			const auto rawData = resourceStream->readAll();
+			if(rawData.second <= 0 || rawData.second > std::numeric_limits<int>::max())
+			{
+				readError = QStringLiteral("Resource %1 has an invalid size.").arg(QString::fromStdString(path.getName()));
+				return false;
+			}
+			data = QByteArray(reinterpret_cast<const char *>(rawData.first.get()), static_cast<int>(rawData.second));
+			return true;
+		}
+		catch(const std::exception & exception)
+		{
+			readError = tr("Failed to read %1: %2")
+							.arg(QString::fromStdString(path.getName()), QString::fromUtf8(exception.what()));
 			return false;
-		const auto rawData = resourceStream->readAll();
-		if(rawData.second <= 0 || rawData.second > std::numeric_limits<int>::max())
-			return false;
-		data = QByteArray(reinterpret_cast<const char *>(rawData.first.get()), static_cast<int>(rawData.second));
-		return true;
+		}
 	};
 
 	ResourcePath mappedSource;
@@ -39,20 +54,28 @@ HighResDirect::AnimationPreparationResult HighResModGenerator::prepareDirectAnim
 	QElapsedTimer sourceReadTimer;
 	sourceReadTimer.start();
 	QByteArray sourceData;
-	bool sourceLoaded = readAnimation(upscaleSource, sourceData);
+	QString sourceDecodeError;
+	bool sourceLoaded = readAnimation(upscaleSource, sourceData, sourceDecodeError);
 
 	std::map<size_t, std::vector<QImage>> sourceFrames;
-	QString sourceDecodeError;
 	QElapsedTimer sourceDecodeTimer;
 	sourceDecodeTimer.start();
-	bool sourceDecoded = sourceLoaded && decodeDefAnimation(sourceData, sourceFrames, sourceDecodeError);
+	if(sourceLoaded && !decodeDefAnimation(sourceData, sourceFrames, sourceDecodeError))
+		sourceLoaded = false;
+	bool sourceDecoded = sourceLoaded && !sourceFrames.empty();
 
 	QByteArray targetData;
 	std::map<size_t, std::vector<QImage>> targetFrames;
 	bool targetDecoded = false;
 	if(mapped)
 	{
-		targetDecoded = readAnimation(resource, targetData) && decodeDefAnimation(targetData, targetFrames, sourceDecodeError);
+		QString targetDecodeError;
+		targetDecoded =
+			readAnimation(resource, targetData, targetDecodeError)
+			&& decodeDefAnimation(targetData, targetFrames, targetDecodeError);
+		if(!sourceDecodeError.isEmpty())
+			targetDecodeError = sourceDecodeError + QStringLiteral("; ") + targetDecodeError;
+		sourceDecodeError = std::move(targetDecodeError);
 	}
 	else
 	{
@@ -169,7 +192,7 @@ HighResDirect::AnimationPreparationResult HighResModGenerator::prepareDirectAnim
 					std::map<size_t, std::vector<QImage>> decodedFlagRemovalMasks;
 					QString decodeError;
 					if(
-						readAnimation(sourceIt->second, frameData)
+						readAnimation(sourceIt->second, frameData, decodeError)
 					&& decodeDefAnimation(
 						frameData,
 						decodedFrames,
@@ -231,7 +254,7 @@ HighResDirect::AnimationPreparationResult HighResModGenerator::prepareDirectAnim
 		QString backgroundError;
 		const bool backgroundDecoded =
 			!config.frames.empty()
-			&& readAnimation(config.background, backgroundData)
+			&& readAnimation(config.background, backgroundData, backgroundError)
 			&& decodeDefAnimation(backgroundData, backgroundFrames, backgroundError);
 		const auto backgroundGroup =
 			backgroundDecoded
@@ -271,7 +294,7 @@ HighResDirect::AnimationPreparationResult HighResModGenerator::prepareDirectAnim
 							std::map<size_t, std::vector<QImage>> decodedFrames;
 							QString sourceError;
 							if(
-								readAnimation(source->animation, battleData)
+								readAnimation(source->animation, battleData, sourceError)
 								&& decodeDefAnimation(battleData, decodedFrames, sourceError)
 							)
 							{
@@ -574,6 +597,23 @@ HighResDirect::AnimationPreparationResult HighResModGenerator::prepareDirectAnim
 		std::swap(sourceMapping[3], sourceMapping[5]);
 	}
 
+	if(!sourceDecoded)
+	{
+		error = tr("Failed to decode animation %1: %2")
+					.arg(QString::fromStdString(upscaleSource.getName()), sourceDecodeError);
+		return AnimationPreparationResult::FAILED_INPUT;
+	}
+	if(sourceOrder.empty())
+	{
+		error = tr("Animation %1 contains no source frames.").arg(QString::fromStdString(upscaleSource.getName()));
+		return AnimationPreparationResult::FAILED_INPUT;
+	}
+	if(targetOrder.empty())
+	{
+		error = tr("Animation %1 contains no target frames.").arg(QString::fromStdString(resource.getName()));
+		return AnimationPreparationResult::FAILED_INPUT;
+	}
+
 	data.upscaleSource = std::move(upscaleSource);
 	data.sourceData = std::move(sourceData);
 	data.targetData = std::move(targetData);
@@ -603,11 +643,5 @@ HighResDirect::AnimationPreparationResult HighResModGenerator::prepareDirectAnim
 	data.adventureHorizontalFlip = adventureHorizontalFlip;
 	data.adventureDirectionIsManual = adventureDirectionIsManual;
 	data.adventureDirectionConfidence = adventureDirectionConfidence;
-	if(!sourceDecoded || sourceOrder.empty() || targetOrder.empty())
-	{
-		error = tr("Failed to decode animation %1: %2")
-					.arg(QString::fromStdString(resource.getName()), data.sourceDecodeError);
-		return AnimationPreparationResult::FAILED_INPUT;
-	}
 	return AnimationPreparationResult::READY;
 }

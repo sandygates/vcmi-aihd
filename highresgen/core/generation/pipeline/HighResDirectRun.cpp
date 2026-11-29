@@ -647,7 +647,11 @@ void HighResModGenerator::runDirectGeneration()
 				|| sourceOrder.empty()
 				|| targetOrder.empty())
 			{
-				logGlobal->warn("HD mod generation: failed to decode %s: %s", upscaleSource.getName(), sourceDecodeError.toStdString());
+				const QString & detailedError =
+					animationPreparation == AnimationPreparationResult::FAILED_INPUT
+						? animationError
+						: sourceDecodeError;
+				logGlobal->warn("HD mod generation: failed to decode %s: %s", upscaleSource.getName(), detailedError.toStdString());
 			}
 			else
 			{
