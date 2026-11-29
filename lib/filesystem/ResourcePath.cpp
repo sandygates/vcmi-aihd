@@ -108,7 +108,6 @@ EResType EResTypeHelper::getTypeFromExtension(std::string extension)
 		{".TUT",   EResType::MAP},
 		{".FNT",   EResType::BMP_FONT},
 		{".TTF",   EResType::TTF_FONT},
-		{".OTF",   EResType::TTF_FONT},
 		{".BMP",   EResType::IMAGE},
 		{".GIF",   EResType::IMAGE},
 		{".JPG",   EResType::IMAGE},
