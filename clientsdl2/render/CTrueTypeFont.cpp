@@ -20,10 +20,31 @@
 #include "lib/filesystem/Filesystem.h"
 #include "lib/texts/TextOperations.h"
 
+#include <fstream>
+
 std::pair<std::unique_ptr<ui8[]>, ui64> CTrueTypeFont::loadData(const JsonNode & config)
 {
 	std::string filename = "Data/" + config["file"].String();
 	return CResourceHandler::get()->load(ResourcePath(filename, EResType::TTF_FONT))->readAll();
+}
+
+std::pair<std::unique_ptr<ui8[]>, ui64> CTrueTypeFont::loadSystemFontData(const boost::filesystem::path & path)
+{
+	std::ifstream stream(path.c_str(), std::ios::binary | std::ios::ate);
+	if (!stream)
+		throw std::runtime_error("Failed to open system font '" + TextOperations::filesystemPathToUtf8(path) + "'");
+
+	const auto size = stream.tellg();
+	if (size <= 0)
+		throw std::runtime_error("System font is empty: '" + TextOperations::filesystemPathToUtf8(path) + "'");
+
+	stream.seekg(0, std::ios::beg);
+	auto data = std::make_unique<ui8[]>(static_cast<size_t>(size));
+	stream.read(reinterpret_cast<char *>(data.get()), static_cast<std::streamsize>(size));
+	if (!stream)
+		throw std::runtime_error("Failed to read system font '" + TextOperations::filesystemPathToUtf8(path) + "'");
+
+	return { std::move(data), static_cast<ui64>(size) };
 }
 
 int CTrueTypeFont::getPointSize(const JsonNode & config) const
@@ -60,13 +81,24 @@ int CTrueTypeFont::getFontStyle(const JsonNode &config) const
 }
 
 CTrueTypeFont::CTrueTypeFont(const JsonNode & fontConfig):
-	data(loadData(fontConfig)),
+	CTrueTypeFont(fontConfig, loadData(fontConfig))
+{
+}
+
+CTrueTypeFont::CTrueTypeFont(const JsonNode & fontConfig, const boost::filesystem::path & systemFontPath):
+	CTrueTypeFont(fontConfig, loadSystemFontData(systemFontPath))
+{
+}
+
+CTrueTypeFont::CTrueTypeFont(const JsonNode & fontConfig, std::pair<std::unique_ptr<ui8[]>, ui64> fontData):
+	data(std::move(fontData)),
 	font(loadFont(fontConfig), TTF_CloseFont),
 	blended(true),
 	outline(fontConfig["outline"].Bool()),
 	dropShadow(!fontConfig["noShadow"].Bool())
 {
-	assert(font);
+	if (!font)
+		throw std::runtime_error("Failed to open TTF font '" + fontConfig["file"].String() + "': " + TTF_GetError());
 
 	TTF_SetFontStyle(font.get(), getFontStyle(fontConfig));
 	TTF_SetFontHinting(font.get(),TTF_HINTING_MONO);

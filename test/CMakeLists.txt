@@ -42,6 +42,7 @@ set(test_SRCS
 
 		filesystem/FilesystemTest.cpp
 		filesystem/SavegamePathTest.cpp
+		filesystem/SystemFontsTest.cpp
 
 		highres/AnimationFrameMappingTest.cpp
 		highres/H3PaletteTest.cpp

@@ -14,6 +14,7 @@
 #include "CBitmapFont.h"
 
 #include "lib/CConfigHandler.h"
+#include "lib/filesystem/SystemFonts.h"
 #include "lib/modding/CModHandler.h"
 #include "lib/texts/TextOperations.h"
 #include "lib/texts/Languages.h"
@@ -36,6 +37,7 @@ void FontChain::renderText(SDL_Surface * surface, const std::string & data, cons
 
 size_t FontChain::getFontAscentScaled() const
 {
+	std::lock_guard lock(chainMutex);
 	size_t maxHeight = 0;
 	for(const auto & font : chain)
 		maxHeight = std::max(maxHeight, font->getFontAscentScaled());
@@ -74,6 +76,10 @@ bool FontChain::bitmapFontsPrioritized(const std::string & bitmapFontName) const
 
 void FontChain::addTrueTypeFont(const JsonNode & trueTypeConfig, bool begin)
 {
+	std::lock_guard lock(chainMutex);
+	if (!systemFontConfig)
+		systemFontConfig = trueTypeConfig;
+
 	if(begin)
 		chain.insert(chain.begin(), std::make_unique<CTrueTypeFont>(trueTypeConfig));
 	else
@@ -82,6 +88,7 @@ void FontChain::addTrueTypeFont(const JsonNode & trueTypeConfig, bool begin)
 
 void FontChain::addBitmapFont(const std::string & bitmapFilename)
 {
+	std::lock_guard lock(chainMutex);
 	if (bitmapFontsPrioritized(bitmapFilename))
 		chain.insert(chain.begin(), std::make_unique<CBitmapFont>(bitmapFilename));
 	else
@@ -90,14 +97,12 @@ void FontChain::addBitmapFont(const std::string & bitmapFilename)
 
 bool FontChain::canRepresentCharacter(const char * data) const
 {
-	for(const auto & font : chain)
-		if (font->canRepresentCharacter(data))
-			return true;
-	return false;
+	return findFontForCharacter(data) != nullptr;
 }
 
 size_t FontChain::getLineHeightScaled() const
 {
+	std::lock_guard lock(chainMutex);
 	size_t maxHeight = 0;
 	for(const auto & font : chain)
 		maxHeight = std::max(maxHeight, font->getLineHeightScaled());
@@ -106,10 +111,52 @@ size_t FontChain::getLineHeightScaled() const
 
 size_t FontChain::getGlyphWidthScaled(const char * data) const
 {
+	if (const IFont * font = findFontForCharacter(data))
+		return font->getGlyphWidthScaled(data);
+	return 0;
+}
+
+const IFont * FontChain::findFontForCharacter(const char * data) const
+{
+	std::lock_guard lock(chainMutex);
+
 	for(const auto & font : chain)
 		if (font->canRepresentCharacter(data))
-			return font->getGlyphWidthScaled(data);
-	return 0;
+			return font.get();
+
+	if (!systemFontConfig)
+		return nullptr;
+
+	const uint32_t codepoint = TextOperations::getUnicodeCodepoint(data, TextOperations::getUnicodeCharacterSize(*data));
+	if (unsupportedSystemCodepoints.contains(codepoint))
+		return nullptr;
+
+	for (const auto & fontFile : SystemFonts::getFontFiles(codepoint))
+	{
+		const std::string fontFileString = TextOperations::filesystemPathToUtf8(fontFile);
+		if (loadedSystemFontFiles.contains(fontFileString))
+			continue;
+
+		try
+		{
+			auto font = std::make_unique<CTrueTypeFont>(*systemFontConfig, fontFile);
+			if (!font->canRepresentCharacter(data))
+				continue;
+
+			const IFont * result = font.get();
+			chain.push_back(std::move(font));
+			loadedSystemFontFiles.insert(fontFileString);
+			logGlobal->info("Using system font '%s' for U+%04X", fontFileString, codepoint);
+			return result;
+		}
+		catch (const std::exception & exception)
+		{
+			logGlobal->trace("Failed to use system font '%s': %s", fontFileString, exception.what());
+		}
+	}
+
+	unsupportedSystemCodepoints.insert(codepoint);
+	return nullptr;
 }
 
 std::vector<FontChain::TextChunk> FontChain::splitTextToChunks(std::string_view data) const
@@ -119,23 +166,15 @@ std::vector<FontChain::TextChunk> FontChain::splitTextToChunks(std::string_view 
 
 	std::vector<TextChunk> chunks;
 
-	const auto & selectFont = [this](const char * characterPtr) -> const IFont *
-	{
-		for(const auto & font : chain)
-			if (font->canRepresentCharacter(characterPtr))
-				return font.get();
-		return nullptr;
-	};
-
 	for (size_t i = 0; i < data.size(); i += TextOperations::getUnicodeCharacterSize(data[i]))
 	{
 		std::string_view symbol = data.substr(i, TextOperations::getUnicodeCharacterSize(data[i]));
-		const IFont * currentFont = selectFont(symbol.data());
+		const IFont * currentFont = findFontForCharacter(symbol.data());
 
 		if (currentFont == nullptr)
 		{
 			symbol = replacementCharacter;
-			currentFont = selectFont(symbol.data());
+			currentFont = findFontForCharacter(symbol.data());
 		}
 
 		if (currentFont == nullptr)

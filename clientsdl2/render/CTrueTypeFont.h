@@ -17,6 +17,11 @@ class JsonNode;
 
 class CBitmapFont;
 
+namespace boost::filesystem
+{
+	class path;
+}
+
 class CTrueTypeFont final : public IFont
 {
 	const std::pair<std::unique_ptr<ui8[]>, ui64> data;
@@ -27,15 +32,18 @@ class CTrueTypeFont final : public IFont
 	const bool dropShadow;
 
 	std::pair<std::unique_ptr<ui8[]>, ui64> loadData(const JsonNode & config);
+	std::pair<std::unique_ptr<ui8[]>, ui64> loadSystemFontData(const boost::filesystem::path & path);
 	TTF_Font * loadFont(const JsonNode & config);
 	int getPointSize(const JsonNode & config) const;
 	int getFontStyle(const JsonNode & config) const;
+	CTrueTypeFont(const JsonNode & fontConfig, std::pair<std::unique_ptr<ui8[]>, ui64> data);
 
 	void renderText(SDL_Surface * surface, const std::string & data, const ColorRGBA & color, const Point & pos) const override;
 	void renderTextImpl(SDL_Surface * surface, const std::string & data, const ColorRGBA & color, const Point & pos) const;
 	size_t getFontAscentScaled() const override;
 public:
 	CTrueTypeFont(const JsonNode & fontConfig);
+	CTrueTypeFont(const JsonNode & fontConfig, const boost::filesystem::path & systemFontPath);
 	~CTrueTypeFont();
 
 	bool canRepresentCharacter(const char * data) const override;

@@ -17,6 +17,7 @@ set(lib_SRCS
 	filesystem/MinizipExtensions.cpp
 	filesystem/PngStripWriter.cpp
 	filesystem/ResourcePath.cpp
+	filesystem/SystemFonts.cpp
 
 	json/JsonFormatException.cpp
 	json/JsonNode.cpp
@@ -407,6 +408,7 @@ set(lib_HEADERS
 	filesystem/MinizipExtensions.h
 	filesystem/PngStripWriter.h
 	filesystem/ResourcePath.h
+	filesystem/SystemFonts.h
 
 	json/JsonFormatException.h
 	json/JsonNode.h

@@ -10,8 +10,11 @@
 #pragma once
 
 #include "render/IFont.h"
+#include "lib/json/JsonNode.h"
 
-class JsonNode;
+#include <mutex>
+#include <optional>
+#include <unordered_set>
 
 class FontChain final : public IFont
 {
@@ -23,8 +26,13 @@ class FontChain final : public IFont
 
 	/// Chunks are views into `data`, which must outlive them
 	std::vector<TextChunk> splitTextToChunks(std::string_view data) const;
+	const IFont * findFontForCharacter(const char * data) const;
 
-	std::vector<std::unique_ptr<IFont>> chain;
+	mutable std::vector<std::unique_ptr<IFont>> chain;
+	mutable std::mutex chainMutex;
+	mutable std::optional<JsonNode> systemFontConfig;
+	mutable std::unordered_set<uint32_t> unsupportedSystemCodepoints;
+	mutable std::unordered_set<std::string> loadedSystemFontFiles;
 
 	void renderText(SDL_Surface * surface, const std::string & data, const ColorRGBA & color, const Point & pos) const override;
 	size_t getFontAscentScaled() const override;
