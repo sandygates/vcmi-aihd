@@ -9,7 +9,7 @@
  */
 #include "StdInc.h"
 
-#include "dialog/HighResModDialog.h"
+#include "dialog/SimpleHighResDialog.h"
 
 #include "../../lib/CConsoleHandler.h"
 #include "../../lib/GameLibrary.h"
@@ -55,7 +55,7 @@ int main(int argc, char * argv[])
 		return 1;
 	}
 
-	HighResModDialog dialog;
+	SimpleHighResDialog dialog;
 	dialog.show();
 	const int result = app.exec();
 
