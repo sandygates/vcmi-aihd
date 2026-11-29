@@ -188,13 +188,12 @@ Value encodeInput(const HighResMvp::ManifestInput & input)
 	result.set_object();
 	auto & object = result.obj();
 	object["id"] = stringValue(input.id);
-	if(!input.path.empty())
-		object["path"] = stringValue(input.path);
-	else
-	{
-		object["archive"] = stringValue(input.archive);
-		object["entry"] = stringValue(input.entry);
-	}
+	Value source;
+	source.set_object();
+	source.obj()["path"] = stringValue(input.source.path);
+	if(input.source.entry)
+		source.obj()["entry"] = stringValue(*input.source.entry);
+	object["source"] = std::move(source);
 	object["mode"] = stringValue(inputModeName(input.mode));
 	object["type"] = stringValue(inputTypeName(input.type));
 	object["recursive"] = booleanValue(input.recursive);

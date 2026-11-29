@@ -260,6 +260,7 @@ HighResMvp::ManifestInput parseInput(const Value & value, size_t index)
 		requireObject(value, context),
 		{
 			"id",
+			"source",
 			"path",
 			"archive",
 			"entry",
@@ -279,9 +280,53 @@ HighResMvp::ManifestInput parseInput(const Value & value, size_t index)
 
 	HighResMvp::ManifestInput result;
 	result.id = requireNonEmptyString(value, "id", context);
-	result.path = getString(value, "path");
-	result.archive = getString(value, "archive");
-	result.entry = getString(value, "entry");
+	if(const Value * source = value.get("source"))
+	{
+		if(value.get("path") != nullptr
+			|| value.get("archive") != nullptr
+			|| value.get("entry") != nullptr)
+		{
+			fail(context, "source cannot be combined with path, archive, or entry.");
+		}
+		const std::string sourceContext = context + ".source";
+		ensureAllowedKeys(
+			requireObject(*source, sourceContext),
+			{"path", "entry"},
+			sourceContext
+		);
+		result.source.path = requireNonEmptyString(
+			*source,
+			"path",
+			sourceContext
+		);
+		if(source->get("entry") != nullptr)
+		{
+			result.source.entry = requireNonEmptyString(
+				*source,
+				"entry",
+				sourceContext
+			);
+		}
+	}
+	else
+	{
+		const std::string path = getString(value, "path");
+		const std::string archive = getString(value, "archive");
+		const std::string entry = getString(value, "entry");
+		if(!path.empty() && (!archive.empty() || !entry.empty()))
+			fail(context, "path cannot be combined with archive or entry.");
+		if(!archive.empty() || !entry.empty())
+		{
+			if(archive.empty() || entry.empty())
+				fail(context, "archive and entry must be provided together.");
+			result.source.path = archive;
+			result.source.entry = entry;
+		}
+		else
+		{
+			result.source.path = path;
+		}
+	}
 	result.mode = parseInputMode(getString(value, "mode").empty() ? "auto" : getString(value, "mode"));
 	result.type = parseInputType(getString(value, "type").empty() ? "auto" : getString(value, "type"));
 	result.recursive = getBoolean(value, "recursive", false);
@@ -830,24 +875,23 @@ void validateManifest(const GenerationJob & manifest)
 				fail("groups", "duplicate file id '" + input.id + "'.");
 			filesByGroup[group.id].insert(input.id);
 
-			const bool hasPath = !input.path.empty();
-			const bool hasArchive = !input.archive.empty() || !input.entry.empty();
-			if(hasPath == hasArchive)
+			if(input.source.path.empty())
+			{
 				fail(
 					"group " + group.id + ", file " + input.id,
-					"file must contain either path or archive plus entry."
+					"source.path must not be empty."
 				);
-			if(hasArchive && (input.archive.empty() || input.entry.empty()))
-				fail(
-					"group " + group.id + ", file " + input.id,
-					"archive and entry must be provided together."
-				);
-			requireRelativePath(input.path, "input.path");
-			requireRelativePath(input.archive, "input.archive");
+			}
+			requireRelativePath(input.source.path, "input.source.path");
+			if(input.source.entry)
+				requireRelativePath(*input.source.entry, "input.source.entry");
 			requireRelativePath(input.output, "input.output");
-			if(hasArchive && input.mode == ManifestInputMode::DIRECTORY)
-				fail("input.mode", "archive inputs must use file mode.");
-			if(input.type == ManifestInputType::AUTO && input.mode == ManifestInputMode::DIRECTORY)
+			if(input.source.entry
+				&& input.mode == ManifestInputMode::DIRECTORY)
+				fail("input.mode", "entry inputs must use file or auto mode.");
+			if(!input.source.entry
+				&& input.type == ManifestInputType::AUTO
+				&& input.mode == ManifestInputMode::DIRECTORY)
 				fail("input.type", "directory inputs require image or animation type.");
 			for(const int scale : input.scales)
 			{

@@ -158,12 +158,16 @@ struct ManifestPack
 	bool deterministic = true;
 };
 
+struct GenerationSource
+{
+	std::string path;
+	std::optional<std::string> entry;
+};
+
 struct ManifestInput
 {
 	std::string id;
-	std::string path;
-	std::string archive;
-	std::string entry;
+	GenerationSource source;
 	ManifestInputMode mode = ManifestInputMode::AUTO;
 	ManifestInputType type = ManifestInputType::AUTO;
 	bool recursive = false;

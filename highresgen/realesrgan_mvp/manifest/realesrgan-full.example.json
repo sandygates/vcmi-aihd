@@ -27,8 +27,10 @@
       "files": [
         {
           "id": "archer-image",
-          "archive": "DATA/H3ab_1.lod",
-          "entry": "DATA/CREATURES/ARCHER.PCX",
+          "source": {
+            "path": "DATA/H3ab_1.lod",
+            "entry": "DATA/CREATURES/ARCHER.PCX"
+          },
           "type": "image",
           "output": "DATA4X/CREATURES/ARCHER.PNG",
           "category": "CREATURES",
@@ -45,7 +47,9 @@
       "files": [
         {
           "id": "sprite-scan",
-          "path": "content/Sprites",
+          "source": {
+            "path": "content/Sprites"
+          },
           "mode": "directory",
           "type": "animation",
           "recursive": true,

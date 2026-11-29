@@ -164,8 +164,8 @@ commits output files atomically.
 
 The process adapter should translate `GenerationJob` resource selections from
 the old GUI into `ManifestInput` entries. The resolver that maps a logical
-VCMI `ResourcePath` to a filesystem path or `archive + entry` belongs to the
-adapter layer. It is not part of the pipeline.
+VCMI `ResourcePath` to a `GenerationSource` with a path and optional entry
+belongs to the adapter layer. It is not part of the pipeline.
 
 This keeps the pipeline independent from Qt, VCMI resource IDs, and GUI
 lifetime rules.

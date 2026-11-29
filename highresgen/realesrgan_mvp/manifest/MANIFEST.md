@@ -88,8 +88,10 @@ entry ordering. `pack.compression` is intentionally not part of the manifest.
 ```json
 {
   "id": "archer-image",
-  "archive": "DATA/H3ab_1.lod",
-  "entry": "DATA/CREATURES/ARCHER.PCX",
+  "source": {
+    "path": "DATA/H3ab_1.lod",
+    "entry": "DATA/CREATURES/ARCHER.PCX"
+  },
   "type": "image",
   "output": "DATA{scale}X/CREATURES/ARCHER.PNG",
   "category": "CREATURES",
@@ -99,19 +101,24 @@ entry ordering. `pack.compression` is intentionally not part of the manifest.
 }
 ```
 
-A file entry must contain either:
+Every file entry has a `source` object:
 
-- `path` for a direct filesystem file or directory.
-- `archive` and `entry` for a packaged source.
+- `path`: a file, directory, LOD, or PAC path.
+- `entry`: optional path inside the source directory or archive.
 
-The two forms are mutually exclusive. `archive` is a H3 `.lod` path and
-`entry` selects one file from it. Entry lookup ignores case and accepts either
-`ARCHER.PCX` or `DATA/CREATURES/ARCHER.PCX` when the filename is unambiguous.
-Compressed LOD entries are currently rejected.
+When `entry` is absent, `path` is the image, animation, or directory to
+scan. When `entry` is present, `path` is a directory or H3 LOD/PAC and
+`entry` selects one file. Entry lookup in H3 archives ignores case and accepts
+either `ARCHER.PCX` or `DATA/CREATURES/ARCHER.PCX` when unambiguous. Compressed
+LOD entries are currently rejected.
+
+The legacy `path` field and `archive` plus `entry` fields are accepted for
+compatibility. New manifests and `ManifestCodec` use only `source`.
 
 File fields:
 
 - `id`: stable file identifier used by mappings.
+- `source`: `path` plus optional `entry`.
 - `mode`: `auto`, `file`, or `directory`. `auto` uses the filesystem type.
 - `type`: `auto`, `image`, or `animation`.
 - `recursive`: applies only to directory inputs. Default: `false`.
@@ -372,7 +379,7 @@ The current runner recognizes `realesrgan`, `pcx`, `def`, `alphaMask`,
 11. Pack paths must remain inside the global output directory.
 12. Unsupported schema fields are rejected.
 13. Unknown algorithms, devices, policies, and capabilities are rejected.
-14. An input contains exactly one of `path` or `archive` plus `entry`.
+14. An input contains a `source.path`, optionally with `source.entry`.
 15. Compressed LOD entries are rejected by the current reader.
 
 ## Files

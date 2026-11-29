@@ -581,39 +581,86 @@ std::vector<ResolvedAsset> discoverAssets(
 		if(input.skip)
 			continue;
 
-		if(!input.archive.empty())
+		const std::filesystem::path sourcePath =
+			HighResMvp::resolveManifestPath(manifest, input.source.path);
+
+		if(input.source.entry)
 		{
-			std::vector<unsigned char> bytes;
-			std::string error;
-			const std::filesystem::path archive = HighResMvp::resolveManifestPath(
-				manifest,
-				input.archive
-			);
-			if(!HighResMvp::readLodEntry(archive, input.entry, bytes, error))
+			const std::filesystem::path resourcePath =
+				HighResMvp::pathFromUtf8(*input.source.entry);
+			HighResMvp::ManifestInputType type =
+				input.type == HighResMvp::ManifestInputType::AUTO
+				? inferType(resourcePath)
+				: input.type;
+			if(type == HighResMvp::ManifestInputType::IMAGE
+				&& !supportedImage(resourcePath))
 			{
-				throw std::runtime_error(
-					"Failed to read " + input.archive + ":" + input.entry + ": " + error
+				throw std::invalid_argument(
+					"Input is not a supported image: " + *input.source.entry
 				);
 			}
-			const std::filesystem::path resourcePath =
-				HighResMvp::pathFromUtf8(input.entry);
+			if(type == HighResMvp::ManifestInputType::ANIMATION
+				&& !supportedAnimation(resourcePath))
+			{
+				throw std::invalid_argument(
+					"Input is not a DEF animation: " + *input.source.entry
+				);
+			}
+
+			if(std::filesystem::is_directory(sourcePath))
+			{
+				const std::filesystem::path file = sourcePath / resourcePath;
+				if(!std::filesystem::is_regular_file(file))
+					throw std::invalid_argument("Source entry does not exist.");
+				const std::string sourceKey = "file:" + lowerAscii(
+					std::filesystem::weakly_canonical(file).generic_string()
+				);
+				if(!seenSources.insert(sourceKey).second)
+					continue;
+				result.push_back(ResolvedAsset{
+					&group,
+					&input,
+					input.id,
+					file,
+					resourcePath,
+					type,
+				});
+				continue;
+			}
+			if(!std::filesystem::is_regular_file(sourcePath))
+				throw std::invalid_argument("Source path does not exist.");
+			const std::string extension = lowerAscii(
+				sourcePath.extension().string()
+			);
+			if(extension != ".lod" && extension != ".pac")
+			{
+				throw std::invalid_argument(
+					"Only LOD and PAC archives support entry lookup."
+				);
+			}
+
+			std::vector<unsigned char> bytes;
+			std::string error;
+			if(!HighResMvp::readLodEntry(
+				sourcePath,
+				*input.source.entry,
+				bytes,
+				error))
+			{
+				throw std::runtime_error(
+					"Failed to read " + input.source.path + ":"
+						+ *input.source.entry + ": " + error
+				);
+			}
 			const std::filesystem::path temporary =
 				workDirectory
 				/ L"inputs"
 				/ (input.id + "-" + resourcePath.filename().generic_string());
 			writeBytes(temporary, bytes);
 
-			HighResMvp::ManifestInputType type =
-				input.type == HighResMvp::ManifestInputType::AUTO
-				? inferType(resourcePath)
-				: input.type;
-			if(type == HighResMvp::ManifestInputType::IMAGE && !supportedImage(resourcePath))
-				throw std::invalid_argument("Input is not a supported image: " + input.entry);
-			if(type == HighResMvp::ManifestInputType::ANIMATION && !supportedAnimation(resourcePath))
-				throw std::invalid_argument("Input is not a DEF animation: " + input.entry);
-
-			const std::string sourceKey = "lod:" + lowerAscii(archive.string()) + ":"
-				+ lowerAscii(resourcePath.generic_string());
+			const std::string sourceKey = "source:"
+				+ lowerAscii(std::filesystem::weakly_canonical(sourcePath).generic_string())
+				+ ":" + lowerAscii(resourcePath.generic_string());
 			if(!seenSources.insert(sourceKey).second)
 				continue;
 			result.push_back(ResolvedAsset{
@@ -627,24 +674,20 @@ std::vector<ResolvedAsset> discoverAssets(
 			continue;
 		}
 
-		const std::filesystem::path source = HighResMvp::resolveManifestPath(
-			manifest,
-			input.path
-		);
 		if(input.mode == HighResMvp::ManifestInputMode::FILE
 			|| (input.mode == HighResMvp::ManifestInputMode::AUTO
-				&& std::filesystem::is_regular_file(source)))
+				&& std::filesystem::is_regular_file(sourcePath)))
 		{
 			HighResMvp::ManifestInputType type =
 				input.type == HighResMvp::ManifestInputType::AUTO
-				? inferType(source)
+				? inferType(sourcePath)
 				: input.type;
-			if(type == HighResMvp::ManifestInputType::IMAGE && !supportedImage(source))
-				throw std::invalid_argument("Input is not a supported image: " + input.path);
-			if(type == HighResMvp::ManifestInputType::ANIMATION && !supportedAnimation(source))
-				throw std::invalid_argument("Input is not a DEF animation: " + input.path);
+			if(type == HighResMvp::ManifestInputType::IMAGE && !supportedImage(sourcePath))
+				throw std::invalid_argument("Input is not a supported image.");
+			if(type == HighResMvp::ManifestInputType::ANIMATION && !supportedAnimation(sourcePath))
+				throw std::invalid_argument("Input is not a DEF animation.");
 			const std::string sourceKey = "file:" + lowerAscii(
-				std::filesystem::weakly_canonical(source).generic_string()
+				std::filesystem::weakly_canonical(sourcePath).generic_string()
 			);
 			if(!seenSources.insert(sourceKey).second)
 				continue;
@@ -652,8 +695,8 @@ std::vector<ResolvedAsset> discoverAssets(
 				&group,
 				&input,
 				input.id,
-				source,
-				HighResMvp::pathFromUtf8(input.path),
+				sourcePath,
+				HighResMvp::pathFromUtf8(input.source.path),
 				type,
 			});
 			continue;
@@ -662,17 +705,17 @@ std::vector<ResolvedAsset> discoverAssets(
 		if(input.mode != HighResMvp::ManifestInputMode::AUTO
 			&& input.mode != HighResMvp::ManifestInputMode::DIRECTORY)
 		{
-			throw std::invalid_argument("Input mode requires a file: " + input.path);
+			throw std::invalid_argument("Input mode requires a file.");
 		}
-		if(!std::filesystem::is_directory(source))
-			throw std::invalid_argument("Input directory does not exist: " + input.path);
+		if(!std::filesystem::is_directory(sourcePath))
+			throw std::invalid_argument("Input directory does not exist.");
 		if(input.type == HighResMvp::ManifestInputType::AUTO)
 			throw std::invalid_argument("Directory inputs require an explicit type.");
 
-		for(const std::filesystem::path & file : scanDirectory(source, input.recursive))
+		for(const std::filesystem::path & file : scanDirectory(sourcePath, input.recursive))
 		{
 			const std::filesystem::path relative =
-				std::filesystem::relative(file, source).generic_string();
+				std::filesystem::relative(file, sourcePath).generic_string();
 			const std::string relativeText = relative.generic_string();
 			if(!input.include.empty() && !matchesAny(relativeText, input.include))
 				continue;

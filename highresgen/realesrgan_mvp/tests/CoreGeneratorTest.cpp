@@ -276,7 +276,9 @@ void testManifestParsing(const std::filesystem::path & directory)
 				"files": [
 					{
 						"id": "archer",
-						"path": "input/ARCHER.PCX",
+						"source": {
+							"path": "input/ARCHER.PCX"
+						},
 						"type": "image",
 						"category": "CREATURES"
 					}
@@ -325,8 +327,48 @@ void testManifestParsing(const std::filesystem::path & directory)
 		HighResMvp::decodeGenerationJob(encoded, manifestPath);
 	CHECK(decoded.groups.size() == 1);
 	CHECK(decoded.groups.front().files.front().id == "archer");
+	CHECK(decoded.groups.front().files.front().source.path == "input/ARCHER.PCX");
+	CHECK(!decoded.groups.front().files.front().source.entry);
 	CHECK(decoded.generation.scales == std::vector<int>{4});
 	CHECK(decoded.output.format == HighResMvp::OutputFormat::PNG);
+
+	const HighResMvp::GenerationJob legacy = HighResMvp::parseManifest(
+		R"({
+			"manifestVersion": 1,
+			"groups": [{
+				"id": "legacy",
+				"files": [{"id": "legacy-file", "path": "legacy.png"}]
+			}],
+			"output": {"directory": "out"},
+			"generation": {"scales": [4]}
+		})",
+		manifestPath
+	);
+	CHECK(legacy.groups.front().files.front().source.path == "legacy.png");
+
+	const HighResMvp::GenerationJob sourceWithEntry = HighResMvp::parseManifest(
+		R"({
+			"manifestVersion": 1,
+			"groups": [{
+				"id": "lod",
+				"files": [{
+					"id": "archer",
+					"source": {
+						"path": "DATA/H3ab_1.lod",
+						"entry": "DATA/CREATURES/ARCHER.PCX"
+					}
+				}]
+			}],
+			"output": {"directory": "out"},
+			"generation": {"scales": [4]}
+		})",
+		manifestPath
+	);
+	CHECK(sourceWithEntry.groups.front().files.front().source.path == "DATA/H3ab_1.lod");
+	CHECK(
+		sourceWithEntry.groups.front().files.front().source.entry
+		== "DATA/CREATURES/ARCHER.PCX"
+	);
 
 	expectInvalidManifest(
 		R"({
@@ -375,6 +417,22 @@ void testManifestParsing(const std::filesystem::path & directory)
 	expectInvalidManifest(
 		R"({
 			"manifestVersion": 1,
+			"groups": [{
+				"id": "g",
+				"files": [{
+					"id": "f",
+					"source": {"path": "a.png"},
+					"path": "b.png"
+				}]
+			}],
+			"output": {"directory": "out"},
+			"generation": {"scales": [4]}
+		})",
+		manifestPath
+	);
+	expectInvalidManifest(
+		R"({
+			"manifestVersion": 1,
 			"requiredCapabilities": ["unknown-capability"],
 			"groups": [{
 				"id": "g",
@@ -411,7 +469,7 @@ void testTypedGenerationService(const std::filesystem::path & directory)
 	group.id = "group";
 	HighResMvp::ManifestInput input;
 	input.id = "file";
-	input.path = "missing.png";
+	input.source.path = "missing.png";
 	input.type = HighResMvp::ManifestInputType::IMAGE;
 	group.files.push_back(input);
 	job.groups.push_back(group);
@@ -492,7 +550,7 @@ void testWorkerProcessClient(
 	group.id = "group";
 	HighResMvp::GenerationInput input;
 	input.id = "file";
-	input.path = "missing.png";
+	input.source.path = "missing.png";
 	input.type = HighResMvp::GenerationInputType::IMAGE;
 	group.files.push_back(input);
 	job.groups.push_back(group);
@@ -534,7 +592,7 @@ void testWorkerProcessSuccess(
 	group.id = "pipe";
 	HighResMvp::GenerationInput input;
 	input.id = "pipe-image";
-	input.path = "pipe-source.png";
+	input.source.path = "pipe-source.png";
 	input.type = HighResMvp::GenerationInputType::IMAGE;
 	input.scales = {2};
 	group.files.push_back(input);
@@ -586,7 +644,7 @@ void testWorkerProcessCancel(
 	group.id = "cancel";
 	HighResMvp::GenerationInput input;
 	input.id = "cancel-image";
-	input.path = "cancel-source.png";
+	input.source.path = "cancel-source.png";
 	input.type = HighResMvp::GenerationInputType::IMAGE;
 	input.scales = {2};
 	group.files.push_back(input);
