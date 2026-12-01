@@ -35,6 +35,10 @@ template<typename T>
 class Result
 {
 public:
+	Result()
+		: data(std::in_place_index<0>, T{})
+	{}
+
 	Result(T value)
 		: data(std::in_place_index<0>, std::move(value))
 	{}

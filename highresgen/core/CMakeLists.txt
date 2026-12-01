@@ -19,6 +19,11 @@ set(VCMI_HIGH_RES_IMAGE_CORE_SOURCES
 	"${CMAKE_CURRENT_SOURCE_DIR}/segmentation/ProjectionCutout.cpp"
 )
 
+set(VCMI_HIGH_RES_QT_INCLUDE_DIRS
+	"$<TARGET_PROPERTY:Qt${QT_VERSION_MAJOR}::Core,INTERFACE_INCLUDE_DIRECTORIES>"
+	"$<TARGET_PROPERTY:Qt${QT_VERSION_MAJOR}::Gui,INTERFACE_INCLUDE_DIRECTORIES>"
+)
+
 add_library(vcmiHighResImageCore STATIC ${VCMI_HIGH_RES_IMAGE_CORE_SOURCES})
 target_include_directories(vcmiHighResImageCore
 	PUBLIC
@@ -28,6 +33,7 @@ target_include_directories(vcmiHighResImageCore
 		"${CMAKE_SOURCE_DIR}/include"
 		"${CMAKE_SOURCE_DIR}/lib"
 		"${CMAKE_SOURCE_DIR}/vcmiqt"
+		${VCMI_HIGH_RES_QT_INCLUDE_DIRS}
 )
 target_link_libraries(vcmiHighResImageCore
 	PUBLIC
@@ -101,6 +107,7 @@ target_include_directories(vcmiHighResGeneration
 	PUBLIC
 		"${CMAKE_CURRENT_SOURCE_DIR}"
 		"${CMAKE_SOURCE_DIR}"
+		${VCMI_HIGH_RES_QT_INCLUDE_DIRS}
 	PRIVATE
 		"${CMAKE_CURRENT_SOURCE_DIR}/ncnn/src"
 )

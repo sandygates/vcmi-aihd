@@ -39,6 +39,14 @@ ProcessResult runProcess(
 	HighResPipeline::CancellationToken & cancellation
 );
 
+ProcessResult runProcessInDirectory(
+	const std::filesystem::path & executable,
+	const std::vector<std::wstring> & arguments,
+	HighResPipeline::CancellationToken & cancellation,
+	const std::filesystem::path & workingDirectory,
+	std::string_view processName
+);
+
 std::filesystem::path executableDirectory();
 std::string wideToUtf8(std::wstring_view text);
 }

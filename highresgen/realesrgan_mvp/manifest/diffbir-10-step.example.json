@@ -1,0 +1,64 @@
+{
+  "manifestVersion": 1,
+  "job": {
+    "id": "diffbir-10-step",
+    "name": "DiffBIR 10-step example"
+  },
+  "requiredCapabilities": [
+    "diffbir",
+    "png"
+  ],
+  "categories": [
+    {
+      "id": "portraits",
+      "algorithm": "diffbir-10-step",
+      "files": [
+        {
+          "id": "portrait",
+          "source": {
+            "path": "input/portrait.png"
+          },
+          "type": "image",
+          "output": "DATA{scale}X/GENERIC/portrait.PNG"
+        }
+      ]
+    }
+  ],
+  "output": {
+    "directory": "generated-diffbir",
+    "contentDirectory": "content",
+    "resume": true,
+    "overwrite": false
+  },
+  "generation": {
+    "scales": [
+      2
+    ],
+    "pipeline": {
+      "upscale": "none",
+      "reconstruct": "diffbir-10-step",
+      "downscale": "area"
+    },
+    "diffbir": {
+      "directory": "tools/DiffBIR",
+      "python": "tools/diffbir-env/Scripts/python.exe",
+      "steps": 10,
+      "device": "cuda",
+      "precision": "fp32",
+      "cfgScale": 4
+    },
+    "quantization": {
+      "mode": "source",
+      "bits": 8
+    },
+    "animations": {
+      "enabled": true,
+      "writeLayouts": true
+    },
+    "unsupportedPolicy": "reject"
+  },
+  "execution": {
+    "cacheMode": "reuse",
+    "continueOnError": false
+  }
+}

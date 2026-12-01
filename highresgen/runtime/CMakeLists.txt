@@ -124,7 +124,13 @@ function(highresgen_attach_worker_runtime target)
 endfunction()
 
 function(highresgen_install_runtime)
-	install(TARGETS vcmihighresgen_worker vcmihighresgen_gui DESTINATION "${BIN_DIR}")
+	install(
+		TARGETS
+			vcmihighresgen_worker
+			vcmihighresgen_gui
+			highres_realesrgan_core
+		DESTINATION "${BIN_DIR}"
+	)
 	install(
 		DIRECTORY "${REALESRGAN_RUNTIME_DIR}/models"
 		DESTINATION "${BIN_DIR}/highres/realesrgan"

@@ -47,6 +47,8 @@ std::string eventType(HighResMvp::GenerationEventKind kind)
 		return "error";
 	case HighResMvp::GenerationEventKind::RESOURCE_GENERATED:
 		return "resource";
+	case HighResMvp::GenerationEventKind::SKIPPED:
+		return "skipped";
 	}
 	throw std::logic_error("Invalid generation event kind.");
 }
@@ -54,6 +56,50 @@ std::string eventType(HighResMvp::GenerationEventKind kind)
 
 namespace HighResMvp
 {
+const std::vector<std::string> & generationCapabilities()
+{
+	static const std::vector<std::string> capabilities{
+		"controlPipe",
+		"manifest",
+		"realesrgan",
+		"diffbir",
+		"pcx",
+		"def",
+		"alphaMask",
+		"quantization",
+		"png",
+		"zip",
+		"lod",
+		"progressEta",
+		"resourceOutput",
+		"skippedEvents",
+	};
+	return capabilities;
+}
+
+std::string generationHelloToJson()
+{
+	Value root;
+	root.set_object();
+	root.obj()["type"] = stringValue("hello");
+	root.obj()["protocolVersion"] = integerValue(controlProtocolVersion);
+	Value capabilitiesValue;
+	capabilitiesValue.set_array();
+	for(const std::string & capability : generationCapabilities())
+		capabilitiesValue.arr().push_back(stringValue(capability));
+	root.obj()["capabilities"] = std::move(capabilitiesValue);
+	return discord::json::stringify(root);
+}
+
+std::string generationHelloAckToJson()
+{
+	Value root;
+	root.set_object();
+	root.obj()["type"] = stringValue("helloAck");
+	root.obj()["protocolVersion"] = integerValue(controlProtocolVersion);
+	return discord::json::stringify(root);
+}
+
 std::string generationEventToJson(const GenerationEvent & event)
 {
 	Value root;
@@ -73,6 +119,10 @@ std::string generationEventToJson(const GenerationEvent & event)
 	}
 	if(event.scale != 0)
 		object["scale"] = integerValue(event.scale);
+	if(event.estimatedRemainingMs)
+		object["remainingMs"] = integerValue(*event.estimatedRemainingMs);
+	if(!event.outputPath.empty())
+		object["output"] = stringValue(event.outputPath);
 	return discord::json::stringify(root);
 }
 

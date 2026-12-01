@@ -617,8 +617,8 @@ void SimpleHighResDialog::startGeneration()
 		{
 			QMessageBox::warning(
 				this,
-				tr("Generator worker not found"),
-				tr("The high-resolution generator worker executable was not found.")
+				tr("Generator core not found"),
+				tr("The high-resolution generator core executable was not found.")
 			);
 		}
 		return;

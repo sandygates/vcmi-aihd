@@ -61,8 +61,6 @@ void HighResModDialog::updateEstimateLabel()
 	else if(generationController->state.currentEstimateMs > 0)
 	{
 		QString duration = formatEstimatedDuration(generationController->state.currentEstimateMs);
-		if(multithreadCheckBox->isChecked())
-			duration = tr("%1 (single instance)").arg(duration);
 		if(generationController->state.benchmarkRunning)
 			timeText = tr("Estimated time: %1 (calibration in progress)").arg(duration);
 		else if(generationController->state.benchmarkFailed)
@@ -122,7 +120,7 @@ void HighResModDialog::updateElapsedTime()
 void HighResModDialog::updateStartButtonState()
 {
 	startButton->setEnabled(
-		resourceModel->treeReady && !generationController->workerProcess->isRunning() && !generationController->state.benchmarkRunning && !generationController->state.realEsrganPath.isEmpty()
+		resourceModel->treeReady && !generationController->workerProcess->isRunning() && !generationController->state.benchmarkRunning
 		&& !resourceModel->selectedResourceKeys.isEmpty() && !selectedScales().empty()
 	);
 	scheduleEstimate();
@@ -156,10 +154,6 @@ void HighResModDialog::benchmarkPerformance()
 	generationController->state.benchmarkRunning = true;
 	generationController->state.benchmarkSucceeded = false;
 	generationController->state.benchmarkFailed = false;
-	generationController->state.cpuBackendActive = false;
-	multithreadCheckBox->setEnabled(true);
-	faceRestorationCheckBox->setEnabled(generationController->state.faceRestorationAvailable);
-	faceRestorationDeviceComboBox->setEnabled(generationController->state.faceRestorationAvailable);
 	if(generationController->state.realEsrganPath.isEmpty())
 	{
 		generationController->state.benchmarkRunning = false;
@@ -213,9 +207,6 @@ void HighResModDialog::setBusy(bool busy)
 	scale2CheckBox->setEnabled(!busy);
 	scale3CheckBox->setEnabled(!busy);
 	scale4CheckBox->setEnabled(!busy);
-	multithreadCheckBox->setEnabled(!busy);
-	faceRestorationCheckBox->setEnabled(!busy && generationController->state.faceRestorationAvailable);
-	faceRestorationDeviceComboBox->setEnabled(!busy && generationController->state.faceRestorationAvailable);
 	categoryTree->setEnabled(resourceModel->treeReady);
 	saveTreeButton->setEnabled(resourceModel->treeReady && !busy);
 	resourceTable->setEnabled(true);

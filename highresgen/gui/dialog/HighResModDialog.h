@@ -20,7 +20,6 @@
 #include <QElapsedTimer>
 
 class QCheckBox;
-class QComboBox;
 class QEvent;
 class QLabel;
 class QLineEdit;
@@ -77,8 +76,8 @@ private:
 	using ResourceTreeGroup = HighResResourceModel::Group;
 
 	HighResModGenerator::EAlgorithm selectedAlgorithm() const;
+	std::map<ResourcePath, HighResModGenerator::EAlgorithm> selectedResourceAlgorithms() const;
 	std::vector<int> selectedScales() const;
-	HighResModGenerator::EFaceRestorationDevice selectedFaceRestorationDevice() const;
 	QString defaultBackendPath() const;
 	void initializeResourceTree();
 	QString resourceTreePath() const;
@@ -151,7 +150,6 @@ private:
 	void refreshDiagnostics();
 	QTreeWidgetItem * categoryItemForResource(const ResourcePath & resource) const;
 	void updateStartButtonState();
-	void multithreadingToggled(bool checked);
 	void setStatusText(const QString & status);
 	void logStartupInfo(const QString & message) const;
 	void benchmarkPerformance();
@@ -172,9 +170,6 @@ private:
 	QCheckBox * scale2CheckBox;
 	QCheckBox * scale3CheckBox;
 	QCheckBox * scale4CheckBox;
-	QCheckBox * multithreadCheckBox;
-	QCheckBox * faceRestorationCheckBox;
-	QComboBox * faceRestorationDeviceComboBox;
 	QPushButton * saveTreeButton;
 	QPushButton * animationMappingButton;
 	AnimationMappingEditorServer * animationMappingServer = nullptr;

@@ -101,6 +101,16 @@ int64_t getInteger(const Value & object, const char * key, int64_t defaultValue,
 	return result;
 }
 
+double getNumber(const Value & object, const char * key, double defaultValue)
+{
+	const Value * value = object.get(key);
+	if(value == nullptr)
+		return defaultValue;
+	if(!value->is_number())
+		fail(key, "expected a number.");
+	return value->dbl();
+}
+
 std::vector<std::string> getStringArray(const Value & object, const char * key)
 {
 	std::vector<std::string> result;
@@ -193,7 +203,7 @@ HighResMvp::ReconstructMethod parseReconstructMethod(const std::string & value)
 {
 	if(value == "none")
 		return HighResMvp::ReconstructMethod::NONE;
-	if(value == "diffbir")
+	if(value == "diffbir" || value == "diffbir-10-step")
 		return HighResMvp::ReconstructMethod::DIFFBIR;
 	if(value == "diffbir-stable")
 		return HighResMvp::ReconstructMethod::DIFFBIR_STABLE;
@@ -207,17 +217,19 @@ HighResMvp::DownscaleMethod parseDownscaleMethod(const std::string & value)
 	fail("generation.pipeline.downscale", "unknown value '" + value + "'.");
 }
 
-HighResMvp::InputAlgorithm parseInputAlgorithm(const std::string & value)
+HighResMvp::CategoryAlgorithm parseCategoryAlgorithm(const std::string & value)
 {
-	if(value.empty() || value == "inherit")
-		return HighResMvp::InputAlgorithm::INHERIT;
+	if(value.empty())
+		return HighResMvp::CategoryAlgorithm::INHERIT;
 	if(value == "realesrgan")
-		return HighResMvp::InputAlgorithm::REALESRGAN;
+		return HighResMvp::CategoryAlgorithm::REALESRGAN;
+	if(value == "diffbir" || value == "diffbir-10-step")
+		return HighResMvp::CategoryAlgorithm::DIFFBIR;
 	if(value == "xbrz")
-		return HighResMvp::InputAlgorithm::XBRZ;
+		return HighResMvp::CategoryAlgorithm::XBRZ;
 	if(value == "skip")
-		return HighResMvp::InputAlgorithm::SKIP;
-	fail("input.algorithm", "unknown value '" + value + "'.");
+		return HighResMvp::CategoryAlgorithm::SKIP;
+	fail("category.algorithm", "unknown value '" + value + "'.");
 }
 
 HighResMvp::QuantizationMode parseQuantizationMode(const std::string & value)
@@ -255,7 +267,7 @@ HighResMvp::CacheMode parseCacheMode(const std::string & value)
 
 HighResMvp::ManifestInput parseInput(const Value & value, size_t index)
 {
-	const std::string context = "groups[].files[" + std::to_string(index) + "]";
+	const std::string context = "categories[].files[" + std::to_string(index) + "]";
 	ensureAllowedKeys(
 		requireObject(value, context),
 		{
@@ -270,8 +282,6 @@ HighResMvp::ManifestInput parseInput(const Value & value, size_t index)
 			"include",
 			"exclude",
 			"output",
-			"category",
-			"algorithm",
 			"scales",
 			"skip",
 		},
@@ -333,25 +343,24 @@ HighResMvp::ManifestInput parseInput(const Value & value, size_t index)
 	result.include = getStringArray(value, "include");
 	result.exclude = getStringArray(value, "exclude");
 	result.output = getString(value, "output");
-	result.category = getString(value, "category");
-	result.algorithm = parseInputAlgorithm(getString(value, "algorithm"));
 	result.skip = getBoolean(value, "skip", false);
 	if(const Value * scales = value.get("scales"))
 		result.scales = parseScales(*scales, context + ".scales");
 	return result;
 }
 
-HighResMvp::ManifestGroup parseGroup(const Value & value, size_t index)
+HighResMvp::ManifestCategory parseCategory(const Value & value, size_t index)
 {
-	const std::string context = "groups[" + std::to_string(index) + "]";
+	const std::string context = "categories[" + std::to_string(index) + "]";
 	ensureAllowedKeys(
 		requireObject(value, context),
-		{"id", "pack", "outputDirectory", "files"},
+		{"id", "algorithm", "pack", "outputDirectory", "files"},
 		context
 	);
 
-	HighResMvp::ManifestGroup result;
+	HighResMvp::ManifestCategory result;
 	result.id = requireNonEmptyString(value, "id", context);
+	result.algorithm = parseCategoryAlgorithm(getString(value, "algorithm"));
 	result.outputDirectory = getString(value, "outputDirectory");
 	if(const Value * pack = value.get("pack"))
 	{
@@ -381,11 +390,11 @@ HighResMvp::ManifestMappingSource parseMappingSource(const Value & value)
 {
 	ensureAllowedKeys(
 		requireObject(value, "mapping.source"),
-		{"group", "file", "groupIndex", "frameIndex"},
+		{"category", "file", "groupIndex", "frameIndex"},
 		"mapping.source"
 	);
 	HighResMvp::ManifestMappingSource result;
-	result.group = requireNonEmptyString(value, "group", "mapping.source");
+	result.category = requireNonEmptyString(value, "category", "mapping.source");
 	result.file = requireNonEmptyString(value, "file", "mapping.source");
 	if(value.get("groupIndex") != nullptr)
 		result.groupIndex = static_cast<size_t>(
@@ -403,7 +412,7 @@ HighResMvp::ManifestMappingTarget parseMappingTarget(const Value & value)
 	ensureAllowedKeys(
 		requireObject(value, "mapping.target"),
 		{
-			"group",
+			"category",
 			"file",
 			"resourceId",
 			"kind",
@@ -414,7 +423,7 @@ HighResMvp::ManifestMappingTarget parseMappingTarget(const Value & value)
 		"mapping.target"
 	);
 	HighResMvp::ManifestMappingTarget result;
-	result.group = getString(value, "group");
+	result.category = getString(value, "category");
 	result.file = getString(value, "file");
 	result.resourceId = requireNonEmptyString(value, "resourceId", "mapping.target");
 	result.kind = getString(value, "kind");
@@ -515,13 +524,12 @@ GenerationJob parseManifest(std::string_view json, const std::filesystem::path &
 			"manifestVersion",
 			"job",
 			"requiredCapabilities",
-			"groups",
+			"categories",
 			"mappings",
 			"selection",
 			"output",
 			"generation",
 			"execution",
-			"reporting",
 		},
 		"manifest"
 	);
@@ -549,11 +557,11 @@ GenerationJob parseManifest(std::string_view json, const std::filesystem::path &
 	}
 	result.requiredCapabilities = getStringArray(root, "requiredCapabilities");
 
-	const Value * groups = root.get("groups");
-	if(groups == nullptr)
-		fail("manifest", "missing required field 'groups'.");
-	for(const Value & group : requireArray(*groups, "groups").arr())
-		result.groups.push_back(parseGroup(group, result.groups.size()));
+	const Value * categories = root.get("categories");
+	if(categories == nullptr)
+		fail("manifest", "missing required field 'categories'.");
+	for(const Value & category : requireArray(*categories, "categories").arr())
+		result.categories.push_back(parseCategory(category, result.categories.size()));
 
 	if(const Value * mappings = root.get("mappings"))
 	{
@@ -626,6 +634,7 @@ GenerationJob parseManifest(std::string_view json, const std::filesystem::path &
 			"scales",
 			"pipeline",
 			"realesrgan",
+			"diffbir",
 			"quantization",
 			"animations",
 			"unsupportedPolicy",
@@ -657,7 +666,7 @@ GenerationJob parseManifest(std::string_view json, const std::filesystem::path &
 	{
 		ensureAllowedKeys(
 			requireObject(*realesrgan, "generation.realesrgan"),
-			{"executable", "modelDirectory", "model", "gpuDevice", "tileSize", "tta"},
+			{"executable", "modelDirectory", "model", "gpuDevice"},
 			"generation.realesrgan"
 		);
 		result.generation.realesrgan.executable = getString(*realesrgan, "executable");
@@ -669,10 +678,48 @@ GenerationJob parseManifest(std::string_view json, const std::filesystem::path &
 		result.generation.realesrgan.gpuDevice = static_cast<int>(
 			getInteger(*realesrgan, "gpuDevice", -1, -1)
 		);
-		result.generation.realesrgan.tileSize = static_cast<int>(
-			getInteger(*realesrgan, "tileSize", 0, 0)
+	}
+	if(const Value * diffbir = generation->get("diffbir"))
+	{
+		ensureAllowedKeys(
+			requireObject(*diffbir, "generation.diffbir"),
+			{"directory", "python", "steps", "device", "precision", "cfgScale"},
+			"generation.diffbir"
 		);
-		result.generation.realesrgan.tta = getBoolean(*realesrgan, "tta", false);
+		result.generation.diffbir.directory = getString(*diffbir, "directory");
+		result.generation.diffbir.python = getString(*diffbir, "python");
+		result.generation.diffbir.steps = static_cast<int>(
+			getInteger(*diffbir, "steps", 10, 1)
+		);
+		result.generation.diffbir.device =
+			getString(*diffbir, "device").empty()
+			? "cuda"
+			: getString(*diffbir, "device");
+		result.generation.diffbir.precision =
+			getString(*diffbir, "precision").empty()
+			? "fp32"
+			: getString(*diffbir, "precision");
+		result.generation.diffbir.cfgScale = getNumber(*diffbir, "cfgScale", 4.0);
+		if(result.generation.diffbir.device != "cuda"
+			&& result.generation.diffbir.device != "cpu"
+			&& result.generation.diffbir.device != "mps")
+		{
+			fail(
+				"generation.diffbir.device",
+				"device must be cuda, cpu, or mps."
+			);
+		}
+		if(result.generation.diffbir.precision != "fp32"
+			&& result.generation.diffbir.precision != "fp16"
+			&& result.generation.diffbir.precision != "bf16")
+		{
+			fail(
+				"generation.diffbir.precision",
+				"precision must be fp32, fp16, or bf16."
+			);
+		}
+		if(result.generation.diffbir.cfgScale <= 0)
+			fail("generation.diffbir.cfgScale", "value must be greater than zero.");
 	}
 	if(const Value * quantization = generation->get("quantization"))
 	{
@@ -712,22 +759,11 @@ GenerationJob parseManifest(std::string_view json, const std::filesystem::path &
 		ensureAllowedKeys(
 			requireObject(*execution, "execution"),
 			{
-				"multithreaded",
-				"maxInferenceWorkers",
-				"maxCpuWorkers",
-				"batching",
 				"cacheMode",
 				"continueOnError",
 				"cancelFile",
 			},
 			"execution"
-		);
-		result.execution.multithreaded = getBoolean(*execution, "multithreaded", false);
-		result.execution.maxInferenceWorkers = static_cast<int>(
-			getInteger(*execution, "maxInferenceWorkers", 1, 1)
-		);
-		result.execution.maxCpuWorkers = static_cast<int>(
-			getInteger(*execution, "maxCpuWorkers", 1, 1)
 		);
 		const std::string cacheMode = getString(*execution, "cacheMode");
 		result.execution.cacheMode =
@@ -735,28 +771,6 @@ GenerationJob parseManifest(std::string_view json, const std::filesystem::path &
 		result.execution.continueOnError =
 			getBoolean(*execution, "continueOnError", false);
 		result.execution.cancelFile = getString(*execution, "cancelFile");
-		if(const Value * batching = execution->get("batching"))
-		{
-			ensureAllowedKeys(
-				requireObject(*batching, "execution.batching"),
-				{
-					"maxItems",
-					"maxWaitMs",
-					"maxConcurrentGroups",
-					"maxPendingItems",
-				},
-				"execution.batching"
-			);
-		}
-	}
-
-	if(const Value * reporting = root.get("reporting"))
-	{
-		ensureAllowedKeys(
-			requireObject(*reporting, "reporting"),
-			{"textLog", "timingCsv", "progress"},
-			"reporting"
-		);
 	}
 
 	validateManifest(result);
@@ -806,8 +820,8 @@ void validateManifest(const GenerationJob & manifest)
 {
 	if(manifest.manifestVersion != 1)
 		fail("manifestVersion", "only version 1 is supported.");
-	if(manifest.groups.empty())
-		fail("groups", "at least one group is required.");
+	if(manifest.categories.empty())
+		fail("categories", "at least one category is required.");
 	if(manifest.generation.scales.empty())
 		fail("generation.scales", "at least one scale is required.");
 	if(manifest.output.format != OutputFormat::PNG)
@@ -833,6 +847,7 @@ void validateManifest(const GenerationJob & manifest)
 
 	static const std::set<std::string> capabilities{
 		"realesrgan",
+		"diffbir",
 		"pcx",
 		"def",
 		"alphaMask",
@@ -850,35 +865,35 @@ void validateManifest(const GenerationJob & manifest)
 	if(manifest.generation.pipeline.downscale != DownscaleMethod::AREA)
 		fail("generation.pipeline.downscale", "only area is supported.");
 
-	std::set<std::string> groupIds;
+	std::set<std::string> categoryIds;
 	std::set<std::string> fileIds;
-	std::map<std::string, std::set<std::string>> filesByGroup;
-	for(const ManifestGroup & group : manifest.groups)
+	std::map<std::string, std::set<std::string>> filesByCategory;
+	for(const ManifestCategory & category : manifest.categories)
 	{
-		if(!groupIds.insert(group.id).second)
-			fail("groups", "duplicate group id '" + group.id + "'.");
-		if(group.files.empty())
-			fail("group " + group.id, "at least one file is required.");
-		requireRelativePath(group.outputDirectory, "group.outputDirectory");
-		if(group.pack)
+		if(!categoryIds.insert(category.id).second)
+			fail("categories", "duplicate category id '" + category.id + "'.");
+		if(category.files.empty())
+			fail("category " + category.id, "at least one file is required.");
+		requireRelativePath(category.outputDirectory, "category.outputDirectory");
+		if(category.pack)
 		{
-			requireRelativePath(group.pack->path, "group.pack.path");
-			if(group.pack->format != ArchiveFormat::ZIP)
-				fail("group.pack.format", "only zip is supported.");
+			requireRelativePath(category.pack->path, "category.pack.path");
+			if(category.pack->format != ArchiveFormat::ZIP)
+				fail("category.pack.format", "only zip is supported.");
 		}
 
-		for(const ManifestInput & input : group.files)
+		for(const ManifestInput & input : category.files)
 		{
 			if(input.id.empty())
-				fail("group " + group.id, "file id must not be empty.");
+				fail("category " + category.id, "file id must not be empty.");
 			if(!fileIds.insert(input.id).second)
-				fail("groups", "duplicate file id '" + input.id + "'.");
-			filesByGroup[group.id].insert(input.id);
+				fail("categories", "duplicate file id '" + input.id + "'.");
+			filesByCategory[category.id].insert(input.id);
 
 			if(input.source.path.empty())
 			{
 				fail(
-					"group " + group.id + ", file " + input.id,
+					"category " + category.id + ", file " + input.id,
 					"source.path must not be empty."
 				);
 			}
@@ -912,10 +927,15 @@ void validateManifest(const GenerationJob & manifest)
 	{
 		if(!actions.contains(mapping.action))
 			fail("mapping.action", "unknown value '" + mapping.action + "'.");
-		const auto group = filesByGroup.find(mapping.source.group);
-		if(group == filesByGroup.end())
-			fail("mapping.source.group", "unknown group '" + mapping.source.group + "'.");
-		if(!group->second.contains(mapping.source.file))
+		const auto category = filesByCategory.find(mapping.source.category);
+		if(category == filesByCategory.end())
+		{
+			fail(
+				"mapping.source.category",
+				"unknown category '" + mapping.source.category + "'."
+			);
+		}
+		if(!category->second.contains(mapping.source.file))
 			fail("mapping.source.file", "unknown file '" + mapping.source.file + "'.");
 		if(mapping.action == "replaceFrame"
 			&& (!mapping.source.groupIndex || !mapping.source.frameIndex))

@@ -11,72 +11,169 @@
 
 #include "WorkerProcessController.h"
 
+#include "../../realesrgan_mvp/src/GenerationWorkerClient.h"
+#include "../../realesrgan_mvp/src/PathUtils.h"
+
+#include "../../../lib/filesystem/CInputStream.h"
+#include "../../../lib/filesystem/Filesystem.h"
+#include "../../../lib/filesystem/ISimpleResourceLoader.h"
+#include "../../../lib/modding/ModScope.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
+#include <QMetaObject>
 #include <QSettings>
-#include <QTemporaryFile>
-#include <QTimer>
-#include <QUuid>
+#include <QStringList>
+#include <QTemporaryDir>
+#include <QTime>
+
+#include <algorithm>
+#include <filesystem>
+#include <functional>
+#include <limits>
+#include <stdexcept>
+#include <utility>
+
+namespace
+{
+class CallbackEventSink final : public HighResMvp::GenerationEventSink
+{
+public:
+	using Callback = std::function<void(const HighResMvp::GenerationEvent &)>;
+
+	explicit CallbackEventSink(Callback callback)
+		: callback(std::move(callback))
+	{}
+
+	void report(const HighResMvp::GenerationEvent & event) override
+	{
+		callback(event);
+	}
+
+private:
+	Callback callback;
+};
+
+QString withoutKnownImageSuffix(QString value)
+{
+	static const QStringList suffixes{
+		QStringLiteral("pcx"),
+		QStringLiteral("png"),
+		QStringLiteral("jpg"),
+		QStringLiteral("jpeg"),
+		QStringLiteral("bmp"),
+		QStringLiteral("tga"),
+	};
+	const QFileInfo info(value);
+	if(suffixes.contains(info.suffix(), Qt::CaseInsensitive))
+		value.chop(info.suffix().size() + 1);
+	return value;
+}
+
+QString outputPathForResource(
+	const ResourcePath & resource,
+	HighResMvp::ManifestInputType type
+)
+{
+	const QString name = QString::fromStdString(resource.getName());
+	if(type == HighResMvp::ManifestInputType::ANIMATION)
+		return name;
+
+	const QString source = withoutKnownImageSuffix(name);
+	if(source.startsWith(QStringLiteral("DATA/")))
+		return QStringLiteral("DATA{scale}X/") + source.mid(5) + QStringLiteral(".PNG");
+	if(source.startsWith(QStringLiteral("SPRITES/")))
+		return QStringLiteral("SPRITES{scale}X/") + source.mid(8) + QStringLiteral(".PNG");
+	return QStringLiteral("DATA{scale}X/") + QFileInfo(source).fileName() + QStringLiteral(".PNG");
+}
+
+QString inputSuffix(HighResMvp::ManifestInputType type)
+{
+	return type == HighResMvp::ManifestInputType::ANIMATION
+		? QStringLiteral("def")
+		: QStringLiteral("pcx");
+}
+
+QString algorithmLabel(HighResModGenerator::EAlgorithm algorithm)
+{
+	switch(algorithm)
+	{
+	case HighResModGenerator::EAlgorithm::REALESRGAN:
+		return QStringLiteral("Real-ESRGAN");
+	case HighResModGenerator::EAlgorithm::DIFFBIR:
+		return QStringLiteral("DiffBIR 10-step");
+	case HighResModGenerator::EAlgorithm::DIFFBIR_STABLE:
+		return QStringLiteral("DiffBIR stable");
+	case HighResModGenerator::EAlgorithm::XBRZ:
+		return QStringLiteral("xBRZ");
+	}
+	return {};
+}
+
+HighResMvp::CategoryAlgorithm categoryAlgorithm(
+	HighResModGenerator::EAlgorithm algorithm
+)
+{
+	switch(algorithm)
+	{
+	case HighResModGenerator::EAlgorithm::REALESRGAN:
+		return HighResMvp::CategoryAlgorithm::REALESRGAN;
+	case HighResModGenerator::EAlgorithm::DIFFBIR:
+		return HighResMvp::CategoryAlgorithm::DIFFBIR;
+	default:
+		throw std::invalid_argument("Unsupported generation algorithm.");
+	}
+}
+
+std::filesystem::path environmentPath(const char * name)
+{
+	const QString value = qEnvironmentVariable(name).trimmed();
+	return value.isEmpty()
+		? std::filesystem::path()
+		: std::filesystem::path(value.toStdWString());
+}
+}
 
 WorkerProcessController::WorkerProcessController(QObject * parent)
 	: QObject(parent)
-{
-	connect(&process, &QProcess::readyReadStandardOutput, this, &WorkerProcessController::readStandardOutput);
-	connect(&process, &QProcess::readyReadStandardError, this, &WorkerProcessController::readStandardError);
-	connect(
-		&process,
-		qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
-		this,
-		&WorkerProcessController::processFinished
-	);
-	connect(
-		&process,
-		&QProcess::errorOccurred,
-		this,
-		[this](QProcess::ProcessError error)
-		{
-			if(error == QProcess::FailedToStart)
-			{
-				// A failed start can also produce finished; processFinished suppresses the duplicate result.
-				startupFailed = true;
-				emit generationFailed(tr("Failed to start the worker executable: %1").arg(process.errorString()));
-			}
-		}
-	);
-}
+{}
 
 WorkerProcessController::~WorkerProcessController()
 {
-	if(isRunning())
-	{
-		cancel();
-		if(!process.waitForFinished(5000))
-			process.kill();
-	}
-	removeCancelFile();
+	cancellationRequested.store(true, std::memory_order_release);
+	if(cancellation)
+		cancellation->cancel();
+	if(workerThread.joinable())
+		workerThread.join();
 }
 
 QString WorkerProcessController::discoverExecutable()
 {
-	const QString configured = QSettings(QStringLiteral("VCMI"), QStringLiteral("HighResGenerator"))
-								   .value(QStringLiteral("workerExecutable"))
-								   .toString();
+	QSettings settings(QStringLiteral("VCMI"), QStringLiteral("HighResGenerator"));
+	const QString configured = settings.value(QStringLiteral("coreExecutable")).toString();
 	if(QFileInfo(configured).isFile())
 		return QFileInfo(configured).absoluteFilePath();
 
-	const QString environmentPath = qEnvironmentVariable("VCMI_HIGH_RES_GENERATOR_WORKER").trimmed();
+	const QString legacyConfigured = settings.value(QStringLiteral("workerExecutable")).toString();
+	if(QFileInfo(legacyConfigured).fileName().compare(
+		   QStringLiteral("highres_realesrgan_core.exe"),
+		   Qt::CaseInsensitive
+	   ) == 0
+		&& QFileInfo(legacyConfigured).isFile())
+	{
+		return QFileInfo(legacyConfigured).absoluteFilePath();
+	}
+
+	const QString environmentPath = qEnvironmentVariable("VCMI_HIGH_RES_REALESRGAN_CORE").trimmed();
 	if(QFileInfo(environmentPath).isFile())
 		return QFileInfo(environmentPath).absoluteFilePath();
 
 	const QDir applicationDir(QCoreApplication::applicationDirPath());
 	const QStringList candidates = {
-		applicationDir.filePath(QStringLiteral("vcmihighresgen_worker.exe")),
-		applicationDir.filePath(QStringLiteral("highresgen/vcmihighresgen_worker.exe"))
+		applicationDir.filePath(QStringLiteral("highres_realesrgan_core.exe")),
+		applicationDir.filePath(QStringLiteral("highresgen/highres_realesrgan_core.exe"))
 	};
 	for(const QString & candidate : candidates)
 	{
@@ -101,12 +198,12 @@ void WorkerProcessController::setExecutablePath(const QString & path)
 
 	executable = QFileInfo(path).absoluteFilePath();
 	QSettings(QStringLiteral("VCMI"), QStringLiteral("HighResGenerator"))
-		.setValue(QStringLiteral("workerExecutable"), executable);
+		.setValue(QStringLiteral("coreExecutable"), executable);
 }
 
 bool WorkerProcessController::isRunning() const
 {
-	return process.state() != QProcess::NotRunning;
+	return running.load(std::memory_order_acquire);
 }
 
 bool WorkerProcessController::start(
@@ -117,75 +214,286 @@ bool WorkerProcessController::start(
 	QString & error
 )
 {
+	Q_UNUSED(csvPath)
+	if(isRunning())
+	{
+		error = tr("The high-resolution generator core is already running.");
+		return false;
+	}
 	if(!QFileInfo(executable).isFile())
 	{
-		error = tr("The high-resolution generator worker executable was not found.");
+		error = tr("The high-resolution generator core executable was not found.");
+		return false;
+	}
+	if(workerThread.joinable())
+		workerThread.join();
+	resetSession();
+	lastPercent = 0;
+	lastError.clear();
+	sessionLogPath = logPath;
+	cancellation = std::make_shared<HighResPipeline::CancellationToken>();
+	resourcesByAssetId.clear();
+
+	QDir outputRoot(outputDirectory);
+	if(!outputRoot.mkpath(QStringLiteral(".")))
+	{
+		error = tr("Failed to create the output directory: %1").arg(outputDirectory);
+		return false;
+	}
+	inputDirectory = std::make_unique<QTemporaryDir>(
+		outputRoot.filePath(QStringLiteral(".vcmi-hd-input-XXXXXX"))
+	);
+	if(!inputDirectory->isValid())
+	{
+		error = tr("Failed to create temporary input files: %1").arg(inputDirectory->errorString());
+		inputDirectory.reset();
 		return false;
 	}
 
-	if(resourceFile)
-		resourceFile->deleteLater();
-	resourceFile = new QTemporaryFile(
-		QDir(QDir::tempPath()).filePath(QStringLiteral("vcmi-highres-resources-XXXXXX.json")),
-		this
-	);
-	if(!resourceFile->open())
+	std::map<HighResModGenerator::EAlgorithm, HighResMvp::GenerationJob> jobs;
+	std::map<
+		HighResModGenerator::EAlgorithm,
+		std::map<HighResModGenerator::EResourceCategory, size_t>
+	> categoryIndexes;
+	const auto makeJob = [this, &jobs, &options](HighResModGenerator::EAlgorithm algorithm)
+		-> HighResMvp::GenerationJob &
 	{
-		error = tr("Failed to create the worker resource list: %1").arg(resourceFile->errorString());
-		return false;
-	}
+		auto existing = jobs.find(algorithm);
+		if(existing != jobs.end())
+			return existing->second;
 
-	QJsonArray selected;
-	for(const ResourcePath & resource : options.selectedResources)
-	{
-		selected.append(QJsonObject{
-			{QStringLiteral("name"), QString::fromStdString(resource.getName())},
-			{QStringLiteral("type"), static_cast<int>(resource.getType())}
-		});
-	}
-	resourceFile->write(QJsonDocument(selected).toJson(QJsonDocument::Compact));
-	resourceFile->close();
-
-	removeCancelFile();
-	cancelFile = QDir(QDir::temp()).filePath(
-		QStringLiteral("vcmi-highres-cancel-%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces))
-	);
-
-	QStringList scales;
-	for(int scale : options.scales)
-		scales.push_back(QString::number(scale));
-
-	QStringList arguments = {
-		QStringLiteral("--output"), outputDirectory,
-		QStringLiteral("--backend"), options.backendPath,
-		QStringLiteral("--algorithm"), QStringLiteral("realesrgan"),
-		QStringLiteral("--scales"), scales.join(QLatin1Char(',')),
-		QStringLiteral("--resources-file"), resourceFile->fileName(),
-		QStringLiteral("--progress-json"),
-		QStringLiteral("--cancel-file"), cancelFile,
-		QStringLiteral("--log-file"), logPath,
-		QStringLiteral("--csv-file"), csvPath
+		HighResMvp::GenerationJob job;
+		job.baseDirectory = std::filesystem::path(inputDirectory->path().toStdWString());
+		job.manifestVersion = 1;
+		job.jobId = "vcmi-highres-ui";
+		job.jobName = "VCMI high-resolution generation";
+		job.output.directory =
+			HighResModGenerator::generatedModPath(algorithm).toUtf8().toStdString();
+		job.output.contentDirectory = "content";
+		job.output.resume = true;
+		job.output.overwrite = false;
+		job.output.mod.id = HighResModGenerator::modId(algorithm).toStdString();
+		job.output.mod.name =
+			QStringLiteral("HD Graphics (%1)").arg(algorithmLabel(algorithm)).toStdString();
+		job.output.mod.description = "Generated by the VCMI high-resolution generator.";
+		job.output.mod.author = "VCMI";
+		job.output.mod.version = "1.0";
+		job.generation.scales = options.scales;
+		job.generation.pipeline.upscale =
+			algorithm == HighResModGenerator::EAlgorithm::REALESRGAN
+			? HighResMvp::UpscaleMethod::REALESRGAN
+			: HighResMvp::UpscaleMethod::NONE;
+		job.generation.pipeline.reconstruct =
+			algorithm == HighResModGenerator::EAlgorithm::DIFFBIR
+			? HighResMvp::ReconstructMethod::DIFFBIR
+			: HighResMvp::ReconstructMethod::NONE;
+		job.generation.animations.enabled = true;
+		job.generation.animations.writeLayouts = true;
+		job.execution.continueOnError = true;
+		job.execution.cacheMode = HighResMvp::CacheMode::REUSE;
+		job.requiredCapabilities.emplace_back("png");
+		if(algorithm == HighResModGenerator::EAlgorithm::REALESRGAN)
+			job.requiredCapabilities.emplace_back("realesrgan");
+		else if(algorithm == HighResModGenerator::EAlgorithm::DIFFBIR)
+			job.requiredCapabilities.emplace_back("diffbir");
+		return jobs.emplace(algorithm, std::move(job)).first->second;
 	};
-	if(options.multithreaded)
-		arguments.push_back(QStringLiteral("--multithreaded"));
-	if(options.faceRestoration)
+
+	const ISimpleResourceLoader * loader = CResourceHandler::get(ModScope::scopeBuiltin());
+	if(loader == nullptr)
 	{
-		arguments.push_back(QStringLiteral("--face-restoration"));
-		arguments.push_back(QStringLiteral("--face-restoration-device"));
-		arguments.push_back(HighResModGenerator::faceRestorationDeviceName(options.faceRestorationDevice).toLower());
-		if(!options.faceRestorationModelPath.isEmpty())
-		{
-			arguments.push_back(QStringLiteral("--face-restoration-model"));
-			arguments.push_back(options.faceRestorationModelPath);
-		}
+		error = tr("The VCMI resource system is not initialized.");
+		return false;
 	}
 
-	outputBuffer.clear();
-	terminalEventReceived = false;
-	cancellationRequested = false;
-	startupFailed = false;
-	process.setWorkingDirectory(QCoreApplication::applicationDirPath());
-	process.start(executable, arguments);
+	for(size_t index = 0; index < options.selectedResources.size(); ++index)
+	{
+		const ResourcePath & resource = options.selectedResources[index];
+		const HighResMvp::ManifestInputType type =
+			resource.getType() == EResType::ANIMATION
+			? HighResMvp::ManifestInputType::ANIMATION
+			: HighResMvp::ManifestInputType::IMAGE;
+		const auto algorithmIt = options.resourceAlgorithms.find(resource);
+		const HighResModGenerator::EAlgorithm algorithm =
+			algorithmIt == options.resourceAlgorithms.end()
+			? options.algorithm
+			: algorithmIt->second;
+		if(algorithm != HighResModGenerator::EAlgorithm::REALESRGAN
+			&& algorithm != HighResModGenerator::EAlgorithm::DIFFBIR)
+		{
+			error = tr("The new generator core does not implement %1.")
+						.arg(algorithmLabel(algorithm));
+			return false;
+		}
+
+		HighResMvp::GenerationJob & job = makeJob(algorithm);
+		if(type == HighResMvp::ManifestInputType::ANIMATION
+			&& std::find(
+				   job.requiredCapabilities.begin(),
+				   job.requiredCapabilities.end(),
+				   "def"
+			   ) == job.requiredCapabilities.end())
+		{
+			job.requiredCapabilities.emplace_back("def");
+		}
+
+		std::unique_ptr<CInputStream> stream = loader->load(resource);
+		if(!stream)
+		{
+			error = tr("Failed to load selected resource: %1")
+						.arg(QString::fromStdString(resource.getName()));
+			return false;
+		}
+		const auto data = stream->readAll();
+		if(data.second <= 0
+			|| data.second > std::numeric_limits<int>::max())
+		{
+			error = tr("Selected resource has invalid size: %1")
+						.arg(QString::fromStdString(resource.getName()));
+			return false;
+		}
+
+		const QString assetId = QStringLiteral("resource-%1").arg(index);
+		const QString inputPath = QDir(inputDirectory->path())
+			.filePath(assetId + QLatin1Char('.') + inputSuffix(type));
+		QFile input(inputPath);
+		if(!input.open(QIODevice::WriteOnly))
+		{
+			error = tr("Failed to stage selected resource: %1").arg(input.errorString());
+			return false;
+		}
+		if(input.write(reinterpret_cast<const char *>(data.first.get()), data.second)
+			!= data.second)
+		{
+			error = tr("Failed to write staged resource: %1").arg(input.errorString());
+			return false;
+		}
+		input.close();
+
+		const HighResModGenerator::EResourceCategory category =
+			HighResModGenerator::categoryForResource(resource);
+		auto & indexes = categoryIndexes[algorithm];
+		auto categoryIt = indexes.find(category);
+		if(categoryIt == indexes.end())
+		{
+			categoryIt = indexes.emplace(
+				category,
+				job.categories.size()
+			).first;
+			HighResMvp::ManifestCategory manifestCategory;
+			manifestCategory.id = HighResModGenerator::categoryKey(category).toStdString();
+			manifestCategory.algorithm = categoryAlgorithm(algorithm);
+			job.categories.push_back(std::move(manifestCategory));
+		}
+
+		HighResMvp::ManifestInput inputDefinition;
+		inputDefinition.id = assetId.toStdString();
+		inputDefinition.source.path =
+			(assetId + QLatin1Char('.') + inputSuffix(type)).toUtf8().toStdString();
+		inputDefinition.type = type;
+		inputDefinition.output =
+			outputPathForResource(resource, type).toUtf8().toStdString();
+		inputDefinition.scales = options.scales;
+		job.categories[categoryIt->second].files.push_back(std::move(inputDefinition));
+		resourcesByAssetId.emplace(
+			assetId.toStdString(),
+			ResourceMetadata{resource, type}
+		);
+	}
+
+	if(jobs.empty())
+	{
+		error = tr("No supported resources were selected.");
+		return false;
+	}
+
+	const std::filesystem::path workerPath = std::filesystem::path(
+		QFileInfo(executable).absoluteFilePath().toStdWString()
+	);
+	const std::filesystem::path diffBirDirectory =
+		environmentPath("VCMI_DIFFBIR_DIR");
+	const std::filesystem::path diffBirPython =
+		environmentPath("VCMI_DIFFBIR_PYTHON");
+	std::vector<
+		std::pair<HighResMvp::GenerationJob, HighResMvp::GenerationRunOptions>
+	> runs;
+	for(auto & [algorithm, job] : jobs)
+	{
+		HighResMvp::GenerationRunOptions runOptions;
+		if(algorithm == HighResModGenerator::EAlgorithm::REALESRGAN)
+		{
+			runOptions.realEsrganPath = std::filesystem::path(
+				QFileInfo(options.backendPath).absoluteFilePath().toStdWString()
+			);
+		}
+		else if(algorithm == HighResModGenerator::EAlgorithm::DIFFBIR)
+		{
+			runOptions.diffBirDirectory = diffBirDirectory;
+			runOptions.diffBirPython = diffBirPython;
+		}
+		runs.emplace_back(std::move(job), std::move(runOptions));
+	}
+	appendLog(tr("Starting %1").arg(
+		QString::fromStdWString(workerPath.filename().wstring())
+	));
+
+	running.store(true, std::memory_order_release);
+	cancellationRequested.store(false, std::memory_order_release);
+	workerThread = std::thread(
+		[
+			this,
+			runs = std::move(runs),
+			workerPath = std::move(workerPath),
+			cancellation = cancellation
+		]() mutable
+		{
+			CallbackEventSink events([this](const HighResMvp::GenerationEvent & event)
+			{
+				QMetaObject::invokeMethod(
+					this,
+					[this, event]()
+					{
+						dispatchEvent(event);
+					},
+					Qt::QueuedConnection
+				);
+			});
+			std::vector<HighResMvp::GenerationRunSummary> summaries;
+			for(auto & [job, runOptions] : runs)
+			{
+				if(cancellation->isCancelled())
+					break;
+				try
+				{
+					HighResMvp::GenerationWorkerClient client(workerPath);
+					summaries.push_back(
+						client.run(job, runOptions, events, *cancellation)
+					);
+				}
+				catch(const std::exception & exception)
+				{
+					events.report(HighResMvp::GenerationEvent{
+						HighResMvp::GenerationEventKind::ERROR_MESSAGE,
+						"Setup",
+						{},
+						exception.what(),
+					});
+					HighResMvp::GenerationRunSummary summary;
+					summary.exitCode = 1;
+					summary.modId = job.output.mod.id;
+					summaries.push_back(std::move(summary));
+				}
+			}
+			QMetaObject::invokeMethod(
+				this,
+				[this, summaries = std::move(summaries)]()
+				{
+					finishRun(summaries);
+				},
+				Qt::QueuedConnection
+			);
+		}
+	);
 	return true;
 }
 
@@ -193,133 +501,162 @@ void WorkerProcessController::cancel()
 {
 	if(!isRunning())
 		return;
+	cancellationRequested.store(true, std::memory_order_release);
+	if(cancellation)
+		cancellation->cancel();
+	appendLog(tr("Cancellation requested."));
+}
 
-	cancellationRequested = true;
-	QFile file(cancelFile);
-	if(file.open(QIODevice::WriteOnly))
-		file.write("cancel\n");
-
-	// Allow cooperative cleanup before forcing process termination.
-	QTimer::singleShot(
-		5000,
-		this,
-		[this]()
+void WorkerProcessController::dispatchEvent(const HighResMvp::GenerationEvent & event)
+{
+	const QString message = QString::fromStdString(event.message);
+	switch(event.kind)
+	{
+	case HighResMvp::GenerationEventKind::PROGRESS:
+	{
+		const bool overall = event.stage == "Run" || event.stage == "Pack";
+		if(overall && event.total > 0)
 		{
-			if(isRunning())
-				process.kill();
-		}
-	);
-}
-
-void WorkerProcessController::readStandardOutput()
-{
-	outputBuffer += process.readAllStandardOutput();
-	while(true)
-	{
-		const int newline = outputBuffer.indexOf('\n');
-		if(newline < 0)
-			break;
-
-		const QByteArray line = outputBuffer.left(newline).trimmed();
-		outputBuffer.remove(0, newline + 1);
-		if(line.isEmpty())
-			continue;
-
-		QJsonParseError parseError;
-		const QJsonDocument document = QJsonDocument::fromJson(line, &parseError);
-		if(parseError.error == QJsonParseError::NoError && document.isObject())
-			handleEvent(document.object());
-		else
-			emit logMessage(QString::fromUtf8(line));
-	}
-}
-
-void WorkerProcessController::readStandardError()
-{
-	const QString output = QString::fromUtf8(process.readAllStandardError()).trimmed();
-	if(!output.isEmpty())
-		emit logMessage(output);
-}
-
-void WorkerProcessController::processFinished(int exitCode, QProcess::ExitStatus exitStatus)
-{
-	readStandardOutput();
-	readStandardError();
-	removeCancelFile();
-
-	// The worker normally reports its terminal event explicitly. This fallback covers
-	// cancellation, crashes, and processes that exit without a JSON result.
-	if(!terminalEventReceived && !startupFailed)
-	{
-		if(cancellationRequested)
-			emit generationCanceled();
-		else
-			emit generationFailed(
-				tr("The worker exited with code %1 without reporting a result (%2).\n%3")
-					.arg(exitCode)
-					.arg(exitStatus == QProcess::CrashExit ? tr("crashed") : tr("normal exit"))
-					.arg(QString::fromUtf8(outputBuffer).trimmed())
+			lastPercent = static_cast<int>(
+				std::clamp<size_t>(event.completed * 100 / event.total, 0, 100)
 			);
+			emit progressDetailsUpdated(
+				static_cast<int>(event.completed),
+				static_cast<int>(event.total),
+				event.estimatedRemainingMs.value_or(-1),
+				-1.0
+			);
+		}
+		QString status = QString::fromStdString(event.stage);
+		if(!event.assetId.empty())
+			status += QStringLiteral(": ") + QString::fromStdString(event.assetId);
+		if(event.estimatedRemainingMs)
+		{
+			status += tr(" | remaining %1")
+						  .arg(QTime::fromMSecsSinceStartOfDay(
+								  static_cast<int>(std::min<int64_t>(
+									  *event.estimatedRemainingMs,
+									  24LL * 60 * 60 * 1000
+								  ))
+							  ).toString(QStringLiteral("HH:mm:ss")));
+		}
+		emit progressUpdated(lastPercent, status);
+		break;
 	}
-	cancellationRequested = false;
-	startupFailed = false;
-	emit processStopped();
+	case HighResMvp::GenerationEventKind::RESOURCE_GENERATED:
+	{
+		const auto it = resourcesByAssetId.find(sourceAssetId(event.assetId).toStdString());
+		if(it != resourcesByAssetId.end())
+		{
+			emit resourceGenerated(
+				QString::fromStdString(it->second.resource.getName()),
+				static_cast<int>(it->second.resource.getType()),
+				event.scale
+			);
+		}
+		appendLog(tr("Generated: %1")
+					  .arg(QString::fromStdString(event.outputPath)));
+		break;
+	}
+	case HighResMvp::GenerationEventKind::SKIPPED:
+		appendLog(tr("Skipped: %1 (%2)")
+					  .arg(QString::fromStdString(event.outputPath), message));
+		break;
+	case HighResMvp::GenerationEventKind::WARNING:
+		emit logMessage(tr("Warning: %1").arg(message));
+		appendLog(tr("Warning: %1").arg(message));
+		break;
+	case HighResMvp::GenerationEventKind::ERROR_MESSAGE:
+		lastError = message;
+		emit logMessage(tr("Error: %1").arg(message));
+		appendLog(tr("Error: %1").arg(message));
+		break;
+	case HighResMvp::GenerationEventKind::LOG:
+		emit logMessage(message);
+		appendLog(message);
+		break;
+	}
 }
 
-void WorkerProcessController::handleEvent(const QJsonObject & event)
+void WorkerProcessController::finishRun(
+	const std::vector<HighResMvp::GenerationRunSummary> & summaries
+)
 {
-	const QString type = event.value(QStringLiteral("type")).toString();
-	if(type == QStringLiteral("progress"))
+	running.store(false, std::memory_order_release);
+	if(workerThread.joinable())
+		workerThread.join();
+
+	size_t generated = 0;
+	size_t skipped = 0;
+	size_t failed = 0;
+	bool cancelled = cancellationRequested.load(std::memory_order_acquire);
+	bool allSucceeded = !summaries.empty();
+	QStringList modIds;
+	for(const HighResMvp::GenerationRunSummary & summary : summaries)
 	{
-		emit progressUpdated(event.value(QStringLiteral("percent")).toInt(), event.value(QStringLiteral("status")).toString());
-		return;
+		generated += summary.generated;
+		skipped += summary.skipped;
+		failed += summary.failed;
+		cancelled = cancelled || summary.cancelled;
+		allSucceeded = allSucceeded && summary.exitCode == 0 && !summary.cancelled;
+		if(!summary.modId.empty())
+		{
+			const QString modId = QString::fromStdString(summary.modId);
+			if(!modIds.contains(modId))
+				modIds.push_back(modId);
+		}
 	}
-	if(type == QStringLiteral("progressDetails"))
+	const QString joinedModIds = modIds.join(QStringLiteral(", "));
+
+	if(cancelled)
 	{
-		emit progressDetailsUpdated(
-			event.value(QStringLiteral("completed")).toInt(),
-			event.value(QStringLiteral("total")).toInt(),
-			event.value(QStringLiteral("remainingMs")).toVariant().toLongLong(),
-			event.value(QStringLiteral("acceleration")).toDouble(-1.0)
-		);
-		return;
-	}
-	if(type == QStringLiteral("resource"))
-	{
-		emit resourceGenerated(
-			event.value(QStringLiteral("name")).toString(),
-			event.value(QStringLiteral("resourceType")).toInt(),
-			event.value(QStringLiteral("scale")).toInt()
-		);
-		return;
-	}
-	if(type == QStringLiteral("log"))
-	{
-		emit logMessage(event.value(QStringLiteral("message")).toString());
-		return;
-	}
-	if(type == QStringLiteral("finished"))
-	{
-		terminalEventReceived = true;
-		emit generationFinished(event.value(QStringLiteral("mod")).toString());
-		return;
-	}
-	if(type == QStringLiteral("failed"))
-	{
-		terminalEventReceived = true;
-		emit generationFailed(event.value(QStringLiteral("message")).toString());
-		return;
-	}
-	if(type == QStringLiteral("canceled"))
-	{
-		terminalEventReceived = true;
+		appendLog(tr("Canceled."));
 		emit generationCanceled();
 	}
+	else if(allSucceeded)
+	{
+		appendLog(tr("Finished: %1 generated, %2 skipped, %3 failed")
+					  .arg(generated)
+					  .arg(skipped)
+					  .arg(failed));
+		emit generationFinished(joinedModIds);
+	}
+	else
+	{
+		const QString failure = lastError.isEmpty()
+			? tr("The high-resolution generator core reported %1 failed task(s).").arg(failed)
+			: lastError;
+		appendLog(failure);
+		emit generationFailed(failure);
+	}
+	emit processStopped();
+	inputDirectory.reset();
+	cancellationRequested.store(false, std::memory_order_release);
 }
 
-void WorkerProcessController::removeCancelFile()
+void WorkerProcessController::appendLog(const QString & message)
 {
-	if(cancelFile.isEmpty())
+	if(sessionLogPath.isEmpty() || message.isEmpty())
 		return;
-	QFile::remove(cancelFile);
+	QDir().mkpath(QFileInfo(sessionLogPath).absolutePath());
+	QFile log(sessionLogPath);
+	if(!log.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
+		return;
+	log.write(message.toUtf8());
+	log.write("\n");
+}
+
+void WorkerProcessController::resetSession()
+{
+	inputDirectory.reset();
+	cancellation.reset();
+	resourcesByAssetId.clear();
+	sessionLogPath.clear();
+}
+
+QString WorkerProcessController::sourceAssetId(const std::string & requestId) const
+{
+	const QString value = QString::fromStdString(requestId);
+	const int separator = value.indexOf(QChar(' '));
+	return separator < 0 ? value : value.left(separator);
 }

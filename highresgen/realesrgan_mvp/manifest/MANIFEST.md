@@ -35,30 +35,32 @@ highres_realesrgan_core.exe --manifest path/to/job.json
   "manifestVersion": 1,
   "job": {},
   "requiredCapabilities": [],
-  "groups": [],
+  "categories": [],
   "mappings": [],
   "selection": {},
   "output": {},
   "generation": {},
-  "execution": {},
-  "reporting": {}
+  "execution": {}
 }
 ```
 
 Required:
 
 - `manifestVersion`
-- `groups`
+- `categories`
 - `output`
 - `generation`
 
-## Groups and Files
+## Categories and Files
 
-`groups` is an ordered array. Each group owns a set of input files and may optionally be written as one output archive.
+`categories` is an ordered array. Each category owns a set of input files,
+selects one algorithm for the whole category, and may optionally be written as
+one output archive.
 
 ```json
 {
   "id": "castle-creature",
+  "algorithm": "realesrgan",
   "pack": {
     "path": "town/creature/content.zip",
     "format": "zip",
@@ -69,9 +71,12 @@ Required:
 }
 ```
 
-Group fields:
+Category fields:
 
-- `id`: required stable group identifier.
+- `id`: required stable category identifier.
+- `algorithm`: optional algorithm for every file in the category. Omitted means
+  the category inherits the generation pipeline. The current MVP implements
+  `realesrgan` and `skip`; other recognized values require a later adapter.
 - `pack`: optional output archive.
 - `outputDirectory`: optional loose-output directory relative to the global output directory.
 - `files`: required file entries.
@@ -94,8 +99,6 @@ entry ordering. `pack.compression` is intentionally not part of the manifest.
   },
   "type": "image",
   "output": "DATA{scale}X/CREATURES/ARCHER.PNG",
-  "category": "CREATURES",
-  "algorithm": "realesrgan",
   "scales": [2, 3, 4],
   "skip": false
 }
@@ -125,27 +128,25 @@ File fields:
 - `include`: glob patterns evaluated inside a directory input.
 - `exclude`: glob patterns evaluated after includes.
 - `output`: optional output file or output prefix.
-- `category`: optional category identifier.
-- `algorithm`: optional per-entry algorithm override.
 - `scales`: optional per-entry scale override.
 - `skip`: keep the file in the manifest but do not generate it.
 
 The first matching duplicate source is processed. Later duplicate source paths are ignored.
 
 An explicit `output` used for multiple scales must contain the `{scale}`
-token. For images it is the output path relative to the group root. For
+token. For images it is the output path relative to the category root. For
 animations it is a resource-like base path such as `SPRITES/HERO.DEF`; the
 generator writes `SPRITES{scale}X/HERO.JSON` and frame files.
 
 ## Mappings
 
-Mappings reference globally unique group and file IDs.
+Mappings reference globally unique category and file IDs.
 
 ```json
 {
   "action": "replaceFrame",
   "source": {
-    "group": "hero-source",
+    "category": "heroes",
     "file": "hero-animation",
     "groupIndex": 0,
     "frameIndex": 5
@@ -209,7 +210,8 @@ Selection filters apply after input discovery:
 }
 ```
 
-An empty category list means all categories. Resource patterns use case-insensitive glob matching.
+Selection categories match category IDs. An empty category list means all
+categories. Resource patterns use case-insensitive glob matching.
 
 ## Output
 
@@ -254,9 +256,15 @@ Only PNG output is implemented in this MVP.
     "executable": "",
     "modelDirectory": "",
     "model": "realesrgan-x4plus",
-    "gpuDevice": 0,
-    "tileSize": 0,
-    "tta": false
+    "gpuDevice": 0
+  },
+  "diffbir": {
+    "directory": "tools/DiffBIR",
+    "python": "tools/diffbir-env/Scripts/python.exe",
+    "steps": 10,
+    "device": "cuda",
+    "precision": "fp32",
+    "cfgScale": 4
   },
   "quantization": {
     "mode": "source",
@@ -272,14 +280,19 @@ Only PNG output is implemented in this MVP.
 
 Algorithms:
 
-- `realesrgan` is the only implemented `pipeline.upscale`.
-- `none` is accepted by the format for a future direct reconstruct pipeline.
-- `reconstruct` is currently `none`. `diffbir` and `diffbir-stable` are
-  recognized by the schema but rejected by default at runtime.
-- Per-file `algorithm` accepts `realesrgan`, `skip`, or an omitted value in
-  this MVP.
+- `realesrgan` is implemented for `pipeline.upscale`.
+- `diffbir` and `diffbir-10-step` are aliases for the implemented 10-step
+  `pipeline.reconstruct` mode. Use `upscale: "none"` when DiffBIR performs the
+  complete reconstruction.
+- `diffbir-stable` and `xbrz` are recognized but rejected by default at runtime.
+- Category `algorithm` accepts `realesrgan`, `diffbir-10-step`, and `skip`.
+  Every file in the category uses the same algorithm.
 
 Real-ESRGAN generation always runs at X4. Smaller output scales are produced by the downscale stage and reuse the X4 cache.
+
+DiffBIR reads `directory` as the checkout containing `inference.py`. `python`
+is optional when a virtual environment can be discovered. `VCMI_DIFFBIR_DIR`
+and `VCMI_DIFFBIR_PYTHON` override automatic discovery.
 
 Quantization modes:
 
@@ -302,23 +315,13 @@ does the same without printing a warning.
 
 ```json
 {
-  "multithreaded": false,
-  "maxInferenceWorkers": 1,
-  "maxCpuWorkers": 1,
-  "batching": {
-    "maxItems": 4,
-    "maxWaitMs": 2000,
-    "maxConcurrentGroups": 2,
-    "maxPendingItems": 32
-  },
   "cacheMode": "reuse",
   "continueOnError": true,
   "cancelFile": "generated-mod/.cancel"
 }
 ```
 
-The MVP executes manifest jobs serially. Batching and worker settings are
-accepted for forward compatibility but do not create additional workers.
+The MVP executes manifest jobs serially.
 
 `cacheMode`:
 
@@ -326,21 +329,8 @@ accepted for forward compatibility but do not create additional workers.
 - `refresh`
 - `disabled`
 
-## Reporting
-
-```json
-{
-  "textLog": "generated-mod/generation.log",
-  "timingCsv": "generated-mod/timing.csv",
-  "progress": "jsonl"
-}
-```
-
-Progress modes:
-
-- `text`
-- `jsonl`
-- `none`
+The named-pipe worker sends text logs as `log` events. The standalone
+`--progress-json` mode writes progress events as JSON lines.
 
 ## Required Capabilities
 
@@ -367,15 +357,15 @@ The current runner recognizes `realesrgan`, `pcx`, `def`, `alphaMask`,
 ## Validation Rules
 
 1. `manifestVersion` must be `1`.
-2. At least one group and one file entry are required.
+2. At least one category and one file entry are required.
 3. At least one output scale is required.
 4. Scales are limited to 2, 3, 4 and must be unique.
 5. Every path must resolve unambiguously from the manifest directory.
 6. Directory `include` and `exclude` patterns must be valid globs.
 7. Explicit output paths must remain inside the output mod directory.
 8. Duplicate output paths are an error unless they resolve to identical source and algorithm selections.
-9. Group IDs and file IDs must be unique across the entire manifest.
-10. Every mapping must reference an existing group and file.
+9. Category IDs and file IDs must be unique across the entire manifest.
+10. Every mapping must reference an existing category and file.
 11. Pack paths must remain inside the global output directory.
 12. Unsupported schema fields are rejected.
 13. Unknown algorithms, devices, policies, and capabilities are rejected.

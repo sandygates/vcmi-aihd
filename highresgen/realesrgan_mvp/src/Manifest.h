@@ -61,10 +61,11 @@ enum class DownscaleMethod
 	AREA,
 };
 
-enum class InputAlgorithm
+enum class CategoryAlgorithm
 {
 	INHERIT,
 	REALESRGAN,
+	DIFFBIR,
 	XBRZ,
 	SKIP,
 };
@@ -125,8 +126,16 @@ struct ManifestRealEsrgan
 	std::string modelDirectory;
 	std::string model = "realesrgan-x4plus";
 	int gpuDevice = -1;
-	int tileSize = 0;
-	bool tta = false;
+};
+
+struct ManifestDiffbir
+{
+	std::string directory;
+	std::string python;
+	int steps = 10;
+	std::string device = "cuda";
+	std::string precision = "fp32";
+	double cfgScale = 4.0;
 };
 
 struct ManifestQuantization
@@ -146,6 +155,7 @@ struct ManifestGeneration
 	std::vector<int> scales;
 	ManifestPipeline pipeline;
 	ManifestRealEsrgan realesrgan;
+	ManifestDiffbir diffbir;
 	ManifestQuantization quantization;
 	ManifestAnimations animations;
 	UnsupportedPolicy unsupportedPolicy = UnsupportedPolicy::REJECT;
@@ -174,15 +184,14 @@ struct ManifestInput
 	std::vector<std::string> include;
 	std::vector<std::string> exclude;
 	std::string output;
-	std::string category;
-	InputAlgorithm algorithm = InputAlgorithm::INHERIT;
 	std::vector<int> scales;
 	bool skip = false;
 };
 
-struct ManifestGroup
+struct ManifestCategory
 {
 	std::string id;
+	CategoryAlgorithm algorithm = CategoryAlgorithm::INHERIT;
 	std::optional<ManifestPack> pack;
 	std::string outputDirectory;
 	std::vector<ManifestInput> files;
@@ -197,7 +206,7 @@ struct ManifestSelection
 
 struct ManifestMappingSource
 {
-	std::string group;
+	std::string category;
 	std::string file;
 	std::optional<size_t> groupIndex;
 	std::optional<size_t> frameIndex;
@@ -213,7 +222,7 @@ struct ManifestCanvas
 
 struct ManifestMappingTarget
 {
-	std::string group;
+	std::string category;
 	std::string file;
 	std::string resourceId;
 	std::string kind;
@@ -239,16 +248,13 @@ struct ManifestMapping
 
 struct ManifestExecution
 {
-	bool multithreaded = false;
-	int maxInferenceWorkers = 1;
-	int maxCpuWorkers = 1;
 	CacheMode cacheMode = CacheMode::REUSE;
 	bool continueOnError = false;
 	std::string cancelFile;
 };
 
 using GenerationInput = ManifestInput;
-using GenerationGroup = ManifestGroup;
+using GenerationCategory = ManifestCategory;
 using GenerationMapping = ManifestMapping;
 using GenerationInputMode = ManifestInputMode;
 using GenerationInputType = ManifestInputType;
@@ -262,7 +268,7 @@ struct GenerationJob
 	std::string jobName;
 	std::string jobDescription;
 	std::vector<std::string> requiredCapabilities;
-	std::vector<ManifestGroup> groups;
+	std::vector<ManifestCategory> categories;
 	std::vector<ManifestMapping> mappings;
 	ManifestSelection selection;
 	ManifestOutput output;

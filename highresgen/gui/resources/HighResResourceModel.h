@@ -42,6 +42,11 @@ public:
 	};
 
 	std::vector<ResourcePath> selectedResources() const;
+	std::map<ResourcePath, HighResModGenerator::EAlgorithm> selectedResourceAlgorithms() const;
+	HighResModGenerator::EAlgorithm algorithmForResource(
+		const ResourcePath & resource,
+		HighResModGenerator::EAlgorithm fallback = HighResModGenerator::EAlgorithm::REALESRGAN
+	) const;
 	/// Clears caches that depend on the current generated mod contents.
 	void clearGeneratedState();
 
@@ -49,6 +54,7 @@ public:
 	QHash<QString, QString> resourceReferences;
 	/// Maps the stable resource cache key back to the resource path.
 	QHash<QString, ResourcePath> resourceLookup;
+	std::map<ResourcePath, HighResModGenerator::EAlgorithm> resourceAlgorithms;
 	QHash<QString, quint8> generatedScaleMasks;
 	std::map<HighResModGenerator::EResourceCategory, std::vector<ResourcePath>> resourceCatalog;
 	std::vector<Group> resourceTreeGroups;

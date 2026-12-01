@@ -81,17 +81,34 @@ ProcessResult runProcess(
 	HighResPipeline::CancellationToken & cancellation
 )
 {
+	return runProcessInDirectory(
+		executable,
+		arguments,
+		cancellation,
+		executable.parent_path(),
+		"Real-ESRGAN"
+	);
+}
+
+ProcessResult runProcessInDirectory(
+	const std::filesystem::path & executable,
+	const std::vector<std::wstring> & arguments,
+	HighResPipeline::CancellationToken & cancellation,
+	const std::filesystem::path & workingDirectory,
+	std::string_view processName
+)
+{
 	if(cancellation.isCancelled())
 	{
 		return ProcessResult{
 			ProcessStatus::Cancelled,
 			ERROR_OPERATION_ABORTED,
-			"Real-ESRGAN execution was cancelled.",
+			std::string(processName) + " execution was cancelled.",
 		};
 	}
 
 	std::wstring commandLine = buildCommandLine(executable, arguments);
-	std::wstring workingDirectory = executable.parent_path().wstring();
+	const std::wstring workingDirectoryText = workingDirectory.wstring();
 
 	STARTUPINFOW startupInfo{};
 	startupInfo.cb = sizeof(startupInfo);
@@ -105,14 +122,14 @@ ProcessResult runProcess(
 		TRUE,
 		CREATE_UNICODE_ENVIRONMENT,
 		nullptr,
-		workingDirectory.c_str(),
+		workingDirectoryText.c_str(),
 		&startupInfo,
 		&processInfo))
 	{
 		return ProcessResult{
 			ProcessStatus::Failed,
 			GetLastError(),
-			"Failed to start Real-ESRGAN.",
+			"Failed to start " + std::string(processName) + ".",
 		};
 	}
 
@@ -128,7 +145,7 @@ ProcessResult runProcess(
 			return ProcessResult{
 				ProcessStatus::Cancelled,
 				ERROR_OPERATION_ABORTED,
-				"Real-ESRGAN execution was cancelled.",
+				std::string(processName) + " execution was cancelled.",
 			};
 		}
 	}
@@ -140,7 +157,7 @@ ProcessResult runProcess(
 		return ProcessResult{
 			ProcessStatus::Failed,
 			errorCode,
-			"Failed while waiting for Real-ESRGAN.",
+			"Failed while waiting for " + std::string(processName) + ".",
 		};
 	}
 
@@ -154,7 +171,7 @@ ProcessResult runProcess(
 		return ProcessResult{
 			ProcessStatus::Failed,
 			GetLastError(),
-			"Failed to read the Real-ESRGAN exit code.",
+			"Failed to read the " + std::string(processName) + " exit code.",
 		};
 	}
 	if(exitCode != 0)
@@ -162,7 +179,8 @@ ProcessResult runProcess(
 		return ProcessResult{
 			ProcessStatus::Failed,
 			static_cast<uint32_t>(exitCode),
-			"Real-ESRGAN exited with code " + std::to_string(exitCode) + ".",
+			std::string(processName) + " exited with code "
+				+ std::to_string(exitCode) + ".",
 		};
 	}
 

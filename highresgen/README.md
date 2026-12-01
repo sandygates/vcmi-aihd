@@ -5,7 +5,8 @@ This directory owns the high-resolution graphics generator application.
 Targets:
 
 - `vcmihighresgen_gui` is the Qt Widgets front end.
-- `vcmihighresgen_worker` performs generation in a separate process.
+- `highres_realesrgan_core` performs generation in a separate process.
+- `vcmihighresgen_worker` is the legacy worker retained for compatibility.
 - `vcmiHighResImageCore` contains image processing, composition, and segmentation.
 - `vcmiHighResGeneration` contains generator orchestration and inference.
 - `vcmiHighResEditors` contains the browser editor backends.
@@ -47,7 +48,8 @@ than kept in one translation unit. Shared private dependencies are in
 - `gui/preview/` owns preview state and rendering.
 - `gui/widgets/` owns reusable Qt widgets.
 - `gui/common/` owns shared formatting, resource keys, and application helpers.
-- `worker/` owns the command-line generation process.
+- `realesrgan_mvp/` owns the current low-dependency generation core.
+- `worker/` owns the legacy command-line generation process.
 - `runtime/` owns Real-ESRGAN and GFPGAN packaging.
 
 Application and library directories define their own `CMakeLists.txt`. Internal
@@ -57,14 +59,25 @@ The ncnn submodule is pinned to release `20261020`
 (`7e36d25cb153092ba87a60530455c7376fedf452`). The nested `glslang`
 submodule follows the commit recorded by that ncnn release.
 
-The GUI locates `vcmihighresgen_worker.exe` beside itself. The worker path can be
-overridden in the GUI or with `VCMI_HIGH_RES_GENERATOR_WORKER`. The launcher
-locates `vcmihighresgen_gui.exe` beside itself and can use
+The GUI locates `highres_realesrgan_core.exe` beside itself. The core path can
+be overridden with `VCMI_HIGH_RES_REALESRGAN_CORE` or the
+`VCMI/HighResGenerator/coreExecutable` setting. The launcher locates
+`vcmihighresgen_gui.exe` beside itself and can use
 `VCMI_HIGH_RES_GENERATOR_GUI` as an override.
 
-The worker accepts a JSON resource list and emits one JSON event per line when
-`--progress-json` is set. Generation output is written directly by the worker;
-the GUI only consumes status events and the generated logs.
+The GUI sends a typed `GenerationJob` through `GenerationWorkerClient`. The
+client starts `highres_realesrgan_core.exe` with `--control-pipe` and exchanges
+framed JSON messages over one duplex named pipe. The protocol includes a
+versioned capability handshake, submission, progress with remaining time,
+resource events, cancellation, and terminal events.
+
+The default GUI is the compact generation window. Run
+`vcmihighresgen_gui.exe --advanced` to open the full resource-selection window.
+Both windows start and cancel generation through the same new core adapter.
+
+The core still accepts `--manifest` for command-line and temporary JSON input.
+Generation output is written directly by the core; the GUI consumes status
+events and writes its session log.
 
 Build with:
 
@@ -72,4 +85,6 @@ Build with:
 cmake --build build --config Debug --target vcmihighresgen_gui
 ```
 
-The GUI target depends on the worker target.
+The GUI target depends on `highres_realesrgan_core`. Use Debug for the
+standalone GUI build when the Qt dependency package only provides Debug
+artifacts.

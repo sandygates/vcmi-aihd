@@ -14,6 +14,7 @@
 #include "highresgen/pipeline/Stage.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -27,6 +28,7 @@ enum class GenerationEventKind
 	WARNING,
 	ERROR_MESSAGE,
 	RESOURCE_GENERATED,
+	SKIPPED,
 };
 
 struct GenerationEvent
@@ -38,6 +40,8 @@ struct GenerationEvent
 	size_t completed = 0;
 	size_t total = 0;
 	int scale = 0;
+	std::optional<int64_t> estimatedRemainingMs;
+	std::string outputPath;
 };
 
 class GenerationEventSink
@@ -58,8 +62,13 @@ struct GenerationRunOptions
 {
 	std::filesystem::path realEsrganPath;
 	std::filesystem::path modelDirectory;
+	std::filesystem::path diffBirDirectory;
+	std::filesystem::path diffBirPython;
 	std::optional<std::wstring> model;
 	std::optional<int> gpu;
+	std::optional<int> diffBirSteps;
+	std::optional<std::string> diffBirDevice;
+	std::optional<std::string> diffBirPrecision;
 	bool force = false;
 };
 

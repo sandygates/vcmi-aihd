@@ -525,14 +525,20 @@ void HighResModDialog::saveResourceTree()
 void HighResModDialog::refreshGenerationExcludedResources()
 {
 	QSet<QString> excluded;
+	std::map<ResourcePath, HighResModGenerator::EAlgorithm> algorithms;
 	std::function<void(const ResourceTreeFolder &, bool)> scanNode;
-	scanNode = [&scanNode, &excluded](const ResourceTreeFolder & node, bool inheritedSkip)
+	scanNode = [&scanNode, &excluded, &algorithms](
+		const ResourceTreeFolder & node,
+		bool inheritedSkip
+	)
 	{
 		const bool skipNode = inheritedSkip || node.skipGeneration;
 		for(const ResourcePath & resource : node.files)
 		{
 			if(skipNode)
 				excluded.insert(resourceCacheKey(resource));
+			else
+				algorithms.try_emplace(resource, node.algorithm);
 		}
 		for(const ResourceTreeFolder & child : node.children)
 			scanNode(child, skipNode);
@@ -545,6 +551,7 @@ void HighResModDialog::refreshGenerationExcludedResources()
 	}
 
 	resourceModel->generationExcludedResourceKeys = std::move(excluded);
+	resourceModel->resourceAlgorithms = std::move(algorithms);
 	for(const QString & key : resourceModel->generationExcludedResourceKeys)
 		resourceModel->selectedResourceKeys.remove(key);
 }

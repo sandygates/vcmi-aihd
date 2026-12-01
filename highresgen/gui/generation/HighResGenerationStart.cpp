@@ -21,7 +21,33 @@ using namespace HighResUi;
 
 HighResModGenerator::EAlgorithm HighResModDialog::selectedAlgorithm() const
 {
+	const auto algorithms = selectedResourceAlgorithms();
+	if(algorithms.empty())
+		return HighResModGenerator::EAlgorithm::REALESRGAN;
+
+	const auto first = algorithms.begin()->second;
+	if(std::all_of(
+		   algorithms.begin(),
+		   algorithms.end(),
+		   [first](const auto & item)
+		   {
+			   return item.second == first;
+		   }
+	   ))
+	{
+		return first;
+	}
+
+	// Mixed selections use the Real-ESRGAN mod as their temporary staging root;
+	// each resource is still generated into its own algorithm's output mod.
 	return HighResModGenerator::EAlgorithm::REALESRGAN;
+}
+
+
+std::map<ResourcePath, HighResModGenerator::EAlgorithm>
+HighResModDialog::selectedResourceAlgorithms() const
+{
+	return resourceModel->selectedResourceAlgorithms();
 }
 
 
@@ -35,25 +61,6 @@ std::vector<int> HighResModDialog::selectedScales() const
 	if(scale4CheckBox->isChecked())
 		result.push_back(4);
 	return result;
-}
-
-
-HighResModGenerator::EFaceRestorationDevice HighResModDialog::selectedFaceRestorationDevice() const
-{
-	bool valid = false;
-	const int value = faceRestorationDeviceComboBox->currentData().toInt(&valid);
-	if(!valid)
-		return HighResModGenerator::EFaceRestorationDevice::AUTO;
-	switch(static_cast<HighResModGenerator::EFaceRestorationDevice>(value))
-	{
-	case HighResModGenerator::EFaceRestorationDevice::GPU:
-		return HighResModGenerator::EFaceRestorationDevice::GPU;
-	case HighResModGenerator::EFaceRestorationDevice::CPU:
-		return HighResModGenerator::EFaceRestorationDevice::CPU;
-	case HighResModGenerator::EFaceRestorationDevice::AUTO:
-	default:
-		return HighResModGenerator::EFaceRestorationDevice::AUTO;
-	}
 }
 
 
@@ -71,7 +78,7 @@ void HighResModDialog::chooseWorkerExecutable()
 {
 	const QString selected = QFileDialog::getOpenFileName(
 		this,
-		tr("Select high-resolution generator worker"),
+		tr("Select high-resolution generator core"),
 		generationController->state.workerExecutablePath,
 		tr("Executable files (*.exe);;All files (*)")
 	);
@@ -80,7 +87,7 @@ void HighResModDialog::chooseWorkerExecutable()
 
 	generationController->workerProcess->setExecutablePath(selected);
 	generationController->state.workerExecutablePath = generationController->workerProcess->executablePath();
-	workerPathButton->setToolTip(tr("Worker executable: %1").arg(generationController->state.workerExecutablePath));
+	workerPathButton->setToolTip(tr("Generator core executable: %1").arg(generationController->state.workerExecutablePath));
 	updateStartButtonState();
 }
 
@@ -137,38 +144,6 @@ void HighResModDialog::scalesChanged()
 }
 
 
-void HighResModDialog::multithreadingToggled(bool checked)
-{
-	generationController->state.multithreadingReady = false;
-	generationController->state.startPendingForMultithreading = false;
-	scheduleEstimate();
-	updateStartButtonState();
-	if(!checked)
-	{
-		setStatusText(tr("Second GPU instance disabled: using 4 CPU workers and 1 GPU instance."));
-		return;
-	}
-	if(generationController->state.realEsrganPath.isEmpty())
-	{
-		const QSignalBlocker blocker(multithreadCheckBox);
-		multithreadCheckBox->setChecked(false);
-		return;
-	}
-
-	setStatusText(
-		generationController->state.cpuBackendActive ? tr("Preparing the second Real-ESRGAN CPU instance...") : tr("Preparing the second Real-ESRGAN instance...")
-	);
-	QMetaObject::invokeMethod(
-		generationController->generator,
-		[generator = generationController->generator, backendPath = generationController->state.realEsrganPath]()
-		{
-			generator->prepareMultithreading(backendPath);
-		},
-		Qt::QueuedConnection
-	);
-}
-
-
 void HighResModDialog::startGeneration()
 {
 	const std::vector<int> scales = selectedScales();
@@ -177,35 +152,44 @@ void HighResModDialog::startGeneration()
 		QMessageBox::warning(this, tr("Output scale not selected"), tr("Select at least one output scale."));
 		return;
 	}
-	if(generationController->state.realEsrganPath.isEmpty())
-	{
-		QMessageBox::warning(this, tr("Real-ESRGAN not found"), tr("The bundled Real-ESRGAN executable was not found."));
-		return;
-	}
-
 	const std::vector<ResourcePath> resources = selectedResources();
 	if(resources.empty())
 	{
 		QMessageBox::warning(this, tr("No resources selected"), tr("Select at least one resource."));
 		return;
 	}
-	if(multithreadCheckBox->isChecked() && !generationController->state.multithreadingReady)
+
+	const auto resourceAlgorithms = selectedResourceAlgorithms();
+	bool needsRealEsrgan = false;
+	QStringList unsupportedAlgorithms;
+	for(const auto & [resource, algorithm] : resourceAlgorithms)
 	{
-		generationController->state.startPendingForMultithreading = true;
-		startButton->setEnabled(false);
-		setStatusText(tr("Waiting for the second Real-ESRGAN instance..."));
-		QMetaObject::invokeMethod(
-			generationController->generator,
-			[generator = generationController->generator, backendPath = generationController->state.realEsrganPath]()
-			{
-				generator->prepareMultithreading(backendPath);
-			},
-			Qt::QueuedConnection
+		Q_UNUSED(resource);
+		if(algorithm == HighResModGenerator::EAlgorithm::REALESRGAN)
+			needsRealEsrgan = true;
+		else if(algorithm != HighResModGenerator::EAlgorithm::DIFFBIR)
+			unsupportedAlgorithms.push_back(algorithmDisplayName(algorithm));
+	}
+	unsupportedAlgorithms.removeDuplicates();
+	if(!unsupportedAlgorithms.isEmpty())
+	{
+		QMessageBox::warning(
+			this,
+			tr("Unsupported algorithm"),
+			tr("The new generator core does not implement: %1").arg(
+				unsupportedAlgorithms.join(QStringLiteral(", "))
+			)
 		);
 		return;
 	}
-	const auto algorithm = HighResModGenerator::EAlgorithm::REALESRGAN;
+
+	const auto algorithm = selectedAlgorithm();
 	const QString targetMod = HighResModGenerator::generatedModPath(algorithm);
+	if(needsRealEsrgan && generationController->state.realEsrganPath.isEmpty())
+	{
+		QMessageBox::warning(this, tr("Real-ESRGAN not found"), tr("The bundled Real-ESRGAN executable was not found."));
+		return;
+	}
 	generationController->state.showLastRunSummary = false;
 	updateEstimate();
 	if(!checkAvailableDiskSpace(generationController->state.currentEstimateBytes))
@@ -254,14 +238,11 @@ void HighResModDialog::startGeneration()
 	options.algorithm = algorithm;
 	options.backendPath = generationController->state.realEsrganPath;
 	options.selectedResources = resources;
+	options.resourceAlgorithms = resourceAlgorithms;
 	options.scales = scales;
 	options.expectedDurationMs = generationController->state.frozenEstimateMs;
 	options.totalWorkload = generationController->state.currentTotalWorkload;
 	options.resourceWorkloads = generationController->state.currentResourceWorkloads;
-	options.multithreaded = multithreadCheckBox->isChecked();
-	options.faceRestoration = faceRestorationCheckBox->isChecked();
-	options.faceRestorationDevice = selectedFaceRestorationDevice();
-	options.faceRestorationModelPath = GFPGANFaceRestorer::findModelPath(generationController->state.realEsrganPath);
 	generationController->workerProcess->setExecutablePath(generationController->state.workerExecutablePath);
 	QString error;
 	if(!generationController->workerProcess->start(
@@ -275,7 +256,7 @@ void HighResModDialog::startGeneration()
 		generationFailed(error);
 		return;
 	}
-	setStatusText(tr("Starting high-resolution generator worker..."));
+	setStatusText(tr("Starting high-resolution generator core..."));
 }
 
 
@@ -325,7 +306,7 @@ void HighResModDialog::generationFinished(const QString & modId)
 	{
 		generationController->state.lastRunSizeBytes += HighResModGenerator::generatedResourceSize(
 			resource,
-			selectedAlgorithm(),
+			resourceModel->algorithmForResource(resource),
 			generationController->state.lastGenerationScales
 		);
 	}

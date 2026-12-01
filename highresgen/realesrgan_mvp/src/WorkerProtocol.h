@@ -12,9 +12,15 @@
 #include "ManifestRunner.h"
 
 #include <string>
+#include <vector>
 
 namespace HighResMvp
 {
+inline constexpr int controlProtocolVersion = 1;
+
+const std::vector<std::string> & generationCapabilities();
+std::string generationHelloToJson();
+std::string generationHelloAckToJson();
 std::string generationEventToJson(const GenerationEvent & event);
 std::string generationResultToJson(const GenerationRunSummary & result);
 }

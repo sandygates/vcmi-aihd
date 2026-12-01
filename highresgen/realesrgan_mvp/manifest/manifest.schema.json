@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": [
     "manifestVersion",
-    "groups",
+    "categories",
     "output",
     "generation"
   ],
@@ -28,11 +28,11 @@
       },
       "uniqueItems": true
     },
-    "groups": {
+    "categories": {
       "type": "array",
       "minItems": 1,
       "items": {
-        "$ref": "#/$defs/group"
+        "$ref": "#/$defs/category"
       }
     },
     "mappings": {
@@ -52,9 +52,6 @@
     },
     "execution": {
       "$ref": "#/$defs/execution"
-    },
-    "reporting": {
-      "$ref": "#/$defs/reporting"
     }
   },
   "$defs": {
@@ -62,6 +59,7 @@
       "enum": [
         "realesrgan",
         "diffbir",
+        "diffbir-10-step",
         "diffbir-stable",
         "xbrz",
         "skip"
@@ -121,7 +119,7 @@
         }
       }
     },
-    "group": {
+    "category": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -132,6 +130,9 @@
         "id": {
           "type": "string",
           "minLength": 1
+        },
+        "algorithm": {
+          "$ref": "#/$defs/algorithm"
         },
         "pack": {
           "$ref": "#/$defs/pack"
@@ -239,12 +240,6 @@
           "type": "string",
           "minLength": 1
         },
-        "category": {
-          "type": "string"
-        },
-        "algorithm": {
-          "$ref": "#/$defs/algorithm"
-        },
         "scales": {
           "$ref": "#/$defs/scales"
         },
@@ -275,11 +270,11 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "group",
+            "category",
             "file"
           ],
           "properties": {
-            "group": {
+            "category": {
               "type": "string",
               "minLength": 1
             },
@@ -304,7 +299,7 @@
             "resourceId"
           ],
           "properties": {
-            "group": {
+            "category": {
               "type": "string"
             },
             "file": {
@@ -496,13 +491,6 @@
         "gpuDevice": {
           "type": "integer",
           "minimum": -1
-        },
-        "tileSize": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "tta": {
-          "type": "boolean"
         }
       }
     },
@@ -510,19 +498,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "pythonExecutable": {
+        "directory": {
           "type": "string"
         },
-        "backendPath": {
-          "type": "string"
-        },
-        "inferenceScript": {
-          "type": "string"
-        },
-        "version": {
-          "type": "string"
-        },
-        "sampler": {
+        "python": {
           "type": "string"
         },
         "steps": {
@@ -535,18 +514,17 @@
         },
         "precision": {
           "enum": [
+            "fp32",
             "fp16",
-            "fp32"
+            "bf16"
           ]
         },
         "device": {
-          "type": "string"
-        },
-        "positivePrompt": {
-          "type": "string"
-        },
-        "negativePrompt": {
-          "type": "string"
+          "enum": [
+            "cuda",
+            "cpu",
+            "mps"
+          ]
         }
       }
     },
@@ -622,6 +600,7 @@
           "enum": [
             "none",
             "diffbir",
+            "diffbir-10-step",
             "diffbir-stable"
           ]
         },
@@ -648,6 +627,9 @@
         "realesrgan": {
           "$ref": "#/$defs/realesrgan"
         },
+        "diffbir": {
+          "$ref": "#/$defs/diffbir"
+        },
         "quantization": {
           "$ref": "#/$defs/quantization"
         },
@@ -663,46 +645,10 @@
         }
       }
     },
-    "batching": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "maxItems": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "maxWaitMs": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "maxConcurrentGroups": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "maxPendingItems": {
-          "type": "integer",
-          "minimum": 1
-        }
-      }
-    },
     "execution": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "multithreaded": {
-          "type": "boolean"
-        },
-        "maxInferenceWorkers": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "maxCpuWorkers": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "batching": {
-          "$ref": "#/$defs/batching"
-        },
         "cacheMode": {
           "enum": [
             "reuse",
@@ -715,25 +661,6 @@
         },
         "cancelFile": {
           "type": "string"
-        }
-      }
-    },
-    "reporting": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "textLog": {
-          "type": "string"
-        },
-        "timingCsv": {
-          "type": "string"
-        },
-        "progress": {
-          "enum": [
-            "text",
-            "jsonl",
-            "none"
-          ]
         }
       }
     }

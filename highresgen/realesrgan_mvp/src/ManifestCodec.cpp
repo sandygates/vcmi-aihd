@@ -47,20 +47,22 @@ std::string inputTypeName(HighResMvp::ManifestInputType value)
 	throw std::logic_error("Invalid input type.");
 }
 
-std::string inputAlgorithmName(HighResMvp::InputAlgorithm value)
+std::string categoryAlgorithmName(HighResMvp::CategoryAlgorithm value)
 {
 	switch(value)
 	{
-	case HighResMvp::InputAlgorithm::INHERIT:
+	case HighResMvp::CategoryAlgorithm::INHERIT:
 		return "realesrgan";
-	case HighResMvp::InputAlgorithm::REALESRGAN:
+	case HighResMvp::CategoryAlgorithm::REALESRGAN:
 		return "realesrgan";
-	case HighResMvp::InputAlgorithm::XBRZ:
+	case HighResMvp::CategoryAlgorithm::DIFFBIR:
+		return "diffbir-10-step";
+	case HighResMvp::CategoryAlgorithm::XBRZ:
 		return "xbrz";
-	case HighResMvp::InputAlgorithm::SKIP:
+	case HighResMvp::CategoryAlgorithm::SKIP:
 		return "skip";
 	}
-	throw std::logic_error("Invalid input algorithm.");
+	throw std::logic_error("Invalid category algorithm.");
 }
 
 std::string upscaleName(HighResMvp::UpscaleMethod value)
@@ -84,7 +86,7 @@ std::string reconstructName(HighResMvp::ReconstructMethod value)
 	case HighResMvp::ReconstructMethod::NONE:
 		return "none";
 	case HighResMvp::ReconstructMethod::DIFFBIR:
-		return "diffbir";
+		return "diffbir-10-step";
 	case HighResMvp::ReconstructMethod::DIFFBIR_STABLE:
 		return "diffbir-stable";
 	}
@@ -203,10 +205,6 @@ Value encodeInput(const HighResMvp::ManifestInput & input)
 		object["exclude"] = stringArray(input.exclude);
 	if(!input.output.empty())
 		object["output"] = stringValue(input.output);
-	if(!input.category.empty())
-		object["category"] = stringValue(input.category);
-	if(input.algorithm != HighResMvp::InputAlgorithm::INHERIT)
-		object["algorithm"] = stringValue(inputAlgorithmName(input.algorithm));
 	if(!input.scales.empty())
 		object["scales"] = scaleArray(input.scales);
 	object["skip"] = booleanValue(input.skip);
@@ -222,7 +220,7 @@ Value encodeMapping(const HighResMvp::ManifestMapping & mapping)
 
 	Value source;
 	source.set_object();
-	source.obj()["group"] = stringValue(mapping.source.group);
+	source.obj()["category"] = stringValue(mapping.source.category);
 	source.obj()["file"] = stringValue(mapping.source.file);
 	if(mapping.source.groupIndex)
 		source.obj()["groupIndex"] = integerValue(*mapping.source.groupIndex);
@@ -233,8 +231,8 @@ Value encodeMapping(const HighResMvp::ManifestMapping & mapping)
 	Value target;
 	target.set_object();
 	target.obj()["resourceId"] = stringValue(mapping.target.resourceId);
-	if(!mapping.target.group.empty())
-		target.obj()["group"] = stringValue(mapping.target.group);
+	if(!mapping.target.category.empty())
+		target.obj()["category"] = stringValue(mapping.target.category);
 	if(!mapping.target.file.empty())
 		target.obj()["file"] = stringValue(mapping.target.file);
 	if(!mapping.target.kind.empty())
@@ -315,32 +313,38 @@ std::string encodeGenerationJob(const GenerationJob & job)
 	if(!job.requiredCapabilities.empty())
 		object["requiredCapabilities"] = stringArray(job.requiredCapabilities);
 
-	Value groups;
-	groups.set_array();
-	for(const ManifestGroup & group : job.groups)
+	Value categories;
+	categories.set_array();
+	for(const ManifestCategory & category : job.categories)
 	{
-		Value groupObject;
-		groupObject.set_object();
-		groupObject.obj()["id"] = stringValue(group.id);
-		if(group.pack)
+		Value categoryObject;
+		categoryObject.set_object();
+		categoryObject.obj()["id"] = stringValue(category.id);
+		if(category.algorithm != CategoryAlgorithm::INHERIT)
+		{
+			categoryObject.obj()["algorithm"] = stringValue(
+				categoryAlgorithmName(category.algorithm)
+			);
+		}
+		if(category.pack)
 		{
 			Value pack;
 			pack.set_object();
-			pack.obj()["path"] = stringValue(group.pack->path);
+			pack.obj()["path"] = stringValue(category.pack->path);
 			pack.obj()["format"] = stringValue("zip");
-			pack.obj()["deterministic"] = booleanValue(group.pack->deterministic);
-			groupObject.obj()["pack"] = std::move(pack);
+			pack.obj()["deterministic"] = booleanValue(category.pack->deterministic);
+			categoryObject.obj()["pack"] = std::move(pack);
 		}
-		if(!group.outputDirectory.empty())
-			groupObject.obj()["outputDirectory"] = stringValue(group.outputDirectory);
+		if(!category.outputDirectory.empty())
+			categoryObject.obj()["outputDirectory"] = stringValue(category.outputDirectory);
 		Value files;
 		files.set_array();
-		for(const ManifestInput & input : group.files)
+		for(const ManifestInput & input : category.files)
 			files.arr().push_back(encodeInput(input));
-		groupObject.obj()["files"] = std::move(files);
-		groups.arr().push_back(std::move(groupObject));
+		categoryObject.obj()["files"] = std::move(files);
+		categories.arr().push_back(std::move(categoryObject));
 	}
-	object["groups"] = std::move(groups);
+	object["categories"] = std::move(categories);
 
 	if(!job.mappings.empty())
 	{
@@ -424,9 +428,20 @@ std::string encodeGenerationJob(const GenerationJob & job)
 	}
 	realesrgan.obj()["model"] = stringValue(job.generation.realesrgan.model);
 	realesrgan.obj()["gpuDevice"] = integerValue(job.generation.realesrgan.gpuDevice);
-	realesrgan.obj()["tileSize"] = integerValue(job.generation.realesrgan.tileSize);
-	realesrgan.obj()["tta"] = booleanValue(job.generation.realesrgan.tta);
 	generation.obj()["realesrgan"] = std::move(realesrgan);
+	Value diffbir;
+	diffbir.set_object();
+	if(!job.generation.diffbir.directory.empty())
+		diffbir.obj()["directory"] = stringValue(job.generation.diffbir.directory);
+	if(!job.generation.diffbir.python.empty())
+		diffbir.obj()["python"] = stringValue(job.generation.diffbir.python);
+	diffbir.obj()["steps"] = integerValue(job.generation.diffbir.steps);
+	diffbir.obj()["device"] = stringValue(job.generation.diffbir.device);
+	diffbir.obj()["precision"] = stringValue(job.generation.diffbir.precision);
+	Value cfgScale;
+	cfgScale.set_double(job.generation.diffbir.cfgScale);
+	diffbir.obj()["cfgScale"] = std::move(cfgScale);
+	generation.obj()["diffbir"] = std::move(diffbir);
 	Value quantization;
 	quantization.set_object();
 	quantization.obj()["mode"] = stringValue(
@@ -448,11 +463,6 @@ std::string encodeGenerationJob(const GenerationJob & job)
 
 	Value execution;
 	execution.set_object();
-	execution.obj()["multithreaded"] = booleanValue(job.execution.multithreaded);
-	execution.obj()["maxInferenceWorkers"] = integerValue(
-		job.execution.maxInferenceWorkers
-	);
-	execution.obj()["maxCpuWorkers"] = integerValue(job.execution.maxCpuWorkers);
 	execution.obj()["cacheMode"] = stringValue(
 		cacheModeName(job.execution.cacheMode)
 	);

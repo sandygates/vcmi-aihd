@@ -201,6 +201,11 @@ const std::unordered_map<ResourcePath, ArchiveEntry> & CArchiveLoader::getEntrie
 	return entries;
 }
 
+const boost::filesystem::path & CArchiveLoader::getArchivePath() const
+{
+	return archive;
+}
+
 std::unordered_set<ResourcePath> CArchiveLoader::getFilteredFiles(std::function<bool(const ResourcePath &)> filter) const
 {
 	std::unordered_set<ResourcePath> foundID;

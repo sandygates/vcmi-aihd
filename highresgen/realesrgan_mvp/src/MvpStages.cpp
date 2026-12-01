@@ -401,6 +401,315 @@ void RealEsrganStage::cancel()
 	cancelled.store(true, std::memory_order_release);
 }
 
+DiffBirStage::DiffBirStage(MvpConfig config)
+	: config(std::move(config))
+{}
+
+std::string DiffBirStage::name() const
+{
+	return "Reconstruct";
+}
+
+std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> DiffBirStage::submit(
+	HighResPipeline::AssetPayload payload,
+	HighResPipeline::StageContext & context
+)
+{
+	return std::async(
+		std::launch::deferred,
+		[this, payload = std::move(payload), &context]() mutable
+			-> HighResPipeline::Result<HighResPipeline::AssetPayload>
+		{
+			if(isCancelled(context, cancelled))
+				return HighResPipeline::cancelledError(name(), payload.id);
+			if(payload.frames.size() != 1 || payload.frames.front().image == nullptr)
+			{
+				return HighResPipeline::StageError{
+					HighResPipeline::ErrorKind::UNSUPPORTED,
+					name(),
+					payload.id,
+					"DiffBIR 10-step requires exactly one image frame.",
+				};
+			}
+			const auto hashIt = payload.attributes.find("contentHash");
+			if(hashIt == payload.attributes.end())
+			{
+				return HighResPipeline::StageError{
+					HighResPipeline::ErrorKind::FATAL,
+					name(),
+					payload.id,
+					"Image content hash is missing.",
+				};
+			}
+
+			context.progress.report(HighResPipeline::ProgressEvent{
+				name(),
+				payload.id,
+				0,
+				1,
+			});
+
+			const std::string & hash = hashIt->second;
+			const std::wstring wideHash(hash.begin(), hash.end());
+			const std::filesystem::path jobDirectory =
+				config.workDirectory
+				/ L"diffbir"
+				/ (wideHash + L"-x" + std::to_wstring(payload.targetScale));
+			const std::filesystem::path inputDirectory = jobDirectory / L"input";
+			const std::filesystem::path outputDirectory = jobDirectory / L"output";
+			const std::filesystem::path inputPath = inputDirectory / (wideHash + L".png");
+			const std::filesystem::path outputPath = outputDirectory / (wideHash + L".png");
+			const std::wstring cacheVariant =
+				L".s" + std::to_wstring(config.diffBirSteps)
+				+ L"." + std::wstring(
+					config.diffBirPrecision.begin(),
+					config.diffBirPrecision.end()
+				)
+				+ L".cfg" + std::to_wstring(
+					static_cast<int>(config.diffBirCfgScale * 1000.0 + 0.5)
+				);
+			const std::filesystem::path cachePath =
+				config.cacheDirectory / (wideHash + L".x"
+					+ std::to_wstring(payload.targetScale)
+					+ cacheVariant + L".png");
+			const HighResPipeline::Extent expected = HighResPipeline::scaledExtent(
+				payload.frames.front().sourceExtent,
+				payload.targetScale
+			);
+
+			std::error_code errorCode;
+			std::filesystem::remove(config.temporaryImagePath, errorCode);
+			bool cacheValid = false;
+			if(std::filesystem::is_regular_file(cachePath))
+			{
+				ImageInfo cacheInfo;
+				std::string cacheError;
+				cacheValid =
+					readImageInfo(cachePath, cacheInfo, cacheError)
+					&& cacheInfo.width == expected.width
+					&& cacheInfo.height == expected.height;
+				if(!cacheValid)
+					std::filesystem::remove(cachePath, errorCode);
+			}
+
+			if(cacheValid)
+			{
+				std::filesystem::create_directories(
+					config.temporaryImagePath.parent_path(),
+					errorCode
+				);
+				std::filesystem::copy_file(
+					cachePath,
+					config.temporaryImagePath,
+					std::filesystem::copy_options::overwrite_existing,
+					errorCode
+				);
+				if(errorCode)
+				{
+					return HighResPipeline::StageError{
+						HighResPipeline::ErrorKind::FATAL,
+						name(),
+						payload.id,
+						"Failed to restore the cached DiffBIR result.",
+					};
+				}
+			}
+			else
+			{
+				std::filesystem::remove_all(jobDirectory, errorCode);
+				std::filesystem::create_directories(inputDirectory, errorCode);
+				std::filesystem::create_directories(outputDirectory, errorCode);
+				if(errorCode)
+				{
+					return HighResPipeline::StageError{
+						HighResPipeline::ErrorKind::FATAL,
+						name(),
+						payload.id,
+						"Failed to create DiffBIR working directories.",
+					};
+				}
+
+				const HighResPipeline::ImageBuffer & source = *payload.frames.front().image;
+				const auto * sourceBytes =
+					static_cast<const unsigned char *>(source.pixels.get());
+				std::vector<unsigned char> sourcePixels(
+					sourceBytes,
+					sourceBytes + static_cast<size_t>(source.extent.width)
+						* source.extent.height
+						* 4
+				);
+				std::string error;
+				if(!writePngFile(
+					inputPath,
+					sourcePixels,
+					source.extent.width,
+					source.extent.height,
+					8,
+					error))
+				{
+					return HighResPipeline::StageError{
+						HighResPipeline::ErrorKind::FATAL,
+						name(),
+						payload.id,
+						std::move(error),
+					};
+				}
+
+				const std::filesystem::path inferenceScript =
+					config.diffBirDirectory / L"inference.py";
+				const std::vector<std::wstring> arguments{
+					L"-u",
+					inferenceScript.wstring(),
+					L"--task",
+					L"sr",
+					L"--upscale",
+					std::to_wstring(payload.targetScale),
+					L"--version",
+					L"v2.1",
+					L"--sampler",
+					L"spaced",
+					L"--steps",
+					std::to_wstring(config.diffBirSteps),
+					L"--captioner",
+					L"none",
+					L"--pos_prompt",
+					L"",
+					L"--neg_prompt",
+					L"low quality, blurry, low-resolution, noisy, unsharp, weird textures",
+					L"--cfg_scale",
+					std::to_wstring(config.diffBirCfgScale),
+					L"--input",
+					inputDirectory.wstring(),
+					L"--output",
+					outputDirectory.wstring(),
+					L"--device",
+					std::wstring(
+						config.diffBirDevice.begin(),
+						config.diffBirDevice.end()
+					),
+					L"--precision",
+					std::wstring(
+						config.diffBirPrecision.begin(),
+						config.diffBirPrecision.end()
+					),
+				};
+				const ProcessResult process = runProcessInDirectory(
+					config.diffBirPython,
+					arguments,
+					context.cancellation,
+					config.diffBirDirectory,
+					"DiffBIR 10-step"
+				);
+				if(process.status == ProcessStatus::Cancelled)
+					return HighResPipeline::cancelledError(name(), payload.id);
+				if(process.status == ProcessStatus::Failed)
+				{
+					return HighResPipeline::StageError{
+						HighResPipeline::ErrorKind::FATAL,
+						name(),
+						payload.id,
+						process.error,
+					};
+				}
+
+				std::filesystem::path generatedPath;
+				if(std::filesystem::is_regular_file(outputPath))
+				{
+					generatedPath = outputPath;
+				}
+				else if(std::filesystem::is_directory(outputDirectory))
+				{
+					for(const std::filesystem::directory_entry & entry :
+						std::filesystem::directory_iterator(outputDirectory))
+					{
+						if(entry.is_regular_file()
+							&& entry.path().extension() == L".png")
+						{
+							generatedPath = entry.path();
+							break;
+						}
+					}
+				}
+				if(generatedPath.empty())
+				{
+					return HighResPipeline::StageError{
+						HighResPipeline::ErrorKind::FATAL,
+						name(),
+						payload.id,
+						"DiffBIR did not produce an output image.",
+					};
+				}
+				std::filesystem::copy_file(
+					generatedPath,
+					config.temporaryImagePath,
+					std::filesystem::copy_options::overwrite_existing,
+					errorCode
+				);
+				if(errorCode)
+				{
+					return HighResPipeline::StageError{
+						HighResPipeline::ErrorKind::FATAL,
+						name(),
+						payload.id,
+						"Failed to copy the DiffBIR result.",
+					};
+				}
+				std::filesystem::create_directories(config.cacheDirectory, errorCode);
+				if(!errorCode)
+				{
+					std::filesystem::copy_file(
+						config.temporaryImagePath,
+						cachePath,
+						std::filesystem::copy_options::overwrite_existing,
+						errorCode
+					);
+				}
+			}
+
+			ImageInfo outputInfo;
+			std::string error;
+			if(!readImageInfo(config.temporaryImagePath, outputInfo, error))
+			{
+				return HighResPipeline::StageError{
+					HighResPipeline::ErrorKind::FATAL,
+					name(),
+					payload.id,
+					std::move(error),
+				};
+			}
+			if(outputInfo.width != expected.width || outputInfo.height != expected.height)
+			{
+				return HighResPipeline::StageError{
+					HighResPipeline::ErrorKind::FATAL,
+					name(),
+					payload.id,
+					"DiffBIR returned an unexpected output extent.",
+				};
+			}
+
+			payload.frames.front().currentExtent = expected;
+			payload.frames.front().nominalScale = payload.targetScale;
+			context.progress.report(HighResPipeline::ProgressEvent{
+				name(),
+				payload.id,
+				1,
+				1,
+			});
+			return HighResPipeline::Result<HighResPipeline::AssetPayload>(
+				std::move(payload)
+			);
+		}
+	);
+}
+
+void DiffBirStage::closeInput()
+{}
+
+void DiffBirStage::cancel()
+{
+	cancelled.store(true, std::memory_order_release);
+}
+
 FinalizeScaleStage::FinalizeScaleStage(MvpConfig config)
 	: config(std::move(config))
 {}

@@ -9,6 +9,7 @@
  */
 #include "StdInc.h"
 
+#include "dialog/HighResModDialog.h"
 #include "dialog/SimpleHighResDialog.h"
 
 #include "../../lib/CConsoleHandler.h"
@@ -20,6 +21,8 @@
 
 #include <QApplication>
 #include <QMessageBox>
+
+#include <memory>
 
 int main(int argc, char * argv[])
 {
@@ -55,8 +58,12 @@ int main(int argc, char * argv[])
 		return 1;
 	}
 
-	SimpleHighResDialog dialog;
-	dialog.show();
+	std::unique_ptr<QDialog> dialog;
+	if(QCoreApplication::arguments().contains(QStringLiteral("--advanced")))
+		dialog = std::make_unique<HighResModDialog>();
+	else
+		dialog = std::make_unique<SimpleHighResDialog>();
+	dialog->show();
 	const int result = app.exec();
 
 	setGameLibrary(nullptr);

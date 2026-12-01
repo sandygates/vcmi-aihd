@@ -149,7 +149,12 @@ void HighResModDialog::resourceSelected(int row, int column)
 		if(generatedMask & (1u << scale))
 			generatedScales.push_back(scale);
 	}
-	const auto generated = HighResModGenerator::generatedResourceInfo(selectedResource, selectedAlgorithm(), generatedScales, true);
+	const auto generated = HighResModGenerator::generatedResourceInfo(
+		selectedResource,
+		resourceModel->algorithmForResource(selectedResource),
+		generatedScales,
+		true
+	);
 
 	HighResModGenerator::ResourceInfo info;
 	if(!HighResModGenerator::loadResourcePreview(selectedResource, previewModel->frames, info) || previewModel->frames.empty())

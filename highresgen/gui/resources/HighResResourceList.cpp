@@ -14,7 +14,67 @@
 #include "../dialog/HighResModDialog.h"
 #include "../widgets/HighResWidgets.h"
 
+#include "../../../lib/filesystem/CArchiveLoader.h"
+#include "../../../lib/filesystem/Filesystem.h"
+#include "../../../lib/modding/ModScope.h"
+#include "../../../vcmiqt/convpathqstring.h"
+
 using namespace HighResUi;
+
+namespace
+{
+struct ResourceSourceLocation
+{
+	QString path;
+	QString entry;
+};
+
+ResourceSourceLocation resourceSourceLocation(const ResourcePath & resource)
+{
+	ResourceSourceLocation result;
+	const ISimpleResourceLoader * loader =
+		CResourceHandler::get(ModScope::scopeBuiltin());
+	if(loader == nullptr)
+		return result;
+
+	const std::vector<const ISimpleResourceLoader *> providers =
+		loader->getResourcesWithName(resource);
+	const ISimpleResourceLoader * provider =
+		providers.empty() ? loader : providers.back();
+	if(const auto * archive = dynamic_cast<const CArchiveLoader *>(provider))
+	{
+		result.path = pathToQString(archive->getArchivePath());
+		const auto & entries = archive->getEntries();
+		const auto entry = entries.find(resource);
+		result.entry = entry == entries.end()
+			? QString::fromStdString(resource.getOriginalName())
+			: QString::fromStdString(entry->second.name);
+		return result;
+	}
+	if(const auto file = provider->getResourceName(resource))
+	{
+		result.path = pathToQString(*file);
+		result.entry = QStringLiteral("-");
+		return result;
+	}
+
+	try
+	{
+		result.path = QString::fromStdString(
+			provider->getFullFileURI(resource)
+		);
+		result.entry = QString::fromStdString(resource.getName());
+	}
+	catch(const std::exception &)
+	{
+		logGlobal->warn(
+			"HD generator: unable to resolve source location for %s",
+			resource.getOriginalName().c_str()
+		);
+	}
+	return result;
+}
+}
 
 void HighResModDialog::updateResourceTableWidths()
 {
@@ -27,10 +87,6 @@ void HighResModDialog::updateResourceTableWidths()
 	resourceTable->resizeColumnToContents(2);
 	nameWidth = std::max(nameWidth, resourceTable->columnWidth(2) + 12);
 	resourceTable->setColumnWidth(2, nameWidth);
-	int tableWidth = resourceTable->verticalScrollBar()->sizeHint().width() + resourceTable->frameWidth() * 2;
-	for(int column = 0; column < resourceTable->columnCount(); ++column)
-		tableWidth += resourceTable->columnWidth(column);
-	resourceTable->setMinimumWidth(std::max(360, tableWidth + 8));
 	updateThreeColumnLayout();
 }
 
@@ -363,6 +419,18 @@ void HighResModDialog::showResourceList(const std::vector<ResourcePath> & resour
 			resourceTable->setItem(row, 2, nameItem);
 			for(int column = 3; column <= 6; ++column)
 				resourceTable->setItem(row, column, new QTableWidgetItem(QStringLiteral("...")));
+			const ResourceSourceLocation source = resourceSourceLocation(resource);
+			auto * sourcePathItem = new QTableWidgetItem(
+				source.path.isEmpty() ? QStringLiteral("-") : source.path
+			);
+			sourcePathItem->setToolTip(source.path);
+			resourceTable->setItem(row, 7, sourcePathItem);
+			auto * sourceEntryItem = new QTableWidgetItem(
+				source.entry.isEmpty() ? QStringLiteral("-") : source.entry
+			);
+			sourceEntryItem->setToolTip(source.entry);
+			resourceTable->setItem(row, 8, sourceEntryItem);
+
 			const QString reference = resourceModel->resourceReferences.value(key).trimmed();
 			QString displayReference = reference;
 			if(reference.startsWith(QStringLiteral("map: ")))
@@ -380,7 +448,7 @@ void HighResModDialog::showResourceList(const std::vector<ResourcePath> & resour
 				displayReference.isEmpty() ? QStringLiteral("-") : displayReference
 			);
 			referenceItem->setToolTip(reference);
-			resourceTable->setItem(row, 7, referenceItem);
+			resourceTable->setItem(row, 9, referenceItem);
 		}
 	}
 	updateResourceTableWidths();
@@ -555,7 +623,11 @@ void HighResModDialog::deleteSelectedTableResources()
 	int removedResources = 0;
 	for(const ResourcePath & resource : resources)
 	{
-		if(HighResModGenerator::removeGeneratedResource(resource, selectedAlgorithm(), scales))
+		if(HighResModGenerator::removeGeneratedResource(
+			   resource,
+			   resourceModel->algorithmForResource(resource),
+			   scales
+		   ))
 			++removedResources;
 	}
 	resourceModel->generatedScaleMasks.clear();

@@ -15,6 +15,12 @@ set(CMAKE_POLICY_VERSION_MINIMUM "3.5" CACHE STRING "" FORCE)
 add_subdirectory(dependencies)
 add_subdirectory(core)
 add_subdirectory(runtime)
+
+set(HIGHRES_REALESRGAN_BUILD_EXECUTABLES ON CACHE BOOL "" FORCE)
+set(HIGHRES_REALESRGAN_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+add_subdirectory(realesrgan_mvp)
+vcmi_set_output_dir(highres_realesrgan_core "")
+
 add_subdirectory(worker)
 add_subdirectory(gui)
 

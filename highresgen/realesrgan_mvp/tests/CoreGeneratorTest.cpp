@@ -265,9 +265,10 @@ void testManifestParsing(const std::filesystem::path & directory)
 	const std::string json = R"({
 		"manifestVersion": 1,
 		"requiredCapabilities": ["realesrgan", "png"],
-		"groups": [
+		"categories": [
 			{
 				"id": "castle",
+				"algorithm": "realesrgan",
 				"pack": {
 					"path": "town/castle.zip",
 					"format": "zip"
@@ -279,8 +280,7 @@ void testManifestParsing(const std::filesystem::path & directory)
 						"source": {
 							"path": "input/ARCHER.PCX"
 						},
-						"type": "image",
-						"category": "CREATURES"
+						"type": "image"
 					}
 				]
 			}
@@ -289,7 +289,7 @@ void testManifestParsing(const std::filesystem::path & directory)
 			{
 				"action": "replaceResource",
 				"source": {
-					"group": "castle",
+					"category": "castle",
 					"file": "archer"
 				},
 				"target": {
@@ -313,9 +313,10 @@ void testManifestParsing(const std::filesystem::path & directory)
 	const std::filesystem::path manifestPath = directory / "manifest.json";
 	const HighResMvp::Manifest manifest =
 		HighResMvp::parseManifest(json, manifestPath);
-	CHECK(manifest.groups.size() == 1);
-	CHECK(manifest.groups.front().pack.has_value());
-	CHECK(manifest.groups.front().pack->deterministic);
+	CHECK(manifest.categories.size() == 1);
+	CHECK(manifest.categories.front().algorithm == HighResMvp::CategoryAlgorithm::REALESRGAN);
+	CHECK(manifest.categories.front().pack.has_value());
+	CHECK(manifest.categories.front().pack->deterministic);
 	CHECK(manifest.output.contentDirectory == "content");
 	CHECK(manifest.output.format == HighResMvp::OutputFormat::PNG);
 	CHECK(
@@ -325,17 +326,81 @@ void testManifestParsing(const std::filesystem::path & directory)
 	const std::string encoded = HighResMvp::encodeGenerationJob(manifest);
 	const HighResMvp::GenerationJob decoded =
 		HighResMvp::decodeGenerationJob(encoded, manifestPath);
-	CHECK(decoded.groups.size() == 1);
-	CHECK(decoded.groups.front().files.front().id == "archer");
-	CHECK(decoded.groups.front().files.front().source.path == "input/ARCHER.PCX");
-	CHECK(!decoded.groups.front().files.front().source.entry);
+	CHECK(decoded.categories.size() == 1);
+	CHECK(decoded.categories.front().algorithm == HighResMvp::CategoryAlgorithm::REALESRGAN);
+	CHECK(decoded.categories.front().files.front().id == "archer");
+	CHECK(decoded.categories.front().files.front().source.path == "input/ARCHER.PCX");
+	CHECK(!decoded.categories.front().files.front().source.entry);
 	CHECK(decoded.generation.scales == std::vector<int>{4});
 	CHECK(decoded.output.format == HighResMvp::OutputFormat::PNG);
+
+	const std::string diffBirJson = R"({
+		"manifestVersion": 1,
+		"requiredCapabilities": ["realesrgan", "diffbir", "png"],
+		"categories": [
+			{
+				"id": "realesrgan-files",
+				"algorithm": "realesrgan",
+				"files": [{"id": "image", "source": {"path": "in/image.png"}}]
+			},
+			{
+				"id": "diffbir-files",
+				"algorithm": "diffbir-10-step",
+				"files": [{"id": "portrait", "source": {"path": "in/portrait.png"}}]
+			}
+		],
+		"output": {"directory": "out"},
+		"generation": {
+			"scales": [2],
+			"pipeline": {
+				"upscale": "realesrgan",
+				"reconstruct": "none",
+				"downscale": "area"
+			},
+			"diffbir": {
+				"directory": "tools/diffbir",
+				"python": "tools/diffbir-env/python.exe",
+				"steps": 10,
+				"device": "cuda",
+				"precision": "fp16",
+				"cfgScale": 4.5
+			}
+		}
+	})";
+	const HighResMvp::GenerationJob diffBir =
+		HighResMvp::parseManifest(diffBirJson, manifestPath);
+	CHECK(diffBir.categories.size() == 2);
+	CHECK(
+		diffBir.categories.at(0).algorithm
+		== HighResMvp::CategoryAlgorithm::REALESRGAN
+	);
+	CHECK(
+		diffBir.categories.at(1).algorithm
+		== HighResMvp::CategoryAlgorithm::DIFFBIR
+	);
+	CHECK(diffBir.generation.diffbir.steps == 10);
+	CHECK(diffBir.generation.diffbir.device == "cuda");
+	CHECK(diffBir.generation.diffbir.precision == "fp16");
+	CHECK(diffBir.generation.diffbir.cfgScale == 4.5);
+	const HighResMvp::GenerationJob diffBirRoundTrip =
+		HighResMvp::decodeGenerationJob(
+			HighResMvp::encodeGenerationJob(diffBir),
+			manifestPath
+		);
+	CHECK(diffBirRoundTrip.categories.size() == diffBir.categories.size());
+	CHECK(
+		diffBirRoundTrip.categories.at(1).algorithm
+		== HighResMvp::CategoryAlgorithm::DIFFBIR
+	);
+	CHECK(diffBirRoundTrip.generation.diffbir.directory == "tools/diffbir");
+	CHECK(diffBirRoundTrip.generation.diffbir.python == "tools/diffbir-env/python.exe");
+	CHECK(diffBirRoundTrip.generation.diffbir.steps == 10);
+	CHECK(diffBirRoundTrip.generation.diffbir.cfgScale == 4.5);
 
 	const HighResMvp::GenerationJob legacy = HighResMvp::parseManifest(
 		R"({
 			"manifestVersion": 1,
-			"groups": [{
+			"categories": [{
 				"id": "legacy",
 				"files": [{"id": "legacy-file", "path": "legacy.png"}]
 			}],
@@ -344,12 +409,12 @@ void testManifestParsing(const std::filesystem::path & directory)
 		})",
 		manifestPath
 	);
-	CHECK(legacy.groups.front().files.front().source.path == "legacy.png");
+	CHECK(legacy.categories.front().files.front().source.path == "legacy.png");
 
 	const HighResMvp::GenerationJob sourceWithEntry = HighResMvp::parseManifest(
 		R"({
 			"manifestVersion": 1,
-			"groups": [{
+			"categories": [{
 				"id": "lod",
 				"files": [{
 					"id": "archer",
@@ -364,16 +429,16 @@ void testManifestParsing(const std::filesystem::path & directory)
 		})",
 		manifestPath
 	);
-	CHECK(sourceWithEntry.groups.front().files.front().source.path == "DATA/H3ab_1.lod");
+	CHECK(sourceWithEntry.categories.front().files.front().source.path == "DATA/H3ab_1.lod");
 	CHECK(
-		sourceWithEntry.groups.front().files.front().source.entry
+		sourceWithEntry.categories.front().files.front().source.entry
 		== "DATA/CREATURES/ARCHER.PCX"
 	);
 
 	expectInvalidManifest(
 		R"({
 			"manifestVersion": 1,
-			"groups": [{
+			"categories": [{
 				"id": "g",
 				"files": [{"id": "f", "path": "a.png", "unknown": true}]
 			}],
@@ -385,7 +450,23 @@ void testManifestParsing(const std::filesystem::path & directory)
 	expectInvalidManifest(
 		R"({
 			"manifestVersion": 1,
-			"groups": [{
+			"categories": [{
+				"id": "g",
+				"files": [{
+					"id": "f",
+					"path": "a.png",
+					"algorithm": "realesrgan"
+				}]
+			}],
+			"output": {"directory": "out"},
+			"generation": {"scales": [4]}
+		})",
+		manifestPath
+	);
+	expectInvalidManifest(
+		R"({
+			"manifestVersion": 1,
+			"categories": [{
 				"id": "g",
 				"files": [
 					{"id": "f", "path": "a.png"},
@@ -400,13 +481,13 @@ void testManifestParsing(const std::filesystem::path & directory)
 	expectInvalidManifest(
 		R"({
 			"manifestVersion": 1,
-			"groups": [{
+			"categories": [{
 				"id": "g",
 				"files": [{"id": "f", "path": "a.png"}]
 			}],
 			"mappings": [{
 				"action": "replaceResource",
-				"source": {"group": "missing", "file": "f"},
+				"source": {"category": "missing", "file": "f"},
 				"target": {"resourceId": "DATA/A.PCX"}
 			}],
 			"output": {"directory": "out"},
@@ -417,7 +498,7 @@ void testManifestParsing(const std::filesystem::path & directory)
 	expectInvalidManifest(
 		R"({
 			"manifestVersion": 1,
-			"groups": [{
+			"categories": [{
 				"id": "g",
 				"files": [{
 					"id": "f",
@@ -434,12 +515,28 @@ void testManifestParsing(const std::filesystem::path & directory)
 		R"({
 			"manifestVersion": 1,
 			"requiredCapabilities": ["unknown-capability"],
-			"groups": [{
+			"categories": [{
 				"id": "g",
 				"files": [{"id": "f", "path": "a.png"}]
 			}],
 			"output": {"directory": "out"},
 			"generation": {"scales": [4]}
+		})",
+		manifestPath
+	);
+	expectInvalidManifest(
+		R"({
+			"manifestVersion": 1,
+			"categories": [{
+				"id": "diffbir",
+				"algorithm": "diffbir-10-step",
+				"files": [{"id": "f", "path": "a.png"}]
+			}],
+			"output": {"directory": "out"},
+			"generation": {
+				"scales": [2],
+				"diffbir": {"device": "not-a-device"}
+			}
 		})",
 		manifestPath
 	);
@@ -465,14 +562,14 @@ void testTypedGenerationService(const std::filesystem::path & directory)
 	job.generation.scales = {4};
 	job.generation.pipeline.upscale = HighResMvp::UpscaleMethod::NONE;
 
-	HighResMvp::ManifestGroup group;
-	group.id = "group";
+	HighResMvp::ManifestCategory category;
+	category.id = "category";
 	HighResMvp::ManifestInput input;
 	input.id = "file";
 	input.source.path = "missing.png";
 	input.type = HighResMvp::ManifestInputType::IMAGE;
-	group.files.push_back(input);
-	job.groups.push_back(group);
+	category.files.push_back(input);
+	job.categories.push_back(category);
 
 	TestGenerationEvents events;
 	HighResPipeline::CancellationToken cancellation;
@@ -486,6 +583,17 @@ void testTypedGenerationService(const std::filesystem::path & directory)
 
 void testWorkerProtocol()
 {
+	const std::string hello = HighResMvp::generationHelloToJson();
+	CHECK(hello.find("\"type\":\"hello\"") != std::string::npos);
+	CHECK(hello.find("\"protocolVersion\":1") != std::string::npos);
+	CHECK(hello.find("\"manifest\"") != std::string::npos);
+	CHECK(hello.find("\"diffbir\"") != std::string::npos);
+	CHECK(hello.find("\"progressEta\"") != std::string::npos);
+
+	const std::string helloAck = HighResMvp::generationHelloAckToJson();
+	CHECK(helloAck.find("\"type\":\"helloAck\"") != std::string::npos);
+	CHECK(helloAck.find("\"protocolVersion\":1") != std::string::npos);
+
 	const std::string progress = HighResMvp::generationEventToJson(
 		HighResMvp::GenerationEvent{
 			HighResMvp::GenerationEventKind::PROGRESS,
@@ -495,11 +603,45 @@ void testWorkerProtocol()
 			1,
 			2,
 			4,
+			1234,
 		}
 	);
 	CHECK(progress.find("\"type\":\"progress\"") != std::string::npos);
 	CHECK(progress.find("\"completed\":1") != std::string::npos);
 	CHECK(progress.find("\"scale\":4") != std::string::npos);
+	CHECK(progress.find("\"remainingMs\":1234") != std::string::npos);
+
+	const std::string resource = HighResMvp::generationEventToJson(
+		HighResMvp::GenerationEvent{
+			HighResMvp::GenerationEventKind::RESOURCE_GENERATED,
+			"Commit",
+			"asset",
+			{},
+			1,
+			1,
+			4,
+			std::nullopt,
+			"content/DATA4X/ASSET.PNG",
+		}
+	);
+	CHECK(resource.find("\"type\":\"resource\"") != std::string::npos);
+	CHECK(resource.find("\"output\":\"content/DATA4X/ASSET.PNG\"") != std::string::npos);
+
+	const std::string skipped = HighResMvp::generationEventToJson(
+		HighResMvp::GenerationEvent{
+			HighResMvp::GenerationEventKind::SKIPPED,
+			"Resume",
+			"asset",
+			"outputComplete",
+			0,
+			0,
+			4,
+			std::nullopt,
+			"content/DATA4X/ASSET.PNG",
+		}
+	);
+	CHECK(skipped.find("\"type\":\"skipped\"") != std::string::npos);
+	CHECK(skipped.find("\"message\":\"outputComplete\"") != std::string::npos);
 
 	HighResMvp::GenerationRunSummary result;
 	result.exitCode = 0;
@@ -545,15 +687,16 @@ void testWorkerProcessClient(
 	job.output.directory = "process-worker-output";
 	job.generation.scales = {4};
 	job.generation.pipeline.upscale = HighResMvp::UpscaleMethod::NONE;
+	job.requiredCapabilities = {"realesrgan"};
 
-	HighResMvp::GenerationGroup group;
-	group.id = "group";
+	HighResMvp::GenerationCategory category;
+	category.id = "category";
 	HighResMvp::GenerationInput input;
 	input.id = "file";
 	input.source.path = "missing.png";
 	input.type = HighResMvp::GenerationInputType::IMAGE;
-	group.files.push_back(input);
-	job.groups.push_back(group);
+	category.files.push_back(input);
+	job.categories.push_back(category);
 
 	TestGenerationEvents events;
 	HighResPipeline::CancellationToken cancellation;
@@ -588,15 +731,15 @@ void testWorkerProcessSuccess(
 	job.generation.scales = {2};
 	job.generation.realesrgan.gpuDevice = 0;
 
-	HighResMvp::GenerationGroup group;
-	group.id = "pipe";
+	HighResMvp::GenerationCategory category;
+	category.id = "pipe";
 	HighResMvp::GenerationInput input;
 	input.id = "pipe-image";
 	input.source.path = "pipe-source.png";
 	input.type = HighResMvp::GenerationInputType::IMAGE;
 	input.scales = {2};
-	group.files.push_back(input);
-	job.groups.push_back(group);
+	category.files.push_back(input);
+	job.categories.push_back(category);
 
 	TestGenerationEvents events;
 	HighResPipeline::CancellationToken cancellation;
@@ -605,7 +748,14 @@ void testWorkerProcessSuccess(
 		client.run(job, {}, events, cancellation);
 	CHECK(result.exitCode == 0);
 	CHECK(result.generated == 1);
-	CHECK(events.events.back().kind == HighResMvp::GenerationEventKind::RESOURCE_GENERATED);
+	CHECK(std::any_of(
+		events.events.begin(),
+		events.events.end(),
+		[](const HighResMvp::GenerationEvent & event)
+		{
+			return event.kind == HighResMvp::GenerationEventKind::RESOURCE_GENERATED;
+		}
+	));
 
 	HighResMvp::DecodedImage output;
 	CHECK(HighResMvp::decodeImage(
@@ -640,15 +790,15 @@ void testWorkerProcessCancel(
 	job.output.directory = "cancel-output";
 	job.generation.scales = {2};
 
-	HighResMvp::GenerationGroup group;
-	group.id = "cancel";
+	HighResMvp::GenerationCategory category;
+	category.id = "cancel";
 	HighResMvp::GenerationInput input;
 	input.id = "cancel-image";
 	input.source.path = "cancel-source.png";
 	input.type = HighResMvp::GenerationInputType::IMAGE;
 	input.scales = {2};
-	group.files.push_back(input);
-	job.groups.push_back(group);
+	category.files.push_back(input);
+	job.categories.push_back(category);
 
 	TestGenerationEvents events;
 	HighResPipeline::CancellationToken cancellation;

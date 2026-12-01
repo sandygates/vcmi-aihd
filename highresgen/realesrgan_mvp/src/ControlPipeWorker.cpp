@@ -118,6 +118,30 @@ bool readSubmit(
 	return true;
 }
 
+bool readHelloAck(HANDLE pipe, std::string & error)
+{
+	std::string message;
+	if(!HighResMvp::readControlMessage(pipe, message, error))
+		return false;
+
+	discord::json::Value root;
+	if(!discord::json::parse(message, root) || !root.is_object())
+	{
+		error = "Invalid control protocol handshake.";
+		return false;
+	}
+	const discord::json::Value * type = root.get("type");
+	const discord::json::Value * version = root.get("protocolVersion");
+	if(type == nullptr || !type->is_string() || type->str() != "helloAck"
+		|| version == nullptr || !version->is_number()
+		|| static_cast<int>(version->num()) != HighResMvp::controlProtocolVersion)
+	{
+		error = "Unsupported control protocol version.";
+		return false;
+	}
+	return true;
+}
+
 void readControlMessages(
 	HANDLE pipe,
 	HighResPipeline::CancellationToken & cancellation,
@@ -196,6 +220,19 @@ int runControlPipeWorker(
 
 	GenerationJob job;
 	std::string error;
+	if(!HighResMvp::writeControlMessage(
+		pipe.get(),
+		HighResMvp::generationHelloToJson(),
+		error))
+	{
+		std::cerr << error << '\n';
+		return 1;
+	}
+	if(!readHelloAck(pipe.get(), error))
+	{
+		std::cerr << error << '\n';
+		return 1;
+	}
 	if(!readSubmit(pipe.get(), job, error))
 	{
 		std::cerr << error << '\n';

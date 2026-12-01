@@ -24,7 +24,6 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
-#include <QComboBox>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
@@ -105,9 +104,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	, scale2CheckBox(new QCheckBox(tr("X2"), this))
 	, scale3CheckBox(new QCheckBox(tr("X3"), this))
 	, scale4CheckBox(new QCheckBox(tr("X4"), this))
-	, multithreadCheckBox(new QCheckBox(this))
-	, faceRestorationCheckBox(new QCheckBox(this))
-	, faceRestorationDeviceComboBox(new QComboBox(this))
 	, saveTreeButton(new QPushButton(tr("Save tree"), this))
 	, animationMappingButton(new QPushButton(tr("Animation frames"), this))
 	, selectAllTreeButton(new QPushButton(tr("All"), this))
@@ -212,31 +208,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	scale2CheckBox->setToolTip(tr("Generate x2 assets from native x4 inference."));
 	scale3CheckBox->setToolTip(tr("Generate x3 assets from native x4 inference."));
 	scale4CheckBox->setToolTip(tr("Generate native x4 assets."));
-	multithreadCheckBox->setAccessibleName(tr("Second GPU instance"));
-	multithreadCheckBox->setToolTip(
-		tr("Use a second Real-ESRGAN GPU instance. CPU preprocessing and postprocessing use multiple workers in both modes.")
-	);
-	faceRestorationCheckBox->setAccessibleName(tr("Restore portrait faces"));
-	faceRestorationCheckBox->setToolTip(tr("Apply GFPGAN restoration to large hero portraits."));
-	faceRestorationCheckBox->setEnabled(false);
-	faceRestorationDeviceComboBox->addItem(
-		tr("Auto"),
-		static_cast<int>(HighResModGenerator::EFaceRestorationDevice::AUTO)
-	);
-	faceRestorationDeviceComboBox->addItem(
-		tr("GPU"),
-		static_cast<int>(HighResModGenerator::EFaceRestorationDevice::GPU)
-	);
-	faceRestorationDeviceComboBox->addItem(
-		tr("CPU"),
-		static_cast<int>(HighResModGenerator::EFaceRestorationDevice::CPU)
-	);
-	faceRestorationDeviceComboBox->setCurrentIndex(0);
-	faceRestorationDeviceComboBox->setAccessibleName(tr("Face restoration device"));
-	faceRestorationDeviceComboBox->setToolTip(
-		tr("Automatic uses the GPU when DirectML is available and otherwise falls back to the CPU.")
-	);
-	faceRestorationDeviceComboBox->setEnabled(false);
 	saveTreeButton->setIcon(style()->standardIcon(QStyle::SP_DialogSaveButton));
 	saveTreeButton->setToolTip(tr("Save the resource tree to %1").arg(resourceTreePath()));
 	saveTreeButton->setEnabled(false);
@@ -287,10 +258,21 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	allResourcesRoot->setText(0, tr("Loading resources..."));
 	allResourcesRoot->setFlags(Qt::ItemIsEnabled);
 
-	resourceTable->setColumnCount(8);
+	resourceTable->setColumnCount(10);
 	resourceTable->setHorizontalHeader(resourceTableHeader);
 	resourceTable->setHorizontalHeaderLabels(
-		{QStringLiteral("[ ]"), tr("Done"), tr("Name"), tr("Dimensions"), tr("Frames"), tr("Size"), tr("Type"), tr("Reference")}
+		{
+			QStringLiteral("[ ]"),
+			tr("Done"),
+			tr("Name"),
+			tr("Dimensions"),
+			tr("Frames"),
+			tr("Size"),
+			tr("Type"),
+			tr("LOD path"),
+			tr("Entry"),
+			tr("Reference"),
+		}
 	);
 	resourceTableHeader->setToggleHandler(
 		[this](Qt::CheckState state)
@@ -310,8 +292,12 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	resourceTable->horizontalHeader()->resizeSection(4, 60);
 	resourceTable->horizontalHeader()->resizeSection(5, 85);
 	resourceTable->horizontalHeader()->resizeSection(6, 55);
-	resourceTable->horizontalHeader()->resizeSection(7, 360);
+	resourceTable->horizontalHeader()->resizeSection(7, 420);
+	resourceTable->horizontalHeader()->resizeSection(8, 260);
+	resourceTable->horizontalHeader()->resizeSection(9, 360);
 	resourceTable->horizontalHeader()->setStretchLastSection(false);
+	resourceTable->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+	resourceTable->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
 	resourceTable->verticalHeader()->setVisible(false);
 	resourceTable->setSelectionBehavior(QAbstractItemView::SelectRows);
 	resourceTable->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -599,20 +585,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	actionRow->addWidget(estimateLabel, 1);
 	actionRow->addWidget(new QLabel(tr("Output scales"), this));
 	actionRow->addLayout(scaleLayout);
-	auto * scaleSeparator = new QFrame(this);
-	scaleSeparator->setFrameShape(QFrame::VLine);
-	scaleSeparator->setFrameShadow(QFrame::Sunken);
-	actionRow->addWidget(scaleSeparator);
-	actionRow->addWidget(new QLabel(tr("Second GPU instance"), this));
-	actionRow->addWidget(multithreadCheckBox);
-	auto * faceSeparator = new QFrame(this);
-	faceSeparator->setFrameShape(QFrame::VLine);
-	faceSeparator->setFrameShadow(QFrame::Sunken);
-	actionRow->addWidget(faceSeparator);
-	actionRow->addWidget(new QLabel(tr("Portrait faces"), this));
-	actionRow->addWidget(faceRestorationCheckBox);
-	actionRow->addWidget(new QLabel(tr("Face device"), this));
-	actionRow->addWidget(faceRestorationDeviceComboBox);
 	auto * actionSeparator = new QFrame(this);
 	actionSeparator->setFrameShape(QFrame::VLine);
 	actionSeparator->setFrameShadow(QFrame::Sunken);
@@ -652,26 +624,9 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	generationController->state.workerExecutablePath = generationController->workerProcess->executablePath();
 	workerPathButton->setToolTip(
 		generationController->state.workerExecutablePath.isEmpty()
-			? tr("Select the high-resolution generator worker executable.")
-			: tr("Worker executable: %1").arg(generationController->state.workerExecutablePath)
+			? tr("Select the high-resolution generator core executable.")
+			: tr("Generator core executable: %1").arg(generationController->state.workerExecutablePath)
 	);
-	const QString faceRestorationModelPath = GFPGANFaceRestorer::findModelPath(generationController->state.realEsrganPath);
-	generationController->state.faceRestorationAvailable = GFPGANFaceRestorer::isSupported() && !faceRestorationModelPath.isEmpty();
-	faceRestorationCheckBox->setEnabled(generationController->state.faceRestorationAvailable);
-	faceRestorationDeviceComboBox->setEnabled(generationController->state.faceRestorationAvailable);
-	if(generationController->state.faceRestorationAvailable)
-	{
-		faceRestorationCheckBox->setToolTip(
-			tr("Apply %1 to large hero portraits.")
-				.arg(GFPGANFaceRestorer::modelDisplayName(faceRestorationModelPath))
-		);
-	}
-	else
-	{
-		faceRestorationCheckBox->setToolTip(GFPGANFaceRestorer::isSupported()
-			? tr("Place GFPGANv1.4.onnx in highres/gfpgan/models to enable portrait face restoration.")
-			: tr("Portrait face restoration is not available in this build."));
-	}
 	const QString sessionTimestamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz"));
 	const QDir generatedMod(HighResModGenerator::generatedModPath(HighResModGenerator::EAlgorithm::REALESRGAN));
 	generationController->state.sessionLogPath = generatedMod.filePath(QStringLiteral("generation-%1.log").arg(sessionTimestamp));
@@ -683,17 +638,9 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 		QStringLiteral("algorithm=realesrgan backend=%1 scales=%2")
 			.arg(generationController->state.realEsrganPath, initialScaleLabels.join(QLatin1Char(',')))
 	);
-	if(generationController->state.faceRestorationAvailable)
-	{
-		logStartupInfo(
-			QStringLiteral("face-restoration model=%1 device=%2")
-				.arg(faceRestorationModelPath, HighResModGenerator::faceRestorationDeviceName(selectedFaceRestorationDevice()))
-		);
-	}
 	connect(scale2CheckBox, &QCheckBox::toggled, this, &HighResModDialog::scalesChanged);
 	connect(scale3CheckBox, &QCheckBox::toggled, this, &HighResModDialog::scalesChanged);
 	connect(scale4CheckBox, &QCheckBox::toggled, this, &HighResModDialog::scalesChanged);
-	connect(multithreadCheckBox, &QCheckBox::toggled, this, &HighResModDialog::multithreadingToggled);
 	connect(categoryTree, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem * item, int) { categoryItemChanged(item); });
 	connect(categoryTree, &QTreeWidget::currentItemChanged, this, &HighResModDialog::categorySelected);
 	connect(categoryTree, &QTreeWidget::customContextMenuRequested, this, &HighResModDialog::showResourceTreeContextMenu);
@@ -793,7 +740,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 				);
 				generatedImagePath = HighResModGenerator::generatedResourceInfo(
 					resourceModel->listedResources.at(index.row()),
-					selectedAlgorithm(),
+					resourceModel->algorithmForResource(resourceModel->listedResources.at(index.row())),
 					scales
 				).previewPath;
 			}
@@ -973,9 +920,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	updatePercentLabel();
 	connect(startButton, &QPushButton::clicked, this, &HighResModDialog::startGeneration);
 	connect(cancelButton, &QPushButton::clicked, this, &HighResModDialog::cancelGeneration);
-	connect(generationController->generator, &HighResModGenerator::progress, this, &HighResModDialog::updateProgress);
-	connect(generationController->generator, &HighResModGenerator::progressDetails, this, &HighResModDialog::updateProgressDetails);
-	connect(generationController->generator, &HighResModGenerator::resourceGenerated, this, &HighResModDialog::resourceGenerated);
 	connect(
 		generationController->generator,
 		&HighResModGenerator::benchmarkFinished,
@@ -985,12 +929,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 			generationController->state.benchmarkRunning = false;
 			generationController->state.benchmarkSucceeded = true;
 			generationController->state.benchmarkFailed = false;
-			generationController->state.cpuBackendActive = cpuFallback;
-			multithreadCheckBox->setEnabled(true);
-			multithreadCheckBox->setToolTip(
-				cpuFallback ? tr("2 Real-ESRGAN CPU instances and up to 4 workers in each CPU pipeline stage.")
-							: tr("2 Real-ESRGAN instances and up to 4 workers in each CPU pipeline stage.")
-			);
 			setStatusText(
 				cpuFallback ? tr("Benchmark complete: CPU fallback (%1), inference %2x GPU reference, I/O speed %3x")
 								  .arg(backendName)
@@ -1020,46 +958,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	);
 	connect(
 		generationController->generator,
-		&HighResModGenerator::multithreadingPreparationChanged,
-		this,
-		[this](bool ready, const QString & error)
-		{
-			if(!multithreadCheckBox->isChecked())
-			{
-				generationController->state.multithreadingReady = false;
-				return;
-			}
-			generationController->state.multithreadingReady = ready;
-			if(ready)
-			{
-				setStatusText(
-					generationController->state.cpuBackendActive ? tr("Pipeline ready: 2 CPU instances and up to 4 workers in each CPU stage.")
-									 : tr("Pipeline ready: 2 instances and up to 4 workers in each CPU stage.")
-				);
-				updateEstimateLabel();
-				if(generationController->state.startPendingForMultithreading)
-				{
-					generationController->state.startPendingForMultithreading = false;
-					updateStartButtonState();
-					QTimer::singleShot(0, this, &HighResModDialog::startGeneration);
-				}
-				return;
-			}
-			if(error.isEmpty())
-			{
-				setStatusText(tr("Preparing the second Real-ESRGAN instance..."));
-				return;
-			}
-
-			generationController->state.startPendingForMultithreading = false;
-			const QSignalBlocker blocker(multithreadCheckBox);
-			multithreadCheckBox->setChecked(false);
-			updateStartButtonState();
-			QMessageBox::critical(this, tr("Multithreading unavailable"), error);
-		}
-	);
-	connect(
-		generationController->generator,
 		&HighResModGenerator::calibrationUpdated,
 		this,
 		[this](double, double, double)
@@ -1068,10 +966,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 				scheduleEstimate();
 		}
 	);
-	connect(generationController->generator, &HighResModGenerator::modInstalled, this, &HighResModDialog::generationFinished);
-	connect(generationController->generator, &HighResModGenerator::failed, this, &HighResModDialog::generationFailed);
-	connect(generationController->generator, &HighResModGenerator::canceled, this, &HighResModDialog::generationCanceled);
-
 	setBusy(false);
 	monitorTimer->start();
 	refreshDiagnostics();
@@ -1082,7 +976,7 @@ HighResModDialog::~HighResModDialog()
 {
 	generationController->shutdown(
 		this,
-		selectionLocked || generationController->state.startPendingForMultithreading
+		selectionLocked
 	);
 }
 

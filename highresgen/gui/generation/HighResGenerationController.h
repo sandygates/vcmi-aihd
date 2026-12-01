@@ -32,10 +32,6 @@ public:
 		bool benchmarkRunning = true;
 		bool benchmarkSucceeded = false;
 		bool benchmarkFailed = false;
-		bool cpuBackendActive = false;
-		bool multithreadingReady = false;
-		bool faceRestorationAvailable = false;
-		bool startPendingForMultithreading = false;
 		QString lastEstimateLogKey;
 		qint64 lastLogSize = -1;
 		qint64 lastCsvSize = -1;

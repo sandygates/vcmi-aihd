@@ -25,11 +25,17 @@ struct MvpConfig
 	std::filesystem::path temporaryImagePath;
 	std::filesystem::path realEsrganExecutable;
 	std::filesystem::path modelDirectory;
+	std::filesystem::path diffBirDirectory;
+	std::filesystem::path diffBirPython;
 	std::filesystem::path cacheDirectory;
 	std::filesystem::path workDirectory;
 	std::wstring model;
 	int scale = 4;
 	int gpu = -1;
+	int diffBirSteps = 10;
+	std::string diffBirDevice = "cuda";
+	std::string diffBirPrecision = "fp32";
+	double diffBirCfgScale = 4.0;
 	int quantizationBits = 0;
 };
 
@@ -86,6 +92,26 @@ public:
 
 	std::string name() const override;
 	std::future<HighResPipeline::Result<HighResPipeline::ScaledAsset>> submit(
+		HighResPipeline::AssetPayload payload,
+		HighResPipeline::StageContext & context
+	) override;
+	void closeInput() override;
+	void cancel() override;
+
+private:
+	MvpConfig config;
+	std::atomic_bool cancelled = false;
+};
+
+class DiffBirStage final : public HighResPipeline::Stage<
+	HighResPipeline::AssetPayload,
+	HighResPipeline::AssetPayload>
+{
+public:
+	explicit DiffBirStage(MvpConfig config);
+
+	std::string name() const override;
+	std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> submit(
 		HighResPipeline::AssetPayload payload,
 		HighResPipeline::StageContext & context
 	) override;

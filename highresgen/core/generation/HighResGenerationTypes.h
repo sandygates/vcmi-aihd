@@ -141,6 +141,7 @@ struct Options
 	QString backendPath;
 	std::set<EResourceCategory> categories;
 	std::vector<ResourcePath> selectedResources;
+	std::map<ResourcePath, EAlgorithm> resourceAlgorithms;
 	std::vector<int> scales = {2};
 	qint64 expectedDurationMs = -1;
 	Workload totalWorkload;

@@ -115,11 +115,19 @@ struct CliOptions
 	std::filesystem::path outputModPath;
 	std::filesystem::path realEsrganPath;
 	std::filesystem::path modelDirectory;
+	std::filesystem::path diffBirDirectory;
+	std::filesystem::path diffBirPython;
 	std::vector<int> scales;
 	std::wstring model = L"realesrgan-x4plus";
+	std::string diffBirDevice = "cuda";
+	std::string diffBirPrecision = "fp32";
 	int gpu = -1;
+	int diffBirSteps = 10;
 	bool modelSpecified = false;
 	bool gpuSpecified = false;
+	bool diffBirStepsSpecified = false;
+	bool diffBirDeviceSpecified = false;
+	bool diffBirPrecisionSpecified = false;
 	bool progressJson = false;
 	bool force = false;
 	bool help = false;
@@ -142,6 +150,11 @@ void printUsage()
 		<< "  --model-dir <path>      Directory containing Real-ESRGAN models.\n"
 		<< "  --gpu <index>           Vulkan GPU index.\n"
 		<< "  --realesrgan <path>     Path to realesrgan-ncnn-vulkan.exe.\n"
+		<< "  --diffbir <path>        DiffBIR directory containing inference.py.\n"
+		<< "  --diffbir-python <path> Python executable for DiffBIR.\n"
+		<< "  --diffbir-steps <n>     DiffBIR sampling steps. Default: 10.\n"
+		<< "  --diffbir-device <name> DiffBIR device: cuda, cpu, or mps. Default: cuda.\n"
+		<< "  --diffbir-precision <p> DiffBIR precision: fp32, fp16, or bf16. Default: fp32.\n"
 		<< "  --progress-json         Write manifest progress as JSON lines.\n"
 		<< "  --force                 Regenerate outputs that already exist.\n"
 		<< "  --help                  Show this help.\n";
@@ -227,6 +240,28 @@ CliOptions parseArguments(int argumentCount, wchar_t ** arguments)
 		}
 		else if(argument == L"--realesrgan")
 			options.realEsrganPath = requireValue();
+		else if(argument == L"--diffbir")
+			options.diffBirDirectory = requireValue();
+		else if(argument == L"--diffbir-python")
+			options.diffBirPython = requireValue();
+		else if(argument == L"--diffbir-steps")
+		{
+			options.diffBirSteps = parseInteger(
+				requireValue(),
+				"--diffbir-steps"
+			);
+			options.diffBirStepsSpecified = true;
+		}
+		else if(argument == L"--diffbir-device")
+		{
+			options.diffBirDevice = HighResMvp::wideToUtf8(requireValue());
+			options.diffBirDeviceSpecified = true;
+		}
+		else if(argument == L"--diffbir-precision")
+		{
+			options.diffBirPrecision = HighResMvp::wideToUtf8(requireValue());
+			options.diffBirPrecisionSpecified = true;
+		}
 		else if(argument == L"--progress-json")
 			options.progressJson = true;
 		else if(argument == L"--force")
@@ -472,6 +507,24 @@ int wmain(int argc, wchar_t ** argv)
 		}
 		if(options.gpu < -1)
 			throw std::invalid_argument("--gpu must be zero or greater.");
+		if(options.diffBirSteps < 1)
+			throw std::invalid_argument("--diffbir-steps must be one or greater.");
+		if(options.diffBirDevice != "cuda"
+			&& options.diffBirDevice != "cpu"
+			&& options.diffBirDevice != "mps")
+		{
+			throw std::invalid_argument(
+				"--diffbir-device must be cuda, cpu, or mps."
+			);
+		}
+		if(options.diffBirPrecision != "fp32"
+			&& options.diffBirPrecision != "fp16"
+			&& options.diffBirPrecision != "bf16")
+		{
+			throw std::invalid_argument(
+				"--diffbir-precision must be fp32, fp16, or bf16."
+			);
+		}
 		if(!options.controlPipeName.empty())
 		{
 			if(options.progressJson)
@@ -488,10 +541,18 @@ int wmain(int argc, wchar_t ** argv)
 			HighResMvp::GenerationRunOptions overrides;
 			overrides.realEsrganPath = options.realEsrganPath;
 			overrides.modelDirectory = options.modelDirectory;
+			overrides.diffBirDirectory = options.diffBirDirectory;
+			overrides.diffBirPython = options.diffBirPython;
 			if(options.modelSpecified)
 				overrides.model = options.model;
 			if(options.gpuSpecified)
 				overrides.gpu = options.gpu;
+			if(options.diffBirStepsSpecified)
+				overrides.diffBirSteps = options.diffBirSteps;
+			if(options.diffBirDeviceSpecified)
+				overrides.diffBirDevice = options.diffBirDevice;
+			if(options.diffBirPrecisionSpecified)
+				overrides.diffBirPrecision = options.diffBirPrecision;
 			overrides.force = options.force;
 			return HighResMvp::runControlPipeWorker(
 				options.controlPipeName,
@@ -507,10 +568,18 @@ int wmain(int argc, wchar_t ** argv)
 			HighResMvp::ManifestRunOverrides overrides;
 			overrides.realEsrganPath = options.realEsrganPath;
 			overrides.modelDirectory = options.modelDirectory;
+			overrides.diffBirDirectory = options.diffBirDirectory;
+			overrides.diffBirPython = options.diffBirPython;
 			if(options.modelSpecified)
 				overrides.model = options.model;
 			if(options.gpuSpecified)
 				overrides.gpu = options.gpu;
+			if(options.diffBirStepsSpecified)
+				overrides.diffBirSteps = options.diffBirSteps;
+			if(options.diffBirDeviceSpecified)
+				overrides.diffBirDevice = options.diffBirDevice;
+			if(options.diffBirPrecisionSpecified)
+				overrides.diffBirPrecision = options.diffBirPrecision;
 			overrides.force = options.force;
 			if(options.progressJson)
 			{

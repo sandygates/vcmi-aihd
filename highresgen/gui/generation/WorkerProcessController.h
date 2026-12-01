@@ -10,15 +10,21 @@
 #pragma once
 
 #include "../../core/generation/HighResModGenerator.h"
+#include "../../realesrgan_mvp/src/ManifestRunner.h"
 
-#include <QByteArray>
 #include <QObject>
-#include <QProcess>
+#include <QString>
 
-class QJsonObject;
-class QTemporaryFile;
+#include <atomic>
+#include <map>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
 
-/// Runs vcmihighresgen_worker and converts its JSON-lines output into Qt signals.
+class QTemporaryDir;
+
+/// Runs highres_realesrgan_core over the control pipe and exposes Qt signals.
 class WorkerProcessController final : public QObject
 {
 	Q_OBJECT
@@ -32,7 +38,7 @@ public:
 	QString executablePath() const;
 	void setExecutablePath(const QString & path);
 	bool isRunning() const;
-	/// Starts a worker process. Returns false only for local setup failures.
+	/// Builds a manifest job and starts the new core. Returns false on local setup failure.
 	bool start(
 		const HighResModGenerator::Options & options,
 		const QString & outputDirectory,
@@ -53,18 +59,26 @@ signals:
 	void processStopped();
 
 private:
-	void readStandardOutput();
-	void readStandardError();
-	void processFinished(int exitCode, QProcess::ExitStatus exitStatus);
-	void handleEvent(const QJsonObject & event);
-	void removeCancelFile();
+	struct ResourceMetadata
+	{
+		ResourcePath resource;
+		HighResMvp::ManifestInputType type = HighResMvp::ManifestInputType::AUTO;
+	};
 
-	QProcess process;
-	QTemporaryFile * resourceFile = nullptr;
+	void dispatchEvent(const HighResMvp::GenerationEvent & event);
+	void finishRun(const std::vector<HighResMvp::GenerationRunSummary> & summaries);
+	void appendLog(const QString & message);
+	void resetSession();
+	QString sourceAssetId(const std::string & requestId) const;
+
 	QString executable;
-	QString cancelFile;
-	QByteArray outputBuffer;
-	bool terminalEventReceived = false;
-	bool cancellationRequested = false;
-	bool startupFailed = false;
+	QString sessionLogPath;
+	QString lastError;
+	std::unique_ptr<QTemporaryDir> inputDirectory;
+	std::shared_ptr<HighResPipeline::CancellationToken> cancellation;
+	std::map<std::string, ResourceMetadata> resourcesByAssetId;
+	std::thread workerThread;
+	std::atomic_bool running = false;
+	std::atomic_bool cancellationRequested = false;
+	int lastPercent = 0;
 };

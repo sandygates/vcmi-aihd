@@ -13,6 +13,7 @@
 #include "ManifestCodec.h"
 #include "PathUtils.h"
 #include "RealEsrganProcess.h"
+#include "WorkerProtocol.h"
 
 #include "json.hpp"
 
@@ -22,6 +23,7 @@
 #include <array>
 #include <chrono>
 #include <fstream>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -131,6 +133,8 @@ HighResMvp::GenerationEvent eventFromJson(const discord::json::Value & value)
 		event.kind = HighResMvp::GenerationEventKind::PROGRESS;
 	else if(type == "resource")
 		event.kind = HighResMvp::GenerationEventKind::RESOURCE_GENERATED;
+	else if(type == "skipped")
+		event.kind = HighResMvp::GenerationEventKind::SKIPPED;
 	else if(type == "warning")
 		event.kind = HighResMvp::GenerationEventKind::WARNING;
 	else if(type == "error")
@@ -154,11 +158,17 @@ HighResMvp::GenerationEvent eventFromJson(const discord::json::Value & value)
 	event.stage = readString("stage");
 	event.assetId = readString("asset");
 	event.message = readString("message");
+	event.outputPath = readString("output");
 	event.completed = static_cast<size_t>(
 		std::max<int64_t>(0, readInteger("completed"))
 	);
 	event.total = static_cast<size_t>(std::max<int64_t>(0, readInteger("total")));
 	event.scale = static_cast<int>(readInteger("scale"));
+	if(const discord::json::Value * remaining = value.get("remainingMs");
+		remaining != nullptr && remaining->is_number())
+	{
+		event.estimatedRemainingMs = static_cast<int64_t>(remaining->num());
+	}
 	return event;
 }
 
@@ -296,6 +306,42 @@ bool readAvailablePipe(
 	bytes.append(chunk.data(), read);
 	return true;
 }
+
+bool waitForControlMessage(
+	HANDLE pipe,
+	HANDLE process,
+	std::string & bytes,
+	std::string & message,
+	std::string & error,
+	std::chrono::milliseconds timeout
+)
+{
+	const std::chrono::steady_clock::time_point deadline =
+		std::chrono::steady_clock::now() + timeout;
+	while(std::chrono::steady_clock::now() < deadline)
+	{
+		if(!readAvailablePipe(pipe, bytes, error))
+			return false;
+		while(true)
+		{
+			const HighResMvp::FrameExtractStatus status =
+				HighResMvp::extractControlFrame(bytes, message, error);
+			if(status == HighResMvp::FrameExtractStatus::MESSAGE)
+				return true;
+			if(status == HighResMvp::FrameExtractStatus::INVALID)
+				return false;
+			break;
+		}
+		if(WaitForSingleObject(process, 0) == WAIT_OBJECT_0)
+		{
+			error = "Generation worker exited during protocol handshake.";
+			return false;
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+	error = "Timed out waiting for the generation worker protocol handshake.";
+	return false;
+}
 }
 
 namespace HighResMvp
@@ -374,6 +420,8 @@ GenerationRunSummary GenerationWorkerClient::runImpl(
 	appendArgument(command, pipeName);
 	appendOption(command, L"--realesrgan", options.realEsrganPath);
 	appendOption(command, L"--model-dir", options.modelDirectory);
+	appendOption(command, L"--diffbir", options.diffBirDirectory);
+	appendOption(command, L"--diffbir-python", options.diffBirPython);
 	if(options.model)
 	{
 		appendArgument(command, L"--model");
@@ -383,6 +431,27 @@ GenerationRunSummary GenerationWorkerClient::runImpl(
 	{
 		appendArgument(command, L"--gpu");
 		appendArgument(command, std::to_wstring(*options.gpu));
+	}
+	if(options.diffBirSteps)
+	{
+		appendArgument(command, L"--diffbir-steps");
+		appendArgument(command, std::to_wstring(*options.diffBirSteps));
+	}
+	if(options.diffBirDevice)
+	{
+		appendArgument(command, L"--diffbir-device");
+		appendArgument(command, std::wstring(
+			options.diffBirDevice->begin(),
+			options.diffBirDevice->end()
+		));
+	}
+	if(options.diffBirPrecision)
+	{
+		appendArgument(command, L"--diffbir-precision");
+		appendArgument(command, std::wstring(
+			options.diffBirPrecision->begin(),
+			options.diffBirPrecision->end()
+		));
 	}
 	if(options.force)
 		appendArgument(command, L"--force");
@@ -508,7 +577,100 @@ GenerationRunSummary GenerationWorkerClient::runImpl(
 		return GenerationRunSummary{.exitCode = 1};
 	}
 
+	std::string frameBuffer;
+	std::string helloMessage;
 	std::string protocolError;
+	if(!waitForControlMessage(
+		pipe.get(),
+		process.get(),
+		frameBuffer,
+		helloMessage,
+		protocolError,
+		std::chrono::seconds(10)))
+	{
+		events.report(GenerationEvent{
+			GenerationEventKind::ERROR_MESSAGE,
+			{},
+			{},
+			protocolError,
+		});
+		TerminateProcess(process.get(), 1);
+		return GenerationRunSummary{.exitCode = 1};
+	}
+
+	discord::json::Value hello;
+	if(!discord::json::parse(helloMessage, hello) || !hello.is_object())
+	{
+		events.report(GenerationEvent{
+			GenerationEventKind::ERROR_MESSAGE,
+			{},
+			{},
+			"Generation worker sent an invalid protocol handshake.",
+		});
+		TerminateProcess(process.get(), 1);
+		return GenerationRunSummary{.exitCode = 1};
+	}
+	const discord::json::Value * helloType = hello.get("type");
+	const discord::json::Value * helloVersion = hello.get("protocolVersion");
+	const discord::json::Value * capabilities = hello.get("capabilities");
+	if(helloType == nullptr || !helloType->is_string() || helloType->str() != "hello"
+		|| helloVersion == nullptr || !helloVersion->is_number()
+		|| static_cast<int>(helloVersion->num()) != controlProtocolVersion
+		|| capabilities == nullptr || !capabilities->is_array())
+	{
+		events.report(GenerationEvent{
+			GenerationEventKind::ERROR_MESSAGE,
+			{},
+			{},
+			"Generation worker uses an unsupported control protocol version.",
+		});
+		TerminateProcess(process.get(), 1);
+		return GenerationRunSummary{.exitCode = 1};
+	}
+	std::set<std::string> workerCapabilities;
+	for(const discord::json::Value & capability : capabilities->arr())
+	{
+		if(!capability.is_string())
+		{
+			events.report(GenerationEvent{
+				GenerationEventKind::ERROR_MESSAGE,
+				{},
+				{},
+				"Generation worker advertised an invalid capability.",
+			});
+			TerminateProcess(process.get(), 1);
+			return GenerationRunSummary{.exitCode = 1};
+		}
+		workerCapabilities.insert(capability.str());
+	}
+	for(const std::string & capability : job.requiredCapabilities)
+	{
+		if(workerCapabilities.contains(capability))
+			continue;
+		events.report(GenerationEvent{
+			GenerationEventKind::ERROR_MESSAGE,
+			{},
+			{},
+			"Generation worker does not support required capability '"
+				+ capability + "'.",
+		});
+		TerminateProcess(process.get(), 1);
+		return GenerationRunSummary{.exitCode = 1};
+	}
+	if(!writeControlMessage(
+		pipe.get(),
+		generationHelloAckToJson(),
+		protocolError))
+	{
+		events.report(GenerationEvent{
+			GenerationEventKind::ERROR_MESSAGE,
+			{},
+			{},
+			protocolError,
+		});
+		TerminateProcess(process.get(), 1);
+		return GenerationRunSummary{.exitCode = 1};
+	}
 	if(!writeControlMessage(pipe.get(), makeSubmitMessage(job), protocolError))
 	{
 		events.report(GenerationEvent{
@@ -522,7 +684,6 @@ GenerationRunSummary GenerationWorkerClient::runImpl(
 	}
 
 	GenerationRunSummary summary;
-	std::string frameBuffer;
 	bool terminal = false;
 	bool cancelRequested = false;
 	std::chrono::steady_clock::time_point cancelDeadline;

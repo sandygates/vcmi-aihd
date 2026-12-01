@@ -70,7 +70,8 @@ build-realesrgan-mvp/Release/highres_realesrgan_core.exe `
   --manifest path/to/job.json
 ```
 
-The manifest supports ordered groups, optional deterministic ZIP packs,
+The manifest supports ordered categories, one algorithm per category, optional
+deterministic ZIP packs,
 filesystem and `.lod` inputs, recursive directory expansion, output path
 templates with `{scale}`, per-file scale overrides, mappings, cancellation, and
 the command-line Real-ESRGAN/model/GPU overrides. Relative paths are resolved
@@ -81,7 +82,9 @@ See `manifest/MANIFEST.md`, `manifest/manifest.schema.json`, and
 
 The process adapter uses one duplex named pipe. The GUI starts the worker with
 `--control-pipe`; the job, cancellation, progress, and terminal result all use
-that pipe. See `API.md`.
+that pipe. The worker and GUI exchange protocol version and capability
+handshakes before `submit`. Overall run progress includes an estimated
+remaining time when available. See `API.md`.
 
 For standalone tooling, `--progress-json` with `--manifest` remains available:
 
@@ -102,17 +105,20 @@ The batch generator supports:
 - DEF frame PNGs and animation JSON layouts.
 - `content/` and `mod.json` generation.
 - Atomic output commit and Ctrl+C cancellation.
-- Manifest-driven group and ZIP pack output.
+- Manifest-driven category and ZIP pack output.
 - H3 LOD entry extraction for uncompressed entries.
 - Deterministic DEFLATE ZIP output.
+- DiffBIR 10-step reconstruction through a configured Python environment.
 
 The batch command accepts `--force` to regenerate completed outputs and the same
-`--model`, `--model-dir`, `--gpu`, and `--realesrgan` overrides as the single-image command.
+`--model`, `--model-dir`, `--gpu`, `--realesrgan`, `--diffbir`, and
+`--diffbir-python` overrides as the single-image command.
 
-The current core scope intentionally does not implement GFPGAN, DiffBIR, XBRZ,
-foreground composition, hero-interface rules, castle creature composition, or
-flags. Category names and selection filters are supported as generation
-filters, not as algorithm-specific processing.
+The current core scope supports Real-ESRGAN upscaling and DiffBIR 10-step
+reconstruction. It does not implement GFPGAN, DiffBIR stable, XBRZ, foreground
+composition, hero-interface rules, castle creature composition, or flags.
+Categories select files and configure one algorithm for the group; they do not
+imply hidden category-specific processing.
 
 Options:
 
@@ -126,9 +132,23 @@ Options:
 --model-dir <path>           Directory containing Real-ESRGAN model files.
 --gpu <index>                Optional Vulkan GPU index.
 --realesrgan <path>          Optional path to realesrgan-ncnn-vulkan.exe.
+--diffbir <path>             DiffBIR directory containing inference.py.
+--diffbir-python <path>      Python executable used by DiffBIR.
+--diffbir-steps <n>          DiffBIR sampling steps. Default: 10.
+--diffbir-device <device>    cuda, cpu, or mps. Default: cuda.
+--diffbir-precision <mode>   fp32, fp16, or bf16. Default: fp32.
 --help                       Show command help.
 ```
 
 The default model is `realesrgan-x4plus`. Real-ESRGAN runs once at X4, then the `Downscale` pipeline stage resizes the cached X4 image to X2, X3, or X4.
+
+DiffBIR is selected per category with `"algorithm": "diffbir-10-step"`, or as
+the global pipeline with `upscale` set to `none` and `reconstruct` set to
+`diffbir-10-step`. The core auto-detects common Python environments near the
+DiffBIR directory. `VCMI_DIFFBIR_DIR` and `VCMI_DIFFBIR_PYTHON` can override
+discovery.
+
+See `manifest/diffbir-10-step.example.json` for a complete category and
+pipeline selection.
 
 RGBA decoding and alpha-aware area resizing are supported. The Real-ESRGAN model itself still operates on RGB image content.

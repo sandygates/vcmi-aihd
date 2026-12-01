@@ -27,7 +27,7 @@ quint8 HighResModDialog::generatedScaleMaskForResource(const ResourcePath & reso
 		return cached.value();
 
 	quint8 mask = 0;
-	const auto algorithm = selectedAlgorithm();
+	const auto algorithm = resourceModel->algorithmForResource(resource);
 	for(int scale : HighResModGenerator::supportedScales)
 	{
 		if(HighResModGenerator::isResourceGenerated(resource, algorithm, {scale}))
@@ -58,7 +58,11 @@ void HighResModDialog::resourceGenerated(const QString & resourceName, int resou
 	for(int selectedScale : scales)
 		generated = generated && (mask & (1u << selectedScale));
 	if(generated && resource->getType() == EResType::ANIMATION)
-		generated = HighResModGenerator::isResourceGenerated(*resource, selectedAlgorithm(), scales);
+		generated = HighResModGenerator::isResourceGenerated(
+			*resource,
+			resourceModel->algorithmForResource(*resource),
+			scales
+		);
 	const bool partial = !generated && mask != 0;
 
 	if(generated)
@@ -336,13 +340,43 @@ void HighResModDialog::updateEstimate()
 		return;
 	}
 
-	const auto estimate = HighResModGenerator::estimateResources(
-		resources,
-		selectedAlgorithm(),
-		selectedScales(),
-		generationController->state.sessionCsvPath,
-		multithreadCheckBox->isChecked()
-	);
+	std::map<
+		HighResModGenerator::EAlgorithm,
+		std::vector<ResourcePath>
+	> resourcesByAlgorithm;
+	const auto resourceAlgorithms = selectedResourceAlgorithms();
+	for(const ResourcePath & resource : resources)
+	{
+		const auto algorithm = resourceAlgorithms.find(resource);
+		resourcesByAlgorithm[
+			algorithm == resourceAlgorithms.end()
+			? selectedAlgorithm()
+			: algorithm->second
+		].push_back(resource);
+	}
+
+	HighResModGenerator::GenerationEstimate estimate;
+	for(const auto & [algorithm, algorithmResources] : resourcesByAlgorithm)
+	{
+		const auto algorithmEstimate = HighResModGenerator::estimateResources(
+			algorithmResources,
+			algorithm,
+			selectedScales(),
+			generationController->state.sessionCsvPath,
+			false
+		);
+		estimate.estimatedBytes += algorithmEstimate.estimatedBytes;
+		estimate.estimatedMs += algorithmEstimate.estimatedMs;
+		estimate.taskCount += algorithmEstimate.taskCount;
+		estimate.selectedResources += algorithmEstimate.selectedResources;
+		estimate.exactResources += algorithmEstimate.exactResources;
+		estimate.fallbackResources += algorithmEstimate.fallbackResources;
+		estimate.defaultResources += algorithmEstimate.defaultResources;
+		estimate.modelProfiles += algorithmEstimate.modelProfiles;
+		estimate.totalWorkload += algorithmEstimate.totalWorkload;
+		for(const auto & [resource, workload] : algorithmEstimate.resourceWorkloads)
+			estimate.resourceWorkloads[resource] += workload;
+	}
 	generationController->state.currentEstimateBytes = estimate.estimatedBytes;
 	generationController->state.currentEstimateMs = estimate.estimatedMs;
 	generationController->state.currentTaskCount = estimate.taskCount;

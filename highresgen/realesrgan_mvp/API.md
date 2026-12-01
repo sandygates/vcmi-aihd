@@ -8,7 +8,7 @@ The generator has three separate layers:
 GenerationJob
   -> GenerationService
   -> ManifestCodec
-  -> CLI worker protocol
+  -> core process protocol
 ```
 
 - `GenerationJob` is the typed in-process model.
@@ -66,6 +66,17 @@ target_link_libraries(vcmihighresgen_gui PRIVATE highres_realesrgan_api)
 - completed and total work
 - output scale
 - text message
+- optional estimated remaining time in milliseconds
+
+Stage progress events report per-stage work. Overall run progress uses
+`stage: "Run"` or `stage: "Pack"`, reports completed and total units for the
+whole job, and includes `remainingMs` when an estimate is available. The GUI
+calculates percentages from `completed / total`; speedup and acceleration are
+not part of the protocol. Log messages use the existing `log` event.
+
+```json
+{"type":"progress","stage":"Run","completed":3,"total":10,"remainingMs":24000}
+```
 
 ## Manifest Codec
 
@@ -103,8 +114,43 @@ messages.
 highres_realesrgan_core.exe --control-pipe \\.\pipe\vcmi-highres-...
 ```
 
-The worker creates one duplex named pipe. The GUI connects to it and sends a
-length-prefixed `submit` message containing `GenerationJob`.
+The worker creates one duplex named pipe. The protocol version is `1`.
+After connecting:
+
+```text
+worker -> GUI: hello
+GUI -> worker: helloAck
+GUI -> worker: submit
+```
+
+The `hello` message is:
+
+```json
+{
+  "type": "hello",
+  "protocolVersion": 1,
+  "capabilities": [
+    "controlPipe",
+    "manifest",
+    "realesrgan",
+    "diffbir",
+    "pcx",
+    "def",
+    "alphaMask",
+    "quantization",
+    "png",
+    "zip",
+    "lod",
+    "progressEta",
+    "resourceOutput",
+    "skippedEvents"
+  ]
+}
+```
+
+`helloAck` contains the same `protocolVersion`. A mismatch fails before any job
+is submitted. The client also checks `GenerationJob.requiredCapabilities`
+against the advertised capability list before sending `submit`.
 
 Each frame is:
 
@@ -118,10 +164,13 @@ The default maximum frame size is 64 MiB.
 
 The same pipe carries:
 
+- `hello`
+- `helloAck`
 - `submit`
 - `cancel`
 - `progress`
 - `resource`
+- `skipped`
 - `log`
 - `warning`
 - `error`
@@ -134,6 +183,7 @@ Event types:
 ```text
 progress
 resource
+skipped
 log
 warning
 error
@@ -142,6 +192,10 @@ failed
 canceled
 ```
 
+`resource` events include the final output path in `output`. `skipped` events
+include `asset`, `output`, and a short `message` reason such as
+`outputComplete`.
+
 Cancellation is a control message on the same duplex pipe. If the worker does
 not stop within five seconds, the client terminates it.
 
@@ -149,7 +203,8 @@ The process adapter does not use manifest files, cancel files, stdout, or
 stderr for communication. Temporary manifest files are no longer created.
 
 The standalone `--manifest <path> --progress-json` mode remains available for
-command-line tools. It is not used by `GenerationWorkerClient`.
+command-line tools and temporary JSON job files. It is not used by
+`GenerationWorkerClient`.
 
 If the caller is in the same process, prefer `LocalGenerationService` directly.
 Use the process adapter when GPU or Vulkan failures must not terminate the GUI.

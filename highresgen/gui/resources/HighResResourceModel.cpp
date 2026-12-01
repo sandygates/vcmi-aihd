@@ -40,6 +40,24 @@ std::vector<ResourcePath> HighResResourceModel::selectedResources() const
 	return result;
 }
 
+std::map<ResourcePath, HighResModGenerator::EAlgorithm>
+HighResResourceModel::selectedResourceAlgorithms() const
+{
+	std::map<ResourcePath, HighResModGenerator::EAlgorithm> result;
+	for(const ResourcePath & resource : selectedResources())
+		result.emplace(resource, algorithmForResource(resource));
+	return result;
+}
+
+HighResModGenerator::EAlgorithm HighResResourceModel::algorithmForResource(
+	const ResourcePath & resource,
+	HighResModGenerator::EAlgorithm fallback
+) const
+{
+	const auto algorithm = resourceAlgorithms.find(resource);
+	return algorithm == resourceAlgorithms.end() ? fallback : algorithm->second;
+}
+
 void HighResResourceModel::clearGeneratedState()
 {
 	generatedScaleMasks.clear();
