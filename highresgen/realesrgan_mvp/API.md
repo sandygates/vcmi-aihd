@@ -141,6 +141,7 @@ The `hello` message is:
     "png",
     "zip",
     "lod",
+    "mapping",
     "progressEta",
     "resourceOutput",
     "skippedEvents"
@@ -151,6 +152,8 @@ The `hello` message is:
 `helloAck` contains the same `protocolVersion`. A mismatch fails before any job
 is submitted. The client also checks `GenerationJob.requiredCapabilities`
 against the advertised capability list before sending `submit`.
+The `mapping` capability covers generic resource, frame, composition, cutout,
+mask, and metadata mappings.
 
 Each frame is:
 

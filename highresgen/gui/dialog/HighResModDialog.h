@@ -44,6 +44,11 @@ class PreviewPanel;
 class PreviewPlaybackControls;
 class ProgressBar;
 
+namespace HighResUi
+{
+class HighResMappingModel;
+}
+
 /// Main high-resolution generator window. Controllers own domain state; the dialog
 /// coordinates widgets, user actions, and controller signals.
 class HighResModDialog : public QDialog
@@ -101,9 +106,7 @@ private:
 	void selectCategoryInTree(const ResourcePath & resource);
 	void categoryItemChanged(QTreeWidgetItem * item);
 	void categorySelected(QTreeWidgetItem * current, QTreeWidgetItem * previous);
-	void selectAllTreeResources();
 	void selectRecommendedTreeResources();
-	void clearTreeSelection();
 	void showResourceTreeContextMenu(const QPoint & position);
 	void addResourceTreeGroup();
 	void addResourceTreeFolder(QTreeWidgetItem * groupItem, const QString & name);
@@ -155,6 +158,8 @@ private:
 	void benchmarkPerformance();
 	void chooseWorkerExecutable();
 	void openAnimationMappingEditor();
+	void openMappingSelection();
+	void updateMappingButton();
 	void setBusy(bool busy);
 	void setSelectionLocked(bool locked);
 	quint8 generatedScaleMaskForResource(const ResourcePath & resource);
@@ -166,16 +171,15 @@ private:
 	std::unique_ptr<HighResGenerationController> generationController;
 	std::unique_ptr<HighResPreviewModel> previewModel;
 	std::unique_ptr<HighResResourceModel> resourceModel;
+	std::unique_ptr<HighResUi::HighResMappingModel> mappingModel;
 	QToolButton * workerPathButton;
 	QCheckBox * scale2CheckBox;
 	QCheckBox * scale3CheckBox;
 	QCheckBox * scale4CheckBox;
 	QPushButton * saveTreeButton;
-	QPushButton * animationMappingButton;
+	QPushButton * mappingSelectionButton;
 	AnimationMappingEditorServer * animationMappingServer = nullptr;
-	QPushButton * selectAllTreeButton;
 	QPushButton * selectRecommendedTreeButton;
-	QPushButton * clearTreeSelectionButton;
 	QTreeWidget * categoryTree;
 	QTableWidget * resourceTable;
 	QLineEdit * searchEdit;

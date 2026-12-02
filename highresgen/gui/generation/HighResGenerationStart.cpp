@@ -12,6 +12,7 @@
 
 #include "../common/HighResDialogHelpers.h"
 #include "../dialog/HighResModDialog.h"
+#include "../mappings/HighResMappingModel.h"
 #include "../widgets/HighResWidgets.h"
 #include "WorkerProcessController.h"
 
@@ -153,9 +154,14 @@ void HighResModDialog::startGeneration()
 		return;
 	}
 	const std::vector<ResourcePath> resources = selectedResources();
-	if(resources.empty())
+	const size_t selectedMappings = mappingModel->selectedGroupCount();
+	if(resources.empty() && selectedMappings == 0)
 	{
-		QMessageBox::warning(this, tr("No resources selected"), tr("Select at least one resource."));
+		QMessageBox::warning(
+			this,
+			tr("No generation tasks selected"),
+			tr("Select at least one resource or mapping group.")
+		);
 		return;
 	}
 
@@ -184,6 +190,11 @@ void HighResModDialog::startGeneration()
 	}
 
 	const auto algorithm = selectedAlgorithm();
+	if(selectedMappings > 0
+		&& algorithm == HighResModGenerator::EAlgorithm::REALESRGAN)
+	{
+		needsRealEsrgan = true;
+	}
 	const QString targetMod = HighResModGenerator::generatedModPath(algorithm);
 	if(needsRealEsrgan && generationController->state.realEsrganPath.isEmpty())
 	{
@@ -229,6 +240,18 @@ void HighResModDialog::startGeneration()
 	progressBar->setValue(0);
 	setStatusText(tr("Starting... output %1 | start %2").arg(formatEstimatedSize(generationController->state.frozenEstimateBytes), startTime));
 	generationController->state.lastGenerationResources = resources;
+	QSet<QString> lastResourceKeys;
+	for(const ResourcePath & resource : resources)
+		lastResourceKeys.insert(resourceCacheKey(resource));
+	for(const ResourcePath & resource : mappingModel->selectedTargetResources())
+	{
+		const QString key = resourceCacheKey(resource);
+		if(!lastResourceKeys.contains(key))
+		{
+			lastResourceKeys.insert(key);
+			generationController->state.lastGenerationResources.push_back(resource);
+		}
+	}
 	generationController->state.lastGenerationScales = scales;
 	setBusy(true);
 	resourceModel->generatedScaleMasks.clear();
@@ -244,6 +267,9 @@ void HighResModDialog::startGeneration()
 	options.totalWorkload = generationController->state.currentTotalWorkload;
 	options.resourceWorkloads = generationController->state.currentResourceWorkloads;
 	generationController->workerProcess->setExecutablePath(generationController->state.workerExecutablePath);
+	generationController->workerProcess->setMappings(
+		mappingModel->selectedMappings()
+	);
 	QString error;
 	if(!generationController->workerProcess->start(
 		   options,

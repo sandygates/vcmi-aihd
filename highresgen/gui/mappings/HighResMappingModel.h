@@ -1,0 +1,80 @@
+/*
+ * HighResMappingModel.h, part of VCMI engine
+ *
+ * Authors: listed in file AUTHORS in main folder
+ *
+ * License: GNU General Public License v2.0 or later
+ * Full text of license available in license.txt file, in main folder
+ *
+ */
+#pragma once
+
+#include "../../realesrgan_mvp/src/Manifest.h"
+#include "../../../lib/filesystem/ResourcePath.h"
+
+#include <QSet>
+#include <QString>
+
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace HighResUi
+{
+struct HighResMappingSource
+{
+	ResourcePath resource;
+	HighResMvp::ManifestInputType type = HighResMvp::ManifestInputType::ANIMATION;
+	std::string role = "base";
+	std::optional<size_t> groupIndex;
+	std::optional<size_t> frameIndex;
+};
+
+struct HighResMappingDefinition
+{
+	QString id;
+	QString groupId;
+	ResourcePath target;
+	std::vector<HighResMappingSource> sources;
+	HighResMvp::ManifestMapping mapping;
+};
+
+struct HighResMappingGroup
+{
+	QString id;
+	QString category;
+	QString title;
+	QString target;
+	QString source;
+	QString status;
+	bool selectable = true;
+	bool selected = false;
+	size_t ruleCount = 0;
+	std::vector<HighResMappingDefinition> mappings;
+};
+
+class HighResMappingModel
+{
+public:
+	bool load(QString & error);
+
+	const std::vector<HighResMappingGroup> & groups() const;
+	QSet<QString> selectedGroupIds() const;
+	void setSelectedGroupIds(const QSet<QString> & selected);
+	void saveSelection() const;
+
+	std::vector<HighResMappingDefinition> selectedMappings() const;
+	std::vector<ResourcePath> selectedTargetResources() const;
+	size_t selectedRuleCount() const;
+	size_t selectableRuleCount() const;
+	size_t selectedGroupCount() const;
+
+private:
+	bool loadAdventureMappings(QString & error);
+	bool loadSpecialtyMappings(QString & error);
+	bool loadCutoutBoundaries(QString & error);
+	void loadSelection();
+
+	std::vector<HighResMappingGroup> mappingGroups;
+};
+}

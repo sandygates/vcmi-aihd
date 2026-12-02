@@ -208,6 +208,7 @@ struct ManifestMappingSource
 {
 	std::string category;
 	std::string file;
+	std::string role = "base";
 	std::optional<size_t> groupIndex;
 	std::optional<size_t> frameIndex;
 };
@@ -237,13 +238,55 @@ struct ManifestMappingProcessing
 	std::vector<std::string> operationTypes;
 };
 
+struct ManifestMappingContourPoint
+{
+	double x = 0.0;
+	double y = 0.0;
+};
+
+struct ManifestMappingContour
+{
+	bool include = true;
+	std::vector<ManifestMappingContourPoint> points;
+};
+
+struct ManifestMappingOperation
+{
+	std::string type;
+	std::string input;
+	std::string guide;
+	std::string fit = "contain";
+	std::string anchor;
+	int x = 0;
+	int y = 0;
+	int width = 0;
+	int height = 0;
+	int left = 0;
+	int top = 0;
+	int tolerance = 0;
+	int threshold = 0;
+	int sourceWidth = 0;
+	int sourceHeight = 0;
+	std::vector<ManifestMappingContour> contours;
+	bool horizontal = false;
+	bool vertical = false;
+};
+
 struct ManifestMapping
 {
+	bool generic = false;
+	bool enabled = true;
+	std::string id;
 	std::string action;
+	std::string mode;
+	std::string scope;
 	ManifestMappingSource source;
+	std::vector<ManifestMappingSource> sources;
 	ManifestMappingTarget target;
 	std::vector<int> scales;
+	std::vector<ManifestMappingOperation> operations;
 	ManifestMappingProcessing processing;
+	std::string metadataJson = "{}";
 };
 
 struct ManifestExecution

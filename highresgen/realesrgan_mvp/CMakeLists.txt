@@ -47,6 +47,8 @@ add_library(highres_realesrgan_runtime STATIC
 	src/Manifest.cpp
 	src/ManifestCodec.cpp
 	src/ManifestRunner.cpp
+	src/MappingProcessor.cpp
+	src/MappingProcessor.h
 	src/MvpStages.cpp
 	src/PathUtils.cpp
 	src/RealEsrganProcess.cpp

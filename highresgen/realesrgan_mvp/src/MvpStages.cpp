@@ -731,18 +731,6 @@ std::future<HighResPipeline::Result<HighResPipeline::ScaledAsset>> FinalizeScale
 			if(isCancelled(context, cancelled))
 				return HighResPipeline::cancelledError(name(), payload.id);
 
-			DecodedImage source;
-			std::string error;
-			if(!decodeImage(config.temporaryImagePath, source, error))
-			{
-				return HighResPipeline::StageError{
-					HighResPipeline::ErrorKind::FATAL,
-					name(),
-					payload.id,
-					std::move(error),
-				};
-			}
-
 			if(payload.frames.size() != 1)
 			{
 				return HighResPipeline::StageError{
@@ -750,6 +738,58 @@ std::future<HighResPipeline::Result<HighResPipeline::ScaledAsset>> FinalizeScale
 					name(),
 					payload.id,
 					"Scale finalization requires exactly one image frame.",
+				};
+			}
+			std::string error;
+			if(!std::filesystem::is_regular_file(config.temporaryImagePath))
+			{
+				if(payload.frames.front().image == nullptr)
+				{
+					return HighResPipeline::StageError{
+						HighResPipeline::ErrorKind::FATAL,
+						name(),
+						payload.id,
+						"Identity pipeline requires an image payload.",
+					};
+				}
+				const HighResPipeline::ImageBuffer & image =
+					*payload.frames.front().image;
+				const auto * pixels =
+					static_cast<const unsigned char *>(image.pixels.get());
+				if(pixels == nullptr
+					|| !writePngFile(
+						config.temporaryImagePath,
+						std::vector<unsigned char>(
+							pixels,
+							pixels
+								+ static_cast<size_t>(image.extent.width)
+									* image.extent.height * 4
+						),
+						image.extent.width,
+						image.extent.height,
+						8,
+						error
+					))
+				{
+					return HighResPipeline::StageError{
+						HighResPipeline::ErrorKind::FATAL,
+						name(),
+						payload.id,
+						error.empty()
+							? "Failed to preserve the identity image payload."
+							: error,
+					};
+				}
+			}
+
+			DecodedImage source;
+			if(!decodeImage(config.temporaryImagePath, source, error))
+			{
+				return HighResPipeline::StageError{
+					HighResPipeline::ErrorKind::FATAL,
+					name(),
+					payload.id,
+					std::move(error),
 				};
 			}
 

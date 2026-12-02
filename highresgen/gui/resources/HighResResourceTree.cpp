@@ -557,9 +557,7 @@ void HighResModDialog::updateTreeSelectionStates()
 	else
 		allResourcesRoot->setCheckState(0, Qt::PartiallyChecked);
 	const bool treeEditable = resourceModel->treeReady && !selectionLocked;
-	selectAllTreeButton->setEnabled(treeEditable && selectable > 0);
 	selectRecommendedTreeButton->setEnabled(treeEditable && hasRecommendedSelection);
-	clearTreeSelectionButton->setEnabled(treeEditable && !resourceModel->selectedResourceKeys.isEmpty());
 	updateResourceTableHeaderState();
 }
 
@@ -629,34 +627,6 @@ void HighResModDialog::categorySelected(QTreeWidgetItem * current, QTreeWidgetIt
 
 
 
-void HighResModDialog::selectAllTreeResources()
-{
-	if(selectionLocked)
-		return;
-
-	QGuiApplication::setOverrideCursor(Qt::WaitCursor);
-	resourceModel->selectedResourceKeys.clear();
-	const std::vector<ResourcePath> resources = resourcesForTreeItem(allResourcesRoot);
-	for(const ResourcePath & resource : resources)
-	{
-		const QString key = resourceCacheKey(resource);
-		if(!resourceModel->generatedResourceKeys.contains(key) && !resourceModel->generationExcludedResourceKeys.contains(key))
-			resourceModel->selectedResourceKeys.insert(key);
-	}
-	{
-		const QSignalBlocker blocker(resourceTable);
-		for(int row = 0; row < resourceModel->listedResources.size(); ++row)
-			syncResourceRow(row);
-	}
-	updateTreeSelectionStates();
-	updateResourceTableHeaderState();
-	updateStartButtonState();
-	setStatusText(tr("Selected all resources."));
-	QGuiApplication::restoreOverrideCursor();
-}
-
-
-
 void HighResModDialog::selectRecommendedTreeResources()
 {
 	if(selectionLocked)
@@ -693,26 +663,5 @@ void HighResModDialog::selectRecommendedTreeResources()
 	updateResourceTableHeaderState();
 	updateStartButtonState();
 	setStatusText(tr("Selected recommended resources."));
-	QGuiApplication::restoreOverrideCursor();
-}
-
-
-
-void HighResModDialog::clearTreeSelection()
-{
-	if(selectionLocked)
-		return;
-
-	QGuiApplication::setOverrideCursor(Qt::WaitCursor);
-	resourceModel->selectedResourceKeys.clear();
-	{
-		const QSignalBlocker blocker(resourceTable);
-		for(int row = 0; row < resourceModel->listedResources.size(); ++row)
-			syncResourceRow(row);
-	}
-	updateTreeSelectionStates();
-	updateResourceTableHeaderState();
-	updateStartButtonState();
-	setStatusText(tr("Cleared resource selection."));
 	QGuiApplication::restoreOverrideCursor();
 }

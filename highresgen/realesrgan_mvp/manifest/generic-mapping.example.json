@@ -1,0 +1,99 @@
+{
+  "manifestVersion": 1,
+  "job": {
+    "id": "generic-mapping",
+    "name": "Generic image mapping example"
+  },
+  "requiredCapabilities": [
+    "mapping",
+    "png"
+  ],
+  "categories": [
+    {
+      "id": "mapping-sources",
+      "files": [
+        {
+          "id": "background",
+          "source": {
+            "path": "input/background.png"
+          },
+          "type": "image",
+          "output": "SOURCE/background.PNG"
+        },
+        {
+          "id": "foreground",
+          "source": {
+            "path": "input/foreground.png"
+          },
+          "type": "image",
+          "output": "SOURCE/foreground.PNG"
+        }
+      ]
+    }
+  ],
+  "mappings": [
+    {
+      "id": "compose-icon",
+      "enabled": true,
+      "mode": "compose",
+      "scope": "resource",
+      "sources": [
+        {
+          "role": "background",
+          "category": "mapping-sources",
+          "file": "background"
+        },
+        {
+          "role": "foreground",
+          "category": "mapping-sources",
+          "file": "foreground"
+        }
+      ],
+      "target": {
+        "resourceId": "DATA/MAPPED/icon.PNG",
+        "kind": "image",
+        "canvas": {
+          "width": 32,
+          "height": 32,
+          "left": 0,
+          "top": 0
+        }
+      },
+      "scales": [
+        2,
+        3,
+        4
+      ],
+      "operations": [
+        {
+          "type": "cutout",
+          "input": "foreground",
+          "threshold": 20,
+          "tolerance": 12
+        },
+        {
+          "type": "composite",
+          "input": "foreground",
+          "guide": "background"
+        }
+      ],
+      "metadata": {
+        "purpose": "example composition"
+      }
+    }
+  ],
+  "output": {
+    "directory": "generated-mapping",
+    "contentDirectory": "content"
+  },
+  "generation": {
+    "scales": [
+      2
+    ],
+    "pipeline": {
+      "upscale": "none",
+      "reconstruct": "none",
+      "downscale": "area"
+    }
+  }
+}

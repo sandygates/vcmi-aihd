@@ -11,6 +11,7 @@
 
 #include "../common/HighResDialogHelpers.h"
 #include "../generation/WorkerProcessController.h"
+#include "../mappings/HighResMappingModel.h"
 #include "../widgets/HighResWidgets.h"
 #include "HighResModDialog.h"
 
@@ -100,15 +101,14 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	, generationController(new HighResGenerationController(this))
 	, previewModel(new HighResPreviewModel())
 	, resourceModel(new HighResResourceModel())
+	, mappingModel(new HighResMappingModel())
 	, workerPathButton(new QToolButton(this))
 	, scale2CheckBox(new QCheckBox(tr("X2"), this))
 	, scale3CheckBox(new QCheckBox(tr("X3"), this))
 	, scale4CheckBox(new QCheckBox(tr("X4"), this))
 	, saveTreeButton(new QPushButton(tr("Save tree"), this))
-	, animationMappingButton(new QPushButton(tr("Animation frames"), this))
-	, selectAllTreeButton(new QPushButton(tr("All"), this))
+	, mappingSelectionButton(new QPushButton(tr("Mappings"), this))
 	, selectRecommendedTreeButton(new QPushButton(tr("Recommended"), this))
-	, clearTreeSelectionButton(new QPushButton(tr("Clear"), this))
 	, categoryTree(new SelectionTreeWidget(this))
 	, resourceTable(new ResourceTableWidget(this))
 	, searchEdit(new QLineEdit(this))
@@ -211,19 +211,25 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	saveTreeButton->setIcon(style()->standardIcon(QStyle::SP_DialogSaveButton));
 	saveTreeButton->setToolTip(tr("Save the resource tree to %1").arg(resourceTreePath()));
 	saveTreeButton->setEnabled(false);
-	animationMappingButton->setIcon(style()->standardIcon(QStyle::SP_FileDialogContentsView));
-	animationMappingButton->setToolTip(
-		tr("Scan adventure and battle animations, then edit their frame mappings in the default browser.")
+	mappingSelectionButton->setIcon(
+		style()->standardIcon(QStyle::SP_FileDialogListView)
 	);
-	selectAllTreeButton->setIcon(style()->standardIcon(QStyle::SP_DialogApplyButton));
-	selectAllTreeButton->setToolTip(tr("Select every resource that has not been generated yet."));
-	selectAllTreeButton->setEnabled(false);
+	mappingSelectionButton->setToolTip(
+		tr("Select legacy mapping relationships to convert and send to the generator core.")
+	);
+	QString mappingError;
+	if(!mappingModel->load(mappingError))
+	{
+		mappingSelectionButton->setEnabled(false);
+		mappingSelectionButton->setToolTip(mappingError);
+	}
+	else
+	{
+		updateMappingButton();
+	}
 	selectRecommendedTreeButton->setIcon(style()->standardIcon(QStyle::SP_DialogYesButton));
 	selectRecommendedTreeButton->setToolTip(tr("Select resources that use a non-xBRZ upscale algorithm."));
 	selectRecommendedTreeButton->setEnabled(false);
-	clearTreeSelectionButton->setIcon(style()->standardIcon(QStyle::SP_DialogResetButton));
-	clearTreeSelectionButton->setToolTip(tr("Clear the current resource selection."));
-	clearTreeSelectionButton->setEnabled(false);
 
 	estimateLabel->setWordWrap(false);
 	estimateLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -533,10 +539,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	auto * categoryToolbar = new QHBoxLayout();
 	categoryToolbar->setContentsMargins(0, 0, 0, 0);
 	categoryToolbar->addWidget(saveTreeButton);
-	categoryToolbar->addWidget(animationMappingButton);
-	categoryToolbar->addWidget(selectAllTreeButton);
 	categoryToolbar->addWidget(selectRecommendedTreeButton);
-	categoryToolbar->addWidget(clearTreeSelectionButton);
 	categoryToolbar->addStretch();
 	categoryLayout->addLayout(categoryToolbar);
 	categoryLayout->addWidget(categoryTree);
@@ -583,6 +586,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	auto * actionRow = new QHBoxLayout();
 	actionRow->setContentsMargins(0, 0, 0, 0);
 	actionRow->addWidget(estimateLabel, 1);
+	actionRow->addWidget(mappingSelectionButton);
 	actionRow->addWidget(new QLabel(tr("Output scales"), this));
 	actionRow->addLayout(scaleLayout);
 	auto * actionSeparator = new QFrame(this);
@@ -645,10 +649,8 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	connect(categoryTree, &QTreeWidget::currentItemChanged, this, &HighResModDialog::categorySelected);
 	connect(categoryTree, &QTreeWidget::customContextMenuRequested, this, &HighResModDialog::showResourceTreeContextMenu);
 	connect(saveTreeButton, &QPushButton::clicked, this, &HighResModDialog::saveResourceTree);
-	connect(animationMappingButton, &QPushButton::clicked, this, &HighResModDialog::openAnimationMappingEditor);
-	connect(selectAllTreeButton, &QPushButton::clicked, this, &HighResModDialog::selectAllTreeResources);
+	connect(mappingSelectionButton, &QPushButton::clicked, this, &HighResModDialog::openMappingSelection);
 	connect(selectRecommendedTreeButton, &QPushButton::clicked, this, &HighResModDialog::selectRecommendedTreeResources);
-	connect(clearTreeSelectionButton, &QPushButton::clicked, this, &HighResModDialog::clearTreeSelection);
 	connect(searchEdit, &QLineEdit::textChanged, this, &HighResModDialog::resourceSearchTextChanged);
 	connect(searchTimer, &QTimer::timeout, this, &HighResModDialog::applyResourceSearch);
 	connect(

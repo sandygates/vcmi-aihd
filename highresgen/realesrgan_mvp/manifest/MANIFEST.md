@@ -140,17 +140,28 @@ generator writes `SPRITES{scale}X/HERO.JSON` and frame files.
 
 ## Mappings
 
-Mappings reference globally unique category and file IDs.
+Generic mappings reference globally unique category and file IDs:
 
 ```json
 {
-  "action": "replaceFrame",
-  "source": {
-    "category": "heroes",
-    "file": "hero-animation",
-    "groupIndex": 0,
-    "frameIndex": 5
-  },
+  "id": "hero-compose",
+  "enabled": true,
+  "mode": "compose",
+  "scope": "frame",
+  "sources": [
+    {
+      "role": "background",
+      "category": "heroes",
+      "file": "background"
+    },
+    {
+      "role": "foreground",
+      "category": "heroes",
+      "file": "foreground",
+      "groupIndex": 0,
+      "frameIndex": 5
+    }
+  ],
   "target": {
     "resourceId": "SPRITES/HERO.DEF",
     "kind": "animation",
@@ -164,39 +175,94 @@ Mappings reference globally unique category and file IDs.
     }
   },
   "scales": [2, 3, 4],
-  "processing": {
-    "algorithm": "realesrgan",
-    "operations": [
-      {
-        "type": "crop",
-        "x": 0,
-        "y": 0,
-        "width": 64,
-        "height": 64
-      }
-    ],
-    "metadata": {}
+  "operations": [
+    {
+      "type": "cutout",
+      "input": "foreground",
+      "threshold": 20,
+      "tolerance": 12
+    },
+    {
+      "type": "composite",
+      "input": "foreground",
+      "guide": "background"
+    }
+  ],
+  "metadata": {
+    "purpose": "hero composition"
   }
 }
 ```
 
-Actions:
+`mode`:
+
+- `replace`: use the selected source content for the target.
+- `create`: create a new target frame.
+- `compose`: combine multiple source layers.
+
+`scope`:
+
+- `resource`: process the complete image or animation.
+- `frame`: process one target DEF `(groupIndex, frameIndex)`.
+
+Sources use optional roles `base`, `background`, `foreground`, `mask`, or
+`guide`. Roles must be unique. A source without an explicit group/frame uses
+the corresponding target frame for animations.
+
+Supported operations:
+
+- `crop`
+- `resize`
+- `fit` with `contain`, `cover`, or `stretch`
+- `trim`
+- `flip`
+- `key` or `cutout`
+- `contour`
+- `mask`
+- `composite`
+- `canvas`
+
+Operations run at source resolution before Real-ESRGAN or DiffBIR. The target
+`canvas` is applied last. `composite` accepts `anchor` values `center`,
+`bottom-center`, `top-center`, `center-left`, and `center-right`; explicit
+`left` and `top` offsets are ignored when an anchor is set. `metadata` is preserved in
+`generation-mappings.json` and does not affect generation.
+
+`contour` applies manually reviewed polygon masks. It uses `sourceWidth` and
+`sourceHeight` as the coordinate space, then scales the contours to the current
+source image. Include contours are filled first and exclude contours clear
+holes, so a typical edge mask is:
+
+```json
+{
+  "type": "contour",
+  "input": "foreground",
+  "sourceWidth": 328,
+  "sourceHeight": 372,
+  "contours": [
+    {
+      "include": true,
+      "points": [[70.6, 55.5], [260.9, 61.1], [220.0, 311.9]]
+    },
+    {
+      "include": false,
+      "points": [[162.4, 79.0], [200.9, 87.7], [175.1, 118.3]]
+    }
+  ]
+}
+```
+
+A category with `algorithm: "skip"` is not generated directly, but its files
+remain available as mapping sources. This keeps composition inputs out of the
+output while still allowing mappings to reference them.
+
+Legacy actions remain accepted:
 
 - `replaceResource`
 - `replaceFrame`
-- `createFrame`
-- `composeFrame`
-- `alias`
 
-DEF frame coordinates use separate `groupIndex` and `frameIndex` fields. A single flattened integer is not sufficient for multi-group DEF atlases.
-
-The MVP executes `replaceResource`, `replaceFrame`, and `alias`.
-`replaceResource` derives the HD output resource path from `target.resourceId`.
-`replaceFrame` writes the selected DEF frame to the resource path derived from
-`target.resourceId` and records that path in the generated animation layout.
-`alias` is preserved in `generation-mappings.json`. `createFrame`,
-`composeFrame`, and non-empty `processing.operations` are rejected by default
-and can be downgraded with `unsupportedPolicy`.
+Legacy `createFrame`, `composeFrame`, and `processing.operations` remain
+unsupported; use the generic format instead.
 
 ## Selection
 

@@ -1,0 +1,414 @@
+/*
+ * HighResMappingPreview.cpp, part of VCMI engine
+ *
+ * Authors: listed in file AUTHORS in main folder
+ *
+ * License: GNU General Public License v2.0 or later
+ * Full text of license available in license.txt file, in main folder
+ *
+ */
+#include "../StdInc.h"
+
+#include "HighResMappingPreview.h"
+
+#include "../common/HighResDialogHelpers.h"
+#include "../../core/generation/HighResModGenerator.h"
+#include "../../realesrgan_mvp/src/MappingProcessor.h"
+
+#include <QGridLayout>
+#include <QLabel>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <cmath>
+
+namespace
+{
+QRect visibleBounds(const QImage & image)
+{
+	const QImage rgba = image.convertToFormat(QImage::Format_RGBA8888);
+	int left = rgba.width();
+	int top = rgba.height();
+	int right = -1;
+	int bottom = -1;
+	for(int y = 0; y < rgba.height(); ++y)
+	{
+		const uchar * row = rgba.constScanLine(y);
+		for(int x = 0; x < rgba.width(); ++x)
+		{
+			if(row[x * 4 + 3] == 0)
+				continue;
+			left = std::min(left, x);
+			top = std::min(top, y);
+			right = std::max(right, x);
+			bottom = std::max(bottom, y);
+		}
+	}
+	if(left > right || top > bottom)
+		return rgba.rect();
+	return QRect(QPoint(left, top), QPoint(right, bottom));
+}
+
+QImage visibleContent(const QImage & image)
+{
+	const QImage rgba = image.convertToFormat(QImage::Format_RGBA8888);
+	return rgba.copy(visibleBounds(rgba));
+}
+
+HighResMvp::DecodedImage toDecodedImage(const QImage & image)
+{
+	const QImage rgba = image.convertToFormat(QImage::Format_RGBA8888);
+	HighResMvp::DecodedImage result;
+	result.width = static_cast<uint32_t>(rgba.width());
+	result.height = static_cast<uint32_t>(rgba.height());
+	result.quantizationBits = 8;
+	result.pixels.resize(
+		static_cast<size_t>(result.width) * result.height * 4
+	);
+	for(int y = 0; y < rgba.height(); ++y)
+	{
+		std::copy_n(
+			rgba.constScanLine(y),
+			static_cast<size_t>(rgba.width()) * 4,
+			result.pixels.begin() + static_cast<size_t>(y) * rgba.width() * 4
+		);
+	}
+	return result;
+}
+
+QImage toQImage(const HighResMvp::DecodedImage & image)
+{
+	if(image.width == 0 || image.height == 0)
+		return {};
+	return QImage(
+		image.pixels.data(),
+		static_cast<int>(image.width),
+		static_cast<int>(image.height),
+		static_cast<int>(image.width) * 4,
+		QImage::Format_RGBA8888
+	).copy();
+}
+}
+
+HighResMappingPreview::HighResMappingPreview(QWidget * parent)
+	: QWidget(parent)
+	, source(new QLabel(this))
+	, targetCaption(new QLabel(tr("Target original"), this))
+	, mappedCaption(new QLabel(tr("Mapping result"), this))
+	, targetOriginal(new QLabel(this))
+	, mappedResult(new QLabel(this))
+	, status(new QLabel(this))
+{
+	source->setWordWrap(true);
+	status->setWordWrap(true);
+	status->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	for(QLabel * label : {targetOriginal, mappedResult})
+	{
+		label->setMinimumSize(170, 240);
+		label->setAlignment(Qt::AlignCenter);
+		label->setFrameShape(QFrame::StyledPanel);
+		label->setWordWrap(true);
+	}
+
+	auto * comparison = new QGridLayout();
+	comparison->setColumnStretch(0, 1);
+	comparison->setColumnStretch(1, 1);
+	comparison->addWidget(targetCaption, 0, 0);
+	comparison->addWidget(mappedCaption, 0, 1);
+	comparison->addWidget(targetOriginal, 1, 0);
+	comparison->addWidget(mappedResult, 1, 1);
+
+	auto * layout = new QVBoxLayout(this);
+	layout->setContentsMargins(10, 8, 10, 8);
+	layout->setSpacing(8);
+	layout->addWidget(source);
+	layout->addLayout(comparison);
+	layout->addWidget(status);
+	layout->addStretch();
+
+	clearImages(tr("Select a mapping group to preview it."));
+	status->setText(tr("Frames are decoded from the configured VCMI resources."));
+}
+
+void HighResMappingPreview::setGroup(
+	const HighResUi::HighResMappingGroup * group
+)
+{
+	if(currentGroup == group)
+		return;
+	currentGroup = group;
+	frameCache.clear();
+
+	if(group == nullptr)
+	{
+		source->clear();
+		clearImages(tr("Select a mapping group to preview it."));
+		status->setText(tr("Frames are decoded from the configured VCMI resources."));
+		return;
+	}
+
+	source->setText(
+		tr("Source: %1    Target: %2")
+			.arg(group->source, group->target)
+	);
+	clearImages(tr("Select a frame to preview its mapping."));
+	status->setText(group->status);
+}
+
+void HighResMappingPreview::setMapping(
+	const HighResUi::HighResMappingGroup * group,
+	size_t index
+)
+{
+	if(group == nullptr || index >= group->mappings.size())
+	{
+		setGroup(nullptr);
+		return;
+	}
+	if(currentGroup != group)
+	{
+		currentGroup = group;
+		frameCache.clear();
+		source->setText(
+			tr("Source: %1    Target: %2")
+				.arg(group->source, group->target)
+		);
+	}
+	updateFrame(index);
+}
+
+void HighResMappingPreview::updateFrame(size_t index)
+{
+	if(currentGroup == nullptr || currentGroup->mappings.empty())
+	{
+		clearImages(tr("The selected group has no executable mapping frames."));
+		status->setText(currentGroup == nullptr ? QString() : currentGroup->status);
+		return;
+	}
+
+	index = std::min(index, currentGroup->mappings.size() - 1);
+	const HighResUi::HighResMappingDefinition & definition =
+		currentGroup->mappings.at(index);
+	const size_t targetGroup =
+		definition.mapping.target.groupIndex.value_or(0);
+	const size_t targetFrame =
+		definition.mapping.target.frameIndex.value_or(0);
+
+	QString error;
+	const QImage originalTarget = loadFrame(
+		definition.target,
+		targetGroup,
+		targetFrame,
+		error
+	);
+	if(originalTarget.isNull())
+	{
+		clearImages(tr("Target preview is unavailable."));
+		status->setText(error);
+		return;
+	}
+
+	std::vector<HighResMvp::MappingLayer> layers;
+	QStringList sourceDescriptions;
+	QImage foregroundOriginal;
+	for(const HighResUi::HighResMappingSource & mappingSource : definition.sources)
+	{
+		const size_t groupIndex =
+			mappingSource.groupIndex.value_or(targetGroup);
+		const size_t frameIndex =
+			mappingSource.frameIndex.value_or(targetFrame);
+		const QImage frame = loadFrame(
+			mappingSource.resource,
+			groupIndex,
+			frameIndex,
+			error
+		);
+		if(frame.isNull())
+		{
+			clearImages(tr("Mapping source preview is unavailable."));
+			status->setText(error);
+			return;
+		}
+		if(mappingSource.role == "foreground")
+			foregroundOriginal = frame;
+		layers.push_back(HighResMvp::MappingLayer{
+			mappingSource.role,
+			toDecodedImage(frame),
+		});
+		sourceDescriptions.push_back(
+			tr("%1 %2 group %3 frame %4")
+				.arg(
+					QString::fromStdString(mappingSource.role),
+					QString::fromStdString(mappingSource.resource.getName())
+				)
+				.arg(groupIndex)
+				.arg(frameIndex)
+		);
+	}
+
+	const bool useForegroundOriginal =
+		definition.mapping.processing.algorithm == "precomposed"
+		&& !foregroundOriginal.isNull();
+	const bool useSourceOriginal = useForegroundOriginal;
+	HighResMvp::DecodedImage mapped;
+	std::string mappingError;
+	if(!useSourceOriginal && !HighResMvp::processMappingLayers(
+		definition.mapping,
+		std::move(layers),
+		mapped,
+		mappingError
+	))
+	{
+		setImage(
+			targetOriginal,
+			originalTarget,
+			tr("Target original is unavailable.")
+		);
+		setImage(
+			mappedResult,
+			{},
+			tr("Mapping result could not be rendered.")
+		);
+		status->setText(QString::fromStdString(mappingError));
+		return;
+	}
+
+	setComparisonImages(
+		originalTarget,
+		useForegroundOriginal ? foregroundOriginal : toQImage(mapped),
+		useSourceOriginal
+	);
+	status->setText(
+		tr("Frame %1 of %2. %3")
+			.arg(index + 1)
+			.arg(currentGroup->mappings.size())
+			.arg(sourceDescriptions.join(QStringLiteral("; ")))
+	);
+}
+
+void HighResMappingPreview::setComparisonImages(
+	const QImage & target,
+	const QImage & mapped,
+	bool mappedIsSource
+)
+{
+	const QImage targetContent = visibleContent(target);
+	const QImage mappedContent = visibleContent(mapped);
+	targetCaption->setText(
+		tr("Target original (%1 x %2 px)")
+			.arg(targetContent.width())
+			.arg(targetContent.height())
+	);
+	mappedCaption->setText(
+		(mappedIsSource
+			? tr("Source original (%1 x %2 px)")
+			: tr("Mapping result (%1 x %2 px)"))
+			.arg(mappedContent.width())
+			.arg(mappedContent.height())
+	);
+	const int availableWidth = std::max(
+		1,
+		std::min(targetOriginal->width(), mappedResult->width())
+	);
+	const int availableHeight = std::max(
+		1,
+		std::min(targetOriginal->height(), mappedResult->height())
+	);
+	const int displayHeight = std::max(
+		1,
+		std::min({
+			availableHeight,
+			static_cast<int>(
+				std::floor(
+					static_cast<double>(availableWidth)
+					* targetContent.height()
+					/ targetContent.width()
+				)
+			),
+			static_cast<int>(
+				std::floor(
+					static_cast<double>(availableWidth)
+					* mappedContent.height()
+					/ mappedContent.width()
+				)
+			),
+		})
+	);
+	targetOriginal->setPixmap(
+		QPixmap::fromImage(HighResUi::imageWithCheckerboard(targetContent))
+			.scaledToHeight(displayHeight, Qt::FastTransformation)
+	);
+	mappedResult->setPixmap(
+		QPixmap::fromImage(HighResUi::imageWithCheckerboard(mappedContent))
+			.scaledToHeight(displayHeight, Qt::FastTransformation)
+	);
+}
+
+QImage HighResMappingPreview::loadFrame(
+	const ResourcePath & resource,
+	std::optional<size_t> groupIndex,
+	std::optional<size_t> frameIndex,
+	QString & error
+)
+{
+	const QString key = QStringLiteral("%1|%2|%3")
+							.arg(
+								HighResUi::resourceCacheKey(resource),
+								groupIndex ? QString::number(*groupIndex) : QStringLiteral("-"),
+								frameIndex ? QString::number(*frameIndex) : QStringLiteral("-")
+							);
+	const auto cached = frameCache.constFind(key);
+	if(cached != frameCache.constEnd())
+		return cached.value();
+
+	QImage frame;
+	HighResModGenerator::ResourceInfo info;
+	if(!HighResModGenerator::loadResourceFrame(
+		resource,
+		groupIndex,
+		frameIndex,
+		frame,
+		info
+	))
+	{
+		error = tr("Could not load %1 group %2 frame %3.")
+					.arg(
+						QString::fromStdString(resource.getName()),
+						groupIndex ? QString::number(*groupIndex) : QStringLiteral("-"),
+						frameIndex ? QString::number(*frameIndex) : QStringLiteral("-")
+					);
+		return {};
+	}
+	frameCache.insert(key, frame);
+	return frame;
+}
+
+void HighResMappingPreview::setImage(
+	QLabel * label,
+	const QImage & image,
+	const QString & placeholder
+)
+{
+	label->clear();
+	if(image.isNull())
+	{
+		label->setText(placeholder);
+		return;
+	}
+	const QSize maximumSize(
+		label->width() > 0 ? label->width() : 220,
+		label->height() > 0 ? label->height() : 240
+	);
+	label->setPixmap(
+		QPixmap::fromImage(HighResUi::imageWithCheckerboard(image))
+			.scaled(maximumSize, Qt::KeepAspectRatio, Qt::FastTransformation)
+	);
+}
+
+void HighResMappingPreview::clearImages(const QString & placeholder)
+{
+	targetCaption->setText(tr("Target original"));
+	mappedCaption->setText(tr("Mapping result"));
+	setImage(targetOriginal, {}, placeholder);
+	setImage(mappedResult, {}, placeholder);
+}

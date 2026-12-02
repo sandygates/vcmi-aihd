@@ -106,6 +106,7 @@ The batch generator supports:
 - `content/` and `mod.json` generation.
 - Atomic output commit and Ctrl+C cancellation.
 - Manifest-driven category and ZIP pack output.
+- Generic resource, frame, composition, cutout, mask, and metadata mappings.
 - H3 LOD entry extraction for uncompressed entries.
 - Deterministic DEFLATE ZIP output.
 - DiffBIR 10-step reconstruction through a configured Python environment.
@@ -150,5 +151,6 @@ discovery.
 
 See `manifest/diffbir-10-step.example.json` for a complete category and
 pipeline selection.
+See `manifest/generic-mapping.example.json` for composition and cutout mappings.
 
 RGBA decoding and alpha-aware area resizing are supported. The Real-ESRGAN model itself still operates on RGB image content.

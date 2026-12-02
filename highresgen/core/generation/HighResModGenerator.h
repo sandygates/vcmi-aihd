@@ -88,6 +88,13 @@ public:
 	static std::vector<ForegroundCutoutSource> foregroundCutoutSources();
 	static bool inspectResource(const ResourcePath & resource, ResourceInfo & info);
 	static bool loadResourcePreview(const ResourcePath & resource, QVector<QImage> & frames, ResourceInfo & info);
+	static bool loadResourceFrame(
+		const ResourcePath & resource,
+		std::optional<size_t> groupIndex,
+		std::optional<size_t> frameIndex,
+		QImage & frame,
+		ResourceInfo & info
+	);
 	static GeneratedResourceInfo generatedResourceInfo(
 		const ResourcePath & resource,
 		EAlgorithm algorithm,

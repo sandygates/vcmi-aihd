@@ -15,6 +15,7 @@
 #include "Manifest.h"
 #include "ManifestCodec.h"
 #include "ManifestRunner.h"
+#include "MappingProcessor.h"
 #include "PathUtils.h"
 #include "WorkerProtocol.h"
 #include "ZipWriter.h"
@@ -52,6 +53,24 @@ void writeBytes(const std::filesystem::path & path, const std::vector<unsigned c
 		reinterpret_cast<const char *>(bytes.data()),
 		static_cast<std::streamsize>(bytes.size())
 	);
+}
+
+void writeRgbaPng(
+	const std::filesystem::path & path,
+	uint32_t width,
+	uint32_t height,
+	const std::vector<unsigned char> & pixels
+)
+{
+	std::string error;
+	CHECK(HighResMvp::writePngFile(
+		path,
+		pixels,
+		width,
+		height,
+		8,
+		error
+	));
 }
 
 std::vector<unsigned char> makePcx()
@@ -191,6 +210,185 @@ void testAreaResize()
 	CHECK(target.pixels.size() == 16);
 	CHECK(target.pixels[0] == 0);
 	CHECK(target.pixels[8] == 80);
+}
+
+void testImageOperations()
+{
+	HighResMvp::DecodedImage source;
+	source.width = 2;
+	source.height = 1;
+	source.quantizationBits = 8;
+	source.pixels = {
+		255, 0, 0, 255,
+		0, 255, 0, 255,
+	};
+
+	HighResMvp::DecodedImage flipped;
+	std::string error;
+	CHECK(HighResMvp::flipImage(source, true, false, flipped, error));
+	CHECK(flipped.pixels.at(0) == 0);
+	CHECK(flipped.pixels.at(1) == 255);
+	CHECK(flipped.pixels.at(4) == 255);
+	CHECK(flipped.pixels.at(5) == 0);
+
+	HighResMvp::DecodedImage cropped;
+	CHECK(HighResMvp::cropImage(source, 1, 0, 1, 1, cropped, error));
+	CHECK(cropped.width == 1);
+	CHECK(cropped.height == 1);
+	CHECK(cropped.pixels.at(1) == 255);
+
+	HighResMvp::DecodedImage fitted;
+	CHECK(HighResMvp::fitImage(source, 2, 4, "contain", fitted, error));
+	CHECK(fitted.width == 2);
+	CHECK(fitted.height == 4);
+	CHECK(fitted.pixels.at(0 * 4 + 3) == 0);
+	CHECK(fitted.pixels.at((1 * 2) * 4 + 3) == 255);
+
+	HighResMvp::DecodedImage trimSource;
+	trimSource.width = 3;
+	trimSource.height = 3;
+	trimSource.quantizationBits = 8;
+	trimSource.pixels.assign(3 * 3 * 4, 0);
+	const size_t trimCenter = (1 * 3 + 1) * 4;
+	trimSource.pixels[trimCenter + 0] = 255;
+	trimSource.pixels[trimCenter + 3] = 255;
+	HighResMvp::DecodedImage trimmed;
+	CHECK(HighResMvp::trimTransparent(trimSource, 16, trimmed, error));
+	CHECK(trimmed.width == 1);
+	CHECK(trimmed.height == 1);
+	CHECK(trimmed.pixels.at(0) == 255);
+
+	HighResMvp::DecodedImage contourSource;
+	contourSource.width = 4;
+	contourSource.height = 4;
+	contourSource.quantizationBits = 8;
+	contourSource.pixels.assign(4 * 4 * 4, 255);
+	HighResMvp::ManifestMapping contourMapping;
+	contourMapping.mode = "replace";
+	contourMapping.scope = "resource";
+	HighResMvp::ManifestMappingOperation contour;
+	contour.type = "contour";
+	contour.input = "foreground";
+	contour.sourceWidth = 4;
+	contour.sourceHeight = 4;
+	contour.contours = {
+		{
+			true,
+			{
+				{0.0, 0.0},
+				{4.0, 0.0},
+				{4.0, 4.0},
+				{0.0, 4.0},
+			},
+		},
+		{
+			false,
+			{
+				{1.0, 1.0},
+				{3.0, 1.0},
+				{3.0, 3.0},
+				{1.0, 3.0},
+			},
+		},
+	};
+	contourMapping.operations.push_back(contour);
+	HighResMvp::DecodedImage contoured;
+	CHECK(HighResMvp::processMappingLayers(
+		contourMapping,
+		{{"foreground", contourSource}},
+		contoured,
+		error
+	));
+	CHECK(contoured.pixels.at(3) == 255);
+	CHECK(contoured.pixels.at((2 * 4 + 2) * 4 + 3) == 0);
+
+	HighResMvp::DecodedImage mask;
+	mask.width = 2;
+	mask.height = 1;
+	mask.quantizationBits = 8;
+	mask.pixels = {
+		0, 0, 0, 0,
+		0, 0, 0, 255,
+	};
+	HighResMvp::DecodedImage masked;
+	CHECK(HighResMvp::applyAlphaMask(source, mask, masked, error));
+	CHECK(masked.pixels.at(3) == 0);
+	CHECK(masked.pixels.at(7) == 255);
+
+	HighResMvp::DecodedImage foreground;
+	foreground.width = 1;
+	foreground.height = 1;
+	foreground.quantizationBits = 8;
+	foreground.pixels = {255, 255, 255, 255};
+	HighResMvp::DecodedImage background;
+	background.width = 2;
+	background.height = 1;
+	background.quantizationBits = 8;
+	background.pixels = {
+		0, 0, 255, 255,
+		0, 0, 255, 255,
+	};
+	HighResMvp::DecodedImage composite;
+	CHECK(HighResMvp::compositeImage(
+		background,
+		foreground,
+		1,
+		0,
+		composite,
+		error
+	));
+	CHECK(composite.pixels.at(0) == 0);
+	CHECK(composite.pixels.at(4) == 255);
+	CHECK(composite.pixels.at(5) == 255);
+	CHECK(composite.pixels.at(6) == 255);
+
+	HighResMvp::DecodedImage anchoredBackground;
+	anchoredBackground.width = 3;
+	anchoredBackground.height = 4;
+	anchoredBackground.quantizationBits = 8;
+	anchoredBackground.pixels.assign(3 * 4 * 4, 0);
+	for(size_t offset = 0; offset < anchoredBackground.pixels.size(); offset += 4)
+		anchoredBackground.pixels[offset + 3] = 255;
+
+	HighResMvp::DecodedImage anchoredForeground;
+	anchoredForeground.width = 1;
+	anchoredForeground.height = 2;
+	anchoredForeground.quantizationBits = 8;
+	anchoredForeground.pixels.assign(1 * 2 * 4, 0);
+	for(size_t offset = 0; offset < anchoredForeground.pixels.size(); offset += 4)
+	{
+		anchoredForeground.pixels[offset + 0] = 255;
+		anchoredForeground.pixels[offset + 3] = 255;
+	}
+
+	HighResMvp::ManifestMapping anchoredMapping;
+	anchoredMapping.mode = "compose";
+	anchoredMapping.scope = "resource";
+	HighResMvp::ManifestMappingOperation anchor;
+	anchor.type = "composite";
+	anchor.input = "foreground";
+	anchor.guide = "background";
+	anchor.anchor = "bottom-center";
+	anchoredMapping.operations.push_back(anchor);
+	HighResMvp::DecodedImage anchored;
+	CHECK(HighResMvp::processMappingLayers(
+		anchoredMapping,
+		{
+			{"background", anchoredBackground},
+			{"foreground", anchoredForeground},
+		},
+		anchored,
+		error
+	));
+	const size_t anchorBottomLeft = (2 * 3 + 1) * 4;
+	CHECK(anchored.pixels.at(anchorBottomLeft + 0) == 255);
+	CHECK(anchored.pixels.at(anchorBottomLeft + 1) == 0);
+
+	HighResMvp::DecodedImage canvas;
+	CHECK(HighResMvp::placeOnCanvas(source, 3, 3, 1, 1, canvas, error));
+	CHECK(canvas.width == 3);
+	CHECK(canvas.height == 3);
+	CHECK(canvas.pixels.at((1 * 3 + 1) * 4 + 0) == 255);
 }
 
 void testPngRoundTrip(const std::filesystem::path & directory)
@@ -542,6 +740,215 @@ void testManifestParsing(const std::filesystem::path & directory)
 	);
 }
 
+void testGenericMappingParsing(const std::filesystem::path & directory)
+{
+	const HighResMvp::GenerationJob mapping = HighResMvp::parseManifest(
+		R"({
+			"manifestVersion": 1,
+			"categories": [{
+				"id": "inputs",
+				"files": [{
+					"id": "source",
+					"source": {"path": "source.png"},
+					"type": "image"
+				}]
+			}],
+			"mappings": [{
+				"id": "compose-test",
+				"mode": "compose",
+				"scope": "frame",
+				"sources": [
+					{
+						"category": "inputs",
+						"file": "source",
+						"role": "background"
+					},
+					{
+						"category": "inputs",
+						"file": "source",
+						"role": "foreground",
+						"groupIndex": 1,
+						"frameIndex": 2
+					}
+				],
+				"target": {
+					"resourceId": "SPRITES/OUT.DEF",
+					"kind": "animation",
+					"groupIndex": 0,
+					"frameIndex": 1,
+					"canvas": {
+						"width": 32,
+						"height": 48,
+						"left": 2,
+						"top": 3
+					}
+				},
+				"operations": [
+					{
+						"type": "trim",
+						"input": "foreground",
+						"threshold": 7
+					},
+					{
+						"type": "contour",
+						"input": "foreground",
+						"sourceWidth": 4,
+						"sourceHeight": 4,
+						"contours": [{
+							"include": true,
+							"points": [[0, 0], [4, 0], [4, 4], [0, 4]]
+						}]
+					},
+					{
+						"type": "composite",
+						"input": "foreground",
+						"guide": "background",
+						"anchor": "bottom-center"
+					}
+				],
+				"metadata": {
+					"purpose": "test",
+					"reviewed": true
+				}
+			}],
+			"output": {"directory": "out"},
+			"generation": {"scales": [2]}
+		})",
+		directory / "generic-mapping.json"
+	);
+	CHECK(mapping.mappings.size() == 1);
+	const HighResMvp::ManifestMapping & value = mapping.mappings.front();
+	CHECK(value.generic);
+	CHECK(value.id == "compose-test");
+	CHECK(value.mode == "compose");
+	CHECK(value.scope == "frame");
+	CHECK(value.sources.size() == 2);
+	CHECK(value.sources.at(0).role == "background");
+	CHECK(value.sources.at(1).groupIndex == 1);
+	CHECK(value.sources.at(1).frameIndex == 2);
+	CHECK(value.operations.size() == 3);
+	CHECK(value.operations.front().type == "trim");
+	CHECK(value.operations.front().threshold == 7);
+	CHECK(value.operations.at(1).type == "contour");
+	CHECK(value.operations.at(1).sourceWidth == 4);
+	CHECK(value.operations.at(1).contours.size() == 1);
+	CHECK(value.operations.at(1).contours.front().points.size() == 4);
+	CHECK(value.operations.back().type == "composite");
+	CHECK(value.operations.back().anchor == "bottom-center");
+	CHECK(value.target.canvas.has_value());
+	CHECK(value.metadataJson.find("\"purpose\":\"test\"") != std::string::npos);
+
+	const HighResMvp::GenerationJob decoded = HighResMvp::decodeGenerationJob(
+		HighResMvp::encodeGenerationJob(mapping),
+		directory / "generic-mapping.json"
+	);
+	CHECK(decoded.mappings.size() == 1);
+	CHECK(decoded.mappings.front().generic);
+	CHECK(decoded.mappings.front().sources.size() == 2);
+	CHECK(decoded.mappings.front().operations.size() == 3);
+	CHECK(decoded.mappings.front().operations.at(1).sourceHeight == 4);
+	CHECK(decoded.mappings.front().operations.at(1).contours.front().include);
+	CHECK(decoded.mappings.front().operations.back().anchor == "bottom-center");
+	CHECK(decoded.mappings.front().metadataJson.find("\"reviewed\":true") != std::string::npos);
+	CHECK(
+		HighResMvp::encodeMappings(decoded.mappings).find("\"metadata\"")
+		!= std::string::npos
+	);
+
+	expectInvalidManifest(
+		R"({
+			"manifestVersion": 1,
+			"categories": [{
+				"id": "inputs",
+				"files": [{
+					"id": "source",
+					"source": {"path": "source.png"},
+					"type": "image"
+				}]
+			}],
+			"mappings": [{
+				"mode": "replace",
+				"scope": "resource",
+				"sources": [{"category": "inputs", "file": "source"}],
+				"target": {"resourceId": "DATA/OUT.PNG", "kind": "image"},
+				"operations": [{"type": "flip", "input": "missing"}]
+			}],
+			"output": {"directory": "out"},
+			"generation": {"scales": [2]}
+		})",
+		directory / "invalid-mapping-role.json"
+	);
+	expectInvalidManifest(
+		R"({
+			"manifestVersion": 1,
+			"categories": [{
+				"id": "inputs",
+				"files": [{
+					"id": "source",
+					"source": {"path": "source.png"},
+					"type": "image"
+				}]
+			}],
+			"mappings": [{
+				"mode": "replace",
+				"scope": "resource",
+				"sources": [{"category": "inputs", "file": "source"}],
+				"target": {"resourceId": "DATA/OUT.PNG", "kind": "image"},
+				"operations": [{
+					"type": "canvas",
+					"width": 0,
+					"height": 0
+				}]
+			}],
+			"output": {"directory": "out"},
+			"generation": {"scales": [2]}
+		})",
+		directory / "invalid-mapping-canvas.json"
+	);
+	expectInvalidManifest(
+		R"({
+			"manifestVersion": 1,
+			"categories": [{
+				"id": "inputs",
+				"files": [{
+					"id": "source",
+					"source": {"path": "source.png"},
+					"type": "image"
+				}]
+			}],
+			"mappings": [{
+				"mode": "alias",
+				"scope": "resource",
+				"target": {"resourceId": "DATA/OUT.PNG", "kind": "image"}
+			}],
+			"output": {"directory": "out"},
+			"generation": {"scales": [2]}
+		})",
+		directory / "invalid-generic-alias.json"
+	);
+	expectInvalidManifest(
+		R"({
+			"manifestVersion": 1,
+			"categories": [{
+				"id": "inputs",
+				"files": [{
+					"id": "source",
+					"source": {"path": "source.png"},
+					"type": "image"
+				}]
+			}],
+			"mappings": [{
+				"action": "alias",
+				"source": {"category": "inputs", "file": "source"},
+				"target": {"resourceId": "DATA/OUT.PNG"}
+			}],
+			"output": {"directory": "out"},
+			"generation": {"scales": [2]}
+		})",
+		directory / "invalid-legacy-alias.json"
+	);
+}
+
 class TestGenerationEvents final : public HighResMvp::GenerationEventSink
 {
 public:
@@ -581,6 +988,270 @@ void testTypedGenerationService(const std::filesystem::path & directory)
 	CHECK(events.events.back().kind == HighResMvp::GenerationEventKind::ERROR_MESSAGE);
 }
 
+void testGenericMappingExecution(const std::filesystem::path & directory)
+{
+	const std::filesystem::path testDirectory = directory / "generic-mapping-execution";
+	std::filesystem::create_directories(testDirectory);
+
+	writeRgbaPng(
+		testDirectory / "background.png",
+		2,
+		2,
+		{
+			0, 255, 0, 255,
+			0, 255, 0, 255,
+			0, 255, 0, 255,
+			0, 255, 0, 255,
+		}
+	);
+	writeRgbaPng(
+		testDirectory / "foreground.png",
+		3,
+		3,
+		{
+			255, 255, 255, 255,
+			255, 255, 255, 255,
+			255, 255, 255, 255,
+			255, 255, 255, 255,
+			255, 0, 0, 255,
+			255, 255, 255, 255,
+			255, 255, 255, 255,
+			255, 255, 255, 255,
+			255, 255, 255, 255,
+		}
+	);
+	writeBytes(testDirectory / "animation.def", makeDef());
+
+	const HighResMvp::GenerationJob job = HighResMvp::parseManifest(
+		R"({
+			"manifestVersion": 1,
+			"categories": [{
+				"id": "inputs",
+				"algorithm": "skip",
+				"files": [
+					{
+						"id": "background",
+						"source": {"path": "background.png"},
+						"type": "image"
+					},
+					{
+						"id": "foreground",
+						"source": {"path": "foreground.png"},
+						"type": "image"
+					},
+					{
+						"id": "animation",
+						"source": {"path": "animation.def"},
+						"type": "animation"
+					}
+				]
+			}],
+			"mappings": [
+				{
+					"id": "resource-mapping",
+					"mode": "replace",
+					"scope": "resource",
+					"sources": [{
+						"category": "inputs",
+						"file": "foreground"
+					}],
+					"target": {
+						"resourceId": "DATA/MAPPED/RESOURCE.PNG",
+						"kind": "image"
+					},
+					"operations": [{
+						"type": "crop",
+						"x": 1,
+						"y": 1,
+						"width": 1,
+						"height": 1
+					}]
+				},
+				{
+					"id": "compose-mapping",
+					"mode": "compose",
+					"scope": "resource",
+					"sources": [
+						{
+							"category": "inputs",
+							"file": "background",
+							"role": "background"
+						},
+						{
+							"category": "inputs",
+							"file": "foreground",
+							"role": "foreground"
+						}
+					],
+					"target": {
+						"resourceId": "DATA/MAPPED/COMPOSITE.PNG",
+						"kind": "image",
+						"canvas": {
+							"width": 2,
+							"height": 2,
+							"left": 0,
+							"top": 0
+						}
+					},
+					"operations": [
+						{
+							"type": "cutout",
+							"input": "foreground",
+							"threshold": 20
+						},
+						{
+							"type": "composite",
+							"input": "foreground",
+							"guide": "background"
+						}
+					],
+					"metadata": {
+						"purpose": "composition-test"
+					}
+				},
+				{
+					"id": "precomposed-mapping",
+					"mode": "replace",
+					"scope": "resource",
+					"scales": [4],
+					"sources": [{
+						"category": "inputs",
+						"file": "background"
+					}],
+					"target": {
+						"resourceId": "DATA/MAPPED/PRECOMPOSED.PNG",
+						"kind": "image"
+					},
+					"operations": [{
+						"type": "resize",
+						"width": 4,
+						"height": 4
+					}],
+					"processing": {
+						"algorithm": "precomposed"
+					}
+				},
+				{
+					"id": "frame-mapping",
+					"mode": "replace",
+					"scope": "frame",
+					"sources": [{
+						"category": "inputs",
+						"file": "animation",
+						"groupIndex": 0,
+						"frameIndex": 0
+					}],
+					"target": {
+						"resourceId": "SPRITES/MAPPED.DEF",
+						"kind": "animation",
+						"groupIndex": 1,
+						"frameIndex": 3
+					}
+				}
+			],
+			"output": {
+				"directory": "mapping-output",
+				"contentDirectory": "content"
+			},
+			"generation": {
+				"scales": [2],
+				"pipeline": {
+					"upscale": "none",
+					"reconstruct": "none",
+					"downscale": "area"
+				}
+			}
+		})",
+		testDirectory / "mapping.json"
+	);
+
+	TestGenerationEvents events;
+	HighResPipeline::CancellationToken cancellation;
+	HighResMvp::LocalGenerationService service;
+	const HighResMvp::GenerationRunSummary result =
+		service.run(job, {}, events, cancellation);
+	if(result.exitCode != 0)
+	{
+		for(const HighResMvp::GenerationEvent & event : events.events)
+		{
+			if(event.kind == HighResMvp::GenerationEventKind::ERROR_MESSAGE
+				|| event.kind == HighResMvp::GenerationEventKind::WARNING)
+			{
+				std::cerr << event.message << '\n';
+			}
+		}
+	}
+	CHECK(result.exitCode == 0);
+
+	const std::filesystem::path output = testDirectory / "mapping-output/content";
+	CHECK(!std::filesystem::is_regular_file(output / "INPUT/background.PNG"));
+	CHECK(!std::filesystem::is_regular_file(output / "INPUT/foreground.PNG"));
+	CHECK(!std::filesystem::is_regular_file(output / "SPRITES2X/INPUT.JSON"));
+	HighResMvp::DecodedImage resource;
+	std::string error;
+	CHECK(HighResMvp::decodeImage(
+		output / "DATA2X/MAPPED/RESOURCE.PNG",
+		resource,
+		error
+	));
+	CHECK(resource.width == 2);
+	CHECK(resource.height == 2);
+	CHECK(resource.pixels.at(0) > 240);
+	CHECK(resource.pixels.at(1) < 16);
+	CHECK(resource.pixels.at(2) < 16);
+
+	HighResMvp::DecodedImage composite;
+	CHECK(HighResMvp::decodeImage(
+		output / "DATA2X/MAPPED/COMPOSITE.PNG",
+		composite,
+		error
+	));
+	CHECK(composite.width == 4);
+	CHECK(composite.height == 4);
+	const size_t compositeCenter = (2 * composite.width + 2) * 4;
+	CHECK(composite.pixels.at(compositeCenter + 0) > 240);
+	CHECK(composite.pixels.at(compositeCenter + 1) < 16);
+	CHECK(composite.pixels.at(compositeCenter + 2) < 16);
+	CHECK(composite.pixels.at(compositeCenter + 3) == 255);
+
+	HighResMvp::DecodedImage precomposed;
+	CHECK(HighResMvp::decodeImage(
+		output / "DATA4X/MAPPED/PRECOMPOSED.PNG",
+		precomposed,
+		error
+	));
+	CHECK(precomposed.width == 4);
+	CHECK(precomposed.height == 4);
+
+	HighResMvp::DecodedImage frame;
+	CHECK(HighResMvp::decodeImage(
+		output / "SPRITES2X/MAPPED/001_00003.PNG",
+		frame,
+		error
+	));
+	CHECK(frame.width == 4);
+	CHECK(frame.height == 4);
+	const std::filesystem::path layoutPath =
+		output / "SPRITES2X/MAPPED.JSON";
+	CHECK(std::filesystem::is_regular_file(layoutPath));
+	std::ifstream layoutFile(layoutPath);
+	const std::string layoutText{
+		std::istreambuf_iterator<char>(layoutFile),
+		std::istreambuf_iterator<char>()
+	};
+	CHECK(layoutText.find("\"frame\": 3") != std::string::npos);
+	CHECK(layoutText.find("\"group\": 1") != std::string::npos);
+	const std::filesystem::path mappingsPath =
+		testDirectory / "mapping-output/generation-mappings.json";
+	CHECK(std::filesystem::is_regular_file(mappingsPath));
+	std::ifstream mappingsFile(mappingsPath);
+	const std::string mappingsText{
+		std::istreambuf_iterator<char>(mappingsFile),
+		std::istreambuf_iterator<char>()
+	};
+	CHECK(mappingsText.find("\"purpose\":\"composition-test\"") != std::string::npos);
+}
+
 void testWorkerProtocol()
 {
 	const std::string hello = HighResMvp::generationHelloToJson();
@@ -588,6 +1259,7 @@ void testWorkerProtocol()
 	CHECK(hello.find("\"protocolVersion\":1") != std::string::npos);
 	CHECK(hello.find("\"manifest\"") != std::string::npos);
 	CHECK(hello.find("\"diffbir\"") != std::string::npos);
+	CHECK(hello.find("\"mapping\"") != std::string::npos);
 	CHECK(hello.find("\"progressEta\"") != std::string::npos);
 
 	const std::string helloAck = HighResMvp::generationHelloAckToJson();
@@ -860,12 +1532,15 @@ int main(int argc, char ** argv)
 		std::filesystem::create_directories(directory);
 		testPcxDecode(directory);
 		testAreaResize();
+		testImageOperations();
 		testPngRoundTrip(directory);
 		testHashing();
 		testDefDecode(directory);
 		testLodEntry(directory);
 		testManifestParsing(directory);
+		testGenericMappingParsing(directory);
 		testTypedGenerationService(directory);
+		testGenericMappingExecution(directory);
 		testWorkerProtocol();
 		testControlFrame();
 		if(argc > 1)

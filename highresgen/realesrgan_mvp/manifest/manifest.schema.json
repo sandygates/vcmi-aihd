@@ -251,19 +251,65 @@
     "mapping": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "action",
-        "source",
-        "target"
-      ],
       "properties": {
+        "id": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "mode": {
+          "enum": [
+            "replace",
+            "create",
+            "compose"
+          ]
+        },
+        "scope": {
+          "enum": [
+            "resource",
+            "frame"
+          ]
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "category",
+              "file"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "minLength": 1
+              },
+              "file": {
+                "type": "string",
+                "minLength": 1
+              },
+              "role": {
+                "type": "string",
+                "minLength": 1
+              },
+              "groupIndex": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "frameIndex": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
         "action": {
           "enum": [
             "replaceResource",
             "replaceFrame",
             "createFrame",
-            "composeFrame",
-            "alias"
+            "composeFrame"
           ]
         },
         "source": {
@@ -279,6 +325,10 @@
               "minLength": 1
             },
             "file": {
+              "type": "string",
+              "minLength": 1
+            },
+            "role": {
               "type": "string",
               "minLength": 1
             },
@@ -352,6 +402,128 @@
         "scales": {
           "$ref": "#/$defs/scales"
         },
+        "operations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "enum": [
+                  "crop",
+                  "resize",
+                  "fit",
+                  "trim",
+                  "flip",
+                  "key",
+                  "cutout",
+                  "contour",
+                  "mask",
+                  "composite",
+                  "canvas"
+                ]
+              },
+              "input": {
+                "type": "string"
+              },
+              "guide": {
+                "type": "string"
+              },
+              "fit": {
+                "enum": [
+                  "contain",
+                  "cover",
+                  "stretch"
+                ]
+              },
+              "anchor": {
+                "enum": [
+                  "center",
+                  "bottom-center",
+                  "top-center",
+                  "center-left",
+                  "center-right"
+                ]
+              },
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "left": {
+                "type": "integer"
+              },
+              "top": {
+                "type": "integer"
+              },
+              "tolerance": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "threshold": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "sourceWidth": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "sourceHeight": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "contours": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "points"
+                  ],
+                  "properties": {
+                    "include": {
+                      "type": "boolean"
+                    },
+                    "points": {
+                      "type": "array",
+                      "minItems": 3,
+                      "items": {
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "items": {
+                          "type": "number"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "horizontal": {
+                "type": "boolean"
+              },
+              "vertical": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": true
+        },
         "processing": {
           "type": "object",
           "additionalProperties": false,
@@ -381,7 +553,23 @@
             }
           }
         }
-      }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "action",
+            "source",
+            "target"
+          ]
+        },
+        {
+          "required": [
+            "mode",
+            "scope",
+            "target"
+          ]
+        }
+      ]
     },
     "selection": {
       "type": "object",

@@ -293,3 +293,73 @@ bool HighResModGenerator::loadResourcePreview(const ResourcePath & resource, QVe
 		return false;
 	}
 }
+
+bool HighResModGenerator::loadResourceFrame(
+	const ResourcePath & resource,
+	std::optional<size_t> groupIndex,
+	std::optional<size_t> frameIndex,
+	QImage & frame,
+	ResourceInfo & info
+)
+{
+	frame = {};
+	try
+	{
+		const ISimpleResourceLoader * loader = CResourceHandler::get(ModScope::scopeBuiltin());
+		if(!loader)
+			return false;
+		const auto resourceStream = loader->load(resource);
+		if(!resourceStream)
+			return false;
+		const auto rawData = resourceStream->readAll();
+		if(rawData.second <= 0 || rawData.second > std::numeric_limits<int>::max())
+			return false;
+
+		const QByteArray data(
+			reinterpret_cast<const char *>(rawData.first.get()),
+			static_cast<int>(rawData.second)
+		);
+		info = ResourceInfo();
+		info.resource = resource;
+		info.byteSize = rawData.second;
+		info.animation = resource.getType() == EResType::ANIMATION;
+		if(!info.animation)
+		{
+			if(!decodeImage(data, frame))
+				return false;
+			info.dimensions = frame.size();
+			info.frameCount = 1;
+			return !frame.isNull();
+		}
+
+		std::map<size_t, std::vector<QImage>> groups;
+		QString error;
+		if(!decodeDefAnimation(data, groups, error) || groups.empty())
+			return false;
+		info.frameCount = 0;
+		for(const auto & [index, frames] : groups)
+		{
+			Q_UNUSED(index);
+			info.frameCount += static_cast<int>(frames.size());
+		}
+
+		auto group = groups.find(groupIndex.value_or(groups.begin()->first));
+		if(group == groups.end() || group->second.empty())
+			return false;
+		const size_t selectedFrame = frameIndex.value_or(0);
+		if(selectedFrame >= group->second.size())
+			return false;
+		frame = group->second.at(selectedFrame);
+		info.dimensions = frame.size();
+		return !frame.isNull();
+	}
+	catch(const std::exception & exception)
+	{
+		logGlobal->warn(
+			"HD mod generation: failed to load preview frame for %s: %s",
+			resource.getName(),
+			exception.what()
+		);
+		return false;
+	}
+}

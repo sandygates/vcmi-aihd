@@ -26,6 +26,8 @@ GenerationJob loadGenerationJob(const std::filesystem::path & manifestPath);
 
 std::string encodeGenerationJob(const GenerationJob & job);
 
+std::string encodeMappings(const std::vector<ManifestMapping> & mappings);
+
 void saveGenerationJob(
 	const std::filesystem::path & manifestPath,
 	const GenerationJob & job

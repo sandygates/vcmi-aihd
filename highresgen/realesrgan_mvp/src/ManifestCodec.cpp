@@ -159,6 +159,13 @@ Value integerValue(int64_t value)
 	return result;
 }
 
+Value numberValue(double value)
+{
+	Value result;
+	result.set_double(value);
+	return result;
+}
+
 Value booleanValue(bool value)
 {
 	Value result;
@@ -216,17 +223,46 @@ Value encodeMapping(const HighResMvp::ManifestMapping & mapping)
 	Value result;
 	result.set_object();
 	auto & object = result.obj();
-	object["action"] = stringValue(mapping.action);
+	if(mapping.generic)
+	{
+		if(!mapping.id.empty())
+			object["id"] = stringValue(mapping.id);
+		if(!mapping.enabled)
+			object["enabled"] = booleanValue(false);
+		object["mode"] = stringValue(mapping.mode);
+		object["scope"] = stringValue(mapping.scope);
 
-	Value source;
-	source.set_object();
-	source.obj()["category"] = stringValue(mapping.source.category);
-	source.obj()["file"] = stringValue(mapping.source.file);
-	if(mapping.source.groupIndex)
-		source.obj()["groupIndex"] = integerValue(*mapping.source.groupIndex);
-	if(mapping.source.frameIndex)
-		source.obj()["frameIndex"] = integerValue(*mapping.source.frameIndex);
-	object["source"] = std::move(source);
+		Value sources;
+		sources.set_array();
+		for(const HighResMvp::ManifestMappingSource & input : mapping.sources)
+		{
+			Value source;
+			source.set_object();
+			source.obj()["category"] = stringValue(input.category);
+			source.obj()["file"] = stringValue(input.file);
+			if(input.role != "base")
+				source.obj()["role"] = stringValue(input.role);
+			if(input.groupIndex)
+				source.obj()["groupIndex"] = integerValue(*input.groupIndex);
+			if(input.frameIndex)
+				source.obj()["frameIndex"] = integerValue(*input.frameIndex);
+			sources.arr().push_back(std::move(source));
+		}
+		object["sources"] = std::move(sources);
+	}
+	else
+	{
+		object["action"] = stringValue(mapping.action);
+		Value source;
+		source.set_object();
+		source.obj()["category"] = stringValue(mapping.source.category);
+		source.obj()["file"] = stringValue(mapping.source.file);
+		if(mapping.source.groupIndex)
+			source.obj()["groupIndex"] = integerValue(*mapping.source.groupIndex);
+		if(mapping.source.frameIndex)
+			source.obj()["frameIndex"] = integerValue(*mapping.source.frameIndex);
+		object["source"] = std::move(source);
+	}
 
 	Value target;
 	target.set_object();
@@ -255,6 +291,76 @@ Value encodeMapping(const HighResMvp::ManifestMapping & mapping)
 	if(!mapping.scales.empty())
 		object["scales"] = scaleArray(mapping.scales);
 
+	if(!mapping.operations.empty())
+	{
+		Value operations;
+		operations.set_array();
+		for(const HighResMvp::ManifestMappingOperation & operation : mapping.operations)
+		{
+			Value value;
+			value.set_object();
+			value.obj()["type"] = stringValue(operation.type);
+			if(!operation.input.empty())
+				value.obj()["input"] = stringValue(operation.input);
+			if(!operation.guide.empty())
+				value.obj()["guide"] = stringValue(operation.guide);
+			if(operation.fit != "contain")
+				value.obj()["fit"] = stringValue(operation.fit);
+			if(!operation.anchor.empty())
+				value.obj()["anchor"] = stringValue(operation.anchor);
+			if(operation.x != 0)
+				value.obj()["x"] = integerValue(operation.x);
+			if(operation.y != 0)
+				value.obj()["y"] = integerValue(operation.y);
+			if(operation.width != 0)
+				value.obj()["width"] = integerValue(operation.width);
+			if(operation.height != 0)
+				value.obj()["height"] = integerValue(operation.height);
+			if(operation.left != 0)
+				value.obj()["left"] = integerValue(operation.left);
+			if(operation.top != 0)
+				value.obj()["top"] = integerValue(operation.top);
+			if(operation.tolerance != 0)
+				value.obj()["tolerance"] = integerValue(operation.tolerance);
+			if(operation.threshold != 0)
+				value.obj()["threshold"] = integerValue(operation.threshold);
+			if(operation.sourceWidth != 0)
+				value.obj()["sourceWidth"] = integerValue(operation.sourceWidth);
+			if(operation.sourceHeight != 0)
+				value.obj()["sourceHeight"] = integerValue(operation.sourceHeight);
+			if(!operation.contours.empty())
+			{
+				Value contours;
+				contours.set_array();
+				for(const HighResMvp::ManifestMappingContour & contour : operation.contours)
+				{
+					Value contourValue;
+					contourValue.set_object();
+					contourValue.obj()["include"] = booleanValue(contour.include);
+					Value points;
+					points.set_array();
+					for(const HighResMvp::ManifestMappingContourPoint & point : contour.points)
+					{
+						Value pointValue;
+						pointValue.set_array();
+						pointValue.arr().push_back(numberValue(point.x));
+						pointValue.arr().push_back(numberValue(point.y));
+						points.arr().push_back(std::move(pointValue));
+					}
+					contourValue.obj()["points"] = std::move(points);
+					contours.arr().push_back(std::move(contourValue));
+				}
+				value.obj()["contours"] = std::move(contours);
+			}
+			if(operation.horizontal)
+				value.obj()["horizontal"] = booleanValue(true);
+			if(operation.vertical)
+				value.obj()["vertical"] = booleanValue(true);
+			operations.arr().push_back(std::move(value));
+		}
+		object["operations"] = std::move(operations);
+	}
+
 	Value processing;
 	processing.set_object();
 	if(!mapping.processing.algorithm.empty())
@@ -270,8 +376,15 @@ Value encodeMapping(const HighResMvp::ManifestMapping & mapping)
 	}
 	processing.obj()["operations"] = std::move(operations);
 	Value metadata;
-	metadata.set_object();
-	processing.obj()["metadata"] = std::move(metadata);
+	if(!discord::json::parse(mapping.metadataJson, metadata)
+		|| !metadata.is_object())
+	{
+		metadata.set_object();
+	}
+	if(mapping.generic)
+		object["metadata"] = std::move(metadata);
+	else
+		processing.obj()["metadata"] = std::move(metadata);
 	object["processing"] = std::move(processing);
 	return result;
 }
@@ -473,6 +586,18 @@ std::string encodeGenerationJob(const GenerationJob & job)
 		execution.obj()["cancelFile"] = stringValue(job.execution.cancelFile);
 	object["execution"] = std::move(execution);
 
+	return discord::json::stringify(root);
+}
+
+std::string encodeMappings(const std::vector<ManifestMapping> & mappings)
+{
+	Value root;
+	root.set_object();
+	Value values;
+	values.set_array();
+	for(const ManifestMapping & mapping : mappings)
+		values.arr().push_back(encodeMapping(mapping));
+	root.obj()["mappings"] = std::move(values);
 	return discord::json::stringify(root);
 }
 

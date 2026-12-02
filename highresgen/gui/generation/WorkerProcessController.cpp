@@ -11,6 +11,8 @@
 
 #include "WorkerProcessController.h"
 
+#include "../common/HighResDialogHelpers.h"
+
 #include "../../realesrgan_mvp/src/GenerationWorkerClient.h"
 #include "../../realesrgan_mvp/src/PathUtils.h"
 
@@ -24,6 +26,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMetaObject>
+#include <QSet>
 #include <QSettings>
 #include <QStringList>
 #include <QTemporaryDir>
@@ -35,6 +38,8 @@
 #include <limits>
 #include <stdexcept>
 #include <utility>
+
+using namespace HighResUi;
 
 namespace
 {
@@ -201,6 +206,13 @@ void WorkerProcessController::setExecutablePath(const QString & path)
 		.setValue(QStringLiteral("coreExecutable"), executable);
 }
 
+void WorkerProcessController::setMappings(
+	std::vector<HighResMappingDefinition> mappings
+)
+{
+	selectedMappings = std::move(mappings);
+}
+
 bool WorkerProcessController::isRunning() const
 {
 	return running.load(std::memory_order_acquire);
@@ -306,9 +318,71 @@ bool WorkerProcessController::start(
 		return false;
 	}
 
+	const std::vector<HighResMappingDefinition> mappingsToRun = selectedMappings;
+	QSet<QString> mappingTargets;
+	for(const HighResMappingDefinition & definition : mappingsToRun)
+		mappingTargets.insert(resourceCacheKey(definition.target));
+
+	const auto addCapability = [](HighResMvp::GenerationJob & job, const std::string & capability)
+	{
+		if(std::find(
+			   job.requiredCapabilities.begin(),
+			   job.requiredCapabilities.end(),
+			   capability
+		   ) == job.requiredCapabilities.end())
+		{
+			job.requiredCapabilities.push_back(capability);
+		}
+	};
+
+	const auto stageResource = [
+		this,
+		&loader,
+		&error
+	](
+		const ResourcePath & resource,
+		HighResMvp::ManifestInputType type,
+		const QString & assetId
+	) -> bool
+	{
+		std::unique_ptr<CInputStream> stream = loader->load(resource);
+		if(!stream)
+		{
+			error = tr("Failed to load selected resource: %1")
+						.arg(QString::fromStdString(resource.getName()));
+			return false;
+		}
+		const auto data = stream->readAll();
+		if(data.second <= 0
+			|| data.second > std::numeric_limits<int>::max())
+		{
+			error = tr("Selected resource has invalid size: %1")
+						.arg(QString::fromStdString(resource.getName()));
+			return false;
+		}
+
+		const QString inputPath = QDir(inputDirectory->path())
+			.filePath(assetId + QLatin1Char('.') + inputSuffix(type));
+		QFile input(inputPath);
+		if(!input.open(QIODevice::WriteOnly))
+		{
+			error = tr("Failed to stage selected resource: %1").arg(input.errorString());
+			return false;
+		}
+		if(input.write(reinterpret_cast<const char *>(data.first.get()), data.second)
+			!= data.second)
+		{
+			error = tr("Failed to write staged resource: %1").arg(input.errorString());
+			return false;
+		}
+		return true;
+	};
+
 	for(size_t index = 0; index < options.selectedResources.size(); ++index)
 	{
 		const ResourcePath & resource = options.selectedResources[index];
+		if(mappingTargets.contains(resourceCacheKey(resource)))
+			continue;
 		const HighResMvp::ManifestInputType type =
 			resource.getType() == EResType::ANIMATION
 			? HighResMvp::ManifestInputType::ANIMATION
@@ -327,48 +401,12 @@ bool WorkerProcessController::start(
 		}
 
 		HighResMvp::GenerationJob & job = makeJob(algorithm);
-		if(type == HighResMvp::ManifestInputType::ANIMATION
-			&& std::find(
-				   job.requiredCapabilities.begin(),
-				   job.requiredCapabilities.end(),
-				   "def"
-			   ) == job.requiredCapabilities.end())
-		{
-			job.requiredCapabilities.emplace_back("def");
-		}
-
-		std::unique_ptr<CInputStream> stream = loader->load(resource);
-		if(!stream)
-		{
-			error = tr("Failed to load selected resource: %1")
-						.arg(QString::fromStdString(resource.getName()));
-			return false;
-		}
-		const auto data = stream->readAll();
-		if(data.second <= 0
-			|| data.second > std::numeric_limits<int>::max())
-		{
-			error = tr("Selected resource has invalid size: %1")
-						.arg(QString::fromStdString(resource.getName()));
-			return false;
-		}
+		if(type == HighResMvp::ManifestInputType::ANIMATION)
+			addCapability(job, "def");
 
 		const QString assetId = QStringLiteral("resource-%1").arg(index);
-		const QString inputPath = QDir(inputDirectory->path())
-			.filePath(assetId + QLatin1Char('.') + inputSuffix(type));
-		QFile input(inputPath);
-		if(!input.open(QIODevice::WriteOnly))
-		{
-			error = tr("Failed to stage selected resource: %1").arg(input.errorString());
+		if(!stageResource(resource, type, assetId))
 			return false;
-		}
-		if(input.write(reinterpret_cast<const char *>(data.first.get()), data.second)
-			!= data.second)
-		{
-			error = tr("Failed to write staged resource: %1").arg(input.errorString());
-			return false;
-		}
-		input.close();
 
 		const HighResModGenerator::EResourceCategory category =
 			HighResModGenerator::categoryForResource(resource);
@@ -401,9 +439,105 @@ bool WorkerProcessController::start(
 		);
 	}
 
+	struct MappingSourceState
+	{
+		size_t categoryIndex = 0;
+		std::map<QString, std::string> fileIds;
+	};
+	std::map<HighResModGenerator::EAlgorithm, MappingSourceState> mappingSourceStates;
+	size_t mappingSourceIndex = 0;
+
+	for(const HighResMappingDefinition & definition : mappingsToRun)
+	{
+		if(definition.sources.empty())
+		{
+			error = tr("Selected mapping '%1' has no source resources.")
+						.arg(definition.id);
+			return false;
+		}
+
+		const auto algorithmIt = options.resourceAlgorithms.find(definition.target);
+		const HighResModGenerator::EAlgorithm algorithm =
+			algorithmIt == options.resourceAlgorithms.end()
+			? options.algorithm
+			: algorithmIt->second;
+		if(algorithm != HighResModGenerator::EAlgorithm::REALESRGAN
+			&& algorithm != HighResModGenerator::EAlgorithm::DIFFBIR)
+		{
+			error = tr("The new generator core does not implement %1.")
+						.arg(algorithmLabel(algorithm));
+			return false;
+		}
+
+		HighResMvp::GenerationJob & job = makeJob(algorithm);
+		addCapability(job, "mapping");
+
+		auto stateIt = mappingSourceStates.find(algorithm);
+		if(stateIt == mappingSourceStates.end())
+		{
+			HighResMvp::ManifestCategory category;
+			category.id = "mapping-sources";
+			category.algorithm = HighResMvp::CategoryAlgorithm::SKIP;
+			MappingSourceState state;
+			state.categoryIndex = job.categories.size();
+			job.categories.push_back(std::move(category));
+			stateIt = mappingSourceStates.emplace(algorithm, std::move(state)).first;
+		}
+		MappingSourceState & sourceState = stateIt->second;
+
+		HighResMvp::ManifestMapping mapping = definition.mapping;
+		mapping.sources.clear();
+		for(const HighResMappingSource & source : definition.sources)
+		{
+			if(source.type == HighResMvp::ManifestInputType::ANIMATION)
+				addCapability(job, "def");
+			const QString sourceKey = resourceCacheKey(source.resource);
+			auto fileId = sourceState.fileIds.find(sourceKey);
+			if(fileId == sourceState.fileIds.end())
+			{
+				const std::string assetId = "mapping-source-"
+					+ std::to_string(mappingSourceIndex++);
+				if(!stageResource(
+					source.resource,
+					source.type,
+					QString::fromStdString(assetId)
+				))
+					return false;
+
+				HighResMvp::ManifestInput inputDefinition;
+				inputDefinition.id = assetId;
+				inputDefinition.source.path =
+					assetId + "." + inputSuffix(source.type).toStdString();
+				inputDefinition.type = source.type;
+				job.categories[sourceState.categoryIndex]
+					.files.push_back(std::move(inputDefinition));
+				fileId = sourceState.fileIds.emplace(
+					sourceKey,
+					assetId
+				).first;
+			}
+
+			HighResMvp::ManifestMappingSource mappingSource;
+			mappingSource.category = "mapping-sources";
+			mappingSource.file = fileId->second;
+			mappingSource.role = source.role;
+			mappingSource.groupIndex = source.groupIndex;
+			mappingSource.frameIndex = source.frameIndex;
+			mapping.sources.push_back(std::move(mappingSource));
+		}
+		job.mappings.push_back(std::move(mapping));
+		resourcesByAssetId.emplace(
+			definition.mapping.id,
+			ResourceMetadata{
+				definition.target,
+				HighResMvp::ManifestInputType::ANIMATION,
+			}
+		);
+	}
+
 	if(jobs.empty())
 	{
-		error = tr("No supported resources were selected.");
+		error = tr("No supported generation tasks were selected.");
 		return false;
 	}
 

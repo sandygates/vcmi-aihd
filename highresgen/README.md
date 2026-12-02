@@ -48,6 +48,7 @@ than kept in one translation unit. Shared private dependencies are in
 - `gui/preview/` owns preview state and rendering.
 - `gui/widgets/` owns reusable Qt widgets.
 - `gui/common/` owns shared formatting, resource keys, and application helpers.
+- `gui/mappings/` converts legacy mapping JSON and owns the mapping selector.
 - `realesrgan_mvp/` owns the current low-dependency generation core.
 - `worker/` owns the legacy command-line generation process.
 - `runtime/` owns Real-ESRGAN and GFPGAN packaging.
@@ -78,6 +79,16 @@ Both windows start and cancel generation through the same new core adapter.
 The core still accepts `--manifest` for command-line and temporary JSON input.
 Generation output is written directly by the core; the GUI consumes status
 events and writes its session log.
+
+The advanced GUI lists adventure frame mappings and UN specialty composition
+mappings with per-group checkboxes. Checked groups are converted to generic
+manifest mappings, and their source animations are staged as `skip` category
+inputs. Selecting a mapping target suppresses direct generation of the same
+target so two jobs cannot write the same output. Cutout polygons are listed as
+foreground cutout mappings. Each configured foreground source is expanded to
+its concrete targets, with the reviewed contours converted to generic mask
+operations. The mapping window previews both the target original and the
+generic mapping result.
 
 Build with:
 

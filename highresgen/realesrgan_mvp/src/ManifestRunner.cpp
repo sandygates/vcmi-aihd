@@ -13,6 +13,8 @@
 #include "ImageCodec.h"
 #include "LodArchive.h"
 #include "Manifest.h"
+#include "ManifestCodec.h"
+#include "MappingProcessor.h"
 #include "MvpStages.h"
 #include "PathUtils.h"
 #include "RealEsrganProcess.h"
@@ -468,6 +470,53 @@ void writeAnimationLayout(
 	output << "\n  ]\n}\n";
 }
 
+void writeSparseAnimationLayout(
+	const std::filesystem::path & path,
+	const std::filesystem::path & defFile,
+	const std::map<size_t, std::map<size_t, std::filesystem::path>> & frameFiles
+)
+{
+	std::filesystem::create_directories(path.parent_path());
+	std::ofstream output(path, std::ios::binary | std::ios::trunc);
+	if(!output)
+		throw std::runtime_error("Failed to write animation layout.");
+
+	output << "{\n  \"sequences\": [";
+	bool firstSequence = true;
+	for(const auto & [group, frames] : frameFiles)
+	{
+		if(!firstSequence)
+			output << ',';
+		firstSequence = false;
+		output << "\n    {\"group\": " << group << ", \"frames\": []}";
+	}
+	output << "\n  ],\n  \"images\": [";
+
+	bool firstImage = true;
+	for(const auto & [group, frames] : frameFiles)
+	{
+		for(const auto & [frame, file] : frames)
+		{
+			if(!firstImage)
+				output << ',';
+			firstImage = false;
+			const std::filesystem::path relative =
+				std::filesystem::relative(file, path.parent_path());
+			output
+				<< "\n    {\"group\": " << group
+				<< ", \"frame\": " << frame
+				<< ", \"file\": \""
+				<< jsonEscape(relative.generic_string()) << "\""
+				<< ", \"defFile\": \""
+				<< jsonEscape(defFile.generic_string()) << "\""
+				<< ", \"defGroup\": " << group
+				<< ", \"defFrame\": " << frame
+				<< '}';
+		}
+	}
+	output << "\n  ]\n}\n";
+}
+
 void writeModJson(
 	const std::filesystem::path & outputDirectory,
 	const HighResMvp::ManifestMod & mod
@@ -522,6 +571,68 @@ struct DiscoveredCategory
 	const HighResMvp::ManifestCategory * category = nullptr;
 	std::vector<ResolvedAsset> assets;
 };
+
+using FrameReference = std::pair<size_t, size_t>;
+
+std::vector<FrameReference> animationFrameOrder(
+	const HighResMvp::DefAnimation & animation
+)
+{
+	std::vector<FrameReference> result;
+	for(const auto & [group, frames] : animation.groups)
+	{
+		for(size_t frame = 0; frame < frames.size(); ++frame)
+			result.emplace_back(group, frame);
+	}
+	return result;
+}
+
+bool loadAssetFrame(
+	const ResolvedAsset & asset,
+	const std::optional<FrameReference> & frame,
+	HighResMvp::DecodedImage & image,
+	std::string & error
+)
+{
+	if(asset.type == HighResMvp::ManifestInputType::IMAGE)
+	{
+		if(frame && *frame != FrameReference{0, 0})
+		{
+			error = "Image source does not support DEF frame selection.";
+			return false;
+		}
+		return HighResMvp::decodeImage(asset.source, image, error);
+	}
+
+	HighResMvp::DefAnimation animation;
+	if(!HighResMvp::decodeDefFile(asset.source, animation, error))
+		return false;
+	const FrameReference selected = frame.value_or(FrameReference{0, 0});
+	const auto group = animation.groups.find(selected.first);
+	if(group == animation.groups.end() || selected.second >= group->second.size())
+	{
+		error = "Animation source frame is out of range.";
+		return false;
+	}
+	const HighResMvp::DefFrame & source = group->second[selected.second];
+	image.width = source.width;
+	image.height = source.height;
+	image.quantizationBits = 5;
+	image.pixels = source.pixels;
+	return true;
+}
+
+bool mappingTargetIsAnimation(
+	const HighResMvp::ManifestMapping & mapping,
+	const ResolvedAsset & source
+)
+{
+	if(!mapping.target.kind.empty())
+		return mapping.target.kind == "animation";
+	if(mapping.target.groupIndex || mapping.target.frameIndex)
+		return true;
+	return source.type == HighResMvp::ManifestInputType::ANIMATION;
+}
 
 std::vector<std::filesystem::path> scanDirectory(
 	const std::filesystem::path & directory,
@@ -775,6 +886,8 @@ const HighResMvp::ManifestMapping * findResourceMapping(
 	const HighResMvp::ManifestMapping * result = nullptr;
 	for(const HighResMvp::ManifestMapping & mapping : manifest.mappings)
 	{
+		if(mapping.generic)
+			continue;
 		if(mapping.action != "replaceResource")
 			continue;
 		if(mapping.source.category != asset.category->id
@@ -805,6 +918,8 @@ const HighResMvp::ManifestMapping * findFrameMapping(
 	const HighResMvp::ManifestMapping * result = nullptr;
 	for(const HighResMvp::ManifestMapping & mapping : manifest.mappings)
 	{
+		if(mapping.generic)
+			continue;
 		if(mapping.action != "replaceFrame")
 			continue;
 		if(mapping.source.category != asset.category->id
@@ -861,7 +976,8 @@ bool usesDiffBir(const HighResMvp::Manifest & manifest)
 	{
 		if(category.algorithm == CategoryAlgorithm::DIFFBIR)
 			return true;
-		if(category.algorithm == CategoryAlgorithm::INHERIT
+		if((category.algorithm == CategoryAlgorithm::INHERIT
+				|| category.algorithm == CategoryAlgorithm::SKIP)
 			&& manifest.generation.pipeline.reconstruct == ReconstructMethod::DIFFBIR)
 		{
 			return true;
@@ -876,7 +992,8 @@ bool usesRealEsrgan(const HighResMvp::Manifest & manifest)
 	{
 		if(category.algorithm == CategoryAlgorithm::REALESRGAN)
 			return true;
-		if(category.algorithm == CategoryAlgorithm::INHERIT
+		if((category.algorithm == CategoryAlgorithm::INHERIT
+				|| category.algorithm == CategoryAlgorithm::SKIP)
 			&& manifest.generation.pipeline.upscale == UpscaleMethod::REALESRGAN)
 		{
 			return true;
@@ -1015,9 +1132,10 @@ void validateRuntimeSupport(
 
 	for(const HighResMvp::ManifestMapping & mapping : manifest.mappings)
 	{
+		if(mapping.generic)
+			continue;
 		if(mapping.action != "replaceResource"
-			&& mapping.action != "replaceFrame"
-			&& mapping.action != "alias")
+			&& mapping.action != "replaceFrame")
 		{
 			warnUnsupported(
 				manifest,
@@ -1055,27 +1173,7 @@ void writeMappings(
 	std::ofstream output(path, std::ios::binary | std::ios::trunc);
 	if(!output)
 		throw std::runtime_error("Failed to write resolved mappings.");
-	output << "{\n  \"mappings\": [";
-	bool first = true;
-	for(const HighResMvp::ManifestMapping & mapping : manifest.mappings)
-	{
-		if(!first)
-			output << ',';
-		first = false;
-		output
-			<< "\n    {"
-			<< "\"action\": \"" << jsonEscape(mapping.action) << "\", "
-			<< "\"sourceCategory\": \""
-			<< jsonEscape(mapping.source.category) << "\", "
-			<< "\"sourceFile\": \"" << jsonEscape(mapping.source.file) << "\", "
-			<< "\"targetResourceId\": \"" << jsonEscape(mapping.target.resourceId) << "\"";
-		if(mapping.source.groupIndex)
-			output << ", \"sourceGroupIndex\": " << *mapping.source.groupIndex;
-		if(mapping.source.frameIndex)
-			output << ", \"sourceFrameIndex\": " << *mapping.source.frameIndex;
-		output << '}';
-	}
-	output << "\n  ]\n}\n";
+	output << HighResMvp::encodeMappings(manifest.mappings) << '\n';
 }
 }
 
@@ -1313,18 +1411,23 @@ GenerationRunSummary runGenerationJob(
 	size_t jobIndex = 0;
 	std::set<std::string> seenSources;
 	std::set<std::string> outputKeys;
+	std::vector<ResolvedAsset> mappingAssets;
 	std::vector<DiscoveredCategory> discoveredCategories;
 	for(const ManifestCategory & category : manifest.categories)
 	{
-		if(category.algorithm == CategoryAlgorithm::SKIP)
-			continue;
-
 		std::vector<ResolvedAsset> assets = discoverAssets(
 			manifest,
 			category,
 			workDirectory,
 			seenSources
 		);
+		mappingAssets.insert(
+			mappingAssets.end(),
+			assets.begin(),
+			assets.end()
+		);
+		if(category.algorithm == CategoryAlgorithm::SKIP)
+			continue;
 		std::erase_if(
 			assets,
 			[&manifest](const ResolvedAsset & asset)
@@ -1347,6 +1450,17 @@ GenerationRunSummary runGenerationJob(
 			totalUnits += outputScales(manifest, *asset.definition).size();
 		if(category.category->pack)
 			++totalUnits;
+	}
+	for(const ManifestMapping & mapping : manifest.mappings)
+	{
+		if(mapping.generic && mapping.enabled)
+		{
+			totalUnits += (
+				mapping.scales.empty()
+				? manifest.generation.scales
+				: mapping.scales
+			).size();
+		}
 	}
 
 	const auto runAsset = [
@@ -1473,6 +1587,392 @@ GenerationRunSummary runGenerationJob(
 			remainingMs,
 		});
 	};
+
+	std::map<
+		std::pair<std::string, std::string>,
+		const ResolvedAsset *
+	> assetsById;
+	std::map<std::string, const ManifestCategory *> categoriesById;
+	for(const ManifestCategory & category : manifest.categories)
+		categoriesById.emplace(category.id, &category);
+	for(const ResolvedAsset & asset : mappingAssets)
+	{
+		assetsById.try_emplace(
+			std::pair{
+				asset.category->id,
+				asset.definition->id,
+			},
+			&asset
+		);
+	}
+
+	const std::filesystem::path mappingContentRoot =
+		outputDirectory / HighResMvp::pathFromUtf8(manifest.output.contentDirectory);
+	std::filesystem::create_directories(mappingContentRoot);
+
+	struct MappingAnimationOutput
+	{
+		std::filesystem::path layout;
+		std::filesystem::path defFile;
+		std::map<size_t, std::map<size_t, std::filesystem::path>> frames;
+	};
+	std::map<std::string, MappingAnimationOutput> mappingAnimations;
+
+	for(const ManifestMapping & mapping : manifest.mappings)
+	{
+		if(!mapping.generic || !mapping.enabled)
+			continue;
+		if(mapping.sources.empty())
+		{
+			++failed;
+			events.report(GenerationEvent{
+				GenerationEventKind::ERROR_MESSAGE,
+				"Mapping",
+				mapping.id,
+				"Mapping has no source files.",
+			});
+			if(!manifest.execution.continueOnError)
+				break;
+			continue;
+		}
+
+		std::vector<const ResolvedAsset *> sources;
+		for(const ManifestMappingSource & source : mapping.sources)
+		{
+			const auto asset = assetsById.find(
+				std::pair{source.category, source.file}
+			);
+			if(asset == assetsById.end())
+			{
+				throw std::invalid_argument(
+					"Mapping source '" + source.category + "/"
+					+ source.file + "' was not discovered."
+				);
+			}
+			sources.push_back(asset->second);
+		}
+
+		const ResolvedAsset & firstSource = *sources.front();
+		const ManifestCategory * algorithmCategory = nullptr;
+		if(!mapping.target.category.empty())
+		{
+			const auto category = categoriesById.find(mapping.target.category);
+			if(category != categoriesById.end())
+				algorithmCategory = category->second;
+		}
+		if(algorithmCategory == nullptr)
+			algorithmCategory = firstSource.category;
+		const CategoryAlgorithm algorithm = algorithmCategory == nullptr
+			? CategoryAlgorithm::INHERIT
+			: algorithmCategory->algorithm;
+		const PipelinePlan mappingPlan = makePipelinePlan(manifest, algorithm);
+		const std::vector<int> scales =
+			mapping.scales.empty() ? manifest.generation.scales : mapping.scales;
+		const bool animationTarget = mappingTargetIsAnimation(mapping, firstSource);
+
+		std::vector<FrameReference> targetFrames;
+		if(mapping.scope == "frame")
+			targetFrames.emplace_back(
+				*mapping.target.groupIndex,
+				*mapping.target.frameIndex
+			);
+		else if(animationTarget)
+		{
+			HighResMvp::DefAnimation sourceAnimation;
+			std::string error;
+			if(firstSource.type != HighResMvp::ManifestInputType::ANIMATION
+				|| !HighResMvp::decodeDefFile(
+					firstSource.source,
+					sourceAnimation,
+					error
+				))
+			{
+				++failed;
+				events.report(GenerationEvent{
+					GenerationEventKind::ERROR_MESSAGE,
+					"Mapping",
+					mapping.id,
+					"Animation resource mapping requires an animation source: "
+						+ error,
+				});
+				if(!manifest.execution.continueOnError)
+					break;
+				continue;
+			}
+			targetFrames = animationFrameOrder(sourceAnimation);
+		}
+		else
+		{
+			targetFrames.emplace_back(0, 0);
+		}
+		if(targetFrames.empty())
+		{
+			++failed;
+			events.report(GenerationEvent{
+				GenerationEventKind::ERROR_MESSAGE,
+				"Mapping",
+				mapping.id,
+				"Mapping did not resolve any target frames.",
+			});
+			if(!manifest.execution.continueOnError)
+				break;
+			continue;
+		}
+
+		for(const int scale : scales)
+		{
+			if(cancellation.isCancelled())
+				break;
+			const std::filesystem::path animationRoot =
+				mappingContentRoot / animationScaleRoot(scale);
+			const std::filesystem::path animationBase = animationResourceBase(
+				HighResMvp::pathFromUtf8(mapping.target.resourceId)
+			);
+			const std::string animationKey =
+				mapping.target.resourceId + "#" + std::to_string(scale);
+			MappingAnimationOutput * animationOutput = nullptr;
+			if(animationTarget)
+			{
+				auto & output = mappingAnimations[animationKey];
+				if(output.layout.empty())
+				{
+					output.layout =
+						animationRoot / (animationBase.generic_wstring() + L".JSON");
+					output.defFile = HighResMvp::pathFromUtf8(
+						mapping.target.resourceId
+					);
+					const std::string layoutKey =
+						output.layout.lexically_normal().generic_string();
+					if(!outputKeys.insert(layoutKey).second)
+					{
+						throw std::invalid_argument(
+							"Duplicate animation layout path: "
+							+ output.layout.generic_string()
+						);
+					}
+				}
+				animationOutput = &output;
+			}
+
+			bool mappingFailed = false;
+			for(const FrameReference & targetFrame : targetFrames)
+			{
+				if(cancellation.isCancelled())
+					break;
+				std::vector<HighResMvp::MappingLayer> layers;
+				for(size_t sourceIndex = 0; sourceIndex < sources.size(); ++sourceIndex)
+				{
+					const ResolvedAsset & sourceAsset = *sources[sourceIndex];
+					const ManifestMappingSource & source = mapping.sources[sourceIndex];
+					std::optional<FrameReference> sourceFrame;
+					if(source.groupIndex && source.frameIndex)
+					{
+						sourceFrame = FrameReference{
+							*source.groupIndex,
+							*source.frameIndex,
+						};
+					}
+					else if(sourceAsset.type == HighResMvp::ManifestInputType::ANIMATION)
+					{
+						sourceFrame = targetFrame;
+					}
+
+					HighResMvp::DecodedImage sourceImage;
+					std::string error;
+					if(!loadAssetFrame(
+						sourceAsset,
+						sourceFrame,
+						sourceImage,
+						error
+					))
+					{
+						++failed;
+						events.report(GenerationEvent{
+							GenerationEventKind::ERROR_MESSAGE,
+							"Mapping",
+							mapping.id,
+							error,
+						});
+						mappingFailed = true;
+						break;
+					}
+					layers.push_back(HighResMvp::MappingLayer{
+						source.role,
+						std::move(sourceImage),
+					});
+				}
+				if(mappingFailed)
+					break;
+
+				HighResMvp::DecodedImage mappedImage;
+				std::string error;
+				if(!HighResMvp::processMappingLayers(
+					mapping,
+					std::move(layers),
+					mappedImage,
+					error
+				))
+				{
+					++failed;
+					events.report(GenerationEvent{
+						GenerationEventKind::ERROR_MESSAGE,
+						"Mapping",
+						mapping.id,
+						error,
+					});
+					mappingFailed = true;
+					break;
+				}
+
+				const std::filesystem::path temporaryFrame =
+					workDirectory
+					/ (L"mapping-" + std::to_wstring(jobIndex++) + L".png");
+				if(!HighResMvp::writePngFile(
+					temporaryFrame,
+					mappedImage.pixels,
+					mappedImage.width,
+					mappedImage.height,
+					manifest.generation.quantization.mode == QuantizationMode::NONE
+						? 8
+						: mappedImage.quantizationBits,
+					error
+				))
+				{
+					++failed;
+					events.report(GenerationEvent{
+						GenerationEventKind::ERROR_MESSAGE,
+						"Mapping",
+						mapping.id,
+						error,
+					});
+					mappingFailed = true;
+					break;
+				}
+
+				std::filesystem::path output;
+				if(animationTarget)
+				{
+					output =
+						animationRoot
+						/ animationBase
+						/ animationFrameName(targetFrame.first, targetFrame.second);
+				}
+				else
+				{
+					output =
+						mappingContentRoot
+						/ imageOutputFile(
+							HighResMvp::pathFromUtf8(
+								mapping.target.resourceId
+							),
+							scale
+						);
+				}
+				const std::string outputKey =
+					output.lexically_normal().generic_string();
+				if(!outputKeys.insert(outputKey).second)
+				{
+					throw std::invalid_argument(
+						"Duplicate output path: " + output.generic_string()
+					);
+				}
+				const bool precomposed =
+					mapping.processing.algorithm == "precomposed";
+				bool mapped = false;
+				if(precomposed)
+				{
+					std::error_code copyError;
+					std::filesystem::create_directories(
+						output.parent_path(),
+						copyError
+					);
+					if(!copyError)
+					{
+						std::filesystem::copy_file(
+							temporaryFrame,
+							output,
+							std::filesystem::copy_options::overwrite_existing,
+							copyError
+						);
+					}
+					if(copyError)
+					{
+						++failed;
+						events.report(GenerationEvent{
+							GenerationEventKind::ERROR_MESSAGE,
+							"Commit",
+							mapping.id,
+							copyError.message(),
+						});
+					}
+					else
+					{
+						++generated;
+						events.report(GenerationEvent{
+							GenerationEventKind::RESOURCE_GENERATED,
+							"Commit",
+							mapping.id.empty()
+								? mapping.target.resourceId
+								: mapping.id,
+							{},
+							1,
+							1,
+							scale,
+							std::nullopt,
+							output.generic_string(),
+						});
+						mapped = true;
+					}
+				}
+				else
+				{
+					mapped = runAsset(
+						temporaryFrame,
+						output,
+						scale,
+						quantizationBits(manifest, mappedImage.quantizationBits),
+						mapping.id.empty()
+							? mapping.target.resourceId
+							: mapping.id,
+						mappingPlan
+					);
+				}
+				if(!mapped)
+				{
+					mappingFailed = true;
+					if(!manifest.execution.continueOnError)
+						break;
+				}
+				if(animationOutput)
+				{
+					animationOutput->frames[targetFrame.first][targetFrame.second] =
+						output;
+				}
+			}
+
+			if(mappingFailed && !manifest.execution.continueOnError)
+				break;
+			reportCompletedUnit(
+				mapping.id.empty() ? mapping.target.resourceId : mapping.id,
+				scale
+			);
+		}
+		if(cancellation.isCancelled())
+			break;
+	}
+
+	if(manifest.generation.animations.writeLayouts)
+	{
+		for(const auto & [key, output] : mappingAnimations)
+		{
+			(void)key;
+			writeSparseAnimationLayout(
+				output.layout,
+				output.defFile,
+				output.frames
+			);
+		}
+	}
 
 	for(const DiscoveredCategory & discoveredCategory : discoveredCategories)
 	{

@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace HighResMvp
@@ -36,6 +37,74 @@ bool resizeArea(
 	const DecodedImage & source,
 	uint32_t targetWidth,
 	uint32_t targetHeight,
+	DecodedImage & target,
+	std::string & error
+);
+
+bool cropImage(
+	const DecodedImage & source,
+	int x,
+	int y,
+	uint32_t width,
+	uint32_t height,
+	DecodedImage & target,
+	std::string & error
+);
+
+bool fitImage(
+	const DecodedImage & source,
+	uint32_t targetWidth,
+	uint32_t targetHeight,
+	std::string_view mode,
+	DecodedImage & target,
+	std::string & error
+);
+
+bool trimTransparent(
+	const DecodedImage & source,
+	int threshold,
+	DecodedImage & target,
+	std::string & error
+);
+
+bool flipImage(
+	const DecodedImage & source,
+	bool horizontal,
+	bool vertical,
+	DecodedImage & target,
+	std::string & error
+);
+
+bool keyBackground(
+	const DecodedImage & source,
+	int threshold,
+	int tolerance,
+	DecodedImage & target,
+	std::string & error
+);
+
+bool applyAlphaMask(
+	const DecodedImage & source,
+	const DecodedImage & mask,
+	DecodedImage & target,
+	std::string & error
+);
+
+bool compositeImage(
+	const DecodedImage & background,
+	const DecodedImage & foreground,
+	int left,
+	int top,
+	DecodedImage & target,
+	std::string & error
+);
+
+bool placeOnCanvas(
+	const DecodedImage & source,
+	uint32_t width,
+	uint32_t height,
+	int left,
+	int top,
 	DecodedImage & target,
 	std::string & error
 );

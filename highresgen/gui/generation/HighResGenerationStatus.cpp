@@ -322,8 +322,9 @@ void HighResModDialog::updateEstimate()
 	if(selectionLocked || generationController->state.showLastRunSummary)
 		return;
 
-	const std::vector<ResourcePath> resources = selectedResources();
-	if(resources.empty())
+	const std::vector<ResourcePath> directResources = selectedResources();
+	const size_t selectedMappingGroups = mappingModel->selectedGroupCount();
+	if(directResources.empty() && selectedMappingGroups == 0)
 	{
 		generationController->state.currentEstimateBytes = 0;
 		generationController->state.currentEstimateMs = 0;
@@ -331,7 +332,8 @@ void HighResModDialog::updateEstimate()
 		generationController->state.currentTotalWorkload = {};
 		generationController->state.currentResourceWorkloads.clear();
 		estimateLabel->setText(
-			tr("Selected: %1 | Tasks: %2 | Estimated size: %3 | Estimated time: %4")
+			tr("Resources %1 | Mappings %2 | Tasks %3 | Output %4 | Time %5")
+				.arg(0)
 				.arg(0)
 				.arg(0)
 				.arg(QStringLiteral("-"))
@@ -339,6 +341,29 @@ void HighResModDialog::updateEstimate()
 		);
 		return;
 	}
+
+	QSet<QString> mappingTargets;
+	for(const ResourcePath & resource : mappingModel->selectedTargetResources())
+		mappingTargets.insert(resourceCacheKey(resource));
+
+	std::vector<ResourcePath> resources;
+	QSet<QString> includedResources;
+	const auto includeResource = [&resources, &includedResources](const ResourcePath & resource)
+	{
+		const QString key = resourceCacheKey(resource);
+		if(!includedResources.contains(key))
+		{
+			includedResources.insert(key);
+			resources.push_back(resource);
+		}
+	};
+	for(const ResourcePath & resource : directResources)
+	{
+		if(!mappingTargets.contains(resourceCacheKey(resource)))
+			includeResource(resource);
+	}
+	for(const ResourcePath & resource : mappingModel->selectedTargetResources())
+		includeResource(resource);
 
 	std::map<
 		HighResModGenerator::EAlgorithm,
@@ -377,6 +402,10 @@ void HighResModDialog::updateEstimate()
 		for(const auto & [resource, workload] : algorithmEstimate.resourceWorkloads)
 			estimate.resourceWorkloads[resource] += workload;
 	}
+	const qint64 mappingTasks =
+		static_cast<qint64>(mappingModel->selectedRuleCount())
+		* static_cast<qint64>(selectedScales().size());
+	estimate.taskCount = std::max(estimate.taskCount, mappingTasks);
 	generationController->state.currentEstimateBytes = estimate.estimatedBytes;
 	generationController->state.currentEstimateMs = estimate.estimatedMs;
 	generationController->state.currentTaskCount = estimate.taskCount;
@@ -385,9 +414,10 @@ void HighResModDialog::updateEstimate()
 	QStringList scaleLabels;
 	for(int scale : selectedScales())
 		scaleLabels.push_back(QStringLiteral("x%1").arg(scale));
-	const QString estimateLogKey = QStringLiteral("%1|%2|%3")
+	const QString estimateLogKey = QStringLiteral("%1|%2|%3|%4")
 		.arg(scaleLabels.join(QLatin1Char(',')))
 		.arg(estimate.selectedResources)
+		.arg(mappingModel->selectedRuleCount())
 		.arg(estimate.estimatedMs);
 	if(resourceModel->treeReady && !generationController->state.benchmarkRunning && generationController->state.lastEstimateLogKey != estimateLogKey)
 	{

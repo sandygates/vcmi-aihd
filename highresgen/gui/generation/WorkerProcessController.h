@@ -10,6 +10,7 @@
 #pragma once
 
 #include "../../core/generation/HighResModGenerator.h"
+#include "../mappings/HighResMappingModel.h"
 #include "../../realesrgan_mvp/src/ManifestRunner.h"
 
 #include <QObject>
@@ -37,6 +38,7 @@ public:
 
 	QString executablePath() const;
 	void setExecutablePath(const QString & path);
+	void setMappings(std::vector<HighResUi::HighResMappingDefinition> mappings);
 	bool isRunning() const;
 	/// Builds a manifest job and starts the new core. Returns false on local setup failure.
 	bool start(
@@ -77,6 +79,7 @@ private:
 	std::unique_ptr<QTemporaryDir> inputDirectory;
 	std::shared_ptr<HighResPipeline::CancellationToken> cancellation;
 	std::map<std::string, ResourceMetadata> resourcesByAssetId;
+	std::vector<HighResUi::HighResMappingDefinition> selectedMappings;
 	std::thread workerThread;
 	std::atomic_bool running = false;
 	std::atomic_bool cancellationRequested = false;

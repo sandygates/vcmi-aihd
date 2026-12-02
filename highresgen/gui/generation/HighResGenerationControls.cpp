@@ -12,6 +12,8 @@
 
 #include "../common/HighResDialogHelpers.h"
 #include "../dialog/HighResModDialog.h"
+#include "../mappings/HighResMappingDialog.h"
+#include "../mappings/HighResMappingModel.h"
 #include "../widgets/HighResWidgets.h"
 #include "WorkerProcessController.h"
 
@@ -31,10 +33,12 @@ void HighResModDialog::updateEstimateLabel()
 		return;
 	}
 
-	if(resourceModel->selectedResourceKeys.isEmpty())
+	if(resourceModel->selectedResourceKeys.isEmpty()
+		&& mappingModel->selectedGroupCount() == 0)
 	{
 		estimateLabel->setText(
-			tr("Selected: %1 | Tasks: %2 | Estimated size: %3 | Estimated time: %4")
+			tr("Resources %1 | Mappings %2 | Tasks %3 | Output %4 | Time %5")
+				.arg(0)
 				.arg(0)
 				.arg(0)
 				.arg(QStringLiteral("-"))
@@ -49,8 +53,9 @@ void HighResModDialog::updateEstimateLabel()
 			? formatRunStartTime(generationController->state.expectedFinishAt)
 			: tr("pending measurement");
 		estimateLabel->setText(
-			tr("Selected: %1 | Tasks: %2 | Estimated size: %3 | Start time: %4 | Estimated finish: %5")
+			tr("Resources %1 | Mappings %2 | Tasks %3 | Output %4 | Start %5 | Finish %6")
 				.arg(resourceModel->selectedResourceKeys.size())
+				.arg(mappingModel->selectedGroupCount())
 				.arg(generationController->state.currentTaskCount)
 				.arg(formatEstimatedSize(generationController->state.frozenEstimateBytes))
 				.arg(formatRunStartTime(generationController->state.runStartedAt))
@@ -62,19 +67,20 @@ void HighResModDialog::updateEstimateLabel()
 	{
 		QString duration = formatEstimatedDuration(generationController->state.currentEstimateMs);
 		if(generationController->state.benchmarkRunning)
-			timeText = tr("Estimated time: %1 (calibration in progress)").arg(duration);
+			timeText = tr("Time %1 (calibrating)").arg(duration);
 		else if(generationController->state.benchmarkFailed)
-			timeText = tr("Estimated time: %1 (reference timing)").arg(duration);
+			timeText = tr("Time %1 (reference)").arg(duration);
 		else
-			timeText = tr("Estimated time: %1").arg(duration);
+			timeText = tr("Time %1").arg(duration);
 	}
 	else if(generationController->state.benchmarkRunning)
-		timeText = tr("Timing: calibration in progress");
+		timeText = tr("Calibrating...");
 	else
-		timeText = tr("Timing: calibration failed");
+		timeText = tr("Timing failed");
 	estimateLabel->setText(
-		tr("Selected: %1 | Tasks: %2 | Estimated size: %3 | %4")
+		tr("Resources %1 | Mappings %2 | Tasks %3 | Output %4 | %5")
 			.arg(resourceModel->selectedResourceKeys.size())
+			.arg(mappingModel->selectedGroupCount())
 			.arg(generationController->state.currentTaskCount)
 			.arg(formatEstimatedSize(generationController->state.currentEstimateBytes))
 			.arg(timeText)
@@ -121,7 +127,9 @@ void HighResModDialog::updateStartButtonState()
 {
 	startButton->setEnabled(
 		resourceModel->treeReady && !generationController->workerProcess->isRunning() && !generationController->state.benchmarkRunning
-		&& !resourceModel->selectedResourceKeys.isEmpty() && !selectedScales().empty()
+		&& (!resourceModel->selectedResourceKeys.isEmpty()
+			|| mappingModel->selectedGroupCount() > 0)
+		&& !selectedScales().empty()
 	);
 	scheduleEstimate();
 }
@@ -179,12 +187,15 @@ void HighResModDialog::openAnimationMappingEditor()
 {
 	if(!animationMappingServer)
 		animationMappingServer = new AnimationMappingEditorServer(qApp);
+	QWidget * messageParent = QApplication::activeModalWidget();
+	if(messageParent == nullptr)
+		messageParent = this;
 
 	QString error;
 	if(!animationMappingServer->start(error))
 	{
 		QMessageBox::critical(
-			this,
+			messageParent,
 			tr("Animation frame mapping"),
 			tr("Failed to start the local mapping page: %1").arg(error)
 		);
@@ -193,11 +204,48 @@ void HighResModDialog::openAnimationMappingEditor()
 	if(!QDesktopServices::openUrl(animationMappingServer->url()))
 	{
 		QMessageBox::warning(
-			this,
+			messageParent,
 			tr("Animation frame mapping"),
 			tr("Failed to open the mapping page in the default browser.")
 		);
 	}
+}
+
+void HighResModDialog::openMappingSelection()
+{
+	HighResMappingDialog dialog(
+		*mappingModel,
+		[this]()
+		{
+			openAnimationMappingEditor();
+		},
+		this
+	);
+	if(dialog.exec() != QDialog::Accepted)
+		return;
+	mappingModel->setSelectedGroupIds(dialog.selectedGroupIds());
+	mappingModel->saveSelection();
+	updateMappingButton();
+	updateStartButtonState();
+}
+
+void HighResModDialog::updateMappingButton()
+{
+	const size_t groups = mappingModel->selectedGroupCount();
+	const size_t rules = mappingModel->selectedRuleCount();
+	mappingSelectionButton->setText(
+		groups == 0
+			? tr("Mappings")
+			: tr("Mappings (%1)").arg(groups)
+	);
+	mappingSelectionButton->setToolTip(
+		tr(
+			"%1 mapping group(s), %2 frame rule(s) selected. "
+			"Selected mappings are converted to the generic manifest format."
+		)
+			.arg(groups)
+			.arg(rules)
+	);
 }
 
 
@@ -209,6 +257,7 @@ void HighResModDialog::setBusy(bool busy)
 	scale4CheckBox->setEnabled(!busy);
 	categoryTree->setEnabled(resourceModel->treeReady);
 	saveTreeButton->setEnabled(resourceModel->treeReady && !busy);
+	mappingSelectionButton->setEnabled(!busy);
 	resourceTable->setEnabled(true);
 	previewScrollArea->setEnabled(true);
 	previewZoom->setEnabled(true);
@@ -234,9 +283,7 @@ void HighResModDialog::setSelectionLocked(bool locked)
 	selectionLocked = locked;
 	categoryTree->setEnabled(resourceModel->treeReady);
 	saveTreeButton->setEnabled(resourceModel->treeReady && !locked);
-	selectAllTreeButton->setEnabled(resourceModel->treeReady && !locked);
 	selectRecommendedTreeButton->setEnabled(resourceModel->treeReady && !locked);
-	clearTreeSelectionButton->setEnabled(resourceModel->treeReady && !locked);
 	resourceTable->setEnabled(true);
 	static_cast<SelectionTreeWidget *>(categoryTree)->setCheckboxLocked(locked);
 	if(!locked)

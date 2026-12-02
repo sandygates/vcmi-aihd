@@ -70,6 +70,7 @@ const std::vector<std::string> & generationCapabilities()
 		"png",
 		"zip",
 		"lod",
+		"mapping",
 		"progressEta",
 		"resourceOutput",
 		"skippedEvents",

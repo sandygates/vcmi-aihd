@@ -18,6 +18,7 @@
 #include <bcrypt.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -321,6 +322,446 @@ bool resizeArea(
 			);
 			target.pixels[targetIndex + 3] = static_cast<unsigned char>(
 				std::clamp(std::lround(outputAlpha * 255.0), 0L, 255L)
+			);
+		}
+	}
+	return true;
+}
+
+bool cropImage(
+	const DecodedImage & source,
+	int x,
+	int y,
+	uint32_t width,
+	uint32_t height,
+	DecodedImage & target,
+	std::string & error
+)
+{
+	if(source.width == 0 || source.height == 0
+		|| source.pixels.size() != static_cast<size_t>(source.width) * source.height * 4)
+	{
+		error = "Cannot crop an invalid image.";
+		return false;
+	}
+	if(width == 0 || height == 0
+		|| x < 0 || y < 0
+		|| static_cast<uint64_t>(x) + width > source.width
+		|| static_cast<uint64_t>(y) + height > source.height)
+	{
+		error = "Crop rectangle is outside the source image.";
+		return false;
+	}
+
+	target.width = width;
+	target.height = height;
+	target.quantizationBits = source.quantizationBits;
+	target.pixels.resize(static_cast<size_t>(width) * height * 4);
+	for(uint32_t row = 0; row < height; ++row)
+	{
+		const size_t sourceOffset =
+			(static_cast<size_t>(y + row) * source.width + x) * 4;
+		const size_t targetOffset = static_cast<size_t>(row) * width * 4;
+		std::copy_n(
+			source.pixels.begin() + sourceOffset,
+			static_cast<size_t>(width) * 4,
+			target.pixels.begin() + targetOffset
+		);
+	}
+	return true;
+}
+
+bool fitImage(
+	const DecodedImage & source,
+	uint32_t targetWidth,
+	uint32_t targetHeight,
+	std::string_view mode,
+	DecodedImage & target,
+	std::string & error
+)
+{
+	if(source.width == 0 || source.height == 0
+		|| targetWidth == 0 || targetHeight == 0)
+	{
+		error = "Cannot fit an invalid image.";
+		return false;
+	}
+	if(mode == "stretch")
+		return resizeArea(source, targetWidth, targetHeight, target, error);
+	if(mode != "contain" && mode != "cover")
+	{
+		error = "Fit mode must be contain, cover, or stretch.";
+		return false;
+	}
+
+	const double scaleX =
+		static_cast<double>(targetWidth) / source.width;
+	const double scaleY =
+		static_cast<double>(targetHeight) / source.height;
+	const double scale = mode == "contain"
+		? std::min(scaleX, scaleY)
+		: std::max(scaleX, scaleY);
+	const uint32_t scaledWidth = std::max<uint32_t>(
+		1,
+		static_cast<uint32_t>(std::lround(source.width * scale))
+	);
+	const uint32_t scaledHeight = std::max<uint32_t>(
+		1,
+		static_cast<uint32_t>(std::lround(source.height * scale))
+	);
+
+	DecodedImage scaled;
+	if(!resizeArea(source, scaledWidth, scaledHeight, scaled, error))
+		return false;
+	if(mode == "contain")
+		return placeOnCanvas(
+			scaled,
+			targetWidth,
+			targetHeight,
+			(static_cast<int>(targetWidth) - static_cast<int>(scaledWidth)) / 2,
+			(static_cast<int>(targetHeight) - static_cast<int>(scaledHeight)) / 2,
+			target,
+			error
+		);
+
+	if(scaledWidth > targetWidth)
+	{
+		const uint32_t left = (scaledWidth - targetWidth) / 2;
+		DecodedImage cropped;
+		if(!cropImage(scaled, left, 0, targetWidth, scaledHeight, cropped, error))
+			return false;
+		scaled = std::move(cropped);
+	}
+	if(scaled.height > targetHeight)
+	{
+		const uint32_t top = (scaled.height - targetHeight) / 2;
+		DecodedImage cropped;
+		if(!cropImage(scaled, 0, top, scaled.width, targetHeight, cropped, error))
+			return false;
+		scaled = std::move(cropped);
+	}
+	return resizeArea(scaled, targetWidth, targetHeight, target, error);
+}
+
+bool trimTransparent(
+	const DecodedImage & source,
+	int threshold,
+	DecodedImage & target,
+	std::string & error
+)
+{
+	if(source.width == 0 || source.height == 0
+		|| source.pixels.size() != static_cast<size_t>(source.width) * source.height * 4)
+	{
+		error = "Cannot trim an invalid image.";
+		return false;
+	}
+	if(threshold < 0 || threshold > 255)
+	{
+		error = "Transparent trim threshold must be between 0 and 255.";
+		return false;
+	}
+
+	uint32_t left = source.width;
+	uint32_t top = source.height;
+	uint32_t right = 0;
+	uint32_t bottom = 0;
+	for(uint32_t y = 0; y < source.height; ++y)
+	{
+		for(uint32_t x = 0; x < source.width; ++x)
+		{
+			const size_t offset =
+				(static_cast<size_t>(y) * source.width + x) * 4;
+			if(source.pixels[offset + 3] <= threshold)
+				continue;
+			left = std::min(left, x);
+			top = std::min(top, y);
+			right = std::max(right, x);
+			bottom = std::max(bottom, y);
+		}
+	}
+	if(left > right || top > bottom)
+	{
+		target = source;
+		return true;
+	}
+	return cropImage(
+		source,
+		static_cast<int>(left),
+		static_cast<int>(top),
+		right - left + 1,
+		bottom - top + 1,
+		target,
+		error
+	);
+}
+
+bool flipImage(
+	const DecodedImage & source,
+	bool horizontal,
+	bool vertical,
+	DecodedImage & target,
+	std::string & error
+)
+{
+	if(source.width == 0 || source.height == 0
+		|| source.pixels.size() != static_cast<size_t>(source.width) * source.height * 4)
+	{
+		error = "Cannot flip an invalid image.";
+		return false;
+	}
+	target.width = source.width;
+	target.height = source.height;
+	target.quantizationBits = source.quantizationBits;
+	target.pixels.resize(source.pixels.size());
+	for(uint32_t y = 0; y < source.height; ++y)
+	{
+		const uint32_t targetY = vertical ? source.height - 1 - y : y;
+		for(uint32_t x = 0; x < source.width; ++x)
+		{
+			const uint32_t targetX = horizontal ? source.width - 1 - x : x;
+			const size_t sourceOffset =
+				(static_cast<size_t>(y) * source.width + x) * 4;
+			const size_t targetOffset =
+				(static_cast<size_t>(targetY) * target.width + targetX) * 4;
+			std::copy_n(
+				source.pixels.begin() + sourceOffset,
+				4,
+				target.pixels.begin() + targetOffset
+			);
+		}
+	}
+	return true;
+}
+
+bool keyBackground(
+	const DecodedImage & source,
+	int threshold,
+	int tolerance,
+	DecodedImage & target,
+	std::string & error
+)
+{
+	if(source.width == 0 || source.height == 0
+		|| source.pixels.size() != static_cast<size_t>(source.width) * source.height * 4)
+	{
+		error = "Cannot key an invalid image.";
+		return false;
+	}
+	if(threshold < 0 || tolerance < 0)
+	{
+		error = "Background key threshold and tolerance must not be negative.";
+		return false;
+	}
+
+	std::array<uint64_t, 3> sums{};
+	size_t samples = 0;
+	const auto addSample = [&](uint32_t x, uint32_t y)
+	{
+		const size_t offset = (static_cast<size_t>(y) * source.width + x) * 4;
+		if(source.pixels[offset + 3] < 16)
+			return;
+		for(size_t channel = 0; channel < 3; ++channel)
+			sums[channel] += source.pixels[offset + channel];
+		++samples;
+	};
+	for(uint32_t x = 0; x < source.width; ++x)
+	{
+		addSample(x, 0);
+		addSample(x, source.height - 1);
+	}
+	for(uint32_t y = 1; y + 1 < source.height; ++y)
+	{
+		addSample(0, y);
+		addSample(source.width - 1, y);
+	}
+	if(samples == 0)
+	{
+		error = "Unable to determine the background color for cutout.";
+		return false;
+	}
+
+	const double background[3] = {
+		static_cast<double>(sums[0]) / samples,
+		static_cast<double>(sums[1]) / samples,
+		static_cast<double>(sums[2]) / samples,
+	};
+	const int hardThreshold = threshold > 0 ? threshold : 16;
+	const int feather = std::max(0, tolerance);
+	target = source;
+	for(size_t offset = 0; offset < target.pixels.size(); offset += 4)
+	{
+		const double red = target.pixels[offset + 0];
+		const double green = target.pixels[offset + 1];
+		const double blue = target.pixels[offset + 2];
+		const double distance = std::sqrt(
+			(red - background[0]) * (red - background[0])
+			+ (green - background[1]) * (green - background[1])
+			+ (blue - background[2]) * (blue - background[2])
+		);
+		if(distance <= hardThreshold)
+		{
+			target.pixels[offset + 0] = 0;
+			target.pixels[offset + 1] = 0;
+			target.pixels[offset + 2] = 0;
+			target.pixels[offset + 3] = 0;
+		}
+		else if(feather > 0 && distance < hardThreshold + feather)
+		{
+			const double alpha =
+				(distance - hardThreshold) / static_cast<double>(feather);
+			target.pixels[offset + 3] = static_cast<unsigned char>(
+				std::clamp(
+					std::lround(target.pixels[offset + 3] * alpha),
+					0L,
+					255L
+				)
+			);
+		}
+	}
+	return true;
+}
+
+bool applyAlphaMask(
+	const DecodedImage & source,
+	const DecodedImage & mask,
+	DecodedImage & target,
+	std::string & error
+)
+{
+	if(source.width == 0 || source.height == 0
+		|| source.width != mask.width || source.height != mask.height
+		|| source.pixels.size() != static_cast<size_t>(source.width) * source.height * 4
+		|| mask.pixels.size() != source.pixels.size())
+	{
+		error = "Source and mask must be valid images with matching dimensions.";
+		return false;
+	}
+	target = source;
+	for(size_t offset = 0; offset < target.pixels.size(); offset += 4)
+	{
+		target.pixels[offset + 3] = static_cast<unsigned char>(
+			static_cast<uint32_t>(source.pixels[offset + 3])
+			* mask.pixels[offset + 3] / 255u
+		);
+	}
+	return true;
+}
+
+bool compositeImage(
+	const DecodedImage & background,
+	const DecodedImage & foreground,
+	int left,
+	int top,
+	DecodedImage & target,
+	std::string & error
+)
+{
+	if(background.width == 0 || background.height == 0
+		|| foreground.width == 0 || foreground.height == 0
+		|| background.pixels.size()
+			!= static_cast<size_t>(background.width) * background.height * 4
+		|| foreground.pixels.size()
+			!= static_cast<size_t>(foreground.width) * foreground.height * 4)
+	{
+		error = "Cannot composite invalid images.";
+		return false;
+	}
+	target = background;
+	for(uint32_t y = 0; y < foreground.height; ++y)
+	{
+		const int targetY = top + static_cast<int>(y);
+		if(targetY < 0 || targetY >= static_cast<int>(target.height))
+			continue;
+		for(uint32_t x = 0; x < foreground.width; ++x)
+		{
+			const int targetX = left + static_cast<int>(x);
+			if(targetX < 0 || targetX >= static_cast<int>(target.width))
+				continue;
+			const size_t foregroundOffset =
+				(static_cast<size_t>(y) * foreground.width + x) * 4;
+			const size_t targetOffset =
+				(static_cast<size_t>(targetY) * target.width + targetX) * 4;
+
+			const double foregroundAlpha =
+				foreground.pixels[foregroundOffset + 3] / 255.0;
+			const double backgroundAlpha =
+				target.pixels[targetOffset + 3] / 255.0;
+			const double outputAlpha =
+				foregroundAlpha + backgroundAlpha * (1.0 - foregroundAlpha);
+			if(outputAlpha <= 0.0)
+			{
+				std::fill_n(target.pixels.begin() + targetOffset, 4, 0);
+				continue;
+			}
+			for(size_t channel = 0; channel < 3; ++channel)
+			{
+				target.pixels[targetOffset + channel] =
+					static_cast<unsigned char>(std::clamp(
+						std::lround(
+							(
+								foreground.pixels[foregroundOffset + channel]
+									* foregroundAlpha
+								+ target.pixels[targetOffset + channel]
+									* backgroundAlpha
+									* (1.0 - foregroundAlpha)
+							)
+							/ outputAlpha
+						),
+						0L,
+						255L
+					));
+			}
+			target.pixels[targetOffset + 3] =
+				static_cast<unsigned char>(
+					std::clamp(std::lround(outputAlpha * 255.0), 0L, 255L)
+				);
+		}
+	}
+	return true;
+}
+
+bool placeOnCanvas(
+	const DecodedImage & source,
+	uint32_t width,
+	uint32_t height,
+	int left,
+	int top,
+	DecodedImage & target,
+	std::string & error
+)
+{
+	if(source.width == 0 || source.height == 0 || width == 0 || height == 0
+		|| source.pixels.size() != static_cast<size_t>(source.width) * source.height * 4)
+	{
+		error = "Cannot place an invalid image on a canvas.";
+		return false;
+	}
+	target.width = width;
+	target.height = height;
+	target.quantizationBits = source.quantizationBits;
+	target.pixels.assign(static_cast<size_t>(width) * height * 4, 0);
+
+	const int startX = std::max(0, left);
+	const int startY = std::max(0, top);
+	const int endX = std::min<int>(width, left + static_cast<int>(source.width));
+	const int endY = std::min<int>(height, top + static_cast<int>(source.height));
+	if(startX >= endX || startY >= endY)
+		return true;
+	for(int y = startY; y < endY; ++y)
+	{
+		const int sourceY = y - top;
+		for(int x = startX; x < endX; ++x)
+		{
+			const int sourceX = x - left;
+			const size_t sourceOffset =
+				(static_cast<size_t>(sourceY) * source.width + sourceX) * 4;
+			const size_t targetOffset =
+				(static_cast<size_t>(y) * width + x) * 4;
+			std::copy_n(
+				source.pixels.begin() + sourceOffset,
+				4,
+				target.pixels.begin() + targetOffset
 			);
 		}
 	}

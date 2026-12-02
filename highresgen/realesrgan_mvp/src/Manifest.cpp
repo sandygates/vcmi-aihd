@@ -13,6 +13,7 @@
 #include "json.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <map>
 #include <set>
@@ -390,12 +391,15 @@ HighResMvp::ManifestMappingSource parseMappingSource(const Value & value)
 {
 	ensureAllowedKeys(
 		requireObject(value, "mapping.source"),
-		{"category", "file", "groupIndex", "frameIndex"},
+		{"category", "file", "role", "groupIndex", "frameIndex"},
 		"mapping.source"
 	);
 	HighResMvp::ManifestMappingSource result;
 	result.category = requireNonEmptyString(value, "category", "mapping.source");
 	result.file = requireNonEmptyString(value, "file", "mapping.source");
+	result.role = getString(value, "role");
+	if(result.role.empty())
+		result.role = "base";
 	if(value.get("groupIndex") != nullptr)
 		result.groupIndex = static_cast<size_t>(
 			getInteger(value, "groupIndex", 0, 0)
@@ -404,6 +408,106 @@ HighResMvp::ManifestMappingSource parseMappingSource(const Value & value)
 		result.frameIndex = static_cast<size_t>(
 			getInteger(value, "frameIndex", 0, 0)
 		);
+	return result;
+}
+
+HighResMvp::ManifestMappingOperation parseMappingOperation(
+	const Value & value,
+	size_t index
+)
+{
+	const std::string context =
+		"mapping.operations[" + std::to_string(index) + "]";
+	ensureAllowedKeys(
+		requireObject(value, context),
+		{
+			"type",
+			"input",
+			"guide",
+			"fit",
+			"anchor",
+			"x",
+			"y",
+			"width",
+			"height",
+			"left",
+			"top",
+			"tolerance",
+			"threshold",
+			"sourceWidth",
+			"sourceHeight",
+			"contours",
+			"horizontal",
+			"vertical",
+		},
+		context
+	);
+
+	HighResMvp::ManifestMappingOperation result;
+	result.type = requireNonEmptyString(value, "type", context);
+	result.input = getString(value, "input");
+	result.guide = getString(value, "guide");
+	result.fit = getString(value, "fit");
+	if(result.fit.empty())
+		result.fit = "contain";
+	result.anchor = getString(value, "anchor");
+	result.x = static_cast<int>(getInteger(value, "x", 0, -2147483647LL));
+	result.y = static_cast<int>(getInteger(value, "y", 0, -2147483647LL));
+	result.width = static_cast<int>(getInteger(value, "width", 0, 0));
+	result.height = static_cast<int>(getInteger(value, "height", 0, 0));
+	result.left = static_cast<int>(getInteger(value, "left", 0, -2147483647LL));
+	result.top = static_cast<int>(getInteger(value, "top", 0, -2147483647LL));
+	result.tolerance = static_cast<int>(
+		getInteger(value, "tolerance", 0, 0)
+	);
+	result.threshold = static_cast<int>(
+		getInteger(value, "threshold", 0, 0)
+	);
+	result.sourceWidth = static_cast<int>(
+		getInteger(value, "sourceWidth", 0, 0)
+	);
+	result.sourceHeight = static_cast<int>(
+		getInteger(value, "sourceHeight", 0, 0)
+	);
+	if(const Value * contours = value.get("contours"))
+	{
+		for(const Value & contourValue :
+			requireArray(*contours, context + ".contours").arr())
+		{
+			const std::string contourContext = context + ".contours";
+			ensureAllowedKeys(
+				requireObject(contourValue, contourContext),
+				{"include", "points"},
+				contourContext
+			);
+			HighResMvp::ManifestMappingContour contour;
+			contour.include = getBoolean(contourValue, "include", true);
+			const Value * points = contourValue.get("points");
+			if(points == nullptr)
+				fail(contourContext, "missing required field 'points'.");
+			for(const Value & pointValue :
+				requireArray(*points, contourContext + ".points").arr())
+			{
+				const Value & point =
+					requireArray(pointValue, contourContext + ".points");
+				if(point.arr().size() != 2)
+					fail(contourContext + ".points", "point must contain x and y.");
+				for(const Value & coordinate : point.arr())
+				{
+					if(!coordinate.is_number()
+						|| !std::isfinite(coordinate.dbl()))
+						fail(contourContext + ".points", "coordinates must be finite numbers.");
+				}
+				contour.points.push_back({
+					point.arr().at(0).dbl(),
+					point.arr().at(1).dbl(),
+				});
+			}
+			result.contours.push_back(std::move(contour));
+		}
+	}
+	result.horizontal = getBoolean(value, "horizontal", false);
+	result.vertical = getBoolean(value, "vertical", false);
 	return result;
 }
 
@@ -465,19 +569,67 @@ HighResMvp::ManifestMapping parseMapping(const Value & value, size_t index)
 	const std::string context = "mappings[" + std::to_string(index) + "]";
 	ensureAllowedKeys(
 		requireObject(value, context),
-		{"action", "source", "target", "scales", "processing"},
+		{
+			"id",
+			"enabled",
+			"mode",
+			"scope",
+			"sources",
+			"operations",
+			"metadata",
+			"action",
+			"source",
+			"target",
+			"scales",
+			"processing",
+		},
 		context
 	);
 	HighResMvp::ManifestMapping result;
-	result.action = requireNonEmptyString(value, "action", context);
+	result.id = getString(value, "id");
+	result.enabled = getBoolean(value, "enabled", true);
+	result.mode = getString(value, "mode");
+	result.scope = getString(value, "scope");
+	result.action = getString(value, "action");
 	const Value * source = value.get("source");
 	const Value * target = value.get("target");
-	if(source == nullptr || target == nullptr)
-		fail(context, "source and target are required.");
-	result.source = parseMappingSource(*source);
+	if(target == nullptr)
+		fail(context, "target is required.");
+	if(source != nullptr)
+		result.source = parseMappingSource(*source);
+	if(const Value * sources = value.get("sources"))
+	{
+		for(const Value & item : requireArray(*sources, context + ".sources").arr())
+			result.sources.push_back(parseMappingSource(item));
+	}
+	if(result.mode.empty() && result.action.empty())
+		fail(context, "either action or mode is required.");
+	result.generic =
+		value.get("mode") != nullptr
+		|| value.get("scope") != nullptr
+		|| value.get("sources") != nullptr
+		|| value.get("operations") != nullptr;
+	if(result.sources.empty() && source != nullptr)
+		result.sources.push_back(result.source);
 	result.target = parseMappingTarget(*target);
 	if(const Value * scales = value.get("scales"))
 		result.scales = parseScales(*scales, context + ".scales");
+	if(const Value * operations = value.get("operations"))
+	{
+		for(const Value & operation :
+			requireArray(*operations, context + ".operations").arr())
+		{
+			result.operations.push_back(
+				parseMappingOperation(operation, result.operations.size())
+			);
+		}
+	}
+	if(const Value * metadata = value.get("metadata"))
+	{
+		result.metadataJson = discord::json::stringify(
+			requireObject(*metadata, context + ".metadata")
+		);
+	}
 	if(const Value * processing = value.get("processing"))
 	{
 		ensureAllowedKeys(
@@ -504,7 +656,11 @@ HighResMvp::ManifestMapping parseMapping(const Value & value, size_t index)
 			}
 		}
 		if(const Value * metadata = processing->get("metadata"))
-			requireObject(*metadata, context + ".processing.metadata");
+		{
+			result.metadataJson = discord::json::stringify(
+				requireObject(*metadata, context + ".processing.metadata")
+			);
+		}
 	}
 	return result;
 }
@@ -855,6 +1011,7 @@ void validateManifest(const GenerationJob & manifest)
 		"png",
 		"zip",
 		"lod",
+		"mapping",
 	};
 	for(const std::string & capability : manifest.requiredCapabilities)
 	{
@@ -921,20 +1078,189 @@ void validateManifest(const GenerationJob & manifest)
 		"replaceFrame",
 		"createFrame",
 		"composeFrame",
-		"alias",
+	};
+	static const std::set<std::string> modes{
+		"replace",
+		"create",
+		"compose",
+	};
+	static const std::set<std::string> scopes{
+		"resource",
+		"frame",
+	};
+	static const std::set<std::string> operationTypes{
+		"crop",
+		"resize",
+		"fit",
+		"trim",
+		"flip",
+		"key",
+		"cutout",
+		"contour",
+		"mask",
+		"composite",
+		"canvas",
 	};
 	for(const ManifestMapping & mapping : manifest.mappings)
 	{
+		if(mapping.generic)
+		{
+			if(!modes.contains(mapping.mode))
+				fail("mapping.mode", "unknown value '" + mapping.mode + "'.");
+			if(!scopes.contains(mapping.scope))
+				fail("mapping.scope", "unknown value '" + mapping.scope + "'.");
+			if(mapping.sources.empty())
+				fail("mapping.sources", "at least one source is required.");
+			if((mapping.mode == "replace" || mapping.mode == "create")
+				&& mapping.sources.size() != 1)
+				fail(
+					"mapping.sources",
+					mapping.mode + " requires exactly one source."
+				);
+			if(mapping.mode == "compose" && mapping.sources.size() < 2)
+				fail("mapping.sources", "compose requires at least two sources.");
+			if(mapping.mode == "create"
+				&& (mapping.scope != "frame"
+					|| !mapping.target.groupIndex
+					|| !mapping.target.frameIndex))
+				fail("mapping.target", "create requires a target frame.");
+			if(mapping.scope == "frame"
+				&& (!mapping.target.groupIndex || !mapping.target.frameIndex))
+				fail("mapping.target", "frame scope requires a target group and frame.");
+			if(!mapping.target.kind.empty()
+				&& mapping.target.kind != "image"
+				&& mapping.target.kind != "animation")
+				fail("mapping.target.kind", "kind must be image or animation.");
+
+			std::set<std::string> roles;
+			for(const ManifestMappingSource & source : mapping.sources)
+			{
+				const auto category = filesByCategory.find(source.category);
+				if(category == filesByCategory.end())
+				{
+					fail(
+						"mapping.sources.category",
+						"unknown category '" + source.category + "'."
+					);
+				}
+				if(!category->second.contains(source.file))
+					fail(
+						"mapping.sources.file",
+						"unknown file '" + source.file + "'."
+					);
+				if(source.role.empty())
+					fail("mapping.sources.role", "role must not be empty.");
+				if(source.groupIndex.has_value() != source.frameIndex.has_value())
+					fail(
+						"mapping.sources",
+						"groupIndex and frameIndex must be specified together."
+					);
+				if(!roles.insert(source.role).second)
+					fail("mapping.sources.role", "source roles must be unique.");
+			}
+			if(mapping.target.groupIndex.has_value()
+				!= mapping.target.frameIndex.has_value())
+				fail(
+					"mapping.target",
+					"groupIndex and frameIndex must be specified together."
+				);
+
+			for(const ManifestMappingOperation & operation : mapping.operations)
+			{
+				if(!operationTypes.contains(operation.type))
+					fail(
+						"mapping.operations.type",
+						"unknown operation '" + operation.type + "'."
+					);
+				if((operation.type == "crop"
+						|| operation.type == "resize"
+						|| operation.type == "fit"
+						|| operation.type == "canvas")
+					&& (operation.width <= 0 || operation.height <= 0))
+				{
+					fail(
+						"mapping.operations",
+						operation.type + " requires positive width and height."
+					);
+				}
+				if(operation.type == "crop"
+					&& (operation.x < 0 || operation.y < 0))
+				{
+					fail(
+						"mapping.operations",
+						"crop requires non-negative x and y."
+					);
+				}
+				if(operation.type == "fit"
+					&& operation.fit != "contain"
+					&& operation.fit != "cover"
+					&& operation.fit != "stretch")
+					fail("mapping.operations.fit", "fit must be contain, cover, or stretch.");
+				if(!operation.anchor.empty()
+					&& operation.anchor != "center"
+					&& operation.anchor != "bottom-center"
+					&& operation.anchor != "top-center"
+					&& operation.anchor != "center-left"
+					&& operation.anchor != "center-right")
+				{
+					fail(
+						"mapping.operations.anchor",
+						"unsupported composite anchor '" + operation.anchor + "'."
+					);
+				}
+				if(operation.type == "mask" && operation.guide.empty())
+					fail("mapping.operations.guide", "mask requires a guide layer.");
+				if(operation.type == "contour")
+				{
+					if(operation.sourceWidth <= 0 || operation.sourceHeight <= 0)
+						fail(
+							"mapping.operations",
+							"contour requires positive sourceWidth and sourceHeight."
+						);
+					bool hasInclude = false;
+					for(const ManifestMappingContour & contour : operation.contours)
+					{
+						if(contour.points.size() < 3)
+							fail(
+								"mapping.operations.contours",
+								"each contour requires at least three points."
+							);
+						hasInclude = hasInclude || contour.include;
+					}
+					if(!hasInclude)
+						fail(
+							"mapping.operations.contours",
+							"contour requires at least one include path."
+						);
+				}
+				if(!operation.input.empty()
+					&& !roles.contains(operation.input))
+				{
+					fail(
+						"mapping.operations.input",
+						"unknown input layer '" + operation.input + "'."
+					);
+				}
+				if(!operation.guide.empty()
+					&& !roles.contains(operation.guide))
+				{
+					fail(
+						"mapping.operations.guide",
+						"unknown guide layer '" + operation.guide + "'."
+					);
+				}
+			}
+			continue;
+		}
+
 		if(!actions.contains(mapping.action))
 			fail("mapping.action", "unknown value '" + mapping.action + "'.");
 		const auto category = filesByCategory.find(mapping.source.category);
 		if(category == filesByCategory.end())
-		{
 			fail(
 				"mapping.source.category",
 				"unknown category '" + mapping.source.category + "'."
 			);
-		}
 		if(!category->second.contains(mapping.source.file))
 			fail("mapping.source.file", "unknown file '" + mapping.source.file + "'.");
 		if(mapping.action == "replaceFrame"
