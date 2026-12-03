@@ -10,6 +10,7 @@
 #include "ControlPipeWorker.h"
 
 #include "ControlProtocol.h"
+#include "ImageCodec.h"
 #include "ManifestCodec.h"
 #include "PathUtils.h"
 #include "WorkerProtocol.h"
@@ -18,10 +19,18 @@
 
 #include <windows.h>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <exception>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
 #include <iostream>
+#include <mutex>
+#include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 
@@ -52,16 +61,161 @@ private:
 	HANDLE value;
 };
 
+struct GpuStatus
+{
+	int memoryUsedMb = -1;
+	int memoryTotalMb = -1;
+	int utilizationPercent = -1;
+	int memoryUtilizationPercent = -1;
+};
+
+struct GpuStatistics
+{
+	GpuStatus latest;
+	size_t samples = 0;
+	size_t utilizationSamples = 0;
+	size_t memoryUtilizationSamples = 0;
+	double utilizationSum = 0.0;
+	double memoryUtilizationSum = 0.0;
+	int utilizationMax = -1;
+	int memoryUtilizationMax = -1;
+	int memoryUsedMaxMb = -1;
+};
+
+GpuStatus queryNvidiaGpuStatus()
+{
+	SECURITY_ATTRIBUTES securityAttributes{};
+	securityAttributes.nLength = sizeof(securityAttributes);
+	securityAttributes.bInheritHandle = TRUE;
+
+	HANDLE readPipe = INVALID_HANDLE_VALUE;
+	HANDLE writePipe = INVALID_HANDLE_VALUE;
+	if(!CreatePipe(&readPipe, &writePipe, &securityAttributes, 0))
+		return {};
+	PipeHandle readHandle(readPipe);
+	SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0);
+
+	STARTUPINFOW startupInfo{};
+	startupInfo.cb = sizeof(startupInfo);
+	startupInfo.dwFlags = STARTF_USESTDHANDLES;
+	startupInfo.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+	startupInfo.hStdOutput = writePipe;
+	startupInfo.hStdError = writePipe;
+	PROCESS_INFORMATION processInfo{};
+	std::wstring commandLine =
+		L"nvidia-smi.exe --query-gpu=memory.used,memory.total,utilization.gpu,utilization.memory "
+		L"--format=csv,noheader,nounits";
+	if(!CreateProcessW(
+		nullptr,
+		commandLine.data(),
+		nullptr,
+		nullptr,
+		TRUE,
+		CREATE_NO_WINDOW,
+		nullptr,
+		nullptr,
+		&startupInfo,
+		&processInfo))
+	{
+		CloseHandle(writePipe);
+		return {};
+	}
+	PipeHandle processHandle(processInfo.hProcess);
+	PipeHandle threadHandle(processInfo.hThread);
+	CloseHandle(writePipe);
+
+	std::string output;
+	std::array<char, 4096> buffer{};
+	DWORD bytesRead = 0;
+	while(ReadFile(
+		readPipe,
+		buffer.data(),
+		static_cast<DWORD>(buffer.size()),
+		&bytesRead,
+		nullptr
+	) && bytesRead > 0)
+	{
+		output.append(buffer.data(), bytesRead);
+	}
+	WaitForSingleObject(processInfo.hProcess, INFINITE);
+
+	std::istringstream lines(output);
+	std::string line;
+	while(std::getline(lines, line))
+	{
+		if(line.empty())
+			continue;
+		for(char & character : line)
+		{
+			if(character == ',')
+				character = ' ';
+		}
+		std::istringstream values(line);
+		GpuStatus status;
+		if(values >> status.memoryUsedMb
+			>> status.memoryTotalMb
+			>> status.utilizationPercent
+			>> status.memoryUtilizationPercent)
+		{
+			return status;
+		}
+	}
+	return {};
+}
+
 class PipeEventSink final : public HighResMvp::GenerationEventSink
 {
 public:
 	PipeEventSink(
 		HANDLE pipe,
-		HighResPipeline::CancellationToken & cancellation
+		HighResPipeline::CancellationToken & cancellation,
+		const HighResMvp::GenerationJob & job,
+		std::filesystem::path logPath,
+		std::filesystem::path csvPath
 	)
 		: pipe(pipe)
 		, cancellation(cancellation)
-	{}
+		, logPath(std::move(logPath))
+		, csvPath(std::move(csvPath))
+		, manifestBaseDirectory(job.baseDirectory)
+		, outputDirectory(
+			HighResMvp::resolveManifestPath(job, job.output.directory)
+		)
+		, started(std::chrono::steady_clock::now())
+	{
+		ensureDirectory(logPath);
+		ensureDirectory(csvPath);
+		appendLog("BEGIN core-run");
+		size_t files = 0;
+		for(const HighResMvp::ManifestCategory & category : job.categories)
+			files += category.files.size();
+		std::string scales;
+		for(const int scale : job.generation.scales)
+		{
+			if(!scales.empty())
+				scales += ',';
+			scales += 'x' + std::to_string(scale);
+		}
+		appendLog(
+			"  JOB id=" + job.jobId
+			+ " categories=" + std::to_string(job.categories.size())
+			+ " files=" + std::to_string(files)
+			+ " mappings=" + std::to_string(job.mappings.size())
+		);
+		appendLog(
+			"  OUTPUT "
+			+ outputDirectory.generic_string()
+		);
+		appendLog("  SETTINGS scales=" + scales);
+		appendLog("  CSV " + this->csvPath.generic_string());
+		appendCsvHeader();
+		startGpuMonitor();
+	}
+
+	~PipeEventSink()
+	{
+		stopGpuMonitor();
+	}
 
 	void report(const HighResMvp::GenerationEvent & event) override
 	{
@@ -73,16 +227,522 @@ public:
 		{
 			cancellation.cancel();
 		}
+		writeEvent(event);
+	}
+
+	void finish(const HighResMvp::GenerationRunSummary & summary)
+	{
+		if(finished)
+			return;
+		finished = true;
+		if(gpuStatisticsSnapshot().samples == 0)
+			sampleGpuOnce();
+		stopGpuMonitor();
+		const int64_t durationMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::steady_clock::now() - started
+		).count();
+		appendPipelineUtilization(true);
+		appendLog(
+			"SUMMARY status="
+			+ std::string(
+				summary.cancelled
+					? "canceled"
+					: summary.exitCode == 0 ? "complete" : "failed"
+			)
+			+ " generated=" + std::to_string(summary.generated)
+			+ " skipped=" + std::to_string(summary.skipped)
+			+ " failed=" + std::to_string(summary.failed)
+			+ " duration_ms=" + std::to_string(durationMs)
+			+ " output_bytes=" + std::to_string(outputBytes)
+			+ " csv=" + csvPath.generic_string()
+		);
 	}
 
 private:
+	void startGpuMonitor()
+	{
+		gpuMonitor = std::jthread([this](std::stop_token stopToken)
+		{
+			while(!stopToken.stop_requested())
+			{
+				sampleGpuOnce();
+				for(int tick = 0; tick < 5 && !stopToken.stop_requested(); ++tick)
+					std::this_thread::sleep_for(std::chrono::milliseconds(100));
+			}
+		});
+	}
+
+	void stopGpuMonitor()
+	{
+		if(gpuMonitor.joinable())
+		{
+			gpuMonitor.request_stop();
+			gpuMonitor.join();
+		}
+	}
+
+	void sampleGpuOnce()
+	{
+		const GpuStatus status = queryNvidiaGpuStatus();
+		if(status.memoryUsedMb < 0
+			&& status.utilizationPercent < 0
+			&& status.memoryUtilizationPercent < 0)
+		{
+			return;
+		}
+
+		std::lock_guard lock(gpuMutex);
+		gpuStatistics.latest = status;
+		++gpuStatistics.samples;
+		if(status.memoryUsedMb >= 0)
+		{
+			gpuStatistics.memoryUsedMaxMb = std::max(
+				gpuStatistics.memoryUsedMaxMb,
+				status.memoryUsedMb
+			);
+		}
+		if(status.utilizationPercent >= 0)
+		{
+			gpuStatistics.utilizationSum += status.utilizationPercent;
+			gpuStatistics.utilizationMax = std::max(
+				gpuStatistics.utilizationMax,
+				status.utilizationPercent
+			);
+			++gpuStatistics.utilizationSamples;
+		}
+		if(status.memoryUtilizationPercent >= 0)
+		{
+			gpuStatistics.memoryUtilizationSum += status.memoryUtilizationPercent;
+			gpuStatistics.memoryUtilizationMax = std::max(
+				gpuStatistics.memoryUtilizationMax,
+				status.memoryUtilizationPercent
+			);
+			++gpuStatistics.memoryUtilizationSamples;
+		}
+	}
+
+	GpuStatistics gpuStatisticsSnapshot()
+	{
+		std::lock_guard lock(gpuMutex);
+		return gpuStatistics;
+	}
+
+	static std::string timestamp()
+	{
+		const auto now = std::chrono::system_clock::now();
+		const std::time_t time = std::chrono::system_clock::to_time_t(now);
+		std::tm local{};
+		localtime_s(&local, &time);
+		const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
+			now.time_since_epoch()
+		).count() % 1000;
+		std::ostringstream result;
+		result << std::put_time(&local, "%Y-%m-%dT%H:%M:%S")
+			<< '.' << std::setw(3) << std::setfill('0') << milliseconds;
+		return result.str();
+	}
+
+	static void ensureDirectory(const std::filesystem::path & path)
+	{
+		if(!path.empty())
+			std::filesystem::create_directories(path.parent_path());
+	}
+
+	static std::string csvField(std::string value)
+	{
+		size_t position = 0;
+		while((position = value.find('"', position)) != std::string::npos)
+		{
+			value.insert(position, 1, '"');
+			position += 2;
+		}
+		return '"' + value + '"';
+	}
+
+	static std::string relativeOutputPath(const std::filesystem::path & path)
+	{
+		const std::string value = path.generic_string();
+		const size_t marker = value.find("/category-");
+		if(marker == std::string::npos)
+			return value;
+		const size_t separator = value.find('/', marker + 10);
+		return separator == std::string::npos ? value : value.substr(separator + 1);
+	}
+
+	static std::string relativeCsvPath(
+		const std::filesystem::path & path,
+		const std::filesystem::path & base
+	)
+	{
+		if(path.empty())
+			return {};
+		if(base.empty() || !path.is_absolute())
+			return path.lexically_normal().generic_string();
+
+		std::error_code error;
+		const std::filesystem::path relative =
+			std::filesystem::relative(path, base, error);
+		if(error || relative.empty())
+			return path.lexically_normal().generic_string();
+		return relative.lexically_normal().generic_string();
+	}
+
+	void appendLog(const std::string & message)
+	{
+		if(logPath.empty())
+			return;
+		std::lock_guard lock(mutex);
+		std::ofstream log(logPath, std::ios::binary | std::ios::app);
+		if(!log)
+			return;
+		log << timestamp() << ' ' << message << '\n';
+	}
+
+	void appendCsvHeader()
+	{
+		if(csvPath.empty())
+			return;
+		std::error_code error;
+		if(std::filesystem::exists(csvPath, error)
+			&& std::filesystem::file_size(csvPath, error) > 0)
+		{
+			return;
+		}
+		std::lock_guard lock(mutex);
+		std::ofstream csv(csvPath, std::ios::binary | std::ios::app);
+		if(!csv)
+			return;
+		csv << "no,timestamp,category,path,entry,resource,type,frame_group,frame_index,content_hash,width,height,scale,status,"
+			   "source_bytes,output,output_bytes,source_read_us,decode_us,prepare_us,upscale_us,"
+			   "reconstruct_us,postprocess_us,downscale_us,encode_us,commit_us,total_us\n";
+	}
+
+	void appendCsvRow(
+		const HighResMvp::GenerationEvent & event,
+		const std::string & status
+	)
+	{
+		if(csvPath.empty())
+			return;
+		uint32_t outputWidth = 0;
+		uint32_t outputHeight = 0;
+		std::string imageError;
+		const bool hasSize = event.scale > 0
+			&& HighResMvp::imageInfo(
+				HighResMvp::pathFromUtf8(event.outputPath),
+				outputWidth,
+				outputHeight,
+				imageError
+			);
+		const uint32_t sourceWidth = hasSize
+			? std::max<uint32_t>(1, outputWidth / static_cast<uint32_t>(event.scale))
+			: 0;
+		const uint32_t sourceHeight = hasSize
+			? std::max<uint32_t>(1, outputHeight / static_cast<uint32_t>(event.scale))
+			: 0;
+		const std::string assetId = event.assetId.substr(0, event.assetId.find(' '));
+		std::string frameGroup;
+		std::string frameIndex;
+		const size_t groupMarker = event.assetId.find(" group ");
+		if(groupMarker != std::string::npos)
+		{
+			const size_t begin = groupMarker + 7;
+			size_t end = event.assetId.find(' ', begin);
+			if(end == std::string::npos)
+				end = event.assetId.size();
+			frameGroup = event.assetId.substr(begin, end - begin);
+		}
+		const size_t frameMarker = event.assetId.find(" frame ");
+		if(frameMarker != std::string::npos)
+		{
+			const size_t begin = frameMarker + 7;
+			size_t end = event.assetId.find(' ', begin);
+			if(end == std::string::npos)
+				end = event.assetId.size();
+			frameIndex = event.assetId.substr(begin, end - begin);
+		}
+		const int64_t totalUs = event.durationMs >= 0
+			? event.durationMs * 1000
+			: -1;
+		const std::filesystem::path sourceLocation =
+			HighResMvp::pathFromUtf8(event.sourceArchive);
+		const std::string path = relativeCsvPath(
+			sourceLocation,
+			event.resourceType == "zip" ? outputDirectory : manifestBaseDirectory
+		);
+		const std::vector<std::string> values{
+			std::to_string(++csvRowNumber),
+			timestamp(),
+			event.category,
+			path,
+			event.sourceEntry,
+			event.resourcePath.empty() ? assetId : event.resourcePath,
+			event.resourceType.empty() ? "image" : event.resourceType,
+			frameGroup,
+			frameIndex,
+			event.contentHash,
+			std::to_string(sourceWidth),
+			std::to_string(sourceHeight),
+			std::to_string(event.scale),
+			status,
+			std::to_string(event.sourceBytes),
+			relativeCsvPath(
+				HighResMvp::pathFromUtf8(event.outputPath),
+				outputDirectory
+			),
+			std::to_string(event.outputBytes),
+			std::to_string(event.sourceReadUs),
+			std::to_string(event.decodeUs),
+			std::to_string(event.prepareUs),
+			std::to_string(event.upscaleUs),
+			std::to_string(event.reconstructUs),
+			std::to_string(event.postprocessUs),
+			std::to_string(event.downscaleUs),
+			std::to_string(event.encodeUs),
+			std::to_string(event.commitUs),
+			std::to_string(totalUs),
+		};
+		std::string row;
+		for(const std::string & value : values)
+			row += csvField(value) + ',';
+		if(!row.empty())
+			row.back() = '\n';
+
+		std::lock_guard lock(mutex);
+		std::ofstream csv(csvPath, std::ios::binary | std::ios::app);
+		if(csv)
+			csv << row;
+	}
+
+	void recordPipelineUtilization(const HighResMvp::GenerationEvent & event)
+	{
+		if(event.durationMs < 0)
+			return;
+
+		const auto eventFinished = std::chrono::steady_clock::now();
+		++pipelineTaskCount;
+		pipelineTaskTotalUs += event.durationMs * 1000;
+
+		std::array<int64_t, 8> stageDurations{};
+		stageDurations[0] = std::max<int64_t>(0, event.sourceReadUs)
+			+ std::max<int64_t>(0, event.decodeUs);
+		stageDurations[1] = std::max<int64_t>(0, event.prepareUs);
+		stageDurations[2] = std::max<int64_t>(0, event.upscaleUs);
+		stageDurations[3] = std::max<int64_t>(0, event.reconstructUs);
+		stageDurations[4] = std::max<int64_t>(0, event.postprocessUs);
+		stageDurations[5] = std::max<int64_t>(0, event.downscaleUs);
+		stageDurations[6] = std::max<int64_t>(0, event.encodeUs);
+		stageDurations[7] = std::max<int64_t>(0, event.commitUs);
+
+		int64_t suffixUs = 0;
+		for(size_t index = stageDurations.size(); index > 0; --index)
+		{
+			const size_t stageIndex = index - 1;
+			const int64_t durationUs = stageDurations[stageIndex];
+			if(durationUs <= 0)
+				continue;
+
+			const auto stageFinished =
+				eventFinished - std::chrono::microseconds(suffixUs);
+			const auto stageStarted =
+				stageFinished - std::chrono::microseconds(durationUs);
+			pipelineStageBusyUs[stageIndex] += durationUs;
+			if(!pipelineStageFirstStart[stageIndex])
+				pipelineStageFirstStart[stageIndex] = stageStarted;
+			pipelineStageLastEnd[stageIndex] = stageFinished;
+			suffixUs += durationUs;
+		}
+
+		if(pipelineTaskCount % 100 == 0)
+			appendPipelineUtilization();
+	}
+
+	void appendPipelineUtilization(bool final = false)
+	{
+		static constexpr std::array<const char *, 8> stageNames{
+			"decode",
+			"prepare",
+			"upscale",
+			"reconstruct",
+			"postprocess",
+			"downscale",
+			"encode",
+			"commit",
+		};
+
+		std::ostringstream line;
+		line
+			<< "PIPELINE utilization tasks=" << pipelineTaskCount
+			<< " window_ms="
+			<< std::chrono::duration_cast<std::chrono::milliseconds>(
+				std::chrono::steady_clock::now() - started
+			).count()
+			<< " task_sum_ms=" << pipelineTaskTotalUs / 1000;
+		if(final)
+			line << " final=1";
+		const GpuStatistics gpu = gpuStatisticsSnapshot();
+		if(gpu.latest.memoryUsedMb >= 0 && gpu.latest.memoryTotalMb > 0)
+		{
+			line
+				<< " gpu_vram_used_mb=" << gpu.latest.memoryUsedMb
+				<< " gpu_vram_total_mb=" << gpu.latest.memoryTotalMb
+				<< " gpu_vram_used=" << std::fixed << std::setprecision(1)
+				<< 100.0 * static_cast<double>(gpu.latest.memoryUsedMb)
+					/ static_cast<double>(gpu.latest.memoryTotalMb)
+				<< '%'
+				<< " gpu_vram_used_max="
+				<< 100.0 * static_cast<double>(gpu.memoryUsedMaxMb)
+					/ static_cast<double>(gpu.latest.memoryTotalMb)
+				<< '%';
+		}
+		else
+		{
+			line << " gpu_vram_used=unavailable";
+		}
+		if(gpu.latest.utilizationPercent >= 0)
+			line << " gpu_utilization=" << gpu.latest.utilizationPercent << '%';
+		if(gpu.samples > 0)
+		{
+			line << " gpu_samples=" << gpu.samples;
+			if(gpu.utilizationSamples > 0)
+			{
+				line
+					<< " gpu_utilization_avg=" << std::fixed << std::setprecision(1)
+					<< gpu.utilizationSum
+						/ static_cast<double>(gpu.utilizationSamples)
+					<< '%'
+					<< " gpu_utilization_max=" << gpu.utilizationMax << '%';
+			}
+			if(gpu.latest.memoryUtilizationPercent >= 0)
+			{
+				line
+					<< " gpu_memory_utilization="
+					<< gpu.latest.memoryUtilizationPercent << '%';
+			}
+			if(gpu.memoryUtilizationSamples > 0)
+			{
+				line
+					<< " gpu_memory_utilization_avg="
+					<< std::fixed << std::setprecision(1)
+					<< gpu.memoryUtilizationSum
+						/ static_cast<double>(gpu.memoryUtilizationSamples)
+					<< '%'
+					<< " gpu_memory_utilization_max="
+					<< gpu.memoryUtilizationMax << '%';
+			}
+		}
+		const auto append = [&line, this](const char * name, size_t index)
+		{
+			const int64_t busyUs = pipelineStageBusyUs[index];
+			const int64_t spanUs =
+				pipelineStageFirstStart[index] && pipelineStageLastEnd[index]
+				? std::max<int64_t>(
+					1,
+					std::chrono::duration_cast<std::chrono::microseconds>(
+						*pipelineStageLastEnd[index]
+							- *pipelineStageFirstStart[index]
+					).count()
+				)
+				: 0;
+			const double percent = spanUs > 0
+				? 100.0 * static_cast<double>(busyUs)
+					/ static_cast<double>(spanUs)
+				: 0.0;
+			line
+				<< ' ' << name << "_busy_ms=" << busyUs / 1000
+				<< ' ' << name << "_span_ms=" << spanUs / 1000
+				<< ' ' << name << '=' << std::fixed << std::setprecision(1)
+				<< percent << '%';
+		};
+		for(size_t index = 0; index < stageNames.size(); ++index)
+			append(stageNames[index], index);
+		appendLog(line.str());
+	}
+
+	void writeEvent(const HighResMvp::GenerationEvent & event)
+	{
+		switch(event.kind)
+		{
+		case HighResMvp::GenerationEventKind::RESOURCE_GENERATED:
+			outputBytes += event.outputBytes >= 0 ? event.outputBytes : 0;
+			appendCsvRow(event, "generated");
+			recordPipelineUtilization(event);
+			break;
+		case HighResMvp::GenerationEventKind::SKIPPED:
+			outputBytes += event.outputBytes >= 0 ? event.outputBytes : 0;
+			appendCsvRow(event, "reused");
+			break;
+		case HighResMvp::GenerationEventKind::PACK_GENERATED:
+			outputBytes += event.outputBytes >= 0 ? event.outputBytes : 0;
+			appendCsvRow(event, "generated");
+			appendLog(
+				"TASK status=generated type=zip category=" + event.category
+				+ " duration_ms=" + std::to_string(event.durationMs)
+				+ " output_bytes=" + std::to_string(event.outputBytes)
+				+ " output=" + relativeOutputPath(
+					HighResMvp::pathFromUtf8(event.outputPath)
+				)
+			);
+			break;
+		case HighResMvp::GenerationEventKind::PROGRESS:
+			if(event.stage == "Run"
+				&& event.total > 0
+				&& (event.completed >= event.total
+					|| event.completed >= lastLoggedCompleted + 50))
+			{
+				lastLoggedCompleted = event.completed;
+				appendLog(
+					"PROGRESS completed=" + std::to_string(event.completed)
+					+ "/" + std::to_string(event.total)
+					+ " asset=" + event.assetId
+				);
+			}
+			break;
+		case HighResMvp::GenerationEventKind::WARNING:
+			appendLog("WARNING stage=" + event.stage + " asset=" + event.assetId + " " + event.message);
+			break;
+		case HighResMvp::GenerationEventKind::ERROR_MESSAGE:
+			appendLog("ERROR stage=" + event.stage + " asset=" + event.assetId + " " + event.message);
+			break;
+		case HighResMvp::GenerationEventKind::LOG:
+			appendLog(event.message);
+			break;
+		}
+	}
+
 	HANDLE pipe;
 	HighResPipeline::CancellationToken & cancellation;
+	std::filesystem::path logPath;
+	std::filesystem::path csvPath;
+	std::filesystem::path manifestBaseDirectory;
+	std::filesystem::path outputDirectory;
+	std::chrono::steady_clock::time_point started;
+	std::mutex mutex;
+	size_t csvRowNumber = 0;
+	size_t lastLoggedCompleted = 0;
+	size_t pipelineTaskCount = 0;
+	std::array<int64_t, 8> pipelineStageBusyUs{};
+	std::array<
+		std::optional<std::chrono::steady_clock::time_point>,
+		8
+	> pipelineStageFirstStart;
+	std::array<
+		std::optional<std::chrono::steady_clock::time_point>,
+		8
+	> pipelineStageLastEnd;
+	int64_t pipelineTaskTotalUs = 0;
+	int64_t outputBytes = 0;
+	bool finished = false;
+	std::mutex gpuMutex;
+	GpuStatistics gpuStatistics;
+	std::jthread gpuMonitor;
 };
 
 bool readSubmit(
 	HANDLE pipe,
 	HighResMvp::GenerationJob & job,
+	std::filesystem::path & logPath,
+	std::filesystem::path & csvPath,
 	std::string & error
 )
 {
@@ -115,6 +775,15 @@ bool readSubmit(
 		base / L".control-pipe-job.json"
 	);
 	job.baseDirectory = base;
+	const auto readOptionalPath = [&root](const char * key) -> std::filesystem::path
+	{
+		const discord::json::Value * value = root.get(key);
+		if(value == nullptr || !value->is_string() || value->str().empty())
+			return {};
+		return HighResMvp::pathFromUtf8(value->str());
+	};
+	logPath = readOptionalPath("logPath");
+	csvPath = readOptionalPath("csvPath");
 	return true;
 }
 
@@ -219,6 +888,8 @@ int runControlPipeWorker(
 	}
 
 	GenerationJob job;
+	std::filesystem::path logPath;
+	std::filesystem::path csvPath;
 	std::string error;
 	if(!HighResMvp::writeControlMessage(
 		pipe.get(),
@@ -233,7 +904,7 @@ int runControlPipeWorker(
 		std::cerr << error << '\n';
 		return 1;
 	}
-	if(!readSubmit(pipe.get(), job, error))
+	if(!readSubmit(pipe.get(), job, logPath, csvPath, error))
 	{
 		std::cerr << error << '\n';
 		return 1;
@@ -246,7 +917,13 @@ int runControlPipeWorker(
 		readControlMessages(pipe.get(), cancellation, finished);
 	});
 
-	PipeEventSink events(pipe.get(), cancellation);
+	PipeEventSink events(
+		pipe.get(),
+		cancellation,
+		job,
+		std::move(logPath),
+		std::move(csvPath)
+	);
 	LocalGenerationService service;
 	const GenerationRunSummary result = service.run(
 		job,
@@ -254,6 +931,7 @@ int runControlPipeWorker(
 		events,
 		cancellation
 	);
+	events.finish(result);
 
 	finished.store(true, std::memory_order_release);
 	reader.join();

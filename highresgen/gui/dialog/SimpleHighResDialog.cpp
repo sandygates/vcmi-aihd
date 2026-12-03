@@ -244,7 +244,7 @@ SimpleHighResDialog::SimpleHighResDialog(QWidget * parent)
 	, cancelButton(new QPushButton(tr("Cancel"), this))
 	, presetButtonGroup(new QButtonGroup(this))
 	, scaleButtonGroup(new QButtonGroup(this))
-	, backendPath(defaultBackendPath())
+	, realEsrganModelDirectory(defaultRealEsrganModelDirectory())
 {
 	setWindowTitle(tr("VCMI HD Graphics Generator"));
 	setMinimumSize(1000, 680);
@@ -376,6 +376,26 @@ SimpleHighResDialog::SimpleHighResDialog(QWidget * parent)
 
 	workerProcess->setExecutablePath(WorkerProcessController::discoverExecutable());
 	connect(workerProcess, &WorkerProcessController::progressUpdated, this, &SimpleHighResDialog::updateProgress);
+	connect(
+		workerProcess,
+		&WorkerProcessController::progressDetailsUpdated,
+		this,
+		[this](int completed, int total, qint64, double)
+		{
+			updateProgressDetails(completed, total);
+		}
+	);
+	connect(
+		workerProcess,
+		&WorkerProcessController::resourceProgressUpdated,
+		this,
+		[this](int completed, int total)
+		{
+			completedResources = std::max(0, completed);
+			totalResources = std::max(0, total);
+			setProgressText(progressBar->toolTip());
+		}
+	);
 	connect(workerProcess, &WorkerProcessController::generationFinished, this, &SimpleHighResDialog::generationFinished);
 	connect(workerProcess, &WorkerProcessController::generationFailed, this, &SimpleHighResDialog::generationFailed);
 	connect(workerProcess, &WorkerProcessController::generationCanceled, this, &SimpleHighResDialog::generationCanceled);
@@ -410,10 +430,16 @@ void SimpleHighResDialog::closeEvent(QCloseEvent * event)
 	QDialog::closeEvent(event);
 }
 
-QString SimpleHighResDialog::defaultBackendPath() const
+QString SimpleHighResDialog::defaultRealEsrganModelDirectory() const
 {
-	return QDir(QCoreApplication::applicationDirPath())
-		.filePath(QStringLiteral("highres/realesrgan/realesrgan-ncnn-vulkan.exe"));
+	const QString modelDirectory = QDir(QCoreApplication::applicationDirPath())
+		.filePath(QStringLiteral("highres/realesrgan/models"));
+	if(QFileInfo(QDir(modelDirectory).filePath(QStringLiteral("realesrgan-x4plus.param"))).isFile()
+		&& QFileInfo(QDir(modelDirectory).filePath(QStringLiteral("realesrgan-x4plus.bin"))).isFile())
+	{
+		return QDir::cleanPath(modelDirectory);
+	}
+	return {};
 }
 
 void SimpleHighResDialog::loadResources()
@@ -447,8 +473,8 @@ void SimpleHighResDialog::loadResources()
 	progressBar->setValue(0);
 	if(!resourcesReady)
 		setProgressText(tr("No supported graphics were found."));
-	else if(!QFileInfo(backendPath).isFile())
-		setProgressText(tr("The bundled Real-ESRGAN runtime was not found."));
+	else if(realEsrganModelDirectory.isEmpty())
+		setProgressText(tr("The bundled Real-ESRGAN models were not found."));
 	else if(!QFileInfo(workerProcess->executablePath()).isFile())
 		setProgressText(tr("The generator worker was not found."));
 	else
@@ -575,7 +601,7 @@ bool SimpleHighResDialog::startAllowed() const
 {
 	return resourcesReady
 		&& !resources.empty()
-		&& QFileInfo(backendPath).isFile()
+		&& !realEsrganModelDirectory.isEmpty()
 		&& QFileInfo(workerProcess->executablePath()).isFile()
 		&& !workerProcess->isRunning();
 }
@@ -597,7 +623,13 @@ void SimpleHighResDialog::setBusy(bool value)
 void SimpleHighResDialog::setProgressText(const QString & status)
 {
 	const QString normalized = status.simplified();
-	progressBar->setFormat(normalized.isEmpty() ? QStringLiteral("%p%") : normalized + QStringLiteral(" - %p%"));
+	progressBar->setFormat(
+		totalResources > 0
+			? tr("Resources %1/%2").arg(completedResources).arg(totalResources)
+			: totalTasks > 0
+			? QStringLiteral("%1/%2").arg(completedTasks).arg(totalTasks)
+			: normalized.isEmpty() ? QStringLiteral("%p%") : normalized + QStringLiteral(" - %p%")
+	);
 	progressBar->setToolTip(normalized);
 }
 
@@ -605,12 +637,12 @@ void SimpleHighResDialog::startGeneration()
 {
 	if(!startAllowed())
 	{
-		if(!QFileInfo(backendPath).isFile())
+		if(realEsrganModelDirectory.isEmpty())
 		{
 			QMessageBox::warning(
 				this,
-				tr("Real-ESRGAN not found"),
-				tr("The bundled Real-ESRGAN executable was not found at:\n%1").arg(backendPath)
+				tr("Real-ESRGAN models not found"),
+				tr("The bundled Real-ESRGAN model files were not found.")
 			);
 		}
 		else if(!QFileInfo(workerProcess->executablePath()).isFile())
@@ -631,7 +663,7 @@ void SimpleHighResDialog::startGeneration()
 
 	HighResModGenerator::Options options;
 	options.algorithm = HighResModGenerator::EAlgorithm::REALESRGAN;
-	options.backendPath = backendPath;
+	options.backendPath = realEsrganModelDirectory;
 	options.selectedResources = resources;
 	options.scales = {selectedScale};
 
@@ -644,6 +676,10 @@ void SimpleHighResDialog::startGeneration()
 
 	progressBar->setRange(0, 100);
 	progressBar->setValue(0);
+	completedTasks = 0;
+	totalTasks = 0;
+	completedResources = 0;
+	totalResources = 0;
 	setProgressText(tr("Starting Real-ESRGAN..."));
 	startButton->setText(tr("Generate Again"));
 	setBusy(true);
@@ -661,15 +697,50 @@ void SimpleHighResDialog::cancelGeneration()
 
 void SimpleHighResDialog::updateProgress(int percent, const QString & status)
 {
-	progressBar->setValue(std::clamp(percent, 0, 100));
+	if(totalTasks > 0)
+	{
+		progressBar->setRange(0, totalTasks);
+		progressBar->setValue(std::clamp(completedTasks, 0, totalTasks));
+	}
+	else
+	{
+		progressBar->setRange(0, 100);
+		progressBar->setValue(std::clamp(percent, 0, 100));
+	}
 	if(!status.isEmpty())
 		setProgressText(status);
+}
+
+void SimpleHighResDialog::updateProgressDetails(int completed, int total)
+{
+	completedTasks = std::max(0, completed);
+	totalTasks = std::max(0, total);
+	if(totalTasks > 0)
+	{
+		progressBar->setRange(0, totalTasks);
+		progressBar->setValue(std::clamp(completedTasks, 0, totalTasks));
+	}
+	setProgressText(progressBar->toolTip());
 }
 
 void SimpleHighResDialog::generationFinished(const QString & modId)
 {
 	setBusy(false);
-	progressBar->setValue(100);
+	if(totalTasks > 0)
+	{
+		completedTasks = totalTasks;
+		progressBar->setRange(0, totalTasks);
+		progressBar->setValue(totalTasks);
+	}
+	else
+	{
+		progressBar->setRange(0, 100);
+		progressBar->setValue(100);
+	}
+	if(totalResources > 0)
+	{
+		completedResources = totalResources;
+	}
 	setProgressText(tr("HD graphics generated."));
 	refreshPresetComparison();
 	QMessageBox::information(
@@ -684,6 +755,10 @@ void SimpleHighResDialog::generationFailed(const QString & message)
 	setBusy(false);
 	progressBar->setRange(0, 100);
 	progressBar->setValue(0);
+	completedTasks = 0;
+	totalTasks = 0;
+	completedResources = 0;
+	totalResources = 0;
 	setProgressText(tr("Generation failed."));
 	QMessageBox::critical(this, tr("Generation failed"), message);
 }
@@ -693,5 +768,9 @@ void SimpleHighResDialog::generationCanceled()
 	setBusy(false);
 	progressBar->setRange(0, 100);
 	progressBar->setValue(0);
+	completedTasks = 0;
+	totalTasks = 0;
+	completedResources = 0;
+	totalResources = 0;
 	setProgressText(tr("Generation canceled."));
 }

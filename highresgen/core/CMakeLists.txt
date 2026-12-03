@@ -41,6 +41,24 @@ target_link_libraries(vcmiHighResImageCore
 		Qt${QT_VERSION_MAJOR}::Gui
 )
 
+add_library(vcmiHighResRealEsrganInference STATIC
+	"${CMAKE_CURRENT_SOURCE_DIR}/generation/inference/RealESRGANUpscaler.cpp"
+)
+target_include_directories(vcmiHighResRealEsrganInference
+	PUBLIC
+		"${CMAKE_CURRENT_SOURCE_DIR}"
+		${VCMI_HIGH_RES_QT_INCLUDE_DIRS}
+	PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}/ncnn/src"
+)
+target_link_libraries(vcmiHighResRealEsrganInference
+	PUBLIC
+		Qt${QT_VERSION_MAJOR}::Core
+		Qt${QT_VERSION_MAJOR}::Gui
+	PRIVATE
+		ncnn
+)
+
 # Generation owns inference and generator orchestration.
 set(VCMI_HIGH_RES_GENERATION_SOURCES
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/animation/HighResAnimationCatalog.cpp"
@@ -60,7 +78,6 @@ set(VCMI_HIGH_RES_GENERATION_SOURCES
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/estimation/HighResEstimationSamples.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/estimation/HighResEstimationTypes.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/inference/GFPGANFaceRestorer.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/inference/RealESRGANUpscaler.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationState.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationRuntimeState.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationTypes.h"
@@ -114,6 +131,7 @@ target_include_directories(vcmiHighResGeneration
 target_link_libraries(vcmiHighResGeneration
 	PUBLIC
 		vcmiHighResImageCore
+		vcmiHighResRealEsrganInference
 		vcmi
 		Qt${QT_VERSION_MAJOR}::Core
 		Qt${QT_VERSION_MAJOR}::Gui

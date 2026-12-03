@@ -186,51 +186,34 @@ void HighResMappingModel::saveSelection() const
 	settings.setValue(QStringLiteral("selectedMappings"), selected);
 }
 
-std::vector<HighResMappingDefinition> HighResMappingModel::selectedMappings() const
+std::vector<HighResMappingDefinition>
+HighResMappingModel::selectedMappingsForResources(
+	const std::vector<ResourcePath> & resources
+) const
 {
+	const std::set<ResourcePath> selectedResources(
+		resources.begin(),
+		resources.end()
+	);
 	std::vector<HighResMappingDefinition> result;
 	for(const HighResMappingGroup & group : mappingGroups)
 	{
 		if(!group.selectable || !group.selected)
 			continue;
-		result.insert(result.end(), group.mappings.begin(), group.mappings.end());
-	}
-	return result;
-}
-
-std::vector<ResourcePath> HighResMappingModel::selectedTargetResources() const
-{
-	std::set<ResourcePath> targets;
-	for(const HighResMappingGroup & group : mappingGroups)
-	{
-		if(!group.selectable || !group.selected)
-			continue;
 		for(const HighResMappingDefinition & definition : group.mappings)
-			targets.insert(definition.target);
-	}
-	return std::vector<ResourcePath>(targets.begin(), targets.end());
-}
-
-size_t HighResMappingModel::selectedRuleCount() const
-{
-	size_t result = 0;
-	for(const HighResMappingGroup & group : mappingGroups)
-	{
-		if(group.selectable && group.selected)
-			result += group.ruleCount;
+		{
+			if(selectedResources.contains(definition.target))
+				result.push_back(definition);
+		}
 	}
 	return result;
 }
 
-size_t HighResMappingModel::selectableRuleCount() const
+size_t HighResMappingModel::selectedRuleCountForResources(
+	const std::vector<ResourcePath> & resources
+) const
 {
-	size_t result = 0;
-	for(const HighResMappingGroup & group : mappingGroups)
-	{
-		if(group.selectable)
-			result += group.ruleCount;
-	}
-	return result;
+	return selectedMappingsForResources(resources).size();
 }
 
 size_t HighResMappingModel::selectedGroupCount() const
@@ -239,6 +222,33 @@ size_t HighResMappingModel::selectedGroupCount() const
 	for(const HighResMappingGroup & group : mappingGroups)
 	{
 		if(group.selectable && group.selected)
+			++result;
+	}
+	return result;
+}
+
+size_t HighResMappingModel::selectedGroupCountForResources(
+	const std::vector<ResourcePath> & resources
+) const
+{
+	const std::set<ResourcePath> selectedResources(
+		resources.begin(),
+		resources.end()
+	);
+	size_t result = 0;
+	for(const HighResMappingGroup & group : mappingGroups)
+	{
+		if(!group.selectable || !group.selected)
+			continue;
+		const auto mapping = std::find_if(
+			group.mappings.begin(),
+			group.mappings.end(),
+			[&selectedResources](const HighResMappingDefinition & definition)
+			{
+				return selectedResources.contains(definition.target);
+			}
+		);
+		if(mapping != group.mappings.end())
 			++result;
 	}
 	return result;

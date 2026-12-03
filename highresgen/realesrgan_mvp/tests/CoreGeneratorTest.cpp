@@ -11,12 +11,15 @@
 #include "ControlProtocol.h"
 #include "DefCodec.h"
 #include "GenerationWorkerClient.h"
+#include "ImageMemoryCache.h"
 #include "LodArchive.h"
 #include "Manifest.h"
 #include "ManifestCodec.h"
 #include "ManifestRunner.h"
 #include "MappingProcessor.h"
+#include "MvpStages.h"
 #include "PathUtils.h"
+#include "RealEsrganBackend.h"
 #include "WorkerProtocol.h"
 #include "ZipWriter.h"
 
@@ -29,6 +32,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <zlib.h>
 
 namespace
 {
@@ -97,6 +101,43 @@ std::vector<unsigned char> makePcx()
 	return bytes;
 }
 
+std::vector<unsigned char> makeIndexedH3Pcx()
+{
+	constexpr uint32_t width = 2;
+	constexpr uint32_t height = 2;
+	constexpr size_t pixelCount = width * height;
+	constexpr size_t paletteOffset = 12 + pixelCount;
+
+	std::vector<unsigned char> bytes(paletteOffset + 256 * 3, 0);
+	const uint32_t fileSize = pixelCount;
+	for(size_t index = 0; index < 4; ++index)
+	{
+		bytes[index] = static_cast<unsigned char>(fileSize >> (index * 8));
+		bytes[4 + index] = static_cast<unsigned char>(width >> (index * 8));
+		bytes[8 + index] = static_cast<unsigned char>(height >> (index * 8));
+	}
+
+	bytes[12] = 0;
+	bytes[13] = 1;
+	bytes[14] = 4;
+	bytes[15] = 8;
+	const unsigned char colors[4][3] = {
+		{0, 255, 255},
+		{255, 150, 255},
+		{255, 0, 255},
+		{255, 0, 0},
+	};
+	const size_t paletteIndexes[4] = {0, 1, 4, 8};
+	for(size_t index = 0; index < 4; ++index)
+	{
+		const size_t offset = paletteOffset + paletteIndexes[index] * 3;
+		bytes[offset + 0] = colors[index][0];
+		bytes[offset + 1] = colors[index][1];
+		bytes[offset + 2] = colors[index][2];
+	}
+	return bytes;
+}
+
 std::vector<unsigned char> makeDef()
 {
 	const size_t groupOffset = 16 + 256 * 3;
@@ -155,6 +196,40 @@ std::vector<unsigned char> makeLod(const std::string & name, const std::vector<u
 	return bytes;
 }
 
+std::vector<unsigned char> makeCompressedLod(
+	const std::string & name,
+	const std::vector<unsigned char> & payload
+)
+{
+	const uLong sourceSize = static_cast<uLong>(payload.size());
+	uLongf compressedSize = compressBound(sourceSize);
+	std::vector<unsigned char> compressed(compressedSize);
+	CHECK(compress2(
+		compressed.data(),
+		&compressedSize,
+		payload.data(),
+		sourceSize,
+		Z_BEST_COMPRESSION
+	) == Z_OK);
+	compressed.resize(compressedSize);
+
+	const size_t tableOffset = 0x5c;
+	const size_t dataOffset = tableOffset + 32;
+	std::vector<unsigned char> bytes(dataOffset + compressed.size());
+	const auto write32 = [&bytes](size_t offset, uint32_t value)
+	{
+		for(size_t index = 0; index < 4; ++index)
+			bytes[offset + index] = static_cast<unsigned char>(value >> (index * 8));
+	};
+	write32(8, 1);
+	std::copy(name.begin(), name.end(), bytes.begin() + tableOffset);
+	write32(tableOffset + 16, static_cast<uint32_t>(dataOffset));
+	write32(tableOffset + 20, static_cast<uint32_t>(payload.size()));
+	write32(tableOffset + 28, static_cast<uint32_t>(compressed.size()));
+	std::copy(compressed.begin(), compressed.end(), bytes.begin() + dataOffset);
+	return bytes;
+}
+
 void expectInvalidManifest(const std::string & json, const std::filesystem::path & path)
 {
 	bool failed = false;
@@ -184,6 +259,32 @@ void testPcxDecode(const std::filesystem::path & directory)
 	CHECK(image.pixels[0] == 255);
 	CHECK(image.pixels[1] == 0);
 	CHECK(image.pixels[2] == 0);
+
+	HighResMvp::DecodedImage memoryImage;
+	CHECK(HighResMvp::decodeImageFromMemory(
+		makePcx(),
+		memoryImage,
+		error
+	));
+	CHECK(memoryImage.width == 2);
+	CHECK(memoryImage.height == 2);
+	CHECK(memoryImage.pixels == image.pixels);
+
+	const std::filesystem::path indexedPath = directory / "indexed-h3.pcx";
+	writeBytes(indexedPath, makeIndexedH3Pcx());
+	HighResMvp::DecodedImage indexedImage;
+	CHECK(HighResMvp::decodeImage(indexedPath, indexedImage, error));
+	CHECK(indexedImage.quantizationBits == 5);
+	CHECK(indexedImage.pixels[0] == 0);
+	CHECK(indexedImage.pixels[1] == 0);
+	CHECK(indexedImage.pixels[2] == 0);
+	CHECK(indexedImage.pixels[3] == 0);
+	CHECK(indexedImage.pixels[7] == 64);
+	CHECK(indexedImage.pixels[11] == 128);
+	CHECK(indexedImage.pixels[12] == 255);
+	CHECK(indexedImage.pixels[13] == 0);
+	CHECK(indexedImage.pixels[14] == 0);
+	CHECK(indexedImage.pixels[15] == 255);
 }
 
 void testAreaResize()
@@ -422,6 +523,97 @@ void testHashing()
 	CHECK(HighResMvp::hashImage(first) != HighResMvp::hashImage(second));
 }
 
+void testImageMemoryCache()
+{
+	HighResMvp::ImageMemoryCache cache(8);
+	HighResMvp::DecodedImage image;
+	image.width = 1;
+	image.height = 1;
+	image.quantizationBits = 8;
+	image.pixels.assign(4, 255);
+	cache.put("first", image);
+
+	const auto cached = cache.get("first");
+	CHECK(cached);
+	CHECK(cached->pixels == image.pixels);
+
+	cache.put("too-large", HighResMvp::DecodedImage{
+		.width = 3,
+		.height = 1,
+		.quantizationBits = 8,
+		.pixels = std::vector<unsigned char>(12, 128),
+	});
+	CHECK(!cache.get("too-large"));
+}
+
+class CountingRealEsrganBackend final : public HighResMvp::IRealEsrganBackend
+{
+public:
+	std::string name() const override
+	{
+		return "counting";
+	}
+
+	HighResMvp::RealEsrganBackendStatus upscale(
+		const HighResMvp::DecodedImage & source,
+		HighResMvp::DecodedImage & output,
+		std::string &,
+		HighResPipeline::CancellationToken &
+	) override
+	{
+		++calls;
+		output.width = source.width * 4;
+		output.height = source.height * 4;
+		output.quantizationBits = source.quantizationBits;
+		output.pixels.assign(
+			static_cast<size_t>(output.width) * output.height * 4,
+			255
+		);
+		return HighResMvp::RealEsrganBackendStatus::COMPLETED;
+	}
+
+	int calls = 0;
+};
+
+void testRealEsrganMemoryCacheReuse()
+{
+	auto backend = std::make_shared<CountingRealEsrganBackend>();
+	HighResMvp::MvpConfig config;
+	config.model = L"test-model";
+	config.cache = std::make_shared<HighResMvp::ImageMemoryCache>();
+	config.realEsrganBackend = backend;
+	HighResMvp::RealEsrganStage stage(config);
+
+	auto sourceOwner = std::make_shared<std::vector<unsigned char>>();
+	sourceOwner->assign(4, 200);
+	auto source = std::make_shared<HighResPipeline::ImageBuffer>();
+	source->extent = HighResPipeline::Extent{1, 1};
+	source->stride = 4;
+	source->format = HighResPipeline::PixelFormat::RGBA8;
+	source->pixels = std::shared_ptr<const void>(
+		sourceOwner,
+		sourceOwner->data()
+	);
+
+	HighResPipeline::AssetPayload payload;
+	payload.id = "cached";
+	HighResPipeline::FrameData frame;
+	frame.image = source;
+	frame.sourceExtent = HighResPipeline::Extent{1, 1};
+	frame.currentExtent = HighResPipeline::Extent{1, 1};
+	payload.frames.push_back(std::move(frame));
+	payload.attributes["contentHash"] = "same-content";
+
+	HighResPipeline::CancellationToken cancellation;
+	HighResPipeline::NullProgressSink progress;
+	HighResPipeline::StageContext context{cancellation, progress};
+	const auto first = stage.submit(payload, context).get();
+	const auto second = stage.submit(payload, context).get();
+	CHECK(first);
+	CHECK(second);
+	CHECK(backend->calls == 1);
+}
+
 void testDefDecode(const std::filesystem::path & directory)
 {
 	const std::filesystem::path path = directory / "test.def";
@@ -437,7 +629,21 @@ void testDefDecode(const std::filesystem::path & directory)
 	CHECK(group->second.front().width == 2);
 	CHECK(group->second.front().height == 2);
 	CHECK(group->second.front().pixels[3] == 0);
+	CHECK(group->second.front().pixels[4] == 0);
+	CHECK(group->second.front().pixels[5] == 0);
+	CHECK(group->second.front().pixels[6] == 0);
+	CHECK(group->second.front().pixels[7] == 64);
 	CHECK(group->second.front().pixels[15] == 255);
+
+	HighResMvp::DefAnimation memoryAnimation;
+	CHECK(HighResMvp::decodeDefFromMemory(
+		makeDef(),
+		memoryAnimation,
+		error
+	));
+	CHECK(memoryAnimation.groups.size() == 1);
+	CHECK(memoryAnimation.groups.at(0).front().pixels
+		== animation.groups.at(0).front().pixels);
 }
 
 void testLodEntry(const std::filesystem::path & directory)
@@ -456,6 +662,38 @@ void testLodEntry(const std::filesystem::path & directory)
 	));
 	CHECK(extracted == payload);
 	CHECK(!HighResMvp::readLodEntry(path, "MISSING.PCX", extracted, error));
+
+	const std::filesystem::path compressedPath = directory / "compressed.lod";
+	writeBytes(compressedPath, makeCompressedLod("ARCHER.PCX", payload));
+	CHECK(HighResMvp::readLodEntry(
+		compressedPath,
+		"DATA/CREATURES/ARCHER.PCX",
+		extracted,
+		error
+	));
+	CHECK(extracted == payload);
+}
+
+void testRemovedCacheDirectoryField(const std::filesystem::path & directory)
+{
+	expectInvalidManifest(
+		R"({
+			"manifestVersion": 1,
+			"categories": [{
+				"id": "inputs",
+				"files": [{
+					"id": "image",
+					"source": {"path": "image.png"}
+				}]
+			}],
+			"output": {
+				"directory": "output",
+				"cacheDirectory": "cache"
+			},
+			"generation": {"scales": [2]}
+		})",
+		directory / "removed-cache-directory.json"
+	);
 }
 
 void testManifestParsing(const std::filesystem::path & directory)
@@ -960,6 +1198,60 @@ public:
 	std::vector<HighResMvp::GenerationEvent> events;
 };
 
+void testTransparentUpscalePreparation(const std::filesystem::path & directory)
+{
+	const std::filesystem::path testDirectory = directory / "transparent-preparation";
+	std::filesystem::create_directories(testDirectory);
+	const std::filesystem::path sourcePath = testDirectory / "source.png";
+	writeRgbaPng(
+		sourcePath,
+		2,
+		1,
+		{
+			255, 0, 0, 255,
+			255, 0, 255, 0,
+		}
+	);
+
+	HighResMvp::GenerationJob job;
+	job.baseDirectory = testDirectory;
+	job.output.directory = "output";
+	job.output.resume = false;
+	job.generation.scales = {2};
+	job.generation.pipeline.upscale = HighResMvp::UpscaleMethod::NONE;
+	job.generation.pipeline.reconstruct = HighResMvp::ReconstructMethod::NONE;
+	job.generation.pipeline.downscale = HighResMvp::DownscaleMethod::AREA;
+
+	HighResMvp::ManifestCategory category;
+	category.id = "images";
+	HighResMvp::ManifestInput input;
+	input.id = "source";
+	input.source.path = "source.png";
+	input.type = HighResMvp::ManifestInputType::IMAGE;
+	category.files.push_back(std::move(input));
+	job.categories.push_back(std::move(category));
+
+	TestGenerationEvents events;
+	HighResPipeline::CancellationToken cancellation;
+	HighResMvp::LocalGenerationService service;
+	const HighResMvp::GenerationRunSummary result =
+		service.run(job, {}, events, cancellation);
+	CHECK(result.exitCode == 0);
+
+	const std::filesystem::path outputPath =
+		testDirectory / "output/content/DATA2X/GENERIC/source.PNG";
+	HighResMvp::DecodedImage output;
+	std::string error;
+	CHECK(HighResMvp::decodeImage(outputPath, output, error));
+	CHECK(output.width == 4);
+	CHECK(output.height == 2);
+	const size_t transparentPixel = (1 * output.width + 3) * 4;
+	CHECK(output.pixels[transparentPixel + 0] == 255);
+	CHECK(output.pixels[transparentPixel + 1] == 0);
+	CHECK(output.pixels[transparentPixel + 2] == 0);
+	CHECK(output.pixels[transparentPixel + 3] == 0);
+}
+
 void testTypedGenerationService(const std::filesystem::path & directory)
 {
 	HighResMvp::GenerationJob job;
@@ -986,6 +1278,69 @@ void testTypedGenerationService(const std::filesystem::path & directory)
 	CHECK(result.exitCode != 0);
 	CHECK(!events.events.empty());
 	CHECK(events.events.back().kind == HighResMvp::GenerationEventKind::ERROR_MESSAGE);
+}
+
+void testArchiveInputWithoutDiskCache(const std::filesystem::path & directory)
+{
+	const std::filesystem::path testDirectory = directory / "archive-input";
+	std::filesystem::create_directories(testDirectory);
+	writeBytes(
+		testDirectory / "DATA.LOD",
+		makeLod("ARCHER.PCX", makePcx())
+	);
+
+	HighResMvp::GenerationJob job = HighResMvp::parseManifest(
+		R"({
+			"manifestVersion": 1,
+			"categories": [{
+				"id": "inputs",
+				"files": [{
+					"id": "archer",
+					"source": {
+						"path": "DATA.LOD",
+						"entry": "DATA/CREATURES/ARCHER.PCX"
+					},
+					"type": "image"
+				}]
+			}],
+			"output": {
+				"directory": "output"
+			},
+			"generation": {
+				"scales": [2],
+				"pipeline": {
+					"upscale": "none",
+					"reconstruct": "none",
+					"downscale": "area"
+				}
+			}
+		})",
+		testDirectory / "manifest.json"
+	);
+	job.categories.front().files.front().source.path =
+		(testDirectory / "DATA.LOD").generic_string();
+
+	TestGenerationEvents events;
+	HighResPipeline::CancellationToken cancellation;
+	HighResMvp::LocalGenerationService service;
+	const HighResMvp::GenerationRunSummary result =
+		service.run(job, {}, events, cancellation);
+	CHECK(result.exitCode == 0);
+	CHECK(result.generated == 1);
+
+	const std::filesystem::path outputDirectory =
+		testDirectory / "output";
+	HighResMvp::DecodedImage output;
+	std::string error;
+	CHECK(HighResMvp::decodeImage(
+		outputDirectory / "content/DATA2X/CREATURES/ARCHER.PNG",
+		output,
+		error
+	));
+	CHECK(output.width == 4);
+	CHECK(output.height == 4);
+	CHECK(!std::filesystem::exists(outputDirectory / ".cache"));
+	CHECK(!std::filesystem::exists(outputDirectory / ".work"));
 }
 
 void testGenericMappingExecution(const std::filesystem::path & directory)
@@ -1252,6 +1607,136 @@ void testGenericMappingExecution(const std::filesystem::path & directory)
 	CHECK(mappingsText.find("\"purpose\":\"composition-test\"") != std::string::npos);
 }
 
+void testCategoryPackMapping(const std::filesystem::path & directory)
+{
+	const std::filesystem::path testDirectory = directory / "category-pack-mapping";
+	std::filesystem::create_directories(testDirectory);
+	writeRgbaPng(
+		testDirectory / "source.png",
+		2,
+		2,
+		{
+			255, 0, 0, 255,
+			0, 255, 0, 255,
+			0, 0, 255, 255,
+			255, 255, 255, 255,
+		}
+	);
+
+	const HighResMvp::GenerationJob job = HighResMvp::parseManifest(
+		R"({
+			"manifestVersion": 1,
+			"categories": [
+				{
+					"id": "inputs",
+					"algorithm": "skip",
+					"files": [{
+						"id": "source",
+						"source": {"path": "source.png"},
+						"type": "image"
+					}]
+				},
+				{
+					"id": "packed",
+					"pack": {
+						"path": "mods/packed/content.zip",
+						"format": "zip",
+						"deterministic": true
+					},
+					"files": []
+				}
+			],
+			"mappings": [{
+				"id": "packed-mapping",
+				"mode": "replace",
+				"scope": "resource",
+				"sources": [{
+					"category": "inputs",
+					"file": "source"
+				}],
+				"target": {
+					"category": "packed",
+					"resourceId": "DATA/PACKED/IMAGE.PNG",
+					"kind": "image"
+				}
+			}],
+			"output": {
+				"directory": "pack-output",
+				"contentDirectory": "content"
+			},
+			"generation": {
+				"scales": [2],
+				"pipeline": {
+					"upscale": "none",
+					"reconstruct": "none",
+					"downscale": "area"
+				}
+			}
+		})",
+		testDirectory / "pack.json"
+	);
+
+	TestGenerationEvents events;
+	HighResPipeline::CancellationToken cancellation;
+	HighResMvp::LocalGenerationService service;
+	const HighResMvp::GenerationRunSummary result =
+		service.run(job, {}, events, cancellation);
+	CHECK(result.exitCode == 0);
+
+	const std::filesystem::path output =
+		testDirectory / "pack-output";
+	CHECK(!std::filesystem::is_regular_file(
+		output / "content/DATA2X/PACKED/IMAGE.PNG"
+	));
+	const std::filesystem::path packPath =
+		output / "mods/packed/content.zip";
+	CHECK(std::filesystem::is_regular_file(packPath));
+	CHECK(!std::filesystem::exists(output / "mods/packed/content"));
+	std::ifstream modFile(output / "mod.json");
+	const std::string modJson{
+		std::istreambuf_iterator<char>(modFile),
+		std::istreambuf_iterator<char>()
+	};
+	CHECK(modJson.find("\"modType\"") != std::string::npos);
+	CHECK(modJson.find("\"id\"") == std::string::npos);
+	CHECK(modJson.find("\"filesystem\"") == std::string::npos);
+	std::ifstream submodFile(output / "mods/packed/mod.json");
+	const std::string submodJson{
+		std::istreambuf_iterator<char>(submodFile),
+		std::istreambuf_iterator<char>()
+	};
+	CHECK(submodJson.find("\"modType\"") != std::string::npos);
+	CHECK(submodJson.find("\"id\"") == std::string::npos);
+	CHECK(submodJson.find("packed") != std::string::npos);
+	const auto packEvent = std::find_if(
+		events.events.begin(),
+		events.events.end(),
+		[](const HighResMvp::GenerationEvent & event)
+		{
+			return event.kind == HighResMvp::GenerationEventKind::PACK_GENERATED;
+		}
+	);
+	CHECK(packEvent != events.events.end());
+	CHECK(packEvent->assetId == "packed");
+	CHECK(packEvent->category == "packed");
+	CHECK(packEvent->resourceType == "zip");
+	CHECK(packEvent->durationMs >= 0);
+	CHECK(packEvent->commitUs >= 0);
+	CHECK(packEvent->sourceBytes > 0);
+	CHECK(packEvent->outputBytes > 0);
+	CHECK(
+		packEvent->sourceArchive
+		== (output / "mods/packed/content").lexically_normal().generic_string()
+	);
+
+	std::ifstream pack(packPath, std::ios::binary);
+	const std::string bytes{
+		std::istreambuf_iterator<char>(pack),
+		std::istreambuf_iterator<char>()
+	};
+	CHECK(bytes.find("DATA2X/PACKED/IMAGE.PNG") != std::string::npos);
+}
+
 void testWorkerProtocol()
 {
 	const std::string hello = HighResMvp::generationHelloToJson();
@@ -1261,6 +1746,7 @@ void testWorkerProtocol()
 	CHECK(hello.find("\"diffbir\"") != std::string::npos);
 	CHECK(hello.find("\"mapping\"") != std::string::npos);
 	CHECK(hello.find("\"progressEta\"") != std::string::npos);
+	CHECK(hello.find("\"resourceMetrics\"") != std::string::npos);
 
 	const std::string helloAck = HighResMvp::generationHelloAckToJson();
 	CHECK(helloAck.find("\"type\":\"helloAck\"") != std::string::npos);
@@ -1294,10 +1780,31 @@ void testWorkerProtocol()
 			4,
 			std::nullopt,
 			"content/DATA4X/ASSET.PNG",
+			125,
+			2048,
+			4096,
+			"abc123",
+			10,
+			20,
+			30,
+			40,
+			50,
+			60,
+			70,
+			80,
+			90,
+			"source/ASSET.PCX",
 		}
 	);
 	CHECK(resource.find("\"type\":\"resource\"") != std::string::npos);
 	CHECK(resource.find("\"output\":\"content/DATA4X/ASSET.PNG\"") != std::string::npos);
+	CHECK(resource.find("\"durationMs\":125") != std::string::npos);
+	CHECK(resource.find("\"sourceBytes\":2048") != std::string::npos);
+	CHECK(resource.find("\"outputBytes\":4096") != std::string::npos);
+	CHECK(resource.find("\"contentHash\":\"abc123\"") != std::string::npos);
+	CHECK(resource.find("\"sourceReadUs\":10") != std::string::npos);
+	CHECK(resource.find("\"commitUs\":90") != std::string::npos);
+	CHECK(resource.find("\"sourcePath\":\"source/ASSET.PCX\"") != std::string::npos);
 
 	const std::string skipped = HighResMvp::generationEventToJson(
 		HighResMvp::GenerationEvent{
@@ -1314,6 +1821,29 @@ void testWorkerProtocol()
 	);
 	CHECK(skipped.find("\"type\":\"skipped\"") != std::string::npos);
 	CHECK(skipped.find("\"message\":\"outputComplete\"") != std::string::npos);
+
+	HighResMvp::GenerationEvent packEvent{
+		HighResMvp::GenerationEventKind::PACK_GENERATED,
+		"Pack",
+		"packed",
+		{},
+		1,
+		1,
+		0,
+		std::nullopt,
+		"categories/packed.zip",
+		25,
+		0,
+		1024,
+	};
+	packEvent.category = "packed";
+	packEvent.resourcePath = "categories/packed.zip";
+	packEvent.sourceArchive = "categories/packed.zip";
+	packEvent.resourceType = "zip";
+	const std::string pack = HighResMvp::generationEventToJson(packEvent);
+	CHECK(pack.find("\"type\":\"pack\"") != std::string::npos);
+	CHECK(pack.find("\"category\":\"packed\"") != std::string::npos);
+	CHECK(pack.find("\"resourceType\":\"zip\"") != std::string::npos);
 
 	HighResMvp::GenerationRunSummary result;
 	result.exitCode = 0;
@@ -1377,6 +1907,112 @@ void testWorkerProcessClient(
 		client.run(job, {}, events, cancellation);
 	CHECK(result.exitCode != 0);
 	CHECK(!events.events.empty());
+}
+
+void testWorkerCsv(
+	const std::filesystem::path & directory,
+	const std::filesystem::path & workerExecutable
+)
+{
+	const std::filesystem::path testDirectory = directory / "worker-csv";
+	std::filesystem::create_directories(testDirectory);
+	const std::filesystem::path sourcePath = testDirectory / "source.png";
+	writeRgbaPng(
+		sourcePath,
+		2,
+		2,
+		{
+			255, 0, 0, 255,
+			0, 255, 0, 255,
+			0, 0, 255, 255,
+			255, 255, 255, 255,
+		}
+	);
+
+	HighResMvp::GenerationJob job;
+	job.baseDirectory = testDirectory;
+	job.manifestPath = testDirectory / "job.json";
+	job.output.directory = "output";
+	job.output.resume = false;
+	job.generation.scales = {2};
+	job.generation.pipeline.upscale = HighResMvp::UpscaleMethod::NONE;
+	job.generation.pipeline.reconstruct = HighResMvp::ReconstructMethod::NONE;
+	job.generation.pipeline.downscale = HighResMvp::DownscaleMethod::AREA;
+	job.execution.continueOnError = true;
+	job.requiredCapabilities = {"png"};
+
+	HighResMvp::GenerationCategory inputCategory;
+	inputCategory.id = "inputs";
+	inputCategory.algorithm = HighResMvp::CategoryAlgorithm::SKIP;
+	HighResMvp::GenerationInput input;
+	input.id = "source";
+	input.source.path = "source.png";
+	input.source.originPath = sourcePath.generic_string();
+	input.type = HighResMvp::GenerationInputType::IMAGE;
+	inputCategory.files.push_back(std::move(input));
+	job.categories.push_back(std::move(inputCategory));
+
+	HighResMvp::GenerationCategory packCategory;
+	packCategory.id = "packed";
+	packCategory.pack = HighResMvp::ManifestPack{
+		"mods/packed/content.zip",
+		HighResMvp::ArchiveFormat::ZIP,
+		true,
+	};
+	job.categories.push_back(std::move(packCategory));
+
+	HighResMvp::GenerationMapping mapping;
+	mapping.generic = true;
+	mapping.id = "packed-mapping";
+	mapping.mode = "replace";
+	mapping.scope = "resource";
+	mapping.sources.push_back(HighResMvp::ManifestMappingSource{
+		"inputs",
+		"source",
+	});
+	mapping.target.category = "packed";
+	mapping.target.resourceId = "DATA/PACKED/IMAGE.PNG";
+	mapping.target.kind = "image";
+	job.mappings.push_back(std::move(mapping));
+
+	HighResMvp::GenerationRunOptions options;
+	options.sessionCsvPath = testDirectory / "generation.csv";
+	TestGenerationEvents events;
+	HighResPipeline::CancellationToken cancellation;
+	HighResMvp::GenerationWorkerClient client(workerExecutable);
+	const HighResMvp::GenerationRunSummary result =
+		client.run(job, options, events, cancellation);
+	if(result.exitCode != 0)
+	{
+		std::string message = "worker CSV run failed";
+		for(const HighResMvp::GenerationEvent & event : events.events)
+		{
+			if(event.kind == HighResMvp::GenerationEventKind::ERROR_MESSAGE
+				|| event.kind == HighResMvp::GenerationEventKind::WARNING
+				|| event.kind == HighResMvp::GenerationEventKind::LOG)
+			{
+				message += "\n" + event.stage + ": " + event.message;
+			}
+		}
+		throw TestFailure(message);
+	}
+	CHECK(result.exitCode == 0);
+
+	std::ifstream csvFile(options.sessionCsvPath, std::ios::binary);
+	const std::string csv{
+		std::istreambuf_iterator<char>(csvFile),
+		std::istreambuf_iterator<char>()
+	};
+	CHECK(csv.find("source_path") == std::string::npos);
+	CHECK(csv.find("\"source.png\"") != std::string::npos);
+	CHECK(csv.find(sourcePath.generic_string()) == std::string::npos);
+	CHECK(csv.find("\"mods/packed/content\"") != std::string::npos);
+	CHECK(csv.find("\"mods/packed/content.zip\"") != std::string::npos);
+	CHECK(
+		csv.find(
+			(testDirectory / "output").lexically_normal().generic_string()
+		) == std::string::npos
+	);
 }
 
 void testWorkerProcessSuccess(
@@ -1509,9 +2145,72 @@ void testZipWriter(const std::filesystem::path & directory)
 	CHECK(firstBytes.size() > 22);
 	CHECK(firstBytes[0] == 0x50);
 	CHECK(firstBytes[1] == 0x4b);
-	CHECK(firstBytes[8] == 8);
+	CHECK(firstBytes[8] == 0);
 	CHECK(firstBytes[firstBytes.size() - 22] == 0x50);
 	CHECK(firstBytes[firstBytes.size() - 21] == 0x4b);
+
+	const auto readUInt16 = [](const std::vector<unsigned char> & bytes, size_t offset)
+	{
+		return static_cast<uint32_t>(bytes.at(offset))
+			| static_cast<uint32_t>(bytes.at(offset + 1)) << 8;
+	};
+	const auto readUInt32 = [](const std::vector<unsigned char> & bytes, size_t offset)
+	{
+		return static_cast<uint32_t>(bytes.at(offset))
+			| static_cast<uint32_t>(bytes.at(offset + 1)) << 8
+			| static_cast<uint32_t>(bytes.at(offset + 2)) << 16
+			| static_cast<uint32_t>(bytes.at(offset + 3)) << 24;
+	};
+
+	std::vector<unsigned char> json;
+	const std::string jsonLine =
+		"{\"category\":\"castle\",\"enabled\":true,\"description\":\"repeated text\"}\n";
+	for(size_t index = 0; index < 128; ++index)
+		json.insert(json.end(), jsonLine.begin(), jsonLine.end());
+
+	const std::filesystem::path jsonPath = directory / "json.zip";
+	std::string jsonError;
+	CHECK(HighResMvp::writeDeterministicZip(
+		jsonPath,
+		{{"content/data.json", json}},
+		jsonError
+	));
+	CHECK(std::filesystem::file_size(jsonPath) < json.size());
+	std::ifstream jsonFile(jsonPath, std::ios::binary);
+	const std::vector<unsigned char> jsonZip{
+		std::istreambuf_iterator<char>(jsonFile),
+		std::istreambuf_iterator<char>()
+	};
+	CHECK(readUInt16(jsonZip, 8) == 8);
+	CHECK(readUInt32(jsonZip, 18) < json.size());
+	CHECK(readUInt32(jsonZip, 22) == json.size());
+
+	std::vector<unsigned char> noise(4096);
+	uint32_t state = 0x12345678U;
+	for(unsigned char & byte : noise)
+	{
+		state ^= state << 13;
+		state ^= state >> 17;
+		state ^= state << 5;
+		byte = static_cast<unsigned char>(state);
+	}
+
+	const std::filesystem::path storedPath = directory / "stored.zip";
+	std::string storedError;
+	CHECK(HighResMvp::writeDeterministicZip(
+		storedPath,
+		{{"content/noise.bin", noise}},
+		storedError
+	));
+	std::ifstream storedFile(storedPath, std::ios::binary);
+	const std::vector<unsigned char> storedZip{
+		std::istreambuf_iterator<char>(storedFile),
+		std::istreambuf_iterator<char>()
+	};
+	CHECK(readUInt16(storedZip, 8) == 0);
+	CHECK(readUInt32(storedZip, 18) == noise.size());
+	CHECK(readUInt32(storedZip, 22) == noise.size());
+	CHECK(storedZip.size() < noise.size() + 200);
 }
 
 void testUtf8Paths()
@@ -1533,23 +2232,35 @@ int main(int argc, char ** argv)
 		testPcxDecode(directory);
 		testAreaResize();
 		testImageOperations();
+		testTransparentUpscalePreparation(directory);
 		testPngRoundTrip(directory);
 		testHashing();
+		testImageMemoryCache();
+		testRealEsrganMemoryCacheReuse();
 		testDefDecode(directory);
 		testLodEntry(directory);
+		testRemovedCacheDirectoryField(directory);
 		testManifestParsing(directory);
 		testGenericMappingParsing(directory);
 		testTypedGenerationService(directory);
+		testArchiveInputWithoutDiskCache(directory);
 		testGenericMappingExecution(directory);
+		testCategoryPackMapping(directory);
 		testWorkerProtocol();
 		testControlFrame();
 		if(argc > 1)
 		{
 			testWorkerProcessClient(directory, argv[1]);
-			testWorkerProcessCancel(directory, argv[1]);
+			testWorkerCsv(directory, argv[1]);
+			if(HighResMvp::isInProcessRealEsrganBackendAvailable())
+				testWorkerProcessCancel(directory, argv[1]);
 		}
-		if(argc > 2 && std::string(argv[2]) == "--gpu-smoke")
+		if(argc > 2
+			&& std::string(argv[2]) == "--gpu-smoke"
+			&& HighResMvp::isInProcessRealEsrganBackendAvailable())
+		{
 			testWorkerProcessSuccess(directory, argv[1]);
+		}
 		testZipWriter(directory);
 		testUtf8Paths();
 		std::filesystem::remove_all(directory);

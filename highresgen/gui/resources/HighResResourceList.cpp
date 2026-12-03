@@ -17,6 +17,7 @@
 #include "../../../lib/filesystem/CArchiveLoader.h"
 #include "../../../lib/filesystem/Filesystem.h"
 #include "../../../lib/modding/ModScope.h"
+#include "../../../lib/VCMIDirs.h"
 #include "../../../vcmiqt/convpathqstring.h"
 
 using namespace HighResUi;
@@ -28,6 +29,39 @@ struct ResourceSourceLocation
 	QString path;
 	QString entry;
 };
+
+QString relativeSourcePath(const boost::filesystem::path & value)
+{
+	const QString absolute = QDir::fromNativeSeparators(pathToQString(value));
+	if(!QDir::isAbsolutePath(absolute))
+		return QDir::cleanPath(absolute);
+
+	const auto relativeTo = [&absolute](const boost::filesystem::path & basePath)
+	{
+		const QString base = QDir::fromNativeSeparators(pathToQString(basePath));
+		const QString relative = QDir::fromNativeSeparators(
+			QDir(base).relativeFilePath(absolute)
+		);
+		if(!QDir::isAbsolutePath(relative)
+			&& !relative.startsWith(QStringLiteral("../"))
+			&& relative != QStringLiteral(".."))
+		{
+			return QDir::cleanPath(relative);
+		}
+		return QString();
+	};
+
+	QString relative = relativeTo(VCMIDirs::get().userDataPath());
+	if(!relative.isEmpty())
+		return relative;
+	for(const boost::filesystem::path & dataPath : VCMIDirs::get().dataPaths())
+	{
+		relative = relativeTo(dataPath);
+		if(!relative.isEmpty())
+			return relative;
+	}
+	return QDir::cleanPath(absolute);
+}
 
 ResourceSourceLocation resourceSourceLocation(const ResourcePath & resource)
 {
@@ -43,7 +77,7 @@ ResourceSourceLocation resourceSourceLocation(const ResourcePath & resource)
 		providers.empty() ? loader : providers.back();
 	if(const auto * archive = dynamic_cast<const CArchiveLoader *>(provider))
 	{
-		result.path = pathToQString(archive->getArchivePath());
+		result.path = relativeSourcePath(archive->getArchivePath());
 		const auto & entries = archive->getEntries();
 		const auto entry = entries.find(resource);
 		result.entry = entry == entries.end()
@@ -53,7 +87,7 @@ ResourceSourceLocation resourceSourceLocation(const ResourcePath & resource)
 	}
 	if(const auto file = provider->getResourceName(resource))
 	{
-		result.path = pathToQString(*file);
+		result.path = relativeSourcePath(*file);
 		result.entry = QStringLiteral("-");
 		return result;
 	}
@@ -74,19 +108,25 @@ ResourceSourceLocation resourceSourceLocation(const ResourcePath & resource)
 	}
 	return result;
 }
+
+void fitColumnToContents(QTableWidget * table, int column)
+{
+	table->resizeColumnToContents(column);
+	table->setColumnWidth(
+		column,
+		std::max(
+			table->columnWidth(column),
+			table->horizontalHeader()->sectionSizeHint(column)
+		)
+	);
+}
 }
 
 void HighResModDialog::updateResourceTableWidths()
 {
-	const QFontMetrics metrics(resourceTable->font());
-	int nameWidth = metrics.horizontalAdvance(tr("Name")) + 40;
-	for(const ResourcePath & resource : resourceModel->listedResources)
-		nameWidth = std::max(nameWidth, metrics.horizontalAdvance(QString::fromStdString(resource.getOriginalName())) + 40);
-
 	resourceTable->doItemsLayout();
-	resourceTable->resizeColumnToContents(2);
-	nameWidth = std::max(nameWidth, resourceTable->columnWidth(2) + 12);
-	resourceTable->setColumnWidth(2, nameWidth);
+	for(int column = 0; column < resourceTable->columnCount(); ++column)
+		fitColumnToContents(resourceTable, column);
 	updateThreeColumnLayout();
 }
 
@@ -161,7 +201,11 @@ void HighResModDialog::updateCsvColumnWidths()
 		{QStringLiteral("no"), 52},
 		{QStringLiteral("timestamp"), 185},
 		{QStringLiteral("resource"), 260},
+		{QStringLiteral("path"), 260},
+		{QStringLiteral("entry"), 260},
+		{QStringLiteral("source_path"), 360},
 		{QStringLiteral("kind"), 125},
+		{QStringLiteral("type"), 125},
 		{QStringLiteral("frame_group"), 90},
 		{QStringLiteral("frame_index"), 90},
 		{QStringLiteral("content_hash"), 545},
@@ -199,6 +243,49 @@ void HighResModDialog::updateCsvColumnWidths()
 			: 140;
 		csvTable->setColumnWidth(column, width);
 	}
+}
+
+
+void HighResModDialog::copyTableSelection(QTableWidget * table)
+{
+	if(table == nullptr || table->selectionModel() == nullptr)
+		return;
+
+	QModelIndexList indexes = table->selectionModel()->selectedIndexes();
+	std::sort(
+		indexes.begin(),
+		indexes.end(),
+		[](const QModelIndex & left, const QModelIndex & right)
+		{
+			if(left.row() != right.row())
+				return left.row() < right.row();
+			return left.column() < right.column();
+		}
+	);
+
+	QString text;
+	int previousRow = -1;
+	int previousColumn = -1;
+	for(const QModelIndex & index : indexes)
+	{
+		if(index.row() != previousRow)
+		{
+			if(!text.isEmpty())
+				text += QLatin1Char('\n');
+			previousColumn = -1;
+		}
+		else if(previousColumn >= 0)
+		{
+			text += QLatin1Char('\t');
+		}
+
+		if(const QTableWidgetItem * item = table->item(index.row(), index.column()))
+			text += item->text();
+		previousRow = index.row();
+		previousColumn = index.column();
+	}
+	if(!text.isEmpty())
+		QGuiApplication::clipboard()->setText(text);
 }
 
 
@@ -412,24 +499,23 @@ void HighResModDialog::showResourceList(const std::vector<ResourcePath> & resour
 			}
 			resourceTable->setItem(row, 1, doneItem);
 
-			auto * nameItem = new QTableWidgetItem(QString::fromStdString(resource.getOriginalName()));
-			nameItem->setToolTip(QString::fromStdString(resource.getOriginalName()));
-			if(generated)
-				nameItem->setForeground(QBrush(QColor(90, 90, 90)));
-			resourceTable->setItem(row, 2, nameItem);
-			for(int column = 3; column <= 6; ++column)
-				resourceTable->setItem(row, column, new QTableWidgetItem(QStringLiteral("...")));
 			const ResourceSourceLocation source = resourceSourceLocation(resource);
 			auto * sourcePathItem = new QTableWidgetItem(
 				source.path.isEmpty() ? QStringLiteral("-") : source.path
 			);
 			sourcePathItem->setToolTip(source.path);
-			resourceTable->setItem(row, 7, sourcePathItem);
+			if(generated)
+				sourcePathItem->setForeground(QBrush(QColor(90, 90, 90)));
+			resourceTable->setItem(row, 2, sourcePathItem);
 			auto * sourceEntryItem = new QTableWidgetItem(
 				source.entry.isEmpty() ? QStringLiteral("-") : source.entry
 			);
 			sourceEntryItem->setToolTip(source.entry);
-			resourceTable->setItem(row, 8, sourceEntryItem);
+			if(generated)
+				sourceEntryItem->setForeground(QBrush(QColor(90, 90, 90)));
+			resourceTable->setItem(row, 3, sourceEntryItem);
+			for(int column = 4; column <= 7; ++column)
+				resourceTable->setItem(row, column, new QTableWidgetItem(QStringLiteral("...")));
 
 			const QString reference = resourceModel->resourceReferences.value(key).trimmed();
 			QString displayReference = reference;
@@ -448,7 +534,7 @@ void HighResModDialog::showResourceList(const std::vector<ResourcePath> & resour
 				displayReference.isEmpty() ? QStringLiteral("-") : displayReference
 			);
 			referenceItem->setToolTip(reference);
-			resourceTable->setItem(row, 9, referenceItem);
+			resourceTable->setItem(row, 8, referenceItem);
 		}
 	}
 	updateResourceTableWidths();
@@ -482,10 +568,10 @@ void HighResModDialog::updateResourceRow(int row, const HighResModGenerator::Res
 	else
 		typeText = QStringLiteral("IMG");
 
-	auto * dimensionsItem = resourceTable->item(row, 3);
-	auto * framesItem = resourceTable->item(row, 4);
-	auto * sizeItem = resourceTable->item(row, 5);
-	auto * typeItem = resourceTable->item(row, 6);
+	auto * dimensionsItem = resourceTable->item(row, 4);
+	auto * framesItem = resourceTable->item(row, 5);
+	auto * sizeItem = resourceTable->item(row, 6);
+	auto * typeItem = resourceTable->item(row, 7);
 	if(!dimensionsItem || !framesItem || !sizeItem || !typeItem)
 		return;
 
@@ -495,6 +581,8 @@ void HighResModDialog::updateResourceRow(int row, const HighResModGenerator::Res
 	framesItem->setText(info.animation ? (valid ? QString::number(info.frameCount) : QStringLiteral("-")) : QStringLiteral("-"));
 	sizeItem->setText(sizeText);
 	typeItem->setText(typeText);
+	for(int column = 4; column <= 7; ++column)
+		fitColumnToContents(resourceTable, column);
 }
 
 

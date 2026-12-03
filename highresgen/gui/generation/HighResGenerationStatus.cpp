@@ -76,8 +76,9 @@ void HighResModDialog::resourceGenerated(const QString & resourceName, int resou
 
 		QTableWidgetItem * selectItem = resourceTable->item(row, 0);
 		QTableWidgetItem * doneItem = resourceTable->item(row, 1);
-		QTableWidgetItem * nameItem = resourceTable->item(row, 2);
-		if(!selectItem || !doneItem || !nameItem)
+		QTableWidgetItem * pathItem = resourceTable->item(row, 2);
+		QTableWidgetItem * entryItem = resourceTable->item(row, 3);
+		if(!selectItem || !doneItem || !pathItem || !entryItem)
 			return;
 
 		if(generated)
@@ -97,7 +98,11 @@ void HighResModDialog::resourceGenerated(const QString & resourceName, int resou
 			selectItem->setCheckState(resourceModel->selectedResourceKeys.contains(key) ? Qt::Checked : Qt::Unchecked);
 			selectItem->setBackground(QBrush());
 		}
-		nameItem->setForeground(generated ? QBrush(QColor(90, 90, 90)) : QBrush(palette().color(QPalette::Text)));
+		const QBrush textBrush = generated
+			? QBrush(QColor(90, 90, 90))
+			: QBrush(palette().color(QPalette::Text));
+		pathItem->setForeground(textBrush);
+		entryItem->setForeground(textBrush);
 		return;
 	}
 }
@@ -171,8 +176,9 @@ void HighResModDialog::refreshGenerationStatus()
 		const bool partial = !generated && mask != 0;
 		QTableWidgetItem * selectItem = resourceTable->item(row, 0);
 		QTableWidgetItem * doneItem = resourceTable->item(row, 1);
-		QTableWidgetItem * nameItem = resourceTable->item(row, 2);
-		if(!selectItem || !doneItem || !nameItem)
+		QTableWidgetItem * pathItem = resourceTable->item(row, 2);
+		QTableWidgetItem * entryItem = resourceTable->item(row, 3);
+		if(!selectItem || !doneItem || !pathItem || !entryItem)
 			continue;
 		if(generated || excluded)
 			resourceModel->selectedResourceKeys.remove(key);
@@ -203,9 +209,11 @@ void HighResModDialog::refreshGenerationStatus()
 			selectItem->setCheckState(resourceModel->selectedResourceKeys.contains(key) ? Qt::Checked : Qt::Unchecked);
 			selectItem->setBackground(QBrush());
 		}
-		nameItem->setForeground(
-			generated || excluded ? QBrush(QColor(90, 90, 90)) : QBrush(palette().color(QPalette::Text))
-		);
+		const QBrush textBrush = generated || excluded
+			? QBrush(QColor(90, 90, 90))
+			: QBrush(palette().color(QPalette::Text));
+		pathItem->setForeground(textBrush);
+		entryItem->setForeground(textBrush);
 	}
 	if(selectionLocked)
 		setSelectionLocked(true);
@@ -227,7 +235,8 @@ void HighResModDialog::refreshDiagnostics()
 	}
 
 	const QFileInfo logInfo(generationController->state.sessionLogPath);
-	if(logInfo.size() != generationController->state.lastLogSize)
+	if(logInfo.size() != generationController->state.lastLogSize
+		&& !logView->textCursor().hasSelection())
 	{
 		generationController->state.lastLogSize = logInfo.size();
 		QFile logFile(logInfo.absoluteFilePath());
@@ -323,12 +332,15 @@ void HighResModDialog::updateEstimate()
 		return;
 
 	const std::vector<ResourcePath> directResources = selectedResources();
-	const size_t selectedMappingGroups = mappingModel->selectedGroupCount();
-	if(directResources.empty() && selectedMappingGroups == 0)
+	const std::vector<HighResMappingDefinition> mappings =
+		mappingModel->selectedMappingsForResources(directResources);
+	if(directResources.empty())
 	{
 		generationController->state.currentEstimateBytes = 0;
 		generationController->state.currentEstimateMs = 0;
 		generationController->state.currentTaskCount = 0;
+		generationController->state.currentResourceUnitCount = 0;
+		generationController->state.currentResourceUnits.clear();
 		generationController->state.currentTotalWorkload = {};
 		generationController->state.currentResourceWorkloads.clear();
 		estimateLabel->setText(
@@ -343,8 +355,8 @@ void HighResModDialog::updateEstimate()
 	}
 
 	QSet<QString> mappingTargets;
-	for(const ResourcePath & resource : mappingModel->selectedTargetResources())
-		mappingTargets.insert(resourceCacheKey(resource));
+	for(const HighResMappingDefinition & mapping : mappings)
+		mappingTargets.insert(resourceCacheKey(mapping.target));
 
 	std::vector<ResourcePath> resources;
 	QSet<QString> includedResources;
@@ -362,8 +374,11 @@ void HighResModDialog::updateEstimate()
 		if(!mappingTargets.contains(resourceCacheKey(resource)))
 			includeResource(resource);
 	}
-	for(const ResourcePath & resource : mappingModel->selectedTargetResources())
+	for(const HighResMappingDefinition & mapping : mappings)
+	{
+		const ResourcePath & resource = mapping.target;
 		includeResource(resource);
+	}
 
 	std::map<
 		HighResModGenerator::EAlgorithm,
@@ -380,6 +395,45 @@ void HighResModDialog::updateEstimate()
 		].push_back(resource);
 	}
 
+	const auto algorithmKey = [this, &resourceAlgorithms](const ResourcePath & resource)
+	{
+		const auto algorithm = resourceAlgorithms.find(resource);
+		return static_cast<int>(
+			algorithm == resourceAlgorithms.end()
+				? selectedAlgorithm()
+				: algorithm->second
+		);
+	};
+	QSet<QString> packedCategories;
+	qint64 directResourceCount = 0;
+	for(const ResourcePath & resource : resources)
+	{
+		if(mappingTargets.contains(resourceCacheKey(resource)))
+			continue;
+		++directResourceCount;
+		packedCategories.insert(
+			QStringLiteral("%1|%2")
+				.arg(algorithmKey(resource))
+				.arg(HighResModGenerator::categoryKey(
+					HighResModGenerator::categoryForResource(resource)
+				))
+		);
+	}
+	for(const HighResMappingDefinition & mapping : mappings)
+	{
+		packedCategories.insert(
+			QStringLiteral("%1|%2")
+				.arg(algorithmKey(mapping.target))
+				.arg(HighResModGenerator::categoryKey(
+					HighResModGenerator::categoryForResource(mapping.target)
+				))
+		);
+	}
+	const qint64 pipelineTaskCount =
+		(directResourceCount + static_cast<qint64>(mappings.size()))
+			* static_cast<qint64>(selectedScales().size())
+		+ static_cast<qint64>(packedCategories.size());
+
 	HighResModGenerator::GenerationEstimate estimate;
 	for(const auto & [algorithm, algorithmResources] : resourcesByAlgorithm)
 	{
@@ -393,6 +447,7 @@ void HighResModDialog::updateEstimate()
 		estimate.estimatedBytes += algorithmEstimate.estimatedBytes;
 		estimate.estimatedMs += algorithmEstimate.estimatedMs;
 		estimate.taskCount += algorithmEstimate.taskCount;
+		estimate.sourceUnits += algorithmEstimate.sourceUnits;
 		estimate.selectedResources += algorithmEstimate.selectedResources;
 		estimate.exactResources += algorithmEstimate.exactResources;
 		estimate.fallbackResources += algorithmEstimate.fallbackResources;
@@ -401,14 +456,15 @@ void HighResModDialog::updateEstimate()
 		estimate.totalWorkload += algorithmEstimate.totalWorkload;
 		for(const auto & [resource, workload] : algorithmEstimate.resourceWorkloads)
 			estimate.resourceWorkloads[resource] += workload;
+		for(const auto & [resource, units] : algorithmEstimate.resourceUnits)
+			estimate.resourceUnits[resource] = units;
 	}
-	const qint64 mappingTasks =
-		static_cast<qint64>(mappingModel->selectedRuleCount())
-		* static_cast<qint64>(selectedScales().size());
-	estimate.taskCount = std::max(estimate.taskCount, mappingTasks);
+	estimate.taskCount = pipelineTaskCount;
 	generationController->state.currentEstimateBytes = estimate.estimatedBytes;
 	generationController->state.currentEstimateMs = estimate.estimatedMs;
 	generationController->state.currentTaskCount = estimate.taskCount;
+	generationController->state.currentResourceUnitCount = estimate.sourceUnits;
+	generationController->state.currentResourceUnits = estimate.resourceUnits;
 	generationController->state.currentTotalWorkload = estimate.totalWorkload;
 	generationController->state.currentResourceWorkloads = estimate.resourceWorkloads;
 	QStringList scaleLabels;
@@ -417,7 +473,7 @@ void HighResModDialog::updateEstimate()
 	const QString estimateLogKey = QStringLiteral("%1|%2|%3|%4")
 		.arg(scaleLabels.join(QLatin1Char(',')))
 		.arg(estimate.selectedResources)
-		.arg(mappingModel->selectedRuleCount())
+		.arg(mappings.size())
 		.arg(estimate.estimatedMs);
 	if(resourceModel->treeReady && !generationController->state.benchmarkRunning && generationController->state.lastEstimateLogKey != estimateLogKey)
 	{

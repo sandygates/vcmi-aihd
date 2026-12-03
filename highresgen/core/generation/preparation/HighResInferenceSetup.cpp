@@ -133,7 +133,7 @@ bool HighResModGenerator::ensureFaceRestorerLoaded(QString & error)
 	return true;
 }
 
-void HighResModGenerator::prepareMultithreading(const QString & backendPath)
+void HighResModGenerator::prepareMultithreading(const QString & modelDirectory)
 {
 #if defined(VCMI_INPROCESS_REALESRGAN)
 	const ScopedAtomicFlag busyGuard(backgroundBusy);
@@ -149,8 +149,6 @@ void HighResModGenerator::prepareMultithreading(const QString & backendPath)
 	}
 
 	emit multithreadingPreparationChanged(false, QString());
-	const QString modelDirectory = QDir(QFileInfo(backendPath).absolutePath())
-		.filePath(QStringLiteral("models"));
 	QString error;
 	if(!ensureInferencePool(2, modelDirectory, error))
 	{
@@ -169,7 +167,7 @@ void HighResModGenerator::prepareMultithreading(const QString & backendPath)
 	);
 	emit multithreadingPreparationChanged(true, QString());
 #else
-	Q_UNUSED(backendPath);
+	Q_UNUSED(modelDirectory);
 	emit multithreadingPreparationChanged(
 		false,
 		tr("The in-process Real-ESRGAN backend is not available on this platform.")

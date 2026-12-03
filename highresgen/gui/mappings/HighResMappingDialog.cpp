@@ -54,9 +54,9 @@ HighResMappingDialog::HighResMappingDialog(
 
 	auto * description = new QLabel(
 		tr(
-			"Checked mapping groups are converted to the generic manifest format and sent "
-			"to the generator core. A selected target replaces direct generation of that "
-			"animation so both jobs cannot write the same files."
+			"Checked mappings run only when their target file is selected in the file list. "
+			"The selected target replaces direct generation of that animation so both jobs "
+			"cannot write the same files."
 		),
 		this
 	);

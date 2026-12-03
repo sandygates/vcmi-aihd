@@ -108,7 +108,6 @@ struct ManifestOutput
 	OutputFormat format = OutputFormat::PNG;
 	bool resume = true;
 	bool overwrite = false;
-	std::string cacheDirectory;
 	std::string workDirectory;
 	ManifestMod mod;
 };
@@ -122,7 +121,6 @@ struct ManifestPipeline
 
 struct ManifestRealEsrgan
 {
-	std::string executable;
 	std::string modelDirectory;
 	std::string model = "realesrgan-x4plus";
 	int gpuDevice = -1;
@@ -172,6 +170,8 @@ struct GenerationSource
 {
 	std::string path;
 	std::optional<std::string> entry;
+	std::string originPath;
+	std::string originEntry;
 };
 
 struct ManifestInput

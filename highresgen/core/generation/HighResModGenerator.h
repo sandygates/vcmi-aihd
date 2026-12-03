@@ -124,8 +124,8 @@ public:
 	void start(const Options & options);
 	void cancel();
 	void requestShutdown();
-	void benchmark(const QString & backendPath);
-	void prepareMultithreading(const QString & backendPath);
+	void benchmark(const QString & modelDirectory);
+	void prepareMultithreading(const QString & modelDirectory);
 
 signals:
 	void progress(int percent, const QString & status);

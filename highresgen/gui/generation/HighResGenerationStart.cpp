@@ -65,12 +65,15 @@ std::vector<int> HighResModDialog::selectedScales() const
 }
 
 
-QString HighResModDialog::defaultBackendPath() const
+QString HighResModDialog::defaultRealEsrganModelDirectory() const
 {
 	const QDir applicationDir(QCoreApplication::applicationDirPath());
-	const QString bundledExecutable = applicationDir.filePath("highres/realesrgan/realesrgan-ncnn-vulkan.exe");
-	if(QFileInfo::exists(bundledExecutable))
-		return bundledExecutable;
+	const QString modelDirectory = applicationDir.filePath("highres/realesrgan/models");
+	if(QFileInfo(modelDirectory + "/realesrgan-x4plus.param").isFile()
+		&& QFileInfo(modelDirectory + "/realesrgan-x4plus.bin").isFile())
+	{
+		return QDir::cleanPath(modelDirectory);
+	}
 	return {};
 }
 
@@ -154,13 +157,14 @@ void HighResModDialog::startGeneration()
 		return;
 	}
 	const std::vector<ResourcePath> resources = selectedResources();
-	const size_t selectedMappings = mappingModel->selectedGroupCount();
-	if(resources.empty() && selectedMappings == 0)
+	const std::vector<HighResMappingDefinition> mappings =
+		mappingModel->selectedMappingsForResources(resources);
+	if(resources.empty())
 	{
 		QMessageBox::warning(
 			this,
 			tr("No generation tasks selected"),
-			tr("Select at least one resource or mapping group.")
+			tr("Select at least one file before starting generation.")
 		);
 		return;
 	}
@@ -190,15 +194,15 @@ void HighResModDialog::startGeneration()
 	}
 
 	const auto algorithm = selectedAlgorithm();
-	if(selectedMappings > 0
+	if(!mappings.empty()
 		&& algorithm == HighResModGenerator::EAlgorithm::REALESRGAN)
 	{
 		needsRealEsrgan = true;
 	}
 	const QString targetMod = HighResModGenerator::generatedModPath(algorithm);
-	if(needsRealEsrgan && generationController->state.realEsrganPath.isEmpty())
+	if(needsRealEsrgan && generationController->state.realEsrganModelDirectory.isEmpty())
 	{
-		QMessageBox::warning(this, tr("Real-ESRGAN not found"), tr("The bundled Real-ESRGAN executable was not found."));
+		QMessageBox::warning(this, tr("Real-ESRGAN models not found"), tr("The bundled Real-ESRGAN model files were not found."));
 		return;
 	}
 	generationController->state.showLastRunSummary = false;
@@ -224,6 +228,9 @@ void HighResModDialog::startGeneration()
 	generationController->state.runElapsedTimer.start();
 	generationController->state.currentCompleted = 0;
 	generationController->state.currentTotal = static_cast<int>(std::max<qint64>(0, generationController->state.currentTaskCount));
+	generationController->state.currentResourceCompleted = 0;
+	generationController->state.currentResourceTotal =
+		static_cast<int>(std::max<qint64>(0, generationController->state.currentResourceUnitCount));
 	generationController->state.currentAcceleration = -1.0;
 	generationController->state.expectedFinishAt = QDateTime();
 	generationController->state.frozenEstimateBytes = generationController->state.currentEstimateBytes;
@@ -237,21 +244,13 @@ void HighResModDialog::startGeneration()
 		startTime.toStdString(),
 		expectedSummary.toStdString()
 	);
+	progressBar->setRange(
+		0,
+		std::max(1, generationController->state.currentTotal)
+	);
 	progressBar->setValue(0);
 	setStatusText(tr("Starting... output %1 | start %2").arg(formatEstimatedSize(generationController->state.frozenEstimateBytes), startTime));
 	generationController->state.lastGenerationResources = resources;
-	QSet<QString> lastResourceKeys;
-	for(const ResourcePath & resource : resources)
-		lastResourceKeys.insert(resourceCacheKey(resource));
-	for(const ResourcePath & resource : mappingModel->selectedTargetResources())
-	{
-		const QString key = resourceCacheKey(resource);
-		if(!lastResourceKeys.contains(key))
-		{
-			lastResourceKeys.insert(key);
-			generationController->state.lastGenerationResources.push_back(resource);
-		}
-	}
 	generationController->state.lastGenerationScales = scales;
 	setBusy(true);
 	resourceModel->generatedScaleMasks.clear();
@@ -259,17 +258,16 @@ void HighResModDialog::startGeneration()
 
 	HighResModGenerator::Options options;
 	options.algorithm = algorithm;
-	options.backendPath = generationController->state.realEsrganPath;
+	options.backendPath = generationController->state.realEsrganModelDirectory;
 	options.selectedResources = resources;
 	options.resourceAlgorithms = resourceAlgorithms;
 	options.scales = scales;
 	options.expectedDurationMs = generationController->state.frozenEstimateMs;
 	options.totalWorkload = generationController->state.currentTotalWorkload;
 	options.resourceWorkloads = generationController->state.currentResourceWorkloads;
+	options.resourceUnits = generationController->state.currentResourceUnits;
 	generationController->workerProcess->setExecutablePath(generationController->state.workerExecutablePath);
-	generationController->workerProcess->setMappings(
-		mappingModel->selectedMappings()
-	);
+	generationController->workerProcess->setMappings(mappings);
 	QString error;
 	if(!generationController->workerProcess->start(
 		   options,
@@ -299,7 +297,22 @@ void HighResModDialog::cancelGeneration()
 
 void HighResModDialog::updateProgress(int percent, const QString & status)
 {
-	progressBar->setValue(percent);
+	if(generationController->state.currentTotal > 0)
+	{
+		progressBar->setRange(0, generationController->state.currentTotal);
+		progressBar->setValue(
+			std::clamp(
+				generationController->state.currentCompleted,
+				0,
+				generationController->state.currentTotal
+			)
+		);
+	}
+	else
+	{
+		progressBar->setRange(0, 100);
+		progressBar->setValue(std::clamp(percent, 0, 100));
+	}
 	setStatusText(status);
 	updateElapsedTime();
 	refreshDiagnostics();
@@ -310,6 +323,14 @@ void HighResModDialog::updateProgressDetails(int completed, int total, qint64 re
 {
 	generationController->state.currentCompleted = std::max(0, completed);
 	generationController->state.currentTotal = std::max(0, total);
+	progressBar->setRange(0, std::max(1, generationController->state.currentTotal));
+	progressBar->setValue(
+		std::clamp(
+			generationController->state.currentCompleted,
+			0,
+			generationController->state.currentTotal
+		)
+	);
 	generationController->state.currentAcceleration = acceleration;
 	if(remainingMs >= 0)
 		generationController->state.expectedFinishAt = QDateTime::currentDateTime().addMSecs(remainingMs);
@@ -339,6 +360,7 @@ void HighResModDialog::generationFinished(const QString & modId)
 	setBusy(false);
 	estimateTimer->stop();
 	generationController->state.showLastRunSummary = true;
+	progressBar->setValue(progressBar->maximum());
 	updateEstimateLabel();
 	const QString actualSummary = tr("actual time %1 | size %2")
 									  .arg(formatEstimatedDuration(generationController->state.lastRunDurationMs))
@@ -360,6 +382,7 @@ void HighResModDialog::generationFailed(const QString & message)
 	treeRefreshTimer->stop();
 	resourceModel->generatedScaleMasks.clear();
 	setBusy(false);
+	progressBar->setRange(0, 100);
 	progressBar->setValue(0);
 	setStatusText(tr("Generation failed."));
 	refreshGenerationStatus();
@@ -373,6 +396,7 @@ void HighResModDialog::generationCanceled()
 	treeRefreshTimer->stop();
 	resourceModel->generatedScaleMasks.clear();
 	setBusy(false);
+	progressBar->setRange(0, 100);
 	progressBar->setValue(0);
 	setStatusText(tr("Generation canceled."));
 	refreshGenerationStatus();

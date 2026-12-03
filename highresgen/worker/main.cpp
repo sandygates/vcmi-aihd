@@ -43,10 +43,10 @@ bool sameResource(const ResourcePath & lhs, const ResourcePath & rhs)
 	return lhs.getType() == rhs.getType() && lhs.getName() == rhs.getName();
 }
 
-QString defaultBackendPath()
+QString defaultRealEsrganModelDirectory()
 {
 	return QDir(QCoreApplication::applicationDirPath())
-		.filePath(QStringLiteral("highres/realesrgan/realesrgan-ncnn-vulkan.exe"));
+		.filePath(QStringLiteral("highres/realesrgan/models"));
 }
 
 HighResModGenerator::EAlgorithm parseAlgorithm(const QString & value)
@@ -168,10 +168,10 @@ int main(int argc, char * argv[])
 		QStringLiteral("directory")
 	);
 	const QCommandLineOption backendOption(
-		QStringLiteral("backend"),
-		QStringLiteral("Real-ESRGAN executable used to locate the bundled models."),
-		QStringLiteral("executable"),
-		defaultBackendPath()
+		QStringLiteral("model-dir"),
+		QStringLiteral("Directory containing Real-ESRGAN model files."),
+		QStringLiteral("directory"),
+		defaultRealEsrganModelDirectory()
 	);
 	const QCommandLineOption algorithmOption(
 		QStringLiteral("algorithm"),
@@ -327,8 +327,8 @@ int main(int argc, char * argv[])
 
 	if(parser.isSet(cutoutEditorOption))
 	{
-		const QString editorBackendPath = QDir::cleanPath(QDir(parser.value(backendOption)).absolutePath());
-		CutoutBoundaryEditorServer editorServer(editorBackendPath);
+		const QString editorModelDirectory = QDir::cleanPath(QDir(parser.value(backendOption)).absolutePath());
+		CutoutBoundaryEditorServer editorServer(editorModelDirectory);
 		QString error;
 		if(!editorServer.start(error))
 			return fail(QStringLiteral("Failed to start cutout boundary editor: %1").arg(error));
@@ -439,7 +439,7 @@ int main(int argc, char * argv[])
 		return fail(QStringLiteral("Select at least one resource."));
 
 	const auto algorithm = parseAlgorithm(parser.value(algorithmOption));
-	const QString backendPath = QDir::cleanPath(QDir(parser.value(backendOption)).absolutePath());
+	const QString modelDirectory = QDir::cleanPath(QDir(parser.value(backendOption)).absolutePath());
 	const auto estimate = HighResModGenerator::estimateResources(
 		selectedResources,
 		algorithm,
@@ -576,7 +576,7 @@ int main(int argc, char * argv[])
 
 	HighResModGenerator::Options options;
 	options.algorithm = algorithm;
-	options.backendPath = backendPath;
+	options.backendPath = modelDirectory;
 	options.selectedResources = selectedResources;
 	options.scales = scales;
 	options.expectedDurationMs = estimate.estimatedMs;

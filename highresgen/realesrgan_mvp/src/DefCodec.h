@@ -34,4 +34,9 @@ bool decodeDefFile(
 	DefAnimation & animation,
 	std::string & error
 );
+bool decodeDefFromMemory(
+	const std::vector<unsigned char> & data,
+	DefAnimation & animation,
+	std::string & error
+);
 }

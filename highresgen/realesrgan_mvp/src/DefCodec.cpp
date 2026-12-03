@@ -11,6 +11,8 @@
 
 #include "RealEsrganProcess.h"
 
+#include "../../core/composition/H3Palette.h"
+
 #include <algorithm>
 #include <fstream>
 #include <limits>
@@ -304,10 +306,19 @@ bool decodeFrame(
 			unsigned char * pixel =
 				result.pixels.data()
 				+ (static_cast<size_t>(targetY) * fullWidth + targetX) * 4;
-			pixel[0] = palette[static_cast<size_t>(index) * 3 + 0];
-			pixel[1] = palette[static_cast<size_t>(index) * 3 + 1];
-			pixel[2] = palette[static_cast<size_t>(index) * 3 + 2];
-			pixel[3] = index == 0 ? 0 : 255;
+			const H3Palette::Color converted = H3Palette::convert(
+				index,
+				{
+					palette[static_cast<size_t>(index) * 3 + 0],
+					palette[static_cast<size_t>(index) * 3 + 1],
+					palette[static_cast<size_t>(index) * 3 + 2],
+					255,
+				}
+			);
+			pixel[0] = converted.r;
+			pixel[1] = converted.g;
+			pixel[2] = converted.b;
+			pixel[3] = converted.a;
 		}
 	}
 	return true;
@@ -329,9 +340,9 @@ bool decodeDefFile(
 	input.seekg(0, std::ios::end);
 	const std::streamoff size = input.tellg();
 	input.seekg(0, std::ios::beg);
-	if(size < 16 + 256 * 3)
+	if(size <= 0)
 	{
-		error = "DEF header is truncated.";
+		error = "DEF file is empty.";
 		return false;
 	}
 	std::vector<unsigned char> data(static_cast<size_t>(size));
@@ -341,7 +352,20 @@ bool decodeDefFile(
 		error = "Failed to read DEF file.";
 		return false;
 	}
+	return decodeDefFromMemory(data, animation, error);
+}
 
+bool decodeDefFromMemory(
+	const std::vector<unsigned char> & data,
+	DefAnimation & animation,
+	std::string & error
+)
+{
+	if(data.size() < 16 + 256 * 3)
+	{
+		error = "DEF header is truncated.";
+		return false;
+	}
 	const uint32_t totalBlocks = readUInt32LE(data.data() + 12);
 	const std::vector<unsigned char> palette(
 		data.begin() + 16,

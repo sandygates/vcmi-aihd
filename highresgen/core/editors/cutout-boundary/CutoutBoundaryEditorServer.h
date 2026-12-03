@@ -28,7 +28,7 @@ class CutoutBoundaryEditorServer : public QObject
 	Q_OBJECT
 
 public:
-	explicit CutoutBoundaryEditorServer(QString backendPath, QObject * parent = nullptr);
+	explicit CutoutBoundaryEditorServer(QString modelDirectory, QObject * parent = nullptr);
 	~CutoutBoundaryEditorServer() override;
 
 	bool start(QString & error);
@@ -61,7 +61,6 @@ private:
 	QHash<QTcpSocket *, QByteArray> pendingRequests;
 	QVector<SourceData> sources;
 	RealESRGANUpscaler upscaler;
-	QString backendPath;
 	QString modelDirectory;
 	QString upscalerError;
 	QString accessToken;

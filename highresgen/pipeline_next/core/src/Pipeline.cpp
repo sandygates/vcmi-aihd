@@ -9,10 +9,13 @@
  */
 #include "highresgen/pipeline/Pipeline.h"
 
+#include <charconv>
+#include <chrono>
 #include <exception>
 #include <limits>
 #include <map>
 #include <stdexcept>
+#include <system_error>
 #include <utility>
 
 namespace HighResPipeline
@@ -189,7 +192,12 @@ std::vector<Output> runStage(
 	{
 		try
 		{
+			const auto stageStarted = std::chrono::steady_clock::now();
 			Result<Output> result = future.get();
+			const int64_t elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(
+				std::chrono::steady_clock::now() - stageStarted
+			).count();
+			report.timings[assetId].stageUs[stageName] += elapsedUs;
 			if(result.hasValue())
 				outputs.push_back(std::move(result).value());
 			else
@@ -217,6 +225,33 @@ std::vector<Output> runStage(
 
 	return outputs;
 }
+
+void captureDecodeTimings(
+	const std::vector<AssetPayload> & payloads,
+	RunReport & report
+)
+{
+	for(const AssetPayload & payload : payloads)
+	{
+		RunReport::AssetTiming & timing = report.timings[payload.id];
+		const auto contentHash = payload.attributes.find("contentHash");
+		if(contentHash != payload.attributes.end())
+			timing.contentHash = contentHash->second;
+		const auto captureInteger = [&payload](const char * name, int64_t & target)
+		{
+			const auto value = payload.attributes.find(name);
+			if(value == payload.attributes.end())
+				return;
+			const char * begin = value->second.data();
+			const char * end = begin + value->second.size();
+			const auto [parsedEnd, error] = std::from_chars(begin, end, target);
+			if(error != std::errc{} || parsedEnd != end)
+				target = -1;
+		};
+		captureInteger("sourceReadUs", timing.sourceReadUs);
+		captureInteger("decodeUs", timing.decodeUs);
+	}
+}
 }
 RunReport PipelineRunner::run(
 	const PipelineRecipe & recipe,
@@ -230,6 +265,7 @@ RunReport PipelineRunner::run(
 		return report;
 
 	auto decoded = runStage(recipe.decode, "Decode", std::move(requests), context, report);
+	captureDecodeTimings(decoded, report);
 	if(context.cancellation.isCancelled())
 		return report;
 

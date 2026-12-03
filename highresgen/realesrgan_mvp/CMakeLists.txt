@@ -2,8 +2,8 @@ cmake_minimum_required(VERSION 3.20)
 
 project(HighResRealEsrganMvp LANGUAGES CXX)
 
-option(HIGHRES_REALESRGAN_BUILD_EXECUTABLES "Build Real-ESRGAN command-line tools" ON)
-option(HIGHRES_REALESRGAN_BUILD_TESTS "Build Real-ESRGAN command-line tests" ON)
+option(HIGHRES_REALESRGAN_BUILD_EXECUTABLES "Build Real-ESRGAN applications" ON)
+option(HIGHRES_REALESRGAN_BUILD_TESTS "Build Real-ESRGAN tests" ON)
 
 if(NOT WIN32)
 	message(FATAL_ERROR "The Real-ESRGAN MVP currently supports Windows only")
@@ -14,6 +14,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(Threads REQUIRED)
+find_package(ZLIB REQUIRED)
 
 set(PIPELINE_NEXT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../pipeline_next")
 add_subdirectory("${PIPELINE_NEXT_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/pipeline_next")
@@ -22,18 +23,63 @@ set(REALESRGAN_ARCHIVE "${CMAKE_CURRENT_SOURCE_DIR}/../core/realesrgan-ncnn-vulk
 set(REALESRGAN_RUNTIME_DIR "${CMAKE_CURRENT_BINARY_DIR}/realesrgan-runtime")
 set(STB_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../core/ncnn/src")
 set(SHARED_JSON_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../client/lib/discord-presence/src")
+set(HIGHRES_REALESRGAN_INPROCESS_TARGET "")
+
+if(TARGET vcmiHighResRealEsrganInference)
+	set(HIGHRES_REALESRGAN_INPROCESS_TARGET vcmiHighResRealEsrganInference)
+else()
+	find_package(Qt5 QUIET COMPONENTS Core Gui)
+	if(Qt5_FOUND)
+		if(NOT TARGET ncnn)
+			set(NCNN_VULKAN ON CACHE BOOL "" FORCE)
+			set(NCNN_BUILD_BENCHMARK OFF CACHE BOOL "" FORCE)
+			set(NCNN_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+			set(NCNN_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+			set(NCNN_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+			set(NCNN_INSTALL_SDK OFF CACHE BOOL "" FORCE)
+			set(NCNN_SHARED_LIB OFF CACHE BOOL "" FORCE)
+			find_package(Vulkan REQUIRED)
+			add_subdirectory(
+				"${CMAKE_CURRENT_SOURCE_DIR}/../core/ncnn"
+				"${CMAKE_CURRENT_BINARY_DIR}/ncnn"
+			)
+		endif()
+		add_library(highres_realesrgan_inference STATIC
+			"${CMAKE_CURRENT_SOURCE_DIR}/../core/generation/inference/RealESRGANUpscaler.cpp"
+		)
+		target_include_directories(highres_realesrgan_inference
+			PUBLIC
+				"${CMAKE_CURRENT_SOURCE_DIR}/../core"
+				"$<TARGET_PROPERTY:Qt5::Core,INTERFACE_INCLUDE_DIRECTORIES>"
+				"$<TARGET_PROPERTY:Qt5::Gui,INTERFACE_INCLUDE_DIRECTORIES>"
+			PRIVATE
+				"${STB_INCLUDE_DIR}"
+		)
+		target_link_libraries(highres_realesrgan_inference
+			PUBLIC
+				Qt5::Core
+				Qt5::Gui
+			PRIVATE
+				ncnn
+		)
+		set(HIGHRES_REALESRGAN_INPROCESS_TARGET highres_realesrgan_inference)
+	endif()
+endif()
+
+if(NOT HIGHRES_REALESRGAN_INPROCESS_TARGET)
+	message(WARNING "In-process Real-ESRGAN is unavailable; real generation will not be supported.")
+endif()
 
 if(NOT EXISTS "${REALESRGAN_ARCHIVE}")
 	message(FATAL_ERROR "Real-ESRGAN runtime archive is missing: ${REALESRGAN_ARCHIVE}")
 endif()
 
+file(REMOVE_RECURSE "${REALESRGAN_RUNTIME_DIR}")
 file(MAKE_DIRECTORY "${REALESRGAN_RUNTIME_DIR}")
 file(ARCHIVE_EXTRACT
 	INPUT "${REALESRGAN_ARCHIVE}"
 	DESTINATION "${REALESRGAN_RUNTIME_DIR}"
 	PATTERNS
-		"realesrgan-ncnn-vulkan.exe"
-		"vcomp140.dll"
 		"models/*"
 )
 
@@ -43,6 +89,7 @@ add_library(highres_realesrgan_runtime STATIC
 	src/DefCodec.cpp
 	src/GenerationWorkerClient.cpp
 	src/ImageCodec.cpp
+	src/ImageMemoryCache.cpp
 	src/LodArchive.cpp
 	src/Manifest.cpp
 	src/ManifestCodec.cpp
@@ -51,11 +98,18 @@ add_library(highres_realesrgan_runtime STATIC
 	src/MappingProcessor.h
 	src/MvpStages.cpp
 	src/PathUtils.cpp
+	src/RealEsrganBackend.cpp
 	src/RealEsrganProcess.cpp
 	src/StbImage.cpp
 	src/WorkerProtocol.cpp
 	src/ZipWriter.cpp
 )
+
+if(HIGHRES_REALESRGAN_INPROCESS_TARGET)
+	target_sources(highres_realesrgan_runtime PRIVATE
+		src/InProcessRealEsrganBackend.cpp
+	)
+endif()
 
 target_include_directories(highres_realesrgan_runtime
 	PUBLIC
@@ -83,7 +137,19 @@ target_link_libraries(highres_realesrgan_runtime
 	PRIVATE
 		Threads::Threads
 		bcrypt
+		ZLIB::ZLIB
 )
+
+if(HIGHRES_REALESRGAN_INPROCESS_TARGET)
+	target_link_libraries(highres_realesrgan_runtime
+		PRIVATE
+			${HIGHRES_REALESRGAN_INPROCESS_TARGET}
+	)
+	target_compile_definitions(highres_realesrgan_runtime
+		PRIVATE
+			HIGHRES_REALESRGAN_HAS_INPROCESS=1
+	)
+endif()
 
 function(add_highres_realesrgan_app target source)
 	add_executable(${target}
@@ -102,6 +168,10 @@ function(add_highres_realesrgan_app target source)
 		TARGET ${target}
 		POST_BUILD
 		COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${target}>/realesrgan"
+		COMMAND "${CMAKE_COMMAND}" -E rm -f
+			"$<TARGET_FILE_DIR:${target}>/realesrgan/realesrgan-ncnn-vulkan.exe"
+			"$<TARGET_FILE_DIR:${target}>/realesrgan/vcomp140.dll"
+			"$<TARGET_FILE_DIR:${target}>/realesrgan/README_windows.md"
 		COMMAND "${CMAKE_COMMAND}" -E copy_directory
 			"${REALESRGAN_RUNTIME_DIR}"
 			"$<TARGET_FILE_DIR:${target}>/realesrgan"
@@ -124,6 +194,7 @@ if(HIGHRES_REALESRGAN_BUILD_TESTS AND HIGHRES_REALESRGAN_BUILD_EXECUTABLES)
 	target_link_libraries(highres_realesrgan_core_tests
 		PRIVATE
 			highres_realesrgan_runtime
+			ZLIB::ZLIB
 	)
 
 	enable_testing()

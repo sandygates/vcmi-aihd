@@ -144,7 +144,12 @@ def read_generation_records(csv_path: Path) -> Tuple[List[Dict[str, Any]], Dict[
         reader = csv.DictReader(handle)
         if not reader.fieldnames:
             raise RuntimeError(f"No header found in {csv_path}")
-        new_format = "kind" in reader.fieldnames and (
+        kind_field = (
+            "type" if "type" in reader.fieldnames
+            else "kind" if "kind" in reader.fieldnames
+            else None
+        )
+        new_format = kind_field is not None and (
             "total_ns" in reader.fieldnames or "total_us" in reader.fieldnames
         )
 
@@ -156,7 +161,7 @@ def read_generation_records(csv_path: Path) -> Tuple[List[Dict[str, Any]], Dict[
 
             output = (raw.get("output") or "").replace("\\", "/").strip()
             lower_output = output.lower()
-            kind = (raw.get("kind") or "").strip()
+            kind = (raw.get(kind_field) or "").strip() if kind_field else ""
             if kind == "animation_decode":
                 continue
             if new_format:
@@ -196,7 +201,9 @@ def read_generation_records(csv_path: Path) -> Tuple[List[Dict[str, Any]], Dict[
             row["output"] = output
             row["timestamp"] = (raw.get("timestamp") or "").strip()
             row["no"] = parse_int(raw.get("no", raw.get("call_seq")))
-            row["resource"] = (raw.get("resource") or "").strip()
+            row["resource"] = (
+                raw.get("resource") or raw.get("path") or ""
+            ).strip()
             row["kind"] = kind
             row["category"] = (raw.get("category") or "unknown").strip() or "unknown"
             row["gpu"] = (raw.get("gpu") or "").strip()
@@ -664,122 +671,6 @@ def attach_image_metrics(
     return decoded
 
 
-def parse_gpu_names(log: str) -> List[str]:
-    names = []
-    for match in re.finditer(r"^\[(\d+)\s+(.+?)\]\s+", log, re.MULTILINE):
-        name = match.group(2).strip()
-        if name and name not in names:
-            names.append(name)
-    return names
-
-
-def backend_benchmark(
-    executable: Path,
-    models: Optional[Path],
-    records: Sequence[Dict[str, Any]],
-    content_dir: Path,
-    work_dir: Path,
-    image_count: int,
-    seed: int,
-) -> Optional[Dict[str, Any]]:
-    if image_count <= 0:
-        return None
-
-    candidates = []
-    for row in records:
-        if row["output_kind"] != "image" or row["scale"] != 2:
-            continue
-        path = content_dir.joinpath(*row["output"].split("/"))
-        if path.is_file():
-            candidates.append((row, path))
-    if not candidates:
-        return {"error": "No x2 images are available for the backend benchmark"}
-
-    rng = random.Random(stable_seed("backend-benchmark", seed))
-    selected: List[Tuple[Dict[str, Any], Path]] = []
-    used_dimensions = set()
-    for row, path in candidates:
-        dimension = (row["width"], row["height"])
-        if dimension in used_dimensions:
-            continue
-        selected.append((row, path))
-        used_dimensions.add(dimension)
-        if len(selected) >= image_count:
-            break
-    remaining = [
-        item
-        for item in candidates
-        if all(item[1] != selected_item[1] for selected_item in selected)
-    ]
-    if remaining and len(selected) < min(image_count, len(candidates)):
-        selected.extend(
-            rng.sample(
-                remaining,
-                min(len(remaining), min(image_count, len(candidates)) - len(selected)),
-            )
-        )
-
-    with tempfile.TemporaryDirectory(prefix="vcmi-esrgan-sample-", dir=work_dir) as temp_name:
-        temp_dir = Path(temp_name)
-        input_dir = temp_dir / "input"
-        output_dir = temp_dir / "output"
-        input_dir.mkdir()
-        output_dir.mkdir()
-        total_input_pixels = 0
-        for index, (row, source_path) in enumerate(selected):
-            shutil.copyfile(source_path, input_dir / f"{index:04d}.png")
-            total_input_pixels += row["source_pixels"]
-
-        command = [
-            str(executable),
-            "-i",
-            str(input_dir),
-            "-o",
-            str(output_dir),
-            "-s",
-            "4",
-            "-f",
-            "png",
-            "-n",
-            "realesrgan-x4plus",
-            "-v",
-        ]
-        if models is not None:
-            command.extend(["-m", str(models)])
-
-        start = time.perf_counter()
-        try:
-            result = subprocess.run(
-                command,
-                check=False,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=600,
-            )
-        except (OSError, subprocess.SubprocessError) as error:
-            return {"error": str(error), "command": command}
-        elapsed = time.perf_counter() - start
-        output_files = list(output_dir.glob("*.png"))
-        output_bytes = sum(path.stat().st_size for path in output_files)
-        log = (result.stdout or "") + (result.stderr or "")
-        return {
-            "images": len(selected),
-            "input_pixels": total_input_pixels,
-            "elapsed_ms": round(elapsed * 1000.0, 2),
-            "input_megapixels_per_second": round(
-                (total_input_pixels / 1_000_000.0) / max(elapsed, 1e-9), 4
-            ),
-            "output_bytes": output_bytes,
-            "output_files": len(output_files),
-            "exit_code": result.returncode,
-            "gpu_names_reported_by_backend": parse_gpu_names(log),
-            "log_tail": log[-4000:],
-            "command": command,
-        }
-
-
 def summarize_values(rows: Sequence[Dict[str, Any]], field: str) -> Dict[str, Any]:
     values = [
         float(row[field])
@@ -906,9 +797,6 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--max-image-dimension", type=int, default=256)
     parser.add_argument("--skip-image-metrics", action="store_true")
     parser.add_argument("--io-benchmark-mib", type=int, default=16)
-    parser.add_argument("--backend-exe", type=Path)
-    parser.add_argument("--backend-models", type=Path)
-    parser.add_argument("--backend-benchmark-images", type=int, default=0)
     return parser.parse_args(argv)
 
 
@@ -930,29 +818,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     output_dir.mkdir(parents=True, exist_ok=True)
     profile = hardware_profile(output_dir, max(0, args.io_benchmark_mib))
-
-    benchmark = None
-    if args.backend_exe is not None:
-        benchmark = backend_benchmark(
-            args.backend_exe.expanduser().resolve(),
-            args.backend_models.expanduser().resolve() if args.backend_models else None,
-            records,
-            content_dir,
-            output_dir,
-            max(0, args.backend_benchmark_images),
-            args.seed,
-        )
-        reported_gpus = (benchmark or {}).get("gpu_names_reported_by_backend", [])
-        if reported_gpus:
-            known_gpus = {
-                item.get("name")
-                for item in profile["gpu"]
-                if isinstance(item, dict) and item.get("name")
-            }
-            for name in reported_gpus:
-                if name not in known_gpus:
-                    profile["gpu"].append({"name": name, "source": "backend"})
-                    known_gpus.add(name)
 
     assign_profile_id(profile)
     samples = select_samples(records, max(1, args.samples), args.seed)
@@ -998,7 +863,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         ),
         "sessions": [csv_path.name],
         "pipeline": pipeline_summary(records),
-        "backend_benchmark": benchmark,
     }
 
     sample_fields = [

@@ -146,6 +146,7 @@ struct Options
 	qint64 expectedDurationMs = -1;
 	Workload totalWorkload;
 	std::map<ResourcePath, Workload> resourceWorkloads;
+	std::map<ResourcePath, qint64> resourceUnits;
 	bool multithreaded = false;
 	bool faceRestoration = false;
 	EFaceRestorationDevice faceRestorationDevice = EFaceRestorationDevice::AUTO;
@@ -183,6 +184,7 @@ struct GenerationEstimate
 	qint64 estimatedBytes = 0;
 	qint64 estimatedMs = 0;
 	qint64 taskCount = 0;
+	qint64 sourceUnits = 0;
 	int selectedResources = 0;
 	int exactResources = 0;
 	int fallbackResources = 0;
@@ -190,6 +192,7 @@ struct GenerationEstimate
 	int modelProfiles = 0;
 	Workload totalWorkload;
 	std::map<ResourcePath, Workload> resourceWorkloads;
+	std::map<ResourcePath, qint64> resourceUnits;
 };
 
 struct AnimationMappingReview

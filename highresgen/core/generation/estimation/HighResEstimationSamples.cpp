@@ -34,13 +34,17 @@ TimingSamples readTimingSamples(const QStringList & files)
 
 		const QStringList header = parseCsvLine(QString::fromUtf8(file.readLine()).trimmed());
 		const int eventColumn = header.indexOf(QStringLiteral("event"));
-		const int resourceColumn = header.indexOf(QStringLiteral("resource"));
+		int resourceColumn = header.indexOf(QStringLiteral("resource"));
+		if(resourceColumn < 0)
+			resourceColumn = header.indexOf(QStringLiteral("path"));
 		const int categoryColumn = header.indexOf(QStringLiteral("category"));
 		const int scaleColumn = header.indexOf(QStringLiteral("scale"));
 		const int outputColumn = header.indexOf(QStringLiteral("output"));
 		const int outputBytesColumn = header.indexOf(QStringLiteral("output_bytes"));
 		const int durationColumn = header.indexOf(QStringLiteral("duration_ms"));
-		const int kindColumn = header.indexOf(QStringLiteral("kind"));
+		int kindColumn = header.indexOf(QStringLiteral("kind"));
+		if(kindColumn < 0)
+			kindColumn = header.indexOf(QStringLiteral("type"));
 		const int widthColumn = header.indexOf(QStringLiteral("width"));
 		const int heightColumn = header.indexOf(QStringLiteral("height"));
 		const int sourceBytesColumn = header.indexOf(QStringLiteral("source_bytes"));

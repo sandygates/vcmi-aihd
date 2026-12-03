@@ -86,6 +86,14 @@ void FocuslessItemDelegate::initStyleOption(QStyleOptionViewItem * option, const
 	}
 }
 
+void SelectionTreeDelegate::initStyleOption(QStyleOptionViewItem * option, const QModelIndex & index) const
+{
+	QStyledItemDelegate::initStyleOption(option, index);
+	option->state &= ~QStyle::State_HasFocus;
+	if(index.data(HighResUi::DisabledCheckboxRole).toBool())
+		option->state &= ~QStyle::State_Enabled;
+}
+
 void SelectionTreeWidget::setCheckboxLocked(bool locked)
 {
 	checkboxLocked = locked;

@@ -11,6 +11,8 @@
 
 #include "RealEsrganProcess.h"
 
+#include "../../core/composition/H3Palette.h"
+
 #include "stb_image.h"
 #include "stb_image_write.h"
 
@@ -19,6 +21,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -90,10 +93,19 @@ bool decodeH3Pcx(const std::vector<unsigned char> & data, DecodedImage & image)
 		{
 			const unsigned char colorIndex = data[12 + index];
 			const unsigned char * color = data.data() + paletteOffset + static_cast<size_t>(colorIndex) * 3;
-			image.pixels[index * 4 + 0] = color[0];
-			image.pixels[index * 4 + 1] = color[1];
-			image.pixels[index * 4 + 2] = color[2];
-			image.pixels[index * 4 + 3] = 255;
+			const H3Palette::Color converted = H3Palette::convert(
+				colorIndex,
+				{
+					color[0],
+					color[1],
+					color[2],
+					255,
+				}
+			);
+			image.pixels[index * 4 + 0] = converted.r;
+			image.pixels[index * 4 + 1] = converted.g;
+			image.pixels[index * 4 + 2] = converted.b;
+			image.pixels[index * 4 + 3] = converted.a;
 		}
 		image.quantizationBits = 5;
 		return true;
@@ -151,8 +163,14 @@ void appendPngBytes(void * context, void * data, int size)
 }
 }
 
-bool decodeImage(const std::filesystem::path & path, DecodedImage & image, std::string & error)
+bool decodeImage(
+	const std::filesystem::path & path,
+	DecodedImage & image,
+	std::string & error,
+	ImageDecodeTimings * timings
+)
 {
+	const auto readStarted = std::chrono::steady_clock::now();
 	std::ifstream input(path, std::ios::binary);
 	if(!input)
 	{
@@ -175,11 +193,42 @@ bool decodeImage(const std::filesystem::path & path, DecodedImage & image, std::
 		error = "Failed to read image file.";
 		return false;
 	}
+	const int64_t sourceReadUs = std::chrono::duration_cast<std::chrono::microseconds>(
+		std::chrono::steady_clock::now() - readStarted
+	).count();
+	const bool decoded = decodeImageFromMemory(fileData, image, error, timings);
+	if(timings != nullptr)
+		timings->sourceReadUs = sourceReadUs;
+	return decoded;
+}
 
+bool decodeImageFromMemory(
+	const std::vector<unsigned char> & fileData,
+	DecodedImage & image,
+	std::string & error,
+	ImageDecodeTimings * timings
+)
+{
+	if(fileData.empty())
+	{
+		error = "Image data is empty.";
+		return false;
+	}
+	if(timings != nullptr)
+		timings->sourceReadUs = 0;
+	const auto decodeStarted = std::chrono::steady_clock::now();
 	uint32_t pcxWidth = 0;
 	uint32_t pcxHeight = 0;
 	if(h3PcxBits(fileData, pcxWidth, pcxHeight) != 0 && decodeH3Pcx(fileData, image))
+	{
+		if(timings != nullptr)
+		{
+			timings->decodeUs = std::chrono::duration_cast<std::chrono::microseconds>(
+				std::chrono::steady_clock::now() - decodeStarted
+			).count();
+		}
 		return true;
+	}
 
 	int width = 0;
 	int height = 0;
@@ -210,6 +259,12 @@ bool decodeImage(const std::filesystem::path & path, DecodedImage & image, std::
 		pixels + static_cast<size_t>(width) * height * 4
 	);
 	stbi_image_free(pixels);
+	if(timings != nullptr)
+	{
+		timings->decodeUs = std::chrono::duration_cast<std::chrono::microseconds>(
+			std::chrono::steady_clock::now() - decodeStarted
+		).count();
+	}
 	return true;
 }
 

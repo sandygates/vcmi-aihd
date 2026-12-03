@@ -11,6 +11,8 @@
 
 #include "Stage.h"
 
+#include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -33,8 +35,17 @@ struct PipelineRecipe
 
 struct RunReport
 {
+	struct AssetTiming
+	{
+		std::string contentHash;
+		int64_t sourceReadUs = -1;
+		int64_t decodeUs = -1;
+		std::map<std::string, int64_t> stageUs;
+	};
+
 	std::vector<CommittedAsset> committed;
 	std::vector<StageError> failures;
+	std::map<AssetId, AssetTiming> timings;
 	size_t requestedAssets = 0;
 };
 

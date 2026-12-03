@@ -16,26 +16,25 @@
 #include "../../realesrgan_mvp/src/GenerationWorkerClient.h"
 #include "../../realesrgan_mvp/src/PathUtils.h"
 
-#include "../../../lib/filesystem/CInputStream.h"
+#include "../../../lib/filesystem/CArchiveLoader.h"
 #include "../../../lib/filesystem/Filesystem.h"
 #include "../../../lib/filesystem/ISimpleResourceLoader.h"
 #include "../../../lib/modding/ModScope.h"
 
 #include <QCoreApplication>
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
 #include <QMetaObject>
 #include <QSet>
 #include <QSettings>
 #include <QStringList>
-#include <QTemporaryDir>
 #include <QTime>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <functional>
-#include <limits>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -54,12 +53,49 @@ public:
 
 	void report(const HighResMvp::GenerationEvent & event) override
 	{
+		using Clock = std::chrono::steady_clock;
+		const auto now = Clock::now();
+		if(event.kind == HighResMvp::GenerationEventKind::PROGRESS)
+		{
+			if(lastProgress
+				&& now - *lastProgress < std::chrono::milliseconds(100))
+				return;
+			lastProgress = now;
+		}
+		else if(event.kind == HighResMvp::GenerationEventKind::RESOURCE_GENERATED
+			|| event.kind == HighResMvp::GenerationEventKind::SKIPPED)
+		{
+			if(lastResourceEvent
+				&& now - *lastResourceEvent < std::chrono::milliseconds(50))
+				return;
+			lastResourceEvent = now;
+		}
+		else if(event.kind == HighResMvp::GenerationEventKind::LOG
+			|| event.kind == HighResMvp::GenerationEventKind::WARNING
+			|| event.kind == HighResMvp::GenerationEventKind::ERROR_MESSAGE)
+		{
+			if(lastDiagnostic
+				&& now - *lastDiagnostic < std::chrono::milliseconds(100))
+				return;
+			lastDiagnostic = now;
+		}
 		callback(event);
 	}
 
 private:
 	Callback callback;
+	std::optional<std::chrono::steady_clock::time_point> lastProgress;
+	std::optional<std::chrono::steady_clock::time_point> lastResourceEvent;
+	std::optional<std::chrono::steady_clock::time_point> lastDiagnostic;
 };
+
+std::string manifestSourcePath(const boost::filesystem::path & path)
+{
+	const QString absolute = QFileInfo(
+		QString::fromStdWString(path.wstring())
+	).absoluteFilePath();
+	return absolute.toUtf8().toStdString();
+}
 
 QString withoutKnownImageSuffix(QString value)
 {
@@ -92,13 +128,6 @@ QString outputPathForResource(
 	if(source.startsWith(QStringLiteral("SPRITES/")))
 		return QStringLiteral("SPRITES{scale}X/") + source.mid(8) + QStringLiteral(".PNG");
 	return QStringLiteral("DATA{scale}X/") + QFileInfo(source).fileName() + QStringLiteral(".PNG");
-}
-
-QString inputSuffix(HighResMvp::ManifestInputType type)
-{
-	return type == HighResMvp::ManifestInputType::ANIMATION
-		? QStringLiteral("def")
-		: QStringLiteral("pcx");
 }
 
 QString algorithmLabel(HighResModGenerator::EAlgorithm algorithm)
@@ -139,6 +168,7 @@ std::filesystem::path environmentPath(const char * name)
 		? std::filesystem::path()
 		: std::filesystem::path(value.toStdWString());
 }
+
 }
 
 WorkerProcessController::WorkerProcessController(QObject * parent)
@@ -226,7 +256,6 @@ bool WorkerProcessController::start(
 	QString & error
 )
 {
-	Q_UNUSED(csvPath)
 	if(isRunning())
 	{
 		error = tr("The high-resolution generator core is already running.");
@@ -242,9 +271,13 @@ bool WorkerProcessController::start(
 	resetSession();
 	lastPercent = 0;
 	lastError.clear();
-	sessionLogPath = logPath;
+	selectedScaleCount = static_cast<int>(options.scales.size());
 	cancellation = std::make_shared<HighResPipeline::CancellationToken>();
 	resourcesByAssetId.clear();
+	completedScalesByAssetId.clear();
+	completedResourceIds.clear();
+	completedResourceUnits = 0;
+	totalResourceUnits = 0;
 
 	QDir outputRoot(outputDirectory);
 	if(!outputRoot.mkpath(QStringLiteral(".")))
@@ -252,335 +285,500 @@ bool WorkerProcessController::start(
 		error = tr("Failed to create the output directory: %1").arg(outputDirectory);
 		return false;
 	}
-	inputDirectory = std::make_unique<QTemporaryDir>(
-		outputRoot.filePath(QStringLiteral(".vcmi-hd-input-XXXXXX"))
-	);
-	if(!inputDirectory->isValid())
-	{
-		error = tr("Failed to create temporary input files: %1").arg(inputDirectory->errorString());
-		inputDirectory.reset();
-		return false;
-	}
-
-	std::map<HighResModGenerator::EAlgorithm, HighResMvp::GenerationJob> jobs;
-	std::map<
-		HighResModGenerator::EAlgorithm,
-		std::map<HighResModGenerator::EResourceCategory, size_t>
-	> categoryIndexes;
-	const auto makeJob = [this, &jobs, &options](HighResModGenerator::EAlgorithm algorithm)
-		-> HighResMvp::GenerationJob &
-	{
-		auto existing = jobs.find(algorithm);
-		if(existing != jobs.end())
-			return existing->second;
-
-		HighResMvp::GenerationJob job;
-		job.baseDirectory = std::filesystem::path(inputDirectory->path().toStdWString());
-		job.manifestVersion = 1;
-		job.jobId = "vcmi-highres-ui";
-		job.jobName = "VCMI high-resolution generation";
-		job.output.directory =
-			HighResModGenerator::generatedModPath(algorithm).toUtf8().toStdString();
-		job.output.contentDirectory = "content";
-		job.output.resume = true;
-		job.output.overwrite = false;
-		job.output.mod.id = HighResModGenerator::modId(algorithm).toStdString();
-		job.output.mod.name =
-			QStringLiteral("HD Graphics (%1)").arg(algorithmLabel(algorithm)).toStdString();
-		job.output.mod.description = "Generated by the VCMI high-resolution generator.";
-		job.output.mod.author = "VCMI";
-		job.output.mod.version = "1.0";
-		job.generation.scales = options.scales;
-		job.generation.pipeline.upscale =
-			algorithm == HighResModGenerator::EAlgorithm::REALESRGAN
-			? HighResMvp::UpscaleMethod::REALESRGAN
-			: HighResMvp::UpscaleMethod::NONE;
-		job.generation.pipeline.reconstruct =
-			algorithm == HighResModGenerator::EAlgorithm::DIFFBIR
-			? HighResMvp::ReconstructMethod::DIFFBIR
-			: HighResMvp::ReconstructMethod::NONE;
-		job.generation.animations.enabled = true;
-		job.generation.animations.writeLayouts = true;
-		job.execution.continueOnError = true;
-		job.execution.cacheMode = HighResMvp::CacheMode::REUSE;
-		job.requiredCapabilities.emplace_back("png");
-		if(algorithm == HighResModGenerator::EAlgorithm::REALESRGAN)
-			job.requiredCapabilities.emplace_back("realesrgan");
-		else if(algorithm == HighResModGenerator::EAlgorithm::DIFFBIR)
-			job.requiredCapabilities.emplace_back("diffbir");
-		return jobs.emplace(algorithm, std::move(job)).first->second;
-	};
-
-	const ISimpleResourceLoader * loader = CResourceHandler::get(ModScope::scopeBuiltin());
-	if(loader == nullptr)
-	{
-		error = tr("The VCMI resource system is not initialized.");
-		return false;
-	}
-
-	const std::vector<HighResMappingDefinition> mappingsToRun = selectedMappings;
-	QSet<QString> mappingTargets;
-	for(const HighResMappingDefinition & definition : mappingsToRun)
-		mappingTargets.insert(resourceCacheKey(definition.target));
-
-	const auto addCapability = [](HighResMvp::GenerationJob & job, const std::string & capability)
-	{
-		if(std::find(
-			   job.requiredCapabilities.begin(),
-			   job.requiredCapabilities.end(),
-			   capability
-		   ) == job.requiredCapabilities.end())
-		{
-			job.requiredCapabilities.push_back(capability);
-		}
-	};
-
-	const auto stageResource = [
-		this,
-		&loader,
-		&error
-	](
-		const ResourcePath & resource,
-		HighResMvp::ManifestInputType type,
-		const QString & assetId
-	) -> bool
-	{
-		std::unique_ptr<CInputStream> stream = loader->load(resource);
-		if(!stream)
-		{
-			error = tr("Failed to load selected resource: %1")
-						.arg(QString::fromStdString(resource.getName()));
-			return false;
-		}
-		const auto data = stream->readAll();
-		if(data.second <= 0
-			|| data.second > std::numeric_limits<int>::max())
-		{
-			error = tr("Selected resource has invalid size: %1")
-						.arg(QString::fromStdString(resource.getName()));
-			return false;
-		}
-
-		const QString inputPath = QDir(inputDirectory->path())
-			.filePath(assetId + QLatin1Char('.') + inputSuffix(type));
-		QFile input(inputPath);
-		if(!input.open(QIODevice::WriteOnly))
-		{
-			error = tr("Failed to stage selected resource: %1").arg(input.errorString());
-			return false;
-		}
-		if(input.write(reinterpret_cast<const char *>(data.first.get()), data.second)
-			!= data.second)
-		{
-			error = tr("Failed to write staged resource: %1").arg(input.errorString());
-			return false;
-		}
-		return true;
-	};
-
-	for(size_t index = 0; index < options.selectedResources.size(); ++index)
-	{
-		const ResourcePath & resource = options.selectedResources[index];
-		if(mappingTargets.contains(resourceCacheKey(resource)))
-			continue;
-		const HighResMvp::ManifestInputType type =
-			resource.getType() == EResType::ANIMATION
-			? HighResMvp::ManifestInputType::ANIMATION
-			: HighResMvp::ManifestInputType::IMAGE;
-		const auto algorithmIt = options.resourceAlgorithms.find(resource);
-		const HighResModGenerator::EAlgorithm algorithm =
-			algorithmIt == options.resourceAlgorithms.end()
-			? options.algorithm
-			: algorithmIt->second;
-		if(algorithm != HighResModGenerator::EAlgorithm::REALESRGAN
-			&& algorithm != HighResModGenerator::EAlgorithm::DIFFBIR)
-		{
-			error = tr("The new generator core does not implement %1.")
-						.arg(algorithmLabel(algorithm));
-			return false;
-		}
-
-		HighResMvp::GenerationJob & job = makeJob(algorithm);
-		if(type == HighResMvp::ManifestInputType::ANIMATION)
-			addCapability(job, "def");
-
-		const QString assetId = QStringLiteral("resource-%1").arg(index);
-		if(!stageResource(resource, type, assetId))
-			return false;
-
-		const HighResModGenerator::EResourceCategory category =
-			HighResModGenerator::categoryForResource(resource);
-		auto & indexes = categoryIndexes[algorithm];
-		auto categoryIt = indexes.find(category);
-		if(categoryIt == indexes.end())
-		{
-			categoryIt = indexes.emplace(
-				category,
-				job.categories.size()
-			).first;
-			HighResMvp::ManifestCategory manifestCategory;
-			manifestCategory.id = HighResModGenerator::categoryKey(category).toStdString();
-			manifestCategory.algorithm = categoryAlgorithm(algorithm);
-			job.categories.push_back(std::move(manifestCategory));
-		}
-
-		HighResMvp::ManifestInput inputDefinition;
-		inputDefinition.id = assetId.toStdString();
-		inputDefinition.source.path =
-			(assetId + QLatin1Char('.') + inputSuffix(type)).toUtf8().toStdString();
-		inputDefinition.type = type;
-		inputDefinition.output =
-			outputPathForResource(resource, type).toUtf8().toStdString();
-		inputDefinition.scales = options.scales;
-		job.categories[categoryIt->second].files.push_back(std::move(inputDefinition));
-		resourcesByAssetId.emplace(
-			assetId.toStdString(),
-			ResourceMetadata{resource, type}
-		);
-	}
-
-	struct MappingSourceState
-	{
-		size_t categoryIndex = 0;
-		std::map<QString, std::string> fileIds;
-	};
-	std::map<HighResModGenerator::EAlgorithm, MappingSourceState> mappingSourceStates;
-	size_t mappingSourceIndex = 0;
-
-	for(const HighResMappingDefinition & definition : mappingsToRun)
-	{
-		if(definition.sources.empty())
-		{
-			error = tr("Selected mapping '%1' has no source resources.")
-						.arg(definition.id);
-			return false;
-		}
-
-		const auto algorithmIt = options.resourceAlgorithms.find(definition.target);
-		const HighResModGenerator::EAlgorithm algorithm =
-			algorithmIt == options.resourceAlgorithms.end()
-			? options.algorithm
-			: algorithmIt->second;
-		if(algorithm != HighResModGenerator::EAlgorithm::REALESRGAN
-			&& algorithm != HighResModGenerator::EAlgorithm::DIFFBIR)
-		{
-			error = tr("The new generator core does not implement %1.")
-						.arg(algorithmLabel(algorithm));
-			return false;
-		}
-
-		HighResMvp::GenerationJob & job = makeJob(algorithm);
-		addCapability(job, "mapping");
-
-		auto stateIt = mappingSourceStates.find(algorithm);
-		if(stateIt == mappingSourceStates.end())
-		{
-			HighResMvp::ManifestCategory category;
-			category.id = "mapping-sources";
-			category.algorithm = HighResMvp::CategoryAlgorithm::SKIP;
-			MappingSourceState state;
-			state.categoryIndex = job.categories.size();
-			job.categories.push_back(std::move(category));
-			stateIt = mappingSourceStates.emplace(algorithm, std::move(state)).first;
-		}
-		MappingSourceState & sourceState = stateIt->second;
-
-		HighResMvp::ManifestMapping mapping = definition.mapping;
-		mapping.sources.clear();
-		for(const HighResMappingSource & source : definition.sources)
-		{
-			if(source.type == HighResMvp::ManifestInputType::ANIMATION)
-				addCapability(job, "def");
-			const QString sourceKey = resourceCacheKey(source.resource);
-			auto fileId = sourceState.fileIds.find(sourceKey);
-			if(fileId == sourceState.fileIds.end())
-			{
-				const std::string assetId = "mapping-source-"
-					+ std::to_string(mappingSourceIndex++);
-				if(!stageResource(
-					source.resource,
-					source.type,
-					QString::fromStdString(assetId)
-				))
-					return false;
-
-				HighResMvp::ManifestInput inputDefinition;
-				inputDefinition.id = assetId;
-				inputDefinition.source.path =
-					assetId + "." + inputSuffix(source.type).toStdString();
-				inputDefinition.type = source.type;
-				job.categories[sourceState.categoryIndex]
-					.files.push_back(std::move(inputDefinition));
-				fileId = sourceState.fileIds.emplace(
-					sourceKey,
-					assetId
-				).first;
-			}
-
-			HighResMvp::ManifestMappingSource mappingSource;
-			mappingSource.category = "mapping-sources";
-			mappingSource.file = fileId->second;
-			mappingSource.role = source.role;
-			mappingSource.groupIndex = source.groupIndex;
-			mappingSource.frameIndex = source.frameIndex;
-			mapping.sources.push_back(std::move(mappingSource));
-		}
-		job.mappings.push_back(std::move(mapping));
-		resourcesByAssetId.emplace(
-			definition.mapping.id,
-			ResourceMetadata{
-				definition.target,
-				HighResMvp::ManifestInputType::ANIMATION,
-			}
-		);
-	}
-
-	if(jobs.empty())
-	{
-		error = tr("No supported generation tasks were selected.");
-		return false;
-	}
-
-	const std::filesystem::path workerPath = std::filesystem::path(
-		QFileInfo(executable).absoluteFilePath().toStdWString()
-	);
-	const std::filesystem::path diffBirDirectory =
-		environmentPath("VCMI_DIFFBIR_DIR");
-	const std::filesystem::path diffBirPython =
-		environmentPath("VCMI_DIFFBIR_PYTHON");
-	std::vector<
-		std::pair<HighResMvp::GenerationJob, HighResMvp::GenerationRunOptions>
-	> runs;
-	for(auto & [algorithm, job] : jobs)
-	{
-		HighResMvp::GenerationRunOptions runOptions;
-		if(algorithm == HighResModGenerator::EAlgorithm::REALESRGAN)
-		{
-			runOptions.realEsrganPath = std::filesystem::path(
-				QFileInfo(options.backendPath).absoluteFilePath().toStdWString()
-			);
-		}
-		else if(algorithm == HighResModGenerator::EAlgorithm::DIFFBIR)
-		{
-			runOptions.diffBirDirectory = diffBirDirectory;
-			runOptions.diffBirPython = diffBirPython;
-		}
-		runs.emplace_back(std::move(job), std::move(runOptions));
-	}
-	appendLog(tr("Starting %1").arg(
-		QString::fromStdWString(workerPath.filename().wstring())
-	));
-
 	running.store(true, std::memory_order_release);
 	cancellationRequested.store(false, std::memory_order_release);
+	const QString corePath = executable;
 	workerThread = std::thread(
 		[
 			this,
-			runs = std::move(runs),
-			workerPath = std::move(workerPath),
+			options,
+			outputDirectory,
+			logPath,
+			csvPath,
+			corePath,
+			mappings = selectedMappings,
 			cancellation = cancellation
 		]() mutable
 		{
+			std::map<HighResModGenerator::EAlgorithm, HighResMvp::GenerationJob> jobs;
+			std::map<
+				HighResModGenerator::EAlgorithm,
+				std::map<HighResModGenerator::EResourceCategory, size_t>
+			> categoryIndexes;
+			std::map<std::string, ResourceMetadata> preparedResources;
+			qint64 preparedResourceUnits = 0;
+
+			const auto failPreparation = [this](QString message)
+			{
+				QMetaObject::invokeMethod(
+					this,
+					[this, message = std::move(message)]() mutable
+					{
+						lastError = message;
+						emit logMessage(tr("Error: %1").arg(message));
+					},
+					Qt::QueuedConnection
+				);
+				HighResMvp::GenerationRunSummary summary;
+				summary.exitCode = 1;
+				QMetaObject::invokeMethod(
+					this,
+					[this, summary = std::move(summary)]() mutable
+					{
+						finishRun({summary});
+					},
+					Qt::QueuedConnection
+				);
+			};
+
+			const auto cancelPreparation = [this]()
+			{
+				HighResMvp::GenerationRunSummary summary;
+				summary.exitCode = 130;
+				summary.cancelled = true;
+				QMetaObject::invokeMethod(
+					this,
+					[this, summary = std::move(summary)]() mutable
+					{
+						finishRun({summary});
+					},
+					Qt::QueuedConnection
+				);
+			};
+
+			try
+			{
+				const auto ensureCategory = [
+					&categoryIndexes
+				](
+					HighResMvp::GenerationJob & job,
+					HighResModGenerator::EAlgorithm algorithm,
+					HighResModGenerator::EResourceCategory category
+				) -> size_t
+				{
+					auto & indexes = categoryIndexes[algorithm];
+					auto categoryIt = indexes.find(category);
+					if(categoryIt != indexes.end())
+						return categoryIt->second;
+
+					const QString key = HighResModGenerator::categoryKey(category);
+					HighResMvp::ManifestCategory manifestCategory;
+					manifestCategory.id = key.toStdString();
+					manifestCategory.algorithm = categoryAlgorithm(algorithm);
+					manifestCategory.pack = HighResMvp::ManifestPack{
+						QStringLiteral("mods/%1/content.zip").arg(key).toStdString(),
+						HighResMvp::ArchiveFormat::ZIP,
+						true,
+					};
+					const size_t index = job.categories.size();
+					job.categories.push_back(std::move(manifestCategory));
+					indexes.emplace(category, index);
+					return index;
+				};
+				const auto makeJob = [
+					&jobs,
+					&options,
+					&outputDirectory
+				](HighResModGenerator::EAlgorithm algorithm)
+					-> HighResMvp::GenerationJob &
+				{
+					auto existing = jobs.find(algorithm);
+					if(existing != jobs.end())
+						return existing->second;
+
+					HighResMvp::GenerationJob job;
+					job.baseDirectory = std::filesystem::path(
+						QDir(outputDirectory).absolutePath().toStdWString()
+					);
+					job.manifestVersion = 1;
+					job.jobId = "vcmi-highres-ui";
+					job.jobName = "VCMI high-resolution generation";
+					job.output.directory = ".";
+					job.output.contentDirectory = "content";
+					job.output.resume = true;
+					job.output.overwrite = false;
+					job.output.mod.id = HighResModGenerator::modId(algorithm).toStdString();
+					job.output.mod.name =
+						QStringLiteral("HD Graphics (%1)").arg(algorithmLabel(algorithm)).toStdString();
+					job.output.mod.description = "Generated by the VCMI high-resolution generator.";
+					job.output.mod.author = "VCMI";
+					job.output.mod.version = "1.0";
+					job.generation.scales = options.scales;
+					job.generation.pipeline.upscale =
+						algorithm == HighResModGenerator::EAlgorithm::REALESRGAN
+						? HighResMvp::UpscaleMethod::REALESRGAN
+						: HighResMvp::UpscaleMethod::NONE;
+					job.generation.pipeline.reconstruct =
+						algorithm == HighResModGenerator::EAlgorithm::DIFFBIR
+						? HighResMvp::ReconstructMethod::DIFFBIR
+						: HighResMvp::ReconstructMethod::NONE;
+					job.generation.animations.enabled = true;
+					job.generation.animations.writeLayouts = true;
+					job.execution.continueOnError = true;
+					job.execution.cacheMode = HighResMvp::CacheMode::REUSE;
+					job.requiredCapabilities.emplace_back("png");
+					if(algorithm == HighResModGenerator::EAlgorithm::REALESRGAN)
+						job.requiredCapabilities.emplace_back("realesrgan");
+					else if(algorithm == HighResModGenerator::EAlgorithm::DIFFBIR)
+						job.requiredCapabilities.emplace_back("diffbir");
+					return jobs.emplace(algorithm, std::move(job)).first->second;
+				};
+
+				const ISimpleResourceLoader * loader =
+					CResourceHandler::get(ModScope::scopeBuiltin());
+				if(loader == nullptr)
+				{
+					failPreparation(tr("The VCMI resource system is not initialized."));
+					return;
+				}
+				const auto resourceOrigin = [
+					&loader
+				](
+					const ResourcePath & resource
+				) -> std::pair<std::string, std::string>
+				{
+					for(const ISimpleResourceLoader * resourceLoader :
+						loader->getResourcesWithName(resource))
+					{
+						const auto * archive = dynamic_cast<const CArchiveLoader *>(
+							resourceLoader
+						);
+						if(archive != nullptr)
+						{
+							std::string entry = resource.getOriginalName();
+							const auto & entries = archive->getEntries();
+							const auto found = entries.find(resource);
+							if(found != entries.end())
+								entry = found->second.name;
+							return {
+								manifestSourcePath(archive->getArchivePath()),
+								std::move(entry),
+							};
+						}
+						if(const auto path = resourceLoader->getResourceName(resource))
+							return {manifestSourcePath(*path), {}};
+					}
+					return {};
+				};
+
+				QSet<QString> selectedResourceKeys;
+				for(const ResourcePath & resource : options.selectedResources)
+					selectedResourceKeys.insert(resourceCacheKey(resource));
+				std::vector<HighResMappingDefinition> mappingsToRun;
+				for(const HighResMappingDefinition & mapping : mappings)
+				{
+					if(selectedResourceKeys.contains(resourceCacheKey(mapping.target)))
+						mappingsToRun.push_back(mapping);
+				}
+				QSet<QString> mappingTargets;
+				for(const HighResMappingDefinition & definition : mappingsToRun)
+					mappingTargets.insert(resourceCacheKey(definition.target));
+
+				const auto addCapability = [](
+					HighResMvp::GenerationJob & job,
+					const std::string & capability
+				)
+				{
+					if(std::find(
+						   job.requiredCapabilities.begin(),
+						   job.requiredCapabilities.end(),
+						   capability
+					   ) == job.requiredCapabilities.end())
+					{
+						job.requiredCapabilities.push_back(capability);
+					}
+				};
+
+				for(size_t index = 0; index < options.selectedResources.size(); ++index)
+				{
+					if(cancellation->isCancelled())
+					{
+						cancelPreparation();
+						return;
+					}
+					const ResourcePath & resource = options.selectedResources[index];
+					if(mappingTargets.contains(resourceCacheKey(resource)))
+						continue;
+					const HighResMvp::ManifestInputType type =
+						resource.getType() == EResType::ANIMATION
+						? HighResMvp::ManifestInputType::ANIMATION
+						: HighResMvp::ManifestInputType::IMAGE;
+					const auto algorithmIt = options.resourceAlgorithms.find(resource);
+					const HighResModGenerator::EAlgorithm algorithm =
+						algorithmIt == options.resourceAlgorithms.end()
+						? options.algorithm
+						: algorithmIt->second;
+					if(algorithm != HighResModGenerator::EAlgorithm::REALESRGAN
+						&& algorithm != HighResModGenerator::EAlgorithm::DIFFBIR)
+					{
+						failPreparation(
+							tr("The new generator core does not implement %1.")
+								.arg(algorithmLabel(algorithm))
+						);
+						return;
+					}
+
+					HighResMvp::GenerationJob & job = makeJob(algorithm);
+					if(type == HighResMvp::ManifestInputType::ANIMATION)
+						addCapability(job, "def");
+
+					const QString assetId = QStringLiteral("resource-%1").arg(index);
+					const auto [sourcePath, sourceEntry] = resourceOrigin(resource);
+					if(sourcePath.empty())
+					{
+						failPreparation(
+							tr("Failed to resolve the source file for resource: %1")
+								.arg(QString::fromStdString(resource.getName()))
+						);
+						return;
+					}
+
+					const HighResModGenerator::EResourceCategory category =
+						HighResModGenerator::categoryForResource(resource);
+					const size_t categoryIndex = ensureCategory(job, algorithm, category);
+
+					HighResMvp::ManifestInput inputDefinition;
+					inputDefinition.id = assetId.toStdString();
+					inputDefinition.source.path = sourcePath;
+					if(!sourceEntry.empty())
+						inputDefinition.source.entry = sourceEntry;
+					inputDefinition.source.originPath = sourcePath;
+					inputDefinition.source.originEntry = sourceEntry;
+					inputDefinition.type = type;
+					inputDefinition.output =
+						outputPathForResource(resource, type).toUtf8().toStdString();
+					inputDefinition.scales = options.scales;
+					job.categories[categoryIndex].files.push_back(std::move(inputDefinition));
+					preparedResources.emplace(
+						assetId.toStdString(),
+						ResourceMetadata{
+							resource,
+							type,
+							options.resourceUnits.contains(resource)
+								? options.resourceUnits.at(resource)
+								: 1,
+						}
+					);
+				}
+
+				if(cancellation->isCancelled())
+				{
+					cancelPreparation();
+					return;
+				}
+				struct MappingSourceState
+				{
+					size_t categoryIndex = 0;
+					std::map<QString, std::string> fileIds;
+				};
+				std::map<
+					HighResModGenerator::EAlgorithm,
+					MappingSourceState
+				> mappingSourceStates;
+				size_t mappingSourceIndex = 0;
+
+				for(const HighResMappingDefinition & definition : mappingsToRun)
+				{
+					if(cancellation->isCancelled())
+					{
+						cancelPreparation();
+						return;
+					}
+					if(definition.sources.empty())
+					{
+						failPreparation(
+							tr("Selected mapping '%1' has no source resources.")
+								.arg(definition.id)
+						);
+						return;
+					}
+
+					const auto algorithmIt = options.resourceAlgorithms.find(
+						definition.target
+					);
+					const HighResModGenerator::EAlgorithm algorithm =
+						algorithmIt == options.resourceAlgorithms.end()
+						? options.algorithm
+						: algorithmIt->second;
+					if(algorithm != HighResModGenerator::EAlgorithm::REALESRGAN
+						&& algorithm != HighResModGenerator::EAlgorithm::DIFFBIR)
+					{
+						failPreparation(
+							tr("The new generator core does not implement %1.")
+								.arg(algorithmLabel(algorithm))
+						);
+						return;
+					}
+
+					HighResMvp::GenerationJob & job = makeJob(algorithm);
+					addCapability(job, "mapping");
+					const HighResModGenerator::EResourceCategory targetCategory =
+						HighResModGenerator::categoryForResource(definition.target);
+					const size_t targetCategoryIndex = ensureCategory(
+						job,
+						algorithm,
+						targetCategory
+					);
+
+					auto stateIt = mappingSourceStates.find(algorithm);
+					if(stateIt == mappingSourceStates.end())
+					{
+						HighResMvp::ManifestCategory category;
+						category.id = "mapping-sources";
+						category.algorithm = HighResMvp::CategoryAlgorithm::SKIP;
+						MappingSourceState state;
+						state.categoryIndex = job.categories.size();
+						job.categories.push_back(std::move(category));
+						stateIt = mappingSourceStates.emplace(
+							algorithm,
+							std::move(state)
+						).first;
+					}
+					MappingSourceState & sourceState = stateIt->second;
+
+					HighResMvp::ManifestMapping mapping = definition.mapping;
+					mapping.target.category =
+						job.categories[targetCategoryIndex].id;
+					mapping.sources.clear();
+					for(const HighResMappingSource & source : definition.sources)
+					{
+						if(source.type == HighResMvp::ManifestInputType::ANIMATION)
+							addCapability(job, "def");
+						const QString sourceKey = resourceCacheKey(source.resource);
+						auto fileId = sourceState.fileIds.find(sourceKey);
+						if(fileId == sourceState.fileIds.end())
+						{
+							const std::string assetId = "mapping-source-"
+								+ std::to_string(mappingSourceIndex++);
+							const auto [sourcePath, sourceEntry] =
+								resourceOrigin(source.resource);
+							if(sourcePath.empty())
+							{
+								failPreparation(
+									tr("Failed to resolve the source file for resource: %1")
+										.arg(QString::fromStdString(
+											source.resource.getName()
+										))
+								);
+								return;
+							}
+
+							HighResMvp::ManifestInput inputDefinition;
+							inputDefinition.id = assetId;
+							inputDefinition.source.path = sourcePath;
+							if(!sourceEntry.empty())
+								inputDefinition.source.entry = sourceEntry;
+							inputDefinition.source.originPath = sourcePath;
+							inputDefinition.source.originEntry = sourceEntry;
+							inputDefinition.type = source.type;
+							job.categories[sourceState.categoryIndex]
+								.files.push_back(std::move(inputDefinition));
+							fileId = sourceState.fileIds.emplace(
+								sourceKey,
+								assetId
+							).first;
+						}
+
+						HighResMvp::ManifestMappingSource mappingSource;
+						mappingSource.category = "mapping-sources";
+						mappingSource.file = fileId->second;
+						mappingSource.role = source.role;
+						mappingSource.groupIndex = source.groupIndex;
+						mappingSource.frameIndex = source.frameIndex;
+						mapping.sources.push_back(std::move(mappingSource));
+					}
+					job.mappings.push_back(std::move(mapping));
+					preparedResources.emplace(
+						definition.mapping.id,
+						ResourceMetadata{
+							definition.target,
+							HighResMvp::ManifestInputType::ANIMATION,
+							options.resourceUnits.contains(definition.target)
+								? options.resourceUnits.at(definition.target)
+								: 1,
+						}
+					);
+				}
+
+				if(cancellation->isCancelled())
+				{
+					cancelPreparation();
+					return;
+				}
+				if(jobs.empty())
+				{
+					failPreparation(tr("No supported generation tasks were selected."));
+					return;
+				}
+				for(const auto & [assetId, metadata] : preparedResources)
+				{
+					(void)assetId;
+					preparedResourceUnits += std::max<qint64>(1, metadata.units);
+				}
+				QMetaObject::invokeMethod(
+					this,
+					[
+						this,
+						preparedResources = std::move(preparedResources),
+						preparedResourceUnits
+					]() mutable
+					{
+						resourcesByAssetId = std::move(preparedResources);
+						totalResourceUnits = preparedResourceUnits;
+						emit resourceProgressUpdated(
+							0,
+							static_cast<int>(totalResourceUnits)
+						);
+					},
+					Qt::QueuedConnection
+				);
+			}
+			catch(const std::exception & exception)
+			{
+				failPreparation(exception.what());
+				return;
+			}
+			catch(...)
+			{
+				failPreparation(tr("Unknown generation setup failure."));
+				return;
+			}
+
+			const std::filesystem::path workerPath = std::filesystem::path(
+				QFileInfo(corePath).absoluteFilePath().toStdWString()
+			);
+			const std::filesystem::path diffBirDirectory =
+				environmentPath("VCMI_DIFFBIR_DIR");
+			const std::filesystem::path diffBirPython =
+				environmentPath("VCMI_DIFFBIR_PYTHON");
+			std::vector<
+				std::pair<HighResMvp::GenerationJob, HighResMvp::GenerationRunOptions>
+			> runs;
+			for(auto & [algorithm, job] : jobs)
+			{
+				HighResMvp::GenerationRunOptions runOptions;
+				runOptions.sessionLogPath = std::filesystem::path(
+					QFileInfo(logPath).absoluteFilePath().toStdWString()
+				);
+				runOptions.sessionCsvPath = std::filesystem::path(
+					QFileInfo(csvPath).absoluteFilePath().toStdWString()
+				);
+				if(algorithm == HighResModGenerator::EAlgorithm::REALESRGAN)
+				{
+					runOptions.modelDirectory = std::filesystem::path(
+						QFileInfo(options.backendPath)
+							.absoluteFilePath()
+							.toStdWString()
+					);
+				}
+				else if(algorithm == HighResModGenerator::EAlgorithm::DIFFBIR)
+				{
+					runOptions.diffBirDirectory = diffBirDirectory;
+					runOptions.diffBirPython = diffBirPython;
+				}
+				runs.emplace_back(std::move(job), std::move(runOptions));
+			}
+
 			CallbackEventSink events([this](const HighResMvp::GenerationEvent & event)
 			{
 				QMetaObject::invokeMethod(
@@ -638,7 +836,6 @@ void WorkerProcessController::cancel()
 	cancellationRequested.store(true, std::memory_order_release);
 	if(cancellation)
 		cancellation->cancel();
-	appendLog(tr("Cancellation requested."));
 }
 
 void WorkerProcessController::dispatchEvent(const HighResMvp::GenerationEvent & event)
@@ -679,7 +876,9 @@ void WorkerProcessController::dispatchEvent(const HighResMvp::GenerationEvent & 
 	}
 	case HighResMvp::GenerationEventKind::RESOURCE_GENERATED:
 	{
-		const auto it = resourcesByAssetId.find(sourceAssetId(event.assetId).toStdString());
+		markResourceProgress(event);
+		const QString assetId = sourceAssetId(event.assetId);
+		const auto it = resourcesByAssetId.find(assetId.toStdString());
 		if(it != resourcesByAssetId.end())
 		{
 			emit resourceGenerated(
@@ -688,28 +887,47 @@ void WorkerProcessController::dispatchEvent(const HighResMvp::GenerationEvent & 
 				event.scale
 			);
 		}
-		appendLog(tr("Generated: %1")
-					  .arg(QString::fromStdString(event.outputPath)));
 		break;
 	}
 	case HighResMvp::GenerationEventKind::SKIPPED:
-		appendLog(tr("Skipped: %1 (%2)")
-					  .arg(QString::fromStdString(event.outputPath), message));
+		markResourceProgress(event);
+		break;
+	case HighResMvp::GenerationEventKind::PACK_GENERATED:
 		break;
 	case HighResMvp::GenerationEventKind::WARNING:
 		emit logMessage(tr("Warning: %1").arg(message));
-		appendLog(tr("Warning: %1").arg(message));
 		break;
 	case HighResMvp::GenerationEventKind::ERROR_MESSAGE:
 		lastError = message;
 		emit logMessage(tr("Error: %1").arg(message));
-		appendLog(tr("Error: %1").arg(message));
 		break;
 	case HighResMvp::GenerationEventKind::LOG:
 		emit logMessage(message);
-		appendLog(message);
 		break;
 	}
+}
+
+void WorkerProcessController::markResourceProgress(
+	const HighResMvp::GenerationEvent & event
+)
+{
+	const std::string assetId = sourceAssetId(event.assetId).toStdString();
+	const auto metadata = resourcesByAssetId.find(assetId);
+	if(metadata == resourcesByAssetId.end())
+		return;
+
+	std::set<int> & completedScales = completedScalesByAssetId[assetId];
+	completedScales.insert(event.scale);
+	if(static_cast<int>(completedScales.size()) < std::max(1, selectedScaleCount))
+		return;
+	if(!completedResourceIds.insert(assetId).second)
+		return;
+
+	completedResourceUnits += std::max<qint64>(1, metadata->second.units);
+	emit resourceProgressUpdated(
+		static_cast<int>(completedResourceUnits),
+		static_cast<int>(totalResourceUnits)
+	);
 }
 
 void WorkerProcessController::finishRun(
@@ -720,16 +938,12 @@ void WorkerProcessController::finishRun(
 	if(workerThread.joinable())
 		workerThread.join();
 
-	size_t generated = 0;
-	size_t skipped = 0;
 	size_t failed = 0;
 	bool cancelled = cancellationRequested.load(std::memory_order_acquire);
 	bool allSucceeded = !summaries.empty();
 	QStringList modIds;
 	for(const HighResMvp::GenerationRunSummary & summary : summaries)
 	{
-		generated += summary.generated;
-		skipped += summary.skipped;
 		failed += summary.failed;
 		cancelled = cancelled || summary.cancelled;
 		allSucceeded = allSucceeded && summary.exitCode == 0 && !summary.cancelled;
@@ -744,15 +958,10 @@ void WorkerProcessController::finishRun(
 
 	if(cancelled)
 	{
-		appendLog(tr("Canceled."));
 		emit generationCanceled();
 	}
 	else if(allSucceeded)
 	{
-		appendLog(tr("Finished: %1 generated, %2 skipped, %3 failed")
-					  .arg(generated)
-					  .arg(skipped)
-					  .arg(failed));
 		emit generationFinished(joinedModIds);
 	}
 	else
@@ -760,32 +969,21 @@ void WorkerProcessController::finishRun(
 		const QString failure = lastError.isEmpty()
 			? tr("The high-resolution generator core reported %1 failed task(s).").arg(failed)
 			: lastError;
-		appendLog(failure);
 		emit generationFailed(failure);
 	}
 	emit processStopped();
-	inputDirectory.reset();
 	cancellationRequested.store(false, std::memory_order_release);
-}
-
-void WorkerProcessController::appendLog(const QString & message)
-{
-	if(sessionLogPath.isEmpty() || message.isEmpty())
-		return;
-	QDir().mkpath(QFileInfo(sessionLogPath).absolutePath());
-	QFile log(sessionLogPath);
-	if(!log.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
-		return;
-	log.write(message.toUtf8());
-	log.write("\n");
 }
 
 void WorkerProcessController::resetSession()
 {
-	inputDirectory.reset();
 	cancellation.reset();
 	resourcesByAssetId.clear();
-	sessionLogPath.clear();
+	completedScalesByAssetId.clear();
+	completedResourceIds.clear();
+	selectedScaleCount = 0;
+	completedResourceUnits = 0;
+	totalResourceUnits = 0;
 }
 
 QString WorkerProcessController::sourceAssetId(const std::string & requestId) const

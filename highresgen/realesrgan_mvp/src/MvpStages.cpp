@@ -10,6 +10,8 @@
 #include "MvpStages.h"
 
 #include "ImageCodec.h"
+#include "ImageMemoryCache.h"
+#include "RealEsrganBackend.h"
 #include "RealEsrganProcess.h"
 
 #include <windows.h>
@@ -20,6 +22,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -27,10 +30,40 @@ namespace HighResMvp
 {
 namespace
 {
-struct ImageInfo
+class TemporaryDirectory
 {
-	uint32_t width = 0;
-	uint32_t height = 0;
+public:
+	TemporaryDirectory()
+	{
+		static std::atomic_uint64_t sequence{0};
+		path = std::filesystem::temp_directory_path()
+			/ L"vcmi-highresgen"
+			/ (
+				std::to_wstring(GetCurrentProcessId())
+				+ L"-"
+				+ std::to_wstring(sequence.fetch_add(1, std::memory_order_relaxed))
+			);
+		std::error_code errorCode;
+		std::filesystem::remove_all(path, errorCode);
+		std::filesystem::create_directories(path);
+	}
+
+	~TemporaryDirectory()
+	{
+		std::error_code errorCode;
+		std::filesystem::remove_all(path, errorCode);
+	}
+
+	TemporaryDirectory(const TemporaryDirectory &) = delete;
+	TemporaryDirectory & operator=(const TemporaryDirectory &) = delete;
+
+	const std::filesystem::path & get() const
+	{
+		return path;
+	}
+
+private:
+	std::filesystem::path path;
 };
 
 bool isCancelled(
@@ -42,9 +75,64 @@ bool isCancelled(
 		|| context.cancellation.isCancelled();
 }
 
-bool readImageInfo(const std::filesystem::path & path, ImageInfo & info, std::string & error)
+void fillTransparentPixelsForUpscaling(DecodedImage & image)
 {
-	return imageInfo(path, info.width, info.height, error);
+	if(image.width == 0 || image.height == 0)
+		return;
+
+	const size_t pixelCount = static_cast<size_t>(image.width) * image.height;
+	if(image.pixels.size() < pixelCount * 4)
+		return;
+
+	std::vector<unsigned char> visited(pixelCount, 0);
+	std::vector<size_t> queue;
+	queue.reserve(pixelCount);
+	bool hasTransparency = false;
+	for(size_t index = 0; index < pixelCount; ++index)
+	{
+		if(image.pixels[index * 4 + 3] == 0)
+		{
+			hasTransparency = true;
+			continue;
+		}
+		visited[index] = 1;
+		queue.push_back(index);
+	}
+	if(!hasTransparency)
+		return;
+
+	const auto fillNeighbor = [
+		&image,
+		&visited,
+		&queue
+	](size_t sourceIndex, size_t targetIndex)
+	{
+		if(visited[targetIndex])
+			return;
+		visited[targetIndex] = 1;
+		for(size_t channel = 0; channel < 3; ++channel)
+			image.pixels[targetIndex * 4 + channel] =
+				image.pixels[sourceIndex * 4 + channel];
+		queue.push_back(targetIndex);
+	};
+
+	for(size_t queueIndex = 0; queueIndex < queue.size(); ++queueIndex)
+	{
+		const size_t index = queue[queueIndex];
+		const uint32_t x = static_cast<uint32_t>(index % image.width);
+		const uint32_t y = static_cast<uint32_t>(index / image.width);
+		if(x > 0)
+			fillNeighbor(index, index - 1);
+		if(x + 1 < image.width)
+			fillNeighbor(index, index + 1);
+		if(y > 0)
+			fillNeighbor(index, index - image.width);
+		if(y + 1 < image.height)
+			fillNeighbor(index, index + image.width);
+	}
+
+	for(size_t index = 0; index < pixelCount; ++index)
+		image.pixels[index * 4 + 3] = 255;
 }
 
 std::shared_ptr<const HighResPipeline::ImageBuffer> makeImageBuffer(
@@ -68,10 +156,12 @@ std::shared_ptr<const HighResPipeline::ImageBuffer> makeImageBuffer(
 
 InputDecodeStage::InputDecodeStage(
 	std::filesystem::path inputPath,
-	int quantizationBits
+	int quantizationBits,
+	std::shared_ptr<const DecodedImage> inputImage
 )
 	: inputPath(std::move(inputPath))
 	, quantizationBits(quantizationBits)
+	, inputImage(std::move(inputImage))
 {}
 
 std::string InputDecodeStage::name() const
@@ -93,7 +183,14 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> InputDecodeS
 
 			DecodedImage image;
 			std::string error;
-			if(!decodeImage(inputPath, image, error))
+			ImageDecodeTimings decodeTimings;
+			if(inputImage)
+			{
+				image = *inputImage;
+				decodeTimings.sourceReadUs = 0;
+				decodeTimings.decodeUs = 0;
+			}
+			else if(!decodeImage(inputPath, image, error, &decodeTimings))
 			{
 				return HighResPipeline::StageError{
 					HighResPipeline::ErrorKind::INVALID_INPUT,
@@ -144,6 +241,7 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> InputDecodeS
 					image.height
 				);
 			}
+			fillTransparentPixelsForUpscaling(image);
 			frame.image = makeImageBuffer(
 				std::move(image.pixels),
 				image.width,
@@ -156,6 +254,12 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> InputDecodeS
 			payload.targetScale = input.targetScale;
 			payload.frames.push_back(std::move(frame));
 			payload.attributes["contentHash"] = contentHash;
+			payload.attributes["sourceReadUs"] = std::to_string(
+				decodeTimings.sourceReadUs
+			);
+			payload.attributes["decodeUs"] = std::to_string(
+				decodeTimings.decodeUs
+			);
 			payload.attributes["quantizationBits"] = std::to_string(
 				quantizationBits > 0 ? quantizationBits : image.quantizationBits
 			);
@@ -237,69 +341,70 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 			}
 
 			const std::string & hash = hashIt->second;
-			const std::wstring wideHash(hash.begin(), hash.end());
-			const std::filesystem::path normalizedPath =
-				config.workDirectory / (wideHash + L".input.png");
-			const std::filesystem::path cachePath =
-				config.cacheDirectory / (wideHash + L".x4.png");
 			const HighResPipeline::Extent expected = HighResPipeline::scaledExtent(
 				payload.frames.front().sourceExtent,
 				4
 			);
+			const std::string cacheKey =
+				"realesrgan:" + wideToUtf8(config.model) + ":" + hash;
 
-			std::error_code errorCode;
-			std::filesystem::remove(config.temporaryImagePath, errorCode);
-			bool cacheValid = false;
-			if(std::filesystem::is_regular_file(cachePath))
+			DecodedImage outputImage;
+			std::string error;
+			if(config.cache)
 			{
-				ImageInfo cacheInfo;
-				std::string cacheError;
-				cacheValid =
-					readImageInfo(cachePath, cacheInfo, cacheError)
-					&& cacheInfo.width == expected.width
-					&& cacheInfo.height == expected.height;
-				if(!cacheValid)
-					std::filesystem::remove(cachePath, errorCode);
+				const auto cached = config.cache->get(cacheKey);
+				if(cached)
+					outputImage = *cached;
 			}
 
-			if(cacheValid)
+			if(outputImage.width != expected.width
+				|| outputImage.height != expected.height)
 			{
-				std::filesystem::create_directories(config.temporaryImagePath.parent_path(), errorCode);
-				std::filesystem::copy_file(
-					cachePath,
-					config.temporaryImagePath,
-					std::filesystem::copy_options::overwrite_existing,
-					errorCode
-				);
-				if(errorCode)
+				outputImage = {};
+				if(config.realEsrganBackend == nullptr)
 				{
 					return HighResPipeline::StageError{
 						HighResPipeline::ErrorKind::FATAL,
 						name(),
 						payload.id,
-						"Failed to restore the cached Real-ESRGAN result.",
+						"Real-ESRGAN backend is not configured.",
 					};
 				}
-			}
-			else
-			{
 				const HighResPipeline::ImageBuffer & source = *payload.frames.front().image;
 				const auto * sourceBytes =
 					static_cast<const unsigned char *>(source.pixels.get());
-				std::vector<unsigned char> sourcePixels(
+				if(sourceBytes == nullptr
+					|| source.format != HighResPipeline::PixelFormat::RGBA8)
+				{
+					return HighResPipeline::StageError{
+						HighResPipeline::ErrorKind::FATAL,
+						name(),
+						payload.id,
+						"Real-ESRGAN requires an RGBA8 image.",
+					};
+				}
+				DecodedImage sourceImage;
+				sourceImage.width = source.extent.width;
+				sourceImage.height = source.extent.height;
+				sourceImage.quantizationBits =
+					config.quantizationBits > 0 ? config.quantizationBits : 8;
+				sourceImage.pixels.assign(
 					sourceBytes,
 					sourceBytes + static_cast<size_t>(source.extent.width)
 						* source.extent.height
 						* 4
 				);
-				std::string error;
-				if(!writePngFile(
-					normalizedPath,
-					sourcePixels,
-					source.extent.width,
-					source.extent.height,
-					8,
-					error))
+
+				const RealEsrganBackendStatus backendStatus =
+					config.realEsrganBackend->upscale(
+						sourceImage,
+						outputImage,
+						error,
+						context.cancellation
+					);
+				if(backendStatus == RealEsrganBackendStatus::CANCELLED)
+					return HighResPipeline::cancelledError(name(), payload.id);
+				if(backendStatus == RealEsrganBackendStatus::FAILED)
 				{
 					return HighResPipeline::StageError{
 						HighResPipeline::ErrorKind::FATAL,
@@ -308,69 +413,13 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 						std::move(error),
 					};
 				}
-
-				std::vector<std::wstring> arguments{
-					L"-i",
-					normalizedPath.wstring(),
-					L"-o",
-					config.temporaryImagePath.wstring(),
-					L"-n",
-					config.model,
-					L"-s",
-					L"4",
-					L"-f",
-					L"png",
-					L"-m",
-					config.modelDirectory.wstring(),
-					L"-v",
-				};
-				if(config.gpu >= 0)
-				{
-					arguments.push_back(L"-g");
-					arguments.push_back(std::to_wstring(config.gpu));
-				}
-
-				const ProcessResult process = runProcess(
-					config.realEsrganExecutable,
-					arguments,
-					context.cancellation
-				);
-				if(process.status == ProcessStatus::Cancelled)
+				if(isCancelled(context, cancelled))
 					return HighResPipeline::cancelledError(name(), payload.id);
-				if(process.status == ProcessStatus::Failed)
-				{
-					return HighResPipeline::StageError{
-						HighResPipeline::ErrorKind::FATAL,
-						name(),
-						payload.id,
-						process.error,
-					};
-				}
-
-				std::filesystem::create_directories(config.cacheDirectory, errorCode);
-				if(!errorCode)
-				{
-					std::filesystem::copy_file(
-						config.temporaryImagePath,
-						cachePath,
-						std::filesystem::copy_options::overwrite_existing,
-						errorCode
-					);
-				}
+				if(config.cache)
+					config.cache->put(cacheKey, outputImage);
 			}
 
-			ImageInfo outputInfo;
-			std::string error;
-			if(!readImageInfo(config.temporaryImagePath, outputInfo, error))
-			{
-				return HighResPipeline::StageError{
-					HighResPipeline::ErrorKind::FATAL,
-					name(),
-					payload.id,
-					std::move(error),
-				};
-			}
-			if(outputInfo.width != expected.width || outputInfo.height != expected.height)
+			if(outputImage.width != expected.width || outputImage.height != expected.height)
 			{
 				return HighResPipeline::StageError{
 					HighResPipeline::ErrorKind::FATAL,
@@ -380,8 +429,17 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 				};
 			}
 
+			payload.frames.front().image = makeImageBuffer(
+				std::move(outputImage.pixels),
+				outputImage.width,
+				outputImage.height
+			);
 			payload.frames.front().currentExtent = expected;
 			payload.frames.front().nominalScale = 4;
+			payload.attributes["realEsrganBackend"] =
+				config.realEsrganBackend == nullptr
+				? std::string()
+				: config.realEsrganBackend->name();
 			context.progress.report(HighResPipeline::ProgressEvent{
 				name(),
 				payload.id,
@@ -450,13 +508,12 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> DiffBirStage
 			});
 
 			const std::string & hash = hashIt->second;
-			const std::wstring wideHash(hash.begin(), hash.end());
+			TemporaryDirectory temporaryDirectory;
 			const std::filesystem::path jobDirectory =
-				config.workDirectory
-				/ L"diffbir"
-				/ (wideHash + L"-x" + std::to_wstring(payload.targetScale));
+				temporaryDirectory.get();
 			const std::filesystem::path inputDirectory = jobDirectory / L"input";
 			const std::filesystem::path outputDirectory = jobDirectory / L"output";
+			const std::wstring wideHash(hash.begin(), hash.end());
 			const std::filesystem::path inputPath = inputDirectory / (wideHash + L".png");
 			const std::filesystem::path outputPath = outputDirectory / (wideHash + L".png");
 			const std::wstring cacheVariant =
@@ -468,55 +525,29 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> DiffBirStage
 				+ L".cfg" + std::to_wstring(
 					static_cast<int>(config.diffBirCfgScale * 1000.0 + 0.5)
 				);
-			const std::filesystem::path cachePath =
-				config.cacheDirectory / (wideHash + L".x"
-					+ std::to_wstring(payload.targetScale)
-					+ cacheVariant + L".png");
 			const HighResPipeline::Extent expected = HighResPipeline::scaledExtent(
 				payload.frames.front().sourceExtent,
 				payload.targetScale
 			);
+			const std::string cacheKey =
+				"diffbir:" + hash
+				+ ":x" + std::to_string(payload.targetScale)
+				+ ":" + wideToUtf8(cacheVariant);
 
-			std::error_code errorCode;
-			std::filesystem::remove(config.temporaryImagePath, errorCode);
-			bool cacheValid = false;
-			if(std::filesystem::is_regular_file(cachePath))
+			DecodedImage outputImage;
+			std::string error;
+			if(config.cache)
 			{
-				ImageInfo cacheInfo;
-				std::string cacheError;
-				cacheValid =
-					readImageInfo(cachePath, cacheInfo, cacheError)
-					&& cacheInfo.width == expected.width
-					&& cacheInfo.height == expected.height;
-				if(!cacheValid)
-					std::filesystem::remove(cachePath, errorCode);
+				const auto cached = config.cache->get(cacheKey);
+				if(cached)
+					outputImage = *cached;
 			}
 
-			if(cacheValid)
+			if(outputImage.width != expected.width
+				|| outputImage.height != expected.height)
 			{
-				std::filesystem::create_directories(
-					config.temporaryImagePath.parent_path(),
-					errorCode
-				);
-				std::filesystem::copy_file(
-					cachePath,
-					config.temporaryImagePath,
-					std::filesystem::copy_options::overwrite_existing,
-					errorCode
-				);
-				if(errorCode)
-				{
-					return HighResPipeline::StageError{
-						HighResPipeline::ErrorKind::FATAL,
-						name(),
-						payload.id,
-						"Failed to restore the cached DiffBIR result.",
-					};
-				}
-			}
-			else
-			{
-				std::filesystem::remove_all(jobDirectory, errorCode);
+				outputImage = {};
+				std::error_code errorCode;
 				std::filesystem::create_directories(inputDirectory, errorCode);
 				std::filesystem::create_directories(outputDirectory, errorCode);
 				if(errorCode)
@@ -532,13 +563,22 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> DiffBirStage
 				const HighResPipeline::ImageBuffer & source = *payload.frames.front().image;
 				const auto * sourceBytes =
 					static_cast<const unsigned char *>(source.pixels.get());
+				if(sourceBytes == nullptr
+					|| source.format != HighResPipeline::PixelFormat::RGBA8)
+				{
+					return HighResPipeline::StageError{
+						HighResPipeline::ErrorKind::FATAL,
+						name(),
+						payload.id,
+						"DiffBIR requires an RGBA8 image.",
+					};
+				}
 				std::vector<unsigned char> sourcePixels(
 					sourceBytes,
 					sourceBytes + static_cast<size_t>(source.extent.width)
 						* source.extent.height
 						* 4
 				);
-				std::string error;
 				if(!writePngFile(
 					inputPath,
 					sourcePixels,
@@ -639,45 +679,20 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> DiffBirStage
 						"DiffBIR did not produce an output image.",
 					};
 				}
-				std::filesystem::copy_file(
-					generatedPath,
-					config.temporaryImagePath,
-					std::filesystem::copy_options::overwrite_existing,
-					errorCode
-				);
-				if(errorCode)
+				if(!decodeImage(generatedPath, outputImage, error))
 				{
 					return HighResPipeline::StageError{
 						HighResPipeline::ErrorKind::FATAL,
 						name(),
 						payload.id,
-						"Failed to copy the DiffBIR result.",
+						std::move(error),
 					};
 				}
-				std::filesystem::create_directories(config.cacheDirectory, errorCode);
-				if(!errorCode)
-				{
-					std::filesystem::copy_file(
-						config.temporaryImagePath,
-						cachePath,
-						std::filesystem::copy_options::overwrite_existing,
-						errorCode
-					);
-				}
+				if(config.cache)
+					config.cache->put(cacheKey, outputImage);
 			}
 
-			ImageInfo outputInfo;
-			std::string error;
-			if(!readImageInfo(config.temporaryImagePath, outputInfo, error))
-			{
-				return HighResPipeline::StageError{
-					HighResPipeline::ErrorKind::FATAL,
-					name(),
-					payload.id,
-					std::move(error),
-				};
-			}
-			if(outputInfo.width != expected.width || outputInfo.height != expected.height)
+			if(outputImage.width != expected.width || outputImage.height != expected.height)
 			{
 				return HighResPipeline::StageError{
 					HighResPipeline::ErrorKind::FATAL,
@@ -687,6 +702,11 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> DiffBirStage
 				};
 			}
 
+			payload.frames.front().image = makeImageBuffer(
+				std::move(outputImage.pixels),
+				outputImage.width,
+				outputImage.height
+			);
 			payload.frames.front().currentExtent = expected;
 			payload.frames.front().nominalScale = payload.targetScale;
 			context.progress.report(HighResPipeline::ProgressEvent{
@@ -709,10 +729,6 @@ void DiffBirStage::cancel()
 {
 	cancelled.store(true, std::memory_order_release);
 }
-
-FinalizeScaleStage::FinalizeScaleStage(MvpConfig config)
-	: config(std::move(config))
-{}
 
 std::string FinalizeScaleStage::name() const
 {
@@ -740,64 +756,45 @@ std::future<HighResPipeline::Result<HighResPipeline::ScaledAsset>> FinalizeScale
 					"Scale finalization requires exactly one image frame.",
 				};
 			}
-			std::string error;
-			if(!std::filesystem::is_regular_file(config.temporaryImagePath))
-			{
-				if(payload.frames.front().image == nullptr)
-				{
-					return HighResPipeline::StageError{
-						HighResPipeline::ErrorKind::FATAL,
-						name(),
-						payload.id,
-						"Identity pipeline requires an image payload.",
-					};
-				}
-				const HighResPipeline::ImageBuffer & image =
-					*payload.frames.front().image;
-				const auto * pixels =
-					static_cast<const unsigned char *>(image.pixels.get());
-				if(pixels == nullptr
-					|| !writePngFile(
-						config.temporaryImagePath,
-						std::vector<unsigned char>(
-							pixels,
-							pixels
-								+ static_cast<size_t>(image.extent.width)
-									* image.extent.height * 4
-						),
-						image.extent.width,
-						image.extent.height,
-						8,
-						error
-					))
-				{
-					return HighResPipeline::StageError{
-						HighResPipeline::ErrorKind::FATAL,
-						name(),
-						payload.id,
-						error.empty()
-							? "Failed to preserve the identity image payload."
-							: error,
-					};
-				}
-			}
-
-			DecodedImage source;
-			if(!decodeImage(config.temporaryImagePath, source, error))
+			if(payload.frames.front().image == nullptr)
 			{
 				return HighResPipeline::StageError{
 					HighResPipeline::ErrorKind::FATAL,
 					name(),
 					payload.id,
-					std::move(error),
+					"Scale finalization requires an image payload.",
 				};
 			}
 
+			const HighResPipeline::ImageBuffer & sourceBuffer =
+				*payload.frames.front().image;
+			const auto * pixels =
+				static_cast<const unsigned char *>(sourceBuffer.pixels.get());
+			if(pixels == nullptr
+				|| sourceBuffer.format != HighResPipeline::PixelFormat::RGBA8)
+			{
+				return HighResPipeline::StageError{
+					HighResPipeline::ErrorKind::FATAL,
+					name(),
+					payload.id,
+					"Scale finalization requires an RGBA8 image.",
+				};
+			}
+
+			DecodedImage source;
+			source.width = sourceBuffer.extent.width;
+			source.height = sourceBuffer.extent.height;
+			source.pixels.assign(
+				pixels,
+				pixels + static_cast<size_t>(sourceBuffer.extent.width)
+					* sourceBuffer.extent.height * 4
+			);
 			const HighResPipeline::Extent targetExtent = HighResPipeline::scaledExtent(
 				payload.frames.front().sourceExtent,
 				payload.targetScale
 			);
 			DecodedImage target;
+			std::string error;
 			if(!resizeArea(
 				source,
 				targetExtent.width,
@@ -844,7 +841,7 @@ std::future<HighResPipeline::Result<HighResPipeline::ScaledAsset>> FinalizeScale
 			if(isCancelled(context, cancelled))
 				return HighResPipeline::cancelledError(name(), payload.id);
 
-			const auto image = makeImageBuffer(
+			const auto scaledImage = makeImageBuffer(
 				std::move(target.pixels),
 				target.width,
 				target.height
@@ -858,7 +855,7 @@ std::future<HighResPipeline::Result<HighResPipeline::ScaledAsset>> FinalizeScale
 			{
 				output.frames.push_back(HighResPipeline::ScaledFrame{
 					payload.targetScale,
-					image,
+					scaledImage,
 					frame.mask,
 				});
 			}
@@ -1066,17 +1063,41 @@ std::future<HighResPipeline::Result<HighResPipeline::CommittedAsset>> FileCommit
 				};
 			}
 
-			if(!MoveFileExW(
-				temporaryPath.c_str(),
-				config.outputPath.c_str(),
-				MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+			DWORD moveError = ERROR_SUCCESS;
+			bool moved = false;
+			for(int attempt = 0; attempt < 20; ++attempt)
+			{
+				moved = MoveFileExW(
+					temporaryPath.c_str(),
+					config.outputPath.c_str(),
+					MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
+				);
+				if(moved)
+					break;
+
+				moveError = GetLastError();
+				if(moveError != ERROR_ACCESS_DENIED
+					&& moveError != ERROR_SHARING_VIOLATION
+					&& moveError != ERROR_LOCK_VIOLATION)
+				{
+					break;
+				}
+				Sleep(25);
+			}
+			if(!moved)
 			{
 				std::filesystem::remove(temporaryPath, errorCode);
+				const std::string windowsError = std::system_category().message(
+					static_cast<int>(moveError)
+				);
 				return HighResPipeline::StageError{
 					HighResPipeline::ErrorKind::FATAL,
 					name(),
 					input.id,
-					"Failed to commit the output file.",
+					"Failed to commit the output file ("
+						+ std::to_string(moveError)
+						+ "): "
+						+ windowsError,
 				};
 			}
 

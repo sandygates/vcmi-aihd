@@ -8,6 +8,8 @@
  *
  */
 #include "MvpStages.h"
+#include "ImageMemoryCache.h"
+#include "RealEsrganBackend.h"
 #include "RealEsrganProcess.h"
 
 #include "highresgen/pipeline/PipelineRegistry.h"
@@ -84,31 +86,10 @@ public:
 	CancellationHandlerScope & operator=(const CancellationHandlerScope &) = delete;
 };
 
-class TemporaryFileCleanup
-{
-public:
-	explicit TemporaryFileCleanup(std::filesystem::path path)
-		: path(std::move(path))
-	{}
-
-	~TemporaryFileCleanup()
-	{
-		std::error_code errorCode;
-		std::filesystem::remove(path, errorCode);
-	}
-
-	TemporaryFileCleanup(const TemporaryFileCleanup &) = delete;
-	TemporaryFileCleanup & operator=(const TemporaryFileCleanup &) = delete;
-
-private:
-	std::filesystem::path path;
-};
-
 struct CliOptions
 {
 	std::filesystem::path inputPath;
 	std::filesystem::path outputPath;
-	std::filesystem::path realEsrganPath;
 	std::filesystem::path modelDirectory;
 	std::wstring model;
 	int scale = 4;
@@ -126,7 +107,6 @@ void printUsage()
 		<< "  --model <name>          Real-ESRGAN model name.\n"
 		<< "  --model-dir <path>      Directory containing Real-ESRGAN models.\n"
 		<< "  --gpu <index>           Vulkan GPU index.\n"
-		<< "  --realesrgan <path>     Path to realesrgan-ncnn-vulkan.exe.\n"
 		<< "  --help                  Show this help.\n";
 }
 
@@ -182,8 +162,6 @@ CliOptions parseArguments(int argumentCount, wchar_t ** arguments)
 			options.modelDirectory = requireValue();
 		else if(argument == L"--gpu" || argument == L"-g")
 			options.gpu = parseInteger(requireValue(), "--gpu");
-		else if(argument == L"--realesrgan")
-			options.realEsrganPath = requireValue();
 		else
 			throw std::invalid_argument(
 				"Unknown argument: " + HighResMvp::wideToUtf8(argument) + "."
@@ -210,7 +188,6 @@ int wmain(int argc, wchar_t ** argv)
 			throw std::invalid_argument("--scale must be 2, 3, or 4.");
 		if(options.gpu < -1)
 			throw std::invalid_argument("--gpu must be zero or greater.");
-
 		options.inputPath = std::filesystem::absolute(options.inputPath);
 		options.outputPath = std::filesystem::absolute(options.outputPath);
 		if(!std::filesystem::is_regular_file(options.inputPath))
@@ -220,21 +197,10 @@ int wmain(int argc, wchar_t ** argv)
 		if(toLower(options.outputPath.extension().wstring()) != L".png")
 			throw std::invalid_argument("The output path must use the .png extension.");
 
-		if(options.realEsrganPath.empty())
-		{
-			options.realEsrganPath = HighResMvp::executableDirectory()
-				/ L"realesrgan"
-				/ L"realesrgan-ncnn-vulkan.exe";
-		}
-		else
-		{
-			options.realEsrganPath = std::filesystem::absolute(options.realEsrganPath);
-		}
-		if(!std::filesystem::is_regular_file(options.realEsrganPath))
-			throw std::invalid_argument("Real-ESRGAN executable does not exist.");
-
 		if(options.modelDirectory.empty())
-			options.modelDirectory = options.realEsrganPath.parent_path() / L"models";
+			options.modelDirectory = HighResMvp::executableDirectory()
+				/ L"realesrgan"
+				/ L"models";
 		else
 			options.modelDirectory = std::filesystem::absolute(options.modelDirectory);
 
@@ -257,17 +223,24 @@ int wmain(int argc, wchar_t ** argv)
 		HighResMvp::MvpConfig config;
 		config.inputPath = options.inputPath;
 		config.outputPath = options.outputPath;
-		config.temporaryImagePath =
-			options.outputPath.parent_path()
-			/ (options.outputPath.stem().wstring() + L".realesrgan.tmp.png");
-		config.realEsrganExecutable = options.realEsrganPath;
 		config.modelDirectory = options.modelDirectory;
-		config.cacheDirectory =
-			options.outputPath.parent_path() / L".realesrgan-cache" / L"realesrgan-x4plus";
-		config.workDirectory = options.outputPath.parent_path() / L".realesrgan-work";
+		config.cache = std::make_shared<HighResMvp::ImageMemoryCache>();
 		config.model = options.model;
 		config.scale = options.scale;
 		config.gpu = options.gpu;
+		std::string backendError;
+		config.realEsrganBackend = HighResMvp::makeRealEsrganBackend(
+			HighResMvp::RealEsrganBackendConfiguration{
+				options.modelDirectory,
+				options.model,
+				options.gpu,
+			},
+			backendError
+		);
+		if(config.realEsrganBackend == nullptr)
+			throw std::invalid_argument(backendError);
+		std::cout << "Real-ESRGAN backend: "
+			<< config.realEsrganBackend->name() << '\n';
 
 		PipelineRegistry registry;
 		registry.registerDecode(
@@ -302,7 +275,7 @@ int wmain(int argc, wchar_t ** argv)
 		);
 		registry.registerDownscale(
 			"downscale.finalize",
-			[config]() { return std::make_shared<HighResMvp::FinalizeScaleStage>(config); }
+			[]() { return std::make_shared<HighResMvp::FinalizeScaleStage>(); }
 		);
 		registry.registerEncode(
 			"encode.png",
@@ -334,7 +307,6 @@ int wmain(int argc, wchar_t ** argv)
 		ConsoleProgressSink progress;
 		StageContext context{cancellation, progress};
 		CancellationHandlerScope cancellationHandler(cancellation);
-		TemporaryFileCleanup temporaryFileCleanup(config.temporaryImagePath);
 
 		std::cout
 			<< "Input: " << HighResMvp::wideToUtf8(options.inputPath.wstring()) << '\n'
@@ -349,7 +321,6 @@ int wmain(int argc, wchar_t ** argv)
 
 		PipelineRunner runner;
 		const RunReport report = runner.run(recipe, {request}, context);
-		std::filesystem::remove_all(config.workDirectory, errorCode);
 
 		if(!report.failures.empty())
 		{

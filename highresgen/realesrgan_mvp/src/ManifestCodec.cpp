@@ -202,6 +202,10 @@ Value encodeInput(const HighResMvp::ManifestInput & input)
 	source.obj()["path"] = stringValue(input.source.path);
 	if(input.source.entry)
 		source.obj()["entry"] = stringValue(*input.source.entry);
+	if(!input.source.originPath.empty())
+		source.obj()["originPath"] = stringValue(input.source.originPath);
+	if(!input.source.originEntry.empty())
+		source.obj()["originEntry"] = stringValue(input.source.originEntry);
 	object["source"] = std::move(source);
 	object["mode"] = stringValue(inputModeName(input.mode));
 	object["type"] = stringValue(inputTypeName(input.type));
@@ -485,8 +489,6 @@ std::string encodeGenerationJob(const GenerationJob & job)
 	output.obj()["format"] = stringValue("png");
 	output.obj()["resume"] = booleanValue(job.output.resume);
 	output.obj()["overwrite"] = booleanValue(job.output.overwrite);
-	if(!job.output.cacheDirectory.empty())
-		output.obj()["cacheDirectory"] = stringValue(job.output.cacheDirectory);
 	if(!job.output.workDirectory.empty())
 		output.obj()["workDirectory"] = stringValue(job.output.workDirectory);
 	if(!job.output.mod.id.empty()
@@ -531,8 +533,6 @@ std::string encodeGenerationJob(const GenerationJob & job)
 	generation.obj()["pipeline"] = std::move(pipeline);
 	Value realesrgan;
 	realesrgan.set_object();
-	if(!job.generation.realesrgan.executable.empty())
-		realesrgan.obj()["executable"] = stringValue(job.generation.realesrgan.executable);
 	if(!job.generation.realesrgan.modelDirectory.empty())
 	{
 		realesrgan.obj()["modelDirectory"] = stringValue(

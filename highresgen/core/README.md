@@ -9,14 +9,14 @@ upscaler process is started for normal generation.
 - Archive: `realesrgan-ncnn-vulkan-20220424-windows.zip`
 - SHA-256: `ABC02804E17982A3BE33675E4D471E91EA374E65B70167ABC09E31ACB412802D`
 
-CMake verifies the archive checksum, extracts the runtime into the build
-directory, and copies it to:
+CMake verifies the archive checksum, extracts only the model files into the
+build directory, and copies them to:
 
-`<Generator directory>/highres/realesrgan`
+`<Generator directory>/highres/realesrgan/models`
 
-The installed layout includes the models, Real-ESRGAN, ncnn, and
-realsr-ncnn-vulkan license files. The executable remains available for the
-sampler's optional backend benchmark, but the generator does not invoke it.
+The installed layout includes the models plus Real-ESRGAN, ncnn, and
+realsr-ncnn-vulkan license files. No external Real-ESRGAN executable is used
+or distributed.
 
 The generator can produce x2, x3, and x4 assets, with x2 selected by default.
 For each source resource it reads and decodes the source once, prepares the
@@ -645,18 +645,12 @@ Example:
 python highresgen/core/tools/generation_sampler.py `
   --mod-dir "$env:USERPROFILE/Documents/My Games/vcmi/Mods/hero3mod" `
   --output-dir "$env:TEMP/vcmi-generation-sample" `
-  --samples 2000 `
-  --backend-exe "build/bin/Debug/highres/realesrgan/realesrgan-ncnn-vulkan.exe" `
-  --backend-models "build/bin/Debug/highres/realesrgan/models" `
-  --backend-benchmark-images 4
+  --samples 2000
 ```
 
 Image metrics require Pillow. The disk benchmark creates a temporary file in
 the output directory and measures sequential write plus cached read speed.
-The backend benchmark runs the selected Real-ESRGAN executable on a small
-sample and records the GPU names reported by its verbose output. A very small
-backend sample still includes model and Vulkan startup time, so use a larger
-sample before comparing sustained processing throughput.
+The sampler does not launch an external Real-ESRGAN process.
 
 The unified CSV does not duplicate hardware fields. The sampler uses the
 current analysis-host hardware profile and reads run-level information from

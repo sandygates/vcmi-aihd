@@ -78,10 +78,9 @@ QByteArray pngBytes(const QImage & image)
 }
 }
 
-CutoutBoundaryEditorServer::CutoutBoundaryEditorServer(QString backendPath, QObject * parent)
+CutoutBoundaryEditorServer::CutoutBoundaryEditorServer(QString modelDirectory, QObject * parent)
 	: QObject(parent)
-	, backendPath(std::move(backendPath))
-	, modelDirectory(QDir(QFileInfo(this->backendPath).absolutePath()).filePath(QStringLiteral("models")))
+	, modelDirectory(std::move(modelDirectory))
 	, accessToken(createAccessToken())
 {
 	server.setMaxPendingConnections(32);

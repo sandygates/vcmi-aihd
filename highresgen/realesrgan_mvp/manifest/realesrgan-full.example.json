@@ -21,7 +21,7 @@
       "id": "castle-creatures",
       "algorithm": "realesrgan",
       "pack": {
-        "path": "town/creature/content.zip",
+        "path": "mods/castle-creatures/content.zip",
         "format": "zip",
         "deterministic": true
       },
@@ -98,7 +98,6 @@
     "format": "png",
     "resume": true,
     "overwrite": false,
-    "cacheDirectory": "generated-mod/.cache",
     "workDirectory": "generated-mod/.work",
     "mod": {
       "id": "vcmi.hd.realesrgan",
@@ -121,7 +120,6 @@
       "downscale": "area"
     },
     "realesrgan": {
-      "executable": "",
       "modelDirectory": "",
       "model": "realesrgan-x4plus",
       "gpuDevice": 0

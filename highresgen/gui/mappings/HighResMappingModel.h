@@ -63,11 +63,17 @@ public:
 	void setSelectedGroupIds(const QSet<QString> & selected);
 	void saveSelection() const;
 
-	std::vector<HighResMappingDefinition> selectedMappings() const;
-	std::vector<ResourcePath> selectedTargetResources() const;
-	size_t selectedRuleCount() const;
-	size_t selectableRuleCount() const;
+	/// Returns checked mappings whose target is present in the resource selection.
+	std::vector<HighResMappingDefinition> selectedMappingsForResources(
+		const std::vector<ResourcePath> & resources
+	) const;
+	size_t selectedRuleCountForResources(
+		const std::vector<ResourcePath> & resources
+	) const;
 	size_t selectedGroupCount() const;
+	size_t selectedGroupCountForResources(
+		const std::vector<ResourcePath> & resources
+	) const;
 
 private:
 	bool loadAdventureMappings(QString & error);

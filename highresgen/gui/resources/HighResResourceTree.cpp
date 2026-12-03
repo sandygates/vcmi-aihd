@@ -463,16 +463,19 @@ void HighResModDialog::updateTreeSelectionStates()
 			return tooltip + QLatin1Char('\n') + algorithmTooltip;
 		};
 		item->setDisabled(false);
+		item->setData(0, DisabledCheckboxRole, false);
 		if(total == 0)
 		{
 			item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable);
 			item->setCheckState(0, Qt::Unchecked);
+			item->setData(0, DisabledCheckboxRole, true);
 			item->setToolTip(0, tooltipWithAlgorithm(tr("No files are assigned to this folder.")));
 		}
 		else if(selectable == 0)
 		{
 			item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable);
 			item->setCheckState(0, Qt::Unchecked);
+			item->setData(0, DisabledCheckboxRole, true);
 			item->setToolTip(
 				0,
 				tooltipWithAlgorithm(
@@ -510,6 +513,7 @@ void HighResModDialog::updateTreeSelectionStates()
 		countResources(group, total, generated, selected, excluded);
 		updateResourceTreeItemLabel(group);
 		group->setDisabled(false);
+		group->setData(0, DisabledCheckboxRole, false);
 		std::optional<HDAlgorithm> groupAlgorithm;
 		bool mixedAlgorithms = false;
 		const int resourceGroupIndex = group->data(0, GroupIndexRole).toInt();
@@ -538,6 +542,7 @@ void HighResModDialog::updateTreeSelectionStates()
 		{
 			group->setFlags(group->flags() & ~Qt::ItemIsUserCheckable);
 			group->setCheckState(0, Qt::Unchecked);
+			group->setData(0, DisabledCheckboxRole, true);
 		}
 	}
 
@@ -550,7 +555,10 @@ void HighResModDialog::updateTreeSelectionStates()
 	allResourcesRoot->setDisabled(false);
 	allResourcesRoot->setForeground(0, QBrush(palette().color(QPalette::Text)));
 	const int selectable = std::max(0, total - generated - excluded);
-	if(selectable == 0 || selected == 0)
+	allResourcesRoot->setData(0, DisabledCheckboxRole, selectable == 0);
+	if(selectable == 0)
+		allResourcesRoot->setCheckState(0, Qt::Unchecked);
+	else if(selected == 0)
 		allResourcesRoot->setCheckState(0, Qt::Unchecked);
 	else if(selected == selectable)
 		allResourcesRoot->setCheckState(0, Qt::Checked);

@@ -31,7 +31,7 @@
 
 using namespace HighResGenerationInternal;
 
-void HighResModGenerator::benchmark(const QString & backendPath)
+void HighResModGenerator::benchmark(const QString & modelDirectory)
 {
 #if defined(VCMI_INPROCESS_REALESRGAN)
 	const ScopedAtomicFlag busyGuard(backgroundBusy);
@@ -88,7 +88,6 @@ void HighResModGenerator::benchmark(const QString & backendPath)
 		return;
 	}
 
-	const QString modelDirectory = QDir(QFileInfo(backendPath).absolutePath()).filePath(QStringLiteral("models"));
 	QString error;
 	if(!ensureInferencePool(1, modelDirectory, error))
 	{
@@ -475,7 +474,7 @@ void HighResModGenerator::benchmark(const QString & backendPath)
 	);
 	emit benchmarkFinished(gpuSpeed, ioSpeed, cpuSpeed, cpuFallback, backendName);
 #else
-	Q_UNUSED(backendPath);
+	Q_UNUSED(modelDirectory);
 	appendGenerationTextLog(QStringLiteral("  BENCHMARK status=failed error=backend-unavailable"));
 	emit benchmarkFailed(tr("The in-process Real-ESRGAN backend is not available."));
 #endif

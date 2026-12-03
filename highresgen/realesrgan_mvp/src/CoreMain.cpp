@@ -10,9 +10,11 @@
 #include "ImageCodec.h"
 #include "ControlPipeWorker.h"
 #include "DefCodec.h"
+#include "ImageMemoryCache.h"
 #include "ManifestCodec.h"
 #include "ManifestRunner.h"
 #include "MvpStages.h"
+#include "RealEsrganBackend.h"
 #include "RealEsrganProcess.h"
 #include "WorkerProtocol.h"
 
@@ -113,7 +115,6 @@ struct CliOptions
 	std::filesystem::path manifestPath;
 	std::wstring controlPipeName;
 	std::filesystem::path outputModPath;
-	std::filesystem::path realEsrganPath;
 	std::filesystem::path modelDirectory;
 	std::filesystem::path diffBirDirectory;
 	std::filesystem::path diffBirPython;
@@ -149,7 +150,6 @@ void printUsage()
 		<< "  --model <name>          Real-ESRGAN X4 model name.\n"
 		<< "  --model-dir <path>      Directory containing Real-ESRGAN models.\n"
 		<< "  --gpu <index>           Vulkan GPU index.\n"
-		<< "  --realesrgan <path>     Path to realesrgan-ncnn-vulkan.exe.\n"
 		<< "  --diffbir <path>        DiffBIR directory containing inference.py.\n"
 		<< "  --diffbir-python <path> Python executable for DiffBIR.\n"
 		<< "  --diffbir-steps <n>     DiffBIR sampling steps. Default: 10.\n"
@@ -238,8 +238,6 @@ CliOptions parseArguments(int argumentCount, wchar_t ** arguments)
 			options.gpu = parseInteger(requireValue(), "--gpu");
 			options.gpuSpecified = true;
 		}
-		else if(argument == L"--realesrgan")
-			options.realEsrganPath = requireValue();
 		else if(argument == L"--diffbir")
 			options.diffBirDirectory = requireValue();
 		else if(argument == L"--diffbir-python")
@@ -477,6 +475,24 @@ bool outputComplete(const std::filesystem::path & output, int scale, const std::
 		&& existing.height == source.height * scale;
 }
 
+bool outputComplete(
+	const std::filesystem::path & output,
+	int scale,
+	uint32_t sourceWidth,
+	uint32_t sourceHeight
+)
+{
+	if(!std::filesystem::is_regular_file(output))
+		return false;
+
+	HighResMvp::DecodedImage existing;
+	std::string error;
+	if(!HighResMvp::decodeImage(output, existing, error))
+		return false;
+	return existing.width == sourceWidth * scale
+		&& existing.height == sourceHeight * scale;
+}
+
 void writeModJson(const std::filesystem::path & outputMod)
 {
 	std::filesystem::create_directories(outputMod);
@@ -539,7 +555,6 @@ int wmain(int argc, wchar_t ** argv)
 				);
 			}
 			HighResMvp::GenerationRunOptions overrides;
-			overrides.realEsrganPath = options.realEsrganPath;
 			overrides.modelDirectory = options.modelDirectory;
 			overrides.diffBirDirectory = options.diffBirDirectory;
 			overrides.diffBirPython = options.diffBirPython;
@@ -566,7 +581,6 @@ int wmain(int argc, wchar_t ** argv)
 					"--manifest cannot be combined with --input or --output-mod."
 				);
 			HighResMvp::ManifestRunOverrides overrides;
-			overrides.realEsrganPath = options.realEsrganPath;
 			overrides.modelDirectory = options.modelDirectory;
 			overrides.diffBirDirectory = options.diffBirDirectory;
 			overrides.diffBirPython = options.diffBirPython;
@@ -630,21 +644,10 @@ int wmain(int argc, wchar_t ** argv)
 		if(inputs.images.empty() && inputs.defs.empty())
 			throw std::invalid_argument("No supported image or DEF files were found.");
 
-		if(options.realEsrganPath.empty())
-		{
-			options.realEsrganPath = HighResMvp::executableDirectory()
-				/ L"realesrgan"
-				/ L"realesrgan-ncnn-vulkan.exe";
-		}
-		else
-		{
-			options.realEsrganPath = std::filesystem::absolute(options.realEsrganPath);
-		}
-		if(!std::filesystem::is_regular_file(options.realEsrganPath))
-			throw std::invalid_argument("Real-ESRGAN executable does not exist.");
-
 		if(options.modelDirectory.empty())
-			options.modelDirectory = options.realEsrganPath.parent_path() / L"models";
+			options.modelDirectory = HighResMvp::executableDirectory()
+				/ L"realesrgan"
+				/ L"models";
 		else
 			options.modelDirectory = std::filesystem::absolute(options.modelDirectory);
 		if(!std::filesystem::is_regular_file(options.modelDirectory / (options.model + L".param"))
@@ -653,20 +656,27 @@ int wmain(int argc, wchar_t ** argv)
 			throw std::invalid_argument("Real-ESRGAN X4 model files are missing.");
 		}
 
-		const std::filesystem::path cacheDirectory =
-			options.outputModPath / L".cache" / options.model;
-		const std::filesystem::path workDirectory =
-			options.outputModPath / L".work";
-		std::filesystem::create_directories(cacheDirectory);
-		std::filesystem::create_directories(workDirectory);
-
 		auto currentConfig = std::make_shared<HighResMvp::MvpConfig>();
-		currentConfig->realEsrganExecutable = options.realEsrganPath;
 		currentConfig->modelDirectory = options.modelDirectory;
-		currentConfig->cacheDirectory = cacheDirectory;
-		currentConfig->workDirectory = workDirectory;
+		currentConfig->cache = std::make_shared<HighResMvp::ImageMemoryCache>();
 		currentConfig->model = options.model;
 		currentConfig->gpu = options.gpu;
+		std::string backendError;
+		currentConfig->realEsrganBackend =
+			HighResMvp::makeRealEsrganBackend(
+				HighResMvp::RealEsrganBackendConfiguration{
+					options.modelDirectory,
+					options.model,
+					options.gpu,
+				},
+				backendError
+			);
+		if(currentConfig->realEsrganBackend == nullptr)
+			throw std::invalid_argument(backendError);
+		std::cout
+			<< "Real-ESRGAN backend: "
+			<< currentConfig->realEsrganBackend->name()
+			<< '\n';
 
 		PipelineRegistry registry;
 		registry.registerDecode(
@@ -675,7 +685,8 @@ int wmain(int argc, wchar_t ** argv)
 			{
 				return std::make_shared<HighResMvp::InputDecodeStage>(
 					currentConfig->inputPath,
-					currentConfig->quantizationBits
+					currentConfig->quantizationBits,
+					currentConfig->inputImage
 				);
 			}
 		);
@@ -701,7 +712,7 @@ int wmain(int argc, wchar_t ** argv)
 		);
 		registry.registerDownscale(
 			"downscale.area",
-			[currentConfig]() { return std::make_shared<HighResMvp::FinalizeScaleStage>(*currentConfig); }
+			[]() { return std::make_shared<HighResMvp::FinalizeScaleStage>(); }
 		);
 		registry.registerEncode(
 			"encode.png",
@@ -732,29 +743,26 @@ int wmain(int argc, wchar_t ** argv)
 		size_t generated = 0;
 		size_t skipped = 0;
 		size_t failed = 0;
-		size_t jobIndex = 0;
 
 		const auto runAsset = [
 			&currentConfig,
 			&registry,
 			&plan,
 			&context,
-			&workDirectory,
-			&jobIndex,
 			&generated,
 			&failed
 		](
 			const std::filesystem::path & source,
+			std::shared_ptr<const HighResMvp::DecodedImage> sourceImage,
 			const std::filesystem::path & output,
 			int scale,
 			int quantizationBits,
 			const std::string & requestId
 		)
 		{
-			currentConfig->inputPath = source;
+			currentConfig->inputPath = sourceImage ? std::filesystem::path{} : source;
+			currentConfig->inputImage = std::move(sourceImage);
 			currentConfig->outputPath = output;
-			currentConfig->temporaryImagePath =
-				workDirectory / (L"job-" + std::to_wstring(jobIndex++) + L".x4.png");
 			currentConfig->scale = scale;
 			currentConfig->quantizationBits = quantizationBits;
 
@@ -783,7 +791,7 @@ int wmain(int argc, wchar_t ** argv)
 			for(const StageError & failure : report.failures)
 			{
 				std::cerr
-					<< HighResMvp::wideToUtf8(source.wstring())
+					<< (source.empty() ? requestId : HighResMvp::wideToUtf8(source.wstring()))
 					<< " x" << scale
 					<< " [" << failure.stage << "] "
 					<< failure.message << '\n';
@@ -812,6 +820,7 @@ int wmain(int argc, wchar_t ** argv)
 
 				runAsset(
 					source,
+					{},
 					output,
 					scale,
 					0,
@@ -866,30 +875,26 @@ int wmain(int argc, wchar_t ** argv)
 						const HighResMvp::DefFrame & frame = frames[frameIndex];
 						const std::wstring frameName =
 							animationFrameName(group, frameIndex);
-						const std::filesystem::path temporaryFrame =
-							workDirectory
-							/ (L"job-" + std::to_wstring(jobIndex++)
-								+ L"-def-frame.png");
-						if(!HighResMvp::writePngFile(
-							temporaryFrame,
-							frame.pixels,
-							frame.width,
-							frame.height,
-							5,
-							error))
-						{
-							++failed;
-							animationFailed = true;
-							break;
-						}
+						auto frameImage = std::make_shared<HighResMvp::DecodedImage>();
+						frameImage->width = frame.width;
+						frameImage->height = frame.height;
+						frameImage->quantizationBits = 5;
+						frameImage->pixels = frame.pixels;
 
 						const std::filesystem::path output = frameRoot / frameName;
-						if(!options.force && outputComplete(output, scale, temporaryFrame))
+						if(!options.force
+							&& outputComplete(
+								output,
+								scale,
+								frameImage->width,
+								frameImage->height
+							))
 						{
 							++skipped;
 						}
 						else if(!runAsset(
-							temporaryFrame,
+							{},
+							frameImage,
 							output,
 							scale,
 							5,
@@ -925,8 +930,6 @@ int wmain(int argc, wchar_t ** argv)
 			return 130;
 		}
 
-		std::error_code cleanupError;
-		std::filesystem::remove_all(workDirectory, cleanupError);
 		writeModJson(options.outputModPath);
 		std::cout
 			<< "Generated: " << generated

@@ -76,13 +76,15 @@ The default GUI is the compact generation window. Run
 `vcmihighresgen_gui.exe --advanced` to open the full resource-selection window.
 Both windows start and cancel generation through the same new core adapter.
 
-The core still accepts `--manifest` for command-line and temporary JSON input.
-Generation output is written directly by the core; the GUI consumes status
-events and writes its session log.
+The core still accepts `--manifest` for external JSON input. Generation output
+is written directly by the core; the GUI consumes status events and writes its
+session log. Archive-backed inputs are passed as archive path plus entry, so
+the core reads them directly without creating a GUI input staging directory.
+Generated-image caches live in memory for the current job.
 
 The advanced GUI lists adventure frame mappings and UN specialty composition
 mappings with per-group checkboxes. Checked groups are converted to generic
-manifest mappings, and their source animations are staged as `skip` category
+manifest mappings, and their source animations are passed as `skip` category
 inputs. Selecting a mapping target suppresses direct generation of the same
 target so two jobs cannot write the same output. Cutout polygons are listed as
 foreground cutout mappings. Each configured foreground source is expanded to

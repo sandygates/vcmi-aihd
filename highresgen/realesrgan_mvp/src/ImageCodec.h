@@ -25,7 +25,24 @@ struct DecodedImage
 	std::vector<unsigned char> pixels;
 };
 
-bool decodeImage(const std::filesystem::path & path, DecodedImage & image, std::string & error);
+struct ImageDecodeTimings
+{
+	int64_t sourceReadUs = -1;
+	int64_t decodeUs = -1;
+};
+
+bool decodeImage(
+	const std::filesystem::path & path,
+	DecodedImage & image,
+	std::string & error,
+	ImageDecodeTimings * timings = nullptr
+);
+bool decodeImageFromMemory(
+	const std::vector<unsigned char> & data,
+	DecodedImage & image,
+	std::string & error,
+	ImageDecodeTimings * timings = nullptr
+);
 bool imageInfo(
 	const std::filesystem::path & path,
 	uint32_t & width,

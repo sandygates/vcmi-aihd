@@ -103,6 +103,17 @@ std::wstring quoteArgument(const std::wstring & value)
 	return result;
 }
 
+std::string readTextFile(const std::filesystem::path & path)
+{
+	std::ifstream input(path, std::ios::binary);
+	if(!input)
+		return {};
+	return std::string{
+		std::istreambuf_iterator<char>(input),
+		std::istreambuf_iterator<char>()
+	};
+}
+
 void appendArgument(std::wstring & command, const std::wstring & argument)
 {
 	if(!command.empty())
@@ -135,6 +146,8 @@ HighResMvp::GenerationEvent eventFromJson(const discord::json::Value & value)
 		event.kind = HighResMvp::GenerationEventKind::RESOURCE_GENERATED;
 	else if(type == "skipped")
 		event.kind = HighResMvp::GenerationEventKind::SKIPPED;
+	else if(type == "pack")
+		event.kind = HighResMvp::GenerationEventKind::PACK_GENERATED;
 	else if(type == "warning")
 		event.kind = HighResMvp::GenerationEventKind::WARNING;
 	else if(type == "error")
@@ -159,6 +172,32 @@ HighResMvp::GenerationEvent eventFromJson(const discord::json::Value & value)
 	event.assetId = readString("asset");
 	event.message = readString("message");
 	event.outputPath = readString("output");
+	const auto readOptionalInteger = [&value](const char * key) -> int64_t
+	{
+		const discord::json::Value * field = value.get(key);
+		return field != nullptr && field->is_number()
+			? static_cast<int64_t>(field->num())
+			: -1;
+	};
+	event.durationMs = readOptionalInteger("durationMs");
+	event.sourceBytes = readOptionalInteger("sourceBytes");
+	event.outputBytes = readOptionalInteger("outputBytes");
+	event.contentHash = readString("contentHash");
+	event.sourceReadUs = readOptionalInteger("sourceReadUs");
+	event.decodeUs = readOptionalInteger("decodeUs");
+	event.prepareUs = readOptionalInteger("prepareUs");
+	event.upscaleUs = readOptionalInteger("upscaleUs");
+	event.reconstructUs = readOptionalInteger("reconstructUs");
+	event.postprocessUs = readOptionalInteger("postprocessUs");
+	event.downscaleUs = readOptionalInteger("downscaleUs");
+	event.encodeUs = readOptionalInteger("encodeUs");
+	event.commitUs = readOptionalInteger("commitUs");
+	event.sourcePath = readString("sourcePath");
+	event.resourcePath = readString("resourcePath");
+	event.category = readString("category");
+	event.sourceArchive = readString("sourceArchive");
+	event.sourceEntry = readString("sourceEntry");
+	event.resourceType = readString("resourceType");
 	event.completed = static_cast<size_t>(
 		std::max<int64_t>(0, readInteger("completed"))
 	);
@@ -248,7 +287,10 @@ void consumeMessage(
 	}
 }
 
-std::string makeSubmitMessage(const HighResMvp::GenerationJob & job)
+std::string makeSubmitMessage(
+	const HighResMvp::GenerationJob & job,
+	const HighResMvp::GenerationRunOptions & options
+)
 {
 	const std::string encodedJob = HighResMvp::encodeGenerationJob(job);
 	discord::json::Value jobValue;
@@ -263,6 +305,18 @@ std::string makeSubmitMessage(const HighResMvp::GenerationJob & job)
 	discord::json::Value baseDirectory;
 	baseDirectory.set_string(job.baseDirectory.generic_string());
 	root.obj()["baseDirectory"] = std::move(baseDirectory);
+	if(!options.sessionLogPath.empty())
+	{
+		discord::json::Value logPath;
+		logPath.set_string(options.sessionLogPath.generic_string());
+		root.obj()["logPath"] = std::move(logPath);
+	}
+	if(!options.sessionCsvPath.empty())
+	{
+		discord::json::Value csvPath;
+		csvPath.set_string(options.sessionCsvPath.generic_string());
+		root.obj()["csvPath"] = std::move(csvPath);
+	}
 	root.obj()["job"] = std::move(jobValue);
 	return discord::json::stringify(root);
 }
@@ -418,7 +472,6 @@ GenerationRunSummary GenerationWorkerClient::runImpl(
 	appendArgument(command, workerExecutable.wstring());
 	appendArgument(command, L"--control-pipe");
 	appendArgument(command, pipeName);
-	appendOption(command, L"--realesrgan", options.realEsrganPath);
 	appendOption(command, L"--model-dir", options.modelDirectory);
 	appendOption(command, L"--diffbir", options.diffBirDirectory);
 	appendOption(command, L"--diffbir-python", options.diffBirPython);
@@ -477,8 +530,20 @@ GenerationRunSummary GenerationWorkerClient::runImpl(
 		FILE_ATTRIBUTE_NORMAL,
 		nullptr
 	));
+	const std::filesystem::path workerErrorPath =
+		job.baseDirectory / L"worker-stderr.log";
+	Handle workerError(CreateFileW(
+		workerErrorPath.c_str(),
+		GENERIC_WRITE,
+		FILE_SHARE_READ,
+		&attributes,
+		CREATE_ALWAYS,
+		FILE_ATTRIBUTE_NORMAL,
+		nullptr
+	));
 	if(nullInput.get() == INVALID_HANDLE_VALUE
-		|| nullOutput.get() == INVALID_HANDLE_VALUE)
+		|| nullOutput.get() == INVALID_HANDLE_VALUE
+		|| workerError.get() == INVALID_HANDLE_VALUE)
 	{
 		events.report(GenerationEvent{
 			GenerationEventKind::ERROR_MESSAGE,
@@ -494,7 +559,7 @@ GenerationRunSummary GenerationWorkerClient::runImpl(
 	startup.dwFlags = STARTF_USESTDHANDLES;
 	startup.hStdInput = nullInput.get();
 	startup.hStdOutput = nullOutput.get();
-	startup.hStdError = nullOutput.get();
+	startup.hStdError = workerError.get();
 	PROCESS_INFORMATION processInfo{};
 	std::wstring mutableCommand = command;
 	if(!CreateProcessW(
@@ -671,7 +736,7 @@ GenerationRunSummary GenerationWorkerClient::runImpl(
 		TerminateProcess(process.get(), 1);
 		return GenerationRunSummary{.exitCode = 1};
 	}
-	if(!writeControlMessage(pipe.get(), makeSubmitMessage(job), protocolError))
+	if(!writeControlMessage(pipe.get(), makeSubmitMessage(job, options), protocolError))
 	{
 		events.report(GenerationEvent{
 			GenerationEventKind::ERROR_MESSAGE,
@@ -784,11 +849,18 @@ GenerationRunSummary GenerationWorkerClient::runImpl(
 	summary.cancelled = summary.cancelled || cancelRequested;
 	if(!terminal && !summary.cancelled)
 	{
+		FlushFileBuffers(workerError.get());
+		const std::string workerMessage = readTextFile(workerErrorPath);
+		std::string message =
+			"Generation worker exited without a terminal event (exit code "
+			+ std::to_string(exitCode) + ").";
+		if(!workerMessage.empty())
+			message += "\n" + workerMessage;
 		events.report(GenerationEvent{
 			GenerationEventKind::ERROR_MESSAGE,
 			{},
 			{},
-			"Generation worker exited without a terminal event.",
+			std::move(message),
 		});
 		summary.exitCode = summary.exitCode == 0 ? 1 : summary.exitCode;
 	}

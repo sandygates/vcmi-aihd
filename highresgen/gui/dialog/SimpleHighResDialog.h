@@ -42,6 +42,7 @@ private slots:
 	void startGeneration();
 	void cancelGeneration();
 	void updateProgress(int percent, const QString & status);
+	void updateProgressDetails(int completed, int total);
 	void generationFinished(const QString & modId);
 	void generationFailed(const QString & message);
 	void generationCanceled();
@@ -56,7 +57,7 @@ private:
 		QImage sourceImage;
 	};
 
-	QString defaultBackendPath() const;
+	QString defaultRealEsrganModelDirectory() const;
 	bool startAllowed() const;
 	void updateControlState();
 	void setBusy(bool busy);
@@ -80,11 +81,15 @@ private:
 
 	std::vector<ResourcePath> resources;
 	std::vector<Preset> presets;
-	QString backendPath;
+	QString realEsrganModelDirectory;
 	QString sessionLogPath;
 	QString sessionCsvPath;
 	int currentPreset = 0;
 	int selectedScale = 2;
+	int completedTasks = 0;
+	int totalTasks = 0;
+	int completedResources = 0;
+	int totalResources = 0;
 	bool resourcesReady = false;
 	bool busy = false;
 };

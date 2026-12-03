@@ -302,7 +302,7 @@ HighResMvp::ManifestInput parseInput(const Value & value, size_t index)
 		const std::string sourceContext = context + ".source";
 		ensureAllowedKeys(
 			requireObject(*source, sourceContext),
-			{"path", "entry"},
+			{"path", "entry", "originPath", "originEntry"},
 			sourceContext
 		);
 		result.source.path = requireNonEmptyString(
@@ -318,6 +318,8 @@ HighResMvp::ManifestInput parseInput(const Value & value, size_t index)
 				sourceContext
 			);
 		}
+		result.source.originPath = getString(*source, "originPath");
+		result.source.originEntry = getString(*source, "originEntry");
 	}
 	else
 	{
@@ -748,7 +750,6 @@ GenerationJob parseManifest(std::string_view json, const std::filesystem::path &
 			"format",
 			"resume",
 			"overwrite",
-			"cacheDirectory",
 			"workDirectory",
 			"mod",
 		},
@@ -764,7 +765,6 @@ GenerationJob parseManifest(std::string_view json, const std::filesystem::path &
 	);
 	result.output.resume = getBoolean(*output, "resume", true);
 	result.output.overwrite = getBoolean(*output, "overwrite", false);
-	result.output.cacheDirectory = getString(*output, "cacheDirectory");
 	result.output.workDirectory = getString(*output, "workDirectory");
 	if(const Value * mod = output->get("mod"))
 	{
@@ -822,10 +822,9 @@ GenerationJob parseManifest(std::string_view json, const std::filesystem::path &
 	{
 		ensureAllowedKeys(
 			requireObject(*realesrgan, "generation.realesrgan"),
-			{"executable", "modelDirectory", "model", "gpuDevice"},
+			{"modelDirectory", "model", "gpuDevice"},
 			"generation.realesrgan"
 		);
-		result.generation.realesrgan.executable = getString(*realesrgan, "executable");
 		result.generation.realesrgan.modelDirectory = getString(*realesrgan, "modelDirectory");
 		result.generation.realesrgan.model =
 			getString(*realesrgan, "model").empty()
@@ -996,9 +995,21 @@ void validateManifest(const GenerationJob & manifest)
 				fail(context, "path must not contain '..'.");
 		}
 	};
+	const auto requireInputPath = [](const std::string & path, const std::string & context)
+	{
+		const std::filesystem::path parsed = pathFromUtf8(path);
+		if(parsed.is_absolute())
+			return;
+		if(parsed.has_root_name() || parsed.has_root_directory())
+			fail(context, "path must be absolute or relative.");
+		for(const std::filesystem::path & part : parsed)
+		{
+			if(part == L"..")
+				fail(context, "relative path must not contain '..'.");
+		}
+	};
 	requireRelativePath(manifest.output.directory, "output.directory");
 	requireRelativePath(manifest.output.contentDirectory, "output.contentDirectory");
-	requireRelativePath(manifest.output.cacheDirectory, "output.cacheDirectory");
 	requireRelativePath(manifest.output.workDirectory, "output.workDirectory");
 
 	static const std::set<std::string> capabilities{
@@ -1025,11 +1036,18 @@ void validateManifest(const GenerationJob & manifest)
 	std::set<std::string> categoryIds;
 	std::set<std::string> fileIds;
 	std::map<std::string, std::set<std::string>> filesByCategory;
+	std::set<std::string> mappingTargetCategories;
+	for(const ManifestMapping & mapping : manifest.mappings)
+	{
+		if(!mapping.target.category.empty())
+			mappingTargetCategories.insert(mapping.target.category);
+	}
 	for(const ManifestCategory & category : manifest.categories)
 	{
 		if(!categoryIds.insert(category.id).second)
 			fail("categories", "duplicate category id '" + category.id + "'.");
-		if(category.files.empty())
+		if(category.files.empty()
+			&& !mappingTargetCategories.contains(category.id))
 			fail("category " + category.id, "at least one file is required.");
 		requireRelativePath(category.outputDirectory, "category.outputDirectory");
 		if(category.pack)
@@ -1054,7 +1072,7 @@ void validateManifest(const GenerationJob & manifest)
 					"source.path must not be empty."
 				);
 			}
-			requireRelativePath(input.source.path, "input.source.path");
+			requireInputPath(input.source.path, "input.source.path");
 			if(input.source.entry)
 				requireRelativePath(*input.source.entry, "input.source.entry");
 			requireRelativePath(input.output, "input.output");

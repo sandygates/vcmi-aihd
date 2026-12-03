@@ -332,57 +332,31 @@ void HighResModGenerator::startBackend()
 		);
 	}
 
-	processLog.clear();
-	process->setProcessChannelMode(QProcess::SeparateChannels);
-	process->setWorkingDirectory(
-		currentOptions.algorithm == EAlgorithm::REALESRGAN ? QFileInfo(currentOptions.backendPath).absolutePath() : currentOptions.backendPath
-	);
-
 	if(currentOptions.algorithm == EAlgorithm::REALESRGAN)
 	{
-		QStringList arguments = {
-			"-i",
-			backendInputDir,
-			"-o",
-			outputDir,
-			"-s",
-			"4",
-			"-f",
-			"png",
-			"-n",
-			"realesrgan-x4plus",
-			"-v"
-		};
-
-		const QString modelDir = QDir(QFileInfo(currentOptions.backendPath).absolutePath()).filePath("models");
-		if(QDir(modelDir).exists())
-		{
-			arguments << "-m" << modelDir;
-		}
-
-		process->setProgram(currentOptions.backendPath);
-		process->setArguments(arguments);
+		finishWithError(tr("Real-ESRGAN requires the in-process backend."));
+		return;
 	}
-	else
-	{
-		const QStringList arguments = {"-u",           "inference.py",
-									   "--task",       "sr",
-									   "--upscale",    QString::number(currentScale()),
-									   "--version",    "v2.1",
-									   "--sampler",    "spaced",
-									   "--steps",      "50",
-									   "--captioner",  "none",
-									   "--pos_prompt", "",
-									   "--neg_prompt", "low quality, blurry, low-resolution, noisy, unsharp, weird textures",
-									   "--cfg_scale",  "4",
-									   "--input",      backendInputDir,
-									   "--output",     outputDir,
-									   "--device",     "cuda",
-									   "--precision",  "fp32"};
 
-		process->setProgram(findPythonExecutable());
-		process->setArguments(arguments);
-	}
+	processLog.clear();
+	process->setProcessChannelMode(QProcess::SeparateChannels);
+	process->setWorkingDirectory(currentOptions.backendPath);
+	const QStringList arguments = {"-u",           "inference.py",
+								   "--task",       "sr",
+								   "--upscale",    QString::number(currentScale()),
+								   "--version",    "v2.1",
+								   "--sampler",    "spaced",
+								   "--steps",      "50",
+								   "--captioner",  "none",
+								   "--pos_prompt", "",
+								   "--neg_prompt", "low quality, blurry, low-resolution, noisy, unsharp, weird textures",
+								   "--cfg_scale",  "4",
+								   "--input",      backendInputDir,
+								   "--output",     outputDir,
+								   "--device",     "cuda",
+								   "--precision",  "fp32"};
+	process->setProgram(findPythonExecutable());
+	process->setArguments(arguments);
 
 	backendTimer.start();
 	beginLoggedOperation(QStringLiteral("backend-x%1").arg(resultScale));

@@ -1,7 +1,7 @@
 set(REALESRGAN_ARCHIVE "${HIGH_RES_GENERATOR_CORE_DIR}/realesrgan-ncnn-vulkan-20220424-windows.zip")
 set(REALESRGAN_SHA256 "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d")
 set(REALESRGAN_RUNTIME_DIR "${HIGH_RES_GENERATOR_BINARY_DIR}/realesrgan-runtime" CACHE INTERNAL "")
-set(REALESRGAN_MARKER "${REALESRGAN_RUNTIME_DIR}/.extracted")
+set(REALESRGAN_MARKER "${REALESRGAN_RUNTIME_DIR}/.models-extracted")
 set(REALESRGAN_LICENSE "${HIGH_RES_GENERATOR_CORE_DIR}/Real-ESRGAN-LICENSE.txt" CACHE INTERNAL "")
 set(REALESRGAN_NCNN_LICENSE "${HIGH_RES_GENERATOR_CORE_DIR}/ncnn-LICENSE.txt" CACHE INTERNAL "")
 set(REALESRGAN_REALSR_LICENSE "${HIGH_RES_GENERATOR_CORE_DIR}/realsr-ncnn-vulkan-LICENSE.txt" CACHE INTERNAL "")
@@ -20,15 +20,10 @@ add_custom_command(
 	COMMAND "${CMAKE_COMMAND}" -E rm -rf "${REALESRGAN_RUNTIME_DIR}"
 	COMMAND "${CMAKE_COMMAND}" -E make_directory "${REALESRGAN_RUNTIME_DIR}"
 	COMMAND "${CMAKE_COMMAND}" -E chdir "${REALESRGAN_RUNTIME_DIR}"
-		"${CMAKE_COMMAND}" -E tar xf "${REALESRGAN_ARCHIVE}"
-	COMMAND "${CMAKE_COMMAND}" -E rm -f
-		"${REALESRGAN_RUNTIME_DIR}/input.jpg"
-		"${REALESRGAN_RUNTIME_DIR}/input2.jpg"
-		"${REALESRGAN_RUNTIME_DIR}/onepiece_demo.mp4"
-		"${REALESRGAN_RUNTIME_DIR}/vcomp140d.dll"
+		"${CMAKE_COMMAND}" -E tar xf "${REALESRGAN_ARCHIVE}" models
 	COMMAND "${CMAKE_COMMAND}" -E touch "${REALESRGAN_MARKER}"
-	DEPENDS "${REALESRGAN_ARCHIVE}"
-	COMMENT "Extracting bundled Real-ESRGAN"
+	DEPENDS "${REALESRGAN_ARCHIVE}" "${CMAKE_CURRENT_LIST_FILE}"
+	COMMENT "Extracting bundled Real-ESRGAN models"
 	VERBATIM
 )
 
@@ -77,13 +72,14 @@ function(highresgen_attach_worker_runtime target)
 		TARGET ${target} POST_BUILD
 		COMMAND "${CMAKE_COMMAND}" -E make_directory
 			"$<TARGET_FILE_DIR:${target}>/highres/realesrgan"
+		COMMAND "${CMAKE_COMMAND}" -E rm -f
+			"$<TARGET_FILE_DIR:${target}>/highres/realesrgan/realesrgan-ncnn-vulkan.exe"
+			"$<TARGET_FILE_DIR:${target}>/highres/realesrgan/vcomp140.dll"
+			"$<TARGET_FILE_DIR:${target}>/highres/realesrgan/README_windows.md"
 		COMMAND "${CMAKE_COMMAND}" -E copy_directory
 			"${REALESRGAN_RUNTIME_DIR}/models"
 			"$<TARGET_FILE_DIR:${target}>/highres/realesrgan/models"
 		COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-			"${REALESRGAN_RUNTIME_DIR}/realesrgan-ncnn-vulkan.exe"
-			"${REALESRGAN_RUNTIME_DIR}/vcomp140.dll"
-			"${REALESRGAN_RUNTIME_DIR}/README_windows.md"
 			"${REALESRGAN_LICENSE}"
 			"${REALESRGAN_NCNN_LICENSE}"
 			"${REALESRGAN_REALSR_LICENSE}"
@@ -137,9 +133,6 @@ function(highresgen_install_runtime)
 	)
 	install(
 		FILES
-			"${REALESRGAN_RUNTIME_DIR}/realesrgan-ncnn-vulkan.exe"
-			"${REALESRGAN_RUNTIME_DIR}/vcomp140.dll"
-			"${REALESRGAN_RUNTIME_DIR}/README_windows.md"
 			"${REALESRGAN_LICENSE}"
 			"${REALESRGAN_NCNN_LICENSE}"
 			"${REALESRGAN_REALSR_LICENSE}"

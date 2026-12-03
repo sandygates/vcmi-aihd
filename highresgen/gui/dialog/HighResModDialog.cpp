@@ -45,6 +45,7 @@
 #include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -87,6 +88,7 @@
 #include <QUrl>
 #include <QWheelEvent>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <functional>
@@ -156,6 +158,19 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 		&WorkerProcessController::progressDetailsUpdated,
 		this,
 		&HighResModDialog::updateProgressDetails
+	);
+	connect(
+		generationController->workerProcess,
+		&WorkerProcessController::resourceProgressUpdated,
+		this,
+		[this](int completed, int total)
+		{
+			generationController->state.currentResourceCompleted =
+				std::max(0, completed);
+			generationController->state.currentResourceTotal =
+				std::max(0, total);
+			updateElapsedTime();
+		}
 	);
 	connect(
 		generationController->workerProcess,
@@ -242,6 +257,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	categoryTree->setHeaderHidden(true);
 	categoryTree->setTextElideMode(Qt::ElideNone);
 	categoryTree->setSelectionMode(QAbstractItemView::SingleSelection);
+	categoryTree->setItemDelegate(new SelectionTreeDelegate(categoryTree));
 	categoryTree->setToolTip(tr("Select a folder to browse its files. Drag categories onto another second-level folder, drag nodes to reorder them, or drag selected files onto a third-level category to move them. Right-click to add, rename, or delete nodes."));
 	categoryTree->setContextMenuPolicy(Qt::CustomContextMenu);
 	static_cast<SelectionTreeWidget *>(categoryTree)->setResourceDropHandlers(
@@ -264,19 +280,18 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	allResourcesRoot->setText(0, tr("Loading resources..."));
 	allResourcesRoot->setFlags(Qt::ItemIsEnabled);
 
-	resourceTable->setColumnCount(10);
+	resourceTable->setColumnCount(9);
 	resourceTable->setHorizontalHeader(resourceTableHeader);
 	resourceTable->setHorizontalHeaderLabels(
 		{
 			QStringLiteral("[ ]"),
 			tr("Done"),
-			tr("Name"),
+			tr("LOD path"),
+			tr("Entry"),
 			tr("Dimensions"),
 			tr("Frames"),
 			tr("Size"),
 			tr("Type"),
-			tr("LOD path"),
-			tr("Entry"),
 			tr("Reference"),
 		}
 	);
@@ -291,16 +306,15 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	resourceTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Fixed);
 	resourceTable->horizontalHeader()->resizeSection(1, 44);
 	resourceTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Interactive);
-	resourceTable->horizontalHeader()->resizeSection(2, 360);
-	for(int column = 3; column < resourceTable->columnCount(); ++column)
+	resourceTable->horizontalHeader()->resizeSection(2, 420);
+	for(int column = 2; column < resourceTable->columnCount(); ++column)
 		resourceTable->horizontalHeader()->setSectionResizeMode(column, QHeaderView::Interactive);
-	resourceTable->horizontalHeader()->resizeSection(3, 105);
-	resourceTable->horizontalHeader()->resizeSection(4, 60);
-	resourceTable->horizontalHeader()->resizeSection(5, 85);
-	resourceTable->horizontalHeader()->resizeSection(6, 55);
-	resourceTable->horizontalHeader()->resizeSection(7, 420);
-	resourceTable->horizontalHeader()->resizeSection(8, 260);
-	resourceTable->horizontalHeader()->resizeSection(9, 360);
+	resourceTable->horizontalHeader()->resizeSection(3, 260);
+	resourceTable->horizontalHeader()->resizeSection(4, 105);
+	resourceTable->horizontalHeader()->resizeSection(5, 60);
+	resourceTable->horizontalHeader()->resizeSection(6, 85);
+	resourceTable->horizontalHeader()->resizeSection(7, 55);
+	resourceTable->horizontalHeader()->resizeSection(8, 360);
 	resourceTable->horizontalHeader()->setStretchLastSection(false);
 	resourceTable->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
 	resourceTable->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
@@ -401,6 +415,10 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	previewSplitButton->setEnabled(false);
 	previewSideBySideButton->setEnabled(false);
 	logView->setReadOnly(true);
+	logView->setTextInteractionFlags(
+		Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard
+	);
+	logView->setFocusPolicy(Qt::StrongFocus);
 	logView->setLineWrapMode(QPlainTextEdit::NoWrap);
 	logView->setMaximumBlockCount(1000);
 	QFont monospace = logView->font();
@@ -415,6 +433,9 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	csvTable->verticalHeader()->setVisible(false);
 	csvTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
 	csvTable->horizontalHeader()->setDefaultSectionSize(140);
+	logView->installEventFilter(this);
+	resourceTable->installEventFilter(this);
+	csvTable->installEventFilter(this);
 	diagnosticTabs->addTab(logView, tr("Log"));
 	diagnosticTabs->addTab(csvTable, tr("CSV"));
 	diagnosticTabs->setMinimumHeight(150);
@@ -623,7 +644,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	progressLayout->addWidget(progressPercentLabel);
 	layout->addLayout(progressLayout);
 
-	generationController->state.realEsrganPath = defaultBackendPath();
+	generationController->state.realEsrganModelDirectory = defaultRealEsrganModelDirectory();
 	generationController->workerProcess->setExecutablePath(WorkerProcessController::discoverExecutable());
 	generationController->state.workerExecutablePath = generationController->workerProcess->executablePath();
 	workerPathButton->setToolTip(
@@ -639,8 +660,8 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	for(int scale : selectedScales())
 		initialScaleLabels.push_back(QStringLiteral("x%1").arg(scale));
 	logStartupInfo(
-		QStringLiteral("algorithm=realesrgan backend=%1 scales=%2")
-			.arg(generationController->state.realEsrganPath, initialScaleLabels.join(QLatin1Char(',')))
+		QStringLiteral("algorithm=realesrgan model_directory=%1 scales=%2")
+			.arg(generationController->state.realEsrganModelDirectory, initialScaleLabels.join(QLatin1Char(',')))
 	);
 	connect(scale2CheckBox, &QCheckBox::toggled, this, &HighResModDialog::scalesChanged);
 	connect(scale3CheckBox, &QCheckBox::toggled, this, &HighResModDialog::scalesChanged);
@@ -760,8 +781,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 				copySelectedResourcePath();
 		}
 	);
-	auto * copyShortcut = new QShortcut(QKeySequence::Copy, resourceTable);
-	connect(copyShortcut, &QShortcut::activated, this, &HighResModDialog::copySelectedResourcePath);
 	connect(
 		resourceTable,
 		&QTableWidget::itemChanged,
@@ -912,11 +931,19 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	connect(treeRefreshTimer, &QTimer::timeout, this, &HighResModDialog::refreshGenerationStatus);
 	const auto updatePercentLabel = [this]()
 	{
-		progressPercentLabel->setText(
-			progressBar->maximum() > progressBar->minimum()
-				? QStringLiteral("%1%").arg(progressBar->value())
-				: QStringLiteral("...")
+		const int minimum = progressBar->minimum();
+		const int maximum = progressBar->maximum();
+		if(maximum <= minimum)
+		{
+			progressPercentLabel->setText(QStringLiteral("..."));
+			return;
+		}
+		const int percent = std::clamp(
+			(progressBar->value() - minimum) * 100 / (maximum - minimum),
+			0,
+			100
 		);
+		progressPercentLabel->setText(QStringLiteral("%1%").arg(percent));
 	};
 	connect(progressBar, &QProgressBar::valueChanged, this, [updatePercentLabel](int) { updatePercentLabel(); });
 	updatePercentLabel();

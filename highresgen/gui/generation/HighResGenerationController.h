@@ -42,8 +42,12 @@ public:
 		qint64 currentEstimateBytes = 0;
 		qint64 currentEstimateMs = 0;
 		qint64 currentTaskCount = 0;
+		qint64 currentResourceUnitCount = 0;
+		int currentResourceCompleted = 0;
+		int currentResourceTotal = 0;
 		HighResModGenerator::Workload currentTotalWorkload;
 		std::map<ResourcePath, HighResModGenerator::Workload> currentResourceWorkloads;
+		std::map<ResourcePath, qint64> currentResourceUnits;
 		qint64 frozenEstimateBytes = 0;
 		qint64 frozenEstimateMs = 0;
 		qint64 lastRunDurationMs = -1;
@@ -57,7 +61,7 @@ public:
 		std::vector<ResourcePath> lastGenerationResources;
 		std::vector<int> lastGenerationScales;
 		bool showLastRunSummary = false;
-		QString realEsrganPath;
+		QString realEsrganModelDirectory;
 	};
 
 	explicit HighResGenerationController(QObject * parent = nullptr);

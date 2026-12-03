@@ -27,6 +27,12 @@ public:
 	RealESRGANUpscaler & operator=(const RealESRGANUpscaler &) = delete;
 
 	bool load(const QString & modelDirectory, QString & error);
+	bool load(
+		const QString & modelDirectory,
+		const QString & modelName,
+		int gpuDevice,
+		QString & error
+	);
 	bool isReady() const;
 	bool isCpu() const;
 	int threadCount() const;

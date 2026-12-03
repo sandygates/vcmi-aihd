@@ -18,51 +18,10 @@
 #include <limits>
 #include <set>
 #include <stdexcept>
+#include <zlib.h>
 
 namespace
 {
-class BitWriter
-{
-public:
-	void write(uint32_t value, unsigned bits)
-	{
-		if(bits == 0 || bits > 24)
-			throw std::logic_error("Invalid DEFLATE bit count.");
-		buffer |= static_cast<uint64_t>(value) << bitCount;
-		bitCount += bits;
-		while(bitCount >= 8)
-		{
-			output->push_back(static_cast<unsigned char>(buffer & 0xff));
-			buffer >>= 8;
-			bitCount -= 8;
-		}
-	}
-
-	void writeCode(uint32_t code, unsigned bits)
-	{
-		uint32_t reversed = 0;
-		for(unsigned index = 0; index < bits; ++index)
-		{
-			reversed = (reversed << 1) | ((code >> index) & 1U);
-		}
-		write(reversed, bits);
-	}
-
-	void finish()
-	{
-		if(bitCount != 0)
-			output->push_back(static_cast<unsigned char>(buffer & 0xff));
-		buffer = 0;
-		bitCount = 0;
-	}
-
-	std::vector<unsigned char> * output = nullptr;
-
-private:
-	uint64_t buffer = 0;
-	unsigned bitCount = 0;
-};
-
 void appendUInt16(std::vector<unsigned char> & output, uint16_t value)
 {
 	output.push_back(static_cast<unsigned char>(value & 0xff));
@@ -100,24 +59,51 @@ uint32_t crc32(const std::vector<unsigned char> & data)
 	return result ^ 0xffffffffU;
 }
 
-std::vector<unsigned char> deflateLiterals(const std::vector<unsigned char> & data)
+std::vector<unsigned char> deflateRaw(
+	const std::vector<unsigned char> & data
+)
 {
-	std::vector<unsigned char> result;
-	result.reserve(data.size() + data.size() / 16 + 8);
-	BitWriter writer;
-	writer.output = &result;
+	if(data.size() > std::numeric_limits<uInt>::max())
+		throw std::runtime_error("ZIP entry is too large to compress.");
 
-	writer.write(1, 1); // final block
-	writer.write(1, 2); // fixed Huffman
-	for(const unsigned char literal : data)
+	z_stream stream{};
+	const int initResult = deflateInit2(
+		&stream,
+		Z_DEFAULT_COMPRESSION,
+		Z_DEFLATED,
+		-MAX_WBITS,
+		8,
+		Z_DEFAULT_STRATEGY
+	);
+	if(initResult != Z_OK)
+		throw std::runtime_error("Failed to initialize DEFLATE.");
+
+	struct DeflateGuard
 	{
-		if(literal <= 143)
-			writer.writeCode(0x30U + literal, 8);
-		else
-			writer.writeCode(0x190U + literal - 144U, 9);
-	}
-	writer.writeCode(0, 7); // end of block
-	writer.finish();
+		z_stream & stream;
+		~DeflateGuard()
+		{
+			deflateEnd(&stream);
+		}
+	} guard{stream};
+
+	stream.next_in = data.empty()
+		? nullptr
+		: const_cast<Bytef *>(
+			reinterpret_cast<const Bytef *>(data.data())
+		);
+	stream.avail_in = static_cast<uInt>(data.size());
+	const uLong bound = deflateBound(&stream, static_cast<uLong>(data.size()));
+	if(bound > std::numeric_limits<uInt>::max())
+		throw std::runtime_error("Compressed ZIP entry is too large.");
+
+	std::vector<unsigned char> result(static_cast<size_t>(bound));
+	stream.next_out = reinterpret_cast<Bytef *>(result.data());
+	stream.avail_out = static_cast<uInt>(result.size());
+	const int deflateResult = deflate(&stream, Z_FINISH);
+	if(deflateResult != Z_STREAM_END)
+		throw std::runtime_error("Failed to compress ZIP entry.");
+	result.resize(static_cast<size_t>(stream.total_out));
 	return result;
 }
 
@@ -148,6 +134,7 @@ std::string normalizeEntryPath(const std::string & value)
 struct WrittenEntry
 {
 	std::string path;
+	uint16_t method = 0;
 	uint32_t crc = 0;
 	uint32_t compressedSize = 0;
 	uint32_t uncompressedSize = 0;
@@ -191,21 +178,25 @@ bool writeDeterministicZip(
 				throw std::runtime_error("ZIP output exceeds 4 GiB.");
 			}
 
-			const std::vector<unsigned char> compressed = deflateLiterals(entry.bytes);
-			if(compressed.size() > std::numeric_limits<uint32_t>::max())
+			const std::vector<unsigned char> compressed = deflateRaw(entry.bytes);
+			const bool useDeflate = compressed.size() < entry.bytes.size();
+			const std::vector<unsigned char> & stored =
+				useDeflate ? compressed : entry.bytes;
+			if(stored.size() > std::numeric_limits<uint32_t>::max())
 				throw std::runtime_error("Compressed ZIP entry exceeds 4 GiB.");
 
 			WrittenEntry item;
 			item.path = path;
+			item.method = useDeflate ? 8 : 0;
 			item.crc = crc32(entry.bytes);
-			item.compressedSize = static_cast<uint32_t>(compressed.size());
+			item.compressedSize = static_cast<uint32_t>(stored.size());
 			item.uncompressedSize = static_cast<uint32_t>(entry.bytes.size());
 			item.localHeaderOffset = static_cast<uint32_t>(zip.size());
 
 			appendUInt32(zip, 0x04034b50U);
 			appendUInt16(zip, 20);
 			appendUInt16(zip, 0x0800);
-			appendUInt16(zip, 8);
+			appendUInt16(zip, item.method);
 			appendUInt16(zip, 0);
 			appendUInt16(zip, 0x0021);
 			appendUInt32(zip, item.crc);
@@ -214,7 +205,7 @@ bool writeDeterministicZip(
 			appendUInt16(zip, static_cast<uint16_t>(path.size()));
 			appendUInt16(zip, 0);
 			zip.insert(zip.end(), path.begin(), path.end());
-			zip.insert(zip.end(), compressed.begin(), compressed.end());
+			zip.insert(zip.end(), stored.begin(), stored.end());
 			written.push_back(std::move(item));
 		}
 
@@ -230,7 +221,7 @@ bool writeDeterministicZip(
 			appendUInt16(zip, 20);
 			appendUInt16(zip, 20);
 			appendUInt16(zip, 0x0800);
-			appendUInt16(zip, 8);
+			appendUInt16(zip, item.method);
 			appendUInt16(zip, 0);
 			appendUInt16(zip, 0x0021);
 			appendUInt32(zip, item.crc);

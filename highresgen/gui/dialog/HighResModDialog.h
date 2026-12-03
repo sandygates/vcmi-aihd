@@ -83,7 +83,7 @@ private:
 	HighResModGenerator::EAlgorithm selectedAlgorithm() const;
 	std::map<ResourcePath, HighResModGenerator::EAlgorithm> selectedResourceAlgorithms() const;
 	std::vector<int> selectedScales() const;
-	QString defaultBackendPath() const;
+	QString defaultRealEsrganModelDirectory() const;
 	void initializeResourceTree();
 	QString resourceTreePath() const;
 	bool loadResourceTree();
@@ -119,6 +119,7 @@ private:
 	void updateCategoryTreeWidth();
 	void updateResourceTableWidths();
 	void updateResourceTableHeaderState();
+	void copyTableSelection(QTableWidget * table);
 	void setVisibleResourcesSelected(bool selected);
 	void updateCsvColumnWidths();
 	void updateThreeColumnLayout();

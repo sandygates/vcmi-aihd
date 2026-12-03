@@ -98,8 +98,7 @@ using namespace HighResDirectRuntime;
 void HighResModGenerator::startDirectGeneration()
 {
 #if defined(VCMI_INPROCESS_REALESRGAN)
-	const QString modelDirectory = QDir(QFileInfo(currentOptions.backendPath).absolutePath())
-		.filePath(QStringLiteral("models"));
+	const QString modelDirectory = currentOptions.backendPath;
 	QElapsedTimer loadTimer;
 	loadTimer.start();
 	beginLoggedOperation(QStringLiteral("backend-init"));

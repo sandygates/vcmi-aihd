@@ -14,21 +14,25 @@
 #include <atomic>
 #include <filesystem>
 #include <future>
+#include <memory>
 #include <string>
 
 namespace HighResMvp
 {
+struct DecodedImage;
+class IRealEsrganBackend;
+class ImageMemoryCache;
+
 struct MvpConfig
 {
 	std::filesystem::path inputPath;
 	std::filesystem::path outputPath;
-	std::filesystem::path temporaryImagePath;
-	std::filesystem::path realEsrganExecutable;
 	std::filesystem::path modelDirectory;
 	std::filesystem::path diffBirDirectory;
 	std::filesystem::path diffBirPython;
-	std::filesystem::path cacheDirectory;
-	std::filesystem::path workDirectory;
+	std::shared_ptr<const DecodedImage> inputImage;
+	std::shared_ptr<IRealEsrganBackend> realEsrganBackend;
+	std::shared_ptr<ImageMemoryCache> cache;
 	std::wstring model;
 	int scale = 4;
 	int gpu = -1;
@@ -46,7 +50,8 @@ class InputDecodeStage final : public HighResPipeline::Stage<
 public:
 	explicit InputDecodeStage(
 		std::filesystem::path inputPath,
-		int quantizationBits = 0
+		int quantizationBits = 0,
+		std::shared_ptr<const DecodedImage> inputImage = {}
 	);
 
 	std::string name() const override;
@@ -59,6 +64,7 @@ public:
 
 private:
 	std::filesystem::path inputPath;
+	std::shared_ptr<const DecodedImage> inputImage;
 	int quantizationBits = 0;
 	std::atomic_bool cancelled = false;
 };
@@ -88,7 +94,7 @@ class FinalizeScaleStage final : public HighResPipeline::Stage<
 	HighResPipeline::ScaledAsset>
 {
 public:
-	explicit FinalizeScaleStage(MvpConfig config);
+	FinalizeScaleStage() = default;
 
 	std::string name() const override;
 	std::future<HighResPipeline::Result<HighResPipeline::ScaledAsset>> submit(
@@ -99,7 +105,6 @@ public:
 	void cancel() override;
 
 private:
-	MvpConfig config;
 	std::atomic_bool cancelled = false;
 };
 

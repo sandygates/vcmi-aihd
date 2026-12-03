@@ -18,6 +18,7 @@
 #include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <zlib.h>
 
 namespace
 {
@@ -118,18 +119,39 @@ bool readLodEntry(
 			throw std::runtime_error("LOD entry was not found.");
 		if(ambiguous)
 			throw std::runtime_error("LOD entry is ambiguous.");
-		if(compressedSize != 0)
-			throw std::runtime_error("Compressed LOD entries are not supported.");
-		if(static_cast<uint64_t>(offset) + fullSize > static_cast<uint64_t>(streamSize))
+		const uint64_t storedSize = compressedSize == 0 ? fullSize : compressedSize;
+		if(static_cast<uint64_t>(offset) + storedSize > static_cast<uint64_t>(streamSize))
 			throw std::runtime_error("LOD entry exceeds the archive size.");
 
-		data.assign(fullSize, 0);
+		std::vector<unsigned char> stored(storedSize, 0);
 		input.clear();
 		input.seekg(offset, std::ios::beg);
-		if(fullSize != 0)
-			input.read(reinterpret_cast<char *>(data.data()), fullSize);
+		if(storedSize != 0)
+			input.read(reinterpret_cast<char *>(stored.data()), stored.size());
 		if(!input)
 			throw std::runtime_error("Failed to read LOD entry data.");
+
+		if(compressedSize == 0)
+		{
+			data = std::move(stored);
+			return true;
+		}
+
+		data.assign(fullSize, 0);
+		if(stored.size() > std::numeric_limits<uLong>::max())
+			throw std::runtime_error("Compressed LOD entry is too large.");
+		const uLong compressedLength = static_cast<uLong>(stored.size());
+		uLongf decompressedSize = fullSize;
+		const int result = uncompress(
+			data.data(),
+			&decompressedSize,
+			stored.data(),
+			compressedLength
+		);
+		if(result != Z_OK)
+			throw std::runtime_error("Failed to decompress LOD entry.");
+		if(decompressedSize != fullSize)
+			throw std::runtime_error("LOD entry decompressed to an unexpected size.");
 		return true;
 	}
 	catch(const std::exception & exception)

@@ -305,7 +305,8 @@ void HighResModGenerator::start(const Options & options)
 			finishWithError(tr("The in-process Real-ESRGAN backend is not available."));
 			return;
 		}
-		if(!QFileInfo(options.backendPath).isFile())
+		if(!QFileInfo(QDir(options.backendPath).filePath(QStringLiteral("realesrgan-x4plus.param"))).isFile()
+			|| !QFileInfo(QDir(options.backendPath).filePath(QStringLiteral("realesrgan-x4plus.bin"))).isFile())
 		{
 			finishWithError(tr("The bundled Real-ESRGAN models were not found."));
 			return;

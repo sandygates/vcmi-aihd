@@ -36,6 +36,8 @@ struct RealESRGANUpscaler::Impl
 	int threads = 1;
 	int deviceIndex = -1;
 	QString loadedModelDirectory;
+	QString loadedModelName;
+	int loadedGpuDevice = -2;
 	QString paramPath;
 	QString modelPath;
 	QString fallbackReason;
@@ -188,20 +190,42 @@ RealESRGANUpscaler::~RealESRGANUpscaler() = default;
 
 bool RealESRGANUpscaler::load(const QString & modelDirectory, QString & error)
 {
+	return load(
+		modelDirectory,
+		QStringLiteral("realesrgan-x4plus"),
+		-1,
+		error
+	);
+}
+
+bool RealESRGANUpscaler::load(
+	const QString & modelDirectory,
+	const QString & modelName,
+	int gpuDevice,
+	QString & error
+)
+{
 	const QDir directory(modelDirectory);
 	const QString normalizedDirectory = directory.absolutePath();
-	if(impl->ready && impl->loadedModelDirectory == normalizedDirectory)
+	if(impl->ready
+		&& impl->loadedModelDirectory == normalizedDirectory
+		&& impl->loadedModelName == modelName
+		&& impl->loadedGpuDevice == gpuDevice)
+	{
 		return true;
+	}
 
 	impl->ready = false;
 	impl->cpu = false;
 	impl->threads = 1;
 	impl->loadedModelDirectory.clear();
+	impl->loadedModelName.clear();
+	impl->loadedGpuDevice = -2;
 	impl->fallbackReason.clear();
 	impl->net.clear();
 
-	impl->paramPath = directory.filePath(QStringLiteral("realesrgan-x4plus.param"));
-	impl->modelPath = directory.filePath(QStringLiteral("realesrgan-x4plus.bin"));
+	impl->paramPath = directory.filePath(modelName + QStringLiteral(".param"));
+	impl->modelPath = directory.filePath(modelName + QStringLiteral(".bin"));
 	if(!QFileInfo::exists(impl->paramPath) || !QFileInfo::exists(impl->modelPath))
 	{
 		error = QStringLiteral("Real-ESRGAN model files are missing in %1").arg(modelDirectory);
@@ -229,22 +253,45 @@ bool RealESRGANUpscaler::load(const QString & modelDirectory, QString & error)
 			gpuError = QStringLiteral("No Vulkan GPU was found for Real-ESRGAN");
 		else
 		{
-			int gpuDeviceIndex = ncnn::get_default_gpu_index();
-			for(int index = 0; index < ncnn::get_gpu_count(); ++index)
+			int gpuDeviceIndex = gpuDevice >= 0
+				? gpuDevice
+				: ncnn::get_default_gpu_index();
+			if(gpuDevice >= 0)
 			{
-				if(ncnn::get_gpu_info(index).type() == 0)
+				if(gpuDevice >= ncnn::get_gpu_count())
 				{
-					gpuDeviceIndex = index;
-					break;
+					gpuError = QStringLiteral(
+						"Vulkan GPU index %1 is out of range"
+					).arg(gpuDevice);
+					if(requireGpu)
+					{
+						error = gpuError;
+						return false;
+					}
+					impl->fallbackReason = gpuError;
+				}
+			}
+			else
+			{
+				for(int index = 0; index < ncnn::get_gpu_count(); ++index)
+				{
+					if(ncnn::get_gpu_info(index).type() == 0)
+					{
+						gpuDeviceIndex = index;
+						break;
+					}
 				}
 			}
 
-			if(impl->loadNetwork(true, gpuDeviceIndex, 1, gpuError))
+			if(impl->fallbackReason.isEmpty()
+				&& impl->loadNetwork(true, gpuDeviceIndex, 1, gpuError))
 			{
 				impl->cpu = false;
 				impl->deviceIndex = gpuDeviceIndex;
 				impl->ready = true;
 				impl->loadedModelDirectory = normalizedDirectory;
+				impl->loadedModelName = modelName;
+				impl->loadedGpuDevice = gpuDevice;
 				return true;
 			}
 		}
@@ -275,6 +322,8 @@ bool RealESRGANUpscaler::load(const QString & modelDirectory, QString & error)
 	impl->deviceIndex = -1;
 	impl->ready = true;
 	impl->loadedModelDirectory = normalizedDirectory;
+	impl->loadedModelName = modelName;
+	impl->loadedGpuDevice = gpuDevice;
 	return true;
 }
 

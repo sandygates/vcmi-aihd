@@ -29,6 +29,7 @@ enum class GenerationEventKind
 	ERROR_MESSAGE,
 	RESOURCE_GENERATED,
 	SKIPPED,
+	PACK_GENERATED,
 };
 
 struct GenerationEvent
@@ -42,6 +43,25 @@ struct GenerationEvent
 	int scale = 0;
 	std::optional<int64_t> estimatedRemainingMs;
 	std::string outputPath;
+	int64_t durationMs = -1;
+	int64_t sourceBytes = -1;
+	int64_t outputBytes = -1;
+	std::string contentHash;
+	int64_t sourceReadUs = -1;
+	int64_t decodeUs = -1;
+	int64_t prepareUs = -1;
+	int64_t upscaleUs = -1;
+	int64_t reconstructUs = -1;
+	int64_t postprocessUs = -1;
+	int64_t downscaleUs = -1;
+	int64_t encodeUs = -1;
+	int64_t commitUs = -1;
+	std::string sourcePath;
+	std::string resourcePath;
+	std::string category;
+	std::string sourceArchive;
+	std::string sourceEntry;
+	std::string resourceType;
 };
 
 class GenerationEventSink
@@ -60,10 +80,11 @@ public:
 
 struct GenerationRunOptions
 {
-	std::filesystem::path realEsrganPath;
 	std::filesystem::path modelDirectory;
 	std::filesystem::path diffBirDirectory;
 	std::filesystem::path diffBirPython;
+	std::filesystem::path sessionLogPath;
+	std::filesystem::path sessionCsvPath;
 	std::optional<std::wstring> model;
 	std::optional<int> gpu;
 	std::optional<int> diffBirSteps;

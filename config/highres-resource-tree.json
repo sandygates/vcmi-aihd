@@ -11892,7 +11892,7 @@
                 {
                     "children": [
                         {
-                            "algorithm": "diffbir-10-step",
+                            "algorithm": "realesrgan",
                             "files": [
                                 {
                                     "name": "DATA/HPL000KN",
@@ -12801,7 +12801,7 @@
                             "name": "地图动画"
                         },
                         {
-                            "algorithm": "diffbir-10-step",
+                            "algorithm": "realesrgan",
                             "files": [
                                 {
                                     "name": "DATA/HPS000KN",
@@ -23634,7 +23634,7 @@
                 {
                     "children": [
                         {
-                            "algorithm": "diffbir-10-step",
+                            "algorithm": "realesrgan",
                             "files": [
                                 {
                                     "name": "DATA/HPL000EL",
@@ -23847,7 +23847,7 @@
                             "name": "动画"
                         },
                         {
-                            "algorithm": "diffbir-10-step",
+                            "algorithm": "realesrgan",
                             "files": [
                                 {
                                     "name": "DATA/HPS000EL",

@@ -9,6 +9,8 @@
  */
 #include "WorkerProtocol.h"
 
+#include "RealEsrganBackend.h"
+
 #include "json.hpp"
 
 #include <cstdint>
@@ -49,6 +51,8 @@ std::string eventType(HighResMvp::GenerationEventKind kind)
 		return "resource";
 	case HighResMvp::GenerationEventKind::SKIPPED:
 		return "skipped";
+	case HighResMvp::GenerationEventKind::PACK_GENERATED:
+		return "pack";
 	}
 	throw std::logic_error("Invalid generation event kind.");
 }
@@ -58,23 +62,29 @@ namespace HighResMvp
 {
 const std::vector<std::string> & generationCapabilities()
 {
-	static const std::vector<std::string> capabilities{
-		"controlPipe",
-		"manifest",
-		"realesrgan",
-		"diffbir",
-		"pcx",
-		"def",
-		"alphaMask",
-		"quantization",
-		"png",
-		"zip",
-		"lod",
-		"mapping",
-		"progressEta",
-		"resourceOutput",
-		"skippedEvents",
-	};
+	static const std::vector<std::string> capabilities = []
+	{
+		std::vector<std::string> result{
+			"controlPipe",
+			"manifest",
+			"diffbir",
+			"pcx",
+			"def",
+			"alphaMask",
+			"quantization",
+			"png",
+			"zip",
+			"lod",
+			"mapping",
+			"progressEta",
+			"resourceOutput",
+			"resourceMetrics",
+			"skippedEvents",
+		};
+		if(isInProcessRealEsrganBackendAvailable())
+			result.emplace_back("realesrgan");
+		return result;
+	}();
 	return capabilities;
 }
 
@@ -124,6 +134,40 @@ std::string generationEventToJson(const GenerationEvent & event)
 		object["remainingMs"] = integerValue(*event.estimatedRemainingMs);
 	if(!event.outputPath.empty())
 		object["output"] = stringValue(event.outputPath);
+	if(event.durationMs >= 0)
+		object["durationMs"] = integerValue(event.durationMs);
+	if(event.sourceBytes >= 0)
+		object["sourceBytes"] = integerValue(event.sourceBytes);
+	if(event.outputBytes >= 0)
+		object["outputBytes"] = integerValue(event.outputBytes);
+	if(!event.contentHash.empty())
+		object["contentHash"] = stringValue(event.contentHash);
+	const auto writeTiming = [&object](const char * key, int64_t value)
+	{
+		if(value >= 0)
+			object[key] = integerValue(value);
+	};
+	writeTiming("sourceReadUs", event.sourceReadUs);
+	writeTiming("decodeUs", event.decodeUs);
+	writeTiming("prepareUs", event.prepareUs);
+	writeTiming("upscaleUs", event.upscaleUs);
+	writeTiming("reconstructUs", event.reconstructUs);
+	writeTiming("postprocessUs", event.postprocessUs);
+	writeTiming("downscaleUs", event.downscaleUs);
+	writeTiming("encodeUs", event.encodeUs);
+	writeTiming("commitUs", event.commitUs);
+	if(!event.sourcePath.empty())
+		object["sourcePath"] = stringValue(event.sourcePath);
+	if(!event.resourcePath.empty())
+		object["resourcePath"] = stringValue(event.resourcePath);
+	if(!event.category.empty())
+		object["category"] = stringValue(event.category);
+	if(!event.sourceArchive.empty())
+		object["sourceArchive"] = stringValue(event.sourceArchive);
+	if(!event.sourceEntry.empty())
+		object["sourceEntry"] = stringValue(event.sourceEntry);
+	if(!event.resourceType.empty())
+		object["resourceType"] = stringValue(event.resourceType);
 	return discord::json::stringify(root);
 }
 

@@ -15,6 +15,9 @@
 #include "../widgets/HighResWidgets.h"
 #include "../../../client/filters/xBRZ/xbrz.h"
 
+#include <QKeyEvent>
+#include <QKeySequence>
+
 using namespace HighResUi;
 
 void HighResModDialog::clearSelectionPreview()
@@ -505,6 +508,28 @@ void HighResModDialog::renderPreviewFrame(bool advanceFrame)
 
 bool HighResModDialog::eventFilter(QObject * watched, QEvent * event)
 {
+	if(event->type() == QEvent::KeyPress)
+	{
+		const auto * keyEvent = static_cast<QKeyEvent *>(event);
+		if(keyEvent->matches(QKeySequence::Copy))
+		{
+			if(watched == logView)
+			{
+				logView->copy();
+				return true;
+			}
+			if(watched == resourceTable)
+			{
+				copyTableSelection(resourceTable);
+				return true;
+			}
+			if(watched == csvTable)
+			{
+				copyTableSelection(csvTable);
+				return true;
+			}
+		}
+	}
 	if(event->type() == QEvent::MouseButtonDblClick
 		&& watched == previewScrollArea->viewport())
 	{

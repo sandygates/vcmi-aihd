@@ -38,6 +38,7 @@ inline constexpr int StatusReadyRole = Qt::UserRole + 4;
 inline constexpr int GroupNameRole = Qt::UserRole + 5;
 inline constexpr int FolderNameRole = Qt::UserRole + 6;
 inline constexpr int ResourceRowRole = Qt::UserRole + 7;
+inline constexpr int DisabledCheckboxRole = Qt::UserRole + 8;
 inline constexpr char ResourceMimeType[] = "application/x-vcmi-highres-resources";
 inline constexpr char TreeNodeMimeType[] = "application/x-vcmi-highres-tree-node";
 }
@@ -59,6 +60,15 @@ private:
 
 /// Item delegate that prevents selection focus decoration from obscuring row state.
 class FocuslessItemDelegate : public QStyledItemDelegate
+{
+public:
+	using QStyledItemDelegate::QStyledItemDelegate;
+
+	void initStyleOption(QStyleOptionViewItem * option, const QModelIndex & index) const override;
+};
+
+/// Tree delegate that can render an unavailable checkbox without disabling the row.
+class SelectionTreeDelegate : public QStyledItemDelegate
 {
 public:
 	using QStyledItemDelegate::QStyledItemDelegate;

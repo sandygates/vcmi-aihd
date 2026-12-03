@@ -19,11 +19,10 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
-
-class QTemporaryDir;
 
 /// Runs highres_realesrgan_core over the control pipe and exposes Qt signals.
 class WorkerProcessController final : public QObject
@@ -53,6 +52,7 @@ public:
 signals:
 	void progressUpdated(int percent, const QString & status);
 	void progressDetailsUpdated(int completed, int total, qint64 remainingMs, double acceleration);
+	void resourceProgressUpdated(int completed, int total);
 	void resourceGenerated(const QString & resourceName, int resourceType, int scale);
 	void logMessage(const QString & message);
 	void generationFinished(const QString & modId);
@@ -65,23 +65,27 @@ private:
 	{
 		ResourcePath resource;
 		HighResMvp::ManifestInputType type = HighResMvp::ManifestInputType::AUTO;
+		qint64 units = 1;
 	};
 
 	void dispatchEvent(const HighResMvp::GenerationEvent & event);
+	void markResourceProgress(const HighResMvp::GenerationEvent & event);
 	void finishRun(const std::vector<HighResMvp::GenerationRunSummary> & summaries);
-	void appendLog(const QString & message);
 	void resetSession();
 	QString sourceAssetId(const std::string & requestId) const;
 
 	QString executable;
-	QString sessionLogPath;
 	QString lastError;
-	std::unique_ptr<QTemporaryDir> inputDirectory;
 	std::shared_ptr<HighResPipeline::CancellationToken> cancellation;
 	std::map<std::string, ResourceMetadata> resourcesByAssetId;
+	std::map<std::string, std::set<int>> completedScalesByAssetId;
 	std::vector<HighResUi::HighResMappingDefinition> selectedMappings;
 	std::thread workerThread;
 	std::atomic_bool running = false;
 	std::atomic_bool cancellationRequested = false;
 	int lastPercent = 0;
+	int selectedScaleCount = 0;
+	qint64 completedResourceUnits = 0;
+	qint64 totalResourceUnits = 0;
+	std::set<std::string> completedResourceIds;
 };

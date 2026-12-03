@@ -62,7 +62,7 @@ one output archive.
   "id": "castle-creature",
   "algorithm": "realesrgan",
   "pack": {
-    "path": "town/creature/content.zip",
+    "path": "mods/castle-creature/content.zip",
     "format": "zip",
     "deterministic": true
   },
@@ -85,8 +85,20 @@ When `pack` is absent, every file is written independently under `outputDirector
 
 When `pack` is present, generated entries are staged and committed as one archive. `pack.path` is relative to the global output directory. The ZIP writer owns per-entry compression policy. `deterministic` writes stable timestamps and entry ordering and defaults to `true`.
 
+When `pack.path` has the form `mods/<category>/content.zip`, the archive is
+written as a VCMI submod and the core also writes a sibling `mod.json`. The
+parent `mod.json` omits `filesystem`; VCMI discovers and loads the submod
+through its default `Content.zip` lookup. Generated files are staged under the
+sibling `content` directory and removed after the archive is written. Other
+archive paths remain explicit packs that the parent mod must mount through
+`filesystem`.
+
 The current ZIP writer uses method 8 (DEFLATE), a fixed timestamp, and stable
 entry ordering. `pack.compression` is intentionally not part of the manifest.
+
+Mapping targets with `target.category` write into that category's staging
+root. A category that only receives mapping output may therefore use an empty
+`files` array.
 
 ## File Entries
 
@@ -106,14 +118,18 @@ entry ordering. `pack.compression` is intentionally not part of the manifest.
 
 Every file entry has a `source` object:
 
-- `path`: a file, directory, LOD, or PAC path.
+- `path`: a file, directory, LOD, or PAC path. Absolute paths are supported;
+  relative paths are resolved against the manifest base directory.
 - `entry`: optional path inside the source directory or archive.
+- `originPath` and `originEntry`: optional source archive and entry names used
+  for reporting.
 
 When `entry` is absent, `path` is the image, animation, or directory to
 scan. When `entry` is present, `path` is a directory or H3 LOD/PAC and
 `entry` selects one file. Entry lookup in H3 archives ignores case and accepts
 either `ARCHER.PCX` or `DATA/CREATURES/ARCHER.PCX` when unambiguous. Compressed
-LOD entries are currently rejected.
+LOD entries are decompressed in memory. Archive entries are read directly into
+memory; the core does not extract them to a staging directory.
 
 The legacy `path` field and `archive` plus `entry` fields are accepted for
 compatibility. New manifests and `ManifestCodec` use only `source`.
@@ -209,6 +225,10 @@ Sources use optional roles `base`, `background`, `foreground`, `mask`, or
 `guide`. Roles must be unique. A source without an explicit group/frame uses
 the corresponding target frame for animations.
 
+`target.category` selects both the mapping algorithm category and the output
+staging category. When that category has `pack`, mapped frames and animation
+layouts are included in the category archive.
+
 Supported operations:
 
 - `crop`
@@ -288,7 +308,6 @@ categories. Resource patterns use case-insensitive glob matching.
   "format": "png",
   "resume": true,
   "overwrite": false,
-  "cacheDirectory": "generated-mod/.cache",
   "workDirectory": "generated-mod/.work",
   "mod": {
     "id": "vcmi.hd.realesrgan",
@@ -305,6 +324,11 @@ categories. Resource patterns use case-insensitive glob matching.
 
 `overwrite` regenerates outputs even when complete.
 
+`workDirectory` is only used for non-HotA pack staging. Archive inputs are read
+directly in memory, and generated-image caches live in memory for the current
+job. Stages that invoke external tools create and clean their own private
+temporary files when required.
+
 An explicit input `output` takes precedence over automatic path mapping.
 Only PNG output is implemented in this MVP.
 
@@ -319,7 +343,6 @@ Only PNG output is implemented in this MVP.
     "downscale": "area"
   },
   "realesrgan": {
-    "executable": "",
     "modelDirectory": "",
     "model": "realesrgan-x4plus",
     "gpuDevice": 0
@@ -358,7 +381,9 @@ Real-ESRGAN generation always runs at X4. Smaller output scales are produced by 
 
 DiffBIR reads `directory` as the checkout containing `inference.py`. `python`
 is optional when a virtual environment can be discovered. `VCMI_DIFFBIR_DIR`
-and `VCMI_DIFFBIR_PYTHON` override automatic discovery.
+and `VCMI_DIFFBIR_PYTHON` override automatic discovery. Without an explicit
+directory, developer builds also search executable ancestors for
+`tools/DiffBIR` and `out/diffbir-src2`.
 
 Quantization modes:
 
@@ -391,12 +416,18 @@ The MVP executes manifest jobs serially.
 
 `cacheMode`:
 
-- `reuse`
-- `refresh`
-- `disabled`
+- `reuse`: keep generated images in the current job's memory cache
+- `refresh`: start with an empty memory cache
+- `disabled`: do not cache generated images
 
 The named-pipe worker sends text logs as `log` events. The standalone
 `--progress-json` mode writes progress events as JSON lines.
+The `PIPELINE utilization` log reports each stage independently. For a stage,
+`span` is the time from its first observed task start through its last observed
+task completion, and the percentage is `busy time / span`. A value below 100%
+means the stage was waiting on input, downstream work, or scheduling. GPU
+sampling reports `utilization.gpu` separately from `utilization.memory`;
+`gpu_vram_used` is capacity occupancy, not bandwidth.
 
 ## Required Capabilities
 
@@ -436,7 +467,7 @@ The current runner recognizes `realesrgan`, `pcx`, `def`, `alphaMask`,
 12. Unsupported schema fields are rejected.
 13. Unknown algorithms, devices, policies, and capabilities are rejected.
 14. An input contains a `source.path`, optionally with `source.entry`.
-15. Compressed LOD entries are rejected by the current reader.
+15. Compressed LOD entries are decompressed by the current reader.
 
 ## Files
 

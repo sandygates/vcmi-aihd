@@ -33,8 +33,12 @@ void HighResModDialog::updateEstimateLabel()
 		return;
 	}
 
-	if(resourceModel->selectedResourceKeys.isEmpty()
-		&& mappingModel->selectedGroupCount() == 0)
+	const std::vector<ResourcePath> resources = selectedResources();
+	const qint64 displayedResourceCount =
+		generationController->state.currentResourceUnitCount;
+	const size_t activeMappings =
+		mappingModel->selectedGroupCountForResources(resources);
+	if(displayedResourceCount == 0)
 	{
 		estimateLabel->setText(
 			tr("Resources %1 | Mappings %2 | Tasks %3 | Output %4 | Time %5")
@@ -54,8 +58,8 @@ void HighResModDialog::updateEstimateLabel()
 			: tr("pending measurement");
 		estimateLabel->setText(
 			tr("Resources %1 | Mappings %2 | Tasks %3 | Output %4 | Start %5 | Finish %6")
-				.arg(resourceModel->selectedResourceKeys.size())
-				.arg(mappingModel->selectedGroupCount())
+				.arg(displayedResourceCount)
+				.arg(activeMappings)
 				.arg(generationController->state.currentTaskCount)
 				.arg(formatEstimatedSize(generationController->state.frozenEstimateBytes))
 				.arg(formatRunStartTime(generationController->state.runStartedAt))
@@ -79,8 +83,8 @@ void HighResModDialog::updateEstimateLabel()
 		timeText = tr("Timing failed");
 	estimateLabel->setText(
 		tr("Resources %1 | Mappings %2 | Tasks %3 | Output %4 | %5")
-			.arg(resourceModel->selectedResourceKeys.size())
-			.arg(mappingModel->selectedGroupCount())
+			.arg(displayedResourceCount)
+			.arg(activeMappings)
 			.arg(generationController->state.currentTaskCount)
 			.arg(formatEstimatedSize(generationController->state.currentEstimateBytes))
 			.arg(timeText)
@@ -104,15 +108,10 @@ void HighResModDialog::updateElapsedTime()
 		remainingMs = 0;
 
 	QString center;
-	if(generationController->state.currentTotal > 0)
-	{
-		center = generationController->state.currentAcceleration > 0
-			? tr("%1/%2 | %3x")
-				  .arg(generationController->state.currentCompleted)
-				  .arg(generationController->state.currentTotal)
-				  .arg(QString::number(generationController->state.currentAcceleration, 'f', 2))
-			: tr("%1/%2 | --").arg(generationController->state.currentCompleted).arg(generationController->state.currentTotal);
-	}
+	if(generationController->state.currentResourceTotal > 0)
+		center = tr("Resources %1/%2")
+			.arg(generationController->state.currentResourceCompleted)
+			.arg(generationController->state.currentResourceTotal);
 	progressBar->setGenerationMetrics(
 		tr("Elapsed %1").arg(formatEstimatedDuration(std::max<qint64>(0, generationController->state.runElapsedTimer.elapsed()))),
 		center,
@@ -127,10 +126,10 @@ void HighResModDialog::updateStartButtonState()
 {
 	startButton->setEnabled(
 		resourceModel->treeReady && !generationController->workerProcess->isRunning() && !generationController->state.benchmarkRunning
-		&& (!resourceModel->selectedResourceKeys.isEmpty()
-			|| mappingModel->selectedGroupCount() > 0)
+		&& !resourceModel->selectedResourceKeys.isEmpty()
 		&& !selectedScales().empty()
 	);
+	updateMappingButton();
 	scheduleEstimate();
 }
 
@@ -162,7 +161,7 @@ void HighResModDialog::benchmarkPerformance()
 	generationController->state.benchmarkRunning = true;
 	generationController->state.benchmarkSucceeded = false;
 	generationController->state.benchmarkFailed = false;
-	if(generationController->state.realEsrganPath.isEmpty())
+	if(generationController->state.realEsrganModelDirectory.isEmpty())
 	{
 		generationController->state.benchmarkRunning = false;
 		generationController->state.benchmarkFailed = true;
@@ -174,9 +173,9 @@ void HighResModDialog::benchmarkPerformance()
 	setStatusText(tr("Benchmarking the current Real-ESRGAN backend..."));
 	QMetaObject::invokeMethod(
 		generationController->generator,
-		[generator = generationController->generator, backendPath = generationController->state.realEsrganPath]()
+		[generator = generationController->generator, modelDirectory = generationController->state.realEsrganModelDirectory]()
 		{
-			generator->benchmark(backendPath);
+			generator->benchmark(modelDirectory);
 		},
 		Qt::QueuedConnection
 	);
@@ -225,26 +224,32 @@ void HighResModDialog::openMappingSelection()
 		return;
 	mappingModel->setSelectedGroupIds(dialog.selectedGroupIds());
 	mappingModel->saveSelection();
-	updateMappingButton();
 	updateStartButtonState();
 }
 
 void HighResModDialog::updateMappingButton()
 {
-	const size_t groups = mappingModel->selectedGroupCount();
-	const size_t rules = mappingModel->selectedRuleCount();
+	const std::vector<ResourcePath> resources = selectedResources();
+	const size_t checkedGroups = mappingModel->selectedGroupCount();
+	const size_t groups =
+		mappingModel->selectedGroupCountForResources(resources);
+	const size_t rules =
+		mappingModel->selectedRuleCountForResources(resources);
 	mappingSelectionButton->setText(
-		groups == 0
+		checkedGroups == 0
 			? tr("Mappings")
-			: tr("Mappings (%1)").arg(groups)
+			: groups == checkedGroups
+				? tr("Mappings (%1)").arg(groups)
+				: tr("Mappings (%1/%2)").arg(groups).arg(checkedGroups)
 	);
 	mappingSelectionButton->setToolTip(
 		tr(
-			"%1 mapping group(s), %2 frame rule(s) selected. "
-			"Selected mappings are converted to the generic manifest format."
+			"%1 active mapping group(s), %2 frame rule(s). "
+			"%3 group(s) are checked, but mappings run only for targets selected in the file list."
 		)
 			.arg(groups)
 			.arg(rules)
+			.arg(checkedGroups)
 	);
 }
 

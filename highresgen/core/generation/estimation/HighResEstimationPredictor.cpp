@@ -542,10 +542,16 @@ HighResGeneration::GenerationEstimate Predictor::estimateResources(
 				if(inspected && info.frameCount > 0)
 					frameCount = info.frameCount;
 			}
+			result.sourceUnits += frameCount;
+			result.resourceUnits[resource] = frameCount;
 			result.taskCount += 1 + frameCount + static_cast<qint64>(scales.size());
 		}
 		else
+		{
+			++result.sourceUnits;
+			result.resourceUnits[resource] = 1;
 			++result.taskCount;
+		}
 
 		if(exact != cache.database.byResource.end() && resourceComplete(exact.value()))
 		{
