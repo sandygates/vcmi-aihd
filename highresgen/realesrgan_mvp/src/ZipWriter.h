@@ -10,6 +10,7 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,14 @@ struct ZipEntry
 bool writeDeterministicZip(
 	const std::filesystem::path & output,
 	std::vector<ZipEntry> entries,
+	std::string & error
+);
+
+using ZipArchiveEntries = std::map<std::string, std::vector<unsigned char>>;
+
+bool readZipArchive(
+	const std::filesystem::path & archive,
+	ZipArchiveEntries & entries,
 	std::string & error
 );
 }

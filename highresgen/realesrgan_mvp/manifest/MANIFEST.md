@@ -324,6 +324,13 @@ categories. Resource patterns use case-insensitive glob matching.
 
 `overwrite` regenerates outputs even when complete.
 
+For packed categories, `resume` reads the existing archive as a read-only
+backing store and checks completed entries directly from it. New outputs are
+written to the category content directory and merged with the unchanged archive
+entries when the pack is committed. An unchanged category keeps its existing
+archive. If any resource in a category fails, the archive is not replaced, so
+previously generated content remains available.
+
 `workDirectory` is only used for non-HotA pack staging. Archive inputs are read
 directly in memory, and generated-image caches live in memory for the current
 job. Stages that invoke external tools create and clean their own private

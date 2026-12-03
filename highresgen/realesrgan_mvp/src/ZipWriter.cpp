@@ -15,9 +15,14 @@
 #include <array>
 #include <cstdint>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <set>
 #include <stdexcept>
+#include <system_error>
+
+#include <windows.h>
+
 #include <zlib.h>
 
 namespace
@@ -57,6 +62,30 @@ uint32_t crc32(const std::vector<unsigned char> & data)
 	for(const unsigned char byte : data)
 		result = (result >> 8) ^ table[(result ^ byte) & 0xffU];
 	return result ^ 0xffffffffU;
+}
+
+uint16_t readUInt16(
+	const std::vector<unsigned char> & data,
+	size_t offset
+)
+{
+	if(offset > data.size() || data.size() - offset < 2)
+		throw std::runtime_error("ZIP header is truncated.");
+	return static_cast<uint16_t>(data[offset])
+		| (static_cast<uint16_t>(data[offset + 1]) << 8);
+}
+
+uint32_t readUInt32(
+	const std::vector<unsigned char> & data,
+	size_t offset
+)
+{
+	if(offset > data.size() || data.size() - offset < 4)
+		throw std::runtime_error("ZIP header is truncated.");
+	return static_cast<uint32_t>(data[offset])
+		| (static_cast<uint32_t>(data[offset + 1]) << 8)
+		| (static_cast<uint32_t>(data[offset + 2]) << 16)
+		| (static_cast<uint32_t>(data[offset + 3]) << 24);
 }
 
 std::vector<unsigned char> deflateRaw(
@@ -107,6 +136,52 @@ std::vector<unsigned char> deflateRaw(
 	return result;
 }
 
+std::vector<unsigned char> inflateRaw(
+	const std::vector<unsigned char> & data,
+	size_t offset,
+	size_t compressedSize,
+	size_t uncompressedSize
+)
+{
+	if(offset > data.size() || data.size() - offset < compressedSize)
+		throw std::runtime_error("ZIP entry data is truncated.");
+	if(compressedSize > std::numeric_limits<uInt>::max())
+		throw std::runtime_error("Compressed ZIP entry is too large.");
+
+	z_stream stream{};
+	const int initResult = inflateInit2(&stream, -MAX_WBITS);
+	if(initResult != Z_OK)
+		throw std::runtime_error("Failed to initialize ZIP decompression.");
+
+	struct InflateGuard
+	{
+		z_stream & stream;
+		~InflateGuard()
+		{
+			inflateEnd(&stream);
+		}
+	} guard{stream};
+
+	stream.next_in = compressedSize == 0
+		? nullptr
+		: const_cast<Bytef *>(
+			reinterpret_cast<const Bytef *>(data.data() + offset)
+		);
+	stream.avail_in = static_cast<uInt>(compressedSize);
+
+	std::vector<unsigned char> result(std::max<size_t>(uncompressedSize, 1));
+	stream.next_out = reinterpret_cast<Bytef *>(result.data());
+	stream.avail_out = static_cast<uInt>(result.size());
+	const int inflateResult = inflate(&stream, Z_FINISH);
+	if(inflateResult != Z_STREAM_END
+		|| stream.total_out != uncompressedSize)
+	{
+		throw std::runtime_error("Failed to decompress ZIP entry.");
+	}
+	result.resize(uncompressedSize);
+	return result;
+}
+
 std::string normalizeEntryPath(const std::string & value)
 {
 	if(value.empty())
@@ -140,6 +215,65 @@ struct WrittenEntry
 	uint32_t uncompressedSize = 0;
 	uint32_t localHeaderOffset = 0;
 };
+
+size_t findEndOfCentralDirectory(
+	const std::vector<unsigned char> & data
+)
+{
+	constexpr size_t minimumEocdSize = 22;
+	constexpr size_t maximumCommentSize = 65535;
+	if(data.size() < minimumEocdSize)
+		throw std::runtime_error("ZIP archive is too small.");
+
+	const size_t lastOffset = data.size() - minimumEocdSize;
+	const size_t firstOffset = data.size()
+		> minimumEocdSize + maximumCommentSize
+		? data.size() - minimumEocdSize - maximumCommentSize
+		: 0;
+	for(size_t offset = lastOffset + 1; offset-- > firstOffset;)
+	{
+		if(readUInt32(data, offset) != 0x06054b50U)
+			continue;
+		const uint16_t commentSize = readUInt16(data, offset + 20);
+		if(offset + minimumEocdSize + commentSize == data.size())
+			return offset;
+	}
+	throw std::runtime_error("ZIP end-of-central-directory record is missing.");
+}
+
+void replaceFileAtomically(
+	const std::filesystem::path & temporary,
+	const std::filesystem::path & output
+)
+{
+	DWORD moveError = ERROR_SUCCESS;
+	for(int attempt = 0; attempt < 20; ++attempt)
+	{
+		if(MoveFileExW(
+			temporary.c_str(),
+			output.c_str(),
+			MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
+		))
+		{
+			return;
+		}
+
+		moveError = GetLastError();
+		if(moveError != ERROR_ACCESS_DENIED
+			&& moveError != ERROR_SHARING_VIOLATION
+			&& moveError != ERROR_LOCK_VIOLATION)
+		{
+			break;
+		}
+		Sleep(25);
+	}
+	throw std::runtime_error(
+		"Failed to replace ZIP output ("
+		+ std::to_string(moveError)
+		+ "): "
+		+ std::system_category().message(static_cast<int>(moveError))
+	);
+}
 }
 
 namespace HighResMvp
@@ -262,15 +396,147 @@ bool writeDeterministicZip(
 		if(!file)
 			throw std::runtime_error("Failed to write the temporary ZIP file.");
 
-		std::error_code removeError;
-		std::filesystem::remove(output, removeError);
-		std::filesystem::rename(temporary, output);
+		replaceFileAtomically(temporary, output);
 		return true;
 	}
 	catch(const std::exception & exception)
 	{
 		std::error_code cleanupError;
 		std::filesystem::remove(temporary, cleanupError);
+		error = exception.what();
+		return false;
+	}
+}
+
+bool readZipArchive(
+	const std::filesystem::path & archive,
+	ZipArchiveEntries & entries,
+	std::string & error
+)
+{
+	try
+	{
+		entries.clear();
+		std::ifstream input(archive, std::ios::binary);
+		if(!input)
+			throw std::runtime_error("Failed to open ZIP archive.");
+		std::vector<unsigned char> data{
+			std::istreambuf_iterator<char>(input),
+			std::istreambuf_iterator<char>()
+		};
+		if(!input.eof() && !input.good())
+			throw std::runtime_error("Failed to read ZIP archive.");
+
+		const size_t eocd = findEndOfCentralDirectory(data);
+		const uint16_t entryCount = readUInt16(data, eocd + 10);
+		const uint32_t centralSize = readUInt32(data, eocd + 12);
+		const uint32_t centralOffset = readUInt32(data, eocd + 16);
+		if(centralOffset > data.size()
+			|| centralSize > data.size() - centralOffset
+			|| static_cast<size_t>(centralOffset) + centralSize > eocd)
+		{
+			throw std::runtime_error("ZIP central directory is invalid.");
+		}
+
+		size_t position = centralOffset;
+		for(uint16_t index = 0; index < entryCount; ++index)
+		{
+			if(readUInt32(data, position) != 0x02014b50U)
+				throw std::runtime_error("ZIP central directory entry is invalid.");
+
+			const uint16_t flags = readUInt16(data, position + 8);
+			const uint16_t method = readUInt16(data, position + 10);
+			const uint32_t expectedCrc = readUInt32(data, position + 16);
+			const uint32_t compressedSize = readUInt32(data, position + 20);
+			const uint32_t uncompressedSize = readUInt32(data, position + 24);
+			const uint16_t nameSize = readUInt16(data, position + 28);
+			const uint16_t extraSize = readUInt16(data, position + 30);
+			const uint16_t commentSize = readUInt16(data, position + 32);
+			const uint32_t localHeaderOffset = readUInt32(data, position + 42);
+			const size_t variableSize =
+				static_cast<size_t>(nameSize) + extraSize + commentSize;
+			if(position > data.size()
+				|| data.size() - position < 46
+				|| variableSize > data.size() - position - 46)
+			{
+				throw std::runtime_error("ZIP central directory entry is truncated.");
+			}
+			if((flags & 1) != 0)
+				throw std::runtime_error("Encrypted ZIP entries are unsupported.");
+			if(compressedSize == std::numeric_limits<uint32_t>::max()
+				|| uncompressedSize == std::numeric_limits<uint32_t>::max()
+				|| localHeaderOffset == std::numeric_limits<uint32_t>::max())
+			{
+				throw std::runtime_error("ZIP64 archives are unsupported.");
+			}
+
+			const std::string rawPath(
+				reinterpret_cast<const char *>(data.data() + position + 46),
+				nameSize
+			);
+			position += 46 + variableSize;
+			if(!rawPath.empty() && rawPath.back() == '/')
+				continue;
+
+			const std::string path = normalizeEntryPath(rawPath);
+			if(entries.contains(path))
+				throw std::runtime_error("Duplicate ZIP entry path: " + path);
+
+			if(localHeaderOffset > data.size()
+				|| data.size() - localHeaderOffset < 30
+				|| readUInt32(data, localHeaderOffset) != 0x04034b50U)
+			{
+				throw std::runtime_error("ZIP local file header is invalid.");
+			}
+			const uint16_t localNameSize =
+				readUInt16(data, localHeaderOffset + 26);
+			const uint16_t localExtraSize =
+				readUInt16(data, localHeaderOffset + 28);
+			const size_t dataOffset =
+				static_cast<size_t>(localHeaderOffset)
+				+ 30 + localNameSize + localExtraSize;
+
+			std::vector<unsigned char> bytes;
+			if(method == 0)
+			{
+				if(compressedSize != uncompressedSize)
+					throw std::runtime_error("Stored ZIP entry size is invalid.");
+				if(dataOffset > data.size()
+					|| compressedSize > data.size() - dataOffset)
+				{
+					throw std::runtime_error("Stored ZIP entry data is truncated.");
+				}
+				bytes.assign(
+					data.begin() + dataOffset,
+					data.begin() + dataOffset + compressedSize
+				);
+			}
+			else if(method == 8)
+			{
+				bytes = inflateRaw(
+					data,
+					dataOffset,
+					compressedSize,
+					uncompressedSize
+				);
+			}
+			else
+			{
+				throw std::runtime_error(
+					"Unsupported ZIP compression method: "
+					+ std::to_string(method)
+				);
+			}
+			if(crc32(bytes) != expectedCrc)
+				throw std::runtime_error("ZIP entry checksum is invalid.");
+
+			entries.emplace(path, std::move(bytes));
+		}
+		return true;
+	}
+	catch(const std::exception & exception)
+	{
+		entries.clear();
 		error = exception.what();
 		return false;
 	}
