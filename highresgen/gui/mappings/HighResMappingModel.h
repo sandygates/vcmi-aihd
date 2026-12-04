@@ -79,6 +79,13 @@ private:
 	bool loadAdventureMappings(QString & error);
 	bool loadSpecialtyMappings(QString & error);
 	bool loadCutoutBoundaries(QString & error);
+	bool loadMoraleMappings(QString & error);
+	bool loadSkillMappings(QString & error);
+	bool loadHeroInfoMapping(QString & error);
+	bool loadSpellIntMapping(QString & error);
+	bool loadCreatureSmallMappings(QString & error);
+	bool loadFlagPortMappings(QString & error);
+	bool loadMainMenuMappings(QString & error);
 	void loadSelection();
 
 	std::vector<HighResMappingGroup> mappingGroups;

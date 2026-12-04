@@ -84,10 +84,6 @@ QString algorithmTreeKey(HDAlgorithm algorithm)
 		return QStringLiteral("xbrz");
 	case HDAlgorithm::REALESRGAN:
 		return QStringLiteral("realesrgan");
-	case HDAlgorithm::DIFFBIR:
-		return QStringLiteral("diffbir-10-step");
-	case HDAlgorithm::DIFFBIR_STABLE:
-		return QStringLiteral("diffbir-stable");
 	}
 	return QStringLiteral("xbrz");
 }
@@ -100,10 +96,6 @@ QString algorithmDisplayName(HDAlgorithm algorithm)
 		return QStringLiteral("xBRZ");
 	case HDAlgorithm::REALESRGAN:
 		return QStringLiteral("Real-ESRGAN");
-	case HDAlgorithm::DIFFBIR:
-		return QStringLiteral("DiffBIR 10-step");
-	case HDAlgorithm::DIFFBIR_STABLE:
-		return QStringLiteral("DiffBIR stable");
 	}
 	return QStringLiteral("xBRZ");
 }
@@ -111,14 +103,10 @@ QString algorithmDisplayName(HDAlgorithm algorithm)
 HDAlgorithm algorithmFromTreeKey(const QString & key, HDAlgorithm fallback)
 {
 	const QString normalized = key.trimmed().toLower();
-	if(normalized == QStringLiteral("xbrz"))
-		return HDAlgorithm::XBRZ;
+	if(normalized == QStringLiteral("xbrz") || normalized == QStringLiteral("xsrz"))
+		return HDAlgorithm::REALESRGAN;
 	if(normalized == QStringLiteral("realesrgan"))
 		return HDAlgorithm::REALESRGAN;
-	if(normalized == QStringLiteral("diffbir-10-step") || normalized == QStringLiteral("diffbir"))
-		return HDAlgorithm::DIFFBIR;
-	if(normalized == QStringLiteral("diffbir-stable"))
-		return HDAlgorithm::DIFFBIR_STABLE;
 	return fallback;
 }
 
@@ -130,10 +118,6 @@ QColor algorithmColor(HDAlgorithm algorithm)
 		return QColor(190, 145, 0);
 	case HDAlgorithm::REALESRGAN:
 		return QColor(Qt::black);
-	case HDAlgorithm::DIFFBIR:
-		return QColor(45, 100, 210);
-	case HDAlgorithm::DIFFBIR_STABLE:
-		return QColor(35, 120, 55);
 	}
 	return QColor(190, 145, 0);
 }

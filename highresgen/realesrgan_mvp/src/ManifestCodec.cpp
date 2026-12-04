@@ -55,10 +55,6 @@ std::string categoryAlgorithmName(HighResMvp::CategoryAlgorithm value)
 		return "realesrgan";
 	case HighResMvp::CategoryAlgorithm::REALESRGAN:
 		return "realesrgan";
-	case HighResMvp::CategoryAlgorithm::DIFFBIR:
-		return "diffbir-10-step";
-	case HighResMvp::CategoryAlgorithm::XBRZ:
-		return "xbrz";
 	case HighResMvp::CategoryAlgorithm::SKIP:
 		return "skip";
 	}
@@ -71,8 +67,6 @@ std::string upscaleName(HighResMvp::UpscaleMethod value)
 	{
 	case HighResMvp::UpscaleMethod::REALESRGAN:
 		return "realesrgan";
-	case HighResMvp::UpscaleMethod::XBRZ:
-		return "xbrz";
 	case HighResMvp::UpscaleMethod::NONE:
 		return "none";
 	}
@@ -85,10 +79,6 @@ std::string reconstructName(HighResMvp::ReconstructMethod value)
 	{
 	case HighResMvp::ReconstructMethod::NONE:
 		return "none";
-	case HighResMvp::ReconstructMethod::DIFFBIR:
-		return "diffbir-10-step";
-	case HighResMvp::ReconstructMethod::DIFFBIR_STABLE:
-		return "diffbir-stable";
 	}
 	throw std::logic_error("Invalid reconstruct method.");
 }
@@ -542,19 +532,6 @@ std::string encodeGenerationJob(const GenerationJob & job)
 	realesrgan.obj()["model"] = stringValue(job.generation.realesrgan.model);
 	realesrgan.obj()["gpuDevice"] = integerValue(job.generation.realesrgan.gpuDevice);
 	generation.obj()["realesrgan"] = std::move(realesrgan);
-	Value diffbir;
-	diffbir.set_object();
-	if(!job.generation.diffbir.directory.empty())
-		diffbir.obj()["directory"] = stringValue(job.generation.diffbir.directory);
-	if(!job.generation.diffbir.python.empty())
-		diffbir.obj()["python"] = stringValue(job.generation.diffbir.python);
-	diffbir.obj()["steps"] = integerValue(job.generation.diffbir.steps);
-	diffbir.obj()["device"] = stringValue(job.generation.diffbir.device);
-	diffbir.obj()["precision"] = stringValue(job.generation.diffbir.precision);
-	Value cfgScale;
-	cfgScale.set_double(job.generation.diffbir.cfgScale);
-	diffbir.obj()["cfgScale"] = std::move(cfgScale);
-	generation.obj()["diffbir"] = std::move(diffbir);
 	Value quantization;
 	quantization.set_object();
 	quantization.obj()["mode"] = stringValue(

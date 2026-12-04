@@ -21,6 +21,7 @@ struct MappingLayer
 {
 	std::string role;
 	DecodedImage image;
+	std::vector<unsigned char> paletteIndices;
 };
 
 bool processMappingLayers(

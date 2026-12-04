@@ -12,6 +12,7 @@
 #include "HighResMappingModel.h"
 
 #include "../../core/generation/HighResModGenerator.h"
+#include "../../core/generation/internal/HighResGenerationInternal.h"
 #include "../../../lib/VCMIDirs.h"
 
 #include <QCoreApplication>
@@ -107,6 +108,55 @@ HighResUi::HighResMappingSource animationSource(
 	return source;
 }
 
+HighResUi::HighResMappingSource imageSource(
+	const QString & name,
+	const std::string & role
+)
+{
+	HighResUi::HighResMappingSource source;
+	source.resource = ResourcePath(name.toStdString(), EResType::IMAGE);
+	source.type = HighResMvp::ManifestInputType::IMAGE;
+	source.role = role;
+	return source;
+}
+
+bool frameImage(
+	const ResourcePath & resource,
+	size_t frame,
+	QImage & image,
+	HighResModGenerator::ResourceInfo & info
+)
+{
+	return HighResModGenerator::loadResourceFrame(
+		resource,
+		size_t{0},
+		frame,
+		image,
+		info
+	) && !image.isNull();
+}
+
+HighResMvp::ManifestMapping baseMapping(
+	const QString & id,
+	const QString & target,
+	EResType type,
+	const QString & algorithm
+)
+{
+	HighResMvp::ManifestMapping mapping;
+	mapping.generic = true;
+	mapping.enabled = true;
+	mapping.id = id.toStdString();
+	mapping.mode = algorithm == "special.spellint"
+		? "compose"
+		: "replace";
+	mapping.scope = type == EResType::ANIMATION ? "frame" : "resource";
+	mapping.target.resourceId = target.toStdString();
+	mapping.target.kind = type == EResType::ANIMATION ? "animation" : "image";
+	mapping.processing.algorithm = algorithm.toStdString();
+	return mapping;
+}
+
 std::vector<HighResMvp::ManifestMappingContour> mappingContours(
 	const QJsonArray & paths
 )
@@ -147,6 +197,20 @@ bool HighResMappingModel::load(QString & error)
 	if(!loadSpecialtyMappings(error))
 		return false;
 	if(!loadCutoutBoundaries(error))
+		return false;
+	if(!loadMoraleMappings(error))
+		return false;
+	if(!loadSkillMappings(error))
+		return false;
+	if(!loadHeroInfoMapping(error))
+		return false;
+	if(!loadSpellIntMapping(error))
+		return false;
+	if(!loadCreatureSmallMappings(error))
+		return false;
+	if(!loadFlagPortMappings(error))
+		return false;
+	if(!loadMainMenuMappings(error))
 		return false;
 	loadSelection();
 	return true;
@@ -697,17 +761,7 @@ bool HighResMappingModel::loadCutoutBoundaries(QString & error)
 				definition.mapping.target.groupIndex = 0;
 				definition.mapping.target.frameIndex =
 					static_cast<size_t>(frameIndex);
-				definition.mapping.scales = {outputScale};
-				definition.mapping.processing.algorithm = "precomposed";
-
-				HighResMvp::ManifestMappingOperation resizeBackground;
-				resizeBackground.type = "resize";
-				resizeBackground.input = "background";
-				resizeBackground.width = outputWidth;
-				resizeBackground.height = outputHeight;
-				definition.mapping.operations.push_back(
-					std::move(resizeBackground)
-				);
+				definition.mapping.processing.algorithm = "special.foreground";
 
 				HighResMvp::ManifestMappingOperation contour;
 				contour.type = "contour";
@@ -717,29 +771,17 @@ bool HighResMappingModel::loadCutoutBoundaries(QString & error)
 				contour.contours = selectedBoundary.contours;
 				definition.mapping.operations.push_back(std::move(contour));
 
-				HighResMvp::ManifestMappingOperation trim;
-				trim.type = "trim";
-				trim.input = "foreground";
-				trim.threshold = 0;
-				definition.mapping.operations.push_back(std::move(trim));
-
-				HighResMvp::ManifestMappingOperation fit;
-				fit.type = "fit";
-				fit.input = "foreground";
-				fit.fit = "contain";
-				fit.width = std::max(1, outputWidth * 98 / 100);
-				fit.height = std::max(1, outputHeight * 98 / 100);
-				definition.mapping.operations.push_back(std::move(fit));
-
-				HighResMvp::ManifestMappingOperation composite;
-				composite.type = "composite";
-				composite.input = "foreground";
-				composite.guide = "background";
-				composite.anchor = "center";
-				definition.mapping.operations.push_back(std::move(composite));
-
 				definition.mapping.metadataJson = metadataJson(QJsonObject{
 					{"mappingType", "foreground-cutout"},
+					{
+						"rule",
+						resource.startsWith(
+							QStringLiteral("SPRITES/IMRL82"),
+							Qt::CaseInsensitive
+						)
+							? "imrl"
+							: "ilck",
+					},
 					{"sourceResource", resource},
 					{"targetResource", QString::fromStdString(targetName)},
 					{"backgroundResource", QString::fromStdString(targetName)},
@@ -757,6 +799,698 @@ bool HighResMappingModel::loadCutoutBoundaries(QString & error)
 				);
 				mappingGroups.push_back(std::move(group));
 			}
+		}
+	}
+	return true;
+}
+
+bool HighResMappingModel::loadMoraleMappings(QString & error)
+{
+	const ResourcePath sourceResource("SPRITES/IMRL82", EResType::ANIMATION);
+	HighResModGenerator::ResourceInfo sourceInfo;
+	if(!HighResModGenerator::inspectResource(sourceResource, sourceInfo))
+	{
+		(void)error;
+		return true;
+	}
+
+	const std::array<const char *, 3> targets = {
+		"SPRITES/IMRL30",
+		"SPRITES/IMRL42",
+		"SPRITES/IMRLB",
+	};
+	for(const char * targetName : targets)
+	{
+		const ResourcePath targetResource(targetName, EResType::ANIMATION);
+		HighResModGenerator::ResourceInfo targetInfo;
+		if(!HighResModGenerator::inspectResource(targetResource, targetInfo))
+			continue;
+
+		HighResMappingGroup group;
+		group.id = QStringLiteral("foreground:IMRL82:%1").arg(targetName);
+		group.category = QObject::tr("Foreground composition mappings");
+		group.title = QString::fromLatin1(targetName);
+		group.target = targetName;
+		group.source = "SPRITES/IMRL82";
+		const int frameCount = std::max(
+			1,
+			std::min(sourceInfo.frameCount, targetInfo.frameCount)
+		);
+		for(int frame = 0; frame < frameCount; ++frame)
+		{
+			HighResMappingDefinition definition;
+			definition.id = group.id + QStringLiteral(":%1").arg(frame);
+			definition.groupId = group.id;
+			definition.target = targetResource;
+			definition.sources.push_back(animationSource(
+				QString::fromLatin1(targetName),
+				"background",
+				size_t{0},
+				static_cast<size_t>(frame)
+			));
+			definition.sources.push_back(animationSource(
+				"SPRITES/IMRL82",
+				"foreground",
+				size_t{0},
+				static_cast<size_t>(frame)
+			));
+			definition.mapping.generic = true;
+			definition.mapping.enabled = true;
+			definition.mapping.id = definition.id.toStdString();
+			definition.mapping.mode = "compose";
+			definition.mapping.scope = "frame";
+			definition.mapping.target.resourceId = targetName;
+			definition.mapping.target.kind = "animation";
+			definition.mapping.target.groupIndex = 0;
+			definition.mapping.target.frameIndex = static_cast<size_t>(frame);
+			definition.mapping.processing.algorithm = "special.foreground";
+			definition.mapping.metadataJson = metadataJson(QJsonObject{
+				{"mappingType", "foreground-cutout"},
+				{"rule", "imrl"},
+				{"sourceResource", "SPRITES/IMRL82"},
+				{"targetResource", targetName},
+				{"backgroundResource", targetName},
+				{"targetFrame", frame},
+				{"sourceFrame", frame},
+				{"sourceUpscaleFactor", 4},
+			});
+			group.mappings.push_back(std::move(definition));
+		}
+		group.ruleCount = group.mappings.size();
+		if(group.ruleCount > 0)
+		{
+			group.status = QObject::tr(
+				"Transparent morale foreground composed onto the target guide."
+			);
+			mappingGroups.push_back(std::move(group));
+		}
+	}
+	return true;
+}
+
+bool HighResMappingModel::loadSkillMappings(QString & error)
+{
+	struct SkillAtlas
+	{
+		const char * target;
+		const char * source;
+		const char * title;
+	};
+	const std::array<SkillAtlas, 4> atlases = {{
+		{"SPRITES/SECSK32", "SPRITES/SECSK82", "Secondary skill icons 32"},
+		{"SPRITES/SECSKILL", "SPRITES/SECSK82", "Secondary skill icons"},
+		{"SPRITES/PSKIL32", "SPRITES/PSKILL", "Primary skill icons 32"},
+		{"SPRITES/PSKIL42", "SPRITES/PSKILL", "Primary skill icons 42/44"},
+	}};
+
+	for(const SkillAtlas & atlas : atlases)
+	{
+		const ResourcePath targetResource(atlas.target, EResType::ANIMATION);
+		const ResourcePath sourceResource(atlas.source, EResType::ANIMATION);
+		HighResModGenerator::ResourceInfo targetInfo;
+		HighResModGenerator::ResourceInfo sourceInfo;
+		if(!HighResModGenerator::inspectResource(targetResource, targetInfo)
+			|| !HighResModGenerator::inspectResource(sourceResource, sourceInfo))
+			continue;
+
+		HighResMappingGroup group;
+		group.id = QStringLiteral("skills:") + atlas.target;
+		group.category = QObject::tr("Skill atlas mappings");
+		group.title = QObject::tr(atlas.title);
+		group.target = atlas.target;
+		group.source = atlas.source;
+		const int frameCount = std::min(targetInfo.frameCount, sourceInfo.frameCount);
+		for(int frame = 0; frame < frameCount; ++frame)
+		{
+			QImage targetFrame;
+			HighResModGenerator::ResourceInfo targetFrameInfo;
+			if(!frameImage(
+				targetResource,
+				static_cast<size_t>(frame),
+				targetFrame,
+				targetFrameInfo
+			))
+				continue;
+
+			int sourceFrameIndex = frame;
+			if(QString::fromStdString(targetResource.getName())
+				== QStringLiteral("SPRITES/PSKIL42"))
+			{
+				if(frame == 3)
+					sourceFrameIndex = 5;
+				else if(frame == 5)
+					sourceFrameIndex = 3;
+			}
+			if(QString::fromStdString(targetResource.getName())
+				== QStringLiteral("SPRITES/PSKIL32")
+				&& (frame == 4 || frame == 5))
+			{
+				sourceFrameIndex = -1;
+			}
+
+			HighResMappingDefinition definition;
+			definition.id = group.id + QStringLiteral(":%1").arg(frame);
+			definition.groupId = group.id;
+			definition.target = targetResource;
+			if(sourceFrameIndex >= 0)
+			{
+				definition.sources.push_back(animationSource(
+					atlas.source,
+					"base",
+					size_t{0},
+					static_cast<size_t>(sourceFrameIndex)
+				));
+			}
+			else
+			{
+				definition.sources.push_back(animationSource(
+					atlas.target,
+					"base",
+					size_t{0},
+					static_cast<size_t>(frame)
+				));
+			}
+			definition.mapping = baseMapping(
+				definition.id,
+				atlas.target,
+				EResType::ANIMATION,
+				QStringLiteral("special.upscale-crop-fit")
+			);
+			definition.mapping.target.groupIndex = 0;
+			definition.mapping.target.frameIndex = static_cast<size_t>(frame);
+			definition.mapping.target.canvas = HighResMvp::ManifestCanvas{
+				static_cast<uint32_t>(targetFrame.width()),
+				static_cast<uint32_t>(targetFrame.height()),
+				0,
+				0,
+			};
+			definition.mapping.metadataJson = metadataJson(QJsonObject{
+				{"mappingType", "skill-atlas"},
+				{"targetResource", atlas.target},
+				{"sourceResource", atlas.source},
+				{"targetFrame", frame},
+				{"sourceFrame", sourceFrameIndex},
+			});
+			group.mappings.push_back(std::move(definition));
+		}
+		group.ruleCount = group.mappings.size();
+		if(group.ruleCount > 0)
+			mappingGroups.push_back(std::move(group));
+	}
+	(void)error;
+	return true;
+}
+
+bool HighResMappingModel::loadHeroInfoMapping(QString & error)
+{
+	const ResourcePath targetResource("DATA/ADSTATHR", EResType::IMAGE);
+	const ResourcePath sourceResource("SPRITES/PSKILL", EResType::ANIMATION);
+	QImage targetImage;
+	QImage sourceImage;
+	HighResModGenerator::ResourceInfo targetInfo;
+	HighResModGenerator::ResourceInfo sourceInfo;
+	if(!HighResModGenerator::loadResourceFrame(
+		targetResource,
+		std::nullopt,
+		std::nullopt,
+		targetImage,
+		targetInfo
+	) || !HighResModGenerator::inspectResource(sourceResource, sourceInfo)
+		|| sourceInfo.frameCount < 6)
+	{
+		(void)error;
+		return true;
+	}
+
+	HighResMappingGroup group;
+	group.id = QStringLiteral("hero-info:ADSTATHR");
+	group.category = QObject::tr("Hero interface mappings");
+	group.title = QObject::tr("Hero info primary skill icons");
+	group.target = "DATA/ADSTATHR";
+	group.source = "SPRITES/PSKILL";
+
+	HighResMappingDefinition definition;
+	definition.id = group.id + QStringLiteral(":icons");
+	definition.groupId = group.id;
+	definition.target = targetResource;
+	definition.mapping = baseMapping(
+		definition.id,
+		"DATA/ADSTATHR",
+		EResType::IMAGE,
+		QStringLiteral("special.hero-info-icons")
+	);
+	definition.sources.push_back(imageSource("DATA/ADSTATHR", "base"));
+	for(int frame : {0, 1, 2, 3, 4, 5})
+	{
+		definition.sources.push_back(animationSource(
+			"SPRITES/PSKILL",
+			"ps" + std::to_string(frame),
+			size_t{0},
+			static_cast<size_t>(frame)
+		));
+	}
+	definition.mapping.metadataJson = metadataJson(QJsonObject{
+		{"mappingType", "hero-info-icons"},
+		{"targetResource", "DATA/ADSTATHR"},
+		{"sourceResource", "SPRITES/PSKILL"},
+	});
+	group.mappings.push_back(std::move(definition));
+	group.ruleCount = group.mappings.size();
+	mappingGroups.push_back(std::move(group));
+	return true;
+}
+
+bool HighResMappingModel::loadSpellIntMapping(QString & error)
+{
+	const ResourcePath targetResource("SPRITES/SPELLINT", EResType::ANIMATION);
+	const ResourcePath sourceResource("SPRITES/SPELLSCR", EResType::ANIMATION);
+	HighResModGenerator::ResourceInfo targetInfo;
+	HighResModGenerator::ResourceInfo sourceInfo;
+	if(!HighResModGenerator::inspectResource(targetResource, targetInfo)
+		|| !HighResModGenerator::inspectResource(sourceResource, sourceInfo))
+	{
+		(void)error;
+		return true;
+	}
+
+	HighResMappingGroup group;
+	group.id = QStringLiteral("spellint:composition");
+	group.category = QObject::tr("Spell interface mappings");
+	group.title = QObject::tr("Spell book artwork");
+	group.target = "SPRITES/SPELLINT";
+	group.source = "SPRITES/SPELLSCR";
+	for(int frame = 0; frame < targetInfo.frameCount; ++frame)
+	{
+		QImage targetFrame;
+		HighResModGenerator::ResourceInfo targetFrameInfo;
+		if(!frameImage(
+			targetResource,
+			static_cast<size_t>(frame),
+			targetFrame,
+			targetFrameInfo
+		))
+			continue;
+
+		HighResMappingDefinition definition;
+		definition.id = group.id + QStringLiteral(":%1").arg(frame);
+		definition.groupId = group.id;
+		definition.target = targetResource;
+		definition.sources.push_back(animationSource(
+			"SPRITES/SPELLSCR",
+			"source",
+			size_t{0},
+			size_t{0}
+		));
+		definition.sources.push_back(animationSource(
+			"SPRITES/SPELLINT",
+			"guide",
+			size_t{0},
+			static_cast<size_t>(frame)
+		));
+		definition.mapping = baseMapping(
+			definition.id,
+			"SPRITES/SPELLINT",
+			EResType::ANIMATION,
+			QStringLiteral("special.spellint")
+		);
+		definition.mapping.target.groupIndex = 0;
+		definition.mapping.target.frameIndex = static_cast<size_t>(frame);
+		definition.mapping.target.canvas = HighResMvp::ManifestCanvas{
+			static_cast<uint32_t>(targetFrame.width()),
+			static_cast<uint32_t>(targetFrame.height()),
+			0,
+			0,
+		};
+		definition.mapping.metadataJson = metadataJson(QJsonObject{
+			{"mappingType", "spellint"},
+			{"targetResource", "SPRITES/SPELLINT"},
+			{"sourceResource", "SPRITES/SPELLSCR"},
+			{"targetFrame", frame},
+		});
+		group.mappings.push_back(std::move(definition));
+	}
+	group.ruleCount = group.mappings.size();
+	if(group.ruleCount > 0)
+		mappingGroups.push_back(std::move(group));
+	return true;
+}
+
+bool HighResMappingModel::loadCreatureSmallMappings(QString & error)
+{
+	const ResourcePath targetResource("SPRITES/CPRSMALL", EResType::ANIMATION);
+	const ResourcePath sourceResource("SPRITES/TWCRPORT", EResType::ANIMATION);
+	HighResModGenerator::ResourceInfo targetInfo;
+	HighResModGenerator::ResourceInfo sourceInfo;
+	if(!HighResModGenerator::inspectResource(targetResource, targetInfo)
+		|| !HighResModGenerator::inspectResource(sourceResource, sourceInfo))
+	{
+		(void)error;
+		return true;
+	}
+
+	QJsonObject factions;
+	const int frameCount = std::min(targetInfo.frameCount, sourceInfo.frameCount);
+	for(int frame = 2; frame < frameCount; ++frame)
+	{
+		const std::optional<int> faction =
+			HighResGenerationInternal::creatureFactionForFrame(
+				0,
+				static_cast<size_t>(frame)
+			);
+		if(faction)
+			factions.insert(QString::number(frame), *faction);
+	}
+
+	HighResMappingGroup group;
+	group.id = QStringLiteral("creatures:CPRSMALL");
+	group.category = QObject::tr("Creature interface mappings");
+	group.title = QObject::tr("Creature small portraits");
+	group.target = "SPRITES/CPRSMALL";
+	group.source = "SPRITES/TWCRPORT";
+	for(int frame = 0; frame < frameCount; ++frame)
+	{
+		QImage targetFrame;
+		HighResModGenerator::ResourceInfo targetFrameInfo;
+		if(!frameImage(
+			targetResource,
+			static_cast<size_t>(frame),
+			targetFrame,
+			targetFrameInfo
+		))
+			continue;
+
+		HighResMappingDefinition definition;
+		definition.id = group.id + QStringLiteral(":%1").arg(frame);
+		definition.groupId = group.id;
+		definition.target = targetResource;
+		definition.sources.push_back(animationSource(
+			"SPRITES/TWCRPORT",
+			"source",
+			size_t{0},
+			static_cast<size_t>(frame)
+		));
+		definition.sources.push_back(animationSource(
+			"SPRITES/CPRSMALL",
+			"guide",
+			size_t{0},
+			static_cast<size_t>(frame)
+		));
+		definition.mapping = baseMapping(
+			definition.id,
+			"SPRITES/CPRSMALL",
+			EResType::ANIMATION,
+			QStringLiteral("special.creature-small")
+		);
+		definition.mapping.target.groupIndex = 0;
+		definition.mapping.target.frameIndex = static_cast<size_t>(frame);
+		definition.mapping.target.canvas = HighResMvp::ManifestCanvas{
+			static_cast<uint32_t>(targetFrame.width()),
+			static_cast<uint32_t>(targetFrame.height()),
+			0,
+			0,
+		};
+		definition.mapping.metadataJson = metadataJson(QJsonObject{
+			{"mappingType", "creature-small"},
+			{"targetResource", "SPRITES/CPRSMALL"},
+			{"sourceResource", "SPRITES/TWCRPORT"},
+			{"targetFrame", frame},
+			{"factions", factions},
+		});
+		group.mappings.push_back(std::move(definition));
+	}
+	group.ruleCount = group.mappings.size();
+	if(group.ruleCount > 0)
+		mappingGroups.push_back(std::move(group));
+	return true;
+}
+
+bool HighResMappingModel::loadFlagPortMappings(QString & error)
+{
+	const ResourcePath targetResource("SPRITES/FLAGPORT", EResType::ANIMATION);
+	HighResModGenerator::ResourceInfo targetInfo;
+	if(!HighResModGenerator::inspectResource(targetResource, targetInfo))
+	{
+		(void)error;
+		return true;
+	}
+
+	HighResMappingGroup group;
+	group.id = QStringLiteral("flagport:frame-sources");
+	group.category = QObject::tr("Creature interface mappings");
+	group.title = QObject::tr("FlagPort dwelling frames");
+	group.target = "SPRITES/FLAGPORT";
+	group.source = "Adventure dwellings";
+	for(const auto & [frame, source] :
+		HighResGenerationInternal::flagPortSourceAnimations())
+	{
+		QImage targetFrame;
+		HighResModGenerator::ResourceInfo targetFrameInfo;
+		if(frame < 0
+			|| static_cast<size_t>(frame) >= static_cast<size_t>(targetInfo.frameCount)
+			|| !frameImage(
+				targetResource,
+				static_cast<size_t>(frame),
+				targetFrame,
+				targetFrameInfo
+			))
+			continue;
+
+		const QString sourceName = QString::fromStdString(source.getName());
+		HighResMappingDefinition definition;
+		definition.id = group.id + QStringLiteral(":%1").arg(frame);
+		definition.groupId = group.id;
+		definition.target = targetResource;
+		definition.sources.push_back(animationSource(
+			sourceName,
+			"source",
+			size_t{0},
+			size_t{0}
+		));
+		definition.sources.push_back(animationSource(
+			"SPRITES/FLAGPORT",
+			"guide",
+			size_t{0},
+			static_cast<size_t>(frame)
+		));
+		definition.mapping = baseMapping(
+			definition.id,
+			"SPRITES/FLAGPORT",
+			EResType::ANIMATION,
+			QStringLiteral("special.flagport")
+		);
+		definition.mapping.target.groupIndex = 0;
+		definition.mapping.target.frameIndex = static_cast<size_t>(frame);
+		definition.mapping.target.canvas = HighResMvp::ManifestCanvas{
+			static_cast<uint32_t>(targetFrame.width()),
+			static_cast<uint32_t>(targetFrame.height()),
+			0,
+			0,
+		};
+		definition.mapping.metadataJson = metadataJson(QJsonObject{
+			{"mappingType", "flagport"},
+			{"targetResource", "SPRITES/FLAGPORT"},
+			{"sourceResource", sourceName},
+			{"targetFrame", frame},
+			{"sourceGroup", 0},
+			{"sourceFrame", 0},
+		});
+		group.mappings.push_back(std::move(definition));
+	}
+	group.ruleCount = group.mappings.size();
+	if(group.ruleCount > 0)
+		mappingGroups.push_back(std::move(group));
+	return true;
+}
+
+bool HighResMappingModel::loadMainMenuMappings(QString & error)
+{
+	QJsonObject config;
+	const QString configPath = configFilePath(QStringLiteral("mainmenu.json"));
+	if(configPath.isEmpty() || !readJsonObject(configPath, config, error))
+		return configPath.isEmpty();
+
+	const QJsonObject window = config.value(QStringLiteral("window")).toObject();
+	const QJsonValue backgroundValue =
+		window.value(QStringLiteral("background"));
+	QString backgroundName;
+	if(backgroundValue.isString())
+		backgroundName = backgroundValue.toString();
+	else if(backgroundValue.isArray()
+		&& !backgroundValue.toArray().isEmpty())
+		backgroundName = backgroundValue.toArray().first().toString();
+	if(backgroundName.isEmpty())
+		return true;
+
+	QImage background;
+	HighResModGenerator::ResourceInfo backgroundInfo;
+	if(!HighResModGenerator::loadResourceFrame(
+		ResourcePath(backgroundName.toStdString(), EResType::IMAGE),
+		std::nullopt,
+		std::nullopt,
+		background,
+		backgroundInfo
+	))
+		return true;
+
+	HighResMappingGroup menuGroup;
+	menuGroup.id = QStringLiteral("mainmenu:keying");
+	menuGroup.category = QObject::tr("Main menu mappings");
+	menuGroup.title = QObject::tr("Placed menu images");
+	menuGroup.target = "DATA/MAINMENU";
+	menuGroup.source = backgroundName;
+	QSet<QString> seenNames;
+
+	const auto addPlacements = [
+		this,
+		&menuGroup,
+		&seenNames,
+		&backgroundName,
+		&background,
+		&error
+	](const QJsonObject & node, bool centered)
+	{
+		QStringList names;
+		const QJsonValue nameValue = node.value(QStringLiteral("name"));
+		if(nameValue.isString())
+			names.push_back(nameValue.toString());
+		else if(nameValue.isArray())
+		{
+			for(const QJsonValue & value : nameValue.toArray())
+				names.push_back(value.toString());
+		}
+		for(const QString & name : names)
+		{
+			if(name.isEmpty() || seenNames.contains(name))
+				continue;
+			QImage targetImage;
+			HighResModGenerator::ResourceInfo targetInfo;
+			if(!HighResModGenerator::loadResourceFrame(
+				ResourcePath(name.toStdString(), EResType::IMAGE),
+				std::nullopt,
+				std::nullopt,
+				targetImage,
+				targetInfo
+			))
+				continue;
+			seenNames.insert(name);
+
+			HighResMappingDefinition definition;
+			definition.id = QStringLiteral("mainmenu:%1").arg(name);
+			definition.groupId = menuGroup.id;
+			definition.target = ResourcePath(name.toStdString(), EResType::IMAGE);
+			definition.sources.push_back(imageSource(name, "base"));
+			definition.sources.push_back(
+				imageSource(backgroundName, "background")
+			);
+			definition.mapping = baseMapping(
+				definition.id,
+				name,
+				EResType::IMAGE,
+				QStringLiteral("special.menu-keying")
+			);
+			HighResMvp::ManifestMappingOperation operation;
+			operation.type = "menu-keying";
+			operation.x = node.value(QStringLiteral("x")).toInt();
+			operation.y = node.value(QStringLiteral("y")).toInt();
+			operation.horizontal = centered;
+			operation.vertical = centered;
+			definition.mapping.operations.push_back(std::move(operation));
+			definition.mapping.metadataJson = metadataJson(QJsonObject{
+				{"mappingType", "mainmenu-keying"},
+				{"targetResource", name},
+				{"backgroundResource", backgroundName},
+				{"x", node.value(QStringLiteral("x")).toInt()},
+				{"y", node.value(QStringLiteral("y")).toInt()},
+				{"centered", centered},
+			});
+			menuGroup.mappings.push_back(std::move(definition));
+		}
+		(void)error;
+	};
+
+	for(const QJsonValue & itemValue :
+		window.value(QStringLiteral("items")).toArray())
+	{
+		const QJsonObject item = itemValue.toObject();
+		for(const QJsonValue & buttonValue :
+			item.value(QStringLiteral("buttons")).toArray())
+		{
+			const QJsonObject button = buttonValue.toObject();
+			addPlacements(
+				button,
+				button.value(QStringLiteral("center")).toBool()
+			);
+		}
+		for(const QJsonValue & imageValue :
+			item.value(QStringLiteral("images")).toArray())
+			addPlacements(imageValue.toObject(), false);
+	}
+	menuGroup.ruleCount = menuGroup.mappings.size();
+	if(menuGroup.ruleCount > 0)
+		mappingGroups.push_back(std::move(menuGroup));
+
+	HighResMappingGroup sharedBackgroundGroup;
+	sharedBackgroundGroup.id = QStringLiteral("mainmenu:GAMSELBK");
+	sharedBackgroundGroup.category = QObject::tr("Main menu mappings");
+	sharedBackgroundGroup.title = QObject::tr("Main menu shared background crop");
+	sharedBackgroundGroup.target = "DATA/MAINMENU";
+	sharedBackgroundGroup.source = "DATA/GAMSELBK";
+	QImage menuImage;
+	HighResModGenerator::ResourceInfo menuInfo;
+	QImage selectionBackground;
+	HighResModGenerator::ResourceInfo selectionBackgroundInfo;
+	if(HighResModGenerator::loadResourceFrame(
+		ResourcePath("DATA/MAINMENU", EResType::IMAGE),
+		std::nullopt,
+		std::nullopt,
+		menuImage,
+		menuInfo
+	) && HighResModGenerator::loadResourceFrame(
+		ResourcePath("DATA/GAMSELBK", EResType::IMAGE),
+		std::nullopt,
+		std::nullopt,
+		selectionBackground,
+		selectionBackgroundInfo
+	) && menuImage.width() <= selectionBackground.width()
+		&& menuImage.height() <= selectionBackground.height())
+	{
+		const int left = selectionBackground.width() - menuImage.width();
+		const int top = (selectionBackground.height() - menuImage.height()) / 2;
+		const QImage crop = selectionBackground.copy(
+			left,
+			top,
+			menuImage.width(),
+			menuImage.height()
+		);
+		if(crop.convertToFormat(QImage::Format_RGBA8888)
+			== menuImage.convertToFormat(QImage::Format_RGBA8888))
+		{
+			HighResMappingDefinition definition;
+			definition.id = sharedBackgroundGroup.id + QStringLiteral(":crop");
+			definition.groupId = sharedBackgroundGroup.id;
+			definition.target = ResourcePath("DATA/MAINMENU", EResType::IMAGE);
+			definition.sources.push_back(imageSource("DATA/GAMSELBK", "base"));
+			definition.mapping = baseMapping(
+				definition.id,
+				"DATA/MAINMENU",
+				EResType::IMAGE,
+				QStringLiteral("special.crop-upscaled")
+			);
+			HighResMvp::ManifestMappingOperation operation;
+			operation.type = "crop-upscaled";
+			operation.x = left;
+			operation.y = top;
+			operation.width = menuImage.width();
+			operation.height = menuImage.height();
+			definition.mapping.operations.push_back(std::move(operation));
+			definition.mapping.metadataJson = metadataJson(QJsonObject{
+				{"mappingType", "mainmenu-shared-crop"},
+				{"targetResource", "DATA/MAINMENU"},
+				{"sourceResource", "DATA/GAMSELBK"},
+			});
+			sharedBackgroundGroup.mappings.push_back(std::move(definition));
+			sharedBackgroundGroup.ruleCount = 1;
+			mappingGroups.push_back(std::move(sharedBackgroundGroup));
 		}
 	}
 	return true;

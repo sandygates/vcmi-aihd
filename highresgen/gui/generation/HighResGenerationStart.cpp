@@ -177,7 +177,7 @@ void HighResModDialog::startGeneration()
 		Q_UNUSED(resource);
 		if(algorithm == HighResModGenerator::EAlgorithm::REALESRGAN)
 			needsRealEsrgan = true;
-		else if(algorithm != HighResModGenerator::EAlgorithm::DIFFBIR)
+		else
 			unsupportedAlgorithms.push_back(algorithmDisplayName(algorithm));
 	}
 	unsupportedAlgorithms.removeDuplicates();

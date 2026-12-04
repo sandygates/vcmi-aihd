@@ -329,7 +329,14 @@ std::wstring makePipeName()
 		+ std::to_wstring(GetTickCount64());
 }
 
-bool readAvailablePipe(
+enum class PipeReadStatus
+{
+	OK,
+	CLOSED,
+	FAILED,
+};
+
+PipeReadStatus readAvailablePipe(
 	HANDLE pipe,
 	std::string & bytes,
 	std::string & error
@@ -338,12 +345,15 @@ bool readAvailablePipe(
 	DWORD available = 0;
 	if(!PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr))
 	{
+		const DWORD errorCode = GetLastError();
+		if(errorCode == ERROR_BROKEN_PIPE || errorCode == ERROR_PIPE_NOT_CONNECTED)
+			return PipeReadStatus::CLOSED;
 		error = "Failed to query the control pipe: "
-			+ std::to_string(GetLastError());
-		return false;
+			+ std::to_string(errorCode);
+		return PipeReadStatus::FAILED;
 	}
 	if(available == 0)
-		return true;
+		return PipeReadStatus::OK;
 	std::array<char, 8192> chunk{};
 	DWORD read = 0;
 	if(!ReadFile(
@@ -353,12 +363,15 @@ bool readAvailablePipe(
 		&read,
 		nullptr))
 	{
+		const DWORD errorCode = GetLastError();
+		if(errorCode == ERROR_BROKEN_PIPE || errorCode == ERROR_PIPE_NOT_CONNECTED)
+			return PipeReadStatus::CLOSED;
 		error = "Failed to read the control pipe: "
-			+ std::to_string(GetLastError());
-		return false;
+			+ std::to_string(errorCode);
+		return PipeReadStatus::FAILED;
 	}
 	bytes.append(chunk.data(), read);
-	return true;
+	return PipeReadStatus::OK;
 }
 
 bool waitForControlMessage(
@@ -374,7 +387,13 @@ bool waitForControlMessage(
 		std::chrono::steady_clock::now() + timeout;
 	while(std::chrono::steady_clock::now() < deadline)
 	{
-		if(!readAvailablePipe(pipe, bytes, error))
+		const PipeReadStatus readStatus = readAvailablePipe(pipe, bytes, error);
+		if(readStatus == PipeReadStatus::CLOSED)
+		{
+			error = "Generation worker closed the control pipe during protocol handshake.";
+			return false;
+		}
+		if(readStatus == PipeReadStatus::FAILED)
 			return false;
 		while(true)
 		{
@@ -473,8 +492,6 @@ GenerationRunSummary GenerationWorkerClient::runImpl(
 	appendArgument(command, L"--control-pipe");
 	appendArgument(command, pipeName);
 	appendOption(command, L"--model-dir", options.modelDirectory);
-	appendOption(command, L"--diffbir", options.diffBirDirectory);
-	appendOption(command, L"--diffbir-python", options.diffBirPython);
 	if(options.model)
 	{
 		appendArgument(command, L"--model");
@@ -484,27 +501,6 @@ GenerationRunSummary GenerationWorkerClient::runImpl(
 	{
 		appendArgument(command, L"--gpu");
 		appendArgument(command, std::to_wstring(*options.gpu));
-	}
-	if(options.diffBirSteps)
-	{
-		appendArgument(command, L"--diffbir-steps");
-		appendArgument(command, std::to_wstring(*options.diffBirSteps));
-	}
-	if(options.diffBirDevice)
-	{
-		appendArgument(command, L"--diffbir-device");
-		appendArgument(command, std::wstring(
-			options.diffBirDevice->begin(),
-			options.diffBirDevice->end()
-		));
-	}
-	if(options.diffBirPrecision)
-	{
-		appendArgument(command, L"--diffbir-precision");
-		appendArgument(command, std::wstring(
-			options.diffBirPrecision->begin(),
-			options.diffBirPrecision->end()
-		));
 	}
 	if(options.force)
 		appendArgument(command, L"--force");
@@ -757,9 +753,14 @@ GenerationRunSummary GenerationWorkerClient::runImpl(
 	while(true)
 	{
 		std::string readError;
-		if(!readAvailablePipe(pipe.get(), frameBuffer, readError))
+		const PipeReadStatus readStatus = readAvailablePipe(
+			pipe.get(),
+			frameBuffer,
+			readError
+		);
+		if(readStatus == PipeReadStatus::FAILED)
 		{
-			if(!terminal && WaitForSingleObject(process.get(), 0) != WAIT_OBJECT_0)
+			if(!terminal)
 			{
 				events.report(GenerationEvent{
 					GenerationEventKind::ERROR_MESSAGE,
@@ -770,6 +771,8 @@ GenerationRunSummary GenerationWorkerClient::runImpl(
 			}
 			break;
 		}
+		if(readStatus == PipeReadStatus::CLOSED)
+			break;
 		while(true)
 		{
 			std::string message;
@@ -854,6 +857,7 @@ GenerationRunSummary GenerationWorkerClient::runImpl(
 		std::string message =
 			"Generation worker exited without a terminal event (exit code "
 			+ std::to_string(exitCode) + ").";
+		message += "\nSee " + wideToUtf8(workerErrorPath.wstring()) + ".";
 		if(!workerMessage.empty())
 			message += "\n" + workerMessage;
 		events.report(GenerationEvent{

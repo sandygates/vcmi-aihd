@@ -133,7 +133,6 @@ The `hello` message is:
     "controlPipe",
     "manifest",
     "realesrgan",
-    "diffbir",
     "pcx",
     "def",
     "alphaMask",
@@ -142,6 +141,7 @@ The `hello` message is:
     "zip",
     "lod",
     "mapping",
+    "specializedMapping",
     "progressEta",
     "resourceOutput",
     "skippedEvents"
@@ -153,7 +153,9 @@ The `hello` message is:
 is submitted. The client also checks `GenerationJob.requiredCapabilities`
 against the advertised capability list before sending `submit`.
 The `mapping` capability covers generic resource, frame, composition, cutout,
-mask, and metadata mappings.
+mask, and metadata mappings. `specializedMapping` is advertised only by the
+Qt-enabled runtime and covers the resource-specific mappings listed in
+`manifest/MANIFEST.md`.
 
 Each frame is:
 

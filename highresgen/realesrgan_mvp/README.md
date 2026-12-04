@@ -115,21 +115,24 @@ The batch generator supports:
 - Atomic output commit and Ctrl+C cancellation.
 - Manifest-driven category and ZIP pack output.
 - Generic resource, frame, composition, cutout, mask, and metadata mappings.
+- Qt-enabled specialized mappings for skill atlases, hero-info icons, spell
+  artwork, creature portraits, FlagPort dwellings, luck/morale foregrounds,
+  main-menu keying, and shared main-menu background crops.
 - H3 LOD entry extraction for stored and zlib-compressed entries.
 - Deterministic zlib DEFLATE ZIP output with stored entries when compression
   would increase the entry size.
 - Persistent in-process Real-ESRGAN inference.
-- DiffBIR 10-step reconstruction through a configured Python environment.
+- Alpha-aware bilateral denoise for every processed image.
 
 The batch command accepts `--force` to regenerate completed outputs and the same
-`--model`, `--model-dir`, `--gpu`, `--diffbir`, and `--diffbir-python`
-overrides as the single-image command.
+`--model`, `--model-dir`, and `--gpu` overrides as the single-image command.
 
-The current core scope supports Real-ESRGAN upscaling and DiffBIR 10-step
-reconstruction. It does not implement GFPGAN, DiffBIR stable, XBRZ, foreground
-composition, hero-interface rules, castle creature composition, or flags.
-Categories select files and configure one algorithm for the group; they do not
-imply hidden category-specific processing.
+The current core scope supports Real-ESRGAN upscaling and denoise. xBRZ is not
+offered because VCMI already applies it as a built-in fallback. GFPGAN and
+other reconstruction backends are intentionally not exposed.
+Categories select files and configure one algorithm for the group. Specialized
+resource handling is selected explicitly through mapping algorithms rather
+than being hidden in a category.
 
 Options:
 
@@ -142,16 +145,14 @@ Options:
 --model <name>               Real-ESRGAN model name.
 --model-dir <path>           Directory containing Real-ESRGAN model files.
 --gpu <index>                Optional Vulkan GPU index.
---diffbir <path>             DiffBIR directory containing inference.py.
---diffbir-python <path>      Python executable used by DiffBIR.
---diffbir-steps <n>          DiffBIR sampling steps. Default: 10.
---diffbir-device <device>    cuda, cpu, or mps. Default: cuda.
---diffbir-precision <mode>   fp32, fp16, or bf16. Default: fp32.
 --help                       Show command help.
 ```
 
 The default model is `realesrgan-x4plus`. Real-ESRGAN runs once at X4, then the `Downscale` pipeline stage resizes the in-memory cached X4 image to X2, X3, or X4.
 The in-process backend keeps the model and GPU instance resident across images.
+Every processed image passes through the `Postprocess` bilateral denoise stage
+before downscaling, using radius 2, spatial sigma 1.8, and color sigma 18. This
+also applies when `upscale` is `none`.
 
 Pipeline utilization logs report each stage independently. The percentage is
 the stage's accumulated busy time divided by the span from its first task start
@@ -160,15 +161,6 @@ GPU monitoring samples `utilization.gpu` and `utilization.memory` in the
 background and reports both average and peak values. `gpu_vram_used` is
 allocated VRAM capacity, not memory bandwidth.
 
-DiffBIR is selected per category with `"algorithm": "diffbir-10-step"`, or as
-the global pipeline with `upscale` set to `none` and `reconstruct` set to
-`diffbir-10-step`. The core auto-detects common Python environments near the
-DiffBIR directory. Developer builds also search the executable ancestors for
-`tools/DiffBIR` and `out/diffbir-src2`. `VCMI_DIFFBIR_DIR` and
-`VCMI_DIFFBIR_PYTHON` can override discovery.
-
-See `manifest/diffbir-10-step.example.json` for a complete category and
-pipeline selection.
 See `manifest/generic-mapping.example.json` for composition and cutout mappings.
 
 RGBA decoding and alpha-aware area resizing are supported. The Real-ESRGAN model itself still operates on RGB image content.

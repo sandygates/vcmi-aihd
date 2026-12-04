@@ -17,6 +17,8 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -30,41 +32,44 @@ namespace HighResMvp
 {
 namespace
 {
-class TemporaryDirectory
+constexpr int denoiseRadius = 2;
+constexpr float denoiseSpatialSigma = 1.8f;
+constexpr float denoiseColorSigma = 18.0f;
+constexpr int denoiseColorDistanceMax = 4 * 255 * 255;
+
+const std::vector<float> & denoiseColorWeights()
 {
-public:
-	TemporaryDirectory()
+	static const std::vector<float> weights = []
 	{
-		static std::atomic_uint64_t sequence{0};
-		path = std::filesystem::temp_directory_path()
-			/ L"vcmi-highresgen"
-			/ (
-				std::to_wstring(GetCurrentProcessId())
-				+ L"-"
-				+ std::to_wstring(sequence.fetch_add(1, std::memory_order_relaxed))
-			);
-		std::error_code errorCode;
-		std::filesystem::remove_all(path, errorCode);
-		std::filesystem::create_directories(path);
-	}
+		std::vector<float> result(denoiseColorDistanceMax + 1);
+		const float scale = 2.0f * denoiseColorSigma * denoiseColorSigma;
+		for(int distance = 0; distance <= denoiseColorDistanceMax; ++distance)
+			result[distance] = std::exp(-static_cast<float>(distance) / scale);
+		return result;
+	}();
+	return weights;
+}
 
-	~TemporaryDirectory()
-	{
-		std::error_code errorCode;
-		std::filesystem::remove_all(path, errorCode);
-	}
+int squaredColorDistance(
+	const unsigned char * center,
+	const unsigned char * neighbor
+)
+{
+	const int centerAlpha = center[3];
+	const int neighborAlpha = neighbor[3];
+	const int centerRed = center[0] * centerAlpha / 255;
+	const int centerGreen = center[1] * centerAlpha / 255;
+	const int centerBlue = center[2] * centerAlpha / 255;
+	const int neighborRed = neighbor[0] * neighborAlpha / 255;
+	const int neighborGreen = neighbor[1] * neighborAlpha / 255;
+	const int neighborBlue = neighbor[2] * neighborAlpha / 255;
 
-	TemporaryDirectory(const TemporaryDirectory &) = delete;
-	TemporaryDirectory & operator=(const TemporaryDirectory &) = delete;
-
-	const std::filesystem::path & get() const
-	{
-		return path;
-	}
-
-private:
-	std::filesystem::path path;
-};
+	const int red = centerRed - neighborRed;
+	const int green = centerGreen - neighborGreen;
+	const int blue = centerBlue - neighborBlue;
+	const int alpha = centerAlpha - neighborAlpha;
+	return red * red + green * green + blue * blue + alpha * alpha;
+}
 
 bool isCancelled(
 	HighResPipeline::StageContext & context,
@@ -459,16 +464,12 @@ void RealEsrganStage::cancel()
 	cancelled.store(true, std::memory_order_release);
 }
 
-DiffBirStage::DiffBirStage(MvpConfig config)
-	: config(std::move(config))
-{}
-
-std::string DiffBirStage::name() const
+std::string DenoiseStage::name() const
 {
-	return "Reconstruct";
+	return "Postprocess";
 }
 
-std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> DiffBirStage::submit(
+std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> DenoiseStage::submit(
 	HighResPipeline::AssetPayload payload,
 	HighResPipeline::StageContext & context
 )
@@ -486,17 +487,23 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> DiffBirStage
 					HighResPipeline::ErrorKind::UNSUPPORTED,
 					name(),
 					payload.id,
-					"DiffBIR 10-step requires exactly one image frame.",
+					"Denoise requires exactly one image frame.",
 				};
 			}
-			const auto hashIt = payload.attributes.find("contentHash");
-			if(hashIt == payload.attributes.end())
+
+			const HighResPipeline::ImageBuffer & image = *payload.frames.front().image;
+			const auto * source =
+				static_cast<const unsigned char *>(image.pixels.get());
+			if(source == nullptr
+				|| image.format != HighResPipeline::PixelFormat::RGBA8
+				|| image.extent.width == 0
+				|| image.extent.height == 0)
 			{
 				return HighResPipeline::StageError{
 					HighResPipeline::ErrorKind::FATAL,
 					name(),
 					payload.id,
-					"Image content hash is missing.",
+					"Denoise requires a non-empty RGBA8 image.",
 				};
 			}
 
@@ -507,208 +514,118 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> DiffBirStage
 				1,
 			});
 
-			const std::string & hash = hashIt->second;
-			TemporaryDirectory temporaryDirectory;
-			const std::filesystem::path jobDirectory =
-				temporaryDirectory.get();
-			const std::filesystem::path inputDirectory = jobDirectory / L"input";
-			const std::filesystem::path outputDirectory = jobDirectory / L"output";
-			const std::wstring wideHash(hash.begin(), hash.end());
-			const std::filesystem::path inputPath = inputDirectory / (wideHash + L".png");
-			const std::filesystem::path outputPath = outputDirectory / (wideHash + L".png");
-			const std::wstring cacheVariant =
-				L".s" + std::to_wstring(config.diffBirSteps)
-				+ L"." + std::wstring(
-					config.diffBirPrecision.begin(),
-					config.diffBirPrecision.end()
-				)
-				+ L".cfg" + std::to_wstring(
-					static_cast<int>(config.diffBirCfgScale * 1000.0 + 0.5)
-				);
-			const HighResPipeline::Extent expected = HighResPipeline::scaledExtent(
-				payload.frames.front().sourceExtent,
-				payload.targetScale
-			);
-			const std::string cacheKey =
-				"diffbir:" + hash
-				+ ":x" + std::to_string(payload.targetScale)
-				+ ":" + wideToUtf8(cacheVariant);
-
-			DecodedImage outputImage;
-			std::string error;
-			if(config.cache)
+			std::array<std::array<float, denoiseRadius * 2 + 1>, denoiseRadius * 2 + 1>
+				spatialWeights{};
+			const float spatialScale =
+				2.0f * denoiseSpatialSigma * denoiseSpatialSigma;
+			for(int dy = -denoiseRadius; dy <= denoiseRadius; ++dy)
 			{
-				const auto cached = config.cache->get(cacheKey);
-				if(cached)
-					outputImage = *cached;
+				for(int dx = -denoiseRadius; dx <= denoiseRadius; ++dx)
+				{
+					spatialWeights[dy + denoiseRadius][dx + denoiseRadius] =
+						std::exp(
+							-static_cast<float>(dx * dx + dy * dy)
+							/ spatialScale
+						);
+				}
 			}
 
-			if(outputImage.width != expected.width
-				|| outputImage.height != expected.height)
+			const auto & colorWeights = denoiseColorWeights();
+			std::vector<unsigned char> output(
+				static_cast<size_t>(image.extent.width)
+					* image.extent.height
+					* 4
+			);
+			for(uint32_t y = 0; y < image.extent.height; ++y)
 			{
-				outputImage = {};
-				std::error_code errorCode;
-				std::filesystem::create_directories(inputDirectory, errorCode);
-				std::filesystem::create_directories(outputDirectory, errorCode);
-				if(errorCode)
-				{
-					return HighResPipeline::StageError{
-						HighResPipeline::ErrorKind::FATAL,
-						name(),
-						payload.id,
-						"Failed to create DiffBIR working directories.",
-					};
-				}
-
-				const HighResPipeline::ImageBuffer & source = *payload.frames.front().image;
-				const auto * sourceBytes =
-					static_cast<const unsigned char *>(source.pixels.get());
-				if(sourceBytes == nullptr
-					|| source.format != HighResPipeline::PixelFormat::RGBA8)
-				{
-					return HighResPipeline::StageError{
-						HighResPipeline::ErrorKind::FATAL,
-						name(),
-						payload.id,
-						"DiffBIR requires an RGBA8 image.",
-					};
-				}
-				std::vector<unsigned char> sourcePixels(
-					sourceBytes,
-					sourceBytes + static_cast<size_t>(source.extent.width)
-						* source.extent.height
-						* 4
-				);
-				if(!writePngFile(
-					inputPath,
-					sourcePixels,
-					source.extent.width,
-					source.extent.height,
-					8,
-					error))
-				{
-					return HighResPipeline::StageError{
-						HighResPipeline::ErrorKind::FATAL,
-						name(),
-						payload.id,
-						std::move(error),
-					};
-				}
-
-				const std::filesystem::path inferenceScript =
-					config.diffBirDirectory / L"inference.py";
-				const std::vector<std::wstring> arguments{
-					L"-u",
-					inferenceScript.wstring(),
-					L"--task",
-					L"sr",
-					L"--upscale",
-					std::to_wstring(payload.targetScale),
-					L"--version",
-					L"v2.1",
-					L"--sampler",
-					L"spaced",
-					L"--steps",
-					std::to_wstring(config.diffBirSteps),
-					L"--captioner",
-					L"none",
-					L"--pos_prompt",
-					L"",
-					L"--neg_prompt",
-					L"low quality, blurry, low-resolution, noisy, unsharp, weird textures",
-					L"--cfg_scale",
-					std::to_wstring(config.diffBirCfgScale),
-					L"--input",
-					inputDirectory.wstring(),
-					L"--output",
-					outputDirectory.wstring(),
-					L"--device",
-					std::wstring(
-						config.diffBirDevice.begin(),
-						config.diffBirDevice.end()
-					),
-					L"--precision",
-					std::wstring(
-						config.diffBirPrecision.begin(),
-						config.diffBirPrecision.end()
-					),
-				};
-				const ProcessResult process = runProcessInDirectory(
-					config.diffBirPython,
-					arguments,
-					context.cancellation,
-					config.diffBirDirectory,
-					"DiffBIR 10-step"
-				);
-				if(process.status == ProcessStatus::Cancelled)
+				if(isCancelled(context, cancelled))
 					return HighResPipeline::cancelledError(name(), payload.id);
-				if(process.status == ProcessStatus::Failed)
-				{
-					return HighResPipeline::StageError{
-						HighResPipeline::ErrorKind::FATAL,
-						name(),
-						payload.id,
-						process.error,
-					};
-				}
 
-				std::filesystem::path generatedPath;
-				if(std::filesystem::is_regular_file(outputPath))
+				const size_t centerRow = static_cast<size_t>(y) * image.extent.width;
+				for(uint32_t x = 0; x < image.extent.width; ++x)
 				{
-					generatedPath = outputPath;
-				}
-				else if(std::filesystem::is_directory(outputDirectory))
-				{
-					for(const std::filesystem::directory_entry & entry :
-						std::filesystem::directory_iterator(outputDirectory))
+					const size_t centerIndex = (centerRow + x) * 4;
+					const unsigned char * center = source + centerIndex;
+					unsigned char * target = output.data() + centerIndex;
+					const int centerAlpha = center[3];
+					if(centerAlpha == 0)
 					{
-						if(entry.is_regular_file()
-							&& entry.path().extension() == L".png")
+						target[0] = target[1] = target[2] = target[3] = 0;
+						continue;
+					}
+
+					float weightedRed = 0.0f;
+					float weightedGreen = 0.0f;
+					float weightedBlue = 0.0f;
+					float weightedAlpha = 0.0f;
+					for(int dy = -denoiseRadius; dy <= denoiseRadius; ++dy)
+					{
+						const uint32_t neighborY = static_cast<uint32_t>(
+							std::clamp(
+								static_cast<int>(y) + dy,
+								0,
+								static_cast<int>(image.extent.height) - 1
+							)
+						);
+						const size_t neighborRow =
+							static_cast<size_t>(neighborY) * image.extent.width;
+						for(int dx = -denoiseRadius; dx <= denoiseRadius; ++dx)
 						{
-							generatedPath = entry.path();
-							break;
+							const uint32_t neighborX = static_cast<uint32_t>(
+								std::clamp(
+									static_cast<int>(x) + dx,
+									0,
+									static_cast<int>(image.extent.width) - 1
+								)
+							);
+							const unsigned char * neighbor =
+								source + (neighborRow + neighborX) * 4;
+							const int neighborAlpha = neighbor[3];
+							const int distance = squaredColorDistance(center, neighbor);
+							const float weight =
+								spatialWeights[dy + denoiseRadius][dx + denoiseRadius]
+								* colorWeights[distance];
+
+							weightedRed += neighbor[0] * neighborAlpha * weight;
+							weightedGreen += neighbor[1] * neighborAlpha * weight;
+							weightedBlue += neighbor[2] * neighborAlpha * weight;
+							weightedAlpha += neighborAlpha * weight;
 						}
 					}
-				}
-				if(generatedPath.empty())
-				{
-					return HighResPipeline::StageError{
-						HighResPipeline::ErrorKind::FATAL,
-						name(),
-						payload.id,
-						"DiffBIR did not produce an output image.",
-					};
-				}
-				if(!decodeImage(generatedPath, outputImage, error))
-				{
-					return HighResPipeline::StageError{
-						HighResPipeline::ErrorKind::FATAL,
-						name(),
-						payload.id,
-						std::move(error),
-					};
-				}
-				if(config.cache)
-					config.cache->put(cacheKey, outputImage);
-			}
 
-			if(outputImage.width != expected.width || outputImage.height != expected.height)
-			{
-				return HighResPipeline::StageError{
-					HighResPipeline::ErrorKind::FATAL,
-					name(),
-					payload.id,
-					"DiffBIR returned an unexpected output extent.",
-				};
+					if(weightedAlpha <= 0.0f)
+					{
+						target[0] = center[0];
+						target[1] = center[1];
+						target[2] = center[2];
+						target[3] = center[3];
+						continue;
+					}
+
+					target[0] = static_cast<unsigned char>(std::clamp(
+						std::lround(weightedRed / weightedAlpha),
+						0L,
+						255L
+					));
+					target[1] = static_cast<unsigned char>(std::clamp(
+						std::lround(weightedGreen / weightedAlpha),
+						0L,
+						255L
+					));
+					target[2] = static_cast<unsigned char>(std::clamp(
+						std::lround(weightedBlue / weightedAlpha),
+						0L,
+						255L
+					));
+					target[3] = center[3];
+				}
 			}
 
 			payload.frames.front().image = makeImageBuffer(
-				std::move(outputImage.pixels),
-				outputImage.width,
-				outputImage.height
+				std::move(output),
+				image.extent.width,
+				image.extent.height
 			);
-			payload.frames.front().currentExtent = expected;
-			payload.frames.front().nominalScale = payload.targetScale;
 			context.progress.report(HighResPipeline::ProgressEvent{
 				name(),
 				payload.id,
@@ -722,10 +639,10 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> DiffBirStage
 	);
 }
 
-void DiffBirStage::closeInput()
+void DenoiseStage::closeInput()
 {}
 
-void DiffBirStage::cancel()
+void DenoiseStage::cancel()
 {
 	cancelled.store(true, std::memory_order_release);
 }

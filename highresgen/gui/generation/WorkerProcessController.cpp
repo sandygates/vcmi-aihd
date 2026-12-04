@@ -15,6 +15,7 @@
 
 #include "../../realesrgan_mvp/src/GenerationWorkerClient.h"
 #include "../../realesrgan_mvp/src/PathUtils.h"
+#include "../../realesrgan_mvp/src/SpecializedMapping.h"
 
 #include "../../../lib/filesystem/CArchiveLoader.h"
 #include "../../../lib/filesystem/Filesystem.h"
@@ -136,10 +137,6 @@ QString algorithmLabel(HighResModGenerator::EAlgorithm algorithm)
 	{
 	case HighResModGenerator::EAlgorithm::REALESRGAN:
 		return QStringLiteral("Real-ESRGAN");
-	case HighResModGenerator::EAlgorithm::DIFFBIR:
-		return QStringLiteral("DiffBIR 10-step");
-	case HighResModGenerator::EAlgorithm::DIFFBIR_STABLE:
-		return QStringLiteral("DiffBIR stable");
 	case HighResModGenerator::EAlgorithm::XBRZ:
 		return QStringLiteral("xBRZ");
 	}
@@ -154,19 +151,9 @@ HighResMvp::CategoryAlgorithm categoryAlgorithm(
 	{
 	case HighResModGenerator::EAlgorithm::REALESRGAN:
 		return HighResMvp::CategoryAlgorithm::REALESRGAN;
-	case HighResModGenerator::EAlgorithm::DIFFBIR:
-		return HighResMvp::CategoryAlgorithm::DIFFBIR;
 	default:
 		throw std::invalid_argument("Unsupported generation algorithm.");
 	}
-}
-
-std::filesystem::path environmentPath(const char * name)
-{
-	const QString value = qEnvironmentVariable(name).trimmed();
-	return value.isEmpty()
-		? std::filesystem::path()
-		: std::filesystem::path(value.toStdWString());
 }
 
 }
@@ -405,22 +392,15 @@ bool WorkerProcessController::start(
 					job.output.mod.version = "1.0";
 					job.generation.scales = options.scales;
 					job.generation.pipeline.upscale =
-						algorithm == HighResModGenerator::EAlgorithm::REALESRGAN
-						? HighResMvp::UpscaleMethod::REALESRGAN
-						: HighResMvp::UpscaleMethod::NONE;
+						HighResMvp::UpscaleMethod::REALESRGAN;
 					job.generation.pipeline.reconstruct =
-						algorithm == HighResModGenerator::EAlgorithm::DIFFBIR
-						? HighResMvp::ReconstructMethod::DIFFBIR
-						: HighResMvp::ReconstructMethod::NONE;
+						HighResMvp::ReconstructMethod::NONE;
 					job.generation.animations.enabled = true;
 					job.generation.animations.writeLayouts = true;
 					job.execution.continueOnError = true;
 					job.execution.cacheMode = HighResMvp::CacheMode::REUSE;
 					job.requiredCapabilities.emplace_back("png");
-					if(algorithm == HighResModGenerator::EAlgorithm::REALESRGAN)
-						job.requiredCapabilities.emplace_back("realesrgan");
-					else if(algorithm == HighResModGenerator::EAlgorithm::DIFFBIR)
-						job.requiredCapabilities.emplace_back("diffbir");
+					job.requiredCapabilities.emplace_back("realesrgan");
 					return jobs.emplace(algorithm, std::move(job)).first->second;
 				};
 
@@ -508,8 +488,7 @@ bool WorkerProcessController::start(
 						algorithmIt == options.resourceAlgorithms.end()
 						? options.algorithm
 						: algorithmIt->second;
-					if(algorithm != HighResModGenerator::EAlgorithm::REALESRGAN
-						&& algorithm != HighResModGenerator::EAlgorithm::DIFFBIR)
+					if(algorithm != HighResModGenerator::EAlgorithm::REALESRGAN)
 					{
 						failPreparation(
 							tr("The new generator core does not implement %1.")
@@ -600,8 +579,7 @@ bool WorkerProcessController::start(
 						algorithmIt == options.resourceAlgorithms.end()
 						? options.algorithm
 						: algorithmIt->second;
-					if(algorithm != HighResModGenerator::EAlgorithm::REALESRGAN
-						&& algorithm != HighResModGenerator::EAlgorithm::DIFFBIR)
+					if(algorithm != HighResModGenerator::EAlgorithm::REALESRGAN)
 					{
 						failPreparation(
 							tr("The new generator core does not implement %1.")
@@ -612,6 +590,12 @@ bool WorkerProcessController::start(
 
 					HighResMvp::GenerationJob & job = makeJob(algorithm);
 					addCapability(job, "mapping");
+					if(HighResMvp::isSpecializedMappingAlgorithm(
+						definition.mapping.processing.algorithm
+					))
+					{
+						addCapability(job, "specializedMapping");
+					}
 					const HighResModGenerator::EResourceCategory targetCategory =
 						HighResModGenerator::categoryForResource(definition.target);
 					const size_t targetCategoryIndex = ensureCategory(
@@ -692,7 +676,9 @@ bool WorkerProcessController::start(
 						definition.mapping.id,
 						ResourceMetadata{
 							definition.target,
-							HighResMvp::ManifestInputType::ANIMATION,
+							definition.target.getType() == EResType::ANIMATION
+								? HighResMvp::ManifestInputType::ANIMATION
+								: HighResMvp::ManifestInputType::IMAGE,
 							options.resourceUnits.contains(definition.target)
 								? options.resourceUnits.at(definition.target)
 								: 1,
@@ -747,10 +733,6 @@ bool WorkerProcessController::start(
 			const std::filesystem::path workerPath = std::filesystem::path(
 				QFileInfo(corePath).absoluteFilePath().toStdWString()
 			);
-			const std::filesystem::path diffBirDirectory =
-				environmentPath("VCMI_DIFFBIR_DIR");
-			const std::filesystem::path diffBirPython =
-				environmentPath("VCMI_DIFFBIR_PYTHON");
 			std::vector<
 				std::pair<HighResMvp::GenerationJob, HighResMvp::GenerationRunOptions>
 			> runs;
@@ -770,11 +752,6 @@ bool WorkerProcessController::start(
 							.absoluteFilePath()
 							.toStdWString()
 					);
-				}
-				else if(algorithm == HighResModGenerator::EAlgorithm::DIFFBIR)
-				{
-					runOptions.diffBirDirectory = diffBirDirectory;
-					runOptions.diffBirPython = diffBirPython;
 				}
 				runs.emplace_back(std::move(job), std::move(runOptions));
 			}

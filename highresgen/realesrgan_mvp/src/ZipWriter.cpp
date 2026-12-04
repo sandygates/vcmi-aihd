@@ -281,12 +281,19 @@ namespace HighResMvp
 bool writeDeterministicZip(
 	const std::filesystem::path & output,
 	std::vector<ZipEntry> entries,
-	std::string & error
+	std::string & error,
+	const std::function<bool()> & isCancelled
 )
 {
 	const std::filesystem::path temporary = output.wstring() + L".tmp";
 	try
 	{
+		const auto checkCancelled = [&isCancelled]()
+		{
+			if(isCancelled && isCancelled())
+				throw std::runtime_error("ZIP generation was cancelled.");
+		};
+		checkCancelled();
 		std::sort(
 			entries.begin(),
 			entries.end(),
@@ -303,6 +310,7 @@ bool writeDeterministicZip(
 
 		for(ZipEntry & entry : entries)
 		{
+			checkCancelled();
 			const std::string path = normalizeEntryPath(entry.path);
 			if(!paths.insert(path).second)
 				throw std::invalid_argument("Duplicate ZIP entry path: " + path);
@@ -343,6 +351,7 @@ bool writeDeterministicZip(
 			written.push_back(std::move(item));
 		}
 
+		checkCancelled();
 		if(written.size() > std::numeric_limits<uint16_t>::max())
 			throw std::runtime_error("ZIP contains too many entries.");
 		if(zip.size() > std::numeric_limits<uint32_t>::max())
@@ -383,14 +392,21 @@ bool writeDeterministicZip(
 		appendUInt32(zip, centralOffset);
 		appendUInt16(zip, 0);
 
+		checkCancelled();
 		std::filesystem::create_directories(output.parent_path());
 		std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
 		if(!file)
 			throw std::runtime_error("Failed to open the temporary ZIP file.");
-		file.write(
-			reinterpret_cast<const char *>(zip.data()),
-			static_cast<std::streamsize>(zip.size())
-		);
+		constexpr size_t writeChunkSize = 1024 * 1024;
+		for(size_t offset = 0; offset < zip.size(); offset += writeChunkSize)
+		{
+			checkCancelled();
+			const size_t size = std::min(writeChunkSize, zip.size() - offset);
+			file.write(
+				reinterpret_cast<const char *>(zip.data() + offset),
+				static_cast<std::streamsize>(size)
+			);
+		}
 		file.flush();
 		file.close();
 		if(!file)

@@ -28,18 +28,12 @@ struct MvpConfig
 	std::filesystem::path inputPath;
 	std::filesystem::path outputPath;
 	std::filesystem::path modelDirectory;
-	std::filesystem::path diffBirDirectory;
-	std::filesystem::path diffBirPython;
 	std::shared_ptr<const DecodedImage> inputImage;
 	std::shared_ptr<IRealEsrganBackend> realEsrganBackend;
 	std::shared_ptr<ImageMemoryCache> cache;
 	std::wstring model;
 	int scale = 4;
 	int gpu = -1;
-	int diffBirSteps = 10;
-	std::string diffBirDevice = "cuda";
-	std::string diffBirPrecision = "fp32";
-	double diffBirCfgScale = 4.0;
 	int quantizationBits = 0;
 };
 
@@ -89,6 +83,25 @@ private:
 	std::atomic_bool cancelled = false;
 };
 
+class DenoiseStage final : public HighResPipeline::Stage<
+	HighResPipeline::AssetPayload,
+	HighResPipeline::AssetPayload>
+{
+public:
+	DenoiseStage() = default;
+
+	std::string name() const override;
+	std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> submit(
+		HighResPipeline::AssetPayload payload,
+		HighResPipeline::StageContext & context
+	) override;
+	void closeInput() override;
+	void cancel() override;
+
+private:
+	std::atomic_bool cancelled = false;
+};
+
 class FinalizeScaleStage final : public HighResPipeline::Stage<
 	HighResPipeline::AssetPayload,
 	HighResPipeline::ScaledAsset>
@@ -105,26 +118,6 @@ public:
 	void cancel() override;
 
 private:
-	std::atomic_bool cancelled = false;
-};
-
-class DiffBirStage final : public HighResPipeline::Stage<
-	HighResPipeline::AssetPayload,
-	HighResPipeline::AssetPayload>
-{
-public:
-	explicit DiffBirStage(MvpConfig config);
-
-	std::string name() const override;
-	std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> submit(
-		HighResPipeline::AssetPayload payload,
-		HighResPipeline::StageContext & context
-	) override;
-	void closeInput() override;
-	void cancel() override;
-
-private:
-	MvpConfig config;
 	std::atomic_bool cancelled = false;
 };
 

@@ -32,7 +32,7 @@ public:
 		bool selectedByDefault = true;
 		bool marked = false;
 		bool skipGeneration = false;
-		HighResModGenerator::EAlgorithm algorithm = HighResModGenerator::EAlgorithm::XBRZ;
+		HighResModGenerator::EAlgorithm algorithm = HighResModGenerator::EAlgorithm::REALESRGAN;
 	};
 
 	struct Group

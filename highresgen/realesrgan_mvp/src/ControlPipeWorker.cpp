@@ -380,10 +380,28 @@ private:
 			return path.lexically_normal().generic_string();
 
 		std::error_code error;
-		const std::filesystem::path relative =
+		std::filesystem::path relative =
 			std::filesystem::relative(path, base, error);
 		if(error || relative.empty())
 			return path.lexically_normal().generic_string();
+
+		const auto startsOutside = [](const std::filesystem::path & value)
+		{
+			for(const std::filesystem::path & part : value)
+				return part == L"..";
+			return false;
+		};
+		std::filesystem::path commonBase = base;
+		while(startsOutside(relative))
+		{
+			const std::filesystem::path parent = commonBase.parent_path();
+			if(parent.empty() || parent == commonBase)
+				break;
+			commonBase = parent;
+			relative = path.lexically_relative(commonBase);
+			if(relative.empty())
+				break;
+		}
 		return relative.lexically_normal().generic_string();
 	}
 
@@ -925,12 +943,40 @@ int runControlPipeWorker(
 		std::move(csvPath)
 	);
 	LocalGenerationService service;
-	const GenerationRunSummary result = service.run(
-		job,
-		options,
-		events,
-		cancellation
-	);
+	GenerationRunSummary result;
+	try
+	{
+		result = service.run(
+			job,
+			options,
+			events,
+			cancellation
+		);
+	}
+	catch(const std::exception & exception)
+	{
+		std::cerr << "Error: " << exception.what() << std::endl;
+		events.report(GenerationEvent{
+			GenerationEventKind::ERROR_MESSAGE,
+			"Core",
+			{},
+			exception.what(),
+		});
+		result.exitCode = 1;
+		result.modId = job.output.mod.id;
+	}
+	catch(...)
+	{
+		std::cerr << "Error: unknown failure." << std::endl;
+		events.report(GenerationEvent{
+			GenerationEventKind::ERROR_MESSAGE,
+			"Core",
+			{},
+			"Unknown core failure.",
+		});
+		result.exitCode = 1;
+		result.modId = job.output.mod.id;
+	}
 	events.finish(result);
 
 	finished.store(true, std::memory_order_release);

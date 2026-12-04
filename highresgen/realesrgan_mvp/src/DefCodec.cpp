@@ -292,6 +292,7 @@ bool decodeFrame(
 	result.width = fullWidth;
 	result.height = fullHeight;
 	result.pixels.assign(static_cast<size_t>(fullWidth) * fullHeight * 4, 0);
+	result.paletteIndices.assign(static_cast<size_t>(fullWidth) * fullHeight, 0);
 	for(uint32_t y = 0; y < height; ++y)
 	{
 		const int64_t targetY = static_cast<int64_t>(topMargin) + y;
@@ -303,6 +304,9 @@ bool decodeFrame(
 			if(targetX < 0 || targetX >= fullWidth)
 				continue;
 			const unsigned char index = indices[static_cast<size_t>(y) * width + x];
+			result.paletteIndices[
+				static_cast<size_t>(targetY) * fullWidth + targetX
+			] = index;
 			unsigned char * pixel =
 				result.pixels.data()
 				+ (static_cast<size_t>(targetY) * fullWidth + targetX) * 4;

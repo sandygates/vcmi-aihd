@@ -1,0 +1,964 @@
+/*
+ * SpecializedMapping.cpp, part of VCMI engine
+ *
+ * Authors: listed in file AUTHORS in main folder
+ *
+ * License: GNU General Public License v2.0 or later
+ * Full text of license available in license.txt file, in main folder
+ *
+ */
+#include "SpecializedMapping.h"
+
+#include "../../core/composition/FlagPortComposer.h"
+#include "../../core/composition/FlagPortMaskBuilder.h"
+#include "../../core/composition/ForegroundComposer.h"
+#include "../../core/composition/HeroInfoSkillIcons.h"
+#include "../../core/composition/InterfaceKeying.h"
+#include "../../core/composition/SpellIntComposer.h"
+#include "../../core/imaging/ImageDenoiser.h"
+
+#include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPainter>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <optional>
+#include <stdexcept>
+
+namespace
+{
+QImage toQImage(const HighResMvp::DecodedImage & image)
+{
+	if(image.width == 0 || image.height == 0
+		|| image.pixels.size()
+			!= static_cast<size_t>(image.width) * image.height * 4)
+		return {};
+	return QImage(
+		image.pixels.data(),
+		static_cast<int>(image.width),
+		static_cast<int>(image.height),
+		static_cast<int>(image.width * 4),
+		QImage::Format_RGBA8888
+	).copy();
+}
+
+bool fromQImage(
+	const QImage & image,
+	HighResMvp::DecodedImage & output,
+	std::string & error
+)
+{
+	if(image.isNull())
+	{
+		error = "Specialized mapping produced an empty image.";
+		return false;
+	}
+	const QImage converted = image.convertToFormat(QImage::Format_RGBA8888);
+	if(converted.isNull())
+	{
+		error = "Failed to convert a specialized mapping image to RGBA8.";
+		return false;
+	}
+	output.width = static_cast<uint32_t>(converted.width());
+	output.height = static_cast<uint32_t>(converted.height());
+	output.quantizationBits = 8;
+	output.pixels.resize(
+		static_cast<size_t>(output.width) * output.height * 4
+	);
+	for(uint32_t y = 0; y < output.height; ++y)
+	{
+		std::memcpy(
+			output.pixels.data() + static_cast<size_t>(y) * output.width * 4,
+			converted.constScanLine(static_cast<int>(y)),
+			static_cast<size_t>(output.width) * 4
+		);
+	}
+	return true;
+}
+
+QImage resizeCentered(const QImage & source, const QSize & targetSize)
+{
+	if(source.isNull() || targetSize.isEmpty())
+		return {};
+	if(source.size() == targetSize)
+		return source;
+
+	const double sourceAspect =
+		static_cast<double>(source.width()) / source.height();
+	const double targetAspect =
+		static_cast<double>(targetSize.width()) / targetSize.height();
+	QRect crop = source.rect();
+	if(sourceAspect > targetAspect)
+	{
+		const int width = std::clamp(
+			static_cast<int>(std::lround(source.height() * targetAspect)),
+			1,
+			source.width()
+		);
+		crop.setLeft((source.width() - width) / 2);
+		crop.setWidth(width);
+	}
+	else if(sourceAspect < targetAspect)
+	{
+		const int height = std::clamp(
+			static_cast<int>(std::lround(source.width() / targetAspect)),
+			1,
+			source.height()
+		);
+		crop.setTop((source.height() - height) / 2);
+		crop.setHeight(height);
+	}
+	return source.copy(crop).scaled(
+		targetSize,
+		Qt::IgnoreAspectRatio,
+		Qt::SmoothTransformation
+	);
+}
+
+const HighResMvp::MappingLayer & requireLayer(
+	const std::vector<HighResMvp::MappingLayer> & layers,
+	const std::string & role
+)
+{
+	const auto layer = std::find_if(
+		layers.begin(),
+		layers.end(),
+		[&role](const HighResMvp::MappingLayer & candidate)
+		{
+			return candidate.role == role;
+		}
+	);
+	if(layer == layers.end())
+		throw std::invalid_argument("Unknown mapping layer '" + role + "'.");
+	return *layer;
+}
+
+const HighResMvp::ManifestMappingOperation * findOperation(
+	const HighResMvp::ManifestMapping & mapping,
+	const std::string & type
+)
+{
+	const auto operation = std::find_if(
+		mapping.operations.begin(),
+		mapping.operations.end(),
+		[&type](const HighResMvp::ManifestMappingOperation & candidate)
+		{
+			return candidate.type == type;
+		}
+	);
+	return operation == mapping.operations.end() ? nullptr : &*operation;
+}
+
+QJsonObject metadata(const std::string & json)
+{
+	const QJsonDocument document = QJsonDocument::fromJson(
+		QByteArray::fromStdString(json)
+	);
+	return document.isObject() ? document.object() : QJsonObject{};
+}
+
+bool upscaleX4(
+	const HighResMvp::DecodedImage & source,
+	const HighResMvp::SpecializedMappingContext & context,
+	HighResMvp::DecodedImage & output,
+	std::string & error
+)
+{
+	if(source.width == 0 || source.height == 0
+		|| source.pixels.size()
+			!= static_cast<size_t>(source.width) * source.height * 4)
+	{
+		error = "Specialized mapping source is not a valid RGBA8 image.";
+		return false;
+	}
+	if(!context.upscaleX4 || !context.upscaleX4(source, output, error))
+	{
+		if(error.empty())
+			error = "Specialized mapping requires an upscaler.";
+		return false;
+	}
+	if(output.width != source.width * 4
+		|| output.height != source.height * 4
+		|| output.pixels.size()
+			!= static_cast<size_t>(output.width) * output.height * 4)
+	{
+		error = "Specialized mapping upscaler did not return a valid X4 image.";
+		return false;
+	}
+	return true;
+}
+
+bool finalizeAtScale(
+	const QImage & image,
+	const QSize & targetSize,
+	const HighResMvp::SpecializedMappingContext & context,
+	HighResMvp::DecodedImage & output,
+	std::string & error
+)
+{
+	if(image.isNull() || targetSize.isEmpty() || context.outputScale <= 0)
+	{
+		error = "Invalid specialized mapping output geometry.";
+		return false;
+	}
+
+	const QImage denoised = ImageDenoiser::denoise(
+		image.convertToFormat(QImage::Format_RGBA8888)
+	);
+	const QSize outputSize(
+		targetSize.width() * context.outputScale,
+		targetSize.height() * context.outputScale
+	);
+	const QImage resized = resizeCentered(denoised, outputSize);
+	return fromQImage(resized, output, error);
+}
+
+bool processUpscaleCropFit(
+	const HighResMvp::ManifestMapping & mapping,
+	const std::vector<HighResMvp::MappingLayer> & layers,
+	const HighResMvp::SpecializedMappingContext & context,
+	HighResMvp::DecodedImage & output,
+	std::string & error
+)
+{
+	const HighResMvp::MappingLayer & source = requireLayer(layers, "base");
+	HighResMvp::DecodedImage upscaled;
+	if(!upscaleX4(source.image, context, upscaled, error))
+		return false;
+	if(!mapping.target.canvas)
+	{
+		error = "Upscale/crop mappings require a target canvas.";
+		return false;
+	}
+	return finalizeAtScale(
+		toQImage(upscaled),
+		QSize(
+			static_cast<int>(mapping.target.canvas->width),
+			static_cast<int>(mapping.target.canvas->height)
+		),
+		context,
+		output,
+		error
+	);
+}
+
+HighResForegroundComposer::Rule foregroundRule(
+	const HighResMvp::ManifestMapping & mapping
+)
+{
+	const std::string ruleName =
+		metadata(mapping.metadataJson)
+			.value(QStringLiteral("rule"))
+			.toString()
+			.toStdString();
+	HighResForegroundComposer::Rule rule;
+	if(ruleName == "imrl")
+	{
+		rule.transparent = true;
+		rule.sourceUpscaleFactor = 4;
+		rule.maskDilation = 2;
+		rule.transparentCutout.frameThresholds = {
+			10.0, 8.0, 10.0, 20.0, 20.0, 20.0, 20.0,
+		};
+		rule.transparentCutout.exteriorBackgroundThresholds = {
+			0.0, 20.0, 20.0, 0.0, 0.0, 0.0, 0.0,
+		};
+		rule.transparentCutout.trimUpperRightFrames = {1, 2};
+		return rule;
+	}
+
+	rule.sourceUpscaleFactor = 4;
+	rule.maskCloseRadius = 6;
+	rule.maskDilation = 1;
+	rule.maximumHolePixels = 64;
+	rule.completeCompactComponents = true;
+	rule.compactComponentDilation = 2;
+	rule.projectionCutout = true;
+	const auto * contour = findOperation(mapping, "contour");
+	if(contour != nullptr)
+	{
+		rule.manualBoundary = HighResForegroundComposer::CutoutBoundary{};
+		rule.manualBoundary->sourceSize = QSize(
+			contour->sourceWidth,
+			contour->sourceHeight
+		);
+		for(const HighResMvp::ManifestMappingContour & sourcePath :
+			contour->contours)
+		{
+			HighResForegroundComposer::CutoutBoundaryPath path;
+			path.include = sourcePath.include;
+			for(const HighResMvp::ManifestMappingContourPoint & sourcePoint :
+				sourcePath.points)
+			{
+				path.points.push_back({sourcePoint.x, sourcePoint.y});
+			}
+			if(path.points.size() >= 3)
+				rule.manualBoundary->paths.push_back(std::move(path));
+		}
+	}
+	return rule;
+}
+
+bool processForeground(
+	const HighResMvp::ManifestMapping & mapping,
+	const std::vector<HighResMvp::MappingLayer> & layers,
+	const HighResMvp::SpecializedMappingContext & context,
+	HighResMvp::DecodedImage & output,
+	std::string & error
+)
+{
+	const HighResMvp::MappingLayer & source = requireLayer(layers, "foreground");
+	const HighResMvp::MappingLayer & guide = requireLayer(layers, "background");
+	HighResMvp::DecodedImage upscaled;
+	if(!upscaleX4(source.image, context, upscaled, error))
+		return false;
+	const QImage composed = HighResForegroundComposer::compose(
+		toQImage(upscaled),
+		toQImage(guide.image),
+		foregroundRule(mapping),
+		mapping.target.frameIndex.value_or(0),
+		4
+	);
+	QImage fallback;
+	if(composed.isNull())
+	{
+		HighResMvp::DecodedImage upscaledGuide;
+		if(!upscaleX4(guide.image, context, upscaledGuide, error))
+			return false;
+		fallback = toQImage(upscaledGuide);
+	}
+	return finalizeAtScale(
+		composed.isNull() ? fallback : composed,
+		QSize(
+			static_cast<int>(guide.image.width),
+			static_cast<int>(guide.image.height)
+		),
+		context,
+		output,
+		error
+	);
+}
+
+QImage buildModalBackground(
+	const std::vector<std::pair<QImage, QImage>> & frames
+)
+{
+	if(frames.empty())
+		return {};
+	const QSize size = frames.front().first.size();
+	if(size.isEmpty()
+		|| std::any_of(
+			frames.begin(),
+			frames.end(),
+			[&size](const auto & frame)
+			{
+				return frame.first.size() != size || frame.second.isNull();
+			}
+		))
+		return {};
+
+	std::vector<QImage> masks;
+	masks.reserve(frames.size());
+	for(const auto & [source, guide] : frames)
+	{
+		masks.push_back(InterfaceKeying::buildGuideAlphaMask(source, guide));
+		if(masks.back().isNull())
+			return {};
+	}
+
+	constexpr int colorBits = 4;
+	constexpr int colorLevels = 1 << colorBits;
+	constexpr int colorBins = colorLevels * colorLevels * colorLevels;
+	constexpr int channelShift = 8 - colorBits;
+	constexpr int minimumMatchingFrames = 2;
+	QImage result(size, QImage::Format_RGBA8888);
+	result.fill(Qt::transparent);
+	for(int y = 0; y < size.height(); ++y)
+	{
+		uchar * output = result.scanLine(y);
+		for(int x = 0; x < size.width(); ++x)
+		{
+			std::array<quint16, colorBins> counts{};
+			for(size_t index = 0; index < frames.size(); ++index)
+			{
+				if(masks[index].constScanLine(y)[x * 4 + 3] != 0)
+					continue;
+				const uchar * row = frames[index].first.constScanLine(y);
+				const int bin =
+					((row[x * 4] >> channelShift) * colorLevels
+						+ (row[x * 4 + 1] >> channelShift))
+						* colorLevels
+					+ (row[x * 4 + 2] >> channelShift);
+				++counts[bin];
+			}
+			const auto modal = std::max_element(counts.begin(), counts.end());
+			if(*modal < minimumMatchingFrames)
+				continue;
+			const int modalBin = static_cast<int>(
+				std::distance(counts.begin(), modal)
+			);
+			std::array<std::vector<uchar>, 3> values;
+			for(size_t index = 0; index < frames.size(); ++index)
+			{
+				if(masks[index].constScanLine(y)[x * 4 + 3] != 0)
+					continue;
+				const uchar * row = frames[index].first.constScanLine(y);
+				const int bin =
+					((row[x * 4] >> channelShift) * colorLevels
+						+ (row[x * 4 + 1] >> channelShift))
+						* colorLevels
+					+ (row[x * 4 + 2] >> channelShift);
+				if(bin != modalBin)
+					continue;
+				for(int channel = 0; channel < 3; ++channel)
+					values[channel].push_back(row[x * 4 + channel]);
+			}
+			if(values[0].empty())
+				continue;
+			for(int channel = 0; channel < 3; ++channel)
+			{
+				std::vector<uchar> & channelValues = values[channel];
+				const size_t middle = channelValues.size() / 2;
+				std::nth_element(
+					channelValues.begin(),
+					channelValues.begin() + middle,
+					channelValues.end()
+				);
+				if(channelValues.size() % 2 == 0)
+				{
+					const uchar upper = channelValues[middle];
+					const uchar lower = *std::max_element(
+						channelValues.begin(),
+						channelValues.begin() + middle
+					);
+					output[x * 4 + channel] =
+						static_cast<uchar>((lower + upper) / 2);
+				}
+				else
+					output[x * 4 + channel] = channelValues[middle];
+			}
+			output[x * 4 + 3] = 255;
+		}
+	}
+	return result;
+}
+
+bool processCreatureSmall(
+	const HighResMvp::ManifestMapping & mapping,
+	const std::vector<HighResMvp::MappingLayer> & layers,
+	const HighResMvp::SpecializedMappingContext & context,
+	HighResMvp::DecodedImage & output,
+	std::string & error
+)
+{
+	const HighResMvp::MappingLayer & source = requireLayer(layers, "source");
+	const HighResMvp::MappingLayer & guide = requireLayer(layers, "guide");
+	const QImage sourceImage = toQImage(source.image);
+	const QImage guideImage = toQImage(guide.image);
+
+	const HighResMvp::SpecializedAnimation * sourceAnimation = nullptr;
+	const HighResMvp::SpecializedAnimation * guideAnimation = nullptr;
+	if(!context.loadAnimation
+		|| !context.loadAnimation("source", sourceAnimation, error)
+		|| !context.loadAnimation("guide", guideAnimation, error)
+		|| sourceAnimation == nullptr
+		|| guideAnimation == nullptr)
+		return false;
+
+	const QJsonObject data = metadata(context.metadataJson);
+	const QJsonObject factions = data.value(QStringLiteral("factions")).toObject();
+	const QString targetFrameKey = QString::number(mapping.target.frameIndex.value_or(0));
+	const QJsonValue factionValue = factions.value(targetFrameKey);
+	QImage factionBackground;
+	if(factionValue.isDouble())
+	{
+		const int faction = factionValue.toInt();
+		std::vector<std::pair<QImage, QImage>> factionFrames;
+		for(const auto & [frame, sourceLayer] : *sourceAnimation)
+		{
+			if(frame.first != 0)
+				continue;
+			const QJsonValue candidate = factions.value(QString::number(frame.second));
+			if(!candidate.isDouble() || candidate.toInt() != faction)
+				continue;
+			const auto guideLayer = guideAnimation->find(frame);
+			if(guideLayer == guideAnimation->end())
+				continue;
+			factionFrames.emplace_back(
+				toQImage(sourceLayer.image),
+				toQImage(guideLayer->second.image)
+			);
+		}
+		factionBackground = buildModalBackground(factionFrames);
+	}
+
+	const auto cutout = InterfaceKeying::buildGuideCutout(
+		sourceImage,
+		guideImage,
+		factionBackground
+	);
+	QImage selected = guideImage;
+	if(cutout)
+	{
+		const int deviation = InterfaceKeying::opaqueBoundaryDeviation(
+			cutout->mask,
+			guideImage
+		);
+		const int maximumDeviation = std::max(
+			4,
+			std::min(sourceImage.width(), sourceImage.height()) / 3
+		);
+		if(deviation <= maximumDeviation)
+		{
+			selected = cutout->alignedSource;
+			const QImage mask = cutout->mask.convertToFormat(
+				QImage::Format_RGBA8888
+			);
+			selected = selected.convertToFormat(QImage::Format_RGBA8888);
+			for(int y = 0; y < selected.height(); ++y)
+			{
+				uchar * row = selected.scanLine(y);
+				const uchar * maskRow = mask.constScanLine(y);
+				for(int x = 0; x < selected.width(); ++x)
+					row[x * 4 + 3] = maskRow[x * 4 + 3];
+			}
+		}
+	}
+
+	HighResMvp::DecodedImage native;
+	HighResMvp::DecodedImage upscaled;
+	if(!fromQImage(selected, native, error)
+		|| !upscaleX4(native, context, upscaled, error))
+		return false;
+	return finalizeAtScale(
+		toQImage(upscaled),
+		guideImage.size(),
+		context,
+		output,
+		error
+	);
+}
+
+std::vector<QImage> orderedFrames(
+	const HighResMvp::SpecializedAnimation & animation
+)
+{
+	std::vector<QImage> frames;
+	for(const auto & [frame, layer] : animation)
+	{
+		(void)frame;
+		frames.push_back(toQImage(layer.image));
+	}
+	return frames;
+}
+
+bool processSpellInt(
+	const HighResMvp::ManifestMapping & mapping,
+	const std::vector<HighResMvp::MappingLayer> & layers,
+	const HighResMvp::SpecializedMappingContext & context,
+	HighResMvp::DecodedImage & output,
+	std::string & error
+)
+{
+	const HighResMvp::MappingLayer & source = requireLayer(layers, "source");
+	const HighResMvp::MappingLayer & guide = requireLayer(layers, "guide");
+	const HighResMvp::SpecializedAnimation * sourceAnimation = nullptr;
+	const HighResMvp::SpecializedAnimation * guideAnimation = nullptr;
+	if(!context.loadAnimation
+		|| !context.loadAnimation("source", sourceAnimation, error)
+		|| !context.loadAnimation("guide", guideAnimation, error)
+		|| sourceAnimation == nullptr
+		|| guideAnimation == nullptr)
+		return false;
+	const std::vector<QImage> sourceFrames = orderedFrames(*sourceAnimation);
+	const std::vector<QImage> guideFrames = orderedFrames(*guideAnimation);
+	if(sourceFrames.empty() || guideFrames.empty())
+	{
+		error = "SpellInt mapping requires source and guide animation frames.";
+		return false;
+	}
+	const QImage sourceBackground =
+		HighResSpellIntComposer::buildBackgroundTemplate(sourceFrames);
+	const QImage targetBackground =
+		HighResSpellIntComposer::buildBackgroundTemplate(guideFrames);
+	const size_t targetFrame = mapping.target.frameIndex.value_or(0);
+	const std::optional<size_t> sourceFrame =
+		HighResSpellIntComposer::sourceFrameForTarget(
+			targetFrame,
+			sourceFrames.size()
+		);
+	if(!sourceFrame)
+	{
+		const QImage fallback = targetBackground.scaled(
+			targetBackground.size() * 4,
+			Qt::IgnoreAspectRatio,
+			Qt::SmoothTransformation
+		);
+		return finalizeAtScale(
+			fallback,
+			toQImage(guide.image).size(),
+			context,
+			output,
+			error
+		);
+	}
+
+	const QImage preparedSource =
+		HighResSpellIntComposer::prepareSourceForUpscaling(
+			sourceFrames[*sourceFrame],
+			sourceBackground
+		);
+	HighResMvp::DecodedImage prepared;
+	HighResMvp::DecodedImage upscaled;
+	if(!fromQImage(preparedSource, prepared, error)
+		|| !upscaleX4(prepared, context, upscaled, error))
+		return false;
+	const QImage composed = HighResSpellIntComposer::composeAtScale(
+		toQImage(upscaled),
+		sourceFrames[*sourceFrame],
+		toQImage(guide.image),
+		sourceBackground,
+		targetBackground,
+		4
+	);
+	QImage selected = composed;
+	if(composed.isNull())
+	{
+		const QImage guideImage = toQImage(guide.image);
+		selected = guideImage.scaled(
+			guideImage.size() * 4,
+			Qt::IgnoreAspectRatio,
+			Qt::SmoothTransformation
+		);
+	}
+	return finalizeAtScale(
+		selected,
+		toQImage(guide.image).size(),
+		context,
+		output,
+		error
+	);
+}
+
+bool processFlagPort(
+	const HighResMvp::ManifestMapping & mapping,
+	const std::vector<HighResMvp::MappingLayer> & layers,
+	const HighResMvp::SpecializedMappingContext & context,
+	HighResMvp::DecodedImage & output,
+	std::string & error
+)
+{
+	const HighResMvp::MappingLayer & guide = requireLayer(layers, "guide");
+	const HighResMvp::SpecializedAnimation * sourceAnimation = nullptr;
+	if(!context.loadAnimation
+		|| !context.loadAnimation("source", sourceAnimation, error)
+		|| sourceAnimation == nullptr)
+		return false;
+	HighResMvp::SpecializedFrame sourceFrame{0, 0};
+	const auto sourceDefinition = std::find_if(
+		mapping.sources.begin(),
+		mapping.sources.end(),
+		[](const HighResMvp::ManifestMappingSource & source)
+		{
+			return source.role == "source";
+		}
+	);
+	if(sourceDefinition != mapping.sources.end()
+		&& sourceDefinition->groupIndex
+		&& sourceDefinition->frameIndex)
+		sourceFrame = {*sourceDefinition->groupIndex, *sourceDefinition->frameIndex};
+	const auto source = sourceAnimation->find(sourceFrame);
+	if(source == sourceAnimation->end())
+	{
+		error = "FlagPort source frame is unavailable.";
+		return false;
+	}
+	if(source->second.paletteIndices.size()
+		!= static_cast<size_t>(source->second.image.width)
+			* source->second.image.height)
+	{
+		error = "FlagPort source palette indices are missing.";
+		return false;
+	}
+	const QImage sourceImage = toQImage(source->second.image);
+	const QImage guideImage = toQImage(guide.image);
+	const QImage removalMask = HighResFlagPortMaskBuilder::build(
+		sourceImage,
+		source->second.paletteIndices,
+		static_cast<int>(source->second.image.width),
+		static_cast<int>(source->second.image.height),
+		0,
+		0,
+		static_cast<int>(mapping.target.frameIndex.value_or(0))
+	);
+	const auto composition = HighResFlagPortComposer::composeForUpscaling(
+		sourceImage,
+		guideImage,
+		removalMask
+	);
+	QImage x4Source;
+	if(composition.image.isNull())
+	{
+		HighResMvp::DecodedImage upscaledGuide;
+		if(!upscaleX4(guide.image, context, upscaledGuide, error))
+			return false;
+		x4Source = toQImage(upscaledGuide);
+	}
+	else
+	{
+		HighResMvp::DecodedImage native;
+		HighResMvp::DecodedImage upscaled;
+		if(!fromQImage(composition.image, native, error)
+			|| !upscaleX4(native, context, upscaled, error))
+			return false;
+		x4Source = toQImage(upscaled);
+	}
+	const QImage x4 = resizeCentered(
+		x4Source,
+		guideImage.size() * 4
+	);
+	const QImage mask = HighResFlagPortComposer::buildOutputMask(
+		guideImage,
+		x4.size()
+	);
+	QImage masked = x4.convertToFormat(QImage::Format_RGBA8888);
+	const QImage rgbaMask = mask.convertToFormat(QImage::Format_RGBA8888);
+	for(int y = 0; y < masked.height(); ++y)
+	{
+		uchar * row = masked.scanLine(y);
+		const uchar * maskRow = rgbaMask.constScanLine(y);
+		for(int x = 0; x < masked.width(); ++x)
+			row[x * 4 + 3] = maskRow[x * 4 + 3];
+	}
+	return finalizeAtScale(
+		masked,
+		guideImage.size(),
+		context,
+		output,
+		error
+	);
+}
+
+bool processHeroInfo(
+	const std::vector<HighResMvp::MappingLayer> & layers,
+	const HighResMvp::SpecializedMappingContext & context,
+	HighResMvp::DecodedImage & output,
+	std::string & error
+)
+{
+	const auto scaledLayer = [
+		&context,
+		&error
+	](const HighResMvp::MappingLayer & layer, QImage & result)
+	{
+		HighResMvp::DecodedImage upscaled;
+		if(!upscaleX4(layer.image, context, upscaled, error))
+			return false;
+		const QSize size(
+			static_cast<int>(layer.image.width) * context.outputScale,
+			static_cast<int>(layer.image.height) * context.outputScale
+		);
+		result = resizeCentered(toQImage(upscaled), size);
+		return !result.isNull();
+	};
+
+	QImage target;
+	if(!scaledLayer(requireLayer(layers, "base"), target))
+		return false;
+	std::vector<QImage> sourceFrames;
+	for(const std::string & role : {"ps0", "ps1", "ps2", "ps3", "ps4", "ps5"})
+	{
+		QImage frame;
+		if(!scaledLayer(requireLayer(layers, role), frame))
+			return false;
+		sourceFrames.push_back(std::move(frame));
+	}
+	QImage result;
+	if(!HeroInfoSkillIcons::replaceIconsAtScale(
+		target,
+		sourceFrames,
+		context.outputScale,
+		result
+	))
+	{
+		return finalizeAtScale(
+			target,
+			QSize(
+				static_cast<int>(requireLayer(layers, "base").image.width),
+				static_cast<int>(requireLayer(layers, "base").image.height)
+			),
+			context,
+			output,
+			error
+		);
+	}
+	return finalizeAtScale(
+		result,
+		QSize(
+			static_cast<int>(requireLayer(layers, "base").image.width),
+			static_cast<int>(requireLayer(layers, "base").image.height)
+		),
+		context,
+		output,
+		error
+	);
+}
+
+bool processMenuKeying(
+	const HighResMvp::ManifestMapping & mapping,
+	const std::vector<HighResMvp::MappingLayer> & layers,
+	const HighResMvp::SpecializedMappingContext & context,
+	HighResMvp::DecodedImage & output,
+	std::string & error
+)
+{
+	const HighResMvp::MappingLayer & source = requireLayer(layers, "base");
+	const HighResMvp::MappingLayer & background = requireLayer(layers, "background");
+	const auto * operation = findOperation(mapping, "menu-keying");
+	if(operation == nullptr)
+	{
+		error = "Menu keying requires a menu-keying operation.";
+		return false;
+	}
+	const QImage sourceImage = toQImage(source.image);
+	const QImage backgroundImage = toQImage(background.image);
+	int left = operation->x;
+	int top = operation->y;
+	if(operation->horizontal)
+		left -= sourceImage.width() / 2;
+	if(operation->vertical)
+		top -= sourceImage.height() / 2;
+	const QRect crop(QPoint(left, top), sourceImage.size());
+	QImage keyed = sourceImage.convertToFormat(QImage::Format_RGBA8888);
+	if(QRect(QPoint(), backgroundImage.size()).contains(crop))
+	{
+		const QImage backgroundCrop =
+			backgroundImage.copy(crop).convertToFormat(QImage::Format_RGBA8888);
+		const QImage mask = InterfaceKeying::buildAlphaMask(
+			sourceImage,
+			backgroundCrop
+		);
+		if(!mask.isNull())
+		{
+			const QImage rgbaMask = mask.convertToFormat(
+				QImage::Format_RGBA8888
+			);
+			for(int y = 0; y < keyed.height(); ++y)
+			{
+				uchar * row = keyed.scanLine(y);
+				const uchar * maskRow = rgbaMask.constScanLine(y);
+				for(int x = 0; x < keyed.width(); ++x)
+					row[x * 4 + 3] = maskRow[x * 4 + 3];
+			}
+		}
+	}
+	HighResMvp::DecodedImage native;
+	HighResMvp::DecodedImage upscaled;
+	if(!fromQImage(keyed, native, error)
+		|| !upscaleX4(native, context, upscaled, error))
+		return false;
+	return finalizeAtScale(
+		toQImage(upscaled),
+		sourceImage.size(),
+		context,
+		output,
+		error
+	);
+}
+
+bool processCropUpscaled(
+	const HighResMvp::ManifestMapping & mapping,
+	const std::vector<HighResMvp::MappingLayer> & layers,
+	const HighResMvp::SpecializedMappingContext & context,
+	HighResMvp::DecodedImage & output,
+	std::string & error
+)
+{
+	const HighResMvp::MappingLayer & source = requireLayer(layers, "base");
+	const auto * operation = findOperation(mapping, "crop-upscaled");
+	if(operation == nullptr || operation->width <= 0 || operation->height <= 0)
+	{
+		error = "Crop-after-upscale requires crop coordinates.";
+		return false;
+	}
+	HighResMvp::DecodedImage upscaled;
+	if(!upscaleX4(source.image, context, upscaled, error))
+		return false;
+	const QImage x4 = toQImage(upscaled);
+	const QRect crop(
+		operation->x * 4,
+		operation->y * 4,
+		operation->width * 4,
+		operation->height * 4
+	);
+	if(!x4.rect().contains(crop))
+	{
+		error = "Crop-after-upscale rectangle is outside the image.";
+		return false;
+	}
+	return finalizeAtScale(
+		x4.copy(crop),
+		QSize(operation->width, operation->height),
+		context,
+		output,
+		error
+	);
+}
+}
+
+namespace HighResMvp
+{
+bool isSpecializedMappingAlgorithm(const std::string & algorithm)
+{
+	return algorithm == "special.upscale-crop-fit"
+		|| algorithm == "special.foreground"
+		|| algorithm == "special.creature-small"
+		|| algorithm == "special.spellint"
+		|| algorithm == "special.flagport"
+		|| algorithm == "special.hero-info-icons"
+		|| algorithm == "special.menu-keying"
+		|| algorithm == "special.crop-upscaled";
+}
+
+bool processSpecializedMapping(
+	const ManifestMapping & mapping,
+	std::vector<MappingLayer> layers,
+	const SpecializedMappingContext & context,
+	DecodedImage & output,
+	std::string & error
+)
+{
+	try
+	{
+		if(mapping.processing.algorithm == "special.upscale-crop-fit")
+			return processUpscaleCropFit(mapping, layers, context, output, error);
+		if(mapping.processing.algorithm == "special.foreground")
+			return processForeground(mapping, layers, context, output, error);
+		if(mapping.processing.algorithm == "special.creature-small")
+			return processCreatureSmall(mapping, layers, context, output, error);
+		if(mapping.processing.algorithm == "special.spellint")
+			return processSpellInt(mapping, layers, context, output, error);
+		if(mapping.processing.algorithm == "special.flagport")
+			return processFlagPort(mapping, layers, context, output, error);
+		if(mapping.processing.algorithm == "special.hero-info-icons")
+			return processHeroInfo(layers, context, output, error);
+		if(mapping.processing.algorithm == "special.menu-keying")
+			return processMenuKeying(mapping, layers, context, output, error);
+		if(mapping.processing.algorithm == "special.crop-upscaled")
+			return processCropUpscaled(mapping, layers, context, output, error);
+		error = "Unknown specialized mapping algorithm '"
+			+ mapping.processing.algorithm + "'.";
+		return false;
+	}
+	catch(const std::exception & exception)
+	{
+		error = exception.what();
+		return false;
+	}
+}
+}

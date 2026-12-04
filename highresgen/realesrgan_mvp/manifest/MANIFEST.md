@@ -333,8 +333,7 @@ previously generated content remains available.
 
 `workDirectory` is only used for non-HotA pack staging. Archive inputs are read
 directly in memory, and generated-image caches live in memory for the current
-job. Stages that invoke external tools create and clean their own private
-temporary files when required.
+job. Intermediate images are not written to disk.
 
 An explicit input `output` takes precedence over automatic path mapping.
 Only PNG output is implemented in this MVP.
@@ -354,14 +353,6 @@ Only PNG output is implemented in this MVP.
     "model": "realesrgan-x4plus",
     "gpuDevice": 0
   },
-  "diffbir": {
-    "directory": "tools/DiffBIR",
-    "python": "tools/diffbir-env/Scripts/python.exe",
-    "steps": 10,
-    "device": "cuda",
-    "precision": "fp32",
-    "cfgScale": 4
-  },
   "quantization": {
     "mode": "source",
     "bits": 8
@@ -377,20 +368,38 @@ Only PNG output is implemented in this MVP.
 Algorithms:
 
 - `realesrgan` is implemented for `pipeline.upscale`.
-- `diffbir` and `diffbir-10-step` are aliases for the implemented 10-step
-  `pipeline.reconstruct` mode. Use `upscale: "none"` when DiffBIR performs the
-  complete reconstruction.
-- `diffbir-stable` and `xbrz` are recognized but rejected by default at runtime.
-- Category `algorithm` accepts `realesrgan`, `diffbir-10-step`, and `skip`.
+- `none` skips inference and still runs denoise and output scaling.
+- Category `algorithm` accepts `realesrgan` and `skip`.
   Every file in the category uses the same algorithm.
+- xBRZ is not a manifest algorithm because VCMI uses it as a built-in fallback.
+
+Specialized mapping algorithms:
+
+- `special.upscale-crop-fit`: upscale source artwork at X4, then crop/fit it to
+  the native target canvas. Used by `SECSK82 -> SECSK32/SECSKILL` and
+  `PSKILL -> PSKIL32/PSKIL42`.
+- `special.foreground`: compose an X4 source through an existing guide
+  silhouette. Used by `ILCK82 -> ILCK*` and `IMRL82 -> IMRL*`.
+- `special.creature-small`: rebuild faction backgrounds and apply the guide
+  cutout/rejection rule for `TWCRPORT -> CPRSMALL`.
+- `special.spellint`: apply the `SPELLSCR` frame offset, background extraction,
+  X4 inference, deterministic target scaling, and composition for `SPELLINT`.
+- `special.flagport`: remove the source flag, compose the dwelling with the
+  guide, run X4 inference, and restore the guide alpha mask.
+- `special.hero-info-icons`: recompose the five primary-skill icon regions in
+  `ADSTATHR` from six high-resolution `PSKILL` frames.
+- `special.menu-keying`: key a `config/mainmenu.json` placement against the
+  configured menu background before X4 inference.
+- `special.crop-upscaled`: upscale a shared source at X4 and crop the target
+  rectangle. Used for the shared `GAMSELBK -> MAINMENU` background.
+
+Specialized mappings require the Qt-enabled runtime. The standalone non-Qt
+build reports a clear error instead of silently falling back to generic
+processing.
 
 Real-ESRGAN generation always runs at X4. Smaller output scales are produced by the downscale stage and reuse the X4 cache.
-
-DiffBIR reads `directory` as the checkout containing `inference.py`. `python`
-is optional when a virtual environment can be discovered. `VCMI_DIFFBIR_DIR`
-and `VCMI_DIFFBIR_PYTHON` override automatic discovery. Without an explicit
-directory, developer builds also search executable ancestors for
-`tools/DiffBIR` and `out/diffbir-src2`.
+Every processed image passes through alpha-aware bilateral denoise before
+downscaling, including when `upscale` is `none`.
 
 Quantization modes:
 

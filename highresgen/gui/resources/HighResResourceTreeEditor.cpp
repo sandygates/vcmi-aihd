@@ -56,11 +56,8 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 		{
 			algorithmGroup = new QActionGroup(&menu);
 			algorithmGroup->setExclusive(true);
-			const std::array<HDAlgorithm, 4> algorithms = {
-				HDAlgorithm::XBRZ,
+			const std::array<HDAlgorithm, 1> algorithms = {
 				HDAlgorithm::REALESRGAN,
-				HDAlgorithm::DIFFBIR,
-				HDAlgorithm::DIFFBIR_STABLE,
 			};
 			for(HDAlgorithm algorithm : algorithms)
 			{

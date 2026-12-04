@@ -45,15 +45,12 @@ enum class ArchiveFormat
 enum class UpscaleMethod
 {
 	REALESRGAN,
-	XBRZ,
 	NONE,
 };
 
 enum class ReconstructMethod
 {
 	NONE,
-	DIFFBIR,
-	DIFFBIR_STABLE,
 };
 
 enum class DownscaleMethod
@@ -65,8 +62,6 @@ enum class CategoryAlgorithm
 {
 	INHERIT,
 	REALESRGAN,
-	DIFFBIR,
-	XBRZ,
 	SKIP,
 };
 
@@ -126,16 +121,6 @@ struct ManifestRealEsrgan
 	int gpuDevice = -1;
 };
 
-struct ManifestDiffbir
-{
-	std::string directory;
-	std::string python;
-	int steps = 10;
-	std::string device = "cuda";
-	std::string precision = "fp32";
-	double cfgScale = 4.0;
-};
-
 struct ManifestQuantization
 {
 	QuantizationMode mode = QuantizationMode::SOURCE;
@@ -153,7 +138,6 @@ struct ManifestGeneration
 	std::vector<int> scales;
 	ManifestPipeline pipeline;
 	ManifestRealEsrgan realesrgan;
-	ManifestDiffbir diffbir;
 	ManifestQuantization quantization;
 	ManifestAnimations animations;
 	UnsupportedPolicy unsupportedPolicy = UnsupportedPolicy::REJECT;

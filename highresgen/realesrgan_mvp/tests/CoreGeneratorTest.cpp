@@ -507,7 +507,7 @@ void testPngRoundTrip(const std::filesystem::path & directory)
 		255, 0, 0, 255,
 		0, 255, 0, 255,
 		0, 0, 255, 255,
-		255, 255, 0, 255,
+		255, 255, 0, 0,
 	};
 	const std::filesystem::path path = directory / "roundtrip.png";
 	std::string error;
@@ -518,6 +518,10 @@ void testPngRoundTrip(const std::filesystem::path & directory)
 	CHECK(decoded.width == 2);
 	CHECK(decoded.height == 2);
 	CHECK(decoded.pixels.size() == pixels.size());
+	CHECK(decoded.pixels[12] == 0);
+	CHECK(decoded.pixels[13] == 0);
+	CHECK(decoded.pixels[14] == 0);
+	CHECK(decoded.pixels[15] == 0);
 }
 
 void testHashing()
@@ -621,6 +625,64 @@ void testRealEsrganMemoryCacheReuse()
 	CHECK(first);
 	CHECK(second);
 	CHECK(backend->calls == 1);
+}
+
+void testBilateralDenoise()
+{
+	auto sourceOwner = std::make_shared<std::vector<unsigned char>>();
+	for(size_t pixel = 0; pixel < 9; ++pixel)
+	{
+		const unsigned char intensity =
+			pixel == 4 ? 128 : static_cast<unsigned char>(120);
+		sourceOwner->insert(
+			sourceOwner->end(),
+			{intensity, intensity, intensity, 128}
+		);
+	}
+	(*sourceOwner)[0] = 200;
+	(*sourceOwner)[1] = 10;
+	(*sourceOwner)[2] = 30;
+	(*sourceOwner)[3] = 0;
+
+	auto source = std::make_shared<HighResPipeline::ImageBuffer>();
+	source->extent = HighResPipeline::Extent{3, 3};
+	source->stride = 3 * 4;
+	source->format = HighResPipeline::PixelFormat::RGBA8;
+	source->pixels = std::shared_ptr<const void>(
+		sourceOwner,
+		sourceOwner->data()
+	);
+
+	HighResPipeline::AssetPayload payload;
+	payload.id = "denoise";
+	HighResPipeline::FrameData frame;
+	frame.image = source;
+	frame.sourceExtent = HighResPipeline::Extent{3, 3};
+	frame.currentExtent = frame.sourceExtent;
+	payload.frames.push_back(std::move(frame));
+
+	HighResPipeline::CancellationToken cancellation;
+	HighResPipeline::NullProgressSink progress;
+	HighResPipeline::StageContext context{cancellation, progress};
+	HighResMvp::DenoiseStage stage;
+	const auto result = stage.submit(std::move(payload), context).get();
+	CHECK(result);
+	CHECK(result.value().frames.size() == 1);
+
+	const HighResPipeline::ImageBuffer & output =
+		*result.value().frames.front().image;
+	CHECK(output.extent.width == 3);
+	CHECK(output.extent.height == 3);
+	const auto * pixels =
+		static_cast<const unsigned char *>(output.pixels.get());
+	const size_t center = 4 * 4;
+	CHECK(pixels[center + 0] < 128);
+	CHECK(pixels[center + 0] >= 120);
+	CHECK(pixels[center + 3] == 128);
+	CHECK(pixels[0] == 0);
+	CHECK(pixels[1] == 0);
+	CHECK(pixels[2] == 0);
+	CHECK(pixels[3] == 0);
 }
 
 void testDefDecode(const std::filesystem::path & directory)
@@ -779,69 +841,6 @@ void testManifestParsing(const std::filesystem::path & directory)
 	CHECK(decoded.generation.scales == std::vector<int>{4});
 	CHECK(decoded.output.format == HighResMvp::OutputFormat::PNG);
 
-	const std::string diffBirJson = R"({
-		"manifestVersion": 1,
-		"requiredCapabilities": ["realesrgan", "diffbir", "png"],
-		"categories": [
-			{
-				"id": "realesrgan-files",
-				"algorithm": "realesrgan",
-				"files": [{"id": "image", "source": {"path": "in/image.png"}}]
-			},
-			{
-				"id": "diffbir-files",
-				"algorithm": "diffbir-10-step",
-				"files": [{"id": "portrait", "source": {"path": "in/portrait.png"}}]
-			}
-		],
-		"output": {"directory": "out"},
-		"generation": {
-			"scales": [2],
-			"pipeline": {
-				"upscale": "realesrgan",
-				"reconstruct": "none",
-				"downscale": "area"
-			},
-			"diffbir": {
-				"directory": "tools/diffbir",
-				"python": "tools/diffbir-env/python.exe",
-				"steps": 10,
-				"device": "cuda",
-				"precision": "fp16",
-				"cfgScale": 4.5
-			}
-		}
-	})";
-	const HighResMvp::GenerationJob diffBir =
-		HighResMvp::parseManifest(diffBirJson, manifestPath);
-	CHECK(diffBir.categories.size() == 2);
-	CHECK(
-		diffBir.categories.at(0).algorithm
-		== HighResMvp::CategoryAlgorithm::REALESRGAN
-	);
-	CHECK(
-		diffBir.categories.at(1).algorithm
-		== HighResMvp::CategoryAlgorithm::DIFFBIR
-	);
-	CHECK(diffBir.generation.diffbir.steps == 10);
-	CHECK(diffBir.generation.diffbir.device == "cuda");
-	CHECK(diffBir.generation.diffbir.precision == "fp16");
-	CHECK(diffBir.generation.diffbir.cfgScale == 4.5);
-	const HighResMvp::GenerationJob diffBirRoundTrip =
-		HighResMvp::decodeGenerationJob(
-			HighResMvp::encodeGenerationJob(diffBir),
-			manifestPath
-		);
-	CHECK(diffBirRoundTrip.categories.size() == diffBir.categories.size());
-	CHECK(
-		diffBirRoundTrip.categories.at(1).algorithm
-		== HighResMvp::CategoryAlgorithm::DIFFBIR
-	);
-	CHECK(diffBirRoundTrip.generation.diffbir.directory == "tools/diffbir");
-	CHECK(diffBirRoundTrip.generation.diffbir.python == "tools/diffbir-env/python.exe");
-	CHECK(diffBirRoundTrip.generation.diffbir.steps == 10);
-	CHECK(diffBirRoundTrip.generation.diffbir.cfgScale == 4.5);
-
 	const HighResMvp::GenerationJob legacy = HighResMvp::parseManifest(
 		R"({
 			"manifestVersion": 1,
@@ -973,14 +972,54 @@ void testManifestParsing(const std::filesystem::path & directory)
 		R"({
 			"manifestVersion": 1,
 			"categories": [{
-				"id": "diffbir",
-				"algorithm": "diffbir-10-step",
+				"id": "valid",
 				"files": [{"id": "f", "path": "a.png"}]
 			}],
 			"output": {"directory": "out"},
 			"generation": {
 				"scales": [2],
-				"diffbir": {"device": "not-a-device"}
+				"diffbir": {}
+			}
+		})",
+		manifestPath
+	);
+	expectInvalidManifest(
+		R"({
+			"manifestVersion": 1,
+			"categories": [{
+				"id": "removed-algorithm",
+				"algorithm": "diffbir-10-step",
+				"files": [{"id": "f", "path": "a.png"}]
+			}],
+			"output": {"directory": "out"},
+			"generation": {"scales": [2]}
+		})",
+		manifestPath
+	);
+	expectInvalidManifest(
+		R"({
+			"manifestVersion": 1,
+			"categories": [{
+				"id": "xbrz",
+				"algorithm": "xbrz",
+				"files": [{"id": "f", "path": "a.png"}]
+			}],
+			"output": {"directory": "out"},
+			"generation": {"scales": [2]}
+		})",
+		manifestPath
+	);
+	expectInvalidManifest(
+		R"({
+			"manifestVersion": 1,
+			"categories": [{
+				"id": "valid",
+				"files": [{"id": "f", "path": "a.png"}]
+			}],
+			"output": {"directory": "out"},
+			"generation": {
+				"scales": [2],
+				"pipeline": {"upscale": "xbrz"}
 			}
 		})",
 		manifestPath
@@ -1100,6 +1139,49 @@ void testGenericMappingParsing(const std::filesystem::path & directory)
 	CHECK(
 		HighResMvp::encodeMappings(decoded.mappings).find("\"metadata\"")
 		!= std::string::npos
+	);
+
+	const HighResMvp::GenerationJob specialized = HighResMvp::parseManifest(
+		R"({
+			"manifestVersion": 1,
+			"categories": [{
+				"id": "inputs",
+				"files": [{
+					"id": "source",
+					"source": {"path": "source.png"},
+					"type": "image"
+				}]
+			}],
+			"mappings": [{
+				"id": "special-multi-source",
+				"mode": "replace",
+				"scope": "resource",
+				"sources": [
+					{"category": "inputs", "file": "source", "role": "base"},
+					{"category": "inputs", "file": "source", "role": "background"}
+				],
+				"target": {"resourceId": "DATA/OUT.PNG", "kind": "image"},
+				"operations": [{
+					"type": "menu-keying",
+					"x": 12,
+					"y": 18,
+					"horizontal": true,
+					"vertical": true
+				}],
+				"processing": {"algorithm": "special.menu-keying"}
+			}],
+			"output": {"directory": "out"},
+			"generation": {"scales": [2]}
+		})",
+		directory / "special-multi-source.json"
+	);
+	CHECK(specialized.mappings.size() == 1);
+	CHECK(specialized.mappings.front().sources.size() == 2);
+	CHECK(specialized.mappings.front().operations.size() == 1);
+	CHECK(specialized.mappings.front().operations.front().horizontal);
+	CHECK(
+		specialized.mappings.front().processing.algorithm
+		== "special.menu-keying"
 	);
 
 	expectInvalidManifest(
@@ -1255,10 +1337,62 @@ void testTransparentUpscalePreparation(const std::filesystem::path & directory)
 	CHECK(output.width == 4);
 	CHECK(output.height == 2);
 	const size_t transparentPixel = (1 * output.width + 3) * 4;
-	CHECK(output.pixels[transparentPixel + 0] == 255);
+	CHECK(output.pixels[transparentPixel + 0] == 0);
 	CHECK(output.pixels[transparentPixel + 1] == 0);
 	CHECK(output.pixels[transparentPixel + 2] == 0);
 	CHECK(output.pixels[transparentPixel + 3] == 0);
+}
+
+void testDenoiseWithoutRealEsrgan(const std::filesystem::path & directory)
+{
+	const std::filesystem::path testDirectory = directory / "denoise-without-realesrgan";
+	std::filesystem::create_directories(testDirectory);
+	std::vector<unsigned char> pixels(8 * 8 * 4);
+	for(size_t pixel = 0; pixel < 8 * 8; ++pixel)
+	{
+		pixels[pixel * 4 + 0] = 120;
+		pixels[pixel * 4 + 1] = 120;
+		pixels[pixel * 4 + 2] = 120;
+		pixels[pixel * 4 + 3] = 255;
+	}
+	const size_t center = (4 * 8 + 4) * 4;
+	pixels[center + 0] = 128;
+	pixels[center + 1] = 128;
+	pixels[center + 2] = 128;
+	writeRgbaPng(testDirectory / "source.png", 8, 8, pixels);
+
+	HighResMvp::GenerationJob job;
+	job.baseDirectory = testDirectory;
+	job.output.directory = "output";
+	job.output.resume = false;
+	job.generation.scales = {4};
+	job.generation.pipeline.upscale = HighResMvp::UpscaleMethod::NONE;
+
+	HighResMvp::ManifestCategory category;
+	category.id = "images";
+	HighResMvp::ManifestInput input;
+	input.id = "source";
+	input.source.path = "source.png";
+	input.type = HighResMvp::ManifestInputType::IMAGE;
+	category.files.push_back(std::move(input));
+	job.categories.push_back(std::move(category));
+
+	TestGenerationEvents events;
+	HighResPipeline::CancellationToken cancellation;
+	HighResMvp::LocalGenerationService service;
+	const HighResMvp::GenerationRunSummary result =
+		service.run(job, {}, events, cancellation);
+	CHECK(result.exitCode == 0);
+
+	HighResMvp::DecodedImage output;
+	std::string error;
+	CHECK(HighResMvp::decodeImage(
+		testDirectory / "output/content/DATA4X/GENERIC/source.PNG",
+		output,
+		error
+	));
+	CHECK(output.pixels[center + 0] < 128);
+	CHECK(output.pixels[center + 3] == 255);
 }
 
 void testTypedGenerationService(const std::filesystem::path & directory)
@@ -1875,7 +2009,7 @@ void testWorkerProtocol()
 	CHECK(hello.find("\"type\":\"hello\"") != std::string::npos);
 	CHECK(hello.find("\"protocolVersion\":1") != std::string::npos);
 	CHECK(hello.find("\"manifest\"") != std::string::npos);
-	CHECK(hello.find("\"diffbir\"") != std::string::npos);
+	CHECK(hello.find("\"diffbir\"") == std::string::npos);
 	CHECK(hello.find("\"mapping\"") != std::string::npos);
 	CHECK(hello.find("\"progressEta\"") != std::string::npos);
 	CHECK(hello.find("\"resourceMetrics\"") != std::string::npos);
@@ -2046,9 +2180,12 @@ void testWorkerCsv(
 	const std::filesystem::path & workerExecutable
 )
 {
-	const std::filesystem::path testDirectory = directory / "worker-csv";
+	const std::filesystem::path testDirectory =
+		directory / "Mods" / "worker-csv";
 	std::filesystem::create_directories(testDirectory);
 	const std::filesystem::path sourcePath = testDirectory / "source.png";
+	const std::filesystem::path sourceOriginPath =
+		directory / "Data" / "source.png";
 	writeRgbaPng(
 		sourcePath,
 		2,
@@ -2079,7 +2216,7 @@ void testWorkerCsv(
 	HighResMvp::GenerationInput input;
 	input.id = "source";
 	input.source.path = "source.png";
-	input.source.originPath = sourcePath.generic_string();
+	input.source.originPath = sourceOriginPath.generic_string();
 	input.type = HighResMvp::GenerationInputType::IMAGE;
 	inputCategory.files.push_back(std::move(input));
 	job.categories.push_back(std::move(inputCategory));
@@ -2136,8 +2273,9 @@ void testWorkerCsv(
 		std::istreambuf_iterator<char>()
 	};
 	CHECK(csv.find("source_path") == std::string::npos);
-	CHECK(csv.find("\"source.png\"") != std::string::npos);
-	CHECK(csv.find(sourcePath.generic_string()) == std::string::npos);
+	CHECK(csv.find("\"Data/source.png\"") != std::string::npos);
+	CHECK(csv.find(sourceOriginPath.generic_string()) == std::string::npos);
+	CHECK(csv.find("../../Data/source.png") == std::string::npos);
 	CHECK(csv.find("\"mods/packed/content\"") != std::string::npos);
 	CHECK(csv.find("\"mods/packed/content.zip\"") != std::string::npos);
 	CHECK(
@@ -2350,6 +2488,21 @@ void testZipWriter(const std::filesystem::path & directory)
 	HighResMvp::ZipArchiveEntries storedEntries;
 	CHECK(HighResMvp::readZipArchive(storedPath, storedEntries, extractError));
 	CHECK(storedEntries.at("content/noise.bin") == noise);
+
+	const std::filesystem::path canceledPath = directory / "canceled.zip";
+	size_t cancellationChecks = 0;
+	std::string cancellationError;
+	CHECK(!HighResMvp::writeDeterministicZip(
+		canceledPath,
+		entries,
+		cancellationError,
+		[&cancellationChecks]()
+		{
+			return ++cancellationChecks > 1;
+		}
+	));
+	CHECK(cancellationError.find("cancelled") != std::string::npos);
+	CHECK(!std::filesystem::exists(canceledPath));
 }
 
 void testUtf8Paths()
@@ -2372,10 +2525,12 @@ int main(int argc, char ** argv)
 		testAreaResize();
 		testImageOperations();
 		testTransparentUpscalePreparation(directory);
+		testDenoiseWithoutRealEsrgan(directory);
 		testPngRoundTrip(directory);
 		testHashing();
 		testImageMemoryCache();
 		testRealEsrganMemoryCacheReuse();
+		testBilateralDenoise();
 		testDefDecode(directory);
 		testLodEntry(directory);
 		testRemovedCacheDirectoryField(directory);

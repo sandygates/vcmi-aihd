@@ -124,14 +124,6 @@
       "model": "realesrgan-x4plus",
       "gpuDevice": 0
     },
-    "diffbir": {
-      "directory": "tools/DiffBIR",
-      "python": "tools/diffbir-env/Scripts/python.exe",
-      "steps": 10,
-      "device": "cuda",
-      "precision": "fp32",
-      "cfgScale": 4
-    },
     "quantization": {
       "mode": "source",
       "bits": 8

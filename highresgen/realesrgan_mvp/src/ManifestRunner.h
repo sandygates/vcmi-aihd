@@ -81,15 +81,10 @@ public:
 struct GenerationRunOptions
 {
 	std::filesystem::path modelDirectory;
-	std::filesystem::path diffBirDirectory;
-	std::filesystem::path diffBirPython;
 	std::filesystem::path sessionLogPath;
 	std::filesystem::path sessionCsvPath;
 	std::optional<std::wstring> model;
 	std::optional<int> gpu;
-	std::optional<int> diffBirSteps;
-	std::optional<std::string> diffBirDevice;
-	std::optional<std::string> diffBirPrecision;
 	bool force = false;
 };
 

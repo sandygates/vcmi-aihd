@@ -115,7 +115,10 @@ private:
 	void updateResourceTreeItemLabel(QTreeWidgetItem * item);
 	bool reorderResourceTreeItem(QTreeWidgetItem * source, QTreeWidgetItem * target, bool after);
 	void treeResourcesDropped(QTreeWidgetItem * item, const QStringList & resourceKeys);
-	void updateSelectionFromTreeItem(QTreeWidgetItem * item);
+	void updateSelectionFromTreeItem(
+		QTreeWidgetItem * item,
+		const std::vector<ResourcePath> & resources
+	);
 	void updateCategoryTreeWidth();
 	void updateResourceTableWidths();
 	void updateResourceTableHeaderState();

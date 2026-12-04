@@ -102,16 +102,6 @@ int64_t getInteger(const Value & object, const char * key, int64_t defaultValue,
 	return result;
 }
 
-double getNumber(const Value & object, const char * key, double defaultValue)
-{
-	const Value * value = object.get(key);
-	if(value == nullptr)
-		return defaultValue;
-	if(!value->is_number())
-		fail(key, "expected a number.");
-	return value->dbl();
-}
-
 std::vector<std::string> getStringArray(const Value & object, const char * key)
 {
 	std::vector<std::string> result;
@@ -193,8 +183,6 @@ HighResMvp::UpscaleMethod parseUpscaleMethod(const std::string & value)
 {
 	if(value == "realesrgan")
 		return HighResMvp::UpscaleMethod::REALESRGAN;
-	if(value == "xbrz")
-		return HighResMvp::UpscaleMethod::XBRZ;
 	if(value == "none")
 		return HighResMvp::UpscaleMethod::NONE;
 	fail("generation.pipeline.upscale", "unknown value '" + value + "'.");
@@ -204,10 +192,6 @@ HighResMvp::ReconstructMethod parseReconstructMethod(const std::string & value)
 {
 	if(value == "none")
 		return HighResMvp::ReconstructMethod::NONE;
-	if(value == "diffbir" || value == "diffbir-10-step")
-		return HighResMvp::ReconstructMethod::DIFFBIR;
-	if(value == "diffbir-stable")
-		return HighResMvp::ReconstructMethod::DIFFBIR_STABLE;
 	fail("generation.pipeline.reconstruct", "unknown value '" + value + "'.");
 }
 
@@ -224,10 +208,6 @@ HighResMvp::CategoryAlgorithm parseCategoryAlgorithm(const std::string & value)
 		return HighResMvp::CategoryAlgorithm::INHERIT;
 	if(value == "realesrgan")
 		return HighResMvp::CategoryAlgorithm::REALESRGAN;
-	if(value == "diffbir" || value == "diffbir-10-step")
-		return HighResMvp::CategoryAlgorithm::DIFFBIR;
-	if(value == "xbrz")
-		return HighResMvp::CategoryAlgorithm::XBRZ;
 	if(value == "skip")
 		return HighResMvp::CategoryAlgorithm::SKIP;
 	fail("category.algorithm", "unknown value '" + value + "'.");
@@ -790,7 +770,6 @@ GenerationJob parseManifest(std::string_view json, const std::filesystem::path &
 			"scales",
 			"pipeline",
 			"realesrgan",
-			"diffbir",
 			"quantization",
 			"animations",
 			"unsupportedPolicy",
@@ -833,48 +812,6 @@ GenerationJob parseManifest(std::string_view json, const std::filesystem::path &
 		result.generation.realesrgan.gpuDevice = static_cast<int>(
 			getInteger(*realesrgan, "gpuDevice", -1, -1)
 		);
-	}
-	if(const Value * diffbir = generation->get("diffbir"))
-	{
-		ensureAllowedKeys(
-			requireObject(*diffbir, "generation.diffbir"),
-			{"directory", "python", "steps", "device", "precision", "cfgScale"},
-			"generation.diffbir"
-		);
-		result.generation.diffbir.directory = getString(*diffbir, "directory");
-		result.generation.diffbir.python = getString(*diffbir, "python");
-		result.generation.diffbir.steps = static_cast<int>(
-			getInteger(*diffbir, "steps", 10, 1)
-		);
-		result.generation.diffbir.device =
-			getString(*diffbir, "device").empty()
-			? "cuda"
-			: getString(*diffbir, "device");
-		result.generation.diffbir.precision =
-			getString(*diffbir, "precision").empty()
-			? "fp32"
-			: getString(*diffbir, "precision");
-		result.generation.diffbir.cfgScale = getNumber(*diffbir, "cfgScale", 4.0);
-		if(result.generation.diffbir.device != "cuda"
-			&& result.generation.diffbir.device != "cpu"
-			&& result.generation.diffbir.device != "mps")
-		{
-			fail(
-				"generation.diffbir.device",
-				"device must be cuda, cpu, or mps."
-			);
-		}
-		if(result.generation.diffbir.precision != "fp32"
-			&& result.generation.diffbir.precision != "fp16"
-			&& result.generation.diffbir.precision != "bf16")
-		{
-			fail(
-				"generation.diffbir.precision",
-				"precision must be fp32, fp16, or bf16."
-			);
-		}
-		if(result.generation.diffbir.cfgScale <= 0)
-			fail("generation.diffbir.cfgScale", "value must be greater than zero.");
 	}
 	if(const Value * quantization = generation->get("quantization"))
 	{
@@ -1014,7 +951,6 @@ void validateManifest(const GenerationJob & manifest)
 
 	static const std::set<std::string> capabilities{
 		"realesrgan",
-		"diffbir",
 		"pcx",
 		"def",
 		"alphaMask",
@@ -1118,6 +1054,8 @@ void validateManifest(const GenerationJob & manifest)
 		"mask",
 		"composite",
 		"canvas",
+		"menu-keying",
+		"crop-upscaled",
 	};
 	for(const ManifestMapping & mapping : manifest.mappings)
 	{
@@ -1129,13 +1067,18 @@ void validateManifest(const GenerationJob & manifest)
 				fail("mapping.scope", "unknown value '" + mapping.scope + "'.");
 			if(mapping.sources.empty())
 				fail("mapping.sources", "at least one source is required.");
-			if((mapping.mode == "replace" || mapping.mode == "create")
+			const bool specializedMapping =
+				mapping.processing.algorithm.starts_with("special.");
+			if(!specializedMapping
+				&& (mapping.mode == "replace" || mapping.mode == "create")
 				&& mapping.sources.size() != 1)
 				fail(
 					"mapping.sources",
 					mapping.mode + " requires exactly one source."
 				);
-			if(mapping.mode == "compose" && mapping.sources.size() < 2)
+			if(!specializedMapping
+				&& mapping.mode == "compose"
+				&& mapping.sources.size() < 2)
 				fail("mapping.sources", "compose requires at least two sources.");
 			if(mapping.mode == "create"
 				&& (mapping.scope != "frame"
@@ -1193,7 +1136,8 @@ void validateManifest(const GenerationJob & manifest)
 				if((operation.type == "crop"
 						|| operation.type == "resize"
 						|| operation.type == "fit"
-						|| operation.type == "canvas")
+						|| operation.type == "canvas"
+						|| operation.type == "crop-upscaled")
 					&& (operation.width <= 0 || operation.height <= 0))
 				{
 					fail(
@@ -1201,12 +1145,13 @@ void validateManifest(const GenerationJob & manifest)
 						operation.type + " requires positive width and height."
 					);
 				}
-				if(operation.type == "crop"
+				if((operation.type == "crop"
+						|| operation.type == "crop-upscaled")
 					&& (operation.x < 0 || operation.y < 0))
 				{
 					fail(
 						"mapping.operations",
-						"crop requires non-negative x and y."
+						operation.type + " requires non-negative x and y."
 					);
 				}
 				if(operation.type == "fit"

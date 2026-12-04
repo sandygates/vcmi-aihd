@@ -273,6 +273,11 @@ int wmain(int argc, wchar_t ** argv)
 			"postprocess.identity",
 			[]() { return std::make_shared<IdentityTransformStage>("Postprocess"); }
 		);
+		registry.registerTransform(
+			PipelineSlot::Postprocess,
+			"postprocess.denoise",
+			[]() { return std::make_shared<HighResMvp::DenoiseStage>(); }
+		);
 		registry.registerDownscale(
 			"downscale.finalize",
 			[]() { return std::make_shared<HighResMvp::FinalizeScaleStage>(); }
@@ -292,7 +297,7 @@ int wmain(int argc, wchar_t ** argv)
 			.prepare = "prepare.identity",
 			.upscale = "upscale.realesrgan",
 			.reconstruct = "reconstruct.identity",
-			.postprocess = "postprocess.identity",
+			.postprocess = "postprocess.denoise",
 			.downscale = "downscale.finalize",
 			.encode = "encode.png",
 			.commit = "commit.file",

@@ -20,6 +20,7 @@
 #include "PathUtils.h"
 #include "RealEsrganBackend.h"
 #include "RealEsrganProcess.h"
+#include "SpecializedMapping.h"
 #include "ZipWriter.h"
 
 #include "highresgen/pipeline/PipelineRegistry.h"
@@ -895,7 +896,8 @@ bool mappingTargetIsAnimation(
 
 std::vector<std::filesystem::path> scanDirectory(
 	const std::filesystem::path & directory,
-	bool recursive
+	bool recursive,
+	const CancellationToken & cancellation
 )
 {
 	std::vector<std::filesystem::path> result;
@@ -904,6 +906,8 @@ std::vector<std::filesystem::path> scanDirectory(
 		for(const std::filesystem::directory_entry & entry :
 			std::filesystem::recursive_directory_iterator(directory))
 		{
+			if(cancellation.isCancelled())
+				break;
 			if(entry.is_regular_file())
 				result.push_back(entry.path());
 		}
@@ -913,6 +917,8 @@ std::vector<std::filesystem::path> scanDirectory(
 		for(const std::filesystem::directory_entry & entry :
 			std::filesystem::directory_iterator(directory))
 		{
+			if(cancellation.isCancelled())
+				break;
 			if(entry.is_regular_file())
 				result.push_back(entry.path());
 		}
@@ -963,12 +969,15 @@ bool selected(
 std::vector<ResolvedAsset> discoverAssets(
 	const HighResMvp::Manifest & manifest,
 	const HighResMvp::ManifestCategory & category,
-	std::set<std::string> & seenSources
+	std::set<std::string> & seenSources,
+	const CancellationToken & cancellation
 )
 {
 	std::vector<ResolvedAsset> result;
 	for(const HighResMvp::ManifestInput & input : category.files)
 	{
+		if(cancellation.isCancelled())
+			break;
 		if(input.skip)
 			continue;
 
@@ -1084,8 +1093,11 @@ std::vector<ResolvedAsset> discoverAssets(
 		if(input.type == HighResMvp::ManifestInputType::AUTO)
 			throw std::invalid_argument("Directory inputs require an explicit type.");
 
-		for(const std::filesystem::path & file : scanDirectory(sourcePath, input.recursive))
+		for(const std::filesystem::path & file :
+			scanDirectory(sourcePath, input.recursive, cancellation))
 		{
+			if(cancellation.isCancelled())
+				break;
 			const std::filesystem::path relative =
 				std::filesystem::relative(file, sourcePath).generic_string();
 			const std::string relativeText = relative.generic_string();
@@ -1209,24 +1221,22 @@ bool warnUnsupported(
 	return true;
 }
 
-bool usesDiffBir(const HighResMvp::Manifest & manifest)
-{
-	for(const HighResMvp::ManifestCategory & category : manifest.categories)
-	{
-		if(category.algorithm == CategoryAlgorithm::DIFFBIR)
-			return true;
-		if((category.algorithm == CategoryAlgorithm::INHERIT
-				|| category.algorithm == CategoryAlgorithm::SKIP)
-			&& manifest.generation.pipeline.reconstruct == ReconstructMethod::DIFFBIR)
-		{
-			return true;
-		}
-	}
-	return false;
-}
-
 bool usesRealEsrgan(const HighResMvp::Manifest & manifest)
 {
+	if(std::any_of(
+		manifest.mappings.begin(),
+		manifest.mappings.end(),
+		[](const HighResMvp::ManifestMapping & mapping)
+		{
+			return mapping.enabled
+				&& HighResMvp::isSpecializedMappingAlgorithm(
+					mapping.processing.algorithm
+				);
+		}
+	))
+	{
+		return true;
+	}
 	for(const HighResMvp::ManifestCategory & category : manifest.categories)
 	{
 		if(category.algorithm == CategoryAlgorithm::REALESRGAN)
@@ -1247,106 +1257,23 @@ PipelinePlan makePipelinePlan(
 )
 {
 	UpscaleMethod upscale = manifest.generation.pipeline.upscale;
-	ReconstructMethod reconstruct = manifest.generation.pipeline.reconstruct;
 	if(categoryAlgorithm == CategoryAlgorithm::REALESRGAN)
-	{
 		upscale = UpscaleMethod::REALESRGAN;
-		reconstruct = ReconstructMethod::NONE;
-	}
-	else if(categoryAlgorithm == CategoryAlgorithm::DIFFBIR)
-	{
-		upscale = UpscaleMethod::NONE;
-		reconstruct = ReconstructMethod::DIFFBIR;
-	}
+	const bool realEsrganUpscale = upscale == UpscaleMethod::REALESRGAN;
 
 	return PipelinePlan{
-		.name = categoryAlgorithm == CategoryAlgorithm::DIFFBIR
-			? "diffbir-10-step-manifest"
-			: "realesrgan-manifest",
+		.name = "realesrgan-manifest",
 		.decode = "decode.input",
 		.prepare = "prepare.identity",
-		.upscale = upscale == UpscaleMethod::REALESRGAN
+		.upscale = realEsrganUpscale
 			? "upscale.realesrgan"
 			: "upscale.identity",
-		.reconstruct = reconstruct == ReconstructMethod::DIFFBIR
-			? "reconstruct.diffbir10"
-			: "reconstruct.identity",
-		.postprocess = "postprocess.identity",
+		.reconstruct = "reconstruct.identity",
+		.postprocess = "postprocess.denoise",
 		.downscale = "downscale.area",
 		.encode = "encode.png",
 		.commit = "commit.file",
 	};
-}
-
-std::filesystem::path environmentPath(const wchar_t * name)
-{
-	const wchar_t * value = _wgetenv(name);
-	return value == nullptr ? std::filesystem::path() : std::filesystem::path(value);
-}
-
-std::filesystem::path findDiffBirDirectory()
-{
-	const std::filesystem::path executable = HighResMvp::executableDirectory();
-	std::vector<std::filesystem::path> candidates{
-		executable / L"diffbir",
-	};
-
-	std::filesystem::path ancestor = executable;
-	for(int depth = 0; depth < 5 && !ancestor.empty(); ++depth)
-	{
-		candidates.push_back(ancestor / L"tools" / L"DiffBIR");
-		candidates.push_back(ancestor / L"tools" / L"diffbir");
-		candidates.push_back(ancestor / L"out" / L"diffbir-src2");
-		candidates.push_back(ancestor / L"out" / L"diffbir");
-
-		const std::filesystem::path parent = ancestor.parent_path();
-		if(parent == ancestor)
-			break;
-		ancestor = parent;
-	}
-
-	for(const std::filesystem::path & candidate : candidates)
-	{
-		if(std::filesystem::is_regular_file(candidate / L"inference.py"))
-			return candidate;
-	}
-	return {};
-}
-
-std::filesystem::path findDiffBirPython(
-	const std::filesystem::path & diffBirDirectory
-)
-{
-	const std::filesystem::path environmentPython =
-		environmentPath(L"VCMI_DIFFBIR_PYTHON");
-	if(std::filesystem::is_regular_file(environmentPython))
-		return environmentPython;
-
-	const std::vector<std::filesystem::path> candidates{
-		diffBirDirectory.parent_path() / L"diffbir-env" / L"Scripts" / L"python.exe",
-		diffBirDirectory / L".venv" / L"Scripts" / L"python.exe",
-		diffBirDirectory / L"venv" / L"Scripts" / L"python.exe",
-		diffBirDirectory / L"python.exe",
-		HighResMvp::executableDirectory() / L"python.exe",
-	};
-	for(const std::filesystem::path & candidate : candidates)
-	{
-		if(std::filesystem::is_regular_file(candidate))
-			return candidate;
-	}
-
-	std::vector<wchar_t> buffer(32768);
-	const DWORD length = SearchPathW(
-		nullptr,
-		L"python.exe",
-		nullptr,
-		static_cast<DWORD>(buffer.size()),
-		buffer.data(),
-		nullptr
-	);
-	if(length > 0 && length < buffer.size())
-		return std::filesystem::path(std::wstring(buffer.data(), length));
-	return {};
 }
 
 void validateRuntimeSupport(
@@ -1354,35 +1281,9 @@ void validateRuntimeSupport(
 	HighResMvp::GenerationEventSink & events
 )
 {
-	if(manifest.generation.pipeline.upscale == UpscaleMethod::XBRZ)
-	{
-		warnUnsupported(
-			manifest,
-			events,
-			"generation.pipeline.upscale=xbrz is not implemented in this build."
-		);
-	}
-	if(manifest.generation.pipeline.reconstruct == ReconstructMethod::DIFFBIR_STABLE)
-	{
-		warnUnsupported(
-			manifest,
-			events,
-			"generation.pipeline.reconstruct=diffbir-stable is not implemented in this build."
-		);
-	}
-	if(manifest.generation.pipeline.upscale == UpscaleMethod::REALESRGAN
-		&& manifest.generation.pipeline.reconstruct == ReconstructMethod::DIFFBIR)
-	{
-		warnUnsupported(
-			manifest,
-			events,
-			"Real-ESRGAN followed by DiffBIR is not implemented; use category algorithm diffbir-10-step."
-		);
-	}
 	static const std::set<CategoryAlgorithm> supportedAlgorithms{
 		CategoryAlgorithm::INHERIT,
 		CategoryAlgorithm::REALESRGAN,
-		CategoryAlgorithm::DIFFBIR,
 		CategoryAlgorithm::SKIP,
 	};
 	for(const HighResMvp::ManifestCategory & category : manifest.categories)
@@ -1476,7 +1377,6 @@ GenerationRunSummary runGenerationJob(
 		: std::make_shared<ImageMemoryCache>();
 
 	const bool needsRealEsrgan = usesRealEsrgan(manifest);
-	const bool needsDiffBir = usesDiffBir(manifest);
 
 	std::filesystem::path modelDirectory;
 	std::wstring model;
@@ -1505,76 +1405,9 @@ GenerationRunSummary runGenerationJob(
 		}
 	}
 
-	std::filesystem::path diffBirDirectory;
-	std::filesystem::path diffBirPython;
-	if(needsDiffBir)
-	{
-		diffBirDirectory = overrides.diffBirDirectory;
-		if(diffBirDirectory.empty()
-			&& !manifest.generation.diffbir.directory.empty())
-		{
-			diffBirDirectory = resolveManifestPath(
-				manifest,
-				manifest.generation.diffbir.directory
-			);
-		}
-		if(diffBirDirectory.empty())
-			diffBirDirectory = environmentPath(L"VCMI_DIFFBIR_DIR");
-		if(diffBirDirectory.empty())
-			diffBirDirectory = findDiffBirDirectory();
-		if(diffBirDirectory.empty())
-			diffBirDirectory = executableDirectory() / L"diffbir";
-		if(!std::filesystem::is_regular_file(
-			diffBirDirectory / L"inference.py"
-		))
-		{
-			throw std::invalid_argument(
-				"DiffBIR directory does not contain inference.py: "
-				+ wideToUtf8(diffBirDirectory.wstring())
-			);
-		}
-
-		diffBirPython = overrides.diffBirPython;
-		if(diffBirPython.empty()
-			&& !manifest.generation.diffbir.python.empty())
-		{
-			diffBirPython = resolveManifestPath(
-				manifest,
-				manifest.generation.diffbir.python
-			);
-		}
-		if(diffBirPython.empty())
-			diffBirPython = findDiffBirPython(diffBirDirectory);
-		if(diffBirPython.empty())
-		{
-			throw std::invalid_argument(
-				"Unable to locate python.exe for DiffBIR. Set VCMI_DIFFBIR_PYTHON."
-			);
-		}
-		if(!std::filesystem::is_regular_file(diffBirPython))
-		{
-			throw std::invalid_argument(
-				"DiffBIR Python executable does not exist: "
-				+ wideToUtf8(diffBirPython.wstring())
-			);
-		}
-	}
-
 	auto currentConfig = std::make_shared<MvpConfig>();
 	currentConfig->modelDirectory = modelDirectory;
 	currentConfig->model = model;
-	currentConfig->diffBirDirectory = diffBirDirectory;
-	currentConfig->diffBirPython = diffBirPython;
-	currentConfig->diffBirSteps = overrides.diffBirSteps.value_or(
-		manifest.generation.diffbir.steps
-	);
-	currentConfig->diffBirDevice = overrides.diffBirDevice.value_or(
-		manifest.generation.diffbir.device
-	);
-	currentConfig->diffBirPrecision = overrides.diffBirPrecision.value_or(
-		manifest.generation.diffbir.precision
-	);
-	currentConfig->diffBirCfgScale = manifest.generation.diffbir.cfgScale;
 	currentConfig->gpu = overrides.gpu.value_or(
 		manifest.generation.realesrgan.gpuDevice
 	);
@@ -1637,17 +1470,14 @@ GenerationRunSummary runGenerationJob(
 		[]() { return std::make_shared<IdentityTransformStage>("Reconstruct"); }
 	);
 	registry.registerTransform(
-		PipelineSlot::Reconstruct,
-		"reconstruct.diffbir10",
-		[currentConfig]()
-		{
-			return std::make_shared<DiffBirStage>(*currentConfig);
-		}
-	);
-	registry.registerTransform(
 		PipelineSlot::Postprocess,
 		"postprocess.identity",
 		[]() { return std::make_shared<IdentityTransformStage>("Postprocess"); }
+	);
+	registry.registerTransform(
+		PipelineSlot::Postprocess,
+		"postprocess.denoise",
+		[]() { return std::make_shared<DenoiseStage>(); }
 	);
 	registry.registerDownscale(
 		"downscale.area",
@@ -1683,11 +1513,16 @@ GenerationRunSummary runGenerationJob(
 	std::vector<DiscoveredCategory> discoveredCategories;
 	for(const ManifestCategory & category : manifest.categories)
 	{
+		if(cancellation.isCancelled())
+			break;
 		std::vector<ResolvedAsset> assets = discoverAssets(
 			manifest,
 			category,
-			seenSources
+			seenSources,
+			cancellation
 		);
+		if(cancellation.isCancelled())
+			break;
 		mappingAssets.insert(
 			mappingAssets.end(),
 			assets.begin(),
@@ -1708,6 +1543,19 @@ GenerationRunSummary runGenerationJob(
 			&category,
 			std::move(assets),
 		});
+	}
+	if(cancellation.isCancelled())
+	{
+		events.report(GenerationEvent{
+			GenerationEventKind::LOG,
+			{},
+			{},
+			"Canceled.",
+		});
+		return GenerationRunSummary{
+			.exitCode = 130,
+			.cancelled = true,
+		};
 	}
 
 	size_t totalUnits = 0;
@@ -2036,6 +1884,7 @@ GenerationRunSummary runGenerationJob(
 		bool changed = false;
 	};
 	std::map<std::string, MappingAnimationOutput> mappingAnimations;
+	std::map<std::string, SpecializedAnimation> specializedAnimations;
 	const std::filesystem::path noStageDirectory;
 	const HighResMvp::ZipArchiveEntries noArchiveEntries;
 
@@ -2075,6 +1924,7 @@ GenerationRunSummary runGenerationJob(
 		}
 
 		std::vector<const ResolvedAsset *> sources;
+		std::map<std::string, const ResolvedAsset *> sourcesByRole;
 		for(const ManifestMappingSource & source : mapping.sources)
 		{
 			const auto asset = assetsById.find(
@@ -2088,6 +1938,7 @@ GenerationRunSummary runGenerationJob(
 				);
 			}
 			sources.push_back(asset->second);
+			sourcesByRole[source.role] = asset->second;
 		}
 
 		const ResolvedAsset & firstSource = *sources.front();
@@ -2172,6 +2023,117 @@ GenerationRunSummary runGenerationJob(
 			continue;
 		}
 
+		const auto loadSpecializedAnimation = [
+			&sourcesByRole,
+			&specializedAnimations
+		](
+			const std::string & role,
+			const SpecializedAnimation *& animation,
+			std::string & error
+		)
+		{
+			const auto source = sourcesByRole.find(role);
+			if(source == sourcesByRole.end())
+			{
+				error = "Specialized mapping source role '" + role
+					+ "' is missing.";
+				return false;
+			}
+			if(source->second->type != ManifestInputType::ANIMATION)
+			{
+				error = "Specialized mapping source role '" + role
+					+ "' must be an animation.";
+				return false;
+			}
+			const std::string & cacheKey = source->second->runtimeId;
+			const auto cached = specializedAnimations.find(cacheKey);
+			if(cached != specializedAnimations.end())
+			{
+				animation = &cached->second;
+				return true;
+			}
+			DefAnimation decoded;
+			if(!decodeAssetAnimation(*source->second, decoded, error))
+				return false;
+			SpecializedAnimation decodedAnimation;
+			for(const auto & [group, frames] : decoded.groups)
+			{
+				for(size_t frameIndex = 0; frameIndex < frames.size(); ++frameIndex)
+				{
+					const DefFrame & frame = frames[frameIndex];
+					MappingLayer layer;
+					layer.role = role;
+					layer.image.width = frame.width;
+					layer.image.height = frame.height;
+					layer.image.quantizationBits = 5;
+					layer.image.pixels = frame.pixels;
+					layer.paletteIndices = frame.paletteIndices;
+					decodedAnimation.emplace(
+						FrameReference{group, frameIndex},
+						std::move(layer)
+					);
+				}
+			}
+			const auto inserted = specializedAnimations.emplace(
+				cacheKey,
+				std::move(decodedAnimation)
+			);
+			animation = &inserted.first->second;
+			return true;
+		};
+		const auto upscaleSpecialized = [
+			&currentConfig,
+			&context
+		](
+			const DecodedImage & source,
+			DecodedImage & output,
+			std::string & error
+		)
+		{
+			if(currentConfig->realEsrganBackend == nullptr)
+			{
+				error = "Specialized mapping requires Real-ESRGAN.";
+				return false;
+			}
+			const std::string hash = hashImage(source);
+			const std::string cacheKey =
+				"realesrgan:" + wideToUtf8(currentConfig->model) + ":" + hash;
+			if(currentConfig->cache)
+			{
+				const auto cached = currentConfig->cache->get(cacheKey);
+				if(cached)
+				{
+					output = *cached;
+					return true;
+				}
+			}
+			const RealEsrganBackendStatus status =
+				currentConfig->realEsrganBackend->upscale(
+					source,
+					output,
+					error,
+					context.cancellation
+				);
+			if(status == RealEsrganBackendStatus::CANCELLED)
+			{
+				error = "Specialized mapping was cancelled.";
+				return false;
+			}
+			if(status == RealEsrganBackendStatus::FAILED)
+				return false;
+			if(output.width != source.width * 4
+				|| output.height != source.height * 4
+				|| output.pixels.size()
+					!= static_cast<size_t>(output.width) * output.height * 4)
+			{
+				error = "Real-ESRGAN returned invalid X4 dimensions.";
+				return false;
+			}
+			if(currentConfig->cache)
+				currentConfig->cache->put(cacheKey, output);
+			return true;
+		};
+
 		for(const int scale : scales)
 		{
 			if(cancellation.isCancelled())
@@ -2254,12 +2216,29 @@ GenerationRunSummary runGenerationJob(
 
 				HighResMvp::DecodedImage mappedImage;
 				std::string error;
-				if(!HighResMvp::processMappingLayers(
-					mapping,
-					std::move(layers),
-					mappedImage,
-					error
-				))
+				const bool specialized = HighResMvp::isSpecializedMappingAlgorithm(
+					mapping.processing.algorithm
+				);
+				const bool mappingProcessed = specialized
+					? HighResMvp::processSpecializedMapping(
+						mapping,
+						std::move(layers),
+						HighResMvp::SpecializedMappingContext{
+							scale,
+							mapping.metadataJson,
+							upscaleSpecialized,
+							loadSpecializedAnimation,
+						},
+						mappedImage,
+						error
+					)
+					: HighResMvp::processMappingLayers(
+						mapping,
+						std::move(layers),
+						mappedImage,
+						error
+					);
+				if(!mappingProcessed)
 				{
 					++failed;
 					markMappingFailure();
@@ -2302,7 +2281,8 @@ GenerationRunSummary runGenerationJob(
 				}
 				registerOutput(mapping.target.category, output);
 				const bool precomposed =
-					mapping.processing.algorithm == "precomposed";
+					mapping.processing.algorithm == "precomposed"
+					|| specialized;
 				const bool canSkip =
 					!overrides.force
 					&& !manifest.output.overwrite
@@ -2480,6 +2460,8 @@ GenerationRunSummary runGenerationJob(
 		if(cancellation.isCancelled())
 			break;
 	}
+	// Decoded mapping sources are not needed during category generation and packing.
+	specializedAnimations.clear();
 
 	if(manifest.generation.animations.writeLayouts)
 	{
@@ -2895,12 +2877,24 @@ GenerationRunSummary runGenerationJob(
 			else
 			{
 				const auto packStarted = std::chrono::steady_clock::now();
+				events.report(GenerationEvent{
+					GenerationEventKind::LOG,
+					"Pack",
+					category.id,
+					"Packing "
+						+ std::to_string(
+							categoryExpectedOutputs[category.id].size()
+						)
+						+ " entries.",
+				});
 				std::map<std::string, std::vector<unsigned char>> merged;
 				std::vector<std::string> missing;
 				int64_t sourceBytes = 0;
 				for(const std::string & expected :
 					categoryExpectedOutputs[category.id])
 				{
+					if(cancellation.isCancelled())
+						break;
 					std::error_code relativeError;
 					const std::filesystem::path relative =
 						std::filesystem::relative(
@@ -2945,6 +2939,10 @@ GenerationRunSummary runGenerationJob(
 					sourceBytes += static_cast<int64_t>(bytes.size());
 					merged.emplace(relative.generic_string(), std::move(bytes));
 				}
+				if(cancellation.isCancelled())
+				{
+					continue;
+				}
 				if(!missing.empty())
 				{
 					++failed;
@@ -2988,9 +2986,15 @@ GenerationRunSummary runGenerationJob(
 					if(!writeDeterministicZip(
 						packPath,
 						std::move(entries),
-						zipError
+						zipError,
+						[&cancellation]()
+						{
+							return cancellation.isCancelled();
+						}
 					))
 					{
+						if(cancellation.isCancelled())
+							continue;
 						++failed;
 						events.report(GenerationEvent{
 							GenerationEventKind::ERROR_MESSAGE,
@@ -3039,8 +3043,11 @@ GenerationRunSummary runGenerationJob(
 					}
 				}
 			}
-			std::filesystem::remove_all(stageDirectory, removeError);
-			reportCompletedUnit(category.id, 0, "Pack");
+			if(!cancellation.isCancelled())
+			{
+				std::filesystem::remove_all(stageDirectory, removeError);
+				reportCompletedUnit(category.id, 0, "Pack");
+			}
 		}
 	}
 

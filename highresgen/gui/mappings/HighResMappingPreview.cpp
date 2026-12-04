@@ -14,6 +14,7 @@
 #include "../common/HighResDialogHelpers.h"
 #include "../../core/generation/HighResModGenerator.h"
 #include "../../realesrgan_mvp/src/MappingProcessor.h"
+#include "../../realesrgan_mvp/src/SpecializedMapping.h"
 
 #include <QGridLayout>
 #include <QLabel>
@@ -247,7 +248,12 @@ void HighResMappingPreview::updateFrame(size_t index)
 	}
 
 	const bool useForegroundOriginal =
-		definition.mapping.processing.algorithm == "precomposed"
+		(
+			definition.mapping.processing.algorithm == "precomposed"
+			|| HighResMvp::isSpecializedMappingAlgorithm(
+				definition.mapping.processing.algorithm
+			)
+		)
 		&& !foregroundOriginal.isNull();
 	const bool useSourceOriginal = useForegroundOriginal;
 	HighResMvp::DecodedImage mapped;

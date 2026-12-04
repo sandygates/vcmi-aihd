@@ -105,6 +105,46 @@ add_library(highres_realesrgan_runtime STATIC
 	src/ZipWriter.cpp
 )
 
+if(Qt5_FOUND)
+	target_sources(highres_realesrgan_runtime PRIVATE
+		src/SpecializedMapping.cpp
+	)
+	target_sources(highres_realesrgan_runtime PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}/../core/composition/FlagPortComposer.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../core/composition/FlagPortMaskBuilder.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../core/composition/ForegroundComposer.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../core/composition/ForegroundComposerInternal.h"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../core/composition/ForegroundComposerMask.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../core/composition/HeroInfoSkillIcons.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../core/composition/InterfaceKeying.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../core/composition/InterfaceKeyingHelpers.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../core/composition/InterfaceKeyingInternal.h"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../core/composition/SpellIntComposer.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../core/imaging/HighResMask.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../core/imaging/ImageDenoiser.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../core/segmentation/GrabCutRefiner.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../core/segmentation/OpenCVGrabCut.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../core/segmentation/ProjectionCutout.cpp"
+	)
+	target_include_directories(highres_realesrgan_runtime
+		PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/../core"
+	)
+	target_link_libraries(highres_realesrgan_runtime
+		PRIVATE
+			Qt5::Core
+			Qt5::Gui
+	)
+	target_compile_definitions(highres_realesrgan_runtime
+		PRIVATE
+			HIGHRES_HAS_QT_COMPOSITION=1
+	)
+else()
+	target_sources(highres_realesrgan_runtime PRIVATE
+		src/SpecializedMappingStub.cpp
+	)
+endif()
+
 if(HIGHRES_REALESRGAN_INPROCESS_TARGET)
 	target_sources(highres_realesrgan_runtime PRIVATE
 		src/InProcessRealEsrganBackend.cpp

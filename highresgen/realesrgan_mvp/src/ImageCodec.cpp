@@ -846,9 +846,18 @@ bool encodePng(
 	std::vector<unsigned char> quantized = rgbaPixels;
 	for(size_t index = 0; index < quantized.size(); index += 4)
 	{
-		quantized[index + 0] = quantizeChannel(quantized[index + 0], quantizationBits);
-		quantized[index + 1] = quantizeChannel(quantized[index + 1], quantizationBits);
-		quantized[index + 2] = quantizeChannel(quantized[index + 2], quantizationBits);
+		if(quantized[index + 3] == 0)
+		{
+			quantized[index + 0] = 0;
+			quantized[index + 1] = 0;
+			quantized[index + 2] = 0;
+		}
+		else
+		{
+			quantized[index + 0] = quantizeChannel(quantized[index + 0], quantizationBits);
+			quantized[index + 1] = quantizeChannel(quantized[index + 1], quantizationBits);
+			quantized[index + 2] = quantizeChannel(quantized[index + 2], quantizationBits);
+		}
 	}
 
 	pngBytes.clear();

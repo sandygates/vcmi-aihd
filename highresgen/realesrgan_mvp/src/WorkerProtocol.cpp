@@ -67,7 +67,6 @@ const std::vector<std::string> & generationCapabilities()
 		std::vector<std::string> result{
 			"controlPipe",
 			"manifest",
-			"diffbir",
 			"pcx",
 			"def",
 			"alphaMask",
@@ -83,6 +82,9 @@ const std::vector<std::string> & generationCapabilities()
 		};
 		if(isInProcessRealEsrganBackendAvailable())
 			result.emplace_back("realesrgan");
+#ifdef HIGHRES_HAS_QT_COMPOSITION
+		result.emplace_back("specializedMapping");
+#endif
 		return result;
 	}();
 	return capabilities;

@@ -90,7 +90,7 @@ bool HighResModDialog::loadResourceTree()
 		{
 			const QString algorithmKey = nodeObject.value("algorithm").toString().trimmed();
 			node.skipGeneration = algorithmKey.compare(QStringLiteral("xsrz"), Qt::CaseInsensitive) == 0;
-			node.algorithm = algorithmFromTreeKey(algorithmKey, HDAlgorithm::XBRZ);
+			node.algorithm = algorithmFromTreeKey(algorithmKey, HDAlgorithm::REALESRGAN);
 
 			for(const QJsonValue & fileValue : nodeObject.value("files").toArray())
 			{
