@@ -100,8 +100,12 @@ QString displayName(const std::string & modId)
 
 bool isGeneratedModName(const QString & modId, const QString & directory)
 {
-	return modId.endsWith(QStringLiteral("-aihd"), Qt::CaseInsensitive)
-		|| directory.endsWith(QStringLiteral("-aihd"), Qt::CaseInsensitive);
+	const auto isGenerated = [](const QString & name)
+	{
+		return name.compare(QStringLiteral("ai-hd"), Qt::CaseInsensitive) == 0
+			|| name.endsWith(QStringLiteral("-aihd"), Qt::CaseInsensitive);
+	};
+	return isGenerated(modId) || isGenerated(directory);
 }
 
 QString sourceOutputDirectory(
