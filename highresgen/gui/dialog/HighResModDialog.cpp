@@ -13,6 +13,7 @@
 #include "../generation/WorkerProcessController.h"
 #include "../mappings/HighResMappingModel.h"
 #include "../widgets/HighResWidgets.h"
+#include "../../../lib/filesystem/Filesystem.h"
 #include "HighResModDialog.h"
 
 #include "../../core/editors/animation-mapping/AnimationMappingEditorServer.h"
@@ -25,6 +26,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QComboBox>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
@@ -105,6 +107,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	, resourceModel(new HighResResourceModel())
 	, mappingModel(new HighResMappingModel())
 	, workerPathButton(new QToolButton(this))
+	, sourceModCombo(new QComboBox(this))
 	, scale2CheckBox(new QCheckBox(tr("X2"), this))
 	, scale3CheckBox(new QCheckBox(tr("X3"), this))
 	, scale4CheckBox(new QCheckBox(tr("X4"), this))
@@ -463,105 +466,26 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	searchEdit->setEnabled(false);
 	startButton->setEnabled(false);
 
+	initializeSourceModCombo();
 	QTimer::singleShot(50, this, [this]()
 	{
-	progressBar->setValue(5);
-	setStatusText(tr("Loading resource catalog..."));
-	QGuiApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-	resourceModel->resourceCatalog = HighResModGenerator::categorizedResources(
-		[this](int completed, int total)
-		{
-			const int percent = total > 0 ? 5 + completed * 65 / total : 5;
-			progressBar->setValue(percent);
-			setStatusText(tr("Loading resource catalog... %1/%2").arg(completed).arg(total));
-			QGuiApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-		}
-	);
-	std::map<HighResModGenerator::EResourceCategory, int> counts;
-	int totalResources = 0;
-	int imageResources = 0;
-	int animationResources = 0;
-	for(const auto & [category, resources] : resourceModel->resourceCatalog)
-	{
-		counts[category] = static_cast<int>(resources.size());
-		totalResources += counts[category];
-		for(const ResourcePath & resource : resources)
-		{
-			if(resource.getType() == EResType::ANIMATION)
-				++animationResources;
-			else
-				++imageResources;
-		}
-	}
-	logStartupInfo(
-		QStringLiteral("catalog resources=%1 images=%2 animations=%3 categories=%4")
-			.arg(totalResources)
-			.arg(imageResources)
-			.arg(animationResources)
-			.arg(counts.size())
-	);
-	progressBar->setValue(72);
-	setStatusText(tr("Preparing resource categories..."));
-	QGuiApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-	resourceModel->resourceTreeGroups.clear();
-	const bool loadedTree = loadResourceTree();
-	if(!loadedTree)
-		buildFallbackResourceTree();
-	regroupMainMenuResources();
-
-	std::function<void(ResourceTreeFolder &)> sortNodeFiles;
-	sortNodeFiles = [&sortNodeFiles](ResourceTreeFolder & node)
-	{
-		std::sort(
-			node.files.begin(),
-			node.files.end(),
-			[](const ResourcePath & lhs, const ResourcePath & rhs)
-			{
-				return resourceNameLess(lhs.getOriginalName(), rhs.getOriginalName());
-			}
-		);
-		for(ResourceTreeFolder & child : node.children)
-			sortNodeFiles(child);
-	};
-	for(ResourceTreeGroup & group : resourceModel->resourceTreeGroups)
-	{
-		for(ResourceTreeFolder & folder : group.folders)
-			sortNodeFiles(folder);
-	}
-	rebuildResourceTreeWidget();
-	logStartupInfo(
-		QStringLiteral("resource tree source=%1 groups=%2")
-			.arg(loadedTree ? QStringLiteral("json") : QStringLiteral("default"))
-			.arg(resourceModel->resourceTreeGroups.size())
-	);
-	progressBar->setValue(85);
-	setStatusText(tr("Checking generated resources..."));
-	QGuiApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-	QTimer::singleShot(0, this, [this]()
-	{
-		resourceModel->treeReady = true;
-		refreshGenerationStatus();
-		categoryTree->setEnabled(true);
-		saveTreeButton->setEnabled(true);
-		searchEdit->setEnabled(true);
-		progressBar->setValue(100);
-		setStatusText(tr("Ready."));
-		if(allResourcesRoot && allResourcesRoot->childCount() > 0 && allResourcesRoot->child(0)->childCount() > 0)
-			categoryTree->setCurrentItem(allResourcesRoot->child(0)->child(0));
-		setBusy(false);
-		benchmarkPerformance();
-	});
+		reloadResourceCatalog();
 	});
 
 	auto * categoryContainer = new QWidget(this);
 	auto * categoryLayout = new QVBoxLayout(categoryContainer);
 	categoryLayout->setContentsMargins(0, 0, 0, 0);
 	categoryLayout->setSpacing(6);
+	auto * sourceToolbar = new QHBoxLayout();
+	sourceToolbar->setContentsMargins(0, 0, 0, 0);
+	sourceToolbar->addWidget(new QLabel(tr("Source"), this));
+	sourceToolbar->addWidget(sourceModCombo, 1);
 	auto * categoryToolbar = new QHBoxLayout();
 	categoryToolbar->setContentsMargins(0, 0, 0, 0);
 	categoryToolbar->addWidget(saveTreeButton);
 	categoryToolbar->addWidget(selectRecommendedTreeButton);
 	categoryToolbar->addStretch();
+	categoryLayout->addLayout(sourceToolbar);
 	categoryLayout->addLayout(categoryToolbar);
 	categoryLayout->addWidget(categoryTree);
 
@@ -652,10 +576,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 			? tr("Select the high-resolution generator core executable.")
 			: tr("Generator core executable: %1").arg(generationController->state.workerExecutablePath)
 	);
-	const QString sessionTimestamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz"));
-	const QDir generatedMod(HighResModGenerator::generatedModPath(HighResModGenerator::EAlgorithm::REALESRGAN));
-	generationController->state.sessionLogPath = generatedMod.filePath(QStringLiteral("generation-%1.log").arg(sessionTimestamp));
-	generationController->state.sessionCsvPath = generatedMod.filePath(QStringLiteral("generation-%1.csv").arg(sessionTimestamp));
+	updateSessionPaths();
 	QStringList initialScaleLabels;
 	for(int scale : selectedScales())
 		initialScaleLabels.push_back(QStringLiteral("x%1").arg(scale));
@@ -764,7 +685,11 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 				generatedImagePath = HighResModGenerator::generatedResourceInfo(
 					resourceModel->listedResources.at(index.row()),
 					resourceModel->algorithmForResource(resourceModel->listedResources.at(index.row())),
-					scales
+					scales,
+					false,
+					generatedModPathForSelection(
+						resourceModel->algorithmForResource(resourceModel->listedResources.at(index.row()))
+					)
 				).previewPath;
 			}
 			openGeneratedAction->setEnabled(!generatedImagePath.isEmpty());

@@ -156,7 +156,8 @@ void HighResModDialog::resourceSelected(int row, int column)
 		selectedResource,
 		resourceModel->algorithmForResource(selectedResource),
 		generatedScales,
-		true
+		true,
+		generatedModPathForSelection(resourceModel->algorithmForResource(selectedResource))
 	);
 
 	HighResModGenerator::ResourceInfo info;

@@ -156,11 +156,105 @@ HighResMvp::CategoryAlgorithm categoryAlgorithm(
 	}
 }
 
+bool pruneGeneratedSubmodDirectories(
+	const QString & outputDirectory,
+	const std::set<QString> & sourceModOutputDirectories,
+	QString & error
+)
+{
+	struct ExpectedDirectory
+	{
+		std::map<QString, ExpectedDirectory> children;
+	};
+	ExpectedDirectory expected;
+	for(const QString & sourceDirectory : sourceModOutputDirectories)
+	{
+		const QStringList parts = QDir::fromNativeSeparators(sourceDirectory)
+			.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+		if(parts.size() < 2
+			|| parts[0].compare(QStringLiteral("mods"), Qt::CaseInsensitive) != 0)
+			continue;
+
+		ExpectedDirectory * node = &expected;
+		for(size_t index = 1; index < parts.size(); ++index)
+			node = &node->children[parts[index].toCaseFolded()];
+	}
+
+	std::function<bool(const QDir &, const ExpectedDirectory &)> pruneDirectory;
+	pruneDirectory = [
+		&pruneDirectory,
+		&error
+	](const QDir & directory, const ExpectedDirectory & expectedNode)
+	{
+		for(const QFileInfo & child : directory.entryInfoList(
+			QDir::Dirs | QDir::NoDotAndDotDot,
+			QDir::Name
+		))
+		{
+			const auto expectedChild =
+				expectedNode.children.find(child.fileName().toCaseFolded());
+			if(expectedChild != expectedNode.children.end())
+			{
+				if(!pruneDirectory(QDir(child.absoluteFilePath()), expectedChild->second))
+					return false;
+				continue;
+			}
+
+			logGlobal->info(
+				"HD generator: removing stale generated submod %s",
+				child.absoluteFilePath().toStdString()
+			);
+			if(!QDir(child.absoluteFilePath()).removeRecursively())
+			{
+				error = WorkerProcessController::tr(
+					"Failed to remove the outdated generated submod: %1"
+				)
+					.arg(child.absoluteFilePath());
+				return false;
+			}
+		}
+		return true;
+	};
+
+	QFileInfoList modsDirectories;
+	const QDir outputRoot(outputDirectory);
+	for(const QFileInfo & directory : outputRoot.entryInfoList(
+		QDir::Dirs | QDir::NoDotAndDotDot,
+		QDir::Name
+	))
+	{
+		if(directory.fileName().compare(QStringLiteral("mods"), Qt::CaseInsensitive) == 0)
+			modsDirectories.push_back(directory);
+	}
+	if(modsDirectories.empty())
+		return true;
+
+	for(const QFileInfo & modsDirectory : modsDirectories)
+	{
+		if(!pruneDirectory(QDir(modsDirectory.absoluteFilePath()), expected))
+			return false;
+	}
+	return true;
+}
+
 }
 
 WorkerProcessController::WorkerProcessController(QObject * parent)
 	: QObject(parent)
 {}
+
+bool WorkerProcessController::repairGeneratedModStructure(
+	const QString & outputDirectory,
+	const std::set<QString> & sourceModOutputDirectories,
+	QString & error
+)
+{
+	return pruneGeneratedSubmodDirectories(
+		outputDirectory,
+		sourceModOutputDirectories,
+		error
+	);
+}
 
 WorkerProcessController::~WorkerProcessController()
 {
@@ -238,6 +332,7 @@ bool WorkerProcessController::isRunning() const
 bool WorkerProcessController::start(
 	const HighResModGenerator::Options & options,
 	const QString & outputDirectory,
+	const QString & outputModId,
 	const QString & logPath,
 	const QString & csvPath,
 	QString & error
@@ -265,12 +360,32 @@ bool WorkerProcessController::start(
 	completedResourceIds.clear();
 	completedResourceUnits = 0;
 	totalResourceUnits = 0;
+	const ISimpleResourceLoader * loader =
+		CResourceHandler::get(ModScope::scopeBuiltin());
+	if(loader == nullptr)
+	{
+		error = tr("The VCMI resource system is not initialized.");
+		return false;
+	}
 
 	QDir outputRoot(outputDirectory);
 	if(!outputRoot.mkpath(QStringLiteral(".")))
 	{
 		error = tr("Failed to create the output directory: %1").arg(outputDirectory);
 		return false;
+	}
+	if(!options.resourceOutputModDirectories.empty())
+	{
+		QString cleanupError;
+		if(!repairGeneratedModStructure(
+			   outputRoot.absolutePath(),
+			   options.sourceModOutputDirectories,
+			   cleanupError
+		   ))
+		{
+			error = cleanupError;
+			return false;
+		}
 	}
 	running.store(true, std::memory_order_release);
 	cancellationRequested.store(false, std::memory_order_release);
@@ -283,6 +398,8 @@ bool WorkerProcessController::start(
 			logPath,
 			csvPath,
 			corePath,
+			loader,
+			outputModId,
 			mappings = selectedMappings,
 			cancellation = cancellation
 		]() mutable
@@ -335,17 +452,45 @@ bool WorkerProcessController::start(
 
 			try
 			{
-				const auto categoryPathForResource = [
+				struct CategoryTarget
+				{
+					HighResGeneration::ResourceCategoryPath key;
+					QString outputDirectory;
+					bool mirrorSourceMod = false;
+				};
+				const auto categoryTargetForResource = [
 					&options
 				](const ResourcePath & resource)
 				{
+					const auto outputDirectory =
+						options.resourceOutputModDirectories.find(resource);
+					if(outputDirectory != options.resourceOutputModDirectories.end())
+					{
+						return CategoryTarget{
+							{
+								QStringLiteral("@source-mod"),
+								outputDirectory->second,
+							},
+							outputDirectory->second,
+							true,
+						};
+					}
+
 					const auto categoryPath = options.resourceCategoryPaths.find(resource);
 					if(categoryPath != options.resourceCategoryPaths.end())
-						return categoryPath->second;
-					return HighResGeneration::ResourceCategoryPath{
-						HighResModGenerator::categoryKey(
-							HighResModGenerator::categoryForResource(resource)
-						)
+						return CategoryTarget{
+							categoryPath->second,
+							{},
+							false,
+						};
+					return CategoryTarget{
+						{
+							HighResModGenerator::categoryKey(
+								HighResModGenerator::categoryForResource(resource)
+							),
+						},
+						{},
+						false,
 					};
 				};
 				const auto ensureCategory = [
@@ -353,33 +498,43 @@ bool WorkerProcessController::start(
 				](
 					HighResMvp::GenerationJob & job,
 					HighResModGenerator::EAlgorithm algorithm,
-					const HighResGeneration::ResourceCategoryPath & categoryPath
+					const CategoryTarget & target
 				) -> size_t
 				{
 					auto & indexes = categoryIndexes[algorithm];
-					auto categoryIt = indexes.find(categoryPath);
+					auto categoryIt = indexes.find(target.key);
 					if(categoryIt != indexes.end())
 						return categoryIt->second;
 
-					const QString categoryId = categoryPathDisplayName(categoryPath);
-					const QString directoryName = categoryPathDirectoryName(categoryPath);
+					const QString categoryId = target.mirrorSourceMod
+						? target.outputDirectory.isEmpty()
+							? QStringLiteral("root")
+							: target.outputDirectory
+						: categoryPathDisplayName(target.key);
+					const QString packPath = target.mirrorSourceMod
+						? target.outputDirectory.isEmpty()
+							? QStringLiteral("content.zip")
+							: target.outputDirectory + QStringLiteral("/content.zip")
+						: QStringLiteral("mods/%1/content.zip")
+							.arg(categoryPathDirectoryName(target.key));
 					HighResMvp::ManifestCategory manifestCategory;
 					manifestCategory.id = categoryId.toStdString();
 					manifestCategory.algorithm = categoryAlgorithm(algorithm);
 					manifestCategory.pack = HighResMvp::ManifestPack{
-						QStringLiteral("mods/%1/content.zip").arg(directoryName).toStdString(),
+						packPath.toStdString(),
 						HighResMvp::ArchiveFormat::ZIP,
 						true,
 					};
 					const size_t index = job.categories.size();
 					job.categories.push_back(std::move(manifestCategory));
-					indexes.emplace(categoryPath, index);
+					indexes.emplace(target.key, index);
 					return index;
 				};
 				const auto makeJob = [
 					&jobs,
 					&options,
-					&outputDirectory
+					&outputDirectory,
+					&outputModId
 				](HighResModGenerator::EAlgorithm algorithm)
 					-> HighResMvp::GenerationJob &
 				{
@@ -398,9 +553,8 @@ bool WorkerProcessController::start(
 					job.output.contentDirectory = "content";
 					job.output.resume = true;
 					job.output.overwrite = false;
-					job.output.mod.id = HighResModGenerator::modId(algorithm).toStdString();
-					job.output.mod.name =
-						QStringLiteral("HD Graphics (%1)").arg(algorithmLabel(algorithm)).toStdString();
+					job.output.mod.id = outputModId.toStdString();
+					job.output.mod.name = outputModId.toStdString();
 					job.output.mod.description = "Generated by the VCMI high-resolution generator.";
 					job.output.mod.author = "VCMI";
 					job.output.mod.version = "1.0";
@@ -418,15 +572,8 @@ bool WorkerProcessController::start(
 					return jobs.emplace(algorithm, std::move(job)).first->second;
 				};
 
-				const ISimpleResourceLoader * loader =
-					CResourceHandler::get(ModScope::scopeBuiltin());
-				if(loader == nullptr)
-				{
-					failPreparation(tr("The VCMI resource system is not initialized."));
-					return;
-				}
 				const auto resourceOrigin = [
-					&loader
+					loader
 				](
 					const ResourcePath & resource
 				) -> std::pair<std::string, std::string>
@@ -531,7 +678,7 @@ bool WorkerProcessController::start(
 					const size_t categoryIndex = ensureCategory(
 						job,
 						algorithm,
-						categoryPathForResource(resource)
+						categoryTargetForResource(resource)
 					);
 
 					HighResMvp::ManifestInput inputDefinition;
@@ -617,7 +764,7 @@ bool WorkerProcessController::start(
 					const size_t targetCategoryIndex = ensureCategory(
 						job,
 						algorithm,
-						categoryPathForResource(definition.target)
+						categoryTargetForResource(definition.target)
 					);
 
 					auto stateIt = mappingSourceStates.find(algorithm);

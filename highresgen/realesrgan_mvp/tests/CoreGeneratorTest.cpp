@@ -1341,6 +1341,12 @@ void testTransparentUpscalePreparation(const std::filesystem::path & directory)
 	CHECK(output.pixels[transparentPixel + 1] == 0);
 	CHECK(output.pixels[transparentPixel + 2] == 0);
 	CHECK(output.pixels[transparentPixel + 3] == 0);
+	const size_t opaqueEdgePixel = (1 * output.width + 1) * 4;
+	const size_t transparentEdgePixel = (1 * output.width + 2) * 4;
+	CHECK(output.pixels[opaqueEdgePixel + 3] > 0);
+	CHECK(output.pixels[opaqueEdgePixel + 3] < 255);
+	CHECK(output.pixels[transparentEdgePixel + 3] > 0);
+	CHECK(output.pixels[transparentEdgePixel + 3] < 255);
 }
 
 void testDenoiseWithoutRealEsrgan(const std::filesystem::path & directory)
@@ -1937,6 +1943,105 @@ void testCategoryPackMapping(const std::filesystem::path & directory)
 		std::istreambuf_iterator<char>()
 	};
 	CHECK(resumedBytes == bytes);
+}
+
+void testNestedCategoryPackPaths(const std::filesystem::path & directory)
+{
+	const std::filesystem::path testDirectory =
+		directory / "nested-category-pack-paths";
+	std::filesystem::create_directories(testDirectory);
+	for(const char * name : {"root.png", "parent.png", "child.png"})
+	{
+		writeRgbaPng(
+			testDirectory / name,
+			2,
+			2,
+			{
+				255, 0, 0, 255,
+				0, 255, 0, 255,
+				0, 0, 255, 255,
+				255, 255, 255, 255,
+			}
+		);
+	}
+
+	const HighResMvp::GenerationJob job = HighResMvp::parseManifest(
+		R"({
+			"manifestVersion": 1,
+			"categories": [
+				{
+					"id": "root",
+					"pack": {"path": "content.zip"},
+					"files": [{
+						"id": "root-file",
+						"source": {"path": "root.png"},
+						"type": "image"
+					}]
+				},
+				{
+					"id": "parent",
+					"pack": {"path": "Mods/parent/content.zip"},
+					"files": [{
+						"id": "parent-file",
+						"source": {"path": "parent.png"},
+						"type": "image"
+					}]
+				},
+				{
+					"id": "child",
+					"pack": {"path": "Mods/parent/Mods/child/content.zip"},
+					"files": [{
+						"id": "child-file",
+						"source": {"path": "child.png"},
+						"type": "image"
+					}]
+				}
+			],
+			"output": {
+				"directory": "output",
+				"contentDirectory": "content"
+			},
+			"generation": {
+				"scales": [2],
+				"pipeline": {
+					"upscale": "none",
+					"reconstruct": "none",
+					"downscale": "area"
+				}
+			}
+		})",
+		testDirectory / "nested-pack.json"
+	);
+
+	TestGenerationEvents events;
+	HighResPipeline::CancellationToken cancellation;
+	HighResMvp::LocalGenerationService service;
+	const HighResMvp::GenerationRunSummary result =
+		service.run(job, {}, events, cancellation);
+	CHECK(result.exitCode == 0);
+
+	const std::filesystem::path output = testDirectory / "output";
+	CHECK(std::filesystem::is_regular_file(output / "content.zip"));
+	CHECK(std::filesystem::is_regular_file(
+		output / "Mods/parent/content.zip"
+	));
+	CHECK(std::filesystem::is_regular_file(
+		output / "Mods/parent/mod.json"
+	));
+	CHECK(std::filesystem::is_regular_file(
+		output / "Mods/parent/Mods/child/content.zip"
+	));
+	CHECK(std::filesystem::is_regular_file(
+		output / "Mods/parent/Mods/child/mod.json"
+	));
+
+	std::ifstream rootModFile(output / "mod.json");
+	const std::string rootModJson{
+		std::istreambuf_iterator<char>(rootModFile),
+		std::istreambuf_iterator<char>()
+	};
+	CHECK(rootModJson.find("content.zip") != std::string::npos);
+	CHECK(rootModJson.find("Mods/parent") == std::string::npos);
 }
 
 void testCategoryPackResume(const std::filesystem::path & directory)
@@ -2577,6 +2682,7 @@ int main(int argc, char ** argv)
 		testArchiveInputWithoutDiskCache(directory);
 		testGenericMappingExecution(directory);
 		testCategoryPackMapping(directory);
+		testNestedCategoryPackPaths(directory);
 		testCategoryPackResume(directory);
 		testWorkerProtocol();
 		testControlFrame();

@@ -310,8 +310,8 @@ categories. Resource patterns use case-insensitive glob matching.
   "overwrite": false,
   "workDirectory": "generated-mod/.work",
   "mod": {
-    "id": "vcmi.hd.realesrgan",
-    "name": "HD Graphics (Real-ESRGAN)",
+    "id": "ai-hd",
+    "name": "ai-hd",
     "description": "Generated high-resolution graphics.",
     "author": "VCMI",
     "version": "1.0",

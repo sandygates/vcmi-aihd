@@ -1,0 +1,650 @@
+/*
+ * HighResModDialogSource.cpp, part of VCMI engine
+ *
+ * Authors: listed in file AUTHORS in main folder
+ *
+ * License: GNU General Public License v2.0 or later
+ * Full text of license available in license.txt file, in main folder
+ *
+ */
+#include "StdInc.h"
+
+#include "../common/HighResDialogHelpers.h"
+#include "../dialog/HighResModDialog.h"
+#include "../generation/WorkerProcessController.h"
+#include "../widgets/HighResWidgets.h"
+
+#include "../../../lib/GameLibrary.h"
+#include "../../../lib/VCMIDirs.h"
+#include "../../../lib/filesystem/Filesystem.h"
+#include "../../../lib/json/JsonNode.h"
+#include "../../../lib/modding/CModHandler.h"
+#include "../../../lib/modding/ModDescription.h"
+#include "../../../lib/modding/ModScope.h"
+#include "../../../vcmiqt/convpathqstring.h"
+
+#include <QComboBox>
+#include <QDateTime>
+#include <QDir>
+#include <QEventLoop>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QMessageBox>
+#include <QSignalBlocker>
+#include <QTimer>
+#include <QVariant>
+
+#include <algorithm>
+
+using namespace HighResUi;
+
+namespace
+{
+constexpr int SourceModIdRole = Qt::UserRole;
+constexpr int SourceDirectoryRole = Qt::UserRole + 1;
+
+QString modFilesystemPrefix(const std::string & modId)
+{
+	QString path = QString::fromStdString(modId).toUpper();
+	path.replace(QLatin1Char('.'), QStringLiteral("/MODS/"));
+	return QStringLiteral("MODS/") + path;
+}
+
+JsonNode defaultModFilesystem()
+{
+	JsonNode config;
+	config[""].Vector().resize(2);
+	config[""].Vector()[0]["type"].String() = "zip";
+	config[""].Vector()[0]["path"].String() = "/Content.zip";
+	config[""].Vector()[1]["type"].String() = "dir";
+	config[""].Vector()[1]["path"].String() = "/Content";
+	return config;
+}
+
+QString modDirectoryName(const std::string & modId)
+{
+	const QString prefix = modFilesystemPrefix(modId);
+	const ResourcePath directoryPath(prefix.toStdString(), EResType::DIRECTORY);
+	if(const auto path = CResourceHandler::get("initial")->getResourceName(directoryPath))
+	{
+		const QString directory = QFileInfo(pathToQString(*path)).fileName();
+		if(!directory.isEmpty())
+			return directory;
+	}
+
+	QString fallback = QString::fromStdString(modId);
+	const int separator = fallback.indexOf(QLatin1Char('.'));
+	if(separator >= 0)
+		fallback.truncate(separator);
+	return fallback;
+}
+
+QString displayName(const std::string & modId)
+{
+	try
+	{
+		QString name = QString::fromStdString(LIBRARY->modh->getModInfo(modId).getName()).trimmed();
+		if(!name.isEmpty())
+			return name;
+	}
+	catch(const std::exception & exception)
+	{
+		logGlobal->warn(
+			"HD generator: failed to read mod name for %s: %s",
+			modId.c_str(),
+			exception.what()
+		);
+	}
+	return QString::fromStdString(modId);
+}
+
+bool isGeneratedModName(const QString & modId, const QString & directory)
+{
+	return modId.endsWith(QStringLiteral("-aihd"), Qt::CaseInsensitive)
+		|| directory.endsWith(QStringLiteral("-aihd"), Qt::CaseInsensitive);
+}
+
+QString sourceOutputDirectory(
+	const std::string & rootModId,
+	const std::string & modId
+)
+{
+	if(modId == rootModId)
+		return {};
+
+	const QString prefix = QString::fromStdString(rootModId);
+	const QString childId = QString::fromStdString(modId);
+	if(!childId.startsWith(prefix + QLatin1Char('.'), Qt::CaseInsensitive))
+		return {};
+
+	QStringList directories;
+	QString parentId = prefix;
+	for(const QString & part : childId.mid(prefix.size() + 1).split(QLatin1Char('.')))
+	{
+		parentId += QLatin1Char('.') + part;
+		directories.push_back(QStringLiteral("mods"));
+		directories.push_back(modDirectoryName(parentId.toStdString()));
+	}
+	return directories.join(QLatin1Char('/'));
+}
+}
+
+
+void HighResModDialog::initializeSourceModCombo()
+{
+	QSignalBlocker blocker(sourceModCombo);
+	sourceModCombo->clear();
+	sourceModCombo->addItem(tr("Data"), QString());
+	sourceModCombo->setItemData(
+		0,
+		QString(),
+		SourceDirectoryRole
+	);
+	sourceModCombo->setItemData(
+		0,
+		tr("Use the built-in game data and write to ai-hd."),
+		Qt::ToolTipRole
+	);
+
+	struct ModSource
+	{
+		QString id;
+		QString name;
+		QString directory;
+	};
+	std::vector<ModSource> mods;
+	for(const std::string & modId : LIBRARY->modh->getAllMods())
+	{
+		if(modId == ModScope::scopeBuiltin() || modId.find('.') != std::string::npos)
+			continue;
+
+		try
+		{
+			if(!LIBRARY->modh->getModInfo(modId).isInstalled())
+				continue;
+		}
+		catch(const std::exception & exception)
+		{
+			logGlobal->warn(
+				"HD generator: failed to inspect mod %s: %s",
+				modId.c_str(),
+				exception.what()
+			);
+			continue;
+		}
+
+		const QString directory = modDirectoryName(modId);
+		if(isGeneratedModName(QString::fromStdString(modId), directory))
+			continue;
+
+		mods.push_back({
+			QString::fromStdString(modId),
+			displayName(modId),
+			directory,
+		});
+	}
+	std::sort(
+		mods.begin(),
+		mods.end(),
+		[](const ModSource & left, const ModSource & right)
+		{
+			const int nameOrder = QString::compare(left.name, right.name, Qt::CaseInsensitive);
+			return nameOrder != 0 ? nameOrder < 0 : left.id < right.id;
+		}
+	);
+	for(const ModSource & mod : mods)
+	{
+		const int index = sourceModCombo->count();
+		sourceModCombo->addItem(tr("%1 [%2]").arg(mod.name, mod.directory), mod.id);
+		sourceModCombo->setItemData(index, mod.directory, SourceDirectoryRole);
+		sourceModCombo->setItemData(
+			index,
+			tr("Generate from %1 into %2.").arg(mod.name, mod.directory + QStringLiteral("-aihd")),
+			Qt::ToolTipRole
+		);
+	}
+	sourceModCombo->setCurrentIndex(0);
+	sourceModCombo->setToolTip(tr("Select the game data or an installed mod as the source."));
+	activeSourceIndex = 0;
+	activeSourceModId.clear();
+	activeSourceDirectory.clear();
+
+	connect(
+		sourceModCombo,
+		QOverload<int>::of(&QComboBox::currentIndexChanged),
+		this,
+		&HighResModDialog::sourceModChanged
+	);
+
+	logStartupInfo(
+		QStringLiteral("source list mods=%1").arg(sourceModCombo->count() - 1)
+	);
+}
+
+
+void HighResModDialog::sourceModChanged(int index)
+{
+	if(index == activeSourceIndex)
+		return;
+	if(sourceLoading || selectionLocked || deletionRunning)
+	{
+		const QSignalBlocker blocker(sourceModCombo);
+		sourceModCombo->setCurrentIndex(activeSourceIndex);
+		return;
+	}
+
+	const int previousIndex = activeSourceIndex;
+	const QString previousModId = activeSourceModId;
+	const QString previousDirectory = activeSourceDirectory;
+	activeSourceModId = sourceModCombo->itemData(index, SourceModIdRole).toString();
+	activeSourceDirectory = sourceModCombo->itemData(index, SourceDirectoryRole).toString();
+	std::vector<SourceModGroup> groups;
+	std::map<ResourcePath, QString> resourceGroups;
+	std::map<ResourcePath, QString> resourceOutputDirectories;
+	QString error;
+	if(!activateSelectedSource(
+		   groups,
+		   resourceGroups,
+		   resourceOutputDirectories,
+		   error
+	   ))
+	{
+		activeSourceModId = previousModId;
+		activeSourceDirectory = previousDirectory;
+		const QSignalBlocker blocker(sourceModCombo);
+		sourceModCombo->setCurrentIndex(previousIndex);
+		QMessageBox::warning(this, tr("Unable to load mod resources"), error);
+		return;
+	}
+
+	activeSourceIndex = index;
+	clearResourceSourceState();
+	sourceModGroups = std::move(groups);
+	resourceModel->resourceSourceGroups = std::move(resourceGroups);
+	resourceModel->resourceOutputDirectories = std::move(resourceOutputDirectories);
+	if(!isDataSourceSelected())
+	{
+		QString cleanupError;
+		if(!WorkerProcessController::repairGeneratedModStructure(
+			   generatedModPathForSelection(HighResModGenerator::EAlgorithm::REALESRGAN),
+			   selectedSourceSubmodDirectories(),
+			   cleanupError
+		   ))
+		{
+			logGlobal->warn(
+				"HD generator: failed to repair generated mod structure: %s",
+				cleanupError.toStdString()
+			);
+			QMessageBox::warning(
+				this,
+				tr("Unable to repair generated mod structure"),
+				cleanupError
+			);
+		}
+	}
+	updateSessionPaths();
+	reloadResourceCatalog();
+}
+
+
+bool HighResModDialog::activateSelectedSource(
+	std::vector<SourceModGroup> & groups,
+	std::map<ResourcePath, QString> & resourceGroups,
+	std::map<ResourcePath, QString> & resourceOutputDirectories,
+	QString & error
+)
+{
+	groups.clear();
+	resourceGroups.clear();
+	resourceOutputDirectories.clear();
+	const QString modId = selectedSourceModId();
+	if(modId.isEmpty())
+	{
+		CResourceHandler::setCurrent(nullptr);
+		sourceFilesystem.reset();
+		return true;
+	}
+
+	const std::string rootId = modId.toStdString();
+	const QString rootDirectory = modDirectoryName(rootId);
+	std::vector<std::string> mods;
+	for(const std::string & candidate : LIBRARY->modh->getAllMods())
+	{
+		if(candidate == rootId
+			|| candidate.starts_with(rootId + "."))
+		{
+			mods.push_back(candidate);
+		}
+	}
+	std::sort(
+		mods.begin(),
+		mods.end(),
+		[](const std::string & left, const std::string & right)
+		{
+			const auto depth = [](const std::string & id)
+			{
+				return std::count(id.begin(), id.end(), '.');
+			};
+			const auto leftDepth = depth(left);
+			const auto rightDepth = depth(right);
+			return leftDepth != rightDepth ? leftDepth < rightDepth : left < right;
+		}
+	);
+
+	std::vector<std::unique_ptr<ISimpleResourceLoader>> mounted;
+	int mountedFilesystems = 0;
+	for(const std::string & candidate : mods)
+	{
+		try
+		{
+			JsonNode filesystemConfig =
+				LIBRARY->modh->getModInfo(candidate).getFilesystemConfig();
+			if(filesystemConfig.isNull())
+				filesystemConfig = defaultModFilesystem();
+
+			auto filesystem = CResourceHandler::createFileSystem(
+				modFilesystemPrefix(candidate).toStdString(),
+				filesystemConfig
+			);
+			if(!filesystem)
+			{
+				logGlobal->warn(
+					"HD generator: mod %s has no readable content directory or archive",
+					candidate.c_str()
+				);
+				continue;
+			}
+			mounted.push_back(std::move(filesystem));
+			++mountedFilesystems;
+
+			const QString outputDirectory =
+				sourceOutputDirectory(rootId, candidate);
+			const QString groupName = outputDirectory.isEmpty()
+				? rootDirectory
+				: rootDirectory + QLatin1Char('/') + outputDirectory;
+			groups.push_back({
+				QString::fromStdString(candidate),
+				groupName,
+				outputDirectory,
+			});
+
+			const auto files = mounted.back()->getFilteredFiles(
+				[](const ResourcePath &)
+				{
+					return true;
+				}
+			);
+			for(const ResourcePath & resource : files)
+			{
+				resourceGroups[resource] = groupName;
+				resourceOutputDirectories[resource] = outputDirectory;
+			}
+		}
+		catch(const std::exception & exception)
+		{
+			logGlobal->warn(
+				"HD generator: failed to mount mod %s: %s",
+				candidate.c_str(),
+				exception.what()
+			);
+		}
+	}
+
+	if(mountedFilesystems == 0)
+	{
+		error = tr("No readable content was found in the selected mod.");
+		return false;
+	}
+
+	auto nextFilesystem = CResourceHandler::createSourceFilesystem(std::move(mounted));
+	CResourceHandler::setCurrent(nullptr);
+	sourceFilesystem = std::move(nextFilesystem);
+	CResourceHandler::setCurrent(sourceFilesystem.get());
+	return true;
+}
+
+
+void HighResModDialog::clearResourceSourceState()
+{
+	treeRefreshTimer->stop();
+	resourceInfoTimer->stop();
+	resourcePreviewTimer->stop();
+	selectionPreviewTimer->stop();
+	clearResourceList();
+
+	resourceModel->resourceCatalog.clear();
+	resourceModel->resourceTreeGroups.clear();
+	resourceModel->resourceLookup.clear();
+	resourceModel->resourceInfoCache.clear();
+	resourceModel->resourceReferences.clear();
+	resourceModel->resourceAlgorithms.clear();
+	resourceModel->resourceSourceGroups.clear();
+	resourceModel->resourceOutputDirectories.clear();
+	resourceModel->selectedResourceKeys.clear();
+	resourceModel->generatedResourceKeys.clear();
+	resourceModel->generationExcludedResourceKeys.clear();
+	resourceModel->generatedScaleMasks.clear();
+	resourceModel->resourceInfoIndex = 0;
+	resourceModel->selectionInitialized = false;
+	resourceModel->treeReady = false;
+
+	previewModel->selectionCache.clear();
+	previewModel->generatedFrames.clear();
+	previewModel->generatedPaths.clear();
+
+	{
+		const QSignalBlocker blocker(categoryTree);
+		categoryTree->clear();
+		allResourcesRoot = new QTreeWidgetItem(categoryTree);
+		allResourcesRoot->setText(0, tr("Loading resources..."));
+		allResourcesRoot->setFlags(Qt::ItemIsEnabled);
+	}
+	updateStartButtonState();
+}
+
+
+void HighResModDialog::reloadResourceCatalog()
+{
+	if(sourceLoading || selectionLocked)
+		return;
+
+	sourceLoading = true;
+	resourceModel->treeReady = false;
+	categoryTree->setEnabled(false);
+	searchEdit->setEnabled(false);
+	saveTreeButton->setEnabled(false);
+	selectRecommendedTreeButton->setEnabled(false);
+	startButton->setEnabled(false);
+	sourceModCombo->setEnabled(false);
+	progressBar->setRange(0, 100);
+	progressBar->setValue(5);
+	const QString sourceName = sourceModCombo->currentText();
+	setStatusText(tr("Loading resources from %1...").arg(sourceName));
+	QGuiApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+
+	resourceModel->resourceCatalog = HighResModGenerator::categorizedResources(
+		[this](int completed, int total)
+		{
+			const int percent = total > 0 ? 5 + completed * 65 / total : 5;
+			progressBar->setValue(percent);
+			setStatusText(tr("Loading resource catalog... %1/%2").arg(completed).arg(total));
+			QGuiApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+		}
+	);
+
+	std::map<HighResModGenerator::EResourceCategory, int> counts;
+	int totalResources = 0;
+	int imageResources = 0;
+	int animationResources = 0;
+	for(const auto & [category, resources] : resourceModel->resourceCatalog)
+	{
+		counts[category] = static_cast<int>(resources.size());
+		totalResources += counts[category];
+		for(const ResourcePath & resource : resources)
+		{
+			if(resource.getType() == EResType::ANIMATION)
+				++animationResources;
+			else
+				++imageResources;
+		}
+	}
+	logStartupInfo(
+		QStringLiteral("source=%1 catalog resources=%2 images=%3 animations=%4 categories=%5")
+			.arg(sourceModCombo->currentData(SourceModIdRole).toString())
+			.arg(totalResources)
+			.arg(imageResources)
+			.arg(animationResources)
+			.arg(counts.size())
+	);
+
+	progressBar->setValue(72);
+	setStatusText(tr("Preparing resource categories..."));
+	QGuiApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+	resourceModel->resourceTreeGroups.clear();
+	QString treeSource;
+	if(isDataSourceSelected())
+	{
+		const bool loadedTree = loadResourceTree();
+		if(!loadedTree)
+			buildFallbackResourceTree();
+		regroupMainMenuResources();
+		treeSource = loadedTree ? QStringLiteral("json") : QStringLiteral("default");
+	}
+	else
+	{
+		buildSourceModResourceTree();
+		treeSource = QStringLiteral("source mod");
+	}
+
+	std::function<void(ResourceTreeFolder &)> sortNodeFiles;
+	sortNodeFiles = [&sortNodeFiles](ResourceTreeFolder & node)
+	{
+		std::sort(
+			node.files.begin(),
+			node.files.end(),
+			[](const ResourcePath & lhs, const ResourcePath & rhs)
+			{
+				return resourceNameLess(lhs.getOriginalName(), rhs.getOriginalName());
+			}
+		);
+		for(ResourceTreeFolder & child : node.children)
+			sortNodeFiles(child);
+	};
+	for(ResourceTreeGroup & group : resourceModel->resourceTreeGroups)
+	{
+		for(ResourceTreeFolder & folder : group.folders)
+			sortNodeFiles(folder);
+	}
+	rebuildResourceTreeWidget();
+	logStartupInfo(
+		QStringLiteral("resource tree source=%1 groups=%2")
+			.arg(treeSource)
+			.arg(resourceModel->resourceTreeGroups.size())
+	);
+
+	progressBar->setValue(85);
+	setStatusText(tr("Checking generated resources..."));
+	QGuiApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+	QTimer::singleShot(0, this, [this, totalResources]()
+	{
+		resourceModel->treeReady = true;
+		sourceLoading = false;
+		refreshGenerationStatus();
+		categoryTree->setEnabled(true);
+		searchEdit->setEnabled(true);
+		saveTreeButton->setEnabled(isDataSourceSelected());
+		selectRecommendedTreeButton->setEnabled(true);
+		sourceModCombo->setEnabled(true);
+		progressBar->setValue(100);
+		setStatusText(
+			totalResources > 0
+				? tr("Ready: %1 resources from %2.").arg(totalResources).arg(sourceModCombo->currentText())
+				: tr("No supported images or animations were found in %1.").arg(sourceModCombo->currentText())
+		);
+		if(allResourcesRoot && allResourcesRoot->childCount() > 0
+			&& allResourcesRoot->child(0)->childCount() > 0)
+		{
+			categoryTree->setCurrentItem(allResourcesRoot->child(0)->child(0));
+		}
+		setBusy(false);
+		if(!initialCatalogLoaded)
+		{
+			initialCatalogLoaded = true;
+			benchmarkPerformance();
+		}
+	});
+}
+
+
+bool HighResModDialog::isDataSourceSelected() const
+{
+	return selectedSourceModId().isEmpty();
+}
+
+
+QString HighResModDialog::selectedSourceModId() const
+{
+	return activeSourceModId;
+}
+
+
+QString HighResModDialog::selectedSourceDirectoryName() const
+{
+	return activeSourceDirectory;
+}
+
+
+std::set<QString> HighResModDialog::selectedSourceSubmodDirectories() const
+{
+	std::set<QString> result;
+	for(const SourceModGroup & source : sourceModGroups)
+	{
+		if(!source.outputDirectory.isEmpty())
+			result.insert(source.outputDirectory);
+	}
+	return result;
+}
+
+
+QString HighResModDialog::generatedModPathForSelection(
+	HighResModGenerator::EAlgorithm algorithm
+) const
+{
+	if(isDataSourceSelected())
+		return HighResModGenerator::generatedModPath(algorithm);
+
+	QString directory = selectedSourceDirectoryName();
+	if(directory.isEmpty())
+		directory = selectedSourceModId();
+	return pathToQString(
+		VCMIDirs::get().userDataPath() / "Mods" / (directory + QStringLiteral("-aihd")).toStdString()
+	);
+}
+
+
+QString HighResModDialog::generatedModIdForSelection(
+	HighResModGenerator::EAlgorithm algorithm
+) const
+{
+	if(isDataSourceSelected())
+		return HighResModGenerator::modId(algorithm);
+
+	QString directory = selectedSourceDirectoryName();
+	if(directory.isEmpty())
+		directory = selectedSourceModId();
+	return directory + QStringLiteral("-aihd");
+}
+
+
+void HighResModDialog::updateSessionPaths()
+{
+	const QString timestamp =
+		QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz"));
+	const QDir generatedMod(generatedModPathForSelection(HighResModGenerator::EAlgorithm::REALESRGAN));
+	generationController->state.sessionLogPath =
+		generatedMod.filePath(QStringLiteral("generation-%1.log").arg(timestamp));
+	generationController->state.sessionCsvPath =
+		generatedMod.filePath(QStringLiteral("generation-%1.csv").arg(timestamp));
+	generationController->state.lastLogSize = -1;
+	generationController->state.lastCsvSize = -1;
+}

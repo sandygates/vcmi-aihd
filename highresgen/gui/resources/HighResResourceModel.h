@@ -43,6 +43,7 @@ public:
 
 	std::vector<ResourcePath> selectedResources() const;
 	std::map<ResourcePath, HighResGeneration::ResourceCategoryPath> selectedResourceCategoryPaths() const;
+	std::map<ResourcePath, QString> selectedResourceOutputDirectories() const;
 	std::map<ResourcePath, HighResModGenerator::EAlgorithm> selectedResourceAlgorithms() const;
 	HighResModGenerator::EAlgorithm algorithmForResource(
 		const ResourcePath & resource,
@@ -56,6 +57,9 @@ public:
 	/// Maps the stable resource cache key back to the resource path.
 	QHash<QString, ResourcePath> resourceLookup;
 	std::map<ResourcePath, HighResModGenerator::EAlgorithm> resourceAlgorithms;
+	/// Source group and output submod directory for each resource in the selected mod.
+	std::map<ResourcePath, QString> resourceSourceGroups;
+	std::map<ResourcePath, QString> resourceOutputDirectories;
 	QHash<QString, quint8> generatedScaleMasks;
 	std::map<HighResModGenerator::EResourceCategory, std::vector<ResourcePath>> resourceCatalog;
 	std::vector<Group> resourceTreeGroups;

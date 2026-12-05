@@ -662,7 +662,7 @@ QString HighResModGenerator::modId(EAlgorithm algorithm)
 		case EAlgorithm::XBRZ:
 			return QStringLiteral("hd-xbrz");
 		case EAlgorithm::REALESRGAN:
-			return QStringLiteral("hd-realesrgan");
+			return QStringLiteral("ai-hd");
 		case EAlgorithm::DIFFBIR:
 			return QStringLiteral("hd-diffbir");
 		case EAlgorithm::DIFFBIR_STABLE:
@@ -699,10 +699,18 @@ QString HighResModGenerator::faceRestorationDeviceName(EFaceRestorationDevice de
 }
 
 HighResModGenerator::GeneratedResourceInfo
-HighResModGenerator::generatedResourceInfo(const ResourcePath & resource, EAlgorithm algorithm, const std::vector<int> & scales, bool ignoreGenerationVersion)
+HighResModGenerator::generatedResourceInfo(
+	const ResourcePath & resource,
+	EAlgorithm algorithm,
+	const std::vector<int> & scales,
+	bool ignoreGenerationVersion,
+	const QString & outputModPath
+)
 {
 	GeneratedResourceInfo result;
-	const QDir modRoot(generatedModPath(algorithm));
+	const QDir modRoot(
+		outputModPath.isEmpty() ? generatedModPath(algorithm) : QDir(outputModPath)
+	);
 	const QDir contentRoot(modRoot.filePath("content"));
 	const auto archiveIndex = generatedArchiveIndex(modRoot);
 	const qint64 generationStart = ignoreGenerationVersion ? -1 : generatedModGenerationStart(modRoot);
@@ -794,13 +802,18 @@ HighResModGenerator::generatedResourceInfo(const ResourcePath & resource, EAlgor
 }
 
 bool HighResModGenerator::isResourceGenerated(
-	const ResourcePath & resource, EAlgorithm algorithm, const std::vector<int> & scales
+	const ResourcePath & resource,
+	EAlgorithm algorithm,
+	const std::vector<int> & scales,
+	const QString & outputModPath
 )
 {
 	if(scales.empty())
 		return false;
 
-	const QDir modRoot(generatedModPath(algorithm));
+	const QDir modRoot(
+		outputModPath.isEmpty() ? generatedModPath(algorithm) : QDir(outputModPath)
+	);
 	const QDir contentRoot(modRoot.filePath("content"));
 	const qint64 generationStart = generatedModGenerationStart(modRoot);
 	const auto archiveIndex = generatedArchiveIndex(modRoot);
@@ -853,12 +866,17 @@ bool HighResModGenerator::isResourceGenerated(
 }
 
 bool HighResModGenerator::removeGeneratedResource(
-	const ResourcePath & resource, EAlgorithm algorithm, const std::vector<int> & scales
+	const ResourcePath & resource,
+	EAlgorithm algorithm,
+	const std::vector<int> & scales,
+	const QString & outputModPath
 )
 {
 	const GeneratedResourceRemovalResult result = removeGeneratedResources(
 		{{resource, algorithm}},
-		scales
+		scales,
+		{},
+		outputModPath
 	);
 	return result.removedResources > 0;
 }
@@ -867,7 +885,8 @@ HighResModGenerator::GeneratedResourceRemovalResult
 HighResModGenerator::removeGeneratedResources(
 	const std::vector<GeneratedResourceRemovalRequest> & requests,
 	const std::vector<int> & scales,
-	const std::function<void(const QString &)> & log
+	const std::function<void(const QString &)> & log,
+	const QString & outputModPath
 )
 {
 	struct PreparedRemoval
@@ -898,13 +917,22 @@ HighResModGenerator::removeGeneratedResources(
 	{
 		PreparedRemoval prepared;
 		prepared.request = request;
-		const QDir modRoot(generatedModPath(request.algorithm));
+		const QDir modRoot(
+			outputModPath.isEmpty()
+				? generatedModPath(request.algorithm)
+				: QDir(outputModPath)
+		);
 		const QDir contentRoot(modRoot.filePath("content"));
 		for(int scale : scales)
 		{
 			prepared.generatedBefore.emplace_back(
 				scale,
-				isResourceGenerated(request.resource, request.algorithm, {scale})
+				isResourceGenerated(
+					request.resource,
+					request.algorithm,
+					{scale},
+					outputModPath
+				)
 			);
 			if(request.resource.getType() == EResType::IMAGE)
 			{
@@ -961,7 +989,11 @@ HighResModGenerator::removeGeneratedResources(
 
 	for(auto & [algorithm, resources] : groupedResources)
 	{
-		const QDir modRoot(generatedModPath(algorithm));
+		const QDir modRoot(
+			outputModPath.isEmpty()
+				? generatedModPath(algorithm)
+				: QDir(outputModPath)
+		);
 		ArchiveRemovalFilter combinedFilter;
 		for(const PreparedRemoval & prepared : resources)
 		{
@@ -1042,7 +1074,8 @@ HighResModGenerator::removeGeneratedResources(
 					|| isResourceGenerated(
 						prepared.request.resource,
 						prepared.request.algorithm,
-						{scale}
+						{scale},
+						outputModPath
 					);
 			}
 			if(prepared.localRemoved || (generatedBefore && !generatedAfter))
@@ -1066,10 +1099,15 @@ HighResModGenerator::removeGeneratedResources(
 }
 
 qint64 HighResModGenerator::generatedResourceSize(
-	const ResourcePath & resource, EAlgorithm algorithm, const std::vector<int> & scales
+	const ResourcePath & resource,
+	EAlgorithm algorithm,
+	const std::vector<int> & scales,
+	const QString & outputModPath
 )
 {
-	const QDir modRoot(generatedModPath(algorithm));
+	const QDir modRoot(
+		outputModPath.isEmpty() ? generatedModPath(algorithm) : QDir(outputModPath)
+	);
 	const QDir contentRoot(modRoot.filePath("content"));
 	const auto archiveIndex = generatedArchiveIndex(modRoot);
 	const auto archiveSize = [

@@ -668,7 +668,14 @@ void SimpleHighResDialog::startGeneration()
 	options.scales = {selectedScale};
 
 	QString error;
-	if(!workerProcess->start(options, outputDirectory.absolutePath(), sessionLogPath, sessionCsvPath, error))
+	if(!workerProcess->start(
+		   options,
+		   outputDirectory.absolutePath(),
+		   HighResModGenerator::modId(HighResModGenerator::EAlgorithm::REALESRGAN),
+		   sessionLogPath,
+		   sessionCsvPath,
+		   error
+	   ))
 	{
 		generationFailed(error);
 		return;

@@ -260,8 +260,9 @@ void HighResModDialog::setBusy(bool busy)
 	scale2CheckBox->setEnabled(!busy);
 	scale3CheckBox->setEnabled(!busy);
 	scale4CheckBox->setEnabled(!busy);
+	sourceModCombo->setEnabled(!busy && !sourceLoading);
 	categoryTree->setEnabled(resourceModel->treeReady);
-	saveTreeButton->setEnabled(resourceModel->treeReady && !busy);
+	saveTreeButton->setEnabled(resourceModel->treeReady && !busy && isDataSourceSelected());
 	mappingSelectionButton->setEnabled(!busy);
 	resourceTable->setEnabled(true);
 	previewScrollArea->setEnabled(true);
@@ -286,8 +287,9 @@ void HighResModDialog::setBusy(bool busy)
 void HighResModDialog::setSelectionLocked(bool locked)
 {
 	selectionLocked = locked;
+	sourceModCombo->setEnabled(!locked && !sourceLoading);
 	categoryTree->setEnabled(resourceModel->treeReady);
-	saveTreeButton->setEnabled(resourceModel->treeReady && !locked);
+	saveTreeButton->setEnabled(resourceModel->treeReady && !locked && isDataSourceSelected());
 	selectRecommendedTreeButton->setEnabled(resourceModel->treeReady && !locked);
 	resourceTable->setEnabled(true);
 	static_cast<SelectionTreeWidget *>(categoryTree)->setCheckboxLocked(locked);

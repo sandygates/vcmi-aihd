@@ -140,6 +140,77 @@ void fillTransparentPixelsForUpscaling(DecodedImage & image)
 		image.pixels[index * 4 + 3] = 255;
 }
 
+bool resizeAndFeatherMaskAlpha(
+	const HighResPipeline::ImageBuffer & mask,
+	uint32_t width,
+	uint32_t height,
+	std::vector<unsigned char> & alpha,
+	std::string & error
+)
+{
+	const auto * pixels = static_cast<const unsigned char *>(mask.pixels.get());
+	if(pixels == nullptr
+		|| mask.format != HighResPipeline::PixelFormat::RGBA8
+		|| mask.extent.width == 0
+		|| mask.extent.height == 0
+		|| width == 0
+		|| height == 0)
+	{
+		error = "Scale finalization requires a valid alpha mask.";
+		return false;
+	}
+
+	DecodedImage source;
+	source.width = mask.extent.width;
+	source.height = mask.extent.height;
+	source.pixels.assign(
+		pixels,
+		pixels + static_cast<size_t>(mask.extent.width) * mask.extent.height * 4
+	);
+	DecodedImage resized;
+	if(!resizeArea(source, width, height, resized, error))
+		return false;
+
+	alpha.resize(static_cast<size_t>(width) * height);
+	for(size_t index = 0; index < alpha.size(); ++index)
+		alpha[index] = resized.pixels[index * 4 + 3];
+	if(width == 1 && height == 1)
+		return true;
+
+	std::vector<unsigned char> horizontal(alpha.size());
+	for(uint32_t y = 0; y < height; ++y)
+	{
+		const size_t row = static_cast<size_t>(y) * width;
+		for(uint32_t x = 0; x < width; ++x)
+		{
+			const int left = alpha[row + (x > 0 ? x - 1 : x)];
+			const int center = alpha[row + x];
+			const int right = alpha[row + (x + 1 < width ? x + 1 : x)];
+			horizontal[row + x] = static_cast<unsigned char>(
+				(left + 2 * center + right + 2) / 4
+			);
+		}
+	}
+
+	for(uint32_t y = 0; y < height; ++y)
+	{
+		const size_t row = static_cast<size_t>(y) * width;
+		const size_t top = static_cast<size_t>(y > 0 ? y - 1 : y) * width;
+		const size_t bottom =
+			static_cast<size_t>(y + 1 < height ? y + 1 : y) * width;
+		for(uint32_t x = 0; x < width; ++x)
+		{
+			alpha[row + x] = static_cast<unsigned char>(
+				(horizontal[top + x]
+					+ 2 * horizontal[row + x]
+					+ horizontal[bottom + x]
+					+ 2) / 4
+			);
+		}
+	}
+	return true;
+}
+
 std::shared_ptr<const HighResPipeline::ImageBuffer> makeImageBuffer(
 	std::vector<unsigned char> pixels,
 	uint32_t width,
@@ -730,27 +801,28 @@ std::future<HighResPipeline::Result<HighResPipeline::ScaledAsset>> FinalizeScale
 			{
 				const HighResPipeline::ImageBuffer & mask =
 					*payload.frames.front().mask;
-				const auto * maskPixels =
-					static_cast<const unsigned char *>(mask.pixels.get());
-				if(maskPixels != nullptr)
+				std::vector<unsigned char> alpha;
+				if(!resizeAndFeatherMaskAlpha(
+					   mask,
+					   target.width,
+					   target.height,
+					   alpha,
+					   error
+				   ))
 				{
-					for(uint32_t y = 0; y < target.height; ++y)
+					return HighResPipeline::StageError{
+						HighResPipeline::ErrorKind::FATAL,
+						name(),
+						payload.id,
+						std::move(error),
+					};
+				}
+				for(uint32_t y = 0; y < target.height; ++y)
+				{
+					for(uint32_t x = 0; x < target.width; ++x)
 					{
-						const uint32_t sourceY = std::min(
-							mask.extent.height - 1,
-							y * mask.extent.height / target.height
-						);
-						for(uint32_t x = 0; x < target.width; ++x)
-						{
-							const uint32_t sourceX = std::min(
-								mask.extent.width - 1,
-								x * mask.extent.width / target.width
-							);
-							const size_t maskIndex =
-								(static_cast<size_t>(sourceY) * mask.extent.width + sourceX) * 4;
-							target.pixels[(static_cast<size_t>(y) * target.width + x) * 4 + 3] =
-								maskPixels[maskIndex + 3];
-						}
+						const size_t index = static_cast<size_t>(y) * target.width + x;
+						target.pixels[index * 4 + 3] = alpha[index];
 					}
 				}
 			}

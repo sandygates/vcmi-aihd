@@ -232,9 +232,9 @@ bool isSubmodArchivePath(const std::string & value)
 	std::vector<std::wstring> parts;
 	for(const std::filesystem::path & part : path)
 		parts.push_back(part.wstring());
-	return parts.size() == 3
+	return parts.size() >= 3
 		&& lowerWide(parts[0]) == L"mods"
-		&& lowerWide(parts[2]) == L"content.zip";
+		&& lowerWide(parts.back()) == L"content.zip";
 }
 
 void writeSubmodModJson(
@@ -253,7 +253,7 @@ void writeSubmodModJson(
 	if(!file)
 		throw std::runtime_error("Failed to write submod mod.json.");
 
-	const std::string parentName = stringOr(mod.name, "HD Graphics (Real-ESRGAN)");
+	const std::string parentName = stringOr(mod.name, "ai-hd");
 	file
 		<< "{\n"
 		<< "  \"modType\": \"Graphical\",\n"
@@ -435,6 +435,40 @@ std::wstring animationFrameName(size_t group, size_t frame)
 	return buffer;
 }
 
+bool alphaNeedsAntialiasing(const HighResMvp::DecodedImage & image)
+{
+	if(image.width < 2 || image.height < 2
+		|| image.pixels.size() != static_cast<size_t>(image.width) * image.height * 4)
+	{
+		return false;
+	}
+
+	const auto alphaAt = [&image](uint32_t x, uint32_t y)
+	{
+		return image.pixels[(static_cast<size_t>(y) * image.width + x) * 4 + 3];
+	};
+	for(uint32_t y = 0; y < image.height; ++y)
+	{
+		for(uint32_t x = 0; x < image.width; ++x)
+		{
+			const unsigned char alpha = alphaAt(x, y);
+			if(x + 1 < image.width)
+			{
+				const unsigned char right = alphaAt(x + 1, y);
+				if((alpha == 0 && right == 255) || (alpha == 255 && right == 0))
+					return true;
+			}
+			if(y + 1 < image.height)
+			{
+				const unsigned char bottom = alphaAt(x, y + 1);
+				if((alpha == 0 && bottom == 255) || (alpha == 255 && bottom == 0))
+					return true;
+			}
+		}
+	}
+	return false;
+}
+
 bool outputComplete(
 	const std::filesystem::path & output,
 	int scale,
@@ -452,7 +486,8 @@ bool outputComplete(
 		return false;
 	}
 	return existing.width == source.width * static_cast<uint32_t>(scale)
-		&& existing.height == source.height * static_cast<uint32_t>(scale);
+		&& existing.height == source.height * static_cast<uint32_t>(scale)
+		&& !alphaNeedsAntialiasing(existing);
 }
 
 bool outputComplete(
@@ -469,7 +504,8 @@ bool outputComplete(
 	if(!HighResMvp::decodeImage(output, existing, error))
 		return false;
 	return existing.width == sourceWidth * static_cast<uint32_t>(scale)
-		&& existing.height == sourceHeight * static_cast<uint32_t>(scale);
+		&& existing.height == sourceHeight * static_cast<uint32_t>(scale)
+		&& !alphaNeedsAntialiasing(existing);
 }
 
 bool outputComplete(
@@ -485,7 +521,8 @@ bool outputComplete(
 	std::string error;
 	return HighResMvp::decodeImage(output, existing, error)
 		&& existing.width == width
-		&& existing.height == height;
+		&& existing.height == height
+		&& !alphaNeedsAntialiasing(existing);
 }
 
 const std::vector<unsigned char> * archiveEntryAt(
@@ -533,7 +570,8 @@ bool outputComplete(
 			error
 		)
 		&& existing.width == width
-		&& existing.height == height;
+		&& existing.height == height
+		&& !alphaNeedsAntialiasing(existing);
 }
 
 bool outputComplete(
@@ -677,7 +715,7 @@ void writeModJson(
 	file
 		<< "{\n"
 		<< "  \"modType\": \"Graphical\",\n"
-		<< "  \"name\": \"" << jsonEscape(stringOr(mod.name, "HD Graphics (Real-ESRGAN)")) << "\",\n"
+		<< "  \"name\": \"" << jsonEscape(stringOr(mod.name, "ai-hd")) << "\",\n"
 		<< "  \"description\": \"" << jsonEscape(stringOr(mod.description, "Generated high-resolution graphics.")) << "\",\n"
 		<< "  \"author\": \"" << jsonEscape(stringOr(mod.author, "VCMI")) << "\",\n"
 		<< "  \"version\": \"" << jsonEscape(stringOr(mod.version, "1.0")) << "\",\n"

@@ -470,7 +470,7 @@ bool HighResModGenerator::writeModJson() const
 
 	const QJsonObject mod{
 		{"modType",               "Graphical"																							   },
-		{"name",				  QString("HD Graphics (%1)").arg(realEsrgan ? "Real-ESRGAN" : "DiffBIR")                                   },
+		{"name",                  realEsrgan ? QString("ai-hd") : QString("HD Graphics (DiffBIR)")                                     },
 		{"description",
 		 realEsrgan ? QString("Selected static images and DEF animations upscaled with Real-ESRGAN, denoised, and written for %1 resolution scaling.")
 						  .arg(scaleListLabel(selectedScales))

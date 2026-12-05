@@ -38,11 +38,17 @@ public:
 	QString executablePath() const;
 	void setExecutablePath(const QString & path);
 	void setMappings(std::vector<HighResUi::HighResMappingDefinition> mappings);
+	static bool repairGeneratedModStructure(
+		const QString & outputDirectory,
+		const std::set<QString> & sourceModOutputDirectories,
+		QString & error
+	);
 	bool isRunning() const;
 	/// Builds a manifest job and starts the new core. Returns false on local setup failure.
 	bool start(
 		const HighResModGenerator::Options & options,
 		const QString & outputDirectory,
+		const QString & outputModId,
 		const QString & logPath,
 		const QString & csvPath,
 		QString & error

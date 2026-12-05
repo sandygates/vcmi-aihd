@@ -98,7 +98,7 @@ void HighResModDialog::chooseWorkerExecutable()
 
 bool HighResModDialog::checkAvailableDiskSpace(qint64 estimatedBytes)
 {
-	const QString targetPath = HighResModGenerator::generatedModPath(selectedAlgorithm());
+	const QString targetPath = generatedModPathForSelection(selectedAlgorithm());
 	QString storagePath = targetPath;
 	while(!QFileInfo::exists(storagePath))
 	{
@@ -199,7 +199,8 @@ void HighResModDialog::startGeneration()
 	{
 		needsRealEsrgan = true;
 	}
-	const QString targetMod = HighResModGenerator::generatedModPath(algorithm);
+	const QString targetMod = generatedModPathForSelection(algorithm);
+	const QString outputModId = generatedModIdForSelection(algorithm);
 	if(needsRealEsrgan && generationController->state.realEsrganModelDirectory.isEmpty())
 	{
 		QMessageBox::warning(this, tr("Real-ESRGAN models not found"), tr("The bundled Real-ESRGAN model files were not found."));
@@ -261,6 +262,9 @@ void HighResModDialog::startGeneration()
 	options.backendPath = generationController->state.realEsrganModelDirectory;
 	options.selectedResources = resources;
 	options.resourceCategoryPaths = resourceModel->selectedResourceCategoryPaths();
+	options.resourceOutputModDirectories =
+		resourceModel->selectedResourceOutputDirectories();
+	options.sourceModOutputDirectories = selectedSourceSubmodDirectories();
 	options.resourceAlgorithms = resourceAlgorithms;
 	options.scales = scales;
 	options.expectedDurationMs = generationController->state.frozenEstimateMs;
@@ -272,7 +276,8 @@ void HighResModDialog::startGeneration()
 	QString error;
 	if(!generationController->workerProcess->start(
 		   options,
-		   HighResModGenerator::generatedModPath(options.algorithm),
+		   targetMod,
+		   outputModId,
 		   generationController->state.sessionLogPath,
 		   generationController->state.sessionCsvPath,
 		   error
@@ -355,7 +360,8 @@ void HighResModDialog::generationFinished(const QString & modId)
 		generationController->state.lastRunSizeBytes += HighResModGenerator::generatedResourceSize(
 			resource,
 			resourceModel->algorithmForResource(resource),
-			generationController->state.lastGenerationScales
+			generationController->state.lastGenerationScales,
+			generatedModPathForSelection(resourceModel->algorithmForResource(resource))
 		);
 	}
 	setBusy(false);

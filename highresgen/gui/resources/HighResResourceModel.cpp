@@ -48,24 +48,45 @@ HighResResourceModel::selectedResourceCategoryPaths() const
 		selectedKeys.insert(resourceCacheKey(resource));
 
 	std::map<ResourcePath, HighResGeneration::ResourceCategoryPath> result;
+	std::function<void(
+		const Group &,
+		const Folder &,
+		HighResGeneration::ResourceCategoryPath
+	)> scanFolder;
+	scanFolder = [&scanFolder, &selectedKeys, &result](
+		const Group & group,
+		const Folder & folder,
+		HighResGeneration::ResourceCategoryPath path
+	)
+	{
+		if(path.empty())
+			path.push_back(group.name);
+		path.push_back(folder.name);
+		for(const ResourcePath & resource : folder.files)
+		{
+			if(selectedKeys.contains(resourceCacheKey(resource)))
+				result.try_emplace(resource, path);
+		}
+		for(const Folder & child : folder.children)
+			scanFolder(group, child, path);
+	};
 	for(const Group & group : resourceTreeGroups)
 	{
 		for(const Folder & folder : group.folders)
-		{
-			for(const Folder & category : folder.children)
-			{
-				const HighResGeneration::ResourceCategoryPath path = {
-					group.name,
-					folder.name,
-					category.name
-				};
-				for(const ResourcePath & resource : category.files)
-				{
-					if(selectedKeys.contains(resourceCacheKey(resource)))
-						result.try_emplace(resource, path);
-				}
-			}
-		}
+			scanFolder(group, folder, {});
+	}
+	return result;
+}
+
+std::map<ResourcePath, QString>
+HighResResourceModel::selectedResourceOutputDirectories() const
+{
+	std::map<ResourcePath, QString> result;
+	for(const ResourcePath & resource : selectedResources())
+	{
+		const auto outputDirectory = resourceOutputDirectories.find(resource);
+		if(outputDirectory != resourceOutputDirectories.end())
+			result.emplace(resource, outputDirectory->second);
 	}
 	return result;
 }

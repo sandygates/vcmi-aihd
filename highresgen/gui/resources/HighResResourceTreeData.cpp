@@ -243,6 +243,119 @@ void HighResModDialog::buildFallbackResourceTree()
 
 
 
+void HighResModDialog::buildSourceModResourceTree()
+{
+	resourceModel->resourceTreeGroups.clear();
+	std::map<QString, int> groupIndexes;
+	for(const SourceModGroup & source : sourceModGroups)
+	{
+		if(groupIndexes.contains(source.name))
+			continue;
+
+		ResourceTreeGroup group;
+		group.name = source.name;
+		groupIndexes[source.name] = static_cast<int>(
+			resourceModel->resourceTreeGroups.size()
+		);
+		resourceModel->resourceTreeGroups.push_back(std::move(group));
+	}
+
+	QSet<int> usedGroups;
+	for(const auto & categoryResources : resourceModel->resourceCatalog)
+	{
+		for(const ResourcePath & resource : categoryResources.second)
+		{
+			const auto sourceGroup = resourceModel->resourceSourceGroups.find(resource);
+			if(sourceGroup == resourceModel->resourceSourceGroups.end())
+				continue;
+			const auto groupIndex = groupIndexes.find(sourceGroup->second);
+			if(groupIndex == groupIndexes.end())
+				continue;
+
+			usedGroups.insert(groupIndex->second);
+			ResourceTreeGroup & group =
+				resourceModel->resourceTreeGroups[groupIndex->second];
+			const QStringList pathParts = QString::fromStdString(
+				resource.getOriginalName()
+			).split(QLatin1Char('/'), Qt::SkipEmptyParts);
+			std::vector<ResourceTreeFolder> * siblings = &group.folders;
+			ResourceTreeFolder * node = nullptr;
+			for(const QString & part : pathParts.mid(0, pathParts.size() - 1))
+			{
+				auto existing = std::find_if(
+					siblings->begin(),
+					siblings->end(),
+					[&part](const ResourceTreeFolder & candidate)
+					{
+						return candidate.name.compare(part, Qt::CaseInsensitive) == 0;
+					}
+				);
+				if(existing == siblings->end())
+				{
+					ResourceTreeFolder created;
+					created.name = part;
+					siblings->push_back(std::move(created));
+					existing = std::prev(siblings->end());
+				}
+				node = &*existing;
+				siblings = &node->children;
+			}
+
+			if(node == nullptr)
+			{
+				auto existing = std::find_if(
+					siblings->begin(),
+					siblings->end(),
+					[this](const ResourceTreeFolder & candidate)
+					{
+						return candidate.name == tr("Mod root");
+					}
+				);
+				if(existing == siblings->end())
+				{
+					ResourceTreeFolder created;
+					created.name = tr("Mod root");
+					siblings->push_back(std::move(created));
+					existing = std::prev(siblings->end());
+				}
+				node = &*existing;
+			}
+			node->files.push_back(resource);
+		}
+	}
+
+	std::vector<ResourceTreeGroup> populatedGroups;
+	populatedGroups.reserve(resourceModel->resourceTreeGroups.size());
+	for(size_t index = 0; index < resourceModel->resourceTreeGroups.size(); ++index)
+	{
+		if(usedGroups.contains(static_cast<int>(index)))
+			populatedGroups.push_back(std::move(resourceModel->resourceTreeGroups[index]));
+	}
+	resourceModel->resourceTreeGroups = std::move(populatedGroups);
+
+	std::function<void(std::vector<ResourceTreeFolder> &)> sortFolders;
+	sortFolders = [&sortFolders](std::vector<ResourceTreeFolder> & folders)
+	{
+		std::sort(
+			folders.begin(),
+			folders.end(),
+			[](const ResourceTreeFolder & left, const ResourceTreeFolder & right)
+			{
+				return resourceNameLess(
+					left.name.toStdString(),
+					right.name.toStdString()
+				);
+			}
+		);
+		for(ResourceTreeFolder & folder : folders)
+			sortFolders(folder.children);
+	};
+	for(ResourceTreeGroup & group : resourceModel->resourceTreeGroups)
+		sortFolders(group.folders);
+}
+
+
+
 void HighResModDialog::regroupMainMenuResources()
 {
 	const auto catalog = resourceModel->resourceCatalog.find(HighResModGenerator::EResourceCategory::MAIN_MENU);

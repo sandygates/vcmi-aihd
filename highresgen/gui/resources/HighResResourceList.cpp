@@ -729,9 +729,12 @@ void HighResModDialog::deleteSelectedTableResources()
 	appendDeletionLog(
 		tr("Delete queued for %n resource(s); rewriting archives in the background.", "", static_cast<int>(requests.size()))
 	);
+	const QString outputModPath = generatedModPathForSelection(
+		HighResModGenerator::EAlgorithm::REALESRGAN
+	);
 
 	QThread * thread = QThread::create(
-		[this, requests = std::move(requests), scales]()
+		[this, requests = std::move(requests), scales, outputModPath]()
 		{
 			const auto result = HighResModGenerator::removeGeneratedResources(
 				requests,
@@ -746,7 +749,8 @@ void HighResModDialog::deleteSelectedTableResources()
 						},
 						Qt::QueuedConnection
 					);
-				}
+				},
+				outputModPath
 			);
 
 			QMetaObject::invokeMethod(

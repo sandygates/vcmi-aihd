@@ -28,9 +28,15 @@ quint8 HighResModDialog::generatedScaleMaskForResource(const ResourcePath & reso
 
 	quint8 mask = 0;
 	const auto algorithm = resourceModel->algorithmForResource(resource);
+	const QString outputModPath = generatedModPathForSelection(algorithm);
 	for(int scale : HighResModGenerator::supportedScales)
 	{
-		if(HighResModGenerator::isResourceGenerated(resource, algorithm, {scale}))
+		if(HighResModGenerator::isResourceGenerated(
+			   resource,
+			   algorithm,
+			   {scale},
+			   outputModPath
+		   ))
 			mask |= static_cast<quint8>(1u << scale);
 	}
 	resourceModel->generatedScaleMasks.insert(key, mask);
@@ -61,7 +67,8 @@ void HighResModDialog::resourceGenerated(const QString & resourceName, int resou
 		generated = HighResModGenerator::isResourceGenerated(
 			*resource,
 			resourceModel->algorithmForResource(*resource),
-			scales
+			scales,
+			generatedModPathForSelection(resourceModel->algorithmForResource(*resource))
 		);
 	const bool partial = !generated && mask != 0;
 

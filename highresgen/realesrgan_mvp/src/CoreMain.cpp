@@ -467,7 +467,7 @@ void writeModJson(const std::filesystem::path & outputMod)
 	file
 		<< "{\n"
 		<< "  \"modType\": \"Graphical\",\n"
-		<< "  \"name\": \"HD Graphics (Real-ESRGAN Core)\",\n"
+		<< "  \"name\": \"ai-hd\",\n"
 		<< "  \"description\": \"Static images and DEF animation frames upscaled with Real-ESRGAN X4 and resized to the selected scales.\",\n"
 		<< "  \"author\": \"VCMI\",\n"
 		<< "  \"version\": \"1.0\",\n"

@@ -144,6 +144,8 @@ struct Options
 	std::set<EResourceCategory> categories;
 	std::vector<ResourcePath> selectedResources;
 	std::map<ResourcePath, ResourceCategoryPath> resourceCategoryPaths;
+	std::map<ResourcePath, QString> resourceOutputModDirectories;
+	std::set<QString> sourceModOutputDirectories;
 	std::map<ResourcePath, EAlgorithm> resourceAlgorithms;
 	std::vector<int> scales = {2};
 	qint64 expectedDurationMs = -1;

@@ -115,6 +115,9 @@ public:
 	/// Creates filesystem of a game library: base filesystem with filesystems of mods added after core, in provided order. Null filesystem of a mod is accessible as empty filesystem
 	static std::unique_ptr<CResourceHandler> createLibraryFilesystem(const std::vector<std::pair<std::string, std::shared_ptr<ISimpleResourceLoader>>> & modFilesystems);
 
+	/// Creates a filesystem where the provided loaders are combined and exposed as core/data resources.
+	static std::unique_ptr<CResourceHandler> createSourceFilesystem(std::vector<std::unique_ptr<ISimpleResourceLoader>> sources);
+
 	/// Sets filesystem accessed by get(). Null selects base filesystem
 	static void setCurrent(const CResourceHandler * filesystem);
 

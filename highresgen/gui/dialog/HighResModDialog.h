@@ -20,6 +20,7 @@
 #include <QElapsedTimer>
 
 class QCheckBox;
+class QComboBox;
 class QEvent;
 class QLabel;
 class QLineEdit;
@@ -39,6 +40,7 @@ class QTreeWidget;
 class QTreeWidgetItem;
 class QToolButton;
 class CheckableHeaderView;
+class CResourceHandler;
 class AnimationMappingEditorServer;
 class PreviewLabel;
 class PreviewPanel;
@@ -81,15 +83,40 @@ private:
 	using ResourceTreeFolder = HighResResourceModel::Folder;
 	using ResourceTreeGroup = HighResResourceModel::Group;
 
+	struct SourceModGroup
+	{
+		QString id;
+		QString name;
+		QString outputDirectory;
+	};
+
 	HighResModGenerator::EAlgorithm selectedAlgorithm() const;
 	std::map<ResourcePath, HighResModGenerator::EAlgorithm> selectedResourceAlgorithms() const;
 	std::vector<int> selectedScales() const;
 	QString defaultRealEsrganModelDirectory() const;
+	void initializeSourceModCombo();
+	void sourceModChanged(int index);
+	void reloadResourceCatalog();
+	bool activateSelectedSource(
+		std::vector<SourceModGroup> & groups,
+		std::map<ResourcePath, QString> & resourceGroups,
+		std::map<ResourcePath, QString> & resourceOutputDirectories,
+		QString & error
+	);
+	void clearResourceSourceState();
+	bool isDataSourceSelected() const;
+	QString selectedSourceModId() const;
+	QString selectedSourceDirectoryName() const;
+	std::set<QString> selectedSourceSubmodDirectories() const;
+	QString generatedModPathForSelection(HighResModGenerator::EAlgorithm algorithm) const;
+	QString generatedModIdForSelection(HighResModGenerator::EAlgorithm algorithm) const;
+	void updateSessionPaths();
 	void initializeResourceTree();
 	QString resourceTreePath() const;
 	bool loadResourceTree();
 	void saveResourceTree();
 	void buildFallbackResourceTree();
+	void buildSourceModResourceTree();
 	void regroupMainMenuResources();
 	void appendUnmappedResources(const QSet<QString> & assignedResources);
 	void refreshGenerationExcludedResources();
@@ -174,11 +201,13 @@ private:
 	QImage generatedPreviewImage(int frameIndex);
 	void updatePreviewModeButtons(bool generatedAvailable);
 
+	std::unique_ptr<CResourceHandler> sourceFilesystem;
 	std::unique_ptr<HighResGenerationController> generationController;
 	std::unique_ptr<HighResPreviewModel> previewModel;
 	std::unique_ptr<HighResResourceModel> resourceModel;
 	std::unique_ptr<HighResUi::HighResMappingModel> mappingModel;
 	QToolButton * workerPathButton;
+	QComboBox * sourceModCombo;
 	QCheckBox * scale2CheckBox;
 	QCheckBox * scale3CheckBox;
 	QCheckBox * scale4CheckBox;
@@ -222,6 +251,12 @@ private:
 	QTreeWidgetItem * allResourcesRoot = nullptr;
 	bool selectionLocked = false;
 	bool deletionRunning = false;
+	bool sourceLoading = false;
+	bool initialCatalogLoaded = false;
+	int activeSourceIndex = 0;
+	QString activeSourceModId;
+	QString activeSourceDirectory;
+	std::vector<SourceModGroup> sourceModGroups;
 	QThread * resourceDeletionThread = nullptr;
 	QString currentStatus;
 };

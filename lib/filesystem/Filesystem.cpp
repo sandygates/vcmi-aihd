@@ -270,6 +270,22 @@ std::unique_ptr<CResourceHandler> CResourceHandler::createLibraryFilesystem(cons
 	return result;
 }
 
+std::unique_ptr<CResourceHandler> CResourceHandler::createSourceFilesystem(std::vector<std::unique_ptr<ISimpleResourceLoader>> sources)
+{
+	if(sources.empty())
+		return nullptr;
+
+	std::unique_ptr<CResourceHandler> result(new CResourceHandler());
+	auto combined = std::make_shared<CFilesystemList>();
+	for(std::unique_ptr<ISimpleResourceLoader> & source : sources)
+		combined->addLoader(std::move(source), false);
+
+	result->emptyLoader = baseFilesystem.emptyLoader;
+	result->knownLoaders[ModScope::scopeBuiltin()] = combined;
+	result->knownLoaders["data"] = combined;
+	return result;
+}
+
 bool CResourceHandler::hasLoader(const std::string & identifier) const
 {
 	return knownLoaders.contains(identifier) || baseFilesystem.knownLoaders.contains(identifier);
