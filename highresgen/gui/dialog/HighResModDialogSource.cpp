@@ -103,6 +103,7 @@ bool isGeneratedModName(const QString & modId, const QString & directory)
 	const auto isGenerated = [](const QString & name)
 	{
 		return name.compare(QStringLiteral("ai-hd"), Qt::CaseInsensitive) == 0
+			|| name.compare(QStringLiteral("hd-edition"), Qt::CaseInsensitive) == 0
 			|| name.endsWith(QStringLiteral("-aihd"), Qt::CaseInsensitive);
 	};
 	return isGenerated(modId) || isGenerated(directory);
