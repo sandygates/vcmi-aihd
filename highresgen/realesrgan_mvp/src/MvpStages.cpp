@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -25,6 +26,7 @@
 #include <memory>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -607,11 +609,14 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> DenoiseStage
 					* image.extent.height
 					* 4
 			);
-			for(uint32_t y = 0; y < image.extent.height; ++y)
+			const auto processRow = [
+				&image,
+				&source,
+				&output,
+				&spatialWeights,
+				&colorWeights
+			](uint32_t y)
 			{
-				if(isCancelled(context, cancelled))
-					return HighResPipeline::cancelledError(name(), payload.id);
-
 				const size_t centerRow = static_cast<size_t>(y) * image.extent.width;
 				for(uint32_t x = 0; x < image.extent.width; ++x)
 				{
@@ -690,7 +695,64 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> DenoiseStage
 					));
 					target[3] = center[3];
 				}
+			};
+
+			const uint32_t requestedThreads = std::clamp(
+				std::thread::hardware_concurrency(),
+				1u,
+				8u
+			);
+			const uint32_t workerCount = std::min(
+				requestedThreads,
+				std::max<uint32_t>(1, image.extent.height)
+			);
+			std::atomic<uint32_t> nextRow = 0;
+			std::atomic_bool rowCancelled = false;
+			const auto worker = [&]()
+			{
+				while(!rowCancelled.load(std::memory_order_acquire))
+				{
+					const uint32_t y = nextRow.fetch_add(
+						1,
+						std::memory_order_relaxed
+					);
+					if(y >= image.extent.height)
+						return;
+					if(isCancelled(context, cancelled))
+					{
+						rowCancelled.store(true, std::memory_order_release);
+						return;
+					}
+					processRow(y);
+				}
+			};
+
+			if(workerCount == 1)
+			{
+				worker();
 			}
+			else
+			{
+				std::vector<std::thread> workers;
+				workers.reserve(workerCount - 1);
+				try
+				{
+					for(uint32_t index = 1; index < workerCount; ++index)
+						workers.emplace_back(worker);
+				}
+				catch(...)
+				{
+					rowCancelled.store(true, std::memory_order_release);
+					for(std::thread & thread : workers)
+						thread.join();
+					throw;
+				}
+				worker();
+				for(std::thread & thread : workers)
+					thread.join();
+			}
+			if(rowCancelled.load(std::memory_order_acquire))
+				return HighResPipeline::cancelledError(name(), payload.id);
 
 			payload.frames.front().image = makeImageBuffer(
 				std::move(output),

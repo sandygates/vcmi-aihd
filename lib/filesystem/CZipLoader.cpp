@@ -116,9 +116,9 @@ CZipLoader::CZipLoader(const std::string & mountPoint, const boost::filesystem::
 	logGlobal->trace("Zip archive loaded, %d files found", files.size());
 }
 
-std::unordered_map<ResourcePath, unz64_file_pos> CZipLoader::listFiles(const std::string & mountPoint, const boost::filesystem::path & archive)
+std::unordered_map<ResourcePath, CZipLoader::ZipEntry> CZipLoader::listFiles(const std::string & mountPoint, const boost::filesystem::path & archive)
 {
-	std::unordered_map<ResourcePath, unz64_file_pos> ret;
+	std::unordered_map<ResourcePath, ZipEntry> ret;
 
 	unzFile file = unzOpen2_64(archive.c_str(), &zlibApi);
 
@@ -133,7 +133,7 @@ std::unordered_map<ResourcePath, unz64_file_pos> CZipLoader::listFiles(const std
 	{
 		const auto fullName = mountPoint + name;
 		const auto resource = boost::algorithm::ends_with(name, "/") ? ResourcePath(fullName, EResType::DIRECTORY) : ResourcePath(fullName);
-		ret.insert_or_assign(resource, position);
+		ret.insert_or_assign(resource, ZipEntry{position, name});
 	});
 	if(!success)
 		logGlobal->error("Failed to read zip directory in '%s'", TextOperations::filesystemPathToUtf8(archive));
@@ -143,7 +143,7 @@ std::unordered_map<ResourcePath, unz64_file_pos> CZipLoader::listFiles(const std
 
 std::unique_ptr<CInputStream> CZipLoader::load(const ResourcePath & resourceName) const
 {
-	unz64_file_pos filepos = files.at(resourceName);
+	unz64_file_pos filepos = files.at(resourceName).position;
 	unzFile handle = nullptr;
 
 	if(archiveId != 0 && idleHandle.archiveId == archiveId)
@@ -166,6 +166,16 @@ bool CZipLoader::existsResource(const ResourcePath & resourceName) const
 std::string CZipLoader::getMountPoint() const
 {
 	return mountPoint;
+}
+
+const boost::filesystem::path & CZipLoader::getArchivePath() const
+{
+	return archiveName;
+}
+
+const std::string & CZipLoader::getEntryName(const ResourcePath & resourceName) const
+{
+	return files.at(resourceName).name;
 }
 
 std::unordered_set<ResourcePath> CZipLoader::getFilteredFiles(std::function<bool(const ResourcePath &)> filter) const

@@ -774,6 +774,13 @@ const std::vector<int> & outputScales(
 	return input.scales.empty() ? manifest.generation.scales : input.scales;
 }
 
+struct SourceArchiveCache
+{
+	std::mutex mutex;
+	std::filesystem::path archive;
+	HighResMvp::ZipArchiveEntries entries;
+};
+
 struct ResolvedAsset
 {
 	const HighResMvp::ManifestCategory * category = nullptr;
@@ -782,6 +789,7 @@ struct ResolvedAsset
 	std::filesystem::path source;
 	std::filesystem::path resourcePath;
 	HighResMvp::ManifestInputType type = HighResMvp::ManifestInputType::AUTO;
+	std::shared_ptr<SourceArchiveCache> archiveCache;
 	mutable std::shared_ptr<const std::vector<unsigned char>> sourceBytes;
 };
 
@@ -821,12 +829,56 @@ bool ensureAssetBytes(const ResolvedAsset & asset, std::string & error)
 		return true;
 
 	std::vector<unsigned char> bytes;
-	if(!HighResMvp::readLodEntry(
-		asset.source,
-		*asset.definition->source.entry,
-		bytes,
-		error))
+	const std::string extension = lowerAscii(asset.source.extension().string());
+	if(extension == ".lod" || extension == ".pac")
+	{
+		if(!HighResMvp::readLodEntry(
+			asset.source,
+			*asset.definition->source.entry,
+			bytes,
+			error))
+			return false;
+	}
+	else if(extension == ".zip")
+	{
+		if(!asset.archiveCache)
+		{
+			error = "ZIP source archive cache is unavailable.";
+			return false;
+		}
+
+		std::lock_guard lock(asset.archiveCache->mutex);
+		if(asset.archiveCache->archive != asset.source)
+		{
+			HighResMvp::ZipArchiveEntries entries;
+			if(!HighResMvp::readZipArchive(asset.source, entries, error))
+			{
+				error = "Failed to read ZIP source archive '"
+					+ asset.source.generic_string() + "': " + error;
+				return false;
+			}
+			asset.archiveCache->entries = std::move(entries);
+			asset.archiveCache->archive = asset.source;
+		}
+
+		const std::string entry =
+			HighResMvp::pathFromUtf8(*asset.definition->source.entry)
+				.lexically_normal()
+				.generic_string();
+		const auto found = asset.archiveCache->entries.find(entry);
+		if(found == asset.archiveCache->entries.end())
+		{
+			error = "ZIP entry was not found: " + entry;
+			return false;
+		}
+		bytes = found->second;
+	}
+	else
+	{
+		error = "Only LOD, PAC, and ZIP archives support entry lookup: "
+			+ asset.source.generic_string();
 		return false;
+	}
 	asset.sourceBytes = std::make_shared<const std::vector<unsigned char>>(
 		std::move(bytes)
 	);
@@ -1008,6 +1060,7 @@ std::vector<ResolvedAsset> discoverAssets(
 	const HighResMvp::Manifest & manifest,
 	const HighResMvp::ManifestCategory & category,
 	std::set<std::string> & seenSources,
+	const std::shared_ptr<SourceArchiveCache> & archiveCache,
 	const CancellationToken & cancellation
 )
 {
@@ -1070,10 +1123,11 @@ std::vector<ResolvedAsset> discoverAssets(
 			const std::string extension = lowerAscii(
 				sourcePath.extension().string()
 			);
-			if(extension != ".lod" && extension != ".pac")
+			if(extension != ".lod" && extension != ".pac" && extension != ".zip")
 			{
 				throw std::invalid_argument(
-					"Only LOD and PAC archives support entry lookup."
+					"Only LOD, PAC, and ZIP archives support entry lookup: "
+					+ sourcePath.generic_string()
 				);
 			}
 
@@ -1089,6 +1143,7 @@ std::vector<ResolvedAsset> discoverAssets(
 				sourcePath,
 				resourcePath,
 				type,
+				extension == ".zip" ? archiveCache : nullptr,
 			});
 			continue;
 		}
@@ -1547,6 +1602,13 @@ GenerationRunSummary runGenerationJob(
 	size_t jobIndex = 0;
 	std::set<std::string> seenSources;
 	std::set<std::string> outputKeys;
+	const auto archiveCache = std::make_shared<SourceArchiveCache>();
+	std::set<std::string> mappingSourceCategories;
+	for(const ManifestMapping & mapping : manifest.mappings)
+	{
+		for(const ManifestMappingSource & source : mapping.sources)
+			mappingSourceCategories.insert(source.category);
+	}
 	std::vector<ResolvedAsset> mappingAssets;
 	std::vector<DiscoveredCategory> discoveredCategories;
 	for(const ManifestCategory & category : manifest.categories)
@@ -1560,15 +1622,19 @@ GenerationRunSummary runGenerationJob(
 			category.algorithm == CategoryAlgorithm::SKIP
 				? mappingSeenSources
 				: seenSources,
+			archiveCache,
 			cancellation
 		);
 		if(cancellation.isCancelled())
 			break;
-		mappingAssets.insert(
-			mappingAssets.end(),
-			assets.begin(),
-			assets.end()
-		);
+		if(mappingSourceCategories.contains(category.id))
+		{
+			mappingAssets.insert(
+				mappingAssets.end(),
+				assets.begin(),
+				assets.end()
+			);
+		}
 		if(category.algorithm == CategoryAlgorithm::SKIP)
 			continue;
 		std::erase_if(
@@ -2475,6 +2541,8 @@ GenerationRunSummary runGenerationJob(
 	}
 	// Decoded mapping sources are not needed during category generation and packing.
 	specializedAnimations.clear();
+	mappingAssets.clear();
+	assetsById.clear();
 
 	if(manifest.generation.animations.writeLayouts)
 	{
@@ -2672,6 +2740,19 @@ GenerationRunSummary runGenerationJob(
 				std::string error;
 				if(!decodeAssetAnimation(asset, animation, error))
 				{
+					if(error == "DEF contains no decodable frames.")
+					{
+						++skipped;
+						events.report(GenerationEvent{
+							GenerationEventKind::WARNING,
+							"Decode",
+							asset.runtimeId,
+							error,
+						});
+						for(const int scale : scales)
+							reportCompletedUnit(asset.runtimeId, scale);
+						continue;
+					}
 					++failed;
 					events.report(GenerationEvent{
 						GenerationEventKind::ERROR_MESSAGE,
@@ -3062,6 +3143,11 @@ GenerationRunSummary runGenerationJob(
 				reportCompletedUnit(category.id, 0, "Pack");
 			}
 		}
+		for(const ResolvedAsset & asset : discoveredCategory.assets)
+			asset.sourceBytes.reset();
+		outputContext->second.archiveEntries.clear();
+		archiveCache->entries.clear();
+		archiveCache->archive.clear();
 	}
 
 	if(cancellation.isCancelled())

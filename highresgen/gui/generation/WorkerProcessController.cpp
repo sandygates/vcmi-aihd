@@ -18,6 +18,7 @@
 #include "../../realesrgan_mvp/src/SpecializedMapping.h"
 
 #include "../../../lib/filesystem/CArchiveLoader.h"
+#include "../../../lib/filesystem/CZipLoader.h"
 #include "../../../lib/filesystem/Filesystem.h"
 #include "../../../lib/filesystem/ISimpleResourceLoader.h"
 #include "../../../lib/modding/ModScope.h"
@@ -596,6 +597,15 @@ bool WorkerProcessController::start(
 							return {
 								manifestSourcePath(archive->getArchivePath()),
 								std::move(entry),
+							};
+						}
+						if(const auto * zip = dynamic_cast<const CZipLoader *>(
+							resourceLoader
+						))
+						{
+							return {
+								manifestSourcePath(zip->getArchivePath()),
+								zip->getEntryName(resource),
 							};
 						}
 						if(const auto path = resourceLoader->getResourceName(resource))

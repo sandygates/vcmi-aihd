@@ -33,7 +33,7 @@ protected:
 	si64 readMore(ui8 * data, si64 size) override;
 };
 
-class CZipLoader : public ISimpleResourceLoader
+class DLL_LINKAGE CZipLoader : public ISimpleResourceLoader
 {
 	std::shared_ptr<CIOApi> ioApi;
 	zlib_filefunc64_def zlibApi;
@@ -41,9 +41,15 @@ class CZipLoader : public ISimpleResourceLoader
 	std::string mountPoint;
 	uint64_t archiveId; ///< identifies handles of this archive kept for reuse, 0 if handles are not reused
 
-	std::unordered_map<ResourcePath, unz64_file_pos> files;
+	struct ZipEntry
+	{
+		unz64_file_pos position{};
+		std::string name;
+	};
 
-	std::unordered_map<ResourcePath, unz64_file_pos> listFiles(const std::string & mountPoint, const boost::filesystem::path &archive);
+	std::unordered_map<ResourcePath, ZipEntry> files;
+
+	std::unordered_map<ResourcePath, ZipEntry> listFiles(const std::string & mountPoint, const boost::filesystem::path &archive);
 public:
 	CZipLoader(const std::string & mountPoint, const boost::filesystem::path & archive, std::shared_ptr<CIOApi> api = std::make_shared<CDefaultIOApi>());
 
@@ -52,6 +58,8 @@ public:
 	std::unique_ptr<CInputStream> load(const ResourcePath & resourceName) const override;
 	bool existsResource(const ResourcePath & resourceName) const override;
 	std::string getMountPoint() const override;
+	const boost::filesystem::path & getArchivePath() const;
+	const std::string & getEntryName(const ResourcePath & resourceName) const;
 	bool updateFilteredFiles(std::function<bool(const std::string &)> filter) override { return false; }
 	std::unordered_set<ResourcePath> getFilteredFiles(std::function<bool(const ResourcePath &)> filter) const override;
 	std::string getFullFileURI(const ResourcePath& resourceName) const override;

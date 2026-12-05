@@ -75,6 +75,8 @@ struct GpuStatistics
 	size_t samples = 0;
 	size_t utilizationSamples = 0;
 	size_t memoryUtilizationSamples = 0;
+	size_t idleSamples = 0;
+	size_t busySamples = 0;
 	double utilizationSum = 0.0;
 	double memoryUtilizationSum = 0.0;
 	int utilizationMax = -1;
@@ -207,6 +209,14 @@ public:
 			+ outputDirectory.generic_string()
 		);
 		appendLog("  SETTINGS scales=" + scales);
+		appendLog(
+			"  PIPELINE-MODEL scheduler=asset-barrier postprocess_threads="
+			+ std::to_string(std::clamp(
+				std::thread::hardware_concurrency(),
+				1u,
+				8u
+			))
+		);
 		appendLog("  CSV " + this->csvPath.generic_string());
 		appendCsvHeader();
 		startGpuMonitor();
@@ -308,6 +318,10 @@ private:
 				gpuStatistics.utilizationMax,
 				status.utilizationPercent
 			);
+			if(status.utilizationPercent <= 10)
+				++gpuStatistics.idleSamples;
+			else if(status.utilizationPercent >= 80)
+				++gpuStatistics.busySamples;
 			++gpuStatistics.utilizationSamples;
 		}
 		if(status.memoryUtilizationPercent >= 0)
@@ -588,13 +602,13 @@ private:
 			"commit",
 		};
 
+		const int64_t wallUs = std::chrono::duration_cast<std::chrono::microseconds>(
+			std::chrono::steady_clock::now() - started
+		).count();
 		std::ostringstream line;
 		line
 			<< "PIPELINE utilization tasks=" << pipelineTaskCount
-			<< " window_ms="
-			<< std::chrono::duration_cast<std::chrono::milliseconds>(
-				std::chrono::steady_clock::now() - started
-			).count()
+			<< " window_ms=" << wallUs / 1000
 			<< " task_sum_ms=" << pipelineTaskTotalUs / 1000;
 		if(final)
 			line << " final=1";
@@ -629,7 +643,15 @@ private:
 					<< gpu.utilizationSum
 						/ static_cast<double>(gpu.utilizationSamples)
 					<< '%'
-					<< " gpu_utilization_max=" << gpu.utilizationMax << '%';
+					<< " gpu_utilization_max=" << gpu.utilizationMax << '%'
+					<< " gpu_idle_sample_pct=" << std::fixed << std::setprecision(1)
+					<< 100.0 * static_cast<double>(gpu.idleSamples)
+						/ static_cast<double>(gpu.utilizationSamples)
+					<< '%'
+					<< " gpu_busy_sample_pct=" << std::fixed << std::setprecision(1)
+					<< 100.0 * static_cast<double>(gpu.busySamples)
+						/ static_cast<double>(gpu.utilizationSamples)
+					<< '%';
 			}
 			if(gpu.latest.memoryUtilizationPercent >= 0)
 			{
@@ -649,7 +671,7 @@ private:
 					<< gpu.memoryUtilizationMax << '%';
 			}
 		}
-		const auto append = [&line, this](const char * name, size_t index)
+		const auto append = [&line, this, wallUs](const char * name, size_t index)
 		{
 			const int64_t busyUs = pipelineStageBusyUs[index];
 			const int64_t spanUs =
@@ -666,15 +688,63 @@ private:
 				? 100.0 * static_cast<double>(busyUs)
 					/ static_cast<double>(spanUs)
 				: 0.0;
+			const double wallPercent = wallUs > 0
+				? 100.0 * static_cast<double>(busyUs)
+					/ static_cast<double>(wallUs)
+				: 0.0;
 			line
 				<< ' ' << name << "_busy_ms=" << busyUs / 1000
 				<< ' ' << name << "_span_ms=" << spanUs / 1000
 				<< ' ' << name << '=' << std::fixed << std::setprecision(1)
-				<< percent << '%';
+				<< percent << '%'
+				<< ' ' << name << "_wall="
+				<< std::fixed << std::setprecision(1)
+				<< wallPercent << '%';
 		};
 		for(size_t index = 0; index < stageNames.size(); ++index)
 			append(stageNames[index], index);
 		appendLog(line.str());
+
+		if(final)
+		{
+			size_t bottleneck = 0;
+			int64_t cpuBusyUs = 0;
+			for(size_t index = 0; index < pipelineStageBusyUs.size(); ++index)
+			{
+				if(index != 2)
+					cpuBusyUs += pipelineStageBusyUs[index];
+				if(pipelineStageBusyUs[index] > pipelineStageBusyUs[bottleneck])
+					bottleneck = index;
+			}
+			const double upscaleWallPercent = wallUs > 0
+				? 100.0 * static_cast<double>(pipelineStageBusyUs[2])
+					/ static_cast<double>(wallUs)
+				: 0.0;
+			const double cpuWallPercent = wallUs > 0
+				? 100.0 * static_cast<double>(cpuBusyUs)
+					/ static_cast<double>(wallUs)
+				: 0.0;
+			const double gpuIdleEstimate = std::clamp(
+				100.0 - upscaleWallPercent,
+				0.0,
+				100.0
+			);
+			std::ostringstream summary;
+			summary
+				<< "PERF bottleneck=" << stageNames[bottleneck]
+				<< " scheduler=asset-barrier"
+				<< " wall_ms=" << wallUs / 1000
+				<< " gpu_upscale_wall=" << std::fixed << std::setprecision(1)
+				<< upscaleWallPercent << '%'
+				<< " gpu_idle_estimate=" << gpuIdleEstimate << '%'
+				<< " cpu_stage_wall=" << cpuWallPercent << '%'
+				<< " postprocess_threads=" << std::clamp(
+					std::thread::hardware_concurrency(),
+					1u,
+					8u
+				);
+			appendLog(summary.str());
+		}
 	}
 
 	void writeEvent(const HighResMvp::GenerationEvent & event)
