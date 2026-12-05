@@ -260,6 +260,7 @@ void HighResModDialog::startGeneration()
 	options.algorithm = algorithm;
 	options.backendPath = generationController->state.realEsrganModelDirectory;
 	options.selectedResources = resources;
+	options.resourceCategoryPaths = resourceModel->selectedResourceCategoryPaths();
 	options.resourceAlgorithms = resourceAlgorithms;
 	options.scales = scales;
 	options.expectedDurationMs = generationController->state.frozenEstimateMs;

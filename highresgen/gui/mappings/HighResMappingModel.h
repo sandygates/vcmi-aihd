@@ -49,6 +49,7 @@ struct HighResMappingGroup
 	QString status;
 	bool selectable = true;
 	bool selected = false;
+	bool required = false;
 	size_t ruleCount = 0;
 	std::vector<HighResMappingDefinition> mappings;
 };

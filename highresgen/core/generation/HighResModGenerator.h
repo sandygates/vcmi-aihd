@@ -67,6 +67,21 @@ public:
 	using GenerationEstimate = HighResGeneration::GenerationEstimate;
 	using AnimationMappingReview = HighResGeneration::AnimationMappingReview;
 
+	struct GeneratedResourceRemovalRequest
+	{
+		ResourcePath resource;
+		EAlgorithm algorithm;
+	};
+
+	struct GeneratedResourceRemovalResult
+	{
+		int requestedResources = 0;
+		int removedResources = 0;
+		int rewrittenArchives = 0;
+		int deletedArchives = 0;
+		qint64 elapsedMs = 0;
+	};
+
 	static constexpr auto supportedScales = HighResGeneration::supportedScales;
 
 	explicit HighResModGenerator(QObject * parent = nullptr);
@@ -103,6 +118,11 @@ public:
 	);
 	static bool isResourceGenerated(const ResourcePath & resource, EAlgorithm algorithm, const std::vector<int> & scales);
 	static bool removeGeneratedResource(const ResourcePath & resource, EAlgorithm algorithm, const std::vector<int> & scales);
+	static GeneratedResourceRemovalResult removeGeneratedResources(
+		const std::vector<GeneratedResourceRemovalRequest> & requests,
+		const std::vector<int> & scales,
+		const std::function<void(const QString &)> & log = {}
+	);
 	static qint64 generatedResourceSize(const ResourcePath & resource, EAlgorithm algorithm, const std::vector<int> & scales);
 	static GenerationEstimate estimateResources(
 		const std::vector<ResourcePath> & resources,

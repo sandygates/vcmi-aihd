@@ -15,6 +15,7 @@
 
 #include "../../../client/filters/xBRZ/xbrz.h"
 
+#include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonValue>
@@ -131,6 +132,66 @@ bool resourceNameLess(const std::string & lhs, const std::string & rhs)
 QString resourceCacheKey(const ResourcePath & resource)
 {
 	return QString::fromStdString(resource.getName()).toUpper() + QLatin1Char('|') + QString::number(static_cast<int>(resource.getType()));
+}
+
+QString categoryPathKey(const HighResGeneration::ResourceCategoryPath & path)
+{
+	QStringList components;
+	for(const QString & component : path)
+		components.push_back(component);
+	return components.join(QChar(0x1f));
+}
+
+QString categoryPathDisplayName(const HighResGeneration::ResourceCategoryPath & path)
+{
+	QStringList components;
+	for(const QString & component : path)
+		components.push_back(component);
+	return components.join(QStringLiteral(" / "));
+}
+
+QString categoryPathDirectoryName(const HighResGeneration::ResourceCategoryPath & path)
+{
+	QStringList components;
+	for(const QString & component : path)
+	{
+		QString slug;
+		for(const QChar character : component.toLower())
+		{
+			const ushort value = character.unicode();
+			if((value >= 'a' && value <= 'z') || (value >= '0' && value <= '9'))
+			{
+				slug.push_back(character);
+			}
+			else if(!slug.isEmpty() && slug.back() != QLatin1Char('-'))
+			{
+				slug.push_back(QLatin1Char('-'));
+			}
+		}
+		while(slug.endsWith(QLatin1Char('-')))
+			slug.chop(1);
+		components.push_back(slug.isEmpty() ? QStringLiteral("category") : slug);
+	}
+
+	QString readablePath = components.join(QStringLiteral("--")).left(180);
+	while(readablePath.endsWith(QLatin1Char('-')))
+		readablePath.chop(1);
+	if(readablePath.isEmpty())
+		readablePath = QStringLiteral("category");
+	if(path.size() == 1
+		&& components.front() != QStringLiteral("category")
+		&& path.front().trimmed().toLower() == components.front())
+	{
+		return components.front();
+	}
+	// The hash preserves distinct full paths when their readable labels sanitize to the same text.
+	const QString hash = QString::fromLatin1(
+		QCryptographicHash::hash(
+			categoryPathKey(path).toUtf8(),
+			QCryptographicHash::Sha1
+		).toHex().left(12)
+	);
+	return readablePath + QLatin1Char('-') + hash;
 }
 
 QStringList resourceKeysFromMimeData(const QMimeData * mimeData)

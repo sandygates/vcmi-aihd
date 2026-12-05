@@ -42,6 +42,7 @@ public:
 	};
 
 	std::vector<ResourcePath> selectedResources() const;
+	std::map<ResourcePath, HighResGeneration::ResourceCategoryPath> selectedResourceCategoryPaths() const;
 	std::map<ResourcePath, HighResModGenerator::EAlgorithm> selectedResourceAlgorithms() const;
 	HighResModGenerator::EAlgorithm algorithmForResource(
 		const ResourcePath & resource,

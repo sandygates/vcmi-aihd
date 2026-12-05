@@ -404,6 +404,18 @@ void HighResModDialog::updateEstimate()
 				: algorithm->second
 		);
 	};
+	const auto categoryPaths = resourceModel->selectedResourceCategoryPaths();
+	const auto categoryKey = [&categoryPaths](const ResourcePath & resource)
+	{
+		const auto categoryPath = categoryPaths.find(resource);
+		if(categoryPath != categoryPaths.end())
+			return HighResUi::categoryPathKey(categoryPath->second);
+		return HighResUi::categoryPathKey({
+			HighResModGenerator::categoryKey(
+				HighResModGenerator::categoryForResource(resource)
+			)
+		});
+	};
 	QSet<QString> packedCategories;
 	qint64 directResourceCount = 0;
 	for(const ResourcePath & resource : resources)
@@ -414,9 +426,7 @@ void HighResModDialog::updateEstimate()
 		packedCategories.insert(
 			QStringLiteral("%1|%2")
 				.arg(algorithmKey(resource))
-				.arg(HighResModGenerator::categoryKey(
-					HighResModGenerator::categoryForResource(resource)
-				))
+				.arg(categoryKey(resource))
 		);
 	}
 	for(const HighResMappingDefinition & mapping : mappings)
@@ -424,9 +434,7 @@ void HighResModDialog::updateEstimate()
 		packedCategories.insert(
 			QStringLiteral("%1|%2")
 				.arg(algorithmKey(mapping.target))
-				.arg(HighResModGenerator::categoryKey(
-					HighResModGenerator::categoryForResource(mapping.target)
-				))
+				.arg(categoryKey(mapping.target))
 		);
 	}
 	const qint64 pipelineTaskCount =

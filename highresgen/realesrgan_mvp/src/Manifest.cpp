@@ -959,6 +959,7 @@ void validateManifest(const GenerationJob & manifest)
 		"zip",
 		"lod",
 		"mapping",
+		"specializedMapping",
 	};
 	for(const std::string & capability : manifest.requiredCapabilities)
 	{

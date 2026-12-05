@@ -687,7 +687,7 @@ void HighResModDialog::generateSelectedTableResources()
 
 void HighResModDialog::deleteSelectedTableResources()
 {
-	if(selectionLocked)
+	if(selectionLocked || deletionRunning)
 		return;
 
 	const std::vector<ResourcePath> resources = selectedTableResources();
@@ -696,41 +696,114 @@ void HighResModDialog::deleteSelectedTableResources()
 	if(QMessageBox::question(
 		   this,
 		   tr("Delete generated HD images"),
-		   tr("Delete generated x2/x3/x4 images for %n selected resource(s)?", "", static_cast<int>(resources.size())),
+		   tr(
+			   "Delete generated x2/x3/x4 images for %n selected resource(s)? Empty archives and their mod.json will be removed.",
+			   "",
+			   static_cast<int>(resources.size())
+		   ),
 		   QMessageBox::Yes | QMessageBox::No,
 		   QMessageBox::No
 	   )
 	   != QMessageBox::Yes)
 		return;
 
-	QGuiApplication::setOverrideCursor(Qt::WaitCursor);
 	const std::vector<int> scales(
 		HighResModGenerator::supportedScales.begin(),
 		HighResModGenerator::supportedScales.end()
 	);
-	int removedResources = 0;
+	std::vector<HighResModGenerator::GeneratedResourceRemovalRequest> requests;
+	requests.reserve(resources.size());
 	for(const ResourcePath & resource : resources)
 	{
-		if(HighResModGenerator::removeGeneratedResource(
-			   resource,
-			   resourceModel->algorithmForResource(resource),
-			   scales
-		   ))
-			++removedResources;
+		requests.push_back({
+			resource,
+			resourceModel->algorithmForResource(resource)
+		});
 	}
-	resourceModel->generatedScaleMasks.clear();
-	resourceModel->generatedResourceKeys.clear();
-	previewModel->selectionCache.clear();
-	previewModel->generatedFrames.clear();
-	previewModel->generatedPaths.clear();
-	refreshGenerationStatus();
-	if(resourceTable->currentRow() >= 0)
-	{
-		clearSelectionPreview();
-		resourceSelected(resourceTable->currentRow(), 2);
-	}
-	QGuiApplication::restoreOverrideCursor();
-	setStatusText(tr("Deleted generated images for %n resource(s).", "", removedResources));
+
+	deletionRunning = true;
+	setSelectionLocked(true);
+	startButton->setEnabled(false);
+	cancelButton->setEnabled(false);
+	QGuiApplication::setOverrideCursor(Qt::BusyCursor);
+	appendDeletionLog(
+		tr("Delete queued for %n resource(s); rewriting archives in the background.", "", static_cast<int>(requests.size()))
+	);
+
+	QThread * thread = QThread::create(
+		[this, requests = std::move(requests), scales]()
+		{
+			const auto result = HighResModGenerator::removeGeneratedResources(
+				requests,
+				scales,
+				[this](const QString & message)
+				{
+					QMetaObject::invokeMethod(
+						this,
+						[this, message]()
+						{
+							appendDeletionLog(message);
+						},
+						Qt::QueuedConnection
+					);
+				}
+			);
+
+			QMetaObject::invokeMethod(
+				this,
+				[this, result]()
+				{
+					resourceModel->generatedScaleMasks.clear();
+					resourceModel->generatedResourceKeys.clear();
+					previewModel->selectionCache.clear();
+					previewModel->generatedFrames.clear();
+					previewModel->generatedPaths.clear();
+					deletionRunning = false;
+					setSelectionLocked(false);
+					updateStartButtonState();
+					if(resourceTable->currentRow() >= 0)
+					{
+						clearSelectionPreview();
+						resourceSelected(resourceTable->currentRow(), 2);
+					}
+					QGuiApplication::restoreOverrideCursor();
+					setStatusText(
+						tr(
+							"Deleted generated images for %n resource(s) in %1 ms.",
+							"",
+							result.removedResources
+						).arg(result.elapsedMs)
+					);
+				},
+				Qt::QueuedConnection
+			);
+		}
+	);
+	resourceDeletionThread = thread;
+	connect(
+		thread,
+		&QThread::finished,
+		this,
+		[this, thread]()
+		{
+			if(resourceDeletionThread == thread)
+				resourceDeletionThread = nullptr;
+		}
+	);
+	connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+	thread->start();
+}
+
+void HighResModDialog::appendDeletionLog(const QString & message)
+{
+	const QString line = QStringLiteral("[delete] %1 %2").arg(
+		QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss.zzz")),
+		message
+	);
+	logView->appendPlainText(line);
+	logView->moveCursor(QTextCursor::End);
+	logStartupInfo(line);
+	setStatusText(message);
 }
 
 

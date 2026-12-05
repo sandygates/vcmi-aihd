@@ -76,6 +76,238 @@ TEST(SpecializedMappingTest, CoversConfiguredResourceFamilies)
 	}
 }
 
+TEST(SpecializedMappingTest, MenuKeyingPreservesSourceAlphaAcrossOpaqueUpscale)
+{
+	HighResMvp::DecodedImage source = solidImage(16, 16, {220, 0, 0, 0});
+	for(uint32_t y = 4; y < 12; ++y)
+	{
+		for(uint32_t x = 4; x < 12; ++x)
+		{
+			const size_t offset =
+				(static_cast<size_t>(y) * source.width + x) * 4;
+			source.pixels[offset + 0] = 0;
+			source.pixels[offset + 1] = 220;
+			source.pixels[offset + 2] = 0;
+			source.pixels[offset + 3] = 255;
+		}
+	}
+
+	HighResMvp::ManifestMapping mapping;
+	mapping.processing.algorithm = "special.menu-keying";
+	HighResMvp::ManifestMappingOperation operation;
+	operation.type = "menu-keying";
+	operation.x = 8;
+	operation.y = 8;
+	operation.horizontal = true;
+	operation.vertical = true;
+	mapping.operations.push_back(operation);
+
+	const auto opaqueUpscaler = [](
+		const HighResMvp::DecodedImage & input,
+		HighResMvp::DecodedImage & output,
+		std::string & error
+	)
+	{
+		if(!replicateX4(input, output, error))
+			return false;
+		for(size_t offset = 3; offset < output.pixels.size(); offset += 4)
+			output.pixels[offset] = 255;
+		return true;
+	};
+
+	HighResMvp::DecodedImage output;
+	std::string error;
+	EXPECT_TRUE(HighResMvp::processSpecializedMapping(
+		mapping,
+		{
+			{"base", std::move(source), {}},
+			{"background", solidImage(16, 16, {10, 20, 30, 255}), {}},
+		},
+		HighResMvp::SpecializedMappingContext{
+			2,
+			{},
+			opaqueUpscaler,
+			{},
+		},
+		output,
+		error
+	)) << error;
+
+	const size_t exterior = (static_cast<size_t>(4) * output.width + 4) * 4;
+	const size_t center = (static_cast<size_t>(16) * output.width + 16) * 4;
+	EXPECT_EQ(output.pixels[exterior + 3], 0);
+	EXPECT_EQ(output.pixels[center + 3], 255);
+	size_t partialAlphaPixels = 0;
+	size_t partialRed = 0;
+	size_t partialGreen = 0;
+	for(size_t offset = 3; offset < output.pixels.size(); offset += 4)
+	{
+		const uint8_t alpha = output.pixels[offset];
+		if(alpha > 0 && alpha < 255)
+		{
+			++partialAlphaPixels;
+			partialRed += output.pixels[offset - 3];
+			partialGreen += output.pixels[offset - 2];
+		}
+	}
+	EXPECT_GT(partialAlphaPixels, 0u);
+	EXPECT_LT(partialRed / partialAlphaPixels, 100u);
+	EXPECT_GT(partialGreen / partialAlphaPixels, 120u);
+}
+
+TEST(SpecializedMappingTest, MenuKeyingReplacesBackgroundColoredSilhouette)
+{
+	HighResMvp::DecodedImage source = solidImage(20, 20, {200, 10, 10, 0});
+	for(uint32_t y = 2; y < 18; ++y)
+	{
+		for(uint32_t x = 2; x < 18; ++x)
+		{
+			const size_t offset =
+				(static_cast<size_t>(y) * source.width + x) * 4;
+			source.pixels[offset + 3] = 255;
+		}
+	}
+	for(uint32_t y = 7; y < 13; ++y)
+	{
+		for(uint32_t x = 7; x < 13; ++x)
+		{
+			const size_t offset =
+				(static_cast<size_t>(y) * source.width + x) * 4;
+			source.pixels[offset + 0] = 0;
+			source.pixels[offset + 1] = 220;
+			source.pixels[offset + 2] = 0;
+		}
+	}
+
+	HighResMvp::ManifestMapping mapping;
+	mapping.processing.algorithm = "special.menu-keying";
+	HighResMvp::ManifestMappingOperation operation;
+	operation.type = "menu-keying";
+	operation.x = 10;
+	operation.y = 10;
+	operation.horizontal = true;
+	operation.vertical = true;
+	mapping.operations.push_back(operation);
+
+	HighResMvp::DecodedImage output;
+	std::string error;
+	EXPECT_TRUE(HighResMvp::processSpecializedMapping(
+		mapping,
+		{
+			{"base", std::move(source), {}},
+			{"background", solidImage(20, 20, {220, 0, 0, 255}), {}},
+		},
+		HighResMvp::SpecializedMappingContext{
+			2,
+			{},
+			replicateX4,
+			{},
+		},
+		output,
+		error
+	)) << error;
+
+	const size_t cloud = (static_cast<size_t>(6) * output.width + 6) * 4;
+	const size_t icon = (static_cast<size_t>(20) * output.width + 20) * 4;
+	EXPECT_EQ(output.pixels[cloud + 3], 255);
+	EXPECT_NEAR(output.pixels[cloud + 0], 220, 4);
+	EXPECT_NEAR(output.pixels[cloud + 1], 0, 4);
+	EXPECT_NEAR(output.pixels[cloud + 2], 0, 4);
+	EXPECT_EQ(output.pixels[icon + 3], 255);
+}
+
+TEST(SpecializedMappingTest, MenuKeyingFillsSmallHolesWithoutFillingCloud)
+{
+	HighResMvp::DecodedImage source = solidImage(64, 64, {20, 30, 40, 0});
+	const auto setPixel = [
+		&source
+	](uint32_t x, uint32_t y, std::array<uint8_t, 4> color)
+	{
+		const size_t offset =
+			(static_cast<size_t>(y) * source.width + x) * 4;
+		std::copy(color.begin(), color.end(), source.pixels.begin() + offset);
+	};
+
+	for(uint32_t y = 8; y < 56; ++y)
+	{
+		for(uint32_t x = 8; x < 56; ++x)
+			setPixel(x, y, {40, 30, 40, 255});
+	}
+	for(uint32_t y = 8; y < 56; ++y)
+	{
+		for(uint32_t x = 8; x < 11; ++x)
+			setPixel(x, y, {180, 40, 40, 255});
+		for(uint32_t x = 53; x < 56; ++x)
+			setPixel(x, y, {180, 40, 40, 255});
+	}
+	for(uint32_t x = 8; x < 56; ++x)
+	{
+		for(uint32_t y = 8; y < 11; ++y)
+			setPixel(x, y, {180, 40, 40, 255});
+		for(uint32_t y = 53; y < 56; ++y)
+			setPixel(x, y, {180, 40, 40, 255});
+	}
+	for(uint32_t y = 24; y < 40; ++y)
+	{
+		for(uint32_t x = 24; x < 40; ++x)
+			setPixel(x, y, {180, 40, 40, 255});
+	}
+	for(uint32_t y = 30; y < 35; ++y)
+	{
+		for(uint32_t x = 30; x < 35; ++x)
+			setPixel(x, y, {50, 40, 40, 255});
+	}
+
+	HighResMvp::ManifestMapping mapping;
+	mapping.processing.algorithm = "special.menu-keying";
+	HighResMvp::ManifestMappingOperation operation;
+	operation.type = "menu-keying";
+	operation.x = 32;
+	operation.y = 32;
+	operation.horizontal = true;
+	operation.vertical = true;
+	mapping.operations.push_back(operation);
+
+	HighResMvp::DecodedImage output;
+	std::string error;
+	EXPECT_TRUE(HighResMvp::processSpecializedMapping(
+		mapping,
+		{
+			{"base", std::move(source), {}},
+			{"background", solidImage(64, 64, {20, 30, 40, 255}), {}},
+		},
+		HighResMvp::SpecializedMappingContext{
+			2,
+			{},
+			replicateX4,
+			{},
+		},
+		output,
+		error
+	)) << error;
+
+	const auto pixel = [&output](uint32_t x, uint32_t y)
+	{
+		return output.pixels.data()
+			+ static_cast<size_t>(y) * output.width * 4 + x * 4;
+	};
+	const uint8_t * cloudInterior = pixel(16 * 2, 16 * 2);
+	const uint8_t * ring = pixel(10 * 2, 16 * 2);
+	const uint8_t * smallHole = pixel(32 * 2, 32 * 2);
+	EXPECT_EQ(cloudInterior[0], 20);
+	EXPECT_EQ(cloudInterior[1], 30);
+	EXPECT_EQ(cloudInterior[2], 40);
+	EXPECT_EQ(cloudInterior[3], 255);
+	EXPECT_EQ(ring[0], 180);
+	EXPECT_EQ(ring[1], 40);
+	EXPECT_EQ(ring[2], 40);
+	EXPECT_EQ(ring[3], 255);
+	EXPECT_EQ(smallHole[0], 50);
+	EXPECT_EQ(smallHole[1], 40);
+	EXPECT_EQ(smallHole[2], 40);
+	EXPECT_EQ(smallHole[3], 255);
+}
+
 TEST(SpecializedMappingTest, UpscaleCropFitUsesSelectedOutputScale)
 {
 	HighResMvp::ManifestMapping mapping;

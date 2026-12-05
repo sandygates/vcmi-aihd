@@ -17,6 +17,7 @@
 #include <QMutex>
 #include <QMutexLocker>
 #include <QSet>
+#include <QUuid>
 
 using namespace HighResGenerationInternal;
 
@@ -35,11 +36,374 @@ struct GeneratedArchiveIndex
 	QHash<QString, ArchiveResource> resources;
 };
 
+QMutex generatedArchiveCacheMutex;
+std::map<QString, std::shared_ptr<const GeneratedArchiveIndex>> generatedArchiveCache;
+std::map<QString, qint64> generatedArchiveLastCheckedAt;
+
+void invalidateGeneratedArchiveIndex(const QDir & modRoot)
+{
+	const QString key = modRoot.absolutePath();
+	QMutexLocker locker(&generatedArchiveCacheMutex);
+	generatedArchiveCache.erase(key);
+	generatedArchiveLastCheckedAt.erase(key);
+}
+
 QString archiveResourceKey(const ResourcePath & resource)
 {
 	return QString::fromStdString(resource.getName())
 		+ QLatin1Char('|')
 		+ QString::number(static_cast<int>(resource.getType()));
+}
+
+struct ArchiveRemovalFilter
+{
+	QSet<QString> exactEntries;
+	QStringList directoryPrefixes;
+
+	bool matches(const QString & entry) const
+	{
+		const QString normalized = entry.toCaseFolded();
+		if(exactEntries.contains(normalized))
+			return true;
+		return std::any_of(
+			directoryPrefixes.begin(),
+			directoryPrefixes.end(),
+			[&normalized](const QString & prefix)
+			{
+				return normalized.startsWith(prefix);
+			}
+		);
+	}
+};
+
+struct ArchiveRemovalOutcome
+{
+	bool success = false;
+	bool changed = false;
+	bool deleted = false;
+	int removedEntries = 0;
+	qint64 sizeBefore = 0;
+	qint64 sizeAfter = 0;
+	qint64 elapsedMs = 0;
+};
+
+QString temporarySiblingPath(const QString & path, const QString & tag)
+{
+	const QFileInfo info(path);
+	QString result;
+	do
+	{
+		result = info.dir().filePath(
+			QStringLiteral(".%1-%2-%3")
+				.arg(
+					info.fileName(),
+					tag,
+					QUuid::createUuid().toString(QUuid::WithoutBraces)
+				)
+		);
+	}
+	while(QFileInfo::exists(result));
+	return result;
+}
+
+QString currentArchiveEntryName(unzFile archive)
+{
+	unz_file_info64 info{};
+	if(unzGetCurrentFileInfo64(archive, &info, nullptr, 0, nullptr, 0, nullptr, 0) != UNZ_OK)
+		return {};
+	QByteArray name(static_cast<int>(info.size_filename), '\0');
+	if(unzGetCurrentFileInfo64(
+		   archive,
+		   &info,
+		   name.data(),
+		   static_cast<uLong>(name.size()),
+		   nullptr,
+		   0,
+		   nullptr,
+		   0
+	   )
+	   != UNZ_OK)
+	{
+		return {};
+	}
+	return QString::fromUtf8(name.constData(), name.size());
+}
+
+bool replaceArchiveFile(const QString & archivePath, const QString & temporaryPath)
+{
+	const QString backupPath = temporarySiblingPath(archivePath, QStringLiteral("backup"));
+	if(backupPath.isEmpty())
+		return false;
+	if(!QFile::rename(archivePath, backupPath))
+		return false;
+	if(!QFile::rename(temporaryPath, archivePath))
+	{
+		QFile::rename(backupPath, archivePath);
+		return false;
+	}
+	QFile::remove(backupPath);
+	return true;
+}
+
+ArchiveRemovalOutcome removeEntriesFromArchive(
+	const QString & archivePath,
+	const ArchiveRemovalFilter & filter
+)
+{
+	ArchiveRemovalOutcome outcome;
+	QElapsedTimer timer;
+	timer.start();
+	outcome.sizeBefore = QFileInfo(archivePath).size();
+
+	const boost::filesystem::path sourcePath =
+		TextOperations::Utf8TofilesystemPath(archivePath.toUtf8().toStdString());
+	CDefaultIOApi readApi;
+#if MINIZIP_NEEDS_32BIT_FUNCS
+	auto readApiStructure = readApi.getApiStructure32();
+	unzFile source = unzOpen2(sourcePath.c_str(), &readApiStructure);
+#else
+	auto readApiStructure = readApi.getApiStructure();
+	unzFile source = unzOpen2_64(sourcePath.c_str(), &readApiStructure);
+#endif
+	if(source == nullptr)
+	{
+		logGlobal->warn(
+			"HD mod generation: failed to open archive for deletion %s",
+			archivePath.toStdString()
+		);
+		outcome.elapsedMs = timer.elapsed();
+		return outcome;
+	}
+
+	const auto closeSource = [&source]()
+	{
+		if(source != nullptr)
+		{
+			unzClose(source);
+			source = nullptr;
+		}
+	};
+	const auto fail = [
+		&closeSource,
+		&outcome,
+		&timer
+	](const QString & message, const QString & path)
+	{
+		logGlobal->warn(
+			"HD mod generation: %s %s",
+			message.toStdString(),
+			path.toStdString()
+		);
+		closeSource();
+		outcome.success = false;
+		outcome.elapsedMs = timer.elapsed();
+		return outcome;
+	};
+
+	bool changed = false;
+	int remainingFiles = 0;
+	int status = unzGoToFirstFile(source);
+	while(status == UNZ_OK)
+	{
+		const QString entry = currentArchiveEntryName(source);
+		if(entry.isEmpty())
+			return fail(QStringLiteral("failed to read archive entry in"), archivePath);
+		if(filter.matches(entry))
+		{
+			changed = true;
+			++outcome.removedEntries;
+		}
+		else if(!entry.endsWith(QLatin1Char('/')))
+			++remainingFiles;
+
+		status = unzGoToNextFile(source);
+	}
+	if(status != UNZ_END_OF_LIST_OF_FILE)
+		return fail(QStringLiteral("failed to scan archive"), archivePath);
+	if(!changed)
+	{
+		closeSource();
+		outcome.success = true;
+		outcome.elapsedMs = timer.elapsed();
+		return outcome;
+	}
+	if(remainingFiles == 0)
+	{
+		closeSource();
+		if(QFile::remove(archivePath))
+		{
+			outcome.success = true;
+			outcome.changed = true;
+			outcome.deleted = true;
+			outcome.sizeAfter = 0;
+			outcome.elapsedMs = timer.elapsed();
+			return outcome;
+		}
+		return fail(QStringLiteral("failed to delete empty image archive"), archivePath);
+	}
+
+	const QString temporaryPath = temporarySiblingPath(archivePath, QStringLiteral("rewrite"));
+	if(temporaryPath.isEmpty())
+		return fail(QStringLiteral("failed to allocate temporary archive for"), archivePath);
+
+	const boost::filesystem::path targetPath =
+		TextOperations::Utf8TofilesystemPath(temporaryPath.toUtf8().toStdString());
+	CDefaultIOApi writeApi;
+	auto writeApiStructure = writeApi.getApiStructure();
+	zipFile target = zipOpen2_64(
+		targetPath.c_str(),
+		APPEND_STATUS_CREATE,
+		nullptr,
+		&writeApiStructure
+	);
+	if(target == nullptr)
+	{
+		QFile::remove(temporaryPath);
+		return fail(QStringLiteral("failed to create temporary archive for"), archivePath);
+	}
+
+	bool copySucceeded = true;
+	status = unzGoToFirstFile(source);
+	while(status == UNZ_OK)
+	{
+		unz_file_info64 info{};
+		QByteArray name(static_cast<int>(info.size_filename), '\0');
+		if(unzGetCurrentFileInfo64(source, &info, nullptr, 0, nullptr, 0, nullptr, 0) != UNZ_OK)
+		{
+			copySucceeded = false;
+			break;
+		}
+		name.resize(static_cast<int>(info.size_filename));
+		if(unzGetCurrentFileInfo64(
+			   source,
+			   &info,
+			   name.data(),
+			   static_cast<uLong>(name.size()),
+			   nullptr,
+			   0,
+			   nullptr,
+			   0
+		   )
+		   != UNZ_OK)
+		{
+			copySucceeded = false;
+			break;
+		}
+		const QString entry = QString::fromUtf8(name.constData(), name.size());
+		if(!entry.isEmpty() && !filter.matches(entry))
+		{
+			zip_fileinfo fileInfo{};
+			fileInfo.dosDate = info.dosDate;
+			fileInfo.tmz_date.tm_sec = info.tmu_date.tm_sec;
+			fileInfo.tmz_date.tm_min = info.tmu_date.tm_min;
+			fileInfo.tmz_date.tm_hour = info.tmu_date.tm_hour;
+			fileInfo.tmz_date.tm_mday = info.tmu_date.tm_mday;
+			fileInfo.tmz_date.tm_mon = info.tmu_date.tm_mon;
+			fileInfo.tmz_date.tm_year = info.tmu_date.tm_year;
+			fileInfo.internal_fa = info.internal_fa;
+			fileInfo.external_fa = info.external_fa;
+			if(zipOpenNewFileInZip4_64(
+				   target,
+				   name.constData(),
+				   &fileInfo,
+				   nullptr,
+				   0,
+				   nullptr,
+				   0,
+				   nullptr,
+				   Z_DEFLATED,
+				   Z_DEFAULT_COMPRESSION,
+				   0,
+				   -15,
+				   9,
+				   Z_DEFAULT_STRATEGY,
+				   nullptr,
+				   0,
+				   20,
+				   1 << 11,
+				   0
+			   )
+			   != ZIP_OK)
+			{
+				copySucceeded = false;
+				break;
+			}
+
+			if(!entry.endsWith(QLatin1Char('/')) && info.uncompressed_size > 0)
+			{
+				if(unzOpenCurrentFile(source) != UNZ_OK)
+				{
+					copySucceeded = false;
+					break;
+				}
+				QByteArray data(static_cast<int>(info.uncompressed_size), '\0');
+				int offset = 0;
+				while(offset < data.size())
+				{
+					const int read = unzReadCurrentFile(
+						source,
+						data.data() + offset,
+						static_cast<unsigned>(data.size() - offset)
+					);
+					if(read <= 0)
+					{
+						copySucceeded = false;
+						break;
+					}
+					offset += read;
+				}
+				unzCloseCurrentFile(source);
+				if(!copySucceeded)
+					break;
+				if(zipWriteInFileInZip(
+					   target,
+					   data.constData(),
+					   static_cast<unsigned>(data.size())
+				   )
+				   != ZIP_OK)
+				{
+					copySucceeded = false;
+					break;
+				}
+			}
+			if(zipCloseFileInZip(target) != ZIP_OK)
+			{
+				copySucceeded = false;
+				break;
+			}
+		}
+		status = unzGoToNextFile(source);
+	}
+	if(status != UNZ_END_OF_LIST_OF_FILE)
+		copySucceeded = false;
+
+	closeSource();
+	const int closeStatus = zipClose(target, nullptr);
+	if(!copySucceeded || closeStatus != ZIP_OK)
+	{
+		QFile::remove(temporaryPath);
+		logGlobal->warn(
+			"HD mod generation: failed to rewrite archive %s",
+			archivePath.toStdString()
+		);
+		outcome.elapsedMs = timer.elapsed();
+		return outcome;
+	}
+	if(!replaceArchiveFile(archivePath, temporaryPath))
+	{
+		QFile::remove(temporaryPath);
+		logGlobal->warn(
+			"HD mod generation: failed to replace archive %s",
+			archivePath.toStdString()
+		);
+		outcome.elapsedMs = timer.elapsed();
+		return outcome;
+	}
+	outcome.success = true;
+	outcome.changed = true;
+	outcome.sizeAfter = QFileInfo(archivePath).size();
+	outcome.elapsedMs = timer.elapsed();
+	return outcome;
 }
 
 ResourcePath resourcePathFromQString(const QString & value)
@@ -76,6 +440,54 @@ QStringList generatedArchivePaths(const QDir & modRoot)
 	return paths;
 }
 
+struct GeneratedArchiveRemovalSummary
+{
+	bool changed = false;
+	int rewrittenArchives = 0;
+	int deletedArchives = 0;
+	int removedEntries = 0;
+	bool modJsonDeleted = false;
+};
+
+GeneratedArchiveRemovalSummary removeEntriesFromGeneratedArchives(
+	const QDir & modRoot,
+	const ArchiveRemovalFilter & filter,
+	const std::function<void(const QString &, const ArchiveRemovalOutcome &)> & log = {}
+)
+{
+	GeneratedArchiveRemovalSummary summary;
+	for(const QString & archivePath : generatedArchivePaths(modRoot))
+	{
+		const ArchiveRemovalOutcome outcome = removeEntriesFromArchive(archivePath, filter);
+		if(outcome.changed)
+		{
+			summary.changed = true;
+			summary.removedEntries += outcome.removedEntries;
+			if(outcome.deleted)
+				++summary.deletedArchives;
+			else
+				++summary.rewrittenArchives;
+		}
+		if(log)
+			log(archivePath, outcome);
+	}
+	if(summary.changed)
+		invalidateGeneratedArchiveIndex(modRoot);
+	if(summary.deletedArchives == 0 || !generatedArchivePaths(modRoot).empty())
+		return summary;
+
+	const QString modJsonPath = modRoot.filePath(QStringLiteral("mod.json"));
+	if(QFileInfo::exists(modJsonPath) && QFile::remove(modJsonPath))
+	{
+		summary.modJsonDeleted = true;
+		logGlobal->info(
+			"HD mod generation: deleted mod metadata %s",
+			modJsonPath.toStdString()
+		);
+	}
+	return summary;
+}
+
 QString generatedArchiveSignature(const QStringList & paths)
 {
 	QString signature;
@@ -92,18 +504,14 @@ QString generatedArchiveSignature(const QStringList & paths)
 
 std::shared_ptr<const GeneratedArchiveIndex> generatedArchiveIndex(const QDir & modRoot)
 {
-	static QMutex mutex;
-	static std::map<QString, std::shared_ptr<const GeneratedArchiveIndex>> cache;
-	static std::map<QString, qint64> lastCheckedAt;
-
 	const QString key = modRoot.absolutePath();
 	const qint64 now = QDateTime::currentMSecsSinceEpoch();
 	{
-		QMutexLocker locker(&mutex);
-		const auto existing = cache.find(key);
-		const auto lastChecked = lastCheckedAt.find(key);
-		if(existing != cache.end()
-			&& lastChecked != lastCheckedAt.end()
+		QMutexLocker locker(&generatedArchiveCacheMutex);
+		const auto existing = generatedArchiveCache.find(key);
+		const auto lastChecked = generatedArchiveLastCheckedAt.find(key);
+		if(existing != generatedArchiveCache.end()
+			&& lastChecked != generatedArchiveLastCheckedAt.end()
 			&& now - lastChecked->second < 1000)
 		{
 			return existing->second;
@@ -113,11 +521,11 @@ std::shared_ptr<const GeneratedArchiveIndex> generatedArchiveIndex(const QDir & 
 	const QStringList paths = generatedArchivePaths(modRoot);
 	const QString signature = generatedArchiveSignature(paths);
 	{
-		QMutexLocker locker(&mutex);
-		const auto existing = cache.find(key);
-		if(existing != cache.end() && existing->second->signature == signature)
+		QMutexLocker locker(&generatedArchiveCacheMutex);
+		const auto existing = generatedArchiveCache.find(key);
+		if(existing != generatedArchiveCache.end() && existing->second->signature == signature)
 		{
-			lastCheckedAt[key] = now;
+			generatedArchiveLastCheckedAt[key] = now;
 			return existing->second;
 		}
 	}
@@ -152,9 +560,9 @@ std::shared_ptr<const GeneratedArchiveIndex> generatedArchiveIndex(const QDir & 
 		}
 	}
 
-	QMutexLocker locker(&mutex);
-	cache[key] = index;
-	lastCheckedAt[key] = now;
+	QMutexLocker locker(&generatedArchiveCacheMutex);
+	generatedArchiveCache[key] = index;
+	generatedArchiveLastCheckedAt[key] = now;
 	return index;
 }
 
@@ -448,31 +856,213 @@ bool HighResModGenerator::removeGeneratedResource(
 	const ResourcePath & resource, EAlgorithm algorithm, const std::vector<int> & scales
 )
 {
-	const QDir contentRoot(QDir(generatedModPath(algorithm)).filePath("content"));
-	bool removed = false;
-	for(int scale : scales)
+	const GeneratedResourceRemovalResult result = removeGeneratedResources(
+		{{resource, algorithm}},
+		scales
+	);
+	return result.removedResources > 0;
+}
+
+HighResModGenerator::GeneratedResourceRemovalResult
+HighResModGenerator::removeGeneratedResources(
+	const std::vector<GeneratedResourceRemovalRequest> & requests,
+	const std::vector<int> & scales,
+	const std::function<void(const QString &)> & log
+)
+{
+	struct PreparedRemoval
 	{
-		if(resource.getType() == EResType::IMAGE)
+		GeneratedResourceRemovalRequest request;
+		ArchiveRemovalFilter archiveFilter;
+		std::vector<std::pair<int, bool>> generatedBefore;
+		bool localRemoved = false;
+	};
+
+	GeneratedResourceRemovalResult result;
+	result.requestedResources = static_cast<int>(requests.size());
+	QElapsedTimer totalTimer;
+	totalTimer.start();
+
+	QStringList scaleLabels;
+	for(int scale : scales)
+		scaleLabels.push_back(QStringLiteral("x%1").arg(scale));
+	const QString startMessage = QStringLiteral("delete start resources=%1 scales=%2")
+									 .arg(result.requestedResources)
+									 .arg(scaleLabels.join(QLatin1Char(',')));
+	logGlobal->info("HD mod generation: %s", startMessage.toStdString());
+	if(log)
+		log(startMessage);
+
+	std::map<EAlgorithm, std::vector<PreparedRemoval>> groupedResources;
+	for(const GeneratedResourceRemovalRequest & request : requests)
+	{
+		PreparedRemoval prepared;
+		prepared.request = request;
+		const QDir modRoot(generatedModPath(request.algorithm));
+		const QDir contentRoot(modRoot.filePath("content"));
+		for(int scale : scales)
 		{
-			const QString relativePath = scaledResourcePath(resource, scale);
-			if(relativePath.isEmpty())
-				continue;
-			const QString path = contentRoot.filePath(relativePath + ".PNG");
-			if(QFileInfo::exists(path) && QFile::remove(path))
-				removed = true;
+			prepared.generatedBefore.emplace_back(
+				scale,
+				isResourceGenerated(request.resource, request.algorithm, {scale})
+			);
+			if(request.resource.getType() == EResType::IMAGE)
+			{
+				const QString relativePath = scaledResourcePath(request.resource, scale);
+				if(relativePath.isEmpty())
+					continue;
+				prepared.archiveFilter.exactEntries.insert(
+					(relativePath + ".PNG").toCaseFolded()
+				);
+				const QString path = contentRoot.filePath(relativePath + ".PNG");
+				if(QFileInfo::exists(path) && QFile::remove(path))
+					prepared.localRemoved = true;
+			}
+			else if(request.resource.getType() == EResType::ANIMATION)
+			{
+				const QString baseName = animationBaseName(
+					AnimationPath::fromResource(request.resource)
+				);
+				const QString layoutPath = contentRoot.filePath(
+					QStringLiteral("SPRITES%1X/%2.JSON").arg(scale).arg(baseName)
+				);
+				const QString outputDirectory = contentRoot.filePath(
+					QStringLiteral("SPRITES%1X/%2").arg(scale).arg(baseName)
+				);
+				prepared.archiveFilter.exactEntries.insert(
+					QStringLiteral("SPRITES%1X/%2.JSON")
+						.arg(scale)
+						.arg(baseName)
+						.toCaseFolded()
+				);
+				prepared.archiveFilter.directoryPrefixes.push_back(
+					QStringLiteral("SPRITES%1X/%2/")
+						.arg(scale)
+						.arg(baseName)
+						.toCaseFolded()
+				);
+				if(QFileInfo::exists(layoutPath) && QFile::remove(layoutPath))
+					prepared.localRemoved = true;
+				if(QFileInfo(outputDirectory).isDir()
+					&& QDir(outputDirectory).removeRecursively())
+				{
+					prepared.localRemoved = true;
+				}
+			}
 		}
-		else if(resource.getType() == EResType::ANIMATION)
+		logGlobal->info(
+			"HD mod generation: delete resource=%s algorithm=%s local=%s",
+			request.resource.getOriginalName(),
+			modId(request.algorithm).toStdString(),
+			prepared.localRemoved ? "true" : "false"
+		);
+		groupedResources[request.algorithm].push_back(std::move(prepared));
+	}
+
+	for(auto & [algorithm, resources] : groupedResources)
+	{
+		const QDir modRoot(generatedModPath(algorithm));
+		ArchiveRemovalFilter combinedFilter;
+		for(const PreparedRemoval & prepared : resources)
 		{
-			const QString baseName = animationBaseName(AnimationPath::fromResource(resource));
-			const QString layoutPath = contentRoot.filePath(QStringLiteral("SPRITES%1X/%2.JSON").arg(scale).arg(baseName));
-			const QString outputDirectory = contentRoot.filePath(QStringLiteral("SPRITES%1X/%2").arg(scale).arg(baseName));
-			if(QFileInfo::exists(layoutPath) && QFile::remove(layoutPath))
-				removed = true;
-			if(QFileInfo(outputDirectory).isDir() && QDir(outputDirectory).removeRecursively())
-				removed = true;
+			for(const QString & entry : prepared.archiveFilter.exactEntries)
+				combinedFilter.exactEntries.insert(entry);
+			combinedFilter.directoryPrefixes.append(
+				prepared.archiveFilter.directoryPrefixes
+			);
+		}
+
+		const GeneratedArchiveRemovalSummary archiveSummary =
+			removeEntriesFromGeneratedArchives(
+				modRoot,
+				combinedFilter,
+				[
+					&log,
+					&algorithm
+				](const QString & archivePath, const ArchiveRemovalOutcome & outcome)
+				{
+					QString message;
+					if(!outcome.success)
+					{
+						message = QStringLiteral(
+							"delete zip failed algorithm=%1 path=%2"
+						).arg(modId(algorithm), archivePath);
+					}
+					else if(outcome.deleted)
+					{
+						message = QStringLiteral(
+							"deleted zip algorithm=%1 path=%2 entries=%3 elapsed_ms=%4"
+						).arg(modId(algorithm))
+							 .arg(archivePath)
+							 .arg(outcome.removedEntries)
+							 .arg(outcome.elapsedMs);
+					}
+					else if(outcome.changed)
+					{
+						message = QStringLiteral(
+							"rewrote zip algorithm=%1 path=%2 entries=%3 size=%4->%5 elapsed_ms=%6"
+						).arg(modId(algorithm))
+							 .arg(archivePath)
+							 .arg(outcome.removedEntries)
+							 .arg(outcome.sizeBefore)
+							 .arg(outcome.sizeAfter)
+							 .arg(outcome.elapsedMs);
+					}
+					if(!message.isEmpty())
+					{
+						logGlobal->info("HD mod generation: %s", message.toStdString());
+						if(log)
+							log(message);
+					}
+				}
+			);
+		result.rewrittenArchives += archiveSummary.rewrittenArchives;
+		result.deletedArchives += archiveSummary.deletedArchives;
+		if(archiveSummary.modJsonDeleted)
+		{
+			const QString message = QStringLiteral(
+				"deleted mod.json algorithm=%1 path=%2"
+			).arg(
+				modId(algorithm),
+				modRoot.filePath(QStringLiteral("mod.json"))
+			);
+			logGlobal->info("HD mod generation: %s", message.toStdString());
+			if(log)
+				log(message);
+		}
+
+		for(const PreparedRemoval & prepared : resources)
+		{
+			bool generatedBefore = false;
+			bool generatedAfter = false;
+			for(const auto & [scale, before] : prepared.generatedBefore)
+			{
+				generatedBefore = generatedBefore || before;
+				generatedAfter = generatedAfter
+					|| isResourceGenerated(
+						prepared.request.resource,
+						prepared.request.algorithm,
+						{scale}
+					);
+			}
+			if(prepared.localRemoved || (generatedBefore && !generatedAfter))
+				++result.removedResources;
 		}
 	}
-	return removed;
+
+	result.elapsedMs = totalTimer.elapsed();
+	const QString finishMessage =
+		QStringLiteral(
+			"delete complete requested=%1 removed=%2 rewritten_zip=%3 deleted_zip=%4 elapsed_ms=%5"
+		).arg(result.requestedResources)
+		 .arg(result.removedResources)
+		 .arg(result.rewrittenArchives)
+		 .arg(result.deletedArchives)
+		 .arg(result.elapsedMs);
+	logGlobal->info("HD mod generation: %s", finishMessage.toStdString());
+	if(log)
+		log(finishMessage);
+	return result;
 }
 
 qint64 HighResModGenerator::generatedResourceSize(

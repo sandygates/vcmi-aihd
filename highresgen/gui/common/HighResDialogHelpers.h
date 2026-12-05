@@ -39,6 +39,11 @@ QColor algorithmColor(HDAlgorithm algorithm);
 bool resourceNameLess(const std::string & lhs, const std::string & rhs);
 /// Returns a stable cache and selection key that includes the resource type.
 QString resourceCacheKey(const ResourcePath & resource);
+/// Returns a stable key for a full group/folder/category path.
+QString categoryPathKey(const HighResGeneration::ResourceCategoryPath & path);
+QString categoryPathDisplayName(const HighResGeneration::ResourceCategoryPath & path);
+/// Returns a stable, path-safe VCMI submod directory name for the full category path.
+QString categoryPathDirectoryName(const HighResGeneration::ResourceCategoryPath & path);
 QStringList resourceKeysFromMimeData(const QMimeData * mimeData);
 /// Composites transparent images over a checkerboard for preview display.
 QImage imageWithCheckerboard(const QImage & image);

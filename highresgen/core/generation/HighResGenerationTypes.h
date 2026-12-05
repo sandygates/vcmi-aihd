@@ -31,6 +31,8 @@ namespace HighResGeneration
 {
 inline constexpr std::array<int, 3> supportedScales = {2, 3, 4};
 
+using ResourceCategoryPath = std::vector<QString>;
+
 enum class EAlgorithm
 {
 	REALESRGAN,
@@ -141,6 +143,7 @@ struct Options
 	QString backendPath;
 	std::set<EResourceCategory> categories;
 	std::vector<ResourcePath> selectedResources;
+	std::map<ResourcePath, ResourceCategoryPath> resourceCategoryPaths;
 	std::map<ResourcePath, EAlgorithm> resourceAlgorithms;
 	std::vector<int> scales = {2};
 	qint64 expectedDurationMs = -1;

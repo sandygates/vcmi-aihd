@@ -3294,7 +3294,7 @@
                                 }
                             ],
                             "marked": true,
-                            "name": "魔法学院界面"
+                            "name": "魔法行会界面"
                         }
                     ],
                     "name": "城镇"
@@ -8545,10 +8545,6 @@
                                     "type": 8
                                 },
                                 {
-                                    "name": "DATA/GTMNUBAK",
-                                    "type": 8
-                                },
-                                {
                                     "name": "DATA/INTRORIM",
                                     "reference": "client/CServerHandler.cpp:917",
                                     "type": 8
@@ -8581,31 +8577,6 @@
                                 {
                                     "name": "SPRITES/CMPSCAN",
                                     "reference": "config/campaignSets.json:7",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/CSSARM",
-                                    "reference": "config/mainmenu.json:103",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/CSSCUS",
-                                    "reference": "config/mainmenu.json:104",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/CSSEXIT",
-                                    "reference": "config/mainmenu.json:105",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/CSSROE",
-                                    "reference": "config/mainmenu.json:102",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/CSSSOD",
-                                    "reference": "config/mainmenu.json:101",
                                     "type": 2
                                 },
                                 {
@@ -10022,11 +9993,6 @@
                                     "type": 8
                                 },
                                 {
-                                    "name": "DATA/OVTITLE",
-                                    "reference": "client/windows/CKingdomInterface.cpp:781",
-                                    "type": 8
-                                },
-                                {
                                     "name": "DATA/PRBLUE",
                                     "reference": "client/windows/GUIClasses.cpp:1710",
                                     "type": 8
@@ -10119,31 +10085,6 @@
                                 {
                                     "name": "DATA/TPCAINFO",
                                     "reference": "client/windows/CCastleInterface.cpp:2245",
-                                    "type": 8
-                                },
-                                {
-                                    "name": "DATA/TPMRKABS",
-                                    "reference": "client/render/AssetGenerator.cpp:69",
-                                    "type": 8
-                                },
-                                {
-                                    "name": "DATA/TPMRKASS",
-                                    "reference": "client/render/AssetGenerator.cpp:70",
-                                    "type": 8
-                                },
-                                {
-                                    "name": "DATA/TPMRKCRS",
-                                    "reference": "client/render/AssetGenerator.cpp:72",
-                                    "type": 8
-                                },
-                                {
-                                    "name": "DATA/TPMRKPTS",
-                                    "reference": "client/render/AssetGenerator.cpp:73",
-                                    "type": 8
-                                },
-                                {
-                                    "name": "DATA/TPMRKRES",
-                                    "reference": "client/render/AssetGenerator.cpp:71",
                                     "type": 8
                                 },
                                 {
@@ -18584,70 +18525,6 @@
                             "algorithm": "realesrgan",
                             "files": [
                                 {
-                                    "name": "SPRITES/AVCCAST1",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCCAST2",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCCAST3",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCCAST4",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCCONF1",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCCONF2",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCCONF3",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCCONF4",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCDUNG1",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCDUNG2",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCDUNG3",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCDUNG4",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCFORT1",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCFORT2",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCFORT3",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCFORT4",
-                                    "type": 2
-                                },
-                                {
                                     "name": "SPRITES/AVCHFOR0",
                                     "reference": "config/factions/conflux.json:77",
                                     "type": 2
@@ -18660,86 +18537,6 @@
                                 {
                                     "name": "SPRITES/AVCHFORZ",
                                     "reference": "config/factions/conflux.json:78",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCINFR1",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCINFR2",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCINFR3",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCINFR4",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCNECR1",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCNECR2",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCNECR3",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCNECR4",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCRAMP1",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCRAMP2",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCRAMP3",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCRAMP4",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCSTRN1",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCSTRN2",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCSTRN3",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCSTRN4",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCTOWR1",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCTOWR2",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCTOWR3",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVCTOWR4",
                                     "type": 2
                                 }
                             ],
@@ -21071,10 +20868,6 @@
                             "algorithm": "realesrgan",
                             "files": [
                                 {
-                                    "name": "SPRITES/AVA0000",
-                                    "type": 2
-                                },
-                                {
                                     "name": "SPRITES/AVA0129",
                                     "reference": "map: Magical journey.h3m; tsinghua.h3m; 一个农民打天下.h3m; 一条小路通罗马.h3m; 上帝传说(BT版).h3m; 亚特兰蒂斯之灾.h3m; 亡命天涯（清爽版）.h3m; 亵渎.h3m; 勇敢的心.h3m; 命运的抉择.h3m; 啊泰斯特叛变之谜(清爽版).h3m; 回家.h3m; 地震阴影--恶魔重生.h3m; 壮志雄心=正式版1.0=.h3m; 复仇.h3m; 征服——地狱风云.h3m; 新不可能任务.h3m; 旅行者.h3m; 暗黑.h3m; 暴斩黑骑士.h3m; 格鲁的考试.h3m; 止战之殇1.2不死机版.h3m; 毁灭之路BT版.h3m; 永不言弃.h3m; 永恒国度.h3m; 玩死了那才叫玩！Crazy.h3m; 生死百年第三版3.3.h3m; 神魔战役.h3m; 精灵的光复.h3m; 精灵的呼唤.h3m; 莎尔的平原.h3m",
                                     "type": 2
@@ -22201,16 +21994,6 @@
                                     "name": "SPRITES/AVXRK7",
                                     "reference": "map: Carpe Diem - Allied.h3m; Carpe Diem.h3m; Caught in the Middle.h3m; Hatchet Axe and Saw.h3m; Knightmare.h3m; Lord Rings.h3m; VIM_cn.h3m; 一条小路通罗马.h3m; 上帝传说(BT版).h3m; 勇敢的心.h3m; 及第粥.h3m; 啊泰斯特叛变之谜(清爽版).h3m; 回家.h3m; 壮志雄心=正式版1.0=.h3m; 天使之翼.h3m; 天赐神兵.h3m; 挑战（混战）.h3m; 挑战（结盟）.h3m; 旅行者.h3m; 最后的异次元之门III.h3m; 永恒国度.h3m; 沐世之光.h3m; 激战千里之短兵相接.h3m; 神的黄昏.h3m; 精灵的光复二(正式版).h3m; 英雄与神之争.h3m",
                                     "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/LAVAM",
-                                    "reference": "config/terrains.json:131",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/SKULL",
-                                    "reference": "config/objects/generic.json:761",
-                                    "type": 2
                                 }
                             ],
                             "marked": true,
@@ -22496,10 +22279,6 @@
                                     "type": 2
                                 },
                                 {
-                                    "name": "SPRITES/AVGANG0",
-                                    "type": 2
-                                },
-                                {
                                     "name": "SPRITES/AVGAZUR",
                                     "reference": "map: A Viking We Shall Go Allied.h3m; A Viking We Shall Go.h3m; Back For Revenge - Allied.h3m; Back For Revenge.h3m; donot!.h3m; Knightmare.h3m; Lord Rings.h3m; Magical journey.h3m; Peaceful Ending - Allied.h3m; Peaceful Ending.h3m; Rise of the Phoenix Allied.h3m; Rise of the Phoenix.h3m; tsinghua.h3m; Unleashing the Bloodthirsty v2.h3m; VIM_cn.h3m; 一条小路通罗马.h3m; 上古七英雄之刀锋.h3m; 上古预言之七领主BT版.h3m; 上帝传说(BT版).h3m; 世界之树1.02一般版.h3m; 亚特兰蒂斯之灾.h3m; 亡命天涯（清爽版）.h3m; 亵渎.h3m; 关云长千里走单骑.h3m; 冬天的泰坦.h3m; 勇敢的心.h3m; 十四年.h3m; 及第粥.h3m; 反正不会输.h3m; 吸血鬼战神.h3m; 命运的抉择.h3m; 啊泰斯特叛变之谜(清爽版).h3m; 善与恶之间.h3m; 善与恶之间不结盟.h3m; 四面楚歌.h3m; 回家.h3m; 地震阴影--恶魔重生.h3m; 壮志雄心=正式版1.0=.h3m; 复仇.h3m; 天使之翼.h3m; 天使联盟.h3m; 天赐神兵.h3m; 寂静中的黎明.h3m; 异世大陆.h3m; 归途.h3m; 征服——地狱风云.h3m; 挑战（混战）.h3m; 挑战（结盟）.h3m; 新不可能任务.h3m; 旅行者.h3m; 最后的异次元之门III.h3m; 止战之殇1.2不死机版.h3m; 毁灭之路BT版.h3m; 永不言弃.h3m; 永恒国度.h3m; 江山如画-普通版.h3m; 沐世之光.h3m; 测试时间.h3m; 激战千里之短兵相接.h3m; 玩死了那才叫玩！Crazy.h3m; 生死百年第三版3.3.h3m; 神的黄昏.h3m; 神魔战役.h3m; 祭祀IV.h3m; 突出重围.h3m; 精灵的光复.h3m; 精灵的光复二(正式版).h3m; 精灵的呼唤.h3m; 绝地反击（大众版）.h3m; 英雄与神之争.h3m; 英雄无敌.h3m; 莎尔的平原.h3m; 谁与争锋.h3m; 魔咒.h3m; 魔幻世代I.h3m; 魔界——无法实现的和平.h3m; 魔龙之巢.h3m; 龙之吻.h3m",
                                     "type": 2
@@ -22507,10 +22286,6 @@
                                 {
                                     "name": "SPRITES/AVGBOAR",
                                     "reference": "map: Lord Rings.h3m; Rise of the Phoenix Allied.h3m; Rise of the Phoenix.h3m; Too Many Monsters.h3m; Unleashing the Bloodthirsty v2.h3m; VIM_cn.h3m; 上古七英雄之刀锋.h3m; 世界之树1.02一般版.h3m; 亚特兰蒂斯之灾.h3m; 吸血鬼战神.h3m; 啊泰斯特叛变之谜(清爽版).h3m; 天赐神兵.h3m; 旅行者.h3m; 止战之殇1.2不死机版.h3m; 测试时间.h3m; 祭祀IV.h3m; 精灵的光复.h3m; 精灵的光复二(正式版).h3m; 魔咒.h3m; 魔幻世代I.h3m; 魔界——无法实现的和平.h3m",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVGCALV0",
                                     "type": 2
                                 },
                                 {
@@ -22678,28 +22453,7 @@
                         },
                         {
                             "algorithm": "realesrgan",
-                            "files": [
-                                {
-                                    "name": "SPRITES/GEMSDIRT",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/GEMSGRSW",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/GEMSLAVA",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/GEMSRSST",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/GEMSWINT",
-                                    "type": 2
-                                }
-                            ],
+                            "files": [],
                             "marked": true,
                             "name": "资源矿"
                         },
@@ -22859,10 +22613,6 @@
                                     "name": "SPRITES/AVXPSSN",
                                     "reference": "map: Back For Revenge - Allied.h3m; Back For Revenge.h3m; Brave New World(Allies).h3m; Brave New World.h3m; Golems Aplenty Allied.h3m; Golems Aplenty.h3m; Heroes of Might not Magic Allied.h3m; Heroes of Might not Magic.h3m; Just A Visit.h3m; King of Pain.h3m; Kingdom for sale(allies).h3m; Kingdom for sale.h3m; Knightmare.h3m; Lord Rings.h3m; Merchant Princes Allied.h3m; Merchant Princes.h3m; Monk's Retreat Allied.h3m; Monk's Retreat.h3m; One Bad Day - Allied.h3m; Pandora's Box .h3m; Reclamation Allied.h3m; Reclamation.h3m; Rediscovery.h3m; Rise of the Phoenix Allied.h3m; Rise of the Phoenix.h3m; South of Hell (Allies).h3m; South of Hell.h3m; Tale of two lands (Allies).h3m; Tale of two lands.h3m; tsinghua.h3m; VIM_cn.h3m; 一条小路通罗马.h3m; 上帝传说(BT版).h3m; 世界之树1.02一般版.h3m; 亚特兰蒂斯之灾.h3m; 亵渎.h3m; 关云长千里走单骑.h3m; 勇敢的心.h3m; 及第粥.h3m; 双骑之恋-标准版.h3m; 善与恶之间.h3m; 善与恶之间不结盟.h3m; 四面楚歌.h3m; 回家.h3m; 壮志雄心=正式版1.0=.h3m; 复仇.h3m; 天使之翼.h3m; 天使联盟.h3m; 归途.h3m; 挑战（混战）.h3m; 挑战（结盟）.h3m; 新不可能任务.h3m; 最后的异次元之门III.h3m; 止战之殇1.2不死机版.h3m; 毁灭之路BT版.h3m; 永不言弃.h3m; 沐世之光.h3m; 玩家 vs 电脑 (12).h3m; 玩家 vs 电脑 (13).h3m; 玩家 vs 电脑 (4).h3m; 生死百年第三版3.3.h3m; 神魔战役.h3m; 祭祀IV.h3m; 突出重围.h3m; 精灵的光复.h3m; 精灵的光复二(正式版).h3m; 精灵的呼唤.h3m; 英雄与神之争.h3m; 英雄无敌.h3m; 莎尔的平原.h3m; 谁与争锋.h3m; 魔咒.h3m; 魔界——无法实现的和平.h3m; 魔龙之巢.h3m; 龙之吻.h3m",
                                     "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/SFZERK",
-                                    "type": 2
                                 }
                             ],
                             "marked": true,
@@ -22880,6 +22630,35 @@
                                     "name": "DATA/INTRORM2",
                                     "reference": "config/campaignOverrides.json:69",
                                     "type": 8
+                                },
+                                {
+                                    "name": "DATA/GTMNUBAK",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "SPRITES/CSSARM",
+                                    "reference": "config/mainmenu.json:103",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/CSSCUS",
+                                    "reference": "config/mainmenu.json:104",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/CSSEXIT",
+                                    "reference": "config/mainmenu.json:105",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/CSSROE",
+                                    "reference": "config/mainmenu.json:102",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/CSSSOD",
+                                    "reference": "config/mainmenu.json:101",
+                                    "type": 2
                                 }
                             ],
                             "marked": true,
@@ -22892,6 +22671,294 @@
                                     "name": "SPRITES/SPELLBON",
                                     "reference": "client/lobby/CBonusSelection.cpp:194",
                                     "type": 2
+                                },
+                                {
+                                    "name": "DATA/BO01SUMB",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO02SCUT",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO03IDEN",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO04VIEW",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO04VWER",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO05DISG",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO06CAMO",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO06VWAR",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO07FLIG",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO08WTWK",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO09DMWK",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO10PORT",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO11QUIK",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO12MINE",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO13STWL",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO14FRWL",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO15QUAK",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO16MBLT",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO17IRAY",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO18LBLT",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO19DECA",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO20CHLT",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO21FROS",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO22SPON",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO23FRBL",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO24METR",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO25DRIP",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO26SACR",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO27FSTR",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO28SHLD",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO29ASHL",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO30FSHL",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO31PAIR",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO32PFIR",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO33PWAT",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO34PEAR",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO35ANTI",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO36DISP",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO37BACK",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO38CURE",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO39RESR",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO40ANIM",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO41SACR",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO42BLES",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO43CURS",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO44LUST",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO45PREC",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO46WEAK",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO47SKIN",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO48DRAY",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO49PRAY",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO50ASOR",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO50BFOR",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO50MRTH",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO51MISF",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO52WIND",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO53MUCK",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO54SLAY",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO55FREN",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO56FEAR",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO57COUN",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO58BERS",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO59HYPN",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO60FORG",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO61BLND",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO62TELE",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO63REMV",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO64CLON",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO65SUMC",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO66SUME",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO67SUMW",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BO68SUMA",
+                                    "type": 8
                                 }
                             ],
                             "name": "法术书"
@@ -23378,6 +23445,43 @@
                                 }
                             ],
                             "name": "选项按钮图标"
+                        },
+                        {
+                            "algorithm": "realesrgan",
+                            "files": [
+                                {
+                                    "name": "DATA/OVTITLE",
+                                    "reference": "client/windows/CKingdomInterface.cpp:781",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/TPMRKABS",
+                                    "reference": "client/render/AssetGenerator.cpp:69",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/TPMRKASS",
+                                    "reference": "client/render/AssetGenerator.cpp:70",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/TPMRKCRS",
+                                    "reference": "client/render/AssetGenerator.cpp:72",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/TPMRKPTS",
+                                    "reference": "client/render/AssetGenerator.cpp:73",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/TPMRKRES",
+                                    "reference": "client/render/AssetGenerator.cpp:71",
+                                    "type": 8
+                                }
+                            ],
+                            "marked": true,
+                            "name": "面板"
                         }
                     ],
                     "name": "界面"
@@ -24261,18 +24365,6 @@
                         {
                             "algorithm": "realesrgan",
                             "files": [
-                                {
-                                    "name": "SPRITES/CATAP_ML",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/CATAP_MR",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/FLAME",
-                                    "type": 2
-                                },
                                 {
                                     "name": "SPRITES/PHALF",
                                     "reference": "config/creatures/neutral.json:547",
@@ -36058,10 +36150,6 @@
                                     "type": 8
                                 },
                                 {
-                                    "name": "DATA/BODHRD1",
-                                    "type": 8
-                                },
-                                {
                                     "name": "DATA/BODMAGE1",
                                     "reference": "config/factions/dungeon.json:83",
                                     "type": 8
@@ -36283,11 +36371,6 @@
                                 },
                                 {
                                     "name": "DATA/BOEMARK",
-                                    "reference": "config/factions/conflux.json:99",
-                                    "type": 8
-                                },
-                                {
-                                    "name": "DATA/BOEMARK1",
                                     "reference": "config/factions/conflux.json:99",
                                     "type": 8
                                 },
@@ -37287,18 +37370,6 @@
                                     "type": 8
                                 },
                                 {
-                                    "name": "DATA/BOTCAS1",
-                                    "type": 8
-                                },
-                                {
-                                    "name": "DATA/BOTCAS2",
-                                    "type": 8
-                                },
-                                {
-                                    "name": "DATA/BOTCAS3",
-                                    "type": 8
-                                },
-                                {
                                     "name": "DATA/BOTCAST1",
                                     "reference": "config/factions/tower.json:88",
                                     "type": 8
@@ -37316,10 +37387,6 @@
                                 {
                                     "name": "DATA/BOTCASTW",
                                     "reference": "config/factions/tower.json:101",
-                                    "type": 8
-                                },
-                                {
-                                    "name": "DATA/BOTCASW",
                                     "type": 8
                                 },
                                 {
@@ -37413,22 +37480,6 @@
                                     "type": 8
                                 },
                                 {
-                                    "name": "DATA/BOTHAL1",
-                                    "type": 8
-                                },
-                                {
-                                    "name": "DATA/BOTHAL2",
-                                    "type": 8
-                                },
-                                {
-                                    "name": "DATA/BOTHAL3",
-                                    "type": 8
-                                },
-                                {
-                                    "name": "DATA/BOTHAL4",
-                                    "type": 8
-                                },
-                                {
                                     "name": "DATA/BOTHALL1",
                                     "reference": "config/factions/tower.json:91",
                                     "type": 8
@@ -37446,10 +37497,6 @@
                                 {
                                     "name": "DATA/BOTHALL4",
                                     "reference": "config/factions/tower.json:94",
-                                    "type": 8
-                                },
-                                {
-                                    "name": "DATA/BOTHOLY",
                                     "type": 8
                                 },
                                 {
@@ -37551,6 +37598,521 @@
                             ],
                             "marked": true,
                             "name": "奖励"
+                        },
+                        {
+                            "algorithm": "realesrgan",
+                            "files": [
+                                {
+                                    "name": "DATA/BOART000",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART001",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART002",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART003",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART004",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART005",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART006",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART007",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART008",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART009",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART010",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART011",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART012",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART013",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART014",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART015",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART016",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART017",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART018",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART019",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART020",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART021",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART022",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART023",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART024",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART025",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART026",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART027",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART028",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART029",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART030",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART031",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART032",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART033",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART034",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART035",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART036",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART037",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART038",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART039",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART040",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART041",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART042",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART043",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART044",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART045",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART046",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART047",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART048",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART049",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART050",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART051",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART052",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART053",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART054",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART055",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART056",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART057",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART058",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART059",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART060",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART061",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART062",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART063",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART064",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART065",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART066",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART067",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART068",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART069",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART070",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART071",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART072",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART073",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART074",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART075",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART076",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART077",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART078",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART079",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART080",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART081",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART082",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART083",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART084",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART085",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART086",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART087",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART088",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART089",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART090",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART091",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART092",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART093",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART094",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART095",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART096",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART097",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART098",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART099",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART100",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART101",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART102",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART103",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART104",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART105",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART106",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART107",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART108",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART109",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART110",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART111",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART112",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART113",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART114",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART115",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART116",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART117",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART118",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART119",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART120",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART121",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART122",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART123",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART124",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART125",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/BOART126",
+                                    "type": 8
+                                }
+                            ],
+                            "marked": true,
+                            "name": "宝物"
                         }
                     ],
                     "name": "通用"

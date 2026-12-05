@@ -529,6 +529,12 @@ the launcher config directory. Resources found in mounted LOD archives but
 missing from every JSON node are appended to the top-level `未分类` node in
 their base or expansion group.
 
+Generation packs selected resources by the complete group / folder / category
+path. Each third-level category produces its own `content.zip` submod. The
+submod directory contains a sanitized path label and a short hash of the full
+category path, so equal third-level names under different first-level groups do
+not share or overwrite a submod directory.
+
 File entries may contain an optional `reference` field. Source references use
 `path:line`; references found only in maps use `map: ` followed by map file
 names. References found in embedded maps of campaign files use

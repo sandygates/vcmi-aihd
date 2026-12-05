@@ -290,7 +290,7 @@ bool WorkerProcessController::start(
 			std::map<HighResModGenerator::EAlgorithm, HighResMvp::GenerationJob> jobs;
 			std::map<
 				HighResModGenerator::EAlgorithm,
-				std::map<HighResModGenerator::EResourceCategory, size_t>
+				std::map<HighResGeneration::ResourceCategoryPath, size_t>
 			> categoryIndexes;
 			std::map<std::string, ResourceMetadata> preparedResources;
 			qint64 preparedResourceUnits = 0;
@@ -335,31 +335,45 @@ bool WorkerProcessController::start(
 
 			try
 			{
+				const auto categoryPathForResource = [
+					&options
+				](const ResourcePath & resource)
+				{
+					const auto categoryPath = options.resourceCategoryPaths.find(resource);
+					if(categoryPath != options.resourceCategoryPaths.end())
+						return categoryPath->second;
+					return HighResGeneration::ResourceCategoryPath{
+						HighResModGenerator::categoryKey(
+							HighResModGenerator::categoryForResource(resource)
+						)
+					};
+				};
 				const auto ensureCategory = [
 					&categoryIndexes
 				](
 					HighResMvp::GenerationJob & job,
 					HighResModGenerator::EAlgorithm algorithm,
-					HighResModGenerator::EResourceCategory category
+					const HighResGeneration::ResourceCategoryPath & categoryPath
 				) -> size_t
 				{
 					auto & indexes = categoryIndexes[algorithm];
-					auto categoryIt = indexes.find(category);
+					auto categoryIt = indexes.find(categoryPath);
 					if(categoryIt != indexes.end())
 						return categoryIt->second;
 
-					const QString key = HighResModGenerator::categoryKey(category);
+					const QString categoryId = categoryPathDisplayName(categoryPath);
+					const QString directoryName = categoryPathDirectoryName(categoryPath);
 					HighResMvp::ManifestCategory manifestCategory;
-					manifestCategory.id = key.toStdString();
+					manifestCategory.id = categoryId.toStdString();
 					manifestCategory.algorithm = categoryAlgorithm(algorithm);
 					manifestCategory.pack = HighResMvp::ManifestPack{
-						QStringLiteral("mods/%1/content.zip").arg(key).toStdString(),
+						QStringLiteral("mods/%1/content.zip").arg(directoryName).toStdString(),
 						HighResMvp::ArchiveFormat::ZIP,
 						true,
 					};
 					const size_t index = job.categories.size();
 					job.categories.push_back(std::move(manifestCategory));
-					indexes.emplace(category, index);
+					indexes.emplace(categoryPath, index);
 					return index;
 				};
 				const auto makeJob = [
@@ -417,8 +431,10 @@ bool WorkerProcessController::start(
 					const ResourcePath & resource
 				) -> std::pair<std::string, std::string>
 				{
+					const auto resourceLoaders = loader->getResourcesWithName(resource);
+					// Match the filesystem lookup rule: the last mounted loader wins.
 					for(const ISimpleResourceLoader * resourceLoader :
-						loader->getResourcesWithName(resource))
+						std::views::reverse(resourceLoaders))
 					{
 						const auto * archive = dynamic_cast<const CArchiveLoader *>(
 							resourceLoader
@@ -512,9 +528,11 @@ bool WorkerProcessController::start(
 						return;
 					}
 
-					const HighResModGenerator::EResourceCategory category =
-						HighResModGenerator::categoryForResource(resource);
-					const size_t categoryIndex = ensureCategory(job, algorithm, category);
+					const size_t categoryIndex = ensureCategory(
+						job,
+						algorithm,
+						categoryPathForResource(resource)
+					);
 
 					HighResMvp::ManifestInput inputDefinition;
 					inputDefinition.id = assetId.toStdString();
@@ -596,12 +614,10 @@ bool WorkerProcessController::start(
 					{
 						addCapability(job, "specializedMapping");
 					}
-					const HighResModGenerator::EResourceCategory targetCategory =
-						HighResModGenerator::categoryForResource(definition.target);
 					const size_t targetCategoryIndex = ensureCategory(
 						job,
 						algorithm,
-						targetCategory
+						categoryPathForResource(definition.target)
 					);
 
 					auto stateIt = mappingSourceStates.find(algorithm);

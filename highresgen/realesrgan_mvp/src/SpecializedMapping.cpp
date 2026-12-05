@@ -193,6 +193,315 @@ bool upscaleX4(
 	return true;
 }
 
+QImage alphaChannelImage(const QImage & image)
+{
+	const QImage rgba = image.convertToFormat(QImage::Format_RGBA8888);
+	if(rgba.isNull())
+		return {};
+
+	QImage alpha(rgba.size(), QImage::Format_Grayscale8);
+	if(alpha.isNull())
+		return {};
+	for(int y = 0; y < rgba.height(); ++y)
+	{
+		const uchar * sourceRow = rgba.constScanLine(y);
+		uchar * alphaRow = alpha.scanLine(y);
+		for(int x = 0; x < rgba.width(); ++x)
+			alphaRow[x] = sourceRow[x * 4 + 3];
+	}
+	return alpha;
+}
+
+QImage buildMenuContentMask(
+	const QImage & sourceImage,
+	const QImage & backgroundImage
+)
+{
+	const QImage source = sourceImage.convertToFormat(QImage::Format_RGBA8888);
+	const QImage background =
+		backgroundImage.convertToFormat(QImage::Format_RGBA8888);
+	if(source.isNull() || background.isNull() || source.size() != background.size())
+		return {};
+
+	constexpr int colorThreshold = 48;
+	const int width = source.width();
+	const int height = source.height();
+	const size_t pixelCount = static_cast<size_t>(width) * height;
+	std::vector<uchar> foreground(pixelCount, 0);
+	for(int y = 0; y < height; ++y)
+	{
+		const uchar * sourceRow = source.constScanLine(y);
+		const uchar * backgroundRow = background.constScanLine(y);
+		for(int x = 0; x < width; ++x)
+		{
+			if(sourceRow[x * 4 + 3] == 0)
+				continue;
+			const int difference = std::max({
+				std::abs(static_cast<int>(sourceRow[x * 4 + 0])
+					- static_cast<int>(backgroundRow[x * 4 + 0])),
+				std::abs(static_cast<int>(sourceRow[x * 4 + 1])
+					- static_cast<int>(backgroundRow[x * 4 + 1])),
+				std::abs(static_cast<int>(sourceRow[x * 4 + 2])
+					- static_cast<int>(backgroundRow[x * 4 + 2])),
+			});
+			if(difference >= colorThreshold)
+				foreground[static_cast<size_t>(y) * width + x] = 255;
+		}
+	}
+
+	std::vector<uchar> dilated = foreground;
+	for(int y = 0; y < height; ++y)
+	{
+		for(int x = 0; x < width; ++x)
+		{
+			if(foreground[static_cast<size_t>(y) * width + x] == 0)
+				continue;
+			for(int offsetY = -1; offsetY <= 1; ++offsetY)
+			{
+				for(int offsetX = -1; offsetX <= 1; ++offsetX)
+				{
+					const int nextX = x + offsetX;
+					const int nextY = y + offsetY;
+					if(nextX >= 0 && nextY >= 0
+						&& nextX < width && nextY < height)
+						dilated[static_cast<size_t>(nextY) * width + nextX] = 255;
+				}
+			}
+		}
+	}
+	foreground = std::move(dilated);
+
+	const size_t maxHoleArea = std::clamp(
+		pixelCount / 320,
+		size_t{64},
+		size_t{256}
+	);
+	static const std::array<QPoint, 4> offsets{
+		QPoint{-1, 0},
+		QPoint{1, 0},
+		QPoint{0, -1},
+		QPoint{0, 1},
+	};
+	std::vector<uchar> visited(pixelCount, 0);
+	std::vector<int> queue;
+	queue.reserve(pixelCount);
+	for(size_t start = 0; start < pixelCount; ++start)
+	{
+		if(foreground[start] != 0 || visited[start])
+			continue;
+
+		queue.clear();
+		queue.push_back(static_cast<int>(start));
+		visited[start] = 1;
+		bool touchesBorder = false;
+		for(size_t head = 0; head < queue.size(); ++head)
+		{
+			const int index = queue[head];
+			const int x = index % width;
+			const int y = index / width;
+			if(x == 0 || y == 0 || x == width - 1 || y == height - 1)
+				touchesBorder = true;
+			for(const QPoint & offset : offsets)
+			{
+				const int nextX = x + offset.x();
+				const int nextY = y + offset.y();
+				if(nextX < 0 || nextY < 0
+					|| nextX >= width || nextY >= height)
+					continue;
+				const int nextIndex = nextY * width + nextX;
+				if(foreground[nextIndex] != 0 || visited[nextIndex])
+					continue;
+				visited[nextIndex] = 1;
+				queue.push_back(nextIndex);
+			}
+		}
+		if(!touchesBorder && queue.size() <= maxHoleArea)
+		{
+			for(const int index : queue)
+				foreground[static_cast<size_t>(index)] = 255;
+		}
+	}
+
+	QImage mask(source.size(), QImage::Format_Grayscale8);
+	if(mask.isNull())
+		return {};
+	for(int y = 0; y < height; ++y)
+	{
+		uchar * maskRow = mask.scanLine(y);
+		std::copy_n(
+			foreground.data() + static_cast<size_t>(y) * width,
+			width,
+			maskRow
+		);
+	}
+	return mask;
+}
+
+void replaceBackgroundLikePixels(
+	QImage & image,
+	const QImage & backgroundImage,
+	const QImage & contentMask
+)
+{
+	QImage rgba = image.convertToFormat(QImage::Format_RGBA8888);
+	const QImage background =
+		backgroundImage.convertToFormat(QImage::Format_RGBA8888);
+	const QImage mask = contentMask.convertToFormat(QImage::Format_Grayscale8);
+	if(rgba.isNull()
+		|| background.isNull()
+		|| mask.isNull()
+		|| rgba.size() != background.size()
+		|| rgba.size() != mask.size())
+		return;
+
+	for(int y = 0; y < rgba.height(); ++y)
+	{
+		uchar * row = rgba.scanLine(y);
+		const uchar * backgroundRow = background.constScanLine(y);
+		const uchar * maskRow = mask.constScanLine(y);
+		for(int x = 0; x < rgba.width(); ++x)
+		{
+			if(maskRow[x] != 0)
+				continue;
+			row[x * 4 + 0] = backgroundRow[x * 4 + 0];
+			row[x * 4 + 1] = backgroundRow[x * 4 + 1];
+			row[x * 4 + 2] = backgroundRow[x * 4 + 2];
+		}
+	}
+	image = std::move(rgba);
+}
+
+void applyAlphaChannel(QImage & image, const QImage & alphaMask)
+{
+	QImage rgba = image.convertToFormat(QImage::Format_RGBA8888);
+	const QImage alpha = alphaMask.convertToFormat(QImage::Format_Grayscale8);
+	if(rgba.isNull() || alpha.isNull() || rgba.size() != alpha.size())
+		return;
+	for(int y = 0; y < rgba.height(); ++y)
+	{
+		uchar * row = rgba.scanLine(y);
+		const uchar * alphaRow = alpha.constScanLine(y);
+		for(int x = 0; x < rgba.width(); ++x)
+			row[x * 4 + 3] = alphaRow[x];
+	}
+	image = std::move(rgba);
+}
+
+QImage featherAlphaChannel(const QImage & alphaMask)
+{
+	const QImage alpha = alphaMask.convertToFormat(QImage::Format_Grayscale8);
+	if(alpha.isNull())
+		return {};
+
+	QImage horizontal(alpha.size(), QImage::Format_Grayscale8);
+	if(horizontal.isNull())
+		return {};
+	for(int y = 0; y < alpha.height(); ++y)
+	{
+		const uchar * source = alpha.constScanLine(y);
+		uchar * destination = horizontal.scanLine(y);
+		for(int x = 0; x < alpha.width(); ++x)
+		{
+			const int left = source[x > 0 ? x - 1 : x];
+			const int center = source[x];
+			const int right = source[x + 1 < alpha.width() ? x + 1 : x];
+			destination[x] = static_cast<uchar>(
+				(left + 2 * center + right + 2) / 4
+			);
+		}
+	}
+
+	QImage result(alpha.size(), QImage::Format_Grayscale8);
+	if(result.isNull())
+		return {};
+	for(int y = 0; y < alpha.height(); ++y)
+	{
+		const uchar * centerRow = horizontal.constScanLine(y);
+		const uchar * topRow = horizontal.constScanLine(y > 0 ? y - 1 : y);
+		const uchar * bottomRow = horizontal.constScanLine(
+			y + 1 < alpha.height() ? y + 1 : y
+		);
+		uchar * destination = result.scanLine(y);
+		for(int x = 0; x < alpha.width(); ++x)
+		{
+			destination[x] = static_cast<uchar>(
+				(topRow[x] + 2 * centerRow[x] + bottomRow[x] + 2) / 4
+			);
+		}
+	}
+	return result;
+}
+
+void bleedEdgeColorsFromOpaque(
+	QImage & image,
+	const QImage & baseAlphaMask,
+	const QImage & outputAlphaMask
+)
+{
+	QImage rgba = image.convertToFormat(QImage::Format_RGBA8888);
+	const QImage baseAlpha =
+		baseAlphaMask.convertToFormat(QImage::Format_Grayscale8);
+	const QImage outputAlpha =
+		outputAlphaMask.convertToFormat(QImage::Format_Grayscale8);
+	if(rgba.isNull()
+		|| baseAlpha.isNull()
+		|| outputAlpha.isNull()
+		|| rgba.size() != baseAlpha.size()
+		|| rgba.size() != outputAlpha.size())
+		return;
+
+	const int width = rgba.width();
+	const int height = rgba.height();
+	const size_t pixelCount = static_cast<size_t>(width) * height;
+	std::vector<uchar> assigned(pixelCount, 0);
+	std::vector<int> queue;
+	queue.reserve(pixelCount);
+	for(int y = 0; y < height; ++y)
+	{
+		const uchar * alpha = baseAlpha.constScanLine(y);
+		for(int x = 0; x < width; ++x)
+		{
+			if(alpha[x] < 250)
+				continue;
+			const int index = y * width + x;
+			assigned[index] = 1;
+			queue.push_back(index);
+		}
+	}
+
+	static const std::array<QPoint, 4> offsets{
+		QPoint{-1, 0},
+		QPoint{1, 0},
+		QPoint{0, -1},
+		QPoint{0, 1},
+	};
+	for(size_t head = 0; head < queue.size(); ++head)
+	{
+		const int index = queue[head];
+		const int x = index % width;
+		const int y = index / width;
+		const uchar * source = rgba.constScanLine(y) + x * 4;
+		for(const QPoint & offset : offsets)
+		{
+			const int nextX = x + offset.x();
+			const int nextY = y + offset.y();
+			if(nextX < 0 || nextY < 0 || nextX >= width || nextY >= height)
+				continue;
+			const int nextIndex = nextY * width + nextX;
+			if(assigned[nextIndex])
+				continue;
+
+			uchar * destination = rgba.scanLine(nextY) + nextX * 4;
+			destination[0] = source[0];
+			destination[1] = source[1];
+			destination[2] = source[2];
+			assigned[nextIndex] = 1;
+			queue.push_back(nextIndex);
+		}
+	}
+	image = std::move(rgba);
+}
+
 bool finalizeAtScale(
 	const QImage & image,
 	const QSize & targetSize,
@@ -835,40 +1144,83 @@ bool processMenuKeying(
 		top -= sourceImage.height() / 2;
 	const QRect crop(QPoint(left, top), sourceImage.size());
 	QImage keyed = sourceImage.convertToFormat(QImage::Format_RGBA8888);
+	QImage alphaMask = alphaChannelImage(sourceImage);
+	QImage contentMask;
 	if(QRect(QPoint(), backgroundImage.size()).contains(crop))
 	{
 		const QImage backgroundCrop =
 			backgroundImage.copy(crop).convertToFormat(QImage::Format_RGBA8888);
-		const QImage mask = InterfaceKeying::buildAlphaMask(
+		contentMask = buildMenuContentMask(
 			sourceImage,
 			backgroundCrop
 		);
-		if(!mask.isNull())
-		{
-			const QImage rgbaMask = mask.convertToFormat(
-				QImage::Format_RGBA8888
-			);
-			for(int y = 0; y < keyed.height(); ++y)
-			{
-				uchar * row = keyed.scanLine(y);
-				const uchar * maskRow = rgbaMask.constScanLine(y);
-				for(int x = 0; x < keyed.width(); ++x)
-					row[x * 4 + 3] = maskRow[x * 4 + 3];
-			}
-		}
 	}
 	HighResMvp::DecodedImage native;
 	HighResMvp::DecodedImage upscaled;
 	if(!fromQImage(keyed, native, error)
 		|| !upscaleX4(native, context, upscaled, error))
 		return false;
-	return finalizeAtScale(
-		toQImage(upscaled),
-		sourceImage.size(),
-		context,
-		output,
-		error
+
+	const QSize outputSize(
+		sourceImage.width() * context.outputScale,
+		sourceImage.height() * context.outputScale
 	);
+	const QImage denoised = ImageDenoiser::denoise(
+		toQImage(upscaled).convertToFormat(QImage::Format_RGBA8888)
+	);
+	QImage resized = resizeCentered(denoised, outputSize);
+	if(!contentMask.isNull())
+	{
+		HighResMvp::DecodedImage nativeBackground;
+		HighResMvp::DecodedImage upscaledBackground;
+		HighResMvp::DecodedImage finalizedBackground;
+		if(!fromQImage(backgroundImage, nativeBackground, error)
+			|| !upscaleX4(
+				nativeBackground,
+				context,
+				upscaledBackground,
+				error
+			)
+			|| !finalizeAtScale(
+				toQImage(upscaledBackground),
+				backgroundImage.size(),
+				context,
+				finalizedBackground,
+				error
+			))
+			return false;
+
+		const QImage highResolutionBackground = toQImage(finalizedBackground);
+		const QRect outputCrop(
+			QPoint(left * context.outputScale, top * context.outputScale),
+			outputSize
+		);
+		if(highResolutionBackground.rect().contains(outputCrop))
+		{
+			const QImage outputBackgroundCrop = highResolutionBackground.copy(
+				outputCrop
+			).convertToFormat(QImage::Format_RGBA8888);
+			const QImage outputContentMask = contentMask.scaled(
+				outputSize,
+				Qt::IgnoreAspectRatio,
+				Qt::FastTransformation
+			).convertToFormat(QImage::Format_Grayscale8);
+			replaceBackgroundLikePixels(
+				resized,
+				outputBackgroundCrop,
+				outputContentMask
+			);
+		}
+	}
+	const QImage baseAlpha = alphaMask.scaled(
+		outputSize,
+		Qt::IgnoreAspectRatio,
+		Qt::SmoothTransformation
+	).convertToFormat(QImage::Format_Grayscale8);
+	const QImage outputAlpha = featherAlphaChannel(baseAlpha);
+	bleedEdgeColorsFromOpaque(resized, baseAlpha, outputAlpha);
+	applyAlphaChannel(resized, outputAlpha);
+	return fromQImage(resized, output, error);
 }
 
 bool processCropUpscaled(

@@ -771,7 +771,7 @@ void testManifestParsing(const std::filesystem::path & directory)
 {
 	const std::string json = R"({
 		"manifestVersion": 1,
-		"requiredCapabilities": ["realesrgan", "png"],
+		"requiredCapabilities": ["realesrgan", "png", "specializedMapping"],
 		"categories": [
 			{
 				"id": "castle",
@@ -1520,30 +1520,40 @@ void testGenericMappingExecution(const std::filesystem::path & directory)
 	);
 	writeBytes(testDirectory / "animation.def", makeDef());
 
-	const HighResMvp::GenerationJob job = HighResMvp::parseManifest(
+	HighResMvp::GenerationJob job = HighResMvp::parseManifest(
 		R"({
 			"manifestVersion": 1,
-			"categories": [{
-				"id": "inputs",
-				"algorithm": "skip",
-				"files": [
-					{
-						"id": "background",
+			"categories": [
+				{
+					"id": "selected",
+					"files": [{
+						"id": "selected-background",
 						"source": {"path": "background.png"},
 						"type": "image"
-					},
-					{
-						"id": "foreground",
-						"source": {"path": "foreground.png"},
-						"type": "image"
-					},
-					{
-						"id": "animation",
-						"source": {"path": "animation.def"},
-						"type": "animation"
-					}
-				]
-			}],
+					}]
+				},
+				{
+					"id": "inputs",
+					"algorithm": "skip",
+					"files": [
+						{
+							"id": "background",
+							"source": {"path": "background.png"},
+							"type": "image"
+						},
+						{
+							"id": "foreground",
+							"source": {"path": "foreground.png"},
+							"type": "image"
+						},
+						{
+							"id": "animation",
+							"source": {"path": "animation.def"},
+							"type": "animation"
+						}
+					]
+				}
+			],
 			"mappings": [
 				{
 					"id": "resource-mapping",
@@ -1748,6 +1758,32 @@ void testGenericMappingExecution(const std::filesystem::path & directory)
 		std::istreambuf_iterator<char>()
 	};
 	CHECK(mappingsText.find("\"purpose\":\"composition-test\"") != std::string::npos);
+
+	writeRgbaPng(
+		testDirectory / "background.png",
+		2,
+		2,
+		{
+			0, 0, 255, 255,
+			0, 0, 255, 255,
+			0, 0, 255, 255,
+			0, 0, 255, 255,
+		}
+	);
+	job.output.resume = true;
+	job.output.overwrite = false;
+	TestGenerationEvents resumedEvents;
+	const HighResMvp::GenerationRunSummary resumed =
+		service.run(job, {}, resumedEvents, cancellation);
+	CHECK(resumed.exitCode == 0);
+	CHECK(HighResMvp::decodeImage(
+		output / "DATA4X/MAPPED/PRECOMPOSED.PNG",
+		precomposed,
+		error
+	));
+	CHECK(precomposed.pixels.at(0) < 16);
+	CHECK(precomposed.pixels.at(1) < 16);
+	CHECK(precomposed.pixels.at(2) > 240);
 }
 
 void testCategoryPackMapping(const std::filesystem::path & directory)
@@ -1877,15 +1913,16 @@ void testCategoryPackMapping(const std::filesystem::path & directory)
 		std::istreambuf_iterator<char>(pack),
 		std::istreambuf_iterator<char>()
 	};
+	pack.close();
 	CHECK(bytes.find("DATA2X/PACKED/IMAGE.PNG") != std::string::npos);
 
 	TestGenerationEvents resumedEvents;
 	const HighResMvp::GenerationRunSummary resumed =
 		service.run(job, {}, resumedEvents, cancellation);
 	CHECK(resumed.exitCode == 0);
-	CHECK(resumed.generated == 0);
-	CHECK(resumed.skipped == 1);
-	CHECK(std::none_of(
+	CHECK(resumed.generated == 1);
+	CHECK(resumed.skipped == 0);
+	CHECK(std::any_of(
 		resumedEvents.events.begin(),
 		resumedEvents.events.end(),
 		[](const HighResMvp::GenerationEvent & event)

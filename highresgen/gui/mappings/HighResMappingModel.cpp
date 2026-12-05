@@ -14,6 +14,7 @@
 #include "../../core/generation/HighResModGenerator.h"
 #include "../../core/generation/internal/HighResGenerationInternal.h"
 #include "../../../lib/VCMIDirs.h"
+#include "../../../lib/json/JsonNode.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -60,16 +61,35 @@ bool readJsonObject(
 		error = QObject::tr("Failed to open mapping configuration: %1").arg(path);
 		return false;
 	}
-	QJsonParseError parseError;
-	const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
-	if(parseError.error != QJsonParseError::NoError || !document.isObject())
+	const QByteArray data = file.readAll();
+	try
+	{
+		JsonParsingSettings settings;
+		settings.strict = true;
+		const JsonNode parsed(
+			data.constData(),
+			static_cast<size_t>(data.size()),
+			settings,
+			path.toStdString()
+		);
+		const QJsonDocument document = QJsonDocument::fromJson(
+			QByteArray::fromStdString(parsed.toCompactString())
+		);
+		if(!document.isObject())
+		{
+			error = QObject::tr("Mapping configuration %1 has no object root.")
+						.arg(path);
+			return false;
+		}
+		object = document.object();
+		return true;
+	}
+	catch(const std::exception & exception)
 	{
 		error = QObject::tr("Invalid mapping configuration %1: %2")
-					.arg(path, parseError.errorString());
-		return false;
+					.arg(path, exception.what());
 	}
-	object = document.object();
-	return true;
+	return false;
 }
 
 HighResMvp::ManifestMappingOperation flipOperation(bool horizontal)
@@ -118,6 +138,40 @@ HighResUi::HighResMappingSource imageSource(
 	source.type = HighResMvp::ManifestInputType::IMAGE;
 	source.role = role;
 	return source;
+}
+
+std::optional<ResourcePath> loadMenuResource(
+	const QString & name,
+	EResType type,
+	QImage & image,
+	HighResModGenerator::ResourceInfo & info
+)
+{
+	QStringList candidates;
+	if(type == EResType::ANIMATION)
+	{
+		candidates.push_back(QStringLiteral("SPRITES/") + name);
+		candidates.push_back(QStringLiteral("DATA/") + name);
+	}
+	else
+	{
+		candidates.push_back(QStringLiteral("DATA/") + name);
+		candidates.push_back(QStringLiteral("SPRITES/") + name);
+	}
+	candidates.push_back(name);
+	for(const QString & candidate : candidates)
+	{
+		ResourcePath resource(candidate.toStdString(), type);
+		if(HighResModGenerator::loadResourceFrame(
+			   resource,
+			   std::nullopt,
+			   std::nullopt,
+			   image,
+			   info
+		   ))
+			return resource;
+	}
+	return std::nullopt;
 }
 
 bool frameImage(
@@ -185,6 +239,55 @@ std::vector<HighResMvp::ManifestMappingContour> mappingContours(
 	}
 	return result;
 }
+
+std::string resourceMatchName(const ResourcePath & resource)
+{
+	std::string name = resource.getName();
+	for(const std::string_view prefix : {"DATA/", "SPRITES/"})
+	{
+		if(name.starts_with(prefix))
+		{
+			name.erase(0, prefix.size());
+			break;
+		}
+	}
+	return name;
+}
+
+const ResourcePath * findSelectedResource(
+	const ResourcePath & target,
+	const std::vector<ResourcePath> & resources
+)
+{
+	const ResourcePath * nameAndTypeMatch = nullptr;
+	const ResourcePath * nameMatch = nullptr;
+	const std::string targetMatchName = resourceMatchName(target);
+	for(const ResourcePath & resource : resources)
+	{
+		if(resource == target)
+			return &resource;
+		if(resourceMatchName(resource) != targetMatchName)
+			continue;
+		if(resource.getType() == target.getType())
+			nameAndTypeMatch = &resource;
+		else if(nameMatch == nullptr)
+			nameMatch = &resource;
+	}
+	return nameAndTypeMatch != nullptr ? nameAndTypeMatch : nameMatch;
+}
+
+HighResUi::HighResMappingDefinition mappedDefinition(
+	const HighResUi::HighResMappingDefinition & definition,
+	const ResourcePath & target
+)
+{
+	HighResUi::HighResMappingDefinition result = definition;
+	result.target = target;
+	result.mapping.target.resourceId = target.getName();
+	result.mapping.target.kind =
+		target.getType() == EResType::ANIMATION ? "animation" : "image";
+	return result;
+}
 }
 
 namespace HighResUi
@@ -235,7 +338,8 @@ QSet<QString> HighResMappingModel::selectedGroupIds() const
 void HighResMappingModel::setSelectedGroupIds(const QSet<QString> & selected)
 {
 	for(HighResMappingGroup & group : mappingGroups)
-		group.selected = group.selectable && selected.contains(group.id);
+		group.selected =
+			group.required || (group.selectable && selected.contains(group.id));
 }
 
 void HighResMappingModel::saveSelection() const
@@ -255,19 +359,18 @@ HighResMappingModel::selectedMappingsForResources(
 	const std::vector<ResourcePath> & resources
 ) const
 {
-	const std::set<ResourcePath> selectedResources(
-		resources.begin(),
-		resources.end()
-	);
 	std::vector<HighResMappingDefinition> result;
 	for(const HighResMappingGroup & group : mappingGroups)
 	{
-		if(!group.selectable || !group.selected)
+		if(!group.required && (!group.selectable || !group.selected))
 			continue;
 		for(const HighResMappingDefinition & definition : group.mappings)
 		{
-			if(selectedResources.contains(definition.target))
-				result.push_back(definition);
+			if(const ResourcePath * target = findSelectedResource(
+				   definition.target,
+				   resources
+			   ))
+				result.push_back(mappedDefinition(definition, *target));
 		}
 	}
 	return result;
@@ -295,10 +398,6 @@ size_t HighResMappingModel::selectedGroupCountForResources(
 	const std::vector<ResourcePath> & resources
 ) const
 {
-	const std::set<ResourcePath> selectedResources(
-		resources.begin(),
-		resources.end()
-	);
 	size_t result = 0;
 	for(const HighResMappingGroup & group : mappingGroups)
 	{
@@ -307,9 +406,12 @@ size_t HighResMappingModel::selectedGroupCountForResources(
 		const auto mapping = std::find_if(
 			group.mappings.begin(),
 			group.mappings.end(),
-			[&selectedResources](const HighResMappingDefinition & definition)
+			[&resources](const HighResMappingDefinition & definition)
 			{
-				return selectedResources.contains(definition.target);
+				return findSelectedResource(
+					definition.target,
+					resources
+				) != nullptr;
 			}
 		);
 		if(mapping != group.mappings.end())
@@ -1323,14 +1425,20 @@ bool HighResMappingModel::loadMainMenuMappings(QString & error)
 
 	QImage background;
 	HighResModGenerator::ResourceInfo backgroundInfo;
-	if(!HighResModGenerator::loadResourceFrame(
-		ResourcePath(backgroundName.toStdString(), EResType::IMAGE),
-		std::nullopt,
-		std::nullopt,
+	const auto backgroundResource = loadMenuResource(
+		backgroundName,
+		EResType::IMAGE,
 		background,
 		backgroundInfo
-	))
+	);
+	if(!backgroundResource)
+	{
+		logGlobal->warn(
+			"HD mod generation: main menu background %s could not be loaded",
+			backgroundName.toStdString()
+		);
 		return true;
+	}
 
 	HighResMappingGroup menuGroup;
 	menuGroup.id = QStringLiteral("mainmenu:keying");
@@ -1338,17 +1446,23 @@ bool HighResMappingModel::loadMainMenuMappings(QString & error)
 	menuGroup.title = QObject::tr("Placed menu images");
 	menuGroup.target = "DATA/MAINMENU";
 	menuGroup.source = backgroundName;
+	menuGroup.required = true;
 	QSet<QString> seenNames;
 
 	const auto addPlacements = [
 		this,
 		&menuGroup,
 		&seenNames,
-		&backgroundName,
-		&background,
+		&backgroundResource,
 		&error
-	](const QJsonObject & node, bool centered)
+	](
+		const QJsonObject & node,
+		bool centered,
+		std::optional<EResType> targetType
+	)
 	{
+		if(!targetType)
+			return;
 		QStringList names;
 		const QJsonValue nameValue = node.value(QStringLiteral("name"));
 		if(nameValue.isString())
@@ -1364,30 +1478,53 @@ bool HighResMappingModel::loadMainMenuMappings(QString & error)
 				continue;
 			QImage targetImage;
 			HighResModGenerator::ResourceInfo targetInfo;
-			if(!HighResModGenerator::loadResourceFrame(
-				ResourcePath(name.toStdString(), EResType::IMAGE),
-				std::nullopt,
-				std::nullopt,
+			const auto menuResource = loadMenuResource(
+				name,
+				*targetType,
 				targetImage,
 				targetInfo
-			))
+			);
+			if(!menuResource)
+			{
+				logGlobal->warn(
+					"HD mod generation: main menu image %s could not be loaded",
+					name.toStdString()
+				);
 				continue;
+			}
 			seenNames.insert(name);
+			const QString targetName = QString::fromStdString(
+				menuResource->getOriginalName()
+			);
 
 			HighResMappingDefinition definition;
-			definition.id = QStringLiteral("mainmenu:%1").arg(name);
+			definition.id = QStringLiteral("mainmenu:%1").arg(targetName);
 			definition.groupId = menuGroup.id;
-			definition.target = ResourcePath(name.toStdString(), EResType::IMAGE);
-			definition.sources.push_back(imageSource(name, "base"));
-			definition.sources.push_back(
-				imageSource(backgroundName, "background")
-			);
+			definition.target = *menuResource;
+			if(*targetType == EResType::ANIMATION)
+			{
+				definition.sources.push_back(animationSource(
+					targetName,
+					"base",
+					std::nullopt,
+					std::nullopt
+				));
+			}
+			else
+			{
+				definition.sources.push_back(imageSource(targetName, "base"));
+			}
+			definition.sources.push_back(imageSource(
+				QString::fromStdString(backgroundResource->getOriginalName()),
+				"background"
+			));
 			definition.mapping = baseMapping(
 				definition.id,
-				name,
-				EResType::IMAGE,
+				targetName,
+				*targetType,
 				QStringLiteral("special.menu-keying")
 			);
+			definition.mapping.scope = "resource";
 			HighResMvp::ManifestMappingOperation operation;
 			operation.type = "menu-keying";
 			operation.x = node.value(QStringLiteral("x")).toInt();
@@ -1397,8 +1534,10 @@ bool HighResMappingModel::loadMainMenuMappings(QString & error)
 			definition.mapping.operations.push_back(std::move(operation));
 			definition.mapping.metadataJson = metadataJson(QJsonObject{
 				{"mappingType", "mainmenu-keying"},
-				{"targetResource", name},
-				{"backgroundResource", backgroundName},
+				{"targetResource", targetName},
+				{"backgroundResource", QString::fromStdString(
+					backgroundResource->getOriginalName()
+				)},
 				{"x", node.value(QStringLiteral("x")).toInt()},
 				{"y", node.value(QStringLiteral("y")).toInt()},
 				{"centered", centered},
@@ -1418,12 +1557,17 @@ bool HighResMappingModel::loadMainMenuMappings(QString & error)
 			const QJsonObject button = buttonValue.toObject();
 			addPlacements(
 				button,
-				button.value(QStringLiteral("center")).toBool()
+				button.value(QStringLiteral("center")).toBool(),
+				EResType::ANIMATION
 			);
 		}
 		for(const QJsonValue & imageValue :
 			item.value(QStringLiteral("images")).toArray())
-			addPlacements(imageValue.toObject(), false);
+			addPlacements(
+				imageValue.toObject(),
+				false,
+				EResType::IMAGE
+			);
 	}
 	menuGroup.ruleCount = menuGroup.mappings.size();
 	if(menuGroup.ruleCount > 0)
@@ -1433,6 +1577,7 @@ bool HighResMappingModel::loadMainMenuMappings(QString & error)
 	sharedBackgroundGroup.id = QStringLiteral("mainmenu:GAMSELBK");
 	sharedBackgroundGroup.category = QObject::tr("Main menu mappings");
 	sharedBackgroundGroup.title = QObject::tr("Main menu shared background crop");
+	sharedBackgroundGroup.required = true;
 	sharedBackgroundGroup.target = "DATA/MAINMENU";
 	sharedBackgroundGroup.source = "DATA/GAMSELBK";
 	QImage menuImage;

@@ -33,6 +33,7 @@ class QSpinBox;
 class QSplitter;
 class QTableWidget;
 class QTabWidget;
+class QThread;
 class QTimer;
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -133,6 +134,7 @@ private:
 	std::vector<ResourcePath> selectedTableResources() const;
 	void generateSelectedTableResources();
 	void deleteSelectedTableResources();
+	void appendDeletionLog(const QString & message);
 	void resourceSelected(int row, int column);
 	void showMultipleResourcePreview(const QList<int> & rows);
 	void loadNextSelectionPreview();
@@ -219,5 +221,7 @@ private:
 	QTimer * resourcePreviewTimer;
 	QTreeWidgetItem * allResourcesRoot = nullptr;
 	bool selectionLocked = false;
+	bool deletionRunning = false;
+	QThread * resourceDeletionThread = nullptr;
 	QString currentStatus;
 };

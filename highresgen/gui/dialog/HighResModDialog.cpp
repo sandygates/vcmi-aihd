@@ -1003,6 +1003,8 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 
 HighResModDialog::~HighResModDialog()
 {
+	if(resourceDeletionThread != nullptr)
+		resourceDeletionThread->wait();
 	generationController->shutdown(
 		this,
 		selectionLocked
@@ -1012,6 +1014,12 @@ HighResModDialog::~HighResModDialog()
 
 void HighResModDialog::closeEvent(QCloseEvent * event)
 {
+	if(deletionRunning)
+	{
+		event->ignore();
+		setStatusText(tr("Archive deletion is still running."));
+		return;
+	}
 	resourceInfoTimer->stop();
 	previewTimer->stop();
 	if(selectionLocked)

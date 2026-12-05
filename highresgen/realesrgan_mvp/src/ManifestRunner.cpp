@@ -1515,10 +1515,13 @@ GenerationRunSummary runGenerationJob(
 	{
 		if(cancellation.isCancelled())
 			break;
+		std::set<std::string> mappingSeenSources;
 		std::vector<ResolvedAsset> assets = discoverAssets(
 			manifest,
 			category,
-			seenSources,
+			category.algorithm == CategoryAlgorithm::SKIP
+				? mappingSeenSources
+				: seenSources,
 			cancellation
 		);
 		if(cancellation.isCancelled())
@@ -2283,36 +2286,8 @@ GenerationRunSummary runGenerationJob(
 				const bool precomposed =
 					mapping.processing.algorithm == "precomposed"
 					|| specialized;
-				const bool canSkip =
-					!overrides.force
-					&& !manifest.output.overwrite
-					&& manifest.output.resume
-					&& (
-						precomposed
-							? outputComplete(
-								output,
-								mappingOutputContext == nullptr
-									? noStageDirectory
-									: mappingOutputContext->stageDirectory,
-								mappingOutputContext == nullptr
-									? noArchiveEntries
-									: mappingOutputContext->archiveEntries,
-								mappedSource->width,
-								mappedSource->height
-							)
-							: outputComplete(
-								output,
-								mappingOutputContext == nullptr
-									? noStageDirectory
-									: mappingOutputContext->stageDirectory,
-								mappingOutputContext == nullptr
-									? noArchiveEntries
-									: mappingOutputContext->archiveEntries,
-								scale,
-								mappedSource->width,
-								mappedSource->height
-							)
-					);
+				// Existing dimensions cannot identify the source and mapping version.
+				const bool canSkip = false;
 				bool mapped = false;
 				bool outputChanged = false;
 				if(canSkip)
