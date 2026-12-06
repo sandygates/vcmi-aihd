@@ -21,6 +21,7 @@ add_subdirectory("${PIPELINE_NEXT_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/pipeline_ne
 
 set(REALESRGAN_ARCHIVE "${CMAKE_CURRENT_SOURCE_DIR}/../core/realesrgan-ncnn-vulkan-20220424-windows.zip")
 set(REALESRGAN_RUNTIME_DIR "${CMAKE_CURRENT_BINARY_DIR}/realesrgan-runtime")
+set(CPRSMALL_MASK_ATLAS "${CMAKE_CURRENT_SOURCE_DIR}/special-data/cprsmall-mask-atlas.png")
 set(STB_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../core/ncnn/src")
 set(SHARED_JSON_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../client/lib/discord-presence/src")
 set(HIGHRES_REALESRGAN_INPROCESS_TARGET "")
@@ -215,6 +216,11 @@ function(add_highres_realesrgan_app target source)
 		COMMAND "${CMAKE_COMMAND}" -E copy_directory
 			"${REALESRGAN_RUNTIME_DIR}"
 			"$<TARGET_FILE_DIR:${target}>/realesrgan"
+		COMMAND "${CMAKE_COMMAND}" -E make_directory
+			"$<TARGET_FILE_DIR:${target}>/special-data"
+		COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+			"${CPRSMALL_MASK_ATLAS}"
+			"$<TARGET_FILE_DIR:${target}>/special-data/cprsmall-mask-atlas.png"
 	)
 endfunction()
 

@@ -380,8 +380,9 @@ Specialized mapping algorithms:
   `PSKILL -> PSKIL32/PSKIL42`.
 - `special.foreground`: compose an X4 source through an existing guide
   silhouette. Used by `ILCK82 -> ILCK*` and `IMRL82 -> IMRL*`.
-- `special.creature-small`: rebuild faction backgrounds and apply the guide
-  cutout/rejection rule for `TWCRPORT -> CPRSMALL`.
+- `special.creature-small`: apply the precomputed BiRefNet silhouette atlas
+  for `TWCRPORT -> CPRSMALL`. Builds without the atlas use the older guide
+  cutout/rejection path.
 - `special.spellint`: apply the `SPELLSCR` frame offset, background extraction,
   X4 inference, deterministic target scaling, and composition for `SPELLINT`.
 - `special.flagport`: remove the source flag, compose the dwelling with the

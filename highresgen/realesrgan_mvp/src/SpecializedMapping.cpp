@@ -17,11 +17,16 @@
 #include "../../core/composition/SpellIntComposer.h"
 #include "../../core/imaging/ImageDenoiser.h"
 
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPainter>
+
+#include <windows.h>
 
 #include <algorithm>
 #include <array>
@@ -45,6 +50,73 @@ QImage toQImage(const HighResMvp::DecodedImage & image)
 		static_cast<int>(image.width * 4),
 		QImage::Format_RGBA8888
 	).copy();
+}
+
+QImage precomputedCreatureMask(size_t frame)
+{
+	static const QImage atlas = []()
+	{
+		QString applicationDirectory = QCoreApplication::applicationDirPath();
+		if(applicationDirectory.isEmpty())
+		{
+			std::wstring buffer(32768, L'\0');
+			const DWORD length = GetModuleFileNameW(
+				nullptr,
+				buffer.data(),
+				static_cast<DWORD>(buffer.size())
+			);
+			if(length > 0)
+			{
+				applicationDirectory = QFileInfo(
+					QString::fromWCharArray(buffer.data(), static_cast<int>(length))
+				).absolutePath();
+			}
+		}
+		const QString path = QDir(applicationDirectory)
+			.filePath(QStringLiteral("special-data/cprsmall-mask-atlas.png"));
+		return QImage(path);
+	}();
+	if(atlas.isNull())
+		return {};
+
+	constexpr int columns = 16;
+	constexpr int rows = 10;
+	const int tileWidth = atlas.width() / columns;
+	const int tileHeight = atlas.height() / rows;
+	if(
+		frame >= static_cast<size_t>(columns * rows)
+		|| tileWidth <= 0
+		|| tileHeight <= 0
+		|| tileWidth * columns != atlas.width()
+		|| tileHeight * rows != atlas.height()
+	)
+	{
+		return {};
+	}
+
+	const QRect tileRect(
+		static_cast<int>(frame % columns) * tileWidth,
+		static_cast<int>(frame / columns) * tileHeight,
+		tileWidth,
+		tileHeight
+	);
+	const QImage tile = atlas.copy(tileRect).convertToFormat(
+		QImage::Format_Grayscale8
+	);
+	if(tile.isNull())
+		return {};
+
+	QImage mask(tile.size(), QImage::Format_ARGB32);
+	if(mask.isNull())
+		return {};
+	for(int y = 0; y < tile.height(); ++y)
+	{
+		const uchar * row = tile.constScanLine(y);
+		QRgb * maskRow = reinterpret_cast<QRgb *>(mask.scanLine(y));
+		for(int x = 0; x < tile.width(); ++x)
+			maskRow[x] = qRgba(255, 255, 255, row[x]);
+	}
+	return mask;
 }
 
 bool fromQImage(
@@ -924,6 +996,35 @@ bool processCreatureSmall(
 	const HighResMvp::MappingLayer & guide = requireLayer(layers, "guide");
 	const QImage sourceImage = toQImage(source.image);
 	const QImage guideImage = toQImage(guide.image);
+	if(mapping.target.frameIndex.value_or(0) == 0)
+	{
+		QImage selected;
+		if(!upscaleImage(guideImage, context, selected, error))
+			return false;
+		const QImage alphaMask = alphaChannelImage(guideImage);
+		if(alphaMask.isNull() || !capAlphaMask(selected, alphaMask))
+		{
+			error = "Failed to restore the first creature-small frame alpha mask.";
+			return false;
+		}
+		if(!finalizeAtScale(
+			selected,
+			guideImage.size(),
+			context,
+			output,
+			error
+		))
+		{
+			return false;
+		}
+		QImage finalImage = toQImage(output);
+		if(finalImage.isNull() || !capAlphaMask(finalImage, alphaMask))
+		{
+			error = "Failed to restore the first creature-small frame output alpha mask.";
+			return false;
+		}
+		return fromQImage(finalImage, output, error);
+	}
 
 	const HighResMvp::SpecializedAnimation * sourceAnimation = nullptr;
 	const HighResMvp::SpecializedAnimation * guideAnimation = nullptr;
@@ -941,6 +1042,39 @@ bool processCreatureSmall(
 	QImage highResolutionSource;
 	if(!upscaleImage(sourceImage, context, highResolutionSource, error))
 		return false;
+	const QImage precomputedMask = precomputedCreatureMask(
+		mapping.target.frameIndex.value_or(0)
+	);
+	if(!precomputedMask.isNull())
+	{
+		QImage selected = highResolutionSource;
+		const QImage scaledMask = precomputedMask.scaled(
+			selected.size(),
+			Qt::IgnoreAspectRatio,
+			Qt::SmoothTransformation
+		);
+		if(
+			scaledMask.isNull()
+			|| !setAlphaMask(selected, scaledMask)
+			|| !finalizeAtScale(
+				selected,
+				guideImage.size(),
+				context,
+				output,
+				error
+			)
+		)
+		{
+			if(error.empty())
+				error = "Failed to apply the precomputed creature mask.";
+			return false;
+		}
+		return true;
+	}
+	const QImage highResolutionGuideMask = InterfaceKeying::buildGuideAlphaMask(
+		highResolutionSource,
+		guideImage
+	);
 	QImage factionBackground;
 	if(factionValue.isDouble())
 	{
@@ -1060,6 +1194,24 @@ bool processCreatureSmall(
 				error = "Failed to merge the high-resolution foreground into the cutout.";
 				return false;
 			}
+			if(
+				!highResolutionGuideMask.isNull()
+				&& !mergeAlphaMask(selected, highResolutionGuideMask)
+			)
+			{
+				error = "Failed to merge the guide silhouette into the cutout.";
+				return false;
+			}
+			if(!factionBackground.isNull())
+			{
+				selected =
+					InterfaceKeying::carveBackgroundLikePixelsOutsideGuide(
+						selected,
+						highResolutionGuideMask,
+						selected,
+						factionBackground
+					);
+			}
 			const QImage simplifiedMask =
 				InterfaceKeying::simplifyMainSilhouetteMask(selected, selected);
 			if(simplifiedMask.isNull() || !setAlphaMask(selected, simplifiedMask))
@@ -1077,7 +1229,26 @@ bool processCreatureSmall(
 		if(!highResolutionMask.isNull())
 		{
 			selected = highResolutionSource;
-			if(!setAlphaMask(selected, highResolutionMask))
+			QImage mask = highResolutionMask;
+			if(
+				!highResolutionGuideMask.isNull()
+				&& !mergeAlphaMask(mask, highResolutionGuideMask)
+			)
+			{
+				error = "Failed to merge the guide silhouette into the foreground mask.";
+				return false;
+			}
+			if(!factionBackground.isNull())
+			{
+				mask = InterfaceKeying::carveBackgroundLikePixelsOutsideGuide(
+					mask,
+					highResolutionGuideMask,
+					selected,
+					factionBackground
+				);
+			}
+			mask = InterfaceKeying::simplifyMainSilhouetteMask(mask, selected);
+			if(mask.isNull() || !setAlphaMask(selected, mask))
 			{
 				error = "Failed to apply the high-resolution foreground mask.";
 				return false;

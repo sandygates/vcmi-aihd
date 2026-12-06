@@ -138,6 +138,11 @@ function(highresgen_install_runtime)
 			"${REALESRGAN_REALSR_LICENSE}"
 		DESTINATION "${BIN_DIR}/highres/realesrgan"
 	)
+	install(
+		FILES
+			"${CMAKE_SOURCE_DIR}/highresgen/realesrgan_mvp/special-data/cprsmall-mask-atlas.png"
+		DESTINATION "${BIN_DIR}/special-data"
+	)
 	if(VCMI_HIGH_RES_DIRECTML_RUNTIME_AVAILABLE)
 		install(
 			FILES

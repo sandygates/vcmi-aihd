@@ -714,6 +714,50 @@ TEST(InterfaceKeyingTest, SimplifiesMaskToClosedMainSilhouette)
 	EXPECT_EQ(qAlpha(simplified.pixel(2, 2)), 0);
 }
 
+TEST(InterfaceKeyingTest, CarvesPixelsOutsideGuideEnvelope)
+{
+	QImage source = solidImage(31, 31, qRgba(25, 30, 45, 255));
+	QImage mask = solidImage(31, 31, qRgba(255, 255, 255, 255));
+	QImage guide = solidImage(31, 31, qRgba(0, 0, 0, 0));
+	QImage background = solidImage(31, 31, qRgba(0, 0, 0, 0));
+	paintQuadrants(guide, QRect(10, 10, 11, 11));
+
+	const QImage carved =
+		InterfaceKeying::carveBackgroundLikePixelsOutsideGuide(
+			mask,
+			guide,
+			source,
+			background
+		);
+
+	ASSERT_FALSE(carved.isNull());
+	EXPECT_EQ(qAlpha(carved.pixel(2, 2)), 0);
+	EXPECT_EQ(qAlpha(carved.pixel(15, 15)), 255);
+}
+
+TEST(InterfaceKeyingTest, CarvesBackgroundColorsNearGuideEdge)
+{
+	QImage source = solidImage(31, 31, qRgba(25, 30, 45, 255));
+	source.setPixel(8, 15, qRgba(80, 150, 220, 255));
+	QImage mask = solidImage(31, 31, qRgba(255, 255, 255, 255));
+	QImage guide = solidImage(31, 31, qRgba(0, 0, 0, 0));
+	QImage background = solidImage(31, 31, qRgba(0, 0, 0, 0));
+	paintQuadrants(guide, QRect(10, 10, 11, 11));
+	background.setPixel(8, 15, qRgba(80, 150, 220, 255));
+
+	const QImage carved =
+		InterfaceKeying::carveBackgroundLikePixelsOutsideGuide(
+			mask,
+			guide,
+			source,
+			background
+		);
+
+	ASSERT_FALSE(carved.isNull());
+	EXPECT_EQ(qAlpha(carved.pixel(8, 15)), 0);
+	EXPECT_EQ(qAlpha(carved.pixel(15, 15)), 255);
+}
+
 TEST(InterfaceKeyingTest, PreservesThinStalkThroughContourSmoothing)
 {
 	QImage source = solidImage(30, 30, qRgba(25, 30, 45, 255));

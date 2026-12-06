@@ -36,6 +36,12 @@ QImage buildAlphaMask(const QImage & source, const QImage & background);
 QImage buildOpaqueAlphaMask(const QImage & source, const QImage & guide);
 QImage buildGuideAlphaMask(const QImage & source, const QImage & guide);
 QImage simplifyMainSilhouetteMask(const QImage & mask, const QImage & source);
+QImage carveBackgroundLikePixelsOutsideGuide(
+	const QImage & mask,
+	const QImage & guideMask,
+	const QImage & source,
+	const QImage & background
+);
 std::optional<GuideCutout> buildGuideCutout(
 	const QImage & source,
 	const QImage & guide,
