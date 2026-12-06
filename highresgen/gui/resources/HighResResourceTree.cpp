@@ -61,9 +61,12 @@ void HighResModDialog::rebuildResourceTreeWidget()
 		groupItem->setText(0, group.name);
 		groupItem->setData(0, GroupIndexRole, static_cast<int>(groupIndex));
 		groupItem->setData(0, GroupNameRole, group.name);
+		groupItem->setData(0, TotalResourcesRole, static_cast<int>(group.files.size()));
+		groupItem->setData(0, GeneratedResourcesRole, 0);
+		groupItem->setData(0, StatusReadyRole, false);
 		groupItem->setFlags(groupItem->flags() | Qt::ItemIsUserCheckable);
 
-		bool anySelected = false;
+		bool anySelected = !group.files.empty();
 		for(size_t nodeIndex = 0; nodeIndex < group.folders.size(); ++nodeIndex)
 		{
 			QVariantList nodePath;
@@ -140,15 +143,21 @@ const HighResModDialog::ResourceTreeFolder * HighResModDialog::folderForItem(con
 
 
 
-std::vector<ResourcePath> HighResModDialog::resourcesForTreeItem(const QTreeWidgetItem * item) const
+std::vector<ResourcePath> HighResModDialog::resourcesForTreeItem(
+	const QTreeWidgetItem * item,
+	bool recursive
+) const
 {
 	std::vector<ResourcePath> result;
 	if(!item || !allResourcesRoot)
 		return result;
 
 	QSet<QString> seen;
-	std::function<void(const ResourceTreeFolder &)> appendFolder;
-	appendFolder = [&result, &seen, &appendFolder](const ResourceTreeFolder & folder)
+	std::function<void(const ResourceTreeFolder &, bool)> appendFolder;
+	appendFolder = [&result, &seen, &appendFolder](
+		const ResourceTreeFolder & folder,
+		bool appendChildren
+	)
 	{
 		for(const ResourcePath & resource : folder.files)
 		{
@@ -158,27 +167,47 @@ std::vector<ResourcePath> HighResModDialog::resourcesForTreeItem(const QTreeWidg
 			seen.insert(key);
 			result.push_back(resource);
 		}
-		for(const ResourceTreeFolder & child : folder.children)
-			appendFolder(child);
+		if(appendChildren)
+			for(const ResourceTreeFolder & child : folder.children)
+				appendFolder(child, true);
 	};
 
 	if(item == allResourcesRoot)
 	{
 		for(const ResourceTreeGroup & group : resourceModel->resourceTreeGroups)
+		{
+			for(const ResourcePath & resource : group.files)
+			{
+				const QString key = resourceCacheKey(resource);
+				if(seen.contains(key))
+					continue;
+				seen.insert(key);
+				result.push_back(resource);
+			}
 			for(const ResourceTreeFolder & folder : group.folders)
-				appendFolder(folder);
+				appendFolder(folder, true);
+		}
 	}
 	else if(const ResourceTreeFolder * folder = folderForItem(item))
 	{
-		appendFolder(*folder);
+		appendFolder(*folder, recursive);
 	}
 	else
 	{
 		const int groupIndex = item->data(0, GroupIndexRole).toInt();
 		if(groupIndex < 0 || groupIndex >= static_cast<int>(resourceModel->resourceTreeGroups.size()))
 			return result;
-		for(const ResourceTreeFolder & folder : resourceModel->resourceTreeGroups[groupIndex].folders)
-			appendFolder(folder);
+		for(const ResourcePath & resource : resourceModel->resourceTreeGroups[groupIndex].files)
+		{
+			const QString key = resourceCacheKey(resource);
+			if(seen.contains(key))
+				continue;
+			seen.insert(key);
+			result.push_back(resource);
+		}
+		if(recursive)
+			for(const ResourceTreeFolder & folder : resourceModel->resourceTreeGroups[groupIndex].folders)
+				appendFolder(folder, true);
 	}
 
 	std::sort(
@@ -228,7 +257,19 @@ QTreeWidgetItem * HighResModDialog::categoryItemForResource(const ResourcePath &
 		const int groupIndex = groupItem->data(0, GroupIndexRole).toInt();
 		if(groupIndex < 0 || groupIndex >= static_cast<int>(resourceModel->resourceTreeGroups.size()))
 			continue;
-		const auto & nodes = resourceModel->resourceTreeGroups[groupIndex].folders;
+		const ResourceTreeGroup & group = resourceModel->resourceTreeGroups[groupIndex];
+		const auto found = std::find_if(
+			group.files.begin(),
+			group.files.end(),
+			[&key](const ResourcePath & file)
+			{
+				return resourceCacheKey(file) == key;
+			}
+		);
+		if(found != group.files.end())
+			return groupItem;
+
+		const auto & nodes = group.folders;
 		for(int nodeIndex = 0; nodeIndex < groupItem->childCount() && nodeIndex < static_cast<int>(nodes.size()); ++nodeIndex)
 		{
 			if(QTreeWidgetItem * result = findItem(groupItem->child(nodeIndex), nodes[nodeIndex]))
@@ -300,6 +341,17 @@ void HighResModDialog::treeResourcesDropped(QTreeWidgetItem * item, const QStrin
 	};
 	for(ResourceTreeGroup & group : resourceModel->resourceTreeGroups)
 	{
+		group.files.erase(
+			std::remove_if(
+				group.files.begin(),
+				group.files.end(),
+				[&movedKeys](const ResourcePath & resource)
+				{
+					return movedKeys.contains(resourceCacheKey(resource));
+				}
+			),
+			group.files.end()
+		);
 		for(ResourceTreeFolder & folder : group.folders)
 			removeMovedResources(folder);
 	}
@@ -551,6 +603,10 @@ void HighResModDialog::updateTreeSelectionStates()
 		const ResourceTreeGroup & groupData =
 			resourceModel->resourceTreeGroups[groupIndex];
 		NodeState groupState;
+		for(const ResourcePath & resource : groupData.files)
+			countResource(groupState.counts, resource);
+		if(!groupData.files.empty())
+			groupState.algorithm.add(HDAlgorithm::REALESRGAN);
 		const int folderCount = std::min(
 			group->childCount(),
 			static_cast<int>(groupData.folders.size())
@@ -702,7 +758,10 @@ void HighResModDialog::categorySelected(QTreeWidgetItem * current, QTreeWidgetIt
 		return;
 	}
 
-	showResourceList(resourcesForTreeItem(current), tr("No files are assigned to this folder."));
+	showResourceList(
+		resourcesForTreeItem(current, false),
+		tr("No files are assigned directly to this folder.")
+	);
 }
 
 

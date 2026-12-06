@@ -38,6 +38,7 @@ public:
 	struct Group
 	{
 		QString name;
+		std::vector<ResourcePath> files;
 		std::vector<Folder> folders;
 	};
 

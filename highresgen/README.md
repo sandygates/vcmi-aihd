@@ -72,8 +72,8 @@ framed JSON messages over one duplex named pipe. The protocol includes a
 versioned capability handshake, submission, progress with remaining time,
 resource events, cancellation, and terminal events.
 
-The default GUI is the compact generation window. Run
-`vcmihighresgen_gui.exe --advanced` to open the full resource-selection window.
+The default GUI is the full resource-selection window. Run
+`vcmihighresgen_gui.exe --simple` to open the compact generation window.
 Both windows start and cancel generation through the same new core adapter.
 
 The core still accepts `--manifest` for external JSON input. Generation output

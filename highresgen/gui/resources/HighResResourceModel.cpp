@@ -72,6 +72,10 @@ HighResResourceModel::selectedResourceCategoryPaths() const
 	};
 	for(const Group & group : resourceTreeGroups)
 	{
+		for(const ResourcePath & resource : group.files)
+			if(selectedKeys.contains(resourceCacheKey(resource)))
+				result.try_emplace(resource, HighResGeneration::ResourceCategoryPath{group.name});
+
 		for(const Folder & folder : group.folders)
 			scanFolder(group, folder, {});
 	}

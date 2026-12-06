@@ -126,7 +126,7 @@ private:
 	void rebuildResourceTreeWidget();
 	ResourceTreeFolder * folderForItem(QTreeWidgetItem * item);
 	const ResourceTreeFolder * folderForItem(const QTreeWidgetItem * item) const;
-	std::vector<ResourcePath> resourcesForTreeItem(const QTreeWidgetItem * item) const;
+	std::vector<ResourcePath> resourcesForTreeItem(const QTreeWidgetItem * item, bool recursive = true) const;
 	std::vector<ResourcePath> selectedResources() const;
 	void resourceSearchTextChanged(const QString & text);
 	void applyResourceSearch();

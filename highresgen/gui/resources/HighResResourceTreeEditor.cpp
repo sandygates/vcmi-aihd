@@ -445,14 +445,8 @@ void HighResModDialog::updateResourceTreeItemLabel(QTreeWidgetItem * item)
 		return;
 	}
 
-	int generated = 0;
-	int total = 0;
-	for(int childIndex = 0; childIndex < item->childCount(); ++childIndex)
-	{
-		const QTreeWidgetItem * child = item->child(childIndex);
-		generated += child->data(0, GeneratedResourcesRole).toInt();
-		total += child->data(0, TotalResourcesRole).toInt();
-	}
+	const int generated = item->data(0, GeneratedResourcesRole).toInt();
+	const int total = item->data(0, TotalResourcesRole).toInt();
 	const QString name = item->data(0, GroupNameRole).toString();
 	item->setText(0, tr("%1 (%2/%3)").arg(name).arg(generated).arg(total));
 }

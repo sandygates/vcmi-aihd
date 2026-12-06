@@ -69,8 +69,63 @@ bool HighResModDialog::loadResourceTree()
 
 	std::vector<ResourceTreeGroup> loadedGroups;
 	QSet<QString> assignedResources;
+	const auto loadFiles = [this, &catalogLookup, &assignedResources](
+		const QJsonObject & object,
+		std::vector<ResourcePath> & files,
+		const QString & groupName,
+		const QString & ownerName
+	)
+	{
+		for(const QJsonValue & fileValue : object.value("files").toArray())
+		{
+			const QJsonObject fileObject = fileValue.toObject();
+			const QString resourceName = fileObject.value("name").toString();
+			const int resourceType = fileObject.value("type").toInt(-1);
+			if(resourceName.isEmpty()
+			   || resourceType < static_cast<int>(EResType::TEXT)
+			   || resourceType > static_cast<int>(EResType::UNDEFINED))
+			{
+				logGlobal->warn(
+					"HD resource tree: skipped invalid file entry in %s / %s",
+					groupName.toStdString(),
+					ownerName.toStdString()
+				);
+				continue;
+			}
+
+			const ResourcePath requestedResource(resourceName.toStdString(), static_cast<EResType>(resourceType));
+			const QString key = resourceCacheKey(requestedResource);
+			const auto resource = catalogLookup.constFind(key);
+			if(resource == catalogLookup.constEnd())
+			{
+				logGlobal->warn(
+					"HD resource tree: skipped missing resource %s in %s / %s",
+					resourceName.toStdString(),
+					groupName.toStdString(),
+					ownerName.toStdString()
+				);
+				continue;
+			}
+			if(assignedResources.contains(key))
+			{
+				logGlobal->warn(
+					"HD resource tree: skipped duplicate resource %s in %s / %s",
+					resourceName.toStdString(),
+					groupName.toStdString(),
+					ownerName.toStdString()
+				);
+				continue;
+			}
+			assignedResources.insert(key);
+			const QString reference = fileObject.value("reference").toString().trimmed();
+			if(!reference.isEmpty())
+				resourceModel->resourceReferences.insert(key, reference);
+			files.push_back(resource.value());
+		}
+	};
+
 	std::function<bool(const QJsonObject &, ResourceTreeFolder &, const QString &, const QString &, int)> loadNode;
-	loadNode = [this, &catalogLookup, &assignedResources, &loadNode](
+	loadNode = [&loadNode, &loadFiles](
 		const QJsonObject & nodeObject,
 		ResourceTreeFolder & node,
 		const QString & groupName,
@@ -91,53 +146,7 @@ bool HighResModDialog::loadResourceTree()
 			const QString algorithmKey = nodeObject.value("algorithm").toString().trimmed();
 			node.skipGeneration = algorithmKey.compare(QStringLiteral("xsrz"), Qt::CaseInsensitive) == 0;
 			node.algorithm = algorithmFromTreeKey(algorithmKey, HDAlgorithm::REALESRGAN);
-
-			for(const QJsonValue & fileValue : nodeObject.value("files").toArray())
-			{
-				const QJsonObject fileObject = fileValue.toObject();
-				const QString resourceName = fileObject.value("name").toString();
-				const int resourceType = fileObject.value("type").toInt(-1);
-				if(resourceName.isEmpty()
-				   || resourceType < static_cast<int>(EResType::TEXT)
-				   || resourceType > static_cast<int>(EResType::UNDEFINED))
-				{
-					logGlobal->warn(
-						"HD resource tree: skipped invalid file entry in %s / %s",
-						groupName.toStdString(),
-						node.name.toStdString()
-					);
-					continue;
-				}
-
-				const ResourcePath requestedResource(resourceName.toStdString(), static_cast<EResType>(resourceType));
-				const QString key = resourceCacheKey(requestedResource);
-				const auto resource = catalogLookup.constFind(key);
-				if(resource == catalogLookup.constEnd())
-				{
-					logGlobal->warn(
-						"HD resource tree: skipped missing resource %s in %s / %s",
-						resourceName.toStdString(),
-						groupName.toStdString(),
-						node.name.toStdString()
-					);
-					continue;
-				}
-				if(assignedResources.contains(key))
-				{
-					logGlobal->warn(
-						"HD resource tree: skipped duplicate resource %s in %s / %s",
-						resourceName.toStdString(),
-						groupName.toStdString(),
-						node.name.toStdString()
-					);
-					continue;
-				}
-				assignedResources.insert(key);
-				const QString reference = fileObject.value("reference").toString().trimmed();
-				if(!reference.isEmpty())
-					resourceModel->resourceReferences.insert(key, reference);
-				node.files.push_back(resource.value());
-			}
+			loadFiles(nodeObject, node.files, groupName, node.name);
 		}
 
 		if(depth < resourceTreeAlgorithmDepth)
@@ -165,6 +174,7 @@ bool HighResModDialog::loadResourceTree()
 
 		ResourceTreeGroup group;
 		group.name = groupName;
+		loadFiles(groupObject, group.files, groupName, groupName);
 		for(const QJsonValue & folderValue : groupObject.value("folders").toArray())
 		{
 			ResourceTreeFolder folder;
@@ -247,20 +257,70 @@ void HighResModDialog::buildSourceModResourceTree()
 {
 	resourceModel->resourceTreeGroups.clear();
 	std::map<QString, int> groupIndexes;
+	std::map<QString, int> sourceGroupIndexes;
 	for(const SourceModGroup & source : sourceModGroups)
 	{
-		if(groupIndexes.contains(source.name))
-			continue;
-
-		ResourceTreeGroup group;
-		group.name = source.name;
-		groupIndexes[source.name] = static_cast<int>(
-			resourceModel->resourceTreeGroups.size()
-		);
-		resourceModel->resourceTreeGroups.push_back(std::move(group));
+		auto group = groupIndexes.find(source.name);
+		if(group == groupIndexes.end())
+		{
+			ResourceTreeGroup created;
+			created.name = source.name;
+			groupIndexes[source.name] = static_cast<int>(
+				resourceModel->resourceTreeGroups.size()
+			);
+			resourceModel->resourceTreeGroups.push_back(std::move(created));
+			group = groupIndexes.find(source.name);
+		}
+		sourceGroupIndexes[source.id] = group->second;
 	}
 
-	QSet<int> usedGroups;
+	const auto treePathParts = [](const QString & outputDirectory)
+	{
+		QStringList result;
+		for(const QString & part : outputDirectory.split(
+			QLatin1Char('/'),
+			Qt::SkipEmptyParts
+		))
+		{
+			if(part.compare(QStringLiteral("mods"), Qt::CaseInsensitive) != 0)
+				result.push_back(part);
+		}
+		return result;
+	};
+
+	const auto ensureFolder = [](
+		ResourceTreeGroup & group,
+		const QStringList & pathParts
+	) -> ResourceTreeFolder *
+	{
+		if(pathParts.isEmpty())
+			return nullptr;
+
+		std::vector<ResourceTreeFolder> * siblings = &group.folders;
+		ResourceTreeFolder * node = nullptr;
+		for(const QString & part : pathParts)
+		{
+			auto existing = std::find_if(
+				siblings->begin(),
+				siblings->end(),
+				[&part](const ResourceTreeFolder & candidate)
+				{
+					return candidate.name.compare(part, Qt::CaseInsensitive) == 0;
+				}
+			);
+			if(existing == siblings->end())
+			{
+				ResourceTreeFolder created;
+				created.name = part;
+				siblings->push_back(std::move(created));
+				existing = std::prev(siblings->end());
+			}
+			node = &*existing;
+			siblings = &node->children;
+		}
+		return node;
+	};
+
 	for(const auto & categoryResources : resourceModel->resourceCatalog)
 	{
 		for(const ResourcePath & resource : categoryResources.second)
@@ -268,70 +328,27 @@ void HighResModDialog::buildSourceModResourceTree()
 			const auto sourceGroup = resourceModel->resourceSourceGroups.find(resource);
 			if(sourceGroup == resourceModel->resourceSourceGroups.end())
 				continue;
-			const auto groupIndex = groupIndexes.find(sourceGroup->second);
-			if(groupIndex == groupIndexes.end())
+			const auto groupIndex = sourceGroupIndexes.find(sourceGroup->second);
+			if(groupIndex == sourceGroupIndexes.end())
+				continue;
+			const auto outputDirectory = resourceModel->resourceOutputDirectories.find(resource);
+			if(outputDirectory == resourceModel->resourceOutputDirectories.end())
 				continue;
 
-			usedGroups.insert(groupIndex->second);
 			ResourceTreeGroup & group =
 				resourceModel->resourceTreeGroups[groupIndex->second];
-			const QStringList pathParts = QString::fromStdString(
-				resource.getOriginalName()
-			).split(QLatin1Char('/'), Qt::SkipEmptyParts);
-			std::vector<ResourceTreeFolder> * siblings = &group.folders;
-			ResourceTreeFolder * node = nullptr;
-			for(const QString & part : pathParts.mid(0, pathParts.size() - 1))
+			const QStringList pathParts = treePathParts(outputDirectory->second);
+			if(pathParts.isEmpty())
 			{
-				auto existing = std::find_if(
-					siblings->begin(),
-					siblings->end(),
-					[&part](const ResourceTreeFolder & candidate)
-					{
-						return candidate.name.compare(part, Qt::CaseInsensitive) == 0;
-					}
-				);
-				if(existing == siblings->end())
-				{
-					ResourceTreeFolder created;
-					created.name = part;
-					siblings->push_back(std::move(created));
-					existing = std::prev(siblings->end());
-				}
-				node = &*existing;
-				siblings = &node->children;
+				group.files.push_back(resource);
+				continue;
 			}
 
-			if(node == nullptr)
-			{
-				auto existing = std::find_if(
-					siblings->begin(),
-					siblings->end(),
-					[this](const ResourceTreeFolder & candidate)
-					{
-						return candidate.name == tr("Mod root");
-					}
-				);
-				if(existing == siblings->end())
-				{
-					ResourceTreeFolder created;
-					created.name = tr("Mod root");
-					siblings->push_back(std::move(created));
-					existing = std::prev(siblings->end());
-				}
-				node = &*existing;
-			}
+			ResourceTreeFolder * node = ensureFolder(group, pathParts);
+			assert(node != nullptr);
 			node->files.push_back(resource);
 		}
 	}
-
-	std::vector<ResourceTreeGroup> populatedGroups;
-	populatedGroups.reserve(resourceModel->resourceTreeGroups.size());
-	for(size_t index = 0; index < resourceModel->resourceTreeGroups.size(); ++index)
-	{
-		if(usedGroups.contains(static_cast<int>(index)))
-			populatedGroups.push_back(std::move(resourceModel->resourceTreeGroups[index]));
-	}
-	resourceModel->resourceTreeGroups = std::move(populatedGroups);
 
 	std::function<void(std::vector<ResourceTreeFolder> &)> sortFolders;
 	sortFolders = [&sortFolders](std::vector<ResourceTreeFolder> & folders)
@@ -351,7 +368,17 @@ void HighResModDialog::buildSourceModResourceTree()
 			sortFolders(folder.children);
 	};
 	for(ResourceTreeGroup & group : resourceModel->resourceTreeGroups)
+	{
 		sortFolders(group.folders);
+		std::sort(
+			group.files.begin(),
+			group.files.end(),
+			[](const ResourcePath & lhs, const ResourcePath & rhs)
+			{
+				return resourceNameLess(lhs.getOriginalName(), rhs.getOriginalName());
+			}
+		);
+	}
 }
 
 
@@ -540,8 +567,26 @@ void HighResModDialog::appendUnmappedResources(const QSet<QString> & assignedRes
 
 void HighResModDialog::saveResourceTree()
 {
+	const auto saveFiles = [this](const std::vector<ResourcePath> & nodeFiles)
+	{
+		QJsonArray files;
+		for(const ResourcePath & resource : nodeFiles)
+		{
+			QJsonObject fileObject{
+				{"name", QString::fromStdString(resource.getOriginalName()).toUpper()},
+				{"type", static_cast<int>(resource.getType())}
+			};
+			const QString key = resourceCacheKey(resource);
+			const QString reference = resourceModel->resourceReferences.value(key).trimmed();
+			if(!reference.isEmpty())
+				fileObject.insert("reference", reference);
+			files.push_back(fileObject);
+		}
+		return files;
+	};
+
 	std::function<QJsonObject(const ResourceTreeFolder &, QTreeWidgetItem *, int)> saveNode;
-	saveNode = [this, &saveNode](const ResourceTreeFolder & node, QTreeWidgetItem * item, int depth)
+	saveNode = [&saveNode, &saveFiles](const ResourceTreeFolder & node, QTreeWidgetItem * item, int depth)
 	{
 		QJsonObject nodeObject;
 		nodeObject.insert("name", node.name);
@@ -553,20 +598,7 @@ void HighResModDialog::saveResourceTree()
 				"algorithm",
 				node.skipGeneration ? QStringLiteral("xSRZ") : algorithmTreeKey(node.algorithm)
 			);
-			QJsonArray files;
-			for(const ResourcePath & resource : node.files)
-			{
-				QJsonObject fileObject{
-					{"name", QString::fromStdString(resource.getOriginalName()).toUpper()},
-					{"type", static_cast<int>(resource.getType())}
-				};
-				const QString key = resourceCacheKey(resource);
-				const QString reference = resourceModel->resourceReferences.value(key).trimmed();
-				if(!reference.isEmpty())
-					fileObject.insert("reference", reference);
-				files.push_back(fileObject);
-			}
-			nodeObject.insert("files", files);
+			nodeObject.insert("files", saveFiles(node.files));
 		}
 
 		if(depth < resourceTreeAlgorithmDepth)
@@ -600,6 +632,8 @@ void HighResModDialog::saveResourceTree()
 
 		QJsonObject groupObject;
 		groupObject.insert("name", group.name);
+		if(!group.files.empty())
+			groupObject.insert("files", saveFiles(group.files));
 
 		QJsonArray folders;
 		for(size_t folderIndex = 0; folderIndex < group.folders.size(); ++folderIndex)
@@ -659,6 +693,8 @@ void HighResModDialog::refreshGenerationExcludedResources()
 
 	for(const ResourceTreeGroup & group : resourceModel->resourceTreeGroups)
 	{
+		for(const ResourcePath & resource : group.files)
+			algorithms.try_emplace(resource, HDAlgorithm::REALESRGAN);
 		for(const ResourceTreeFolder & folder : group.folders)
 			scanNode(folder, false);
 	}

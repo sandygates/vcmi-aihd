@@ -59,10 +59,10 @@ int main(int argc, char * argv[])
 	}
 
 	std::unique_ptr<QDialog> dialog;
-	if(QCoreApplication::arguments().contains(QStringLiteral("--advanced")))
-		dialog = std::make_unique<HighResModDialog>();
-	else
+	if(QCoreApplication::arguments().contains(QStringLiteral("--simple")))
 		dialog = std::make_unique<SimpleHighResDialog>();
+	else
+		dialog = std::make_unique<HighResModDialog>();
 	dialog->show();
 	const int result = app.exec();
 

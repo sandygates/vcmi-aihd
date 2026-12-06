@@ -409,12 +409,9 @@ bool HighResModDialog::activateSelectedSource(
 
 			const QString outputDirectory =
 				sourceOutputDirectory(rootId, candidate);
-			const QString groupName = outputDirectory.isEmpty()
-				? rootDirectory
-				: rootDirectory + QLatin1Char('/') + outputDirectory;
 			groups.push_back({
 				QString::fromStdString(candidate),
-				groupName,
+				rootDirectory,
 				outputDirectory,
 			});
 
@@ -426,7 +423,7 @@ bool HighResModDialog::activateSelectedSource(
 			);
 			for(const ResourcePath & resource : files)
 			{
-				resourceGroups[resource] = groupName;
+				resourceGroups[resource] = QString::fromStdString(candidate);
 				resourceOutputDirectories[resource] = outputDirectory;
 
 				const auto providers = mounted.back()->getResourcesWithName(resource);
