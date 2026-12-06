@@ -76,6 +76,17 @@ inline constexpr Color convert(uint8_t colorIndex, Color source)
 	return source;
 }
 
+/// Converts a color from an image whose palette indices are unavailable.
+inline constexpr Color convertUnindexed(Color source)
+{
+	for(size_t index = 0; index < sourceColors.size(); ++index)
+	{
+		if(colorsSimilar(source, sourceColors[index]))
+			return targetColors[index];
+	}
+	return source;
+}
+
 static_assert(convert(0, sourceColors[0]).a == 0);
 static_assert(convert(1, sourceColors[1]).a == 64);
 static_assert(convert(2, sourceColors[2]).a == 64);
@@ -89,4 +100,7 @@ static_assert(convert(2, Color{255, 0, 0, 255}).a == 255);
 static_assert(convert(2, Color{255, 107, 255, 255}).a == 64);
 static_assert(convert(2, Color{255, 108, 255, 255}).a == 255);
 static_assert(convert(8, Color{255, 0, 255, 255}).a == 255);
+static_assert(convertUnindexed(sourceColors[0]).a == 0);
+static_assert(convertUnindexed(sourceColors[4]).a == 128);
+static_assert(convertUnindexed(Color{255, 0, 0, 255}).a == 255);
 }

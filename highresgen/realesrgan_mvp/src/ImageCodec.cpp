@@ -259,6 +259,23 @@ bool decodeImageFromMemory(
 		pixels + static_cast<size_t>(width) * height * 4
 	);
 	stbi_image_free(pixels);
+	if(channels == 3)
+	{
+		// H3 color-keyed sources lose their transparent palette entries when stb expands them to RGB.
+		for(size_t offset = 0; offset < image.pixels.size(); offset += 4)
+		{
+			const H3Palette::Color converted = H3Palette::convertUnindexed({
+				image.pixels[offset + 0],
+				image.pixels[offset + 1],
+				image.pixels[offset + 2],
+				image.pixels[offset + 3],
+			});
+			image.pixels[offset + 0] = converted.r;
+			image.pixels[offset + 1] = converted.g;
+			image.pixels[offset + 2] = converted.b;
+			image.pixels[offset + 3] = converted.a;
+		}
+	}
 	if(timings != nullptr)
 	{
 		timings->decodeUs = std::chrono::duration_cast<std::chrono::microseconds>(

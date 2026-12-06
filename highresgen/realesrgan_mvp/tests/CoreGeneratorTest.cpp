@@ -86,6 +86,67 @@ void writeRgbaPng(
 	));
 }
 
+void appendPngChunk(
+	std::vector<unsigned char> & bytes,
+	std::string_view type,
+	const std::vector<unsigned char> & data
+)
+{
+	const auto writeBigEndian = [&bytes](uint32_t value)
+	{
+		bytes.push_back(static_cast<unsigned char>(value >> 24));
+		bytes.push_back(static_cast<unsigned char>(value >> 16));
+		bytes.push_back(static_cast<unsigned char>(value >> 8));
+		bytes.push_back(static_cast<unsigned char>(value));
+	};
+	writeBigEndian(static_cast<uint32_t>(data.size()));
+	const size_t typeOffset = bytes.size();
+	bytes.insert(bytes.end(), type.begin(), type.end());
+	bytes.insert(bytes.end(), data.begin(), data.end());
+	const uLong checksum = crc32(
+		0,
+		bytes.data() + typeOffset,
+		static_cast<uInt>(4 + data.size())
+	);
+	writeBigEndian(static_cast<uint32_t>(checksum));
+}
+
+std::vector<unsigned char> makePalettePng()
+{
+	std::vector<unsigned char> bytes = {137, 80, 78, 71, 13, 10, 26, 10};
+	std::vector<unsigned char> header;
+	const auto writeBigEndian = [&header](uint32_t value)
+	{
+		header.push_back(static_cast<unsigned char>(value >> 24));
+		header.push_back(static_cast<unsigned char>(value >> 16));
+		header.push_back(static_cast<unsigned char>(value >> 8));
+		header.push_back(static_cast<unsigned char>(value));
+	};
+	writeBigEndian(2);
+	writeBigEndian(1);
+	header.insert(header.end(), {8, 3, 0, 0, 0});
+	appendPngChunk(bytes, "IHDR", header);
+	appendPngChunk(bytes, "PLTE", {
+		0, 255, 255,
+		255, 128, 0,
+	});
+
+	const std::vector<unsigned char> scanline = {0, 0, 1};
+	uLongf compressedSize = compressBound(scanline.size());
+	std::vector<unsigned char> compressed(compressedSize);
+	CHECK(compress2(
+		compressed.data(),
+		&compressedSize,
+		scanline.data(),
+		static_cast<uLong>(scanline.size()),
+		Z_BEST_COMPRESSION
+	) == Z_OK);
+	compressed.resize(compressedSize);
+	appendPngChunk(bytes, "IDAT", compressed);
+	appendPngChunk(bytes, "IEND", {});
+	return bytes;
+}
+
 std::vector<unsigned char> makePcx()
 {
 	std::vector<unsigned char> bytes(24);
@@ -294,6 +355,30 @@ void testPcxDecode(const std::filesystem::path & directory)
 	CHECK(indexedImage.pixels[13] == 0);
 	CHECK(indexedImage.pixels[14] == 0);
 	CHECK(indexedImage.pixels[15] == 255);
+
+	const std::filesystem::path palettePngPath = directory / "h3-color-key.png";
+	writeBytes(palettePngPath, makePalettePng());
+	HighResMvp::DecodedImage palettePngImage;
+	CHECK(HighResMvp::decodeImage(palettePngPath, palettePngImage, error));
+	CHECK(palettePngImage.width == 2);
+	CHECK(palettePngImage.height == 1);
+	CHECK(palettePngImage.pixels[0] == 0);
+	CHECK(palettePngImage.pixels[1] == 0);
+	CHECK(palettePngImage.pixels[2] == 0);
+	CHECK(palettePngImage.pixels[3] == 0);
+	CHECK(palettePngImage.pixels[4] == 255);
+	CHECK(palettePngImage.pixels[5] == 128);
+	CHECK(palettePngImage.pixels[6] == 0);
+	CHECK(palettePngImage.pixels[7] == 255);
+
+	const std::filesystem::path rgbaPngPath = directory / "explicit-alpha.png";
+	writeRgbaPng(rgbaPngPath, 1, 1, {0, 255, 255, 255});
+	HighResMvp::DecodedImage rgbaPngImage;
+	CHECK(HighResMvp::decodeImage(rgbaPngPath, rgbaPngImage, error));
+	CHECK(rgbaPngImage.pixels[0] == 0);
+	CHECK(rgbaPngImage.pixels[1] == 255);
+	CHECK(rgbaPngImage.pixels[2] == 255);
+	CHECK(rgbaPngImage.pixels[3] == 255);
 }
 
 void testAreaResize()
