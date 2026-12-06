@@ -941,10 +941,6 @@ bool processCreatureSmall(
 	QImage highResolutionSource;
 	if(!upscaleImage(sourceImage, context, highResolutionSource, error))
 		return false;
-	const QImage highResolutionGuideMask = InterfaceKeying::buildGuideAlphaMask(
-		highResolutionSource,
-		guideImage
-	);
 	QImage factionBackground;
 	if(factionValue.isDouble())
 	{
@@ -999,6 +995,13 @@ bool processCreatureSmall(
 			}
 		}
 	}
+	const QImage highResolutionForegroundMask =
+		factionBackground.isNull()
+			? QImage()
+			: InterfaceKeying::buildAlphaMask(
+				highResolutionSource,
+				factionBackground
+			);
 
 	const auto cutout = InterfaceKeying::buildGuideCutout(
 		highResolutionSource,
@@ -1008,7 +1011,7 @@ bool processCreatureSmall(
 	QImage selected;
 	QImage guideDetailMask;
 	bool backgroundCutoutApplied = false;
-	bool highResolutionGuideAlphaApplied = false;
+	bool highResolutionMaskApplied = false;
 	if(cutout)
 	{
 		guideDetailMask = cutout->guideDetailMask;
@@ -1041,26 +1044,29 @@ bool processCreatureSmall(
 					row[x * 4 + 3] = maskRow[x * 4 + 3];
 			}
 			if(
-				!highResolutionGuideMask.isNull()
-				&& !mergeAlphaMask(selected, highResolutionGuideMask)
+				!highResolutionForegroundMask.isNull()
+				&& !mergeAlphaMask(selected, highResolutionForegroundMask)
 			)
 			{
-				error = "Failed to merge the guide silhouette into the high-resolution cutout.";
+				error = "Failed to merge the high-resolution foreground into the cutout.";
 				return false;
 			}
 		}
 	}
 	if(selected.isNull())
 	{
-		if(!highResolutionGuideMask.isNull())
+		const QImage highResolutionMask = !highResolutionForegroundMask.isNull()
+			? highResolutionForegroundMask
+			: (cutout ? cutout->mask : QImage());
+		if(!highResolutionMask.isNull())
 		{
 			selected = highResolutionSource;
-			if(!setAlphaMask(selected, highResolutionGuideMask))
+			if(!setAlphaMask(selected, highResolutionMask))
 			{
-				error = "Failed to apply the guide alpha to the high-resolution source.";
+				error = "Failed to apply the high-resolution foreground mask.";
 				return false;
 			}
-			highResolutionGuideAlphaApplied = true;
+			highResolutionMaskApplied = true;
 		}
 		else if(!upscaleImage(guideImage, context, selected, error))
 			return false;
@@ -1074,7 +1080,7 @@ bool processCreatureSmall(
 	}
 	if(
 		!backgroundCutoutApplied
-		&& !highResolutionGuideAlphaApplied
+		&& !highResolutionMaskApplied
 		&& !capAlphaMask(selected, alphaMask)
 	)
 	{
@@ -1095,7 +1101,7 @@ bool processCreatureSmall(
 		finalImage.isNull()
 		|| (
 			!backgroundCutoutApplied
-			&& !highResolutionGuideAlphaApplied
+			&& !highResolutionMaskApplied
 			&& !capAlphaMask(finalImage, alphaMask)
 		)
 	)
