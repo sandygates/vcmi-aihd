@@ -995,13 +995,22 @@ bool processCreatureSmall(
 			}
 		}
 	}
-	const QImage highResolutionForegroundMask =
-		factionBackground.isNull()
-			? QImage()
-			: InterfaceKeying::buildAlphaMask(
-				highResolutionSource,
-				factionBackground
-			);
+	QImage highResolutionForegroundMask;
+	if(!factionBackground.isNull())
+	{
+		highResolutionForegroundMask = InterfaceKeying::buildAlphaMask(
+			highResolutionSource,
+			factionBackground
+		);
+		if(!highResolutionForegroundMask.isNull())
+		{
+			highResolutionForegroundMask =
+				InterfaceKeying::simplifyMainSilhouetteMask(
+					highResolutionForegroundMask,
+					highResolutionSource
+				);
+		}
+	}
 
 	const auto cutout = InterfaceKeying::buildGuideCutout(
 		highResolutionSource,
@@ -1049,6 +1058,13 @@ bool processCreatureSmall(
 			)
 			{
 				error = "Failed to merge the high-resolution foreground into the cutout.";
+				return false;
+			}
+			const QImage simplifiedMask =
+				InterfaceKeying::simplifyMainSilhouetteMask(selected, selected);
+			if(simplifiedMask.isNull() || !setAlphaMask(selected, simplifiedMask))
+			{
+				error = "Failed to simplify the high-resolution cutout silhouette.";
 				return false;
 			}
 		}

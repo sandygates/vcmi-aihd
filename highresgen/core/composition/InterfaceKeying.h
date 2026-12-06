@@ -35,6 +35,7 @@ struct GuideCutout
 QImage buildAlphaMask(const QImage & source, const QImage & background);
 QImage buildOpaqueAlphaMask(const QImage & source, const QImage & guide);
 QImage buildGuideAlphaMask(const QImage & source, const QImage & guide);
+QImage simplifyMainSilhouetteMask(const QImage & mask, const QImage & source);
 std::optional<GuideCutout> buildGuideCutout(
 	const QImage & source,
 	const QImage & guide,

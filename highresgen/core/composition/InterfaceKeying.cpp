@@ -318,6 +318,20 @@ QImage InterfaceKeying::buildGuideAlphaMask(const QImage & sourceImage, const QI
 	return mask;
 }
 
+QImage InterfaceKeying::simplifyMainSilhouetteMask(
+	const QImage & maskImage,
+	const QImage & sourceImage
+)
+{
+	QImage mask = maskImage.convertToFormat(QImage::Format_RGBA8888);
+	const QImage source = sourceImage.convertToFormat(QImage::Format_RGBA8888);
+	if(mask.isNull() || source.isNull() || mask.size() != source.size())
+		return {};
+	removeSmallMaskComponents(mask);
+	fillEnclosedMaskHoles(mask);
+	return smoothMainSilhouette(mask, source);
+}
+
 std::optional<InterfaceKeying::GuideCutout> InterfaceKeying::buildGuideCutout(
 	const QImage & sourceImage,
 	const QImage & guideImage,

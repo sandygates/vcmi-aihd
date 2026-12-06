@@ -690,6 +690,30 @@ TEST(InterfaceKeyingTest, RemovesDetachedPixelsOutsideMainContour)
 	EXPECT_EQ(qAlpha(cutout->mask.pixel(16, 16)), 255);
 }
 
+TEST(InterfaceKeyingTest, SimplifiesMaskToClosedMainSilhouette)
+{
+	QImage source = solidImage(31, 31, qRgba(25, 30, 45, 255));
+	QImage mask = solidImage(31, 31, qRgba(0, 0, 0, 0));
+	for(int y = 8; y < 24; ++y)
+	{
+		for(int x = 8; x < 24; ++x)
+			mask.setPixel(x, y, qRgba(255, 255, 255, 255));
+	}
+	for(int y = 13; y < 18; ++y)
+		for(int x = 13; x < 18; ++x)
+			mask.setPixel(x, y, qRgba(0, 0, 0, 0));
+	for(int y = 2; y < 4; ++y)
+		for(int x = 2; x < 4; ++x)
+			mask.setPixel(x, y, qRgba(255, 255, 255, 255));
+
+	const QImage simplified =
+		InterfaceKeying::simplifyMainSilhouetteMask(mask, source);
+
+	ASSERT_FALSE(simplified.isNull());
+	EXPECT_GT(qAlpha(simplified.pixel(15, 15)), 0);
+	EXPECT_EQ(qAlpha(simplified.pixel(2, 2)), 0);
+}
+
 TEST(InterfaceKeyingTest, PreservesThinStalkThroughContourSmoothing)
 {
 	QImage source = solidImage(30, 30, qRgba(25, 30, 45, 255));
