@@ -135,9 +135,8 @@ QString HighResModGenerator::scaledResourcePath(const ResourcePath & resource, i
 QString HighResModGenerator::animationBaseName(const AnimationPath & resource)
 {
 	QString name = QString::fromStdString(resource.getName());
-	const int separator = name.lastIndexOf('/');
-	if(separator >= 0)
-		name = name.mid(separator + 1);
+	if(name.startsWith(QStringLiteral("SPRITES/")))
+		name.remove(0, QStringLiteral("SPRITES/").size());
 	return name;
 }
 

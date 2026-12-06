@@ -46,6 +46,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -596,28 +597,63 @@ bool outputComplete(
 	);
 }
 
-bool packagedFileExists(
+bool packagedFileMatches(
 	const std::filesystem::path & output,
+	std::string_view expected,
 	const std::filesystem::path & stageDirectory,
 	const HighResMvp::ZipArchiveEntries & archive
 )
 {
-	return std::filesystem::is_regular_file(output)
-		|| archiveEntryAt(archive, stageDirectory, output) != nullptr;
+	const auto matches = [expected](const std::vector<unsigned char> & bytes)
+	{
+		return bytes.size() == expected.size()
+			&& std::equal(
+				bytes.begin(),
+				bytes.end(),
+				expected.begin(),
+				[](unsigned char actual, char expectedCharacter)
+				{
+					return actual == static_cast<unsigned char>(expectedCharacter);
+				}
+			);
+	};
+
+	if(std::filesystem::is_regular_file(output))
+	{
+		std::ifstream input(output, std::ios::binary);
+		const std::vector<unsigned char> bytes{
+			std::istreambuf_iterator<char>(input),
+			std::istreambuf_iterator<char>(),
+		};
+		if(!input.eof() && !input.good())
+			return false;
+		return matches(bytes);
+	}
+
+	const auto archived = archiveEntryAt(archive, stageDirectory, output);
+	return archived != nullptr && matches(*archived);
 }
 
-void writeAnimationLayout(
+std::string animationBasepath(const std::filesystem::path & basepath)
+{
+	std::string result = basepath.generic_string();
+	if(!result.empty() && !result.ends_with('/'))
+		result.push_back('/');
+	return result;
+}
+
+std::string animationLayoutContent(
 	const std::filesystem::path & path,
+	const std::filesystem::path & basepath,
 	const std::filesystem::path & defFile,
 	const std::map<size_t, std::vector<std::filesystem::path>> & frameFiles
 )
 {
-	std::filesystem::create_directories(path.parent_path());
-	std::ofstream output(path, std::ios::binary | std::ios::trunc);
-	if(!output)
-		throw std::runtime_error("Failed to write animation layout.");
-
-	output << "{\n  \"sequences\": [";
+	std::ostringstream output;
+	output
+		<< "{\n  \"basepath\": \""
+		<< jsonEscape(animationBasepath(basepath))
+		<< "\",\n  \"sequences\": [";
 	bool firstSequence = true;
 	for(const auto & [group, frames] : frameFiles)
 	{
@@ -651,20 +687,21 @@ void writeAnimationLayout(
 		}
 	}
 	output << "\n  ]\n}\n";
+	return output.str();
 }
 
-void writeSparseAnimationLayout(
+std::string sparseAnimationLayoutContent(
 	const std::filesystem::path & path,
+	const std::filesystem::path & basepath,
 	const std::filesystem::path & defFile,
 	const std::map<size_t, std::map<size_t, std::filesystem::path>> & frameFiles
 )
 {
-	std::filesystem::create_directories(path.parent_path());
-	std::ofstream output(path, std::ios::binary | std::ios::trunc);
-	if(!output)
-		throw std::runtime_error("Failed to write animation layout.");
-
-	output << "{\n  \"sequences\": [";
+	std::ostringstream output;
+	output
+		<< "{\n  \"basepath\": \""
+		<< jsonEscape(animationBasepath(basepath))
+		<< "\",\n  \"sequences\": [";
 	bool firstSequence = true;
 	for(const auto & [group, frames] : frameFiles)
 	{
@@ -698,6 +735,18 @@ void writeSparseAnimationLayout(
 		}
 	}
 	output << "\n  ]\n}\n";
+	return output.str();
+}
+
+void writeTextFile(const std::filesystem::path & path, std::string_view content)
+{
+	std::filesystem::create_directories(path.parent_path());
+	std::ofstream output(path, std::ios::binary | std::ios::trunc);
+	if(!output)
+		throw std::runtime_error("Failed to write " + path.generic_string() + ".");
+	output.write(content.data(), static_cast<std::streamsize>(content.size()));
+	if(!output)
+		throw std::runtime_error("Failed to write " + path.generic_string() + ".");
 }
 
 void writeModJson(
@@ -2099,6 +2148,7 @@ GenerationRunSummary runGenerationJob(
 	struct MappingAnimationOutput
 	{
 		std::filesystem::path layout;
+		std::filesystem::path basepath;
 		std::filesystem::path defFile;
 		std::map<size_t, std::map<size_t, std::filesystem::path>> frames;
 		std::string category;
@@ -2375,6 +2425,7 @@ GenerationRunSummary runGenerationJob(
 				{
 					output.layout =
 						animationRoot / (animationBase.generic_wstring() + L".JSON");
+					output.basepath = animationBase.parent_path();
 					output.defFile = HighResMvp::pathFromUtf8(
 						mapping.target.resourceId
 					);
@@ -2664,12 +2715,19 @@ GenerationRunSummary runGenerationJob(
 		for(const auto & [key, output] : mappingAnimations)
 		{
 			(void)key;
+			const std::string layout = sparseAnimationLayoutContent(
+				output.layout,
+				output.basepath,
+				output.defFile,
+				output.frames
+			);
 			if(!overrides.force
 				&& !manifest.output.overwrite
 				&& manifest.output.resume
 				&& !output.changed
-				&& packagedFileExists(
+				&& packagedFileMatches(
 					output.layout,
+					layout,
 					output.outputContext == nullptr
 						? noStageDirectory
 						: output.outputContext->stageDirectory,
@@ -2680,11 +2738,7 @@ GenerationRunSummary runGenerationJob(
 			{
 				continue;
 			}
-			writeSparseAnimationLayout(
-				output.layout,
-				output.defFile,
-				output.frames
-			);
+			writeTextFile(output.layout, layout);
 			if(!output.category.empty())
 				categoryDirty[output.category] = true;
 		}
@@ -3099,23 +3153,26 @@ GenerationRunSummary runGenerationJob(
 					assetTasks.drain();
 					if(!animationFailed && manifest.generation.animations.writeLayouts)
 					{
+						const std::string layout = animationLayoutContent(
+							layoutPath,
+							base.parent_path(),
+							HighResMvp::pathFromUtf8(
+								asset.resourcePath.generic_string()
+							),
+							frameFiles
+						);
 						if(overrides.force
 							|| manifest.output.overwrite
 							|| !manifest.output.resume
 							|| animationChanged
-							|| !packagedFileExists(
+							|| !packagedFileMatches(
 								layoutPath,
+								layout,
 								stageDirectory,
 								outputContext->second.archiveEntries
 							))
 						{
-							writeAnimationLayout(
-								layoutPath,
-								HighResMvp::pathFromUtf8(
-									asset.resourcePath.generic_string()
-								),
-								frameFiles
-							);
+							writeTextFile(layoutPath, layout);
 							animationChanged = true;
 						}
 						if(animationChanged)

@@ -1877,6 +1877,107 @@ void testGenericMappingExecution(const std::filesystem::path & directory)
 	CHECK(precomposed.pixels.at(2) > 240);
 }
 
+void testNestedAnimationLayout(const std::filesystem::path & directory)
+{
+	const std::filesystem::path testDirectory =
+		directory / "nested-animation-layout";
+	const std::filesystem::path animationDirectory =
+		testDirectory / "SPRITES/HOTA/COVE/TOWN/BUILDINGS";
+	std::filesystem::create_directories(animationDirectory);
+	writeBytes(animationDirectory / "TBCVHALL.DEF", makeDef());
+
+	const HighResMvp::GenerationJob job = HighResMvp::parseManifest(
+		R"({
+			"manifestVersion": 1,
+			"categories": [{
+				"id": "cove-town",
+				"pack": {
+					"path": "content.zip",
+					"format": "zip",
+					"deterministic": true
+				},
+				"files": [{
+					"id": "hall",
+					"source": {
+						"path": "SPRITES/HOTA/COVE/TOWN/BUILDINGS/TBCVHALL.DEF"
+					},
+					"type": "animation"
+				}]
+			}],
+			"output": {
+				"directory": "output",
+				"contentDirectory": "content"
+			},
+			"generation": {
+				"scales": [2],
+				"pipeline": {
+					"upscale": "none",
+					"reconstruct": "none",
+					"downscale": "area"
+				}
+			}
+		})",
+		testDirectory / "manifest.json"
+	);
+
+	TestGenerationEvents events;
+	HighResPipeline::CancellationToken cancellation;
+	HighResMvp::LocalGenerationService service;
+	const HighResMvp::GenerationRunSummary result =
+		service.run(job, {}, events, cancellation);
+	CHECK(result.exitCode == 0);
+
+	const std::filesystem::path packPath =
+		testDirectory / "output/content.zip";
+	HighResMvp::ZipArchiveEntries entries;
+	std::string packError;
+	CHECK(HighResMvp::readZipArchive(packPath, entries, packError));
+
+	const std::string layoutPath =
+		"SPRITES2X/HOTA/COVE/TOWN/BUILDINGS/TBCVHALL.JSON";
+	const std::string framePath =
+		"SPRITES2X/HOTA/COVE/TOWN/BUILDINGS/TBCVHALL/000_00000.PNG";
+	CHECK(entries.contains(layoutPath));
+	CHECK(entries.contains(framePath));
+
+	std::string layout{
+		entries.at(layoutPath).begin(),
+		entries.at(layoutPath).end()
+	};
+	CHECK(layout.find(
+		"\"basepath\": \"HOTA/COVE/TOWN/BUILDINGS/\""
+	) != std::string::npos);
+	CHECK(layout.find("\"file\": \"TBCVHALL/000_00000.PNG\"") != std::string::npos);
+
+	const std::string basepathLine =
+		"  \"basepath\": \"HOTA/COVE/TOWN/BUILDINGS/\",\n";
+	const size_t basepathOffset = layout.find(basepathLine);
+	CHECK(basepathOffset != std::string::npos);
+	layout.erase(basepathOffset, basepathLine.size());
+	entries[layoutPath] = std::vector<unsigned char>{
+		layout.begin(),
+		layout.end()
+	};
+	std::vector<HighResMvp::ZipEntry> packEntries;
+	for(const auto & [path, bytes] : entries)
+		packEntries.push_back({path, bytes});
+	CHECK(HighResMvp::writeDeterministicZip(
+		packPath,
+		std::move(packEntries),
+		packError
+	));
+
+	TestGenerationEvents resumedEvents;
+	const HighResMvp::GenerationRunSummary resumed =
+		service.run(job, {}, resumedEvents, cancellation);
+	CHECK(resumed.exitCode == 0);
+	CHECK(HighResMvp::readZipArchive(packPath, entries, packError));
+	layout.assign(entries.at(layoutPath).begin(), entries.at(layoutPath).end());
+	CHECK(layout.find(
+		"\"basepath\": \"HOTA/COVE/TOWN/BUILDINGS/\""
+	) != std::string::npos);
+}
+
 void testCategoryPackMapping(const std::filesystem::path & directory)
 {
 	const std::filesystem::path testDirectory = directory / "category-pack-mapping";
@@ -2802,6 +2903,7 @@ int main(int argc, char ** argv)
 		testTypedGenerationService(directory);
 		testArchiveInputWithoutDiskCache(directory);
 		testGenericMappingExecution(directory);
+		testNestedAnimationLayout(directory);
 		testCategoryPackMapping(directory);
 		testNestedCategoryPackPaths(directory);
 		testCategoryPackResume(directory);
