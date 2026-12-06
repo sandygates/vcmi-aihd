@@ -764,6 +764,38 @@ TEST(InterfaceKeyingTest, RejectsUnrelatedGuideAndSource)
 	EXPECT_FALSE(InterfaceKeying::buildGuideCutout(source, guide).has_value());
 }
 
+TEST(InterfaceKeyingTest, BuildsCutoutFromFactionBackgroundWithUncorrelatedGuide)
+{
+	QImage source = solidImage(31, 31, qRgba(30, 60, 90, 255));
+	for(int y = 12; y < 19; ++y)
+	{
+		for(int x = 12; x < 19; ++x)
+		{
+			source.setPixel(
+				x,
+				y,
+				qRgba(
+					(x * 47) & 0xff,
+					(y * 67) & 0xff,
+					((x + y) * 31) & 0xff,
+					255
+				)
+			);
+		}
+	}
+
+	QImage guide = solidImage(15, 15, qRgba(0, 0, 0, 0));
+	paintQuadrants(guide, QRect(4, 4, 7, 7));
+
+	const QImage background = solidImage(31, 31, qRgba(30, 60, 90, 255));
+	const std::optional<InterfaceKeying::GuideCutout> cutout =
+		InterfaceKeying::buildGuideCutout(source, guide, background);
+
+	ASSERT_TRUE(cutout.has_value());
+	EXPECT_EQ(qAlpha(cutout->mask.pixel(15, 15)), 255);
+	EXPECT_EQ(qAlpha(cutout->mask.pixel(2, 2)), 0);
+}
+
 TEST(InterfaceKeyingTest, MeasuresBoundaryDeviationAgainstGuide)
 {
 	QImage mask = solidImage(31, 31, qRgba(0, 0, 0, 0));

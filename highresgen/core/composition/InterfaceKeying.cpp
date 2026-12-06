@@ -329,9 +329,13 @@ std::optional<InterfaceKeying::GuideCutout> InterfaceKeying::buildGuideCutout(
 	if(source.isNull() || guide.isNull())
 		return std::nullopt;
 
-	const GuideTranslationAlignment alignment = alignGuideTranslation(source, guide);
+	GuideTranslationAlignment alignment = alignGuideTranslation(source, guide);
 	if(!hasGuideCorrespondence(alignment))
-		return std::nullopt;
+	{
+		if(factionBackground.isNull())
+			return std::nullopt;
+		alignment = {};
+	}
 
 	const double scale = std::min(static_cast<double>(source.width()) / guide.width(), static_cast<double>(source.height()) / guide.height());
 	const int sourceOffsetX = static_cast<int>(std::lround(alignment.offsetX * scale));
