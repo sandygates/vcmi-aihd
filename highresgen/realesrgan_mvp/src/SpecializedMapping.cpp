@@ -146,6 +146,38 @@ bool capAlphaMask(QImage & image, const QImage & mask)
 	return true;
 }
 
+bool setAlphaMask(QImage & image, const QImage & mask)
+{
+	const QImage alpha = mask.convertToFormat(QImage::Format_RGBA8888);
+	if(alpha.isNull() || alpha.size() != image.size())
+		return false;
+	image = image.convertToFormat(QImage::Format_RGBA8888);
+	for(int y = 0; y < image.height(); ++y)
+	{
+		uchar * row = image.scanLine(y);
+		const uchar * alphaRow = alpha.constScanLine(y);
+		for(int x = 0; x < image.width(); ++x)
+			row[x * 4 + 3] = alphaRow[x * 4 + 3];
+	}
+	return true;
+}
+
+bool mergeAlphaMask(QImage & image, const QImage & mask)
+{
+	const QImage alpha = mask.convertToFormat(QImage::Format_RGBA8888);
+	if(alpha.isNull() || alpha.size() != image.size())
+		return false;
+	image = image.convertToFormat(QImage::Format_RGBA8888);
+	for(int y = 0; y < image.height(); ++y)
+	{
+		uchar * row = image.scanLine(y);
+		const uchar * alphaRow = alpha.constScanLine(y);
+		for(int x = 0; x < image.width(); ++x)
+			row[x * 4 + 3] = std::max(row[x * 4 + 3], alphaRow[x * 4 + 3]);
+	}
+	return true;
+}
+
 bool compositeGuideDetails(
 	QImage & image,
 	const QImage & guide,
@@ -909,6 +941,10 @@ bool processCreatureSmall(
 	QImage highResolutionSource;
 	if(!upscaleImage(sourceImage, context, highResolutionSource, error))
 		return false;
+	const QImage highResolutionGuideMask = InterfaceKeying::buildGuideAlphaMask(
+		highResolutionSource,
+		guideImage
+	);
 	QImage factionBackground;
 	if(factionValue.isDouble())
 	{
@@ -972,8 +1008,10 @@ bool processCreatureSmall(
 	QImage selected;
 	QImage guideDetailMask;
 	bool backgroundCutoutApplied = false;
+	bool highResolutionGuideAlphaApplied = false;
 	if(cutout)
 	{
+		guideDetailMask = cutout->guideDetailMask;
 		const QImage validationMask = cutout->mask.scaled(
 			sourceImage.size(),
 			Qt::IgnoreAspectRatio,
@@ -991,7 +1029,6 @@ bool processCreatureSmall(
 		{
 			backgroundCutoutApplied = true;
 			selected = cutout->alignedSource;
-			guideDetailMask = cutout->guideDetailMask;
 			const QImage mask = cutout->mask.convertToFormat(
 				QImage::Format_RGBA8888
 			);
@@ -1003,10 +1040,31 @@ bool processCreatureSmall(
 				for(int x = 0; x < selected.width(); ++x)
 					row[x * 4 + 3] = maskRow[x * 4 + 3];
 			}
+			if(
+				!highResolutionGuideMask.isNull()
+				&& !mergeAlphaMask(selected, highResolutionGuideMask)
+			)
+			{
+				error = "Failed to merge the guide silhouette into the high-resolution cutout.";
+				return false;
+			}
 		}
 	}
-	if(selected.isNull() && !upscaleImage(guideImage, context, selected, error))
-		return false;
+	if(selected.isNull())
+	{
+		if(!highResolutionGuideMask.isNull())
+		{
+			selected = highResolutionSource;
+			if(!setAlphaMask(selected, highResolutionGuideMask))
+			{
+				error = "Failed to apply the guide alpha to the high-resolution source.";
+				return false;
+			}
+			highResolutionGuideAlphaApplied = true;
+		}
+		else if(!upscaleImage(guideImage, context, selected, error))
+			return false;
+	}
 
 	const QImage alphaMask = alphaChannelImage(guideImage);
 	if(alphaMask.isNull())
@@ -1014,7 +1072,11 @@ bool processCreatureSmall(
 		error = "Failed to restore the creature-small alpha mask.";
 		return false;
 	}
-	if(!backgroundCutoutApplied && !capAlphaMask(selected, alphaMask))
+	if(
+		!backgroundCutoutApplied
+		&& !highResolutionGuideAlphaApplied
+		&& !capAlphaMask(selected, alphaMask)
+	)
 	{
 		error = "Failed to restore the creature-small alpha mask.";
 		return false;
@@ -1031,15 +1093,18 @@ bool processCreatureSmall(
 	QImage finalImage = toQImage(output);
 	if(
 		finalImage.isNull()
-		|| (!backgroundCutoutApplied && !capAlphaMask(finalImage, alphaMask))
+		|| (
+			!backgroundCutoutApplied
+			&& !highResolutionGuideAlphaApplied
+			&& !capAlphaMask(finalImage, alphaMask)
+		)
 	)
 	{
 		error = "Failed to restore the creature-small output alpha mask.";
 		return false;
 	}
 	if(
-		backgroundCutoutApplied
-		&& !guideDetailMask.isNull()
+		!guideDetailMask.isNull()
 		&& !compositeGuideDetails(finalImage, guideImage, guideDetailMask)
 	)
 	{
