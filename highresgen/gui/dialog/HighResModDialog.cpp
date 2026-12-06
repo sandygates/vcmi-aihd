@@ -675,31 +675,33 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 			}
 			generateAction->setEnabled(anyUngenerated);
 			deleteAction->setEnabled(anyGenerated);
-			QString generatedImagePath;
+			QString generatedDirectory;
 			if(index.row() >= 0 && index.row() < resourceModel->listedResources.size())
 			{
 				const std::vector<int> scales(
 					HighResModGenerator::supportedScales.begin(),
 					HighResModGenerator::supportedScales.end()
 				);
-				generatedImagePath = HighResModGenerator::generatedResourceInfo(
-					resourceModel->listedResources.at(index.row()),
-					resourceModel->algorithmForResource(resourceModel->listedResources.at(index.row())),
+				const ResourcePath resource =
+					resourceModel->listedResources.at(index.row());
+				generatedDirectory = HighResModGenerator::generatedResourceInfo(
+					resource,
+					resourceModel->algorithmForResource(resource),
 					scales,
 					false,
 					generatedModPathForSelection(
-						resourceModel->algorithmForResource(resourceModel->listedResources.at(index.row()))
+						resourceModel->algorithmForResource(resource)
 					)
-				).previewPath;
+				).targetDirectory;
 			}
-			openGeneratedAction->setEnabled(!generatedImagePath.isEmpty());
+			openGeneratedAction->setEnabled(!generatedDirectory.isEmpty());
 			menu.addSeparator();
 			QAction * copyAction = menu.addAction(tr("Copy path"));
 			QAction * selected = menu.exec(resourceTable->viewport()->mapToGlobal(position));
 			if(selected == generateAction)
 				generateSelectedTableResources();
 			else if(selected == openGeneratedAction)
-				revealInFileBrowser(generatedImagePath);
+				revealInFileBrowser(generatedDirectory);
 			else if(selected == deleteAction)
 				deleteSelectedTableResources();
 			else if(selected == copyAction)

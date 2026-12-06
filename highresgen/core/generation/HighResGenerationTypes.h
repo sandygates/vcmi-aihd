@@ -184,6 +184,7 @@ struct GeneratedResourceInfo
 	QSize resolution;
 	QString previewPath;
 	QString outputDirectory;
+	QString targetDirectory;
 };
 
 struct ForegroundCutoutSource

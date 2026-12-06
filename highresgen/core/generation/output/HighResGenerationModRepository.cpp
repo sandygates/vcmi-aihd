@@ -749,6 +749,7 @@ HighResModGenerator::generatedResourceInfo(
 			{
 				++result.completedScales;
 				result.previewPath = path;
+				result.targetDirectory = modRoot.absolutePath();
 				continue;
 			}
 
@@ -766,6 +767,9 @@ HighResModGenerator::generatedResourceInfo(
 				continue;
 			++result.completedScales;
 			result.previewPath = extracted;
+			result.targetDirectory = QFileInfo(
+				archived.value().archivePath
+			).absolutePath();
 		}
 	}
 	else if(resource.getType() == EResType::ANIMATION)
@@ -784,6 +788,7 @@ HighResModGenerator::generatedResourceInfo(
 					result.outputDirectory = contentRoot.filePath(
 						QStringLiteral("SPRITES%1X/%2").arg(scale).arg(baseName)
 					);
+					result.targetDirectory = modRoot.absolutePath();
 					const QFileInfoList files = QDir(result.outputDirectory)
 						.entryInfoList({"*.PNG"}, QDir::Files, QDir::Name);
 					if(files.empty())
@@ -812,6 +817,9 @@ HighResModGenerator::generatedResourceInfo(
 					continue;
 				++result.completedScales;
 				result.outputDirectory = QFileInfo(files.front()).absolutePath();
+				result.targetDirectory = QFileInfo(
+					archivedLayout.value().archivePath
+				).absolutePath();
 				result.previewPath = files.front();
 				break;
 			}

@@ -32,13 +32,26 @@ bool restoreQuitOnLastWindowClosed = true;
 
 void revealInFileBrowser(const QString & path)
 {
+	const QFileInfo info(path);
 #if defined(Q_OS_WIN)
-	QProcess::startDetached(
-		QStringLiteral("explorer.exe"),
-		{QStringLiteral("/select,"), QDir::toNativeSeparators(path)}
-	);
+	if(info.isDir())
+	{
+		QProcess::startDetached(
+			QStringLiteral("explorer.exe"),
+			{QDir::toNativeSeparators(info.absoluteFilePath())}
+		);
+	}
+	else
+	{
+		QProcess::startDetached(
+			QStringLiteral("explorer.exe"),
+			{QStringLiteral("/select,"), QDir::toNativeSeparators(info.absoluteFilePath())}
+		);
+	}
 #else
-	QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+	QDesktopServices::openUrl(QUrl::fromLocalFile(
+		info.isDir() ? info.absoluteFilePath() : info.absolutePath()
+	));
 #endif
 }
 
