@@ -537,6 +537,27 @@ TEST(InterfaceKeyingTest, UsesHighResolutionEdgeToProtectGuidedForeground)
 	EXPECT_EQ(qAlpha(cutout->mask.pixel(15, 15)), 255);
 }
 
+TEST(InterfaceKeyingTest, ReportsBorderConnectedGuideDetailsForCompositing)
+{
+	QImage source = solidImage(31, 31, qRgba(30, 60, 90, 255));
+	paintQuadrants(source, QRect(11, 11, 9, 9));
+
+	QImage guide = solidImage(15, 15, qRgba(0, 0, 0, 0));
+	paintQuadrants(guide, QRect(4, 4, 7, 7));
+	for(int y = 0; y < 2; ++y)
+		for(int x = 0; x < 2; ++x)
+			guide.setPixel(x, y, qRgba(220, 40, 20, 255));
+
+	const QImage background = solidImage(31, 31, qRgba(30, 60, 90, 255));
+	const std::optional<InterfaceKeying::GuideCutout> cutout =
+		InterfaceKeying::buildGuideCutout(source, guide, background);
+
+	ASSERT_TRUE(cutout.has_value());
+	EXPECT_GT(qAlpha(cutout->mask.pixel(3, 3)), 0);
+	EXPECT_GT(qAlpha(cutout->guideDetailMask.pixel(3, 3)), 0);
+	EXPECT_EQ(qAlpha(cutout->guideDetailMask.pixel(15, 15)), 0);
+}
+
 TEST(InterfaceKeyingTest, RestoresConnectedForegroundOutsideGuide)
 {
 	QImage source = solidImage(31, 31, qRgba(30, 60, 90, 255));

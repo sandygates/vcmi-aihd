@@ -76,7 +76,7 @@ TEST(SpecializedMappingTest, CoversConfiguredResourceFamilies)
 	}
 }
 
-TEST(SpecializedMappingTest, CreatureSmallRestoresAlphaAfterOpaqueUpscale)
+TEST(SpecializedMappingTest, CreatureSmallCapsAlphaWithGuideAfterOpaqueUpscale)
 {
 	HighResMvp::DecodedImage source = solidImage(16, 16, {80, 120, 80, 255});
 	HighResMvp::DecodedImage guide = solidImage(16, 16, {0, 0, 0, 0});
@@ -154,7 +154,8 @@ TEST(SpecializedMappingTest, CreatureSmallRestoresAlphaAfterOpaqueUpscale)
 
 	ASSERT_EQ(output.width, guideWidth * 2);
 	ASSERT_EQ(output.height, guideHeight * 2);
-	size_t alphaMismatches = 0;
+	size_t alphaAboveGuide = 0;
+	size_t visiblePixels = 0;
 	for(uint32_t y = 0; y < output.height; ++y)
 	{
 		for(uint32_t x = 0; x < output.width; ++x)
@@ -163,11 +164,14 @@ TEST(SpecializedMappingTest, CreatureSmallRestoresAlphaAfterOpaqueUpscale)
 				(static_cast<size_t>(y) * output.width + x) * 4 + 3;
 			const size_t expectedOffset =
 				static_cast<size_t>(y / 2) * guideWidth + x / 2;
-			alphaMismatches +=
-				output.pixels[offset] != expectedAlpha[expectedOffset];
+			alphaAboveGuide +=
+				output.pixels[offset] > expectedAlpha[expectedOffset];
+			visiblePixels += output.pixels[offset] != 0;
 		}
 	}
-	EXPECT_EQ(alphaMismatches, 0);
+	EXPECT_EQ(alphaAboveGuide, 0);
+	EXPECT_GT(visiblePixels, 0);
+	EXPECT_EQ(output.pixels[(16 * output.width + 16) * 4 + 3], 0);
 }
 
 TEST(SpecializedMappingTest, MenuKeyingPreservesSourceAlphaAcrossOpaqueUpscale)

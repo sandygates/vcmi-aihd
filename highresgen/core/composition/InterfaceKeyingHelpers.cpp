@@ -743,6 +743,117 @@ QImage restoreNarrowBoundaryDetails(const QImage & smoothedMaskImage, const QIma
 	return result;
 }
 
+QImage restoreBorderConnectedGuideDetails(
+	const QImage & smoothedMaskImage,
+	const QImage & detailMaskImage,
+	QImage * restoredDetailMask
+)
+{
+	const QImage smoothedMask = smoothedMaskImage.convertToFormat(QImage::Format_RGBA8888);
+	const QImage detailMask = detailMaskImage.convertToFormat(QImage::Format_RGBA8888);
+	if(
+		smoothedMask.isNull()
+		|| detailMask.isNull()
+		|| smoothedMask.size() != detailMask.size()
+	)
+	{
+		return smoothedMask;
+	}
+
+	const int width = smoothedMask.width();
+	const int height = smoothedMask.height();
+	const size_t pixelCount = static_cast<size_t>(width) * height;
+	QImage result = smoothedMask.copy();
+	if(result.isNull())
+		return smoothedMask;
+	QImage detailResult(smoothedMask.size(), QImage::Format_ARGB32);
+	if(detailResult.isNull())
+		return smoothedMask;
+	detailResult.fill(Qt::transparent);
+
+	std::vector<uchar> foreground(pixelCount);
+	std::vector<uchar> visited(pixelCount);
+	for(int y = 0; y < height; ++y)
+	{
+		const uchar * row = detailMask.constScanLine(y);
+		for(int x = 0; x < width; ++x)
+			foreground[static_cast<size_t>(y) * width + x] =
+				row[x * 4 + 3] >= silhouetteAlphaThreshold;
+	}
+
+	static constexpr std::array<int, 8> offsetX = {-1, 0, 1, -1, 1, -1, 0, 1};
+	static constexpr std::array<int, 8> offsetY = {-1, -1, -1, 0, 0, 1, 1, 1};
+	std::vector<int> component;
+	std::vector<int> stack;
+	for(int startY = 0; startY < height; ++startY)
+	{
+		for(int startX = 0; startX < width; ++startX)
+		{
+			const int start = startY * width + startX;
+			if(!foreground[start] || visited[start])
+				continue;
+
+			component.clear();
+			stack.clear();
+			stack.push_back(start);
+			visited[start] = 1;
+			bool touchesBorder = false;
+			while(!stack.empty())
+			{
+				const int index = stack.back();
+				stack.pop_back();
+				component.push_back(index);
+				const int x = index % width;
+				const int y = index / width;
+				touchesBorder =
+					touchesBorder
+					|| x == 0
+					|| y == 0
+					|| x + 1 == width
+					|| y + 1 == height;
+				for(size_t neighborIndex = 0; neighborIndex < offsetX.size(); ++neighborIndex)
+				{
+					const int neighborX = x + offsetX[neighborIndex];
+					const int neighborY = y + offsetY[neighborIndex];
+					if(
+						neighborX < 0
+						|| neighborY < 0
+						|| neighborX >= width
+						|| neighborY >= height
+					)
+						continue;
+					const int neighbor = neighborY * width + neighborX;
+					if(!foreground[neighbor] || visited[neighbor])
+						continue;
+					visited[neighbor] = 1;
+					stack.push_back(neighbor);
+				}
+			}
+			if(!touchesBorder)
+				continue;
+			for(int index : component)
+			{
+				const int x = index % width;
+				const int y = index / width;
+				uchar * row = result.scanLine(y);
+				const uchar * detailRow = detailMask.constScanLine(y);
+				const int detailAlpha = detailRow[x * 4 + 3];
+				if(detailAlpha <= row[x * 4 + 3])
+					continue;
+				row[x * 4 + 3] = detailAlpha;
+				uchar * detailResultRow = detailResult.scanLine(y);
+				detailResultRow[x * 4 + 0] = 255;
+				detailResultRow[x * 4 + 1] = 255;
+				detailResultRow[x * 4 + 2] = 255;
+				detailResultRow[x * 4 + 3] = detailAlpha;
+			}
+		}
+	}
+	if(restoredDetailMask != nullptr)
+		*restoredDetailMask = std::move(detailResult);
+	return result;
+}
+
 std::vector<BoundaryPoint> boundaryPoints(const std::vector<uchar> & foreground, int width, int height)
 {
 	std::vector<BoundaryPoint> result;

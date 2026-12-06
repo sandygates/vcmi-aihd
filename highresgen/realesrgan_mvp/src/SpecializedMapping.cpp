@@ -124,7 +124,7 @@ QImage resizeCentered(
 	);
 }
 
-bool applyAlphaMask(QImage & image, const QImage & mask)
+bool capAlphaMask(QImage & image, const QImage & mask)
 {
 	const QImage alpha = resizeCentered(
 		mask,
@@ -141,7 +141,55 @@ bool applyAlphaMask(QImage & image, const QImage & mask)
 		uchar * row = image.scanLine(y);
 		const uchar * alphaRow = alpha.constScanLine(y);
 		for(int x = 0; x < image.width(); ++x)
-			row[x * 4 + 3] = alphaRow[x];
+			row[x * 4 + 3] = std::min(row[x * 4 + 3], alphaRow[x]);
+	}
+	return true;
+}
+
+bool compositeGuideDetails(
+	QImage & image,
+	const QImage & guide,
+	const QImage & guideDetailMask
+)
+{
+	const QImage detailSource = resizeCentered(
+		guide,
+		image.size(),
+		Qt::SmoothTransformation
+	).convertToFormat(QImage::Format_RGBA8888);
+	const QImage detailMask = resizeCentered(
+		guideDetailMask,
+		image.size(),
+		Qt::SmoothTransformation
+	).convertToFormat(QImage::Format_RGBA8888);
+	if(detailSource.isNull() || detailMask.isNull())
+		return false;
+
+	image = image.convertToFormat(QImage::Format_RGBA8888);
+	for(int y = 0; y < image.height(); ++y)
+	{
+		uchar * row = image.scanLine(y);
+		const uchar * sourceRow = detailSource.constScanLine(y);
+		const uchar * maskRow = detailMask.constScanLine(y);
+		for(int x = 0; x < image.width(); ++x)
+		{
+			const int detailAlpha =
+				maskRow[x * 4 + 3] * sourceRow[x * 4 + 3] / 255;
+			if(detailAlpha == 0)
+				continue;
+			const float detailWeight = detailAlpha / 255.0f;
+			for(int channel = 0; channel < 3; ++channel)
+			{
+				row[x * 4 + channel] = static_cast<uchar>(std::lround(
+					sourceRow[x * 4 + channel] * detailWeight
+					+ row[x * 4 + channel] * (1.0f - detailWeight)
+				));
+			}
+			row[x * 4 + 3] = std::max(
+				row[x * 4 + 3],
+				static_cast<uchar>(detailAlpha)
+			);
+		}
 	}
 	return true;
 }
@@ -214,6 +262,27 @@ bool upscaleX4(
 			!= static_cast<size_t>(output.width) * output.height * 4)
 	{
 		error = "Specialized mapping upscaler did not return a valid X4 image.";
+		return false;
+	}
+	return true;
+}
+
+bool upscaleImage(
+	const QImage & source,
+	const HighResMvp::SpecializedMappingContext & context,
+	QImage & output,
+	std::string & error
+)
+{
+	HighResMvp::DecodedImage native;
+	HighResMvp::DecodedImage upscaled;
+	if(!fromQImage(source, native, error)
+		|| !upscaleX4(native, context, upscaled, error))
+		return false;
+	output = toQImage(upscaled).convertToFormat(QImage::Format_RGBA8888);
+	if(output.isNull())
+	{
+		error = "Specialized mapping upscaler returned an empty image.";
 		return false;
 	}
 	return true;
@@ -706,54 +775,28 @@ QImage buildModalBackground(
 			return {};
 	}
 
-	constexpr int colorBits = 4;
-	constexpr int colorLevels = 1 << colorBits;
-	constexpr int colorBins = colorLevels * colorLevels * colorLevels;
-	constexpr int channelShift = 8 - colorBits;
 	constexpr int minimumMatchingFrames = 2;
+	const int width = size.width();
+	const int height = size.height();
+	const size_t pixelCount = static_cast<size_t>(width) * height;
 	QImage result(size, QImage::Format_RGBA8888);
 	result.fill(Qt::transparent);
-	for(int y = 0; y < size.height(); ++y)
+	std::vector<uchar> backgroundKnown(pixelCount);
+	for(int y = 0; y < height; ++y)
 	{
 		uchar * output = result.scanLine(y);
-		for(int x = 0; x < size.width(); ++x)
+		for(int x = 0; x < width; ++x)
 		{
-			std::array<quint16, colorBins> counts{};
-			for(size_t index = 0; index < frames.size(); ++index)
-			{
-				if(masks[index].constScanLine(y)[x * 4 + 3] != 0)
-					continue;
-				const uchar * row = frames[index].first.constScanLine(y);
-				const int bin =
-					((row[x * 4] >> channelShift) * colorLevels
-						+ (row[x * 4 + 1] >> channelShift))
-						* colorLevels
-					+ (row[x * 4 + 2] >> channelShift);
-				++counts[bin];
-			}
-			const auto modal = std::max_element(counts.begin(), counts.end());
-			if(*modal < minimumMatchingFrames)
-				continue;
-			const int modalBin = static_cast<int>(
-				std::distance(counts.begin(), modal)
-			);
 			std::array<std::vector<uchar>, 3> values;
 			for(size_t index = 0; index < frames.size(); ++index)
 			{
 				if(masks[index].constScanLine(y)[x * 4 + 3] != 0)
 					continue;
 				const uchar * row = frames[index].first.constScanLine(y);
-				const int bin =
-					((row[x * 4] >> channelShift) * colorLevels
-						+ (row[x * 4 + 1] >> channelShift))
-						* colorLevels
-					+ (row[x * 4 + 2] >> channelShift);
-				if(bin != modalBin)
-					continue;
 				for(int channel = 0; channel < 3; ++channel)
 					values[channel].push_back(row[x * 4 + channel]);
 			}
-			if(values[0].empty())
+			if(values[0].size() < minimumMatchingFrames)
 				continue;
 			for(int channel = 0; channel < 3; ++channel)
 			{
@@ -778,7 +821,61 @@ QImage buildModalBackground(
 					output[x * 4 + channel] = channelValues[middle];
 			}
 			output[x * 4 + 3] = 255;
+			backgroundKnown[static_cast<size_t>(y) * width + x] = 1;
 		}
+	}
+
+	static constexpr std::array<int, 4> offsetX = {0, 1, 0, -1};
+	static constexpr std::array<int, 4> offsetY = {-1, 0, 1, 0};
+	std::vector<int> queue;
+	queue.reserve(pixelCount);
+	// Keep only the shared backdrop contour connected to the frame edge.
+	const auto enqueue = [&](int index)
+	{
+		if(backgroundKnown[index] != 1)
+			return;
+		backgroundKnown[index] = 2;
+		queue.push_back(index);
+	};
+	for(int x = 0; x < width; ++x)
+	{
+		enqueue(x);
+		enqueue((height - 1) * width + x);
+	}
+	for(int y = 1; y + 1 < height; ++y)
+	{
+		enqueue(y * width);
+		enqueue(y * width + width - 1);
+	}
+	for(size_t queueIndex = 0; queueIndex < queue.size(); ++queueIndex)
+	{
+		const int index = queue[queueIndex];
+		const int x = index % width;
+		const int y = index / width;
+		for(size_t neighborIndex = 0; neighborIndex < offsetX.size(); ++neighborIndex)
+		{
+			const int neighborX = x + offsetX[neighborIndex];
+			const int neighborY = y + offsetY[neighborIndex];
+			if(neighborX < 0 || neighborY < 0 || neighborX >= width || neighborY >= height)
+				continue;
+			const int neighbor = neighborY * width + neighborX;
+			if(backgroundKnown[neighbor] != 1)
+				continue;
+			backgroundKnown[neighbor] = 2;
+			queue.push_back(neighbor);
+		}
+	}
+	for(size_t index = 0; index < pixelCount; ++index)
+	{
+		if(backgroundKnown[index] == 2)
+			continue;
+		const int x = static_cast<int>(index % width);
+		const int y = static_cast<int>(index / width);
+		uchar * row = result.scanLine(y);
+		row[x * 4] = 0;
+		row[x * 4 + 1] = 0;
+		row[x * 4 + 2] = 0;
+		row[x * 4 + 3] = 0;
 	}
 	return result;
 }
@@ -809,39 +906,81 @@ bool processCreatureSmall(
 	const QJsonObject factions = data.value(QStringLiteral("factions")).toObject();
 	const QString targetFrameKey = QString::number(mapping.target.frameIndex.value_or(0));
 	const QJsonValue factionValue = factions.value(targetFrameKey);
+	QImage highResolutionSource;
+	if(!upscaleImage(sourceImage, context, highResolutionSource, error))
+		return false;
 	QImage factionBackground;
 	if(factionValue.isDouble())
 	{
 		const int faction = factionValue.toInt();
-		std::vector<std::pair<QImage, QImage>> factionFrames;
-		for(const auto & [frame, sourceLayer] : *sourceAnimation)
+		const auto cachedBackground =
+			context.creatureBackgroundCache
+				? context.creatureBackgroundCache->find(faction)
+				: std::map<int, HighResMvp::DecodedImage>::const_iterator{};
+		if(
+			context.creatureBackgroundCache
+			&& cachedBackground != context.creatureBackgroundCache->end()
+		)
 		{
-			if(frame.first != 0)
-				continue;
-			const QJsonValue candidate = factions.value(QString::number(frame.second));
-			if(!candidate.isDouble() || candidate.toInt() != faction)
-				continue;
-			const auto guideLayer = guideAnimation->find(frame);
-			if(guideLayer == guideAnimation->end())
-				continue;
-			factionFrames.emplace_back(
-				toQImage(sourceLayer.image),
-				toQImage(guideLayer->second.image)
-			);
+			factionBackground = toQImage(cachedBackground->second);
 		}
-		factionBackground = buildModalBackground(factionFrames);
+		else
+		{
+			std::vector<std::pair<QImage, QImage>> factionFrames;
+			for(const auto & [frame, sourceLayer] : *sourceAnimation)
+			{
+				if(frame.first != 0)
+					continue;
+				const QJsonValue candidate = factions.value(QString::number(frame.second));
+				if(!candidate.isDouble() || candidate.toInt() != faction)
+					continue;
+				const auto guideLayer = guideAnimation->find(frame);
+				if(guideLayer == guideAnimation->end())
+					continue;
+				QImage highResolutionFrame;
+				if(!upscaleImage(
+					toQImage(sourceLayer.image),
+					context,
+					highResolutionFrame,
+					error
+				))
+					return false;
+				factionFrames.emplace_back(
+					std::move(highResolutionFrame),
+					toQImage(guideLayer->second.image)
+				);
+			}
+			factionBackground = buildModalBackground(factionFrames);
+			if(
+				context.creatureBackgroundCache
+				&& !factionBackground.isNull()
+			)
+			{
+				HighResMvp::DecodedImage cachedImage;
+				std::string cacheError;
+				if(fromQImage(factionBackground, cachedImage, cacheError))
+					context.creatureBackgroundCache->emplace(faction, std::move(cachedImage));
+			}
+		}
 	}
 
 	const auto cutout = InterfaceKeying::buildGuideCutout(
-		sourceImage,
+		highResolutionSource,
 		guideImage,
 		factionBackground
 	);
-	QImage selected = guideImage;
+	QImage selected;
+	QImage guideDetailMask;
+	bool backgroundCutoutApplied = false;
 	if(cutout)
 	{
+		const QImage validationMask = cutout->mask.scaled(
+			sourceImage.size(),
+			Qt::IgnoreAspectRatio,
+			Qt::SmoothTransformation
+		);
 		const int deviation = InterfaceKeying::opaqueBoundaryDeviation(
-			cutout->mask,
+			validationMask,
 			guideImage
 		);
 		const int maximumDeviation = std::max(
@@ -850,7 +989,9 @@ bool processCreatureSmall(
 		);
 		if(deviation <= maximumDeviation)
 		{
+			backgroundCutoutApplied = true;
 			selected = cutout->alignedSource;
+			guideDetailMask = cutout->guideDetailMask;
 			const QImage mask = cutout->mask.convertToFormat(
 				QImage::Format_RGBA8888
 			);
@@ -864,6 +1005,8 @@ bool processCreatureSmall(
 			}
 		}
 	}
+	if(selected.isNull() && !upscaleImage(guideImage, context, selected, error))
+		return false;
 
 	const QImage alphaMask = alphaChannelImage(guideImage);
 	if(alphaMask.isNull())
@@ -871,26 +1014,13 @@ bool processCreatureSmall(
 		error = "Failed to restore the creature-small alpha mask.";
 		return false;
 	}
-	HighResMvp::DecodedImage native;
-	HighResMvp::DecodedImage upscaled;
-	if(!fromQImage(selected, native, error)
-		|| !upscaleX4(native, context, upscaled, error))
-		return false;
-	QImage upscaledImage = toQImage(upscaled).convertToFormat(
-		QImage::Format_RGBA8888
-	);
-	if(upscaledImage.isNull())
-	{
-		error = "Failed to restore the creature-small alpha mask.";
-		return false;
-	}
-	if(!applyAlphaMask(upscaledImage, alphaMask))
+	if(!backgroundCutoutApplied && !capAlphaMask(selected, alphaMask))
 	{
 		error = "Failed to restore the creature-small alpha mask.";
 		return false;
 	}
 	const bool finalized = finalizeAtScale(
-		upscaledImage,
+		selected,
 		guideImage.size(),
 		context,
 		output,
@@ -899,9 +1029,21 @@ bool processCreatureSmall(
 	if(!finalized)
 		return false;
 	QImage finalImage = toQImage(output);
-	if(finalImage.isNull() || !applyAlphaMask(finalImage, alphaMask))
+	if(
+		finalImage.isNull()
+		|| (!backgroundCutoutApplied && !capAlphaMask(finalImage, alphaMask))
+	)
 	{
 		error = "Failed to restore the creature-small output alpha mask.";
+		return false;
+	}
+	if(
+		backgroundCutoutApplied
+		&& !guideDetailMask.isNull()
+		&& !compositeGuideDetails(finalImage, guideImage, guideDetailMask)
+	)
+	{
+		error = "Failed to restore creature-small guide details.";
 		return false;
 	}
 	return fromQImage(finalImage, output, error);

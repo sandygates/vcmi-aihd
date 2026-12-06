@@ -2157,6 +2157,8 @@ GenerationRunSummary runGenerationJob(
 	};
 	std::map<std::string, MappingAnimationOutput> mappingAnimations;
 	std::map<std::string, SpecializedAnimation> specializedAnimations;
+	auto creatureBackgroundCache =
+		std::make_shared<std::map<int, HighResMvp::DecodedImage>>();
 	const std::filesystem::path noStageDirectory;
 	const HighResMvp::ZipArchiveEntries noArchiveEntries;
 
@@ -2501,6 +2503,7 @@ GenerationRunSummary runGenerationJob(
 							mapping.metadataJson,
 							upscaleSpecialized,
 							loadSpecializedAnimation,
+							creatureBackgroundCache,
 						},
 						mappedImage,
 						error

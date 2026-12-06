@@ -350,6 +350,7 @@ std::optional<InterfaceKeying::GuideCutout> InterfaceKeying::buildGuideCutout(
 	int refinedOffsetX = 0;
 	int refinedOffsetY = 0;
 	QImage alignedSource = source;
+	QImage guideDetailMask;
 	bool usedUnifiedMask = false;
 	const QImage unifiedMask = unifiedForegroundMask(source, mask, factionBackground);
 	if(!unifiedMask.isNull())
@@ -358,6 +359,12 @@ std::optional<InterfaceKeying::GuideCutout> InterfaceKeying::buildGuideCutout(
 		removeSmallMaskComponents(mask);
 		fillEnclosedMaskHoles(mask);
 		mask = smoothMainSilhouette(mask, alignedSource);
+		mask = restoreBorderConnectedGuideDetails(
+			mask,
+			guideMask,
+			&guideDetailMask
+		);
+		mask = restoreNarrowBoundaryDetails(mask, guideMask);
 		if(mask.isNull())
 			return std::nullopt;
 		refinedBySource = true;
@@ -408,6 +415,7 @@ std::optional<InterfaceKeying::GuideCutout> InterfaceKeying::buildGuideCutout(
 	return GuideCutout{
 		alignedSource,
 		mask,
+		std::move(guideDetailMask),
 		refinedOffsetX,
 		refinedOffsetY,
 		refinedScale,

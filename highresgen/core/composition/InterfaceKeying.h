@@ -21,6 +21,7 @@ struct GuideCutout
 {
 	QImage alignedSource;
 	QImage mask;
+	QImage guideDetailMask;
 	int offsetX = 0;
 	int offsetY = 0;
 	double scale = 1.0;

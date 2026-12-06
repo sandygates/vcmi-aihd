@@ -165,6 +165,11 @@ std::vector<float> smoothGuideCoverage(std::vector<float> coverage, int width, i
 std::vector<float> smoothOpaqueCoverage(std::vector<float> coverage, int width, int height);
 QImage smoothMainSilhouette(const QImage & maskImage, const QImage & sourceImage);
 QImage restoreNarrowBoundaryDetails(const QImage & smoothedMaskImage, const QImage & detailMaskImage);
+QImage restoreBorderConnectedGuideDetails(
+	const QImage & smoothedMaskImage,
+	const QImage & detailMaskImage,
+	QImage * restoredDetailMask = nullptr
+);
 std::vector<BoundaryPoint> boundaryPoints(const std::vector<uchar> & foreground, int width, int height);
 std::vector<uchar> alignmentForeground(const std::vector<uchar> & foreground, int width, int height);
 std::vector<float> transformedGuideCoverage(
