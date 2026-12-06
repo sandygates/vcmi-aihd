@@ -772,13 +772,18 @@ QImage restoreBorderConnectedGuideDetails(
 	detailResult.fill(Qt::transparent);
 
 	std::vector<uchar> foreground(pixelCount);
+	std::vector<uchar> componentForeground(pixelCount);
 	std::vector<uchar> visited(pixelCount);
 	for(int y = 0; y < height; ++y)
 	{
 		const uchar * row = detailMask.constScanLine(y);
 		for(int x = 0; x < width; ++x)
-			foreground[static_cast<size_t>(y) * width + x] =
-				row[x * 4 + 3] >= silhouetteAlphaThreshold;
+		{
+			const size_t index = static_cast<size_t>(y) * width + x;
+			foreground[index] = row[x * 4 + 3] >= silhouetteAlphaThreshold;
+			componentForeground[index] =
+				row[x * 4 + 3] >= guideDetailComponentAlpha;
+		}
 	}
 
 	static constexpr std::array<int, 8> offsetX = {-1, 0, 1, -1, 1, -1, 0, 1};
@@ -790,7 +795,7 @@ QImage restoreBorderConnectedGuideDetails(
 		for(int startX = 0; startX < width; ++startX)
 		{
 			const int start = startY * width + startX;
-			if(!foreground[start] || visited[start])
+			if(!componentForeground[start] || visited[start])
 				continue;
 
 			component.clear();
@@ -798,6 +803,7 @@ QImage restoreBorderConnectedGuideDetails(
 			stack.push_back(start);
 			visited[start] = 1;
 			bool touchesBorder = false;
+			size_t mainSilhouetteOverlap = 0;
 			while(!stack.empty())
 			{
 				const int index = stack.back();
@@ -811,6 +817,9 @@ QImage restoreBorderConnectedGuideDetails(
 					|| y == 0
 					|| x + 1 == width
 					|| y + 1 == height;
+				const uchar * mainRow = smoothedMask.constScanLine(y);
+				mainSilhouetteOverlap +=
+					mainRow[x * 4 + 3] >= silhouetteAlphaThreshold;
 				for(size_t neighborIndex = 0; neighborIndex < offsetX.size(); ++neighborIndex)
 				{
 					const int neighborX = x + offsetX[neighborIndex];
@@ -823,29 +832,48 @@ QImage restoreBorderConnectedGuideDetails(
 					)
 						continue;
 					const int neighbor = neighborY * width + neighborX;
-					if(!foreground[neighbor] || visited[neighbor])
+					if(!componentForeground[neighbor] || visited[neighbor])
 						continue;
 					visited[neighbor] = 1;
 					stack.push_back(neighbor);
 				}
 			}
-			if(!touchesBorder)
+			if(
+				!touchesBorder
+				|| mainSilhouetteOverlap * 100
+					> component.size() * maximumGuideDetailMainOverlapPercent
+			)
 				continue;
 			for(int index : component)
 			{
 				const int x = index % width;
 				const int y = index / width;
-				uchar * row = result.scanLine(y);
-				const uchar * detailRow = detailMask.constScanLine(y);
-				const int detailAlpha = detailRow[x * 4 + 3];
-				if(detailAlpha <= row[x * 4 + 3])
-					continue;
-				row[x * 4 + 3] = detailAlpha;
-				uchar * detailResultRow = detailResult.scanLine(y);
-				detailResultRow[x * 4 + 0] = 255;
-				detailResultRow[x * 4 + 1] = 255;
-				detailResultRow[x * 4 + 2] = 255;
-				detailResultRow[x * 4 + 3] = detailAlpha;
+				for(int offsetY = -1; offsetY <= 1; ++offsetY)
+				{
+					const int sampleY = y + offsetY;
+					if(sampleY < 0 || sampleY >= height)
+						continue;
+					for(int offsetX = -1; offsetX <= 1; ++offsetX)
+					{
+						const int sampleX = x + offsetX;
+						if(sampleX < 0 || sampleX >= width)
+							continue;
+						const int sampleIndex = sampleY * width + sampleX;
+						if(!foreground[sampleIndex])
+							continue;
+						uchar * row = result.scanLine(sampleY);
+						const uchar * detailRow = detailMask.constScanLine(sampleY);
+						const int detailAlpha = detailRow[sampleX * 4 + 3];
+						if(detailAlpha <= row[sampleX * 4 + 3])
+							continue;
+						row[sampleX * 4 + 3] = detailAlpha;
+						uchar * detailResultRow = detailResult.scanLine(sampleY);
+						detailResultRow[sampleX * 4 + 0] = 255;
+						detailResultRow[sampleX * 4 + 1] = 255;
+						detailResultRow[sampleX * 4 + 2] = 255;
+						detailResultRow[sampleX * 4 + 3] = detailAlpha;
+					}
+				}
 			}
 		}
 	}
