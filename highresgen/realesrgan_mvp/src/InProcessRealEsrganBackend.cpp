@@ -58,7 +58,7 @@ public:
 
 		QString loadError;
 		{
-			std::lock_guard lock(loadMutex);
+			std::lock_guard lock(upscaleMutex);
 			if(!upscaler.isReady()
 				&& !upscaler.load(
 					QString::fromStdWString(modelDirectory.wstring()),
@@ -70,55 +70,55 @@ public:
 				error = loadError.toStdString();
 				return HighResMvp::RealEsrganBackendStatus::FAILED;
 			}
-		}
 
-		QImage sourceImage(
-			const_cast<unsigned char *>(source.pixels.data()),
-			static_cast<int>(source.width),
-			static_cast<int>(source.height),
-			static_cast<int>(source.width * 4),
-			QImage::Format_RGBA8888
-		);
-		sourceImage = sourceImage.copy();
-		QString upscaleError;
-		QImage result = upscaler.upscale(
-			sourceImage,
-			upscaleError,
-			[&cancellation]()
-			{
-				return cancellation.isCancelled();
-			}
-		);
-		if(result.isNull())
-		{
-			error = upscaleError.toStdString();
-			return cancellation.isCancelled()
-				? HighResMvp::RealEsrganBackendStatus::CANCELLED
-				: HighResMvp::RealEsrganBackendStatus::FAILED;
-		}
-
-		result = result.convertToFormat(QImage::Format_RGBA8888);
-		if(result.isNull())
-		{
-			error = "Failed to convert the Real-ESRGAN result to RGBA.";
-			return HighResMvp::RealEsrganBackendStatus::FAILED;
-		}
-
-		output.width = static_cast<uint32_t>(result.width());
-		output.height = static_cast<uint32_t>(result.height());
-		output.quantizationBits = 8;
-		output.pixels.resize(
-			static_cast<size_t>(output.width) * output.height * 4
-		);
-		for(uint32_t y = 0; y < output.height; ++y)
-		{
-			std::copy_n(
-				result.constScanLine(static_cast<int>(y)),
-				static_cast<size_t>(output.width) * 4,
-				output.pixels.data() + static_cast<size_t>(y) * output.width * 4
+			QImage sourceImage(
+				const_cast<unsigned char *>(source.pixels.data()),
+				static_cast<int>(source.width),
+				static_cast<int>(source.height),
+				static_cast<int>(source.width * 4),
+				QImage::Format_RGBA8888
 			);
+			sourceImage = sourceImage.copy();
+			QString upscaleError;
+			QImage result = upscaler.upscale(
+				sourceImage,
+				upscaleError,
+				[&cancellation]()
+				{
+					return cancellation.isCancelled();
+				}
+			);
+			if(result.isNull())
+			{
+				error = upscaleError.toStdString();
+				return cancellation.isCancelled()
+					? HighResMvp::RealEsrganBackendStatus::CANCELLED
+					: HighResMvp::RealEsrganBackendStatus::FAILED;
+			}
+
+			result = result.convertToFormat(QImage::Format_RGBA8888);
+			if(result.isNull())
+			{
+				error = "Failed to convert the Real-ESRGAN result to RGBA.";
+				return HighResMvp::RealEsrganBackendStatus::FAILED;
+			}
+
+			output.width = static_cast<uint32_t>(result.width());
+			output.height = static_cast<uint32_t>(result.height());
+			output.quantizationBits = 8;
+			output.pixels.resize(
+				static_cast<size_t>(output.width) * output.height * 4
+			);
+			for(uint32_t y = 0; y < output.height; ++y)
+			{
+				std::copy_n(
+					result.constScanLine(static_cast<int>(y)),
+					static_cast<size_t>(output.width) * 4,
+					output.pixels.data() + static_cast<size_t>(y) * output.width * 4
+				);
+			}
+			return HighResMvp::RealEsrganBackendStatus::COMPLETED;
 		}
-		return HighResMvp::RealEsrganBackendStatus::COMPLETED;
 	}
 
 private:
@@ -126,7 +126,7 @@ private:
 	std::wstring model;
 	int gpu = -1;
 	RealESRGANUpscaler upscaler;
-	std::mutex loadMutex;
+	std::mutex upscaleMutex;
 };
 }
 

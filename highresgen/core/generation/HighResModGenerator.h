@@ -123,6 +123,13 @@ public:
 		const std::vector<int> & scales,
 		const QString & outputModPath = {}
 	);
+	static bool isResourceGeneratedInSubmod(
+		const ResourcePath & resource,
+		EAlgorithm algorithm,
+		const std::vector<int> & scales,
+		const QString & outputModPath,
+		const QString & outputDirectory
+	);
 	static bool removeGeneratedResource(
 		const ResourcePath & resource,
 		EAlgorithm algorithm,

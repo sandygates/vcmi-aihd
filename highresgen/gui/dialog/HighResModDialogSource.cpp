@@ -16,6 +16,8 @@
 
 #include "../../../lib/GameLibrary.h"
 #include "../../../lib/VCMIDirs.h"
+#include "../../../lib/filesystem/CArchiveLoader.h"
+#include "../../../lib/filesystem/CZipLoader.h"
 #include "../../../lib/filesystem/Filesystem.h"
 #include "../../../lib/json/JsonNode.h"
 #include "../../../lib/modding/CModHandler.h"
@@ -132,6 +134,41 @@ QString sourceOutputDirectory(
 	}
 	return directories.join(QLatin1Char('/'));
 }
+
+HighResGeneration::ResourceSourceLocation sourceLocation(
+	const ISimpleResourceLoader & loader,
+	const ResourcePath & resource,
+	const QString & outputDirectory
+)
+{
+	const auto absolutePath = [](const boost::filesystem::path & path)
+	{
+		return QFileInfo(pathToQString(path)).absoluteFilePath();
+	};
+
+	if(const auto * archive = dynamic_cast<const CArchiveLoader *>(&loader))
+	{
+		const auto entry = archive->getEntries().find(resource);
+		return {
+			absolutePath(archive->getArchivePath()),
+			entry == archive->getEntries().end()
+				? QString::fromStdString(resource.getOriginalName())
+				: QString::fromStdString(entry->second.name),
+			outputDirectory,
+		};
+	}
+	if(const auto * zip = dynamic_cast<const CZipLoader *>(&loader))
+	{
+		return {
+			absolutePath(zip->getArchivePath()),
+			QString::fromStdString(zip->getEntryName(resource)),
+			outputDirectory,
+		};
+	}
+	if(const auto path = loader.getResourceName(resource))
+		return {absolutePath(*path), {}, outputDirectory};
+	return {};
+}
 }
 
 
@@ -246,11 +283,16 @@ void HighResModDialog::sourceModChanged(int index)
 	std::vector<SourceModGroup> groups;
 	std::map<ResourcePath, QString> resourceGroups;
 	std::map<ResourcePath, QString> resourceOutputDirectories;
+	std::map<
+		ResourcePath,
+		std::vector<HighResGeneration::ResourceSourceLocation>
+	> resourceSources;
 	QString error;
 	if(!activateSelectedSource(
 		   groups,
 		   resourceGroups,
 		   resourceOutputDirectories,
+		   resourceSources,
 		   error
 	   ))
 	{
@@ -267,6 +309,7 @@ void HighResModDialog::sourceModChanged(int index)
 	sourceModGroups = std::move(groups);
 	resourceModel->resourceSourceGroups = std::move(resourceGroups);
 	resourceModel->resourceOutputDirectories = std::move(resourceOutputDirectories);
+	resourceModel->resourceSources = std::move(resourceSources);
 	if(!isDataSourceSelected())
 	{
 		QString cleanupError;
@@ -296,12 +339,14 @@ bool HighResModDialog::activateSelectedSource(
 	std::vector<SourceModGroup> & groups,
 	std::map<ResourcePath, QString> & resourceGroups,
 	std::map<ResourcePath, QString> & resourceOutputDirectories,
+	std::map<ResourcePath, std::vector<HighResGeneration::ResourceSourceLocation>> & resourceSources,
 	QString & error
 )
 {
 	groups.clear();
 	resourceGroups.clear();
 	resourceOutputDirectories.clear();
+	resourceSources.clear();
 	const QString modId = selectedSourceModId();
 	if(modId.isEmpty())
 	{
@@ -383,6 +428,20 @@ bool HighResModDialog::activateSelectedSource(
 			{
 				resourceGroups[resource] = groupName;
 				resourceOutputDirectories[resource] = outputDirectory;
+
+				const auto providers = mounted.back()->getResourcesWithName(resource);
+				for(auto provider = providers.rbegin(); provider != providers.rend(); ++provider)
+				{
+					const HighResGeneration::ResourceSourceLocation location = sourceLocation(
+						**provider,
+						resource,
+						outputDirectory
+					);
+					if(location.path.isEmpty())
+						continue;
+					resourceSources[resource].push_back(location);
+					break;
+				}
 			}
 		}
 		catch(const std::exception & exception)
@@ -425,6 +484,7 @@ void HighResModDialog::clearResourceSourceState()
 	resourceModel->resourceAlgorithms.clear();
 	resourceModel->resourceSourceGroups.clear();
 	resourceModel->resourceOutputDirectories.clear();
+	resourceModel->resourceSources.clear();
 	resourceModel->selectedResourceKeys.clear();
 	resourceModel->generatedResourceKeys.clear();
 	resourceModel->generationExcludedResourceKeys.clear();

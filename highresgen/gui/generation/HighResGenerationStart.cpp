@@ -261,6 +261,7 @@ void HighResModDialog::startGeneration()
 	options.algorithm = algorithm;
 	options.backendPath = generationController->state.realEsrganModelDirectory;
 	options.selectedResources = resources;
+	options.resourceSources = resourceModel->resourceSources;
 	options.resourceCategoryPaths = resourceModel->selectedResourceCategoryPaths();
 	options.resourceOutputModDirectories =
 		resourceModel->selectedResourceOutputDirectories();

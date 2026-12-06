@@ -411,6 +411,26 @@ ResourcePath resourcePathFromQString(const QString & value)
 	return ResourcePath(value.toStdString());
 }
 
+QStringList generatedAnimationBases(const ResourcePath & resource)
+{
+	QString fullName = QString::fromStdString(resource.getName());
+	if(fullName.startsWith(QStringLiteral("SPRITES/"), Qt::CaseInsensitive))
+		fullName = fullName.mid(8);
+	if(fullName.endsWith(QStringLiteral(".DEF"), Qt::CaseInsensitive))
+		fullName.chop(4);
+
+	QStringList result{fullName};
+	QString shortName = QString::fromStdString(
+		AnimationPath::fromResource(resource).getName()
+	);
+	const int separator = shortName.lastIndexOf(QLatin1Char('/'));
+	if(separator >= 0)
+		shortName = shortName.mid(separator + 1);
+	if(shortName != fullName)
+		result.push_back(shortName);
+	return result;
+}
+
 QStringList generatedArchivePaths(const QDir & modRoot)
 {
 	QStringList paths;
@@ -750,22 +770,29 @@ HighResModGenerator::generatedResourceInfo(
 	}
 	else if(resource.getType() == EResType::ANIMATION)
 	{
-		const AnimationPath animation = AnimationPath::fromResource(resource);
-		const QString baseName = animationBaseName(animation);
+		const QStringList baseNames = generatedAnimationBases(resource);
 		for(int scale : scales)
 		{
-			const QString layoutPath = contentRoot.filePath(QStringLiteral("SPRITES%1X/%2.JSON").arg(scale).arg(baseName));
-			const QFileInfo layout(layoutPath);
-			if(generatedFileIsComplete(layout, generationStart))
+			for(const QString & baseName : baseNames)
 			{
-				++result.completedScales;
-				result.outputDirectory = contentRoot.filePath(QStringLiteral("SPRITES%1X/%2").arg(scale).arg(baseName));
-				const QFileInfoList files = QDir(result.outputDirectory).entryInfoList({"*.PNG"}, QDir::Files, QDir::Name);
-				if(!files.empty())
+				const QString layoutPath = contentRoot.filePath(
+					QStringLiteral("SPRITES%1X/%2.JSON").arg(scale).arg(baseName)
+				);
+				const QFileInfo layout(layoutPath);
+				if(generatedFileIsComplete(layout, generationStart))
+				{
+					result.outputDirectory = contentRoot.filePath(
+						QStringLiteral("SPRITES%1X/%2").arg(scale).arg(baseName)
+					);
+					const QFileInfoList files = QDir(result.outputDirectory)
+						.entryInfoList({"*.PNG"}, QDir::Files, QDir::Name);
+					if(files.empty())
+						continue;
+					++result.completedScales;
 					result.previewPath = files.front().absoluteFilePath();
-			}
-			else
-			{
+					break;
+				}
+
 				const QString archiveLayoutPath =
 					QStringLiteral("SPRITES%1X/%2.JSON").arg(scale).arg(baseName);
 				const auto archivedLayout = archiveIndex->resources.find(
@@ -786,6 +813,7 @@ HighResModGenerator::generatedResourceInfo(
 				++result.completedScales;
 				result.outputDirectory = QFileInfo(files.front()).absolutePath();
 				result.previewPath = files.front();
+				break;
 			}
 		}
 	}
@@ -849,20 +877,64 @@ bool HighResModGenerator::isResourceGenerated(
 
 	if(resource.getType() == EResType::ANIMATION)
 	{
-		const QString baseName = animationBaseName(AnimationPath::fromResource(resource));
+		const QStringList baseNames = generatedAnimationBases(resource);
 		return std::all_of(
 			scales.begin(),
 			scales.end(),
-			[&baseName, &contentRoot, &fileComplete, &archiveComplete](int scale)
+			[
+				&baseNames,
+				&contentRoot,
+				&fileComplete,
+				&archiveComplete
+			](int scale)
 			{
-				const QString relativePath =
-					QStringLiteral("SPRITES%1X/%2.JSON").arg(scale).arg(baseName);
-				return fileComplete(contentRoot.filePath(relativePath))
-					|| archiveComplete(relativePath);
+				return std::any_of(
+					baseNames.begin(),
+					baseNames.end(),
+					[
+						scale,
+						&contentRoot,
+						&fileComplete,
+						&archiveComplete
+					](const QString & baseName)
+					{
+						const QString relativePath =
+							QStringLiteral("SPRITES%1X/%2.JSON")
+								.arg(scale)
+								.arg(baseName);
+						return fileComplete(contentRoot.filePath(relativePath))
+							|| archiveComplete(relativePath);
+					}
+				);
 			}
 		);
 	}
 	return false;
+}
+
+bool HighResModGenerator::isResourceGeneratedInSubmod(
+	const ResourcePath & resource,
+	EAlgorithm algorithm,
+	const std::vector<int> & scales,
+	const QString & outputModPath,
+	const QString & outputDirectory
+)
+{
+	if(scales.empty())
+		return false;
+	if(outputDirectory.isEmpty())
+		return isResourceGenerated(resource, algorithm, scales, outputModPath);
+
+	const QDir modRoot(
+		outputModPath.isEmpty() ? generatedModPath(algorithm) : QDir(outputModPath)
+	);
+	const QDir submodRoot(modRoot.filePath(outputDirectory));
+	return isResourceGenerated(
+		resource,
+		algorithm,
+		scales,
+		submodRoot.absolutePath()
+	);
 }
 
 bool HighResModGenerator::removeGeneratedResource(

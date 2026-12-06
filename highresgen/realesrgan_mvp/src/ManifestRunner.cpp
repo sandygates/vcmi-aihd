@@ -32,8 +32,11 @@
 #include <cctype>
 #include <chrono>
 #include <cwctype>
+#include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <future>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -43,6 +46,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace
@@ -1599,6 +1603,8 @@ GenerationRunSummary runGenerationJob(
 	size_t generated = 0;
 	size_t skipped = 0;
 	size_t failed = 0;
+	std::mutex counterMutex;
+	std::mutex pipelineConfigMutex;
 	size_t jobIndex = 0;
 	std::set<std::string> seenSources;
 	std::set<std::string> outputKeys;
@@ -1714,7 +1720,9 @@ GenerationRunSummary runGenerationJob(
 		&context,
 		&events,
 		&generated,
-		&failed
+		&failed,
+		&counterMutex,
+		&pipelineConfigMutex
 	](
 		const std::filesystem::path & source,
 		std::shared_ptr<const DecodedImage> sourceImage,
@@ -1734,13 +1742,17 @@ GenerationRunSummary runGenerationJob(
 		const int64_t sourceBytes = sourceImage
 			? static_cast<int64_t>(sourceImage->pixels.size())
 			: fileBytes(source);
-		currentConfig->inputPath = sourceImage ? std::filesystem::path{} : source;
-		currentConfig->inputImage = std::move(sourceImage);
-		currentConfig->outputPath = output;
-		currentConfig->scale = scale;
-		currentConfig->quantizationBits = bits;
-
-		Result<PipelineRecipe> built = registry.build(plan);
+		Result<PipelineRecipe> built;
+		{
+			std::lock_guard lock(pipelineConfigMutex);
+			currentConfig->inputPath =
+				sourceImage ? std::filesystem::path{} : source;
+			currentConfig->inputImage = std::move(sourceImage);
+			currentConfig->outputPath = output;
+			currentConfig->scale = scale;
+			currentConfig->quantizationBits = bits;
+			built = registry.build(plan);
+		}
 		if(!built)
 		{
 			events.report(GenerationEvent{
@@ -1749,7 +1761,10 @@ GenerationRunSummary runGenerationJob(
 				requestId,
 				built.error().message,
 			});
-			++failed;
+			{
+				std::lock_guard lock(counterMutex);
+				++failed;
+			}
 			return false;
 		}
 
@@ -1764,7 +1779,10 @@ GenerationRunSummary runGenerationJob(
 		);
 		if(report.failures.empty() && report.committed.size() == 1)
 		{
-			++generated;
+			{
+				std::lock_guard lock(counterMutex);
+				++generated;
+			}
 			const int64_t durationMs =
 				std::chrono::duration_cast<std::chrono::milliseconds>(
 					std::chrono::steady_clock::now() - assetStarted
@@ -1814,7 +1832,10 @@ GenerationRunSummary runGenerationJob(
 			events.report(event);
 			return true;
 		}
-		++failed;
+		{
+			std::lock_guard lock(counterMutex);
+			++failed;
+		}
 		for(const StageError & failure : report.failures)
 		{
 			events.report(GenerationEvent{
@@ -1869,6 +1890,102 @@ GenerationRunSummary runGenerationJob(
 			remainingMs,
 		});
 	};
+
+	class AssetTaskQueue
+	{
+	public:
+		AssetTaskQueue(
+			size_t maxPending,
+			GenerationEventSink & events,
+			size_t & failed,
+			std::mutex & counterMutex
+		)
+			: maxPending(std::max<size_t>(1, maxPending))
+			, events(events)
+			, failed(failed)
+			, counterMutex(counterMutex)
+		{}
+
+		~AssetTaskQueue()
+		{
+			drain();
+		}
+
+		void enqueue(
+			std::string assetId,
+			std::function<bool()> task,
+			std::function<void(bool)> completed
+		)
+		{
+			while(pending.size() >= maxPending)
+				waitOne();
+			pending.push_back(Pending{
+				std::async(std::launch::async, std::move(task)),
+				std::move(completed),
+				std::move(assetId),
+			});
+		}
+
+		void drain()
+		{
+			while(!pending.empty())
+				waitOne();
+		}
+
+	private:
+		struct Pending
+		{
+			std::future<bool> future;
+			std::function<void(bool)> completed;
+			std::string assetId;
+		};
+
+		void waitOne()
+		{
+			if(pending.empty())
+				return;
+			Pending current = std::move(pending.front());
+			pending.pop_front();
+			bool result = false;
+			try
+			{
+				result = current.future.get();
+			}
+			catch(const std::exception & exception)
+			{
+				events.report(GenerationEvent{
+					GenerationEventKind::ERROR_MESSAGE,
+					"Scheduler",
+					current.assetId,
+					exception.what(),
+				});
+				std::lock_guard lock(counterMutex);
+				++failed;
+				result = false;
+			}
+			catch(...)
+			{
+				events.report(GenerationEvent{
+					GenerationEventKind::ERROR_MESSAGE,
+					"Scheduler",
+					current.assetId,
+					"Unknown exception while running an asset task.",
+				});
+				std::lock_guard lock(counterMutex);
+				++failed;
+				result = false;
+			}
+			if(current.completed)
+				current.completed(result);
+		}
+
+		size_t maxPending;
+		std::deque<Pending> pending;
+		GenerationEventSink & events;
+		size_t & failed;
+		std::mutex & counterMutex;
+	};
+	AssetTaskQueue assetTasks(2, events, failed, counterMutex);
 
 	std::map<
 		std::pair<std::string, std::string>,
@@ -2708,30 +2825,66 @@ GenerationRunSummary runGenerationJob(
 						reportCompletedUnit(asset.runtimeId, scale);
 						continue;
 					}
-					const bool generatedOutput = runAsset(
-						{},
-						sourceImage,
-						output,
-						scale,
-						quantizationBits(manifest, sourceInfo.quantizationBits),
-						asset.runtimeId + " x" + std::to_string(scale),
-						relativeOutput.generic_string(),
-						asset.category->id,
-						asset.definition->source.originPath,
-						asset.definition->source.originEntry,
-						"image",
-						categoryPlan
+					const std::string assetId =
+						asset.runtimeId + " x" + std::to_string(scale);
+					const std::string resourcePath =
+						relativeOutput.generic_string();
+					const std::string categoryId = asset.category->id;
+					const std::string originPath =
+						asset.definition->source.originPath;
+					const std::string originEntry =
+						asset.definition->source.originEntry;
+					assetTasks.enqueue(
+						assetId,
+						[
+							&runAsset,
+							sourceImage,
+							output,
+							scale,
+							bits = quantizationBits(
+								manifest,
+								sourceInfo.quantizationBits
+							),
+							assetId,
+							resourcePath,
+							categoryId,
+							originPath,
+							originEntry,
+							plan = categoryPlan
+						]()
+						{
+							return runAsset(
+								{},
+								sourceImage,
+								output,
+								scale,
+								bits,
+								assetId,
+								resourcePath,
+								categoryId,
+								originPath,
+								originEntry,
+								"image",
+								plan
+							);
+						},
+						[
+							&reportCompletedUnit,
+							&categoryDirty,
+							&cancellation,
+							&manifest,
+							assetId = asset.runtimeId,
+							categoryId,
+							scale
+						](bool generatedOutput)
+						{
+							reportCompletedUnit(assetId, scale);
+							if(generatedOutput)
+								categoryDirty[categoryId] = true;
+							else if(!manifest.execution.continueOnError)
+								cancellation.cancel();
+						}
 					);
-					if(cancellation.isCancelled())
-						break;
-					reportCompletedUnit(asset.runtimeId, scale);
-					if(generatedOutput)
-						categoryDirty[category.id] = true;
-					if(!generatedOutput)
-					{
-						if(!manifest.execution.continueOnError)
-							break;
-					}
 				}
 			}
 			else
@@ -2846,33 +2999,69 @@ GenerationRunSummary runGenerationJob(
 									frameImage->height
 								))
 							{
-								const bool generatedFrame = runAsset(
-									{},
-									frameImage,
-									frameOutput,
-									scale,
-									quantizationBits(manifest, 5),
+								const std::string assetId =
 									asset.runtimeId
-										+ " group " + std::to_string(groupIndex)
-										+ " frame " + std::to_string(frameIndex)
-										+ " x" + std::to_string(scale),
+									+ " group " + std::to_string(groupIndex)
+									+ " frame " + std::to_string(frameIndex)
+									+ " x" + std::to_string(scale);
+								const std::string resourcePath =
 									asset.definition->output.empty()
 										? asset.resourcePath.generic_string()
-										: asset.definition->output,
-									asset.category->id,
-									asset.definition->source.originPath,
-									asset.definition->source.originEntry,
-									"animation_frame",
-									categoryPlan
+										: asset.definition->output;
+								const std::string categoryId =
+									asset.category->id;
+								const std::string originPath =
+									asset.definition->source.originPath;
+								const std::string originEntry =
+									asset.definition->source.originEntry;
+								assetTasks.enqueue(
+									assetId,
+									[
+										&runAsset,
+										frameImage,
+										frameOutput,
+										scale,
+										bits = quantizationBits(manifest, 5),
+										assetId,
+										resourcePath,
+										categoryId,
+										originPath,
+										originEntry,
+										plan = categoryPlan
+									]()
+									{
+										return runAsset(
+											{},
+											frameImage,
+											frameOutput,
+											scale,
+											bits,
+											assetId,
+											resourcePath,
+											categoryId,
+											originPath,
+											originEntry,
+											"animation_frame",
+											plan
+										);
+									},
+									[
+										&animationChanged,
+										&animationFailed,
+										&cancellation,
+										&manifest
+									](bool generatedFrame)
+									{
+										if(generatedFrame)
+											animationChanged = true;
+										else
+										{
+											animationFailed = true;
+											if(!manifest.execution.continueOnError)
+												cancellation.cancel();
+										}
+									}
 								);
-								if(generatedFrame)
-									animationChanged = true;
-								if(!generatedFrame)
-								{
-									animationFailed = true;
-									if(!manifest.execution.continueOnError)
-										break;
-								}
 							}
 							else
 							{
@@ -2909,6 +3098,7 @@ GenerationRunSummary runGenerationJob(
 						if(animationFailed)
 							break;
 					}
+					assetTasks.drain();
 					if(!animationFailed && manifest.generation.animations.writeLayouts)
 					{
 						if(overrides.force
@@ -2942,6 +3132,7 @@ GenerationRunSummary runGenerationJob(
 			}
 		}
 
+		assetTasks.drain();
 		if(failed > categoryFailureBaseline)
 			failedCategories.insert(category.id);
 

@@ -210,7 +210,7 @@ public:
 		);
 		appendLog("  SETTINGS scales=" + scales);
 		appendLog(
-			"  PIPELINE-MODEL scheduler=asset-barrier postprocess_threads="
+			"  PIPELINE-MODEL scheduler=asset-overlap postprocess_threads="
 			+ std::to_string(std::clamp(
 				std::thread::hardware_concurrency(),
 				1u,
@@ -229,6 +229,7 @@ public:
 
 	void report(const HighResMvp::GenerationEvent & event) override
 	{
+		std::lock_guard lock(eventMutex);
 		std::string error;
 		if(!HighResMvp::writeControlMessage(
 			pipe,
@@ -242,6 +243,7 @@ public:
 
 	void finish(const HighResMvp::GenerationRunSummary & summary)
 	{
+		std::lock_guard lock(eventMutex);
 		if(finished)
 			return;
 		finished = true;
@@ -724,20 +726,26 @@ private:
 				? 100.0 * static_cast<double>(cpuBusyUs)
 					/ static_cast<double>(wallUs)
 				: 0.0;
-			const double gpuIdleEstimate = std::clamp(
+			const double gpuNonUpscaleWall = std::clamp(
 				100.0 - upscaleWallPercent,
 				0.0,
 				100.0
 			);
+			const double gpuIdleEstimate = gpu.utilizationSamples > 0
+				? 100.0 * static_cast<double>(gpu.idleSamples)
+					/ static_cast<double>(gpu.utilizationSamples)
+				: gpuNonUpscaleWall;
 			std::ostringstream summary;
 			summary
 				<< "PERF bottleneck=" << stageNames[bottleneck]
-				<< " scheduler=asset-barrier"
+				<< " scheduler=asset-overlap"
 				<< " wall_ms=" << wallUs / 1000
 				<< " gpu_upscale_wall=" << std::fixed << std::setprecision(1)
 				<< upscaleWallPercent << '%'
 				<< " gpu_idle_estimate=" << gpuIdleEstimate << '%'
+				<< " gpu_non_upscale_wall=" << gpuNonUpscaleWall << '%'
 				<< " cpu_stage_wall=" << cpuWallPercent << '%'
+				<< " asset_workers=2"
 				<< " postprocess_threads=" << std::clamp(
 					std::thread::hardware_concurrency(),
 					1u,
@@ -806,6 +814,7 @@ private:
 	std::filesystem::path outputDirectory;
 	std::chrono::steady_clock::time_point started;
 	std::mutex mutex;
+	std::mutex eventMutex;
 	size_t csvRowNumber = 0;
 	size_t lastLoggedCompleted = 0;
 	size_t pipelineTaskCount = 0;

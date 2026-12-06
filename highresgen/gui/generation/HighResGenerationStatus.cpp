@@ -29,14 +29,58 @@ quint8 HighResModDialog::generatedScaleMaskForResource(const ResourcePath & reso
 	quint8 mask = 0;
 	const auto algorithm = resourceModel->algorithmForResource(resource);
 	const QString outputModPath = generatedModPathForSelection(algorithm);
+	const auto sourceLocations = resourceModel->resourceSources.find(resource);
+	const bool mirroredSourceMod =
+		sourceLocations != resourceModel->resourceSources.end()
+		&& !sourceLocations->second.empty();
+	const std::vector<int> requestedScales = selectedScales();
 	for(int scale : HighResModGenerator::supportedScales)
 	{
-		if(HighResModGenerator::isResourceGenerated(
-			   resource,
-			   algorithm,
-			   {scale},
-			   outputModPath
-		   ))
+		bool generated = true;
+		if(mirroredSourceMod)
+		{
+			for(const auto & location : sourceLocations->second)
+			{
+				generated = generated
+					&& HighResModGenerator::isResourceGeneratedInSubmod(
+						resource,
+						algorithm,
+						{scale},
+						outputModPath,
+						location.outputDirectory
+					);
+				if(!generated)
+				{
+					static std::atomic_int loggedMissing{0};
+					if(std::find(
+						   requestedScales.begin(),
+						   requestedScales.end(),
+						   scale
+					   ) != requestedScales.end()
+						&& loggedMissing.fetch_add(1) < 12)
+					{
+						logGlobal->info(
+							"HD resource status: missing resource=%s output=%s submod=%s scale=x%d",
+							resource.getName(),
+							outputModPath.toStdString(),
+							location.outputDirectory.toStdString(),
+							scale
+						);
+					}
+					break;
+				}
+			}
+		}
+		else
+		{
+			generated = HighResModGenerator::isResourceGenerated(
+				resource,
+				algorithm,
+				{scale},
+				outputModPath
+			);
+		}
+		if(generated)
 			mask |= static_cast<quint8>(1u << scale);
 	}
 	resourceModel->generatedScaleMasks.insert(key, mask);
@@ -50,12 +94,25 @@ void HighResModDialog::resourceGenerated(const QString & resourceName, int resou
 		return;
 
 	const QString key = resourceName + QLatin1Char('|') + QString::number(resourceType);
-	const quint8 mask = resourceModel->generatedScaleMasks.value(key) | static_cast<quint8>(1u << scale);
-	resourceModel->generatedScaleMasks.insert(key, mask);
+	const auto resource = resourceModel->resourceLookup.constFind(key);
+	const auto sourceLocations = resource != resourceModel->resourceLookup.constEnd()
+		? resourceModel->resourceSources.find(resource.value())
+		: resourceModel->resourceSources.end();
+	const bool mirroredSourceMod =
+		sourceLocations != resourceModel->resourceSources.end()
+		&& !sourceLocations->second.empty();
+	quint8 mask = 0;
+	if(mirroredSourceMod)
+		resourceModel->generatedScaleMasks.remove(key);
+	else
+	{
+		mask = resourceModel->generatedScaleMasks.value(key)
+			| static_cast<quint8>(1u << scale);
+		resourceModel->generatedScaleMasks.insert(key, mask);
+	}
 	if(!treeRefreshTimer->isActive())
 		treeRefreshTimer->start();
 
-	const auto resource = resourceModel->resourceLookup.constFind(key);
 	if(resource == resourceModel->resourceLookup.constEnd())
 		return;
 

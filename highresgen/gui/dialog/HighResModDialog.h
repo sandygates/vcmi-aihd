@@ -101,6 +101,7 @@ private:
 		std::vector<SourceModGroup> & groups,
 		std::map<ResourcePath, QString> & resourceGroups,
 		std::map<ResourcePath, QString> & resourceOutputDirectories,
+		std::map<ResourcePath, std::vector<HighResGeneration::ResourceSourceLocation>> & resourceSources,
 		QString & error
 	);
 	void clearResourceSourceState();

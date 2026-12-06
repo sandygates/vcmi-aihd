@@ -461,8 +461,23 @@ bool WorkerProcessController::start(
 				};
 				const auto categoryTargetForResource = [
 					&options
-				](const ResourcePath & resource)
+				](
+					const ResourcePath & resource,
+					const QString * sourceOutputDirectory
+				)
 				{
+					if(sourceOutputDirectory != nullptr)
+					{
+						return CategoryTarget{
+							{
+								QStringLiteral("@source-mod"),
+								*sourceOutputDirectory,
+							},
+							*sourceOutputDirectory,
+							true,
+						};
+					}
+
 					const auto outputDirectory =
 						options.resourceOutputModDirectories.find(resource);
 					if(outputDirectory != options.resourceOutputModDirectories.end())
@@ -613,6 +628,38 @@ bool WorkerProcessController::start(
 					}
 					return {};
 				};
+				const auto sourceLocationsFor = [
+					&options,
+					&resourceOrigin
+				](
+					const ResourcePath & resource
+				)
+				{
+					const auto selectedSource = options.resourceSources.find(resource);
+					if(selectedSource != options.resourceSources.end()
+						&& !selectedSource->second.empty())
+					{
+						return selectedSource->second;
+					}
+
+					const auto [sourcePath, sourceEntry] = resourceOrigin(resource);
+					if(sourcePath.empty())
+						return std::vector<HighResGeneration::ResourceSourceLocation>{};
+
+					QString outputDirectory;
+					const auto output = options.resourceOutputModDirectories.find(
+						resource
+					);
+					if(output != options.resourceOutputModDirectories.end())
+						outputDirectory = output->second;
+					return std::vector<HighResGeneration::ResourceSourceLocation>{
+						{
+							QString::fromStdString(sourcePath),
+							QString::fromStdString(sourceEntry),
+							outputDirectory,
+						},
+					};
+				};
 
 				QSet<QString> selectedResourceKeys;
 				for(const ResourcePath & resource : options.selectedResources)
@@ -674,9 +721,8 @@ bool WorkerProcessController::start(
 					if(type == HighResMvp::ManifestInputType::ANIMATION)
 						addCapability(job, "def");
 
-					const QString assetId = QStringLiteral("resource-%1").arg(index);
-					const auto [sourcePath, sourceEntry] = resourceOrigin(resource);
-					if(sourcePath.empty())
+					const auto sourceLocations = sourceLocationsFor(resource);
+					if(sourceLocations.empty())
 					{
 						failPreparation(
 							tr("Failed to resolve the source file for resource: %1")
@@ -684,35 +730,59 @@ bool WorkerProcessController::start(
 						);
 						return;
 					}
+					const bool mirroredSourceMod =
+						options.resourceSources.contains(resource);
+					for(size_t sourceIndex = 0;
+						sourceIndex < sourceLocations.size();
+						++sourceIndex)
+					{
+						const HighResGeneration::ResourceSourceLocation & location =
+							sourceLocations[sourceIndex];
+						const QString assetId = QStringLiteral("resource-%1-%2")
+													.arg(index)
+													.arg(sourceIndex);
+						const std::string sourcePath =
+							location.path.toUtf8().toStdString();
+						const std::string sourceEntry =
+							location.entry.toUtf8().toStdString();
+						const size_t categoryIndex = ensureCategory(
+							job,
+							algorithm,
+							categoryTargetForResource(
+								resource,
+								mirroredSourceMod
+									? &location.outputDirectory
+									: nullptr
+							)
+						);
 
-					const size_t categoryIndex = ensureCategory(
-						job,
-						algorithm,
-						categoryTargetForResource(resource)
-					);
-
-					HighResMvp::ManifestInput inputDefinition;
-					inputDefinition.id = assetId.toStdString();
-					inputDefinition.source.path = sourcePath;
-					if(!sourceEntry.empty())
-						inputDefinition.source.entry = sourceEntry;
-					inputDefinition.source.originPath = sourcePath;
-					inputDefinition.source.originEntry = sourceEntry;
-					inputDefinition.type = type;
-					inputDefinition.output =
-						outputPathForResource(resource, type).toUtf8().toStdString();
-					inputDefinition.scales = options.scales;
-					job.categories[categoryIndex].files.push_back(std::move(inputDefinition));
-					preparedResources.emplace(
-						assetId.toStdString(),
-						ResourceMetadata{
-							resource,
-							type,
-							options.resourceUnits.contains(resource)
-								? options.resourceUnits.at(resource)
-								: 1,
-						}
-					);
+						HighResMvp::ManifestInput inputDefinition;
+						inputDefinition.id = assetId.toStdString();
+						inputDefinition.source.path = sourcePath;
+						if(!sourceEntry.empty())
+							inputDefinition.source.entry = sourceEntry;
+						inputDefinition.source.originPath = sourcePath;
+						inputDefinition.source.originEntry = sourceEntry;
+						inputDefinition.type = type;
+						inputDefinition.output =
+							outputPathForResource(resource, type)
+								.toUtf8()
+								.toStdString();
+						inputDefinition.scales = options.scales;
+						job.categories[categoryIndex].files.push_back(
+							std::move(inputDefinition)
+						);
+						preparedResources.emplace(
+							assetId.toStdString(),
+							ResourceMetadata{
+								resource,
+								type,
+								options.resourceUnits.contains(resource)
+									? options.resourceUnits.at(resource)
+									: 1,
+							}
+						);
+					}
 				}
 
 				if(cancellation->isCancelled())
@@ -771,11 +841,21 @@ bool WorkerProcessController::start(
 					{
 						addCapability(job, "specializedMapping");
 					}
-					const size_t targetCategoryIndex = ensureCategory(
-						job,
-						algorithm,
-						categoryTargetForResource(definition.target)
+					const auto targetLocations = sourceLocationsFor(
+						definition.target
 					);
+					if(targetLocations.empty())
+					{
+						failPreparation(
+							tr("Failed to resolve the mapping target: %1")
+								.arg(QString::fromStdString(
+									definition.target.getName()
+								))
+						);
+						return;
+					}
+					const bool mirroredTarget =
+						options.resourceSources.contains(definition.target);
 
 					auto stateIt = mappingSourceStates.find(algorithm);
 					if(stateIt == mappingSourceStates.end())
@@ -793,23 +873,40 @@ bool WorkerProcessController::start(
 					}
 					MappingSourceState & sourceState = stateIt->second;
 
-					HighResMvp::ManifestMapping mapping = definition.mapping;
-					mapping.target.category =
-						job.categories[targetCategoryIndex].id;
-					mapping.sources.clear();
-					for(const HighResMappingSource & source : definition.sources)
+					for(size_t targetIndex = 0;
+						targetIndex < targetLocations.size();
+						++targetIndex)
 					{
-						if(source.type == HighResMvp::ManifestInputType::ANIMATION)
-							addCapability(job, "def");
-						const QString sourceKey = resourceCacheKey(source.resource);
-						auto fileId = sourceState.fileIds.find(sourceKey);
-						if(fileId == sourceState.fileIds.end())
+						const HighResGeneration::ResourceSourceLocation & targetLocation =
+							targetLocations[targetIndex];
+						const size_t targetCategoryIndex = ensureCategory(
+							job,
+							algorithm,
+							categoryTargetForResource(
+								definition.target,
+								mirroredTarget
+									? &targetLocation.outputDirectory
+									: nullptr
+							)
+						);
+
+						HighResMvp::ManifestMapping mapping = definition.mapping;
+						if(mirroredTarget)
 						{
-							const std::string assetId = "mapping-source-"
-								+ std::to_string(mappingSourceIndex++);
-							const auto [sourcePath, sourceEntry] =
-								resourceOrigin(source.resource);
-							if(sourcePath.empty())
+							mapping.id += ':'
+								+ std::to_string(targetIndex);
+						}
+						mapping.target.category =
+							job.categories[targetCategoryIndex].id;
+						mapping.sources.clear();
+						for(const HighResMappingSource & source : definition.sources)
+						{
+							if(source.type == HighResMvp::ManifestInputType::ANIMATION)
+								addCapability(job, "def");
+							const auto sourceLocations = sourceLocationsFor(
+								source.resource
+							);
+							if(sourceLocations.empty())
 							{
 								failPreparation(
 									tr("Failed to resolve the source file for resource: %1")
@@ -820,43 +917,78 @@ bool WorkerProcessController::start(
 								return;
 							}
 
-							HighResMvp::ManifestInput inputDefinition;
-							inputDefinition.id = assetId;
-							inputDefinition.source.path = sourcePath;
-							if(!sourceEntry.empty())
-								inputDefinition.source.entry = sourceEntry;
-							inputDefinition.source.originPath = sourcePath;
-							inputDefinition.source.originEntry = sourceEntry;
-							inputDefinition.type = source.type;
-							job.categories[sourceState.categoryIndex]
-								.files.push_back(std::move(inputDefinition));
-							fileId = sourceState.fileIds.emplace(
-								sourceKey,
-								assetId
-							).first;
-						}
+							const auto sourceLocation = std::find_if(
+								sourceLocations.rbegin(),
+								sourceLocations.rend(),
+								[
+									&targetLocation,
+									mirroredTarget
+								](const HighResGeneration::ResourceSourceLocation & candidate)
+								{
+									return !mirroredTarget
+										|| candidate.outputDirectory
+											== targetLocation.outputDirectory;
+								}
+							);
+							const HighResGeneration::ResourceSourceLocation & selectedSource =
+								sourceLocation == sourceLocations.rend()
+									? sourceLocations.back()
+									: *sourceLocation;
+							const QString sourceKey =
+								resourceCacheKey(source.resource)
+								+ QChar(0x1f)
+								+ selectedSource.path
+								+ QChar(0x1f)
+								+ selectedSource.entry;
+							auto fileId = sourceState.fileIds.find(sourceKey);
+							if(fileId == sourceState.fileIds.end())
+							{
+								const std::string assetId = "mapping-source-"
+									+ std::to_string(mappingSourceIndex++);
+								const std::string sourcePath =
+									selectedSource.path.toUtf8().toStdString();
+								const std::string sourceEntry =
+									selectedSource.entry.toUtf8().toStdString();
 
-						HighResMvp::ManifestMappingSource mappingSource;
-						mappingSource.category = "mapping-sources";
-						mappingSource.file = fileId->second;
-						mappingSource.role = source.role;
-						mappingSource.groupIndex = source.groupIndex;
-						mappingSource.frameIndex = source.frameIndex;
-						mapping.sources.push_back(std::move(mappingSource));
-					}
-					job.mappings.push_back(std::move(mapping));
-					preparedResources.emplace(
-						definition.mapping.id,
-						ResourceMetadata{
-							definition.target,
-							definition.target.getType() == EResType::ANIMATION
-								? HighResMvp::ManifestInputType::ANIMATION
-								: HighResMvp::ManifestInputType::IMAGE,
-							options.resourceUnits.contains(definition.target)
-								? options.resourceUnits.at(definition.target)
-								: 1,
+								HighResMvp::ManifestInput inputDefinition;
+								inputDefinition.id = assetId;
+								inputDefinition.source.path = sourcePath;
+								if(!sourceEntry.empty())
+									inputDefinition.source.entry = sourceEntry;
+								inputDefinition.source.originPath = sourcePath;
+								inputDefinition.source.originEntry = sourceEntry;
+								inputDefinition.type = source.type;
+								job.categories[sourceState.categoryIndex]
+									.files.push_back(std::move(inputDefinition));
+								fileId = sourceState.fileIds.emplace(
+									sourceKey,
+									assetId
+								).first;
+							}
+
+							HighResMvp::ManifestMappingSource mappingSource;
+							mappingSource.category = "mapping-sources";
+							mappingSource.file = fileId->second;
+							mappingSource.role = source.role;
+							mappingSource.groupIndex = source.groupIndex;
+							mappingSource.frameIndex = source.frameIndex;
+							mapping.sources.push_back(std::move(mappingSource));
 						}
-					);
+						const std::string mappingId = mapping.id;
+						job.mappings.push_back(std::move(mapping));
+						preparedResources.emplace(
+							mappingId,
+							ResourceMetadata{
+								definition.target,
+								definition.target.getType() == EResType::ANIMATION
+									? HighResMvp::ManifestInputType::ANIMATION
+									: HighResMvp::ManifestInputType::IMAGE,
+								options.resourceUnits.contains(definition.target)
+									? options.resourceUnits.at(definition.target)
+									: 1,
+							}
+						);
+					}
 				}
 
 				if(cancellation->isCancelled())

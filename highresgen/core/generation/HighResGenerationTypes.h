@@ -41,6 +41,13 @@ enum class EAlgorithm
 	XBRZ
 };
 
+struct ResourceSourceLocation
+{
+	QString path;
+	QString entry;
+	QString outputDirectory;
+};
+
 enum class EFaceRestorationDevice
 {
 	AUTO,
@@ -143,6 +150,8 @@ struct Options
 	QString backendPath;
 	std::set<EResourceCategory> categories;
 	std::vector<ResourcePath> selectedResources;
+	/// Source copies for resources whose names are provided by more than one mounted mod.
+	std::map<ResourcePath, std::vector<ResourceSourceLocation>> resourceSources;
 	std::map<ResourcePath, ResourceCategoryPath> resourceCategoryPaths;
 	std::map<ResourcePath, QString> resourceOutputModDirectories;
 	std::set<QString> sourceModOutputDirectories;

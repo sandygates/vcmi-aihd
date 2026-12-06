@@ -60,6 +60,8 @@ public:
 	/// Source group and output submod directory for each resource in the selected mod.
 	std::map<ResourcePath, QString> resourceSourceGroups;
 	std::map<ResourcePath, QString> resourceOutputDirectories;
+	/// Keeps every mounted submod copy even when multiple copies share one ResourcePath.
+	std::map<ResourcePath, std::vector<HighResGeneration::ResourceSourceLocation>> resourceSources;
 	QHash<QString, quint8> generatedScaleMasks;
 	std::map<HighResModGenerator::EResourceCategory, std::vector<ResourcePath>> resourceCatalog;
 	std::vector<Group> resourceTreeGroups;
