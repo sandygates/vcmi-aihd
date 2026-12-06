@@ -81,7 +81,11 @@ bool fromQImage(
 	return true;
 }
 
-QImage resizeCentered(const QImage & source, const QSize & targetSize)
+QImage resizeCentered(
+	const QImage & source,
+	const QSize & targetSize,
+	Qt::TransformationMode mode = Qt::SmoothTransformation
+)
 {
 	if(source.isNull() || targetSize.isEmpty())
 		return {};
@@ -116,8 +120,30 @@ QImage resizeCentered(const QImage & source, const QSize & targetSize)
 	return source.copy(crop).scaled(
 		targetSize,
 		Qt::IgnoreAspectRatio,
-		Qt::SmoothTransformation
+		mode
 	);
+}
+
+bool applyAlphaMask(QImage & image, const QImage & mask)
+{
+	const QImage alpha = resizeCentered(
+		mask,
+		image.size(),
+		Qt::FastTransformation
+	);
+	if(alpha.isNull())
+		return false;
+	image = image.convertToFormat(QImage::Format_RGBA8888);
+	if(image.isNull())
+		return false;
+	for(int y = 0; y < image.height(); ++y)
+	{
+		uchar * row = image.scanLine(y);
+		const uchar * alphaRow = alpha.constScanLine(y);
+		for(int x = 0; x < image.width(); ++x)
+			row[x * 4 + 3] = alphaRow[x];
+	}
+	return true;
 }
 
 const HighResMvp::MappingLayer & requireLayer(
@@ -839,18 +865,46 @@ bool processCreatureSmall(
 		}
 	}
 
+	const QImage alphaMask = alphaChannelImage(guideImage);
+	if(alphaMask.isNull())
+	{
+		error = "Failed to restore the creature-small alpha mask.";
+		return false;
+	}
 	HighResMvp::DecodedImage native;
 	HighResMvp::DecodedImage upscaled;
 	if(!fromQImage(selected, native, error)
 		|| !upscaleX4(native, context, upscaled, error))
 		return false;
-	return finalizeAtScale(
-		toQImage(upscaled),
+	QImage upscaledImage = toQImage(upscaled).convertToFormat(
+		QImage::Format_RGBA8888
+	);
+	if(upscaledImage.isNull())
+	{
+		error = "Failed to restore the creature-small alpha mask.";
+		return false;
+	}
+	if(!applyAlphaMask(upscaledImage, alphaMask))
+	{
+		error = "Failed to restore the creature-small alpha mask.";
+		return false;
+	}
+	const bool finalized = finalizeAtScale(
+		upscaledImage,
 		guideImage.size(),
 		context,
 		output,
 		error
 	);
+	if(!finalized)
+		return false;
+	QImage finalImage = toQImage(output);
+	if(finalImage.isNull() || !applyAlphaMask(finalImage, alphaMask))
+	{
+		error = "Failed to restore the creature-small output alpha mask.";
+		return false;
+	}
+	return fromQImage(finalImage, output, error);
 }
 
 std::vector<QImage> orderedFrames(

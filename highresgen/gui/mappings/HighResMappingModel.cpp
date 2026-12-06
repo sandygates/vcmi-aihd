@@ -1269,6 +1269,7 @@ bool HighResMappingModel::loadCreatureSmallMappings(QString & error)
 	group.title = QObject::tr("Creature small portraits");
 	group.target = "SPRITES/CPRSMALL";
 	group.source = "SPRITES/TWCRPORT";
+	group.required = true;
 	for(int frame = 0; frame < frameCount; ++frame)
 	{
 		QImage targetFrame;

@@ -76,6 +76,100 @@ TEST(SpecializedMappingTest, CoversConfiguredResourceFamilies)
 	}
 }
 
+TEST(SpecializedMappingTest, CreatureSmallRestoresAlphaAfterOpaqueUpscale)
+{
+	HighResMvp::DecodedImage source = solidImage(16, 16, {80, 120, 80, 255});
+	HighResMvp::DecodedImage guide = solidImage(16, 16, {0, 0, 0, 0});
+	const auto setPixel = [](
+		HighResMvp::DecodedImage & image,
+		uint32_t x,
+		uint32_t y,
+		std::array<uint8_t, 4> color
+	)
+	{
+		const size_t offset =
+			(static_cast<size_t>(y) * image.width + x) * 4;
+		std::copy(color.begin(), color.end(), image.pixels.begin() + offset);
+	};
+	for(uint32_t y = 3; y < 13; ++y)
+	{
+		for(uint32_t x = 3; x < 13; ++x)
+		{
+			if(x > 4 && x < 11 && y > 4 && y < 11)
+				continue;
+			setPixel(guide, x, y, {230, 200, 40, 255});
+		}
+	}
+	std::vector<uint8_t> expectedAlpha;
+	expectedAlpha.reserve(static_cast<size_t>(guide.width) * guide.height);
+	for(size_t offset = 3; offset < guide.pixels.size(); offset += 4)
+		expectedAlpha.push_back(guide.pixels[offset]);
+	const uint32_t guideWidth = guide.width;
+	const uint32_t guideHeight = guide.height;
+
+	HighResMvp::ManifestMapping mapping;
+	mapping.processing.algorithm = "special.creature-small";
+	mapping.target.frameIndex = 0;
+
+	const auto opaqueUpscaler = [](
+		const HighResMvp::DecodedImage & input,
+		HighResMvp::DecodedImage & output,
+		std::string & error
+	)
+	{
+		if(!replicateX4(input, output, error))
+			return false;
+		for(size_t offset = 3; offset < output.pixels.size(); offset += 4)
+			output.pixels[offset] = 255;
+		return true;
+	};
+
+	HighResMvp::DecodedImage output;
+	std::string error;
+	const auto loadAnimation = [](
+		const std::string &,
+		const HighResMvp::SpecializedAnimation *& animation,
+		std::string &
+	)
+	{
+		static const HighResMvp::SpecializedAnimation empty;
+		animation = &empty;
+		return true;
+	};
+	EXPECT_TRUE(HighResMvp::processSpecializedMapping(
+		mapping,
+		{
+			{"source", std::move(source), {}},
+			{"guide", std::move(guide), {}},
+		},
+		HighResMvp::SpecializedMappingContext{
+			2,
+			{},
+			opaqueUpscaler,
+			loadAnimation,
+		},
+		output,
+		error
+	)) << error;
+
+	ASSERT_EQ(output.width, guideWidth * 2);
+	ASSERT_EQ(output.height, guideHeight * 2);
+	size_t alphaMismatches = 0;
+	for(uint32_t y = 0; y < output.height; ++y)
+	{
+		for(uint32_t x = 0; x < output.width; ++x)
+		{
+			const size_t offset =
+				(static_cast<size_t>(y) * output.width + x) * 4 + 3;
+			const size_t expectedOffset =
+				static_cast<size_t>(y / 2) * guideWidth + x / 2;
+			alphaMismatches +=
+				output.pixels[offset] != expectedAlpha[expectedOffset];
+		}
+	}
+	EXPECT_EQ(alphaMismatches, 0);
+}
+
 TEST(SpecializedMappingTest, MenuKeyingPreservesSourceAlphaAcrossOpaqueUpscale)
 {
 	HighResMvp::DecodedImage source = solidImage(16, 16, {220, 0, 0, 0});
