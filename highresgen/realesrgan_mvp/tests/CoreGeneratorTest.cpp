@@ -2182,8 +2182,8 @@ void testCategoryPackResume(const std::filesystem::path & directory)
 	const std::filesystem::path packPath =
 		testDirectory / "output/mods/packed/content.zip";
 	CHECK(std::filesystem::is_regular_file(packPath));
-	const std::vector<unsigned char> originalPack = readBytes(packPath);
-	CHECK(!originalPack.empty());
+	const std::vector<unsigned char> firstPack = readBytes(packPath);
+	CHECK(!firstPack.empty());
 
 	TestGenerationEvents resumedEvents;
 	const HighResMvp::GenerationRunSummary resumed =
@@ -2200,7 +2200,42 @@ void testCategoryPackResume(const std::filesystem::path & directory)
 				== HighResMvp::GenerationEventKind::PACK_GENERATED;
 		}
 	));
-	CHECK(readBytes(packPath) == originalPack);
+	CHECK(readBytes(packPath) == firstPack);
+
+	const std::string unchangedPath = "DATA2X/UNCHANGED.PNG";
+	HighResMvp::ZipArchiveEntries entries;
+	std::string packError;
+	CHECK(HighResMvp::readZipArchive(packPath, entries, packError));
+	std::vector<std::string> originalPaths;
+	for(const auto & [path, bytes] : entries)
+		originalPaths.push_back(path);
+	entries[unchangedPath] = {1, 2, 3};
+	std::vector<HighResMvp::ZipEntry> packEntries;
+	for(const auto & [path, bytes] : entries)
+		packEntries.push_back({path, bytes});
+	CHECK(HighResMvp::writeDeterministicZip(
+		packPath,
+		std::move(packEntries),
+		packError
+	));
+
+	job.output.overwrite = true;
+	TestGenerationEvents overwrittenEvents;
+	const HighResMvp::GenerationRunSummary overwritten =
+		service.run(job, {}, overwrittenEvents, cancellation);
+	CHECK(overwritten.exitCode == 0);
+	CHECK(overwritten.generated == 1);
+	CHECK(HighResMvp::readZipArchive(packPath, entries, packError));
+	CHECK(entries.contains(unchangedPath));
+	CHECK(std::all_of(
+		originalPaths.begin(),
+		originalPaths.end(),
+		[&entries](const std::string & path)
+		{
+			return entries.contains(path);
+		}
+	));
+	job.output.overwrite = false;
 
 	writeBytes(
 		testDirectory / "invalid.png",
@@ -2227,6 +2262,7 @@ void testCategoryPackResume(const std::filesystem::path & directory)
 				== HighResMvp::GenerationEventKind::PACK_GENERATED;
 		}
 	));
+	const std::vector<unsigned char> originalPack = readBytes(packPath);
 	CHECK(readBytes(packPath) == originalPack);
 }
 

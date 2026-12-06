@@ -2026,9 +2026,7 @@ GenerationRunSummary runGenerationJob(
 				);
 			}
 			std::filesystem::create_directories(outputContext.stageDirectory);
-			if(!overrides.force
-				&& !manifest.output.overwrite
-				&& manifest.output.resume
+			if(manifest.output.resume
 				&& std::filesystem::is_regular_file(outputContext.packPath))
 			{
 				std::string readError;
@@ -3173,6 +3171,11 @@ GenerationRunSummary runGenerationJob(
 						+ " entries.",
 				});
 				std::map<std::string, std::vector<unsigned char>> merged;
+				for(const auto & [path, bytes] :
+					outputContext->second.archiveEntries)
+				{
+					merged.emplace(path, bytes);
+				}
 				std::vector<std::string> missing;
 				int64_t sourceBytes = 0;
 				for(const std::string & expected :
@@ -3222,7 +3225,7 @@ GenerationRunSummary runGenerationJob(
 						bytes = archived->second;
 					}
 					sourceBytes += static_cast<int64_t>(bytes.size());
-					merged.emplace(relative.generic_string(), std::move(bytes));
+					merged[relative.generic_string()] = std::move(bytes);
 				}
 				if(cancellation.isCancelled())
 				{
