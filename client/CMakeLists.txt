@@ -91,6 +91,7 @@ set(vcmiclientcommon_SRCS
 	render/ColorFilter.cpp
 	render/Colors.cpp
 	render/Graphics.cpp
+	render/HighResFallbackLog.cpp
 	render/IFont.cpp
 	render/ImageLocator.cpp
 	render/ImageSourceOverlay.cpp
@@ -315,6 +316,7 @@ set(vcmiclientcommon_HEADERS
 	render/Colors.h
 	render/EFont.h
 	render/Graphics.h
+	render/HighResFallbackLog.h
 	render/ICacheableAsset.h
 	render/ICursor.h
 	render/IFont.h

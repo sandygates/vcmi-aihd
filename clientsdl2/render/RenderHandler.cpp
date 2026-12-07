@@ -22,6 +22,7 @@
 #include "render/CDefFile.h"
 #include "render/Colors.h"
 #include "render/ColorFilter.h"
+#include "render/HighResFallbackLog.h"
 #include "IScreenHandler.h"
 #include "render/hdEdition/HdImageLoader.h"
 
@@ -48,6 +49,23 @@
 #include <vcmi/ResourceTypeService.h>
 
 #include <tbb/parallel_for.h>
+
+static std::string highResLayerName(EImageBlitMode mode)
+{
+	switch(mode)
+	{
+	case EImageBlitMode::ONLY_SHADOW_HIDE_SELECTION:
+	case EImageBlitMode::ONLY_SHADOW_HIDE_FLAG_COLOR:
+		return "shadow";
+	case EImageBlitMode::ONLY_SELECTION:
+	case EImageBlitMode::ONLY_FLAG_COLOR:
+		return "overlay";
+	case EImageBlitMode::GRAYSCALE_BODY_HIDE_SELECTION:
+		return "grayscale";
+	default:
+		return "body";
+	}
+}
 
 std::atomic<uint32_t> RenderHandler::placeholderDraws{0};
 
@@ -459,7 +477,13 @@ std::shared_ptr<SDLImageShared> RenderHandler::loadScaledImage(const ImageLocato
 			img = hdImageLoader->getImage(imagePathOriginal, defFullSize, defMargins, shadow, overlay);
 	}
 	if(!img && CResourceHandler::get()->existsResource(imagePath))
+	{
 		img = std::make_shared<SDLImageShared>(imagePath, optimizeImage);
+		if(locator.defFile)
+			HighResFallbackLog::missingAnimation(*locator.defFile, locator.scalingFactor, locator.defGroup, locator.defFrame, imagePath.getName(), highResLayerName(locator.layer));
+		else if(locator.image)
+			HighResFallbackLog::missingImage(*locator.image, locator.scalingFactor, imagePath.getName(), highResLayerName(locator.layer));
+	}
 	if(!img && locator.scalingFactor == 1)
 		img = std::dynamic_pointer_cast<SDLImageShared>(assetGenerator->generateImage(imagePath));
 

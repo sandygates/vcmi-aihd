@@ -18,6 +18,7 @@
 #include "render/ColorFilter.h"
 #include "render/Colors.h"
 #include "render/Graphics.h"
+#include "render/HighResFallbackLog.h"
 #include "render/IRenderHandler.h"
 #include "RenderHandler.h"
 #include "IScreenHandler.h"
@@ -28,6 +29,23 @@
 #include <tbb/parallel_invoke.h>
 
 #include <SDL3/SDL_surface.h>
+
+static std::string highResLayerName(EImageBlitMode mode)
+{
+	switch(mode)
+	{
+	case EImageBlitMode::ONLY_SHADOW_HIDE_SELECTION:
+	case EImageBlitMode::ONLY_SHADOW_HIDE_FLAG_COLOR:
+		return "shadow";
+	case EImageBlitMode::ONLY_SELECTION:
+	case EImageBlitMode::ONLY_FLAG_COLOR:
+		return "overlay";
+	case EImageBlitMode::GRAYSCALE_BODY_HIDE_SELECTION:
+		return "grayscale";
+	default:
+		return "body";
+	}
+}
 
 //First 8 colors in def palette used for transparency
 static constexpr std::array<SDL_Color, 8> sourcePalette = {{
@@ -667,6 +685,11 @@ std::shared_ptr<const ISharedImage> ScalableImageShared::loadOrGenerateImage(EIm
 		{
 			if (scaling == 1)
 			{
+				if(locator.defFile)
+					HighResFallbackLog::missingAnimation(*locator.defFile, scalingFactor, locator.defGroup, locator.defFrame, "generated", highResLayerName(mode));
+				else if(locator.image)
+					HighResFallbackLog::missingImage(*locator.image, scalingFactor, "generated", highResLayerName(mode));
+
 				ScalableImageParameters parameters(getPalette(), mode);
 				return loadedImage->scaleInteger(scalingFactor, parameters.palette, mode);
 			}
@@ -685,6 +708,11 @@ std::shared_ptr<const ISharedImage> ScalableImageShared::loadOrGenerateImage(EIm
 
 	if (drawsOnlyExtraLayers(mode, parameters.palette))
 		return nullptr;
+
+	if(locator.defFile)
+		HighResFallbackLog::missingAnimation(*locator.defFile, scalingFactor, locator.defGroup, locator.defFrame, "generated", highResLayerName(mode));
+	else if(locator.image)
+		HighResFallbackLog::missingImage(*locator.image, scalingFactor, "generated", highResLayerName(mode));
 
 	if (upscalingSource)
 		return upscalingSource->scaleInteger(scalingFactor, parameters.palette, mode);
