@@ -67,6 +67,7 @@ public:
 	std::map<HighResModGenerator::EResourceCategory, std::vector<ResourcePath>> resourceCatalog;
 	std::vector<Group> resourceTreeGroups;
 	QVector<ResourcePath> listedResources;
+	QHash<QString, int> listedResourceRows;
 	QSet<QString> selectedResourceKeys;
 	QSet<QString> generatedResourceKeys;
 	QSet<QString> generationExcludedResourceKeys;

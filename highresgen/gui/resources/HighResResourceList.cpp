@@ -438,6 +438,7 @@ void HighResModDialog::clearResourceList()
 	previewModel->frames.clear();
 	previewLabel->clearSplitImages();
 	resourceModel->listedResources.clear();
+	resourceModel->listedResourceRows.clear();
 	updatePreviewPlaybackControls();
 
 	{
@@ -463,6 +464,7 @@ void HighResModDialog::showResourceList(const std::vector<ResourcePath> & resour
 	}
 
 	resourceModel->listedResources = QVector<ResourcePath>::fromStdVector(resources);
+	resourceModel->listedResourceRows.clear();
 	{
 		const QSignalBlocker blocker(resourceTable);
 		resourceTable->setRowCount(resourceModel->listedResources.size());
@@ -471,6 +473,7 @@ void HighResModDialog::showResourceList(const std::vector<ResourcePath> & resour
 		{
 			const ResourcePath & resource = resourceModel->listedResources.at(row);
 			const QString key = resourceCacheKey(resource);
+			resourceModel->listedResourceRows.insert(key, row);
 			resourceModel->resourceLookup.insert(key, resource);
 			const quint8 mask = generatedScaleMaskForResource(resource);
 			bool generated = !scales.empty();

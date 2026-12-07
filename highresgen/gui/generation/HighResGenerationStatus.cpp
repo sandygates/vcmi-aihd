@@ -132,43 +132,42 @@ void HighResModDialog::resourceGenerated(const QString & resourceName, int resou
 	if(generated)
 		resourceModel->generatedResourceKeys.insert(key);
 
-	const QSignalBlocker blocker(resourceTable);
-	for(int row = 0; row < resourceModel->listedResources.size() && row < resourceTable->rowCount(); ++row)
-	{
-		if(resourceCacheKey(resourceModel->listedResources.at(row)) != key)
-			continue;
-
-		QTableWidgetItem * selectItem = resourceTable->item(row, 0);
-		QTableWidgetItem * doneItem = resourceTable->item(row, 1);
-		QTableWidgetItem * pathItem = resourceTable->item(row, 2);
-		QTableWidgetItem * entryItem = resourceTable->item(row, 3);
-		if(!selectItem || !doneItem || !pathItem || !entryItem)
-			return;
-
-		if(generated)
-			resourceModel->selectedResourceKeys.remove(key);
-		doneItem->setText(generated ? QString::fromUtf8("\xE2\x9C\x93") : partial ? QStringLiteral("~") : QString());
-		doneItem->setForeground(generated ? QBrush(QColor(35, 120, 55)) : partial ? QBrush(QColor(170, 105, 0)) : QBrush(palette().color(QPalette::Text)));
-		selectItem->setFlags(generated ? Qt::ItemIsEnabled : Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
-		if(selectionLocked)
-			selectItem->setFlags(selectItem->flags() & ~Qt::ItemIsUserCheckable);
-		if(generated)
-		{
-			selectItem->setCheckState(Qt::Unchecked);
-			selectItem->setBackground(QBrush(QColor(230, 230, 230)));
-		}
-		else
-		{
-			selectItem->setCheckState(resourceModel->selectedResourceKeys.contains(key) ? Qt::Checked : Qt::Unchecked);
-			selectItem->setBackground(QBrush());
-		}
-		const QBrush textBrush = generated
-			? QBrush(QColor(90, 90, 90))
-			: QBrush(palette().color(QPalette::Text));
-		pathItem->setForeground(textBrush);
-		entryItem->setForeground(textBrush);
+	const auto listedRow = resourceModel->listedResourceRows.constFind(key);
+	if(listedRow == resourceModel->listedResourceRows.constEnd()
+		|| listedRow.value() >= resourceTable->rowCount())
 		return;
+
+	const QSignalBlocker blocker(resourceTable);
+	const int row = listedRow.value();
+	QTableWidgetItem * selectItem = resourceTable->item(row, 0);
+	QTableWidgetItem * doneItem = resourceTable->item(row, 1);
+	QTableWidgetItem * pathItem = resourceTable->item(row, 2);
+	QTableWidgetItem * entryItem = resourceTable->item(row, 3);
+	if(!selectItem || !doneItem || !pathItem || !entryItem)
+		return;
+
+	if(generated)
+		resourceModel->selectedResourceKeys.remove(key);
+	doneItem->setText(generated ? QString::fromUtf8("\xE2\x9C\x93") : partial ? QStringLiteral("~") : QString());
+	doneItem->setForeground(generated ? QBrush(QColor(35, 120, 55)) : partial ? QBrush(QColor(170, 105, 0)) : QBrush(palette().color(QPalette::Text)));
+	selectItem->setFlags(generated ? Qt::ItemIsEnabled : Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+	if(selectionLocked)
+		selectItem->setFlags(selectItem->flags() & ~Qt::ItemIsUserCheckable);
+	if(generated)
+	{
+		selectItem->setCheckState(Qt::Unchecked);
+		selectItem->setBackground(QBrush(QColor(230, 230, 230)));
 	}
+	else
+	{
+		selectItem->setCheckState(resourceModel->selectedResourceKeys.contains(key) ? Qt::Checked : Qt::Unchecked);
+		selectItem->setBackground(QBrush());
+	}
+	const QBrush textBrush = generated
+		? QBrush(QColor(90, 90, 90))
+		: QBrush(palette().color(QPalette::Text));
+	pathItem->setForeground(textBrush);
+	entryItem->setForeground(textBrush);
 }
 
 
@@ -322,6 +321,9 @@ void HighResModDialog::refreshDiagnostics()
 			logView->setPlainText(tr("No generation log yet."));
 		}
 	}
+
+	if(diagnosticTabs->currentWidget() != csvTable)
+		return;
 
 	const QFileInfo csvInfo(generationController->state.sessionCsvPath);
 	if(csvInfo.size() == generationController->state.lastCsvSize)
