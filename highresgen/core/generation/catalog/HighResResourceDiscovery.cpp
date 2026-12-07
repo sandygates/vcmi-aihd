@@ -18,8 +18,10 @@
 
 #include "../../../../lib/constants/EntityIdentifiers.h"
 #include "../../../../lib/filesystem/Filesystem.h"
+#include "../../../../lib/GameLibrary.h"
 #include "../../../../lib/logging/CLogger.h"
 #include "../../../../lib/modding/ModScope.h"
+#include "../../../../lib/TerrainHandler.h"
 
 #include <QDirIterator>
 #include <QFile>
@@ -29,6 +31,66 @@
 #include <set>
 
 using namespace HighResGenerationInternal;
+
+namespace
+{
+QString normalizedResourceName(std::string name)
+{
+	QString result = QString::fromStdString(std::move(name));
+	result.replace(QLatin1Char('\\'), QLatin1Char('/'));
+	return result;
+}
+}
+
+QSet<QString> HighResModGenerator::terrainTilePaths()
+{
+	QSet<QString> result;
+	if(!LIBRARY || !LIBRARY->terrainTypeHandler.get())
+		return result;
+
+	for(const TerrainType * terrain : LIBRARY->terrainTypeHandler->getObjects())
+	{
+		if(!terrain || terrain->tilesFilename.empty())
+			continue;
+
+		QString path = normalizedResourceName(terrain->tilesFilename.getName());
+		while(path.startsWith(QLatin1Char('/')))
+			path.remove(0, 1);
+		while(path.endsWith(QLatin1Char('/')))
+			path.chop(1);
+		if(!path.isEmpty())
+			result.insert(path);
+	}
+	return result;
+}
+
+bool HighResModGenerator::isTerrainResource(const ResourcePath & resource)
+{
+	return isTerrainResource(resource, terrainTilePaths());
+}
+
+bool HighResModGenerator::isTerrainResource(
+	const ResourcePath & resource,
+	const QSet<QString> & terrainTiles
+)
+{
+	if(terrainTiles.isEmpty())
+		return false;
+
+	const QString resourceName = normalizedResourceName(resource.getName());
+	for(const QString & terrainTile : terrainTiles)
+	{
+		if(resourceName == terrainTile
+			|| resourceName.startsWith(terrainTile + QLatin1Char('/'))
+			|| resourceName.contains(QLatin1Char('/') + terrainTile + QLatin1Char('/'))
+			|| resourceName.endsWith(QLatin1Char('/') + terrainTile))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 std::map<HighResModGenerator::EResourceCategory, int> HighResModGenerator::categoryCounts()
 {
 	std::map<EResourceCategory, int> result;
@@ -45,9 +107,12 @@ HighResModGenerator::categorizedResources(const std::function<void(int, int)> & 
 	if(!builtinResources)
 		return result;
 
+	const QSet<QString> terrainTiles = terrainTilePaths();
 	const auto resources = builtinResources->getFilteredFiles(
-		[](const ResourcePath & resource)
+		[&terrainTiles](const ResourcePath & resource)
 		{
+			if(isTerrainResource(resource, terrainTiles))
+				return false;
 			if(resource.getType() == EResType::IMAGE)
 				return !scaledResourcePath(resource, supportedScales.front()).isEmpty();
 			return resource.getType() == EResType::ANIMATION;

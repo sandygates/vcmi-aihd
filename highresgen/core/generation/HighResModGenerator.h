@@ -103,6 +103,7 @@ public:
 	static std::vector<ForegroundCutoutSource> foregroundCutoutSources();
 	static bool inspectResource(const ResourcePath & resource, ResourceInfo & info);
 	static bool isExternalFrameAnimationStub(const ResourcePath & resource);
+	static bool isTerrainResource(const ResourcePath & resource);
 	static bool loadResourcePreview(const ResourcePath & resource, QVector<QImage> & frames, ResourceInfo & info);
 	static bool loadResourceFrame(
 		const ResourcePath & resource,
@@ -286,6 +287,8 @@ private:
 	QString cacheModelDirectory(int resultScale) const;
 	QString cacheResultPath(const QString & contentHash, int resultScale) const;
 	QString resultPathForScale(const PreparedImage & prepared, int resultScale) const;
+	static QSet<QString> terrainTilePaths();
+	static bool isTerrainResource(const ResourcePath & resource, const QSet<QString> & terrainTiles);
 	bool isCachedResultValid(const QString & contentHash, int resultScale, const QSize & sourceSize);
 	bool needsBackendInput(const QString & contentHash, const QSize & sourceSize);
 	static bool largerAnimationSource(const ResourcePath & resource, ResourcePath & source);
