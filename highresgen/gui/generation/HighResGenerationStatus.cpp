@@ -185,26 +185,35 @@ void HighResModDialog::refreshGenerationStatus()
 	resourceModel->generatedResourceKeys.clear();
 
 	const auto scales = selectedScales();
+	const auto scanResource = [this, &scales, resetSelection](
+		const ResourcePath & resource,
+		bool selectedForGeneration
+	)
+	{
+		const QString key = resourceCacheKey(resource);
+		resourceModel->resourceLookup.insert(key, resource);
+		const quint8 mask = generatedScaleMaskForResource(resource);
+		bool isGenerated = !scales.empty();
+		for(int scale : scales)
+			isGenerated = isGenerated && (mask & (1u << scale));
+		if(isGenerated)
+		{
+			resourceModel->generatedResourceKeys.insert(key);
+			resourceModel->selectedResourceKeys.remove(key);
+		}
+		else if(
+			resetSelection
+			&& selectedForGeneration
+			&& !resourceModel->generationExcludedResourceKeys.contains(key)
+		)
+			resourceModel->selectedResourceKeys.insert(key);
+	};
 	std::function<void(QTreeWidgetItem *, const ResourceTreeFolder &)> scanNode;
 	scanNode = [&](QTreeWidgetItem * item, const ResourceTreeFolder & node)
 	{
 		const bool selectedForGeneration = item->checkState(0) != Qt::Unchecked;
 		for(const ResourcePath & resource : node.files)
-		{
-			const QString key = resourceCacheKey(resource);
-			resourceModel->resourceLookup.insert(key, resource);
-			const quint8 mask = generatedScaleMaskForResource(resource);
-			bool isGenerated = !scales.empty();
-			for(int scale : scales)
-				isGenerated = isGenerated && (mask & (1u << scale));
-			if(isGenerated)
-			{
-				resourceModel->generatedResourceKeys.insert(key);
-				resourceModel->selectedResourceKeys.remove(key);
-			}
-			else if(resetSelection && selectedForGeneration && !resourceModel->generationExcludedResourceKeys.contains(key))
-				resourceModel->selectedResourceKeys.insert(key);
-		}
+			scanResource(resource, selectedForGeneration);
 		for(int childIndex = 0;
 			childIndex < item->childCount() && childIndex < static_cast<int>(node.children.size());
 			++childIndex)
@@ -217,12 +226,15 @@ void HighResModDialog::refreshGenerationStatus()
 		const int groupIndexValue = groupItem->data(0, GroupIndexRole).toInt();
 		if(groupIndexValue < 0 || groupIndexValue >= static_cast<int>(resourceModel->resourceTreeGroups.size()))
 			continue;
-		const auto & nodes = resourceModel->resourceTreeGroups[groupIndexValue].folders;
+		const auto & group = resourceModel->resourceTreeGroups[groupIndexValue];
+		const bool selectedForGeneration = groupItem->checkState(0) != Qt::Unchecked;
+		for(const ResourcePath & resource : group.files)
+			scanResource(resource, selectedForGeneration);
 		for(int nodeIndex = 0;
-			nodeIndex < groupItem->childCount() && nodeIndex < static_cast<int>(nodes.size());
+			nodeIndex < groupItem->childCount() && nodeIndex < static_cast<int>(group.folders.size());
 			++nodeIndex)
 		{
-			scanNode(groupItem->child(nodeIndex), nodes[nodeIndex]);
+			scanNode(groupItem->child(nodeIndex), group.folders[nodeIndex]);
 		}
 	}
 
