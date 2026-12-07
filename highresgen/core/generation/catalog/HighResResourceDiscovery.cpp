@@ -237,6 +237,86 @@ bool HighResModGenerator::inspectResource(const ResourcePath & resource, Resourc
 	}
 }
 
+bool HighResModGenerator::isExternalFrameAnimationStub(const ResourcePath & resource)
+{
+	if(resource.getType() != EResType::ANIMATION)
+		return false;
+
+	const QString cacheKey = QString::fromStdString(resource.getName());
+	static QHash<QString, bool> cache;
+	const auto cached = cache.constFind(cacheKey);
+	if(cached != cache.constEnd())
+		return cached.value();
+
+	bool result = false;
+	try
+	{
+		const ISimpleResourceLoader * loader = CResourceHandler::get(ModScope::scopeBuiltin());
+		if(loader)
+		{
+			const auto resourceStream = loader->load(resource);
+			if(resourceStream)
+			{
+				const auto rawData = resourceStream->readAll();
+				if(rawData.second >= 16 + 256 * 3)
+				{
+					const QByteArray data(
+						reinterpret_cast<const char *>(rawData.first.get()),
+						static_cast<int>(rawData.second)
+					);
+					const auto * bytes = reinterpret_cast<const uchar *>(data.constData());
+					const quint32 totalBlocks = readUInt32LE(bytes + 12);
+					qint64 position = 16 + 256 * 3;
+					for(quint32 block = 0; block < totalBlocks && !result; ++block)
+					{
+						if(!hasBytes(data, position, 16))
+							break;
+						const quint32 entries = readUInt32LE(bytes + position + 4);
+						position += 16;
+						if(!hasBytes(data, position, static_cast<qint64>(entries) * 13))
+							break;
+						for(quint32 frame = 0; frame < entries; ++frame)
+						{
+							const qint64 nameOffset = position + static_cast<qint64>(frame) * 13;
+							QByteArray frameName = QByteArray::fromRawData(
+								data.constData() + nameOffset,
+								13
+							);
+							const int terminator = frameName.indexOf('\0');
+							if(terminator >= 0)
+								frameName.truncate(terminator);
+							if(frameName.trimmed().toLower().endsWith(".wgd"))
+							{
+								result = true;
+								break;
+							}
+						}
+						position += static_cast<qint64>(entries) * 17;
+					}
+				}
+			}
+		}
+	}
+	catch(const std::exception & exception)
+	{
+		logGlobal->warn(
+			"HD mod generation: failed to inspect animation frame names for %s: %s",
+			resource.getName(),
+			exception.what()
+		);
+	}
+
+	if(result)
+	{
+		logGlobal->info(
+			"HD mod generation: animation %s is excluded because it uses external frame identifiers",
+			resource.getName()
+		);
+	}
+	cache.insert(cacheKey, result);
+	return result;
+}
+
 bool HighResModGenerator::loadResourcePreview(const ResourcePath & resource, QVector<QImage> & frames, ResourceInfo & info)
 {
 	frames.clear();

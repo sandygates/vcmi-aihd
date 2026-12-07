@@ -23,7 +23,7 @@ std::vector<ResourcePath> HighResResourceModel::selectedResources() const
 	result.reserve(selectedResourceKeys.size());
 	for(const QString & key : selectedResourceKeys)
 	{
-		if(generationExcludedResourceKeys.contains(key))
+		if(generationExcludedResourceKeys.contains(key) || unavailableResourceKeys.contains(key))
 			continue;
 		const auto resource = resourceLookup.constFind(key);
 		if(resource != resourceLookup.end())

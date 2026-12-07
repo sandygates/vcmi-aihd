@@ -147,7 +147,9 @@ void HighResModDialog::updateResourceTableHeaderState()
 	for(const ResourcePath & resource : resourceModel->listedResources)
 	{
 		const QString key = resourceCacheKey(resource);
-		if(resourceModel->generatedResourceKeys.contains(key) || resourceModel->generationExcludedResourceKeys.contains(key))
+		if(resourceModel->generatedResourceKeys.contains(key)
+			|| resourceModel->generationExcludedResourceKeys.contains(key)
+			|| resourceModel->unavailableResourceKeys.contains(key))
 			continue;
 		++selectable;
 		if(resourceModel->selectedResourceKeys.contains(key))
@@ -176,7 +178,9 @@ void HighResModDialog::setVisibleResourcesSelected(bool selected)
 		{
 			const ResourcePath & resource = resourceModel->listedResources.at(row);
 			const QString key = resourceCacheKey(resource);
-			if(resourceModel->generatedResourceKeys.contains(key) || resourceModel->generationExcludedResourceKeys.contains(key))
+			if(resourceModel->generatedResourceKeys.contains(key)
+				|| resourceModel->generationExcludedResourceKeys.contains(key)
+				|| resourceModel->unavailableResourceKeys.contains(key))
 				continue;
 
 			if(selected)
@@ -319,17 +323,23 @@ void HighResModDialog::syncResourceRow(int row)
 	const QString key = resourceCacheKey(resource);
 	const bool generated = resourceModel->generatedResourceKeys.contains(key);
 	const bool excluded = resourceModel->generationExcludedResourceKeys.contains(key);
+	const bool unavailable = resourceModel->unavailableResourceKeys.contains(key);
 	QTableWidgetItem * selectItem = resourceTable->item(row, 0);
 	if(!selectItem)
 		return;
 	const QSignalBlocker blocker(resourceTable);
 	selectItem->setFlags(
-		generated || excluded
+		generated || excluded || unavailable
 			? Qt::ItemIsEnabled
 			: Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable
 	);
 	selectItem->setCheckState(
-		!generated && !excluded && resourceModel->selectedResourceKeys.contains(key) ? Qt::Checked : Qt::Unchecked
+		!generated
+			&& !excluded
+			&& !unavailable
+			&& resourceModel->selectedResourceKeys.contains(key)
+			? Qt::Checked
+			: Qt::Unchecked
 	);
 }
 
@@ -476,19 +486,29 @@ void HighResModDialog::showResourceList(const std::vector<ResourcePath> & resour
 			resourceModel->listedResourceRows.insert(key, row);
 			resourceModel->resourceLookup.insert(key, resource);
 			const quint8 mask = generatedScaleMaskForResource(resource);
+			const bool unavailable = isResourceUnavailableForGeneration(resource);
 			bool generated = !scales.empty();
 			for(int scale : scales)
 				generated = generated && (mask & (1u << scale));
 			const bool partial = !generated && mask != 0;
 
 			auto * selectItem = new QTableWidgetItem();
-			selectItem->setFlags(generated ? Qt::ItemIsEnabled : Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+			selectItem->setFlags(
+				generated || unavailable
+					? Qt::ItemIsEnabled
+					: Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable
+			);
 			selectItem->setTextAlignment(Qt::AlignCenter);
-			if(!generated)
+			if(!generated && !unavailable)
 				selectItem->setCheckState(resourceModel->selectedResourceKeys.contains(key) ? Qt::Checked : Qt::Unchecked);
 			resourceTable->setItem(row, 0, selectItem);
 
-			auto * doneItem = new QTableWidgetItem(generated ? QString::fromUtf8("\xE2\x9C\x93") : partial ? QStringLiteral("~") : QString());
+			auto * doneItem = new QTableWidgetItem(
+				generated ? QString::fromUtf8("\xE2\x9C\x93")
+					: unavailable ? tr("N/A")
+					: partial ? QStringLiteral("~")
+					: QString()
+			);
 			doneItem->setData(Qt::UserRole, generated);
 			doneItem->setTextAlignment(Qt::AlignCenter);
 			if(generated)
@@ -500,6 +520,12 @@ void HighResModDialog::showResourceList(const std::vector<ResourcePath> & resour
 			{
 				doneItem->setForeground(QBrush(QColor(170, 105, 0)));
 			}
+			else if(unavailable)
+			{
+				doneItem->setForeground(QBrush(QColor(100, 100, 100)));
+				doneItem->setToolTip(tr("This animation uses external frame identifiers and is defined by its JSON and image resources."));
+				selectItem->setBackground(QBrush(QColor(230, 230, 230)));
+			}
 			resourceTable->setItem(row, 1, doneItem);
 
 			const ResourceSourceLocation source = resourceSourceLocation(resource);
@@ -507,14 +533,14 @@ void HighResModDialog::showResourceList(const std::vector<ResourcePath> & resour
 				source.path.isEmpty() ? QStringLiteral("-") : source.path
 			);
 			sourcePathItem->setToolTip(source.path);
-			if(generated)
+			if(generated || unavailable)
 				sourcePathItem->setForeground(QBrush(QColor(90, 90, 90)));
 			resourceTable->setItem(row, 2, sourcePathItem);
 			auto * sourceEntryItem = new QTableWidgetItem(
 				source.entry.isEmpty() ? QStringLiteral("-") : source.entry
 			);
 			sourceEntryItem->setToolTip(source.entry);
-			if(generated)
+			if(generated || unavailable)
 				sourceEntryItem->setForeground(QBrush(QColor(90, 90, 90)));
 			resourceTable->setItem(row, 3, sourceEntryItem);
 			for(int column = 4; column <= 7; ++column)
@@ -673,7 +699,9 @@ void HighResModDialog::generateSelectedTableResources()
 	for(const ResourcePath & resource : resources)
 	{
 		const QString key = resourceCacheKey(resource);
-		if(!resourceModel->generatedResourceKeys.contains(key) && !resourceModel->generationExcludedResourceKeys.contains(key))
+		if(!resourceModel->generatedResourceKeys.contains(key)
+			&& !resourceModel->generationExcludedResourceKeys.contains(key)
+			&& !resourceModel->unavailableResourceKeys.contains(key))
 			resourceModel->selectedResourceKeys.insert(key);
 	}
 	{

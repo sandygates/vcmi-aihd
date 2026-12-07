@@ -39,6 +39,7 @@ inline constexpr int GroupNameRole = Qt::UserRole + 5;
 inline constexpr int FolderNameRole = Qt::UserRole + 6;
 inline constexpr int ResourceRowRole = Qt::UserRole + 7;
 inline constexpr int DisabledCheckboxRole = Qt::UserRole + 8;
+inline constexpr int UnavailableResourcesRole = Qt::UserRole + 9;
 inline constexpr char ResourceMimeType[] = "application/x-vcmi-highres-resources";
 inline constexpr char TreeNodeMimeType[] = "application/x-vcmi-highres-tree-node";
 }

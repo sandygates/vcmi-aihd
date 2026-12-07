@@ -197,6 +197,7 @@ private:
 	void setBusy(bool busy);
 	void setSelectionLocked(bool locked);
 	quint8 generatedScaleMaskForResource(const ResourcePath & resource);
+	bool isResourceUnavailableForGeneration(const ResourcePath & resource);
 	QStringList generatedPreviewPaths(const ResourcePath & resource, const HighResModGenerator::GeneratedResourceInfo & generated) const;
 	QImage originalPreviewImage(int frameIndex, int factor);
 	QImage generatedPreviewImage(int frameIndex);

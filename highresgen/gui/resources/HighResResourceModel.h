@@ -71,6 +71,8 @@ public:
 	QSet<QString> selectedResourceKeys;
 	QSet<QString> generatedResourceKeys;
 	QSet<QString> generationExcludedResourceKeys;
+	QSet<QString> unavailableResourceKeys;
+	QSet<QString> unavailableResourceCheckedKeys;
 	int resourceInfoIndex = 0;
 	bool selectionInitialized = false;
 	bool treeReady = false;

@@ -38,6 +38,7 @@ void HighResModDialog::rebuildResourceTreeWidget()
 		item->setData(0, FolderNameRole, node.name);
 		item->setData(0, TotalResourcesRole, static_cast<int>(node.files.size()));
 		item->setData(0, GeneratedResourcesRole, 0);
+		item->setData(0, UnavailableResourcesRole, 0);
 		item->setData(0, StatusReadyRole, false);
 		item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
 		item->setToolTip(0, node.tooltip);
@@ -63,6 +64,7 @@ void HighResModDialog::rebuildResourceTreeWidget()
 		groupItem->setData(0, GroupNameRole, group.name);
 		groupItem->setData(0, TotalResourcesRole, static_cast<int>(group.files.size()));
 		groupItem->setData(0, GeneratedResourcesRole, 0);
+		groupItem->setData(0, UnavailableResourcesRole, 0);
 		groupItem->setData(0, StatusReadyRole, false);
 		groupItem->setFlags(groupItem->flags() | Qt::ItemIsUserCheckable);
 
@@ -395,7 +397,9 @@ void HighResModDialog::updateSelectionFromTreeItem(
 	{
 		const QString key = resourceCacheKey(resource);
 		resourceModel->resourceLookup.insert(key, resource);
-		if(resourceModel->generatedResourceKeys.contains(key) || resourceModel->generationExcludedResourceKeys.contains(key))
+		if(resourceModel->generatedResourceKeys.contains(key)
+			|| resourceModel->generationExcludedResourceKeys.contains(key)
+			|| resourceModel->unavailableResourceKeys.contains(key))
 		{
 			resourceModel->selectedResourceKeys.remove(key);
 			continue;
@@ -447,6 +451,7 @@ void HighResModDialog::updateTreeSelectionStates()
 		int generated = 0;
 		int selected = 0;
 		int excluded = 0;
+		int unavailable = 0;
 
 		void add(const Counts & other)
 		{
@@ -454,6 +459,7 @@ void HighResModDialog::updateTreeSelectionStates()
 			generated += other.generated;
 			selected += other.selected;
 			excluded += other.excluded;
+			unavailable += other.unavailable;
 		}
 	};
 	struct AlgorithmState
@@ -500,6 +506,7 @@ void HighResModDialog::updateTreeSelectionStates()
 		counts.generated += resourceModel->generatedResourceKeys.contains(key) ? 1 : 0;
 		counts.selected += resourceModel->selectedResourceKeys.contains(key) ? 1 : 0;
 		counts.excluded += resourceModel->generationExcludedResourceKeys.contains(key) ? 1 : 0;
+		counts.unavailable += resourceModel->unavailableResourceKeys.contains(key) ? 1 : 0;
 	};
 
 	std::function<NodeState(QTreeWidgetItem *, const ResourceTreeFolder &)> updateNode;
@@ -525,6 +532,7 @@ void HighResModDialog::updateTreeSelectionStates()
 
 		item->setData(0, TotalResourcesRole, state.counts.total);
 		item->setData(0, GeneratedResourcesRole, state.counts.generated);
+		item->setData(0, UnavailableResourcesRole, state.counts.unavailable);
 		item->setData(0, StatusReadyRole, true);
 		updateResourceTreeItemLabel(item);
 		item->setForeground(
@@ -538,7 +546,10 @@ void HighResModDialog::updateTreeSelectionStates()
 
 		const int selectable = std::max(
 			0,
-			state.counts.total - state.counts.generated - state.counts.excluded
+			state.counts.total
+				- state.counts.generated
+				- state.counts.excluded
+				- state.counts.unavailable
 		);
 		const QString algorithmTooltip = item->data(0, NodePathRole).toList().size() > 1
 			? node.skipGeneration
@@ -570,7 +581,9 @@ void HighResModDialog::updateTreeSelectionStates()
 			item->setToolTip(
 				0,
 				tooltipWithAlgorithm(
-					state.counts.excluded == state.counts.total
+					state.counts.unavailable > 0
+						? tr("All files in this folder are already generated, excluded, or unavailable for direct generation.")
+						: state.counts.excluded == state.counts.total
 						? tr("All files in this folder are excluded from HD generation.")
 						: tr("All files in this folder have already been generated.")
 				)
@@ -620,6 +633,7 @@ void HighResModDialog::updateTreeSelectionStates()
 		}
 		group->setData(0, TotalResourcesRole, groupState.counts.total);
 		group->setData(0, GeneratedResourcesRole, groupState.counts.generated);
+		group->setData(0, UnavailableResourcesRole, groupState.counts.unavailable);
 		updateResourceTreeItemLabel(group);
 		group->setDisabled(false);
 		group->setData(0, DisabledCheckboxRole, false);
@@ -636,6 +650,7 @@ void HighResModDialog::updateTreeSelectionStates()
 			groupState.counts.total
 				- groupState.counts.generated
 				- groupState.counts.excluded
+				- groupState.counts.unavailable
 		);
 		if(selectable > 0)
 		{
@@ -660,13 +675,22 @@ void HighResModDialog::updateTreeSelectionStates()
 
 	allResourcesRoot->setText(
 		0,
-		tr("All resources (%1/%2)").arg(allCounts.generated).arg(allCounts.total)
+		allCounts.unavailable > 0
+			? tr("All resources (%1/%2), %3 unavailable")
+				.arg(allCounts.generated)
+				.arg(allCounts.total)
+				.arg(allCounts.unavailable)
+			: tr("All resources (%1/%2)").arg(allCounts.generated).arg(allCounts.total)
 	);
+	allResourcesRoot->setData(0, UnavailableResourcesRole, allCounts.unavailable);
 	allResourcesRoot->setDisabled(false);
 	allResourcesRoot->setForeground(0, QBrush(palette().color(QPalette::Text)));
 	const int selectable = std::max(
 		0,
-		allCounts.total - allCounts.generated - allCounts.excluded
+		allCounts.total
+			- allCounts.generated
+			- allCounts.excluded
+			- allCounts.unavailable
 	);
 	allResourcesRoot->setData(0, DisabledCheckboxRole, selectable == 0);
 	if(selectable == 0)
@@ -781,7 +805,9 @@ void HighResModDialog::selectRecommendedTreeResources()
 			for(const ResourcePath & resource : node.files)
 			{
 				const QString key = resourceCacheKey(resource);
-				if(!resourceModel->generatedResourceKeys.contains(key) && !resourceModel->generationExcludedResourceKeys.contains(key))
+				if(!resourceModel->generatedResourceKeys.contains(key)
+					&& !resourceModel->generationExcludedResourceKeys.contains(key)
+					&& !resourceModel->unavailableResourceKeys.contains(key))
 					resourceModel->selectedResourceKeys.insert(key);
 			}
 		}

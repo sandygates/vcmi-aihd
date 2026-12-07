@@ -438,7 +438,10 @@ void HighResModDialog::updateResourceTreeItemLabel(QTreeWidgetItem * item)
 		const QString name = item->data(0, FolderNameRole).toString();
 		const int generated = item->data(0, GeneratedResourcesRole).toInt();
 		const int total = item->data(0, TotalResourcesRole).toInt();
+		const int unavailable = item->data(0, UnavailableResourcesRole).toInt();
 		QString label = tr("%1 (%2/%3)").arg(name).arg(generated).arg(total);
+		if(unavailable > 0)
+			label += QLatin1Char(' ') + tr("%1 unavailable").arg(unavailable);
 		if(const ResourceTreeFolder * node = folderForItem(item); node && node->marked)
 			label += QLatin1Char(' ') + tr("Marked");
 		item->setText(0, label);
@@ -447,8 +450,12 @@ void HighResModDialog::updateResourceTreeItemLabel(QTreeWidgetItem * item)
 
 	const int generated = item->data(0, GeneratedResourcesRole).toInt();
 	const int total = item->data(0, TotalResourcesRole).toInt();
+	const int unavailable = item->data(0, UnavailableResourcesRole).toInt();
 	const QString name = item->data(0, GroupNameRole).toString();
-	item->setText(0, tr("%1 (%2/%3)").arg(name).arg(generated).arg(total));
+	QString label = tr("%1 (%2/%3)").arg(name).arg(generated).arg(total);
+	if(unavailable > 0)
+		label += QLatin1Char(' ') + tr("%1 unavailable").arg(unavailable);
+	item->setText(0, label);
 }
 
 

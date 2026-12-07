@@ -102,6 +102,7 @@ public:
 	static std::vector<ResourcePath> cutoutAffectedResources();
 	static std::vector<ForegroundCutoutSource> foregroundCutoutSources();
 	static bool inspectResource(const ResourcePath & resource, ResourceInfo & info);
+	static bool isExternalFrameAnimationStub(const ResourcePath & resource);
 	static bool loadResourcePreview(const ResourcePath & resource, QVector<QImage> & frames, ResourceInfo & info);
 	static bool loadResourceFrame(
 		const ResourcePath & resource,

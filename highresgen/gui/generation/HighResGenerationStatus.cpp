@@ -19,6 +19,23 @@
 
 using namespace HighResUi;
 
+bool HighResModDialog::isResourceUnavailableForGeneration(const ResourcePath & resource)
+{
+	const QString key = resourceCacheKey(resource);
+	if(resourceModel->unavailableResourceKeys.contains(key))
+		return true;
+	if(resourceModel->unavailableResourceCheckedKeys.contains(key))
+		return false;
+
+	resourceModel->unavailableResourceCheckedKeys.insert(key);
+	if(HighResModGenerator::isExternalFrameAnimationStub(resource))
+	{
+		resourceModel->unavailableResourceKeys.insert(key);
+		return true;
+	}
+	return false;
+}
+
 quint8 HighResModDialog::generatedScaleMaskForResource(const ResourcePath & resource)
 {
 	const QString key = resourceCacheKey(resource);
@@ -192,6 +209,11 @@ void HighResModDialog::refreshGenerationStatus()
 	{
 		const QString key = resourceCacheKey(resource);
 		resourceModel->resourceLookup.insert(key, resource);
+		if(isResourceUnavailableForGeneration(resource))
+		{
+			resourceModel->selectedResourceKeys.remove(key);
+			return;
+		}
 		const quint8 mask = generatedScaleMaskForResource(resource);
 		bool isGenerated = !scales.empty();
 		for(int scale : scales)
@@ -244,6 +266,7 @@ void HighResModDialog::refreshGenerationStatus()
 		const ResourcePath & resource = resourceModel->listedResources.at(row);
 		const QString key = resourceCacheKey(resource);
 		const bool excluded = resourceModel->generationExcludedResourceKeys.contains(key);
+		const bool unavailable = isResourceUnavailableForGeneration(resource);
 		const quint8 mask = generatedScaleMaskForResource(resource);
 		bool generated = !scales.empty();
 		for(int scale : scales)
@@ -255,26 +278,33 @@ void HighResModDialog::refreshGenerationStatus()
 		QTableWidgetItem * entryItem = resourceTable->item(row, 3);
 		if(!selectItem || !doneItem || !pathItem || !entryItem)
 			continue;
-		if(generated || excluded)
+		if(generated || excluded || unavailable)
 			resourceModel->selectedResourceKeys.remove(key);
 		doneItem->setText(
 			generated ? QString::fromUtf8("\xE2\x9C\x93")
 				: excluded ? QStringLiteral("xSRZ")
+				: unavailable ? tr("N/A")
 				: partial ? QStringLiteral("~")
 				: QString()
 		);
 		doneItem->setForeground(
 			generated ? QBrush(QColor(35, 120, 55))
 				: excluded ? QBrush(QColor(100, 100, 100))
+				: unavailable ? QBrush(QColor(100, 100, 100))
 				: partial ? QBrush(QColor(170, 105, 0))
 				: QBrush(palette().color(QPalette::Text))
 		);
+		doneItem->setToolTip(
+			unavailable
+				? tr("This animation uses external frame identifiers and is defined by its JSON and image resources.")
+				: QString()
+		);
 		selectItem->setFlags(
-			generated || excluded
+			generated || excluded || unavailable
 				? Qt::ItemIsEnabled
 				: Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable
 		);
-		if(generated || excluded)
+		if(generated || excluded || unavailable)
 		{
 			selectItem->setCheckState(Qt::Unchecked);
 			selectItem->setBackground(QBrush(QColor(230, 230, 230)));
@@ -284,7 +314,7 @@ void HighResModDialog::refreshGenerationStatus()
 			selectItem->setCheckState(resourceModel->selectedResourceKeys.contains(key) ? Qt::Checked : Qt::Unchecked);
 			selectItem->setBackground(QBrush());
 		}
-		const QBrush textBrush = generated || excluded
+		const QBrush textBrush = generated || excluded || unavailable
 			? QBrush(QColor(90, 90, 90))
 			: QBrush(palette().color(QPalette::Text));
 		pathItem->setForeground(textBrush);

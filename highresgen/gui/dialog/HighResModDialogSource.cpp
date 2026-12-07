@@ -485,6 +485,8 @@ void HighResModDialog::clearResourceSourceState()
 	resourceModel->selectedResourceKeys.clear();
 	resourceModel->generatedResourceKeys.clear();
 	resourceModel->generationExcludedResourceKeys.clear();
+	resourceModel->unavailableResourceKeys.clear();
+	resourceModel->unavailableResourceCheckedKeys.clear();
 	resourceModel->generatedScaleMasks.clear();
 	resourceModel->resourceInfoIndex = 0;
 	resourceModel->selectionInitialized = false;

@@ -670,7 +670,12 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 			bool anyGenerated = false;
 			for(const ResourcePath & resource : selectedTableResources())
 			{
-				anyUngenerated = anyUngenerated || !resourceModel->generatedResourceKeys.contains(resourceCacheKey(resource));
+				const QString key = resourceCacheKey(resource);
+				anyUngenerated = anyUngenerated
+					|| (
+						!resourceModel->generatedResourceKeys.contains(key)
+						&& !resourceModel->unavailableResourceKeys.contains(key)
+					);
 				anyGenerated = anyGenerated || generatedScaleMaskForResource(resource) != 0;
 			}
 			generateAction->setEnabled(anyUngenerated);
@@ -720,11 +725,14 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 			if(row < resourceModel->listedResources.size())
 			{
 				const QString key = resourceCacheKey(resourceModel->listedResources.at(row));
-				if(selectionLocked || resourceModel->generationExcludedResourceKeys.contains(key))
+				const bool unavailable = resourceModel->unavailableResourceKeys.contains(key);
+				if(selectionLocked || resourceModel->generationExcludedResourceKeys.contains(key) || unavailable)
 				{
 					const QSignalBlocker blocker(resourceTable);
 					item->setCheckState(
-						!resourceModel->generationExcludedResourceKeys.contains(key) && resourceModel->selectedResourceKeys.contains(key)
+						!resourceModel->generationExcludedResourceKeys.contains(key)
+							&& !unavailable
+							&& resourceModel->selectedResourceKeys.contains(key)
 							? Qt::Checked
 							: Qt::Unchecked
 					);
