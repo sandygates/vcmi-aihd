@@ -1229,7 +1229,11 @@ bool CVCMIServer::loadSavedGame(CGameHandler & handler, const StartInfo & info)
 	}
 	catch(const ModIncompatibility & e)
 	{
-		logGlobal->error("Failed to load game: %s", e.what());
+		logGlobal->error(
+			"Failed to load game: %s; missing mods: %s; excessive mods: %s",
+			e.what(),
+			e.whatMissing(),
+			e.whatExcessive());
 		announceMessage(e.getFullErrorMsg());
 		return false;
 	}

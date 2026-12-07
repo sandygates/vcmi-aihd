@@ -517,6 +517,23 @@ std::shared_ptr<SDLImageShared> RenderHandler::loadScaledImage(const ImageLocato
 		if((!isOverlay || !isShadow) || overlay || shadow)
 			img = hdImageLoader->getImage(imagePathOriginal, defFullSize, defMargins, shadow, overlay);
 	}
+	if(!img && isShadow && settings["video"]["useHdTextures"].Bool() && locator.scalingFactor > 1)
+	{
+		// Generated DEF images already contain the shadow palette, so do not upscale the 1x shadow separately.
+		const auto highResBody = pathToLoad.addPrefix(scaledSpritesPath.at(locator.scalingFactor));
+		if(CResourceHandler::get()->existsResource(highResBody))
+			img = std::make_shared<SDLImageShared>(highResBody, optimizeImage);
+	}
+	if(!img && locator.playerColored != PlayerColor::CANNOT_DETERMINE && settings["video"]["useHdTextures"].Bool() && locator.scalingFactor > 1)
+	{
+		const auto uncoloredSprites = pathToLoad.addPrefix(scaledSpritesPath.at(locator.scalingFactor));
+		const auto uncoloredData = pathToLoad.addPrefix(scaledDataPath.at(locator.scalingFactor));
+
+		if(CResourceHandler::get()->existsResource(uncoloredSprites))
+			img = std::make_shared<SDLImageShared>(uncoloredSprites, optimizeImage);
+		else if(CResourceHandler::get()->existsResource(uncoloredData))
+			img = std::make_shared<SDLImageShared>(uncoloredData, optimizeImage);
+	}
 	if(!img && CResourceHandler::get()->existsResource(imagePath))
 	{
 		img = std::make_shared<SDLImageShared>(imagePath, optimizeImage);

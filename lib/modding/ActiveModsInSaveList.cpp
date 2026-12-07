@@ -20,6 +20,9 @@ void ActiveModsInSaveList::verifyActiveMods() const
 	auto comparison = ModVerificationInfo::verifyListAgainstLocalMods(mods);
 	std::vector<TModID> missingMods;
 	std::vector<TModID> excessiveMods;
+	// Legacy saves recorded only root gameplay mods. A graphical mod can load gameplay
+	// submods without being listed here, so its dependencies cannot be reconstructed.
+	const bool legacyIncompleteModList = mods.size() == 2 && mods.contains("core") && mods.contains("vcmi");
 
 	for (auto const & compared : comparison)
 	{
@@ -32,7 +35,7 @@ void ActiveModsInSaveList::verifyActiveMods() const
 		if (compared.second == ModVerificationStatus::DISABLED)
 			missingMods.push_back(LIBRARY->modh->getModInfo(compared.first).getName());
 
-		if (compared.second == ModVerificationStatus::EXCESSIVE)
+		if (compared.second == ModVerificationStatus::EXCESSIVE && !legacyIncompleteModList)
 			excessiveMods.push_back(LIBRARY->modh->getModInfo(compared.first).getName());
 	}
 
