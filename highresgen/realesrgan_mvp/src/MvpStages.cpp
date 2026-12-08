@@ -100,13 +100,8 @@ bool resizeMaskAlpha(
 		return false;
 	}
 
-	DecodedImage resized;
-	if(!resizeArea(mask, width, height, resized, error))
+	if(!resizeAlphaBicubic(mask, width, height, alpha, error))
 		return false;
-
-	alpha.resize(static_cast<size_t>(width) * height);
-	for(size_t index = 0; index < alpha.size(); ++index)
-		alpha[index] = resized.pixels[index * 4 + 3];
 	return true;
 }
 
@@ -788,30 +783,6 @@ std::future<HighResPipeline::Result<HighResPipeline::ScaledAsset>> FinalizeScale
 						target.pixels[index * 4 + 3] = alpha[index];
 					}
 				}
-			}
-			if(!antialiasCutoutEdges(target, payload.targetScale, error))
-			{
-				return HighResPipeline::StageError{
-					HighResPipeline::ErrorKind::FATAL,
-					name(),
-					payload.id,
-					std::move(error),
-				};
-			}
-			if(payload.frames.front().mask != nullptr
-				&& !restoreDarkCutoutAlpha(
-					target,
-					sourceMask,
-					payload.targetScale,
-					error
-				))
-			{
-				return HighResPipeline::StageError{
-					HighResPipeline::ErrorKind::FATAL,
-					name(),
-					payload.id,
-					std::move(error),
-				};
 			}
 			if(isCancelled(context, cancelled))
 				return HighResPipeline::cancelledError(name(), payload.id);

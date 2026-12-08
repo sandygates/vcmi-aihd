@@ -58,6 +58,14 @@ bool resizeArea(
 	std::string & error
 );
 
+bool resizeAlphaBicubic(
+	const DecodedImage & source,
+	uint32_t targetWidth,
+	uint32_t targetHeight,
+	std::vector<unsigned char> & alpha,
+	std::string & error
+);
+
 bool cropImage(
 	const DecodedImage & source,
 	int x,
@@ -141,19 +149,6 @@ bool writePngFile(
 	uint32_t width,
 	uint32_t height,
 	int quantizationBits,
-	std::string & error
-);
-
-bool antialiasCutoutEdges(
-	DecodedImage & image,
-	int outputScale,
-	std::string & error
-);
-
-bool restoreDarkCutoutAlpha(
-	DecodedImage & image,
-	const DecodedImage & sourceMask,
-	int outputScale,
 	std::string & error
 );
 

@@ -400,6 +400,95 @@ bool resizeArea(
 	return true;
 }
 
+bool resizeAlphaBicubic(
+	const DecodedImage & source,
+	uint32_t targetWidth,
+	uint32_t targetHeight,
+	std::vector<unsigned char> & alpha,
+	std::string & error
+)
+{
+	if(source.width == 0
+		|| source.height == 0
+		|| source.pixels.size() != static_cast<size_t>(source.width) * source.height * 4
+		|| targetWidth == 0
+		|| targetHeight == 0)
+	{
+		error = "Cannot resize an invalid alpha mask.";
+		return false;
+	}
+
+	constexpr double cubicA = -0.5;
+	const auto cubic = [](double value)
+	{
+		value = std::abs(value);
+		if(value <= 1.0)
+			return (cubicA + 2.0) * value * value * value
+				- (cubicA + 3.0) * value * value
+				+ 1.0;
+		if(value < 2.0)
+			return cubicA * value * value * value
+				- 5.0 * cubicA * value * value
+				+ 8.0 * cubicA * value
+				- 4.0 * cubicA;
+		return 0.0;
+	};
+
+	alpha.resize(static_cast<size_t>(targetWidth) * targetHeight);
+	const double scaleX =
+		static_cast<double>(source.width) / targetWidth;
+	const double scaleY =
+		static_cast<double>(source.height) / targetHeight;
+	for(uint32_t y = 0; y < targetHeight; ++y)
+	{
+		const double sourceY = (y + 0.5) * scaleY - 0.5;
+		const int baseY = static_cast<int>(std::floor(sourceY));
+		for(uint32_t x = 0; x < targetWidth; ++x)
+		{
+			const double sourceX = (x + 0.5) * scaleX - 0.5;
+			const int baseX = static_cast<int>(std::floor(sourceX));
+			double value = 0.0;
+			double weightSum = 0.0;
+			for(int sampleY = baseY - 1; sampleY <= baseY + 2; ++sampleY)
+			{
+				const double weightY = cubic(sourceY - sampleY);
+				if(weightY == 0.0)
+					continue;
+				const uint32_t clampedY = static_cast<uint32_t>(std::clamp(
+					sampleY,
+					0,
+					static_cast<int>(source.height) - 1
+				));
+				for(int sampleX = baseX - 1; sampleX <= baseX + 2; ++sampleX)
+				{
+					const double weightX = cubic(sourceX - sampleX);
+					const double weight = weightX * weightY;
+					if(weight == 0.0)
+						continue;
+					const uint32_t clampedX = static_cast<uint32_t>(std::clamp(
+						sampleX,
+						0,
+						static_cast<int>(source.width) - 1
+					));
+					const size_t sourceIndex =
+						(static_cast<size_t>(clampedY) * source.width + clampedX) * 4;
+					value += source.pixels[sourceIndex + 3] * weight;
+					weightSum += weight;
+				}
+			}
+			const double normalized =
+				weightSum != 0.0 ? value / weightSum : 0.0;
+			alpha[static_cast<size_t>(y) * targetWidth + x] =
+				static_cast<unsigned char>(std::clamp(
+					std::lround(normalized),
+					0L,
+					255L
+				));
+		}
+	}
+	return true;
+}
+
 bool cropImage(
 	const DecodedImage & source,
 	int x,
@@ -835,296 +924,6 @@ bool placeOnCanvas(
 				4,
 				target.pixels.begin() + targetOffset
 			);
-		}
-	}
-	return true;
-}
-
-namespace
-{
-void dilateMask(
-	std::vector<unsigned char> & mask,
-	uint32_t width,
-	uint32_t height
-)
-{
-	std::vector<unsigned char> result = mask;
-	for(uint32_t y = 0; y < height; ++y)
-	{
-		for(uint32_t x = 0; x < width; ++x)
-		{
-			const size_t index = static_cast<size_t>(y) * width + x;
-			if(mask[index] == 0)
-				continue;
-			const uint32_t left = x > 0 ? x - 1 : x;
-			const uint32_t right = x + 1 < width ? x + 1 : x;
-			const uint32_t top = y > 0 ? y - 1 : y;
-			const uint32_t bottom = y + 1 < height ? y + 1 : y;
-			for(uint32_t sampleY = top; sampleY <= bottom; ++sampleY)
-			{
-				for(uint32_t sampleX = left; sampleX <= right; ++sampleX)
-					result[static_cast<size_t>(sampleY) * width + sampleX] = 255;
-			}
-		}
-	}
-	mask = std::move(result);
-}
-}
-
-bool antialiasCutoutEdges(
-	DecodedImage & image,
-	int outputScale,
-	std::string & error
-)
-{
-	if(image.width == 0
-		|| image.height == 0
-		|| image.pixels.size() != static_cast<size_t>(image.width) * image.height * 4)
-	{
-		error = "Cutout antialiasing requires valid RGBA image data.";
-		return false;
-	}
-	if(outputScale <= 1
-		|| image.width % outputScale != 0
-		|| image.height % outputScale != 0)
-		return true;
-
-	bool hasTransparency = false;
-	for(size_t index = 3; index < image.pixels.size(); index += 4)
-	{
-		if(image.pixels[index] != 255)
-		{
-			hasTransparency = true;
-			break;
-		}
-	}
-	if(!hasTransparency)
-		return true;
-
-	const uint32_t width = image.width;
-	const uint32_t height = image.height;
-	const auto alphaAt = [&image, width](uint32_t x, uint32_t y)
-	{
-		return image.pixels[(static_cast<size_t>(y) * width + x) * 4 + 3];
-	};
-
-	std::vector<unsigned char> boundary(
-		static_cast<size_t>(width) * height
-	);
-	for(uint32_t y = 0; y < height; ++y)
-	{
-		for(uint32_t x = 0; x < width; ++x)
-		{
-			if(alphaAt(x, y) < 128)
-				continue;
-			if(x == 0
-				|| x + 1 == width
-				|| y == 0
-				|| y + 1 == height
-				|| alphaAt(x - 1, y) < 128
-				|| alphaAt(x + 1, y) < 128
-				|| alphaAt(x, y - 1) < 128
-				|| alphaAt(x, y + 1) < 128)
-			{
-				boundary[static_cast<size_t>(y) * width + x] = 255;
-			}
-		}
-	}
-	dilateMask(boundary, width, height);
-
-	const uint32_t sourceWidth = width / outputScale;
-	const uint32_t sourceHeight = height / outputScale;
-	std::vector<unsigned char> sampledAlpha(
-		static_cast<size_t>(sourceWidth) * sourceHeight
-	);
-	for(uint32_t y = 0; y < sourceHeight; ++y)
-	{
-		const uint32_t sourceY = std::min(
-			height - 1,
-			y * outputScale + outputScale / 2
-		);
-		for(uint32_t x = 0; x < sourceWidth; ++x)
-		{
-			const uint32_t sourceX = std::min(
-				width - 1,
-				x * outputScale + outputScale / 2
-			);
-			sampledAlpha[static_cast<size_t>(y) * sourceWidth + x] =
-				alphaAt(sourceX, sourceY);
-		}
-	}
-
-	const auto sample = [&sampledAlpha, sourceWidth](uint32_t x, uint32_t y)
-	{
-		return static_cast<double>(
-			sampledAlpha[static_cast<size_t>(y) * sourceWidth + x]
-		);
-	};
-
-	std::vector<unsigned char> smooth = image.pixels;
-	for(uint32_t y = 0; y < height; ++y)
-	{
-		const double sourceY =
-			(y + 0.5) * sourceHeight / height - 0.5;
-		int top = static_cast<int>(std::floor(sourceY));
-		int bottom = top + 1;
-		double vertical = sourceY - top;
-		if(top < 0)
-		{
-			top = 0;
-			bottom = 0;
-			vertical = 0.0;
-		}
-		if(bottom >= static_cast<int>(sourceHeight))
-		{
-			top = static_cast<int>(sourceHeight) - 1;
-			bottom = top;
-			vertical = 0.0;
-		}
-
-		for(uint32_t x = 0; x < width; ++x)
-		{
-			const size_t boundaryIndex = static_cast<size_t>(y) * width + x;
-			if(boundary[boundaryIndex] == 0)
-				continue;
-
-			const double sourceX =
-				(x + 0.5) * sourceWidth / width - 0.5;
-			int left = static_cast<int>(std::floor(sourceX));
-			int right = left + 1;
-			double horizontal = sourceX - left;
-			if(left < 0)
-			{
-				left = 0;
-				right = 0;
-				horizontal = 0.0;
-			}
-			if(right >= static_cast<int>(sourceWidth))
-			{
-				left = static_cast<int>(sourceWidth) - 1;
-				right = left;
-				horizontal = 0.0;
-			}
-
-			const auto topLeft = sample(left, top);
-			const auto topRight = sample(right, top);
-			const auto bottomLeft = sample(left, bottom);
-			const auto bottomRight = sample(right, bottom);
-			const double upper =
-				topLeft * (1.0 - horizontal)
-				+ topRight * horizontal;
-			const double lower =
-				bottomLeft * (1.0 - horizontal)
-				+ bottomRight * horizontal;
-			const double alpha = std::clamp(
-				upper * (1.0 - vertical) + lower * vertical,
-				0.0,
-				255.0
-			);
-			smooth[boundaryIndex * 4 + 3] =
-				static_cast<unsigned char>(alpha + 0.5);
-		}
-	}
-	image.pixels = std::move(smooth);
-	return true;
-}
-
-bool restoreDarkCutoutAlpha(
-	DecodedImage & image,
-	const DecodedImage & sourceMask,
-	int outputScale,
-	std::string & error
-)
-{
-	if(image.width == 0
-		|| image.height == 0
-		|| image.pixels.size() != static_cast<size_t>(image.width) * image.height * 4)
-	{
-		error = "Dark cutout restoration requires valid RGBA image data.";
-		return false;
-	}
-	if(sourceMask.width == 0
-		|| sourceMask.height == 0
-		|| sourceMask.pixels.size()
-			!= static_cast<size_t>(sourceMask.width) * sourceMask.height * 4)
-	{
-		error = "Dark cutout restoration requires a valid source mask.";
-		return false;
-	}
-
-	constexpr int darkLuminanceMax = 72;
-	constexpr int darkChannelMax = 96;
-	constexpr unsigned char minimumDarkAlpha = 192;
-	const uint32_t width = image.width;
-	const uint32_t height = image.height;
-	std::vector<unsigned char> nearTransparency(
-		static_cast<size_t>(width) * height
-	);
-	for(size_t index = 0; index < nearTransparency.size(); ++index)
-	{
-		if(image.pixels[index * 4 + 3] == 0)
-			nearTransparency[index] = 255;
-	}
-	for(int pass = 0; pass < std::max(1, outputScale); ++pass)
-		dilateMask(nearTransparency, width, height);
-
-	for(uint32_t y = 0; y < height; ++y)
-	{
-		for(uint32_t x = 0; x < width; ++x)
-		{
-			const size_t offset = (static_cast<size_t>(y) * width + x) * 4;
-			const size_t index = static_cast<size_t>(y) * width + x;
-			unsigned char * pixel = image.pixels.data() + offset;
-			const unsigned char alpha = pixel[3];
-			if(alpha == 0
-				|| alpha >= minimumDarkAlpha
-				|| nearTransparency[index] == 0)
-				continue;
-
-			const uint32_t sourceX = std::min(
-				sourceMask.width - 1,
-				static_cast<uint32_t>(
-					static_cast<uint64_t>(x) * sourceMask.width / width
-				)
-			);
-			const uint32_t sourceY = std::min(
-				sourceMask.height - 1,
-				static_cast<uint32_t>(
-					static_cast<uint64_t>(y) * sourceMask.height / height
-				)
-			);
-			const unsigned char * sourcePixel =
-				sourceMask.pixels.data()
-				+ (static_cast<size_t>(sourceY) * sourceMask.width + sourceX) * 4;
-			const int sourceLuminance = (
-				77 * sourcePixel[0] + 150 * sourcePixel[1] + 29 * sourcePixel[2]
-			) >> 8;
-			const int sourceMaximumChannel = std::max({
-				sourcePixel[0],
-				sourcePixel[1],
-				sourcePixel[2],
-			});
-			if(sourcePixel[3] > 0
-				&& sourceLuminance <= darkLuminanceMax
-				&& sourceMaximumChannel <= darkChannelMax)
-			{
-				std::copy_n(sourcePixel, 3, pixel);
-				pixel[3] = minimumDarkAlpha;
-				continue;
-			}
-
-			const int luminance = (
-				77 * pixel[0] + 150 * pixel[1] + 29 * pixel[2]
-			) >> 8;
-			const int maximumChannel = std::max({
-				pixel[0],
-				pixel[1],
-				pixel[2],
-			});
-			if(luminance > darkLuminanceMax || maximumChannel > darkChannelMax)
-				continue;
-
-			pixel[3] = minimumDarkAlpha;
 		}
 	}
 	return true;

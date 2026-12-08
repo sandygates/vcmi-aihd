@@ -399,9 +399,10 @@ build reports a clear error instead of silently falling back to generic
 processing.
 
 Real-ESRGAN generation always runs at X4. Smaller output scales are produced by the downscale stage and reuse the X4 cache.
-Real-ESRGAN output skips bilateral denoise before downscaling so synthesized
-detail is preserved. Non-Real-ESRGAN processing paths retain alpha-aware
-bilateral denoise.
+Real-ESRGAN output skips bilateral denoise and cutout edge postprocessing
+before downscaling so synthesized detail is preserved. Non-Real-ESRGAN
+processing paths retain alpha-aware bilateral denoise.
+The GUI generation path fixes output quantization at 5 bits per RGB channel.
 
 Quantization modes:
 
