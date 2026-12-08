@@ -144,7 +144,8 @@ bool HighResModDialog::loadResourceTree()
 		if(depth >= resourceTreeAlgorithmDepth)
 		{
 			const QString algorithmKey = nodeObject.value("algorithm").toString().trimmed();
-			node.skipGeneration = algorithmKey.compare(QStringLiteral("xsrz"), Qt::CaseInsensitive) == 0;
+			node.skipGeneration = algorithmKey.compare(QStringLiteral("xsrz"), Qt::CaseInsensitive) == 0
+				|| algorithmKey.compare(QStringLiteral("xbrz"), Qt::CaseInsensitive) == 0;
 			node.algorithm = algorithmFromTreeKey(algorithmKey, HDAlgorithm::REALESRGAN);
 			loadFiles(nodeObject, node.files, groupName, node.name);
 		}
