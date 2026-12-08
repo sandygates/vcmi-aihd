@@ -150,5 +150,12 @@ bool antialiasCutoutEdges(
 	std::string & error
 );
 
+bool restoreDarkCutoutAlpha(
+	DecodedImage & image,
+	const DecodedImage & sourceMask,
+	int outputScale,
+	std::string & error
+);
+
 std::string hashImage(const DecodedImage & image);
 }

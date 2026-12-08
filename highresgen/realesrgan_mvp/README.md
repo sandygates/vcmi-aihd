@@ -105,6 +105,7 @@ The batch generator supports:
 - Recursive file discovery for PNG, JPEG, BMP, TGA, and H3 PCX.
 - H3 DEF frame decoding for raw, row-RLE, RLE, and format-3 lamb atlas frames.
 - Alpha-mask preservation for transparent static images and DEF frames.
+- Dark source-outline restoration at transparent cutout boundaries.
 - SHA-256 content hashing and in-memory X4 inference cache reuse.
 - X2, X3, and X4 outputs from one X4 inference.
 - Existing-output detection and resume.
@@ -122,7 +123,7 @@ The batch generator supports:
 - Deterministic zlib DEFLATE ZIP output with stored entries when compression
   would increase the entry size.
 - Persistent in-process Real-ESRGAN inference.
-- Alpha-aware bilateral denoise for every processed image.
+- Alpha-aware bilateral denoise for non-Real-ESRGAN processing paths.
 
 The batch command accepts `--force` to regenerate completed outputs and the same
 `--model`, `--model-dir`, and `--gpu` overrides as the single-image command.
@@ -150,9 +151,9 @@ Options:
 
 The default model is `realesrgan-x4plus`. Real-ESRGAN runs once at X4, then the `Downscale` pipeline stage resizes the in-memory cached X4 image to X2, X3, or X4.
 The in-process backend keeps the model and GPU instance resident across images.
-Every processed image passes through the `Postprocess` bilateral denoise stage
-before downscaling, using radius 2, spatial sigma 1.8, and color sigma 18. This
-also applies when `upscale` is `none`.
+Real-ESRGAN output skips the bilateral denoise stage to preserve synthesized
+detail. Non-Real-ESRGAN processing remains available for the denoise stage,
+using radius 2, spatial sigma 1.8, and color sigma 18.
 
 Pipeline utilization logs report each stage independently. The percentage is
 the stage's accumulated busy time divided by the span from its first task start

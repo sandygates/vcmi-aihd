@@ -399,8 +399,9 @@ build reports a clear error instead of silently falling back to generic
 processing.
 
 Real-ESRGAN generation always runs at X4. Smaller output scales are produced by the downscale stage and reuse the X4 cache.
-Every processed image passes through alpha-aware bilateral denoise before
-downscaling, including when `upscale` is `none`.
+Real-ESRGAN output skips bilateral denoise before downscaling so synthesized
+detail is preserved. Non-Real-ESRGAN processing paths retain alpha-aware
+bilateral denoise.
 
 Quantization modes:
 

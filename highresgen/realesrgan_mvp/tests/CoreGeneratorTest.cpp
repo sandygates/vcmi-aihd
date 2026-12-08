@@ -520,15 +520,21 @@ void testImageOperations()
 		for(uint32_t x = 8; x < 24; ++x)
 		{
 			const size_t offset = (static_cast<size_t>(y) * 32 + x) * 4;
-			cutout.pixels[offset + 0] = 32;
-			cutout.pixels[offset + 1] = 64;
-			cutout.pixels[offset + 2] = 96;
+			cutout.pixels[offset + 0] = static_cast<unsigned char>(32 + (x - 8) * 4);
+			cutout.pixels[offset + 1] = static_cast<unsigned char>(64 + (y - 8) * 3);
+			cutout.pixels[offset + 2] = static_cast<unsigned char>(96 + (x + y - 16) * 2);
 			cutout.pixels[offset + 3] = 255;
 		}
 	}
 	const std::vector<unsigned char> beforeAntialiasing = cutout.pixels;
 	CHECK(HighResMvp::antialiasCutoutEdges(cutout, 4, error));
 	CHECK(cutout.pixels != beforeAntialiasing);
+	for(size_t offset = 0; offset < cutout.pixels.size(); offset += 4)
+	{
+		CHECK(cutout.pixels[offset + 0] == beforeAntialiasing[offset + 0]);
+		CHECK(cutout.pixels[offset + 1] == beforeAntialiasing[offset + 1]);
+		CHECK(cutout.pixels[offset + 2] == beforeAntialiasing[offset + 2]);
+	}
 	const auto hasPartialAlpha = [&cutout]()
 	{
 		for(size_t offset = 3; offset < cutout.pixels.size(); offset += 4)
@@ -539,6 +545,58 @@ void testImageOperations()
 		return false;
 	};
 	CHECK(hasPartialAlpha());
+
+	HighResMvp::DecodedImage darkCutout;
+	darkCutout.width = 5;
+	darkCutout.height = 5;
+	darkCutout.quantizationBits = 8;
+	darkCutout.pixels.assign(5 * 5 * 4, 0);
+	const auto setPixel = [
+		&darkCutout
+	](uint32_t x, uint32_t y, unsigned char red, unsigned char green, unsigned char blue, unsigned char alpha)
+	{
+		const size_t offset = (static_cast<size_t>(y) * darkCutout.width + x) * 4;
+		darkCutout.pixels[offset + 0] = red;
+		darkCutout.pixels[offset + 1] = green;
+		darkCutout.pixels[offset + 2] = blue;
+		darkCutout.pixels[offset + 3] = alpha;
+	};
+	setPixel(2, 2, 10, 20, 30, 128);
+	setPixel(3, 2, 200, 200, 200, 128);
+	setPixel(2, 3, 10, 20, 30, 64);
+	setPixel(4, 4, 10, 20, 30, 0);
+	HighResMvp::DecodedImage sourceMask;
+	sourceMask.width = 5;
+	sourceMask.height = 5;
+	sourceMask.quantizationBits = 8;
+	sourceMask.pixels.assign(5 * 5 * 4, 0);
+	const size_t sourceDarkOffset = (2 * 5 + 2) * 4;
+	sourceMask.pixels[sourceDarkOffset + 0] = 5;
+	sourceMask.pixels[sourceDarkOffset + 1] = 10;
+	sourceMask.pixels[sourceDarkOffset + 2] = 15;
+	sourceMask.pixels[sourceDarkOffset + 3] = 128;
+	const std::vector<unsigned char> beforeDarkRestoration = darkCutout.pixels;
+	CHECK(HighResMvp::restoreDarkCutoutAlpha(
+		darkCutout,
+		sourceMask,
+		4,
+		error
+	));
+	CHECK(darkCutout.pixels[(2 * 5 + 2) * 4 + 3] == 192);
+	CHECK(darkCutout.pixels[(2 * 5 + 2) * 4 + 0] == 5);
+	CHECK(darkCutout.pixels[(2 * 5 + 2) * 4 + 1] == 10);
+	CHECK(darkCutout.pixels[(2 * 5 + 2) * 4 + 2] == 15);
+	CHECK(darkCutout.pixels[(2 * 5 + 3) * 4 + 3] == 128);
+	CHECK(darkCutout.pixels[(3 * 5 + 2) * 4 + 3] == 192);
+	CHECK(darkCutout.pixels[(4 * 5 + 4) * 4 + 3] == 0);
+	for(size_t offset = 0; offset < darkCutout.pixels.size(); offset += 4)
+	{
+		if(offset == sourceDarkOffset)
+			continue;
+		CHECK(darkCutout.pixels[offset + 0] == beforeDarkRestoration[offset + 0]);
+		CHECK(darkCutout.pixels[offset + 1] == beforeDarkRestoration[offset + 1]);
+		CHECK(darkCutout.pixels[offset + 2] == beforeDarkRestoration[offset + 2]);
+	}
 
 	HighResMvp::DecodedImage foreground;
 	foreground.width = 1;

@@ -1423,7 +1423,9 @@ PipelinePlan makePipelinePlan(
 			? "upscale.realesrgan"
 			: "upscale.identity",
 		.reconstruct = "reconstruct.identity",
-		.postprocess = "postprocess.denoise",
+		.postprocess = realEsrganUpscale
+			? "postprocess.identity"
+			: "postprocess.denoise",
 		.downscale = "downscale.area",
 		.encode = "encode.png",
 		.commit = "commit.file",

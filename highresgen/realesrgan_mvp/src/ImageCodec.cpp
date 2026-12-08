@@ -930,15 +930,13 @@ bool antialiasCutoutEdges(
 			}
 		}
 	}
-	for(int pass = 0; pass < outputScale; ++pass)
-		dilateMask(boundary, width, height);
+	dilateMask(boundary, width, height);
 
 	const uint32_t sourceWidth = width / outputScale;
 	const uint32_t sourceHeight = height / outputScale;
-	DecodedImage sampled;
-	sampled.width = sourceWidth;
-	sampled.height = sourceHeight;
-	sampled.pixels.resize(static_cast<size_t>(sourceWidth) * sourceHeight * 4);
+	std::vector<unsigned char> sampledAlpha(
+		static_cast<size_t>(sourceWidth) * sourceHeight
+	);
 	for(uint32_t y = 0; y < sourceHeight; ++y)
 	{
 		const uint32_t sourceY = std::min(
@@ -951,37 +949,23 @@ bool antialiasCutoutEdges(
 				width - 1,
 				x * outputScale + outputScale / 2
 			);
-			const size_t sourceOffset =
-				(static_cast<size_t>(sourceY) * width + sourceX) * 4;
-			const size_t targetOffset =
-				(static_cast<size_t>(y) * sourceWidth + x) * 4;
-			std::copy_n(
-				image.pixels.begin() + sourceOffset,
-				4,
-				sampled.pixels.begin() + targetOffset
-			);
+			sampledAlpha[static_cast<size_t>(y) * sourceWidth + x] =
+				alphaAt(sourceX, sourceY);
 		}
 	}
 
-	const auto sample = [&sampled](uint32_t x, uint32_t y)
+	const auto sample = [&sampledAlpha, sourceWidth](uint32_t x, uint32_t y)
 	{
-		const unsigned char * pixel =
-			sampled.pixels.data()
-			+ (static_cast<size_t>(y) * sampled.width + x) * 4;
-		const double alpha = pixel[3] / 255.0;
-		return std::array<double, 4>{{
-			pixel[0] * alpha,
-			pixel[1] * alpha,
-			pixel[2] * alpha,
-			static_cast<double>(pixel[3]),
-		}};
+		return static_cast<double>(
+			sampledAlpha[static_cast<size_t>(y) * sourceWidth + x]
+		);
 	};
 
 	std::vector<unsigned char> smooth = image.pixels;
 	for(uint32_t y = 0; y < height; ++y)
 	{
 		const double sourceY =
-			(y + 0.5) * sampled.height / height - 0.5;
+			(y + 0.5) * sourceHeight / height - 0.5;
 		int top = static_cast<int>(std::floor(sourceY));
 		int bottom = top + 1;
 		double vertical = sourceY - top;
@@ -991,9 +975,9 @@ bool antialiasCutoutEdges(
 			bottom = 0;
 			vertical = 0.0;
 		}
-		if(bottom >= static_cast<int>(sampled.height))
+		if(bottom >= static_cast<int>(sourceHeight))
 		{
-			top = static_cast<int>(sampled.height) - 1;
+			top = static_cast<int>(sourceHeight) - 1;
 			bottom = top;
 			vertical = 0.0;
 		}
@@ -1005,7 +989,7 @@ bool antialiasCutoutEdges(
 				continue;
 
 			const double sourceX =
-				(x + 0.5) * sampled.width / width - 0.5;
+				(x + 0.5) * sourceWidth / width - 0.5;
 			int left = static_cast<int>(std::floor(sourceX));
 			int right = left + 1;
 			double horizontal = sourceX - left;
@@ -1015,9 +999,9 @@ bool antialiasCutoutEdges(
 				right = 0;
 				horizontal = 0.0;
 			}
-			if(right >= static_cast<int>(sampled.width))
+			if(right >= static_cast<int>(sourceWidth))
 			{
-				left = static_cast<int>(sampled.width) - 1;
+				left = static_cast<int>(sourceWidth) - 1;
 				right = left;
 				horizontal = 0.0;
 			}
@@ -1026,38 +1010,123 @@ bool antialiasCutoutEdges(
 			const auto topRight = sample(right, top);
 			const auto bottomLeft = sample(left, bottom);
 			const auto bottomRight = sample(right, bottom);
-			std::array<double, 4> value{};
-			for(int channel = 0; channel < 4; ++channel)
-			{
-				const double upper =
-					topLeft[channel] * (1.0 - horizontal)
-					+ topRight[channel] * horizontal;
-				const double lower =
-					bottomLeft[channel] * (1.0 - horizontal)
-					+ bottomRight[channel] * horizontal;
-				value[channel] =
-					upper * (1.0 - vertical)
-					+ lower * vertical;
-			}
-
-			const double alpha = std::clamp(value[3], 0.0, 255.0);
-			unsigned char * output =
-				smooth.data() + boundaryIndex * 4;
-			if(alpha <= 0.0)
-			{
-				std::fill_n(output, 4, 0);
-				continue;
-			}
-			for(int channel = 0; channel < 3; ++channel)
-			{
-				output[channel] = static_cast<unsigned char>(
-					std::clamp(value[channel] * 255.0 / alpha + 0.5, 0.0, 255.0)
-				);
-			}
-			output[3] = static_cast<unsigned char>(alpha + 0.5);
+			const double upper =
+				topLeft * (1.0 - horizontal)
+				+ topRight * horizontal;
+			const double lower =
+				bottomLeft * (1.0 - horizontal)
+				+ bottomRight * horizontal;
+			const double alpha = std::clamp(
+				upper * (1.0 - vertical) + lower * vertical,
+				0.0,
+				255.0
+			);
+			smooth[boundaryIndex * 4 + 3] =
+				static_cast<unsigned char>(alpha + 0.5);
 		}
 	}
 	image.pixels = std::move(smooth);
+	return true;
+}
+
+bool restoreDarkCutoutAlpha(
+	DecodedImage & image,
+	const DecodedImage & sourceMask,
+	int outputScale,
+	std::string & error
+)
+{
+	if(image.width == 0
+		|| image.height == 0
+		|| image.pixels.size() != static_cast<size_t>(image.width) * image.height * 4)
+	{
+		error = "Dark cutout restoration requires valid RGBA image data.";
+		return false;
+	}
+	if(sourceMask.width == 0
+		|| sourceMask.height == 0
+		|| sourceMask.pixels.size()
+			!= static_cast<size_t>(sourceMask.width) * sourceMask.height * 4)
+	{
+		error = "Dark cutout restoration requires a valid source mask.";
+		return false;
+	}
+
+	constexpr int darkLuminanceMax = 72;
+	constexpr int darkChannelMax = 96;
+	constexpr unsigned char minimumDarkAlpha = 192;
+	const uint32_t width = image.width;
+	const uint32_t height = image.height;
+	std::vector<unsigned char> nearTransparency(
+		static_cast<size_t>(width) * height
+	);
+	for(size_t index = 0; index < nearTransparency.size(); ++index)
+	{
+		if(image.pixels[index * 4 + 3] == 0)
+			nearTransparency[index] = 255;
+	}
+	for(int pass = 0; pass < std::max(1, outputScale); ++pass)
+		dilateMask(nearTransparency, width, height);
+
+	for(uint32_t y = 0; y < height; ++y)
+	{
+		for(uint32_t x = 0; x < width; ++x)
+		{
+			const size_t offset = (static_cast<size_t>(y) * width + x) * 4;
+			const size_t index = static_cast<size_t>(y) * width + x;
+			unsigned char * pixel = image.pixels.data() + offset;
+			const unsigned char alpha = pixel[3];
+			if(alpha == 0
+				|| alpha >= minimumDarkAlpha
+				|| nearTransparency[index] == 0)
+				continue;
+
+			const uint32_t sourceX = std::min(
+				sourceMask.width - 1,
+				static_cast<uint32_t>(
+					static_cast<uint64_t>(x) * sourceMask.width / width
+				)
+			);
+			const uint32_t sourceY = std::min(
+				sourceMask.height - 1,
+				static_cast<uint32_t>(
+					static_cast<uint64_t>(y) * sourceMask.height / height
+				)
+			);
+			const unsigned char * sourcePixel =
+				sourceMask.pixels.data()
+				+ (static_cast<size_t>(sourceY) * sourceMask.width + sourceX) * 4;
+			const int sourceLuminance = (
+				77 * sourcePixel[0] + 150 * sourcePixel[1] + 29 * sourcePixel[2]
+			) >> 8;
+			const int sourceMaximumChannel = std::max({
+				sourcePixel[0],
+				sourcePixel[1],
+				sourcePixel[2],
+			});
+			if(sourcePixel[3] > 0
+				&& sourceLuminance <= darkLuminanceMax
+				&& sourceMaximumChannel <= darkChannelMax)
+			{
+				std::copy_n(sourcePixel, 3, pixel);
+				pixel[3] = minimumDarkAlpha;
+				continue;
+			}
+
+			const int luminance = (
+				77 * pixel[0] + 150 * pixel[1] + 29 * pixel[2]
+			) >> 8;
+			const int maximumChannel = std::max({
+				pixel[0],
+				pixel[1],
+				pixel[2],
+			});
+			if(luminance > darkLuminanceMax || maximumChannel > darkChannelMax)
+				continue;
+
+			pixel[3] = minimumDarkAlpha;
+		}
+	}
 	return true;
 }
 

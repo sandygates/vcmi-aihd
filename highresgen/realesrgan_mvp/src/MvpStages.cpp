@@ -82,79 +82,17 @@ bool isCancelled(
 		|| context.cancellation.isCancelled();
 }
 
-void fillTransparentPixelsForUpscaling(DecodedImage & image)
-{
-	if(image.width == 0 || image.height == 0)
-		return;
-
-	const size_t pixelCount = static_cast<size_t>(image.width) * image.height;
-	if(image.pixels.size() < pixelCount * 4)
-		return;
-
-	std::vector<unsigned char> visited(pixelCount, 0);
-	std::vector<size_t> queue;
-	queue.reserve(pixelCount);
-	bool hasTransparency = false;
-	for(size_t index = 0; index < pixelCount; ++index)
-	{
-		if(image.pixels[index * 4 + 3] == 0)
-		{
-			hasTransparency = true;
-			continue;
-		}
-		visited[index] = 1;
-		queue.push_back(index);
-	}
-	if(!hasTransparency)
-		return;
-
-	const auto fillNeighbor = [
-		&image,
-		&visited,
-		&queue
-	](size_t sourceIndex, size_t targetIndex)
-	{
-		if(visited[targetIndex])
-			return;
-		visited[targetIndex] = 1;
-		for(size_t channel = 0; channel < 3; ++channel)
-			image.pixels[targetIndex * 4 + channel] =
-				image.pixels[sourceIndex * 4 + channel];
-		queue.push_back(targetIndex);
-	};
-
-	for(size_t queueIndex = 0; queueIndex < queue.size(); ++queueIndex)
-	{
-		const size_t index = queue[queueIndex];
-		const uint32_t x = static_cast<uint32_t>(index % image.width);
-		const uint32_t y = static_cast<uint32_t>(index / image.width);
-		if(x > 0)
-			fillNeighbor(index, index - 1);
-		if(x + 1 < image.width)
-			fillNeighbor(index, index + 1);
-		if(y > 0)
-			fillNeighbor(index, index - image.width);
-		if(y + 1 < image.height)
-			fillNeighbor(index, index + image.width);
-	}
-
-	for(size_t index = 0; index < pixelCount; ++index)
-		image.pixels[index * 4 + 3] = 255;
-}
-
-bool resizeAndFeatherMaskAlpha(
-	const HighResPipeline::ImageBuffer & mask,
+bool resizeMaskAlpha(
+	const DecodedImage & mask,
 	uint32_t width,
 	uint32_t height,
 	std::vector<unsigned char> & alpha,
 	std::string & error
 )
 {
-	const auto * pixels = static_cast<const unsigned char *>(mask.pixels.get());
-	if(pixels == nullptr
-		|| mask.format != HighResPipeline::PixelFormat::RGBA8
-		|| mask.extent.width == 0
-		|| mask.extent.height == 0
+	if(mask.pixels.size() != static_cast<size_t>(mask.width) * mask.height * 4
+		|| mask.width == 0
+		|| mask.height == 0
 		|| width == 0
 		|| height == 0)
 	{
@@ -162,54 +100,13 @@ bool resizeAndFeatherMaskAlpha(
 		return false;
 	}
 
-	DecodedImage source;
-	source.width = mask.extent.width;
-	source.height = mask.extent.height;
-	source.pixels.assign(
-		pixels,
-		pixels + static_cast<size_t>(mask.extent.width) * mask.extent.height * 4
-	);
 	DecodedImage resized;
-	if(!resizeArea(source, width, height, resized, error))
+	if(!resizeArea(mask, width, height, resized, error))
 		return false;
 
 	alpha.resize(static_cast<size_t>(width) * height);
 	for(size_t index = 0; index < alpha.size(); ++index)
 		alpha[index] = resized.pixels[index * 4 + 3];
-	if(width == 1 && height == 1)
-		return true;
-
-	std::vector<unsigned char> horizontal(alpha.size());
-	for(uint32_t y = 0; y < height; ++y)
-	{
-		const size_t row = static_cast<size_t>(y) * width;
-		for(uint32_t x = 0; x < width; ++x)
-		{
-			const int left = alpha[row + (x > 0 ? x - 1 : x)];
-			const int center = alpha[row + x];
-			const int right = alpha[row + (x + 1 < width ? x + 1 : x)];
-			horizontal[row + x] = static_cast<unsigned char>(
-				(left + 2 * center + right + 2) / 4
-			);
-		}
-	}
-
-	for(uint32_t y = 0; y < height; ++y)
-	{
-		const size_t row = static_cast<size_t>(y) * width;
-		const size_t top = static_cast<size_t>(y > 0 ? y - 1 : y) * width;
-		const size_t bottom =
-			static_cast<size_t>(y + 1 < height ? y + 1 : y) * width;
-		for(uint32_t x = 0; x < width; ++x)
-		{
-			alpha[row + x] = static_cast<unsigned char>(
-				(horizontal[top + x]
-					+ 2 * horizontal[row + x]
-					+ horizontal[bottom + x]
-					+ 2) / 4
-			);
-		}
-	}
 	return true;
 }
 
@@ -307,19 +204,12 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> InputDecodeS
 			if(hasTransparency)
 			{
 				std::vector<unsigned char> maskPixels = image.pixels;
-				for(size_t index = 0; index < maskPixels.size(); index += 4)
-				{
-					maskPixels[index + 0] = 255;
-					maskPixels[index + 1] = 255;
-					maskPixels[index + 2] = 255;
-				}
 				frame.mask = makeImageBuffer(
 					std::move(maskPixels),
 					image.width,
 					image.height
 				);
 			}
-			fillTransparentPixelsForUpscaling(image);
 			frame.image = makeImageBuffer(
 				std::move(image.pixels),
 				image.width,
@@ -859,13 +749,24 @@ std::future<HighResPipeline::Result<HighResPipeline::ScaledAsset>> FinalizeScale
 					std::move(error),
 				};
 			}
+			DecodedImage sourceMask;
 			if(payload.frames.front().mask != nullptr)
 			{
 				const HighResPipeline::ImageBuffer & mask =
 					*payload.frames.front().mask;
+				const auto * maskPixels =
+					static_cast<const unsigned char *>(mask.pixels.get());
+				sourceMask.width = mask.extent.width;
+				sourceMask.height = mask.extent.height;
+				sourceMask.pixels.assign(
+					maskPixels,
+					maskPixels
+						+ static_cast<size_t>(mask.extent.width)
+							* mask.extent.height * 4
+				);
 				std::vector<unsigned char> alpha;
-				if(!resizeAndFeatherMaskAlpha(
-					   mask,
+				if(!resizeMaskAlpha(
+					   sourceMask,
 					   target.width,
 					   target.height,
 					   alpha,
@@ -897,7 +798,21 @@ std::future<HighResPipeline::Result<HighResPipeline::ScaledAsset>> FinalizeScale
 					std::move(error),
 				};
 			}
-
+			if(payload.frames.front().mask != nullptr
+				&& !restoreDarkCutoutAlpha(
+					target,
+					sourceMask,
+					payload.targetScale,
+					error
+				))
+			{
+				return HighResPipeline::StageError{
+					HighResPipeline::ErrorKind::FATAL,
+					name(),
+					payload.id,
+					std::move(error),
+				};
+			}
 			if(isCancelled(context, cancelled))
 				return HighResPipeline::cancelledError(name(), payload.id);
 

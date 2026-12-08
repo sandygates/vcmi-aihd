@@ -297,7 +297,7 @@ int wmain(int argc, wchar_t ** argv)
 			.prepare = "prepare.identity",
 			.upscale = "upscale.realesrgan",
 			.reconstruct = "reconstruct.identity",
-			.postprocess = "postprocess.denoise",
+			.postprocess = "postprocess.identity",
 			.downscale = "downscale.finalize",
 			.encode = "encode.png",
 			.commit = "commit.file",
