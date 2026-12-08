@@ -510,6 +510,36 @@ void testImageOperations()
 	CHECK(masked.pixels.at(3) == 0);
 	CHECK(masked.pixels.at(7) == 255);
 
+	HighResMvp::DecodedImage cutout;
+	cutout.width = 32;
+	cutout.height = 32;
+	cutout.quantizationBits = 8;
+	cutout.pixels.assign(32 * 32 * 4, 0);
+	for(uint32_t y = 8; y < 24; ++y)
+	{
+		for(uint32_t x = 8; x < 24; ++x)
+		{
+			const size_t offset = (static_cast<size_t>(y) * 32 + x) * 4;
+			cutout.pixels[offset + 0] = 32;
+			cutout.pixels[offset + 1] = 64;
+			cutout.pixels[offset + 2] = 96;
+			cutout.pixels[offset + 3] = 255;
+		}
+	}
+	const std::vector<unsigned char> beforeAntialiasing = cutout.pixels;
+	CHECK(HighResMvp::antialiasCutoutEdges(cutout, 4, error));
+	CHECK(cutout.pixels != beforeAntialiasing);
+	const auto hasPartialAlpha = [&cutout]()
+	{
+		for(size_t offset = 3; offset < cutout.pixels.size(); offset += 4)
+		{
+			if(cutout.pixels[offset] > 0 && cutout.pixels[offset] < 255)
+				return true;
+		}
+		return false;
+	};
+	CHECK(hasPartialAlpha());
+
 	HighResMvp::DecodedImage foreground;
 	foreground.width = 1;
 	foreground.height = 1;

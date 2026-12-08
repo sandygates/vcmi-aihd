@@ -888,6 +888,15 @@ std::future<HighResPipeline::Result<HighResPipeline::ScaledAsset>> FinalizeScale
 					}
 				}
 			}
+			if(!antialiasCutoutEdges(target, payload.targetScale, error))
+			{
+				return HighResPipeline::StageError{
+					HighResPipeline::ErrorKind::FATAL,
+					name(),
+					payload.id,
+					std::move(error),
+				};
+			}
 
 			if(isCancelled(context, cancelled))
 				return HighResPipeline::cancelledError(name(), payload.id);

@@ -144,5 +144,11 @@ bool writePngFile(
 	std::string & error
 );
 
+bool antialiasCutoutEdges(
+	DecodedImage & image,
+	int outputScale,
+	std::string & error
+);
+
 std::string hashImage(const DecodedImage & image);
 }

@@ -440,7 +440,10 @@ std::wstring animationFrameName(size_t group, size_t frame)
 	return buffer;
 }
 
-bool alphaNeedsAntialiasing(const HighResMvp::DecodedImage & image)
+bool alphaNeedsAntialiasing(
+	const HighResMvp::DecodedImage & image,
+	int outputScale
+)
 {
 	if(image.width < 2 || image.height < 2
 		|| image.pixels.size() != static_cast<size_t>(image.width) * image.height * 4)
@@ -452,6 +455,8 @@ bool alphaNeedsAntialiasing(const HighResMvp::DecodedImage & image)
 	{
 		return image.pixels[(static_cast<size_t>(y) * image.width + x) * 4 + 3];
 	};
+	const int maximumAlphaDelta =
+		255 / std::max(2, outputScale) + 16;
 	for(uint32_t y = 0; y < image.height; ++y)
 	{
 		for(uint32_t x = 0; x < image.width; ++x)
@@ -460,13 +465,13 @@ bool alphaNeedsAntialiasing(const HighResMvp::DecodedImage & image)
 			if(x + 1 < image.width)
 			{
 				const unsigned char right = alphaAt(x + 1, y);
-				if((alpha == 0 && right == 255) || (alpha == 255 && right == 0))
+				if(std::abs(static_cast<int>(alpha) - static_cast<int>(right)) > maximumAlphaDelta)
 					return true;
 			}
 			if(y + 1 < image.height)
 			{
 				const unsigned char bottom = alphaAt(x, y + 1);
-				if((alpha == 0 && bottom == 255) || (alpha == 255 && bottom == 0))
+				if(std::abs(static_cast<int>(alpha) - static_cast<int>(bottom)) > maximumAlphaDelta)
 					return true;
 			}
 		}
@@ -492,7 +497,7 @@ bool outputComplete(
 	}
 	return existing.width == source.width * static_cast<uint32_t>(scale)
 		&& existing.height == source.height * static_cast<uint32_t>(scale)
-		&& !alphaNeedsAntialiasing(existing);
+		&& !alphaNeedsAntialiasing(existing, scale);
 }
 
 bool outputComplete(
@@ -510,11 +515,12 @@ bool outputComplete(
 		return false;
 	return existing.width == sourceWidth * static_cast<uint32_t>(scale)
 		&& existing.height == sourceHeight * static_cast<uint32_t>(scale)
-		&& !alphaNeedsAntialiasing(existing);
+		&& !alphaNeedsAntialiasing(existing, scale);
 }
 
-bool outputComplete(
+bool antialiasedOutputCompleteAtSize(
 	const std::filesystem::path & output,
+	int scale,
 	uint32_t width,
 	uint32_t height
 )
@@ -527,7 +533,7 @@ bool outputComplete(
 	return HighResMvp::decodeImage(output, existing, error)
 		&& existing.width == width
 		&& existing.height == height
-		&& !alphaNeedsAntialiasing(existing);
+		&& !alphaNeedsAntialiasing(existing, scale);
 }
 
 const std::vector<unsigned char> * archiveEntryAt(
@@ -552,15 +558,16 @@ const std::vector<unsigned char> * archiveEntryAt(
 	return &entry->second;
 }
 
-bool outputComplete(
+bool antialiasedOutputCompleteAtSize(
 	const std::filesystem::path & output,
 	const std::filesystem::path & stageDirectory,
 	const HighResMvp::ZipArchiveEntries & archive,
+	int scale,
 	uint32_t width,
 	uint32_t height
 )
 {
-	if(outputComplete(output, width, height))
+	if(antialiasedOutputCompleteAtSize(output, scale, width, height))
 		return true;
 
 	const auto archived = archiveEntryAt(archive, stageDirectory, output);
@@ -576,7 +583,7 @@ bool outputComplete(
 		)
 		&& existing.width == width
 		&& existing.height == height
-		&& !alphaNeedsAntialiasing(existing);
+		&& !alphaNeedsAntialiasing(existing, scale);
 }
 
 bool outputComplete(
@@ -588,10 +595,11 @@ bool outputComplete(
 	uint32_t sourceHeight
 )
 {
-	return outputComplete(
+	return antialiasedOutputCompleteAtSize(
 		output,
 		stageDirectory,
 		archive,
+		scale,
 		sourceWidth * static_cast<uint32_t>(scale),
 		sourceHeight * static_cast<uint32_t>(scale)
 	);

@@ -840,6 +840,227 @@ bool placeOnCanvas(
 	return true;
 }
 
+namespace
+{
+void dilateMask(
+	std::vector<unsigned char> & mask,
+	uint32_t width,
+	uint32_t height
+)
+{
+	std::vector<unsigned char> result = mask;
+	for(uint32_t y = 0; y < height; ++y)
+	{
+		for(uint32_t x = 0; x < width; ++x)
+		{
+			const size_t index = static_cast<size_t>(y) * width + x;
+			if(mask[index] == 0)
+				continue;
+			const uint32_t left = x > 0 ? x - 1 : x;
+			const uint32_t right = x + 1 < width ? x + 1 : x;
+			const uint32_t top = y > 0 ? y - 1 : y;
+			const uint32_t bottom = y + 1 < height ? y + 1 : y;
+			for(uint32_t sampleY = top; sampleY <= bottom; ++sampleY)
+			{
+				for(uint32_t sampleX = left; sampleX <= right; ++sampleX)
+					result[static_cast<size_t>(sampleY) * width + sampleX] = 255;
+			}
+		}
+	}
+	mask = std::move(result);
+}
+}
+
+bool antialiasCutoutEdges(
+	DecodedImage & image,
+	int outputScale,
+	std::string & error
+)
+{
+	if(image.width == 0
+		|| image.height == 0
+		|| image.pixels.size() != static_cast<size_t>(image.width) * image.height * 4)
+	{
+		error = "Cutout antialiasing requires valid RGBA image data.";
+		return false;
+	}
+	if(outputScale <= 1
+		|| image.width % outputScale != 0
+		|| image.height % outputScale != 0)
+		return true;
+
+	bool hasTransparency = false;
+	for(size_t index = 3; index < image.pixels.size(); index += 4)
+	{
+		if(image.pixels[index] != 255)
+		{
+			hasTransparency = true;
+			break;
+		}
+	}
+	if(!hasTransparency)
+		return true;
+
+	const uint32_t width = image.width;
+	const uint32_t height = image.height;
+	const auto alphaAt = [&image, width](uint32_t x, uint32_t y)
+	{
+		return image.pixels[(static_cast<size_t>(y) * width + x) * 4 + 3];
+	};
+
+	std::vector<unsigned char> boundary(
+		static_cast<size_t>(width) * height
+	);
+	for(uint32_t y = 0; y < height; ++y)
+	{
+		for(uint32_t x = 0; x < width; ++x)
+		{
+			if(alphaAt(x, y) < 128)
+				continue;
+			if(x == 0
+				|| x + 1 == width
+				|| y == 0
+				|| y + 1 == height
+				|| alphaAt(x - 1, y) < 128
+				|| alphaAt(x + 1, y) < 128
+				|| alphaAt(x, y - 1) < 128
+				|| alphaAt(x, y + 1) < 128)
+			{
+				boundary[static_cast<size_t>(y) * width + x] = 255;
+			}
+		}
+	}
+	for(int pass = 0; pass < outputScale; ++pass)
+		dilateMask(boundary, width, height);
+
+	const uint32_t sourceWidth = width / outputScale;
+	const uint32_t sourceHeight = height / outputScale;
+	DecodedImage sampled;
+	sampled.width = sourceWidth;
+	sampled.height = sourceHeight;
+	sampled.pixels.resize(static_cast<size_t>(sourceWidth) * sourceHeight * 4);
+	for(uint32_t y = 0; y < sourceHeight; ++y)
+	{
+		const uint32_t sourceY = std::min(
+			height - 1,
+			y * outputScale + outputScale / 2
+		);
+		for(uint32_t x = 0; x < sourceWidth; ++x)
+		{
+			const uint32_t sourceX = std::min(
+				width - 1,
+				x * outputScale + outputScale / 2
+			);
+			const size_t sourceOffset =
+				(static_cast<size_t>(sourceY) * width + sourceX) * 4;
+			const size_t targetOffset =
+				(static_cast<size_t>(y) * sourceWidth + x) * 4;
+			std::copy_n(
+				image.pixels.begin() + sourceOffset,
+				4,
+				sampled.pixels.begin() + targetOffset
+			);
+		}
+	}
+
+	const auto sample = [&sampled](uint32_t x, uint32_t y)
+	{
+		const unsigned char * pixel =
+			sampled.pixels.data()
+			+ (static_cast<size_t>(y) * sampled.width + x) * 4;
+		const double alpha = pixel[3] / 255.0;
+		return std::array<double, 4>{{
+			pixel[0] * alpha,
+			pixel[1] * alpha,
+			pixel[2] * alpha,
+			static_cast<double>(pixel[3]),
+		}};
+	};
+
+	std::vector<unsigned char> smooth = image.pixels;
+	for(uint32_t y = 0; y < height; ++y)
+	{
+		const double sourceY =
+			(y + 0.5) * sampled.height / height - 0.5;
+		int top = static_cast<int>(std::floor(sourceY));
+		int bottom = top + 1;
+		double vertical = sourceY - top;
+		if(top < 0)
+		{
+			top = 0;
+			bottom = 0;
+			vertical = 0.0;
+		}
+		if(bottom >= static_cast<int>(sampled.height))
+		{
+			top = static_cast<int>(sampled.height) - 1;
+			bottom = top;
+			vertical = 0.0;
+		}
+
+		for(uint32_t x = 0; x < width; ++x)
+		{
+			const size_t boundaryIndex = static_cast<size_t>(y) * width + x;
+			if(boundary[boundaryIndex] == 0)
+				continue;
+
+			const double sourceX =
+				(x + 0.5) * sampled.width / width - 0.5;
+			int left = static_cast<int>(std::floor(sourceX));
+			int right = left + 1;
+			double horizontal = sourceX - left;
+			if(left < 0)
+			{
+				left = 0;
+				right = 0;
+				horizontal = 0.0;
+			}
+			if(right >= static_cast<int>(sampled.width))
+			{
+				left = static_cast<int>(sampled.width) - 1;
+				right = left;
+				horizontal = 0.0;
+			}
+
+			const auto topLeft = sample(left, top);
+			const auto topRight = sample(right, top);
+			const auto bottomLeft = sample(left, bottom);
+			const auto bottomRight = sample(right, bottom);
+			std::array<double, 4> value{};
+			for(int channel = 0; channel < 4; ++channel)
+			{
+				const double upper =
+					topLeft[channel] * (1.0 - horizontal)
+					+ topRight[channel] * horizontal;
+				const double lower =
+					bottomLeft[channel] * (1.0 - horizontal)
+					+ bottomRight[channel] * horizontal;
+				value[channel] =
+					upper * (1.0 - vertical)
+					+ lower * vertical;
+			}
+
+			const double alpha = std::clamp(value[3], 0.0, 255.0);
+			unsigned char * output =
+				smooth.data() + boundaryIndex * 4;
+			if(alpha <= 0.0)
+			{
+				std::fill_n(output, 4, 0);
+				continue;
+			}
+			for(int channel = 0; channel < 3; ++channel)
+			{
+				output[channel] = static_cast<unsigned char>(
+					std::clamp(value[channel] * 255.0 / alpha + 0.5, 0.0, 255.0)
+				);
+			}
+			output[3] = static_cast<unsigned char>(alpha + 0.5);
+		}
+	}
+	image.pixels = std::move(smooth);
+	return true;
+}
+
 bool encodePng(
 	const std::vector<unsigned char> & rgbaPixels,
 	uint32_t width,
