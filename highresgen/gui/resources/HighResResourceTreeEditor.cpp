@@ -38,6 +38,7 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 	QAction * addGroupAction = nullptr;
 	QAction * addFolderAction = nullptr;
 	QActionGroup * algorithmGroup = nullptr;
+	QAction * skipGenerationAction = nullptr;
 	QAction * markAction = nullptr;
 	QAction * renameAction = nullptr;
 	QAction * deleteAction = nullptr;
@@ -56,6 +57,12 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 		{
 			algorithmGroup = new QActionGroup(&menu);
 			algorithmGroup->setExclusive(true);
+			skipGenerationAction = menu.addAction(tr("None (no processing)"));
+			skipGenerationAction->setCheckable(true);
+			skipGenerationAction->setToolTip(
+				tr("Exclude this category from HD generation.")
+			);
+			algorithmGroup->addAction(skipGenerationAction);
 			const std::array<HDAlgorithm, 1> algorithms = {
 				HDAlgorithm::REALESRGAN,
 			};
@@ -70,32 +77,56 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 
 		if(algorithmApplicable)
 		{
+			bool hasFileLeaf = false;
+			bool hasSkippedLeaf = false;
+			bool allSkipped = true;
 			std::optional<HDAlgorithm> currentAlgorithm;
 			bool mixedAlgorithms = false;
-			std::function<void(const ResourceTreeFolder &)> collectAlgorithm;
-			collectAlgorithm = [&collectAlgorithm, &currentAlgorithm, &mixedAlgorithms](const ResourceTreeFolder & node)
+			std::function<void(const ResourceTreeFolder &, bool)> collectAlgorithm;
+			collectAlgorithm = [
+				&collectAlgorithm,
+				&hasFileLeaf,
+				&hasSkippedLeaf,
+				&allSkipped,
+				&currentAlgorithm,
+				&mixedAlgorithms
+			](const ResourceTreeFolder & node, bool inheritedSkip)
 			{
-				if(!node.files.empty() && !node.skipGeneration)
+				const bool skipped = inheritedSkip || node.skipGeneration;
+				if(!node.files.empty())
 				{
-					if(!currentAlgorithm)
-						currentAlgorithm = node.algorithm;
-					else if(*currentAlgorithm != node.algorithm)
-						mixedAlgorithms = true;
+					hasFileLeaf = true;
+					if(!skipped)
+					{
+						allSkipped = false;
+						if(!currentAlgorithm)
+							currentAlgorithm = node.algorithm;
+						else if(*currentAlgorithm != node.algorithm)
+							mixedAlgorithms = true;
+					}
+					else
+					{
+						hasSkippedLeaf = true;
+					}
 				}
 				for(const ResourceTreeFolder & child : node.children)
-					collectAlgorithm(child);
+					collectAlgorithm(child, skipped);
 			};
 			if(isNode)
 			{
 				if(const ResourceTreeFolder * node = nodeForPath(groupIndex, nodePath))
-					collectAlgorithm(*node);
+					collectAlgorithm(*node, false);
 			}
 			else if(groupIndex >= 0 && groupIndex < static_cast<int>(resourceModel->resourceTreeGroups.size()))
 			{
 				for(const ResourceTreeFolder & node : resourceModel->resourceTreeGroups[groupIndex].folders)
-					collectAlgorithm(node);
+					collectAlgorithm(node, false);
 			}
-			if(currentAlgorithm && !mixedAlgorithms)
+			if(hasFileLeaf && allSkipped)
+			{
+				skipGenerationAction->setChecked(true);
+			}
+			else if(currentAlgorithm && !mixedAlgorithms && !hasSkippedLeaf)
 			{
 				for(QAction * action : algorithmGroup->actions())
 				{
@@ -145,6 +176,32 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 		).trimmed();
 		if(accepted && !name.isEmpty())
 			addResourceTreeFolder(item, name);
+		return;
+	}
+	if(selected == skipGenerationAction)
+	{
+		std::function<void(ResourceTreeFolder &, int)> setSkipGeneration;
+		setSkipGeneration = [&setSkipGeneration](ResourceTreeFolder & node, int depth)
+		{
+			if(depth >= resourceTreeAlgorithmDepth)
+				node.skipGeneration = true;
+			for(ResourceTreeFolder & child : node.children)
+				setSkipGeneration(child, depth + 1);
+		};
+		if(isNode)
+		{
+			if(ResourceTreeFolder * node = nodeForPath(groupIndex, nodePath))
+				setSkipGeneration(*node, static_cast<int>(nodePath.size()) + 1);
+		}
+		else if(groupIndex >= 0 && groupIndex < static_cast<int>(resourceModel->resourceTreeGroups.size()))
+		{
+			for(ResourceTreeFolder & node : resourceModel->resourceTreeGroups[groupIndex].folders)
+				setSkipGeneration(node, 2);
+		}
+		refreshGenerationExcludedResources();
+		updateTreeSelectionStates();
+		saveResourceTree();
+		setStatusText(tr("Excluded this category from HD generation."));
 		return;
 	}
 	if(algorithmGroup && algorithmGroup->actions().contains(selected))
