@@ -31,6 +31,8 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 	const bool isRoot = item == allResourcesRoot;
 	const bool isGroup = !isRoot && groupIndex >= 0 && nodePath.isEmpty();
 	const bool isNode = groupIndex >= 0 && !nodePath.isEmpty();
+	const ResourceTreeFolder * selectedNode =
+		isNode ? nodeForPath(groupIndex, nodePath) : nullptr;
 	const bool canAddFolder = isGroup || nodePath.size() == 1;
 	const bool algorithmApplicable = isGroup || nodePath.size() > 1;
 
@@ -56,9 +58,10 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 		if(algorithmApplicable)
 		{
 			algorithmGroup = new QActionGroup(&menu);
-			algorithmGroup->setExclusive(true);
+			algorithmGroup->setExclusive(false);
 			skipGenerationAction = menu.addAction(tr("None (no processing)"));
 			skipGenerationAction->setCheckable(true);
+			skipGenerationAction->setData(-1);
 			skipGenerationAction->setToolTip(
 				tr("Exclude this category from HD generation.")
 			);
@@ -77,63 +80,92 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 
 		if(algorithmApplicable)
 		{
-			bool hasFileLeaf = false;
-			bool hasSkippedLeaf = false;
-			bool allSkipped = true;
-			std::optional<HDAlgorithm> currentAlgorithm;
-			bool mixedAlgorithms = false;
-			std::function<void(const ResourceTreeFolder &, bool)> collectAlgorithm;
-			collectAlgorithm = [
-				&collectAlgorithm,
-				&hasFileLeaf,
-				&hasSkippedLeaf,
-				&allSkipped,
-				&currentAlgorithm,
-				&mixedAlgorithms
-			](const ResourceTreeFolder & node, bool inheritedSkip)
-			{
-				const bool skipped = inheritedSkip || node.skipGeneration;
-				if(!node.files.empty())
-				{
-					hasFileLeaf = true;
-					if(!skipped)
-					{
-						allSkipped = false;
-						if(!currentAlgorithm)
-							currentAlgorithm = node.algorithm;
-						else if(*currentAlgorithm != node.algorithm)
-							mixedAlgorithms = true;
-					}
-					else
-					{
-						hasSkippedLeaf = true;
-					}
-				}
-				for(const ResourceTreeFolder & child : node.children)
-					collectAlgorithm(child, skipped);
-			};
+			bool stateResolved = false;
 			if(isNode)
 			{
-				if(const ResourceTreeFolder * node = nodeForPath(groupIndex, nodePath))
-					collectAlgorithm(*node, false);
-			}
-			else if(groupIndex >= 0 && groupIndex < static_cast<int>(resourceModel->resourceTreeGroups.size()))
-			{
-				for(const ResourceTreeFolder & node : resourceModel->resourceTreeGroups[groupIndex].folders)
-					collectAlgorithm(node, false);
-			}
-			if(hasFileLeaf && allSkipped)
-			{
-				skipGenerationAction->setChecked(true);
-			}
-			else if(currentAlgorithm && !mixedAlgorithms && !hasSkippedLeaf)
-			{
-				for(QAction * action : algorithmGroup->actions())
+				if(selectedNode)
 				{
-					if(action->data().toInt() == static_cast<int>(*currentAlgorithm))
+					if(selectedNode->children.empty() && !selectedNode->files.empty())
 					{
-						action->setChecked(true);
-						break;
+						stateResolved = true;
+						if(selectedNode->skipGeneration)
+						{
+							skipGenerationAction->setChecked(true);
+						}
+						else
+						{
+							for(QAction * action : algorithmGroup->actions())
+							{
+								if(action->data().toInt() == static_cast<int>(selectedNode->algorithm))
+								{
+									action->setChecked(true);
+									break;
+								}
+							}
+						}
+					}
+				}
+			}
+			if(!stateResolved)
+			{
+				bool hasFileLeaf = false;
+				bool hasSkippedLeaf = false;
+				bool allSkipped = true;
+				std::optional<HDAlgorithm> currentAlgorithm;
+				bool mixedAlgorithms = false;
+				std::function<void(const ResourceTreeFolder &, bool)> collectAlgorithm;
+				collectAlgorithm = [
+					&collectAlgorithm,
+					&hasFileLeaf,
+					&hasSkippedLeaf,
+					&allSkipped,
+					&currentAlgorithm,
+					&mixedAlgorithms
+				](const ResourceTreeFolder & node, bool inheritedSkip)
+				{
+					const bool skipped = inheritedSkip || node.skipGeneration;
+					if(!node.files.empty())
+					{
+						hasFileLeaf = true;
+						if(!skipped)
+						{
+							allSkipped = false;
+							if(!currentAlgorithm)
+								currentAlgorithm = node.algorithm;
+							else if(*currentAlgorithm != node.algorithm)
+								mixedAlgorithms = true;
+						}
+						else
+						{
+							hasSkippedLeaf = true;
+						}
+					}
+					for(const ResourceTreeFolder & child : node.children)
+						collectAlgorithm(child, skipped);
+				};
+				if(isNode)
+				{
+					if(const ResourceTreeFolder * node = nodeForPath(groupIndex, nodePath))
+						collectAlgorithm(*node, false);
+				}
+				else if(groupIndex >= 0 && groupIndex < static_cast<int>(resourceModel->resourceTreeGroups.size()))
+				{
+					for(const ResourceTreeFolder & node : resourceModel->resourceTreeGroups[groupIndex].folders)
+						collectAlgorithm(node, false);
+				}
+				if(hasFileLeaf && allSkipped)
+				{
+					skipGenerationAction->setChecked(true);
+				}
+				else if(currentAlgorithm && !mixedAlgorithms && !hasSkippedLeaf)
+				{
+					for(QAction * action : algorithmGroup->actions())
+					{
+						if(action->data().toInt() == static_cast<int>(*currentAlgorithm))
+						{
+							action->setChecked(true);
+							break;
+						}
 					}
 				}
 			}
