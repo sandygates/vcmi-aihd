@@ -154,7 +154,7 @@ The in-process backend keeps the model and GPU instance resident across images.
 Real-ESRGAN output skips bilateral denoise and cutout edge postprocessing to
 preserve synthesized detail. Non-Real-ESRGAN processing remains available for
 the denoise stage, using radius 2, spatial sigma 1.8, and color sigma 18.
-The GUI generation path fixes output quantization at 5 bits per RGB channel.
+The GUI generation path preserves the source image's RGB quantization depth.
 
 Pipeline utilization logs report each stage independently. The percentage is
 the stage's accumulated busy time divided by the span from its first task start

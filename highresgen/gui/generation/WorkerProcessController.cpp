@@ -579,9 +579,6 @@ bool WorkerProcessController::start(
 						HighResMvp::UpscaleMethod::REALESRGAN;
 					job.generation.pipeline.reconstruct =
 						HighResMvp::ReconstructMethod::NONE;
-					job.generation.quantization.mode =
-						HighResMvp::QuantizationMode::FIXED;
-					job.generation.quantization.bits = 5;
 					job.generation.animations.enabled = true;
 					job.generation.animations.writeLayouts = true;
 					job.execution.continueOnError = true;

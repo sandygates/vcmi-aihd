@@ -402,7 +402,7 @@ Real-ESRGAN generation always runs at X4. Smaller output scales are produced by 
 Real-ESRGAN output skips bilateral denoise and cutout edge postprocessing
 before downscaling so synthesized detail is preserved. Non-Real-ESRGAN
 processing paths retain alpha-aware bilateral denoise.
-The GUI generation path fixes output quantization at 5 bits per RGB channel.
+The GUI generation path preserves the source image's RGB quantization depth.
 
 Quantization modes:
 
