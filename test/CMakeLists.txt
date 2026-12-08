@@ -288,6 +288,7 @@ if(TARGET Qt6::Gui OR TARGET Qt5::Gui)
 	list(APPEND test_SRCS
 		highres/FlagPortComposerTest.cpp
 		highres/ForegroundComposerTest.cpp
+		highres/HighResMaskTest.cpp
 		highres/ImageDenoiserTest.cpp
 		highres/ImageQuantizerTest.cpp
 		highres/HeroInfoSkillIconsTest.cpp

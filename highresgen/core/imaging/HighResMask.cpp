@@ -196,6 +196,100 @@ void HighResMask::clearMaskedPixels(QImage & image, const QImage & mask)
 	}
 }
 
+QImage HighResMask::antialiasAlphaEdges(const QImage & image)
+{
+	if(image.isNull() || !image.hasAlphaChannel())
+		return image;
+
+	const QImage source = image.convertToFormat(QImage::Format_RGBA8888);
+	if(source.isNull())
+		return {};
+
+	bool hasTransparency = false;
+	for(int y = 0; y < source.height() && !hasTransparency; ++y)
+	{
+		const uchar * row = source.constScanLine(y);
+		for(int x = 0; x < source.width(); ++x)
+		{
+			if(row[x * 4 + 3] != 255)
+			{
+				hasTransparency = true;
+				break;
+			}
+		}
+	}
+	if(!hasTransparency)
+		return image;
+
+	static constexpr std::array<std::array<int, 3>, 3> weights{{
+		{{1, 2, 1}},
+		{{2, 4, 2}},
+		{{1, 2, 1}},
+	}};
+
+	QImage result(source.size(), QImage::Format_RGBA8888);
+	if(result.isNull())
+		return {};
+	for(int y = 0; y < source.height(); ++y)
+	{
+		uchar * outputRow = result.scanLine(y);
+		for(int x = 0; x < source.width(); ++x)
+		{
+			uchar minimumAlpha = 255;
+			uchar maximumAlpha = 0;
+			for(int offsetY = -1; offsetY <= 1; ++offsetY)
+			{
+				const int sampleY = std::clamp(y + offsetY, 0, source.height() - 1);
+				const uchar * sampleRow = source.constScanLine(sampleY);
+				for(int offsetX = -1; offsetX <= 1; ++offsetX)
+				{
+					const int sampleX = std::clamp(x + offsetX, 0, source.width() - 1);
+					const uchar alpha = sampleRow[sampleX * 4 + 3];
+					minimumAlpha = std::min(minimumAlpha, alpha);
+					maximumAlpha = std::max(maximumAlpha, alpha);
+				}
+			}
+
+			uchar * output = outputRow + x * 4;
+			if(minimumAlpha == maximumAlpha)
+			{
+				std::copy_n(source.constScanLine(y) + x * 4, 4, output);
+				continue;
+			}
+
+			// Smooth in premultiplied space so transparent RGB cannot create dark fringes.
+			int alphaSum = 0;
+			std::array<int, 3> colorSum{};
+			for(int offsetY = -1; offsetY <= 1; ++offsetY)
+			{
+				const int sampleY = std::clamp(y + offsetY, 0, source.height() - 1);
+				const uchar * sampleRow = source.constScanLine(sampleY);
+				for(int offsetX = -1; offsetX <= 1; ++offsetX)
+				{
+					const int sampleX = std::clamp(x + offsetX, 0, source.width() - 1);
+					const uchar * sample = sampleRow + sampleX * 4;
+					const int weight = weights[offsetY + 1][offsetX + 1];
+					const int weightedAlpha = sample[3] * weight;
+					alphaSum += weightedAlpha;
+					for(int channel = 0; channel < 3; ++channel)
+						colorSum[channel] += sample[channel] * weightedAlpha;
+				}
+			}
+
+			const int alpha = std::clamp((alphaSum + 8) / 16, 0, 255);
+			if(alpha == 0)
+			{
+				std::fill_n(output, 4, 0);
+				continue;
+			}
+			for(int channel = 0; channel < 3; ++channel)
+				output[channel] = static_cast<uchar>(std::clamp((colorSum[channel] + alphaSum / 2) / alphaSum, 0, 255));
+			output[3] = static_cast<uchar>(alpha);
+		}
+	}
+	return result;
+}
+
 QImage HighResMask::resizeNearest(const QImage & input, const QSize & size)
 {
 	const QImage source = input.convertToFormat(QImage::Format_RGBA8888);

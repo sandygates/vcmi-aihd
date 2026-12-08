@@ -277,7 +277,8 @@ bool HighResModGenerator::writeImageAtomic(
 	QElapsedTimer writeTimer;
 	writeTimer.start();
 	QImageWriter writer(&file, "PNG");
-	if(!writer.write(ImageQuantizer::toBits(normalizeTransparentPixels(image), quantizationBits)))
+	const QImage antialiased = HighResMask::antialiasAlphaEdges(image);
+	if(!writer.write(ImageQuantizer::toBits(normalizeTransparentPixels(antialiased), quantizationBits)))
 	{
 		file.cancelWriting();
 		return false;

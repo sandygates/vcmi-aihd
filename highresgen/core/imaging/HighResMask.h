@@ -31,6 +31,7 @@ std::vector<std::vector<int>> connectedComponents(const std::vector<uchar> & mas
 std::vector<uchar> fillHoles(const std::vector<uchar> & mask, int width, int height);
 QRect alphaBounds(const QImage & image, int minimumAlpha);
 void clearMaskedPixels(QImage & image, const QImage & mask);
+QImage antialiasAlphaEdges(const QImage & image);
 QImage resizeNearest(const QImage & input, const QSize & size);
 QImage resizePremultiplied(const QImage & input, const QSize & size);
 void copyImage(QImage & destination, const QPoint & position, const QImage & source);
