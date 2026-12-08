@@ -756,8 +756,8 @@ MapRendererOverlay::MapRendererOverlay()
 	, imageBlocked(ENGINE->renderHandler().loadImage(ImagePath::builtin("debug/blocked"), EImageBlitMode::COLORKEY))
 	, imageVisitable(ENGINE->renderHandler().loadImage(ImagePath::builtin("debug/visitable"), EImageBlitMode::COLORKEY))
 	, imageSpellRange(ENGINE->renderHandler().loadImage(ImagePath::builtin("debug/spellRange"), EImageBlitMode::COLORKEY))
-	, imageEvent(ENGINE->renderHandler().loadAnimation(AnimationPath::builtin("AVZevnt0"), EImageBlitMode::COLORKEY)->getImage(0))
-	, imageGrail(ENGINE->renderHandler().loadAnimation(AnimationPath::builtin("AVZgrail"), EImageBlitMode::COLORKEY)->getImage(0))
+	, imageEvent(ENGINE->renderHandler().loadImage(ImageLocator(AnimationPath::builtin("AVZevnt0"), 0, 0, EImageBlitMode::COLORKEY)))
+	, imageGrail(ENGINE->renderHandler().loadImage(ImageLocator(AnimationPath::builtin("AVZgrail"), 0, 0, EImageBlitMode::COLORKEY)))
 	, grailPos(GAME->server().client->gameState().getMap().grailPos)
 {
 }
