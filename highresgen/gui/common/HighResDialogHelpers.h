@@ -31,6 +31,8 @@ void revealInFileBrowser(const QString & path);
 /// Keeps QApplication alive while a detached background task is still running.
 void retainApplicationForBackgroundTask();
 void releaseApplicationAfterBackgroundTask();
+/// Returns the directory used for generation session logs and CSV files.
+QString generationLogDirectory();
 
 QString algorithmTreeKey(HDAlgorithm algorithm);
 QString algorithmDisplayName(HDAlgorithm algorithm);

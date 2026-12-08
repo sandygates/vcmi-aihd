@@ -394,8 +394,8 @@ three scales and writes a single `CALIBRATION` log row. If the startup benchmark
 has not succeeded, the UI reports only the estimated output size and marks
 timing calibration as pending or failed.
 
-Each browser session creates a new `generation-<timestamp>.log` file. The
-matching CSV is created when the first data row is logged, so a session that
+Each browser session creates a new `generation-<timestamp>.log` file under the
+VCMI user log directory. The matching CSV is created when the first data row is logged, so a session that
 produces no data does not leave a header-only file. No older session logs are
 read by the launcher or estimation code. The CSV is a single unified table for
 static images and DEF animations. Its `kind` column distinguishes `image`,

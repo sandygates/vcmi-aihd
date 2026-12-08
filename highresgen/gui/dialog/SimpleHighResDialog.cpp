@@ -12,6 +12,7 @@
 
 #include "SimpleHighResDialog.h"
 
+#include "../common/HighResDialogHelpers.h"
 #include "../generation/WorkerProcessController.h"
 
 #include "../../../client/filters/xBRZ/xbrz.h"
@@ -658,8 +659,9 @@ void SimpleHighResDialog::startGeneration()
 
 	const QString timestamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz"));
 	const QDir outputDirectory(HighResModGenerator::generatedModPath(HighResModGenerator::EAlgorithm::REALESRGAN));
-	sessionLogPath = outputDirectory.filePath(QStringLiteral("generation-%1.log").arg(timestamp));
-	sessionCsvPath = outputDirectory.filePath(QStringLiteral("generation-%1.csv").arg(timestamp));
+	const QDir logDirectory(HighResUi::generationLogDirectory());
+	sessionLogPath = logDirectory.filePath(QStringLiteral("generation-%1.log").arg(timestamp));
+	sessionCsvPath = logDirectory.filePath(QStringLiteral("generation-%1.csv").arg(timestamp));
 
 	HighResModGenerator::Options options;
 	options.algorithm = HighResModGenerator::EAlgorithm::REALESRGAN;

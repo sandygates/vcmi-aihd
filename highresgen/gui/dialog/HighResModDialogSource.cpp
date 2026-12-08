@@ -704,11 +704,11 @@ void HighResModDialog::updateSessionPaths()
 {
 	const QString timestamp =
 		QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz"));
-	const QDir generatedMod(generatedModPathForSelection(HighResModGenerator::EAlgorithm::REALESRGAN));
+	const QDir logDirectory(HighResUi::generationLogDirectory());
 	generationController->state.sessionLogPath =
-		generatedMod.filePath(QStringLiteral("generation-%1.log").arg(timestamp));
+		logDirectory.filePath(QStringLiteral("generation-%1.log").arg(timestamp));
 	generationController->state.sessionCsvPath =
-		generatedMod.filePath(QStringLiteral("generation-%1.csv").arg(timestamp));
+		logDirectory.filePath(QStringLiteral("generation-%1.csv").arg(timestamp));
 	generationController->state.lastLogSize = -1;
 	generationController->state.lastCsvSize = -1;
 }

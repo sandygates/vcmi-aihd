@@ -527,7 +527,17 @@ GenerationRunSummary GenerationWorkerClient::runImpl(
 		nullptr
 	));
 	const std::filesystem::path workerErrorPath =
-		job.baseDirectory / L"worker-stderr.log";
+		!options.sessionLogPath.empty()
+			? options.sessionLogPath.parent_path() / L"worker-stderr.log"
+			: job.baseDirectory / L"worker-stderr.log";
+	std::error_code workerErrorDirectoryError;
+	if(!workerErrorPath.parent_path().empty())
+	{
+		std::filesystem::create_directories(
+			workerErrorPath.parent_path(),
+			workerErrorDirectoryError
+		);
+	}
 	Handle workerError(CreateFileW(
 		workerErrorPath.c_str(),
 		GENERIC_WRITE,

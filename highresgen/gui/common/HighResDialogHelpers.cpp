@@ -14,6 +14,8 @@
 #include "../widgets/HighResWidgets.h"
 
 #include "../../../client/filters/xBRZ/xbrz.h"
+#include "../../../lib/VCMIDirs.h"
+#include "../../../vcmiqt/convpathqstring.h"
 
 #include <QCryptographicHash>
 #include <QJsonArray>
@@ -88,6 +90,15 @@ void releaseApplicationAfterBackgroundTask()
 				qApp->quit();
 		}
 	);
+}
+
+QString generationLogDirectory()
+{
+	const QDir directory(pathToQString(
+		VCMIDirs::get().userLogsPath() / "highres-generation"
+	));
+	QDir().mkpath(directory.absolutePath());
+	return directory.absolutePath();
 }
 
 QString algorithmTreeKey(HDAlgorithm algorithm)
