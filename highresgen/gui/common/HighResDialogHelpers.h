@@ -38,6 +38,7 @@ QString algorithmTreeKey(HDAlgorithm algorithm);
 QString algorithmDisplayName(HDAlgorithm algorithm);
 HDAlgorithm algorithmFromTreeKey(const QString & key, HDAlgorithm fallback);
 QColor algorithmColor(HDAlgorithm algorithm);
+QColor excludedResourceColor();
 bool resourceNameLess(const std::string & lhs, const std::string & rhs);
 /// Returns a stable cache and selection key that includes the resource type.
 QString resourceCacheKey(const ResourcePath & resource);

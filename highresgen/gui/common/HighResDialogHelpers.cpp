@@ -147,6 +147,11 @@ QColor algorithmColor(HDAlgorithm algorithm)
 	return QColor(190, 145, 0);
 }
 
+QColor excludedResourceColor()
+{
+	return QColor(190, 145, 0);
+}
+
 bool resourceNameLess(const std::string & lhs, const std::string & rhs)
 {
 	const int comparison = QString::fromStdString(lhs).compare(QString::fromStdString(rhs), Qt::CaseInsensitive);

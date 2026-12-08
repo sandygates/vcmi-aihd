@@ -508,6 +508,14 @@ void HighResModDialog::updateTreeSelectionStates()
 		counts.excluded += resourceModel->generationExcludedResourceKeys.contains(key) ? 1 : 0;
 		counts.unavailable += resourceModel->unavailableResourceKeys.contains(key) ? 1 : 0;
 	};
+	const auto colorForState = [this](const NodeState & state)
+	{
+		if(state.counts.total > 0 && state.counts.excluded == state.counts.total)
+			return excludedResourceColor();
+		if(state.algorithm.value && !state.algorithm.mixed)
+			return algorithmColor(*state.algorithm.value);
+		return palette().color(QPalette::Text);
+	};
 
 	std::function<NodeState(QTreeWidgetItem *, const ResourceTreeFolder &)> updateNode;
 	updateNode = [&](QTreeWidgetItem * item, const ResourceTreeFolder & node)
@@ -535,14 +543,7 @@ void HighResModDialog::updateTreeSelectionStates()
 		item->setData(0, UnavailableResourcesRole, state.counts.unavailable);
 		item->setData(0, StatusReadyRole, true);
 		updateResourceTreeItemLabel(item);
-		item->setForeground(
-			0,
-			QBrush(
-				state.algorithm.value && !state.algorithm.mixed
-					? algorithmColor(*state.algorithm.value)
-					: palette().color(QPalette::Text)
-			)
-		);
+		item->setForeground(0, QBrush(colorForState(state)));
 
 		const int selectable = std::max(
 			0,
@@ -637,14 +638,7 @@ void HighResModDialog::updateTreeSelectionStates()
 		updateResourceTreeItemLabel(group);
 		group->setDisabled(false);
 		group->setData(0, DisabledCheckboxRole, false);
-		group->setForeground(
-			0,
-			QBrush(
-				groupState.algorithm.value && !groupState.algorithm.mixed
-					? algorithmColor(*groupState.algorithm.value)
-					: palette().color(QPalette::Text)
-			)
-		);
+		group->setForeground(0, QBrush(colorForState(groupState)));
 		const int selectable = std::max(
 			0,
 			groupState.counts.total
