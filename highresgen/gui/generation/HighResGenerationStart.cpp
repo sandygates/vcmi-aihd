@@ -20,6 +20,25 @@
 
 using namespace HighResUi;
 
+namespace
+{
+qint64 directorySizeBytes(const QDir & directory)
+{
+	qint64 result = 0;
+	QDirIterator iterator(
+		directory.absolutePath(),
+		QDir::Files | QDir::NoSymLinks,
+		QDirIterator::Subdirectories
+	);
+	while(iterator.hasNext())
+	{
+		iterator.next();
+		result += iterator.fileInfo().size();
+	}
+	return result;
+}
+}
+
 HighResModGenerator::EAlgorithm HighResModDialog::selectedAlgorithm() const
 {
 	const auto algorithms = selectedResourceAlgorithms();
@@ -251,8 +270,6 @@ void HighResModDialog::startGeneration()
 	);
 	progressBar->setValue(0);
 	setStatusText(tr("Starting... output %1 | start %2").arg(formatEstimatedSize(generationController->state.frozenEstimateBytes), startTime));
-	generationController->state.lastGenerationResources = resources;
-	generationController->state.lastGenerationScales = scales;
 	setBusy(true);
 	resourceModel->generatedScaleMasks.clear();
 	resourceModel->generatedResourceKeys.clear();
@@ -355,16 +372,9 @@ void HighResModDialog::generationFinished(const QString & modId)
 	treeRefreshTimer->stop();
 	resourceModel->generatedScaleMasks.clear();
 	generationController->state.lastRunDurationMs = generationController->state.runStartedAt.isValid() ? std::max<qint64>(0, generationController->state.runStartedAt.msecsTo(QDateTime::currentDateTime())) : -1;
-	generationController->state.lastRunSizeBytes = 0;
-	for(const ResourcePath & resource : generationController->state.lastGenerationResources)
-	{
-		generationController->state.lastRunSizeBytes += HighResModGenerator::generatedResourceSize(
-			resource,
-			resourceModel->algorithmForResource(resource),
-			generationController->state.lastGenerationScales,
-			generatedModPathForSelection(resourceModel->algorithmForResource(resource))
-		);
-	}
+	generationController->state.lastRunSizeBytes = directorySizeBytes(
+		QDir(generatedModPathForSelection(selectedAlgorithm()))
+	);
 	setBusy(false);
 	estimateTimer->stop();
 	generationController->state.showLastRunSummary = true;

@@ -47,7 +47,6 @@ void invalidateGeneratedArchiveIndex(const QDir & modRoot)
 	generatedArchiveCache.erase(key);
 	generatedArchiveLastCheckedAt.erase(key);
 }
-
 QString archiveResourceKey(const ResourcePath & resource)
 {
 	return QString::fromStdString(resource.getName())
@@ -1176,88 +1175,4 @@ HighResModGenerator::removeGeneratedResources(
 	if(log)
 		log(finishMessage);
 	return result;
-}
-
-qint64 HighResModGenerator::generatedResourceSize(
-	const ResourcePath & resource,
-	EAlgorithm algorithm,
-	const std::vector<int> & scales,
-	const QString & outputModPath
-)
-{
-	const QDir modRoot(
-		outputModPath.isEmpty() ? generatedModPath(algorithm) : QDir(outputModPath)
-	);
-	const QDir contentRoot(modRoot.filePath("content"));
-	const auto archiveIndex = generatedArchiveIndex(modRoot);
-	const auto archiveSize = [
-		&archiveIndex,
-		&modRoot
-	](const QString & path) -> qint64
-	{
-		const auto found = archiveIndex->resources.find(
-			archiveResourceKey(resourcePathFromQString(path))
-		);
-		if(found == archiveIndex->resources.end())
-			return qint64{0};
-		const QString extracted = extractedArchiveResourcePath(
-			modRoot,
-			*archiveIndex,
-			found.value()
-		);
-		return extracted.isEmpty() ? qint64{0} : QFileInfo(extracted).size();
-	};
-	qint64 size = 0;
-	for(int scale : scales)
-	{
-		if(resource.getType() == EResType::IMAGE)
-		{
-			const QString relativePath = scaledResourcePath(resource, scale);
-			if(!relativePath.isEmpty())
-			{
-				const QString path = relativePath + ".PNG";
-				const qint64 looseSize = QFileInfo(contentRoot.filePath(path)).size();
-				size += looseSize > 0 ? looseSize : archiveSize(path);
-			}
-		}
-		else if(resource.getType() == EResType::ANIMATION)
-		{
-			const QString baseName = animationBaseName(AnimationPath::fromResource(resource));
-			const QString layoutPath =
-				QStringLiteral("SPRITES%1X/%2.JSON").arg(scale).arg(baseName);
-			const qint64 looseLayoutSize = QFileInfo(contentRoot.filePath(layoutPath)).size();
-			size += looseLayoutSize > 0 ? looseLayoutSize : archiveSize(layoutPath);
-			QDirIterator iterator(
-				contentRoot.filePath(QStringLiteral("SPRITES%1X/%2").arg(scale).arg(baseName)),
-				QDir::Files | QDir::NoSymLinks,
-				QDirIterator::Subdirectories
-			);
-			while(iterator.hasNext())
-			{
-				iterator.next();
-				size += iterator.fileInfo().size();
-			}
-			if(looseLayoutSize <= 0)
-			{
-				const QString framePrefix =
-					QStringLiteral("SPRITES%1X/%2/").arg(scale).arg(baseName);
-				for(const ArchiveResource & file : archiveIndex->resources)
-				{
-					const QString name = QString::fromStdString(file.resource.getName());
-					if(file.resource.getType() == EResType::IMAGE
-						&& name.startsWith(framePrefix, Qt::CaseInsensitive))
-					{
-						const QString extracted = extractedArchiveResourcePath(
-							modRoot,
-							*archiveIndex,
-							file
-						);
-						if(!extracted.isEmpty())
-							size += QFileInfo(extracted).size();
-					}
-				}
-			}
-		}
-	}
-	return size;
 }

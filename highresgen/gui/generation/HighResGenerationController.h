@@ -58,8 +58,6 @@ public:
 		QDateTime runStartedAt;
 		QElapsedTimer runElapsedTimer;
 		QDateTime expectedFinishAt;
-		std::vector<ResourcePath> lastGenerationResources;
-		std::vector<int> lastGenerationScales;
 		bool showLastRunSummary = false;
 		QString realEsrganModelDirectory;
 	};

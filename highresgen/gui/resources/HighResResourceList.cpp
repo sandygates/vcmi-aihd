@@ -767,26 +767,39 @@ void HighResModDialog::deleteSelectedTableResources()
 	QThread * thread = QThread::create(
 		[this, requests = std::move(requests), scales, outputModPath]()
 		{
-			const auto result = HighResModGenerator::removeGeneratedResources(
-				requests,
-				scales,
-				[this](const QString & message)
-				{
-					QMetaObject::invokeMethod(
-						this,
-						[this, message]()
-						{
-							appendDeletionLog(message);
-						},
-						Qt::QueuedConnection
-					);
-				},
-				outputModPath
-			);
+			HighResModGenerator::GeneratedResourceRemovalResult result;
+			QString failure;
+			try
+			{
+				result = HighResModGenerator::removeGeneratedResources(
+					requests,
+					scales,
+					[this](const QString & message)
+					{
+						QMetaObject::invokeMethod(
+							this,
+							[this, message]()
+							{
+								appendDeletionLog(message);
+							},
+							Qt::QueuedConnection
+						);
+					},
+					outputModPath
+				);
+			}
+			catch(const std::exception & exception)
+			{
+				failure = QString::fromUtf8(exception.what());
+			}
+			catch(...)
+			{
+				failure = tr("Unknown deletion failure.");
+			}
 
 			QMetaObject::invokeMethod(
 				this,
-				[this, result]()
+				[this, result, failure]()
 				{
 					resourceModel->generatedScaleMasks.clear();
 					resourceModel->generatedResourceKeys.clear();
@@ -802,13 +815,38 @@ void HighResModDialog::deleteSelectedTableResources()
 						resourceSelected(resourceTable->currentRow(), 2);
 					}
 					QGuiApplication::restoreOverrideCursor();
-					setStatusText(
-						tr(
-							"Deleted generated images for %n resource(s) in %1 ms.",
-							"",
-							result.removedResources
-						).arg(result.elapsedMs)
-					);
+					if(!failure.isEmpty() || result.removedResources == 0)
+					{
+						const QString message = failure.isEmpty()
+							? tr(
+								"Delete failed: no generated images were removed for %n requested resource(s). See the Log tab for details.",
+								"",
+								result.requestedResources
+							)
+							: tr("Delete failed: %1. See the Log tab for details.").arg(failure);
+						appendDeletionLog(message);
+						setStatusText(tr("Delete HD images failed."));
+						QMessageBox::critical(this, tr("Delete HD images failed"), message);
+					}
+					else if(result.removedResources < result.requestedResources)
+					{
+						const QString message = tr(
+							"Only %1 of %2 resource(s) were removed. Some images may already be absent or locked. See the Log tab for details."
+						).arg(result.removedResources).arg(result.requestedResources);
+						appendDeletionLog(message);
+						setStatusText(tr("Delete HD images partially failed."));
+						QMessageBox::warning(this, tr("Delete HD images incomplete"), message);
+					}
+					else
+					{
+						setStatusText(
+							tr(
+								"Deleted generated images for %n resource(s) in %1 ms.",
+								"",
+								result.removedResources
+							).arg(result.elapsedMs)
+						);
+					}
 				},
 				Qt::QueuedConnection
 			);

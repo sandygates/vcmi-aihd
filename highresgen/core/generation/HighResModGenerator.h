@@ -144,12 +144,6 @@ public:
 		const std::function<void(const QString &)> & log = {},
 		const QString & outputModPath = {}
 	);
-	static qint64 generatedResourceSize(
-		const ResourcePath & resource,
-		EAlgorithm algorithm,
-		const std::vector<int> & scales,
-		const QString & outputModPath = {}
-	);
 	static GenerationEstimate estimateResources(
 		const std::vector<ResourcePath> & resources,
 		EAlgorithm algorithm,
