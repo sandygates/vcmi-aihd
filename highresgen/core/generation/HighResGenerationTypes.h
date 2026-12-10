@@ -176,6 +176,12 @@ struct ResourceInfo
 	bool animation = false;
 };
 
+struct ResourceFrameReference
+{
+	size_t groupIndex = 0;
+	size_t frameIndex = 0;
+};
+
 struct GeneratedResourceInfo
 {
 	bool generated = false;

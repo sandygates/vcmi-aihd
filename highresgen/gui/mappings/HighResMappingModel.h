@@ -37,6 +37,7 @@ struct HighResMappingDefinition
 	ResourcePath target;
 	std::vector<HighResMappingSource> sources;
 	HighResMvp::ManifestMapping mapping;
+	bool modified = false;
 };
 
 struct HighResMappingGroup
@@ -60,6 +61,13 @@ public:
 	bool load(QString & error);
 
 	const std::vector<HighResMappingGroup> & groups() const;
+	HighResMappingGroup * findGroup(const QString & id);
+	const HighResMappingGroup * findGroup(const QString & id) const;
+	HighResMappingDefinition * findMapping(const QString & groupId, size_t index);
+	void setGroup(const HighResMappingGroup & group);
+	bool removeMapping(const QString & groupId, size_t index);
+	void loadUserMappings();
+	bool saveUserMappings(QString & error) const;
 	QSet<QString> selectedGroupIds() const;
 	void setSelectedGroupIds(const QSet<QString> & selected);
 	void saveSelection() const;

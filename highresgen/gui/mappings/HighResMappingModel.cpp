@@ -23,6 +23,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <QSettings>
 
 #include <algorithm>
@@ -90,6 +91,285 @@ bool readJsonObject(
 					.arg(path, exception.what());
 	}
 	return false;
+}
+
+QString userMappingPath()
+{
+	return QDir(QCoreApplication::applicationDirPath())
+		.filePath(QStringLiteral("config/highres-user-mappings.json"));
+}
+
+QJsonObject resourcePathJson(const ResourcePath & resource)
+{
+	return {
+		{"name", QString::fromStdString(resource.getName())},
+		{"type", static_cast<int>(resource.getType())},
+	};
+}
+
+bool resourcePathFromJson(
+	const QJsonObject & object,
+	ResourcePath & resource,
+	QString & error
+)
+{
+	const QString name = object.value("name").toString().trimmed();
+	const QJsonValue typeValue = object.value("type");
+	if(name.isEmpty() || !typeValue.isDouble())
+	{
+		error = QObject::tr("A saved mapping contains an invalid resource path.");
+		return false;
+	}
+	resource = ResourcePath(
+		name.toStdString(),
+		static_cast<EResType>(typeValue.toInt())
+	);
+	return true;
+}
+
+QJsonObject mappingOperationJson(
+	const HighResMvp::ManifestMappingOperation & operation
+)
+{
+	QJsonArray contours;
+	for(const HighResMvp::ManifestMappingContour & contour : operation.contours)
+	{
+		QJsonArray points;
+		for(const HighResMvp::ManifestMappingContourPoint & point : contour.points)
+			points.append(QJsonArray{point.x, point.y});
+		contours.append(QJsonObject{
+			{"include", contour.include},
+			{"points", points},
+		});
+	}
+	return {
+		{"type", QString::fromStdString(operation.type)},
+		{"input", QString::fromStdString(operation.input)},
+		{"guide", QString::fromStdString(operation.guide)},
+		{"fit", QString::fromStdString(operation.fit)},
+		{"anchor", QString::fromStdString(operation.anchor)},
+		{"x", operation.x},
+		{"y", operation.y},
+		{"width", operation.width},
+		{"height", operation.height},
+		{"left", operation.left},
+		{"top", operation.top},
+		{"tolerance", operation.tolerance},
+		{"threshold", operation.threshold},
+		{"sourceWidth", operation.sourceWidth},
+		{"sourceHeight", operation.sourceHeight},
+		{"horizontal", operation.horizontal},
+		{"vertical", operation.vertical},
+		{"contours", contours},
+	};
+}
+
+HighResMvp::ManifestMappingOperation mappingOperationFromJson(
+	const QJsonObject & object
+)
+{
+	HighResMvp::ManifestMappingOperation operation;
+	operation.type = object.value("type").toString().toStdString();
+	operation.input = object.value("input").toString().toStdString();
+	operation.guide = object.value("guide").toString().toStdString();
+	operation.fit = object.value("fit").toString(QStringLiteral("contain")).toStdString();
+	operation.anchor = object.value("anchor").toString().toStdString();
+	operation.x = object.value("x").toInt();
+	operation.y = object.value("y").toInt();
+	operation.width = object.value("width").toInt();
+	operation.height = object.value("height").toInt();
+	operation.left = object.value("left").toInt();
+	operation.top = object.value("top").toInt();
+	operation.tolerance = object.value("tolerance").toInt();
+	operation.threshold = object.value("threshold").toInt();
+	operation.sourceWidth = object.value("sourceWidth").toInt();
+	operation.sourceHeight = object.value("sourceHeight").toInt();
+	operation.horizontal = object.value("horizontal").toBool();
+	operation.vertical = object.value("vertical").toBool();
+	for(const QJsonValue & contourValue : object.value("contours").toArray())
+	{
+		const QJsonObject contourObject = contourValue.toObject();
+		HighResMvp::ManifestMappingContour contour;
+		contour.include = contourObject.value("include").toBool(true);
+		for(const QJsonValue & pointValue : contourObject.value("points").toArray())
+		{
+			const QJsonArray point = pointValue.toArray();
+			if(point.size() == 2 && point.at(0).isDouble() && point.at(1).isDouble())
+			{
+				contour.points.push_back({
+					point.at(0).toDouble(),
+					point.at(1).toDouble(),
+				});
+			}
+		}
+		operation.contours.push_back(std::move(contour));
+	}
+	return operation;
+}
+
+QJsonObject mappingDefinitionJson(
+	const HighResUi::HighResMappingDefinition & definition
+)
+{
+	QJsonArray sources;
+	for(const HighResUi::HighResMappingSource & source : definition.sources)
+	{
+		QJsonObject sourceObject{
+			{"resource", resourcePathJson(source.resource)},
+			{"type", static_cast<int>(source.type)},
+			{"role", QString::fromStdString(source.role)},
+		};
+		if(source.groupIndex)
+			sourceObject["groupIndex"] = static_cast<qint64>(*source.groupIndex);
+		if(source.frameIndex)
+			sourceObject["frameIndex"] = static_cast<qint64>(*source.frameIndex);
+		sources.append(sourceObject);
+	}
+
+	QJsonArray operations;
+	for(const HighResMvp::ManifestMappingOperation & operation :
+		definition.mapping.operations)
+		operations.append(mappingOperationJson(operation));
+
+	QJsonObject target{
+		{"resource", resourcePathJson(definition.target)},
+		{"resourceId", QString::fromStdString(definition.mapping.target.resourceId)},
+		{"kind", QString::fromStdString(definition.mapping.target.kind)},
+	};
+	if(definition.mapping.target.groupIndex)
+		target["groupIndex"] = static_cast<qint64>(*definition.mapping.target.groupIndex);
+	if(definition.mapping.target.frameIndex)
+		target["frameIndex"] = static_cast<qint64>(*definition.mapping.target.frameIndex);
+	if(definition.mapping.target.canvas)
+	{
+		target["canvas"] = QJsonObject{
+			{"width", static_cast<qint64>(definition.mapping.target.canvas->width)},
+			{"height", static_cast<qint64>(definition.mapping.target.canvas->height)},
+			{"left", definition.mapping.target.canvas->left},
+			{"top", definition.mapping.target.canvas->top},
+		};
+	}
+
+	return {
+		{"id", definition.id},
+		{"groupId", definition.groupId},
+		{"target", target},
+		{"sources", sources},
+		{"mapping", QJsonObject{
+			{"mode", QString::fromStdString(definition.mapping.mode)},
+			{"scope", QString::fromStdString(definition.mapping.scope)},
+			{"enabled", definition.mapping.enabled},
+			{"generic", definition.mapping.generic},
+			{"algorithm", QString::fromStdString(
+				definition.mapping.processing.algorithm
+			)},
+			{"metadataJson", QString::fromStdString(
+				definition.mapping.metadataJson
+			)},
+			{"operations", operations},
+		}},
+	};
+}
+
+bool mappingDefinitionFromJson(
+	const QJsonObject & object,
+	HighResUi::HighResMappingDefinition & definition,
+	QString & error
+)
+{
+	definition = {};
+	definition.id = object.value("id").toString();
+	definition.groupId = object.value("groupId").toString();
+	if(definition.id.isEmpty() || definition.groupId.isEmpty())
+	{
+		error = QObject::tr("A saved mapping has no id.");
+		return false;
+	}
+
+	const QJsonObject target = object.value("target").toObject();
+	if(!resourcePathFromJson(
+			target.value("resource").toObject(),
+			definition.target,
+			error
+		))
+		return false;
+	definition.mapping.target.resourceId =
+		target.value("resourceId").toString().toStdString();
+	definition.mapping.target.kind =
+		target.value("kind").toString().toStdString();
+	if(target.value("groupIndex").isDouble())
+	{
+		definition.mapping.target.groupIndex = static_cast<size_t>(
+			target.value("groupIndex").toInt()
+		);
+	}
+	if(target.value("frameIndex").isDouble())
+	{
+		definition.mapping.target.frameIndex = static_cast<size_t>(
+			target.value("frameIndex").toInt()
+		);
+	}
+	if(target.value("canvas").isObject())
+	{
+		const QJsonObject canvas = target.value("canvas").toObject();
+		definition.mapping.target.canvas = HighResMvp::ManifestCanvas{
+			static_cast<uint32_t>(canvas.value("width").toInt()),
+			static_cast<uint32_t>(canvas.value("height").toInt()),
+			canvas.value("left").toInt(),
+			canvas.value("top").toInt(),
+		};
+	}
+
+	for(const QJsonValue & sourceValue : object.value("sources").toArray())
+	{
+		const QJsonObject sourceObject = sourceValue.toObject();
+		HighResUi::HighResMappingSource source;
+		if(!resourcePathFromJson(
+				sourceObject.value("resource").toObject(),
+				source.resource,
+				error
+			))
+			return false;
+		source.type = static_cast<HighResMvp::ManifestInputType>(
+			sourceObject.value("type").toInt()
+		);
+		source.role = sourceObject.value("role").toString("base").toStdString();
+		if(sourceObject.value("groupIndex").isDouble())
+		{
+			source.groupIndex = static_cast<size_t>(
+				sourceObject.value("groupIndex").toInt()
+			);
+		}
+		if(sourceObject.value("frameIndex").isDouble())
+		{
+			source.frameIndex = static_cast<size_t>(
+				sourceObject.value("frameIndex").toInt()
+			);
+		}
+		definition.sources.push_back(std::move(source));
+	}
+	if(definition.sources.empty())
+	{
+		error = QObject::tr("Saved mapping %1 has no source resources.")
+					.arg(definition.id);
+		return false;
+	}
+
+	const QJsonObject mapping = object.value("mapping").toObject();
+	definition.mapping.enabled = mapping.value("enabled").toBool(true);
+	definition.mapping.generic = mapping.value("generic").toBool(true);
+	definition.mapping.mode = mapping.value("mode").toString("replace").toStdString();
+	definition.mapping.scope = mapping.value("scope").toString().toStdString();
+	definition.mapping.processing.algorithm =
+		mapping.value("algorithm").toString().toStdString();
+	definition.mapping.metadataJson =
+		mapping.value("metadataJson").toString("{}").toStdString();
+	for(const QJsonValue & operationValue : mapping.value("operations").toArray())
+		definition.mapping.operations.push_back(
+			mappingOperationFromJson(operationValue.toObject())
+		);
+	definition.modified = true;
+	return true;
 }
 
 HighResMvp::ManifestMappingOperation flipOperation(bool horizontal)
@@ -315,6 +595,7 @@ bool HighResMappingModel::load(QString & error)
 		return false;
 	if(!loadMainMenuMappings(error))
 		return false;
+	loadUserMappings();
 	loadSelection();
 	return true;
 }
@@ -322,6 +603,235 @@ bool HighResMappingModel::load(QString & error)
 const std::vector<HighResMappingGroup> & HighResMappingModel::groups() const
 {
 	return mappingGroups;
+}
+
+HighResMappingGroup * HighResMappingModel::findGroup(const QString & id)
+{
+	const auto found = std::find_if(
+		mappingGroups.begin(),
+		mappingGroups.end(),
+		[&id](const HighResMappingGroup & group)
+		{
+			return group.id == id;
+		}
+	);
+	return found == mappingGroups.end() ? nullptr : &*found;
+}
+
+const HighResMappingGroup * HighResMappingModel::findGroup(
+	const QString & id
+) const
+{
+	const auto found = std::find_if(
+		mappingGroups.begin(),
+		mappingGroups.end(),
+		[&id](const HighResMappingGroup & group)
+		{
+			return group.id == id;
+		}
+	);
+	return found == mappingGroups.end() ? nullptr : &*found;
+}
+
+HighResMappingDefinition * HighResMappingModel::findMapping(
+	const QString & groupId,
+	size_t index
+)
+{
+	HighResMappingGroup * group = findGroup(groupId);
+	if(group == nullptr || index >= group->mappings.size())
+		return nullptr;
+	return &group->mappings[index];
+}
+
+void HighResMappingModel::setGroup(const HighResMappingGroup & group)
+{
+	const auto found = std::find_if(
+		mappingGroups.begin(),
+		mappingGroups.end(),
+		[&group](const HighResMappingGroup & candidate)
+		{
+			return candidate.id == group.id;
+		}
+	);
+	if(found == mappingGroups.end())
+		mappingGroups.push_back(group);
+	else
+		*found = group;
+}
+
+bool HighResMappingModel::removeMapping(
+	const QString & groupId,
+	size_t index
+)
+{
+	HighResMappingGroup * group = findGroup(groupId);
+	if(group == nullptr || index >= group->mappings.size())
+		return false;
+	group->mappings.erase(group->mappings.begin() + index);
+	group->ruleCount = group->mappings.size();
+	if(group->mappings.empty())
+	{
+		const auto found = std::find_if(
+			mappingGroups.begin(),
+			mappingGroups.end(),
+			[&groupId](const HighResMappingGroup & candidate)
+			{
+				return candidate.id == groupId;
+			}
+		);
+		if(found != mappingGroups.end())
+			mappingGroups.erase(found);
+	}
+	return true;
+}
+
+void HighResMappingModel::loadUserMappings()
+{
+	QFile file(userMappingPath());
+	if(!file.exists() || !file.open(QIODevice::ReadOnly))
+		return;
+
+	const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
+	if(!document.isObject())
+		return;
+
+	for(const QJsonValue & groupValue :
+		document.object().value("groups").toArray())
+	{
+		const QJsonObject groupObject = groupValue.toObject();
+		const QString groupId = groupObject.value("id").toString();
+		if(groupId.isEmpty())
+			continue;
+
+		std::vector<HighResMappingDefinition> savedMappings;
+		QString error;
+		for(const QJsonValue & mappingValue :
+			groupObject.value("mappings").toArray())
+		{
+			HighResMappingDefinition definition;
+			if(mappingDefinitionFromJson(
+					mappingValue.toObject(),
+					definition,
+					error
+				))
+			{
+				savedMappings.push_back(std::move(definition));
+			}
+		}
+
+		const bool custom =
+			groupId.startsWith(QStringLiteral("custom:"));
+		const bool partial = groupObject.value("partial").toBool(!custom);
+		if(partial && !custom)
+		{
+			HighResMappingGroup * existing = findGroup(groupId);
+			if(existing == nullptr)
+				continue;
+			for(const HighResMappingDefinition & saved : savedMappings)
+			{
+				const auto current = std::find_if(
+					existing->mappings.begin(),
+					existing->mappings.end(),
+					[&saved](const HighResMappingDefinition & candidate)
+					{
+						return candidate.id == saved.id;
+					}
+				);
+				if(current != existing->mappings.end())
+					*current = saved;
+			}
+			continue;
+		}
+
+		HighResMappingGroup group;
+		group.id = groupId;
+		group.category = groupObject.value("category").toString(
+			QObject::tr("User mappings")
+		);
+		group.title = groupObject.value("title").toString(group.id);
+		group.target = groupObject.value("target").toString();
+		group.source = groupObject.value("source").toString();
+		group.status = groupObject.value("status").toString(
+			QObject::tr("User-defined mapping")
+		);
+		group.selectable = groupObject.value("selectable").toBool(true);
+		group.required = groupObject.value("required").toBool(false);
+
+		const auto existingGroup = std::find_if(
+			mappingGroups.begin(),
+			mappingGroups.end(),
+			[&group](const HighResMappingGroup & candidate)
+			{
+				return candidate.id == group.id;
+			}
+		);
+		if(existingGroup != mappingGroups.end())
+			mappingGroups.erase(existingGroup);
+
+		group.mappings = std::move(savedMappings);
+		group.ruleCount = group.mappings.size();
+		if(group.ruleCount > 0)
+			mappingGroups.push_back(std::move(group));
+	}
+}
+
+bool HighResMappingModel::saveUserMappings(QString & error) const
+{
+	error.clear();
+	QJsonArray groups;
+	for(const HighResMappingGroup & group : mappingGroups)
+	{
+		const bool custom =
+			group.id.startsWith(QStringLiteral("custom:"));
+		QJsonArray mappings;
+		for(const HighResMappingDefinition & definition : group.mappings)
+		{
+			if(custom || definition.modified)
+				mappings.append(mappingDefinitionJson(definition));
+		}
+		if(mappings.isEmpty())
+			continue;
+		groups.append(QJsonObject{
+			{"id", group.id},
+			{"category", group.category},
+			{"title", group.title},
+			{"target", group.target},
+			{"source", group.source},
+			{"status", group.status},
+			{"selectable", group.selectable},
+			{"required", group.required},
+			{"partial", !custom},
+			{"mappings", mappings},
+		});
+	}
+
+	const QJsonObject document{
+		{"version", 2},
+		{"groups", groups},
+	};
+	const QString path = userMappingPath();
+	QDir().mkpath(QFileInfo(path).absolutePath());
+	QSaveFile file(path);
+	if(!file.open(QIODevice::WriteOnly))
+	{
+		error = file.errorString();
+		return false;
+	}
+	const QByteArray data =
+		QJsonDocument(document).toJson(QJsonDocument::Indented);
+	if(file.write(data) != data.size())
+	{
+		error = file.errorString();
+		file.cancelWriting();
+		return false;
+	}
+	if(!file.commit())
+	{
+		error = file.errorString();
+		return false;
+	}
+	return true;
 }
 
 QSet<QString> HighResMappingModel::selectedGroupIds() const

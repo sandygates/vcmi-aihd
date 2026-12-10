@@ -18,6 +18,7 @@
 #include "WorkerProcessController.h"
 
 #include "../../core/editors/animation-mapping/AnimationMappingEditorServer.h"
+#include "../../core/editors/cutout-boundary/CutoutBoundaryEditorServer.h"
 
 using namespace HighResUi;
 
@@ -210,7 +211,46 @@ void HighResModDialog::openAnimationMappingEditor()
 	}
 }
 
-void HighResModDialog::openMappingSelection()
+void HighResModDialog::openCutoutBoundaryEditor(const ResourcePath & source)
+{
+	if(cutoutBoundaryServer != nullptr)
+		delete cutoutBoundaryServer;
+	const HighResModGenerator::ForegroundCutoutSource extra{
+		source,
+		{},
+		4,
+	};
+	cutoutBoundaryServer = new CutoutBoundaryEditorServer(
+		defaultRealEsrganModelDirectory(),
+		{extra},
+		qApp
+	);
+	QWidget * messageParent = QApplication::activeModalWidget();
+	if(messageParent == nullptr)
+		messageParent = this;
+	QString error;
+	if(!cutoutBoundaryServer->start(error))
+	{
+		QMessageBox::critical(
+			messageParent,
+			tr("Manual cutout"),
+			tr("Failed to start the local cutout editor: %1").arg(error)
+		);
+		return;
+	}
+	if(!QDesktopServices::openUrl(cutoutBoundaryServer->url()))
+	{
+		QMessageBox::warning(
+			messageParent,
+			tr("Manual cutout"),
+			tr("Failed to open the cutout editor in the default browser.")
+		);
+	}
+}
+
+void HighResModDialog::openMappingSelection(
+	std::optional<ResourcePath> initialSource
+)
 {
 	HighResMappingDialog dialog(
 		*mappingModel,
@@ -218,12 +258,27 @@ void HighResModDialog::openMappingSelection()
 		{
 			openAnimationMappingEditor();
 		},
+		[this](const ResourcePath & source)
+		{
+			openCutoutBoundaryEditor(source);
+		},
+		std::move(initialSource),
 		this
 	);
 	if(dialog.exec() != QDialog::Accepted)
 		return;
+	*mappingModel = dialog.resultModel();
 	mappingModel->setSelectedGroupIds(dialog.selectedGroupIds());
 	mappingModel->saveSelection();
+	QString saveError;
+	if(!mappingModel->saveUserMappings(saveError))
+	{
+		QMessageBox::warning(
+			this,
+			tr("Generation mappings"),
+			tr("Could not save the mapping configuration: %1").arg(saveError)
+		);
+	}
 	updateStartButtonState();
 }
 

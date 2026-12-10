@@ -21,6 +21,8 @@
 #include <QUrl>
 #include <QVector>
 
+#include <vector>
+
 class QTcpSocket;
 
 class CutoutBoundaryEditorServer : public QObject
@@ -28,7 +30,11 @@ class CutoutBoundaryEditorServer : public QObject
 	Q_OBJECT
 
 public:
-	explicit CutoutBoundaryEditorServer(QString modelDirectory, QObject * parent = nullptr);
+	explicit CutoutBoundaryEditorServer(
+		QString modelDirectory,
+		std::vector<HighResModGenerator::ForegroundCutoutSource> extraSources = {},
+		QObject * parent = nullptr
+	);
 	~CutoutBoundaryEditorServer() override;
 
 	bool start(QString & error);
@@ -60,6 +66,7 @@ private:
 	QTcpServer server;
 	QHash<QTcpSocket *, QByteArray> pendingRequests;
 	QVector<SourceData> sources;
+	std::vector<HighResModGenerator::ForegroundCutoutSource> extraSources;
 	RealESRGANUpscaler upscaler;
 	QString modelDirectory;
 	QString upscalerError;

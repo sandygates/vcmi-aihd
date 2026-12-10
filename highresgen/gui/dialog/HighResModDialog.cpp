@@ -591,7 +591,10 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	connect(categoryTree, &QTreeWidget::currentItemChanged, this, &HighResModDialog::categorySelected);
 	connect(categoryTree, &QTreeWidget::customContextMenuRequested, this, &HighResModDialog::showResourceTreeContextMenu);
 	connect(saveTreeButton, &QPushButton::clicked, this, &HighResModDialog::saveResourceTree);
-	connect(mappingSelectionButton, &QPushButton::clicked, this, &HighResModDialog::openMappingSelection);
+	connect(mappingSelectionButton, &QPushButton::clicked, this, [this]()
+	{
+		openMappingSelection();
+	});
 	connect(selectRecommendedTreeButton, &QPushButton::clicked, this, &HighResModDialog::selectRecommendedTreeResources);
 	connect(searchEdit, &QLineEdit::textChanged, this, &HighResModDialog::resourceSearchTextChanged);
 	connect(searchTimer, &QTimer::timeout, this, &HighResModDialog::applyResourceSearch);
@@ -662,6 +665,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 			}
 			resourceTable->setCurrentCell(index.row(), 2, QItemSelectionModel::NoUpdate);
 			QMenu menu(this);
+			QAction * mappingAction = menu.addAction(tr("Mapping generation"));
 			QAction * generateAction = menu.addAction(tr("Generate HD images"));
 			QAction * openGeneratedAction = menu.addAction(tr("Open directory"));
 			QAction * deleteAction = menu.addAction(tr("Delete HD images"));
@@ -679,6 +683,10 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 				anyGenerated = anyGenerated || generatedScaleMaskForResource(resource) != 0;
 			}
 			generateAction->setEnabled(anyUngenerated);
+			mappingAction->setEnabled(
+				index.row() >= 0
+				&& index.row() < resourceModel->listedResources.size()
+			);
 			deleteAction->setEnabled(anyGenerated);
 			QString generatedDirectory;
 			if(index.row() >= 0 && index.row() < resourceModel->listedResources.size())
@@ -703,7 +711,13 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 			menu.addSeparator();
 			QAction * copyAction = menu.addAction(tr("Copy path"));
 			QAction * selected = menu.exec(resourceTable->viewport()->mapToGlobal(position));
-			if(selected == generateAction)
+			if(selected == mappingAction)
+			{
+				openMappingSelection(
+					resourceModel->listedResources.at(index.row())
+				);
+			}
+			else if(selected == generateAction)
 				generateSelectedTableResources();
 			else if(selected == openGeneratedAction)
 				revealInFileBrowser(generatedDirectory);
@@ -938,6 +952,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 
 HighResModDialog::~HighResModDialog()
 {
+	delete cutoutBoundaryServer;
 	if(resourceDeletionThread != nullptr)
 		resourceDeletionThread->wait();
 	generationController->shutdown(

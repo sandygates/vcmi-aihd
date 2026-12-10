@@ -135,9 +135,10 @@ void HighResMappingPreview::setGroup(
 	const HighResUi::HighResMappingGroup * group
 )
 {
-	if(currentGroup == group)
+	if(currentGroup == group && !definitionOverride)
 		return;
 	currentGroup = group;
+	definitionOverride.reset();
 	frameCache.clear();
 
 	if(group == nullptr)
@@ -161,6 +162,7 @@ void HighResMappingPreview::setMapping(
 	size_t index
 )
 {
+	definitionOverride.reset();
 	if(group == nullptr || index >= group->mappings.size())
 	{
 		setGroup(nullptr);
@@ -178,18 +180,55 @@ void HighResMappingPreview::setMapping(
 	updateFrame(index);
 }
 
+void HighResMappingPreview::setMappingDefinition(
+	const HighResUi::HighResMappingDefinition & definition,
+	size_t index,
+	size_t count
+)
+{
+	currentGroup = nullptr;
+	definitionOverride = definition;
+	overrideIndex = index;
+	overrideCount = count;
+	frameCache.clear();
+	source->setText(
+		tr("Source: %1    Target: %2")
+			.arg(
+				definition.sources.empty()
+					? QString()
+					: QString::fromStdString(
+						definition.sources.front().resource.getName()
+					),
+				QString::fromStdString(definition.target.getName())
+			)
+	);
+	updateFrame(index);
+}
+
 void HighResMappingPreview::updateFrame(size_t index)
 {
-	if(currentGroup == nullptr || currentGroup->mappings.empty())
+	const HighResUi::HighResMappingDefinition * definitionPointer = nullptr;
+	size_t frameCount = 0;
+	if(definitionOverride)
+	{
+		definitionPointer = &*definitionOverride;
+		frameCount = overrideCount;
+		index = overrideIndex;
+	}
+	else if(currentGroup != nullptr && !currentGroup->mappings.empty())
+	{
+		index = std::min(index, currentGroup->mappings.size() - 1);
+		definitionPointer = &currentGroup->mappings.at(index);
+		frameCount = currentGroup->mappings.size();
+	}
+	if(definitionPointer == nullptr)
 	{
 		clearImages(tr("The selected group has no executable mapping frames."));
 		status->setText(currentGroup == nullptr ? QString() : currentGroup->status);
 		return;
 	}
 
-	index = std::min(index, currentGroup->mappings.size() - 1);
-	const HighResUi::HighResMappingDefinition & definition =
-		currentGroup->mappings.at(index);
+	const HighResUi::HighResMappingDefinition & definition = *definitionPointer;
 	const size_t targetGroup =
 		definition.mapping.target.groupIndex.value_or(0);
 	const size_t targetFrame =
@@ -287,7 +326,7 @@ void HighResMappingPreview::updateFrame(size_t index)
 	status->setText(
 		tr("Frame %1 of %2. %3")
 			.arg(index + 1)
-			.arg(currentGroup->mappings.size())
+			.arg(frameCount)
 			.arg(sourceDescriptions.join(QStringLiteral("; ")))
 	);
 }

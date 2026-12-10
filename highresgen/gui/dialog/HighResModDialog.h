@@ -19,6 +19,8 @@
 #include <QDateTime>
 #include <QElapsedTimer>
 
+#include <optional>
+
 class QCheckBox;
 class QComboBox;
 class QEvent;
@@ -42,6 +44,7 @@ class QToolButton;
 class CheckableHeaderView;
 class CResourceHandler;
 class AnimationMappingEditorServer;
+class CutoutBoundaryEditorServer;
 class PreviewLabel;
 class PreviewPanel;
 class PreviewPlaybackControls;
@@ -192,7 +195,8 @@ private:
 	void benchmarkPerformance();
 	void chooseWorkerExecutable();
 	void openAnimationMappingEditor();
-	void openMappingSelection();
+	void openMappingSelection(std::optional<ResourcePath> initialSource = std::nullopt);
+	void openCutoutBoundaryEditor(const ResourcePath & source);
 	void updateMappingButton();
 	void setBusy(bool busy);
 	void setSelectionLocked(bool locked);
@@ -216,6 +220,7 @@ private:
 	QPushButton * saveTreeButton;
 	QPushButton * mappingSelectionButton;
 	AnimationMappingEditorServer * animationMappingServer = nullptr;
+	CutoutBoundaryEditorServer * cutoutBoundaryServer = nullptr;
 	QPushButton * selectRecommendedTreeButton;
 	QTreeWidget * categoryTree;
 	QTableWidget * resourceTable;

@@ -508,3 +508,53 @@ bool HighResModGenerator::loadResourceFrame(
 		return false;
 	}
 }
+
+bool HighResModGenerator::resourceFrameReferences(
+	const ResourcePath & resource,
+	std::vector<ResourceFrameReference> & frames
+)
+{
+	frames.clear();
+	try
+	{
+		const ISimpleResourceLoader * loader = CResourceHandler::get(ModScope::scopeBuiltin());
+		if(!loader)
+			return false;
+		const auto resourceStream = loader->load(resource);
+		if(!resourceStream)
+			return false;
+		const auto rawData = resourceStream->readAll();
+		if(rawData.second <= 0 || rawData.second > std::numeric_limits<int>::max())
+			return false;
+
+		const QByteArray data(
+			reinterpret_cast<const char *>(rawData.first.get()),
+			static_cast<int>(rawData.second)
+		);
+		if(resource.getType() != EResType::ANIMATION)
+		{
+			frames.push_back({0, 0});
+			return !frames.empty();
+		}
+
+		std::map<size_t, std::vector<QImage>> groups;
+		QString error;
+		if(!decodeDefAnimation(data, groups, error))
+			return false;
+		for(const auto & [groupIndex, groupFrames] : groups)
+		{
+			for(size_t frameIndex = 0; frameIndex < groupFrames.size(); ++frameIndex)
+				frames.push_back({groupIndex, frameIndex});
+		}
+		return !frames.empty();
+	}
+	catch(const std::exception & exception)
+	{
+		logGlobal->warn(
+			"HD mod generation: failed to enumerate frames for %s: %s",
+			resource.getName(),
+			exception.what()
+		);
+		return false;
+	}
+}

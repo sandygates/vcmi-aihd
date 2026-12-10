@@ -23,6 +23,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRandomGenerator>
+#include <QSet>
 #include <QTcpSocket>
 
 namespace
@@ -78,8 +79,13 @@ QByteArray pngBytes(const QImage & image)
 }
 }
 
-CutoutBoundaryEditorServer::CutoutBoundaryEditorServer(QString modelDirectory, QObject * parent)
+CutoutBoundaryEditorServer::CutoutBoundaryEditorServer(
+	QString modelDirectory,
+	std::vector<HighResModGenerator::ForegroundCutoutSource> extraSources,
+	QObject * parent
+)
 	: QObject(parent)
+	, extraSources(std::move(extraSources))
 	, modelDirectory(std::move(modelDirectory))
 	, accessToken(createAccessToken())
 {
@@ -390,9 +396,16 @@ bool CutoutBoundaryEditorServer::ensureSources(QString & error)
 	if(sourcesLoaded)
 		return true;
 
-	const auto metadata = HighResModGenerator::foregroundCutoutSources();
-	for(const HighResModGenerator::ForegroundCutoutSource & source : metadata)
+	QSet<QString> addedResources;
+	const auto addSource = [
+		this,
+		&addedResources
+	](const HighResModGenerator::ForegroundCutoutSource & source)
 	{
+		const QString key = QString::fromStdString(source.source.getName());
+		if(addedResources.contains(key))
+			return;
+		addedResources.insert(key);
 		SourceData data;
 		data.metadata = source;
 		HighResModGenerator::ResourceInfo info;
@@ -400,6 +413,13 @@ bool CutoutBoundaryEditorServer::ensureSources(QString & error)
 			data.error = QStringLiteral("Failed to decode %1.").arg(QString::fromStdString(source.source.getName()));
 		data.upscaledFrames.resize(data.frames.size());
 		sources.push_back(std::move(data));
+	};
+	for(const HighResModGenerator::ForegroundCutoutSource & source : extraSources)
+		addSource(source);
+	for(const HighResModGenerator::ForegroundCutoutSource & source :
+		HighResModGenerator::foregroundCutoutSources())
+	{
+		addSource(source);
 	}
 	sourcesLoaded = true;
 	if(sources.empty())

@@ -62,6 +62,7 @@ public:
 	using Workload = HighResGeneration::Workload;
 	using Options = HighResGeneration::Options;
 	using ResourceInfo = HighResGeneration::ResourceInfo;
+	using ResourceFrameReference = HighResGeneration::ResourceFrameReference;
 	using GeneratedResourceInfo = HighResGeneration::GeneratedResourceInfo;
 	using ForegroundCutoutSource = HighResGeneration::ForegroundCutoutSource;
 	using GenerationEstimate = HighResGeneration::GenerationEstimate;
@@ -102,6 +103,10 @@ public:
 	static std::vector<ResourcePath> cutoutAffectedResources();
 	static std::vector<ForegroundCutoutSource> foregroundCutoutSources();
 	static bool inspectResource(const ResourcePath & resource, ResourceInfo & info);
+	static bool resourceFrameReferences(
+		const ResourcePath & resource,
+		std::vector<ResourceFrameReference> & frames
+	);
 	static bool isExternalFrameAnimationStub(const ResourcePath & resource);
 	static bool isTerrainResource(const ResourcePath & resource);
 	static bool loadResourcePreview(const ResourcePath & resource, QVector<QImage> & frames, ResourceInfo & info);

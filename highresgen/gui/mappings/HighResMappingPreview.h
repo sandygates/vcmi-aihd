@@ -27,6 +27,11 @@ public:
 		const HighResUi::HighResMappingGroup * group,
 		size_t index
 	);
+	void setMappingDefinition(
+		const HighResUi::HighResMappingDefinition & definition,
+		size_t index,
+		size_t count
+	);
 
 private:
 	void updateFrame(size_t index);
@@ -45,6 +50,9 @@ private:
 	void clearImages(const QString & placeholder);
 
 	const HighResUi::HighResMappingGroup * currentGroup = nullptr;
+	std::optional<HighResUi::HighResMappingDefinition> definitionOverride;
+	size_t overrideIndex = 0;
+	size_t overrideCount = 0;
 	QHash<QString, QImage> frameCache;
 	QLabel * source;
 	QLabel * targetCaption;

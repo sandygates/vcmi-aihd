@@ -17,6 +17,10 @@
 #include <functional>
 
 class QLabel;
+class QComboBox;
+class QLineEdit;
+class QPushButton;
+class QSpinBox;
 class QTreeWidget;
 class QTreeWidgetItem;
 class HighResMappingPreview;
@@ -25,14 +29,31 @@ class HighResMappingDialog final : public QDialog
 {
 public:
 	explicit HighResMappingDialog(
-		const HighResUi::HighResMappingModel & model,
+		HighResUi::HighResMappingModel model,
 		std::function<void()> openAnimationFrames = {},
+		std::function<void(const ResourcePath &)> openManualCutout = {},
+		std::optional<ResourcePath> initialSource = std::nullopt,
 		QWidget * parent = nullptr
 	);
 
 	QSet<QString> selectedGroupIds() const;
+	const HighResUi::HighResMappingModel & resultModel() const;
 
 private:
+	void initializeEditor();
+	void updateEditorFromCurrentMapping();
+	void updateEditorEnabledState();
+	bool buildEditorDefinition(
+		HighResUi::HighResMappingDefinition & definition,
+		QString & error
+	) const;
+	void addCustomMapping();
+	void updateCurrentMapping();
+	void removeCurrentMapping();
+	void reloadSavedContour();
+	void refreshEditorPreview();
+	void openManualCutoutEditor();
+	void selectGroup(const QString & groupId);
 	void rebuildTree();
 	void updateCategoryState(QTreeWidgetItem * category);
 	void updateSummary();
@@ -41,12 +62,30 @@ private:
 	void rebuildFrameTree(const HighResUi::HighResMappingGroup * group);
 	void currentFrameChanged(QTreeWidgetItem * current);
 
-	const HighResUi::HighResMappingModel & model;
+	HighResUi::HighResMappingModel model;
 	std::function<void()> openAnimationFrames;
+	std::function<void(const ResourcePath &)> openManualCutout;
+	std::optional<ResourcePath> initialSource;
 	QTreeWidget * tree;
 	QTreeWidget * frameTree;
 	QLabel * summary;
+	QLabel * editorSummary;
+	QLabel * editorStatus;
+	QLineEdit * sourceEdit;
+	QLineEdit * targetEdit;
+	QComboBox * sourceTypeCombo;
+	QComboBox * targetTypeCombo;
+	QComboBox * algorithmCombo;
+	QSpinBox * cutoutThreshold;
+	QSpinBox * cutoutTolerance;
+	QPushButton * addButton;
+	QPushButton * updateButton;
+	QPushButton * removeButton;
+	QPushButton * manualCutoutButton;
+	QPushButton * reloadContourButton;
 	HighResMappingPreview * preview;
 	const HighResUi::HighResMappingGroup * currentGroup = nullptr;
+	size_t currentMappingIndex = 0;
+	bool hasCurrentMapping = false;
 	bool changingChecks = false;
 };
