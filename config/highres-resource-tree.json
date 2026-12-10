@@ -1742,7 +1742,7 @@
                             "name": "大厅建筑列表"
                         },
                         {
-                            "algorithm": "xbrz",
+                            "algorithm": "xSRZ",
                             "files": [
                                 {
                                     "name": "DATA/TOCSANG1",
@@ -8232,7 +8232,7 @@
                             "name": "对象"
                         },
                         {
-                            "algorithm": "realesrgan",
+                            "algorithm": "xSRZ",
                             "files": [
                                 {
                                     "name": "SPRITES/AVARAND",
@@ -8345,7 +8345,7 @@
                             "name": "物品"
                         },
                         {
-                            "algorithm": "xbrz",
+                            "algorithm": "xSRZ",
                             "files": [
                                 {
                                     "name": "SPRITES/CLRDELT1",
@@ -8383,18 +8383,8 @@
                                     "type": 2
                                 },
                                 {
-                                    "name": "SPRITES/DIRTTL",
-                                    "reference": "config/terrains.json:9",
-                                    "type": 2
-                                },
-                                {
                                     "name": "SPRITES/EDG",
                                     "reference": "client/mapView/MapRenderer.cpp:287",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/GRASTL",
-                                    "reference": "config/terrains.json:46",
                                     "type": 2
                                 },
                                 {
@@ -8425,11 +8415,6 @@
                                 {
                                     "name": "SPRITES/ICYRVR",
                                     "reference": "config/rivers.json:19",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/LAVATL",
-                                    "reference": "client/render/hdEdition/HdImageLoader.cpp:52",
                                     "type": 2
                                 },
                                 {
@@ -8481,41 +8466,6 @@
                                     "name": "SPRITES/MUDRVR",
                                     "reference": "client/render/hdEdition/HdImageLoader.cpp:52",
                                     "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/ROCKTL",
-                                    "reference": "config/terrains.json:178",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/ROUGTL",
-                                    "reference": "config/terrains.json:97",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/SANDTL",
-                                    "reference": "config/terrains.json:27",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/SNOWTL",
-                                    "reference": "config/terrains.json:63",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/SUBBTL",
-                                    "reference": "config/terrains.json:114",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/SWMPTL",
-                                    "reference": "config/terrains.json:80",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/WATRTL",
-                                    "reference": "client/render/hdEdition/HdImageLoader.cpp:52",
-                                    "type": 2
                                 }
                             ],
                             "marked": true,
@@ -8542,6 +8492,10 @@
                                 {
                                     "name": "DATA/GAMSELBK",
                                     "reference": "client/render/hdEdition/HdImageLoader.cpp:56",
+                                    "type": 8
+                                },
+                                {
+                                    "name": "DATA/GTMNUBAK",
                                     "type": 8
                                 },
                                 {
@@ -8577,6 +8531,31 @@
                                 {
                                     "name": "SPRITES/CMPSCAN",
                                     "reference": "config/campaignSets.json:7",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/CSSARM",
+                                    "reference": "config/mainmenu.json:103",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/CSSCUS",
+                                    "reference": "config/mainmenu.json:104",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/CSSEXIT",
+                                    "reference": "config/mainmenu.json:105",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/CSSROE",
+                                    "reference": "config/mainmenu.json:102",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/CSSSOD",
+                                    "reference": "config/mainmenu.json:101",
                                     "type": 2
                                 },
                                 {
@@ -10149,7 +10128,7 @@
                             "name": "面板"
                         },
                         {
-                            "algorithm": "xbrz",
+                            "algorithm": "xSRZ",
                             "files": [
                                 {
                                     "name": "DATA/BOX46X32",
@@ -10369,7 +10348,7 @@
                 {
                     "children": [
                         {
-                            "algorithm": "xbrz",
+                            "algorithm": "xSRZ",
                             "files": [
                                 {
                                     "name": "SPRITES/ABF01B",
@@ -10496,7 +10475,7 @@
                             "name": "船只"
                         },
                         {
-                            "algorithm": "xbrz",
+                            "algorithm": "xSRZ",
                             "files": [
                                 {
                                     "name": "SPRITES/AF00",
@@ -15656,7 +15635,7 @@
                             "name": "地图背景"
                         },
                         {
-                            "algorithm": "xbrz",
+                            "algorithm": "xSRZ",
                             "files": [
                                 {
                                     "name": "DATA/E1A_CO",
@@ -18785,7 +18764,7 @@
                             "name": "大厅建筑列表"
                         },
                         {
-                            "algorithm": "xbrz",
+                            "algorithm": "xSRZ",
                             "files": [
                                 {
                                     "name": "DATA/TOELBLAK",
@@ -22453,7 +22432,8 @@
                         },
                         {
                             "algorithm": "realesrgan",
-                            "files": [],
+                            "files": [
+                            ],
                             "marked": true,
                             "name": "资源矿"
                         },
@@ -22630,35 +22610,6 @@
                                     "name": "DATA/INTRORM2",
                                     "reference": "config/campaignOverrides.json:69",
                                     "type": 8
-                                },
-                                {
-                                    "name": "DATA/GTMNUBAK",
-                                    "type": 8
-                                },
-                                {
-                                    "name": "SPRITES/CSSARM",
-                                    "reference": "config/mainmenu.json:103",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/CSSCUS",
-                                    "reference": "config/mainmenu.json:104",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/CSSEXIT",
-                                    "reference": "config/mainmenu.json:105",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/CSSROE",
-                                    "reference": "config/mainmenu.json:102",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/CSSSOD",
-                                    "reference": "config/mainmenu.json:101",
-                                    "type": 2
                                 }
                             ],
                             "marked": true,
@@ -22667,11 +22618,6 @@
                         {
                             "algorithm": "realesrgan",
                             "files": [
-                                {
-                                    "name": "SPRITES/SPELLBON",
-                                    "reference": "client/lobby/CBonusSelection.cpp:194",
-                                    "type": 2
-                                },
                                 {
                                     "name": "DATA/BO01SUMB",
                                     "type": 8
@@ -22959,6 +22905,11 @@
                                 {
                                     "name": "DATA/BO68SUMA",
                                     "type": 8
+                                },
+                                {
+                                    "name": "SPRITES/SPELLBON",
+                                    "reference": "client/lobby/CBonusSelection.cpp:194",
+                                    "type": 2
                                 }
                             ],
                             "name": "法术书"
@@ -24960,7 +24911,7 @@
                             "name": "地图背景"
                         },
                         {
-                            "algorithm": "xbrz",
+                            "algorithm": "xSRZ",
                             "files": [
                                 {
                                     "name": "DATA/ARA_COBL",
@@ -38120,7 +38071,7 @@
                 {
                     "children": [
                         {
-                            "algorithm": "xbrz",
+                            "algorithm": "xSRZ",
                             "files": [
                                 {
                                     "name": "SPRITES/CMFLAGL",

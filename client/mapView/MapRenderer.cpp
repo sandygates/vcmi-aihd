@@ -439,7 +439,7 @@ std::shared_ptr<CAnimation> MapRendererObjects::getShadowAnimation(const CGObjec
 {
 	const auto & info = obj->appearance;
 
-	if(!objectIsSplitIntoLayers(obj) || info->animationFile.empty())
+	if(info->id == Obj::EVENT || !objectIsSplitIntoLayers(obj) || info->animationFile.empty())
 		return nullptr;
 
 	return getAnimation(info->animationFile, false, objectIsFlaggable(obj) ? EImageBlitMode::ONLY_SHADOW_HIDE_FLAG_COLOR : EImageBlitMode::ONLY_SHADOW_HIDE_SELECTION);
