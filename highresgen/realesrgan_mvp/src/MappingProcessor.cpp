@@ -53,7 +53,11 @@ bool applyContourMask(
 		static_cast<size_t>(source.width) * source.height,
 		0
 	);
-	const auto rasterize = [&](const ManifestMappingContour & contour, unsigned char value)
+	const auto rasterize = [&](
+		const ManifestMappingContour & contour,
+		unsigned char value,
+		bool toggle
+	)
 	{
 		if(contour.points.size() < 3)
 			return;
@@ -128,7 +132,13 @@ bool applyContourMask(
 					lastX
 				);
 				for(int x = startX; x <= endX; ++x)
-					mask[static_cast<size_t>(y) * source.width + x] = value;
+				{
+					unsigned char & pixel =
+						mask[static_cast<size_t>(y) * source.width + x];
+					pixel = toggle
+						? (pixel == 0 ? value : 0)
+						: value;
+				}
 			}
 		}
 	};
@@ -136,12 +146,12 @@ bool applyContourMask(
 	for(const ManifestMappingContour & contour : operation.contours)
 	{
 		if(contour.include)
-			rasterize(contour, 255);
+			rasterize(contour, 255, true);
 	}
 	for(const ManifestMappingContour & contour : operation.contours)
 	{
 		if(!contour.include)
-			rasterize(contour, 0);
+			rasterize(contour, 0, false);
 	}
 
 	target = source;

@@ -497,6 +497,17 @@ void testImageOperations()
 	CHECK(contoured.pixels.at(3) == 255);
 	CHECK(contoured.pixels.at((2 * 4 + 2) * 4 + 3) == 0);
 
+	HighResMvp::ManifestMapping nestedContourMapping = contourMapping;
+	nestedContourMapping.operations.front().contours.at(1).include = true;
+	CHECK(HighResMvp::processMappingLayers(
+		nestedContourMapping,
+		{{"foreground", contourSource}},
+		contoured,
+		error
+	));
+	CHECK(contoured.pixels.at(3) == 255);
+	CHECK(contoured.pixels.at((2 * 4 + 2) * 4 + 3) == 0);
+
 	HighResMvp::DecodedImage mask;
 	mask.width = 2;
 	mask.height = 1;

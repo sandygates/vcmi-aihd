@@ -914,11 +914,14 @@ ForegroundMask manualBoundaryMask(
 	QPainter painter(&image);
 	painter.setRenderHint(QPainter::Antialiasing, true);
 	painter.setPen(Qt::NoPen);
+	QPainterPath includePath;
+	includePath.setFillRule(Qt::OddEvenFill);
 	for(const HighResForegroundComposer::CutoutBoundaryPath & contour : boundary.paths)
 	{
 		if(contour.include && contour.points.size() >= 3)
-			painter.fillPath(painterPath(contour), Qt::white);
+			includePath.addPath(painterPath(contour));
 	}
+	painter.fillPath(includePath, Qt::white);
 	for(const HighResForegroundComposer::CutoutBoundaryPath & contour : boundary.paths)
 	{
 		if(!contour.include && contour.points.size() >= 3)

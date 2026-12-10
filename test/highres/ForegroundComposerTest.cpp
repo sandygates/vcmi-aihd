@@ -678,3 +678,39 @@ TEST(ForegroundComposerTest, ProjectionCutoutExportsTransparentRgbAsBlack)
 	EXPECT_EQ(qBlue(corner), 0);
 	EXPECT_GT(qAlpha(result.pixel(result.width() / 2, result.height() / 2)), 200);
 }
+
+TEST(ForegroundComposerTest, ManualBoundaryNestedIncludeCreatesHole)
+{
+	QImage source = solidImage(80, 80, qRgba(225, 180, 76, 255));
+	QImage target = solidImage(80, 80, qRgba(20, 45, 120, 255));
+	HighResForegroundComposer::Rule rule = testRule();
+	rule.manualBoundary = HighResForegroundComposer::CutoutBoundary{
+		source.size(),
+		{
+			{
+				true,
+				{
+					{2.0, 2.0},
+					{78.0, 2.0},
+					{78.0, 78.0},
+					{2.0, 78.0},
+				},
+			},
+			{
+				true,
+				{
+					{30.0, 30.0},
+					{50.0, 30.0},
+					{50.0, 50.0},
+					{30.0, 50.0},
+				},
+			},
+		},
+	};
+
+	const QImage result = HighResForegroundComposer::compose(source, target, rule);
+
+	ASSERT_FALSE(result.isNull());
+	EXPECT_GT(qAlpha(result.pixel(10, 10)), 200);
+	EXPECT_EQ(qAlpha(result.pixel(40, 40)), 0);
+}
