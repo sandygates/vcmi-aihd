@@ -1037,13 +1037,19 @@ bool processCreatureSmall(
 
 	const QJsonObject data = metadata(context.metadataJson);
 	const QJsonObject factions = data.value(QStringLiteral("factions")).toObject();
-	const QString targetFrameKey = QString::number(mapping.target.frameIndex.value_or(0));
+	const size_t targetFrame = mapping.target.frameIndex.value_or(0);
+	const size_t maskFrame = static_cast<size_t>(
+		data.value(QStringLiteral("sourceFrame")).toInt(
+			static_cast<int>(targetFrame)
+		)
+	);
+	const QString targetFrameKey = QString::number(maskFrame);
 	const QJsonValue factionValue = factions.value(targetFrameKey);
 	QImage highResolutionSource;
 	if(!upscaleImage(sourceImage, context, highResolutionSource, error))
 		return false;
 	const QImage precomputedMask = precomputedCreatureMask(
-		mapping.target.frameIndex.value_or(0)
+		maskFrame
 	);
 	if(!precomputedMask.isNull())
 	{

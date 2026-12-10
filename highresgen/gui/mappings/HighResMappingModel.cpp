@@ -1780,7 +1780,8 @@ bool HighResMappingModel::loadCreatureSmallMappings(QString & error)
 	group.target = "SPRITES/CPRSMALL";
 	group.source = "SPRITES/TWCRPORT";
 	group.required = true;
-	for(int frame = 0; frame < frameCount; ++frame)
+	std::vector<std::pair<size_t, QImage>> distinctTargetFrames;
+	for(int frame = 1; frame < frameCount; ++frame)
 	{
 		QImage targetFrame;
 		HighResModGenerator::ResourceInfo targetFrameInfo;
@@ -1792,6 +1793,22 @@ bool HighResMappingModel::loadCreatureSmallMappings(QString & error)
 		))
 			continue;
 
+		const auto duplicate = std::find_if(
+			distinctTargetFrames.begin(),
+			distinctTargetFrames.end(),
+			[&targetFrame](const auto & candidate)
+			{
+				return candidate.second == targetFrame;
+			}
+		);
+		const size_t sourceFrame = duplicate == distinctTargetFrames.end()
+			? static_cast<size_t>(frame)
+			: duplicate->first;
+		distinctTargetFrames.emplace_back(
+			static_cast<size_t>(frame),
+			targetFrame
+		);
+
 		HighResMappingDefinition definition;
 		definition.id = group.id + QStringLiteral(":%1").arg(frame);
 		definition.groupId = group.id;
@@ -1800,7 +1817,7 @@ bool HighResMappingModel::loadCreatureSmallMappings(QString & error)
 			"SPRITES/TWCRPORT",
 			"source",
 			size_t{0},
-			static_cast<size_t>(frame)
+			sourceFrame
 		));
 		definition.sources.push_back(animationSource(
 			"SPRITES/CPRSMALL",
@@ -1827,6 +1844,7 @@ bool HighResMappingModel::loadCreatureSmallMappings(QString & error)
 			{"targetResource", "SPRITES/CPRSMALL"},
 			{"sourceResource", "SPRITES/TWCRPORT"},
 			{"targetFrame", frame},
+			{"sourceFrame", static_cast<qint64>(sourceFrame)},
 			{"factions", factions},
 		});
 		group.mappings.push_back(std::move(definition));
