@@ -17,6 +17,7 @@
 #include "HighResModDialog.h"
 
 #include "../../core/editors/animation-mapping/AnimationMappingEditorServer.h"
+#include "../../core/editors/def-pairing/DefPairingEditorServer.h"
 
 #include "../../../client/filters/xBRZ/xbrz.h"
 #include "../../../vcmiqt/convpathqstring.h"
@@ -113,6 +114,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	, scale4CheckBox(new QCheckBox(tr("X4"), this))
 	, saveTreeButton(new QPushButton(tr("Save tree"), this))
 	, mappingSelectionButton(new QPushButton(tr("Mappings"), this))
+	, defPairingButton(new QPushButton(tr("DEF pairing"), this))
 	, selectRecommendedTreeButton(new QPushButton(tr("Recommended"), this))
 	, categoryTree(new SelectionTreeWidget(this))
 	, resourceTable(new ResourceTableWidget(this))
@@ -532,6 +534,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	actionRow->setContentsMargins(0, 0, 0, 0);
 	actionRow->addWidget(estimateLabel, 1);
 	actionRow->addWidget(mappingSelectionButton);
+	actionRow->addWidget(defPairingButton);
 	actionRow->addWidget(new QLabel(tr("Output scales"), this));
 	actionRow->addLayout(scaleLayout);
 	auto * actionSeparator = new QFrame(this);
@@ -595,6 +598,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	{
 		openMappingSelection();
 	});
+	connect(defPairingButton, &QPushButton::clicked, this, &HighResModDialog::openDefPairingEditor);
 	connect(selectRecommendedTreeButton, &QPushButton::clicked, this, &HighResModDialog::selectRecommendedTreeResources);
 	connect(searchEdit, &QLineEdit::textChanged, this, &HighResModDialog::resourceSearchTextChanged);
 	connect(searchTimer, &QTimer::timeout, this, &HighResModDialog::applyResourceSearch);

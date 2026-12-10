@@ -19,6 +19,9 @@
 
 #include "../../core/editors/animation-mapping/AnimationMappingEditorServer.h"
 #include "../../core/editors/cutout-boundary/CutoutBoundaryEditorServer.h"
+#include "../../core/editors/def-pairing/DefPairingEditorServer.h"
+
+#include <QFileDialog>
 
 using namespace HighResUi;
 
@@ -207,6 +210,52 @@ void HighResModDialog::openAnimationMappingEditor()
 			messageParent,
 			tr("Animation frame mapping"),
 			tr("Failed to open the mapping page in the default browser.")
+		);
+	}
+}
+
+void HighResModDialog::openDefPairingEditor()
+{
+	if(!defPairingServer)
+	{
+		defPairingServer = new DefPairingEditorServer(qApp);
+		connect(
+			defPairingServer,
+			&DefPairingEditorServer::directorySelectionRequested,
+			this,
+			[this](const QString & side, const QString & initialPath)
+			{
+				const QString directory = QFileDialog::getExistingDirectory(
+					this,
+					side == QStringLiteral("left")
+						? tr("Select DEF1 directory")
+						: tr("Select DEF2 directory"),
+					initialPath
+				);
+				defPairingServer->completeDirectorySelection(side, directory);
+			}
+		);
+	}
+	QWidget * messageParent = QApplication::activeModalWidget();
+	if(messageParent == nullptr)
+		messageParent = this;
+
+	QString error;
+	if(!defPairingServer->start(error))
+	{
+		QMessageBox::critical(
+			messageParent,
+			tr("DEF pairing"),
+			tr("Failed to start the local DEF pairing page: %1").arg(error)
+		);
+		return;
+	}
+	if(!QDesktopServices::openUrl(defPairingServer->url()))
+	{
+		QMessageBox::warning(
+			messageParent,
+			tr("DEF pairing"),
+			tr("Failed to open the DEF pairing page in the default browser.")
 		);
 	}
 }

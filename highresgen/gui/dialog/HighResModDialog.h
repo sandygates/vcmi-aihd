@@ -45,6 +45,7 @@ class CheckableHeaderView;
 class CResourceHandler;
 class AnimationMappingEditorServer;
 class CutoutBoundaryEditorServer;
+class DefPairingEditorServer;
 class PreviewLabel;
 class PreviewPanel;
 class PreviewPlaybackControls;
@@ -195,6 +196,7 @@ private:
 	void benchmarkPerformance();
 	void chooseWorkerExecutable();
 	void openAnimationMappingEditor();
+	void openDefPairingEditor();
 	void openMappingSelection(std::optional<ResourcePath> initialSource = std::nullopt);
 	void openCutoutBoundaryEditor(const ResourcePath & source);
 	void updateMappingButton();
@@ -219,8 +221,10 @@ private:
 	QCheckBox * scale4CheckBox;
 	QPushButton * saveTreeButton;
 	QPushButton * mappingSelectionButton;
+	QPushButton * defPairingButton;
 	AnimationMappingEditorServer * animationMappingServer = nullptr;
 	CutoutBoundaryEditorServer * cutoutBoundaryServer = nullptr;
+	DefPairingEditorServer * defPairingServer = nullptr;
 	QPushButton * selectRecommendedTreeButton;
 	QTreeWidget * categoryTree;
 	QTableWidget * resourceTable;

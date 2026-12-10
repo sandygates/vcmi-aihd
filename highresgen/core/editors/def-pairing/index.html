@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DEF 配对</title>
+  <link rel="stylesheet" href="styles.css?20261211-1">
+  <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js" defer></script>
+  <script src="app.js?20261211-1" defer></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">D</div>
+      <div>
+        <h1>DEF 配对</h1>
+        <div class="brand-meta">
+          <span class="save-status" id="save-status">等待扫描</span>
+          <span class="save-path" id="save-path"></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="header-actions">
+      <button class="button button-secondary" id="reset-button" type="button" disabled>
+        <i data-lucide="rotate-ccw" aria-hidden="true"></i>
+        重置为自动
+      </button>
+      <button class="button button-secondary" id="save-button" type="button" disabled>
+        <i data-lucide="save" aria-hidden="true"></i>
+        保存
+      </button>
+      <button class="button button-primary" id="scan-button" type="button">
+        <i data-lucide="scan-search" aria-hidden="true"></i>
+        扫描并配对
+      </button>
+    </div>
+  </header>
+
+  <section class="directory-bar" aria-label="配对目录">
+    <label class="directory-field">
+      <span class="directory-label">DEF1</span>
+      <input id="left-directory" type="text" spellcheck="false" placeholder="选择 DEF1 目录">
+      <button class="icon-button" id="left-browse" type="button" title="选择 DEF1 目录">
+        <i data-lucide="folder-open" aria-hidden="true"></i>
+      </button>
+    </label>
+    <label class="directory-field">
+      <span class="directory-label">DEF2</span>
+      <input id="right-directory" type="text" spellcheck="false" placeholder="选择 DEF2 目录">
+      <button class="icon-button" id="right-browse" type="button" title="选择 DEF2 目录">
+        <i data-lucide="folder-open" aria-hidden="true"></i>
+      </button>
+    </label>
+    <div class="scan-progress" id="scan-progress" hidden>
+      <span class="progress-track"><span id="progress-bar"></span></span>
+      <span id="progress-label">0%</span>
+    </div>
+  </section>
+
+  <main class="workspace">
+    <aside class="pane source-pane" aria-label="DEF1 文件">
+      <div class="pane-heading">
+        <div>
+          <span class="eyebrow">DEF1</span>
+          <strong id="left-count">0</strong>
+        </div>
+        <span class="pane-note">文件</span>
+      </div>
+      <div class="source-tools">
+        <label class="search-field">
+          <i data-lucide="search" aria-hidden="true"></i>
+          <input id="search-input" type="search" placeholder="查找文件">
+        </label>
+        <div class="segmented" id="filter-controls" role="group" aria-label="筛选">
+          <button class="is-active" data-filter="all" type="button">全部</button>
+          <button data-filter="unpaired" type="button">未配对</button>
+          <button data-filter="low" type="button">低置信度</button>
+        </div>
+      </div>
+      <div class="source-list" id="source-list"></div>
+    </aside>
+
+    <section class="pane pairing-pane" aria-label="配对表">
+      <div class="pairing-heading">
+        <div>
+          <span class="eyebrow">配对表</span>
+          <strong id="pairing-summary">0 / 0 已配对</strong>
+        </div>
+        <div class="legend">
+          <span><i class="legend-dot is-high"></i>高置信度</span>
+          <span><i class="legend-dot is-low"></i>低置信度</span>
+          <span><i class="legend-dot is-locked"></i>已锁定</span>
+        </div>
+      </div>
+      <div class="pairing-columns" aria-hidden="true">
+        <span>DEF1 文件</span>
+        <span>配对</span>
+        <span>DEF2 文件</span>
+      </div>
+      <div class="pairing-list" id="pairing-list"></div>
+      <div class="empty-state" id="pairing-empty">
+        <i data-lucide="git-compare-arrows" aria-hidden="true"></i>
+        <strong>尚未载入文件</strong>
+        <span>选择两个目录后开始扫描</span>
+      </div>
+    </section>
+
+    <aside class="pane preview-pane" aria-label="固定对比预览">
+      <div class="preview-heading">
+        <div>
+          <span class="eyebrow">对比预览</span>
+          <strong id="preview-title">未选择</strong>
+        </div>
+        <button class="icon-button" id="lock-pair-button" type="button" title="锁定当前配对" disabled>
+          <i data-lucide="lock-open" aria-hidden="true"></i>
+        </button>
+      </div>
+
+      <div class="preview-modes segmented" id="preview-modes" role="group" aria-label="预览模式">
+        <button class="is-active" data-mode="side" type="button">并排</button>
+        <button data-mode="overlay" type="button">叠加</button>
+        <button data-mode="diff" type="button">差分</button>
+      </div>
+
+      <div class="comparison-stage" id="comparison-stage">
+        <div class="comparison-side">
+          <div class="comparison-label">
+            <span>DEF1</span>
+            <span id="preview-left-name">-</span>
+          </div>
+          <div class="image-well">
+            <img id="preview-left" alt="">
+          </div>
+        </div>
+        <div class="comparison-side">
+          <div class="comparison-label">
+            <span>DEF2</span>
+            <span id="preview-right-name">-</span>
+          </div>
+          <div class="image-well">
+            <img id="preview-right" alt="">
+          </div>
+        </div>
+        <canvas id="diff-canvas" width="280" height="280" hidden></canvas>
+      </div>
+
+      <div class="playback-row">
+        <button class="icon-button" id="play-button" type="button" title="播放对比">
+          <i data-lucide="play" aria-hidden="true"></i>
+        </button>
+        <input id="frame-slider" type="range" min="0" max="0" value="0" disabled>
+        <span class="frame-label" id="frame-label">0 / 0</span>
+      </div>
+
+      <section class="candidates-section">
+        <div class="section-title">
+          <strong>DEF2 候选</strong>
+          <span id="candidate-count">0</span>
+        </div>
+        <div class="candidate-list" id="candidate-list"></div>
+        <div class="candidate-empty" id="candidate-empty">选择左侧文件查看候选</div>
+      </section>
+
+      <section class="contact-section">
+        <div class="section-title">
+          <strong>代表帧</strong>
+          <span id="contact-meta"></span>
+        </div>
+        <div class="contact-strip">
+          <div class="contact-group">
+            <span class="contact-label">DEF1</span>
+            <div class="contact-images" id="left-contact"></div>
+          </div>
+          <div class="contact-group">
+            <span class="contact-label">DEF2</span>
+            <div class="contact-images" id="right-contact"></div>
+          </div>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

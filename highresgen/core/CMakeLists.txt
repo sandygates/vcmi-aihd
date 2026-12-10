@@ -158,6 +158,8 @@ endif()
 add_library(vcmiHighResEditors STATIC
 	"${CMAKE_CURRENT_SOURCE_DIR}/editors/animation-mapping/AnimationMappingEditorServer.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/editors/cutout-boundary/CutoutBoundaryEditorServer.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/editors/def-pairing/DefPairingEditorServer.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/editors/def-pairing/DefPairingEditorServer.h"
 )
 set_target_properties(vcmiHighResEditors PROPERTIES AUTOMOC ON)
 target_include_directories(vcmiHighResEditors PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")

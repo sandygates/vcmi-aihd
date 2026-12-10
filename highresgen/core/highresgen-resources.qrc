@@ -12,4 +12,9 @@
         <file alias="app.js">editors/cutout-boundary/app.js</file>
         <file alias="styles.css">editors/cutout-boundary/styles.css</file>
     </qresource>
+    <qresource prefix="/highres/def-pairing">
+        <file alias="index.html">editors/def-pairing/index.html</file>
+        <file alias="app.js">editors/def-pairing/app.js</file>
+        <file alias="styles.css">editors/def-pairing/styles.css</file>
+    </qresource>
 </RCC>
