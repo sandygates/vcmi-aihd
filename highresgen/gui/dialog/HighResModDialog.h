@@ -196,9 +196,19 @@ private:
 	void benchmarkPerformance();
 	void chooseWorkerExecutable();
 	void openAnimationMappingEditor();
-	void openDefPairingEditor();
+	void openDefPairingEditor(
+		std::optional<ResourcePath> initialTarget = std::nullopt,
+		const QString & sourcePath = {},
+		const QString & sourceEntry = {}
+	);
+	void setDefPairingSource(
+		const ResourcePath & source,
+		const QString & sourcePath,
+		const QString & sourceEntry
+	);
 	void openMappingSelection(std::optional<ResourcePath> initialSource = std::nullopt);
-	void openCutoutBoundaryEditor(const ResourcePath & source);
+	void openCutoutBoundaryEditor(const ResourcePath & source, int frame = 0);
+	void openManualContourEditor(int frame);
 	void updateMappingButton();
 	void setBusy(bool busy);
 	void setSelectionLocked(bool locked);

@@ -12,6 +12,11 @@
 
 #include "DefPairingEditorServer.h"
 
+#include "../../../../lib/filesystem/Filesystem.h"
+#include "../../../../lib/filesystem/ISimpleResourceLoader.h"
+#include "../../../../lib/modding/ModScope.h"
+#include "../../../../vcmiqt/convpathqstring.h"
+#include "../../generation/HighResModGenerator.h"
 #include "../../generation/animation/HighResDefAnimationDecoder.h"
 
 #include <QBuffer>
@@ -26,7 +31,6 @@
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QPainter>
-#include <QRandomGenerator>
 #include <QSaveFile>
 #include <QSet>
 #include <QSettings>
@@ -46,39 +50,19 @@ constexpr int previewSize = 280;
 constexpr int fingerprintSize = 24;
 constexpr int maxPreviewFrames = 6;
 constexpr int maxCandidates = 16;
+constexpr quint16 editorPort = 8777;
+constexpr auto editorPath = "def-pairing";
 
 struct LoadedVisual
 {
 	QVector<QImage> previews;
 	QVector<int> previewFrames;
+	QVector<QPair<int, int>> frameReferences;
 	QVector<QImage> fingerprints;
 	QSize sourceSize;
 	int sourceFrameCount = 0;
 	bool animation = false;
 };
-
-QString createAccessToken()
-{
-	const QString alphabet = QStringLiteral("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
-	for(;;)
-	{
-		QString token;
-		bool hasLetter = false;
-		bool hasDigit = false;
-		token.reserve(6);
-		for(int index = 0; index < 6; ++index)
-		{
-			const QChar character = alphabet.at(
-				QRandomGenerator::system()->bounded(alphabet.size())
-			);
-			token += character;
-			hasLetter = hasLetter || character.isLetter();
-			hasDigit = hasDigit || character.isDigit();
-		}
-		if(hasLetter && hasDigit)
-			return token;
-	}
-}
 
 QByteArray reasonPhrase(int status)
 {
@@ -203,6 +187,91 @@ QVector<int> sampledFrames(int count, int requested)
 	return result;
 }
 
+QJsonArray frameReferenceArray(const QVector<QPair<int, int>> & references)
+{
+	QJsonArray array;
+	for(const auto & [group, frame] : references)
+	{
+		array.append(QJsonObject{
+			{"group", group},
+			{"frame", frame},
+		});
+	}
+	return array;
+}
+
+QString normalizedMappingPart(QString value)
+{
+	value = QDir::fromNativeSeparators(value.trimmed());
+	while(value.startsWith('/'))
+		value.remove(0, 1);
+	while(value.endsWith('/'))
+		value.chop(1);
+	return value.toUpper();
+}
+
+QString mappingReference(
+	const QString & physicalPath,
+	const QString & entryPath,
+	int group,
+	int frame
+)
+{
+	return normalizedMappingPart(physicalPath)
+		+ QLatin1Char('|')
+		+ normalizedMappingPart(entryPath)
+		+ QLatin1Char(':')
+		+ QString::number(group)
+		+ QLatin1Char(':')
+		+ QString::number(frame);
+}
+
+QString normalizedMappingReference(const QString & value)
+{
+	const int frameSeparator = value.lastIndexOf(QLatin1Char(':'));
+	if(frameSeparator <= 0)
+		return {};
+	const int groupSeparator = value.lastIndexOf(
+		QLatin1Char(':'),
+		frameSeparator - 1
+	);
+	if(groupSeparator <= 0)
+		return {};
+	const int pathSeparator = value.lastIndexOf(
+		QLatin1Char('|'),
+		groupSeparator
+	);
+	if(pathSeparator <= 0 || pathSeparator >= groupSeparator)
+		return {};
+
+	bool groupOk = false;
+	bool frameOk = false;
+	const int group = value.mid(
+		groupSeparator + 1,
+		frameSeparator - groupSeparator - 1
+	).toInt(&groupOk);
+	const int frame = value.mid(frameSeparator + 1).toInt(&frameOk);
+	if(!groupOk || !frameOk || group < 0 || frame < 0)
+		return {};
+
+	return mappingReference(
+		value.left(pathSeparator),
+		value.mid(pathSeparator + 1, groupSeparator - pathSeparator - 1),
+		group,
+		frame
+	);
+}
+
+QString cutoutModeFromProcess(const QJsonObject & process)
+{
+	const QString cutout = process.value("cutout").toString().toLower();
+	if(cutout == QStringLiteral("manual"))
+		return QStringLiteral("manual");
+	if(cutout == QStringLiteral("auto"))
+		return QStringLiteral("auto");
+	return QStringLiteral("none");
+}
+
 bool loadStandardImage(const QString & path, LoadedVisual & visual)
 {
 	QImageReader reader(path);
@@ -216,6 +285,7 @@ bool loadStandardImage(const QString & path, LoadedVisual & visual)
 	visual.sourceFrameCount = 1;
 	visual.animation = false;
 	visual.previewFrames = {0};
+	visual.frameReferences = {{0, 0}};
 	visual.previews = {centeredPreview(image)};
 	visual.fingerprints = {fingerprint(image)};
 	return true;
@@ -240,17 +310,22 @@ bool loadDefAnimation(const QString & path, LoadedVisual & visual, QString & err
 
 	QVector<QImage> frames;
 	QVector<int> logicalFrames;
+	QVector<QPair<int, int>> frameReferences;
 	int logicalFrame = 0;
 	QSize largestSize;
 	for(const auto & [group, groupFrames] : groups)
 	{
-		(void)group;
-		for(const QImage & frame : groupFrames)
+		for(int frameIndex = 0; frameIndex < groupFrames.size(); ++frameIndex)
 		{
+			const QImage & frame = groupFrames.at(frameIndex);
 			if(!frame.isNull())
 			{
 				frames.push_back(frame);
 				logicalFrames.push_back(logicalFrame);
+				frameReferences.push_back({
+					static_cast<int>(group),
+					frameIndex
+				});
 				largestSize = largestSize.expandedTo(frame.size());
 			}
 			++logicalFrame;
@@ -265,12 +340,75 @@ bool loadDefAnimation(const QString & path, LoadedVisual & visual, QString & err
 
 	visual.sourceSize = largestSize;
 	visual.sourceFrameCount = frames.size();
+	visual.frameReferences = std::move(frameReferences);
 	visual.animation = true;
 	for(const int sampled : sampledFrames(frames.size(), maxPreviewFrames))
 	{
 		visual.previewFrames.push_back(logicalFrames.at(sampled));
 		visual.previews.push_back(centeredPreview(frames.at(sampled)));
 		visual.fingerprints.push_back(fingerprint(frames.at(sampled)));
+	}
+	return true;
+}
+
+bool loadLocalFrames(
+	const QString & path,
+	QVector<QImage> & frames,
+	QVector<QPair<int, int>> & frameReferences,
+	QString & error
+)
+{
+	frames.clear();
+	frameReferences.clear();
+	if(QFileInfo(path).suffix().compare("def", Qt::CaseInsensitive) != 0)
+	{
+		QImageReader reader(path);
+		reader.setAutoTransform(true);
+		const QImage image = reader.read();
+		if(image.isNull())
+		{
+			error = QStringLiteral("Failed to decode image.");
+			return false;
+		}
+		frames.push_back(image);
+		frameReferences.push_back({0, 0});
+		return true;
+	}
+
+	QFile file(path);
+	if(!file.open(QIODevice::ReadOnly))
+	{
+		error = QStringLiteral("Failed to open DEF file.");
+		return false;
+	}
+
+	std::map<size_t, std::vector<QImage>> groups;
+	if(!HighResGenerationInternal::decodeDefAnimation(
+		file.readAll(),
+		groups,
+		error
+	))
+		return false;
+
+	for(auto & [group, groupFrames] : groups)
+	{
+		for(int frameIndex = 0; frameIndex < groupFrames.size(); ++frameIndex)
+		{
+			QImage & frame = groupFrames.at(frameIndex);
+			if(!frame.isNull())
+			{
+				frames.push_back(std::move(frame));
+				frameReferences.push_back({
+					static_cast<int>(group),
+					frameIndex
+				});
+			}
+		}
+	}
+	if(frames.isEmpty())
+	{
+		error = QStringLiteral("DEF contains no displayable frames.");
+		return false;
 	}
 	return true;
 }
@@ -331,6 +469,24 @@ QFileInfoList filesInDirectory(const QString & directory)
 		}
 	);
 	return files;
+}
+
+QString localResourcePath(const ResourcePath & resource)
+{
+	const ISimpleResourceLoader * loader =
+		CResourceHandler::get(ModScope::scopeBuiltin());
+	if(loader == nullptr)
+		return {};
+
+	const std::vector<const ISimpleResourceLoader *> providers =
+		loader->getResourcesWithName(resource);
+	if(providers.empty())
+		return {};
+
+	const auto path = providers.back()->getResourceName(resource);
+	if(!path)
+		return {};
+	return QFileInfo(pathToQString(*path)).absoluteFilePath();
 }
 
 double imageDifference(const QImage & left, const QImage & right)
@@ -522,7 +678,7 @@ QVector<QPair<int, double>> rankedCandidates(
 
 DefPairingEditorServer::DefPairingEditorServer(QObject * parent)
 	: QObject(parent)
-	, accessToken(createAccessToken())
+	, accessToken(QString::fromLatin1(editorPath))
 {
 	server.setMaxPendingConnections(32);
 	connect(
@@ -544,20 +700,27 @@ bool DefPairingEditorServer::start(QString & error)
 {
 	if(server.isListening())
 		return true;
-	if(!server.listen(QHostAddress::LocalHost, 0))
+	if(!server.listen(QHostAddress::LocalHost, editorPort))
 	{
-		error = server.errorString();
+		error = QStringLiteral("Port %1 is unavailable: %2")
+			.arg(editorPort)
+			.arg(server.errorString());
 		return false;
 	}
 	return true;
+}
+
+bool DefPairingEditorServer::isStarted() const
+{
+	return server.isListening();
 }
 
 QUrl DefPairingEditorServer::url() const
 {
 	return QUrl(
 		QStringLiteral("http://127.0.0.1:%1/%2/")
-			.arg(server.serverPort())
-			.arg(accessToken)
+			.arg(editorPort)
+			.arg(QString::fromLatin1(editorPath))
 	);
 }
 
@@ -690,6 +853,39 @@ void DefPairingEditorServer::handleRequest(
 			sendPairingData(socket);
 			return;
 		}
+		if(path == QStringLiteral("api/config"))
+		{
+			sendConfig(socket);
+			return;
+		}
+		if(path == QStringLiteral("api/gui-selection"))
+		{
+			sendGuiSelection(socket);
+			return;
+		}
+		if(path.startsWith(QStringLiteral("api/gui-preview/")))
+		{
+			const QStringList parts = path.split(
+				QLatin1Char('/'),
+				Qt::SkipEmptyParts
+			);
+			if(
+				parts.size() == 4
+				&& (parts[2] == QStringLiteral("target")
+					|| parts[2] == QStringLiteral("source"))
+			)
+			{
+				bool frameOk = false;
+				const int frame = parts[3].toInt(&frameOk);
+				if(frameOk)
+				{
+					sendGuiPreview(socket, parts[2], frame);
+					return;
+				}
+			}
+			sendNotFound(socket);
+			return;
+		}
 		if(path.startsWith(QStringLiteral("api/preview/")))
 		{
 			const QStringList parts = path.split(
@@ -709,6 +905,31 @@ void DefPairingEditorServer::handleRequest(
 				if(idOk && frameOk)
 				{
 					sendPreview(socket, parts[2], id, frame);
+					return;
+				}
+			}
+			sendNotFound(socket);
+			return;
+		}
+		if(path.startsWith(QStringLiteral("api/frame/")))
+		{
+			const QStringList parts = path.split(
+				QLatin1Char('/'),
+				Qt::SkipEmptyParts
+			);
+			if(
+				parts.size() == 5
+				&& (parts[2] == QStringLiteral("left")
+					|| parts[2] == QStringLiteral("right"))
+			)
+			{
+				bool idOk = false;
+				bool frameOk = false;
+				const int id = parts[3].toInt(&idOk);
+				const int frame = parts[4].toInt(&frameOk);
+				if(idOk && frameOk)
+				{
+					sendFrame(socket, parts[2], id, frame);
 					return;
 				}
 			}
@@ -738,24 +959,76 @@ void DefPairingEditorServer::handleRequest(
 			startScan(socket, body);
 			return;
 		}
+		if(path == QStringLiteral("api/manual-cutout"))
+		{
+			openManualCutout(socket, body);
+			return;
+		}
+		if(path == QStringLiteral("api/auto-map"))
+		{
+			autoMap(socket);
+			return;
+		}
 		if(path == QStringLiteral("api/pairs"))
 		{
 			savePairs(socket, body);
 			return;
 		}
-		if(path == QStringLiteral("api/select-directory/left"))
+		if(path == QStringLiteral("api/config"))
 		{
-			selectDirectory(socket, QStringLiteral("left"));
-			return;
-		}
-		if(path == QStringLiteral("api/select-directory/right"))
-		{
-			selectDirectory(socket, QStringLiteral("right"));
+			saveConfig(socket, body);
 			return;
 		}
 	}
 
 	sendNotFound(socket);
+}
+
+void DefPairingEditorServer::setManualCutoutHandler(
+	ManualCutoutHandler handler
+)
+{
+	manualCutoutHandler = std::move(handler);
+}
+
+void DefPairingEditorServer::openManualCutout(
+	QTcpSocket * socket,
+	const QByteArray & body
+)
+{
+	if(!guiSource.resource || !manualCutoutHandler)
+	{
+		sendJson(
+			socket,
+			409,
+			{
+				{"ok", false},
+				{"error", QStringLiteral("No source resource is available.")}
+			}
+		);
+		return;
+	}
+	QJsonParseError parseError;
+	const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
+	if(parseError.error != QJsonParseError::NoError || !document.isObject())
+	{
+		sendJson(
+			socket,
+			400,
+			{{"ok", false}, {"error", QStringLiteral("Invalid cutout JSON.")}}
+		);
+		return;
+	}
+	const int frame = document.object().value("frame").toInt(0);
+	manualCutoutHandler(*guiSource.resource, frame);
+	sendJson(socket, 200, {{"ok", true}});
+}
+
+void DefPairingEditorServer::autoMap(QTcpSocket * socket)
+{
+	pairs.clear();
+	fillUnpairedAutomatically();
+	sendPairingData(socket);
 }
 
 void DefPairingEditorServer::startScan(
@@ -795,23 +1068,44 @@ void DefPairingEditorServer::startScan(
 	const QString right = normalizedDirectory(
 		payload.value("rightDirectory").toString()
 	);
-	if(left.isEmpty() || !QFileInfo(left).isDir())
+	QString error;
+	if(!beginScan(left, right, error))
 	{
 		sendJson(
 			socket,
 			400,
-			{{"ok", false}, {"error", QStringLiteral("DEF1 directory is invalid.")}}
+			{{"ok", false}, {"error", error}}
 		);
 		return;
 	}
+
+	sendJson(
+		socket,
+		202,
+		{{"ok", true}, {"scanning", true}, {"progress", 0}}
+	);
+}
+
+bool DefPairingEditorServer::beginScan(
+	const QString & left,
+	const QString & right,
+	QString & error
+)
+{
+	if(left.isEmpty() || !QFileInfo(left).isDir())
+	{
+		error = QStringLiteral("DEF1 directory is invalid.");
+		return false;
+	}
 	if(right.isEmpty() || !QFileInfo(right).isDir())
 	{
-		sendJson(
-			socket,
-			400,
-			{{"ok", false}, {"error", QStringLiteral("DEF2 directory is invalid.")}}
-		);
-		return;
+		error = QStringLiteral("DEF2 directory is invalid.");
+		return false;
+	}
+	if(scanning)
+	{
+		error = QStringLiteral("A scan is already running.");
+		return false;
 	}
 	if(scanThread.joinable())
 		scanThread.join();
@@ -830,12 +1124,6 @@ void DefPairingEditorServer::startScan(
 	settings.setValue(
 		QStringLiteral("highres/defPairing/rightDirectory"),
 		rightDirectory
-	);
-
-	sendJson(
-		socket,
-		202,
-		{{"ok", true}, {"scanning", true}, {"progress", 0}}
 	);
 
 	scanThread = std::thread(
@@ -873,7 +1161,11 @@ void DefPairingEditorServer::startScan(
 					item.sourceSize = loaded.sourceSize;
 					item.sourceFrameCount = loaded.sourceFrameCount;
 					item.animation = loaded.animation;
+					item.localPath = info.absoluteFilePath();
+					item.sourcePath = info.absoluteFilePath();
+					item.sourceEntry = info.fileName();
 					item.previewFrames = std::move(loaded.previewFrames);
+					item.frameReferences = std::move(loaded.frameReferences);
 					item.fingerprints = std::move(loaded.fingerprints);
 					for(const QImage & preview : loaded.previews)
 						item.previewPngs.push_back(encodePng(preview));
@@ -934,12 +1226,25 @@ void DefPairingEditorServer::startScan(
 			QVector<Pairing> autoPairs;
 			for(const auto & [leftIndex, rightIndex] : optimalAssignment(scores))
 			{
-				autoPairs.push_back({
-					leftIndex,
-					rightIndex,
-					scores[leftIndex][rightIndex],
-					false
-				});
+				const PairingItem & leftItem =
+					result.leftItems.at(leftIndex);
+				const PairingItem & rightItem =
+					result.rightItems.at(rightIndex);
+				const int frameCount = std::min(
+					std::max(1, leftItem.sourceFrameCount),
+					std::max(1, rightItem.sourceFrameCount)
+				);
+				for(int frame = 0; frame < frameCount; ++frame)
+				{
+					autoPairs.push_back({
+						leftIndex,
+						frame,
+						rightIndex,
+						frame,
+						scores[leftIndex][rightIndex],
+						false
+					});
+				}
 			}
 
 			QMetaObject::invokeMethod(
@@ -952,8 +1257,11 @@ void DefPairingEditorServer::startScan(
 					rightCandidates = std::move(result.rightCandidates);
 					scanError = std::move(result.error);
 					pairs = std::move(autoPairs);
-					if(scanError.isEmpty())
-						applySavedPairings();
+					const bool restoredSaved =
+						scanError.isEmpty() && applySavedPairings();
+					if(!restoredSaved)
+						applyGuiPairing();
+					guiPairingPending = false;
 					scanning = false;
 					scanProgress.store(100);
 				},
@@ -961,6 +1269,26 @@ void DefPairingEditorServer::startScan(
 			);
 		}
 	);
+	return true;
+}
+
+void DefPairingEditorServer::startGuiDirectoryScan()
+{
+	if(
+		scanning
+		|| guiTarget.localPath.isEmpty()
+		|| guiSource.localPath.isEmpty()
+	)
+		return;
+
+	const QString left = QFileInfo(guiTarget.localPath).absolutePath();
+	const QString right = QFileInfo(guiSource.localPath).absolutePath();
+	QString error;
+	if(!beginScan(left, right, error))
+	{
+		scanError = error;
+		scanProgress.store(0);
+	}
 }
 
 void DefPairingEditorServer::finishScan(ScanResult result)
@@ -970,8 +1298,79 @@ void DefPairingEditorServer::finishScan(ScanResult result)
 	leftCandidates = std::move(result.leftCandidates);
 	rightCandidates = std::move(result.rightCandidates);
 	scanError = std::move(result.error);
+	if(scanError.isEmpty() && applySavedPairings())
+	{
+		// Preserve user-defined bindings, including deliberate gaps.
+	}
+	else
+	{
+		applyGuiPairing();
+	}
+	guiPairingPending = false;
 	scanning = false;
 	scanProgress.store(100);
+}
+
+void DefPairingEditorServer::applyGuiPairing()
+{
+	if(applySavedPairings())
+	{
+		guiPairingPending = false;
+		return;
+	}
+	if(!guiTarget.resource || !guiSource.resource)
+		return;
+
+	const QString leftName = guiSelectionFileName(guiTarget);
+	const QString rightName = guiSelectionFileName(guiSource);
+	if(leftName.isEmpty() || rightName.isEmpty())
+		return;
+
+	const auto findItem = [](const QVector<PairingItem> & items, const QString & name)
+	{
+		const auto found = std::find_if(
+			items.begin(),
+			items.end(),
+			[&name](const PairingItem & item)
+			{
+				return item.fileName.compare(name, Qt::CaseInsensitive) == 0;
+			}
+		);
+		return found == items.end() ? -1 : found->id;
+	};
+
+	const int leftId = findItem(leftItems, leftName);
+	const int rightId = findItem(rightItems, rightName);
+	if(leftId < 0 || rightId < 0)
+		return;
+
+	pairs.erase(
+		std::remove_if(
+			pairs.begin(),
+			pairs.end(),
+			[leftId, rightId](const Pairing & pair)
+			{
+				return pair.leftId == leftId || pair.rightId == rightId;
+			}
+		),
+		pairs.end()
+	);
+	const int frameCount = std::min(
+		std::max(1, leftItems.at(leftId).sourceFrameCount),
+		std::max(1, rightItems.at(rightId).sourceFrameCount)
+	);
+	for(int frame = 0; frame < frameCount; ++frame)
+	{
+		pairs.push_back({
+			leftId,
+			frame,
+			rightId,
+			frame,
+			100.0,
+			false
+		});
+	}
+	fillUnpairedAutomatically();
 }
 
 void DefPairingEditorServer::savePairs(
@@ -998,8 +1397,13 @@ void DefPairingEditorServer::savePairs(
 	for(const PairingItem & item : rightItems)
 		rightByName.insert(item.fileName, item.id);
 
-	QSet<int> usedLeft;
-	QSet<int> usedRight;
+	const auto frameKey = [](const QString & side, int id, int frame)
+	{
+		return side + QLatin1Char(':') + QString::number(id)
+			+ QLatin1Char(':') + QString::number(frame);
+	};
+	QSet<QString> usedLeft;
+	QSet<QString> usedRight;
 	QVector<Pairing> updated;
 	for(const QJsonValue & value : document.object().value("pairs").toArray())
 	{
@@ -1008,24 +1412,116 @@ void DefPairingEditorServer::savePairs(
 		const QString rightName = object.value("right").toString();
 		const auto left = leftByName.constFind(leftName);
 		const auto right = rightByName.constFind(rightName);
+		if(left == leftByName.constEnd() || right == rightByName.constEnd())
+			continue;
+		const PairingItem & leftItem = leftItems.at(left.value());
+		const PairingItem & rightItem = rightItems.at(right.value());
+		int leftFrame = object.value("leftFrameIndex").toInt(-1);
+		int rightFrame = object.value("rightFrameIndex").toInt(-1);
+		if(leftFrame < 0 && object.contains("leftGroup"))
+		{
+			leftFrame = frameIndexForReference(
+				leftItem,
+				object.value("leftGroup").toInt(0),
+				object.value("leftFrame").toInt(0)
+			);
+		}
+		if(rightFrame < 0 && object.contains("rightGroup"))
+		{
+			rightFrame = frameIndexForReference(
+				rightItem,
+				object.value("rightGroup").toInt(0),
+				object.value("rightFrame").toInt(0)
+			);
+		}
 		if(
-			left == leftByName.constEnd()
-			|| right == rightByName.constEnd()
-			|| usedLeft.contains(left.value())
-			|| usedRight.contains(right.value())
+			leftFrame < 0
+			|| leftFrame >= leftItem.sourceFrameCount
+			|| rightFrame < 0
+			|| rightFrame >= rightItem.sourceFrameCount
 		)
 			continue;
-		usedLeft.insert(left.value());
-		usedRight.insert(right.value());
+		const QString leftKey = frameKey(
+			QStringLiteral("left"),
+			left.value(),
+			leftFrame
+		);
+		const QString rightKey = frameKey(
+			QStringLiteral("right"),
+			right.value(),
+			rightFrame
+		);
+		if(usedLeft.contains(leftKey) || usedRight.contains(rightKey))
+			continue;
+		usedLeft.insert(leftKey);
+		usedRight.insert(rightKey);
+		QString cutoutMode = object.value("cutoutMode").toString("none");
+		if(cutoutMode != "auto" && cutoutMode != "manual")
+			cutoutMode = "none";
 		updated.push_back({
 			left.value(),
+			leftFrame,
 			right.value(),
+			rightFrame,
 			object.value("score").toDouble(),
-			object.value("locked").toBool(false)
+			object.value("locked").toBool(false),
+			cutoutMode
 		});
 	}
 
 	pairs = std::move(updated);
+	QString saveError;
+	saveMappingsFile(saveError);
+	if(saveError.isEmpty())
+		saveLegacyPairingsFile(saveError);
+	if(!saveError.isEmpty())
+	{
+		sendJson(
+			socket,
+			500,
+			{{"ok", false}, {"error", saveError}}
+		);
+		return;
+	}
+
+	sendJson(
+		socket,
+		200,
+		{
+			{"ok", true},
+			{"path", QDir::toNativeSeparators(mappingsPath())},
+			{"savedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+			{"count", pairs.size()}
+		}
+	);
+}
+
+void DefPairingEditorServer::saveMappingsFile(QString & error) const
+{
+	const QString path = mappingsPath();
+	QDir().mkpath(QFileInfo(path).absolutePath());
+	if(QFile::exists(path))
+		QFile::copy(path, path + QStringLiteral(".backup"));
+
+	QSaveFile file(path);
+	if(!file.open(QIODevice::WriteOnly))
+	{
+		error = QStringLiteral("Failed to open mapping file: %1")
+			.arg(QDir::toNativeSeparators(path));
+		return;
+	}
+	file.write(
+		QJsonDocument(mappingsDocument()).toJson(QJsonDocument::Indented)
+	);
+	if(!file.commit())
+	{
+		error = QStringLiteral("Failed to save mapping file: %1")
+			.arg(QDir::toNativeSeparators(path));
+	}
+}
+
+void DefPairingEditorServer::saveLegacyPairingsFile(QString & error) const
+{
 	const QString path = pairingsPath();
 	QDir().mkpath(QFileInfo(path).absolutePath());
 	if(QFile::exists(path))
@@ -1034,22 +1530,148 @@ void DefPairingEditorServer::savePairs(
 	QSaveFile file(path);
 	if(!file.open(QIODevice::WriteOnly))
 	{
+		error = QStringLiteral("Failed to open pairing metadata file: %1")
+			.arg(QDir::toNativeSeparators(path));
+		return;
+	}
+	file.write(
+		QJsonDocument(pairingsDocument()).toJson(QJsonDocument::Indented)
+	);
+	if(!file.commit())
+	{
+		error = QStringLiteral("Failed to save pairing metadata file: %1")
+			.arg(QDir::toNativeSeparators(path));
+	}
+}
+
+void DefPairingEditorServer::sendConfig(QTcpSocket * socket)
+{
+	const QString path = mappingsPath();
+	QFile file(path);
+	QByteArray data;
+	if(file.open(QIODevice::ReadOnly))
+	{
+		data = file.readAll();
+	}
+	if(data.isEmpty())
+	{
+		data = QJsonDocument(mappingsDocument())
+			.toJson(QJsonDocument::Indented);
+	}
+	sendJson(
+		socket,
+		200,
+		{
+			{"ok", true},
+			{"path", QDir::toNativeSeparators(path)},
+			{"text", QString::fromUtf8(data)},
+		}
+	);
+}
+
+void DefPairingEditorServer::saveConfig(
+	QTcpSocket * socket,
+	const QByteArray & body
+)
+{
+	QJsonParseError requestError;
+	const QJsonDocument request = QJsonDocument::fromJson(body, &requestError);
+	if(
+		requestError.error != QJsonParseError::NoError
+		|| !request.isObject()
+	)
+	{
 		sendJson(
 			socket,
-			500,
-			{{"ok", false}, {"error", QStringLiteral("Failed to open pairing file.")}}
+			400,
+			{{"ok", false}, {"error", QStringLiteral("Invalid config request.")}}
 		);
 		return;
 	}
-	const QByteArray data = QJsonDocument(pairingsDocument())
-		.toJson(QJsonDocument::Indented);
-	file.write(data);
+
+	const QString text = request.object().value("text").toString();
+	QJsonParseError configError;
+	const QJsonDocument config = QJsonDocument::fromJson(
+		text.toUtf8(),
+		&configError
+	);
+	if(
+		configError.error != QJsonParseError::NoError
+		|| !config.isObject()
+	)
+	{
+		sendJson(
+			socket,
+			400,
+			{
+				{"ok", false},
+				{
+					"error",
+					QStringLiteral("Invalid mapping JSON: %1")
+						.arg(configError.errorString())
+				}
+			}
+		);
+		return;
+	}
+
+	if(!applyMappingsDocument(config.object()))
+	{
+		sendJson(
+			socket,
+			409,
+			{
+				{"ok", false},
+				{
+					"error",
+					QStringLiteral(
+						"The JSON does not match the current target and source files."
+					)
+				},
+			}
+		);
+		return;
+	}
+
+	const QString path = mappingsPath();
+	QDir().mkpath(QFileInfo(path).absolutePath());
+	if(QFile::exists(path))
+	{
+		QFile::copy(path, path + QStringLiteral(".backup"));
+	}
+	QSaveFile file(path);
+	if(!file.open(QIODevice::WriteOnly))
+	{
+		sendJson(
+			socket,
+			500,
+			{{"ok", false}, {"error", QStringLiteral("Failed to open mapping file.")}}
+		);
+		return;
+	}
+	file.write(text.toUtf8());
 	if(!file.commit())
 	{
 		sendJson(
 			socket,
 			500,
-			{{"ok", false}, {"error", QStringLiteral("Failed to save pairings.")}}
+			{{"ok", false}, {"error", QStringLiteral("Failed to save mapping file.")}}
+		);
+		return;
+	}
+
+	QString metadataError;
+	saveLegacyPairingsFile(metadataError);
+	if(!metadataError.isEmpty())
+	{
+		sendJson(
+			socket,
+			500,
+			{
+				{"ok", false},
+				{"error", metadataError},
+				{"path", QDir::toNativeSeparators(path)},
+			}
 		);
 		return;
 	}
@@ -1060,50 +1682,102 @@ void DefPairingEditorServer::savePairs(
 		{
 			{"ok", true},
 			{"path", QDir::toNativeSeparators(path)},
-			{"savedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
-			{"count", pairs.size()}
+			{"data", buildData()},
 		}
 	);
 }
 
-void DefPairingEditorServer::selectDirectory(
-	QTcpSocket * socket,
-	const QString & side
+void DefPairingEditorServer::setTargetResource(
+	const ResourcePath & resource,
+	const QString & sourcePath,
+	const QString & sourceEntry
 )
 {
-	if(directoryWaiters.contains(side))
-	{
-		sendJson(
-			socket,
-			409,
-			{{"ok", false}, {"error", QStringLiteral("Directory selection is already open.")}}
-		);
-		return;
-	}
+	guiTarget = {};
+	guiTarget.resource = resource;
+	guiTarget.resourceName = QString::fromStdString(resource.getName());
+	guiTarget.sourcePath = sourcePath;
+	guiTarget.sourceEntry = sourceEntry;
+	guiTarget.localPath = localResourcePath(resource);
+	leftItems.clear();
+	leftCandidates.clear();
+	pairs.clear();
+	scanError.clear();
+	scanProgress.store(0);
+	guiPairingPending = true;
 	QSettings settings;
-	const QString saved = settings.value(
-		side == QStringLiteral("left")
-			? QStringLiteral("highres/defPairing/leftDirectory")
-			: QStringLiteral("highres/defPairing/rightDirectory")
-	).toString();
-	directoryWaiters.insert(side, socket);
-	emit directorySelectionRequested(side, saved);
+	if(guiTarget.localPath.isEmpty())
+	{
+		leftDirectory.clear();
+		settings.remove(QStringLiteral("highres/defPairing/leftDirectory"));
+	}
+	else
+	{
+		leftDirectory = QFileInfo(guiTarget.localPath).absolutePath();
+		settings.setValue(
+			QStringLiteral("highres/defPairing/leftDirectory"),
+			leftDirectory
+		);
+	}
+	restoreSourceForTarget();
+	++guiSelectionRevision;
+	startGuiDirectoryScan();
 }
 
-void DefPairingEditorServer::completeDirectorySelection(
-	const QString & side,
-	const QString & path
+void DefPairingEditorServer::setSourceResource(
+	const ResourcePath & resource,
+	const QString & sourcePath,
+	const QString & sourceEntry
 )
 {
-	const QPointer<QTcpSocket> socket = directoryWaiters.take(side);
-	if(!socket)
-		return;
-	sendJson(socket, 200, {{"ok", true}, {"path", path}});
+	guiSource = {};
+	guiSource.resource = resource;
+	guiSource.resourceName = QString::fromStdString(resource.getName());
+	guiSource.sourcePath = sourcePath;
+	guiSource.sourceEntry = sourceEntry;
+	guiSource.localPath = localResourcePath(resource);
+	rightItems.clear();
+	rightCandidates.clear();
+	pairs.clear();
+	scanError.clear();
+	scanProgress.store(0);
+	guiPairingPending = true;
+	QSettings settings;
+	if(guiSource.localPath.isEmpty())
+	{
+		rightDirectory.clear();
+		settings.remove(QStringLiteral("highres/defPairing/rightDirectory"));
+	}
+	else
+	{
+		rightDirectory = QFileInfo(guiSource.localPath).absolutePath();
+		settings.setValue(
+			QStringLiteral("highres/defPairing/rightDirectory"),
+			rightDirectory
+		);
+	}
+	++guiSelectionRevision;
+	startGuiDirectoryScan();
 }
 
 void DefPairingEditorServer::sendPairingData(QTcpSocket * socket)
 {
+	ensureGuiSelectionItems();
 	sendJson(socket, 200, buildData());
+}
+
+void DefPairingEditorServer::sendGuiSelection(QTcpSocket * socket)
+{
+	QString targetError;
+	QString sourceError;
+	if(guiTarget.resource)
+		ensureGuiSelectionPreview(guiTarget, targetError);
+	if(guiSource.resource)
+		ensureGuiSelectionPreview(guiSource, sourceError);
+	QJsonObject data = guiSelectionJson();
+	data["targetError"] = targetError;
+	data["sourceError"] = sourceError;
+	sendJson(socket, 200, data);
 }
 
 void DefPairingEditorServer::sendStatus(QTcpSocket * socket)
@@ -1141,6 +1815,54 @@ void DefPairingEditorServer::sendPreview(
 		return;
 	}
 	sendBytes(socket, 200, item->previewPngs.at(previewFrame), "image/png");
+}
+
+void DefPairingEditorServer::sendGuiPreview(
+	QTcpSocket * socket,
+	const QString & side,
+	int previewFrame
+)
+{
+	GuiSelection * selection = guiSelectionForSide(side);
+	QString error;
+	if(
+		selection == nullptr
+		|| !ensureGuiSelectionPreview(*selection, error)
+		|| previewFrame < 0
+		|| previewFrame >= selection->previewPngs.size()
+	)
+	{
+		sendNotFound(socket);
+		return;
+	}
+	sendBytes(
+		socket,
+		200,
+		selection->previewPngs.at(previewFrame),
+		"image/png"
+	);
+}
+
+void DefPairingEditorServer::sendFrame(
+	QTcpSocket * socket,
+	const QString & side,
+	int id,
+	int frame
+)
+{
+	PairingItem * item = mutableItemForSide(side, id);
+	QString error;
+	if(
+		item == nullptr
+		|| frame < 0
+		|| !ensureItemFrames(*item, error)
+		|| frame >= item->framePngs.size()
+	)
+	{
+		sendNotFound(socket);
+		return;
+	}
+	sendBytes(socket, 200, item->framePngs.at(frame), "image/png");
 }
 
 void DefPairingEditorServer::sendJson(
@@ -1200,6 +1922,163 @@ QString DefPairingEditorServer::pairingsPath() const
 		.filePath(QStringLiteral("config/def-pairings.json"));
 }
 
+QString DefPairingEditorServer::mappingsPath() const
+{
+	const auto itemName = [](const PairingItem & item)
+	{
+		const QString fileName = item.sourceEntry.isEmpty()
+			? item.fileName
+			: item.sourceEntry;
+		return QFileInfo(fileName).completeBaseName().toUpper();
+	};
+	QString leftName;
+	QString rightName;
+	const QString targetName = guiSelectionFileName(guiTarget);
+	const QString sourceName = guiSelectionFileName(guiSource);
+	const auto left = std::find_if(
+		leftItems.begin(),
+		leftItems.end(),
+		[&targetName](const PairingItem & item)
+		{
+			return item.fileName.compare(targetName, Qt::CaseInsensitive) == 0;
+		}
+	);
+	const auto right = std::find_if(
+		rightItems.begin(),
+		rightItems.end(),
+		[&sourceName](const PairingItem & item)
+		{
+			return item.fileName.compare(sourceName, Qt::CaseInsensitive) == 0;
+		}
+	);
+	if(left != leftItems.end())
+		leftName = itemName(*left);
+	if(right != rightItems.end())
+		rightName = itemName(*right);
+	if(leftName.isEmpty())
+		leftName = QStringLiteral("TARGET");
+	if(rightName.isEmpty())
+		rightName = QStringLiteral("SOURCE");
+	return QDir(QCoreApplication::applicationDirPath())
+		.filePath(
+			QStringLiteral("config/mappings/%1_TO_%2/MAPPING.JSON")
+				.arg(leftName, rightName)
+		);
+}
+
+QJsonObject DefPairingEditorServer::mappingsDocument() const
+{
+	const auto referenceFor = [](
+		const PairingItem & item,
+		int frameIndex
+	)
+	{
+		const QPair<int, int> reference =
+			frameIndex >= 0 && frameIndex < item.frameReferences.size()
+			? item.frameReferences.at(frameIndex)
+			: QPair<int, int>{0, frameIndex};
+		const QString entry = item.sourceEntry.isEmpty()
+			? item.fileName
+			: item.sourceEntry;
+		const QString physical = !item.sourcePath.isEmpty()
+			? item.sourcePath
+			: !item.localPath.isEmpty()
+				? item.localPath
+				: entry;
+		return mappingReference(
+			physical,
+			entry,
+			reference.first,
+			reference.second
+		);
+	};
+	const auto defaultMaskPath = [](const QString & sourceReference)
+	{
+		const int frameSeparator = sourceReference.lastIndexOf(QLatin1Char(':'));
+		const int groupSeparator = sourceReference.lastIndexOf(
+			QLatin1Char(':'),
+			frameSeparator - 1
+		);
+		const int pathSeparator = sourceReference.lastIndexOf(
+			QLatin1Char('|'),
+			groupSeparator
+		);
+		const QString physical = sourceReference.left(pathSeparator);
+		const QString entry = sourceReference.mid(
+			pathSeparator + 1,
+			groupSeparator - pathSeparator - 1
+		);
+		return QStringLiteral("MASK/%1/%2/%3_%4.PNG")
+			.arg(
+				physical,
+				entry,
+				sourceReference.mid(groupSeparator + 1, frameSeparator - groupSeparator - 1),
+				sourceReference.mid(frameSeparator + 1)
+			);
+	};
+
+	QJsonArray mapping;
+	QJsonObject masks;
+	for(const Pairing & pairing : pairs)
+	{
+		if(
+			pairing.leftId < 0
+			|| pairing.leftId >= leftItems.size()
+			|| pairing.leftFrame < 0
+			|| pairing.leftFrame >= leftItems.at(pairing.leftId).sourceFrameCount
+			|| pairing.rightId < 0
+			|| pairing.rightId >= rightItems.size()
+			|| pairing.rightFrame < 0
+			|| pairing.rightFrame >= rightItems.at(pairing.rightId).sourceFrameCount
+		)
+			continue;
+
+		const QString target = referenceFor(
+			leftItems.at(pairing.leftId),
+			pairing.leftFrame
+		);
+		const QString source = referenceFor(
+			rightItems.at(pairing.rightId),
+			pairing.rightFrame
+		);
+		if(target.isEmpty() || source.isEmpty())
+			continue;
+
+		QJsonObject entry{
+			{"target", target},
+			{"source", source},
+		};
+		if(pairing.cutoutMode != QStringLiteral("none"))
+		{
+			entry["process"] = QJsonObject{
+				{"fit", QStringLiteral("ASPECT_FIT")},
+				{"cutout", pairing.cutoutMode.toUpper()},
+			};
+		}
+		mapping.append(entry);
+		if(pairing.cutoutMode == QStringLiteral("manual"))
+		{
+			masks[source] = maskPaths.value(
+				source,
+				defaultMaskPath(source)
+			);
+		}
+	}
+
+	return {
+		{"version", 1},
+		{
+			"process",
+			QJsonObject{
+				{"fit", QStringLiteral("ASPECT_FIT")},
+				{"cutout", QStringLiteral("NONE")},
+			}
+		},
+		{"mapping", mapping},
+		{"masks", masks},
+	};
+}
+
 QJsonObject DefPairingEditorServer::pairingsDocument() const
 {
 	QJsonArray pairArray;
@@ -1208,25 +2087,215 @@ QJsonObject DefPairingEditorServer::pairingsDocument() const
 		if(
 			pairing.leftId < 0
 			|| pairing.leftId >= leftItems.size()
+			|| pairing.leftFrame < 0
+			|| pairing.leftFrame >= leftItems.at(pairing.leftId).sourceFrameCount
 			|| pairing.rightId < 0
 			|| pairing.rightId >= rightItems.size()
+			|| pairing.rightFrame < 0
+			|| pairing.rightFrame >= rightItems.at(pairing.rightId).sourceFrameCount
 		)
 			continue;
+		const PairingItem & leftItem = leftItems.at(pairing.leftId);
+		const PairingItem & rightItem = rightItems.at(pairing.rightId);
+		const QPair<int, int> leftReference =
+			pairing.leftFrame < leftItem.frameReferences.size()
+			? leftItem.frameReferences.at(pairing.leftFrame)
+			: QPair<int, int>{0, pairing.leftFrame};
+		const QPair<int, int> rightReference =
+			pairing.rightFrame < rightItem.frameReferences.size()
+			? rightItem.frameReferences.at(pairing.rightFrame)
+			: QPair<int, int>{0, pairing.rightFrame};
 		pairArray.append(QJsonObject{
-			{"left", leftItems.at(pairing.leftId).fileName},
-			{"right", rightItems.at(pairing.rightId).fileName},
+			{"left", leftItem.fileName},
+			{"leftGroup", leftReference.first},
+			{"leftFrame", leftReference.second},
+			{"right", rightItem.fileName},
+			{"rightGroup", rightReference.first},
+			{"rightFrame", rightReference.second},
 			{"score", pairing.score},
-			{"locked", pairing.locked}
+			{"locked", pairing.locked},
+			{"cutoutMode", pairing.cutoutMode}
 		});
 	}
 
 	return {
-		{"version", 1},
+		{"version", 2},
 		{"leftDirectory", QDir::toNativeSeparators(leftDirectory)},
 		{"rightDirectory", QDir::toNativeSeparators(rightDirectory)},
 		{"savedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
-		{"pairs", pairArray}
+		{"pairs", pairArray},
+		{"guiSelection", guiSelectionJson()}
 	};
+}
+
+QJsonObject DefPairingEditorServer::guiSelectionJson() const
+{
+	auto selectionJson = [](const GuiSelection & selection)
+	{
+		return QJsonObject{
+			{"set", selection.resource.has_value()},
+			{"resourceName", selection.resourceName},
+			{"sourcePath", QDir::toNativeSeparators(selection.sourcePath)},
+			{"sourceEntry", selection.sourceEntry},
+			{"localPath", QDir::toNativeSeparators(selection.localPath)},
+			{"width", selection.sourceSize.width()},
+			{"height", selection.sourceSize.height()},
+			{"sourceFrameCount", selection.sourceFrameCount},
+			{"previewCount", selection.previewPngs.size()},
+			{"previewFrames", QJsonArray::fromVariantList(
+				[&selection]()
+				{
+					QVariantList values;
+					for(const int frame : selection.previewFrames)
+						values.push_back(frame);
+					return values;
+				}()
+			)},
+			{"frames", frameReferenceArray(selection.frameReferences)},
+			{"animation", selection.animation},
+		};
+	};
+	return {
+		{"ok", true},
+		{"revision", guiSelectionRevision},
+		{"target", selectionJson(guiTarget)},
+		{"source", selectionJson(guiSource)},
+	};
+}
+
+QString DefPairingEditorServer::guiSelectionFileName(
+	const GuiSelection & selection
+) const
+{
+	if(!selection.localPath.isEmpty())
+		return QFileInfo(selection.localPath).fileName();
+	if(
+		!selection.sourceEntry.isEmpty()
+		&& selection.sourceEntry != QStringLiteral("-")
+	)
+		return QFileInfo(selection.sourceEntry).fileName();
+	if(selection.resource)
+	{
+		return QFileInfo(
+			QString::fromStdString(selection.resource->getName())
+		).fileName();
+	}
+	return {};
+}
+
+void DefPairingEditorServer::ensureGuiSelectionItems()
+{
+	QString error;
+	const bool targetReady = guiTarget.resource
+		&& ensureGuiSelectionPreview(guiTarget, error);
+	error.clear();
+	const bool sourceReady = guiSource.resource
+		&& ensureGuiSelectionPreview(guiSource, error);
+
+	const auto appendSelection = [](
+		QVector<PairingItem> & items,
+		QVector<QVector<QPair<int, double>>> & candidates,
+		const GuiSelection & selection,
+		const QString & fileName
+	)
+	{
+		if(fileName.isEmpty())
+			return -1;
+		const auto existing = std::find_if(
+			items.begin(),
+			items.end(),
+			[&fileName](const PairingItem & item)
+			{
+				return item.fileName.compare(
+					fileName,
+					Qt::CaseInsensitive
+				) == 0;
+			}
+		);
+		if(existing != items.end())
+		{
+			existing->resource = selection.resource;
+			existing->localPath = selection.localPath;
+			existing->sourcePath = selection.sourcePath;
+			existing->sourceEntry = selection.sourceEntry;
+			return existing->id;
+		}
+
+		PairingItem item;
+		item.id = items.size();
+		item.fileName = fileName;
+		item.extension = QFileInfo(fileName).suffix().toLower();
+		item.fileSize = selection.fileSize;
+		item.sourceSize = selection.sourceSize;
+		item.sourceFrameCount = selection.sourceFrameCount;
+		item.animation = selection.animation;
+		item.resource = selection.resource;
+		item.localPath = selection.localPath;
+		item.sourcePath = selection.sourcePath;
+		item.sourceEntry = selection.sourceEntry;
+		item.previewFrames = selection.previewFrames;
+		item.frameReferences = selection.frameReferences;
+		item.previewPngs = selection.previewPngs;
+		const int id = item.id;
+		items.push_back(std::move(item));
+		candidates.push_back({});
+		return id;
+	};
+
+	const int leftId = targetReady
+		? appendSelection(
+			leftItems,
+			leftCandidates,
+			guiTarget,
+			guiSelectionFileName(guiTarget)
+		)
+		: -1;
+	const int rightId = sourceReady
+		? appendSelection(
+			rightItems,
+			rightCandidates,
+			guiSource,
+			guiSelectionFileName(guiSource)
+		)
+		: -1;
+	if(leftId < 0 || rightId < 0)
+		return;
+
+	const auto addCandidate = [](
+		QVector<QVector<QPair<int, double>>> & candidates,
+		int itemId,
+		int candidateId
+	)
+	{
+		if(itemId < 0 || itemId >= candidates.size())
+			return;
+		auto & values = candidates[itemId];
+		const auto existing = std::find_if(
+			values.begin(),
+			values.end(),
+			[candidateId](const QPair<int, double> & value)
+			{
+				return value.first == candidateId;
+			}
+		);
+		if(existing == values.end())
+			values.prepend({candidateId, 100.0});
+	};
+	addCandidate(leftCandidates, leftId, rightId);
+	addCandidate(rightCandidates, rightId, leftId);
+	if(guiPairingPending)
+	{
+		if(!scanning)
+		{
+			if(applySavedPairings())
+				guiPairingPending = false;
+			else
+			{
+				applyGuiPairing();
+				guiPairingPending = false;
+			}
+		}
+	}
 }
 
 QJsonObject DefPairingEditorServer::buildData() const
@@ -1251,6 +2320,7 @@ QJsonObject DefPairingEditorServer::buildData() const
 					return values;
 				}()
 			)},
+			{"frames", frameReferenceArray(item.frameReferences)},
 			{"animation", item.animation}
 		};
 	};
@@ -1285,15 +2355,22 @@ QJsonObject DefPairingEditorServer::buildData() const
 		if(
 			pairing.leftId < 0
 			|| pairing.leftId >= leftItems.size()
+			|| pairing.leftFrame < 0
+			|| pairing.leftFrame >= leftItems.at(pairing.leftId).sourceFrameCount
 			|| pairing.rightId < 0
 			|| pairing.rightId >= rightItems.size()
+			|| pairing.rightFrame < 0
+			|| pairing.rightFrame >= rightItems.at(pairing.rightId).sourceFrameCount
 		)
 			continue;
 		pairArray.append(QJsonObject{
 			{"leftId", pairing.leftId},
+			{"leftFrameIndex", pairing.leftFrame},
 			{"rightId", pairing.rightId},
+			{"rightFrameIndex", pairing.rightFrame},
 			{"score", pairing.score},
-			{"locked", pairing.locked}
+			{"locked", pairing.locked},
+			{"cutoutMode", pairing.cutoutMode}
 		});
 	}
 
@@ -1312,11 +2389,103 @@ QJsonObject DefPairingEditorServer::buildData() const
 		{"leftItems", leftArray},
 		{"rightItems", rightArray},
 		{"pairs", pairArray},
-		{"pairingsPath", QDir::toNativeSeparators(pairingsPath())}
+		{"pairingsPath", QDir::toNativeSeparators(mappingsPath())},
+		{"guiSelection", guiSelectionJson()}
 	};
 }
 
-void DefPairingEditorServer::applySavedPairings()
+bool DefPairingEditorServer::ensureGuiSelectionPreview(
+	GuiSelection & selection,
+	QString & error
+)
+{
+	if(selection.loaded)
+		return selection.resource.has_value();
+	if(!selection.resource)
+	{
+		error = QStringLiteral("No GUI resource is selected.");
+		return false;
+	}
+
+	QVector<QImage> frames;
+	HighResModGenerator::ResourceInfo info;
+	if(!HighResModGenerator::loadResourcePreview(
+		*selection.resource,
+		frames,
+		info
+	))
+	{
+		error = QStringLiteral("Failed to load the selected GUI resource.");
+		return false;
+	}
+
+	QVector<QImage> availableFrames;
+	for(const QImage & frame : frames)
+	{
+		if(!frame.isNull())
+			availableFrames.push_back(frame);
+	}
+	if(availableFrames.isEmpty())
+	{
+		error = QStringLiteral("The selected GUI resource has no preview frames.");
+		return false;
+	}
+
+	selection.sourceSize = info.dimensions.isValid()
+		? info.dimensions
+		: availableFrames.front().size();
+	selection.fileSize = info.byteSize;
+	selection.sourceFrameCount = info.frameCount > 0
+		? info.frameCount
+		: availableFrames.size();
+	selection.animation = info.animation;
+	selection.frameReferences.clear();
+	if(info.animation)
+	{
+		std::vector<HighResModGenerator::ResourceFrameReference> references;
+		if(HighResModGenerator::resourceFrameReferences(
+			*selection.resource,
+			references
+		))
+		{
+			for(const auto & reference : references)
+			{
+				selection.frameReferences.push_back({
+					static_cast<int>(reference.groupIndex),
+					static_cast<int>(reference.frameIndex)
+				});
+			}
+		}
+	}
+	if(selection.frameReferences.size() != selection.sourceFrameCount)
+	{
+		selection.frameReferences.clear();
+		for(int frame = 0; frame < selection.sourceFrameCount; ++frame)
+			selection.frameReferences.push_back({0, frame});
+	}
+	for(const int sampled :
+		sampledFrames(availableFrames.size(), maxPreviewFrames))
+	{
+		selection.previewFrames.push_back(sampled);
+		selection.previewPngs.push_back(
+			encodePng(centeredPreview(availableFrames.at(sampled)))
+		);
+	}
+	selection.loaded = true;
+	return true;
+}
+
+DefPairingEditorServer::GuiSelection *
+DefPairingEditorServer::guiSelectionForSide(const QString & side)
+{
+	if(side == QStringLiteral("target"))
+		return &guiTarget;
+	if(side == QStringLiteral("source"))
+		return &guiSource;
+	return nullptr;
+}
+
+void DefPairingEditorServer::restoreSourceForTarget()
 {
 	QFile file(pairingsPath());
 	if(!file.open(QIODevice::ReadOnly))
@@ -1329,18 +2498,256 @@ void DefPairingEditorServer::applySavedPairings()
 	if(parseError.error != QJsonParseError::NoError || !document.isObject())
 		return;
 
-	const QJsonObject object = document.object();
+	const QJsonObject selection = document.object()
+		.value("guiSelection")
+		.toObject();
+	const QJsonObject savedTarget = selection.value("target").toObject();
 	if(
-		!sameDirectory(
-			object.value("leftDirectory").toString(),
-			leftDirectory
-		)
-		|| !sameDirectory(
-			object.value("rightDirectory").toString(),
-			rightDirectory
-		)
+		!savedTarget.value("set").toBool()
+		|| savedTarget.value("resourceName").toString().compare(
+			guiTarget.resourceName,
+			Qt::CaseInsensitive
+		) != 0
 	)
 		return;
+
+	const QJsonObject savedSource = selection.value("source").toObject();
+	const QString resourceName = savedSource.value("resourceName").toString();
+	if(!savedSource.value("set").toBool() || resourceName.isEmpty())
+		return;
+
+	const QString restoredSourceEntry =
+		savedSource.value("sourceEntry").toString();
+	const QString extension = QFileInfo(restoredSourceEntry).suffix();
+	const QString restoredResourceName = extension.isEmpty()
+		? resourceName
+		: resourceName + QStringLiteral(".") + extension;
+
+	guiSource = {};
+	guiSource.resource = ResourcePath(restoredResourceName.toStdString());
+	guiSource.resourceName = resourceName;
+	guiSource.sourcePath = savedSource.value("sourcePath").toString();
+	guiSource.sourceEntry = restoredSourceEntry;
+	guiSource.localPath = savedSource.value("localPath").toString();
+	if(
+		guiSource.localPath.isEmpty()
+		|| !QFileInfo::exists(guiSource.localPath)
+	)
+	{
+		guiSource.localPath = localResourcePath(*guiSource.resource);
+	}
+	rightItems.clear();
+	rightCandidates.clear();
+
+	QSettings settings;
+	if(guiSource.localPath.isEmpty())
+	{
+		rightDirectory.clear();
+		settings.remove(QStringLiteral("highres/defPairing/rightDirectory"));
+	}
+	else
+	{
+		rightDirectory = QFileInfo(guiSource.localPath).absolutePath();
+		settings.setValue(
+			QStringLiteral("highres/defPairing/rightDirectory"),
+			rightDirectory
+		);
+	}
+}
+
+bool DefPairingEditorServer::applySavedPairings()
+{
+	QFile mappingFile(mappingsPath());
+	if(mappingFile.open(QIODevice::ReadOnly))
+	{
+		const QJsonDocument mappingDocument = QJsonDocument::fromJson(
+			mappingFile.readAll()
+		);
+		return mappingDocument.isObject()
+			&& applyMappingsDocument(mappingDocument.object());
+	}
+
+	QFile legacyFile(pairingsPath());
+	if(!legacyFile.open(QIODevice::ReadOnly))
+		return false;
+	const QJsonDocument legacyDocument = QJsonDocument::fromJson(
+		legacyFile.readAll()
+	);
+	if(!legacyDocument.isObject())
+		return false;
+	return applyLegacyPairingsDocument(legacyDocument.object());
+}
+
+bool DefPairingEditorServer::applyMappingsDocument(const QJsonObject & object)
+{
+	if(leftItems.isEmpty() || rightItems.isEmpty())
+		return false;
+	const QJsonValue mappingValue = object.value("mapping");
+	if(!mappingValue.isArray())
+		return false;
+	const QJsonObject defaultProcess = object.value("process").toObject();
+
+	const auto findItem = [](
+		const QVector<PairingItem> & items,
+		const QString & entry
+	)
+	{
+		const QString fileName = QFileInfo(entry).fileName();
+		return std::find_if(
+			items.begin(),
+			items.end(),
+			[&fileName](const PairingItem & item)
+			{
+				return item.fileName.compare(fileName, Qt::CaseInsensitive) == 0
+					|| QFileInfo(item.sourceEntry).fileName().compare(
+						fileName,
+						Qt::CaseInsensitive
+					) == 0;
+			}
+		);
+	};
+	const auto parseReference = [](
+		const QString & value,
+		QString & entry,
+		int & group,
+		int & frame
+	)
+	{
+		const int frameSeparator = value.lastIndexOf(QLatin1Char(':'));
+		if(frameSeparator <= 0)
+			return false;
+		const int groupSeparator = value.lastIndexOf(
+			QLatin1Char(':'),
+			frameSeparator - 1
+		);
+		if(groupSeparator <= 0)
+			return false;
+		const int pathSeparator = value.lastIndexOf(
+			QLatin1Char('|'),
+			groupSeparator
+		);
+		if(pathSeparator <= 0 || pathSeparator >= groupSeparator)
+			return false;
+
+		bool groupOk = false;
+		bool frameOk = false;
+		group = value.mid(
+			groupSeparator + 1,
+			frameSeparator - groupSeparator - 1
+		).toInt(&groupOk);
+		frame = value.mid(frameSeparator + 1).toInt(&frameOk);
+		if(!groupOk || !frameOk)
+			return false;
+		entry = value.mid(
+			pathSeparator + 1,
+			groupSeparator - pathSeparator - 1
+		);
+		return true;
+	};
+
+	QVector<Pairing> loadedPairs;
+	QSet<QString> usedLeft;
+	QSet<QString> usedRight;
+	for(const QJsonValue & value : mappingValue.toArray())
+	{
+		const QJsonObject mapping = value.toObject();
+		QString targetEntry;
+		QString sourceEntry;
+		int targetGroup = 0;
+		int targetFrame = 0;
+		int sourceGroup = 0;
+		int sourceFrame = 0;
+		if(
+			!parseReference(
+				mapping.value("target").toString(),
+				targetEntry,
+				targetGroup,
+				targetFrame
+			)
+			|| !parseReference(
+				mapping.value("source").toString(),
+				sourceEntry,
+				sourceGroup,
+				sourceFrame
+			)
+		)
+			continue;
+
+		const auto left = findItem(leftItems, targetEntry);
+		const auto right = findItem(rightItems, sourceEntry);
+		if(left == leftItems.end() || right == rightItems.end())
+			continue;
+		const int leftFrame = frameIndexForReference(
+			*left,
+			targetGroup,
+			targetFrame
+		);
+		const int rightFrame = frameIndexForReference(
+			*right,
+			sourceGroup,
+			sourceFrame
+		);
+		if(leftFrame < 0 || rightFrame < 0)
+			continue;
+		const QString leftKey =
+			QString::number(left->id) + QLatin1Char(':') + QString::number(leftFrame);
+		const QString rightKey =
+			QString::number(right->id) + QLatin1Char(':') + QString::number(rightFrame);
+		if(usedLeft.contains(leftKey) || usedRight.contains(rightKey))
+			continue;
+		usedLeft.insert(leftKey);
+		usedRight.insert(rightKey);
+
+		QJsonObject process = defaultProcess;
+		const QJsonObject override = mapping.value("process").toObject();
+		for(auto it = override.begin(); it != override.end(); ++it)
+			process[it.key()] = it.value();
+		loadedPairs.push_back({
+			left->id,
+			leftFrame,
+			right->id,
+			rightFrame,
+			100.0,
+			false,
+			cutoutModeFromProcess(process),
+		});
+	}
+
+	QHash<QString, QString> loadedMasks;
+	const QJsonObject masks = object.contains("masks")
+		? object.value("masks").toObject()
+		: object.value("mask").toObject();
+	for(auto it = masks.begin(); it != masks.end(); ++it)
+	{
+		const QString reference = normalizedMappingReference(it.key());
+		if(!reference.isEmpty() && it.value().isString())
+			loadedMasks[reference] = it.value().toString();
+	}
+
+	pairs = std::move(loadedPairs);
+	maskPaths = std::move(loadedMasks);
+	return true;
+}
+
+bool DefPairingEditorServer::applyLegacyPairingsDocument(const QJsonObject & object)
+{
+	const QString savedLeftDirectory =
+		object.value("leftDirectory").toString().trimmed();
+	const QString savedRightDirectory =
+		object.value("rightDirectory").toString().trimmed();
+	if(
+		(
+			!savedLeftDirectory.isEmpty()
+			&& !leftDirectory.trimmed().isEmpty()
+			&& !sameDirectory(savedLeftDirectory, leftDirectory)
+		)
+		|| (
+			!savedRightDirectory.isEmpty()
+			&& !rightDirectory.trimmed().isEmpty()
+			&& !sameDirectory(savedRightDirectory, rightDirectory)
+		)
+	)
+		return false;
 
 	QHash<QString, int> leftByName;
 	QHash<QString, int> rightByName;
@@ -1349,90 +2756,292 @@ void DefPairingEditorServer::applySavedPairings()
 	for(const PairingItem & item : rightItems)
 		rightByName.insert(item.fileName, item.id);
 
-	QSet<int> usedLeft;
-	QSet<int> usedRight;
+	const auto frameKey = [](const QString & side, int id, int frame)
+	{
+		return side + QLatin1Char(':') + QString::number(id)
+			+ QLatin1Char(':') + QString::number(frame);
+	};
+	QSet<QString> usedLeft;
+	QSet<QString> usedRight;
 	QVector<Pairing> saved;
+	const int version = object.value("version").toInt(1);
 	for(const QJsonValue & value : object.value("pairs").toArray())
 	{
 		const QJsonObject pairing = value.toObject();
 		const auto left = leftByName.constFind(pairing.value("left").toString());
 		const auto right = rightByName.constFind(pairing.value("right").toString());
-		if(
-			left == leftByName.constEnd()
-			|| right == rightByName.constEnd()
-			|| usedLeft.contains(left.value())
-			|| usedRight.contains(right.value())
-		)
+		if(left == leftByName.constEnd() || right == rightByName.constEnd())
 			continue;
-		usedLeft.insert(left.value());
-		usedRight.insert(right.value());
-		saved.push_back({
-			left.value(),
-			right.value(),
-			pairing.value("score").toDouble(),
-			pairing.value("locked").toBool(false)
-		});
+		const PairingItem & leftItem = leftItems.at(left.value());
+		const PairingItem & rightItem = rightItems.at(right.value());
+		QString cutoutMode = pairing.value("cutoutMode").toString("none");
+		if(cutoutMode != "auto" && cutoutMode != "manual")
+			cutoutMode = "none";
+		const auto appendFrame = [&](int leftFrame, int rightFrame)
+		{
+			if(
+				leftFrame < 0
+				|| leftFrame >= leftItem.sourceFrameCount
+				|| rightFrame < 0
+				|| rightFrame >= rightItem.sourceFrameCount
+			)
+				return;
+			const QString leftKey = frameKey(
+				QStringLiteral("left"),
+				left.value(),
+				leftFrame
+			);
+			const QString rightKey = frameKey(
+				QStringLiteral("right"),
+				right.value(),
+				rightFrame
+			);
+			if(usedLeft.contains(leftKey) || usedRight.contains(rightKey))
+				return;
+			usedLeft.insert(leftKey);
+			usedRight.insert(rightKey);
+			saved.push_back({
+				left.value(),
+				leftFrame,
+				right.value(),
+				rightFrame,
+				pairing.value("score").toDouble(),
+				pairing.value("locked").toBool(false),
+				cutoutMode
+			});
+		};
+
+		if(version < 2)
+		{
+			const int frameCount = std::min(
+				std::max(1, leftItem.sourceFrameCount),
+				std::max(1, rightItem.sourceFrameCount)
+			);
+			for(int frame = 0; frame < frameCount; ++frame)
+				appendFrame(frame, frame);
+		}
+		else
+		{
+			appendFrame(
+				frameIndexForReference(
+					leftItem,
+					pairing.value("leftGroup").toInt(0),
+					pairing.value("leftFrame").toInt(0)
+				),
+				frameIndexForReference(
+					rightItem,
+					pairing.value("rightGroup").toInt(0),
+					pairing.value("rightFrame").toInt(0)
+				)
+			);
+		}
 	}
-	if(!saved.isEmpty())
-	{
-		pairs = std::move(saved);
-		fillUnpairedAutomatically();
-	}
+	pairs = std::move(saved);
+	maskPaths.clear();
+	return true;
 }
 
 void DefPairingEditorServer::fillUnpairedAutomatically()
 {
-	QSet<int> usedLeft;
-	QSet<int> usedRight;
+	const auto frameKey = [](const QString & side, int id, int frame)
+	{
+		return side + QLatin1Char(':') + QString::number(id)
+			+ QLatin1Char(':') + QString::number(frame);
+	};
+	QSet<QString> usedLeft;
+	QSet<QString> usedRight;
 	for(const Pairing & pairing : pairs)
 	{
-		usedLeft.insert(pairing.leftId);
-		usedRight.insert(pairing.rightId);
+		usedLeft.insert(frameKey(
+			QStringLiteral("left"),
+			pairing.leftId,
+			pairing.leftFrame
+		));
+		usedRight.insert(frameKey(
+			QStringLiteral("right"),
+			pairing.rightId,
+			pairing.rightFrame
+		));
 	}
 
-	while(usedLeft.size() < leftItems.size() && usedRight.size() < rightItems.size())
+	const auto appendPair = [&](
+		int leftId,
+		int leftFrame,
+		int rightId,
+		int rightFrame,
+		double score
+	)
 	{
-		double bestScore = -1;
-		int bestLeft = -1;
-		int bestRight = -1;
-		for(int left = 0; left < leftItems.size(); ++left)
+		usedLeft.insert(frameKey(
+			QStringLiteral("left"),
+			leftId,
+			leftFrame
+		));
+		usedRight.insert(frameKey(
+			QStringLiteral("right"),
+			rightId,
+			rightFrame
+		));
+		pairs.push_back({
+			leftId,
+			leftFrame,
+			rightId,
+			rightFrame,
+			score,
+			false
+		});
+	};
+
+	for(int leftId = 0; leftId < leftItems.size(); ++leftId)
+	{
+		const PairingItem & leftItem = leftItems.at(leftId);
+		for(int leftFrame = 0; leftFrame < leftItem.sourceFrameCount; ++leftFrame)
 		{
-			if(usedLeft.contains(left))
+			const QString leftKey = frameKey(
+				QStringLiteral("left"),
+				leftId,
+				leftFrame
+			);
+			if(usedLeft.contains(leftKey))
 				continue;
-			for(const auto & [right, score] : leftCandidates.value(left))
+
+			bool paired = false;
+			for(const auto & [rightId, score] : leftCandidates.value(leftId))
 			{
-				if(usedRight.contains(right) || score <= bestScore)
-					continue;
-				bestScore = score;
-				bestLeft = left;
-				bestRight = right;
-			}
-		}
-		if(bestLeft < 0 || bestRight < 0)
-		{
-			bestLeft = -1;
-			bestRight = -1;
-			for(int left = 0; left < leftItems.size() && bestLeft < 0; ++left)
-			{
-				if(usedLeft.contains(left))
-					continue;
-				for(int right = 0; right < rightItems.size(); ++right)
+				if(
+					leftFrame < rightItems.at(rightId).sourceFrameCount
+					&& !usedRight.contains(frameKey(
+						QStringLiteral("right"),
+						rightId,
+						leftFrame
+					))
+				)
 				{
-					if(usedRight.contains(right))
-						continue;
-					bestLeft = left;
-					bestRight = right;
+					appendPair(leftId, leftFrame, rightId, leftFrame, score);
+					paired = true;
 					break;
 				}
 			}
-			if(bestLeft < 0 || bestRight < 0)
-				break;
-			bestScore = 0;
+			if(paired)
+				continue;
+
+			for(const auto & [rightId, score] : leftCandidates.value(leftId))
+			{
+				const PairingItem & rightItem = rightItems.at(rightId);
+				for(int rightFrame = 0; rightFrame < rightItem.sourceFrameCount; ++rightFrame)
+				{
+					if(usedRight.contains(frameKey(
+						QStringLiteral("right"),
+						rightId,
+						rightFrame
+					)))
+						continue;
+					appendPair(leftId, leftFrame, rightId, rightFrame, score);
+					paired = true;
+					break;
+				}
+				if(paired)
+					break;
+			}
+			if(paired)
+				continue;
+
+			for(int rightId = 0; rightId < rightItems.size() && !paired; ++rightId)
+			{
+				const PairingItem & rightItem = rightItems.at(rightId);
+				for(int rightFrame = 0; rightFrame < rightItem.sourceFrameCount; ++rightFrame)
+				{
+					if(usedRight.contains(frameKey(
+						QStringLiteral("right"),
+						rightId,
+						rightFrame
+					)))
+						continue;
+					appendPair(leftId, leftFrame, rightId, rightFrame, 0);
+					paired = true;
+					break;
+				}
+			}
+			if(!paired)
+				return;
 		}
-		pairs.push_back({bestLeft, bestRight, bestScore, false});
-		usedLeft.insert(bestLeft);
-		usedRight.insert(bestRight);
 	}
+}
+
+bool DefPairingEditorServer::ensureItemFrames(
+	PairingItem & item,
+	QString & error
+)
+{
+	if(!item.framePngs.isEmpty())
+		return true;
+
+	QVector<QImage> frames;
+	QVector<QPair<int, int>> frameReferences;
+	bool loaded = false;
+	if(item.resource)
+	{
+		HighResModGenerator::ResourceInfo info;
+		loaded = HighResModGenerator::loadResourcePreview(
+			*item.resource,
+			frames,
+			info
+		);
+		if(loaded)
+		{
+			item.sourceSize = info.dimensions;
+			item.sourceFrameCount = info.frameCount > 0
+				? info.frameCount
+				: frames.size();
+			item.animation = info.animation;
+			if(info.animation)
+			{
+				std::vector<HighResModGenerator::ResourceFrameReference> references;
+				if(HighResModGenerator::resourceFrameReferences(
+					*item.resource,
+					references
+				))
+				{
+					for(const auto & reference : references)
+					{
+						frameReferences.push_back({
+							static_cast<int>(reference.groupIndex),
+							static_cast<int>(reference.frameIndex)
+						});
+					}
+				}
+			}
+		}
+	}
+	else if(!item.localPath.isEmpty())
+	{
+		loaded = loadLocalFrames(
+			item.localPath,
+			frames,
+			frameReferences,
+			error
+		);
+		if(loaded)
+			item.sourceFrameCount = frames.size();
+	}
+	else
+	{
+		error = QStringLiteral("The selected item has no readable source.");
+	}
+
+	if(!loaded || frames.isEmpty())
+		return false;
+	if(frameReferences.size() != frames.size())
+	{
+		frameReferences.clear();
+		for(int frame = 0; frame < frames.size(); ++frame)
+			frameReferences.push_back({0, frame});
+	}
+	item.frameReferences = std::move(frameReferences);
+	item.framePngs.reserve(frames.size());
+	for(const QImage & frame : frames)
+		item.framePngs.push_back(encodePng(frame));
+	return true;
 }
 
 const DefPairingEditorServer::PairingItem * DefPairingEditorServer::itemForSide(
@@ -1447,32 +3056,35 @@ const DefPairingEditorServer::PairingItem * DefPairingEditorServer::itemForSide(
 	return &items.at(id);
 }
 
-DefPairingEditorServer::Pairing * DefPairingEditorServer::pairForLeft(int leftId)
+DefPairingEditorServer::PairingItem *
+DefPairingEditorServer::mutableItemForSide(const QString & side, int id)
 {
-	const auto found = std::find_if(
-		pairs.begin(),
-		pairs.end(),
-		[leftId](const Pairing & pairing)
-		{
-			return pairing.leftId == leftId;
-		}
-	);
-	return found == pairs.end() ? nullptr : &*found;
+	QVector<PairingItem> & items =
+		side == QStringLiteral("left") ? leftItems : rightItems;
+	if(id < 0 || id >= items.size())
+		return nullptr;
+	return &items[id];
 }
 
-const DefPairingEditorServer::Pairing * DefPairingEditorServer::pairForLeft(
-	int leftId
+int DefPairingEditorServer::frameIndexForReference(
+	const PairingItem & item,
+	int group,
+	int frame
 ) const
 {
 	const auto found = std::find_if(
-		pairs.begin(),
-		pairs.end(),
-		[leftId](const Pairing & pairing)
+		item.frameReferences.begin(),
+		item.frameReferences.end(),
+		[group, frame](const QPair<int, int> & reference)
 		{
-			return pairing.leftId == leftId;
+			return reference.first == group && reference.second == frame;
 		}
 	);
-	return found == pairs.end() ? nullptr : &*found;
+	if(found != item.frameReferences.end())
+		return static_cast<int>(found - item.frameReferences.begin());
+	if(group == 0 && frame >= 0 && frame < item.sourceFrameCount)
+		return frame;
+	return -1;
 }
 
 bool DefPairingEditorServer::localPathFromRequest(

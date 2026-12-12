@@ -1,0 +1,26 @@
+# DEF pairing editor
+
+The editor is a Vue 3 application served by `DefPairingEditorServer`.
+
+Build the browser assets into `web/` before building the Qt target:
+
+```powershell
+npm install
+npm run build
+```
+
+The Qt resource file embeds the generated files from `web/`, so the editor
+runs offline and does not require a Node.js process at runtime.
+
+## Mapping format
+
+The editor stores each mapping set in
+`config/mappings/<TARGET>_TO_<SOURCE>/MAPPING.JSON`.
+
+- Physical paths and container entries use uppercase slash-separated names.
+- `|` separates the physical file from the container entry.
+- The last two colon-separated values are the DEF group and frame.
+- `process` at the document level is the default. A mapping entry can override
+  the complete process object.
+- DEF masks live under
+  `MASK/<physical path>/<DEF file>/<group>_<frame>.PNG`.

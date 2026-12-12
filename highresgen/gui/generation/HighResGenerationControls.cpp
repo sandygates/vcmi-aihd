@@ -21,9 +21,88 @@
 #include "../../core/editors/cutout-boundary/CutoutBoundaryEditorServer.h"
 #include "../../core/editors/def-pairing/DefPairingEditorServer.h"
 
-#include <QFileDialog>
+#include <QProcess>
+#include <QStandardPaths>
+#include <QTcpSocket>
+#include <QThread>
 
 using namespace HighResUi;
+
+namespace
+{
+constexpr quint16 contourEditorPort = 8775;
+
+bool isContourEditorRunning()
+{
+	QTcpSocket socket;
+	socket.connectToHost(QHostAddress::LocalHost, contourEditorPort);
+	return socket.waitForConnected(120);
+}
+
+QString contourEditorScript()
+{
+	const QStringList candidates{
+		QDir(QCoreApplication::applicationDirPath())
+			.absoluteFilePath(QStringLiteral("../../serve_cprsmall_compare.py")),
+		QDir::current().absoluteFilePath(
+			QStringLiteral("build/serve_cprsmall_compare.py")
+		),
+		QDir::current().absoluteFilePath(
+			QStringLiteral("serve_cprsmall_compare.py")
+		),
+	};
+	for(const QString & candidate : candidates)
+	{
+		if(QFileInfo(candidate).isFile())
+			return QDir::cleanPath(candidate);
+	}
+	return {};
+}
+
+bool ensureContourEditorRunning(QString & error)
+{
+	if(isContourEditorRunning())
+		return true;
+
+	const QString script = contourEditorScript();
+	if(script.isEmpty())
+	{
+		error = QObject::tr("Could not find serve_cprsmall_compare.py.");
+		return false;
+	}
+	QString python = QStandardPaths::findExecutable(QStringLiteral("pythonw"));
+	if(python.isEmpty())
+		python = QStandardPaths::findExecutable(QStringLiteral("python"));
+	if(python.isEmpty())
+	{
+		error = QObject::tr("Could not find Python.");
+		return false;
+	}
+
+	qint64 processId = 0;
+	if(!QProcess::startDetached(
+		python,
+		{script},
+		QFileInfo(script).absolutePath(),
+		&processId
+	))
+	{
+		error = QObject::tr("Failed to start the contour editor server.");
+		return false;
+	}
+	for(int attempt = 0; attempt < 30; ++attempt)
+	{
+		QThread::msleep(100);
+		QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+		if(isContourEditorRunning())
+			return true;
+	}
+	error = QObject::tr(
+		"The contour editor server did not start. Process ID: %1"
+	).arg(processId);
+	return false;
+}
+}
 
 void HighResModDialog::updateEstimateLabel()
 {
@@ -214,26 +293,28 @@ void HighResModDialog::openAnimationMappingEditor()
 	}
 }
 
-void HighResModDialog::openDefPairingEditor()
+void HighResModDialog::openDefPairingEditor(
+	std::optional<ResourcePath> initialTarget,
+	const QString & sourcePath,
+	const QString & sourceEntry
+)
 {
 	if(!defPairingServer)
 	{
 		defPairingServer = new DefPairingEditorServer(qApp);
-		connect(
-			defPairingServer,
-			&DefPairingEditorServer::directorySelectionRequested,
-			this,
-			[this](const QString & side, const QString & initialPath)
-			{
-				const QString directory = QFileDialog::getExistingDirectory(
-					this,
-					side == QStringLiteral("left")
-						? tr("Select DEF1 directory")
-						: tr("Select DEF2 directory"),
-					initialPath
-				);
-				defPairingServer->completeDirectorySelection(side, directory);
-			}
+	}
+	defPairingServer->setManualCutoutHandler(
+		[this](const ResourcePath &, int frame)
+		{
+			openManualContourEditor(frame);
+		}
+	);
+	if(initialTarget)
+	{
+		defPairingServer->setTargetResource(
+			*initialTarget,
+			sourcePath,
+			sourceEntry
 		);
 	}
 	QWidget * messageParent = QApplication::activeModalWidget();
@@ -260,7 +341,29 @@ void HighResModDialog::openDefPairingEditor()
 	}
 }
 
-void HighResModDialog::openCutoutBoundaryEditor(const ResourcePath & source)
+void HighResModDialog::setDefPairingSource(
+	const ResourcePath & source,
+	const QString & sourcePath,
+	const QString & sourceEntry
+)
+{
+	if(!defPairingServer || !defPairingServer->isStarted())
+		return;
+	defPairingServer->setSourceResource(source, sourcePath, sourceEntry);
+	if(!QDesktopServices::openUrl(defPairingServer->url()))
+	{
+		QMessageBox::warning(
+			this,
+			tr("DEF pairing"),
+			tr("Failed to open the DEF pairing page in the default browser.")
+		);
+	}
+}
+
+void HighResModDialog::openCutoutBoundaryEditor(
+	const ResourcePath & source,
+	int frame
+)
 {
 	if(cutoutBoundaryServer != nullptr)
 		delete cutoutBoundaryServer;
@@ -287,12 +390,44 @@ void HighResModDialog::openCutoutBoundaryEditor(const ResourcePath & source)
 		);
 		return;
 	}
-	if(!QDesktopServices::openUrl(cutoutBoundaryServer->url()))
+	QUrl url = cutoutBoundaryServer->url();
+	url.setQuery(QStringLiteral("frame=%1").arg(frame));
+	if(!QDesktopServices::openUrl(url))
 	{
 		QMessageBox::warning(
 			messageParent,
 			tr("Manual cutout"),
 			tr("Failed to open the cutout editor in the default browser.")
+		);
+	}
+}
+
+void HighResModDialog::openManualContourEditor(int frame)
+{
+	QWidget * messageParent = QApplication::activeModalWidget();
+	if(messageParent == nullptr)
+		messageParent = this;
+
+	QString error;
+	if(!ensureContourEditorRunning(error))
+	{
+		QMessageBox::critical(
+			messageParent,
+			tr("Manual cutout"),
+			tr("Failed to start the contour editor: %1").arg(error)
+		);
+		return;
+	}
+	QUrl url(QStringLiteral(
+		"http://127.0.0.1:8775/cprsmall-contour-snap-editor.html"
+	));
+	url.setQuery(QStringLiteral("frame=%1").arg(std::max(0, frame)));
+	if(!QDesktopServices::openUrl(url))
+	{
+		QMessageBox::warning(
+			messageParent,
+			tr("Manual cutout"),
+			tr("Failed to open the contour editor in the default browser.")
 		);
 	}
 }

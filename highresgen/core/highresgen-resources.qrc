@@ -13,8 +13,8 @@
         <file alias="styles.css">editors/cutout-boundary/styles.css</file>
     </qresource>
     <qresource prefix="/highres/def-pairing">
-        <file alias="index.html">editors/def-pairing/index.html</file>
-        <file alias="app.js">editors/def-pairing/app.js</file>
-        <file alias="styles.css">editors/def-pairing/styles.css</file>
+        <file alias="index.html">editors/def-pairing/web/index.html</file>
+        <file alias="app.js">editors/def-pairing/web/app.js</file>
+        <file alias="styles.css">editors/def-pairing/web/styles.css</file>
     </qresource>
 </RCC>

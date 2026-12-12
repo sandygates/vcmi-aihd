@@ -1,0 +1,1029 @@
+<script setup>
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+} from "vue";
+import { Save, X } from "@lucide/vue";
+import CandidatePanel from "./components/CandidatePanel.vue";
+import ComparisonPreview from "./components/ComparisonPreview.vue";
+import PairingTable from "./components/PairingTable.vue";
+import { framePairKey, frameReference, request } from "./lib/api";
+
+const LOW_CONFIDENCE = 58;
+const SAVE_DELAY = 650;
+const PANE_STORAGE_KEY = "defPairing.paneWidths";
+const DEFAULT_LEFT_PANE = 360;
+const DEFAULT_MIDDLE_PANE = 340;
+const MIN_LEFT_PANE = 240;
+const MIN_MIDDLE_PANE = 220;
+const MIN_PREVIEW_PANE = 360;
+const PANE_RESIZER_WIDTH = 8;
+
+const leftItems = ref([]);
+const rightItems = ref([]);
+const pairs = ref(new Map());
+const guiSelection = ref({
+  target: { set: false },
+  source: { set: false },
+});
+const selectedLeftId = ref(null);
+const selectedCandidateId = ref(null);
+const selectedLeftFrame = ref(0);
+const selectedRightFrame = ref(0);
+const selectedSide = ref("left");
+const comparisonPreview = ref(null);
+const workspace = ref(null);
+const leftPaneWidth = ref(DEFAULT_LEFT_PANE);
+const middlePaneWidth = ref(DEFAULT_MIDDLE_PANE);
+const resizingPane = ref(null);
+const filter = ref("all");
+const search = ref("");
+const scanning = ref(false);
+const saveStatus = ref({
+  kind: "",
+  text: "等待扫描",
+});
+const pairingsPath = ref("");
+const toast = ref({
+  visible: false,
+  error: false,
+  message: "",
+});
+const configEditorOpen = ref(false);
+const configEditorText = ref("");
+const configEditorPath = ref("");
+const configEditorError = ref("");
+const configEditorSaving = ref(false);
+
+let saveTimer = null;
+let scanTimer = null;
+let toastTimer = null;
+let guiSelectionTimer = null;
+let lastGuiRevision = -1;
+let paneResize = null;
+
+const workspaceStyle = computed(() => ({
+  "--left-pane-width": `${leftPaneWidth.value}px`,
+  "--middle-pane-width": `${middlePaneWidth.value}px`,
+  "--pane-resizer-width": `${PANE_RESIZER_WIDTH}px`,
+}));
+
+const rightById = computed(() => {
+  return new Map(rightItems.value.map((item) => [item.id, item]));
+});
+
+function frameCountFor(item) {
+  return Math.max(1, Number(item?.sourceFrameCount || 1));
+}
+
+function pairForLeftFrame(leftId, leftFrame) {
+  return pairs.value.get(framePairKey(leftId, leftFrame)) || null;
+}
+
+function pairsForLeft(leftId) {
+  const result = [];
+  for (const pair of pairs.value.values()) {
+    if (pair.leftId === leftId) {
+      result.push(pair);
+    }
+  }
+  return result;
+}
+
+const selectedLeft = computed(() => {
+  return leftItems.value.find((item) => item.id === selectedLeftId.value)
+    || null;
+});
+
+const currentPair = computed(() => {
+  return selectedLeftId.value === null
+    ? null
+    : pairForLeftFrame(selectedLeftId.value, selectedLeftFrame.value);
+});
+
+const previewRight = computed(() => {
+  if (selectedCandidateId.value !== null) {
+    return rightById.value.get(selectedCandidateId.value) || null;
+  }
+  if (currentPair.value) {
+    return rightById.value.get(currentPair.value.rightId) || null;
+  }
+  return null;
+});
+
+const filteredLeftItems = computed(() => {
+  const query = search.value.trim().toLocaleLowerCase();
+  return leftItems.value.filter((item) => {
+    if (query && !item.name.toLocaleLowerCase().includes(query)) {
+      return false;
+    }
+    const itemPairs = pairsForLeft(item.id);
+    if (filter.value === "unpaired") {
+      return itemPairs.length < frameCountFor(item);
+    }
+    if (filter.value === "mapped") {
+      return itemPairs.length > 0;
+    }
+    if (filter.value === "low") {
+      return itemPairs.some((pair) => pair.score < LOW_CONFIDENCE);
+    }
+    return true;
+  });
+});
+
+function showToast(message, error = false) {
+  toast.value = { visible: true, error, message };
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.value.visible = false;
+  }, 2600);
+}
+
+function setSaveStatus(kind, text) {
+  saveStatus.value = { kind, text };
+}
+
+function pairForRightFrame(rightId, rightFrame) {
+  rightId = Number(rightId);
+  rightFrame = Number(rightFrame);
+  for (const pair of pairs.value.values()) {
+    if (
+      pair.rightId === rightId
+      && pair.rightFrameIndex === rightFrame
+    ) {
+      return pair;
+    }
+  }
+  return null;
+}
+
+function firstPairForRight(rightId) {
+  rightId = Number(rightId);
+  for (const pair of pairs.value.values()) {
+    if (pair.rightId === rightId) {
+      return pair;
+    }
+  }
+  return null;
+}
+
+function firstFrameForFilter(item) {
+  if (!item) {
+    return 0;
+  }
+  const frameCount = frameCountFor(item);
+  for (let frame = 0; frame < frameCount; ++frame) {
+    const pair = pairForLeftFrame(item.id, frame);
+    if (filter.value === "unpaired" && !pair) {
+      return frame;
+    }
+    if (filter.value === "mapped" && pair) {
+      return frame;
+    }
+    if (
+      filter.value === "low"
+      && pair
+      && pair.score < LOW_CONFIDENCE
+    ) {
+      return frame;
+    }
+  }
+  return 0;
+}
+
+function selectLeft(leftId) {
+  selectedLeftId.value = leftId;
+  const item = leftItems.value.find((candidate) => candidate.id === leftId);
+  selectedLeftFrame.value = firstFrameForFilter(item);
+  selectedSide.value = "left";
+  const pair = pairForLeftFrame(leftId, selectedLeftFrame.value);
+  if (pair) {
+    selectedCandidateId.value = pair.rightId;
+    selectedRightFrame.value = pair.rightFrameIndex;
+  } else {
+    const item = leftItems.value.find((candidate) => candidate.id === leftId);
+    selectedCandidateId.value = item?.candidates?.[0]?.id ?? null;
+    selectedRightFrame.value = 0;
+  }
+  if (pair) {
+    alignSelectedRows();
+  } else {
+    scrollSelectedRowIntoView("left");
+  }
+}
+
+function assignPair(
+  leftId,
+  leftFrame,
+  rightId,
+  rightFrame,
+  suppliedScore = null
+) {
+  const left = leftItems.value.find((item) => item.id === leftId);
+  const right = rightById.value.get(rightId);
+  if (!left || !right) {
+    return;
+  }
+  leftFrame = Number(leftFrame);
+  rightFrame = Number(rightFrame);
+  if (
+    leftFrame < 0
+    || leftFrame >= frameCountFor(left)
+    || rightFrame < 0
+    || rightFrame >= frameCountFor(right)
+  ) {
+    return;
+  }
+  const leftKey = framePairKey(leftId, leftFrame);
+  const current = pairs.value.get(leftKey);
+  const occupied = pairForRightFrame(rightId, rightFrame);
+
+  const next = new Map();
+  for (const [key, pair] of pairs.value) {
+    if (
+      pair.leftId === leftId && pair.leftFrameIndex === leftFrame
+    ) {
+      continue;
+    }
+    if (
+      pair.rightId === rightId && pair.rightFrameIndex === rightFrame
+    ) {
+      continue;
+    }
+    next.set(key, pair);
+  }
+  const candidate = left.candidates?.find((item) => item.id === rightId);
+  next.set(leftKey, {
+    leftId,
+    leftFrameIndex: leftFrame,
+    rightId,
+    rightFrameIndex: rightFrame,
+    score: suppliedScore ?? candidate?.score ?? current?.score ?? 0,
+    locked: false,
+    cutoutMode: current?.cutoutMode || "none",
+  });
+  pairs.value = next;
+  selectedLeftId.value = leftId;
+  selectedLeftFrame.value = leftFrame;
+  selectedCandidateId.value = rightId;
+  selectedRightFrame.value = rightFrame;
+  markDirty();
+  alignSelectedRows();
+}
+
+function clearPair(leftId, leftFrame) {
+  if (leftId === null) {
+    return;
+  }
+  const key = framePairKey(leftId, leftFrame);
+  const pair = pairs.value.get(key);
+  if (!pair) {
+    return;
+  }
+  const next = new Map(pairs.value);
+  next.delete(key);
+  pairs.value = next;
+  const left = leftItems.value.find((item) => item.id === leftId);
+  if (left) {
+    showToast(`已解绑 ${left.name} 帧 ${Number(leftFrame) + 1}`);
+  }
+  markDirty();
+}
+
+async function setCutoutMode(mode) {
+  const pair = currentPair.value;
+  if (!pair || selectedLeftId.value === null) {
+    showToast("请先选择一个已映射的帧", true);
+    return;
+  }
+  if (pair.cutoutMode !== mode) {
+    const next = new Map(pairs.value);
+    next.set(
+      framePairKey(selectedLeftId.value, selectedLeftFrame.value),
+      { ...pair, cutoutMode: mode }
+    );
+    pairs.value = next;
+    markDirty();
+  }
+  if (mode !== "manual") {
+    return;
+  }
+  try {
+    await request("api/manual-cutout", {
+      method: "POST",
+      body: JSON.stringify({ frame: pair.rightFrameIndex }),
+    });
+  } catch (error) {
+    showToast(error.message, true);
+  }
+}
+
+function revealRowInScroller(row, scroller) {
+  if (!row || !scroller) {
+    return;
+  }
+  const scrollerRect = scroller.getBoundingClientRect();
+  const rowRect = row.getBoundingClientRect();
+  const headerBottom =
+    scroller.querySelector("thead")?.getBoundingClientRect().bottom
+    ?? scrollerRect.top;
+  const topLimit = headerBottom + 3;
+  const bottomLimit = scrollerRect.bottom - 3;
+
+  if (rowRect.top < topLimit) {
+    scroller.scrollTop -= topLimit - rowRect.top;
+  } else if (rowRect.bottom > bottomLimit) {
+    scroller.scrollTop += rowRect.bottom - bottomLimit;
+  }
+}
+
+function scrollSelectedRowIntoView(side) {
+  void nextTick(() => {
+    const paneSelector =
+      side === "right" ? ".candidate-pane" : ".mapping-pane";
+    const row =
+      document.querySelector(`${paneSelector} .frame-row.is-active`)
+      || document.querySelector(
+        side === "right"
+          ? `${paneSelector} .candidate-sheet tbody tr.is-active`
+          : `${paneSelector} .pair-row.is-active`
+      );
+    if (!row) {
+      return;
+    }
+    const scroller = row.closest(
+      side === "right" ? ".candidate-table-wrap" : ".sheet-wrap"
+    );
+    if (scroller) {
+      revealRowInScroller(row, scroller);
+    } else {
+      row.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  });
+}
+
+function alignSelectedRows() {
+  void nextTick(() => {
+    requestAnimationFrame(() => {
+      const leftRow =
+        document.querySelector(".mapping-pane .frame-row.is-active")
+        || document.querySelector(".mapping-pane .pair-row.is-active");
+      const rightRow =
+        document.querySelector(".candidate-pane .frame-row.is-active")
+        || document.querySelector(
+          ".candidate-pane .candidate-sheet tbody tr.is-active"
+        );
+      if (!leftRow) {
+        return;
+      }
+      const leftScroller = leftRow.closest(".sheet-wrap");
+      const rightScroller = rightRow?.closest(".candidate-table-wrap") || null;
+      if (!leftScroller || !rightRow || !rightScroller) {
+        if (leftScroller) {
+          revealRowInScroller(leftRow, leftScroller);
+        } else {
+          leftRow.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
+        if (!rightRow) {
+          return;
+        }
+        rightRow.scrollIntoView({ block: "nearest", inline: "nearest" });
+        return;
+      }
+
+      revealRowInScroller(leftRow, leftScroller);
+      revealRowInScroller(rightRow, rightScroller);
+      const leftTop =
+        leftRow.getBoundingClientRect().top
+        - leftScroller.getBoundingClientRect().top;
+      const rightTop =
+        rightRow.getBoundingClientRect().top
+        - rightScroller.getBoundingClientRect().top;
+      const maximum = Math.max(
+        0,
+        rightScroller.scrollHeight - rightScroller.clientHeight
+      );
+      rightScroller.scrollTop = Math.min(
+        maximum,
+        Math.max(0, rightScroller.scrollTop + rightTop - leftTop)
+      );
+    });
+  });
+}
+
+function selectCandidate(rightId) {
+  selectedCandidateId.value = rightId;
+  selectedSide.value = "right";
+  const pair =
+    pairForRightFrame(rightId, selectedRightFrame.value)
+    || firstPairForRight(rightId);
+  if (pair) {
+    selectedLeftId.value = pair.leftId;
+    selectedLeftFrame.value = pair.leftFrameIndex;
+    selectedRightFrame.value = pair.rightFrameIndex;
+    alignSelectedRows();
+    return;
+  }
+  selectedRightFrame.value = 0;
+  scrollSelectedRowIntoView("right");
+}
+
+function selectFrame({ side, frame }) {
+  selectedSide.value = side === "right" ? "right" : "left";
+  if (selectedSide.value === "right") {
+    selectedRightFrame.value = Number(frame);
+    const pair = pairForRightFrame(
+      selectedCandidateId.value,
+      selectedRightFrame.value
+    );
+    if (pair) {
+      selectedLeftId.value = pair.leftId;
+      selectedLeftFrame.value = pair.leftFrameIndex;
+      alignSelectedRows();
+    } else {
+      scrollSelectedRowIntoView("right");
+    }
+  } else {
+    selectedLeftFrame.value = Number(frame);
+    const pair = pairForLeftFrame(
+      selectedLeftId.value,
+      selectedLeftFrame.value
+    );
+    if (pair) {
+      selectedCandidateId.value = pair.rightId;
+      selectedRightFrame.value = pair.rightFrameIndex;
+      alignSelectedRows();
+    } else {
+      scrollSelectedRowIntoView("left");
+    }
+  }
+}
+
+function setLeftFilter(nextFilter) {
+  filter.value = nextFilter;
+  if (selectedLeft.value) {
+    selectLeft(selectedLeft.value.id);
+  }
+}
+
+function availablePaneWidth() {
+  if (!workspace.value) {
+    return 0;
+  }
+  const style = getComputedStyle(workspace.value);
+  const padding = Number.parseFloat(style.paddingLeft)
+    + Number.parseFloat(style.paddingRight);
+  return Math.max(
+    0,
+    workspace.value.clientWidth - padding - PANE_RESIZER_WIDTH * 2
+  );
+}
+
+function clamp(value, minimum, maximum) {
+  return Math.round(Math.min(maximum, Math.max(minimum, value)));
+}
+
+function fitPaneWidths() {
+  if (window.innerWidth <= 1120) {
+    return;
+  }
+  const available = availablePaneWidth();
+  if (!available) {
+    return;
+  }
+  const maxCombined = available - MIN_PREVIEW_PANE;
+  const middle = clamp(
+    middlePaneWidth.value,
+    MIN_MIDDLE_PANE,
+    Math.max(MIN_MIDDLE_PANE, maxCombined - MIN_LEFT_PANE)
+  );
+  const left = clamp(
+    leftPaneWidth.value,
+    MIN_LEFT_PANE,
+    Math.max(MIN_LEFT_PANE, maxCombined - middle)
+  );
+  leftPaneWidth.value = left;
+  middlePaneWidth.value = middle;
+}
+
+function savePaneWidths() {
+  try {
+    localStorage.setItem(PANE_STORAGE_KEY, JSON.stringify({
+      left: leftPaneWidth.value,
+      middle: middlePaneWidth.value,
+    }));
+  } catch {
+    // Resizing remains functional when browser storage is unavailable.
+  }
+}
+
+function loadPaneWidths() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PANE_STORAGE_KEY));
+    if (Number.isFinite(saved?.left)) {
+      leftPaneWidth.value = saved.left;
+    }
+    if (Number.isFinite(saved?.middle)) {
+      middlePaneWidth.value = saved.middle;
+    }
+  } catch {
+    // Ignore invalid persisted layout values.
+  }
+  fitPaneWidths();
+}
+
+function resetPaneWidths() {
+  leftPaneWidth.value = DEFAULT_LEFT_PANE;
+  middlePaneWidth.value = DEFAULT_MIDDLE_PANE;
+  fitPaneWidths();
+  savePaneWidths();
+}
+
+function movePaneResize(event) {
+  if (!paneResize) {
+    return;
+  }
+  const delta = event.clientX - paneResize.startX;
+  if (paneResize.side === "left") {
+    const maximum = Math.max(
+      MIN_LEFT_PANE,
+      paneResize.available
+        - middlePaneWidth.value
+        - MIN_PREVIEW_PANE
+    );
+    leftPaneWidth.value = clamp(
+      paneResize.left + delta,
+      MIN_LEFT_PANE,
+      maximum
+    );
+  } else {
+    const maximum = Math.max(
+      MIN_MIDDLE_PANE,
+      paneResize.available
+        - leftPaneWidth.value
+        - MIN_PREVIEW_PANE
+    );
+    middlePaneWidth.value = clamp(
+      paneResize.middle + delta,
+      MIN_MIDDLE_PANE,
+      maximum
+    );
+  }
+}
+
+function stopPaneResize() {
+  if (!paneResize) {
+    return;
+  }
+  paneResize = null;
+  resizingPane.value = null;
+  document.body.classList.remove("is-resizing-panes");
+  window.removeEventListener("pointermove", movePaneResize);
+  window.removeEventListener("pointerup", stopPaneResize);
+  window.removeEventListener("pointercancel", stopPaneResize);
+  savePaneWidths();
+}
+
+function startPaneResize(side, event) {
+  event.preventDefault();
+  stopPaneResize();
+  paneResize = {
+    side,
+    startX: event.clientX,
+    left: leftPaneWidth.value,
+    middle: middlePaneWidth.value,
+    available: availablePaneWidth(),
+  };
+  resizingPane.value = side;
+  document.body.classList.add("is-resizing-panes");
+  window.addEventListener("pointermove", movePaneResize);
+  window.addEventListener("pointerup", stopPaneResize);
+  window.addEventListener("pointercancel", stopPaneResize);
+}
+
+function addMapping() {
+  const unpaired = leftItems.value.find((item) => {
+    return pairsForLeft(item.id).length < frameCountFor(item);
+  });
+  const target = unpaired || leftItems.value[0];
+  if (target) {
+    selectLeft(target.id);
+  }
+}
+
+function addCandidate() {
+  const candidate = selectedLeft.value?.candidates?.[0];
+  if (candidate) {
+    selectCandidate(candidate.id);
+  }
+}
+
+async function autoMap() {
+  setSaveStatus("saving", "自动映射中");
+  try {
+    applyData(await request("api/auto-map", { method: "POST" }));
+    await savePairs(true);
+    showToast("自动映射已生成并保存");
+  } catch (error) {
+    setSaveStatus("error", "自动映射失败");
+    showToast(error.message, true);
+  }
+}
+
+function pairPayload() {
+  const payload = [];
+  for (const pair of pairs.value.values()) {
+    const left = leftItems.value.find((item) => item.id === pair.leftId);
+    const right = rightById.value.get(pair.rightId);
+    if (left && right) {
+      const leftReference = frameReference(left, pair.leftFrameIndex);
+      const rightReference = frameReference(right, pair.rightFrameIndex);
+      payload.push({
+        left: left.name,
+        leftFrameIndex: pair.leftFrameIndex,
+        leftGroup: leftReference.group,
+        leftFrame: leftReference.frame,
+        right: right.name,
+        rightFrameIndex: pair.rightFrameIndex,
+        rightGroup: rightReference.group,
+        rightFrame: rightReference.frame,
+        score: pair.score,
+        locked: false,
+        cutoutMode: pair.cutoutMode || "none",
+      });
+    }
+  }
+  return payload;
+}
+
+async function savePairs(silent = true) {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  if (!leftItems.value.length) {
+    return;
+  }
+  setSaveStatus("saving", "保存中");
+  try {
+    const payload = await request("api/pairs", {
+      method: "POST",
+      body: JSON.stringify({ pairs: pairPayload() }),
+    });
+    pairingsPath.value = payload.path || pairingsPath.value;
+    setSaveStatus("saved", "已自动保存");
+    if (!silent) {
+      showToast(`已保存 ${payload.count} 组配对`);
+    }
+  } catch (error) {
+    setSaveStatus("error", "保存失败");
+    showToast(error.message, true);
+  }
+}
+
+function markDirty() {
+  setSaveStatus("saving", "待保存");
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    void savePairs(true);
+  }, SAVE_DELAY);
+}
+
+function applyGuiSelection(selection) {
+  if (selection) {
+    guiSelection.value = selection;
+  }
+}
+
+async function refreshGuiSelection() {
+  try {
+    const selection = await request("api/gui-selection");
+    const changed = selection.revision !== lastGuiRevision;
+    lastGuiRevision = selection.revision;
+    applyGuiSelection(selection);
+    if (changed) {
+      await loadData();
+      await refreshScanStatus();
+    }
+  } catch {
+    // The service can still be starting while the page initializes.
+  }
+}
+
+async function refreshScanStatus() {
+  try {
+    const status = await request("api/status");
+    if (status.scanning) {
+      scanning.value = true;
+      setSaveStatus("", "正在扫描");
+      void pollScan();
+    } else if (status.error) {
+      scanning.value = false;
+      setSaveStatus("error", "扫描失败");
+    }
+  } catch {
+    // Status polling is best-effort while the editor starts.
+  }
+}
+
+async function pollScan() {
+  clearTimeout(scanTimer);
+  try {
+    const status = await request("api/status");
+    if (status.scanning) {
+      scanTimer = setTimeout(() => void pollScan(), 320);
+      return;
+    }
+    scanning.value = false;
+    if (status.error) {
+      setSaveStatus("error", "扫描失败");
+      showToast(status.error, true);
+      return;
+    }
+    await loadData();
+    showToast("扫描和自动配对完成");
+  } catch (error) {
+    scanning.value = false;
+    setSaveStatus("error", "扫描失败");
+    showToast(error.message, true);
+  }
+}
+
+function applyData(data) {
+  leftItems.value = data.leftItems || [];
+  rightItems.value = data.rightItems || [];
+  pairingsPath.value = data.pairingsPath || "";
+  applyGuiSelection(data.guiSelection);
+  const next = new Map();
+  for (const pair of data.pairs || []) {
+    const leftId = Number(pair.leftId);
+    const leftFrameIndex = Number(pair.leftFrameIndex || 0);
+    const rightId = Number(pair.rightId);
+    const rightFrameIndex = Number(pair.rightFrameIndex || 0);
+    next.set(framePairKey(leftId, leftFrameIndex), {
+      leftId,
+      leftFrameIndex,
+      rightId,
+      rightFrameIndex,
+      score: Number(pair.score || 0),
+      locked: false,
+      cutoutMode: pair.cutoutMode || "none",
+    });
+  }
+  pairs.value = next;
+  selectedLeftId.value = leftItems.value[0]?.id ?? null;
+  selectedLeftFrame.value = 0;
+  selectedCandidateId.value = currentPair.value?.rightId
+    ?? leftItems.value[0]?.candidates?.[0]?.id
+    ?? null;
+  selectedRightFrame.value = currentPair.value?.rightFrameIndex ?? 0;
+  if (data.scanning) {
+    scanning.value = true;
+    setSaveStatus("", "正在扫描");
+    scanTimer = setTimeout(() => void pollScan(), 320);
+  } else if (data.error) {
+    setSaveStatus("error", "扫描失败");
+  } else if (leftItems.value.length) {
+    setSaveStatus("saved", "已载入");
+  }
+}
+
+async function loadData() {
+  try {
+    applyData(await request("api/data"));
+  } catch (error) {
+    showToast(error.message, true);
+    setSaveStatus("error", "载入失败");
+  }
+}
+
+async function openConfigEditor() {
+  configEditorError.value = "";
+  try {
+    const payload = await request("api/config");
+    configEditorText.value = payload.text || "";
+    configEditorPath.value = payload.path || "";
+    configEditorOpen.value = true;
+  } catch (error) {
+    showToast(error.message, true);
+  }
+}
+
+async function saveConfigEditor() {
+  configEditorSaving.value = true;
+  configEditorError.value = "";
+  try {
+    const payload = await request("api/config", {
+      method: "POST",
+      body: JSON.stringify({ text: configEditorText.value }),
+    });
+    applyData(payload.data);
+    configEditorOpen.value = false;
+    showToast("映射 JSON 已保存并应用");
+  } catch (error) {
+    configEditorError.value = error.message;
+  } finally {
+    configEditorSaving.value = false;
+  }
+}
+
+onMounted(() => {
+  void loadData().then(() => refreshGuiSelection());
+  loadPaneWidths();
+  window.addEventListener("resize", fitPaneWidths);
+  guiSelectionTimer = setInterval(() => {
+    void refreshGuiSelection();
+  }, 700);
+  window.addEventListener("keydown", onKeyDown);
+});
+
+onBeforeUnmount(() => {
+  clearTimeout(saveTimer);
+  clearTimeout(scanTimer);
+  clearTimeout(toastTimer);
+  clearInterval(guiSelectionTimer);
+  stopPaneResize();
+  window.removeEventListener("resize", fitPaneWidths);
+  window.removeEventListener("keydown", onKeyDown);
+});
+
+function onKeyDown(event) {
+  if (
+    event.target instanceof HTMLInputElement
+    || event.target instanceof HTMLTextAreaElement
+  ) {
+    return;
+  }
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") {
+    return;
+  }
+  event.preventDefault();
+  const sourceItem =
+    selectedSide.value === "right" ? previewRight.value : selectedLeft.value;
+  const frameCount = frameCountFor(sourceItem);
+  if (!sourceItem) {
+    return;
+  }
+  const delta = event.key === "ArrowDown" ? 1 : -1;
+  const currentFrame =
+    selectedSide.value === "right"
+      ? selectedRightFrame.value
+      : selectedLeftFrame.value;
+  selectFrame({
+    side: selectedSide.value,
+    frame: (currentFrame + delta + frameCount) % frameCount,
+  });
+}
+
+</script>
+
+<template>
+  <main ref="workspace" class="workspace" :style="workspaceStyle">
+    <PairingTable
+      :items="filteredLeftItems"
+      :all-count="leftItems.length"
+      :right-by-id="rightById"
+      :pairs="pairs"
+      :selected-id="selectedLeftId"
+      :filter="filter"
+      :search="search"
+      :low-confidence="LOW_CONFIDENCE"
+      :cache-key="guiSelection.revision || 0"
+      :selected-frame="selectedLeftFrame"
+      :save-status="saveStatus"
+      :pairings-path="pairingsPath"
+      @select="selectLeft"
+      @update:filter="setLeftFilter"
+      @update:search="search = $event"
+      @add="addMapping"
+      @edit-config="openConfigEditor"
+      @clear="clearPair($event.leftId, $event.leftFrame)"
+      @select-frame="selectFrame"
+    />
+
+    <div
+      class="pane-resizer"
+      :class="{ 'is-active': resizingPane === 'left' }"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="调整映射列和待选列宽度"
+      title="拖动调整宽度，双击恢复默认"
+      @pointerdown="startPaneResize('left', $event)"
+      @dblclick="resetPaneWidths"
+    />
+
+    <CandidatePanel
+      :left-item="selectedLeft"
+      :right-by-id="rightById"
+      :pairs="pairs"
+      :selected-candidate-id="selectedCandidateId"
+      :low-confidence="LOW_CONFIDENCE"
+      :cache-key="guiSelection.revision || 0"
+      :selected-frame="selectedRightFrame"
+      @select-candidate="selectCandidate"
+      @bind="assignPair(
+        selectedLeftId,
+        selectedLeftFrame,
+        $event,
+        selectedRightFrame
+      )"
+      @add="addCandidate"
+      @auto-map="autoMap"
+      @select-frame="selectFrame"
+    />
+
+    <div
+      class="pane-resizer"
+      :class="{ 'is-active': resizingPane === 'middle' }"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="调整待选列和对比列宽度"
+      title="拖动调整宽度，双击恢复默认"
+      @pointerdown="startPaneResize('middle', $event)"
+      @dblclick="resetPaneWidths"
+    />
+
+    <aside class="pane preview-pane" aria-label="固定对比预览">
+      <ComparisonPreview
+        ref="comparisonPreview"
+        :left-item="selectedLeft"
+        :right-item="previewRight"
+        :pair="currentPair"
+        :left-frame="selectedLeftFrame"
+        :right-frame="selectedRightFrame"
+        :gui-target="guiSelection.target"
+        :gui-source="guiSelection.source"
+        :gui-revision="guiSelection.revision || 0"
+        :cache-key="guiSelection.revision || 0"
+        @cutout-mode="setCutoutMode"
+      />
+    </aside>
+  </main>
+
+  <div
+    class="toast"
+    :class="{
+      'is-visible': toast.visible,
+      'is-error': toast.error,
+    }"
+    role="status"
+    aria-live="polite"
+  >
+    {{ toast.message }}
+  </div>
+
+  <div
+    v-if="configEditorOpen"
+    class="config-editor-backdrop"
+    @click.self="configEditorOpen = false"
+  >
+    <section
+      class="config-editor"
+      role="dialog"
+      aria-modal="true"
+      aria-label="映射配置 JSON"
+    >
+      <header class="config-editor-heading">
+        <div>
+          <strong>映射配置 JSON</strong>
+          <span :title="configEditorPath">{{ configEditorPath }}</span>
+        </div>
+        <button
+          class="icon-button"
+          type="button"
+          title="关闭"
+          @click="configEditorOpen = false"
+        >
+          <X />
+        </button>
+      </header>
+      <textarea
+        v-model="configEditorText"
+        class="config-editor-text"
+        spellcheck="false"
+      />
+      <footer class="config-editor-footer">
+        <span v-if="configEditorError" class="config-editor-error">
+          {{ configEditorError }}
+        </span>
+        <button
+          class="button button-secondary compact-button"
+          type="button"
+          @click="configEditorOpen = false"
+        >
+          取消
+        </button>
+        <button
+          class="button button-primary compact-button"
+          type="button"
+          :disabled="configEditorSaving"
+          @click="saveConfigEditor"
+        >
+          <Save />
+          {{ configEditorSaving ? "保存中" : "保存并应用" }}
+        </button>
+      </footer>
+    </section>
+  </div>
+</template>

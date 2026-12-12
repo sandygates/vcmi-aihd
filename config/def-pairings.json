@@ -1,0 +1,2903 @@
+{
+    "guiSelection": {
+        "ok": true,
+        "revision": 1,
+        "source": {
+            "animation": true,
+            "frames": [
+                {
+                    "frame": 0,
+                    "group": 0
+                },
+                {
+                    "frame": 1,
+                    "group": 0
+                },
+                {
+                    "frame": 2,
+                    "group": 0
+                },
+                {
+                    "frame": 3,
+                    "group": 0
+                },
+                {
+                    "frame": 4,
+                    "group": 0
+                },
+                {
+                    "frame": 5,
+                    "group": 0
+                },
+                {
+                    "frame": 6,
+                    "group": 0
+                },
+                {
+                    "frame": 7,
+                    "group": 0
+                },
+                {
+                    "frame": 8,
+                    "group": 0
+                },
+                {
+                    "frame": 9,
+                    "group": 0
+                },
+                {
+                    "frame": 10,
+                    "group": 0
+                },
+                {
+                    "frame": 11,
+                    "group": 0
+                },
+                {
+                    "frame": 12,
+                    "group": 0
+                },
+                {
+                    "frame": 13,
+                    "group": 0
+                },
+                {
+                    "frame": 14,
+                    "group": 0
+                },
+                {
+                    "frame": 15,
+                    "group": 0
+                },
+                {
+                    "frame": 16,
+                    "group": 0
+                },
+                {
+                    "frame": 17,
+                    "group": 0
+                },
+                {
+                    "frame": 18,
+                    "group": 0
+                },
+                {
+                    "frame": 19,
+                    "group": 0
+                },
+                {
+                    "frame": 20,
+                    "group": 0
+                },
+                {
+                    "frame": 21,
+                    "group": 0
+                },
+                {
+                    "frame": 22,
+                    "group": 0
+                },
+                {
+                    "frame": 23,
+                    "group": 0
+                },
+                {
+                    "frame": 24,
+                    "group": 0
+                },
+                {
+                    "frame": 25,
+                    "group": 0
+                },
+                {
+                    "frame": 26,
+                    "group": 0
+                },
+                {
+                    "frame": 27,
+                    "group": 0
+                },
+                {
+                    "frame": 28,
+                    "group": 0
+                },
+                {
+                    "frame": 29,
+                    "group": 0
+                },
+                {
+                    "frame": 30,
+                    "group": 0
+                },
+                {
+                    "frame": 31,
+                    "group": 0
+                },
+                {
+                    "frame": 32,
+                    "group": 0
+                },
+                {
+                    "frame": 33,
+                    "group": 0
+                },
+                {
+                    "frame": 34,
+                    "group": 0
+                },
+                {
+                    "frame": 35,
+                    "group": 0
+                },
+                {
+                    "frame": 36,
+                    "group": 0
+                },
+                {
+                    "frame": 37,
+                    "group": 0
+                },
+                {
+                    "frame": 38,
+                    "group": 0
+                },
+                {
+                    "frame": 39,
+                    "group": 0
+                },
+                {
+                    "frame": 40,
+                    "group": 0
+                },
+                {
+                    "frame": 41,
+                    "group": 0
+                },
+                {
+                    "frame": 42,
+                    "group": 0
+                },
+                {
+                    "frame": 43,
+                    "group": 0
+                },
+                {
+                    "frame": 44,
+                    "group": 0
+                },
+                {
+                    "frame": 45,
+                    "group": 0
+                },
+                {
+                    "frame": 46,
+                    "group": 0
+                },
+                {
+                    "frame": 47,
+                    "group": 0
+                },
+                {
+                    "frame": 48,
+                    "group": 0
+                },
+                {
+                    "frame": 49,
+                    "group": 0
+                },
+                {
+                    "frame": 50,
+                    "group": 0
+                },
+                {
+                    "frame": 51,
+                    "group": 0
+                },
+                {
+                    "frame": 52,
+                    "group": 0
+                },
+                {
+                    "frame": 53,
+                    "group": 0
+                },
+                {
+                    "frame": 54,
+                    "group": 0
+                },
+                {
+                    "frame": 55,
+                    "group": 0
+                },
+                {
+                    "frame": 56,
+                    "group": 0
+                },
+                {
+                    "frame": 57,
+                    "group": 0
+                },
+                {
+                    "frame": 58,
+                    "group": 0
+                },
+                {
+                    "frame": 59,
+                    "group": 0
+                },
+                {
+                    "frame": 60,
+                    "group": 0
+                },
+                {
+                    "frame": 61,
+                    "group": 0
+                },
+                {
+                    "frame": 62,
+                    "group": 0
+                },
+                {
+                    "frame": 63,
+                    "group": 0
+                },
+                {
+                    "frame": 64,
+                    "group": 0
+                },
+                {
+                    "frame": 65,
+                    "group": 0
+                },
+                {
+                    "frame": 66,
+                    "group": 0
+                },
+                {
+                    "frame": 67,
+                    "group": 0
+                },
+                {
+                    "frame": 68,
+                    "group": 0
+                },
+                {
+                    "frame": 69,
+                    "group": 0
+                },
+                {
+                    "frame": 70,
+                    "group": 0
+                },
+                {
+                    "frame": 71,
+                    "group": 0
+                },
+                {
+                    "frame": 72,
+                    "group": 0
+                },
+                {
+                    "frame": 73,
+                    "group": 0
+                },
+                {
+                    "frame": 74,
+                    "group": 0
+                },
+                {
+                    "frame": 75,
+                    "group": 0
+                },
+                {
+                    "frame": 76,
+                    "group": 0
+                },
+                {
+                    "frame": 77,
+                    "group": 0
+                },
+                {
+                    "frame": 78,
+                    "group": 0
+                },
+                {
+                    "frame": 79,
+                    "group": 0
+                },
+                {
+                    "frame": 80,
+                    "group": 0
+                },
+                {
+                    "frame": 81,
+                    "group": 0
+                },
+                {
+                    "frame": 82,
+                    "group": 0
+                },
+                {
+                    "frame": 83,
+                    "group": 0
+                },
+                {
+                    "frame": 84,
+                    "group": 0
+                },
+                {
+                    "frame": 85,
+                    "group": 0
+                },
+                {
+                    "frame": 86,
+                    "group": 0
+                },
+                {
+                    "frame": 87,
+                    "group": 0
+                },
+                {
+                    "frame": 88,
+                    "group": 0
+                },
+                {
+                    "frame": 89,
+                    "group": 0
+                },
+                {
+                    "frame": 90,
+                    "group": 0
+                },
+                {
+                    "frame": 91,
+                    "group": 0
+                },
+                {
+                    "frame": 92,
+                    "group": 0
+                },
+                {
+                    "frame": 93,
+                    "group": 0
+                },
+                {
+                    "frame": 94,
+                    "group": 0
+                },
+                {
+                    "frame": 95,
+                    "group": 0
+                },
+                {
+                    "frame": 96,
+                    "group": 0
+                },
+                {
+                    "frame": 97,
+                    "group": 0
+                },
+                {
+                    "frame": 98,
+                    "group": 0
+                },
+                {
+                    "frame": 99,
+                    "group": 0
+                },
+                {
+                    "frame": 100,
+                    "group": 0
+                },
+                {
+                    "frame": 101,
+                    "group": 0
+                },
+                {
+                    "frame": 102,
+                    "group": 0
+                },
+                {
+                    "frame": 103,
+                    "group": 0
+                },
+                {
+                    "frame": 104,
+                    "group": 0
+                },
+                {
+                    "frame": 105,
+                    "group": 0
+                },
+                {
+                    "frame": 106,
+                    "group": 0
+                },
+                {
+                    "frame": 107,
+                    "group": 0
+                },
+                {
+                    "frame": 108,
+                    "group": 0
+                },
+                {
+                    "frame": 109,
+                    "group": 0
+                },
+                {
+                    "frame": 110,
+                    "group": 0
+                },
+                {
+                    "frame": 111,
+                    "group": 0
+                },
+                {
+                    "frame": 112,
+                    "group": 0
+                },
+                {
+                    "frame": 113,
+                    "group": 0
+                },
+                {
+                    "frame": 114,
+                    "group": 0
+                },
+                {
+                    "frame": 115,
+                    "group": 0
+                },
+                {
+                    "frame": 116,
+                    "group": 0
+                },
+                {
+                    "frame": 117,
+                    "group": 0
+                },
+                {
+                    "frame": 118,
+                    "group": 0
+                },
+                {
+                    "frame": 119,
+                    "group": 0
+                },
+                {
+                    "frame": 120,
+                    "group": 0
+                },
+                {
+                    "frame": 121,
+                    "group": 0
+                },
+                {
+                    "frame": 122,
+                    "group": 0
+                },
+                {
+                    "frame": 123,
+                    "group": 0
+                },
+                {
+                    "frame": 124,
+                    "group": 0
+                },
+                {
+                    "frame": 125,
+                    "group": 0
+                },
+                {
+                    "frame": 126,
+                    "group": 0
+                },
+                {
+                    "frame": 127,
+                    "group": 0
+                },
+                {
+                    "frame": 128,
+                    "group": 0
+                },
+                {
+                    "frame": 129,
+                    "group": 0
+                },
+                {
+                    "frame": 130,
+                    "group": 0
+                },
+                {
+                    "frame": 131,
+                    "group": 0
+                },
+                {
+                    "frame": 132,
+                    "group": 0
+                },
+                {
+                    "frame": 133,
+                    "group": 0
+                },
+                {
+                    "frame": 134,
+                    "group": 0
+                },
+                {
+                    "frame": 135,
+                    "group": 0
+                },
+                {
+                    "frame": 136,
+                    "group": 0
+                },
+                {
+                    "frame": 137,
+                    "group": 0
+                },
+                {
+                    "frame": 138,
+                    "group": 0
+                },
+                {
+                    "frame": 139,
+                    "group": 0
+                },
+                {
+                    "frame": 140,
+                    "group": 0
+                },
+                {
+                    "frame": 141,
+                    "group": 0
+                },
+                {
+                    "frame": 142,
+                    "group": 0
+                },
+                {
+                    "frame": 143,
+                    "group": 0
+                },
+                {
+                    "frame": 144,
+                    "group": 0
+                },
+                {
+                    "frame": 145,
+                    "group": 0
+                },
+                {
+                    "frame": 146,
+                    "group": 0
+                },
+                {
+                    "frame": 147,
+                    "group": 0
+                },
+                {
+                    "frame": 148,
+                    "group": 0
+                },
+                {
+                    "frame": 149,
+                    "group": 0
+                },
+                {
+                    "frame": 150,
+                    "group": 0
+                }
+            ],
+            "height": 64,
+            "localPath": "",
+            "previewCount": 6,
+            "previewFrames": [
+                0,
+                30,
+                60,
+                90,
+                120,
+                150
+            ],
+            "resourceName": "SPRITES/TWCRPORT",
+            "set": true,
+            "sourceEntry": "TwCrPort.def",
+            "sourceFrameCount": 151,
+            "sourcePath": "Data\\H3sprite.lod",
+            "width": 58
+        },
+        "target": {
+            "animation": true,
+            "frames": [
+                {
+                    "frame": 0,
+                    "group": 0
+                },
+                {
+                    "frame": 1,
+                    "group": 0
+                },
+                {
+                    "frame": 2,
+                    "group": 0
+                },
+                {
+                    "frame": 3,
+                    "group": 0
+                },
+                {
+                    "frame": 4,
+                    "group": 0
+                },
+                {
+                    "frame": 5,
+                    "group": 0
+                },
+                {
+                    "frame": 6,
+                    "group": 0
+                },
+                {
+                    "frame": 7,
+                    "group": 0
+                },
+                {
+                    "frame": 8,
+                    "group": 0
+                },
+                {
+                    "frame": 9,
+                    "group": 0
+                },
+                {
+                    "frame": 10,
+                    "group": 0
+                },
+                {
+                    "frame": 11,
+                    "group": 0
+                },
+                {
+                    "frame": 12,
+                    "group": 0
+                },
+                {
+                    "frame": 13,
+                    "group": 0
+                },
+                {
+                    "frame": 14,
+                    "group": 0
+                },
+                {
+                    "frame": 15,
+                    "group": 0
+                },
+                {
+                    "frame": 16,
+                    "group": 0
+                },
+                {
+                    "frame": 17,
+                    "group": 0
+                },
+                {
+                    "frame": 18,
+                    "group": 0
+                },
+                {
+                    "frame": 19,
+                    "group": 0
+                },
+                {
+                    "frame": 20,
+                    "group": 0
+                },
+                {
+                    "frame": 21,
+                    "group": 0
+                },
+                {
+                    "frame": 22,
+                    "group": 0
+                },
+                {
+                    "frame": 23,
+                    "group": 0
+                },
+                {
+                    "frame": 24,
+                    "group": 0
+                },
+                {
+                    "frame": 25,
+                    "group": 0
+                },
+                {
+                    "frame": 26,
+                    "group": 0
+                },
+                {
+                    "frame": 27,
+                    "group": 0
+                },
+                {
+                    "frame": 28,
+                    "group": 0
+                },
+                {
+                    "frame": 29,
+                    "group": 0
+                },
+                {
+                    "frame": 30,
+                    "group": 0
+                },
+                {
+                    "frame": 31,
+                    "group": 0
+                },
+                {
+                    "frame": 32,
+                    "group": 0
+                },
+                {
+                    "frame": 33,
+                    "group": 0
+                },
+                {
+                    "frame": 34,
+                    "group": 0
+                },
+                {
+                    "frame": 35,
+                    "group": 0
+                },
+                {
+                    "frame": 36,
+                    "group": 0
+                },
+                {
+                    "frame": 37,
+                    "group": 0
+                },
+                {
+                    "frame": 38,
+                    "group": 0
+                },
+                {
+                    "frame": 39,
+                    "group": 0
+                },
+                {
+                    "frame": 40,
+                    "group": 0
+                },
+                {
+                    "frame": 41,
+                    "group": 0
+                },
+                {
+                    "frame": 42,
+                    "group": 0
+                },
+                {
+                    "frame": 43,
+                    "group": 0
+                },
+                {
+                    "frame": 44,
+                    "group": 0
+                },
+                {
+                    "frame": 45,
+                    "group": 0
+                },
+                {
+                    "frame": 46,
+                    "group": 0
+                },
+                {
+                    "frame": 47,
+                    "group": 0
+                },
+                {
+                    "frame": 48,
+                    "group": 0
+                },
+                {
+                    "frame": 49,
+                    "group": 0
+                },
+                {
+                    "frame": 50,
+                    "group": 0
+                },
+                {
+                    "frame": 51,
+                    "group": 0
+                },
+                {
+                    "frame": 52,
+                    "group": 0
+                },
+                {
+                    "frame": 53,
+                    "group": 0
+                },
+                {
+                    "frame": 54,
+                    "group": 0
+                },
+                {
+                    "frame": 55,
+                    "group": 0
+                },
+                {
+                    "frame": 56,
+                    "group": 0
+                },
+                {
+                    "frame": 57,
+                    "group": 0
+                },
+                {
+                    "frame": 58,
+                    "group": 0
+                },
+                {
+                    "frame": 59,
+                    "group": 0
+                },
+                {
+                    "frame": 60,
+                    "group": 0
+                },
+                {
+                    "frame": 61,
+                    "group": 0
+                },
+                {
+                    "frame": 62,
+                    "group": 0
+                },
+                {
+                    "frame": 63,
+                    "group": 0
+                },
+                {
+                    "frame": 64,
+                    "group": 0
+                },
+                {
+                    "frame": 65,
+                    "group": 0
+                },
+                {
+                    "frame": 66,
+                    "group": 0
+                },
+                {
+                    "frame": 67,
+                    "group": 0
+                },
+                {
+                    "frame": 68,
+                    "group": 0
+                },
+                {
+                    "frame": 69,
+                    "group": 0
+                },
+                {
+                    "frame": 70,
+                    "group": 0
+                },
+                {
+                    "frame": 71,
+                    "group": 0
+                },
+                {
+                    "frame": 72,
+                    "group": 0
+                },
+                {
+                    "frame": 73,
+                    "group": 0
+                },
+                {
+                    "frame": 74,
+                    "group": 0
+                },
+                {
+                    "frame": 75,
+                    "group": 0
+                },
+                {
+                    "frame": 76,
+                    "group": 0
+                },
+                {
+                    "frame": 77,
+                    "group": 0
+                },
+                {
+                    "frame": 78,
+                    "group": 0
+                },
+                {
+                    "frame": 79,
+                    "group": 0
+                },
+                {
+                    "frame": 80,
+                    "group": 0
+                },
+                {
+                    "frame": 81,
+                    "group": 0
+                },
+                {
+                    "frame": 82,
+                    "group": 0
+                },
+                {
+                    "frame": 83,
+                    "group": 0
+                },
+                {
+                    "frame": 84,
+                    "group": 0
+                },
+                {
+                    "frame": 85,
+                    "group": 0
+                },
+                {
+                    "frame": 86,
+                    "group": 0
+                },
+                {
+                    "frame": 87,
+                    "group": 0
+                },
+                {
+                    "frame": 88,
+                    "group": 0
+                },
+                {
+                    "frame": 89,
+                    "group": 0
+                },
+                {
+                    "frame": 90,
+                    "group": 0
+                },
+                {
+                    "frame": 91,
+                    "group": 0
+                },
+                {
+                    "frame": 92,
+                    "group": 0
+                },
+                {
+                    "frame": 93,
+                    "group": 0
+                },
+                {
+                    "frame": 94,
+                    "group": 0
+                },
+                {
+                    "frame": 95,
+                    "group": 0
+                },
+                {
+                    "frame": 96,
+                    "group": 0
+                },
+                {
+                    "frame": 97,
+                    "group": 0
+                },
+                {
+                    "frame": 98,
+                    "group": 0
+                },
+                {
+                    "frame": 99,
+                    "group": 0
+                },
+                {
+                    "frame": 100,
+                    "group": 0
+                },
+                {
+                    "frame": 101,
+                    "group": 0
+                },
+                {
+                    "frame": 102,
+                    "group": 0
+                },
+                {
+                    "frame": 103,
+                    "group": 0
+                },
+                {
+                    "frame": 104,
+                    "group": 0
+                },
+                {
+                    "frame": 105,
+                    "group": 0
+                },
+                {
+                    "frame": 106,
+                    "group": 0
+                },
+                {
+                    "frame": 107,
+                    "group": 0
+                },
+                {
+                    "frame": 108,
+                    "group": 0
+                },
+                {
+                    "frame": 109,
+                    "group": 0
+                },
+                {
+                    "frame": 110,
+                    "group": 0
+                },
+                {
+                    "frame": 111,
+                    "group": 0
+                },
+                {
+                    "frame": 112,
+                    "group": 0
+                },
+                {
+                    "frame": 113,
+                    "group": 0
+                },
+                {
+                    "frame": 114,
+                    "group": 0
+                },
+                {
+                    "frame": 115,
+                    "group": 0
+                },
+                {
+                    "frame": 116,
+                    "group": 0
+                },
+                {
+                    "frame": 117,
+                    "group": 0
+                },
+                {
+                    "frame": 118,
+                    "group": 0
+                },
+                {
+                    "frame": 119,
+                    "group": 0
+                },
+                {
+                    "frame": 120,
+                    "group": 0
+                },
+                {
+                    "frame": 121,
+                    "group": 0
+                },
+                {
+                    "frame": 122,
+                    "group": 0
+                },
+                {
+                    "frame": 123,
+                    "group": 0
+                },
+                {
+                    "frame": 124,
+                    "group": 0
+                },
+                {
+                    "frame": 125,
+                    "group": 0
+                },
+                {
+                    "frame": 126,
+                    "group": 0
+                },
+                {
+                    "frame": 127,
+                    "group": 0
+                },
+                {
+                    "frame": 128,
+                    "group": 0
+                },
+                {
+                    "frame": 129,
+                    "group": 0
+                },
+                {
+                    "frame": 130,
+                    "group": 0
+                },
+                {
+                    "frame": 131,
+                    "group": 0
+                },
+                {
+                    "frame": 132,
+                    "group": 0
+                },
+                {
+                    "frame": 133,
+                    "group": 0
+                },
+                {
+                    "frame": 134,
+                    "group": 0
+                },
+                {
+                    "frame": 135,
+                    "group": 0
+                },
+                {
+                    "frame": 136,
+                    "group": 0
+                },
+                {
+                    "frame": 137,
+                    "group": 0
+                },
+                {
+                    "frame": 138,
+                    "group": 0
+                },
+                {
+                    "frame": 139,
+                    "group": 0
+                },
+                {
+                    "frame": 140,
+                    "group": 0
+                },
+                {
+                    "frame": 141,
+                    "group": 0
+                },
+                {
+                    "frame": 142,
+                    "group": 0
+                },
+                {
+                    "frame": 143,
+                    "group": 0
+                },
+                {
+                    "frame": 144,
+                    "group": 0
+                },
+                {
+                    "frame": 145,
+                    "group": 0
+                },
+                {
+                    "frame": 146,
+                    "group": 0
+                },
+                {
+                    "frame": 147,
+                    "group": 0
+                },
+                {
+                    "frame": 148,
+                    "group": 0
+                },
+                {
+                    "frame": 149,
+                    "group": 0
+                },
+                {
+                    "frame": 150,
+                    "group": 0
+                }
+            ],
+            "height": 32,
+            "localPath": "",
+            "previewCount": 6,
+            "previewFrames": [
+                0,
+                30,
+                60,
+                90,
+                120,
+                150
+            ],
+            "resourceName": "SPRITES/CPRSMALL",
+            "set": true,
+            "sourceEntry": "CPRSMALL.def",
+            "sourceFrameCount": 151,
+            "sourcePath": "Data\\H3sprite.lod",
+            "width": 32
+        }
+    },
+    "leftDirectory": "",
+    "pairs": [
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 2,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 2,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 3,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 3,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 4,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 4,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 5,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 5,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 6,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 6,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 7,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 7,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 8,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 8,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 9,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 9,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 10,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 10,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 11,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 11,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 12,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 12,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 13,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 13,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 14,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 14,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 15,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 15,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 16,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 16,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 17,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 17,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 18,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 18,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 19,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 19,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 20,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 20,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 21,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 21,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 22,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 22,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 23,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 23,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 24,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 24,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 25,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 25,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 26,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 26,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 27,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 27,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 28,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 28,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 29,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 29,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 30,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 30,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 31,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 31,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 32,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 32,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 33,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 33,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 34,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 34,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 35,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 35,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 36,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 36,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 37,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 37,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 38,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 38,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 39,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 39,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 40,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 40,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 41,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 41,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 42,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 42,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 43,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 43,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 44,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 44,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 45,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 45,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 46,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 46,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 47,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 47,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 48,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 48,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 49,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 49,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 50,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 50,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 51,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 51,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 52,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 52,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 53,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 53,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 54,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 54,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 55,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 55,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 56,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 56,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 57,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 57,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 58,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 58,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 59,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 59,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 60,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 60,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 61,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 61,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 62,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 62,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 63,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 63,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 64,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 64,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 65,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 65,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 66,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 66,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 67,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 67,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 68,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 68,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 69,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 69,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 70,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 70,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 71,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 71,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 72,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 72,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 73,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 73,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 74,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 74,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 75,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 75,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 76,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 76,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 77,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 77,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 78,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 78,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 79,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 79,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 80,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 80,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 81,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 81,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 82,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 82,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 83,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 83,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 84,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 84,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 85,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 85,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 86,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 86,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 87,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 87,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 88,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 88,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 89,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 89,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 90,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 90,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 91,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 91,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 92,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 92,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 93,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 93,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 94,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 94,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 95,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 95,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 96,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 96,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 97,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 97,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 98,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 98,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 99,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 99,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 100,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 100,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 101,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 101,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 102,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 102,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 103,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 103,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 104,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 104,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 105,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 105,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 106,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 106,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 107,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 107,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 108,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 108,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 109,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 109,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 110,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 110,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 111,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 111,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 112,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 112,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 113,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 113,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 114,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 114,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 115,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 115,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 116,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 116,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 117,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 117,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 118,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 118,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 119,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 119,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 120,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 120,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 121,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 121,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 122,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 122,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 123,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 123,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 124,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 124,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 125,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 125,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 126,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 126,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 127,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 127,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 128,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 128,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 129,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 129,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 130,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 130,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 131,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 131,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 132,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 132,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "none",
+            "left": "CPRSMALL.def",
+            "leftFrame": 133,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 133,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 134,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 134,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 135,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 135,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 136,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 136,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 137,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 137,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 138,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 138,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 139,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 139,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 140,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 140,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 141,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 141,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 142,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 142,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 143,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 143,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 144,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 144,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 145,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 145,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 146,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 146,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 147,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 147,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 148,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 148,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 149,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 149,
+            "rightGroup": 0,
+            "score": 100
+        },
+        {
+            "cutoutMode": "manual",
+            "left": "CPRSMALL.def",
+            "leftFrame": 150,
+            "leftGroup": 0,
+            "locked": false,
+            "right": "TwCrPort.def",
+            "rightFrame": 150,
+            "rightGroup": 0,
+            "score": 100
+        }
+    ],
+    "rightDirectory": "",
+    "savedAt": "2026-12-12T03:15:44.080Z",
+    "version": 2
+}

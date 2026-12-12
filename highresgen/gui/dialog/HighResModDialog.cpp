@@ -38,7 +38,6 @@
 #include <QDropEvent>
 #include <QEventLoop>
 #include <QFile>
-#include <QFileDialog>
 #include <QFileInfo>
 #include <QFontMetrics>
 #include <QGuiApplication>
@@ -598,7 +597,10 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	{
 		openMappingSelection();
 	});
-	connect(defPairingButton, &QPushButton::clicked, this, &HighResModDialog::openDefPairingEditor);
+	connect(defPairingButton, &QPushButton::clicked, this, [this]()
+	{
+		openDefPairingEditor();
+	});
 	connect(selectRecommendedTreeButton, &QPushButton::clicked, this, &HighResModDialog::selectRecommendedTreeResources);
 	connect(searchEdit, &QLineEdit::textChanged, this, &HighResModDialog::resourceSearchTextChanged);
 	connect(searchTimer, &QTimer::timeout, this, &HighResModDialog::applyResourceSearch);
@@ -670,6 +672,12 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 			resourceTable->setCurrentCell(index.row(), 2, QItemSelectionModel::NoUpdate);
 			QMenu menu(this);
 			QAction * mappingAction = menu.addAction(tr("Mapping generation"));
+			QAction * defTargetAction = menu.addAction(
+				tr("Open DEF pairing as target")
+			);
+			QAction * defSourceAction = menu.addAction(
+				tr("Set as DEF pairing source")
+			);
 			QAction * generateAction = menu.addAction(tr("Generate HD images"));
 			QAction * openGeneratedAction = menu.addAction(tr("Open directory"));
 			QAction * deleteAction = menu.addAction(tr("Delete HD images"));
@@ -690,6 +698,12 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 			mappingAction->setEnabled(
 				index.row() >= 0
 				&& index.row() < resourceModel->listedResources.size()
+			);
+			defTargetAction->setEnabled(mappingAction->isEnabled());
+			defSourceAction->setEnabled(
+				mappingAction->isEnabled()
+				&& defPairingServer != nullptr
+				&& defPairingServer->isStarted()
 			);
 			deleteAction->setEnabled(anyGenerated);
 			QString generatedDirectory;
@@ -715,10 +729,42 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 			menu.addSeparator();
 			QAction * copyAction = menu.addAction(tr("Copy path"));
 			QAction * selected = menu.exec(resourceTable->viewport()->mapToGlobal(position));
+			const ResourcePath selectedResource =
+				index.row() >= 0
+					&& index.row() < resourceModel->listedResources.size()
+					? resourceModel->listedResources.at(index.row())
+					: ResourcePath();
+			QString sourcePath = resourceTable->item(index.row(), 2)
+				? resourceTable->item(index.row(), 2)->text()
+				: QString();
+			QString sourceEntry = resourceTable->item(index.row(), 3)
+				? resourceTable->item(index.row(), 3)->text()
+				: QString();
+			if(sourcePath == QStringLiteral("-"))
+				sourcePath.clear();
+			if(sourceEntry == QStringLiteral("-"))
+				sourceEntry.clear();
+
 			if(selected == mappingAction)
 			{
 				openMappingSelection(
 					resourceModel->listedResources.at(index.row())
+				);
+			}
+			else if(selected == defTargetAction)
+			{
+				openDefPairingEditor(
+					selectedResource,
+					sourcePath,
+					sourceEntry
+				);
+			}
+			else if(selected == defSourceAction)
+			{
+				setDefPairingSource(
+					selectedResource,
+					sourcePath,
+					sourceEntry
 				);
 			}
 			else if(selected == generateAction)
