@@ -18,58 +18,13 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QRandomGenerator>
 #include <QSet>
-#include <QTcpSocket>
 
 namespace
 {
-constexpr int maxRequestBytes = 16 * 1024 * 1024;
-
-QString createAccessToken()
-{
-	const QString alphabet = QStringLiteral("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
-	for(;;)
-	{
-		QString token;
-		bool hasLetter = false;
-		bool hasDigit = false;
-		token.reserve(6);
-		for(int index = 0; index < 6; ++index)
-		{
-			const QChar character = alphabet.at(QRandomGenerator::system()->bounded(alphabet.size()));
-			token += character;
-			hasLetter = hasLetter || character.isLetter();
-			hasDigit = hasDigit || character.isDigit();
-		}
-		if(hasLetter && hasDigit)
-			return token;
-	}
-}
-
-QByteArray reasonPhrase(int status)
-{
-	switch(status)
-	{
-	case 200:
-		return "OK";
-	case 400:
-		return "Bad Request";
-	case 404:
-		return "Not Found";
-	case 413:
-		return "Payload Too Large";
-	case 500:
-		return "Internal Server Error";
-	default:
-		return "Error";
-	}
-}
-
 QByteArray pngBytes(const QImage & image)
 {
 	QBuffer buffer;
@@ -87,130 +42,50 @@ CutoutBoundaryEditorServer::CutoutBoundaryEditorServer(
 	: QObject(parent)
 	, extraSources(std::move(extraSources))
 	, modelDirectory(std::move(modelDirectory))
-	, accessToken(createAccessToken())
 {
-	server.setMaxPendingConnections(32);
-	connect(&server, &QTcpServer::newConnection, this, &CutoutBoundaryEditorServer::acceptConnection);
 }
 
 CutoutBoundaryEditorServer::~CutoutBoundaryEditorServer()
 {
-	server.close();
 }
 
-bool CutoutBoundaryEditorServer::start(QString & error)
+QVector<QString> CutoutBoundaryEditorServer::mountPoints() const
 {
-	if(server.isListening())
-		return true;
-	if(!server.listen(QHostAddress::LocalHost, 0))
-	{
-		error = server.errorString();
-		return false;
-	}
-	return true;
-}
-
-QUrl CutoutBoundaryEditorServer::url() const
-{
-	return QUrl(
-		QStringLiteral("http://127.0.0.1:%1/%2/")
-			.arg(server.serverPort())
-			.arg(accessToken)
-	);
-}
-
-void CutoutBoundaryEditorServer::acceptConnection()
-{
-	while(server.hasPendingConnections())
-	{
-		QTcpSocket * socket = server.nextPendingConnection();
-		pendingRequests.insert(socket, {});
-		connect(socket, &QTcpSocket::readyRead, this, [this, socket]() { readRequest(socket); });
-		connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
-	}
-}
-
-void CutoutBoundaryEditorServer::readRequest(QTcpSocket * socket)
-{
-	QByteArray & request = pendingRequests[socket];
-	request += socket->readAll();
-	if(request.size() > maxRequestBytes)
-	{
-		pendingRequests.remove(socket);
-		sendJson(socket, 413, {{"ok", false}, {"error", QStringLiteral("Request is too large.")}});
-		return;
-	}
-
-	const int headerEnd = request.indexOf("\r\n\r\n");
-	if(headerEnd < 0)
-		return;
-
-	const QList<QByteArray> headerLines = request.left(headerEnd).split('\n');
-	if(headerLines.empty())
-	{
-		pendingRequests.remove(socket);
-		sendJson(socket, 400, {{"ok", false}, {"error", QStringLiteral("Missing request line.")}});
-		return;
-	}
-
-	const QList<QByteArray> requestLine = headerLines.front().trimmed().split(' ');
-	if(requestLine.size() < 2)
-	{
-		pendingRequests.remove(socket);
-		sendJson(socket, 400, {{"ok", false}, {"error", QStringLiteral("Invalid request line.")}});
-		return;
-	}
-
-	int contentLength = 0;
-	for(int index = 1; index < headerLines.size(); ++index)
-	{
-		const QByteArray line = headerLines[index].trimmed();
-		const int separator = line.indexOf(':');
-		if(separator <= 0)
-			continue;
-		if(line.left(separator).trimmed().compare("Content-Length", Qt::CaseInsensitive) == 0)
-			contentLength = line.mid(separator + 1).trimmed().toInt();
-	}
-	if(contentLength < 0 || contentLength > maxRequestBytes)
-	{
-		pendingRequests.remove(socket);
-		sendJson(socket, 413, {{"ok", false}, {"error", QStringLiteral("Request is too large.")}});
-		return;
-	}
-
-	const int bodyOffset = headerEnd + 4;
-	if(request.size() < bodyOffset + contentLength)
-		return;
-
-	const QByteArray method = requestLine[0].trimmed().toUpper();
-	const QByteArray requestTarget = requestLine[1].trimmed();
-	const int queryStart = requestTarget.indexOf('?');
-	const QByteArray encodedPath = queryStart < 0 ? requestTarget : requestTarget.left(queryStart);
-	const QString path = QUrl::fromPercentEncoding(encodedPath);
-	const QByteArray body = request.mid(bodyOffset, contentLength);
-	pendingRequests.remove(socket);
-	handleRequest(socket, method, path, body);
+	return {QStringLiteral("cutout/boundary")};
 }
 
 void CutoutBoundaryEditorServer::handleRequest(
-	QTcpSocket * socket,
+	const QString &,
+	const QString & path,
 	const QByteArray & method,
-	const QString & requestPath,
-	const QByteArray & body
+	const QByteArray & body,
+	HighResWebResponse & response
 )
 {
-	QString path;
-	if(!localPathFromRequest(requestPath, path))
-	{
-		sendNotFound(socket);
-		return;
-	}
+	handleEditorRequest(method, path, body, response);
+}
 
+void CutoutBoundaryEditorServer::setExtraSources(
+	std::vector<HighResModGenerator::ForegroundCutoutSource> newSources
+)
+{
+	extraSources = std::move(newSources);
+	sources.clear();
+	sourcesLoaded = false;
+}
+
+void CutoutBoundaryEditorServer::handleEditorRequest(
+	const QByteArray & method,
+	const QString & path,
+	const QByteArray & body,
+	HighResWebResponse & response
+)
+{
 	if(method == "GET")
 	{
 		if(path == QStringLiteral("api/data"))
 		{
-			sendReviewData(socket);
+			sendReviewData(response);
 			return;
 		}
 		if(path.startsWith(QStringLiteral("api/source-image/")))
@@ -221,16 +96,16 @@ void CutoutBoundaryEditorServer::handleRequest(
 			const int sourceIndex = parts.value(0).toInt(&sourceValid);
 			const int frameIndex = parts.value(1).toInt(&frameValid);
 			if(sourceValid && frameValid)
-				sendSourceImage(socket, sourceIndex, frameIndex);
+				sendSourceImage(response, sourceIndex, frameIndex);
 			else
-				sendNotFound(socket);
+				setHighResWebNotFound(response);
 			return;
 		}
 
 		const QByteArray data = resourceData(path);
 		if(data.isEmpty())
 		{
-			sendNotFound(socket);
+			setHighResWebNotFound(response);
 			return;
 		}
 		const QByteArray contentType = path.endsWith(".js")
@@ -238,32 +113,32 @@ void CutoutBoundaryEditorServer::handleRequest(
 			: path.endsWith(".css")
 				? "text/css; charset=utf-8"
 				: "text/html; charset=utf-8";
-		sendBytes(socket, 200, data, contentType);
+		setHighResWebBytes(response, 200, data, contentType);
 		return;
 	}
 
 	if(method == "POST" && path == QStringLiteral("api/boundaries"))
 	{
-		saveBoundaries(socket, body);
+		saveBoundaries(response, body);
 		return;
 	}
 
-	sendNotFound(socket);
+	setHighResWebNotFound(response);
 }
 
-void CutoutBoundaryEditorServer::sendReviewData(QTcpSocket * socket)
+void CutoutBoundaryEditorServer::sendReviewData(HighResWebResponse & response)
 {
 	QString error;
 	if(!ensureSources(error))
 	{
-		sendJson(socket, 500, {{"ok", false}, {"error", error}});
+		setHighResWebJson(response, 500, {{"ok", false}, {"error", error}});
 		return;
 	}
 
 	HighResCutoutBoundary::BoundaryMap boundaries;
 	if(!HighResCutoutBoundary::load(boundaries, error))
 	{
-		sendJson(socket, 500, {{"ok", false}, {"error", error}});
+		setHighResWebJson(response, 500, {{"ok", false}, {"error", error}});
 		return;
 	}
 
@@ -296,8 +171,8 @@ void CutoutBoundaryEditorServer::sendReviewData(QTcpSocket * socket)
 		});
 	}
 
-	sendJson(
-		socket,
+	setHighResWebJson(
+		response,
 		200,
 		{
 			{"ok", true},
@@ -308,30 +183,34 @@ void CutoutBoundaryEditorServer::sendReviewData(QTcpSocket * socket)
 	);
 }
 
-void CutoutBoundaryEditorServer::sendSourceImage(QTcpSocket * socket, int sourceIndex, int frameIndex)
+void CutoutBoundaryEditorServer::sendSourceImage(
+	HighResWebResponse & response,
+	int sourceIndex,
+	int frameIndex
+)
 {
 	QString error;
 	if(!ensureSources(error))
 	{
-		sendJson(socket, 500, {{"ok", false}, {"error", error}});
+		setHighResWebJson(response, 500, {{"ok", false}, {"error", error}});
 		return;
 	}
 	if(sourceIndex < 0 || sourceIndex >= sources.size())
 	{
-		sendNotFound(socket);
+		setHighResWebNotFound(response);
 		return;
 	}
 
 	SourceData & source = sources[sourceIndex];
 	if(frameIndex < 0 || frameIndex >= source.frames.size())
 	{
-		sendNotFound(socket);
+		setHighResWebNotFound(response);
 		return;
 	}
 	if(!source.upscaledFrames[frameIndex].isNull())
 	{
 		const QByteArray image = pngBytes(source.upscaledFrames[frameIndex]);
-		sendBytes(socket, 200, image, "image/png");
+		setHighResWebBytes(response, 200, image, "image/png");
 		return;
 	}
 
@@ -351,19 +230,22 @@ void CutoutBoundaryEditorServer::sendSourceImage(QTcpSocket * socket, int source
 	const QByteArray image = pngBytes(upscaled);
 	if(image.isEmpty())
 	{
-		sendJson(socket, 500, {{"ok", false}, {"error", QStringLiteral("Failed to encode source image.")}});
+		setHighResWebJson(response, 500, {{"ok", false}, {"error", QStringLiteral("Failed to encode source image.")}});
 		return;
 	}
-	sendBytes(socket, 200, image, "image/png");
+	setHighResWebBytes(response, 200, image, "image/png");
 }
 
-void CutoutBoundaryEditorServer::saveBoundaries(QTcpSocket * socket, const QByteArray & body)
+void CutoutBoundaryEditorServer::saveBoundaries(
+	HighResWebResponse & response,
+	const QByteArray & body
+)
 {
 	QJsonParseError parseError;
 	const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
 	if(parseError.error != QJsonParseError::NoError || !document.isObject())
 	{
-		sendJson(socket, 400, {{"ok", false}, {"error", QStringLiteral("Invalid cutout boundary JSON.")}});
+		setHighResWebJson(response, 400, {{"ok", false}, {"error", QStringLiteral("Invalid cutout boundary JSON.")}});
 		return;
 	}
 
@@ -371,17 +253,17 @@ void CutoutBoundaryEditorServer::saveBoundaries(QTcpSocket * socket, const QByte
 	QString error;
 	if(!HighResCutoutBoundary::parse(document.object(), boundaries, error))
 	{
-		sendJson(socket, 400, {{"ok", false}, {"error", error}});
+		setHighResWebJson(response, 400, {{"ok", false}, {"error", error}});
 		return;
 	}
 	if(!HighResCutoutBoundary::save(boundaries, error))
 	{
-		sendJson(socket, 500, {{"ok", false}, {"error", error}});
+		setHighResWebJson(response, 500, {{"ok", false}, {"error", error}});
 		return;
 	}
 
-	sendJson(
-		socket,
+	setHighResWebJson(
+		response,
 		200,
 		{
 			{"ok", true},
@@ -446,36 +328,6 @@ bool CutoutBoundaryEditorServer::ensureUpscaler(QString & error)
 	return true;
 }
 
-void CutoutBoundaryEditorServer::sendJson(QTcpSocket * socket, int status, const QJsonObject & payload)
-{
-	sendBytes(socket, status, QJsonDocument(payload).toJson(QJsonDocument::Compact), "application/json; charset=utf-8");
-}
-
-void CutoutBoundaryEditorServer::sendBytes(
-	QTcpSocket * socket,
-	int status,
-	const QByteArray & data,
-	const QByteArray & contentType
-)
-{
-	if(!socket || socket->state() == QAbstractSocket::UnconnectedState)
-		return;
-	QByteArray response;
-	response += "HTTP/1.1 " + QByteArray::number(status) + ' ' + reasonPhrase(status) + "\r\n";
-	response += "Content-Type: " + contentType + "\r\n";
-	response += "Content-Length: " + QByteArray::number(data.size()) + "\r\n";
-	response += "Cache-Control: no-store\r\n";
-	response += "Connection: close\r\n\r\n";
-	response += data;
-	socket->write(response);
-	socket->disconnectFromHost();
-}
-
-void CutoutBoundaryEditorServer::sendNotFound(QTcpSocket * socket)
-{
-	sendJson(socket, 404, {{"ok", false}, {"error", QStringLiteral("Not found.")}});
-}
-
 QByteArray CutoutBoundaryEditorServer::resourceData(const QString & path) const
 {
 	const QString resourcePath = path.isEmpty()
@@ -485,13 +337,4 @@ QByteArray CutoutBoundaryEditorServer::resourceData(const QString & path) const
 	if(!file.open(QIODevice::ReadOnly))
 		return {};
 	return file.readAll();
-}
-
-bool CutoutBoundaryEditorServer::localPathFromRequest(const QString & requestPath, QString & path) const
-{
-	const QString prefix = QLatin1Char('/') + accessToken + QLatin1Char('/');
-	if(!requestPath.startsWith(prefix))
-		return false;
-	path = requestPath.mid(prefix.size());
-	return true;
 }

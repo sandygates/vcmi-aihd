@@ -17,7 +17,11 @@
 #include "HighResModDialog.h"
 
 #include "../../core/editors/animation-mapping/AnimationMappingEditorServer.h"
+#include "../../core/editors/cutout-boundary/CutoutBoundaryEditorServer.h"
 #include "../../core/editors/def-pairing/DefPairingEditorServer.h"
+#include "../../core/web/HighResContourEditorModule.h"
+#include "../../core/web/HighResStaticWebModule.h"
+#include "../../core/web/HighResWebServer.h"
 
 #include "../../../client/filters/xBRZ/xbrz.h"
 #include "../../../vcmiqt/convpathqstring.h"
@@ -702,8 +706,8 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 			defTargetAction->setEnabled(mappingAction->isEnabled());
 			defSourceAction->setEnabled(
 				mappingAction->isEnabled()
-				&& defPairingServer != nullptr
-				&& defPairingServer->isStarted()
+				&& webServer != nullptr
+				&& webServer->isStarted()
 			);
 			deleteAction->setEnabled(anyGenerated);
 			QString generatedDirectory;
@@ -1002,7 +1006,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 
 HighResModDialog::~HighResModDialog()
 {
-	delete cutoutBoundaryServer;
+	webServer.reset();
 	if(resourceDeletionThread != nullptr)
 		resourceDeletionThread->wait();
 	generationController->shutdown(

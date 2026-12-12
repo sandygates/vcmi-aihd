@@ -11,15 +11,15 @@
 #pragma once
 
 #include "../../../../lib/filesystem/ResourcePath.h"
+#include "../../web/HighResWebModule.h"
 
 #include <QByteArray>
 #include <QHash>
 #include <QImage>
 #include <QJsonObject>
+#include <QMutex>
 #include <QObject>
 #include <QPair>
-#include <QTcpServer>
-#include <QUrl>
 #include <QVector>
 
 #include <atomic>
@@ -27,9 +27,12 @@
 #include <optional>
 #include <thread>
 
-class QTcpSocket;
+namespace httplib
+{
+class Response;
+}
 
-class DefPairingEditorServer final : public QObject
+class DefPairingEditorServer final : public QObject, public HighResWebModule
 {
 	Q_OBJECT
 
@@ -37,9 +40,14 @@ public:
 	explicit DefPairingEditorServer(QObject * parent = nullptr);
 	~DefPairingEditorServer() override;
 
-	bool start(QString & error);
-	QUrl url() const;
-	bool isStarted() const;
+	QVector<QString> mountPoints() const override;
+	void handleRequest(
+		const QString & mountPoint,
+		const QString & path,
+		const QByteArray & method,
+		const QByteArray & body,
+		HighResWebResponse & response
+	) override;
 	void setTargetResource(
 		const ResourcePath & resource,
 		const QString & sourcePath,
@@ -112,17 +120,15 @@ private:
 		bool loaded = false;
 	};
 
-	void acceptConnection();
-	void readRequest(QTcpSocket * socket);
-	void handleRequest(
-		QTcpSocket * socket,
+	void handleEditorRequest(
+		httplib::Response & response,
 		const QByteArray & method,
 		const QString & path,
 		const QByteArray & body
 	);
-	void startScan(QTcpSocket * socket, const QByteArray & body);
-	void openManualCutout(QTcpSocket * socket, const QByteArray & body);
-	void autoMap(QTcpSocket * socket);
+	void startScan(httplib::Response & response, const QByteArray & body);
+	void openManualCutout(httplib::Response & response, const QByteArray & body);
+	void autoMap(httplib::Response & response);
 	bool beginScan(
 		const QString & leftDirectory,
 		const QString & rightDirectory,
@@ -130,37 +136,37 @@ private:
 	);
 	void startGuiDirectoryScan();
 	void finishScan(ScanResult result);
-	void savePairs(QTcpSocket * socket, const QByteArray & body);
-	void sendConfig(QTcpSocket * socket);
-	void saveConfig(QTcpSocket * socket, const QByteArray & body);
-	void sendPairingData(QTcpSocket * socket);
-	void sendGuiSelection(QTcpSocket * socket);
-	void sendStatus(QTcpSocket * socket);
+	void savePairs(httplib::Response & response, const QByteArray & body);
+	void sendConfig(httplib::Response & response);
+	void saveConfig(httplib::Response & response, const QByteArray & body);
+	void sendPairingData(httplib::Response & response);
+	void sendGuiSelection(httplib::Response & response);
+	void sendStatus(httplib::Response & response);
 	void sendPreview(
-		QTcpSocket * socket,
+		httplib::Response & response,
 		const QString & side,
 		int id,
 		int previewFrame
 	);
 	void sendGuiPreview(
-		QTcpSocket * socket,
+		httplib::Response & response,
 		const QString & side,
 		int previewFrame
 	);
 	void sendFrame(
-		QTcpSocket * socket,
+		httplib::Response & response,
 		const QString & side,
 		int id,
 		int frame
 	);
-	void sendJson(QTcpSocket * socket, int status, const QJsonObject & payload);
+	void sendJson(httplib::Response & response, int status, const QJsonObject & payload);
 	void sendBytes(
-		QTcpSocket * socket,
+		httplib::Response & response,
 		int status,
 		const QByteArray & data,
 		const QByteArray & contentType
 	);
-	void sendNotFound(QTcpSocket * socket);
+	void sendNotFound(httplib::Response & response);
 	QByteArray resourceData(const QString & path) const;
 	QString pairingsPath() const;
 	QString mappingsPath() const;
@@ -188,11 +194,8 @@ private:
 		int group,
 		int frame
 	) const;
-	bool localPathFromRequest(const QString & requestPath, QString & path) const;
 
-	QTcpServer server;
-	QHash<QTcpSocket *, QByteArray> pendingRequests;
-	QString accessToken;
+	mutable QMutex requestMutex;
 	ManualCutoutHandler manualCutoutHandler;
 	QString leftDirectory;
 	QString rightDirectory;

@@ -20,88 +20,66 @@
 #include "../../core/editors/animation-mapping/AnimationMappingEditorServer.h"
 #include "../../core/editors/cutout-boundary/CutoutBoundaryEditorServer.h"
 #include "../../core/editors/def-pairing/DefPairingEditorServer.h"
-
-#include <QProcess>
-#include <QStandardPaths>
-#include <QTcpSocket>
-#include <QThread>
+#include "../../core/web/HighResContourEditorModule.h"
+#include "../../core/web/HighResWebServer.h"
+#include "../../core/web/HighResStaticWebModule.h"
 
 using namespace HighResUi;
 
-namespace
+bool HighResModDialog::ensureWebServer(QString & error)
 {
-constexpr quint16 contourEditorPort = 8775;
-
-bool isContourEditorRunning()
-{
-	QTcpSocket socket;
-	socket.connectToHost(QHostAddress::LocalHost, contourEditorPort);
-	return socket.waitForConnected(120);
-}
-
-QString contourEditorScript()
-{
-	const QStringList candidates{
-		QDir(QCoreApplication::applicationDirPath())
-			.absoluteFilePath(QStringLiteral("../../serve_cprsmall_compare.py")),
-		QDir::current().absoluteFilePath(
-			QStringLiteral("build/serve_cprsmall_compare.py")
-		),
-		QDir::current().absoluteFilePath(
-			QStringLiteral("serve_cprsmall_compare.py")
-		),
-	};
-	for(const QString & candidate : candidates)
-	{
-		if(QFileInfo(candidate).isFile())
-			return QDir::cleanPath(candidate);
-	}
-	return {};
-}
-
-bool ensureContourEditorRunning(QString & error)
-{
-	if(isContourEditorRunning())
+	if(webServer != nullptr && webServer->isStarted())
 		return true;
 
-	const QString script = contourEditorScript();
-	if(script.isEmpty())
+	if(webServer == nullptr)
 	{
-		error = QObject::tr("Could not find serve_cprsmall_compare.py.");
-		return false;
+		auto candidate = std::make_unique<HighResWebServer>();
+		if(animationMappingServer == nullptr)
+		{
+			animationMappingServer =
+				std::make_unique<AnimationMappingEditorServer>();
+		}
+		if(cutoutBoundaryServer == nullptr)
+		{
+			cutoutBoundaryServer = std::make_unique<CutoutBoundaryEditorServer>(
+				defaultRealEsrganModelDirectory()
+			);
+		}
+		if(defPairingServer == nullptr)
+		{
+			defPairingServer = std::make_unique<DefPairingEditorServer>();
+			defPairingServer->setManualCutoutHandler(
+				[this](const ResourcePath &, int frame)
+				{
+					openManualContourEditor(frame);
+				}
+			);
+		}
+		if(guiWebModule == nullptr)
+		{
+			guiWebModule = std::make_unique<HighResStaticWebModule>(
+				QStringLiteral("gui"),
+				QStringLiteral(":/highres/web"),
+				QStringLiteral("gui-placeholder.html")
+			);
+		}
+		if(contourEditorModule == nullptr)
+			contourEditorModule = std::make_unique<HighResContourEditorModule>();
+		for(HighResWebModule * module :
+			{
+				static_cast<HighResWebModule *>(animationMappingServer.get()),
+				static_cast<HighResWebModule *>(cutoutBoundaryServer.get()),
+				static_cast<HighResWebModule *>(defPairingServer.get()),
+				static_cast<HighResWebModule *>(contourEditorModule.get()),
+				static_cast<HighResWebModule *>(guiWebModule.get()),
+			})
+		{
+			if(!candidate->mount(module, error))
+				return false;
+		}
+		webServer = std::move(candidate);
 	}
-	QString python = QStandardPaths::findExecutable(QStringLiteral("pythonw"));
-	if(python.isEmpty())
-		python = QStandardPaths::findExecutable(QStringLiteral("python"));
-	if(python.isEmpty())
-	{
-		error = QObject::tr("Could not find Python.");
-		return false;
-	}
-
-	qint64 processId = 0;
-	if(!QProcess::startDetached(
-		python,
-		{script},
-		QFileInfo(script).absolutePath(),
-		&processId
-	))
-	{
-		error = QObject::tr("Failed to start the contour editor server.");
-		return false;
-	}
-	for(int attempt = 0; attempt < 30; ++attempt)
-	{
-		QThread::msleep(100);
-		QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-		if(isContourEditorRunning())
-			return true;
-	}
-	error = QObject::tr(
-		"The contour editor server did not start. Process ID: %1"
-	).arg(processId);
-	return false;
-}
+	return webServer->start(error);
 }
 
 void HighResModDialog::updateEstimateLabel()
@@ -267,14 +245,12 @@ void HighResModDialog::benchmarkPerformance()
 
 void HighResModDialog::openAnimationMappingEditor()
 {
-	if(!animationMappingServer)
-		animationMappingServer = new AnimationMappingEditorServer(qApp);
 	QWidget * messageParent = QApplication::activeModalWidget();
 	if(messageParent == nullptr)
 		messageParent = this;
 
 	QString error;
-	if(!animationMappingServer->start(error))
+	if(!ensureWebServer(error))
 	{
 		QMessageBox::critical(
 			messageParent,
@@ -283,7 +259,7 @@ void HighResModDialog::openAnimationMappingEditor()
 		);
 		return;
 	}
-	if(!QDesktopServices::openUrl(animationMappingServer->url()))
+	if(!QDesktopServices::openUrl(webServer->url(QStringLiteral("mapping/animation"))))
 	{
 		QMessageBox::warning(
 			messageParent,
@@ -299,9 +275,19 @@ void HighResModDialog::openDefPairingEditor(
 	const QString & sourceEntry
 )
 {
-	if(!defPairingServer)
+	QWidget * messageParent = QApplication::activeModalWidget();
+	if(messageParent == nullptr)
+		messageParent = this;
+
+	QString error;
+	if(!ensureWebServer(error))
 	{
-		defPairingServer = new DefPairingEditorServer(qApp);
+		QMessageBox::critical(
+			messageParent,
+			tr("DEF pairing"),
+			tr("Failed to start the local DEF pairing page: %1").arg(error)
+		);
+		return;
 	}
 	defPairingServer->setManualCutoutHandler(
 		[this](const ResourcePath &, int frame)
@@ -317,21 +303,8 @@ void HighResModDialog::openDefPairingEditor(
 			sourceEntry
 		);
 	}
-	QWidget * messageParent = QApplication::activeModalWidget();
-	if(messageParent == nullptr)
-		messageParent = this;
 
-	QString error;
-	if(!defPairingServer->start(error))
-	{
-		QMessageBox::critical(
-			messageParent,
-			tr("DEF pairing"),
-			tr("Failed to start the local DEF pairing page: %1").arg(error)
-		);
-		return;
-	}
-	if(!QDesktopServices::openUrl(defPairingServer->url()))
+	if(!QDesktopServices::openUrl(webServer->url(QStringLiteral("mapping/def-pairing"))))
 	{
 		QMessageBox::warning(
 			messageParent,
@@ -347,10 +320,10 @@ void HighResModDialog::setDefPairingSource(
 	const QString & sourceEntry
 )
 {
-	if(!defPairingServer || !defPairingServer->isStarted())
+	if(webServer == nullptr || !webServer->isStarted() || defPairingServer == nullptr)
 		return;
 	defPairingServer->setSourceResource(source, sourcePath, sourceEntry);
-	if(!QDesktopServices::openUrl(defPairingServer->url()))
+	if(!QDesktopServices::openUrl(webServer->url(QStringLiteral("mapping/def-pairing"))))
 	{
 		QMessageBox::warning(
 			this,
@@ -365,23 +338,11 @@ void HighResModDialog::openCutoutBoundaryEditor(
 	int frame
 )
 {
-	if(cutoutBoundaryServer != nullptr)
-		delete cutoutBoundaryServer;
-	const HighResModGenerator::ForegroundCutoutSource extra{
-		source,
-		{},
-		4,
-	};
-	cutoutBoundaryServer = new CutoutBoundaryEditorServer(
-		defaultRealEsrganModelDirectory(),
-		{extra},
-		qApp
-	);
 	QWidget * messageParent = QApplication::activeModalWidget();
 	if(messageParent == nullptr)
 		messageParent = this;
 	QString error;
-	if(!cutoutBoundaryServer->start(error))
+	if(!ensureWebServer(error))
 	{
 		QMessageBox::critical(
 			messageParent,
@@ -390,7 +351,13 @@ void HighResModDialog::openCutoutBoundaryEditor(
 		);
 		return;
 	}
-	QUrl url = cutoutBoundaryServer->url();
+	const HighResModGenerator::ForegroundCutoutSource extra{
+		source,
+		{},
+		4,
+	};
+	cutoutBoundaryServer->setExtraSources({extra});
+	QUrl url = webServer->url(QStringLiteral("cutout/boundary"));
 	url.setQuery(QStringLiteral("frame=%1").arg(frame));
 	if(!QDesktopServices::openUrl(url))
 	{
@@ -409,7 +376,7 @@ void HighResModDialog::openManualContourEditor(int frame)
 		messageParent = this;
 
 	QString error;
-	if(!ensureContourEditorRunning(error))
+	if(!ensureWebServer(error))
 	{
 		QMessageBox::critical(
 			messageParent,
@@ -418,9 +385,7 @@ void HighResModDialog::openManualContourEditor(int frame)
 		);
 		return;
 	}
-	QUrl url(QStringLiteral(
-		"http://127.0.0.1:8775/cprsmall-contour-snap-editor.html"
-	));
+	QUrl url = webServer->url(QStringLiteral("cutout/contour"));
 	url.setQuery(QStringLiteral("frame=%1").arg(std::max(0, frame)));
 	if(!QDesktopServices::openUrl(url))
 	{

@@ -1,0 +1,32 @@
+/*
+ * HighResWebModule.h, part of VCMI engine
+ *
+ * Authors: listed in file AUTHORS in main folder
+ *
+ * License: GNU General Public License v2.0 or later
+ * Full text of license available in license.txt file, in main folder
+ *
+ */
+
+#pragma once
+
+#include "HighResWebTypes.h"
+
+#include <QByteArray>
+#include <QString>
+#include <QVector>
+
+class HighResWebModule
+{
+public:
+	virtual ~HighResWebModule() = default;
+
+	virtual QVector<QString> mountPoints() const = 0;
+	virtual void handleRequest(
+		const QString & mountPoint,
+		const QString & path,
+		const QByteArray & method,
+		const QByteArray & body,
+		HighResWebResponse & response
+	) = 0;
+};

@@ -12,20 +12,16 @@
 
 #include "../../generation/HighResModGenerator.h"
 #include "../../generation/inference/RealESRGANUpscaler.h"
+#include "../../web/HighResWebModule.h"
 
-#include <QHash>
 #include <QImage>
+#include <QJsonObject>
 #include <QObject>
-#include <QPointer>
-#include <QTcpServer>
-#include <QUrl>
 #include <QVector>
 
 #include <vector>
 
-class QTcpSocket;
-
-class CutoutBoundaryEditorServer : public QObject
+class CutoutBoundaryEditorServer final : public QObject, public HighResWebModule
 {
 	Q_OBJECT
 
@@ -37,8 +33,17 @@ public:
 	);
 	~CutoutBoundaryEditorServer() override;
 
-	bool start(QString & error);
-	QUrl url() const;
+	QVector<QString> mountPoints() const override;
+	void handleRequest(
+		const QString & mountPoint,
+		const QString & path,
+		const QByteArray & method,
+		const QByteArray & body,
+		HighResWebResponse & response
+	) override;
+	void setExtraSources(
+		std::vector<HighResModGenerator::ForegroundCutoutSource> sources
+	);
 
 private:
 	struct SourceData
@@ -49,28 +54,28 @@ private:
 		QString error;
 	};
 
-	void acceptConnection();
-	void readRequest(QTcpSocket * socket);
-	void handleRequest(QTcpSocket * socket, const QByteArray & method, const QString & path, const QByteArray & body);
-	void sendReviewData(QTcpSocket * socket);
-	void sendSourceImage(QTcpSocket * socket, int sourceIndex, int frameIndex);
-	void saveBoundaries(QTcpSocket * socket, const QByteArray & body);
-	void sendJson(QTcpSocket * socket, int status, const QJsonObject & payload);
-	void sendBytes(QTcpSocket * socket, int status, const QByteArray & data, const QByteArray & contentType);
-	void sendNotFound(QTcpSocket * socket);
+	void handleEditorRequest(
+		const QByteArray & method,
+		const QString & path,
+		const QByteArray & body,
+		HighResWebResponse & response
+	);
+	void sendReviewData(HighResWebResponse & response);
+	void sendSourceImage(
+		HighResWebResponse & response,
+		int sourceIndex,
+		int frameIndex
+	);
+	void saveBoundaries(HighResWebResponse & response, const QByteArray & body);
 	QByteArray resourceData(const QString & path) const;
-	bool localPathFromRequest(const QString & requestPath, QString & path) const;
 	bool ensureSources(QString & error);
 	bool ensureUpscaler(QString & error);
 
-	QTcpServer server;
-	QHash<QTcpSocket *, QByteArray> pendingRequests;
 	QVector<SourceData> sources;
 	std::vector<HighResModGenerator::ForegroundCutoutSource> extraSources;
 	RealESRGANUpscaler upscaler;
 	QString modelDirectory;
 	QString upscalerError;
-	QString accessToken;
 	bool sourcesLoaded = false;
 	bool upscalerAttempted = false;
 };

@@ -12,6 +12,10 @@ npm run build
 The Qt resource file embeds the generated files from `web/`, so the editor
 runs offline and does not require a Node.js process at runtime.
 
+The editor is mounted at `/mapping/def-pairing/` by the shared
+`HighResWebServer`. Requests are marshalled to the Qt thread before they reach
+this module; `QMutex` serializes access to its editor state.
+
 ## Mapping format
 
 The editor stores each mapping set in

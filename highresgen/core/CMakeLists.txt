@@ -156,10 +156,19 @@ endif()
 
 # Browser-based editors depend on generation but are not part of image-only tests.
 add_library(vcmiHighResEditors STATIC
+	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResWebModule.h"
+	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResWebServer.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResWebServer.h"
+	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResStaticWebModule.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResStaticWebModule.h"
+	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResContourEditorModule.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResContourEditorModule.h"
+	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResWebTypes.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/editors/animation-mapping/AnimationMappingEditorServer.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/editors/cutout-boundary/CutoutBoundaryEditorServer.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/editors/def-pairing/DefPairingEditorServer.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/editors/def-pairing/DefPairingEditorServer.h"
+	"${CMAKE_CURRENT_SOURCE_DIR}/third-party/cpp-httplib/httplib.h"
 )
 set_target_properties(vcmiHighResEditors PROPERTIES AUTOMOC ON)
 target_include_directories(vcmiHighResEditors PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")

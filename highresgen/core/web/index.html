@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VCMI High Resolution Tools</title>
+  <style>
+    :root { color-scheme: light; font-family: "Segoe UI", sans-serif; background: #eef1f4; color: #1d2733; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; }
+    main { width: min(900px, calc(100vw - 40px)); }
+    h1 { margin: 0 0 8px; font-size: 28px; }
+    p { margin: 0 0 24px; color: #5b6572; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+    a { display: block; padding: 18px; border: 1px solid #cbd2da; border-radius: 8px; background: #fff; color: inherit; text-decoration: none; }
+    a:hover { border-color: #2f6feb; }
+    strong { display: block; margin-bottom: 5px; font-size: 16px; }
+    span { color: #66717f; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>High Resolution Tools</h1>
+    <p>One local server for asset mapping, cutout editing and generation control.</p>
+    <div class="grid">
+      <a href="/mapping/def-pairing/"><strong>DEF Pairing</strong><span>Pair source frames and edit mapping JSON.</span></a>
+      <a href="/mapping/animation/"><strong>Animation Mapping</strong><span>Review map and combat animation mappings.</span></a>
+      <a href="/cutout/boundary/"><strong>Cutout Boundaries</strong><span>Review foreground boundary regions.</span></a>
+      <a href="/cutout/contour/"><strong>Manual Contours</strong><span>Edit masks and contour lines for individual frames.</span></a>
+      <a href="/gui/"><strong>Generation GUI</strong><span>HTML generation control, migration in progress.</span></a>
+    </div>
+  </main>
+</body>
+</html>

@@ -18,6 +18,7 @@
 #include "../../../../vcmiqt/convpathqstring.h"
 #include "../../generation/HighResModGenerator.h"
 #include "../../generation/animation/HighResDefAnimationDecoder.h"
+#include "../../third-party/cpp-httplib/httplib.h"
 
 #include <QBuffer>
 #include <QCollator>
@@ -25,16 +26,15 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QHostAddress>
 #include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <QMutexLocker>
 #include <QPainter>
 #include <QSaveFile>
 #include <QSet>
 #include <QSettings>
-#include <QTcpSocket>
 
 #include <algorithm>
 #include <array>
@@ -45,13 +45,10 @@
 
 namespace
 {
-constexpr int maxRequestBytes = 2 * 1024 * 1024;
 constexpr int previewSize = 280;
 constexpr int fingerprintSize = 24;
 constexpr int maxPreviewFrames = 6;
 constexpr int maxCandidates = 16;
-constexpr quint16 editorPort = 8777;
-constexpr auto editorPath = "def-pairing";
 
 struct LoadedVisual
 {
@@ -63,29 +60,6 @@ struct LoadedVisual
 	int sourceFrameCount = 0;
 	bool animation = false;
 };
-
-QByteArray reasonPhrase(int status)
-{
-	switch(status)
-	{
-	case 200:
-		return "OK";
-	case 202:
-		return "Accepted";
-	case 400:
-		return "Bad Request";
-	case 404:
-		return "Not Found";
-	case 409:
-		return "Conflict";
-	case 413:
-		return "Payload Too Large";
-	case 500:
-		return "Internal Server Error";
-	default:
-		return "Error";
-	}
-}
 
 QString normalizedDirectory(const QString & directory)
 {
@@ -678,189 +652,74 @@ QVector<QPair<int, double>> rankedCandidates(
 
 DefPairingEditorServer::DefPairingEditorServer(QObject * parent)
 	: QObject(parent)
-	, accessToken(QString::fromLatin1(editorPath))
 {
-	server.setMaxPendingConnections(32);
-	connect(
-		&server,
-		&QTcpServer::newConnection,
-		this,
-		&DefPairingEditorServer::acceptConnection
-	);
 }
 
 DefPairingEditorServer::~DefPairingEditorServer()
 {
-	server.close();
 	if(scanThread.joinable())
 		scanThread.join();
 }
 
-bool DefPairingEditorServer::start(QString & error)
+QVector<QString> DefPairingEditorServer::mountPoints() const
 {
-	if(server.isListening())
-		return true;
-	if(!server.listen(QHostAddress::LocalHost, editorPort))
-	{
-		error = QStringLiteral("Port %1 is unavailable: %2")
-			.arg(editorPort)
-			.arg(server.errorString());
-		return false;
-	}
-	return true;
-}
-
-bool DefPairingEditorServer::isStarted() const
-{
-	return server.isListening();
-}
-
-QUrl DefPairingEditorServer::url() const
-{
-	return QUrl(
-		QStringLiteral("http://127.0.0.1:%1/%2/")
-			.arg(editorPort)
-			.arg(QString::fromLatin1(editorPath))
-	);
-}
-
-void DefPairingEditorServer::acceptConnection()
-{
-	while(server.hasPendingConnections())
-	{
-		QTcpSocket * socket = server.nextPendingConnection();
-		pendingRequests.insert(socket, {});
-		connect(
-			socket,
-			&QTcpSocket::readyRead,
-			this,
-			[this, socket]()
-			{
-				readRequest(socket);
-			}
-		);
-		connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
-	}
-}
-
-void DefPairingEditorServer::readRequest(QTcpSocket * socket)
-{
-	QByteArray & request = pendingRequests[socket];
-	request += socket->readAll();
-	if(request.size() > maxRequestBytes)
-	{
-		pendingRequests.remove(socket);
-		sendJson(
-			socket,
-			413,
-			{{"ok", false}, {"error", QStringLiteral("Request is too large.")}}
-		);
-		return;
-	}
-
-	const int headerEnd = request.indexOf("\r\n\r\n");
-	if(headerEnd < 0)
-		return;
-
-	const QList<QByteArray> headerLines = request.left(headerEnd).split('\n');
-	if(headerLines.empty())
-	{
-		pendingRequests.remove(socket);
-		sendJson(
-			socket,
-			400,
-			{{"ok", false}, {"error", QStringLiteral("Missing request line.")}}
-		);
-		return;
-	}
-
-	const QList<QByteArray> requestLine = headerLines.front().trimmed().split(' ');
-	if(requestLine.size() < 2)
-	{
-		pendingRequests.remove(socket);
-		sendJson(
-			socket,
-			400,
-			{{"ok", false}, {"error", QStringLiteral("Invalid request line.")}}
-		);
-		return;
-	}
-
-	int contentLength = 0;
-	for(int index = 1; index < headerLines.size(); ++index)
-	{
-		const QByteArray line = headerLines[index].trimmed();
-		const int separator = line.indexOf(':');
-		if(separator <= 0)
-			continue;
-		if(
-			line.left(separator).trimmed().compare(
-				"Content-Length",
-				Qt::CaseInsensitive
-			) == 0
-		)
-			contentLength = line.mid(separator + 1).trimmed().toInt();
-	}
-	if(contentLength < 0 || contentLength > maxRequestBytes)
-	{
-		pendingRequests.remove(socket);
-		sendJson(
-			socket,
-			413,
-			{{"ok", false}, {"error", QStringLiteral("Request is too large.")}}
-		);
-		return;
-	}
-
-	const int bodyOffset = headerEnd + 4;
-	if(request.size() < bodyOffset + contentLength)
-		return;
-
-	const QByteArray method = requestLine[0].trimmed().toUpper();
-	const QByteArray requestTarget = requestLine[1].trimmed();
-	const int queryStart = requestTarget.indexOf('?');
-	const QByteArray encodedPath =
-		queryStart < 0 ? requestTarget : requestTarget.left(queryStart);
-	const QString path = QUrl::fromPercentEncoding(encodedPath);
-	const QByteArray body = request.mid(bodyOffset, contentLength);
-	pendingRequests.remove(socket);
-	handleRequest(socket, method, path, body);
+	return {QStringLiteral("mapping/def-pairing")};
 }
 
 void DefPairingEditorServer::handleRequest(
-	QTcpSocket * socket,
+	const QString &,
+	const QString & path,
 	const QByteArray & method,
-	const QString & requestPath,
+	const QByteArray & body,
+	HighResWebResponse & response
+)
+{
+	httplib::Response editorResponse;
+	{
+		QMutexLocker locker(&requestMutex);
+		handleEditorRequest(editorResponse, method, path, body);
+	}
+	response.status = editorResponse.status;
+	response.contentType = QByteArray::fromStdString(
+		editorResponse.get_header_value("Content-Type")
+	);
+	response.body = QByteArray(
+		editorResponse.body.data(),
+		static_cast<int>(editorResponse.body.size())
+	);
+	if(response.status == 0)
+	{
+		response.status = 200;
+	}
+}
+
+void DefPairingEditorServer::handleEditorRequest(
+	httplib::Response & response,
+	const QByteArray & method,
+	const QString & path,
 	const QByteArray & body
 )
 {
-	QString path;
-	if(!localPathFromRequest(requestPath, path))
-	{
-		sendNotFound(socket);
-		return;
-	}
-
 	if(method == "GET")
 	{
 		if(path == QStringLiteral("api/status"))
 		{
-			sendStatus(socket);
+			sendStatus(response);
 			return;
 		}
 		if(path == QStringLiteral("api/data"))
 		{
-			sendPairingData(socket);
+			sendPairingData(response);
 			return;
 		}
 		if(path == QStringLiteral("api/config"))
 		{
-			sendConfig(socket);
+			sendConfig(response);
 			return;
 		}
 		if(path == QStringLiteral("api/gui-selection"))
 		{
-			sendGuiSelection(socket);
+			sendGuiSelection(response);
 			return;
 		}
 		if(path.startsWith(QStringLiteral("api/gui-preview/")))
@@ -879,11 +738,11 @@ void DefPairingEditorServer::handleRequest(
 				const int frame = parts[3].toInt(&frameOk);
 				if(frameOk)
 				{
-					sendGuiPreview(socket, parts[2], frame);
+					sendGuiPreview(response, parts[2], frame);
 					return;
 				}
 			}
-			sendNotFound(socket);
+			sendNotFound(response);
 			return;
 		}
 		if(path.startsWith(QStringLiteral("api/preview/")))
@@ -904,11 +763,11 @@ void DefPairingEditorServer::handleRequest(
 				const int frame = parts[4].toInt(&frameOk);
 				if(idOk && frameOk)
 				{
-					sendPreview(socket, parts[2], id, frame);
+					sendPreview(response, parts[2], id, frame);
 					return;
 				}
 			}
-			sendNotFound(socket);
+			sendNotFound(response);
 			return;
 		}
 		if(path.startsWith(QStringLiteral("api/frame/")))
@@ -929,18 +788,18 @@ void DefPairingEditorServer::handleRequest(
 				const int frame = parts[4].toInt(&frameOk);
 				if(idOk && frameOk)
 				{
-					sendFrame(socket, parts[2], id, frame);
+					sendFrame(response, parts[2], id, frame);
 					return;
 				}
 			}
-			sendNotFound(socket);
+			sendNotFound(response);
 			return;
 		}
 
 		const QByteArray data = resourceData(path);
 		if(data.isEmpty())
 		{
-			sendNotFound(socket);
+			sendNotFound(response);
 			return;
 		}
 		const QByteArray contentType = path.endsWith(".js")
@@ -948,7 +807,7 @@ void DefPairingEditorServer::handleRequest(
 			: path.endsWith(".css")
 				? "text/css; charset=utf-8"
 				: "text/html; charset=utf-8";
-		sendBytes(socket, 200, data, contentType);
+		sendBytes(response, 200, data, contentType);
 		return;
 	}
 
@@ -956,50 +815,51 @@ void DefPairingEditorServer::handleRequest(
 	{
 		if(path == QStringLiteral("api/scan"))
 		{
-			startScan(socket, body);
+			startScan(response, body);
 			return;
 		}
 		if(path == QStringLiteral("api/manual-cutout"))
 		{
-			openManualCutout(socket, body);
+			openManualCutout(response, body);
 			return;
 		}
 		if(path == QStringLiteral("api/auto-map"))
 		{
-			autoMap(socket);
+			autoMap(response);
 			return;
 		}
 		if(path == QStringLiteral("api/pairs"))
 		{
-			savePairs(socket, body);
+			savePairs(response, body);
 			return;
 		}
 		if(path == QStringLiteral("api/config"))
 		{
-			saveConfig(socket, body);
+			saveConfig(response, body);
 			return;
 		}
 	}
 
-	sendNotFound(socket);
+	sendNotFound(response);
 }
 
 void DefPairingEditorServer::setManualCutoutHandler(
 	ManualCutoutHandler handler
 )
 {
+	QMutexLocker locker(&requestMutex);
 	manualCutoutHandler = std::move(handler);
 }
 
 void DefPairingEditorServer::openManualCutout(
-	QTcpSocket * socket,
+	httplib::Response & response,
 	const QByteArray & body
 )
 {
 	if(!guiSource.resource || !manualCutoutHandler)
 	{
 		sendJson(
-			socket,
+			response,
 			409,
 			{
 				{"ok", false},
@@ -1013,33 +873,42 @@ void DefPairingEditorServer::openManualCutout(
 	if(parseError.error != QJsonParseError::NoError || !document.isObject())
 	{
 		sendJson(
-			socket,
+			response,
 			400,
 			{{"ok", false}, {"error", QStringLiteral("Invalid cutout JSON.")}}
 		);
 		return;
 	}
 	const int frame = document.object().value("frame").toInt(0);
-	manualCutoutHandler(*guiSource.resource, frame);
-	sendJson(socket, 200, {{"ok", true}});
+	const ResourcePath source = *guiSource.resource;
+	auto handler = manualCutoutHandler;
+	QMetaObject::invokeMethod(
+		this,
+		[handler = std::move(handler), source, frame]()
+		{
+			handler(source, frame);
+		},
+		Qt::QueuedConnection
+	);
+	sendJson(response, 200, {{"ok", true}});
 }
 
-void DefPairingEditorServer::autoMap(QTcpSocket * socket)
+void DefPairingEditorServer::autoMap(httplib::Response & response)
 {
 	pairs.clear();
 	fillUnpairedAutomatically();
-	sendPairingData(socket);
+	sendPairingData(response);
 }
 
 void DefPairingEditorServer::startScan(
-	QTcpSocket * socket,
+	httplib::Response & response,
 	const QByteArray & body
 )
 {
 	if(scanning)
 	{
 		sendJson(
-			socket,
+			response,
 			409,
 			{
 				{"ok", false},
@@ -1054,7 +923,7 @@ void DefPairingEditorServer::startScan(
 	if(parseError.error != QJsonParseError::NoError || !document.isObject())
 	{
 		sendJson(
-			socket,
+			response,
 			400,
 			{{"ok", false}, {"error", QStringLiteral("Invalid scan JSON.")}}
 		);
@@ -1072,7 +941,7 @@ void DefPairingEditorServer::startScan(
 	if(!beginScan(left, right, error))
 	{
 		sendJson(
-			socket,
+			response,
 			400,
 			{{"ok", false}, {"error", error}}
 		);
@@ -1080,7 +949,7 @@ void DefPairingEditorServer::startScan(
 	}
 
 	sendJson(
-		socket,
+		response,
 		202,
 		{{"ok", true}, {"scanning", true}, {"progress", 0}}
 	);
@@ -1184,6 +1053,7 @@ bool DefPairingEditorServer::beginScan(
 					this,
 					[this, result = std::move(result)]() mutable
 					{
+						QMutexLocker locker(&requestMutex);
 						finishScan(std::move(result));
 					},
 					Qt::QueuedConnection
@@ -1251,6 +1121,7 @@ bool DefPairingEditorServer::beginScan(
 				this,
 				[this, result = std::move(result), autoPairs = std::move(autoPairs)]() mutable
 				{
+					QMutexLocker locker(&requestMutex);
 					leftItems = std::move(result.leftItems);
 					rightItems = std::move(result.rightItems);
 					leftCandidates = std::move(result.leftCandidates);
@@ -1374,7 +1245,7 @@ void DefPairingEditorServer::applyGuiPairing()
 }
 
 void DefPairingEditorServer::savePairs(
-	QTcpSocket * socket,
+	httplib::Response & response,
 	const QByteArray & body
 )
 {
@@ -1383,7 +1254,7 @@ void DefPairingEditorServer::savePairs(
 	if(parseError.error != QJsonParseError::NoError || !document.isObject())
 	{
 		sendJson(
-			socket,
+			response,
 			400,
 			{{"ok", false}, {"error", QStringLiteral("Invalid pairing JSON.")}}
 		);
@@ -1477,7 +1348,7 @@ void DefPairingEditorServer::savePairs(
 	if(!saveError.isEmpty())
 	{
 		sendJson(
-			socket,
+			response,
 			500,
 			{{"ok", false}, {"error", saveError}}
 		);
@@ -1485,7 +1356,7 @@ void DefPairingEditorServer::savePairs(
 	}
 
 	sendJson(
-		socket,
+		response,
 		200,
 		{
 			{"ok", true},
@@ -1544,7 +1415,7 @@ void DefPairingEditorServer::saveLegacyPairingsFile(QString & error) const
 	}
 }
 
-void DefPairingEditorServer::sendConfig(QTcpSocket * socket)
+void DefPairingEditorServer::sendConfig(httplib::Response & response)
 {
 	const QString path = mappingsPath();
 	QFile file(path);
@@ -1559,7 +1430,7 @@ void DefPairingEditorServer::sendConfig(QTcpSocket * socket)
 			.toJson(QJsonDocument::Indented);
 	}
 	sendJson(
-		socket,
+		response,
 		200,
 		{
 			{"ok", true},
@@ -1570,7 +1441,7 @@ void DefPairingEditorServer::sendConfig(QTcpSocket * socket)
 }
 
 void DefPairingEditorServer::saveConfig(
-	QTcpSocket * socket,
+	httplib::Response & response,
 	const QByteArray & body
 )
 {
@@ -1582,7 +1453,7 @@ void DefPairingEditorServer::saveConfig(
 	)
 	{
 		sendJson(
-			socket,
+			response,
 			400,
 			{{"ok", false}, {"error", QStringLiteral("Invalid config request.")}}
 		);
@@ -1601,7 +1472,7 @@ void DefPairingEditorServer::saveConfig(
 	)
 	{
 		sendJson(
-			socket,
+			response,
 			400,
 			{
 				{"ok", false},
@@ -1618,7 +1489,7 @@ void DefPairingEditorServer::saveConfig(
 	if(!applyMappingsDocument(config.object()))
 	{
 		sendJson(
-			socket,
+			response,
 			409,
 			{
 				{"ok", false},
@@ -1643,7 +1514,7 @@ void DefPairingEditorServer::saveConfig(
 	if(!file.open(QIODevice::WriteOnly))
 	{
 		sendJson(
-			socket,
+			response,
 			500,
 			{{"ok", false}, {"error", QStringLiteral("Failed to open mapping file.")}}
 		);
@@ -1653,7 +1524,7 @@ void DefPairingEditorServer::saveConfig(
 	if(!file.commit())
 	{
 		sendJson(
-			socket,
+			response,
 			500,
 			{{"ok", false}, {"error", QStringLiteral("Failed to save mapping file.")}}
 		);
@@ -1665,7 +1536,7 @@ void DefPairingEditorServer::saveConfig(
 	if(!metadataError.isEmpty())
 	{
 		sendJson(
-			socket,
+			response,
 			500,
 			{
 				{"ok", false},
@@ -1677,7 +1548,7 @@ void DefPairingEditorServer::saveConfig(
 	}
 
 	sendJson(
-		socket,
+		response,
 		200,
 		{
 			{"ok", true},
@@ -1693,6 +1564,7 @@ void DefPairingEditorServer::setTargetResource(
 	const QString & sourceEntry
 )
 {
+	QMutexLocker locker(&requestMutex);
 	guiTarget = {};
 	guiTarget.resource = resource;
 	guiTarget.resourceName = QString::fromStdString(resource.getName());
@@ -1730,6 +1602,7 @@ void DefPairingEditorServer::setSourceResource(
 	const QString & sourceEntry
 )
 {
+	QMutexLocker locker(&requestMutex);
 	guiSource = {};
 	guiSource.resource = resource;
 	guiSource.resourceName = QString::fromStdString(resource.getName());
@@ -1760,13 +1633,13 @@ void DefPairingEditorServer::setSourceResource(
 	startGuiDirectoryScan();
 }
 
-void DefPairingEditorServer::sendPairingData(QTcpSocket * socket)
+void DefPairingEditorServer::sendPairingData(httplib::Response & response)
 {
 	ensureGuiSelectionItems();
-	sendJson(socket, 200, buildData());
+	sendJson(response, 200, buildData());
 }
 
-void DefPairingEditorServer::sendGuiSelection(QTcpSocket * socket)
+void DefPairingEditorServer::sendGuiSelection(httplib::Response & response)
 {
 	QString targetError;
 	QString sourceError;
@@ -1777,13 +1650,13 @@ void DefPairingEditorServer::sendGuiSelection(QTcpSocket * socket)
 	QJsonObject data = guiSelectionJson();
 	data["targetError"] = targetError;
 	data["sourceError"] = sourceError;
-	sendJson(socket, 200, data);
+	sendJson(response, 200, data);
 }
 
-void DefPairingEditorServer::sendStatus(QTcpSocket * socket)
+void DefPairingEditorServer::sendStatus(httplib::Response & response)
 {
 	sendJson(
-		socket,
+		response,
 		200,
 		{
 			{"ok", true},
@@ -1798,7 +1671,7 @@ void DefPairingEditorServer::sendStatus(QTcpSocket * socket)
 }
 
 void DefPairingEditorServer::sendPreview(
-	QTcpSocket * socket,
+	httplib::Response & response,
 	const QString & side,
 	int id,
 	int previewFrame
@@ -1811,14 +1684,14 @@ void DefPairingEditorServer::sendPreview(
 		|| previewFrame >= item->previewPngs.size()
 	)
 	{
-		sendNotFound(socket);
+		sendNotFound(response);
 		return;
 	}
-	sendBytes(socket, 200, item->previewPngs.at(previewFrame), "image/png");
+	sendBytes(response, 200, item->previewPngs.at(previewFrame), "image/png");
 }
 
 void DefPairingEditorServer::sendGuiPreview(
-	QTcpSocket * socket,
+	httplib::Response & response,
 	const QString & side,
 	int previewFrame
 )
@@ -1832,11 +1705,11 @@ void DefPairingEditorServer::sendGuiPreview(
 		|| previewFrame >= selection->previewPngs.size()
 	)
 	{
-		sendNotFound(socket);
+		sendNotFound(response);
 		return;
 	}
 	sendBytes(
-		socket,
+		response,
 		200,
 		selection->previewPngs.at(previewFrame),
 		"image/png"
@@ -1844,7 +1717,7 @@ void DefPairingEditorServer::sendGuiPreview(
 }
 
 void DefPairingEditorServer::sendFrame(
-	QTcpSocket * socket,
+	httplib::Response & response,
 	const QString & side,
 	int id,
 	int frame
@@ -1859,20 +1732,20 @@ void DefPairingEditorServer::sendFrame(
 		|| frame >= item->framePngs.size()
 	)
 	{
-		sendNotFound(socket);
+		sendNotFound(response);
 		return;
 	}
-	sendBytes(socket, 200, item->framePngs.at(frame), "image/png");
+	sendBytes(response, 200, item->framePngs.at(frame), "image/png");
 }
 
 void DefPairingEditorServer::sendJson(
-	QTcpSocket * socket,
+	httplib::Response & response,
 	int status,
 	const QJsonObject & payload
 )
 {
 	sendBytes(
-		socket,
+		response,
 		status,
 		QJsonDocument(payload).toJson(QJsonDocument::Compact),
 		"application/json; charset=utf-8"
@@ -1880,29 +1753,21 @@ void DefPairingEditorServer::sendJson(
 }
 
 void DefPairingEditorServer::sendBytes(
-	QTcpSocket * socket,
+	httplib::Response & response,
 	int status,
 	const QByteArray & data,
 	const QByteArray & contentType
 )
 {
-	if(!socket || socket->state() == QAbstractSocket::UnconnectedState)
-		return;
-	QByteArray response;
-	response += "HTTP/1.1 " + QByteArray::number(status) + ' '
-		+ reasonPhrase(status) + "\r\n";
-	response += "Content-Type: " + contentType + "\r\n";
-	response += "Content-Length: " + QByteArray::number(data.size()) + "\r\n";
-	response += "Cache-Control: no-store\r\n";
-	response += "Connection: close\r\n\r\n";
-	response += data;
-	socket->write(response);
-	socket->disconnectFromHost();
+	response.status = status;
+	response.set_header("Cache-Control", "no-store");
+	response.set_header("Content-Type", contentType.constData());
+	response.body.assign(data.constData(), data.size());
 }
 
-void DefPairingEditorServer::sendNotFound(QTcpSocket * socket)
+void DefPairingEditorServer::sendNotFound(httplib::Response & response)
 {
-	sendJson(socket, 404, {{"ok", false}, {"error", QStringLiteral("Not found.")}});
+	sendJson(response, 404, {{"ok", false}, {"error", QStringLiteral("Not found.")}});
 }
 
 QByteArray DefPairingEditorServer::resourceData(const QString & path) const
@@ -3085,16 +2950,4 @@ int DefPairingEditorServer::frameIndexForReference(
 	if(group == 0 && frame >= 0 && frame < item.sourceFrameCount)
 		return frame;
 	return -1;
-}
-
-bool DefPairingEditorServer::localPathFromRequest(
-	const QString & requestPath,
-	QString & path
-) const
-{
-	const QString prefix = QLatin1Char('/') + accessToken + QLatin1Char('/');
-	if(!requestPath.startsWith(prefix))
-		return false;
-	path = requestPath.mid(prefix.size());
-	return true;
 }
