@@ -7,7 +7,7 @@ import {
   ref,
   watch,
 } from "vue";
-import { frameUrl } from "../lib/api";
+import { cutoutEdgeUrl, cutoutUrl, frameUrl } from "../lib/api";
 
 const props = defineProps({
   leftItem: {
@@ -56,6 +56,8 @@ const rightImage = ref(null);
 const leftWell = ref(null);
 const diffCanvas = ref(null);
 const sourceFit = ref("contain");
+const showCutout = ref(false);
+const showEdges = ref(false);
 const targetBox = ref({ width: 0, height: 0 });
 const targetNaturalSize = ref({ width: 0, height: 0 });
 const sourceNaturalSize = ref({ width: 0, height: 0 });
@@ -181,7 +183,36 @@ const rightSource = computed(() => {
       displayRightFrame.value % (previewRight.value.previewCount || 1);
     return `api/gui-preview/source/${previewIndex}?v=${props.guiRevision}`;
   }
+  if (showCutout.value && hasCutout.value) {
+    return cutoutUrl(
+      "right",
+      previewRight.value.id,
+      displayRightFrame.value,
+      props.cacheKey
+    );
+  }
   return frameUrl(
+    "right",
+    previewRight.value.id,
+    displayRightFrame.value,
+    props.cacheKey
+  );
+});
+
+const hasCutout = computed(() => {
+  return Boolean(
+    props.pair?.hasCutout
+      && previewRight.value?.source === "pairing"
+      && Number(props.pair.rightId) === Number(previewRight.value.id)
+      && Number(props.pair.rightFrameIndex) === displayRightFrame.value
+  );
+});
+
+const edgeSource = computed(() => {
+  if (!showEdges.value || !hasCutout.value || !previewRight.value) {
+    return "";
+  }
+  return cutoutEdgeUrl(
     "right",
     previewRight.value.id,
     displayRightFrame.value,
@@ -432,6 +463,28 @@ watch([leftSource, rightSource], () => {
   });
 });
 
+watch(
+  () => [
+    props.pair?.leftId,
+    props.pair?.leftFrameIndex,
+    props.pair?.rightId,
+    props.pair?.rightFrameIndex,
+  ],
+  () => {
+    if (!hasCutout.value) {
+      showCutout.value = false;
+      showEdges.value = false;
+    }
+  }
+);
+
+watch(hasCutout, (available) => {
+  if (!available) {
+    showCutout.value = false;
+    showEdges.value = false;
+  }
+});
+
 onMounted(() => {
   try {
     const savedFit = localStorage.getItem("defPairing.sourceFit");
@@ -513,8 +566,43 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <div v-if="hasCutout" class="preview-image-toolbar">
+      <span class="preview-image-status">抠图文件可用</span>
+      <button
+        class="preview-image-toggle"
+        :class="{ 'is-active': showCutout }"
+        type="button"
+        :aria-pressed="showCutout"
+        @click="showCutout = !showCutout"
+      >
+        抠图结果
+      </button>
+      <button
+        class="preview-image-toggle"
+        :class="{ 'is-active': showEdges }"
+        type="button"
+        :aria-pressed="showEdges"
+        @click="showEdges = !showEdges"
+      >
+        显示边缘
+      </button>
+    </div>
+
     <div class="comparison-stage screenshot-stage" :data-mode="mode">
       <div class="comparison-side screenshot-side">
+        <div class="comparison-label image-caption">
+          <span class="caption-kind">target.pic</span>
+          <span class="caption-name">{{ previewLeft?.name || "未选择" }}</span>
+          <span class="caption-meta">
+            frame {{ leftFrameCount ? displayLeftFrame + 1 : 0 }} / {{ leftFrameCount }}
+          </span>
+          <span
+            v-if="targetNaturalSize.width && targetNaturalSize.height"
+            class="caption-meta"
+          >
+            {{ targetNaturalSize.width }} x {{ targetNaturalSize.height }}
+          </span>
+        </div>
         <div ref="leftWell" class="image-well screenshot-well">
           <div
             v-if="leftSource"
@@ -530,44 +618,9 @@ onBeforeUnmount(() => {
             >
           </div>
         </div>
-        <div class="comparison-label image-caption">
-          <span class="caption-kind">target.pic</span>
-          <span class="caption-name">{{ previewLeft?.name || "未选择" }}</span>
-          <span class="caption-meta">
-            frame {{ leftFrameCount ? displayLeftFrame + 1 : 0 }} / {{ leftFrameCount }}
-          </span>
-          <span
-            v-if="targetNaturalSize.width && targetNaturalSize.height"
-            class="caption-meta"
-          >
-            {{ targetNaturalSize.width }} x {{ targetNaturalSize.height }}
-          </span>
-        </div>
       </div>
 
       <div class="comparison-side screenshot-side">
-        <div class="image-well screenshot-well">
-          <div
-            v-if="rightSource"
-            class="target-preview-box source-preview-box"
-            :style="sourcePreviewBoxStyle"
-          >
-            <img
-              ref="rightImage"
-              class="source-preview-image"
-              :data-fit="sourceFit"
-              :src="rightSource"
-              alt=""
-              @load="handleSourceLoad"
-            >
-            <div
-              v-if="showCoverCrop"
-              class="cover-crop-window"
-              :style="cropWindowStyle"
-              aria-hidden="true"
-            />
-          </div>
-        </div>
         <div class="comparison-label image-caption">
           <span class="caption-kind">source.pic</span>
           <span class="caption-name">{{ previewRight?.name || "未选择" }}</span>
@@ -580,6 +633,35 @@ onBeforeUnmount(() => {
           >
             {{ sourceNaturalSize.width }} x {{ sourceNaturalSize.height }}
           </span>
+        </div>
+        <div class="image-well screenshot-well">
+          <div
+            v-if="rightSource"
+            class="target-preview-box source-preview-box"
+            :style="sourcePreviewBoxStyle"
+          >
+            <img
+              ref="rightImage"
+              class="source-preview-image source-fit-image"
+              :data-fit="sourceFit"
+              :src="rightSource"
+              alt=""
+              @load="handleSourceLoad"
+            >
+            <img
+              v-if="edgeSource"
+              class="cutout-edge-image source-fit-image"
+              :src="edgeSource"
+              :data-fit="sourceFit"
+              alt=""
+            >
+            <div
+              v-if="showCoverCrop"
+              class="cover-crop-window"
+              :style="cropWindowStyle"
+              aria-hidden="true"
+            />
+          </div>
         </div>
       </div>
 

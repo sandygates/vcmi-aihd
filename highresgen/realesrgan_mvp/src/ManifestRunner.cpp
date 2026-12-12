@@ -1623,6 +1623,7 @@ GenerationRunSummary runGenerationJob(
 	std::set<std::string> outputKeys;
 	const auto archiveCache = std::make_shared<SourceArchiveCache>();
 	std::set<std::string> mappingSourceCategories;
+	std::set<std::string> fullAnimationTargets;
 	for(const ManifestMapping & mapping : manifest.mappings)
 	{
 		for(const ManifestMappingSource & source : mapping.sources)
@@ -1669,6 +1670,19 @@ GenerationRunSummary runGenerationJob(
 			&category,
 			std::move(assets),
 		});
+	}
+	for(const DiscoveredCategory & discoveredCategory : discoveredCategories)
+	{
+		for(const ResolvedAsset & asset : discoveredCategory.assets)
+		{
+			if(asset.type != ManifestInputType::ANIMATION)
+				continue;
+			fullAnimationTargets.insert(
+				asset.category->id
+				+ '\x1f'
+				+ animationResourceBase(asset.resourcePath).generic_string()
+			);
+		}
 	}
 	if(cancellation.isCancelled())
 	{
@@ -2170,9 +2184,23 @@ GenerationRunSummary runGenerationJob(
 			);
 			if(asset == assetsById.end())
 			{
+				std::string sourceDescription;
+				const auto category = categoriesById.find(source.category);
+				if(category != categoriesById.end())
+				{
+					for(const ManifestInput & input : category->second->files)
+					{
+						if(input.id != source.file)
+							continue;
+						sourceDescription = " from '" + input.source.path + "'";
+						if(input.source.entry)
+							sourceDescription += " entry '" + *input.source.entry + "'";
+						break;
+					}
+				}
 				throw std::invalid_argument(
 					"Mapping source '" + source.category + "/"
-					+ source.file + "' was not discovered."
+					+ source.file + "' was not discovered" + sourceDescription + "."
 				);
 			}
 			sources.push_back(asset->second);
@@ -2384,7 +2412,14 @@ GenerationRunSummary runGenerationJob(
 			const std::string animationKey =
 				mapping.target.resourceId + "#" + std::to_string(scale);
 			MappingAnimationOutput * animationOutput = nullptr;
-			if(animationTarget)
+			const bool fullAnimationTarget = animationTarget
+				&& !mapping.target.category.empty()
+				&& fullAnimationTargets.contains(
+					mapping.target.category
+					+ '\x1f'
+					+ animationBase.generic_string()
+				);
+			if(animationTarget && !fullAnimationTarget)
 			{
 				auto & output = mappingAnimations[animationKey];
 				if(output.layout.empty())
@@ -2476,7 +2511,8 @@ GenerationRunSummary runGenerationJob(
 						mapping,
 						std::move(layers),
 						mappedImage,
-						error
+						error,
+						scale
 					);
 				if(!mappingProcessed)
 				{
@@ -2519,7 +2555,8 @@ GenerationRunSummary runGenerationJob(
 							scale
 						);
 				}
-				registerOutput(mapping.target.category, output);
+				if(!fullAnimationTarget)
+					registerOutput(mapping.target.category, output);
 				const bool precomposed =
 					mapping.processing.algorithm == "precomposed"
 					|| specialized;

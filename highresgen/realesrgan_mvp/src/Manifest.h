@@ -254,6 +254,7 @@ struct ManifestMappingOperation
 	std::vector<ManifestMappingContour> contours;
 	bool horizontal = false;
 	bool vertical = false;
+	bool scaleWithOutput = false;
 };
 
 struct ManifestMapping

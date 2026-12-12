@@ -108,6 +108,8 @@ bool keyBackground(
 	std::string & error
 );
 
+bool normalizeMask(DecodedImage & mask, std::string & error);
+
 bool applyAlphaMask(
 	const DecodedImage & source,
 	const DecodedImage & mask,

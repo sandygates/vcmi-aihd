@@ -1,6 +1,9 @@
 const API_BASE = window.location.pathname.replace(/\/$/, "");
 const AUTOSAVE_DELAY_MS = 250;
 const NODE_HIT_RADIUS = 9;
+const requestedFrame = Number(
+  new URLSearchParams(window.location.search).get("frame")
+);
 
 const elements = {
   sourceSelect: document.getElementById("source-select"),
@@ -621,6 +624,12 @@ async function initialize() {
     reviewData.sources = (result.sources || []).map((source, index) => ({ ...source, id: index }));
     elements.savePath.textContent = `配置：${result.path}`;
     hydrateBoundaries(result.boundaries);
+    const firstSourceFrames = reviewData.sources[0]?.frames || [];
+    selectedFrameIndex = Number.isInteger(requestedFrame)
+      && requestedFrame >= 0
+      && requestedFrame < firstSourceFrames.length
+      ? requestedFrame
+      : 0;
     renderSourceOptions();
     renderFrameOptions();
     await selectSourceFrame();

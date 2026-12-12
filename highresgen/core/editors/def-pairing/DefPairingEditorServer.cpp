@@ -19,6 +19,7 @@
 #include "../../generation/HighResModGenerator.h"
 #include "../../generation/animation/HighResDefAnimationDecoder.h"
 #include "../../third-party/cpp-httplib/httplib.h"
+#include "../../web/HighResMappingRevision.h"
 
 #include <QBuffer>
 #include <QCollator>
@@ -234,6 +235,37 @@ QString normalizedMappingReference(const QString & value)
 		group,
 		frame
 	);
+}
+
+QString defaultMaskPath(const QString & sourceReference)
+{
+	const int frameSeparator = sourceReference.lastIndexOf(QLatin1Char(':'));
+	const int groupSeparator = sourceReference.lastIndexOf(
+		QLatin1Char(':'),
+		frameSeparator - 1
+	);
+	const int pathSeparator = sourceReference.lastIndexOf(
+		QLatin1Char('|'),
+		groupSeparator
+	);
+	if(frameSeparator < 0 || groupSeparator < 0 || pathSeparator < 0)
+		return {};
+
+	const QString physical = sourceReference.left(pathSeparator);
+	const QString entry = sourceReference.mid(
+		pathSeparator + 1,
+		groupSeparator - pathSeparator - 1
+	);
+	return QStringLiteral("MASK/%1/%2/%3_%4.PNG")
+		.arg(
+			physical,
+			entry,
+			sourceReference.mid(
+				groupSeparator + 1,
+				frameSeparator - groupSeparator - 1
+			),
+			sourceReference.mid(frameSeparator + 1)
+		);
 }
 
 QString cutoutModeFromProcess(const QJsonObject & process)
@@ -648,6 +680,7 @@ QVector<QPair<int, double>> rankedCandidates(
 		result.resize(maxCandidates);
 	return result;
 }
+
 }
 
 DefPairingEditorServer::DefPairingEditorServer(QObject * parent)
@@ -789,6 +822,45 @@ void DefPairingEditorServer::handleEditorRequest(
 				if(idOk && frameOk)
 				{
 					sendFrame(response, parts[2], id, frame);
+					return;
+				}
+			}
+			sendNotFound(response);
+			return;
+		}
+		if(
+			path.startsWith(QStringLiteral("api/cutout-edge/"))
+			|| path.startsWith(QStringLiteral("api/cutout/"))
+		)
+		{
+			const bool showEdges =
+				path.startsWith(QStringLiteral("api/cutout-edge/"));
+			const QString prefix = showEdges
+				? QStringLiteral("api/cutout-edge/")
+				: QStringLiteral("api/cutout/");
+			const QStringList parts = path.mid(prefix.size()).split(
+				QLatin1Char('/'),
+				Qt::SkipEmptyParts
+			);
+			if(
+				parts.size() == 3
+				&& (parts[0] == QStringLiteral("left")
+					|| parts[0] == QStringLiteral("right"))
+			)
+			{
+				bool idOk = false;
+				bool frameOk = false;
+				const int id = parts[1].toInt(&idOk);
+				const int frame = parts[2].toInt(&frameOk);
+				if(idOk && frameOk)
+				{
+					sendCutoutPreview(
+						response,
+						parts[0],
+						id,
+						frame,
+						showEdges
+					);
 					return;
 				}
 			}
@@ -1636,6 +1708,22 @@ void DefPairingEditorServer::setSourceResource(
 void DefPairingEditorServer::sendPairingData(httplib::Response & response)
 {
 	ensureGuiSelectionItems();
+	if(leftItems.isEmpty() && rightItems.isEmpty() && !scanning)
+	{
+		QSettings settings;
+		const QString left = settings.value(
+			QStringLiteral("highres/defPairing/leftDirectory")
+		).toString();
+		const QString right = settings.value(
+			QStringLiteral("highres/defPairing/rightDirectory")
+		).toString();
+		if(QFileInfo(left).isDir() && QFileInfo(right).isDir())
+		{
+			QString error;
+			if(!beginScan(left, right, error))
+				scanError = error;
+		}
+	}
 	sendJson(response, 200, buildData());
 }
 
@@ -1738,6 +1826,102 @@ void DefPairingEditorServer::sendFrame(
 	sendBytes(response, 200, item->framePngs.at(frame), "image/png");
 }
 
+void DefPairingEditorServer::sendCutoutPreview(
+	httplib::Response & response,
+	const QString & side,
+	int id,
+	int frame,
+	bool showEdges
+)
+{
+	PairingItem * item = mutableItemForSide(side, id);
+	QString error;
+	if(
+		item == nullptr
+		|| frame < 0
+		|| !ensureItemFrames(*item, error)
+		|| frame >= item->framePngs.size()
+	)
+	{
+		sendNotFound(response);
+		return;
+	}
+
+	const QString maskPath = maskPathForItem(*item, frame);
+	QImage mask(maskPath);
+	if(!QFileInfo(maskPath).isFile() || mask.isNull())
+	{
+		sendNotFound(response);
+		return;
+	}
+	mask = mask.convertToFormat(QImage::Format_Grayscale8);
+
+	QImage source = QImage::fromData(item->framePngs.at(frame), "PNG");
+	if(source.isNull())
+	{
+		sendNotFound(response);
+		return;
+	}
+
+	if(source.size() != mask.size())
+	{
+		mask = mask.scaled(
+			source.size(),
+			Qt::IgnoreAspectRatio,
+			Qt::FastTransformation
+		);
+	}
+	source = source.convertToFormat(QImage::Format_RGBA8888);
+
+	QImage output(mask.size(), QImage::Format_RGBA8888);
+	output.fill(Qt::transparent);
+	if(showEdges)
+	{
+		for(int y = 0; y < mask.height(); ++y)
+		{
+			const uchar * maskLine = mask.constScanLine(y);
+			for(int x = 0; x < mask.width(); ++x)
+			{
+				if(maskLine[x] == 0)
+					continue;
+				const bool boundary =
+					x == 0
+					|| y == 0
+					|| x + 1 == mask.width()
+					|| y + 1 == mask.height()
+					|| mask.constScanLine(y)[x - 1] == 0
+					|| mask.constScanLine(y)[x + 1] == 0
+					|| mask.constScanLine(y - 1)[x] == 0
+					|| mask.constScanLine(y + 1)[x] == 0;
+				if(boundary)
+				{
+					output.setPixelColor(x, y, QColor(255, 0, 190, 255));
+				}
+			}
+		}
+	}
+	else
+	{
+		for(int y = 0; y < mask.height(); ++y)
+		{
+			const uchar * sourceLine = source.constScanLine(y);
+			const uchar * maskLine = mask.constScanLine(y);
+			uchar * outputLine = output.scanLine(y);
+			for(int x = 0; x < mask.width(); ++x)
+			{
+				const int sourceOffset = x * 4;
+				const int alpha = sourceLine[sourceOffset + 3] * maskLine[x] / 255;
+				outputLine[sourceOffset] = sourceLine[sourceOffset];
+				outputLine[sourceOffset + 1] = sourceLine[sourceOffset + 1];
+				outputLine[sourceOffset + 2] = sourceLine[sourceOffset + 2];
+				outputLine[sourceOffset + 3] = static_cast<uchar>(alpha);
+			}
+		}
+	}
+
+	sendBytes(response, 200, encodePng(output), "image/png");
+}
+
 void DefPairingEditorServer::sendJson(
 	httplib::Response & response,
 	int status,
@@ -1831,55 +2015,70 @@ QString DefPairingEditorServer::mappingsPath() const
 		);
 }
 
+QString DefPairingEditorServer::referenceForItem(
+	const PairingItem & item,
+	int frameIndex
+) const
+{
+	const QPair<int, int> reference =
+		frameIndex >= 0 && frameIndex < item.frameReferences.size()
+		? item.frameReferences.at(frameIndex)
+		: QPair<int, int>{0, frameIndex};
+	const QString entry = item.sourceEntry.isEmpty()
+		? item.fileName
+		: item.sourceEntry;
+	const QString physical = !item.sourcePath.isEmpty()
+		? item.sourcePath
+		: !item.localPath.isEmpty()
+			? item.localPath
+			: entry;
+	return mappingReference(
+		physical,
+		entry,
+		reference.first,
+		reference.second
+	);
+}
+
+QString DefPairingEditorServer::maskPathForItem(
+	const PairingItem & item,
+	int frameIndex
+) const
+{
+	const QString reference = referenceForItem(item, frameIndex);
+	if(reference.isEmpty())
+		return {};
+	const QString configured = maskPaths.value(
+		reference,
+		defaultMaskPath(reference)
+	);
+	if(configured.isEmpty())
+		return {};
+	const QFileInfo pathInfo(configured);
+	if(pathInfo.isAbsolute())
+		return QDir::cleanPath(configured);
+	return QDir::cleanPath(
+		QDir(QFileInfo(mappingsPath()).absolutePath()).filePath(configured)
+	);
+}
+
+bool DefPairingEditorServer::itemHasCutout(
+	const PairingItem & item,
+	int frameIndex
+) const
+{
+	const QString path = maskPathForItem(item, frameIndex);
+	return !path.isEmpty() && QFileInfo(path).isFile();
+}
+
 QJsonObject DefPairingEditorServer::mappingsDocument() const
 {
-	const auto referenceFor = [](
+	const auto referenceFor = [this](
 		const PairingItem & item,
 		int frameIndex
 	)
 	{
-		const QPair<int, int> reference =
-			frameIndex >= 0 && frameIndex < item.frameReferences.size()
-			? item.frameReferences.at(frameIndex)
-			: QPair<int, int>{0, frameIndex};
-		const QString entry = item.sourceEntry.isEmpty()
-			? item.fileName
-			: item.sourceEntry;
-		const QString physical = !item.sourcePath.isEmpty()
-			? item.sourcePath
-			: !item.localPath.isEmpty()
-				? item.localPath
-				: entry;
-		return mappingReference(
-			physical,
-			entry,
-			reference.first,
-			reference.second
-		);
-	};
-	const auto defaultMaskPath = [](const QString & sourceReference)
-	{
-		const int frameSeparator = sourceReference.lastIndexOf(QLatin1Char(':'));
-		const int groupSeparator = sourceReference.lastIndexOf(
-			QLatin1Char(':'),
-			frameSeparator - 1
-		);
-		const int pathSeparator = sourceReference.lastIndexOf(
-			QLatin1Char('|'),
-			groupSeparator
-		);
-		const QString physical = sourceReference.left(pathSeparator);
-		const QString entry = sourceReference.mid(
-			pathSeparator + 1,
-			groupSeparator - pathSeparator - 1
-		);
-		return QStringLiteral("MASK/%1/%2/%3_%4.PNG")
-			.arg(
-				physical,
-				entry,
-				sourceReference.mid(groupSeparator + 1, frameSeparator - groupSeparator - 1),
-				sourceReference.mid(frameSeparator + 1)
-			);
+		return referenceForItem(item, frameIndex);
 	};
 
 	QJsonArray mapping;
@@ -2023,6 +2222,10 @@ QJsonObject DefPairingEditorServer::guiSelectionJson() const
 	return {
 		{"ok", true},
 		{"revision", guiSelectionRevision},
+		{
+			"maskRevision",
+			static_cast<qint64>(HighResMapping::currentRevision())
+		},
 		{"target", selectionJson(guiTarget)},
 		{"source", selectionJson(guiSource)},
 	};
@@ -2235,7 +2438,14 @@ QJsonObject DefPairingEditorServer::buildData() const
 			{"rightFrameIndex", pairing.rightFrame},
 			{"score", pairing.score},
 			{"locked", pairing.locked},
-			{"cutoutMode", pairing.cutoutMode}
+			{"cutoutMode", pairing.cutoutMode},
+			{
+				"hasCutout",
+				itemHasCutout(
+					rightItems.at(pairing.rightId),
+					pairing.rightFrame
+				)
+			}
 		});
 	}
 

@@ -2,6 +2,9 @@
     <qresource prefix="/highres/web">
         <file alias="index.html">web/index.html</file>
         <file alias="gui-placeholder.html">web/gui-placeholder.html</file>
+        <file alias="contour-workbench.js">web/contour-workbench.js</file>
+        <file alias="contour-workbench.css">web/contour-workbench.css</file>
+        <file alias="mapping-panel.js">editors/def-pairing/src/shared/MappingPanel.js</file>
     </qresource>
     <qresource prefix="/highres/animation-mapping">
         <file alias="index.html">editors/animation-mapping/index.html</file>
@@ -15,6 +18,9 @@
         <file alias="index.html">editors/cutout-boundary/index.html</file>
         <file alias="app.js">editors/cutout-boundary/app.js</file>
         <file alias="styles.css">editors/cutout-boundary/styles.css</file>
+    </qresource>
+    <qresource prefix="/highres/contour">
+        <file alias="app.js">editors/contour/web/app.js</file>
     </qresource>
     <qresource prefix="/highres/def-pairing">
         <file alias="index.html">editors/def-pairing/web/index.html</file>

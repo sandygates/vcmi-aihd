@@ -159,6 +159,13 @@ private:
 		int id,
 		int frame
 	);
+	void sendCutoutPreview(
+		httplib::Response & response,
+		const QString & side,
+		int id,
+		int frame,
+		bool showEdges
+	);
 	void sendJson(httplib::Response & response, int status, const QJsonObject & payload);
 	void sendBytes(
 		httplib::Response & response,
@@ -174,6 +181,9 @@ private:
 	QJsonObject mappingsDocument() const;
 	QJsonObject buildData() const;
 	QJsonObject guiSelectionJson() const;
+	QString referenceForItem(const PairingItem & item, int frameIndex) const;
+	QString maskPathForItem(const PairingItem & item, int frameIndex) const;
+	bool itemHasCutout(const PairingItem & item, int frameIndex) const;
 	QString guiSelectionFileName(const GuiSelection & selection) const;
 	void ensureGuiSelectionItems();
 	void restoreSourceForTarget();

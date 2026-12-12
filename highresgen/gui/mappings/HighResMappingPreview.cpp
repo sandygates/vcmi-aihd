@@ -257,12 +257,25 @@ void HighResMappingPreview::updateFrame(size_t index)
 			mappingSource.groupIndex.value_or(targetGroup);
 		const size_t frameIndex =
 			mappingSource.frameIndex.value_or(targetFrame);
-		const QImage frame = loadFrame(
-			mappingSource.resource,
-			groupIndex,
-			frameIndex,
-			error
-		);
+		QImage frame;
+		if(!mappingSource.path.isEmpty() && mappingSource.entry.isEmpty())
+		{
+			frame = QImage(mappingSource.path);
+			if(frame.isNull())
+			{
+				error = tr("Could not load the mapping source file: %1.")
+							.arg(mappingSource.path);
+			}
+		}
+		else
+		{
+			frame = loadFrame(
+				mappingSource.resource,
+				groupIndex,
+				frameIndex,
+				error
+			);
+		}
 		if(frame.isNull())
 		{
 			clearImages(tr("Mapping source preview is unavailable."));

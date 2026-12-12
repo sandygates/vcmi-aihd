@@ -350,6 +350,8 @@ Value encodeMapping(const HighResMvp::ManifestMapping & mapping)
 				value.obj()["horizontal"] = booleanValue(true);
 			if(operation.vertical)
 				value.obj()["vertical"] = booleanValue(true);
+			if(operation.scaleWithOutput)
+				value.obj()["scaleWithOutput"] = booleanValue(true);
 			operations.arr().push_back(std::move(value));
 		}
 		object["operations"] = std::move(operations);

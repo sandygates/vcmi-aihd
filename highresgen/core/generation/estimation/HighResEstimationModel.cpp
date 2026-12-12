@@ -19,6 +19,7 @@
 #include <QJsonObject>
 
 #include <algorithm>
+#include <cmath>
 
 using namespace HighResGenerationInternal;
 
@@ -100,7 +101,7 @@ std::optional<PredictionModel> loadEstimationModel(
 		return std::nullopt;
 	const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
 	const int version = root.value("version").toInt();
-	if((version != 1 && version != 2 && version != 3 && version != 4)
+	if((version != 1 && version != 2 && version != 3 && version != 4 && version != 5)
 		|| root.value("algorithm").toString() != algorithmKey(algorithm))
 	{
 		return std::nullopt;
@@ -148,6 +149,21 @@ std::optional<PredictionModel> loadEstimationModel(
 			|| !loadThresholds(densityThresholds.value("animation").toArray(), loaded.frameSourceDensityThresholds)))
 	{
 		return std::nullopt;
+	}
+	if(version >= 5)
+	{
+		const QJsonObject corrections = root.value("predictionCorrections").toObject();
+		loaded.outputSizeCorrection = corrections.value("outputSize").toDouble(1.0);
+		loaded.wallTimeCorrection = corrections.value("wallTime").toDouble(1.0);
+		const auto validCorrection = [](double value)
+		{
+			return std::isfinite(value) && value >= 0.1 && value <= 10.0;
+		};
+		if(!validCorrection(loaded.outputSizeCorrection)
+			|| !validCorrection(loaded.wallTimeCorrection))
+		{
+			return std::nullopt;
+		}
 	}
 	const QJsonObject profiles = root.value("resourceProfiles").toObject();
 	for(auto it = profiles.begin(); it != profiles.end(); ++it)

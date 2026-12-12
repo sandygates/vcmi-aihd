@@ -28,6 +28,8 @@ struct HighResMappingSource
 	std::string role = "base";
 	std::optional<size_t> groupIndex;
 	std::optional<size_t> frameIndex;
+	QString path;
+	QString entry;
 };
 
 struct HighResMappingDefinition
@@ -95,6 +97,7 @@ private:
 	bool loadCreatureSmallMappings(QString & error);
 	bool loadFlagPortMappings(QString & error);
 	bool loadMainMenuMappings(QString & error);
+	bool loadConfiguredMappings(QString & error);
 	void loadSelection();
 
 	std::vector<HighResMappingGroup> mappingGroups;

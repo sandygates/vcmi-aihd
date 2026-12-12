@@ -664,7 +664,14 @@ HighResGeneration::GenerationEstimate Predictor::estimateResources(
 		result.estimatedBytes += fallbackBytes;
 	}
 
-	result.estimatedMs = (pipelineWallTimeUs(result.totalWorkload, workerCount) + 500) / 1000;
+	result.estimatedBytes = std::llround(
+		result.estimatedBytes * cache.model.outputSizeCorrection
+	);
+	const qint64 wallTimeUs = std::llround(
+		pipelineWallTimeUs(result.totalWorkload, workerCount)
+			* cache.model.wallTimeCorrection
+	);
+	result.estimatedMs = (wallTimeUs + 500) / 1000;
 	return result;
 }
 }

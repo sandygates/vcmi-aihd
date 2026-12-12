@@ -24,6 +24,16 @@ export function frameUrl(side, id, frame, cacheKey = 0) {
   return `api/frame/${side}/${id}/${frame}${query}`;
 }
 
+export function cutoutUrl(side, id, frame, cacheKey = 0) {
+  const query = cacheKey ? `?v=${encodeURIComponent(cacheKey)}` : "";
+  return `api/cutout/${side}/${id}/${frame}${query}`;
+}
+
+export function cutoutEdgeUrl(side, id, frame, cacheKey = 0) {
+  const query = cacheKey ? `?v=${encodeURIComponent(cacheKey)}` : "";
+  return `api/cutout-edge/${side}/${id}/${frame}${query}`;
+}
+
 export function frameReference(item, frameIndex) {
   const reference = item?.frames?.[frameIndex];
   return {

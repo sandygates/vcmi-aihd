@@ -421,6 +421,7 @@ HighResMvp::ManifestMappingOperation parseMappingOperation(
 			"contours",
 			"horizontal",
 			"vertical",
+			"scaleWithOutput",
 		},
 		context
 	);
@@ -490,6 +491,7 @@ HighResMvp::ManifestMappingOperation parseMappingOperation(
 	}
 	result.horizontal = getBoolean(value, "horizontal", false);
 	result.vertical = getBoolean(value, "vertical", false);
+	result.scaleWithOutput = getBoolean(value, "scaleWithOutput", false);
 	return result;
 }
 

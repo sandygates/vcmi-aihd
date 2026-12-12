@@ -179,9 +179,17 @@ void HighResModDialog::resourceSelected(int row, int column)
 	{
 		previewModel->generatedPaths = generatedPreviewPaths(selectedResource, generated);
 		previewModel->generatedFrames.resize(previewModel->generatedPaths.size());
-		if(!previewModel->generatedPaths.empty())
+		const auto firstGenerated = std::find_if(
+			previewModel->generatedPaths.cbegin(),
+			previewModel->generatedPaths.cend(),
+			[](const QString & path)
+			{
+				return !path.isEmpty();
+			}
+		);
+		if(firstGenerated != previewModel->generatedPaths.cend())
 		{
-			QImageReader reader(previewModel->generatedPaths.front());
+			QImageReader reader(*firstGenerated);
 			reader.setDecideFormatFromContent(true);
 			const QSize generatedSize = reader.size();
 			if(generatedSize.width() > 0 && info.dimensions.width() > 0)
@@ -213,6 +221,35 @@ QStringList HighResModDialog::generatedPreviewPaths(const ResourcePath & resourc
 	QStringList result;
 	if(resource.getType() == EResType::ANIMATION)
 	{
+		std::vector<HighResModGenerator::ResourceFrameReference> references;
+		if(HighResModGenerator::resourceFrameReferences(resource, references)
+			&& !references.empty())
+		{
+			const QDir outputDirectory(generated.outputDirectory);
+			bool found = false;
+			result.reserve(static_cast<qsizetype>(references.size()));
+			for(const auto & reference : references)
+			{
+				const QString fileName = QStringLiteral("%1_%2.PNG")
+					.arg(
+						QString::number(reference.groupIndex)
+							.rightJustified(3, QLatin1Char('0'))
+					)
+					.arg(
+						QString::number(reference.frameIndex)
+							.rightJustified(5, QLatin1Char('0'))
+					);
+				const QString path = outputDirectory.filePath(fileName);
+				const bool exists = QFileInfo(path).isFile();
+				if(exists)
+					found = true;
+				result.push_back(exists ? path : QString());
+			}
+			if(found)
+				return result;
+			return {};
+		}
+
 		const QFileInfoList files = QDir(generated.outputDirectory).entryInfoList({"*.PNG"}, QDir::Files, QDir::Name);
 		for(const QFileInfo & file : files)
 			result.push_back(file.absoluteFilePath());
@@ -251,9 +288,13 @@ QImage HighResModDialog::generatedPreviewImage(int frameIndex)
 	if(previewModel->generatedFrames.size() != previewModel->generatedPaths.size())
 		previewModel->generatedFrames.resize(previewModel->generatedPaths.size());
 
+	const QString & path = previewModel->generatedPaths.at(frameIndex);
+	if(path.isEmpty())
+		return {};
+
 	QImage & cached = previewModel->generatedFrames[frameIndex];
 	if(cached.isNull())
-		cached = QImage(previewModel->generatedPaths.at(frameIndex));
+		cached = QImage(path);
 	return cached;
 }
 

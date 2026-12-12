@@ -435,6 +435,11 @@ Output size includes only selected scales. Native x4 inference remains part of
 the time model for x2 and x3 outputs, but intermediate x4 bytes are not counted
 unless x4 is selected.
 
+`predictionCorrections.outputSize` and `predictionCorrections.wallTime` adjust
+the final size and duration estimates without changing the recorded workload
+breakdown. They compensate for archive compression, mixed resource batches,
+and scheduler overhead that are not represented by the per-pixel model.
+
 The live remaining-time estimate used to calculate acceleration uses a
 regression over up to five minutes of weighted progress samples. The workload
 model remains the primary estimate and the observed rate contributes at most

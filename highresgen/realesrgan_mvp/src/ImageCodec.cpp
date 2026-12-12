@@ -783,6 +783,49 @@ bool keyBackground(
 	return true;
 }
 
+namespace
+{
+uint32_t maskLuminance(
+	const std::vector<unsigned char> & pixels,
+	size_t offset
+)
+{
+	return (
+		pixels[offset + 0] * 54
+		+ pixels[offset + 1] * 183
+		+ pixels[offset + 2] * 19
+		+ 128
+	) / 256;
+}
+}
+
+bool normalizeMask(DecodedImage & mask, std::string & error)
+{
+	if(mask.width == 0 || mask.height == 0
+		|| mask.pixels.size()
+			!= static_cast<size_t>(mask.width) * mask.height * 4)
+	{
+		error = "Cannot normalize an invalid mask.";
+		return false;
+	}
+	for(size_t offset = 3; offset < mask.pixels.size(); offset += 4)
+	{
+		if(mask.pixels[offset] != 255)
+			return true;
+	}
+	for(size_t offset = 0; offset < mask.pixels.size(); offset += 4)
+	{
+		const unsigned char alpha = static_cast<unsigned char>(
+			maskLuminance(mask.pixels, offset)
+		);
+		mask.pixels[offset + 0] = 255;
+		mask.pixels[offset + 1] = 255;
+		mask.pixels[offset + 2] = 255;
+		mask.pixels[offset + 3] = alpha;
+	}
+	return true;
+}
+
 bool applyAlphaMask(
 	const DecodedImage & source,
 	const DecodedImage & mask,
@@ -798,12 +841,25 @@ bool applyAlphaMask(
 		error = "Source and mask must be valid images with matching dimensions.";
 		return false;
 	}
+	bool useAlphaChannel = false;
+	for(size_t offset = 3; offset < mask.pixels.size(); offset += 4)
+	{
+		if(mask.pixels[offset] != 255)
+		{
+			useAlphaChannel = true;
+			break;
+		}
+	}
 	target = source;
 	for(size_t offset = 0; offset < target.pixels.size(); offset += 4)
 	{
+		// Manual masks use either an opaque grayscale image or an alpha channel.
+		const uint32_t maskAlpha = useAlphaChannel
+			? mask.pixels[offset + 3]
+			: maskLuminance(mask.pixels, offset);
 		target.pixels[offset + 3] = static_cast<unsigned char>(
 			static_cast<uint32_t>(source.pixels[offset + 3])
-			* mask.pixels[offset + 3] / 255u
+			* maskAlpha / 255u
 		);
 	}
 	return true;

@@ -92,3 +92,32 @@ TEST(HighResEstimationPredictorTest, UsesDefaultWorkloadWhenAResourceHasNoSample
 	EXPECT_GT(estimate.totalWorkload.totalUs(), 0);
 	ASSERT_EQ(estimate.resourceWorkloads.count(resource), 1);
 }
+
+TEST(HighResEstimationPredictorTest, AppliesModelCorrectionsToFinalEstimate)
+{
+	Cache cache = exactImageCache();
+	const ResourcePath resource("DATA/TEST", EResType::IMAGE);
+	const Predictor baseline(cache, {2, 3, 4}, {1.0, 1.0, 1.0});
+	const GenerationEstimate baselineEstimate =
+		baseline.estimateResources({resource}, EAlgorithm::REALESRGAN, false);
+
+	cache.model.outputSizeCorrection = 1.5;
+	cache.model.wallTimeCorrection = 2.0;
+	const Predictor corrected(cache, {2, 3, 4}, {1.0, 1.0, 1.0});
+	const GenerationEstimate correctedEstimate =
+		corrected.estimateResources({resource}, EAlgorithm::REALESRGAN, false);
+
+	EXPECT_EQ(
+		correctedEstimate.estimatedBytes,
+		static_cast<qint64>(baselineEstimate.estimatedBytes * 1.5)
+	);
+	EXPECT_NEAR(
+		correctedEstimate.estimatedMs,
+		baselineEstimate.estimatedMs * 2.0,
+		1.0
+	);
+	EXPECT_EQ(
+		correctedEstimate.totalWorkload.totalUs(),
+		baselineEstimate.totalWorkload.totalUs()
+	);
+}

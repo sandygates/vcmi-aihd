@@ -29,7 +29,41 @@ public:
 	) override;
 
 private:
+	struct MappingPairContext
+	{
+		QString mappingPath;
+		QString mappingDirectory;
+		QString targetReference;
+		QString sourceReference;
+		QString maskPath;
+		QString contourPath;
+		int targetGroup = -1;
+		int targetFrame = -1;
+		int sourceFrame = -1;
+	};
+
 	QByteArray editorPage();
+	QJsonObject mappingList() const;
+	MappingPairContext mappingPairContext(
+		const QString & pairKey,
+		QString & error
+	) const;
+	void getMappingPairMask(
+		const QString & pairKey,
+		int frame,
+		HighResWebResponse & response
+	) const;
+	void getMappingPairContour(
+		const QString & pairKey,
+		int frame,
+		HighResWebResponse & response
+	) const;
+	void saveMappingPair(
+		const QString & pairKey,
+		int frame,
+		const QByteArray & body,
+		HighResWebResponse & response
+	);
 	QByteArray readFile(const QString & path) const;
 	QJsonObject readJsonObject(
 		const QString & path,

@@ -34,12 +34,13 @@ const selectedCandidateId = ref(null);
 const selectedLeftFrame = ref(0);
 const selectedRightFrame = ref(0);
 const selectedSide = ref("left");
+const contentRevision = ref(0);
 const comparisonPreview = ref(null);
 const workspace = ref(null);
 const leftPaneWidth = ref(DEFAULT_LEFT_PANE);
 const middlePaneWidth = ref(DEFAULT_MIDDLE_PANE);
 const resizingPane = ref(null);
-const filter = ref("all");
+const filter = ref("mapped");
 const search = ref("");
 const scanning = ref(false);
 const saveStatus = ref({
@@ -63,6 +64,7 @@ let scanTimer = null;
 let toastTimer = null;
 let guiSelectionTimer = null;
 let lastGuiRevision = -1;
+let lastMaskRevision = -1;
 let paneResize = null;
 
 const workspaceStyle = computed(() => ({
@@ -112,26 +114,6 @@ const previewRight = computed(() => {
     return rightById.value.get(currentPair.value.rightId) || null;
   }
   return null;
-});
-
-const filteredLeftItems = computed(() => {
-  const query = search.value.trim().toLocaleLowerCase();
-  return leftItems.value.filter((item) => {
-    if (query && !item.name.toLocaleLowerCase().includes(query)) {
-      return false;
-    }
-    const itemPairs = pairsForLeft(item.id);
-    if (filter.value === "unpaired") {
-      return itemPairs.length < frameCountFor(item);
-    }
-    if (filter.value === "mapped") {
-      return itemPairs.length > 0;
-    }
-    if (filter.value === "low") {
-      return itemPairs.some((pair) => pair.score < LOW_CONFIDENCE);
-    }
-    return true;
-  });
 });
 
 function showToast(message, error = false) {
@@ -256,6 +238,9 @@ function assignPair(
     next.set(key, pair);
   }
   const candidate = left.candidates?.find((item) => item.id === rightId);
+  const keepsCutout = current
+    && current.rightId === rightId
+    && current.rightFrameIndex === rightFrame;
   next.set(leftKey, {
     leftId,
     leftFrameIndex: leftFrame,
@@ -264,6 +249,7 @@ function assignPair(
     score: suppliedScore ?? candidate?.score ?? current?.score ?? 0,
     locked: false,
     cutoutMode: current?.cutoutMode || "none",
+    hasCutout: Boolean(keepsCutout && current?.hasCutout),
   });
   pairs.value = next;
   selectedLeftId.value = leftId;
@@ -700,8 +686,18 @@ async function refreshGuiSelection() {
   try {
     const selection = await request("api/gui-selection");
     const changed = selection.revision !== lastGuiRevision;
+    const maskRevision = Number(selection.maskRevision ?? 0);
+    const maskChanged = maskRevision !== lastMaskRevision;
+    const hadMaskRevision = lastMaskRevision >= 0;
     lastGuiRevision = selection.revision;
+    lastMaskRevision = maskRevision;
     applyGuiSelection(selection);
+    if (maskChanged) {
+      contentRevision.value += 1;
+      if (hadMaskRevision) {
+        showToast("轮廓已更新");
+      }
+    }
     if (changed) {
       await loadData();
       await refreshScanStatus();
@@ -769,6 +765,7 @@ function applyData(data) {
       score: Number(pair.score || 0),
       locked: false,
       cutoutMode: pair.cutoutMode || "none",
+      hasCutout: Boolean(pair.hasCutout),
     });
   }
   pairs.value = next;
@@ -852,6 +849,9 @@ function onKeyDown(event) {
   if (
     event.target instanceof HTMLInputElement
     || event.target instanceof HTMLTextAreaElement
+    || event.composedPath().some(
+      (element) => element?.tagName === "MAPPING-PANEL"
+    )
   ) {
     return;
   }
@@ -881,7 +881,7 @@ function onKeyDown(event) {
 <template>
   <main ref="workspace" class="workspace" :style="workspaceStyle">
     <PairingTable
-      :items="filteredLeftItems"
+      :items="leftItems"
       :all-count="leftItems.length"
       :right-by-id="rightById"
       :pairs="pairs"
@@ -955,7 +955,7 @@ function onKeyDown(event) {
         :gui-target="guiSelection.target"
         :gui-source="guiSelection.source"
         :gui-revision="guiSelection.revision || 0"
-        :cache-key="guiSelection.revision || 0"
+        :cache-key="contentRevision"
         @cutout-mode="setCutoutMode"
       />
     </aside>

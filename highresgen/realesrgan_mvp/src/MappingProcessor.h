@@ -28,6 +28,7 @@ bool processMappingLayers(
 	const ManifestMapping & mapping,
 	std::vector<MappingLayer> layers,
 	DecodedImage & output,
-	std::string & error
+	std::string & error,
+	int outputScale = 1
 );
 }

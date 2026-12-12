@@ -208,11 +208,12 @@ std::vector<unsigned char> makeIndexedH3Pcx()
 	return bytes;
 }
 
-std::vector<unsigned char> makeDef()
+std::vector<unsigned char> makeDef(size_t frameCount = 1)
 {
 	const size_t groupOffset = 16 + 256 * 3;
-	const size_t frameOffset = groupOffset + 16 + 13 + 4;
-	std::vector<unsigned char> bytes(frameOffset + 36);
+	const size_t frameOffset =
+		groupOffset + 16 + 13 * frameCount + 4 * frameCount;
+	std::vector<unsigned char> bytes(frameOffset + 36 * frameCount);
 	bytes[12] = 1;
 
 	const unsigned char palette[4][3] = {
@@ -234,16 +235,23 @@ std::vector<unsigned char> makeDef()
 			bytes[offset + index] = static_cast<unsigned char>(value >> (index * 8));
 	};
 	write32(groupOffset, 0);
-	write32(groupOffset + 4, 1);
-	write32(groupOffset + 16 + 13, static_cast<uint32_t>(frameOffset));
-	write32(frameOffset + 8, 2);
-	write32(frameOffset + 12, 2);
-	write32(frameOffset + 16, 2);
-	write32(frameOffset + 20, 2);
-	bytes[frameOffset + 32] = 0;
-	bytes[frameOffset + 33] = 1;
-	bytes[frameOffset + 34] = 2;
-	bytes[frameOffset + 35] = 3;
+	write32(groupOffset + 4, static_cast<uint32_t>(frameCount));
+	for(size_t frame = 0; frame < frameCount; ++frame)
+	{
+		const size_t currentFrame = frameOffset + frame * 36;
+		write32(
+			groupOffset + 16 + 13 * frameCount + frame * 4,
+			static_cast<uint32_t>(currentFrame)
+		);
+		write32(currentFrame + 8, 2);
+		write32(currentFrame + 12, 2);
+		write32(currentFrame + 16, 2);
+		write32(currentFrame + 20, 2);
+		bytes[currentFrame + 32] = 0;
+		bytes[currentFrame + 33] = 1;
+		bytes[currentFrame + 34] = 2;
+		bytes[currentFrame + 35] = 3;
+	}
 	return bytes;
 }
 
@@ -439,6 +447,25 @@ void testImageOperations()
 	CHECK(fitted.pixels.at(0 * 4 + 3) == 0);
 	CHECK(fitted.pixels.at((1 * 2) * 4 + 3) == 255);
 
+	HighResMvp::ManifestMapping scaledFitMapping;
+	HighResMvp::ManifestMappingOperation scaledFit;
+	scaledFit.type = "fit";
+	scaledFit.fit = "contain";
+	scaledFit.width = 1;
+	scaledFit.height = 1;
+	scaledFit.scaleWithOutput = true;
+	scaledFitMapping.operations.push_back(scaledFit);
+	HighResMvp::DecodedImage scaledFitResult;
+	CHECK(HighResMvp::processMappingLayers(
+		scaledFitMapping,
+		{{"base", source}},
+		scaledFitResult,
+		error,
+		2
+	));
+	CHECK(scaledFitResult.width == 2);
+	CHECK(scaledFitResult.height == 2);
+
 	HighResMvp::DecodedImage trimSource;
 	trimSource.width = 3;
 	trimSource.height = 3;
@@ -520,6 +547,66 @@ void testImageOperations()
 	CHECK(HighResMvp::applyAlphaMask(source, mask, masked, error));
 	CHECK(masked.pixels.at(3) == 0);
 	CHECK(masked.pixels.at(7) == 255);
+
+	HighResMvp::DecodedImage grayscaleMask;
+	grayscaleMask.width = 2;
+	grayscaleMask.height = 1;
+	grayscaleMask.quantizationBits = 8;
+	grayscaleMask.pixels = {
+		0, 0, 0, 255,
+		255, 255, 255, 255,
+	};
+	CHECK(HighResMvp::applyAlphaMask(source, grayscaleMask, masked, error));
+	CHECK(masked.pixels.at(3) == 0);
+	CHECK(masked.pixels.at(7) == 255);
+
+	HighResMvp::DecodedImage fittedMaskSource;
+	fittedMaskSource.width = 4;
+	fittedMaskSource.height = 1;
+	fittedMaskSource.quantizationBits = 8;
+	fittedMaskSource.pixels = {
+		0, 0, 0, 255,
+		0, 0, 0, 255,
+		255, 255, 255, 255,
+		255, 255, 255, 255,
+	};
+	HighResMvp::DecodedImage fittedSource;
+	fittedSource.width = 4;
+	fittedSource.height = 1;
+	fittedSource.quantizationBits = 8;
+	fittedSource.pixels.assign(4 * 4, 255);
+	HighResMvp::ManifestMapping fittedMaskMapping;
+	fittedMaskMapping.mode = "compose";
+	HighResMvp::ManifestMappingOperation fitSource;
+	fitSource.type = "fit";
+	fitSource.input = "source";
+	fitSource.fit = "contain";
+	fitSource.width = 2;
+	fitSource.height = 2;
+	HighResMvp::ManifestMappingOperation fitMask;
+	fitMask.type = "fit";
+	fitMask.input = "mask";
+	fitMask.fit = "contain";
+	fitMask.width = 2;
+	fitMask.height = 2;
+	HighResMvp::ManifestMappingOperation applyMask;
+	applyMask.type = "mask";
+	applyMask.input = "source";
+	applyMask.guide = "mask";
+	fittedMaskMapping.operations = {fitSource, fitMask, applyMask};
+	HighResMvp::DecodedImage fittedMasked;
+	CHECK(HighResMvp::processMappingLayers(
+		fittedMaskMapping,
+		{
+			{"source", fittedSource},
+			{"mask", fittedMaskSource},
+		},
+		fittedMasked,
+		error
+	));
+	CHECK(fittedMasked.pixels.at(3) == 0);
+	CHECK(fittedMasked.pixels.at((0 * 2 + 1) * 4 + 3) == 255);
+	CHECK(fittedMasked.pixels.at((1 * 2 + 0) * 4 + 3) == 0);
 
 	HighResMvp::DecodedImage foreground;
 	foreground.width = 1;
@@ -1182,6 +1269,14 @@ void testGenericMappingParsing(const std::filesystem::path & directory)
 						}]
 					},
 					{
+						"type": "fit",
+						"input": "foreground",
+						"fit": "contain",
+						"width": 32,
+						"height": 48,
+						"scaleWithOutput": true
+					},
+					{
 						"type": "composite",
 						"input": "foreground",
 						"guide": "background",
@@ -1208,13 +1303,15 @@ void testGenericMappingParsing(const std::filesystem::path & directory)
 	CHECK(value.sources.at(0).role == "background");
 	CHECK(value.sources.at(1).groupIndex == 1);
 	CHECK(value.sources.at(1).frameIndex == 2);
-	CHECK(value.operations.size() == 3);
+	CHECK(value.operations.size() == 4);
 	CHECK(value.operations.front().type == "trim");
 	CHECK(value.operations.front().threshold == 7);
 	CHECK(value.operations.at(1).type == "contour");
 	CHECK(value.operations.at(1).sourceWidth == 4);
 	CHECK(value.operations.at(1).contours.size() == 1);
 	CHECK(value.operations.at(1).contours.front().points.size() == 4);
+	CHECK(value.operations.at(2).type == "fit");
+	CHECK(value.operations.at(2).scaleWithOutput);
 	CHECK(value.operations.back().type == "composite");
 	CHECK(value.operations.back().anchor == "bottom-center");
 	CHECK(value.target.canvas.has_value());
@@ -1227,9 +1324,10 @@ void testGenericMappingParsing(const std::filesystem::path & directory)
 	CHECK(decoded.mappings.size() == 1);
 	CHECK(decoded.mappings.front().generic);
 	CHECK(decoded.mappings.front().sources.size() == 2);
-	CHECK(decoded.mappings.front().operations.size() == 3);
+	CHECK(decoded.mappings.front().operations.size() == 4);
 	CHECK(decoded.mappings.front().operations.at(1).sourceHeight == 4);
 	CHECK(decoded.mappings.front().operations.at(1).contours.front().include);
+	CHECK(decoded.mappings.front().operations.at(2).scaleWithOutput);
 	CHECK(decoded.mappings.front().operations.back().anchor == "bottom-center");
 	CHECK(decoded.mappings.front().metadataJson.find("\"reviewed\":true") != std::string::npos);
 	CHECK(
@@ -1624,6 +1722,17 @@ void testGenericMappingExecution(const std::filesystem::path & directory)
 			255, 255, 255, 255,
 		}
 	);
+	writeRgbaPng(
+		testDirectory / "mask.png",
+		2,
+		2,
+		{
+			0, 0, 0, 0,
+			255, 255, 255, 255,
+			0, 0, 0, 0,
+			255, 255, 255, 255,
+		}
+	);
 	writeBytes(testDirectory / "animation.def", makeDef());
 
 	HighResMvp::GenerationJob job = HighResMvp::parseManifest(
@@ -1650,6 +1759,11 @@ void testGenericMappingExecution(const std::filesystem::path & directory)
 						{
 							"id": "foreground",
 							"source": {"path": "foreground.png"},
+							"type": "image"
+						},
+						{
+							"id": "mask",
+							"source": {"path": "mask.png"},
 							"type": "image"
 						},
 						{
@@ -1725,22 +1839,48 @@ void testGenericMappingExecution(const std::filesystem::path & directory)
 				},
 				{
 					"id": "precomposed-mapping",
-					"mode": "replace",
+					"mode": "compose",
 					"scope": "resource",
 					"scales": [4],
-					"sources": [{
-						"category": "inputs",
-						"file": "background"
-					}],
+					"sources": [
+						{
+							"category": "inputs",
+							"file": "background",
+							"role": "source"
+						},
+						{
+							"category": "inputs",
+							"file": "mask",
+							"role": "mask"
+						}
+					],
 					"target": {
 						"resourceId": "DATA/MAPPED/PRECOMPOSED.PNG",
 						"kind": "image"
 					},
-					"operations": [{
-						"type": "resize",
-						"width": 4,
-						"height": 4
-					}],
+					"operations": [
+						{
+							"type": "fit",
+							"input": "source",
+							"fit": "contain",
+							"width": 1,
+							"height": 1,
+							"scaleWithOutput": true
+						},
+						{
+							"type": "fit",
+							"input": "mask",
+							"fit": "contain",
+							"width": 1,
+							"height": 1,
+							"scaleWithOutput": true
+						},
+						{
+							"type": "mask",
+							"input": "source",
+							"guide": "mask"
+						}
+					],
 					"processing": {
 						"algorithm": "precomposed"
 					}
@@ -1836,6 +1976,9 @@ void testGenericMappingExecution(const std::filesystem::path & directory)
 	));
 	CHECK(precomposed.width == 4);
 	CHECK(precomposed.height == 4);
+	CHECK(precomposed.pixels.at(0 * 4 + 3) == 0);
+	CHECK(precomposed.pixels.at((0 * 4 + 3) * 4 + 3) == 255);
+	CHECK(precomposed.pixels.at((0 * 4 + 3) * 4 + 1) > 240);
 
 	HighResMvp::DecodedImage frame;
 	CHECK(HighResMvp::decodeImage(
@@ -1887,9 +2030,123 @@ void testGenericMappingExecution(const std::filesystem::path & directory)
 		precomposed,
 		error
 	));
-	CHECK(precomposed.pixels.at(0) < 16);
-	CHECK(precomposed.pixels.at(1) < 16);
-	CHECK(precomposed.pixels.at(2) > 240);
+	CHECK(precomposed.pixels.at(3) == 0);
+	const size_t resumedRight = (0 * 4 + 3) * 4;
+	CHECK(precomposed.pixels.at(resumedRight + 1) < 16);
+	CHECK(precomposed.pixels.at(resumedRight + 2) > 240);
+	CHECK(precomposed.pixels.at(resumedRight + 3) == 255);
+}
+
+void testPartialFrameMappingKeepsWholeAnimation(
+	const std::filesystem::path & directory
+)
+{
+	const std::filesystem::path testDirectory =
+		directory / "partial-frame-mapping";
+	std::filesystem::create_directories(testDirectory);
+	writeBytes(testDirectory / "ANIMATION.DEF", makeDef(2));
+	writeRgbaPng(
+		testDirectory / "foreground.png",
+		2,
+		2,
+		{
+			255, 0, 0, 255,
+			0, 255, 0, 255,
+			0, 0, 255, 255,
+			255, 255, 255, 255,
+		}
+	);
+
+	const HighResMvp::GenerationJob job = HighResMvp::parseManifest(
+		R"({
+			"manifestVersion": 1,
+			"categories": [
+				{
+					"id": "selected",
+					"files": [{
+						"id": "animation",
+						"source": {"path": "ANIMATION.DEF"},
+						"type": "animation"
+					}]
+				},
+				{
+					"id": "inputs",
+					"algorithm": "skip",
+					"files": [{
+						"id": "foreground",
+						"source": {"path": "foreground.png"},
+						"type": "image"
+					}]
+				}
+			],
+			"mappings": [{
+				"id": "replace-first-frame",
+				"mode": "replace",
+				"scope": "frame",
+				"sources": [{
+					"category": "inputs",
+					"file": "foreground"
+				}],
+				"target": {
+					"category": "selected",
+					"resourceId": "SPRITES/ANIMATION.DEF",
+					"kind": "animation",
+					"groupIndex": 0,
+					"frameIndex": 0
+				}
+			}],
+			"output": {
+				"directory": "output",
+				"contentDirectory": "content"
+			},
+			"generation": {
+				"scales": [2],
+				"pipeline": {
+					"upscale": "none",
+					"reconstruct": "none",
+					"downscale": "area"
+				}
+			}
+		})",
+		testDirectory / "manifest.json"
+	);
+
+	TestGenerationEvents events;
+	HighResPipeline::CancellationToken cancellation;
+	HighResMvp::LocalGenerationService service;
+	const HighResMvp::GenerationRunSummary result =
+		service.run(job, {}, events, cancellation);
+	if(result.exitCode != 0)
+	{
+		for(const HighResMvp::GenerationEvent & event : events.events)
+		{
+			if(event.kind == HighResMvp::GenerationEventKind::ERROR_MESSAGE
+				|| event.kind == HighResMvp::GenerationEventKind::WARNING)
+			{
+				std::cerr << event.message << '\n';
+			}
+		}
+	}
+	CHECK(result.exitCode == 0);
+
+	const std::filesystem::path output = testDirectory / "output/content";
+	const std::filesystem::path layoutPath =
+		output / "SPRITES2X/ANIMATION.JSON";
+	CHECK(std::filesystem::is_regular_file(layoutPath));
+	CHECK(std::filesystem::is_regular_file(
+		output / "SPRITES2X/ANIMATION/000_00000.PNG"
+	));
+	CHECK(std::filesystem::is_regular_file(
+		output / "SPRITES2X/ANIMATION/000_00001.PNG"
+	));
+
+	std::ifstream layoutFile(layoutPath);
+	const std::string layout{
+		std::istreambuf_iterator<char>(layoutFile),
+		std::istreambuf_iterator<char>()
+	};
+	CHECK(layout.find("000_00000.PNG") != std::string::npos);
+	CHECK(layout.find("000_00001.PNG") != std::string::npos);
 }
 
 void testNestedAnimationLayout(const std::filesystem::path & directory)
@@ -2918,6 +3175,7 @@ int main(int argc, char ** argv)
 		testTypedGenerationService(directory);
 		testArchiveInputWithoutDiskCache(directory);
 		testGenericMappingExecution(directory);
+		testPartialFrameMappingKeepsWholeAnimation(directory);
 		testNestedAnimationLayout(directory);
 		testCategoryPackMapping(directory);
 		testNestedCategoryPackPaths(directory);

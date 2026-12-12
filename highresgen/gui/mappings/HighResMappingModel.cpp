@@ -18,12 +18,14 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QSet>
 #include <QSettings>
 
 #include <algorithm>
@@ -160,6 +162,7 @@ QJsonObject mappingOperationJson(
 		{"sourceHeight", operation.sourceHeight},
 		{"horizontal", operation.horizontal},
 		{"vertical", operation.vertical},
+		{"scaleWithOutput", operation.scaleWithOutput},
 		{"contours", contours},
 	};
 }
@@ -186,6 +189,8 @@ HighResMvp::ManifestMappingOperation mappingOperationFromJson(
 	operation.sourceHeight = object.value("sourceHeight").toInt();
 	operation.horizontal = object.value("horizontal").toBool();
 	operation.vertical = object.value("vertical").toBool();
+	operation.scaleWithOutput =
+		object.value("scaleWithOutput").toBool(false);
 	for(const QJsonValue & contourValue : object.value("contours").toArray())
 	{
 		const QJsonObject contourObject = contourValue.toObject();
@@ -223,6 +228,10 @@ QJsonObject mappingDefinitionJson(
 			sourceObject["groupIndex"] = static_cast<qint64>(*source.groupIndex);
 		if(source.frameIndex)
 			sourceObject["frameIndex"] = static_cast<qint64>(*source.frameIndex);
+		if(!source.path.isEmpty())
+			sourceObject["path"] = source.path;
+		if(!source.entry.isEmpty())
+			sourceObject["entry"] = source.entry;
 		sources.append(sourceObject);
 	}
 
@@ -346,6 +355,8 @@ bool mappingDefinitionFromJson(
 				sourceObject.value("frameIndex").toInt()
 			);
 		}
+		source.path = sourceObject.value("path").toString();
+		source.entry = sourceObject.value("entry").toString();
 		definition.sources.push_back(std::move(source));
 	}
 	if(definition.sources.empty())
@@ -594,6 +605,8 @@ bool HighResMappingModel::load(QString & error)
 	if(!loadFlagPortMappings(error))
 		return false;
 	if(!loadMainMenuMappings(error))
+		return false;
+	if(!loadConfiguredMappings(error))
 		return false;
 	loadUserMappings();
 	loadSelection();
@@ -1781,7 +1794,7 @@ bool HighResMappingModel::loadCreatureSmallMappings(QString & error)
 	group.source = "SPRITES/TWCRPORT";
 	group.required = true;
 	std::vector<std::pair<size_t, QImage>> distinctTargetFrames;
-	for(int frame = 1; frame < frameCount; ++frame)
+	for(int frame = 0; frame < frameCount; ++frame)
 	{
 		QImage targetFrame;
 		HighResModGenerator::ResourceInfo targetFrameInfo;
@@ -2166,6 +2179,494 @@ bool HighResMappingModel::loadMainMenuMappings(QString & error)
 			sharedBackgroundGroup.ruleCount = 1;
 			mappingGroups.push_back(std::move(sharedBackgroundGroup));
 		}
+	}
+	return true;
+}
+
+bool HighResMappingModel::loadConfiguredMappings(QString & error)
+{
+	struct ConfigReference
+	{
+		QString physicalPath;
+		QString entry;
+		std::optional<size_t> groupIndex;
+		std::optional<size_t> frameIndex;
+		ResourcePath resource;
+	};
+
+	QStringList mappingRoots;
+	mappingRoots.push_back(
+		QDir(QCoreApplication::applicationDirPath())
+			.filePath(QStringLiteral("config/mappings"))
+	);
+	for(const auto & path : VCMIDirs::get().dataPaths())
+		mappingRoots.push_back(
+			QString::fromStdWString((path / "config/mappings").wstring())
+		);
+	mappingRoots.removeDuplicates();
+
+	QStringList mappingFiles;
+	QSet<QString> seenMappingFiles;
+	for(const QString & root : mappingRoots)
+	{
+		const QDir directory(root);
+		if(!directory.exists())
+			continue;
+		QDirIterator iterator(
+			directory.absolutePath(),
+			{QStringLiteral("MAPPING.JSON")},
+			QDir::Files,
+			QDirIterator::Subdirectories
+		);
+		while(iterator.hasNext())
+		{
+			const QString path = QFileInfo(iterator.next()).canonicalFilePath();
+			if(path.isEmpty() || seenMappingFiles.contains(path))
+				continue;
+			seenMappingFiles.insert(path);
+			mappingFiles.push_back(path);
+		}
+	}
+	std::sort(mappingFiles.begin(), mappingFiles.end());
+	if(mappingFiles.empty())
+		return true;
+
+	const auto catalog = HighResModGenerator::categorizedResources();
+	std::map<QString, ResourcePath> resourceCache;
+	size_t configuredCount = 0;
+	size_t configuredMaskCount = 0;
+	const auto parseReference = [](
+		const QString & value,
+		ConfigReference & reference
+	)
+	{
+		const qsizetype separator = value.indexOf(QLatin1Char('|'));
+		const QString body = separator >= 0
+			? value.mid(separator + 1)
+			: value;
+		const qsizetype frameSeparator = body.lastIndexOf(QLatin1Char(':'));
+		if(frameSeparator <= 0)
+			return false;
+		const qsizetype groupSeparator = body.lastIndexOf(
+			QLatin1Char(':'),
+			frameSeparator - 1
+		);
+		if(groupSeparator <= 0)
+			return false;
+
+		bool groupOk = false;
+		bool frameOk = false;
+		const qulonglong group = body
+			.mid(groupSeparator + 1, frameSeparator - groupSeparator - 1)
+			.toULongLong(&groupOk);
+		const qulonglong frame = body
+			.mid(frameSeparator + 1)
+			.toULongLong(&frameOk);
+		if(!groupOk || !frameOk)
+			return false;
+
+		reference.physicalPath = separator >= 0
+			? value.left(separator)
+			: QString();
+		reference.entry = body.left(groupSeparator);
+		reference.groupIndex = static_cast<size_t>(group);
+		reference.frameIndex = static_cast<size_t>(frame);
+		reference.resource = ResourcePath(
+			QFileInfo(reference.entry).fileName().toStdString()
+		);
+		return !reference.entry.isEmpty()
+			&& reference.resource.getType() != EResType::OTHER;
+	};
+
+	const auto resolvePhysicalReference = [](ConfigReference & reference)
+	{
+		if(reference.physicalPath.isEmpty())
+			return;
+
+		QStringList candidates{
+			QFileInfo(reference.physicalPath).absoluteFilePath(),
+		};
+		for(const auto & dataPath : VCMIDirs::get().dataPaths())
+			candidates.push_back(
+				QDir(QString::fromStdWString(dataPath.wstring()))
+					.filePath(reference.physicalPath)
+			);
+		candidates.removeDuplicates();
+
+		for(const QString & candidate : candidates)
+		{
+			const QFileInfo info(candidate);
+			if(!info.exists())
+				continue;
+
+			reference.physicalPath = info.canonicalFilePath();
+			if(info.isFile())
+			{
+				const QString suffix = info.suffix().toLower();
+				if(suffix != QStringLiteral("lod")
+					&& suffix != QStringLiteral("pac")
+					&& suffix != QStringLiteral("zip"))
+				{
+					reference.entry.clear();
+				}
+			}
+			return;
+		}
+		reference.physicalPath.clear();
+	};
+
+	const auto resolveReference = [
+		&resourceCache,
+		&catalog
+	](
+		ConfigReference & reference
+	)
+	{
+		const QString cacheKey =
+			reference.physicalPath + QLatin1Char('|') + reference.entry;
+		const auto cached = resourceCache.find(cacheKey);
+		if(cached != resourceCache.end())
+		{
+			reference.resource = cached->second;
+			return true;
+		}
+
+		const EResType type = reference.resource.getType();
+		const QString entryName = QFileInfo(reference.entry).fileName();
+		QStringList candidates{
+			reference.entry,
+			QStringLiteral("SPRITES/") + entryName,
+			QStringLiteral("DATA/") + entryName,
+		};
+		const QString physicalLower = reference.physicalPath.toLower();
+		if(physicalLower.contains(QStringLiteral("h3sprite")))
+			candidates.push_front(QStringLiteral("SPRITES/") + entryName);
+		if(physicalLower.contains(QStringLiteral("h3bitmap")))
+			candidates.push_front(QStringLiteral("DATA/") + entryName);
+		candidates.removeDuplicates();
+
+		HighResModGenerator::ResourceInfo info;
+		for(const QString & candidate : candidates)
+		{
+			const ResourcePath resource(candidate.toStdString(), type);
+			if(HighResModGenerator::inspectResource(resource, info))
+			{
+				reference.resource = resource;
+				resourceCache.emplace(cacheKey, resource);
+				return true;
+			}
+		}
+
+		const std::string wantedName = resourceMatchName(reference.resource);
+		for(const auto & [category, resources] : catalog)
+		{
+			static_cast<void>(category);
+			for(const ResourcePath & resource : resources)
+			{
+				if(resource.getType() == type
+					&& resourceMatchName(resource) == wantedName)
+				{
+					reference.resource = resource;
+					resourceCache.emplace(cacheKey, resource);
+					return true;
+				}
+			}
+		}
+		return false;
+	};
+
+	const auto normalizedFit = [](QString value)
+	{
+		value = value.trimmed().toUpper();
+		if(value == QStringLiteral("STRETCH"))
+			return std::string("stretch");
+		if(value == QStringLiteral("COVER"))
+			return std::string("cover");
+		return std::string("contain");
+	};
+
+	for(const QString & mappingFile : mappingFiles)
+	{
+		QJsonObject document;
+		QString readError;
+		if(!readJsonObject(mappingFile, document, readError))
+		{
+			logGlobal->warn(
+				"HD mapping configuration skipped: %s",
+				readError.toStdString()
+			);
+			continue;
+		}
+
+		const QFileInfo fileInfo(mappingFile);
+		const QString mappingDirectory = fileInfo.absolutePath();
+		const QString mappingName = QFileInfo(mappingDirectory).fileName();
+		const QJsonObject rootProcess =
+			document.value(QStringLiteral("process")).toObject();
+		const QJsonObject masks =
+			document.value(QStringLiteral("masks")).toObject();
+		std::map<std::string, HighResMappingGroup> configuredGroups;
+
+		for(const QJsonValue & entryValue :
+			document.value(QStringLiteral("mapping")).toArray())
+		{
+			const QJsonObject entry = entryValue.toObject();
+			const QString targetText =
+				entry.value(QStringLiteral("target")).toString();
+			const QString sourceText =
+				entry.value(QStringLiteral("source")).toString();
+			ConfigReference target;
+			ConfigReference source;
+			if(!parseReference(targetText, target)
+				|| !parseReference(sourceText, source)
+				|| !resolveReference(target)
+				|| !resolveReference(source))
+			{
+				logGlobal->warn(
+					"HD mapping configuration entry skipped in %s: %s -> %s",
+					mappingFile.toStdString(),
+					sourceText.toStdString(),
+					targetText.toStdString()
+				);
+				continue;
+			}
+			resolvePhysicalReference(source);
+
+			QImage targetImage;
+			HighResModGenerator::ResourceInfo targetInfo;
+			if(!HighResModGenerator::loadResourceFrame(
+				target.resource,
+				target.groupIndex,
+				target.frameIndex,
+				targetImage,
+				targetInfo
+			) || targetImage.isNull())
+			{
+				logGlobal->warn(
+					"HD mapping target frame is unavailable in %s: %s",
+					mappingFile.toStdString(),
+					targetText.toStdString()
+				);
+				continue;
+			}
+
+			QJsonObject process = rootProcess;
+			for(const QString & key : entry.value(QStringLiteral("process"))
+				.toObject().keys())
+			{
+				process[key] =
+					entry.value(QStringLiteral("process")).toObject().value(key);
+			}
+			const std::string fit = normalizedFit(
+				process.value(QStringLiteral("fit")).toString()
+			);
+			const QString configuredCutout = process
+				.value(QStringLiteral("cutout"))
+				.toString()
+				.trimmed()
+				.toUpper();
+			QString maskPath;
+			if(configuredCutout == QStringLiteral("MANUAL"))
+			{
+				const QString maskValue =
+					masks.value(sourceText).toString();
+				maskPath = QDir(mappingDirectory).absoluteFilePath(maskValue);
+				if(maskValue.isEmpty() || !QFileInfo(maskPath).isFile())
+				{
+					logGlobal->warn(
+						"HD manual mask is missing for %s in %s; "
+						"the configuration entry was skipped",
+						sourceText.toStdString(),
+						mappingFile.toStdString()
+					);
+					continue;
+				}
+			}
+
+			const QString groupId =
+				QStringLiteral("configured:") + mappingName
+				+ QLatin1Char(':') + QString::fromStdString(
+					target.resource.getName()
+				);
+			HighResMappingDefinition definition;
+			definition.id = groupId
+				+ QLatin1Char(':') + QString::number(*target.groupIndex)
+				+ QLatin1Char(':') + QString::number(*target.frameIndex);
+			definition.groupId = groupId;
+			definition.target = target.resource;
+			definition.sources.push_back(HighResMappingSource{
+				source.resource,
+				source.resource.getType() == EResType::ANIMATION
+					? HighResMvp::ManifestInputType::ANIMATION
+					: HighResMvp::ManifestInputType::IMAGE,
+				"source",
+				source.groupIndex,
+				source.frameIndex,
+				source.physicalPath,
+				source.entry,
+			});
+			definition.mapping = baseMapping(
+				definition.id,
+				QString::fromStdString(target.resource.getName()),
+				target.resource.getType(),
+				QStringLiteral("precomposed")
+			);
+			definition.mapping.target.groupIndex = target.groupIndex;
+			definition.mapping.target.frameIndex = target.frameIndex;
+
+			HighResMvp::ManifestMappingOperation fitOperation;
+			fitOperation.type = "fit";
+			fitOperation.input = "source";
+			fitOperation.fit = fit;
+			fitOperation.width = targetImage.width();
+			fitOperation.height = targetImage.height();
+			fitOperation.scaleWithOutput = true;
+			definition.mapping.operations.push_back(fitOperation);
+
+			if(configuredCutout == QStringLiteral("AUTO"))
+			{
+				HighResMvp::ManifestMappingOperation cutout;
+				cutout.type = "cutout";
+				cutout.input = "source";
+				definition.mapping.operations.push_back(std::move(cutout));
+			}
+			else if(configuredCutout == QStringLiteral("MANUAL"))
+			{
+				HighResMappingSource mask;
+				mask.resource = ResourcePath(
+					QFileInfo(maskPath).fileName().toStdString(),
+					EResType::IMAGE
+				);
+				mask.type = HighResMvp::ManifestInputType::IMAGE;
+				mask.role = "mask";
+				mask.path = maskPath;
+				definition.sources.push_back(std::move(mask));
+				definition.mapping.mode = "compose";
+				++configuredMaskCount;
+
+				HighResMvp::ManifestMappingOperation maskFit;
+				maskFit.type = "fit";
+				maskFit.input = "mask";
+				maskFit.fit = fit;
+				maskFit.width = targetImage.width();
+				maskFit.height = targetImage.height();
+				maskFit.scaleWithOutput = true;
+				definition.mapping.operations.push_back(std::move(maskFit));
+
+				HighResMvp::ManifestMappingOperation applyMask;
+				applyMask.type = "mask";
+				applyMask.input = "source";
+				applyMask.guide = "mask";
+				definition.mapping.operations.push_back(std::move(applyMask));
+			}
+
+			definition.mapping.metadataJson = metadataJson(QJsonObject{
+				{"mappingType", "configured"},
+				{"mappingFile", QDir::fromNativeSeparators(mappingFile)},
+				{"targetResource", QString::fromStdString(
+					target.resource.getName()
+				)},
+				{"sourceResource", QString::fromStdString(
+					source.resource.getName()
+				)},
+				{"targetFrame", static_cast<qint64>(*target.frameIndex)},
+				{"sourceFrame", static_cast<qint64>(*source.frameIndex)},
+				{"fit", QString::fromStdString(fit)},
+				{"cutout", configuredCutout},
+			});
+
+			HighResMappingGroup & group =
+				configuredGroups[resourceMatchName(target.resource)];
+			if(group.id.isEmpty())
+			{
+				group.id = groupId;
+				group.category = QObject::tr("Configured mappings");
+				group.title = mappingName;
+				group.target = QString::fromStdString(
+					target.resource.getName()
+				);
+				group.source = QString::fromStdString(
+					source.resource.getName()
+				);
+				group.status = QObject::tr("Loaded from MAPPING.JSON");
+				group.required = true;
+				group.selected = true;
+			}
+			++configuredCount;
+			group.mappings.push_back(std::move(definition));
+		}
+
+		for(auto & [targetName, configured] : configuredGroups)
+		{
+			HighResMappingGroup * existing = nullptr;
+			for(HighResMappingGroup & group : mappingGroups)
+			{
+				const auto found = std::find_if(
+					group.mappings.begin(),
+					group.mappings.end(),
+					[&targetName](const HighResMappingDefinition & mapping)
+					{
+						return resourceMatchName(mapping.target) == targetName;
+					}
+				);
+				if(found != group.mappings.end())
+				{
+					existing = &group;
+					break;
+				}
+			}
+
+			if(existing == nullptr)
+			{
+				configured.ruleCount = configured.mappings.size();
+				mappingGroups.push_back(std::move(configured));
+				continue;
+			}
+
+			for(const HighResMappingDefinition & replacement :
+				configured.mappings)
+			{
+				existing->mappings.erase(
+					std::remove_if(
+						existing->mappings.begin(),
+						existing->mappings.end(),
+						[
+							&targetName,
+							&replacement
+						](const HighResMappingDefinition & mapping)
+						{
+							return resourceMatchName(mapping.target)
+									== targetName
+								&& mapping.mapping.target.groupIndex
+									== replacement.mapping.target.groupIndex
+								&& mapping.mapping.target.frameIndex
+									== replacement.mapping.target.frameIndex;
+						}
+					),
+					existing->mappings.end()
+				);
+			}
+			existing->mappings.insert(
+				existing->mappings.end(),
+				std::make_move_iterator(configured.mappings.begin()),
+				std::make_move_iterator(configured.mappings.end())
+			);
+			existing->ruleCount = existing->mappings.size();
+			existing->required = true;
+			existing->selected = true;
+			existing->status = configured.status;
+		}
+	}
+
+	if(configuredCount > 0)
+	{
+		logGlobal->info(
+			"HD mappings: loaded %zu configured entries from %zu files, "
+			"including %zu manual masks",
+			configuredCount,
+			static_cast<size_t>(mappingFiles.size()),
+			configuredMaskCount
+		);
 	}
 	return true;
 }

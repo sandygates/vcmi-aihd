@@ -1,7 +1,12 @@
 {
-	"version": 4,
+	"version": 5,
 	"algorithm": "realesrgan",
 	"sourceSignature": "generation-20261124-110201-963",
+	"predictionCorrections": {
+		"source": "generation-20261211-005435-028",
+		"outputSize": 1.510282,
+		"wallTime": 1.152372
+	},
 	"benchmark": {
 		"gpu": {
 			"sourceWidth": 128,

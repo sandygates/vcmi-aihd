@@ -996,7 +996,7 @@ bool processCreatureSmall(
 	const HighResMvp::MappingLayer & guide = requireLayer(layers, "guide");
 	const QImage sourceImage = toQImage(source.image);
 	const QImage guideImage = toQImage(guide.image);
-	if(mapping.target.frameIndex.value_or(0) == 0)
+	if(mapping.target.frameIndex.value_or(0) <= 1)
 	{
 		QImage selected;
 		if(!upscaleImage(guideImage, context, selected, error))
@@ -1004,7 +1004,7 @@ bool processCreatureSmall(
 		const QImage alphaMask = alphaChannelImage(guideImage);
 		if(alphaMask.isNull() || !capAlphaMask(selected, alphaMask))
 		{
-			error = "Failed to restore the first creature-small frame alpha mask.";
+			error = "Failed to restore the creature-small placeholder frame alpha mask.";
 			return false;
 		}
 		if(!finalizeAtScale(
@@ -1020,7 +1020,7 @@ bool processCreatureSmall(
 		QImage finalImage = toQImage(output);
 		if(finalImage.isNull() || !capAlphaMask(finalImage, alphaMask))
 		{
-			error = "Failed to restore the first creature-small frame output alpha mask.";
+			error = "Failed to restore the creature-small placeholder frame output alpha mask.";
 			return false;
 		}
 		return fromQImage(finalImage, output, error);

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <stdexcept>
 #include <utility>
@@ -28,6 +29,18 @@ DecodedImage & requireLayer(
 	if(layer == layers.end())
 		throw std::invalid_argument("Unknown mapping layer '" + role + "'.");
 	return layer->second;
+}
+
+int scaledGeometry(int value, int scale)
+{
+	if(value == 0 || scale == 1)
+		return value;
+	const int64_t result =
+		static_cast<int64_t>(value) * std::max(1, scale);
+	if(result > std::numeric_limits<int>::max()
+		|| result < std::numeric_limits<int>::min())
+		throw std::invalid_argument("Scaled mapping geometry is out of range.");
+	return static_cast<int>(result);
 }
 
 bool applyContourMask(
@@ -170,7 +183,8 @@ bool processMappingLayers(
 	const ManifestMapping & mapping,
 	std::vector<MappingLayer> layers,
 	DecodedImage & output,
-	std::string & error
+	std::string & error,
+	int outputScale
 )
 {
 	if(layers.empty())
@@ -202,15 +216,28 @@ bool processMappingLayers(
 			{
 				const std::string inputRole =
 					operation.input.empty() ? currentRole : operation.input;
+				const int geometryScale = operation.scaleWithOutput
+					? std::max(1, outputScale)
+					: 1;
+				if(inputRole == "mask"
+					&& !normalizeMask(
+						requireLayer(images, inputRole),
+						error
+					))
+					return false;
 				DecodedImage transformed;
 				if(operation.type == "crop")
 				{
 					if(!cropImage(
 						requireLayer(images, inputRole),
-						operation.x,
-						operation.y,
-						static_cast<uint32_t>(operation.width),
-						static_cast<uint32_t>(operation.height),
+						scaledGeometry(operation.x, geometryScale),
+						scaledGeometry(operation.y, geometryScale),
+						static_cast<uint32_t>(
+							scaledGeometry(operation.width, geometryScale)
+						),
+						static_cast<uint32_t>(
+							scaledGeometry(operation.height, geometryScale)
+						),
 						transformed,
 						error
 					))
@@ -221,8 +248,12 @@ bool processMappingLayers(
 				{
 					if(!resizeArea(
 						requireLayer(images, inputRole),
-						static_cast<uint32_t>(operation.width),
-						static_cast<uint32_t>(operation.height),
+						static_cast<uint32_t>(
+							scaledGeometry(operation.width, geometryScale)
+						),
+						static_cast<uint32_t>(
+							scaledGeometry(operation.height, geometryScale)
+						),
 						transformed,
 						error
 					))
@@ -233,8 +264,12 @@ bool processMappingLayers(
 				{
 					if(!fitImage(
 						requireLayer(images, inputRole),
-						static_cast<uint32_t>(operation.width),
-						static_cast<uint32_t>(operation.height),
+						static_cast<uint32_t>(
+							scaledGeometry(operation.width, geometryScale)
+						),
+						static_cast<uint32_t>(
+							scaledGeometry(operation.height, geometryScale)
+						),
 						operation.fit,
 						transformed,
 						error
@@ -360,10 +395,14 @@ bool processMappingLayers(
 				{
 					if(!placeOnCanvas(
 						requireLayer(images, inputRole),
-						static_cast<uint32_t>(operation.width),
-						static_cast<uint32_t>(operation.height),
-						operation.left,
-						operation.top,
+						static_cast<uint32_t>(
+							scaledGeometry(operation.width, geometryScale)
+						),
+						static_cast<uint32_t>(
+							scaledGeometry(operation.height, geometryScale)
+						),
+						scaledGeometry(operation.left, geometryScale),
+						scaledGeometry(operation.top, geometryScale),
 						transformed,
 						error
 					))

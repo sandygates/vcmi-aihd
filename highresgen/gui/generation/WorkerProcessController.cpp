@@ -670,10 +670,6 @@ bool WorkerProcessController::start(
 					if(selectedResourceKeys.contains(resourceCacheKey(mapping.target)))
 						mappingsToRun.push_back(mapping);
 				}
-				QSet<QString> mappingTargets;
-				for(const HighResMappingDefinition & definition : mappingsToRun)
-					mappingTargets.insert(resourceCacheKey(definition.target));
-
 				const auto addCapability = [](
 					HighResMvp::GenerationJob & job,
 					const std::string & capability
@@ -697,8 +693,6 @@ bool WorkerProcessController::start(
 						return;
 					}
 					const ResourcePath & resource = options.selectedResources[index];
-					if(mappingTargets.contains(resourceCacheKey(resource)))
-						continue;
 					const HighResMvp::ManifestInputType type =
 						resource.getType() == EResType::ANIMATION
 						? HighResMvp::ManifestInputType::ANIMATION
@@ -903,9 +897,15 @@ bool WorkerProcessController::start(
 						{
 							if(source.type == HighResMvp::ManifestInputType::ANIMATION)
 								addCapability(job, "def");
-							const auto sourceLocations = sourceLocationsFor(
-								source.resource
-							);
+							const auto sourceLocations = !source.path.isEmpty()
+								? std::vector<HighResGeneration::ResourceSourceLocation>{
+									{
+										source.path,
+										source.entry,
+										{},
+									},
+								}
+								: sourceLocationsFor(source.resource);
 							if(sourceLocations.empty())
 							{
 								failPreparation(
@@ -934,12 +934,31 @@ bool WorkerProcessController::start(
 								sourceLocation == sourceLocations.rend()
 									? sourceLocations.back()
 									: *sourceLocation;
+							std::error_code canonicalError;
+							const std::filesystem::path canonicalPath =
+								selectedSource.path.isEmpty()
+									? std::filesystem::path()
+									: std::filesystem::weakly_canonical(
+										std::filesystem::path(
+											selectedSource.path.toStdWString()
+										),
+										canonicalError
+									);
+							const QString sourceIdentityPath = (
+								canonicalError || canonicalPath.empty()
+									? QDir::cleanPath(
+										QDir::fromNativeSeparators(selectedSource.path)
+									)
+									: QString::fromStdWString(
+										canonicalPath.generic_wstring()
+									)
+							).toCaseFolded();
 							const QString sourceKey =
 								resourceCacheKey(source.resource)
 								+ QChar(0x1f)
-								+ selectedSource.path
+								+ sourceIdentityPath
 								+ QChar(0x1f)
-								+ selectedSource.entry;
+								+ selectedSource.entry.toCaseFolded();
 							auto fileId = sourceState.fileIds.find(sourceKey);
 							if(fileId == sourceState.fileIds.end())
 							{

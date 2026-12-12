@@ -84,6 +84,8 @@ struct PredictionModel
 	std::vector<qint64> animationDecodeNs;
 	std::vector<qint64> layoutBytes;
 	std::vector<qint64> layoutNs;
+	double outputSizeCorrection = 1.0;
+	double wallTimeCorrection = 1.0;
 };
 
 struct ResourceSample
