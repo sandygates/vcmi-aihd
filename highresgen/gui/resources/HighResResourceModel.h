@@ -38,8 +38,13 @@ public:
 	struct Group
 	{
 		QString name;
+		QString tooltip;
 		std::vector<ResourcePath> files;
 		std::vector<Folder> folders;
+		bool marked = false;
+		bool skipGeneration = false;
+		bool virtualGroup = false;
+		HighResModGenerator::EAlgorithm algorithm = HighResModGenerator::EAlgorithm::REALESRGAN;
 	};
 
 	std::vector<ResourcePath> selectedResources() const;
@@ -65,6 +70,8 @@ public:
 	std::map<ResourcePath, std::vector<HighResGeneration::ResourceSourceLocation>> resourceSources;
 	QHash<QString, quint8> generatedScaleMasks;
 	std::map<HighResModGenerator::EResourceCategory, std::vector<ResourcePath>> resourceCatalog;
+	QString resourceTreeRootName = QStringLiteral("根目录");
+	std::vector<ResourcePath> resourceTreeRootFiles;
 	std::vector<Group> resourceTreeGroups;
 	QVector<ResourcePath> listedResources;
 	QHash<QString, int> listedResourceRows;

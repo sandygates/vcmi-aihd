@@ -21,6 +21,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 
+#include <atomic>
 #include <optional>
 
 class QCheckBox;
@@ -111,6 +112,7 @@ private:
 		std::map<ResourcePath, QString> & resourceGroups,
 		std::map<ResourcePath, QString> & resourceOutputDirectories,
 		std::map<ResourcePath, std::vector<HighResGeneration::ResourceSourceLocation>> & resourceSources,
+		std::unique_ptr<CResourceHandler> & filesystem,
 		QString & error
 	);
 	void clearResourceSourceState();
@@ -126,10 +128,10 @@ private:
 	bool loadResourceTree();
 	void saveResourceTree();
 	void buildFallbackResourceTree();
-	void buildSourceModResourceTree();
 	void regroupMainMenuResources();
-	void appendUnmappedResources(const QSet<QString> & assignedResources);
+	void refreshUnmappedResources();
 	void refreshGenerationExcludedResources();
+	static bool isReservedResourceTreeName(const QString & name);
 	ResourceTreeFolder * nodeForPath(int groupIndex, const QVariantList & path);
 	const ResourceTreeFolder * nodeForPath(int groupIndex, const QVariantList & path) const;
 	void rebuildResourceTreeWidget();
@@ -215,14 +217,38 @@ private:
 	);
 	bool ensureWebServer(QString & error);
 	void openAdvancedGui();
+	void startGenerationInternal(bool confirmExistingMod);
 	QJsonObject guiRequest(
 		const QString & action,
 		const QJsonObject & payload,
 		int & status
 	);
+	QJsonObject guiRequestForCurrentSource(
+		const QString & action,
+		const QJsonObject & payload,
+		int & status
+	);
+	struct WebSourceContext
+	{
+		QString sourceId;
+		QString sourceModId;
+		QString sourceDirectory;
+		QString sourceLabel;
+		int sourceIndex = 0;
+		std::vector<SourceModGroup> sourceModGroups;
+		std::unique_ptr<CResourceHandler> sourceFilesystem;
+		std::unique_ptr<HighResResourceModel> resourceModel;
+		QString previewResourceId;
+		QVector<QImage> previewFrames;
+		QStringList previewGeneratedPaths;
+		int previewGeneratedFactor = 1;
+	};
+	WebSourceContext currentWebSourceContextSnapshot() const;
+	bool switchWebSourceContext(const QString & sourceId);
 	QJsonArray guiResourceTreeGroups(
 		QHash<QString, ResourcePath> & resources
 	) const;
+	QJsonObject guiGenerationState() const;
 	std::optional<ResourcePath> guiResourceById(const QString & id) const;
 	std::vector<ResourcePath> guiResourcesByIds(const QJsonArray & ids) const;
 	QJsonArray guiSelectedResourceIds() const;
@@ -297,13 +323,15 @@ private:
 	QTimer * resourcePreviewTimer;
 	QTreeWidgetItem * allResourcesRoot = nullptr;
 	bool selectionLocked = false;
-	bool deletionRunning = false;
+	std::atomic_bool deletionRunning{false};
 	bool sourceLoading = false;
 	bool initialCatalogLoaded = false;
 	int activeSourceIndex = 0;
 	QString activeSourceModId;
 	QString activeSourceDirectory;
+	QString activeSourceLabel;
 	std::vector<SourceModGroup> sourceModGroups;
+	std::map<QString, WebSourceContext> webSourceContexts;
 	QThread * resourceDeletionThread = nullptr;
 	QString currentStatus;
 	QString guiPreviewResourceId;

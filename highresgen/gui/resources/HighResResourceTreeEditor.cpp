@@ -33,8 +33,23 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 	const bool isNode = groupIndex >= 0 && !nodePath.isEmpty();
 	const ResourceTreeFolder * selectedNode =
 		isNode ? nodeForPath(groupIndex, nodePath) : nullptr;
-	const bool canAddFolder = isGroup || nodePath.size() == 1;
-	const bool algorithmApplicable = isGroup || nodePath.size() > 1;
+	const bool isVirtualGroup =
+		isGroup
+		&& groupIndex >= 0
+		&& groupIndex < static_cast<int>(resourceModel->resourceTreeGroups.size())
+		&& resourceModel->resourceTreeGroups[groupIndex].virtualGroup;
+	if(isVirtualGroup)
+	{
+		QMenu menu(this);
+		QAction * managedAction = menu.addAction(
+			tr("This directory is managed automatically.")
+		);
+		managedAction->setEnabled(false);
+		menu.exec(categoryTree->viewport()->mapToGlobal(position));
+		return;
+	}
+	const bool canAddFolder = isGroup || isNode;
+	const bool algorithmApplicable = isGroup || isNode;
 
 	QMenu menu(this);
 	QAction * addGroupAction = nullptr;
@@ -48,6 +63,7 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 	if(isRoot)
 	{
 		addGroupAction = menu.addAction(tr("Add group"));
+		renameAction = menu.addAction(tr("Rename"));
 	}
 	else if(isGroup || isNode)
 	{
@@ -171,13 +187,11 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 			}
 			menu.addSeparator();
 		}
-		if(nodePath.size() == resourceTreeAlgorithmDepth - 1)
-		{
-			markAction = menu.addAction(tr("Mark"));
-			markAction->setCheckable(true);
-			if(const ResourceTreeFolder * node = nodeForPath(groupIndex, nodePath))
-				markAction->setChecked(node->marked);
-		}
+		markAction = menu.addAction(tr("Mark"));
+		markAction->setCheckable(true);
+		markAction->setChecked(isGroup
+			? resourceModel->resourceTreeGroups[groupIndex].marked
+			: selectedNode && selectedNode->marked);
 		renameAction = menu.addAction(tr("Rename"));
 		deleteAction = menu.addAction(tr("Delete"));
 	}
@@ -193,6 +207,11 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 	if(selected == addGroupAction)
 	{
 		addResourceTreeGroup();
+		return;
+	}
+	if(selected == renameAction)
+	{
+		renameResourceTreeItem(item);
 		return;
 	}
 	if(selected == addFolderAction)
@@ -212,23 +231,23 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 	}
 	if(selected == skipGenerationAction)
 	{
-		std::function<void(ResourceTreeFolder &, int)> setSkipGeneration;
-		setSkipGeneration = [&setSkipGeneration](ResourceTreeFolder & node, int depth)
+		std::function<void(ResourceTreeFolder &)> setSkipGeneration;
+		setSkipGeneration = [&setSkipGeneration](ResourceTreeFolder & node)
 		{
-			if(depth >= resourceTreeAlgorithmDepth)
-				node.skipGeneration = true;
+			node.skipGeneration = true;
 			for(ResourceTreeFolder & child : node.children)
-				setSkipGeneration(child, depth + 1);
+				setSkipGeneration(child);
 		};
 		if(isNode)
 		{
 			if(ResourceTreeFolder * node = nodeForPath(groupIndex, nodePath))
-				setSkipGeneration(*node, static_cast<int>(nodePath.size()) + 1);
+				setSkipGeneration(*node);
 		}
 		else if(groupIndex >= 0 && groupIndex < static_cast<int>(resourceModel->resourceTreeGroups.size()))
 		{
+			resourceModel->resourceTreeGroups[groupIndex].skipGeneration = true;
 			for(ResourceTreeFolder & node : resourceModel->resourceTreeGroups[groupIndex].folders)
-				setSkipGeneration(node, 2);
+				setSkipGeneration(node);
 		}
 		refreshGenerationExcludedResources();
 		updateTreeSelectionStates();
@@ -243,26 +262,25 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 		if(!valueValid)
 			return;
 		const auto algorithm = static_cast<HDAlgorithm>(algorithmValue);
-		std::function<void(ResourceTreeFolder &, int)> setAlgorithm;
-		setAlgorithm = [&setAlgorithm, algorithm](ResourceTreeFolder & node, int depth)
+		std::function<void(ResourceTreeFolder &)> setAlgorithm;
+		setAlgorithm = [&setAlgorithm, algorithm](ResourceTreeFolder & node)
 		{
-			if(depth >= resourceTreeAlgorithmDepth)
-			{
-				node.algorithm = algorithm;
-				node.skipGeneration = false;
-			}
+			node.algorithm = algorithm;
+			node.skipGeneration = false;
 			for(ResourceTreeFolder & child : node.children)
-				setAlgorithm(child, depth + 1);
+				setAlgorithm(child);
 		};
 		if(isNode)
 		{
 			if(ResourceTreeFolder * node = nodeForPath(groupIndex, nodePath))
-				setAlgorithm(*node, static_cast<int>(nodePath.size()) + 1);
+				setAlgorithm(*node);
 		}
 		else if(groupIndex >= 0 && groupIndex < static_cast<int>(resourceModel->resourceTreeGroups.size()))
 		{
+			resourceModel->resourceTreeGroups[groupIndex].algorithm = algorithm;
+			resourceModel->resourceTreeGroups[groupIndex].skipGeneration = false;
 			for(ResourceTreeFolder & node : resourceModel->resourceTreeGroups[groupIndex].folders)
-				setAlgorithm(node, 2);
+				setAlgorithm(node);
 		}
 		refreshGenerationExcludedResources();
 		updateTreeSelectionStates();
@@ -272,17 +290,28 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 	}
 	if(selected == markAction)
 	{
-		ResourceTreeFolder * node = nodeForPath(groupIndex, nodePath);
-		if(!node)
-			return;
-		node->marked = markAction->isChecked();
+		if(isGroup)
+		{
+			resourceModel->resourceTreeGroups[groupIndex].marked =
+				markAction->isChecked();
+		}
+		else
+		{
+			ResourceTreeFolder * node = nodeForPath(groupIndex, nodePath);
+			if(!node)
+				return;
+			node->marked = markAction->isChecked();
+		}
 		updateResourceTreeItemLabel(item);
 		updateCategoryTreeWidth();
 		saveResourceTree();
+		const QString markedName = item->data(0, FolderNameRole).toString().isEmpty()
+			? item->data(0, GroupNameRole).toString()
+			: item->data(0, FolderNameRole).toString();
 		setStatusText(
-			node->marked
-				? tr("Marked %1.").arg(node->name)
-				: tr("Cleared mark from %1.").arg(node->name)
+			markAction->isChecked()
+				? tr("Marked %1.").arg(markedName)
+				: tr("Cleared mark from %1.").arg(markedName)
 		);
 		return;
 	}
@@ -310,6 +339,15 @@ void HighResModDialog::addResourceTreeGroup()
 	).trimmed();
 	if(!accepted || name.isEmpty())
 		return;
+	if(isReservedResourceTreeName(name))
+	{
+		QMessageBox::warning(
+			this,
+			tr("Reserved directory name"),
+			tr("\"%1\" is reserved for unclassified resources.").arg(name)
+		);
+		return;
+	}
 
 	ResourceTreeGroup group;
 	group.name = name;
@@ -335,13 +373,22 @@ void HighResModDialog::addResourceTreeGroup()
 
 void HighResModDialog::addResourceTreeFolder(QTreeWidgetItem * parentItem, const QString & name)
 {
+	if(isReservedResourceTreeName(name))
+	{
+		QMessageBox::warning(
+			this,
+			tr("Reserved directory name"),
+			tr("\"%1\" is reserved for unclassified resources.").arg(name)
+		);
+		return;
+	}
 	const int groupIndex = parentItem ? parentItem->data(0, GroupIndexRole).toInt() : -1;
 	if(groupIndex < 0 || groupIndex >= static_cast<int>(resourceModel->resourceTreeGroups.size()))
 		return;
+	if(resourceModel->resourceTreeGroups[groupIndex].virtualGroup)
+		return;
 
 	const QVariantList parentPath = parentItem->data(0, NodePathRole).toList();
-	if(parentPath.size() >= resourceTreeAlgorithmDepth - 1)
-		return;
 	std::vector<ResourceTreeFolder> * siblings = nullptr;
 	if(parentPath.isEmpty())
 		siblings = &resourceModel->resourceTreeGroups[groupIndex].folders;
@@ -384,8 +431,38 @@ void HighResModDialog::addResourceTreeFolder(QTreeWidgetItem * parentItem, const
 
 void HighResModDialog::renameResourceTreeItem(QTreeWidgetItem * item)
 {
-	if(!item || item == allResourcesRoot)
+	if(!item)
 		return;
+
+	if(item == allResourcesRoot)
+	{
+		bool accepted = false;
+		const QString name = QInputDialog::getText(
+			this,
+			tr("Rename"),
+			tr("Name:"),
+			QLineEdit::Normal,
+			resourceModel->resourceTreeRootName,
+			&accepted
+		).trimmed();
+		if(!accepted || name.isEmpty() || name == resourceModel->resourceTreeRootName)
+			return;
+		if(isReservedResourceTreeName(name))
+		{
+			QMessageBox::warning(
+				this,
+				tr("Reserved directory name"),
+				tr("\"%1\" is reserved for unclassified resources.").arg(name)
+			);
+			return;
+		}
+		resourceModel->resourceTreeRootName = name;
+		allResourcesRoot->setData(0, GroupNameRole, name);
+		updateTreeSelectionStates();
+		updateCategoryTreeWidth();
+		setStatusText(tr("Renamed node to %1.").arg(name));
+		return;
+	}
 
 	const int groupIndex = item->data(0, GroupIndexRole).toInt();
 	const QVariantList nodePath = item->data(0, NodePathRole).toList();
@@ -408,6 +485,15 @@ void HighResModDialog::renameResourceTreeItem(QTreeWidgetItem * item)
 	).trimmed();
 	if(!accepted || name.isEmpty() || name == currentName)
 		return;
+	if(isReservedResourceTreeName(name))
+	{
+		QMessageBox::warning(
+			this,
+			tr("Reserved directory name"),
+			tr("\"%1\" is reserved for unclassified resources.").arg(name)
+		);
+		return;
+	}
 
 	if(isNode)
 	{
@@ -420,6 +506,8 @@ void HighResModDialog::renameResourceTreeItem(QTreeWidgetItem * item)
 	else
 	{
 		if(groupIndex >= static_cast<int>(resourceModel->resourceTreeGroups.size()))
+			return;
+		if(resourceModel->resourceTreeGroups[groupIndex].virtualGroup)
 			return;
 		resourceModel->resourceTreeGroups[groupIndex].name = name;
 		item->setData(0, GroupNameRole, name);
@@ -484,9 +572,12 @@ void HighResModDialog::deleteResourceTreeItem(QTreeWidgetItem * item)
 	{
 		if(groupIndex >= static_cast<int>(resourceModel->resourceTreeGroups.size()))
 			return;
+		if(resourceModel->resourceTreeGroups[groupIndex].virtualGroup)
+			return;
 		resourceModel->resourceTreeGroups.erase(resourceModel->resourceTreeGroups.begin() + groupIndex);
 	}
 
+	refreshUnmappedResources();
 	rebuildResourceTreeWidget();
 	updateTreeSelectionStates();
 	QTreeWidgetItem * selection = allResourcesRoot;
@@ -544,6 +635,12 @@ void HighResModDialog::updateResourceTreeItemLabel(QTreeWidgetItem * item)
 	QString label = tr("%1 (%2/%3)").arg(name).arg(generated).arg(total);
 	if(unavailable > 0)
 		label += QLatin1Char(' ') + tr("%1 unavailable").arg(unavailable);
+	if(
+		groupIndex >= 0
+		&& groupIndex < static_cast<int>(resourceModel->resourceTreeGroups.size())
+		&& resourceModel->resourceTreeGroups[groupIndex].marked
+	)
+		label += QLatin1Char(' ') + tr("Marked");
 	item->setText(0, label);
 }
 
@@ -601,32 +698,93 @@ bool HighResModDialog::reorderResourceTreeItem(QTreeWidgetItem * source, QTreeWi
 	{
 		const int targetGroupIndex = target == allResourcesRoot ? -1 : target->data(0, GroupIndexRole).toInt();
 		const QVariantList targetPath = target->data(0, NodePathRole).toList();
-		const bool reparent = sourcePath.size() == 2
-			&& targetPath.size() == 1
-			&& target != source->parent();
+		QVariantList sourceParentPath = sourcePath.mid(0, sourcePath.size() - 1);
+		const bool targetIsCurrentParent =
+			targetGroupIndex == sourceGroupIndex
+			&& targetPath == sourceParentPath;
+		const bool sameSiblingList =
+			targetGroupIndex == sourceGroupIndex
+			&& targetPath.size() == sourcePath.size()
+			&& [&sourcePath, &targetPath]()
+			{
+				for(int index = 0; index + 1 < sourcePath.size(); ++index)
+				{
+					if(sourcePath[index].toInt() != targetPath[index].toInt())
+						return false;
+				}
+				return true;
+			}();
+		const bool reparent = !targetIsCurrentParent
+			&& !sameSiblingList
+			&& targetGroupIndex >= 0
+			&& targetGroupIndex < static_cast<int>(
+				resourceModel->resourceTreeGroups.size()
+			);
 		if(reparent)
 		{
 			if(sourceGroupIndex < 0 || sourceGroupIndex >= static_cast<int>(resourceModel->resourceTreeGroups.size()))
 				return false;
-			ResourceTreeFolder * sourceParent = nodeForPath(
+			if(
+				sourceGroupIndex == targetGroupIndex
+				&& targetPath.size() > sourcePath.size()
+			)
+			{
+				bool targetInsideSource = true;
+				for(int index = 0; index < sourcePath.size(); ++index)
+				{
+					if(sourcePath[index].toInt() != targetPath[index].toInt())
+					{
+						targetInsideSource = false;
+						break;
+					}
+				}
+				if(targetInsideSource)
+					return false;
+			}
+			std::vector<ResourceTreeFolder> * sourceSiblings = nullptr;
+			if(sourceParentPath.isEmpty())
+			{
+				sourceSiblings =
+					&resourceModel->resourceTreeGroups[sourceGroupIndex].folders;
+			}
+			else if(ResourceTreeFolder * sourceParent = nodeForPath(
 				sourceGroupIndex,
-				QVariantList{sourcePath.front()}
-			);
-			ResourceTreeFolder * targetParent = nodeForPath(targetGroupIndex, targetPath);
-			if(!sourceParent || !targetParent)
+				sourceParentPath
+			))
+			{
+				sourceSiblings = &sourceParent->children;
+			}
+			std::vector<ResourceTreeFolder> * targetSiblings = nullptr;
+			if(targetPath.isEmpty())
+			{
+				targetSiblings =
+					&resourceModel->resourceTreeGroups[targetGroupIndex].folders;
+			}
+			else if(ResourceTreeFolder * targetParent = nodeForPath(
+				targetGroupIndex,
+				targetPath
+			))
+			{
+				targetSiblings = &targetParent->children;
+			}
+			if(
+				!sourceSiblings
+				|| !targetSiblings
+				|| sourceSiblings == targetSiblings
+			)
 				return false;
 
 			const size_t sourceIndex = static_cast<size_t>(sourcePath.back().toInt());
-			if(sourceIndex >= sourceParent->children.size())
+			if(sourceIndex >= sourceSiblings->size())
 				return false;
 
-			ResourceTreeFolder moved = std::move(sourceParent->children[sourceIndex]);
-			sourceParent->children.erase(sourceParent->children.begin() + sourceIndex);
-			targetParent->children.push_back(std::move(moved));
+			ResourceTreeFolder moved = std::move((*sourceSiblings)[sourceIndex]);
+			sourceSiblings->erase(sourceSiblings->begin() + sourceIndex);
+			targetSiblings->push_back(std::move(moved));
 
 			newGroupIndex = static_cast<size_t>(targetGroupIndex);
 			newPath = targetPath;
-			newPath.push_back(static_cast<int>(targetParent->children.size() - 1));
+			newPath.push_back(static_cast<int>(targetSiblings->size() - 1));
 		}
 		else
 		{

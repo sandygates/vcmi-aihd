@@ -1,0 +1,345 @@
+# HTML 主页面设计
+
+## 目的
+
+HTML 主页面是高分辨率生成方案的浏览器配置工作区，用于选择资源、查看预览和管理映射。
+它替代 Qt 对话框中的资源选择和映射部分，但生成按钮、日志、进度和任务状态仍保留在 Qt 窗口。
+
+页面地址：
+
+```text
+/main/?mod=<source-id>
+```
+
+页面由 `HighResGuiEditorServer` 提供。静态资源位于 `web/gui/`，浏览器业务请求由
+`HighResGenerationWebApi.cpp` 处理。
+
+## 设计目标
+
+- 在同一个页面中完成资源选择和映射查看。
+- 顶部左侧始终能明确看到当前页面 Tab。
+- 充分利用宽屏空间，适合反复检查和比较资源。
+- Mapping 页面同时展示映射配置、帧配对和预览。
+- 不再依赖 Qt 当前选中的 target/source 资源。
+- 切换 Tab 或刷新局部数据时，不丢失其他页面的状态。
+
+## 非目标
+
+- 不负责启动生成。
+- 不负责修改生成倍率。
+- 不负责显示 Worker 日志和进度。
+- 不替代完整的 DEF Pairing 编辑器。
+
+这些功能仍由 Qt 窗口或独立的 DEF Pairing 页面负责。
+
+## 页面结构
+
+```text
+body
+├── header.app-header
+│   ├── nav.main-tabs
+│   │   ├── Resources
+│   │   └── Mapping
+│   └── .brand
+├── #notice
+├── #resources-tab
+│   └── .workspace.resource-workspace
+├── #mapping-tab
+│   └── .mapping-workspace
+├── 右键菜单
+└── 新建映射对话框
+```
+
+同一时间只显示一个 Tab 页面。`Resources` 和 `Mapping` 作为同级页面视图存在。
+
+## 顶部导航
+
+`Resources` 和 `Mapping` 固定在页面顶部左侧。右侧显示页面名称、当前数据源和 `mod` 标识。
+
+Tab 行为：
+
+- 默认打开 `Resources`。
+- `Mapping` 使用 URL Hash `#mapping` 表示。
+- 切换 Tab 不刷新整个页面。
+- 切换 Tab 不重新加载已经获取的数据。
+- 刷新页面后，根据 URL Hash 恢复当前 Tab。
+
+## Resources 页面
+
+`Resources` 使用三栏布局：
+
+| 区域 | 职责 |
+| --- | --- |
+| Categories | 显示资源树、分类操作和保存树结构 |
+| Resources | 显示当前分类直接包含的资源、搜索和勾选状态 |
+| Preview | 显示原图、缩放图、AI 图、Split 和并排对比 |
+
+资源列表只显示当前分类直接包含的文件，不自动包含全部子分类。
+
+Categories 使用树形表格。表头固定为
+`目录`、`高清方案`、`文件数`、`总文件数`、`已完成量`：
+
+- `高清方案`：目录文件使用 `不处理` 或 `RealESRGAN`；子目录方案不一致时显示 `混合`。
+- `文件数`：当前目录直接包含的文件数。
+- `总文件数`：当前目录及其全部子目录的文件总数。
+- `已完成量`：当前目录及其全部子目录中已完成生成的资源数。
+
+目录的全部文件均已完成时，目录复选框显示为不可操作的灰色选中状态。
+右侧资源列表中，已生成的资源同样显示为灰色选中。
+
+标题栏提供 `全展` 和 `全缩` 按钮，用于一次展开或收起全部目录节点。
+Categories 内的搜索框只过滤目录名称，不影响右侧资源文件搜索。匹配目录会保留
+父级路径并自动展开；搜索期间暂时禁用全展和全缩按钮。
+
+资源树使用递归结构，不限制目录深度。JSON 根节点和每个目录都包含
+`name`、`dirs`、`files`；任意目录均可同时拥有子目录和文件：
+
+```json
+{
+  "name": "根目录",
+  "dirs": [
+    {
+      "name": "一级目录",
+      "dirs": [],
+      "files": []
+    }
+  ],
+  "files": []
+}
+```
+
+旧版 `groups / folders / children` 格式仍可读取，并在下一次保存时转换为
+`dirs / files`。
+
+目录右键菜单统一为：
+
+- `Add dir`
+- `Rename`
+- `Delete`
+- 高清方案：`不处理` 或 `RealESRGAN`
+
+根目录只允许新增和改名，不允许删除或设置高清方案。
+
+资源行交互：
+
+- 单击：选中并加载预览。
+- 复选框：加入或移出生成资源集合。
+- 右键：映射生成、人工抠图、打开输出目录、复制路径。
+- 上下方向键：在可见资源列表中移动。
+- 拖放：把选中的资源拖到其他分类。
+
+预览区域负责：
+
+- 动画帧播放。
+- 帧号和播放间隔设置。
+- 预览缩放。
+- Original、Scaled、AI、Split 和 Side by side 模式。
+- 双击图片打开独立预览窗口。
+
+## Mapping 页面
+
+`Mapping` 同样使用三栏布局：
+
+| 区域 | 职责 |
+| --- | --- |
+| Mappings | 映射配置列表和配置管理操作 |
+| Frame pairs | Target/Source 帧配对、缩略图、搜索和抠图方式 |
+| Preview | Target、Source、Cutout、Edges 和并排对比 |
+
+映射配置操作：
+
+- `Add`：创建新的映射配置。
+- `Load`：重新载入当前映射。
+- `Edit`：打开对应的 DEF Pairing 页面。
+- `Delete`：确认后删除当前映射。
+
+点击 `Edit` 时，URL 同时携带映射名和当前帧：
+
+```text
+/mapping/def-pairing/?mapping=<name>&mod=<mod-id>#pair=<left-id>:<left-frame>
+```
+
+映射名称只表示当前 `config/aihd/<mod-id>` 下的目录名。页面重新加载后，
+`mod` 和 `mapping` 都必须保留，避免切换数据源后读到其他 mod 的配置。
+
+帧配对列表按 Target 帧索引排序，每行包含：
+
+- Target 缩略图、资源名和 group:frame。
+- Source 缩略图、资源名和 group:frame。
+- 当前处理模式，例如 Manual mask、Auto cutout 或 Aspect Fit。
+
+预览模式：
+
+- Side by side：同时比较 Target 和 Source。
+- Target：单独查看 Target。
+- Source：单独查看 Source。
+- Cutout：查看抠图结果。
+- Edges：查看抠图边缘。
+
+没有人工 mask 时，Cutout 和 Edges 按钮禁用。
+
+## 数据流
+
+### 资源数据
+
+```text
+GET  /api/bootstrap?mod=<source>
+POST /api/request
+```
+
+主要操作包括：
+
+```text
+select
+detail
+preview
+tree
+resource-action
+```
+
+浏览器只保存资源元数据、选择状态、树展开状态和预览状态。资源文件由 C++ 后端读取，
+前端不直接访问游戏文件。
+
+### 映射数据
+
+```text
+GET  /mapping/def-pairing/api/mappings?mod=<mod-id>
+POST /mapping/def-pairing/api/select-mapping?mod=<mod-id>
+POST /mapping/def-pairing/api/create-mapping?mod=<mod-id>
+POST /mapping/def-pairing/api/delete-mapping?mod=<mod-id>
+GET  /mapping/def-pairing/api/frame/{side}/{item}/{frame}?mod=<mod-id>
+GET  /mapping/def-pairing/api/cutout/{side}/{item}/{frame}?mod=<mod-id>
+GET  /mapping/def-pairing/api/cutout-edge/{side}/{item}/{frame}?mod=<mod-id>
+```
+
+HTML 主页面只消费 DEF Pairing API，不直接生成或写入映射 JSON。
+
+配置文件按 mod 隔离：
+
+```text
+config/aihd/<mod-id>/
+├── category.json
+└── <mapping-name>/
+    ├── MAPPING.JSON
+    └── mask/
+```
+
+`data` 是内置游戏资源对应的 mod 目录名。MAPPING.JSON 中的 mask 路径使用
+小写 `mask/`；旧版 `MASK/` 路径只用于兼容读取。
+
+### 缩略图图集
+
+帧配对列表使用：
+
+```text
+/mapping/def-pairing/api/thumbnail-atlas/{side}/{item}
+```
+
+同一个映射、同一侧资源、同一内容版本只获取一次图集。获取后创建 Blob URL，
+所有帧行复用该图集，不能退化为每帧请求一次图片。
+
+## 浏览器状态
+
+状态分为三组：
+
+| 状态组 | 示例 |
+| --- | --- |
+| 资源状态 | source、资源树、资源列表、勾选、资源预览 |
+| 映射状态 | 映射列表、当前映射、帧配对、当前配对 |
+| 界面状态 | 当前 Tab、搜索条件、面板宽度、通知消息 |
+
+当前映射和当前帧配对从后端数据派生，不在前端维护第二份可编辑映射模型。
+
+缓存刷新依据：
+
+- `dataRevision`：资源数据版本。
+- `maskRevision`：mask 和抠图结果版本。
+- `mappingLoadRevision`：当前映射的加载轮次。
+- 当前配对 Key：区分不同帧的预览请求。
+
+这些版本信息用于避免浏览器继续显示旧的帧图片或旧 mask。
+
+## 视觉规则
+
+- 页面定位为工作工具，不采用展示型或营销型布局。
+- 信息密度较高，但不使用嵌套卡片。
+- 面板标题和列表表头固定，内容区域独立滚动。
+- 主操作使用主色，次操作使用弱化样式，删除操作使用危险色。
+- 长路径和长资源名使用省略号，并通过标题提示完整内容。
+- 空状态要说明下一步操作，而不是只显示空白区域。
+- 页面主体不使用横向滚动条。
+
+## 响应式规则
+
+桌面宽度：
+
+- Resources 和 Mapping 都使用三栏布局。
+
+中等宽度：
+
+- 配置列和列表列保持并排。
+- 预览区域移动到第二行并横跨全部列。
+
+窄屏：
+
+- 三栏改为纵向排列。
+- Mapping 操作按钮单独占一行。
+- 搜索框和刷新按钮共用一行。
+- 帧列表列宽可以收缩。
+- 模式标签使用省略号，不撑开表格。
+
+## 可访问性
+
+- Tab 使用 `role="tab"`、`aria-selected` 和对应的 tabpanel。
+- 表单控件必须有可读标签。
+- 图标按钮必须提供 `aria-label` 或 `title`。
+- 键盘焦点必须清晰可见。
+- 右键菜单中的项目仍使用普通按钮。
+- 加载和错误信息通过共享通知区域显示。
+
+## 性能约束
+
+- 不再调用 `/api/gui-selection`，该接口已经移除。
+- Mapping Tab 不在后台时，不轮询映射数据。
+- 缩略图图集按内容版本缓存。
+- 资源选择保存需要防抖。
+- 预览缓存必须有大小上限。
+- 不允许为帧列表中的每一行加载完整帧图片。
+- 切换帧时只加载当前预览需要的图片。
+
+## 扩展规则
+
+新增页面时，应作为新的 Tab 放在现有页面容器内，不要再创建一个顶层 `main`。
+
+各层职责：
+
+- `HighResGuiEditorServer`：静态资源和 GUI HTTP 传输。
+- `HighResGenerationWebApi.cpp`：Qt 侧资源选择和生成会话操作。
+- `DefPairingEditorServer`：映射配置和帧数据。
+- `web/gui/app.js`：浏览器状态、DOM 渲染和事件绑定。
+
+如果 `app.js` 继续变大，应按职责拆分，但保持现有 API 和 URL 行为不变：
+
+```text
+app.js
+api.js
+resources.js
+mapping.js
+preview.js
+```
+
+建议职责：
+
+- `api.js`：请求封装和错误转换。
+- `resources.js`：资源树、资源列表和选择状态。
+- `mapping.js`：映射列表、帧列表、图集缓存和 DEF Pairing 跳转。
+- `preview.js`：资源预览和映射预览。
+- `app.js`：页面外壳、Tab 生命周期、通知和初始化。
+
+## 源文件
+
+- `web/gui/index.html`：页面结构、右键菜单和对话框节点。
+- `web/gui/styles.css`：页面外壳、Resources 和 Mapping 样式。
+- `web/gui/app.js`：浏览器状态和交互逻辑。
+- `HighResGuiEditorServer.cpp`：页面资源和 GUI API 传输。
+- `../../gui/generation/HighResGenerationWebApi.cpp`：Qt 侧业务接口。

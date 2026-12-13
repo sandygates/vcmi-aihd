@@ -1,8 +1,6 @@
 <script setup>
 import {
   computed,
-  onBeforeUnmount,
-  onMounted,
   ref,
 } from "vue";
 import { Link2, Plus, Search, WandSparkles } from "@lucide/vue";
@@ -10,7 +8,6 @@ import {
   frameLabel,
   framePairKey,
   frameThumbnailAtlasStyle,
-  subscribeThumbnailAtlases,
 } from "../lib/api";
 
 const props = defineProps({
@@ -54,8 +51,6 @@ const emit = defineEmits([
 
 const search = ref("");
 const mappedFilter = ref("all");
-const atlasVersion = ref(0);
-let unsubscribeAtlases = null;
 
 const assignedRightFrames = computed(() => {
   return new Set([...props.pairs.values()].map((pair) => {
@@ -117,12 +112,10 @@ function frameRowsForCandidate(candidate) {
 }
 
 function thumbnailStyle(item, frameIndex) {
-  atlasVersion.value;
   return frameThumbnailAtlasStyle(
     "right",
     item,
     frameIndex,
-    props.cacheKey,
   );
 }
 
@@ -198,15 +191,6 @@ function selectCandidate(candidate) {
   }
 }
 
-onMounted(() => {
-  unsubscribeAtlases = subscribeThumbnailAtlases(() => {
-    atlasVersion.value += 1;
-  });
-});
-
-onBeforeUnmount(() => {
-  unsubscribeAtlases?.();
-});
 </script>
 
 <template>

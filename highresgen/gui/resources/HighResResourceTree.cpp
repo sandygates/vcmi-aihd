@@ -23,9 +23,9 @@ void HighResModDialog::rebuildResourceTreeWidget()
 	const QSignalBlocker blocker(categoryTree);
 	categoryTree->clear();
 	allResourcesRoot = new QTreeWidgetItem(categoryTree);
-	allResourcesRoot->setText(0, tr("All resources"));
+	allResourcesRoot->setText(0, resourceModel->resourceTreeRootName);
 	allResourcesRoot->setData(0, GroupIndexRole, -1);
-	allResourcesRoot->setData(0, GroupNameRole, tr("All resources"));
+	allResourcesRoot->setData(0, GroupNameRole, resourceModel->resourceTreeRootName);
 	allResourcesRoot->setFlags(allResourcesRoot->flags() | Qt::ItemIsUserCheckable);
 
 	std::function<bool(QTreeWidgetItem *, const ResourceTreeFolder &, const QVariantList &)> createNode;
@@ -176,6 +176,14 @@ std::vector<ResourcePath> HighResModDialog::resourcesForTreeItem(
 
 	if(item == allResourcesRoot)
 	{
+		for(const ResourcePath & resource : resourceModel->resourceTreeRootFiles)
+		{
+			const QString key = resourceCacheKey(resource);
+			if(seen.contains(key))
+				continue;
+			seen.insert(key);
+			result.push_back(resource);
+		}
 		for(const ResourceTreeGroup & group : resourceModel->resourceTreeGroups)
 		{
 			for(const ResourcePath & resource : group.files)
@@ -230,6 +238,15 @@ QTreeWidgetItem * HighResModDialog::categoryItemForResource(const ResourcePath &
 	const QString key = resourceCacheKey(resource);
 	if(!allResourcesRoot)
 		return nullptr;
+	if(std::any_of(
+		resourceModel->resourceTreeRootFiles.begin(),
+		resourceModel->resourceTreeRootFiles.end(),
+		[&key](const ResourcePath & file)
+		{
+			return resourceCacheKey(file) == key;
+		}
+	))
+		return allResourcesRoot;
 
 	std::function<QTreeWidgetItem *(QTreeWidgetItem *, const ResourceTreeFolder &)> findItem;
 	findItem = [&key, &findItem](QTreeWidgetItem * item, const ResourceTreeFolder & folder) -> QTreeWidgetItem *
@@ -285,9 +302,28 @@ QTreeWidgetItem * HighResModDialog::categoryItemForResource(const ResourcePath &
 
 void HighResModDialog::treeResourcesDropped(QTreeWidgetItem * item, const QStringList & resourceKeys)
 {
-	ResourceTreeFolder * targetFolder = folderForItem(item);
-	const QVariantList targetPath = item ? item->data(0, NodePathRole).toList() : QVariantList{};
-	if(!targetFolder || targetPath.size() < 2 || resourceKeys.isEmpty())
+	std::vector<ResourcePath> * targetFiles = nullptr;
+	if(item == allResourcesRoot)
+	{
+		targetFiles = &resourceModel->resourceTreeRootFiles;
+	}
+	else if(ResourceTreeFolder * targetFolder = folderForItem(item))
+	{
+		targetFiles = &targetFolder->files;
+	}
+	else if(item)
+	{
+		const int groupIndex = item->data(0, GroupIndexRole).toInt();
+		if(
+			groupIndex >= 0
+			&& groupIndex < static_cast<int>(resourceModel->resourceTreeGroups.size())
+			&& item->data(0, NodePathRole).toList().isEmpty()
+		)
+		{
+			targetFiles = &resourceModel->resourceTreeGroups[groupIndex].files;
+		}
+	}
+	if(!targetFiles || resourceKeys.isEmpty())
 		return;
 
 	QSet<QString> movedKeys;
@@ -341,6 +377,17 @@ void HighResModDialog::treeResourcesDropped(QTreeWidgetItem * item, const QStrin
 		for(ResourceTreeFolder & child : folder.children)
 			removeMovedResources(child);
 	};
+	resourceModel->resourceTreeRootFiles.erase(
+		std::remove_if(
+			resourceModel->resourceTreeRootFiles.begin(),
+			resourceModel->resourceTreeRootFiles.end(),
+			[&movedKeys](const ResourcePath & resource)
+			{
+				return movedKeys.contains(resourceCacheKey(resource));
+			}
+		),
+		resourceModel->resourceTreeRootFiles.end()
+	);
 	for(ResourceTreeGroup & group : resourceModel->resourceTreeGroups)
 	{
 		group.files.erase(
@@ -358,13 +405,10 @@ void HighResModDialog::treeResourcesDropped(QTreeWidgetItem * item, const QStrin
 			removeMovedResources(folder);
 	}
 
-	targetFolder = folderForItem(item);
-	if(!targetFolder)
-		return;
-	targetFolder->files.insert(targetFolder->files.end(), movedResources.begin(), movedResources.end());
+	targetFiles->insert(targetFiles->end(), movedResources.begin(), movedResources.end());
 	std::sort(
-		targetFolder->files.begin(),
-		targetFolder->files.end(),
+		targetFiles->begin(),
+		targetFiles->end(),
 		[](const ResourcePath & lhs, const ResourcePath & rhs)
 		{
 			return resourceNameLess(lhs.getOriginalName(), rhs.getOriginalName());
@@ -552,11 +596,11 @@ void HighResModDialog::updateTreeSelectionStates()
 				- state.counts.excluded
 				- state.counts.unavailable
 		);
-		const QString algorithmTooltip = item->data(0, NodePathRole).toList().size() > 1
-			? node.skipGeneration
-				? tr("Marked xSRZ and excluded from HD generation.")
-				: tr("Upscale algorithm: %1").arg(algorithmDisplayName(node.algorithm))
-			: QString();
+		const QString algorithmTooltip = node.skipGeneration
+			? tr("Marked xSRZ and excluded from HD generation.")
+			: !node.files.empty()
+				? tr("Upscale algorithm: %1").arg(algorithmDisplayName(node.algorithm))
+				: QString();
 		const auto tooltipWithAlgorithm = [&algorithmTooltip](const QString & tooltip)
 		{
 			if(algorithmTooltip.isEmpty())
@@ -619,8 +663,8 @@ void HighResModDialog::updateTreeSelectionStates()
 		NodeState groupState;
 		for(const ResourcePath & resource : groupData.files)
 			countResource(groupState.counts, resource);
-		if(!groupData.files.empty())
-			groupState.algorithm.add(HDAlgorithm::REALESRGAN);
+		if(!groupData.files.empty() && !groupData.skipGeneration)
+			groupState.algorithm.add(groupData.algorithm);
 		const int folderCount = std::min(
 			group->childCount(),
 			static_cast<int>(groupData.folders.size())
@@ -666,15 +710,21 @@ void HighResModDialog::updateTreeSelectionStates()
 		}
 		allCounts.add(groupState.counts);
 	}
+	for(const ResourcePath & resource : resourceModel->resourceTreeRootFiles)
+		countResource(allCounts, resource);
 
 	allResourcesRoot->setText(
 		0,
 		allCounts.unavailable > 0
-			? tr("All resources (%1/%2), %3 unavailable")
+			? tr("%1 (%2/%3), %4 unavailable")
+				.arg(resourceModel->resourceTreeRootName)
 				.arg(allCounts.generated)
 				.arg(allCounts.total)
 				.arg(allCounts.unavailable)
-			: tr("All resources (%1/%2)").arg(allCounts.generated).arg(allCounts.total)
+			: tr("%1 (%2/%3)")
+				.arg(resourceModel->resourceTreeRootName)
+				.arg(allCounts.generated)
+				.arg(allCounts.total)
 	);
 	allResourcesRoot->setData(0, UnavailableResourcesRole, allCounts.unavailable);
 	allResourcesRoot->setDisabled(false);
@@ -791,27 +841,44 @@ void HighResModDialog::selectRecommendedTreeResources()
 
 	QGuiApplication::setOverrideCursor(Qt::WaitCursor);
 	resourceModel->selectedResourceKeys.clear();
-	std::function<void(const ResourceTreeFolder &)> selectNode;
-	selectNode = [this, &selectNode](const ResourceTreeFolder & node)
+	const auto selectFiles = [this](
+		const std::vector<ResourcePath> & files,
+		bool skipped,
+		HDAlgorithm algorithm
+	)
 	{
-		if(node.algorithm != HDAlgorithm::XBRZ)
+		if(skipped || algorithm == HDAlgorithm::XBRZ)
+			return;
+		for(const ResourcePath & resource : files)
 		{
-			for(const ResourcePath & resource : node.files)
-			{
-				const QString key = resourceCacheKey(resource);
-				if(!resourceModel->generatedResourceKeys.contains(key)
-					&& !resourceModel->generationExcludedResourceKeys.contains(key)
-					&& !resourceModel->unavailableResourceKeys.contains(key))
-					resourceModel->selectedResourceKeys.insert(key);
-			}
+			const QString key = resourceCacheKey(resource);
+			if(!resourceModel->generatedResourceKeys.contains(key)
+				&& !resourceModel->generationExcludedResourceKeys.contains(key)
+				&& !resourceModel->unavailableResourceKeys.contains(key))
+				resourceModel->selectedResourceKeys.insert(key);
 		}
-		for(const ResourceTreeFolder & child : node.children)
-			selectNode(child);
 	};
+	std::function<void(const ResourceTreeFolder &, bool)> selectNode;
+	selectNode = [this, &selectNode, &selectFiles](
+		const ResourceTreeFolder & node,
+		bool inheritedSkip
+	)
+	{
+		const bool skipped = inheritedSkip || node.skipGeneration;
+		selectFiles(node.files, skipped, node.algorithm);
+		for(const ResourceTreeFolder & child : node.children)
+			selectNode(child, skipped);
+	};
+	selectFiles(
+		resourceModel->resourceTreeRootFiles,
+		false,
+		HDAlgorithm::REALESRGAN
+	);
 	for(const ResourceTreeGroup & group : resourceModel->resourceTreeGroups)
 	{
+		selectFiles(group.files, group.skipGeneration, group.algorithm);
 		for(const ResourceTreeFolder & node : group.folders)
-			selectNode(node);
+			selectNode(node, group.skipGeneration);
 	}
 	{
 		const QSignalBlocker blocker(resourceTable);

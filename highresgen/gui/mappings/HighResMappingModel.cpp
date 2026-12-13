@@ -2112,12 +2112,16 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 	QStringList mappingRoots;
 	mappingRoots.push_back(
 		QDir(QCoreApplication::applicationDirPath())
-			.filePath(QStringLiteral("config/mappings"))
+			.filePath(QStringLiteral("config/aihd"))
 	);
 	for(const auto & path : VCMIDirs::get().dataPaths())
 		mappingRoots.push_back(
-			QString::fromStdWString((path / "config/mappings").wstring())
+			QString::fromStdWString((path / "config/aihd").wstring())
 		);
+	mappingRoots.push_back(
+		QDir(QCoreApplication::applicationDirPath())
+			.filePath(QStringLiteral("config/mappings"))
+	);
 	mappingRoots.removeDuplicates();
 
 	QStringList mappingFiles;

@@ -24,6 +24,8 @@
 #include "../../core/web/HighResGuiEditorServer.h"
 #include "../../core/web/HighResWebServer.h"
 
+#include "../../../lib/filesystem/Filesystem.h"
+
 #include <QBuffer>
 #include <QUrlQuery>
 
@@ -329,13 +331,82 @@ QJsonArray HighResModDialog::guiResourceTreeGroups(
 			{"selectableCount", counts.selectable},
 			{"excludedCount", counts.excluded},
 			{"unavailableCount", counts.unavailable},
-			{"algorithm", algorithmTreeKey(HDAlgorithm::REALESRGAN)},
-			{"skipGeneration", false},
-			{"marked", false},
+			{"algorithm", algorithmTreeKey(group.algorithm)},
+			{"skipGeneration", group.skipGeneration},
+			{"virtualGroup", group.virtualGroup},
+			{"marked", group.marked},
 			{"children", children},
 		});
 	}
 	return groups;
+}
+
+QJsonObject HighResModDialog::guiGenerationState() const
+{
+	const int maximum = progressBar->maximum();
+	const int progress = maximum > 0
+		? std::clamp(progressBar->value() * 100 / maximum, 0, 100)
+		: 0;
+	return {
+		{"running", generationController->workerProcess->isRunning()},
+		{"canGenerate", startButton->isEnabled()},
+		{"selectedCount", resourceModel->selectedResourceKeys.size()},
+		{"progress", progress},
+		{"status", currentStatus},
+	};
+}
+
+HighResModDialog::WebSourceContext
+HighResModDialog::currentWebSourceContextSnapshot() const
+{
+	WebSourceContext context;
+	context.sourceId = activeSourceModId.isEmpty()
+		? QStringLiteral("data")
+		: activeSourceModId;
+	context.sourceModId = activeSourceModId;
+	context.sourceDirectory = activeSourceDirectory;
+	context.sourceLabel = activeSourceLabel;
+	if(context.sourceLabel.isEmpty() && sourceModCombo != nullptr)
+		context.sourceLabel = sourceModCombo->itemText(activeSourceIndex);
+	context.sourceIndex = activeSourceIndex;
+	context.sourceModGroups = sourceModGroups;
+	if(resourceModel)
+	{
+		context.resourceModel =
+			std::make_unique<HighResResourceModel>(*resourceModel);
+	}
+	context.previewResourceId = guiPreviewResourceId;
+	context.previewFrames = guiPreviewFrames;
+	context.previewGeneratedPaths = guiPreviewGeneratedPaths;
+	context.previewGeneratedFactor = guiPreviewGeneratedFactor;
+	return context;
+}
+
+bool HighResModDialog::switchWebSourceContext(const QString & sourceId)
+{
+	auto context = webSourceContexts.find(sourceId);
+	if(context == webSourceContexts.end())
+		return false;
+
+	std::swap(sourceFilesystem, context->second.sourceFilesystem);
+	std::swap(resourceModel, context->second.resourceModel);
+	std::swap(activeSourceModId, context->second.sourceModId);
+	std::swap(activeSourceDirectory, context->second.sourceDirectory);
+	std::swap(activeSourceLabel, context->second.sourceLabel);
+	std::swap(activeSourceIndex, context->second.sourceIndex);
+	std::swap(sourceModGroups, context->second.sourceModGroups);
+	std::swap(guiPreviewResourceId, context->second.previewResourceId);
+	std::swap(guiPreviewFrames, context->second.previewFrames);
+	std::swap(
+		guiPreviewGeneratedPaths,
+		context->second.previewGeneratedPaths
+	);
+	std::swap(
+		guiPreviewGeneratedFactor,
+		context->second.previewGeneratedFactor
+	);
+	CResourceHandler::setCurrent(sourceFilesystem.get());
+	return true;
 }
 
 QJsonObject HighResModDialog::guiRequest(
@@ -347,22 +418,57 @@ QJsonObject HighResModDialog::guiRequest(
 	const QString currentSourceId = guiSourceId(selectedSourceModId());
 	const QString requestedSourceId = payload.value("mod").toString();
 	if(
-		!requestedSourceId.isEmpty()
-		&& requestedSourceId.compare(currentSourceId, Qt::CaseSensitive) != 0
+		requestedSourceId.isEmpty()
+		|| requestedSourceId.compare(currentSourceId, Qt::CaseSensitive) == 0
 	)
 	{
-		status = 409;
+		return guiRequestForCurrentSource(action, payload, status);
+	}
+
+	if(!switchWebSourceContext(requestedSourceId))
+	{
+		status = 410;
 		return {
 			{"ok", false},
-			{"error", tr("The selected source changed. Reload Advanced from the GUI.")},
+			{"error", tr("The requested source is no longer available.")},
 			{"sourceId", currentSourceId},
 		};
 	}
+	try
+	{
+		QJsonObject result = guiRequestForCurrentSource(
+			action,
+			payload,
+			status
+		);
+		switchWebSourceContext(requestedSourceId);
+		return result;
+	}
+	catch(...)
+	{
+		switchWebSourceContext(requestedSourceId);
+		throw;
+	}
+}
 
+QJsonObject HighResModDialog::guiRequestForCurrentSource(
+	const QString & action,
+	const QJsonObject & payload,
+	int & status
+)
+{
+	const QString currentSourceId = guiSourceId(selectedSourceModId());
 	if(action == QStringLiteral("bootstrap"))
 	{
 		QHash<QString, ResourcePath> resources;
 		const QJsonArray groups = guiResourceTreeGroups(resources);
+		QJsonArray rootFileIds;
+		for(const ResourcePath & resource : resourceModel->resourceTreeRootFiles)
+		{
+			const QString id = resourceWebId(resource);
+			resources.insert(id, resource);
+			rootFileIds.append(id);
+		}
 		QStringList ids = resources.keys();
 		std::sort(ids.begin(), ids.end());
 		QJsonArray resourceArray;
@@ -385,6 +491,8 @@ QJsonObject HighResModDialog::guiRequest(
 			}
 			const bool generated =
 				resourceModel->generatedResourceKeys.contains(key);
+			const bool hasGeneratedFiles =
+				generatedScaleMaskForResource(resource) != 0;
 			const bool excluded =
 				resourceModel->generationExcludedResourceKeys.contains(key);
 			const bool unavailable =
@@ -398,6 +506,7 @@ QJsonObject HighResModDialog::guiRequest(
 				{"animation", resource.getType() == EResType::ANIMATION},
 				{"selected", resourceModel->selectedResourceKeys.contains(key)},
 				{"generated", generated},
+				{"hasGeneratedFiles", hasGeneratedFiles},
 				{"excluded", excluded},
 				{"unavailable", unavailable},
 				{"selectable", !generated && !excluded && !unavailable},
@@ -417,16 +526,63 @@ QJsonObject HighResModDialog::guiRequest(
 		QJsonObject result{
 			{"ok", true},
 			{"sourceId", currentSourceId},
-			{"source", sourceModCombo->currentText()},
+			{"source", activeSourceLabel.isEmpty()
+				? sourceModCombo->currentText()
+				: activeSourceLabel},
 			{"mod", currentSourceId},
 		};
 		result["groups"] = groups;
+		result["treeRoot"] = QJsonObject{
+			{"id", QStringLiteral("root")},
+			{"name", resourceModel->resourceTreeRootName},
+			{"fileIds", rootFileIds},
+		};
 		result["resources"] = resourceArray;
 		result["scales"] = scales;
+		result["generation"] = guiGenerationState();
 		result["workerPath"] =
 			generationController->state.workerExecutablePath;
 		status = 200;
 		return result;
+	}
+
+	if(action == QStringLiteral("generation-status"))
+	{
+		status = 200;
+		return {
+			{"ok", true},
+			{"generation", guiGenerationState()},
+		};
+	}
+
+	if(action == QStringLiteral("generate"))
+	{
+		if(!startButton->isEnabled())
+		{
+			status = 409;
+			return {
+				{"ok", false},
+				{"error", tr("Select at least one category with ungenerated resources.")},
+				{"generation", guiGenerationState()},
+			};
+		}
+		startGenerationInternal(false);
+		if(!generationController->workerProcess->isRunning())
+		{
+			status = 409;
+			return {
+				{"ok", false},
+				{"error", currentStatus.isEmpty()
+					? tr("Generation could not be started.")
+					: currentStatus},
+				{"generation", guiGenerationState()},
+			};
+		}
+		status = 200;
+		return {
+			{"ok", true},
+			{"generation", guiGenerationState()},
+		};
 	}
 
 	if(action == QStringLiteral("detail"))
@@ -440,6 +596,12 @@ QJsonObject HighResModDialog::guiRequest(
 
 	if(action == QStringLiteral("resource-action"))
 		return guiResourceActionRequest(payload, status);
+
+	if(action == QStringLiteral("deletion-status"))
+	{
+		status = 200;
+		return {{"ok", true}, {"running", deletionRunning.load()}};
+	}
 
 	if(action == QStringLiteral("select"))
 	{
@@ -462,6 +624,7 @@ QJsonObject HighResModDialog::guiRequest(
 		status = 200;
 		QJsonObject result{{"ok", true}};
 		result["selectedIds"] = guiSelectedResourceIds();
+		result["generation"] = guiGenerationState();
 		return result;
 	}
 
@@ -815,9 +978,14 @@ void HighResModDialog::openDefPairingEditor()
 			openManualContourEditor(mappingName, pair, frame);
 		}
 	);
+	defPairingServer->setActiveModId(guiSourceId(selectedSourceModId()));
 	syncDefPairingResourceTree();
 
-	if(!QDesktopServices::openUrl(webServer->url(QStringLiteral("mapping/def-pairing"))))
+	QUrl url = webServer->url(QStringLiteral("mapping/def-pairing"));
+	QUrlQuery query;
+	query.addQueryItem("mod", guiSourceId(selectedSourceModId()));
+	url.setQuery(query);
+	if(!QDesktopServices::openUrl(url))
 	{
 		QMessageBox::warning(
 			messageParent,

@@ -169,6 +169,11 @@ void HighResModDialog::scalesChanged()
 
 void HighResModDialog::startGeneration()
 {
+	startGenerationInternal(true);
+}
+
+void HighResModDialog::startGenerationInternal(bool confirmExistingMod)
+{
 	const std::vector<int> scales = selectedScales();
 	if(scales.empty())
 	{
@@ -230,7 +235,7 @@ void HighResModDialog::startGeneration()
 	if(!checkAvailableDiskSpace(generationController->state.currentEstimateBytes))
 		return;
 
-	if(QDir(targetMod).exists())
+	if(confirmExistingMod && QDir(targetMod).exists())
 	{
 		const auto result = QMessageBox::question(
 			this,

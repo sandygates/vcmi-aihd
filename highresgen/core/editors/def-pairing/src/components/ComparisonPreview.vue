@@ -134,9 +134,8 @@ const leftSource = computed(() => {
   }
   return frameUrl(
     "left",
-    previewLeft.value.id,
+    previewLeft.value,
     displayLeftFrame.value,
-    props.cacheKey
   );
 });
 
@@ -146,17 +145,14 @@ const rightSource = computed(() => {
   }
   if (showCutout.value && hasCutout.value) {
     return cutoutUrl(
-      "right",
-      previewRight.value.id,
+      previewRight.value,
       displayRightFrame.value,
-      props.cacheKey
     );
   }
   return frameUrl(
     "right",
-    previewRight.value.id,
+    previewRight.value,
     displayRightFrame.value,
-    props.cacheKey
   );
 });
 
@@ -174,10 +170,8 @@ const edgeSource = computed(() => {
     return "";
   }
   return cutoutEdgeUrl(
-    "right",
-    previewRight.value.id,
+    previewRight.value,
     displayRightFrame.value,
-    props.cacheKey
   );
 });
 

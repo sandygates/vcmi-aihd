@@ -242,6 +242,10 @@ void HighResModDialog::refreshGenerationStatus()
 			scanNode(item->child(childIndex), node.children[childIndex]);
 	};
 
+	const bool rootSelectedForGeneration =
+		allResourcesRoot->checkState(0) != Qt::Unchecked;
+	for(const ResourcePath & resource : resourceModel->resourceTreeRootFiles)
+		scanResource(resource, rootSelectedForGeneration);
 	for(int groupIndex = 0; groupIndex < allResourcesRoot->childCount(); ++groupIndex)
 	{
 		QTreeWidgetItem * groupItem = allResourcesRoot->child(groupIndex);

@@ -14,18 +14,212 @@
 #include "../dialog/HighResModDialog.h"
 #include "../widgets/HighResWidgets.h"
 
+#include "../../../lib/VCMIDirs.h"
+#include "../../../lib/filesystem/CArchiveLoader.h"
+#include "../../../lib/filesystem/CZipLoader.h"
+#include "../../../lib/filesystem/Filesystem.h"
+#include "../../../lib/modding/ModScope.h"
+#include "../../../vcmiqt/convpathqstring.h"
+
 using namespace HighResUi;
+
+namespace
+{
+struct PhysicalSource
+{
+	QString path;
+	QString entry;
+};
+
+QString sourceConfigDirectoryName(const QString & sourceId)
+{
+	const QString normalized = sourceId.trimmed();
+	if(
+		normalized.isEmpty()
+		|| normalized == QStringLiteral(".")
+		|| normalized == QStringLiteral("..")
+		|| normalized.contains(QLatin1Char('/'))
+		|| normalized.contains(QLatin1Char('\\'))
+	)
+		return QStringLiteral("data");
+	return normalized;
+}
+
+QString relativeSourcePath(const boost::filesystem::path & value)
+{
+	const QString absolute = QDir::fromNativeSeparators(pathToQString(value));
+	if(!QDir::isAbsolutePath(absolute))
+		return QDir::cleanPath(absolute);
+
+	const auto relativeTo = [&absolute](const boost::filesystem::path & basePath)
+	{
+		const QString base = QDir::fromNativeSeparators(pathToQString(basePath));
+		const QString relative = QDir::fromNativeSeparators(
+			QDir(base).relativeFilePath(absolute)
+		);
+		if(
+			!QDir::isAbsolutePath(relative)
+			&& !relative.startsWith(QStringLiteral("../"))
+			&& relative != QStringLiteral("..")
+		)
+		{
+			return QDir::cleanPath(relative);
+		}
+		return QString();
+	};
+
+	QString relative = relativeTo(VCMIDirs::get().userDataPath());
+	if(!relative.isEmpty())
+		return relative;
+	for(const boost::filesystem::path & dataPath : VCMIDirs::get().dataPaths())
+	{
+		relative = relativeTo(dataPath);
+		if(!relative.isEmpty())
+			return relative;
+	}
+	return QDir::cleanPath(absolute);
+}
+
+PhysicalSource builtinSource(const ResourcePath & resource)
+{
+	const ISimpleResourceLoader * loader =
+		CResourceHandler::get(ModScope::scopeBuiltin());
+	if(loader == nullptr)
+		return {};
+
+	const auto providers = loader->getResourcesWithName(resource);
+	const ISimpleResourceLoader * provider =
+		providers.empty() ? loader : providers.back();
+	if(const auto * archive = dynamic_cast<const CArchiveLoader *>(provider))
+	{
+		const auto & entries = archive->getEntries();
+		const auto entry = entries.find(resource);
+		return {
+			relativeSourcePath(archive->getArchivePath()),
+			entry == entries.end()
+				? QString::fromStdString(resource.getOriginalName())
+				: QString::fromStdString(entry->second.name),
+		};
+	}
+	if(const auto * zip = dynamic_cast<const CZipLoader *>(provider))
+	{
+		return {
+			relativeSourcePath(zip->getArchivePath()),
+			QString::fromStdString(zip->getEntryName(resource)),
+		};
+	}
+	if(const auto path = provider->getResourceName(resource))
+		return {relativeSourcePath(*path), {}};
+	return {};
+}
+
+QStringList physicalComponents(
+	const PhysicalSource & source,
+	const QString & activeSourceDirectory,
+	bool dataSource
+)
+{
+	QString path = QDir::cleanPath(QDir::fromNativeSeparators(source.path));
+	if(path.isEmpty() || path == QStringLiteral("."))
+		return {};
+
+	QStringList components = path.split(
+		QLatin1Char('/'),
+		Qt::SkipEmptyParts
+	);
+	if(dataSource)
+	{
+		for(int index = 0; index < components.size(); ++index)
+		{
+			if(
+				components[index].compare(
+					QStringLiteral("Data"),
+					Qt::CaseInsensitive
+				) == 0
+			)
+			{
+				components = components.mid(index + 1);
+				break;
+			}
+		}
+		if(source.entry.isEmpty() && !components.isEmpty())
+			components.removeLast();
+		return components;
+	}
+
+	int sourceRoot = -1;
+	for(int index = components.size(); index > 0; --index)
+	{
+		if(
+			components[index - 1].compare(
+				activeSourceDirectory,
+				Qt::CaseInsensitive
+			) == 0
+		)
+		{
+			sourceRoot = index - 1;
+			break;
+		}
+	}
+
+	QStringList relative = sourceRoot >= 0
+		? components.mid(sourceRoot + 1)
+		: components;
+	relative.erase(
+		std::remove_if(
+			relative.begin(),
+			relative.end(),
+			[](const QString & component)
+			{
+				return component.compare(
+					QStringLiteral("mods"),
+					Qt::CaseInsensitive
+				) == 0;
+			}
+		),
+		relative.end()
+	);
+	if(
+		!relative.isEmpty()
+		&& relative.back().compare(
+			QStringLiteral("content.zip"),
+			Qt::CaseInsensitive
+		) == 0
+	)
+	{
+		relative.removeLast();
+	}
+	else if(source.entry.isEmpty() && !relative.isEmpty())
+	{
+		relative.removeLast();
+	}
+	return relative;
+}
+}
 
 QString HighResModDialog::resourceTreePath() const
 {
-	return QDir(QCoreApplication::applicationDirPath()).filePath("config/highres-resource-tree.json");
+	const QString modId = sourceConfigDirectoryName(selectedSourceModId());
+	return QDir(QCoreApplication::applicationDirPath())
+		.filePath(
+			QStringLiteral("config/aihd/%1/category.json").arg(modId)
+		);
 }
 
 
 
 bool HighResModDialog::loadResourceTree()
 {
-	QFile file(resourceTreePath());
+	const QString path = resourceTreePath();
+	QFile file(path);
+	QString legacyPath;
+	if(!file.exists() && isDataSourceSelected())
+	{
+		legacyPath = QDir(QCoreApplication::applicationDirPath())
+			.filePath(QStringLiteral("config/highres-resource-tree.json"));
+		if(QFileInfo::exists(legacyPath))
+			file.setFileName(legacyPath);
+	}
 	if(!file.exists())
 		return false;
 	if(!file.open(QIODevice::ReadOnly))
@@ -34,8 +228,10 @@ bool HighResModDialog::loadResourceTree()
 		return false;
 	}
 
+	const QByteArray data = file.readAll();
+	file.close();
 	QJsonParseError parseError;
-	const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
+	const QJsonDocument document = QJsonDocument::fromJson(data, &parseError);
 	if(parseError.error != QJsonParseError::NoError || !document.isObject())
 	{
 		logGlobal->warn(
@@ -45,19 +241,12 @@ bool HighResModDialog::loadResourceTree()
 		);
 		return false;
 	}
-	const int version = document.object().value("version").toInt(1);
-	if(version != resourceTreeVersion)
-	{
-		logGlobal->warn(
-			"HD resource tree: version %d differs from %d in %s; attempting compatible load",
-			version,
-			resourceTreeVersion,
-			file.fileName().toStdString()
-		);
-	}
-
-	const QJsonArray groups = document.object().value("groups").toArray();
-	if(document.object().value("groups").isUndefined() || groups.isEmpty())
+	const QJsonObject rootObject = document.object();
+	const bool rootFormat = rootObject.value("dirs").isArray();
+	const QJsonArray groupValues = rootFormat
+		? rootObject.value("dirs").toArray()
+		: rootObject.value("groups").toArray();
+	if(groupValues.isEmpty() && !rootObject.value("files").isArray())
 		return false;
 
 	QHash<QString, ResourcePath> catalogLookup;
@@ -68,15 +257,15 @@ bool HighResModDialog::loadResourceTree()
 	}
 
 	std::vector<ResourceTreeGroup> loadedGroups;
+	std::vector<ResourcePath> loadedRootFiles;
 	QSet<QString> assignedResources;
 	const auto loadFiles = [this, &catalogLookup, &assignedResources](
-		const QJsonObject & object,
+		const QJsonArray & fileValues,
 		std::vector<ResourcePath> & files,
-		const QString & groupName,
 		const QString & ownerName
 	)
 	{
-		for(const QJsonValue & fileValue : object.value("files").toArray())
+		for(const QJsonValue & fileValue : fileValues)
 		{
 			const QJsonObject fileObject = fileValue.toObject();
 			const QString resourceName = fileObject.value("name").toString();
@@ -86,8 +275,7 @@ bool HighResModDialog::loadResourceTree()
 			   || resourceType > static_cast<int>(EResType::UNDEFINED))
 			{
 				logGlobal->warn(
-					"HD resource tree: skipped invalid file entry in %s / %s",
-					groupName.toStdString(),
+					"HD resource tree: skipped invalid file entry in %s",
 					ownerName.toStdString()
 				);
 				continue;
@@ -99,9 +287,8 @@ bool HighResModDialog::loadResourceTree()
 			if(resource == catalogLookup.constEnd())
 			{
 				logGlobal->warn(
-					"HD resource tree: skipped missing resource %s in %s / %s",
+					"HD resource tree: skipped missing resource %s in %s",
 					resourceName.toStdString(),
-					groupName.toStdString(),
 					ownerName.toStdString()
 				);
 				continue;
@@ -109,9 +296,8 @@ bool HighResModDialog::loadResourceTree()
 			if(assignedResources.contains(key))
 			{
 				logGlobal->warn(
-					"HD resource tree: skipped duplicate resource %s in %s / %s",
+					"HD resource tree: skipped duplicate resource %s in %s",
 					resourceName.toStdString(),
-					groupName.toStdString(),
 					ownerName.toStdString()
 				);
 				continue;
@@ -124,11 +310,40 @@ bool HighResModDialog::loadResourceTree()
 		}
 	};
 
-	std::function<bool(const QJsonObject &, ResourceTreeFolder &, const QString &, const QString &, int)> loadNode;
-	loadNode = [&loadNode, &loadFiles](
+	const auto loadAlgorithm = [](
+		const QJsonObject & object,
+		HighResModGenerator::EAlgorithm & algorithm,
+		bool & skipGeneration
+	)
+	{
+		const QString algorithmKey = object.value("algorithm").toString().trimmed();
+		algorithm = algorithmFromTreeKey(
+			algorithmKey,
+			HighResModGenerator::EAlgorithm::REALESRGAN
+		);
+		skipGeneration = object.value("skipGeneration").toBool(false)
+			|| algorithmKey.compare(QStringLiteral("xsrz"), Qt::CaseInsensitive) == 0
+			|| algorithmKey.compare(QStringLiteral("xbrz"), Qt::CaseInsensitive) == 0;
+	};
+
+	const auto childDirectories = [](const QJsonObject & object)
+	{
+		if(object.value("dirs").isArray())
+			return object.value("dirs").toArray();
+		if(object.value("folders").isArray())
+			return object.value("folders").toArray();
+		return object.value("children").toArray();
+	};
+
+	std::function<bool(
+		const QJsonObject &,
+		ResourceTreeFolder &,
+		const QString &,
+		int
+	)> loadNode;
+	loadNode = [this, &loadNode, &loadFiles, &loadAlgorithm, &childDirectories](
 		const QJsonObject & nodeObject,
 		ResourceTreeFolder & node,
-		const QString & groupName,
 		const QString & parentName,
 		int depth
 	)
@@ -139,31 +354,37 @@ bool HighResModDialog::loadResourceTree()
 			logGlobal->warn("HD resource tree: skipped a node without a name in %s", parentName.toStdString());
 			return false;
 		}
+		if(isReservedResourceTreeName(node.name))
+			return false;
 		node.selectedByDefault = false;
 		node.marked = nodeObject.value("marked").toBool(false);
-		if(depth >= resourceTreeAlgorithmDepth)
+		loadAlgorithm(nodeObject, node.algorithm, node.skipGeneration);
+		loadFiles(nodeObject.value("files").toArray(), node.files, node.name);
+		const QJsonArray directories = childDirectories(nodeObject);
+		for(const QJsonValue & childValue : directories)
 		{
-			const QString algorithmKey = nodeObject.value("algorithm").toString().trimmed();
-			node.skipGeneration = algorithmKey.compare(QStringLiteral("xsrz"), Qt::CaseInsensitive) == 0
-				|| algorithmKey.compare(QStringLiteral("xbrz"), Qt::CaseInsensitive) == 0;
-			node.algorithm = algorithmFromTreeKey(algorithmKey, HDAlgorithm::REALESRGAN);
-			loadFiles(nodeObject, node.files, groupName, node.name);
-		}
-
-		if(depth < resourceTreeAlgorithmDepth)
-		{
-			const QJsonArray children = nodeObject.value("children").toArray();
-			for(const QJsonValue & childValue : children)
-			{
-				ResourceTreeFolder child;
-				if(loadNode(childValue.toObject(), child, groupName, node.name, depth + 1))
-					node.children.push_back(std::move(child));
-			}
+			ResourceTreeFolder child;
+			if(loadNode(childValue.toObject(), child, node.name, depth + 1))
+				node.children.push_back(std::move(child));
 		}
 		return true;
 	};
 
-	for(const QJsonValue & groupValue : groups)
+	resourceModel->resourceTreeRootName = rootFormat
+		? rootObject.value("name").toString(tr("Root directory"))
+		: tr("Root directory");
+	if(resourceModel->resourceTreeRootName.trimmed().isEmpty())
+		resourceModel->resourceTreeRootName = tr("Root directory");
+	if(rootFormat)
+	{
+		loadFiles(
+			rootObject.value("files").toArray(),
+			loadedRootFiles,
+			resourceModel->resourceTreeRootName
+		);
+	}
+
+	for(const QJsonValue & groupValue : groupValues)
 	{
 		const QJsonObject groupObject = groupValue.toObject();
 		const QString groupName = groupObject.value("name").toString().trimmed();
@@ -172,23 +393,32 @@ bool HighResModDialog::loadResourceTree()
 			logGlobal->warn("HD resource tree: skipped a group without a name");
 			continue;
 		}
+		if(isReservedResourceTreeName(groupName))
+			continue;
 
 		ResourceTreeGroup group;
 		group.name = groupName;
-		loadFiles(groupObject, group.files, groupName, groupName);
-		for(const QJsonValue & folderValue : groupObject.value("folders").toArray())
+		group.marked = groupObject.value("marked").toBool(false);
+		loadAlgorithm(groupObject, group.algorithm, group.skipGeneration);
+		loadFiles(groupObject.value("files").toArray(), group.files, groupName);
+		for(const QJsonValue & folderValue : childDirectories(groupObject))
 		{
 			ResourceTreeFolder folder;
-			if(loadNode(folderValue.toObject(), folder, groupName, groupName, 2))
+			if(loadNode(folderValue.toObject(), folder, groupName, 1))
 				group.folders.push_back(std::move(folder));
 		}
 		loadedGroups.push_back(std::move(group));
 	}
 
-	if(loadedGroups.empty())
+	if(loadedGroups.empty() && loadedRootFiles.empty())
 		return false;
+	if(!legacyPath.isEmpty())
+	{
+		QDir().mkpath(QFileInfo(path).absolutePath());
+		QFile::copy(legacyPath, path);
+	}
+	resourceModel->resourceTreeRootFiles = std::move(loadedRootFiles);
 	resourceModel->resourceTreeGroups = std::move(loadedGroups);
-	appendUnmappedResources(assignedResources);
 	return true;
 }
 
@@ -196,6 +426,8 @@ bool HighResModDialog::loadResourceTree()
 
 void HighResModDialog::buildFallbackResourceTree()
 {
+	resourceModel->resourceTreeRootName = tr("Root directory");
+	resourceModel->resourceTreeRootFiles.clear();
 	resourceModel->resourceTreeGroups.clear();
 	for(const QString & groupName : {QStringLiteral("本体"), QStringLiteral("资料片")})
 	{
@@ -249,136 +481,6 @@ void HighResModDialog::buildFallbackResourceTree()
 			}
 			category->files.push_back(resource);
 		}
-	}
-}
-
-
-
-void HighResModDialog::buildSourceModResourceTree()
-{
-	resourceModel->resourceTreeGroups.clear();
-	std::map<QString, int> groupIndexes;
-	std::map<QString, int> sourceGroupIndexes;
-	for(const SourceModGroup & source : sourceModGroups)
-	{
-		auto group = groupIndexes.find(source.name);
-		if(group == groupIndexes.end())
-		{
-			ResourceTreeGroup created;
-			created.name = source.name;
-			groupIndexes[source.name] = static_cast<int>(
-				resourceModel->resourceTreeGroups.size()
-			);
-			resourceModel->resourceTreeGroups.push_back(std::move(created));
-			group = groupIndexes.find(source.name);
-		}
-		sourceGroupIndexes[source.id] = group->second;
-	}
-
-	const auto treePathParts = [](const QString & outputDirectory)
-	{
-		QStringList result;
-		for(const QString & part : outputDirectory.split(
-			QLatin1Char('/'),
-			Qt::SkipEmptyParts
-		))
-		{
-			if(part.compare(QStringLiteral("mods"), Qt::CaseInsensitive) != 0)
-				result.push_back(part);
-		}
-		return result;
-	};
-
-	const auto ensureFolder = [](
-		ResourceTreeGroup & group,
-		const QStringList & pathParts
-	) -> ResourceTreeFolder *
-	{
-		if(pathParts.isEmpty())
-			return nullptr;
-
-		std::vector<ResourceTreeFolder> * siblings = &group.folders;
-		ResourceTreeFolder * node = nullptr;
-		for(const QString & part : pathParts)
-		{
-			auto existing = std::find_if(
-				siblings->begin(),
-				siblings->end(),
-				[&part](const ResourceTreeFolder & candidate)
-				{
-					return candidate.name.compare(part, Qt::CaseInsensitive) == 0;
-				}
-			);
-			if(existing == siblings->end())
-			{
-				ResourceTreeFolder created;
-				created.name = part;
-				siblings->push_back(std::move(created));
-				existing = std::prev(siblings->end());
-			}
-			node = &*existing;
-			siblings = &node->children;
-		}
-		return node;
-	};
-
-	for(const auto & categoryResources : resourceModel->resourceCatalog)
-	{
-		for(const ResourcePath & resource : categoryResources.second)
-		{
-			const auto sourceGroup = resourceModel->resourceSourceGroups.find(resource);
-			if(sourceGroup == resourceModel->resourceSourceGroups.end())
-				continue;
-			const auto groupIndex = sourceGroupIndexes.find(sourceGroup->second);
-			if(groupIndex == sourceGroupIndexes.end())
-				continue;
-			const auto outputDirectory = resourceModel->resourceOutputDirectories.find(resource);
-			if(outputDirectory == resourceModel->resourceOutputDirectories.end())
-				continue;
-
-			ResourceTreeGroup & group =
-				resourceModel->resourceTreeGroups[groupIndex->second];
-			const QStringList pathParts = treePathParts(outputDirectory->second);
-			if(pathParts.isEmpty())
-			{
-				group.files.push_back(resource);
-				continue;
-			}
-
-			ResourceTreeFolder * node = ensureFolder(group, pathParts);
-			assert(node != nullptr);
-			node->files.push_back(resource);
-		}
-	}
-
-	std::function<void(std::vector<ResourceTreeFolder> &)> sortFolders;
-	sortFolders = [&sortFolders](std::vector<ResourceTreeFolder> & folders)
-	{
-		std::sort(
-			folders.begin(),
-			folders.end(),
-			[](const ResourceTreeFolder & left, const ResourceTreeFolder & right)
-			{
-				return resourceNameLess(
-					left.name.toStdString(),
-					right.name.toStdString()
-				);
-			}
-		);
-		for(ResourceTreeFolder & folder : folders)
-			sortFolders(folder.children);
-	};
-	for(ResourceTreeGroup & group : resourceModel->resourceTreeGroups)
-	{
-		sortFolders(group.folders);
-		std::sort(
-			group.files.begin(),
-			group.files.end(),
-			[](const ResourcePath & lhs, const ResourcePath & rhs)
-			{
-				return resourceNameLess(lhs.getOriginalName(), rhs.getOriginalName());
-			}
-		);
 	}
 }
 
@@ -502,66 +604,153 @@ void HighResModDialog::regroupMainMenuResources()
 
 
 
-void HighResModDialog::appendUnmappedResources(const QSet<QString> & assignedResources)
+void HighResModDialog::refreshUnmappedResources()
 {
+	std::erase_if(
+		resourceModel->resourceTreeGroups,
+		[this](const ResourceTreeGroup & group)
+		{
+			return group.virtualGroup
+				|| isReservedResourceTreeName(group.name);
+		}
+	);
+
+	QSet<QString> assignedResources;
+	for(const ResourcePath & resource : resourceModel->resourceTreeRootFiles)
+		assignedResources.insert(resourceCacheKey(resource));
+
+	std::function<void(const ResourceTreeFolder &)> collectFolder;
+	collectFolder = [this, &collectFolder, &assignedResources](
+		const ResourceTreeFolder & folder
+	)
+	{
+		for(const ResourcePath & resource : folder.files)
+			assignedResources.insert(resourceCacheKey(resource));
+		for(const ResourceTreeFolder & child : folder.children)
+			collectFolder(child);
+	};
+	for(const ResourceTreeGroup & group : resourceModel->resourceTreeGroups)
+	{
+		for(const ResourcePath & resource : group.files)
+			assignedResources.insert(resourceCacheKey(resource));
+		for(const ResourceTreeFolder & folder : group.folders)
+			collectFolder(folder);
+	}
+
+	ResourceTreeGroup physical;
+	physical.name = QStringLiteral("物理目录结构");
+	physical.virtualGroup = true;
 	for(const auto & [category, resources] : resourceModel->resourceCatalog)
 	{
+		Q_UNUSED(category);
 		for(const ResourcePath & resource : resources)
 		{
-			const QString resourceKey = resourceCacheKey(resource);
-			if(assignedResources.contains(resourceKey))
+			if(assignedResources.contains(resourceCacheKey(resource)))
 				continue;
 
-			const int groupIndex =
-				HighResModGenerator::categoryForResource(resource) == HighResModGenerator::EResourceCategory::EXPANSION
-				? 1
-				: 0;
-			while(static_cast<int>(resourceModel->resourceTreeGroups.size()) <= groupIndex)
+			PhysicalSource source;
+			const auto sourceLocation =
+				resourceModel->resourceSources.find(resource);
+			if(
+				sourceLocation != resourceModel->resourceSources.end()
+				&& !sourceLocation->second.empty()
+			)
 			{
-				ResourceTreeGroup group;
-				group.name = resourceModel->resourceTreeGroups.empty() ? QStringLiteral("本体") : QStringLiteral("资料片");
-				resourceModel->resourceTreeGroups.push_back(std::move(group));
+				source.path = sourceLocation->second.back().path;
+				source.entry = sourceLocation->second.back().entry;
+			}
+			else if(isDataSourceSelected())
+			{
+				source = builtinSource(resource);
 			}
 
-			ResourceTreeGroup & group = resourceModel->resourceTreeGroups[groupIndex];
-			ResourceTreeFolder * folder = nullptr;
-			for(ResourceTreeFolder & candidate : group.folders)
+			const QStringList directories = physicalComponents(
+				source,
+				selectedSourceDirectoryName(),
+				isDataSourceSelected()
+			);
+			std::vector<ResourceTreeFolder> * siblings = &physical.folders;
+			ResourceTreeFolder * target = nullptr;
+			for(const QString & directory : directories)
 			{
-				if(candidate.name == QStringLiteral("未分类"))
+				auto found = std::find_if(
+					siblings->begin(),
+					siblings->end(),
+					[&directory](const ResourceTreeFolder & folder)
+					{
+						return folder.name.compare(
+							directory,
+							Qt::CaseInsensitive
+						) == 0;
+					}
+				);
+				if(found == siblings->end())
 				{
-					folder = &candidate;
-					break;
+					ResourceTreeFolder folder;
+					folder.name = directory;
+					siblings->push_back(std::move(folder));
+					found = std::prev(siblings->end());
 				}
+				target = &*found;
+				siblings = &target->children;
 			}
-			if(!folder)
-			{
-				ResourceTreeFolder created;
-				created.name = QStringLiteral("未分类");
-				group.folders.push_back(std::move(created));
-				folder = &group.folders.back();
-			}
-
-			const QString categoryKey = HighResModGenerator::categoryKey(category);
-			const QString categoryName = categoryKey.isEmpty() ? QStringLiteral("未映射资源") : categoryKey;
-			ResourceTreeFolder * categoryFolder = nullptr;
-			for(ResourceTreeFolder & candidate : folder->children)
-			{
-				if(candidate.name == categoryName)
-				{
-					categoryFolder = &candidate;
-					break;
-				}
-			}
-			if(!categoryFolder)
-			{
-				ResourceTreeFolder created;
-				created.name = categoryName;
-				folder->children.push_back(std::move(created));
-				categoryFolder = &folder->children.back();
-			}
-			categoryFolder->files.push_back(resource);
+			if(target == nullptr)
+				physical.files.push_back(resource);
+			else
+				target->files.push_back(resource);
 		}
 	}
+	std::function<void(ResourceTreeFolder &)> sortFolder;
+	sortFolder = [&sortFolder](ResourceTreeFolder & folder)
+	{
+		std::sort(
+			folder.files.begin(),
+			folder.files.end(),
+			[](const ResourcePath & left, const ResourcePath & right)
+			{
+				return resourceNameLess(
+					left.getOriginalName(),
+					right.getOriginalName()
+				);
+			}
+		);
+		for(ResourceTreeFolder & child : folder.children)
+			sortFolder(child);
+		std::sort(
+			folder.children.begin(),
+			folder.children.end(),
+			[](const ResourceTreeFolder & left, const ResourceTreeFolder & right)
+			{
+				return left.name.compare(right.name, Qt::CaseInsensitive) < 0;
+			}
+		);
+	};
+	for(ResourceTreeFolder & folder : physical.folders)
+		sortFolder(folder);
+	std::sort(
+		physical.files.begin(),
+		physical.files.end(),
+		[](const ResourcePath & left, const ResourcePath & right)
+		{
+			return resourceNameLess(
+				left.getOriginalName(),
+				right.getOriginalName()
+			);
+		}
+	);
+	resourceModel->resourceTreeGroups.push_back(std::move(physical));
+}
+
+bool HighResModDialog::isReservedResourceTreeName(const QString & name)
+{
+	return name.trimmed().compare(
+		QStringLiteral("物理目录结构"),
+		Qt::CaseInsensitive
+	) == 0
+		|| name.trimmed().compare(
+			QStringLiteral("未分类"),
+			Qt::CaseInsensitive
+		) == 0;
 }
 
 
@@ -586,73 +775,73 @@ void HighResModDialog::saveResourceTree()
 		return files;
 	};
 
-	std::function<QJsonObject(const ResourceTreeFolder &, QTreeWidgetItem *, int)> saveNode;
-	saveNode = [&saveNode, &saveFiles](const ResourceTreeFolder & node, QTreeWidgetItem * item, int depth)
+	const auto saveAlgorithm = [](
+		QJsonObject & object,
+		bool skipGeneration,
+		HDAlgorithm algorithm,
+		bool hasFiles
+	)
 	{
-		QJsonObject nodeObject;
-		nodeObject.insert("name", node.name);
+		if(skipGeneration)
+			object.insert("algorithm", QStringLiteral("xSRZ"));
+		else if(hasFiles)
+			object.insert("algorithm", algorithmTreeKey(algorithm));
+	};
+
+	std::function<QJsonObject(const ResourceTreeFolder &)> saveDirectory;
+	saveDirectory = [&saveDirectory, &saveFiles, &saveAlgorithm](
+		const ResourceTreeFolder & node
+	)
+	{
+		QJsonArray directories;
+		for(const ResourceTreeFolder & child : node.children)
+			directories.push_back(saveDirectory(child));
+
+		QJsonObject nodeObject{
+			{"name", node.name},
+			{"dirs", directories},
+			{"files", saveFiles(node.files)},
+		};
 		if(node.marked)
 			nodeObject.insert("marked", true);
-		if(depth >= resourceTreeAlgorithmDepth)
-		{
-			nodeObject.insert(
-				"algorithm",
-				node.skipGeneration ? QStringLiteral("xSRZ") : algorithmTreeKey(node.algorithm)
-			);
-			nodeObject.insert("files", saveFiles(node.files));
-		}
-
-		if(depth < resourceTreeAlgorithmDepth)
-		{
-			QJsonArray children;
-			for(size_t childIndex = 0; childIndex < node.children.size(); ++childIndex)
-			{
-				QTreeWidgetItem * childItem =
-					item && childIndex < static_cast<size_t>(item->childCount()) ? item->child(static_cast<int>(childIndex)) : nullptr;
-				children.push_back(saveNode(node.children[childIndex], childItem, depth + 1));
-			}
-			nodeObject.insert("children", children);
-		}
+		saveAlgorithm(
+			nodeObject,
+			node.skipGeneration,
+			node.algorithm,
+			!node.files.empty()
+		);
 		return nodeObject;
 	};
 
-	QJsonArray groups;
-	for(size_t groupIndex = 0; groupIndex < resourceModel->resourceTreeGroups.size(); ++groupIndex)
+	QJsonArray directories;
+	for(const ResourceTreeGroup & group : resourceModel->resourceTreeGroups)
 	{
-		const ResourceTreeGroup & group = resourceModel->resourceTreeGroups[groupIndex];
-		QTreeWidgetItem * groupItem = nullptr;
-		for(int index = 0; index < allResourcesRoot->childCount(); ++index)
-		{
-			QTreeWidgetItem * candidate = allResourcesRoot->child(index);
-			if(candidate->data(0, GroupIndexRole).toInt() == static_cast<int>(groupIndex))
-			{
-				groupItem = candidate;
-				break;
-			}
-		}
+		if(group.virtualGroup)
+			continue;
+		QJsonArray childDirectories;
+		for(const ResourceTreeFolder & folder : group.folders)
+			childDirectories.push_back(saveDirectory(folder));
 
-		QJsonObject groupObject;
-		groupObject.insert("name", group.name);
-		if(!group.files.empty())
-			groupObject.insert("files", saveFiles(group.files));
-
-		QJsonArray folders;
-		for(size_t folderIndex = 0; folderIndex < group.folders.size(); ++folderIndex)
-		{
-			const ResourceTreeFolder & folder = group.folders[folderIndex];
-			QTreeWidgetItem * folderItem =
-				groupItem && folderIndex < static_cast<size_t>(groupItem->childCount())
-				? groupItem->child(static_cast<int>(folderIndex))
-				: nullptr;
-			folders.push_back(saveNode(folder, folderItem, 2));
-		}
-		groupObject.insert("folders", folders);
-		groups.push_back(groupObject);
+		QJsonObject groupObject{
+			{"name", group.name},
+			{"dirs", childDirectories},
+			{"files", saveFiles(group.files)},
+		};
+		if(group.marked)
+			groupObject.insert("marked", true);
+		saveAlgorithm(
+			groupObject,
+			group.skipGeneration,
+			group.algorithm,
+			!group.files.empty()
+		);
+		directories.push_back(groupObject);
 	}
 
 	const QJsonObject root{
-		{"version", resourceTreeVersion},
-		{"groups", groups}
+		{"name", resourceModel->resourceTreeRootName},
+		{"dirs", directories},
+		{"files", saveFiles(resourceModel->resourceTreeRootFiles)},
 	};
 	const QString path = resourceTreePath();
 	QDir().mkpath(QFileInfo(path).absolutePath());
@@ -662,7 +851,11 @@ void HighResModDialog::saveResourceTree()
 	   || file.write(serialized) != serialized.size()
 	   || !file.commit())
 	{
-		QMessageBox::critical(this, tr("Failed to save resource tree"), tr("Could not write %1.").arg(path));
+		QMessageBox::critical(
+			this,
+			tr("Failed to save resource tree"),
+			tr("Could not write %1.").arg(path)
+		);
 		return;
 	}
 	setStatusText(tr("Resource tree saved to %1").arg(path));
@@ -692,12 +885,19 @@ void HighResModDialog::refreshGenerationExcludedResources()
 			scanNode(child, skipNode);
 	};
 
+	for(const ResourcePath & resource : resourceModel->resourceTreeRootFiles)
+		algorithms.try_emplace(resource, HDAlgorithm::REALESRGAN);
 	for(const ResourceTreeGroup & group : resourceModel->resourceTreeGroups)
 	{
 		for(const ResourcePath & resource : group.files)
-			algorithms.try_emplace(resource, HDAlgorithm::REALESRGAN);
+		{
+			if(group.skipGeneration)
+				excluded.insert(resourceCacheKey(resource));
+			else
+				algorithms.try_emplace(resource, group.algorithm);
+		}
 		for(const ResourceTreeFolder & folder : group.folders)
-			scanNode(folder, false);
+			scanNode(folder, group.skipGeneration);
 	}
 
 	resourceModel->generationExcludedResourceKeys = std::move(excluded);

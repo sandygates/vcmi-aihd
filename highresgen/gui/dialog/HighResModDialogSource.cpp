@@ -250,6 +250,7 @@ void HighResModDialog::initializeSourceModCombo()
 	activeSourceIndex = 0;
 	activeSourceModId.clear();
 	activeSourceDirectory.clear();
+	activeSourceLabel = sourceModCombo->itemText(0);
 
 	connect(
 		sourceModCombo,
@@ -278,6 +279,8 @@ void HighResModDialog::sourceModChanged(int index)
 	const int previousIndex = activeSourceIndex;
 	const QString previousModId = activeSourceModId;
 	const QString previousDirectory = activeSourceDirectory;
+	const QString previousLabel = activeSourceLabel;
+	WebSourceContext previousWebContext = currentWebSourceContextSnapshot();
 	activeSourceModId = sourceModCombo->itemData(index, SourceModIdRole).toString();
 	activeSourceDirectory = sourceModCombo->itemData(index, SourceDirectoryRole).toString();
 	std::vector<SourceModGroup> groups;
@@ -287,17 +290,21 @@ void HighResModDialog::sourceModChanged(int index)
 		ResourcePath,
 		std::vector<HighResGeneration::ResourceSourceLocation>
 	> resourceSources;
+	std::unique_ptr<CResourceHandler> nextSourceFilesystem;
 	QString error;
 	if(!activateSelectedSource(
 		   groups,
 		   resourceGroups,
 		   resourceOutputDirectories,
 		   resourceSources,
+		   nextSourceFilesystem,
 		   error
 	   ))
 	{
 		activeSourceModId = previousModId;
 		activeSourceDirectory = previousDirectory;
+		activeSourceLabel = previousLabel;
+		CResourceHandler::setCurrent(sourceFilesystem.get());
 		const QSignalBlocker blocker(sourceModCombo);
 		sourceModCombo->setCurrentIndex(previousIndex);
 		QMessageBox::warning(this, tr("Unable to load mod resources"), error);
@@ -305,6 +312,15 @@ void HighResModDialog::sourceModChanged(int index)
 	}
 
 	activeSourceIndex = index;
+	activeSourceLabel = sourceModCombo->itemText(index);
+	if(!previousWebContext.sourceId.isEmpty() && previousWebContext.resourceModel)
+	{
+		previousWebContext.sourceFilesystem = std::move(sourceFilesystem);
+		webSourceContexts[previousWebContext.sourceId] =
+			std::move(previousWebContext);
+	}
+	sourceFilesystem = std::move(nextSourceFilesystem);
+	CResourceHandler::setCurrent(sourceFilesystem.get());
 	clearResourceSourceState();
 	sourceModGroups = std::move(groups);
 	resourceModel->resourceSourceGroups = std::move(resourceGroups);
@@ -340,6 +356,7 @@ bool HighResModDialog::activateSelectedSource(
 	std::map<ResourcePath, QString> & resourceGroups,
 	std::map<ResourcePath, QString> & resourceOutputDirectories,
 	std::map<ResourcePath, std::vector<HighResGeneration::ResourceSourceLocation>> & resourceSources,
+	std::unique_ptr<CResourceHandler> & filesystem,
 	QString & error
 )
 {
@@ -347,11 +364,11 @@ bool HighResModDialog::activateSelectedSource(
 	resourceGroups.clear();
 	resourceOutputDirectories.clear();
 	resourceSources.clear();
+	filesystem.reset();
 	const QString modId = selectedSourceModId();
 	if(modId.isEmpty())
 	{
 		CResourceHandler::setCurrent(nullptr);
-		sourceFilesystem.reset();
 		return true;
 	}
 
@@ -458,9 +475,8 @@ bool HighResModDialog::activateSelectedSource(
 	}
 
 	auto nextFilesystem = CResourceHandler::createSourceFilesystem(std::move(mounted));
-	CResourceHandler::setCurrent(nullptr);
-	sourceFilesystem = std::move(nextFilesystem);
-	CResourceHandler::setCurrent(sourceFilesystem.get());
+	filesystem = std::move(nextFilesystem);
+	CResourceHandler::setCurrent(filesystem.get());
 	return true;
 }
 
@@ -475,6 +491,7 @@ void HighResModDialog::clearResourceSourceState()
 
 	resourceModel->resourceCatalog.clear();
 	resourceModel->resourceTreeGroups.clear();
+	resourceModel->resourceTreeRootFiles.clear();
 	resourceModel->resourceLookup.clear();
 	resourceModel->resourceInfoCache.clear();
 	resourceModel->resourceReferences.clear();
@@ -566,20 +583,30 @@ void HighResModDialog::reloadResourceCatalog()
 	setStatusText(tr("Preparing resource categories..."));
 	QGuiApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 	resourceModel->resourceTreeGroups.clear();
+	resourceModel->resourceTreeRootFiles.clear();
 	QString treeSource;
-	if(isDataSourceSelected())
+	const bool loadedTree = loadResourceTree();
+	if(!loadedTree)
 	{
-		const bool loadedTree = loadResourceTree();
-		if(!loadedTree)
+		if(isDataSourceSelected())
+		{
 			buildFallbackResourceTree();
+		}
+		else
+		{
+			resourceModel->resourceTreeRootName = tr("Root directory");
+			resourceModel->resourceTreeRootFiles.clear();
+			resourceModel->resourceTreeGroups.clear();
+		}
+	}
+	if(isDataSourceSelected())
 		regroupMainMenuResources();
-		treeSource = loadedTree ? QStringLiteral("json") : QStringLiteral("default");
-	}
-	else
-	{
-		buildSourceModResourceTree();
-		treeSource = QStringLiteral("source mod");
-	}
+	treeSource = loadedTree
+		? QStringLiteral("json")
+		: isDataSourceSelected()
+			? QStringLiteral("default")
+			: QStringLiteral("physical");
+	refreshUnmappedResources();
 
 	std::function<void(ResourceTreeFolder &)> sortNodeFiles;
 	sortNodeFiles = [&sortNodeFiles](ResourceTreeFolder & node)

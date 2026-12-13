@@ -54,6 +54,7 @@ public:
 		const QJsonArray & groups,
 		const QString & sourceLabel
 	);
+	void setActiveModId(const QString & modId);
 	using ManualCutoutHandler =
 		std::function<void(
 			const ResourcePath &,
@@ -119,6 +120,12 @@ private:
 		const QByteArray & method,
 		const QString & path,
 		const QByteArray & body
+	);
+	void handleImageRequest(
+		httplib::Response & response,
+		const QByteArray & method,
+		const QString & path,
+		const QString & query
 	);
 	void startScan(httplib::Response & response, const QByteArray & body);
 	void selectMapping(
@@ -196,6 +203,9 @@ private:
 	);
 	void sendNotFound(httplib::Response & response);
 	QByteArray resourceData(const QString & path) const;
+	QString configRootPath() const;
+	QString modConfigRootPath() const;
+	void migrateLegacyConfig() const;
 	QString pairingsPath() const;
 	QString mappingsPath() const;
 	QString mappingsRootPath() const;
@@ -211,13 +221,19 @@ private:
 	void invalidatePairingData();
 	QString referenceForItem(const PairingItem & item, int frameIndex) const;
 	QString maskPathForItem(const PairingItem & item, int frameIndex) const;
+	QString maskPathForImageResource(
+		const QString & modId,
+		const QString & physicalPath,
+		const QString & entry,
+		int group,
+		int frame
+	) const;
 	bool itemHasCutout(const PairingItem & item, int frameIndex) const;
 	void ensureResourcePicker();
 	bool applySavedPairings();
 	bool applyMappingsDocument(const QJsonObject & document);
 	bool applyLegacyPairingsDocument(const QJsonObject & document);
 	void saveMappingsFile(QString & error) const;
-	void saveLegacyPairingsFile(QString & error) const;
 	void fillUnpairedAutomatically();
 	bool ensureItemFrames(
 		PairingItem & item,
@@ -241,6 +257,7 @@ private:
 	ManualCutoutHandler manualCutoutHandler;
 	QString leftDirectory;
 	QString rightDirectory;
+	QString activeModId;
 	QString activeMappingName;
 	QString scanError;
 	QVector<PairingItem> leftItems;

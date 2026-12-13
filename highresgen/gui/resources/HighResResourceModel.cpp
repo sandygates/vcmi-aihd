@@ -48,6 +48,14 @@ HighResResourceModel::selectedResourceCategoryPaths() const
 		selectedKeys.insert(resourceCacheKey(resource));
 
 	std::map<ResourcePath, HighResGeneration::ResourceCategoryPath> result;
+	for(const ResourcePath & resource : resourceTreeRootFiles)
+	{
+		if(selectedKeys.contains(resourceCacheKey(resource)))
+			result.try_emplace(
+				resource,
+				HighResGeneration::ResourceCategoryPath{resourceTreeRootName}
+			);
+	}
 	std::function<void(
 		const Group &,
 		const Folder &,

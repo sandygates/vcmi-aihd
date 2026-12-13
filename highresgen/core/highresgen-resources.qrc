@@ -31,5 +31,7 @@
         <file alias="index.html">web/gui/index.html</file>
         <file alias="app.js">web/gui/app.js</file>
         <file alias="styles.css">web/gui/styles.css</file>
+        <file alias="vue.global.prod.js">web/gui/vue.global.prod.js</file>
+        <file alias="dialogs.js">web/gui/dialogs.js</file>
     </qresource>
 </RCC>

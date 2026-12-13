@@ -21,9 +21,6 @@ class QMimeData;
 
 namespace HighResUi
 {
-inline constexpr int resourceTreeVersion = 13;
-inline constexpr int resourceTreeAlgorithmDepth = 3;
-
 using HDAlgorithm = HighResModGenerator::EAlgorithm;
 
 /// Opens the system file browser at the selected path.

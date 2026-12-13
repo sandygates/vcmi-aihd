@@ -29,12 +29,43 @@
             <span id="tree-count"></span>
           </div>
           <div class="panel-actions">
+            <button id="generate-selected" class="button primary compact generate-category-button" type="button" disabled title="Generate selected categories">
+              <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg>
+              <span>Generate</span>
+            </button>
+            <button id="expand-tree-button" class="button compact tree-expand-button" type="button" title="全部展开" aria-label="全部展开">全展</button>
+            <button id="collapse-tree-button" class="button compact tree-expand-button" type="button" title="全部缩回" aria-label="全部缩回">全缩</button>
             <button id="add-group-button" class="icon-button" type="button" title="Add group" aria-label="Add group">+</button>
             <button id="save-tree-button" class="icon-button" type="button" title="Save resource tree" aria-label="Save resource tree">S</button>
           </div>
         </div>
-        <div id="tree" class="tree-scroll" role="tree"></div>
+        <label class="search-box tree-search-field" for="tree-search">
+          <span>Search</span>
+          <input id="tree-search" type="search" placeholder="目录名称">
+        </label>
+        <div id="tree-table" class="tree-table">
+          <div class="tree-table-header" role="row">
+            <span class="tree-header-cell" data-tree-column="name" role="columnheader">
+              <span>目录</span>
+              <span class="tree-column-resizer" data-tree-resizer="name" role="separator" aria-label="Resize category column" aria-orientation="vertical" tabindex="0"></span>
+            </span>
+            <span class="tree-header-cell" data-tree-column="scheme" role="columnheader">
+              <span>高清方案</span>
+              <span class="tree-column-resizer" data-tree-resizer="scheme" role="separator" aria-label="Resize HD scheme column" aria-orientation="vertical" tabindex="0"></span>
+            </span>
+            <span class="tree-header-cell tree-number" data-tree-column="files" role="columnheader">
+              <span>文件数</span>
+              <span class="tree-column-resizer" data-tree-resizer="files" role="separator" aria-label="Resize direct file count column" aria-orientation="vertical" tabindex="0"></span>
+            </span>
+            <span class="tree-header-cell tree-number" data-tree-column="total" role="columnheader">
+              <span>总文件数</span>
+            </span>
+          </div>
+          <div id="tree" class="tree-scroll" role="tree"></div>
+        </div>
       </aside>
+
+      <div class="column-resizer" data-resizer="tree" role="separator" aria-label="Resize categories column" aria-orientation="vertical" tabindex="0"></div>
 
       <section class="panel files-panel">
         <div class="panel-heading">
@@ -50,20 +81,46 @@
             <span>Search</span>
             <input id="search" type="search" placeholder="resource path or file name">
           </label>
-          <button id="select-visible" class="button secondary compact" type="button">Select visible</button>
-          <button id="clear-selection" class="button secondary compact" type="button">Clear</button>
+          <div class="file-toolbar-actions">
+            <div id="file-status-filter" class="segmented file-status-filter" role="group" aria-label="File generation status">
+              <button class="segment active" data-file-status="all" type="button">全部</button>
+              <button class="segment" data-file-status="generated" type="button">已生成</button>
+              <button class="segment" data-file-status="ungenerated" type="button">未生成</button>
+            </div>
+            <button id="select-visible" class="button secondary compact" type="button">
+              <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg>
+              <span>Select visible</span>
+            </button>
+            <button id="clear-selection" class="button secondary compact" type="button">
+              <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 21-4.3-4.3a2.4 2.4 0 0 1 0-3.4L13.3 2.7a2.4 2.4 0 0 1 3.4 0l4.6 4.6a2.4 2.4 0 0 1 0 3.4L11 21"/><path d="M22 21H7"/></svg>
+              <span>Clear</span>
+            </button>
+          </div>
         </div>
-        <div class="file-table">
+        <div id="file-table" class="file-table">
           <div class="file-header">
-            <span></span>
-            <span>File</span>
-            <span>Path</span>
-            <span>Type</span>
-            <span>State</span>
+            <span class="file-select-cell" aria-hidden="true"></span>
+            <span class="file-header-cell" data-file-column="name">
+              <span>File</span>
+              <span class="file-column-resizer" data-file-resizer="name" role="separator" aria-label="Resize File column" aria-orientation="vertical" tabindex="0"></span>
+            </span>
+            <span class="file-header-cell" data-file-column="path">
+              <span>Path</span>
+              <span class="file-column-resizer" data-file-resizer="path" role="separator" aria-label="Resize Path column" aria-orientation="vertical" tabindex="0"></span>
+            </span>
+            <span class="file-header-cell" data-file-column="type">
+              <span>Type</span>
+              <span class="file-column-resizer" data-file-resizer="type" role="separator" aria-label="Resize Type column" aria-orientation="vertical" tabindex="0"></span>
+            </span>
+            <span class="file-header-cell" data-file-column="state">
+              <span>State</span>
+            </span>
           </div>
           <div id="file-list" class="file-list" tabindex="0"></div>
         </div>
       </section>
+
+      <div class="column-resizer" data-resizer="preview" role="separator" aria-label="Resize preview column" aria-orientation="vertical" tabindex="0"></div>
 
       <aside class="panel preview-panel">
         <div class="panel-heading preview-heading">
@@ -134,6 +191,8 @@
         <div id="mapping-list" class="mapping-list"></div>
       </aside>
 
+      <div class="column-resizer mapping-panel-resizer" data-mapping-panel-resizer="left" role="separator" aria-label="Resize mappings column" aria-orientation="vertical" tabindex="0"></div>
+
       <section class="panel mapping-frames-panel">
         <div class="panel-heading">
           <div>
@@ -148,24 +207,58 @@
             <button id="mapping-refresh-button" class="button compact" type="button">Refresh</button>
           </div>
         </div>
-        <div class="mapping-frame-header">
-          <span>Target</span>
-          <span></span>
-          <span>Source</span>
-          <span>Mode</span>
+        <div id="mapping-frame-table" class="mapping-frame-table">
+          <div class="mapping-frame-header" role="row">
+            <span class="mapping-header-group target" role="columnheader">Target</span>
+            <span class="mapping-header-group source" role="columnheader">Source</span>
+            <span class="mapping-header-mode" data-mapping-column="mode" role="columnheader">Mode</span>
+            <span class="mapping-column-header" data-mapping-column="targetPath" role="columnheader">
+              <span>Path</span>
+              <span class="mapping-column-resizer" data-mapping-column-resizer="targetPath" role="separator" aria-label="Resize target path column" aria-orientation="vertical" tabindex="0"></span>
+            </span>
+            <span class="mapping-column-header" data-mapping-column="targetFrame" role="columnheader">
+              <span>Frame</span>
+              <span class="mapping-column-resizer" data-mapping-column-resizer="targetFrame" role="separator" aria-label="Resize target frame column" aria-orientation="vertical" tabindex="0"></span>
+            </span>
+            <span class="mapping-column-header" data-mapping-column="targetPic" role="columnheader">
+              <span>Pic</span>
+              <span class="mapping-column-resizer" data-mapping-column-resizer="targetPic" role="separator" aria-label="Resize target picture column" aria-orientation="vertical" tabindex="0"></span>
+            </span>
+            <span class="mapping-column-header" data-mapping-column="sourcePath" role="columnheader">
+              <span>Path</span>
+              <span class="mapping-column-resizer" data-mapping-column-resizer="sourcePath" role="separator" aria-label="Resize source path column" aria-orientation="vertical" tabindex="0"></span>
+            </span>
+            <span class="mapping-column-header" data-mapping-column="sourceFrame" role="columnheader">
+              <span>Frame</span>
+              <span class="mapping-column-resizer" data-mapping-column-resizer="sourceFrame" role="separator" aria-label="Resize source frame column" aria-orientation="vertical" tabindex="0"></span>
+            </span>
+            <span class="mapping-column-header" data-mapping-column="sourcePic" role="columnheader">
+              <span>Pic</span>
+              <span class="mapping-column-resizer" data-mapping-column-resizer="sourcePic" role="separator" aria-label="Resize source picture column" aria-orientation="vertical" tabindex="0"></span>
+            </span>
+          </div>
+          <div id="mapping-frame-list" class="mapping-frame-list"></div>
         </div>
-        <div id="mapping-frame-list" class="mapping-frame-list"></div>
       </section>
+
+      <div class="column-resizer mapping-panel-resizer" data-mapping-panel-resizer="right" role="separator" aria-label="Resize mapping preview column" aria-orientation="vertical" tabindex="0"></div>
 
       <aside class="panel mapping-preview-panel">
         <div class="panel-heading mapping-preview-heading">
           <strong>Preview</strong>
-          <div id="mapping-preview-modes" class="segmented" role="group" aria-label="Mapping preview mode">
-            <button class="segment active" data-mapping-preview-mode="side" type="button">Side by side</button>
-            <button class="segment" data-mapping-preview-mode="target" type="button">Target</button>
-            <button class="segment" data-mapping-preview-mode="source" type="button">Source</button>
-            <button class="segment" data-mapping-preview-mode="cutout" type="button" disabled>Cutout</button>
-            <button class="segment" data-mapping-preview-mode="edges" type="button" disabled>Edges</button>
+          <div class="mapping-preview-actions">
+            <div class="mapping-preview-source-mode">
+              <span>Source image:</span>
+              <div id="mapping-preview-modes" class="segmented" role="group" aria-label="Source image processing">
+                <button class="segment active" data-mapping-preview-mode="original" type="button">Original</button>
+                <button class="segment" data-mapping-preview-mode="cutout" type="button" disabled>Cutout</button>
+              </div>
+            </div>
+            <label class="zoom-field mapping-preview-zoom" title="Mapping preview zoom">
+              <span>Zoom</span>
+              <input id="mapping-preview-zoom" type="range" min="25" max="400" step="25" value="100">
+              <output id="mapping-preview-zoom-value">100%</output>
+            </label>
           </div>
         </div>
         <div id="mapping-preview-stage" class="mapping-preview-stage">
@@ -184,30 +277,18 @@
     <button data-resource-command="mapping" type="button">Mapping generation</button>
     <button data-resource-command="cutout" type="button">Manual cutout</button>
     <span class="menu-separator"></span>
+    <button data-resource-command="clear-selection" type="button">Clear selection</button>
     <button data-resource-command="open-directory" type="button">Open generated directory</button>
+    <button data-resource-command="delete-generated" class="danger-text" type="button">Delete generated HD files</button>
     <button data-resource-command="copy-path" type="button">Copy path</button>
   </div>
 
   <div id="tree-menu" class="context-menu" hidden></div>
 
-  <div id="mapping-dialog-backdrop" class="modal-backdrop" hidden>
-    <form id="mapping-dialog" class="modal-dialog" aria-label="Create mapping">
-      <header>
-        <strong>New mapping</strong>
-        <button id="mapping-dialog-close" class="icon-button" type="button" title="Close" aria-label="Close">X</button>
-      </header>
-      <label class="modal-field">
-        <span>Name</span>
-        <input id="mapping-name-input" type="text" maxlength="100" autocomplete="off" required>
-      </label>
-      <span id="mapping-dialog-error" class="modal-error" hidden></span>
-      <footer>
-        <button id="mapping-dialog-cancel" class="button" type="button">Cancel</button>
-        <button id="mapping-dialog-create" class="button primary" type="submit">Create and edit</button>
-      </footer>
-    </form>
-  </div>
+  <div id="dialog-host"></div>
 
+  <script src="vue.global.prod.js"></script>
+  <script src="dialogs.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

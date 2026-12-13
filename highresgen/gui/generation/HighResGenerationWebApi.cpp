@@ -551,6 +551,48 @@ QJsonObject HighResModDialog::guiTreeRequest(
 		};
 	}
 
+	const auto targetsVirtualGroup = [this](int index)
+	{
+		return index >= 0
+			&& index < static_cast<int>(resourceModel->resourceTreeGroups.size())
+			&& resourceModel->resourceTreeGroups[index].virtualGroup;
+	};
+	if(targetsVirtualGroup(groupIndex))
+	{
+		status = 409;
+		return {
+			{"ok", false},
+			{"error", tr("The physical directory structure is read-only.")},
+		};
+	}
+	if(
+		operation == QStringLiteral("move-node")
+		&& targetsVirtualGroup(payload.value("targetGroupIndex").toInt(-1))
+	)
+	{
+		status = 409;
+		return {
+			{"ok", false},
+			{"error", tr("The physical directory structure is read-only.")},
+		};
+	}
+
+	if(operation == QStringLiteral("rename-root"))
+	{
+		const QString name = payload.value("name").toString().trimmed();
+		if(name.isEmpty())
+		{
+			status = 400;
+			return {{"ok", false}, {"error", tr("Name is empty.")}};
+		}
+		if(isReservedResourceTreeName(name))
+		{
+			status = 409;
+			return {{"ok", false}, {"error", tr("\"%1\" is a reserved directory name.").arg(name)}};
+		}
+		resourceModel->resourceTreeRootName = name;
+		changed = true;
+	}
 	if(operation == QStringLiteral("add-group"))
 	{
 		const QString name = payload.value("name").toString().trimmed();
@@ -558,6 +600,11 @@ QJsonObject HighResModDialog::guiTreeRequest(
 		{
 			status = 400;
 			return {{"ok", false}, {"error", tr("Group name is empty.")}};
+		}
+		if(isReservedResourceTreeName(name))
+		{
+			status = 409;
+			return {{"ok", false}, {"error", tr("\"%1\" is a reserved directory name.").arg(name)}};
 		}
 		ResourceTreeGroup group;
 		group.name = name;
@@ -573,11 +620,15 @@ QJsonObject HighResModDialog::guiTreeRequest(
 			|| groupIndex >= static_cast<int>(
 				resourceModel->resourceTreeGroups.size()
 			)
-			|| path.size() >= 2
 		)
 		{
 			status = 400;
 			return {{"ok", false}, {"error", tr("Invalid folder location.")}};
+		}
+		if(isReservedResourceTreeName(name))
+		{
+			status = 409;
+			return {{"ok", false}, {"error", tr("\"%1\" is a reserved directory name.").arg(name)}};
 		}
 		std::vector<ResourceTreeFolder> * siblings = nullptr;
 		if(path.isEmpty())
@@ -606,6 +657,11 @@ QJsonObject HighResModDialog::guiTreeRequest(
 		{
 			status = 400;
 			return {{"ok", false}, {"error", tr("Name is empty.")}};
+		}
+		if(isReservedResourceTreeName(name))
+		{
+			status = 409;
+			return {{"ok", false}, {"error", tr("\"%1\" is a reserved directory name.").arg(name)}};
 		}
 		if(
 			groupIndex < 0
@@ -694,19 +750,19 @@ QJsonObject HighResModDialog::guiTreeRequest(
 			|| algorithm == QStringLiteral("skip")
 			|| algorithm == QStringLiteral("-1");
 		const bool marked = payload.value("marked").toBool(false);
-		std::function<void(ResourceTreeFolder &, int)> updateNode;
-		updateNode = [&](ResourceTreeFolder & node, int depth)
+		std::function<void(ResourceTreeFolder &)> updateNode;
+		updateNode = [&](ResourceTreeFolder & node)
 		{
-			if(operation == QStringLiteral("mark") && depth == 3)
+			if(operation == QStringLiteral("mark"))
 				node.marked = marked;
-			if(operation == QStringLiteral("algorithm") && depth >= 3)
+			if(operation == QStringLiteral("algorithm"))
 			{
 				node.skipGeneration = skip;
 				if(!skip)
 					node.algorithm = HighResModGenerator::EAlgorithm::REALESRGAN;
 			}
 			for(ResourceTreeFolder & child : node.children)
-				updateNode(child, depth + 1);
+				updateNode(child);
 		};
 		if(
 			groupIndex < 0
@@ -718,35 +774,60 @@ QJsonObject HighResModDialog::guiTreeRequest(
 		}
 		if(path.isEmpty())
 		{
-			for(ResourceTreeFolder & folder :
-				resourceModel->resourceTreeGroups[groupIndex].folders)
+			ResourceTreeGroup & group =
+				resourceModel->resourceTreeGroups[groupIndex];
+			if(operation == QStringLiteral("mark"))
+				group.marked = marked;
+			if(operation == QStringLiteral("algorithm"))
 			{
-				updateNode(folder, 2);
+				group.skipGeneration = skip;
+				if(!skip)
+					group.algorithm =
+						HighResModGenerator::EAlgorithm::REALESRGAN;
+			}
+			for(ResourceTreeFolder & folder :
+				group.folders)
+			{
+				updateNode(folder);
 			}
 			changed = true;
 		}
 		else if(ResourceTreeFolder * node = nodeForPath(groupIndex, path))
 		{
-			updateNode(*node, static_cast<int>(path.size()) + 1);
+			updateNode(*node);
 			changed = true;
 		}
 	}
 	else if(operation == QStringLiteral("move-resources"))
 	{
+		const bool rootTarget = groupIndex == -1 && path.isEmpty();
 		if(
-			groupIndex < 0
-			|| groupIndex >= static_cast<int>(resourceModel->resourceTreeGroups.size())
-			|| path.size() < 2
+			!rootTarget
+			&& (
+				groupIndex < 0
+				|| groupIndex >= static_cast<int>(
+					resourceModel->resourceTreeGroups.size()
+				)
+			)
 		)
 		{
 			status = 400;
 			return {{"ok", false}, {"error", tr("Invalid target folder.")}};
 		}
-		ResourceTreeFolder * target = nodeForPath(groupIndex, path);
+		ResourceTreeFolder * target = path.isEmpty()
+			? nullptr
+			: nodeForPath(groupIndex, path);
+		std::vector<ResourcePath> * targetFiles = rootTarget
+			? &resourceModel->resourceTreeRootFiles
+			: target
+			? &target->files
+			: path.isEmpty()
+				? &resourceModel->resourceTreeGroups[groupIndex].files
+				: nullptr;
 		const std::vector<ResourcePath> resources = guiResourcesByIds(
 			payload.value("ids").toArray()
 		);
-		if(!target || resources.empty())
+		if(!targetFiles || resources.empty())
 		{
 			status = 404;
 			return {{"ok", false}, {"error", tr("Resources or target were not found.")}};
@@ -771,6 +852,17 @@ QJsonObject HighResModDialog::guiTreeRequest(
 			for(ResourceTreeFolder & child : node.children)
 				removeResources(child);
 		};
+		resourceModel->resourceTreeRootFiles.erase(
+			std::remove_if(
+				resourceModel->resourceTreeRootFiles.begin(),
+				resourceModel->resourceTreeRootFiles.end(),
+				[&](const ResourcePath & resource)
+				{
+					return movedKeys.contains(resourceCacheKey(resource));
+				}
+			),
+			resourceModel->resourceTreeRootFiles.end()
+		);
 		for(ResourceTreeGroup & group : resourceModel->resourceTreeGroups)
 		{
 			group.files.erase(
@@ -787,15 +879,14 @@ QJsonObject HighResModDialog::guiTreeRequest(
 			for(ResourceTreeFolder & folder : group.folders)
 				removeResources(folder);
 		}
-		target = nodeForPath(groupIndex, path);
-		target->files.insert(
-			target->files.end(),
+		targetFiles->insert(
+			targetFiles->end(),
 			resources.begin(),
 			resources.end()
 		);
 		std::sort(
-			target->files.begin(),
-			target->files.end(),
+			targetFiles->begin(),
+			targetFiles->end(),
 			[](const ResourcePath & left, const ResourcePath & right)
 			{
 				return resourceNameLess(
@@ -874,36 +965,72 @@ QJsonObject HighResModDialog::guiTreeRequest(
 				changed = true;
 			}
 		}
-		else if(path.size() == 2 && targetPath.size() == 1)
+		else if(!path.isEmpty())
 		{
-			ResourceTreeFolder * sourceParent = path.front().toInt() >= 0
-				&& path.front().toInt() < static_cast<int>(
-					resourceModel->resourceTreeGroups[groupIndex].folders.size()
-				)
-				? &resourceModel->resourceTreeGroups[groupIndex].folders[
-					path.front().toInt()
-				]
-				: nullptr;
-			ResourceTreeFolder * targetParent = nodeForPath(
+			QVariantList sourceParentPath = path.mid(0, path.size() - 1);
+			std::vector<ResourceTreeFolder> * sourceParentChildren = nullptr;
+			if(sourceParentPath.isEmpty())
+			{
+				sourceParentChildren =
+					&resourceModel->resourceTreeGroups[groupIndex].folders;
+			}
+			else if(ResourceTreeFolder * sourceParent = nodeForPath(
+				groupIndex,
+				sourceParentPath
+			))
+			{
+				sourceParentChildren = &sourceParent->children;
+			}
+
+			std::vector<ResourceTreeFolder> * targetParentChildren = nullptr;
+			if(targetPath.isEmpty())
+			{
+				targetParentChildren =
+					&resourceModel->resourceTreeGroups[targetGroupIndex].folders;
+			}
+			else if(ResourceTreeFolder * targetParent = nodeForPath(
 				targetGroupIndex,
 				targetPath
-			);
+			))
+			{
+				targetParentChildren = &targetParent->children;
+			}
 			const int sourceIndex = path.back().toInt();
 			if(
-				sourceParent
-				&& targetParent
-				&& sourceParent != targetParent
+				groupIndex == targetGroupIndex
+				&& targetPath.size() > path.size()
+			)
+			{
+				bool targetInsideSource = true;
+				for(int index = 0; index < path.size(); ++index)
+				{
+					if(path[index].toInt() != targetPath[index].toInt())
+					{
+						targetInsideSource = false;
+						break;
+					}
+				}
+				if(targetInsideSource)
+				{
+					status = 400;
+					return {{"ok", false}, {"error", tr("A directory cannot be moved into itself.")}};
+				}
+			}
+			if(
+				sourceParentChildren
+				&& targetParentChildren
 				&& sourceIndex >= 0
-				&& sourceIndex < static_cast<int>(sourceParent->children.size())
+				&& sourceIndex < static_cast<int>(sourceParentChildren->size())
+				&& sourceParentChildren != targetParentChildren
 			)
 			{
 				ResourceTreeFolder moved = std::move(
-					sourceParent->children[sourceIndex]
+					(*sourceParentChildren)[sourceIndex]
 				);
-				sourceParent->children.erase(
-					sourceParent->children.begin() + sourceIndex
+				sourceParentChildren->erase(
+					sourceParentChildren->begin() + sourceIndex
 				);
-				targetParent->children.push_back(std::move(moved));
+				targetParentChildren->push_back(std::move(moved));
 				changed = true;
 			}
 		}
@@ -918,6 +1045,7 @@ QJsonObject HighResModDialog::guiTreeRequest(
 		};
 	}
 
+	refreshUnmappedResources();
 	refreshGenerationExcludedResources();
 	rebuildResourceTreeWidget();
 	updateTreeSelectionStates();
@@ -938,6 +1066,38 @@ QJsonObject HighResModDialog::guiResourceActionRequest(
 	const QString command = payload.value("command").toString();
 	const QString currentId = payload.value("currentId").toString();
 	const auto current = guiResourceById(currentId);
+	if(command == QStringLiteral("delete-generated"))
+	{
+		if(!current)
+		{
+			status = 404;
+			return {{"ok", false}, {"error", tr("Resource was not found.")}};
+		}
+		const ResourcePath resource = *current;
+		if(
+			selectionLocked
+			|| deletionRunning
+			|| generatedScaleMaskForResource(resource) == 0
+		)
+		{
+			status = 409;
+			return {
+				{"ok", false},
+				{"error", tr("The generated files cannot be deleted right now.")},
+			};
+		}
+		deleteResources({resource}, false);
+		if(!deletionRunning)
+		{
+			status = 409;
+			return {
+				{"ok", false},
+				{"error", tr("The generated files cannot be deleted right now.")},
+			};
+		}
+		status = 200;
+		return {{"ok", true}, {"started", true}};
+	}
 	if(command == QStringLiteral("open-directory"))
 	{
 		if(!current)

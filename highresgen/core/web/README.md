@@ -12,9 +12,20 @@ Current mount points:
 - `/cutout/contour/`
 - `/main/`
 
+The main page information architecture, data flow, and extension boundaries
+are documented in [`MAIN_PAGE_DESIGN.md`](MAIN_PAGE_DESIGN.md).
+
 `/api/system/status` reports the running server and mounted modules. Module
 business code stays in its owning editor or web module; the server only handles
 transport, routing, static assets, and common response types.
+
+High-resolution editor configuration is stored under `config/aihd/<mod-id>/`.
+Each mod owns a `category.json`; each mapping below that directory contains
+`MAPPING.JSON` and an optional lowercase `mask/` directory. Built-in resources
+use `data` as the mod ID. Legacy `config/mappings` and
+`config/highres-resource-tree.json` files are compatibility fallbacks only.
+`category.json` uses a recursive `name / dirs / files` root and does not impose
+a directory depth limit.
 
 The contour editor reads the generated
 `build/cprsmall-contour-snap-editor.html` file and rewrites its old `8775` API

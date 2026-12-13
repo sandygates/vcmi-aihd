@@ -770,7 +770,7 @@ void HighResModDialog::deleteResources(
 	);
 
 	QThread * thread = QThread::create(
-		[this, requests = std::move(requests), scales, outputModPath]()
+		[this, resources, requests = std::move(requests), scales, outputModPath]()
 		{
 			HighResModGenerator::GeneratedResourceRemovalResult result;
 			QString failure;
@@ -804,15 +804,33 @@ void HighResModDialog::deleteResources(
 
 			QMetaObject::invokeMethod(
 				this,
-				[this, result, failure]()
+				[this, result, failure, resources]()
 				{
-					resourceModel->generatedScaleMasks.clear();
-					resourceModel->generatedResourceKeys.clear();
+					const auto selected = selectedScales();
+					for(const ResourcePath & resource : resources)
+					{
+						const QString key = resourceCacheKey(resource);
+						resourceModel->generatedScaleMasks.remove(key);
+						const quint8 mask =
+							generatedScaleMaskForResource(resource);
+						bool generated = !selected.empty();
+						for(const int scale : selected)
+						{
+							generated = generated
+								&& (mask & (1u << scale)) != 0;
+						}
+						if(generated)
+							resourceModel->generatedResourceKeys.insert(key);
+						else
+							resourceModel->generatedResourceKeys.remove(key);
+					}
+					updateTreeSelectionStates();
 					previewModel->selectionCache.clear();
 					previewModel->generatedFrames.clear();
 					previewModel->generatedPaths.clear();
 					deletionRunning = false;
 					setSelectionLocked(false);
+					updateResourceTableHeaderState();
 					updateStartButtonState();
 					if(resourceTable->currentRow() >= 0)
 					{

@@ -492,23 +492,24 @@ towns, boat resources, and the remaining adventure-map animations.
 The terrain-tile category is an explicit asset list; suffix matching must not
 add unrelated resources to it.
 
-The resource tree is stored in the launcher `config/highres-resource-tree.json`
-resource. The first level separates base-game resources from expansion-only
-resources. Groups contain folders, folders contain file categories through
-`children`, and only file categories contain `files`:
+The resource tree is stored in
+`config/aihd/<mod-id>/category.json`. Built-in game resources use `data` as the
+mod ID. The format is recursive: every directory can contain both `dirs` and
+`files`, with no fixed depth:
 
 ```json
 {
-  "version": 13,
-  "groups": [
+  "name": "根目录",
+  "dirs": [
     {
       "name": "本体",
-      "folders": [
+      "dirs": [
         {
           "name": "英雄",
-          "children": [
+          "dirs": [
             {
               "name": "大头像",
+              "dirs": [],
               "marked": true,
               "files": [
                 {"name": "PORTRAITSLARGE/HEROFACE.PCX", "type": 8}
@@ -516,29 +517,30 @@ resources. Groups contain folders, folders contain file categories through
             }
           ]
         }
-      ]
+      ],
+      "files": []
     }
-  ]
+  ],
+  "files": []
 }
 ```
 
 The launcher loads this file when the tree is initialized. Missing or invalid
 files fall back to a category-keyed three-level tree. Folder names, hierarchy,
 and file mappings come from JSON; the launcher does not hard-code the catalog
-folders. Sibling order is read directly from each JSON `folders` or `children`
-array. Dragging a third-level file category onto another second-level folder
-moves the category and its files under that folder, including across top-level
-groups. Dragging selected browser rows onto a third-level category moves the
+folders. Sibling order is read directly from each JSON `dirs` array. Any
+directory can contain files, including the root. Directories can be moved or
+nested without a depth limit. Dragging browser rows onto any directory moves the
 file mapping; the Save tree button writes the current structure atomically to
-the launcher config directory. Resources found in mounted LOD archives but
-missing from every JSON node are appended to the top-level `未分类` node in
-their base or expansion group.
+the selected mod's config directory. Legacy `groups`, `folders`, and `children`
+files are still readable and are converted to the recursive format on the next
+save. Resources found in mounted LOD archives but missing from every JSON node
+are appended to the top-level `未分类` node in their base or expansion group.
 
-Generation packs selected resources by the complete group / folder / category
-path. Each third-level category produces its own `content.zip` submod. The
-submod directory contains a sanitized path label and a short hash of the full
-category path, so equal third-level names under different first-level groups do
-not share or overwrite a submod directory.
+Generation packs selected resources by the complete directory path. Each
+directory with files produces its own `content.zip` submod. The submod directory
+contains a sanitized path label and a short hash of the full directory path, so
+equal names at different positions do not share or overwrite a submod directory.
 
 File entries may contain an optional `reference` field. Source references use
 `path:line`; references found only in maps use `map: ` followed by map file
@@ -549,9 +551,8 @@ region overlays point to `lib/campaign/CampaignRegions.cpp:74` and
 `lib/campaign/CampaignRegions.cpp:103`. The resource browser displays this
 value in the `Reference` column and preserves it when the tree is saved.
 
-The third-level file-category context menu can toggle `marked`. Marked
-categories retain the optional `marked` JSON field and append `Marked` to their
-visible label.
+The context menu of any directory can toggle `marked`. Marked directories retain
+the optional `marked` JSON field and append `Marked` to their visible label.
 
 The tree toolbar can select all resources, select only resources assigned a
 non-xBRZ algorithm, or clear the current selection. Resources assigned xBRZ are

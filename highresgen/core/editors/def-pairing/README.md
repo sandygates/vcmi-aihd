@@ -18,12 +18,53 @@ runs offline and does not require a Node.js process at runtime.
 
 The editor is mounted at `/mapping/def-pairing/` by the shared
 `HighResWebServer`. Requests are marshalled to the Qt thread before they reach
-this module; `QMutex` serializes access to its editor state.
+this module; `QMutex` serializes access to its editor state. The page and every
+API request use `mod=<mod-id>` so mappings stay inside the selected mod.
+
+Images use a separate `/api/images/` mount:
+
+```text
+/api/images/{mod-id}/{resource}?variant=original
+```
+
+The resource is a single URL-encoded path segment with a readable identity:
+
+```text
+DATA*H3SPRITE.LOD*TWCRPORT.DEF*0_1
+```
+
+The last `group_frame` component is omitted for standalone images. Mapping
+names and numeric pairing IDs are not part of image URLs. Supported variants
+are `original`, `preview`, `thumbnail`, `atlas`, `cutout`, `edge`, and `mask`.
+`atlas` additionally accepts `tile` and `columns`; mask-based variants locate
+the existing PNG mask by resource identity under the selected mod.
+
+## Configuration layout
+
+The active configuration root is `config/aihd`. Built-in game resources use
+`data` as the mod directory name:
+
+```text
+config/
+└── aihd/
+    └── <mod-id>/
+        ├── category.json
+        └── <mapping-name>/
+            ├── MAPPING.JSON
+            └── mask/
+                └── <physical path>/
+                    └── <DEF file>/
+                        └── <group>_<frame>.PNG
+```
+
+`category.json` stores the resource tree for that mod. Its root contains
+`name`, recursive `dirs`, and `files`; every directory can contain both child
+directories and files. Each mapping directory contains one `MAPPING.JSON` and
+optional PNG masks and SVG contour sidecars under `mask`. `config/mappings` and
+`config/highres-resource-tree.json` are read only as legacy fallbacks for
+`data`.
 
 ## Mapping format
-
-The editor stores each mapping set in
-`config/mappings/<TARGET>_TO_<SOURCE>/MAPPING.JSON`.
 
 - Physical paths and container entries use uppercase slash-separated names.
 - `|` separates the physical file from the container entry.
@@ -31,4 +72,5 @@ The editor stores each mapping set in
 - `process` at the document level is the default. A mapping entry can override
   the complete process object.
 - DEF masks live under
-  `MASK/<physical path>/<DEF file>/<group>_<frame>.PNG`.
+  `mask/<physical path>/<DEF file>/<group>_<frame>.PNG`. Existing `MASK/`
+  values remain readable and are normalized to `mask/` when saved.

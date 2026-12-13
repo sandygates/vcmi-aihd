@@ -30,6 +30,7 @@
 #include <QPainter>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
 #include <QUrl>
 #include <QXmlStreamReader>
 
@@ -43,6 +44,43 @@ QString firstExistingDirectory(const QStringList & candidates)
 			return QDir::cleanPath(candidate);
 	}
 	return {};
+}
+
+QStringList mappingConfigurationFiles()
+{
+	const QDir applicationDir(QCoreApplication::applicationDirPath());
+	const QStringList roots{
+		applicationDir.absoluteFilePath(QStringLiteral("config/aihd")),
+		applicationDir.absoluteFilePath(QStringLiteral("config/mappings")),
+	};
+	QStringList files;
+	QSet<QString> seen;
+	for(const QString & root : roots)
+	{
+		if(!QFileInfo(root).isDir())
+			continue;
+		QDirIterator iterator(
+			root,
+			QDir::Files,
+			QDirIterator::Subdirectories
+		);
+		while(iterator.hasNext())
+		{
+			const QString path = iterator.next();
+			if(QFileInfo(path).fileName().compare(
+				QStringLiteral("MAPPING.JSON"),
+				Qt::CaseInsensitive
+			) != 0)
+				continue;
+			const QString canonical = QFileInfo(path).canonicalFilePath();
+			if(canonical.isEmpty() || seen.contains(canonical))
+				continue;
+			seen.insert(canonical);
+			files.push_back(canonical);
+		}
+	}
+	files.sort(Qt::CaseInsensitive);
+	return files;
 }
 
 QString defaultBuildRoot()
@@ -625,7 +663,7 @@ QString defaultMaskPath(const QString & sourceReference)
 	if(frameSeparator < 0 || groupSeparator < 0 || pathSeparator < 0)
 		return {};
 
-	return QStringLiteral("MASK/%1/%2/%3_%4.PNG")
+	return QStringLiteral("mask/%1/%2/%3_%4.PNG")
 		.arg(
 			sourceReference.left(pathSeparator),
 			sourceReference.mid(
@@ -638,6 +676,14 @@ QString defaultMaskPath(const QString & sourceReference)
 			),
 			sourceReference.mid(frameSeparator + 1)
 		);
+}
+
+QString normalizedMaskPath(QString value)
+{
+	value.replace(QLatin1Char('\\'), QLatin1Char('/'));
+	if(value.startsWith(QStringLiteral("MASK/"), Qt::CaseInsensitive))
+		value.replace(0, 5, QStringLiteral("mask/"));
+	return value;
 }
 
 bool parsePairResourcePath(
@@ -1489,34 +1535,7 @@ void HighResContourEditorModule::getHighResJob(
 
 QJsonObject HighResContourEditorModule::mappingList() const
 {
-	const QDir root(
-		QDir(QCoreApplication::applicationDirPath())
-			.filePath(QStringLiteral("config/mappings"))
-	);
-	if(!root.exists())
-	{
-		return {
-			{"ok", true},
-			{"groups", QJsonArray()},
-		};
-	}
-
-	QStringList files;
-	QDirIterator iterator(
-		root.absolutePath(),
-		QDir::Files,
-		QDirIterator::Subdirectories
-	);
-	while(iterator.hasNext())
-	{
-		const QString path = iterator.next();
-		if(QFileInfo(path).fileName().compare(
-			QStringLiteral("MAPPING.JSON"),
-			Qt::CaseInsensitive
-		) == 0)
-			files.push_back(path);
-	}
-	files.sort(Qt::CaseInsensitive);
+	const QStringList files = mappingConfigurationFiles();
 
 	QJsonArray groups;
 	for(const QString & path : files)
@@ -1581,9 +1600,23 @@ QJsonObject HighResContourEditorModule::mappingList() const
 			continue;
 
 		const QDir mappingDirectory = QFileInfo(path).dir();
+		const QDir applicationDir(QCoreApplication::applicationDirPath());
+		QString mappingName = applicationDir
+			.absoluteFilePath(QStringLiteral("config/aihd"));
+		mappingName = QDir(mappingName).relativeFilePath(
+			mappingDirectory.absolutePath()
+		);
+		if(mappingName.startsWith(QStringLiteral("..")))
+		{
+			mappingName = applicationDir
+				.absoluteFilePath(QStringLiteral("config/mappings"));
+			mappingName = QDir(mappingName).relativeFilePath(
+				mappingDirectory.absolutePath()
+			);
+		}
 		groups.append(
 			QJsonObject{
-				{"name", root.relativeFilePath(mappingDirectory.absolutePath())},
+				{"name", mappingName},
 				{"targetName", targetName},
 				{"sourceName", sourceName},
 				{"pairs", pairs},
@@ -1705,32 +1738,12 @@ HighResContourEditorModule::mappingPairContext(
 		return {};
 	}
 
-	const QDir root(
-		QDir(QCoreApplication::applicationDirPath())
-			.filePath(QStringLiteral("config/mappings"))
-	);
-	if(!root.exists())
+	const QStringList files = mappingConfigurationFiles();
+	if(files.isEmpty())
 	{
 		error = QStringLiteral("Mapping directory does not exist.");
 		return {};
 	}
-
-	QStringList files;
-	QDirIterator iterator(
-		root.absolutePath(),
-		QDir::Files,
-		QDirIterator::Subdirectories
-	);
-	while(iterator.hasNext())
-	{
-		const QString path = iterator.next();
-		if(QFileInfo(path).fileName().compare(
-			QStringLiteral("MAPPING.JSON"),
-			Qt::CaseInsensitive
-		) == 0)
-			files.push_back(path);
-	}
-	files.sort(Qt::CaseInsensitive);
 
 	int groupIndex = -1;
 	for(const QString & mappingPath : files)
@@ -1795,15 +1808,32 @@ HighResContourEditorModule::mappingPairContext(
 				.toString();
 			const QString relativeMask = configuredMask.isEmpty()
 				? defaultMaskPath(sourceReference)
-				: configuredMask;
+				: normalizedMaskPath(configuredMask);
 			if(relativeMask.isEmpty())
 				break;
 			const QFileInfo maskInfo(relativeMask);
-			const QString maskPath = maskInfo.isAbsolute()
+			QString maskPath = maskInfo.isAbsolute()
 				? QDir::cleanPath(relativeMask)
 				: QDir::cleanPath(
 					mappingDirectory.filePath(relativeMask)
 				);
+			if(!QFileInfo::exists(maskPath))
+			{
+				QString legacyMask = relativeMask;
+				if(legacyMask.startsWith(
+					QStringLiteral("mask/"),
+					Qt::CaseInsensitive
+				))
+					legacyMask.replace(0, 5, QStringLiteral("MASK/"));
+				const QFileInfo legacyInfo(legacyMask);
+				const QString legacyPath = legacyInfo.isAbsolute()
+					? QDir::cleanPath(legacyMask)
+					: QDir::cleanPath(
+						mappingDirectory.filePath(legacyMask)
+					);
+				if(QFileInfo::exists(legacyPath))
+					maskPath = legacyPath;
+			}
 			MappingPairContext result;
 			result.mappingPath = mappingPath;
 			result.mappingDirectory = mappingDirectory.absolutePath();
