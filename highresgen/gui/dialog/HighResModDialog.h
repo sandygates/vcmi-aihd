@@ -211,8 +211,13 @@ private:
 	);
 	void openMappingSelection(std::optional<ResourcePath> initialSource = std::nullopt);
 	void openCutoutBoundaryEditor(const ResourcePath & source, int frame = 0);
-	void openManualContourEditor(int frame);
+	void openManualContourEditor(
+		const QString & mappingName,
+		const QString & pair,
+		int frame
+	);
 	bool ensureWebServer(QString & error);
+	void syncDefPairingResourceTree();
 	void updateMappingButton();
 	void setBusy(bool busy);
 	void setSelectionLocked(bool locked);

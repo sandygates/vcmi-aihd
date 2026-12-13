@@ -630,6 +630,7 @@ void HighResModDialog::reloadResourceCatalog()
 		{
 			categoryTree->setCurrentItem(allResourcesRoot->child(0)->child(0));
 		}
+		syncDefPairingResourceTree();
 		setBusy(false);
 		if(!initialCatalogLoaded)
 		{

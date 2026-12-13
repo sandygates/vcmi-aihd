@@ -1,7 +1,11 @@
 <script setup>
 import { computed, ref } from "vue";
 import { Link2, Plus, Search, WandSparkles } from "@lucide/vue";
-import { frameLabel, framePairKey, frameUrl } from "../lib/api";
+import {
+  frameLabel,
+  framePairKey,
+  frameThumbnailUrl,
+} from "../lib/api";
 
 const props = defineProps({
   leftItem: {
@@ -198,7 +202,6 @@ function selectCandidate(candidate) {
         <button
           class="button button-secondary compact-button"
           type="button"
-          :disabled="!leftItem"
           @click="emit('add')"
         >
           <Plus />
@@ -310,7 +313,12 @@ function selectCandidate(candidate) {
               <td class="pic-cell">
                 <span class="sheet-thumb tiny">
                   <img
-                    :src="frameUrl('right', candidate.item.id, frameIndex, cacheKey)"
+                    :src="frameThumbnailUrl(
+                      'right',
+                      candidate.item,
+                      frameIndex,
+                      cacheKey
+                    )"
                     alt=""
                     loading="lazy"
                   >

@@ -14,6 +14,7 @@
 #include "inference/GFPGANFaceRestorer.h"
 #include "inference/RealESRGANUpscaler.h"
 #include "pipeline/HighResDirectTaskTypes.h"
+#include "upscale/HighResUpscaleCache.h"
 
 #include <QElapsedTimer>
 #include <QHash>
@@ -42,6 +43,7 @@ public:
 	QProcess * process = nullptr;
 	QTimer * pollTimer = nullptr;
 	std::vector<std::unique_ptr<RealESRGANUpscaler>> realEsrganPool;
+	HighResUpscale::Cache upscaleCache;
 	int realEsrganInstanceCount = 1;
 	std::unique_ptr<GFPGANFaceRestorer> faceRestorer;
 	std::mutex faceRestorerMutex;

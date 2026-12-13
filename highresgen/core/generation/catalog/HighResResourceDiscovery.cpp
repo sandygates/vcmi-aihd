@@ -17,6 +17,8 @@
 #include "../../imaging/ImageDenoiser.h"
 
 #include "../../../../lib/constants/EntityIdentifiers.h"
+#include "../../../../lib/filesystem/CArchiveLoader.h"
+#include "../../../../lib/filesystem/CZipLoader.h"
 #include "../../../../lib/filesystem/Filesystem.h"
 #include "../../../../lib/GameLibrary.h"
 #include "../../../../lib/logging/CLogger.h"
@@ -448,6 +450,28 @@ bool HighResModGenerator::loadResourceFrame(
 )
 {
 	frame = {};
+	std::map<size_t, std::vector<QImage>> groups;
+	if(!loadResourceFrames(resource, groups, info))
+		return false;
+
+	auto group = groups.find(groupIndex.value_or(groups.begin()->first));
+	if(group == groups.end() || group->second.empty())
+		return false;
+	const size_t selectedFrame = frameIndex.value_or(0);
+	if(selectedFrame >= group->second.size())
+		return false;
+	frame = group->second.at(selectedFrame);
+	info.dimensions = frame.size();
+	return !frame.isNull();
+}
+
+bool HighResModGenerator::loadResourceFrames(
+	const ResourcePath & resource,
+	std::map<size_t, std::vector<QImage>> & frames,
+	ResourceInfo & info
+)
+{
+	frames.clear();
 	try
 	{
 		const ISimpleResourceLoader * loader = CResourceHandler::get(ModScope::scopeBuiltin());
@@ -464,49 +488,146 @@ bool HighResModGenerator::loadResourceFrame(
 			reinterpret_cast<const char *>(rawData.first.get()),
 			static_cast<int>(rawData.second)
 		);
-		info = ResourceInfo();
-		info.resource = resource;
-		info.byteSize = rawData.second;
-		info.animation = resource.getType() == EResType::ANIMATION;
-		if(!info.animation)
-		{
-			if(!decodeImage(data, frame))
-				return false;
-			info.dimensions = frame.size();
-			info.frameCount = 1;
-			return !frame.isNull();
-		}
-
-		std::map<size_t, std::vector<QImage>> groups;
-		QString error;
-		if(!decodeDefAnimation(data, groups, error) || groups.empty())
-			return false;
-		info.frameCount = 0;
-		for(const auto & [index, frames] : groups)
-		{
-			Q_UNUSED(index);
-			info.frameCount += static_cast<int>(frames.size());
-		}
-
-		auto group = groups.find(groupIndex.value_or(groups.begin()->first));
-		if(group == groups.end() || group->second.empty())
-			return false;
-		const size_t selectedFrame = frameIndex.value_or(0);
-		if(selectedFrame >= group->second.size())
-			return false;
-		frame = group->second.at(selectedFrame);
-		info.dimensions = frame.size();
-		return !frame.isNull();
+		return decodeResourceFramesData(
+			data,
+			resource,
+			rawData.second,
+			frames,
+			info
+		);
 	}
 	catch(const std::exception & exception)
 	{
 		logGlobal->warn(
-			"HD mod generation: failed to load preview frame for %s: %s",
+			"HD mod generation: failed to load preview frames for %s: %s",
 			resource.getName(),
 			exception.what()
 		);
 		return false;
 	}
+}
+
+bool HighResModGenerator::loadResourceFramesFromFile(
+	const QString & path,
+	const ResourcePath & resource,
+	std::map<size_t, std::vector<QImage>> & frames,
+	ResourceInfo & info
+)
+{
+	frames.clear();
+	try
+	{
+		const QFileInfo fileInfo(path);
+		if(!fileInfo.isFile())
+			return false;
+
+		QByteArray data;
+		qint64 byteSize = 0;
+		const QString suffix = fileInfo.suffix().toLower();
+		if(suffix == QStringLiteral("lod")
+			|| suffix == QStringLiteral("pac")
+			|| suffix == QStringLiteral("zip"))
+		{
+			if(resource.empty())
+				return false;
+
+			std::unique_ptr<CInputStream> stream;
+			if(suffix == QStringLiteral("zip"))
+			{
+				const CZipLoader loader(
+					std::string(),
+					boost::filesystem::path(path.toStdWString())
+				);
+				if(!loader.existsResource(resource))
+					return false;
+				stream = loader.load(resource);
+			}
+			else
+			{
+				const CArchiveLoader loader(
+					std::string(),
+					boost::filesystem::path(path.toStdWString())
+				);
+				if(!loader.existsResource(resource))
+					return false;
+				stream = loader.load(resource);
+			}
+			const auto rawData = stream->readAll();
+			byteSize = rawData.second;
+			if(byteSize <= 0 || byteSize > std::numeric_limits<int>::max())
+				return false;
+			data = QByteArray(
+				reinterpret_cast<const char *>(rawData.first.get()),
+				static_cast<int>(byteSize)
+			);
+		}
+		else
+		{
+			QFile file(path);
+			if(!file.open(QIODevice::ReadOnly))
+				return false;
+			data = file.readAll();
+			byteSize = data.size();
+		}
+		return decodeResourceFramesData(
+			data,
+			resource,
+			byteSize,
+			frames,
+			info
+		);
+	}
+	catch(const std::exception & exception)
+	{
+		logGlobal->warn(
+			"HD mod generation: failed to load source %s from %s: %s",
+			resource.getName(),
+			path.toStdString(),
+			exception.what()
+		);
+		return false;
+	}
+}
+
+bool HighResModGenerator::decodeResourceFramesData(
+	const QByteArray & data,
+	const ResourcePath & resource,
+	qint64 byteSize,
+	std::map<size_t, std::vector<QImage>> & frames,
+	ResourceInfo & info
+)
+{
+	frames.clear();
+	if(data.isEmpty())
+		return false;
+
+	info = ResourceInfo();
+	info.resource = resource;
+	info.byteSize = byteSize;
+	info.animation = resource.getType() == EResType::ANIMATION;
+	if(!info.animation)
+	{
+		QImage image;
+		if(!decodeImage(data, image))
+			return false;
+		info.dimensions = image.size();
+		info.frameCount = 1;
+		frames[0].push_back(std::move(image));
+		return true;
+	}
+
+	QString error;
+	if(!decodeDefAnimation(data, frames, error) || frames.empty())
+		return false;
+	info.frameCount = 0;
+	for(const auto & [index, groupFrames] : frames)
+	{
+		Q_UNUSED(index);
+		info.frameCount += static_cast<int>(groupFrames.size());
+	}
+	const auto & firstGroup = frames.begin()->second;
+	info.dimensions = firstGroup.empty() ? QSize() : firstGroup.front().size();
+	return info.dimensions.isValid();
 }
 
 bool HighResModGenerator::resourceFrameReferences(

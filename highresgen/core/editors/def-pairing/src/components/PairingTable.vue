@@ -1,6 +1,6 @@
 <script setup>
 import { nextTick, onMounted, ref, watch } from "vue";
-import { frameUrl } from "../lib/api";
+import { frameThumbnailUrl } from "../lib/api";
 import "../shared/MappingPanel.js";
 
 const props = defineProps({
@@ -66,6 +66,21 @@ const emit = defineEmits([
 
 const panel = ref(null);
 
+function createFrameImageResolver() {
+  return (kind, item, frameIndex) => {
+    const side = kind === "source" ? "right" : "left";
+    const source = frameThumbnailUrl(
+      side,
+      item,
+      frameIndex,
+      props.cacheKey
+    );
+    return source.startsWith("data:")
+      ? source
+      : new URL(source, window.location.href).href;
+  };
+}
+
 function syncPanel() {
   const element = panel.value;
   if (!element) {
@@ -88,17 +103,13 @@ function syncPanel() {
     saveStatus: props.saveStatus,
     pairingsPath: props.pairingsPath,
   });
-  element.setFrameImageResolver((kind, item, frameIndex) => {
-    const side = kind === "source" ? "right" : "left";
-    return new URL(
-      frameUrl(side, item.id, frameIndex, props.cacheKey),
-      window.location.href
-    ).href;
-  });
 }
 
 onMounted(() => {
-  void nextTick(syncPanel);
+  void nextTick(() => {
+    panel.value?.setFrameImageResolver(createFrameImageResolver());
+    syncPanel();
+  });
 });
 
 watch(

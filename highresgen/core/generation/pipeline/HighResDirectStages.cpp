@@ -97,6 +97,7 @@ HighResModGenerator::DirectUpscaledStage HighResModGenerator::upscaleDirectImage
 	}
 	const QString contentHash = result.prepared.metadata.contentHash;
 	const bool cacheable = !nonCacheableContentHashes.contains(contentHash);
+	HighResUpscale::CacheRequest persistentCacheRequest;
 	if(cacheable)
 	{
 		const std::lock_guard<std::mutex> lock(directX4CacheMutex);
@@ -107,6 +108,31 @@ HighResModGenerator::DirectUpscaledStage HighResModGenerator::upscaleDirectImage
 			directX4CacheOrder.splice(directX4CacheOrder.begin(), directX4CacheOrder, cached->lruPosition);
 			cached->lruPosition = directX4CacheOrder.begin();
 			++deduplicatedX4Count;
+		}
+	}
+	if(cacheable && result.image.isNull())
+	{
+		const auto & metadata = result.prepared.metadata;
+		persistentCacheRequest.source = result.prepared.image;
+		persistentCacheRequest.sourceReference = !metadata.inputPath.isEmpty()
+			? metadata.inputPath
+			: metadata.type == PreparedImage::EType::ANIMATION_FRAME
+				? QString::fromStdString(metadata.animation.getName())
+				: QString::fromStdString(metadata.resource.getName());
+		persistentCacheRequest.group = static_cast<int>(metadata.group);
+		persistentCacheRequest.frame = static_cast<int>(metadata.frame);
+		persistentCacheRequest.modelDirectory = currentOptions.backendPath;
+		persistentCacheRequest.modelName = QStringLiteral("realesrgan-x4plus");
+		persistentCacheRequest.scale = 4;
+		persistentCacheRequest.contentHash = contentHash;
+		if(const auto cached = upscaleCache.lookup(persistentCacheRequest))
+		{
+			QImage image(cached->nativePath);
+			if(!image.isNull())
+			{
+				result.image = std::move(image);
+				++deduplicatedX4Count;
+			}
 		}
 	}
 
@@ -209,6 +235,21 @@ HighResModGenerator::DirectUpscaledStage HighResModGenerator::upscaleDirectImage
 			}
 			directX4FlightsCondition.notify_all();
 			return result;
+		}
+		if(cacheable)
+		{
+			QString cacheError;
+			if(!upscaleCache.store(
+				persistentCacheRequest,
+				result.image,
+				cacheError
+			))
+			{
+				logGlobal->warn(
+					"HD mod generation: failed to store upscale cache: %s",
+					cacheError.toStdString()
+				);
+			}
 		}
 
 		const qint64 cacheCost = static_cast<qint64>(result.image.sizeInBytes());

@@ -2,7 +2,11 @@
 
 The editor is a Vue 3 application served by `DefPairingEditorServer`.
 
-Build the browser assets into `web/` before building the Qt target:
+The generated browser assets in `web/` are committed and embedded into the Qt
+resource file. Normal C++ builds and runtime execution do not use Node.js.
+
+Node.js and npm are only needed when changing the Vue sources. Rebuild the
+assets in `web/` before building the Qt target:
 
 ```powershell
 npm install

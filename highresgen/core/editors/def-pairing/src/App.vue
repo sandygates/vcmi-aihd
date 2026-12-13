@@ -10,7 +10,16 @@ import { Save, X } from "@lucide/vue";
 import CandidatePanel from "./components/CandidatePanel.vue";
 import ComparisonPreview from "./components/ComparisonPreview.vue";
 import PairingTable from "./components/PairingTable.vue";
-import { framePairKey, frameReference, request } from "./lib/api";
+import ResourcePickerDialog from "./components/ResourcePickerDialog.vue";
+import {
+  framePairKey,
+  frameReference,
+  mappingNameFromLocation,
+  request,
+  setMappingNameInLocation,
+  updateViewState,
+  viewStateFromLocation,
+} from "./lib/api";
 
 const LOW_CONFIDENCE = 58;
 const SAVE_DELAY = 650;
@@ -58,6 +67,12 @@ const configEditorText = ref("");
 const configEditorPath = ref("");
 const configEditorError = ref("");
 const configEditorSaving = ref(false);
+const resourcePicker = ref({
+  open: false,
+  side: "left",
+  busy: false,
+  error: "",
+});
 
 let saveTimer = null;
 let scanTimer = null;
@@ -83,16 +98,6 @@ function frameCountFor(item) {
 
 function pairForLeftFrame(leftId, leftFrame) {
   return pairs.value.get(framePairKey(leftId, leftFrame)) || null;
-}
-
-function pairsForLeft(leftId) {
-  const result = [];
-  for (const pair of pairs.value.values()) {
-    if (pair.leftId === leftId) {
-      result.push(pair);
-    }
-  }
-  return result;
 }
 
 const selectedLeft = computed(() => {
@@ -176,6 +181,77 @@ function firstFrameForFilter(item) {
   return 0;
 }
 
+function persistSelectionState() {
+  const pair = selectedLeftId.value === null
+    ? null
+    : pairForLeftFrame(selectedLeftId.value, selectedLeftFrame.value);
+  const rightDiffers = !pair
+    || selectedCandidateId.value !== pair.rightId
+    || selectedRightFrame.value !== pair.rightFrameIndex;
+  updateViewState({
+    pair: selectedLeftId.value === null
+      ? ""
+      : framePairKey(selectedLeftId.value, selectedLeftFrame.value),
+    left: null,
+    leftFrame: null,
+    right: rightDiffers ? selectedCandidateId.value : null,
+    rightFrame: rightDiffers ? selectedRightFrame.value : null,
+    side: selectedSide.value,
+  });
+}
+
+function restoreSelectionState() {
+  const state = viewStateFromLocation();
+  let item = leftItems.value.find(
+    (candidate) => candidate.id === state.leftId
+  );
+  if (!item && state.rightId !== null) {
+    const candidatePair = pairForRightFrame(
+      state.rightId,
+      state.rightFrame ?? 0
+    ) || firstPairForRight(state.rightId);
+    item = candidatePair
+      ? leftItems.value.find(
+        (candidate) => candidate.id === candidatePair.leftId
+      )
+      : null;
+  }
+  item ||= leftItems.value[0];
+  if (!item) {
+    selectedLeftId.value = null;
+    selectedCandidateId.value = null;
+    return;
+  }
+
+  selectedLeftId.value = item.id;
+  const frameCount = frameCountFor(item);
+  selectedLeftFrame.value =
+    state.leftFrame !== null && state.leftFrame < frameCount
+      ? state.leftFrame
+      : firstFrameForFilter(item);
+  const pair = pairForLeftFrame(item.id, selectedLeftFrame.value);
+  if (pair) {
+    selectedCandidateId.value = pair.rightId;
+    selectedRightFrame.value = pair.rightFrameIndex;
+  } else if (
+    state.rightId !== null
+    && rightById.value.has(state.rightId)
+  ) {
+    selectedCandidateId.value = state.rightId;
+    const right = rightById.value.get(state.rightId);
+    selectedRightFrame.value =
+      state.rightFrame !== null
+      && state.rightFrame < frameCountFor(right)
+        ? state.rightFrame
+        : 0;
+  } else {
+    selectedCandidateId.value = item.candidates?.[0]?.id ?? null;
+    selectedRightFrame.value = 0;
+  }
+  selectedSide.value = state.side === "right" ? "right" : "left";
+  alignSelectedRows();
+}
+
 function selectLeft(leftId) {
   selectedLeftId.value = leftId;
   const item = leftItems.value.find((candidate) => candidate.id === leftId);
@@ -195,6 +271,7 @@ function selectLeft(leftId) {
   } else {
     scrollSelectedRowIntoView("left");
   }
+  persistSelectionState();
 }
 
 function assignPair(
@@ -258,6 +335,7 @@ function assignPair(
   selectedRightFrame.value = rightFrame;
   markDirty();
   alignSelectedRows();
+  persistSelectionState();
 }
 
 function clearPair(leftId, leftFrame) {
@@ -300,7 +378,13 @@ async function setCutoutMode(mode) {
   try {
     await request("api/manual-cutout", {
       method: "POST",
-      body: JSON.stringify({ frame: pair.rightFrameIndex }),
+        body: JSON.stringify({
+          frame: pair.rightFrameIndex,
+          pair: framePairKey(
+            pair.leftId,
+            pair.leftFrameIndex
+          ),
+        }),
     });
   } catch (error) {
     showToast(error.message, true);
@@ -411,10 +495,12 @@ function selectCandidate(rightId) {
     selectedLeftFrame.value = pair.leftFrameIndex;
     selectedRightFrame.value = pair.rightFrameIndex;
     alignSelectedRows();
+    persistSelectionState();
     return;
   }
   selectedRightFrame.value = 0;
   scrollSelectedRowIntoView("right");
+  persistSelectionState();
 }
 
 function selectFrame({ side, frame }) {
@@ -432,6 +518,7 @@ function selectFrame({ side, frame }) {
     } else {
       scrollSelectedRowIntoView("right");
     }
+    persistSelectionState();
   } else {
     selectedLeftFrame.value = Number(frame);
     const pair = pairForLeftFrame(
@@ -445,6 +532,7 @@ function selectFrame({ side, frame }) {
     } else {
       scrollSelectedRowIntoView("left");
     }
+    persistSelectionState();
   }
 }
 
@@ -591,19 +679,55 @@ function startPaneResize(side, event) {
 }
 
 function addMapping() {
-  const unpaired = leftItems.value.find((item) => {
-    return pairsForLeft(item.id).length < frameCountFor(item);
-  });
-  const target = unpaired || leftItems.value[0];
-  if (target) {
-    selectLeft(target.id);
-  }
+  openResourcePicker("left");
 }
 
 function addCandidate() {
-  const candidate = selectedLeft.value?.candidates?.[0];
-  if (candidate) {
-    selectCandidate(candidate.id);
+  openResourcePicker("right");
+}
+
+function openResourcePicker(side) {
+  resourcePicker.value = {
+    open: true,
+    side,
+    busy: false,
+    error: "",
+  };
+}
+
+function closeResourcePicker() {
+  if (!resourcePicker.value.busy) {
+    resourcePicker.value.open = false;
+  }
+}
+
+async function confirmResourcePicker({ side, ids }) {
+  resourcePicker.value.busy = true;
+  resourcePicker.value.error = "";
+  try {
+    const payload = await request("api/add-resources", {
+      method: "POST",
+      body: JSON.stringify({ side, ids }),
+    });
+    applyData(payload.data);
+    const itemId = Number(payload.itemIds?.[0]);
+    if (side === "left" && Number.isFinite(itemId)) {
+      filter.value = "all";
+      selectLeft(itemId);
+    } else if (side === "right" && Number.isFinite(itemId)) {
+      selectCandidate(itemId);
+    }
+    resourcePicker.value.open = false;
+    const failures = payload.failures?.length || 0;
+    showToast(
+      failures
+        ? `已添加 ${payload.itemIds.length} 个文件，${failures} 个失败`
+        : `已添加 ${payload.itemIds.length} 个文件`
+    );
+  } catch (error) {
+    resourcePicker.value.error = error.message;
+  } finally {
+    resourcePicker.value.busy = false;
   }
 }
 
@@ -688,10 +812,13 @@ async function refreshGuiSelection() {
     const changed = selection.revision !== lastGuiRevision;
     const maskRevision = Number(selection.maskRevision ?? 0);
     const maskChanged = maskRevision !== lastMaskRevision;
+    const hadGuiRevision = lastGuiRevision >= 0;
     const hadMaskRevision = lastMaskRevision >= 0;
     lastGuiRevision = selection.revision;
     lastMaskRevision = maskRevision;
-    applyGuiSelection(selection);
+    if (changed || !hadGuiRevision) {
+      applyGuiSelection(selection);
+    }
     if (maskChanged) {
       contentRevision.value += 1;
       if (hadMaskRevision) {
@@ -749,6 +876,7 @@ async function pollScan() {
 function applyData(data) {
   leftItems.value = data.leftItems || [];
   rightItems.value = data.rightItems || [];
+  setMappingNameInLocation(data.mappingName);
   pairingsPath.value = data.pairingsPath || "";
   applyGuiSelection(data.guiSelection);
   const next = new Map();
@@ -769,12 +897,10 @@ function applyData(data) {
     });
   }
   pairs.value = next;
-  selectedLeftId.value = leftItems.value[0]?.id ?? null;
-  selectedLeftFrame.value = 0;
-  selectedCandidateId.value = currentPair.value?.rightId
-    ?? leftItems.value[0]?.candidates?.[0]?.id
-    ?? null;
-  selectedRightFrame.value = currentPair.value?.rightFrameIndex ?? 0;
+  if (leftItems.value.length) {
+    restoreSelectionState();
+    persistSelectionState();
+  }
   if (data.scanning) {
     scanning.value = true;
     setSaveStatus("", "正在扫描");
@@ -788,7 +914,16 @@ function applyData(data) {
 
 async function loadData() {
   try {
-    applyData(await request("api/data"));
+    const mappingName = mappingNameFromLocation();
+    if (mappingName) {
+      const selection = await request("api/select-mapping", {
+        method: "POST",
+        body: JSON.stringify({ name: mappingName }),
+      });
+      applyData(selection.data || await request("api/data"));
+    } else {
+      applyData(await request("api/data"));
+    }
   } catch (error) {
     showToast(error.message, true);
     setSaveStatus("error", "载入失败");
@@ -831,7 +966,7 @@ onMounted(() => {
   window.addEventListener("resize", fitPaneWidths);
   guiSelectionTimer = setInterval(() => {
     void refreshGuiSelection();
-  }, 700);
+  }, 1500);
   window.addEventListener("keydown", onKeyDown);
 });
 
@@ -1026,4 +1161,13 @@ function onKeyDown(event) {
       </footer>
     </section>
   </div>
+
+  <ResourcePickerDialog
+    v-if="resourcePicker.open"
+    :side="resourcePicker.side"
+    :busy="resourcePicker.busy"
+    :error="resourcePicker.error"
+    @close="closeResourcePicker"
+    @confirm="confirmResourcePicker"
+  />
 </template>

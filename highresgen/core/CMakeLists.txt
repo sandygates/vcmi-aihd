@@ -115,6 +115,10 @@ set(VCMI_HIGH_RES_GENERATION_SOURCES
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/reporting/HighResGenerationProgress.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/reporting/HighResGenerationReporting.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/reporting/HighResGenerationTiming.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/generation/upscale/HighResUpscaleCache.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/generation/upscale/HighResUpscaleCache.h"
+	"${CMAKE_CURRENT_SOURCE_DIR}/generation/upscale/HighResUpscaleService.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/generation/upscale/HighResUpscaleService.h"
 	"${CMAKE_SOURCE_DIR}/client/filters/xBRZ/xbrz.cpp"
 )
 

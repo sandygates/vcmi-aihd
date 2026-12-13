@@ -12,9 +12,12 @@
 
 #include "DefPairingEditorServer.h"
 
+#include "../../../../lib/filesystem/CArchiveLoader.h"
+#include "../../../../lib/filesystem/CZipLoader.h"
 #include "../../../../lib/filesystem/Filesystem.h"
 #include "../../../../lib/filesystem/ISimpleResourceLoader.h"
 #include "../../../../lib/modding/ModScope.h"
+#include "../../../../lib/VCMIDirs.h"
 #include "../../../../vcmiqt/convpathqstring.h"
 #include "../../generation/HighResModGenerator.h"
 #include "../../generation/animation/HighResDefAnimationDecoder.h"
@@ -23,6 +26,7 @@
 
 #include <QBuffer>
 #include <QCollator>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -48,12 +52,14 @@ namespace
 {
 constexpr int previewSize = 280;
 constexpr int fingerprintSize = 24;
+constexpr int thumbnailSize = 24;
 constexpr int maxPreviewFrames = 6;
 constexpr int maxCandidates = 16;
 
 struct LoadedVisual
 {
 	QVector<QImage> previews;
+	QVector<QByteArray> frameThumbnails;
 	QVector<int> previewFrames;
 	QVector<QPair<int, int>> frameReferences;
 	QVector<QImage> fingerprints;
@@ -129,6 +135,28 @@ QByteArray encodePng(const QImage & image)
 	buffer.open(QIODevice::WriteOnly);
 	image.save(&buffer, "PNG");
 	return data;
+}
+
+QByteArray encodeThumbnail(const QImage & source)
+{
+	QImage canvas(thumbnailSize, thumbnailSize, QImage::Format_RGBA8888);
+	canvas.fill(Qt::transparent);
+	if(source.isNull())
+		return {};
+
+	const QImage scaled = source.scaled(
+		thumbnailSize,
+		thumbnailSize,
+		Qt::KeepAspectRatio,
+		Qt::SmoothTransformation
+	);
+	QPainter painter(&canvas);
+	painter.drawImage(
+		(thumbnailSize - scaled.width()) / 2,
+		(thumbnailSize - scaled.height()) / 2,
+		scaled
+	);
+	return encodePng(canvas);
 }
 
 QVector<int> sampledFrames(int count, int requested)
@@ -297,6 +325,13 @@ bool loadStandardImage(const QString & path, LoadedVisual & visual)
 	return true;
 }
 
+bool loadedVisualFromGroups(
+	const std::map<size_t, std::vector<QImage>> & groups,
+	LoadedVisual & visual,
+	QString & error,
+	bool includeFrameThumbnails = false
+);
+
 bool loadDefAnimation(const QString & path, LoadedVisual & visual, QString & error)
 {
 	QFile file(path);
@@ -314,6 +349,16 @@ bool loadDefAnimation(const QString & path, LoadedVisual & visual, QString & err
 	))
 		return false;
 
+	return loadedVisualFromGroups(groups, visual, error);
+}
+
+bool loadedVisualFromGroups(
+	const std::map<size_t, std::vector<QImage>> & groups,
+	LoadedVisual & visual,
+	QString & error,
+	bool includeFrameThumbnails
+)
+{
 	QVector<QImage> frames;
 	QVector<int> logicalFrames;
 	QVector<QPair<int, int>> frameReferences;
@@ -332,6 +377,8 @@ bool loadDefAnimation(const QString & path, LoadedVisual & visual, QString & err
 					static_cast<int>(group),
 					frameIndex
 				});
+				if(includeFrameThumbnails)
+					visual.frameThumbnails.push_back(encodeThumbnail(frame));
 				largestSize = largestSize.expandedTo(frame.size());
 			}
 			++logicalFrame;
@@ -355,6 +402,103 @@ bool loadDefAnimation(const QString & path, LoadedVisual & visual, QString & err
 		visual.fingerprints.push_back(fingerprint(frames.at(sampled)));
 	}
 	return true;
+}
+
+bool framesFromGroups(
+	const std::map<size_t, std::vector<QImage>> & groups,
+	QVector<QImage> & frames,
+	QVector<QPair<int, int>> & frameReferences,
+	QString & error
+)
+{
+	frames.clear();
+	frameReferences.clear();
+	for(const auto & [group, groupFrames] : groups)
+	{
+		for(int frameIndex = 0; frameIndex < groupFrames.size(); ++frameIndex)
+		{
+			const QImage & frame = groupFrames.at(frameIndex);
+			if(!frame.isNull())
+			{
+				frames.push_back(frame);
+				frameReferences.push_back({
+					static_cast<int>(group),
+					frameIndex
+				});
+			}
+		}
+	}
+	if(frames.isEmpty())
+	{
+		error = QStringLiteral("DEF contains no displayable frames.");
+		return false;
+	}
+	return true;
+}
+
+QString resolvePhysicalPath(const QString & physicalPath)
+{
+	const QString normalized = QDir::fromNativeSeparators(
+		physicalPath
+	).trimmed();
+	if(normalized.isEmpty())
+		return {};
+
+	QStringList candidates;
+	const QFileInfo direct(normalized);
+	if(direct.isAbsolute())
+		candidates.push_back(direct.absoluteFilePath());
+	const auto addRoot = [&candidates, &normalized](
+		const boost::filesystem::path & root
+	)
+	{
+		candidates.push_back(
+			QDir(QString::fromStdWString(root.wstring())).filePath(normalized)
+		);
+	};
+	addRoot(VCMIDirs::get().userDataPath());
+	for(const auto & dataPath : VCMIDirs::get().dataPaths())
+		addRoot(dataPath);
+	candidates.removeDuplicates();
+	for(const QString & candidate : candidates)
+	{
+		const QFileInfo info(candidate);
+		if(info.isFile())
+			return info.canonicalFilePath();
+	}
+	return {};
+}
+
+bool loadArchiveVisual(
+	const QString & physicalPath,
+	const QString & entry,
+	LoadedVisual & visual,
+	QString & resolvedPath,
+	QString & error
+)
+{
+	resolvedPath = resolvePhysicalPath(physicalPath);
+	if(resolvedPath.isEmpty())
+	{
+		error = QStringLiteral("Mapping source file was not found: %1")
+			.arg(physicalPath);
+		return false;
+	}
+
+	std::map<size_t, std::vector<QImage>> groups;
+	HighResModGenerator::ResourceInfo info;
+	if(!HighResModGenerator::loadResourceFramesFromFile(
+		resolvedPath,
+		ResourcePath(entry.toStdString()),
+		groups,
+		info
+	))
+	{
+		error = QStringLiteral("Unable to load %1 from %2.")
+			.arg(entry, QDir::toNativeSeparators(resolvedPath));
+		return false;
+	}
+	return loadedVisualFromGroups(groups, visual, error, true);
 }
 
 bool loadLocalFrames(
@@ -396,27 +540,7 @@ bool loadLocalFrames(
 	))
 		return false;
 
-	for(auto & [group, groupFrames] : groups)
-	{
-		for(int frameIndex = 0; frameIndex < groupFrames.size(); ++frameIndex)
-		{
-			QImage & frame = groupFrames.at(frameIndex);
-			if(!frame.isNull())
-			{
-				frames.push_back(std::move(frame));
-				frameReferences.push_back({
-					static_cast<int>(group),
-					frameIndex
-				});
-			}
-		}
-	}
-	if(frames.isEmpty())
-	{
-		error = QStringLiteral("DEF contains no displayable frames.");
-		return false;
-	}
-	return true;
+	return framesFromGroups(groups, frames, frameReferences, error);
 }
 
 bool isSupportedFile(const QFileInfo & info)
@@ -493,6 +617,101 @@ QString localResourcePath(const ResourcePath & resource)
 	if(!path)
 		return {};
 	return QFileInfo(pathToQString(*path)).absoluteFilePath();
+}
+
+QString resourcePickerKey(const ResourcePath & resource)
+{
+	return QString::fromStdString(resource.getName()).toUpper()
+		+ QLatin1Char('|')
+		+ QString::number(static_cast<int>(resource.getType()));
+}
+
+QString resourcePickerId(const ResourcePath & resource)
+{
+	const QByteArray encoded = resourcePickerKey(resource)
+		.toUtf8()
+		.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+	return QStringLiteral("r") + QString::fromLatin1(encoded);
+}
+
+QString resourceEntryName(const ResourcePath & resource)
+{
+	const ISimpleResourceLoader * loader =
+		CResourceHandler::get(ModScope::scopeBuiltin());
+	if(loader)
+	{
+		const std::vector<const ISimpleResourceLoader *> providers =
+			loader->getResourcesWithName(resource);
+		for(auto provider = providers.rbegin(); provider != providers.rend(); ++provider)
+		{
+			if(const auto * archive = dynamic_cast<const CArchiveLoader *>(*provider))
+			{
+				const auto & entries = archive->getEntries();
+				const auto entry = entries.find(resource);
+				if(entry != entries.end())
+					return QString::fromStdString(entry->second.name);
+			}
+			if(const auto * archive = dynamic_cast<const CZipLoader *>(*provider))
+			{
+				if(archive->existsResource(resource))
+					return QString::fromStdString(
+						archive->getEntryName(resource)
+					);
+			}
+			const auto path = (*provider)->getResourceName(resource);
+			if(path)
+				return QFileInfo(pathToQString(*path)).fileName();
+		}
+	}
+
+	QString extension;
+	switch(resource.getType())
+	{
+		case EResType::ANIMATION:
+			extension = QStringLiteral(".DEF");
+			break;
+		case EResType::IMAGE:
+			extension = QStringLiteral(".PNG");
+			break;
+		case EResType::BMP_FONT:
+			extension = QStringLiteral(".FNT");
+			break;
+		case EResType::MASK:
+			extension = QStringLiteral(".MSK");
+			break;
+		case EResType::PALETTE:
+			extension = QStringLiteral(".PAL");
+			break;
+		default:
+			break;
+	}
+	return QString::fromStdString(resource.getOriginalName()) + extension;
+}
+
+QString resourceSourcePath(const ResourcePath & resource)
+{
+	const QString localPath = localResourcePath(resource);
+	if(localPath.isEmpty())
+		return {};
+
+	QStringList roots;
+	roots.push_back(QString::fromStdWString(
+		VCMIDirs::get().userDataPath().wstring()
+	));
+	for(const auto & root : VCMIDirs::get().dataPaths())
+		roots.push_back(QString::fromStdWString(root.wstring()));
+	for(const QString & root : roots)
+	{
+		const QString relative = QDir(root).relativeFilePath(localPath);
+		if(
+			!relative.startsWith(QStringLiteral(".."))
+			&& !QDir::isAbsolutePath(relative)
+		)
+		{
+			return QDir::fromNativeSeparators(relative);
+		}
+	}
+	return QDir::fromNativeSeparators(localPath);
 }
 
 double imageDifference(const QImage & left, const QImage & right)
@@ -755,6 +974,25 @@ void DefPairingEditorServer::handleEditorRequest(
 			sendGuiSelection(response);
 			return;
 		}
+		if(path == QStringLiteral("api/resource-tree"))
+		{
+			sendResourcePickerTree(response);
+			return;
+		}
+		if(path.startsWith(QStringLiteral("api/resource-detail/")))
+		{
+			const QStringList parts = path.split(
+				QLatin1Char('/'),
+				Qt::SkipEmptyParts
+			);
+			if(parts.size() == 3)
+			{
+				sendResourcePickerDetail(response, parts[2]);
+				return;
+			}
+			sendNotFound(response);
+			return;
+		}
 		if(path.startsWith(QStringLiteral("api/gui-preview/")))
 		{
 			const QStringList parts = path.split(
@@ -885,6 +1123,21 @@ void DefPairingEditorServer::handleEditorRequest(
 
 	if(method == "POST")
 	{
+		if(path == QStringLiteral("api/resource-files"))
+		{
+			sendResourcePickerFiles(response, body);
+			return;
+		}
+		if(path == QStringLiteral("api/add-resources"))
+		{
+			addResources(response, body);
+			return;
+		}
+		if(path == QStringLiteral("api/select-mapping"))
+		{
+			selectMapping(response, body);
+			return;
+		}
 		if(path == QStringLiteral("api/scan"))
 		{
 			startScan(response, body);
@@ -913,6 +1166,275 @@ void DefPairingEditorServer::handleEditorRequest(
 	}
 
 	sendNotFound(response);
+}
+
+void DefPairingEditorServer::selectMapping(
+	httplib::Response & response,
+	const QByteArray & body
+)
+{
+	const QJsonDocument document = QJsonDocument::fromJson(body);
+	if(!document.isObject())
+	{
+		sendJson(
+			response,
+			400,
+			{{"ok", false}, {"error", QStringLiteral("Invalid mapping selection JSON.")}}
+		);
+		return;
+	}
+	const QString requestedName = document.object()
+		.value("name")
+		.toString()
+		.trimmed();
+	const QString mappingPath = mappingPathForName(requestedName);
+	if(requestedName.isEmpty() || mappingPath.isEmpty())
+	{
+		sendJson(
+			response,
+			404,
+			{{"ok", false}, {"error", QStringLiteral("Mapping configuration was not found.")}}
+		);
+		return;
+	}
+
+	activeMappingName = requestedName;
+	QVector<PairingItem> directLeftItems;
+	QVector<PairingItem> directRightItems;
+	QSet<QString> loadedLeftReferences;
+	QSet<QString> loadedRightReferences;
+	const auto splitReference = [](
+		const QString & value,
+		QString & physicalPath,
+		QString & entry
+	)
+	{
+		const int frameSeparator = value.lastIndexOf(QLatin1Char(':'));
+		const int groupSeparator = value.lastIndexOf(
+			QLatin1Char(':'),
+			frameSeparator - 1
+		);
+		const int pathSeparator = value.lastIndexOf(
+			QLatin1Char('|'),
+			groupSeparator
+		);
+		if(
+			frameSeparator <= 0
+			|| groupSeparator <= 0
+			|| pathSeparator <= 0
+		)
+			return false;
+		physicalPath = value.left(pathSeparator);
+		entry = value.mid(
+			pathSeparator + 1,
+			groupSeparator - pathSeparator - 1
+		);
+		return !physicalPath.isEmpty() && !entry.isEmpty();
+	};
+	const auto loadItem = [&](
+		const QString & physicalPath,
+		const QString & entry,
+		QVector<PairingItem> & items,
+		QSet<QString> & loadedReferences
+	)
+	{
+		const QString key = (
+			physicalPath.toUpper()
+			+ QLatin1Char('|')
+			+ entry.toUpper()
+		);
+		if(loadedReferences.contains(key))
+			return;
+		loadedReferences.insert(key);
+
+		LoadedVisual visual;
+		QString resolvedPath;
+		QString loadError;
+		if(!loadArchiveVisual(
+			physicalPath,
+			entry,
+			visual,
+			resolvedPath,
+			loadError
+		))
+		{
+			if(!scanError.isEmpty())
+				scanError += QStringLiteral(" ");
+			scanError += loadError;
+			return;
+		}
+
+		PairingItem item;
+		item.id = items.size();
+		item.fileName = QFileInfo(entry).fileName();
+		item.extension = QFileInfo(entry).suffix().toLower();
+		item.fileSize = QFileInfo(resolvedPath).size();
+		item.resource = ResourcePath(entry.toStdString());
+		item.localPath = resolvedPath;
+		item.sourcePath = physicalPath;
+		item.sourceEntry = entry;
+		item.sourceSize = visual.sourceSize;
+		item.sourceFrameCount = visual.sourceFrameCount;
+		item.animation = visual.animation;
+		item.thumbnailPngs = std::move(visual.frameThumbnails);
+		item.previewFrames = std::move(visual.previewFrames);
+		item.frameReferences = std::move(visual.frameReferences);
+		item.fingerprints = std::move(visual.fingerprints);
+		for(const QImage & preview : visual.previews)
+			item.previewPngs.push_back(encodePng(preview));
+		items.push_back(std::move(item));
+	};
+
+	QFile mappingFile(mappingPath);
+	if(mappingFile.open(QIODevice::ReadOnly))
+	{
+		const QJsonDocument mappingDocument = QJsonDocument::fromJson(
+			mappingFile.readAll()
+		);
+		for(const QJsonValue & value :
+			mappingDocument.object().value("mapping").toArray())
+		{
+			const QJsonObject mapping = value.toObject();
+			QString targetPhysical;
+			QString targetEntry;
+			QString sourcePhysical;
+			QString sourceEntry;
+			if(
+				splitReference(
+					mapping.value("target").toString(),
+					targetPhysical,
+					targetEntry
+				)
+				&& splitReference(
+					mapping.value("source").toString(),
+					sourcePhysical,
+					sourceEntry
+				)
+			)
+			{
+				loadItem(
+					targetPhysical,
+					targetEntry,
+					directLeftItems,
+					loadedLeftReferences
+				);
+				loadItem(
+					sourcePhysical,
+					sourceEntry,
+					directRightItems,
+					loadedRightReferences
+				);
+			}
+		}
+	}
+
+	if(!directLeftItems.isEmpty() && !directRightItems.isEmpty())
+	{
+		leftItems = std::move(directLeftItems);
+		rightItems = std::move(directRightItems);
+		leftCandidates.clear();
+		rightCandidates.clear();
+		leftCandidates.resize(leftItems.size());
+		rightCandidates.resize(rightItems.size());
+		pairs.clear();
+		scanError.clear();
+		scanning = false;
+		scanProgress.store(100);
+		applySavedPairings();
+		const auto addCandidate = [](
+			QVector<QVector<QPair<int, double>>> & values,
+			int sourceId,
+			int candidateId
+		)
+		{
+			auto & candidates = values[sourceId];
+			if(std::none_of(
+				candidates.begin(),
+				candidates.end(),
+				[candidateId](const QPair<int, double> & value)
+				{
+					return value.first == candidateId;
+				}
+			))
+			{
+				candidates.prepend({candidateId, 100.0});
+			}
+		};
+		for(const Pairing & pair : pairs)
+		{
+			addCandidate(leftCandidates, pair.leftId, pair.rightId);
+			addCandidate(rightCandidates, pair.rightId, pair.leftId);
+		}
+		if(!leftItems.isEmpty())
+		{
+			guiTarget = {};
+			guiTarget.resource = leftItems.front().resource;
+			guiTarget.resourceName = QString::fromStdString(
+				leftItems.front().resource->getName()
+			);
+			guiTarget.sourcePath = leftItems.front().sourcePath;
+			guiTarget.sourceEntry = leftItems.front().sourceEntry;
+			guiTarget.localPath = leftItems.front().localPath;
+			guiTarget.sourceSize = leftItems.front().sourceSize;
+			guiTarget.sourceFrameCount = leftItems.front().sourceFrameCount;
+			guiTarget.animation = leftItems.front().animation;
+			guiTarget.previewFrames = leftItems.front().previewFrames;
+			guiTarget.previewPngs = leftItems.front().previewPngs;
+			guiTarget.loaded = true;
+		}
+		if(!rightItems.isEmpty())
+		{
+			guiSource = {};
+			guiSource.resource = rightItems.front().resource;
+			guiSource.resourceName = QString::fromStdString(
+				rightItems.front().resource->getName()
+			);
+			guiSource.sourcePath = rightItems.front().sourcePath;
+			guiSource.sourceEntry = rightItems.front().sourceEntry;
+			guiSource.localPath = rightItems.front().localPath;
+			guiSource.sourceSize = rightItems.front().sourceSize;
+			guiSource.sourceFrameCount = rightItems.front().sourceFrameCount;
+			guiSource.animation = rightItems.front().animation;
+			guiSource.previewFrames = rightItems.front().previewFrames;
+			guiSource.previewPngs = rightItems.front().previewPngs;
+			guiSource.loaded = true;
+		}
+		++guiSelectionRevision;
+	}
+
+	if(leftItems.isEmpty() || rightItems.isEmpty())
+		ensureGuiSelectionItems();
+
+	if(leftItems.isEmpty() || rightItems.isEmpty())
+	{
+		QSettings settings;
+		const QString left = settings.value(
+			QStringLiteral("highres/defPairing/leftDirectory")
+		).toString();
+		const QString right = settings.value(
+			QStringLiteral("highres/defPairing/rightDirectory")
+		).toString();
+		if(
+			!scanning
+			&& QFileInfo(left).isDir()
+			&& QFileInfo(right).isDir()
+		)
+		{
+			QString error;
+			if(!beginScan(left, right, error))
+				scanError = error;
+		}
+	}
+
+	sendJson(
+		response,
+		scanning ? 202 : 200,
+		{
+			{"ok", true},
+			{"mapping", activeMappingName},
+			{"data", buildData()},
+		}
+	);
 }
 
 void DefPairingEditorServer::setManualCutoutHandler(
@@ -952,13 +1474,18 @@ void DefPairingEditorServer::openManualCutout(
 		return;
 	}
 	const int frame = document.object().value("frame").toInt(0);
+	const QString pair = document.object()
+		.value("pair")
+		.toString()
+		.trimmed();
 	const ResourcePath source = *guiSource.resource;
+	const QString mappingName = activeMappingName;
 	auto handler = manualCutoutHandler;
 	QMetaObject::invokeMethod(
 		this,
-		[handler = std::move(handler), source, frame]()
+		[handler = std::move(handler), source, mappingName, pair, frame]()
 		{
-			handler(source, frame);
+			handler(source, mappingName, pair, frame);
 		},
 		Qt::QueuedConnection
 	);
@@ -1637,6 +2164,7 @@ void DefPairingEditorServer::setTargetResource(
 )
 {
 	QMutexLocker locker(&requestMutex);
+	activeMappingName.clear();
 	guiTarget = {};
 	guiTarget.resource = resource;
 	guiTarget.resourceName = QString::fromStdString(resource.getName());
@@ -1675,6 +2203,7 @@ void DefPairingEditorServer::setSourceResource(
 )
 {
 	QMutexLocker locker(&requestMutex);
+	activeMappingName.clear();
 	guiSource = {};
 	guiSource.resource = resource;
 	guiSource.resourceName = QString::fromStdString(resource.getName());
@@ -1703,6 +2232,23 @@ void DefPairingEditorServer::setSourceResource(
 	}
 	++guiSelectionRevision;
 	startGuiDirectoryScan();
+}
+
+void DefPairingEditorServer::setResourcePickerTree(
+	const QJsonArray & groups,
+	const QString & sourceLabel
+)
+{
+	QMutexLocker locker(&requestMutex);
+	resourcePickerSourceTree = groups;
+	resourcePickerSourceLabel = sourceLabel.trimmed();
+	resourcePickerGroups.clear();
+	resourcePickerFilesByNode.clear();
+	resourcePickerResources.clear();
+	resourcePickerDetailCache.clear();
+	resourcePickerAllResources.clear();
+	resourcePickerError.clear();
+	resourcePickerReady = false;
 }
 
 void DefPairingEditorServer::sendPairingData(httplib::Response & response)
@@ -1754,6 +2300,806 @@ void DefPairingEditorServer::sendStatus(httplib::Response & response)
 			{"leftCount", leftItems.size()},
 			{"rightCount", rightItems.size()},
 			{"pairCount", pairs.size()}
+		}
+	);
+}
+
+QJsonObject DefPairingEditorServer::resourcePickerFileJson(
+	const ResourcePath & resource
+) const
+{
+	const QString entryName = resourceEntryName(resource);
+	return {
+		{"id", resourcePickerId(resource)},
+		{"name", QFileInfo(entryName).fileName()},
+		{
+			"path",
+			QString::fromStdString(resource.getOriginalName())
+		},
+		{"extension", QFileInfo(entryName).suffix().toLower()},
+		{"type", static_cast<int>(resource.getType())},
+		{"animation", resource.getType() == EResType::ANIMATION},
+	};
+}
+
+QJsonObject DefPairingEditorServer::resourcePickerDetailJson(
+	const ResourcePath & resource
+) const
+{
+	QVector<QImage> frames;
+	HighResModGenerator::ResourceInfo info;
+	if(
+		!HighResModGenerator::loadResourcePreview(
+			resource,
+			frames,
+			info
+		)
+		|| frames.isEmpty()
+	)
+	{
+		return {};
+	}
+
+	const auto firstFrame = std::find_if(
+		frames.cbegin(),
+		frames.cend(),
+		[](const QImage & frame)
+		{
+			return !frame.isNull();
+		}
+	);
+	if(firstFrame == frames.cend())
+		return {};
+
+	const QJsonObject file = resourcePickerFileJson(resource);
+	return {
+		{"id", file.value("id")},
+		{"name", file.value("name")},
+		{"path", file.value("path")},
+		{"type", file.value("type")},
+		{"animation", file.value("animation")},
+		{"width", info.dimensions.width()},
+		{"height", info.dimensions.height()},
+		{
+			"frameCount",
+			info.frameCount > 0 ? info.frameCount : frames.size()
+		},
+		{"size", info.byteSize},
+		{
+			"preview",
+			QStringLiteral("data:image/png;base64,")
+				+ QString::fromLatin1(
+					encodePng(centeredPreview(*firstFrame)).toBase64()
+				)
+		},
+	};
+}
+
+bool DefPairingEditorServer::resourcePickerItem(
+	const ResourcePath & resource,
+	PairingItem & item,
+	QString & error
+) const
+{
+	QVector<QImage> frames;
+	HighResModGenerator::ResourceInfo info;
+	if(
+		!HighResModGenerator::loadResourcePreview(
+			resource,
+			frames,
+			info
+		)
+		|| frames.isEmpty()
+	)
+	{
+		error = QStringLiteral("Unable to load %1.")
+			.arg(QString::fromStdString(resource.getOriginalName()));
+		return false;
+	}
+
+	const QString entryName = resourceEntryName(resource);
+	item.fileName = QFileInfo(entryName).fileName();
+	item.extension = QFileInfo(entryName).suffix().toLower();
+	item.fileSize = info.byteSize;
+	item.sourceSize = info.dimensions.isValid()
+		? info.dimensions
+		: frames.front().size();
+	item.sourceFrameCount = frames.size();
+	item.animation = info.animation;
+	item.resource = resource;
+	item.localPath = localResourcePath(resource);
+	item.sourcePath = resourceSourcePath(resource);
+	item.sourceEntry = entryName;
+
+	std::vector<HighResModGenerator::ResourceFrameReference> references;
+	if(HighResModGenerator::resourceFrameReferences(resource, references))
+	{
+		for(const auto & reference : references)
+		{
+			item.frameReferences.push_back({
+				static_cast<int>(reference.groupIndex),
+				static_cast<int>(reference.frameIndex)
+			});
+		}
+	}
+	if(item.frameReferences.size() != item.sourceFrameCount)
+	{
+		item.frameReferences.clear();
+		for(int frame = 0; frame < item.sourceFrameCount; ++frame)
+			item.frameReferences.push_back({0, frame});
+	}
+
+	item.thumbnailPngs.resize(item.sourceFrameCount);
+	for(const int frame :
+		sampledFrames(item.sourceFrameCount, maxPreviewFrames))
+	{
+		const QImage & image = frames.at(frame);
+		item.previewFrames.push_back(frame);
+		item.previewPngs.push_back(encodePng(centeredPreview(image)));
+		item.thumbnailPngs[frame] = encodeThumbnail(image);
+		item.fingerprints.push_back(fingerprint(image));
+	}
+	return !item.previewPngs.isEmpty();
+}
+
+void DefPairingEditorServer::ensureResourcePicker()
+{
+	if(resourcePickerReady)
+		return;
+
+	resourcePickerGroups.clear();
+	resourcePickerFilesByNode.clear();
+	resourcePickerResources.clear();
+	resourcePickerDetailCache.clear();
+	resourcePickerAllResources.clear();
+	resourcePickerError.clear();
+
+	const auto catalog = HighResModGenerator::categorizedResources();
+	QHash<QString, ResourcePath> catalogLookup;
+	for(const auto & [category, resources] : catalog)
+	{
+		Q_UNUSED(category);
+		for(const ResourcePath & resource : resources)
+			catalogLookup.insert(resourcePickerKey(resource), resource);
+	}
+
+	QSet<QString> assignedResources;
+	const auto appendResource = [](
+		ResourcePickerNode & node,
+		const QString & resourceName,
+		int resourceType,
+		const QHash<QString, ResourcePath> & lookup,
+		QSet<QString> & assigned,
+		QVector<ResourcePath> & allResources
+	)
+	{
+		if(
+			resourceName.isEmpty()
+			|| resourceType < static_cast<int>(EResType::TEXT)
+			|| resourceType > static_cast<int>(EResType::UNDEFINED)
+		)
+		{
+			return;
+		}
+		const ResourcePath requested(
+			resourceName.toStdString(),
+			static_cast<EResType>(resourceType)
+		);
+		const QString key = resourcePickerKey(requested);
+		const auto resource = lookup.constFind(key);
+		if(assigned.contains(key))
+			return;
+		assigned.insert(key);
+		const ResourcePath selected = resource == lookup.constEnd()
+			? requested
+			: resource.value();
+		allResources.push_back(selected);
+		node.files.push_back(selected);
+	};
+
+	QJsonArray treeGroups = resourcePickerSourceTree;
+	if(treeGroups.isEmpty())
+	{
+		const QFileInfo treeFile(
+			QDir(QCoreApplication::applicationDirPath()).filePath(
+				QStringLiteral("config/highres-resource-tree.json")
+			)
+		);
+		QFile file(treeFile.absoluteFilePath());
+		if(!file.open(QIODevice::ReadOnly))
+		{
+			qWarning(
+				"DEF pairing resource tree: failed to open %s",
+				qPrintable(QDir::toNativeSeparators(treeFile.absoluteFilePath()))
+			);
+		}
+		else
+		{
+			QJsonParseError parseError;
+			const QJsonDocument document = QJsonDocument::fromJson(
+				file.readAll(),
+				&parseError
+			);
+			if(
+				parseError.error == QJsonParseError::NoError
+				&& document.isObject()
+			)
+			{
+				treeGroups = document.object().value("groups").toArray();
+			}
+			else
+			{
+				qWarning(
+					"DEF pairing resource tree: failed to parse %s: %s",
+					qPrintable(QDir::toNativeSeparators(treeFile.absoluteFilePath())),
+					qPrintable(parseError.errorString())
+				);
+			}
+		}
+	}
+
+	std::function<ResourcePickerNode(const QJsonObject &, const QString &)>
+		loadNode;
+	loadNode = [&](const QJsonObject & object, const QString & id)
+	{
+		ResourcePickerNode node;
+		node.id = id;
+		node.name = object.value("name").toString().trimmed();
+		for(const QJsonValue & value : object.value("files").toArray())
+		{
+			const QJsonObject fileObject = value.toObject();
+			appendResource(
+				node,
+				fileObject.value("name").toString(),
+				fileObject.value("type").toInt(-1),
+				catalogLookup,
+				assignedResources,
+				resourcePickerAllResources
+			);
+		}
+
+		QJsonArray children = object.value("folders").toArray();
+		for(const QJsonValue & child : object.value("children").toArray())
+			children.append(child);
+		for(int index = 0; index < children.size(); ++index)
+		{
+			ResourcePickerNode child = loadNode(
+				children.at(index).toObject(),
+				id + QLatin1Char('-') + QString::number(index)
+			);
+			if(!child.name.isEmpty())
+				node.children.push_back(std::move(child));
+		}
+		return node;
+	};
+	for(int index = 0; index < treeGroups.size(); ++index)
+	{
+		ResourcePickerNode group = loadNode(
+			treeGroups.at(index).toObject(),
+			QStringLiteral("g") + QString::number(index)
+		);
+		if(!group.name.isEmpty())
+			resourcePickerGroups.push_back(std::move(group));
+	}
+
+	if(resourcePickerGroups.isEmpty())
+	{
+		ResourcePickerNode root;
+		root.id = QStringLiteral("g0");
+		root.name = QStringLiteral("资源");
+		QHash<QString, int> categoryIndexes;
+		for(const auto & [category, resources] : catalog)
+		{
+			if(resources.empty())
+				continue;
+			const QString categoryName = HighResModGenerator::categoryKey(
+				HighResModGenerator::semanticCategoryForResource(
+					resources.front()
+				)
+			);
+			const QString displayName = categoryName.isEmpty()
+				? QStringLiteral("other")
+				: categoryName;
+			auto categoryIndex = categoryIndexes.find(displayName);
+			if(categoryIndex == categoryIndexes.end())
+			{
+				ResourcePickerNode child;
+				child.id = QStringLiteral("g0-")
+					+ QString::number(root.children.size());
+				child.name = displayName;
+				categoryIndexes.insert(
+					displayName,
+					root.children.size()
+				);
+				root.children.push_back(std::move(child));
+				categoryIndex = categoryIndexes.find(displayName);
+			}
+			ResourcePickerNode & child = root.children[categoryIndex.value()];
+			for(const ResourcePath & resource : resources)
+			{
+				const QString key = resourcePickerKey(resource);
+				if(assignedResources.contains(key))
+					continue;
+				assignedResources.insert(key);
+				child.files.push_back(resource);
+				resourcePickerAllResources.push_back(resource);
+			}
+		}
+		if(!root.children.empty())
+			resourcePickerGroups.push_back(std::move(root));
+	}
+
+	QVector<ResourcePath> unassigned;
+	for(auto resource = catalogLookup.cbegin();
+		resource != catalogLookup.cend();
+		++resource)
+	{
+		if(!assignedResources.contains(resource.key()))
+			unassigned.push_back(resource.value());
+	}
+	if(!unassigned.empty())
+	{
+		ResourcePickerNode group;
+		group.id = QStringLiteral("g-unclassified");
+		group.name = QStringLiteral("未分类");
+		QHash<QString, int> categoryIndexes;
+		for(const ResourcePath & resource : unassigned)
+		{
+			QString categoryName = HighResModGenerator::categoryKey(
+				HighResModGenerator::semanticCategoryForResource(resource)
+			);
+			if(categoryName.isEmpty())
+				categoryName = QStringLiteral("other");
+			auto categoryIndex = categoryIndexes.find(categoryName);
+			if(categoryIndex == categoryIndexes.end())
+			{
+				ResourcePickerNode child;
+				child.id = group.id + QLatin1Char('-')
+					+ QString::number(group.children.size());
+				child.name = categoryName;
+				categoryIndexes.insert(
+					categoryName,
+					group.children.size()
+				);
+				group.children.push_back(std::move(child));
+				categoryIndex = categoryIndexes.find(categoryName);
+			}
+			group.children[categoryIndex.value()].files.push_back(resource);
+			const QString key = resourcePickerKey(resource);
+			assignedResources.insert(key);
+			resourcePickerAllResources.push_back(resource);
+		}
+		resourcePickerGroups.push_back(std::move(group));
+	}
+
+	const auto sortFiles = [](QVector<ResourcePath> & files)
+	{
+		std::sort(
+			files.begin(),
+			files.end(),
+			[](const ResourcePath & left, const ResourcePath & right)
+			{
+				const QString leftName = QString::fromStdString(
+					left.getOriginalName()
+				);
+				const QString rightName = QString::fromStdString(
+					right.getOriginalName()
+				);
+				const int comparison = leftName.compare(
+					rightName,
+					Qt::CaseInsensitive
+				);
+				return comparison != 0
+					? comparison < 0
+					: leftName < rightName;
+			}
+		);
+	};
+	std::function<bool(ResourcePickerNode &)> prepareNode;
+	prepareNode = [&](ResourcePickerNode & node)
+	{
+		sortFiles(node.files);
+		for(size_t index = 0; index < node.children.size();)
+		{
+			if(prepareNode(node.children[index]))
+				++index;
+			else
+				node.children.erase(node.children.begin() + index);
+		}
+		resourcePickerFilesByNode.insert(node.id, node.files);
+		for(const ResourcePath & resource : node.files)
+			resourcePickerResources.insert(
+				resourcePickerId(resource),
+				resource
+			);
+		return !node.files.empty() || !node.children.empty();
+	};
+	for(size_t index = 0; index < resourcePickerGroups.size();)
+	{
+		if(prepareNode(resourcePickerGroups[index]))
+			++index;
+		else
+			resourcePickerGroups.erase(
+				resourcePickerGroups.begin() + index
+			);
+	}
+	sortFiles(resourcePickerAllResources);
+	if(resourcePickerGroups.empty())
+	{
+		resourcePickerError = QStringLiteral(
+			"No image or animation resources were found."
+		);
+	}
+	resourcePickerReady = true;
+}
+
+void DefPairingEditorServer::sendResourcePickerTree(
+	httplib::Response & response
+)
+{
+	ensureResourcePicker();
+	std::function<QJsonObject(const ResourcePickerNode &)> nodeJson;
+	nodeJson = [&](const ResourcePickerNode & node)
+	{
+		int totalCount = node.files.size();
+		QJsonArray children;
+		for(const ResourcePickerNode & child : node.children)
+		{
+			const QJsonObject childObject = nodeJson(child);
+			totalCount += childObject.value("totalCount").toInt();
+			children.append(childObject);
+		}
+		return QJsonObject{
+			{"id", node.id},
+			{"name", node.name},
+			{"count", node.files.size()},
+			{"totalCount", totalCount},
+			{"children", children},
+		};
+	};
+
+	QJsonArray groups;
+	for(const ResourcePickerNode & group : resourcePickerGroups)
+		groups.append(nodeJson(group));
+	sendJson(
+		response,
+		resourcePickerError.isEmpty() ? 200 : 500,
+		{
+			{"ok", resourcePickerError.isEmpty()},
+			{"error", resourcePickerError},
+			{"source", resourcePickerSourceLabel},
+			{"groups", groups},
+		}
+	);
+}
+
+void DefPairingEditorServer::sendResourcePickerFiles(
+	httplib::Response & response,
+	const QByteArray & body
+)
+{
+	ensureResourcePicker();
+	QJsonParseError parseError;
+	const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
+	if(parseError.error != QJsonParseError::NoError || !document.isObject())
+	{
+		sendJson(
+			response,
+			400,
+			{{"ok", false}, {"error", QStringLiteral("Invalid resource query.")}}
+		);
+		return;
+	}
+
+	const QString nodeId = document.object()
+		.value("node")
+		.toString()
+		.trimmed();
+	const QString query = document.object()
+		.value("search")
+		.toString()
+		.trimmed();
+	QVector<ResourcePath> files;
+	if(query.isEmpty())
+	{
+		files = resourcePickerFilesByNode.value(nodeId);
+	}
+	else
+	{
+		for(const ResourcePath & resource : resourcePickerAllResources)
+		{
+			const QString originalName = QString::fromStdString(
+				resource.getOriginalName()
+			);
+			const QString resolvedName = QString::fromStdString(
+				resource.getName()
+			);
+			if(
+				originalName.contains(query, Qt::CaseInsensitive)
+				|| resolvedName.contains(query, Qt::CaseInsensitive)
+			)
+			{
+				files.push_back(resource);
+			}
+		}
+	}
+
+	QJsonArray items;
+	for(const ResourcePath & resource : files)
+		items.append(resourcePickerFileJson(resource));
+	sendJson(
+		response,
+		200,
+		{
+			{"ok", true},
+			{"node", nodeId},
+			{"search", query},
+			{"total", items.size()},
+			{"items", items},
+		}
+	);
+}
+
+void DefPairingEditorServer::sendResourcePickerDetail(
+	httplib::Response & response,
+	const QString & id
+)
+{
+	ensureResourcePicker();
+	const auto resource = resourcePickerResources.constFind(id);
+	if(resource == resourcePickerResources.constEnd())
+	{
+		sendNotFound(response);
+		return;
+	}
+	const auto cached = resourcePickerDetailCache.constFind(id);
+	if(cached != resourcePickerDetailCache.constEnd())
+	{
+		sendJson(response, 200, cached.value());
+		return;
+	}
+
+	QJsonObject detail = resourcePickerDetailJson(resource.value());
+	if(detail.isEmpty())
+	{
+		sendJson(
+			response,
+			422,
+			{{"ok", false}, {"error", QStringLiteral("Preview is unavailable.")}}
+		);
+		return;
+	}
+	detail.insert("ok", true);
+	if(resourcePickerDetailCache.size() >= 128)
+		resourcePickerDetailCache.clear();
+	resourcePickerDetailCache.insert(id, detail);
+	sendJson(response, 200, detail);
+}
+
+void DefPairingEditorServer::addResources(
+	httplib::Response & response,
+	const QByteArray & body
+)
+{
+	ensureResourcePicker();
+	QJsonParseError parseError;
+	const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
+	if(parseError.error != QJsonParseError::NoError || !document.isObject())
+	{
+		sendJson(
+			response,
+			400,
+			{{"ok", false}, {"error", QStringLiteral("Invalid resource selection.")}}
+		);
+		return;
+	}
+
+	const QString side = document.object().value("side").toString();
+	if(side != QStringLiteral("left") && side != QStringLiteral("right"))
+	{
+		sendJson(
+			response,
+			400,
+			{{"ok", false}, {"error", QStringLiteral("Unknown target list.")}}
+		);
+		return;
+	}
+
+	QVector<PairingItem> & items =
+		side == QStringLiteral("left") ? leftItems : rightItems;
+	QVector<QVector<QPair<int, double>>> & candidates =
+		side == QStringLiteral("left") ? leftCandidates : rightCandidates;
+	if(candidates.size() < items.size())
+		candidates.resize(items.size());
+
+	const auto itemKey = [](const PairingItem & item)
+	{
+		if(item.resource)
+			return resourcePickerKey(*item.resource);
+		return (
+			item.sourcePath.toUpper()
+			+ QLatin1Char('|')
+			+ item.sourceEntry.toUpper()
+		);
+	};
+	QHash<QString, int> existingItems;
+	for(const PairingItem & item : items)
+		existingItems.insert(itemKey(item), item.id);
+
+	QVector<int> itemIds;
+	QJsonArray failures;
+	QString firstError;
+	for(const QJsonValue & value :
+		document.object().value("ids").toArray())
+	{
+		const QString id = value.toString();
+		const auto resource = resourcePickerResources.constFind(id);
+		if(resource == resourcePickerResources.constEnd())
+		{
+			failures.append(QJsonObject{
+				{"id", id},
+				{"error", QStringLiteral("Resource was not found.")},
+			});
+			if(firstError.isEmpty())
+				firstError = QStringLiteral("Resource was not found.");
+			continue;
+		}
+
+		const QString key = resourcePickerKey(resource.value());
+		const auto existing = existingItems.constFind(key);
+		if(existing != existingItems.constEnd())
+		{
+			itemIds.push_back(existing.value());
+			continue;
+		}
+
+		PairingItem item;
+		QString error;
+		if(!resourcePickerItem(resource.value(), item, error))
+		{
+			failures.append(QJsonObject{
+				{
+					"id",
+					QString::fromStdString(
+						resource.value().getOriginalName()
+					)
+				},
+				{"error", error},
+			});
+			if(firstError.isEmpty())
+				firstError = error;
+			continue;
+		}
+		item.id = items.size();
+		const int itemId = item.id;
+		items.push_back(std::move(item));
+		candidates.push_back({});
+		existingItems.insert(key, itemId);
+		itemIds.push_back(itemId);
+	}
+
+	if(itemIds.isEmpty())
+	{
+		sendJson(
+			response,
+			422,
+			{
+				{"ok", false},
+				{
+					"error",
+					firstError.isEmpty()
+						? QStringLiteral("No resources were selected.")
+						: firstError
+				},
+				{"failures", failures},
+			}
+		);
+		return;
+	}
+
+	const auto addCandidate = [](
+		QVector<QPair<int, double>> & values,
+		int candidateId,
+		double score
+	)
+	{
+		const auto existing = std::find_if(
+			values.begin(),
+			values.end(),
+			[candidateId](const QPair<int, double> & value)
+			{
+				return value.first == candidateId;
+			}
+		);
+		if(existing != values.end())
+			values.erase(existing);
+		values.push_back({candidateId, score});
+		std::sort(
+			values.begin(),
+			values.end(),
+			[](const QPair<int, double> & left, const QPair<int, double> & right)
+			{
+				return left.second != right.second
+					? left.second > right.second
+					: left.first < right.first;
+			}
+		);
+		if(values.size() > maxCandidates)
+			values.resize(maxCandidates);
+	};
+
+	if(side == QStringLiteral("left"))
+	{
+		for(const int leftId : itemIds)
+		{
+			if(
+				leftId < 0
+				|| leftId >= leftItems.size()
+				|| leftId >= leftCandidates.size()
+			)
+				continue;
+			const PairingItem & leftItem = leftItems.at(leftId);
+			LoadedVisual leftVisual;
+			leftVisual.sourceSize = leftItem.sourceSize;
+			leftVisual.fingerprints = leftItem.fingerprints;
+			for(int rightId = 0; rightId < rightItems.size(); ++rightId)
+			{
+				const PairingItem & rightItem = rightItems.at(rightId);
+				LoadedVisual rightVisual;
+				rightVisual.sourceSize = rightItem.sourceSize;
+				rightVisual.fingerprints = rightItem.fingerprints;
+				const double score = visualScore(leftVisual, rightVisual);
+				addCandidate(leftCandidates[leftId], rightId, score);
+				if(rightId < rightCandidates.size())
+					addCandidate(rightCandidates[rightId], leftId, score);
+			}
+		}
+	}
+	else
+	{
+		for(const int rightId : itemIds)
+		{
+			if(
+				rightId < 0
+				|| rightId >= rightItems.size()
+				|| rightId >= rightCandidates.size()
+			)
+				continue;
+			const PairingItem & rightItem = rightItems.at(rightId);
+			LoadedVisual rightVisual;
+			rightVisual.sourceSize = rightItem.sourceSize;
+			rightVisual.fingerprints = rightItem.fingerprints;
+			for(int leftId = 0; leftId < leftItems.size(); ++leftId)
+			{
+				const PairingItem & leftItem = leftItems.at(leftId);
+				LoadedVisual leftVisual;
+				leftVisual.sourceSize = leftItem.sourceSize;
+				leftVisual.fingerprints = leftItem.fingerprints;
+				const double score = visualScore(leftVisual, rightVisual);
+				addCandidate(rightCandidates[rightId], leftId, score);
+				if(leftId < leftCandidates.size())
+					addCandidate(leftCandidates[leftId], rightId, score);
+			}
+		}
+	}
+
+	sendJson(
+		response,
+		200,
+		{
+			{"ok", true},
+			{"side", side},
+			{"itemIds", QJsonArray::fromVariantList(
+				[&itemIds]()
+				{
+					QVariantList values;
+					for(const int id : itemIds)
+						values.push_back(id);
+					return values;
+				}()
+			)},
+			{"failures", failures},
+			{"data", buildData()},
 		}
 	);
 }
@@ -1973,6 +3319,9 @@ QString DefPairingEditorServer::pairingsPath() const
 
 QString DefPairingEditorServer::mappingsPath() const
 {
+	if(!activeMappingName.isEmpty())
+		return mappingPathForName(activeMappingName);
+
 	const auto itemName = [](const PairingItem & item)
 	{
 		const QString fileName = item.sourceEntry.isEmpty()
@@ -2013,6 +3362,39 @@ QString DefPairingEditorServer::mappingsPath() const
 			QStringLiteral("config/mappings/%1_TO_%2/MAPPING.JSON")
 				.arg(leftName, rightName)
 		);
+}
+
+QString DefPairingEditorServer::mappingPathForName(const QString & name) const
+{
+	const QString normalized = QDir::cleanPath(
+		QDir::fromNativeSeparators(name.trimmed())
+	);
+	if(
+		normalized.isEmpty()
+		|| normalized == QStringLiteral(".")
+		|| normalized.startsWith(QStringLiteral("../"))
+		|| normalized == QStringLiteral("..")
+	)
+		return {};
+
+	const QDir root(
+		QDir(QCoreApplication::applicationDirPath())
+			.filePath(QStringLiteral("config/mappings"))
+	);
+	const QFileInfo file(root.filePath(normalized + QStringLiteral("/MAPPING.JSON")));
+	if(!file.isFile())
+		return {};
+	const QString rootPath = QDir::cleanPath(root.absolutePath());
+	const QString filePath = QDir::cleanPath(file.absoluteFilePath());
+	if(
+		filePath.compare(rootPath, Qt::CaseInsensitive) == 0
+		|| !filePath.startsWith(
+			rootPath + QLatin1Char('/'),
+			Qt::CaseInsensitive
+		)
+	)
+		return {};
+	return file.absoluteFilePath();
 }
 
 QString DefPairingEditorServer::referenceForItem(
@@ -2370,6 +3752,19 @@ QJsonObject DefPairingEditorServer::buildData() const
 {
 	auto itemJson = [](const PairingItem & item)
 	{
+		QJsonArray thumbnails;
+		for(const QByteArray & thumbnail : item.thumbnailPngs)
+		{
+			if(thumbnail.isEmpty())
+			{
+				thumbnails.append(QJsonValue::Null);
+				continue;
+			}
+			thumbnails.append(
+				QStringLiteral("data:image/png;base64,")
+				+ QString::fromLatin1(thumbnail.toBase64())
+			);
+		}
 		return QJsonObject{
 			{"id", item.id},
 			{"name", item.fileName},
@@ -2389,6 +3784,7 @@ QJsonObject DefPairingEditorServer::buildData() const
 				}()
 			)},
 			{"frames", frameReferenceArray(item.frameReferences)},
+			{"thumbnails", thumbnails},
 			{"animation", item.animation}
 		};
 	};
@@ -2450,6 +3846,13 @@ QJsonObject DefPairingEditorServer::buildData() const
 	}
 
 	QSettings settings;
+	const QFileInfo mappingFile(mappingsPath());
+	const QString mappingName = activeMappingName.isEmpty()
+		&& !mappingFile.isFile()
+			? QString()
+			: activeMappingName.isEmpty()
+				? mappingFile.dir().dirName()
+				: activeMappingName;
 	return {
 		{"ok", true},
 		{"scanning", scanning},
@@ -2464,6 +3867,7 @@ QJsonObject DefPairingEditorServer::buildData() const
 		{"leftItems", leftArray},
 		{"rightItems", rightArray},
 		{"pairs", pairArray},
+		{"mappingName", mappingName},
 		{"pairingsPath", QDir::toNativeSeparators(mappingsPath())},
 		{"guiSelection", guiSelectionJson()}
 	};
@@ -3054,7 +4458,56 @@ bool DefPairingEditorServer::ensureItemFrames(
 	QVector<QImage> frames;
 	QVector<QPair<int, int>> frameReferences;
 	bool loaded = false;
-	if(item.resource)
+	const QFileInfo localFile(item.localPath);
+	const QString localSuffix = localFile.suffix().toLower();
+	const bool archiveSource =
+		localFile.isFile()
+		&& !item.sourceEntry.isEmpty()
+		&& (
+			localSuffix == QStringLiteral("lod")
+			|| localSuffix == QStringLiteral("pac")
+			|| localSuffix == QStringLiteral("zip")
+		);
+	if(archiveSource)
+	{
+		std::map<size_t, std::vector<QImage>> groups;
+		HighResModGenerator::ResourceInfo info;
+		loaded = HighResModGenerator::loadResourceFramesFromFile(
+			item.localPath,
+			ResourcePath(item.sourceEntry.toStdString()),
+			groups,
+			info
+		);
+		if(loaded)
+		{
+			loaded = framesFromGroups(
+				groups,
+				frames,
+				frameReferences,
+				error
+			);
+		}
+		if(loaded)
+		{
+			item.sourceSize = item.sourceSize.isValid()
+				? item.sourceSize
+				: info.dimensions;
+			item.sourceFrameCount = frames.size();
+			item.animation = info.animation;
+		}
+	}
+	else if(localFile.isFile())
+	{
+		loaded = loadLocalFrames(
+			item.localPath,
+			frames,
+			frameReferences,
+			error
+		);
+		if(loaded)
+			item.sourceFrameCount = frames.size();
+	}
+	else if(item.resource)
 	{
 		HighResModGenerator::ResourceInfo info;
 		loaded = HighResModGenerator::loadResourcePreview(
@@ -3087,17 +4540,6 @@ bool DefPairingEditorServer::ensureItemFrames(
 				}
 			}
 		}
-	}
-	else if(!item.localPath.isEmpty())
-	{
-		loaded = loadLocalFrames(
-			item.localPath,
-			frames,
-			frameReferences,
-			error
-		);
-		if(loaded)
-			item.sourceFrameCount = frames.size();
 	}
 	else
 	{

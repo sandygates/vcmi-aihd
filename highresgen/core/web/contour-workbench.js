@@ -1,0 +1,1659 @@
+(() => {
+  const MAPPING_BASE = "/mapping/def-pairing/";
+  const MAPPING_DATA_URL = `${MAPPING_BASE}api/data`;
+  const PERSISTED_MAPPING_URL = "api/mapping-list";
+
+  const sidebar = document.querySelector(".sidebar");
+  if (!sidebar) {
+    return;
+  }
+
+  document.title = "TwCrPort 轮廓编辑";
+  document.querySelector(".topbar")?.setAttribute("hidden", "");
+
+  elements.traceModeButton.textContent = "画线";
+  elements.traceModeButton.title = "点击边缘显示引导线，拖动时沿引导线画线";
+  elements.drawModeButton.hidden = true;
+  elements.dragModeButton.hidden = true;
+  elements.deleteNodeButton.hidden = true;
+  document.addEventListener("keydown", (event) => {
+    if (
+      !event.ctrlKey
+      && !event.metaKey
+      && ["d", "v"].includes(event.key.toLowerCase())
+    ) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+
+  const mappingPanel = sidebar.querySelector("mapping-panel");
+  if (!mappingPanel) {
+    return;
+  }
+
+  let mappingPairs = new Map();
+  let mappingLeftById = new Map();
+  let mappingRightById = new Map();
+  let activePairKey = "";
+  let loadGeneration = 0;
+  let aiStatusByKey = new Map();
+  let aiStatusesLoading = false;
+  let aiGenerateAllActive = false;
+  let aiGenerateAllTimer = null;
+  let aiGenerateAllStartedAt = 0;
+
+  function pairKey(pair) {
+    return `${pair.leftId}:${pair.leftFrameIndex}`;
+  }
+
+  function viewStateParameter(name) {
+    const hash = new URLSearchParams(location.hash.replace(/^#/, ""));
+    return hash.has(name)
+      ? hash.get(name)
+      : new URLSearchParams(location.search).get(name);
+  }
+
+  function updateViewState(values) {
+    const url = new URL(location.href);
+    const hash = new URLSearchParams(url.hash.replace(/^#/, ""));
+    for (const [key, value] of Object.entries(values)) {
+      if (value === null || value === undefined || value === "") {
+        hash.delete(key);
+      } else {
+        hash.set(key, String(value));
+      }
+    }
+    for (const key of ["pair", "frame"]) {
+      url.searchParams.delete(key);
+    }
+    if (hash.has("pair")) {
+      hash.delete("frame");
+    }
+    url.hash = hash.toString() ? `#${hash.toString()}` : "";
+    history.replaceState(null, "", url);
+  }
+
+  function requestedMappingName() {
+    return new URLSearchParams(location.search).get("mapping") || "";
+  }
+
+  function frameReference(item, frameIndex) {
+    const reference = item?.frames?.[frameIndex];
+    return {
+      group: Number(reference?.group ?? 0),
+      frame: Number(reference?.frame ?? frameIndex),
+    };
+  }
+
+  function normalizePersistedMappings(data) {
+    const leftItems = [];
+    const rightItems = [];
+    const pairs = [];
+
+    for (const [index, group] of (data.groups ?? []).entries()) {
+      const groupPairs = Array.isArray(group.pairs) ? group.pairs : [];
+      if (groupPairs.length === 0) {
+        continue;
+      }
+      const leftId = index;
+      const rightId = index;
+      const leftFrames = [];
+      const rightFrames = [];
+      for (const pair of groupPairs) {
+        leftFrames[Number(pair.targetFrame)] = {
+          group: Number(pair.targetGroup),
+          frame: Number(pair.targetFrame),
+        };
+        rightFrames[Number(pair.sourceFrame)] = {
+          group: Number(pair.sourceGroup),
+          frame: Number(pair.sourceFrame),
+        };
+        pairs.push({
+          leftId,
+          leftFrameIndex: Number(pair.targetFrame),
+          rightId,
+          rightFrameIndex: Number(pair.sourceFrame),
+          cutoutMode: pair.cutoutMode,
+        });
+      }
+      leftItems.push({
+        id: leftId,
+        name: `${group.targetName} · ${group.name}`,
+        mappingName: group.name,
+        sourceFrameCount: Math.max(
+          1,
+          ...groupPairs.map((pair) => Number(pair.targetFrame) + 1)
+        ),
+        frames: leftFrames,
+      });
+      rightItems.push({
+        id: rightId,
+        name: group.sourceName,
+        mappingName: group.name,
+        sourceFrameCount: Math.max(
+          1,
+          ...groupPairs.map((pair) => Number(pair.sourceFrame) + 1)
+        ),
+        frames: rightFrames,
+      });
+    }
+
+    return { leftItems, rightItems, pairs };
+  }
+
+  function mappingPairForCurrentFrame() {
+    const activePair = mappingPairs.get(activePairKey) || null;
+    if (activePair && Number(activePair.rightFrameIndex) === Number(frame)) {
+      return activePair;
+    }
+    const activeItem = activePair
+      ? mappingLeftById.get(Number(activePair.leftId))
+      : null;
+    const mappingName =
+      activeItem?.mappingName || requestedMappingName();
+    return Array.from(mappingPairs.values()).find((pair) => {
+      if (Number(pair.rightFrameIndex) !== Number(frame)) {
+        return false;
+      }
+      if (!mappingName) {
+        return true;
+      }
+      const left = mappingLeftById.get(Number(pair.leftId));
+      return String(left?.mappingName || "").toLocaleLowerCase()
+        === mappingName.toLocaleLowerCase();
+    }) ?? activePair;
+  }
+
+  function atlasThumb(kind, item, frameIndex) {
+    const image = kind === "source" ? sourceImage : lowImage;
+    if (!image) {
+      return null;
+    }
+    const tileWidth = kind === "source" ? WIDTH : LOW_WIDTH;
+    const tileHeight = kind === "source" ? HEIGHT : LOW_HEIGHT;
+    const columns = kind === "source" ? COLUMNS : LOW_COLUMNS;
+    const rows = kind === "source" ? ROWS : LOW_ROWS;
+    const reference = frameReference(item, frameIndex);
+    const column = reference.frame % columns;
+    const row = Math.floor(reference.frame / columns);
+    if (row < 0 || row >= rows) {
+      return null;
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = 29;
+    canvas.height = 32;
+    const context = canvas.getContext("2d");
+    context.imageSmoothingEnabled = false;
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(
+      image,
+      column * tileWidth,
+      row * tileHeight,
+      tileWidth,
+      tileHeight,
+      0,
+      0,
+      canvas.width,
+      canvas.height
+    );
+    return canvas;
+  }
+
+  function syncMappingPanel() {
+    const pair = mappingPairForCurrentFrame();
+    mappingPanel.setData({
+      items: Array.from(mappingLeftById.values()),
+      rightById: mappingRightById,
+      pairs: mappingPairs,
+      selectedId: pair ? Number(pair.leftId) : null,
+      selectedFrame: pair ? Number(pair.leftFrameIndex) : 0,
+      filter: "mapped",
+      search: "",
+      showFilters: false,
+      showSearch: true,
+      showActions: false,
+      expandSelectedOnly: false,
+      lowConfidence: 0,
+      showAiStatus: true,
+      aiStatusByKey,
+    });
+  }
+
+  async function selectPair(pair) {
+    if (!pair) {
+      return;
+    }
+    activePairKey = pairKey(pair);
+    updateViewState({
+      pair: activePairKey,
+      frame: Number(pair.rightFrameIndex),
+    });
+    if (Number(pair.rightFrameIndex) !== Number(frame)) {
+      await changeFrame(pair.rightFrameIndex);
+    }
+    syncMappingPanel();
+  }
+
+  mappingPanel.addEventListener("select", (event) => {
+    const leftId = Number(event.detail.id);
+    const pair = Array.from(mappingPairs.values()).find(
+      (candidate) => Number(candidate.leftId) === leftId
+    );
+    void selectPair(pair);
+  });
+  mappingPanel.addEventListener("select-frame", (event) => {
+    const leftId = Number(event.detail.leftId);
+    const frameIndex = Number(event.detail.frameIndex);
+    void selectPair(mappingPairs.get(`${leftId}:${frameIndex}`));
+  });
+
+  function createEmptyMapping(message) {
+    mappingPanel.setData({
+      items: [],
+      rightById: new Map(),
+      pairs: new Map(),
+      selectedId: null,
+      selectedFrame: 0,
+      filter: "mapped",
+      showFilters: false,
+      showSearch: false,
+      showActions: false,
+      expandSelectedOnly: false,
+      emptyText: message,
+    });
+  }
+
+  function applyMappingData(data) {
+    mappingLeftById = new Map(
+      (data.leftItems ?? []).map((item) => [Number(item.id), item])
+    );
+    mappingRightById = new Map(
+      (data.rightItems ?? []).map((item) => [Number(item.id), item])
+    );
+    mappingPairs = new Map();
+    for (const pair of data.pairs ?? []) {
+      mappingPairs.set(pairKey(pair), pair);
+    }
+    const requestedPair = viewStateParameter("pair");
+    if (requestedPair && mappingPairs.has(requestedPair)) {
+      activePairKey = requestedPair;
+    } else {
+      const requestedMapping = requestedMappingName();
+      const item = Array.from(mappingLeftById.values()).find(
+        (candidate) =>
+          String(candidate.mappingName || "").toLocaleLowerCase()
+          === requestedMapping.toLocaleLowerCase()
+      );
+      const pair = item
+        ? Array.from(mappingPairs.values()).find(
+          (candidate) => Number(candidate.leftId) === Number(item.id)
+        )
+        : null;
+      if (pair) {
+        activePairKey = pairKey(pair);
+      }
+    }
+    const pair = mappingPairs.get(activePairKey);
+    if (pair && Number(pair.rightFrameIndex) !== Number(frame)) {
+      void changeFrame(Number(pair.rightFrameIndex));
+    }
+    syncMappingPanel();
+    void refreshAllAiStatuses();
+  }
+
+  function pollingMappingData() {
+    const generation = ++loadGeneration;
+    const load = async () => {
+      try {
+        const response = await fetch(MAPPING_DATA_URL, { cache: "no-store" });
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        const data = await response.json();
+        if (generation !== loadGeneration) {
+          return;
+        }
+        if (data.scanning) {
+          setTimeout(load, 500);
+          return;
+        }
+        if (data.error) {
+          throw new Error(data.error);
+        }
+        let applied = {
+          leftItems: Array.isArray(data.leftItems) ? data.leftItems : [],
+          rightItems: Array.isArray(data.rightItems) ? data.rightItems : [],
+          pairs: Array.isArray(data.pairs) ? data.pairs : [],
+        };
+        if (applied.pairs.length === 0) {
+          const persistedResponse = await fetch(PERSISTED_MAPPING_URL, {
+            cache: "no-store",
+          });
+          if (persistedResponse.ok) {
+            applied = normalizePersistedMappings(
+              await persistedResponse.json()
+            );
+          }
+        }
+        applyMappingData(applied);
+      } catch (error) {
+        createEmptyMapping(`映射列表载入失败：${error.message}`);
+      }
+    };
+    void load();
+  }
+
+  const sourceImagePanel = document.createElement("div");
+  sourceImagePanel.className = "field ai-source-field";
+  sourceImagePanel.innerHTML = `
+    <span class="field-label">图像来源</span>
+    <div class="view-tabs ai-source-tabs" role="group" aria-label="图像来源">
+      <button id="sourceImageViewButton" type="button" class="is-active" aria-pressed="true">原始 source</button>
+      <button id="aiImageViewButton" type="button" aria-pressed="false">生成 AI 高清</button>
+    </div>
+    <div class="ai-source-actions">
+      <button id="generateAllAiButton" type="button">生成全部</button>
+    </div>
+    <div id="aiImageStatus" class="ai-source-status" role="status"></div>
+  `;
+  const viewTabs = document.querySelector(".display-panel .view-tabs");
+  viewTabs?.insertAdjacentElement("afterend", sourceImagePanel);
+  const sourceImageViewButton = sourceImagePanel.querySelector(
+    "#sourceImageViewButton"
+  );
+  const aiImageViewButton = sourceImagePanel.querySelector(
+    "#aiImageViewButton"
+  );
+  const generateAllAiButton = sourceImagePanel.querySelector(
+    "#generateAllAiButton"
+  );
+  const aiImageStatus = sourceImagePanel.querySelector("#aiImageStatus");
+  const canvasStage = document.querySelector("#canvasStage");
+  let aiPreviewImage = null;
+  let aiViewActive = false;
+  let aiJobId = "";
+  let aiPollTimer = null;
+  let aiContextKey = "";
+  let aiState = "missing";
+  let aiStatusMessage = "";
+
+  function aiStatusCount(state) {
+    let count = 0;
+    for (const value of aiStatusByKey.values()) {
+      if (value === state) {
+        ++count;
+      }
+    }
+    return count;
+  }
+
+  function setAiStatus(pair, state) {
+    if (!pair) {
+      return;
+    }
+    aiStatusByKey.set(pair, state);
+    mappingPanel.setData({
+      showAiStatus: true,
+      aiStatusByKey,
+    });
+    syncGenerateAllButton();
+  }
+
+  function syncGenerateAllButton() {
+    const total = mappingPairs.size;
+    const ready = aiStatusCount("ready");
+    const pending = aiStatusCount("queued") + aiStatusCount("running");
+    generateAllAiButton.disabled = total === 0 || aiGenerateAllActive;
+    generateAllAiButton.dataset.busy = String(aiGenerateAllActive);
+    if (aiGenerateAllActive) {
+      generateAllAiButton.textContent =
+        `生成中 ${ready}/${total}`
+        + (pending > 0 ? "..." : "");
+    } else {
+      generateAllAiButton.textContent = "生成全部";
+    }
+    generateAllAiButton.title = total === 0
+      ? "没有可生成的映射"
+      : `为 ${total} 个已映射帧生成 AI 高清`;
+  }
+
+  function currentAiPairKey() {
+    return activePairKey
+      || viewStateParameter("pair")
+      || "";
+  }
+
+  function highResApiUrl(kind, pair, frameValue) {
+    return `api/highres-${kind}/${encodeURIComponent(pair)}/${frameValue}`;
+  }
+
+  function syncAiControls() {
+    const busy = ["checking", "loading", "queued", "running"].includes(
+      aiState
+    );
+    sourceImageViewButton.classList.toggle("is-active", !aiViewActive);
+    sourceImageViewButton.setAttribute(
+      "aria-pressed",
+      String(!aiViewActive)
+    );
+    aiImageViewButton.classList.toggle("is-active", aiViewActive);
+    aiImageViewButton.setAttribute("aria-pressed", String(aiViewActive));
+    aiImageViewButton.dataset.busy = String(busy);
+    aiImageViewButton.disabled = busy;
+    aiImageViewButton.textContent = aiState === "ready"
+      ? "AI 高清"
+      : busy
+        ? "生成中..."
+        : aiState === "failed"
+          ? "重试 AI 高清"
+          : "生成 AI 高清";
+    aiImageStatus.textContent = aiStatusMessage;
+    aiImageStatus.dataset.state = aiState;
+    if (canvasStage) {
+      canvasStage.dataset.aiBusy = String(busy && aiViewActive);
+    }
+    syncGenerateAllButton();
+  }
+
+  function stopAiPolling() {
+    if (aiPollTimer !== null) {
+      clearTimeout(aiPollTimer);
+      aiPollTimer = null;
+    }
+  }
+
+  function stopGenerateAllPolling() {
+    if (aiGenerateAllTimer !== null) {
+      clearTimeout(aiGenerateAllTimer);
+      aiGenerateAllTimer = null;
+    }
+  }
+
+  function finishGenerateAll(success, message) {
+    aiGenerateAllActive = false;
+    stopGenerateAllPolling();
+    aiStatusMessage = message;
+    syncAiControls();
+    if (success && aiViewActive) {
+      void refreshAiStatus({ autoGenerate: false });
+    }
+  }
+
+  function scheduleGenerateAllPolling() {
+    stopGenerateAllPolling();
+    if (!aiGenerateAllActive) {
+      return;
+    }
+    aiGenerateAllTimer = setTimeout(() => {
+      void refreshAllAiStatuses();
+    }, 700);
+  }
+
+  async function refreshAllAiStatuses() {
+    if (aiStatusesLoading || mappingPairs.size === 0) {
+      return;
+    }
+    aiStatusesLoading = true;
+    try {
+      const response = await fetch("api/highres-statuses", {
+        cache: "no-store",
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || `HTTP ${response.status}`);
+      }
+      const statuses = new Map();
+      for (const key of mappingPairs.keys()) {
+        statuses.set(key, data.statuses?.[key] || "missing");
+      }
+      aiStatusByKey = statuses;
+      mappingPanel.setData({
+        showAiStatus: true,
+        aiStatusByKey,
+      });
+      syncGenerateAllButton();
+
+      if (aiGenerateAllActive) {
+        const total = mappingPairs.size;
+        const ready = aiStatusCount("ready");
+        const failed = aiStatusCount("failed");
+        if (ready === total) {
+          finishGenerateAll(true, `全部生成完成：${ready}/${total}`);
+        } else if (failed > 0 && ready + failed === total) {
+          finishGenerateAll(
+            false,
+            `全部生成未完成：${ready}/${total}，失败 ${failed}`
+          );
+        } else {
+          aiStatusMessage = `正在生成全部 AI 高清：${ready}/${total}`;
+          syncAiControls();
+          scheduleGenerateAllPolling();
+        }
+      }
+    } catch (error) {
+      if (aiGenerateAllActive) {
+        if (Date.now() - aiGenerateAllStartedAt > 10 * 60 * 1000) {
+          finishGenerateAll(
+            false,
+            `全部生成状态查询失败：${error.message}`
+          );
+        } else {
+          scheduleGenerateAllPolling();
+        }
+      }
+    } finally {
+      aiStatusesLoading = false;
+    }
+  }
+
+  async function startGenerateAll() {
+    if (aiGenerateAllActive || mappingPairs.size === 0) {
+      return;
+    }
+    aiGenerateAllActive = true;
+    aiGenerateAllStartedAt = Date.now();
+    for (const [key, state] of aiStatusByKey) {
+      if (state !== "ready") {
+        aiStatusByKey.set(key, "queued");
+      }
+    }
+    mappingPanel.setData({
+      showAiStatus: true,
+      aiStatusByKey,
+    });
+    aiStatusMessage = "正在提交全部 AI 高清任务...";
+    syncAiControls();
+    try {
+      const response = await fetch("api/highres-generate-all", {
+        method: "POST",
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || `HTTP ${response.status}`);
+      }
+      const total = Number(data.total ?? mappingPairs.size);
+      const ready = Number(data.ready ?? 0);
+      const submitted = Number(data.submitted ?? 0);
+      const failed = Number(data.failed ?? 0);
+      if (ready === total && submitted === 0) {
+        finishGenerateAll(true, `AI 高清已全部就绪：${ready}/${total}`);
+      } else if (failed > 0 && ready + failed === total && submitted === 0) {
+        finishGenerateAll(
+          false,
+          `全部生成未完成：${ready}/${total}，失败 ${failed}`
+        );
+      } else {
+        aiStatusMessage = `已提交 ${submitted} 个 AI 高清任务...`;
+        syncAiControls();
+        scheduleGenerateAllPolling();
+      }
+    } catch (error) {
+      finishGenerateAll(false, `全部生成任务提交失败：${error.message}`);
+    }
+  }
+
+  function loadAiPreview(pair, frameValue) {
+    aiState = "loading";
+    aiStatusMessage = "正在载入 AI 高清...";
+    syncAiControls();
+    const image = new Image();
+    image.addEventListener("load", () => {
+      if (`${currentAiPairKey()}:${frame}` !== `${pair}:${frameValue}`) {
+        return;
+      }
+      aiPreviewImage = image;
+      aiState = "ready";
+      aiStatusMessage = "AI 高清缓存已就绪";
+      setAiStatus(pair, "ready");
+      syncAiControls();
+      if (aiViewActive) {
+        render();
+      }
+    }, { once: true });
+    image.addEventListener("error", () => {
+      aiState = "failed";
+      aiStatusMessage = "AI 高清图片读取失败";
+      setAiStatus(pair, "failed");
+      syncAiControls();
+      render();
+    }, { once: true });
+    image.src = `${highResApiUrl("image", pair, frameValue)}?t=${Date.now()}`;
+  }
+
+  async function refreshAiStatus({ autoGenerate = false } = {}) {
+    const pair = currentAiPairKey();
+    if (!pair) {
+      aiState = aiViewActive ? "failed" : "missing";
+      aiStatusMessage = "尚未找到映射";
+      syncAiControls();
+      return;
+    }
+    const statusContextKey = `${pair}:${frame}`;
+    try {
+      const response = await fetch(
+        highResApiUrl("status", pair, frame),
+        { cache: "no-store" }
+      );
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || `HTTP ${response.status}`);
+      }
+      if (statusContextKey !== aiContextKey) {
+        return;
+      }
+      if (data.state === "ready") {
+        loadAiPreview(pair, frame);
+      } else if (["queued", "running"].includes(data.state)) {
+        aiState = data.state;
+        aiStatusMessage = data.state === "running"
+          ? "core 正在生成 AI 高清..."
+          : "AI 高清任务已排队...";
+        setAiStatus(pair, data.state);
+        syncAiControls();
+      } else if (autoGenerate && aiViewActive) {
+        await startAiGeneration({ automatic: true });
+      } else {
+        aiState = "missing";
+        aiStatusMessage = "当前显示原始 source";
+        setAiStatus(pair, "missing");
+        syncAiControls();
+      }
+    } catch (error) {
+      aiState = "failed";
+      aiStatusMessage = `AI 高清状态读取失败：${error.message}`;
+      setAiStatus(pair, "failed");
+      syncAiControls();
+    }
+  }
+
+  async function pollAiJob() {
+    if (!aiJobId) {
+      return;
+    }
+    const jobId = aiJobId;
+    const jobContextKey = aiContextKey;
+    try {
+      const response = await fetch(
+        `api/highres-jobs/${encodeURIComponent(jobId)}`,
+        { cache: "no-store" }
+      );
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || `HTTP ${response.status}`);
+      }
+      if (jobContextKey !== aiContextKey || aiJobId !== jobId) {
+        return;
+      }
+      if (data.state === "ready") {
+        aiJobId = "";
+        aiState = "loading";
+        aiStatusMessage = "AI 高清生成完成，正在载入...";
+        syncAiControls();
+        await refreshAiStatus({ autoGenerate: false });
+        return;
+      }
+      if (data.state === "failed") {
+        aiJobId = "";
+        aiState = "failed";
+        aiStatusMessage = data.error || "AI 高清生成失败";
+        setAiStatus(
+          jobContextKey.slice(0, jobContextKey.lastIndexOf(":")),
+          "failed"
+        );
+        syncAiControls();
+        return;
+      }
+      aiState = data.state;
+      aiStatusMessage = data.state === "running"
+        ? "core 正在生成 AI 高清..."
+        : "等待 core 生成任务...";
+      setAiStatus(
+        jobContextKey.slice(0, jobContextKey.lastIndexOf(":")),
+        data.state
+      );
+      syncAiControls();
+      aiPollTimer = setTimeout(() => void pollAiJob(), 500);
+    } catch (error) {
+      if (aiJobId !== jobId) {
+        return;
+      }
+      aiState = "failed";
+      aiStatusMessage = `AI 高清任务查询失败：${error.message}`;
+      syncAiControls();
+    }
+  }
+
+  async function startAiGeneration({ automatic = false } = {}) {
+    const pair = currentAiPairKey();
+    if (!pair) {
+      aiStatusMessage = "尚未找到映射";
+      syncAiControls();
+      return;
+    }
+    stopAiPolling();
+    const generationContextKey = `${pair}:${frame}`;
+    aiJobId = "";
+    aiViewActive = true;
+    aiState = "checking";
+    aiStatusMessage = automatic
+      ? "未找到 AI 缓存，正在自动生成..."
+      : "正在提交 AI 高清任务...";
+    setAiStatus(pair, "queued");
+    syncAiControls();
+    render();
+    try {
+      const response = await fetch(
+        highResApiUrl("generate", pair, frame),
+        { method: "POST" }
+      );
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || `HTTP ${response.status}`);
+      }
+      if (generationContextKey !== aiContextKey) {
+        return;
+      }
+      aiJobId = data.jobId || "";
+      aiState = data.state || "queued";
+      setAiStatus(pair, aiState);
+      aiStatusMessage = aiState === "ready"
+        ? "AI 高清缓存已就绪，正在载入..."
+        : automatic
+          ? "未找到缓存，core 正在自动生成 AI 高清..."
+          : "core 已开始生成 AI 高清...";
+      syncAiControls();
+      if (aiState === "ready") {
+        await refreshAiStatus({ autoGenerate: false });
+      } else {
+        void pollAiJob();
+      }
+    } catch (error) {
+      aiState = "failed";
+      aiStatusMessage = `AI 高清生成失败：${error.message}`;
+      setAiStatus(pair, "failed");
+      syncAiControls();
+    }
+  }
+
+  function syncAiContext() {
+    const pair = currentAiPairKey();
+    const key = `${pair}:${frame}`;
+    if (key === aiContextKey) {
+      return;
+    }
+    aiContextKey = key;
+    stopAiPolling();
+    aiJobId = "";
+    aiPreviewImage = null;
+    aiState = aiViewActive ? "checking" : "missing";
+    aiStatusMessage = aiViewActive
+      ? "正在检查 AI 高清缓存..."
+      : "当前显示原始 source";
+    syncAiControls();
+    render();
+    void refreshAiStatus({ autoGenerate: aiViewActive });
+  }
+
+  sourceImageViewButton.addEventListener("click", () => {
+    aiViewActive = false;
+    syncAiControls();
+    render();
+  });
+  aiImageViewButton.addEventListener("click", () => {
+    if (aiState === "ready" && aiPreviewImage) {
+      aiViewActive = true;
+      syncAiControls();
+      render();
+      return;
+    }
+    if (["checking", "loading", "queued", "running"].includes(aiState)) {
+      return;
+    }
+    aiViewActive = true;
+    syncAiControls();
+    render();
+    void startAiGeneration({ automatic: aiState !== "failed" });
+  });
+  generateAllAiButton.addEventListener("click", () => {
+    void startGenerateAll();
+  });
+  const originalRenderImage = renderImage;
+  renderImage = function renderImageWithAiPreview() {
+    originalRenderImage();
+    if (aiViewActive && aiPreviewImage && imageView !== "mask") {
+      imageContext.clearRect(0, 0, WIDTH, HEIGHT);
+      imageContext.imageSmoothingEnabled = false;
+      imageContext.drawImage(aiPreviewImage, 0, 0, WIDTH, HEIGHT);
+      if (imageView === "cutout") {
+        const output = imageContext.getImageData(0, 0, WIDTH, HEIGHT);
+        for (let index = 0; index < contourMask.length; index += 1) {
+          const alpha = index * 4 + 3;
+          output.data[alpha] = Math.round(
+            output.data[alpha] * contourMask[index] / 255
+          );
+        }
+        imageContext.putImageData(output, 0, 0);
+      }
+    }
+  };
+  syncAiControls();
+  const originalSyncMappingPanel = syncMappingPanel;
+  syncMappingPanel = function syncMappingPanelWithAiSource() {
+    originalSyncMappingPanel();
+    syncAiContext();
+  };
+
+  const legacyLoadManualContour = loadManualContour;
+  const legacyLoadFrame = loadFrame;
+  loadFrame = async function loadFrameWithoutStaleAiPreview(frameValue) {
+    aiPreviewImage = null;
+    return legacyLoadFrame(frameValue);
+  };
+
+  function quantizedContour(input) {
+    const normalized = [];
+    for (const candidate of simplifyPoints(input, 0.9)) {
+      const point = {
+        x: Math.round(clampToEditArea(candidate.x, WIDTH)),
+        y: Math.round(clampToEditArea(candidate.y, HEIGHT)),
+      };
+      const previous = normalized[normalized.length - 1];
+      if (previous && previous.x === point.x && previous.y === point.y) {
+        continue;
+      }
+      normalized.push(point);
+    }
+    if (
+      normalized.length > 1
+      && normalized[0].x === normalized.at(-1).x
+      && normalized[0].y === normalized.at(-1).y
+    ) {
+      normalized.pop();
+    }
+    if (normalized.length < 3) {
+      return [];
+    }
+    let twiceArea = 0;
+    for (let index = 0; index < normalized.length; ++index) {
+      const current = normalized[index];
+      const next = normalized[(index + 1) % normalized.length];
+      twiceArea += current.x * next.y - next.x * current.y;
+    }
+    return twiceArea === 0 ? [] : normalized;
+  }
+
+  function currentClosedContourState() {
+    if (traceSegments.length > 0) {
+      const components = buildTraceGraphComponents();
+      const openComponents = components.filter((component) => !component.closed);
+      if (components.length === 0 || openComponents.length > 0) {
+        return {
+          complete: false,
+          paths: [],
+          reason: openComponents.length > 0
+            ? `${openComponents.length} 处轮廓尚未闭合`
+            : "没有可保存的轮廓",
+        };
+      }
+      const paths = components.map((component) =>
+        quantizedContour(component.points)
+      );
+      if (paths.some((path) => path.length === 0)) {
+        return {
+          complete: false,
+          paths: [],
+          reason: "闭合轮廓不足 3 个有效整数节点",
+        };
+      }
+      return { complete: true, paths, reason: "" };
+    }
+
+    const path = quantizedContour(points);
+    return path.length > 0
+      ? { complete: true, paths: [path], reason: "" }
+      : {
+          complete: false,
+          paths: [],
+          reason: "没有可保存的闭合轮廓",
+        };
+  }
+
+  function roundedSvgValue(value, precision) {
+    const scale = 10 ** precision;
+    const rounded = Math.round(value * scale) / scale;
+    return Object.is(rounded, -0) ? 0 : rounded;
+  }
+
+  function compactSvgPathData(
+    pathPoints,
+    {
+      closed = false,
+      precision = 2,
+    } = {}
+  ) {
+    if (pathPoints.length === 0) {
+      return "";
+    }
+    const first = {
+      x: roundedSvgValue(pathPoints[0].x, precision),
+      y: roundedSvgValue(pathPoints[0].y, precision),
+    };
+    const commands = [`M${first.x} ${first.y}`];
+    let activeCommand = "";
+    let activeValues = [];
+    let previous = first;
+    const flush = () => {
+      if (activeCommand) {
+        commands.push(`${activeCommand}${activeValues.join(" ")}`);
+        activeCommand = "";
+        activeValues = [];
+      }
+    };
+    const append = (command, values) => {
+      if (activeCommand && activeCommand !== command) {
+        flush();
+      }
+      activeCommand = command;
+      activeValues.push(...values.map(String));
+    };
+    for (const sourcePoint of pathPoints.slice(1)) {
+      const point = {
+        x: roundedSvgValue(sourcePoint.x, precision),
+        y: roundedSvgValue(sourcePoint.y, precision),
+      };
+      const dx = roundedSvgValue(point.x - previous.x, precision);
+      const dy = roundedSvgValue(point.y - previous.y, precision);
+      if (dx === 0) {
+        append("v", [dy]);
+      } else if (dy === 0) {
+        append("h", [dx]);
+      } else {
+        append("l", [dx, dy]);
+      }
+      previous = point;
+    }
+    flush();
+    if (closed) {
+      commands.push("z");
+    }
+    return commands.join("");
+  }
+
+  function svgContourText(paths) {
+    const pathElements = paths.map((path) =>
+      `  <path d="${compactSvgPathData(path, {
+        closed: true,
+        precision: 0,
+      })}"/>`
+    ).join("\n");
+    return [
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 234 258">',
+      pathElements,
+      "</svg>",
+      "",
+    ].join("\n");
+  }
+
+  function parseSvgPathData(data) {
+    const tokens = data.match(
+      /[MmLlHhVvZz]|-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi
+    ) ?? [];
+    const points = [];
+    let index = 0;
+    let closed = false;
+    let current = { x: 0, y: 0 };
+    let start = { x: 0, y: 0 };
+    const readNumber = () => {
+      if (index >= tokens.length || /^[a-z]$/i.test(tokens[index])) {
+        throw new Error("SVG 轮廓坐标不完整。");
+      }
+      const value = Number(tokens[index++]);
+      if (!Number.isFinite(value)) {
+        throw new Error("SVG 轮廓坐标无效。");
+      }
+      return value;
+    };
+    const addPoint = (x, y) => {
+      current = {
+        x: Math.round(clampToEditArea(x, WIDTH)),
+        y: Math.round(clampToEditArea(y, HEIGHT)),
+      };
+      points.push({ ...current });
+    };
+    const hasNumber = () =>
+      index < tokens.length && !/^[a-z]$/i.test(tokens[index]);
+
+    while (index < tokens.length) {
+      if (!/^[a-z]$/i.test(tokens[index])) {
+        throw new Error("SVG 轮廓命令顺序无效。");
+      }
+      const command = tokens[index++];
+      const relative = command === command.toLowerCase();
+      if (command.toLowerCase() === "m") {
+        if (points.length > 0) {
+          throw new Error("每个 SVG path 只能包含一条轮廓。");
+        }
+        const x = readNumber() + (relative ? current.x : 0);
+        const y = readNumber() + (relative ? current.y : 0);
+        addPoint(x, y);
+        start = { ...current };
+        while (hasNumber()) {
+          addPoint(
+            readNumber() + (relative ? current.x : 0),
+            readNumber() + (relative ? current.y : 0)
+          );
+        }
+      } else if (command.toLowerCase() === "l") {
+        if (points.length === 0) {
+          throw new Error("SVG 轮廓必须以 M 开始。");
+        }
+        while (hasNumber()) {
+          const x = readNumber() + (relative ? current.x : 0);
+          const y = readNumber() + (relative ? current.y : 0);
+          addPoint(x, y);
+        }
+      } else if (command.toLowerCase() === "h") {
+        if (points.length === 0) {
+          throw new Error("SVG 轮廓必须以 M 开始。");
+        }
+        while (hasNumber()) {
+          const x = readNumber() + (relative ? current.x : 0);
+          addPoint(x, current.y);
+        }
+      } else if (command.toLowerCase() === "v") {
+        if (points.length === 0) {
+          throw new Error("SVG 轮廓必须以 M 开始。");
+        }
+        while (hasNumber()) {
+          const y = readNumber() + (relative ? current.y : 0);
+          addPoint(current.x, y);
+        }
+      } else if (command.toLowerCase() === "z") {
+        closed = true;
+        if (index !== tokens.length) {
+          throw new Error("SVG 轮廓在 Z 后仍包含数据。");
+        }
+        break;
+      } else {
+        throw new Error(`不支持的 SVG 轮廓命令：${command}`);
+      }
+    }
+
+    if (!closed) {
+      throw new Error("SVG 轮廓必须是完整闭合曲线。");
+    }
+    if (
+      points.length > 1
+      && points[0].x === points.at(-1).x
+      && points[0].y === points.at(-1).y
+    ) {
+      points.pop();
+    }
+    if (points.length < 3) {
+      throw new Error("SVG 轮廓至少需要 3 个节点。");
+    }
+    return points;
+  }
+
+  function parseSvgContour(text) {
+    const document = new DOMParser().parseFromString(text, "image/svg+xml");
+    if (document.querySelector("parsererror")) {
+      throw new Error("SVG 轮廓文件格式无效。");
+    }
+    const root = document.documentElement;
+    if (!root || root.localName !== "svg") {
+      throw new Error("轮廓文件不是 SVG。");
+    }
+    const paths = Array.from(document.querySelectorAll("path"))
+      .map((path) => parseSvgPathData(path.getAttribute("d") ?? ""));
+    if (paths.length === 0) {
+      throw new Error("SVG 中没有完整闭合轮廓。");
+    }
+    return paths;
+  }
+
+  function applySvgContours(paths) {
+    traceSegments = paths.map((path) =>
+      path.map((point) => ({ x: point.x, y: point.y }))
+    );
+    traceLinks = traceSegments.map((segment, index) => ({
+      kind: "direct",
+      projected: false,
+      source: {
+        segmentIndex: index,
+        endIndex: segment.length - 1,
+      },
+      target: {
+        segmentIndex: index,
+        endIndex: 0,
+      },
+      points: [
+        { ...segment.at(-1) },
+        { ...segment[0] },
+      ],
+    }));
+    traceSegmentCount = traceSegments.length;
+    tracePath = buildTraceDrawingPoints();
+    points = tracePath.length >= 3
+      ? simplifyPoints(tracePath, 0.9).map((point) => ({
+          x: Math.round(point.x),
+          y: Math.round(point.y),
+        }))
+      : [];
+    sourcePoints = [];
+    snappedPoints = [];
+    selectedIndex = -1;
+    linkCycle = null;
+  }
+
+  loadManualContour = async function loadManualContourSvg(frameValue) {
+    const pairKey = await resolvePairKey();
+    const response = await fetch(
+      `${mappingPairUrl("contour", pairKey, frameValue)}?t=${Date.now()}`,
+      { cache: "no-store" }
+    );
+    if (!response.ok) {
+      return false;
+    }
+    const text = await response.text();
+    if (!text.trim()) {
+      return false;
+    }
+    if (text.trimStart().startsWith("<")) {
+      applySvgContours(parseSvgContour(text));
+      return true;
+    }
+    return legacyLoadManualContour(frameValue);
+  };
+
+  saveAll = async function saveSvgContour(silent = false) {
+    const contourState = currentClosedContourState();
+    if (!contourState.complete && points.length < 3) {
+      setStatus("至少需要绘制一条完整轮廓。", "error");
+      return;
+    }
+    if (saving) {
+      pendingSave = true;
+      return;
+    }
+
+    saving = true;
+    pendingSave = false;
+    const displayFrame = frame;
+    const saveFrame = maskFrameFor(displayFrame);
+    const saveRevision = editRevision;
+    updateMaskFromContour();
+    try {
+      const maskPixels = maskContext.createImageData(WIDTH, HEIGHT);
+      for (let index = 0; index < contourMask.length; ++index) {
+        const target = index * 4;
+        maskPixels.data[target] = contourMask[index];
+        maskPixels.data[target + 1] = contourMask[index];
+        maskPixels.data[target + 2] = contourMask[index];
+        maskPixels.data[target + 3] = 255;
+      }
+      maskContext.putImageData(maskPixels, 0, 0);
+      const pairKey = await resolvePairKey();
+      const response = await fetch(
+        mappingPairUrl("save", pairKey, saveFrame),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            maskPngBase64: maskCanvas.toDataURL("image/png"),
+            contourComplete: contourState.complete,
+            contourSvg: contourState.complete
+              ? svgContourText(contourState.paths)
+              : "",
+          }),
+        }
+      );
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(result.error || `HTTP ${response.status}`);
+      }
+      if (displayFrame === frame && saveRevision === editRevision) {
+        savedRevision = saveRevision;
+        savedStateSignature = contourStateSignature();
+        dirty = false;
+        undoStack = [];
+        redoStack = [];
+        updateHistoryButtons();
+      }
+      updateSaveButton();
+      const summary = result.contourFormat === "SVG"
+        ? "完整闭合轮廓已保存为 SVG，并更新 PNG mask。"
+        : `轮廓未完整闭合，已保存 PNG mask${contourState.reason
+          ? `（${contourState.reason}）`
+          : ""}。`;
+      setStatus(
+        silent
+          ? `第 ${displayFrame} 帧：${summary}`
+          : `已保存第 ${displayFrame} 帧：${summary}`,
+        "saved"
+      );
+    } catch (error) {
+      pendingSave = false;
+      setStatus(`保存失败：${error.message}`, "error");
+    } finally {
+      saving = false;
+      pendingSave = false;
+    }
+  };
+
+  const svgNamespace = "http://www.w3.org/2000/svg";
+  const contourSvg = document.createElementNS(svgNamespace, "svg");
+  contourSvg.id = "contourSvgOverlay";
+  contourSvg.classList.add("contour-svg-overlay");
+  contourSvg.setAttribute(
+    "viewBox",
+    `-${OUTLINE_RING} -${OUTLINE_RING} ${OVERLAY_WIDTH} ${OVERLAY_HEIGHT}`
+  );
+  contourSvg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+  contourSvg.setAttribute("aria-hidden", "true");
+  elements.stage.append(contourSvg);
+  let contourSvgSignature = "";
+
+  function svgCoordinate(point) {
+    return {
+      x: roundedSvgValue(point.x, 2),
+      y: roundedSvgValue(point.y, 2),
+    };
+  }
+
+  function appendSvgPath(
+    group,
+    pathPoints,
+    {
+      closed = false,
+      color,
+      haloColor,
+      dashed = false,
+      className = "",
+    }
+  ) {
+    if (pathPoints.length < 2) {
+      return;
+    }
+    const data = compactSvgPathData(pathPoints, { closed });
+    const line = document.createElementNS(svgNamespace, "path");
+    line.setAttribute("d", data);
+    line.setAttribute("fill", "none");
+    line.setAttribute("stroke", color);
+    line.setAttribute("stroke-width", "1.5");
+    line.setAttribute("stroke-linecap", "round");
+    line.setAttribute("stroke-linejoin", "round");
+    if (dashed) {
+      line.setAttribute("stroke-dasharray", "4 3");
+    }
+    if (className) {
+      line.classList.add(...className.split(/\s+/).filter(Boolean));
+    }
+    line.style.filter = `drop-shadow(0 0 0.9px ${haloColor})`;
+    group.append(line);
+  }
+
+  function appendSvgPoint(group, point, {
+    radius,
+    fill,
+    stroke,
+    className = "",
+  }) {
+    const coordinate = svgCoordinate(point);
+    const circle = document.createElementNS(svgNamespace, "circle");
+    circle.setAttribute("cx", String(coordinate.x));
+    circle.setAttribute("cy", String(coordinate.y));
+    circle.setAttribute("r", String(radius));
+    circle.setAttribute("fill", fill);
+    circle.setAttribute("stroke", stroke);
+    circle.setAttribute("stroke-width", "0.8");
+    if (className) {
+      circle.classList.add(...className.split(/\s+/).filter(Boolean));
+    }
+    group.append(circle);
+  }
+
+  function stableSvgSignature(closedEdges) {
+    if (isTraceDisplayMode()) {
+      return JSON.stringify({
+        mode,
+        frame,
+        traceSegments,
+        traceLinks,
+        closedSegments: [...closedEdges.segmentIndices],
+        closedLinks: [...closedEdges.linkIndices],
+      });
+    }
+    return JSON.stringify({
+      mode,
+      points,
+      selectedIndex,
+      snappedPoints,
+    });
+  }
+
+  function updateContourSvg(closedEdges) {
+    const signature = stableSvgSignature(closedEdges);
+    if (signature === contourSvgSignature) {
+      return;
+    }
+    contourSvgSignature = signature;
+    contourSvg.replaceChildren();
+
+    const lines = document.createElementNS(svgNamespace, "g");
+    lines.classList.add("contour-svg-lines");
+    const nodes = document.createElementNS(svgNamespace, "g");
+    nodes.classList.add("contour-svg-nodes");
+    contourSvg.append(lines, nodes);
+
+    if (isTraceDisplayMode()) {
+      for (const component of buildTraceGraphComponents()) {
+        if (!component.closed) {
+          continue;
+        }
+        const componentPoints = component.points.map((point) => ({ ...point }));
+        const first = componentPoints[0];
+        const last = componentPoints.at(-1);
+        if (first && last && first.x === last.x && first.y === last.y) {
+          componentPoints.pop();
+        }
+        appendSvgPath(lines, componentPoints, {
+          closed: true,
+          color: closedContourColor,
+          haloColor: "#123b43",
+          className: "contour-segment contour-component is-closed",
+        });
+      }
+      for (const [linkIndex, link] of traceLinks.entries()) {
+        if (closedEdges.linkIndices.has(linkIndex)) {
+          continue;
+        }
+        const direct = link.kind !== "guided";
+        appendSvgPath(lines, link.points, {
+          color: direct ? contourColors.open : contourColors.guide,
+          haloColor: direct ? "#f3f5f7" : "#123b43",
+          dashed: !link.kind.startsWith("guided") && !link.projected,
+          className: "contour-link is-open",
+        });
+      }
+      for (const [segmentIndex, segment] of traceSegments.entries()) {
+        if (closedEdges.segmentIndices.has(segmentIndex)) {
+          continue;
+        }
+        appendSvgPath(lines, segment, {
+          color: contourColors.open,
+          haloColor: "#123b43",
+          className: "contour-segment is-open",
+        });
+      }
+      for (const endpoint of traceEndpoints()) {
+        const connected = endpointIsConnected(endpoint);
+        appendSvgPoint(nodes, endpoint.point, {
+          radius: 2.4,
+          fill: connected
+            ? contourColors.connected
+            : contourColors.unconnected,
+          stroke: connected ? "#f3f5f7" : "#123b43",
+          className: `contour-endpoint ${connected ? "is-connected" : "is-pending"}`,
+        });
+      }
+      return;
+    }
+
+    if (snappedPoints.length >= 3) {
+      appendSvgPath(lines, snappedPoints, {
+        closed: true,
+        color: "#1f9b70",
+        haloColor: "#123b43",
+        className: "contour-primary is-snapped",
+      });
+    } else if (points.length >= 3) {
+      appendSvgPath(lines, points, {
+        closed: true,
+        color: "#f0b429",
+        haloColor: "#123b43",
+        className: "contour-primary is-points",
+      });
+    }
+    for (const [index, point] of points.entries()) {
+      const selected = index === selectedIndex;
+      appendSvgPoint(nodes, point, {
+        radius: selected ? 3 : 2,
+        fill: selected ? "#e0503a" : "#f0b429",
+        stroke: "#20272a",
+        className: `contour-node ${selected ? "is-selected" : ""}`,
+      });
+    }
+  }
+
+  function renderTransientOverlay() {
+    overlayContext.clearRect(0, 0, OVERLAY_WIDTH, OVERLAY_HEIGHT);
+    overlayContext.save();
+    overlayContext.translate(OUTLINE_RING, OUTLINE_RING);
+    if (!isTraceDisplayMode() && sourcePoints.length >= 3) {
+      overlayContext.beginPath();
+      overlayContext.moveTo(sourcePoints[0].x, sourcePoints[0].y);
+      for (let index = 1; index < sourcePoints.length; index += 1) {
+        overlayContext.lineTo(sourcePoints[index].x, sourcePoints[index].y);
+      }
+      overlayContext.closePath();
+      overlayContext.setLineDash([4, 3]);
+      overlayContext.lineWidth = 1;
+      overlayContext.strokeStyle = "#316fbc";
+      overlayContext.stroke();
+      overlayContext.setLineDash([]);
+    }
+    const boundarySegments = isTraceDisplayMode()
+      ? []
+      : dragPreview
+        ? dragPreview.boundarySegments
+        : recentBoundarySegments;
+    if (boundarySegments.length > 0) {
+      overlayContext.save();
+      overlayContext.lineCap = "round";
+      overlayContext.lineJoin = "round";
+      for (const segment of boundarySegments) {
+        if (segment.length < 2) {
+          continue;
+        }
+        overlayContext.beginPath();
+        overlayContext.moveTo(segment[0].x, segment[0].y);
+        for (let index = 1; index < segment.length; index += 1) {
+          overlayContext.lineTo(segment[index].x, segment[index].y);
+        }
+        overlayContext.lineWidth = 3;
+        overlayContext.strokeStyle = "#123b43";
+        overlayContext.stroke();
+        overlayContext.lineWidth = 1.5;
+        overlayContext.strokeStyle = contourColors.guide;
+        overlayContext.stroke();
+      }
+      overlayContext.restore();
+    }
+    if (isTraceDisplayMode() && activeTraceStroke) {
+      const strokePoints = activeTraceStroke.points;
+      const referencePoints = activeTraceStroke.referencePoints;
+      const autoPreview = Boolean(activeTraceStroke.autoPreview);
+      if (referencePoints.length >= 2) {
+        overlayContext.beginPath();
+        overlayContext.moveTo(referencePoints[0].x, referencePoints[0].y);
+        for (let index = 1; index < referencePoints.length; index += 1) {
+          overlayContext.lineTo(referencePoints[index].x, referencePoints[index].y);
+        }
+        overlayContext.lineWidth = 3.5;
+        overlayContext.strokeStyle = "#123b43";
+        overlayContext.stroke();
+        overlayContext.setLineDash(autoPreview ? [] : [4, 3]);
+        overlayContext.lineWidth = autoPreview ? 2.4 : 2;
+        overlayContext.strokeStyle = contourColors.guide;
+        overlayContext.stroke();
+        overlayContext.setLineDash([]);
+      }
+      if (!autoPreview && strokePoints.length >= 2) {
+        for (let index = 1; index < strokePoints.length; index += 1) {
+          const previous = strokePoints[index - 1];
+          const current = strokePoints[index];
+          overlayContext.beginPath();
+          overlayContext.moveTo(previous.x, previous.y);
+          overlayContext.lineTo(current.x, current.y);
+          overlayContext.lineWidth = 3;
+          overlayContext.strokeStyle = "#123b43";
+          overlayContext.stroke();
+          overlayContext.lineWidth = 1.5;
+          overlayContext.strokeStyle = contourColors.open;
+          overlayContext.stroke();
+        }
+      }
+    }
+    if (isTraceDisplayMode() && eraserStroke) {
+      const last = eraserStroke.lastPoint;
+      overlayContext.beginPath();
+      overlayContext.arc(last.x, last.y, eraserRadius, 0, Math.PI * 2);
+      overlayContext.lineWidth = 1.5;
+      overlayContext.strokeStyle = "#d94d3f";
+      overlayContext.setLineDash([3, 2]);
+      overlayContext.stroke();
+      overlayContext.setLineDash([]);
+    }
+    overlayContext.restore();
+  }
+
+  renderOverlay = function renderSvgOverlay() {
+    const closedEdges = isTraceDisplayMode()
+      ? closedTraceEdgeSets()
+      : { segmentIndices: new Set(), linkIndices: new Set() };
+    updateContourSvg(closedEdges);
+    renderTransientOverlay();
+  };
+
+  const canvasViewport = elements.viewport.querySelector(".canvas-viewport");
+  if (!canvasViewport) {
+    return;
+  }
+
+  const previewBoxes = () => [
+    canvasViewport,
+    ...document.querySelectorAll(".reference-preview"),
+  ];
+
+  function fitPreviewLayout() {
+    const boxes = previewBoxes().filter(
+      (box) => box.clientWidth > 0 && box.clientHeight > 0
+    );
+    if (boxes.length === 0) {
+      return;
+    }
+    const widthLimit = Math.min(
+      ...boxes.map((box) => Math.max(1, box.clientWidth - 10))
+    );
+    const heightLimit = Math.min(
+      ...boxes.map((box) => Math.max(1, box.clientHeight - 10))
+    );
+    const fitScale = Math.min(
+      widthLimit / OVERLAY_WIDTH,
+      heightLimit / OVERLAY_HEIGHT
+    );
+    const previewScale = Math.max(0.2, Math.min(zoom, fitScale));
+    const stageWidth = OVERLAY_WIDTH * previewScale;
+    const stageHeight = OVERLAY_HEIGHT * previewScale;
+    const imageWidth = WIDTH * previewScale;
+    const imageHeight = HEIGHT * previewScale;
+    const margin = OUTLINE_RING * previewScale;
+    elements.stage.style.width = `${stageWidth}px`;
+    elements.stage.style.height = `${stageHeight}px`;
+    elements.imageCanvas.style.width = `${imageWidth}px`;
+    elements.imageCanvas.style.height = `${imageHeight}px`;
+    elements.imageCanvas.style.left = `${margin}px`;
+    elements.imageCanvas.style.top = `${margin}px`;
+    elements.overlayCanvas.style.width = `${stageWidth}px`;
+    elements.overlayCanvas.style.height = `${stageHeight}px`;
+    for (const canvas of [
+      elements.lowCanvas,
+      elements.factionBackgroundCanvas,
+    ]) {
+      canvas.style.width = `${imageWidth}px`;
+      canvas.style.height = `${imageHeight}px`;
+    }
+  }
+
+  updateZoom = fitPreviewLayout;
+  window.addEventListener("resize", fitPreviewLayout);
+  const previewObserver = new ResizeObserver(fitPreviewLayout);
+  for (const box of previewBoxes()) {
+    previewObserver.observe(box);
+  }
+  requestAnimationFrame(fitPreviewLayout);
+
+  const eraserCursor = document.createElement("div");
+  eraserCursor.className = "eraser-cursor";
+  elements.stage.append(eraserCursor);
+
+  function updateEraserCursorSize() {
+    const overlayRect = elements.overlayCanvas.getBoundingClientRect();
+    const currentScale = overlayRect.width / OVERLAY_WIDTH;
+    const diameter = eraserRadius * 2 * currentScale;
+    eraserCursor.style.width = `${diameter}px`;
+    eraserCursor.style.height = `${diameter}px`;
+  }
+
+  function positionEraserCursor(event) {
+    if (mode !== "eraser") {
+      eraserCursor.classList.remove("is-visible");
+      return;
+    }
+    const overlayRect = elements.overlayCanvas.getBoundingClientRect();
+    if (
+      event.clientX < overlayRect.left
+      || event.clientY < overlayRect.top
+      || event.clientX > overlayRect.right
+      || event.clientY > overlayRect.bottom
+    ) {
+      eraserCursor.classList.remove("is-visible");
+      return;
+    }
+    updateEraserCursorSize();
+    eraserCursor.style.left = `${event.clientX - overlayRect.left}px`;
+    eraserCursor.style.top = `${event.clientY - overlayRect.top}px`;
+    eraserCursor.classList.add("is-visible");
+  }
+
+  const originalSetMode = setMode;
+  setMode = (nextMode) => {
+    originalSetMode(nextMode);
+    elements.overlayCanvas.classList.toggle(
+      "is-eraser-mode",
+      nextMode === "eraser"
+    );
+    if (nextMode !== "eraser") {
+      eraserCursor.classList.remove("is-visible");
+    }
+  };
+
+  elements.overlayCanvas.addEventListener("pointermove", positionEraserCursor);
+  elements.overlayCanvas.addEventListener("pointerenter", positionEraserCursor);
+  elements.overlayCanvas.addEventListener("pointerleave", () => {
+    eraserCursor.classList.remove("is-visible");
+  });
+  elements.eraserRadius.addEventListener("input", () => {
+    if (eraserCursor.classList.contains("is-visible")) {
+      updateEraserCursorSize();
+    }
+  });
+  setMode("trace");
+
+  const summary = elements.frameSummary;
+  new MutationObserver(() => {
+    syncMappingPanel();
+    mappingPanel.refresh();
+    syncAiContext();
+  }).observe(summary, {
+    childList: true,
+    characterData: true,
+    subtree: true,
+  });
+  window.addEventListener("focus", syncMappingPanel);
+
+  mappingPanel.setFrameImageResolver(atlasThumb);
+  pollingMappingData();
+})();

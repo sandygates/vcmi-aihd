@@ -49,11 +49,17 @@ bool HighResModDialog::ensureWebServer(QString & error)
 		{
 			defPairingServer = std::make_unique<DefPairingEditorServer>();
 			defPairingServer->setManualCutoutHandler(
-				[this](const ResourcePath &, int frame)
+				[this](
+					const ResourcePath &,
+					const QString & mappingName,
+					const QString & pair,
+					int frame
+				)
 				{
-					openManualContourEditor(frame);
+					openManualContourEditor(mappingName, pair, frame);
 				}
 			);
+			syncDefPairingResourceTree();
 		}
 		if(guiWebModule == nullptr)
 		{
@@ -64,7 +70,12 @@ bool HighResModDialog::ensureWebServer(QString & error)
 			);
 		}
 		if(contourEditorModule == nullptr)
-			contourEditorModule = std::make_unique<HighResContourEditorModule>();
+		{
+			contourEditorModule = std::make_unique<HighResContourEditorModule>(
+				QString(),
+				defaultRealEsrganModelDirectory()
+			);
+		}
 		for(HighResWebModule * module :
 			{
 				static_cast<HighResWebModule *>(animationMappingServer.get()),
@@ -80,6 +91,58 @@ bool HighResModDialog::ensureWebServer(QString & error)
 		webServer = std::move(candidate);
 	}
 	return webServer->start(error);
+}
+
+void HighResModDialog::syncDefPairingResourceTree()
+{
+	if(defPairingServer == nullptr)
+		return;
+
+	const auto filesJson = [](const std::vector<ResourcePath> & files)
+	{
+		QJsonArray result;
+		for(const ResourcePath & resource : files)
+		{
+			result.append(QJsonObject{
+				{
+					"name",
+					QString::fromStdString(resource.getOriginalName())
+				},
+				{"type", static_cast<int>(resource.getType())},
+			});
+		}
+		return result;
+	};
+
+	std::function<QJsonObject(const ResourceTreeFolder &)> folderJson;
+	folderJson = [&](const ResourceTreeFolder & folder)
+	{
+		QJsonArray children;
+		for(const ResourceTreeFolder & child : folder.children)
+			children.append(folderJson(child));
+		return QJsonObject{
+			{"name", folder.name},
+			{"files", filesJson(folder.files)},
+			{"children", children},
+		};
+	};
+
+	QJsonArray groups;
+	for(const ResourceTreeGroup & group : resourceModel->resourceTreeGroups)
+	{
+		QJsonArray folders;
+		for(const ResourceTreeFolder & folder : group.folders)
+			folders.append(folderJson(folder));
+		groups.append(QJsonObject{
+			{"name", group.name},
+			{"files", filesJson(group.files)},
+			{"folders", folders},
+		});
+	}
+	defPairingServer->setResourcePickerTree(
+		groups,
+		sourceModCombo->currentText()
+	);
 }
 
 void HighResModDialog::updateEstimateLabel()
@@ -290,11 +353,17 @@ void HighResModDialog::openDefPairingEditor(
 		return;
 	}
 	defPairingServer->setManualCutoutHandler(
-		[this](const ResourcePath &, int frame)
+		[this](
+			const ResourcePath &,
+			const QString & mappingName,
+			const QString & pair,
+			int frame
+		)
 		{
-			openManualContourEditor(frame);
+			openManualContourEditor(mappingName, pair, frame);
 		}
 	);
+	syncDefPairingResourceTree();
 	if(initialTarget)
 	{
 		defPairingServer->setTargetResource(
@@ -369,7 +438,11 @@ void HighResModDialog::openCutoutBoundaryEditor(
 	}
 }
 
-void HighResModDialog::openManualContourEditor(int frame)
+void HighResModDialog::openManualContourEditor(
+	const QString & mappingName,
+	const QString & pair,
+	int frame
+)
 {
 	QWidget * messageParent = QApplication::activeModalWidget();
 	if(messageParent == nullptr)
@@ -386,7 +459,26 @@ void HighResModDialog::openManualContourEditor(int frame)
 		return;
 	}
 	QUrl url = webServer->url(QStringLiteral("cutout/contour"));
-	url.setQuery(QStringLiteral("frame=%1").arg(std::max(0, frame)));
+	if(!mappingName.isEmpty())
+	{
+		url.setQuery(
+			QStringLiteral("mapping=%1").arg(
+				QString::fromLatin1(QUrl::toPercentEncoding(mappingName))
+			)
+		);
+	}
+	if(!pair.isEmpty())
+	{
+		url.setFragment(
+			QStringLiteral("pair=%1").arg(
+				QString::fromLatin1(QUrl::toPercentEncoding(pair))
+			)
+		);
+	}
+	else
+	{
+		url.setFragment(QStringLiteral("frame=%1").arg(std::max(0, frame)));
+	}
 	if(!QDesktopServices::openUrl(url))
 	{
 		QMessageBox::warning(

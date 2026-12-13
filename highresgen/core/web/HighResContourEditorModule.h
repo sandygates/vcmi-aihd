@@ -11,13 +11,25 @@
 #pragma once
 
 #include "HighResWebModule.h"
+#include "../generation/upscale/HighResUpscaleCache.h"
 
+#include <QHash>
+#include <QImage>
 #include <QString>
+#include <QStringList>
+
+#include <memory>
+
+class HighResUpscaleService;
 
 class HighResContourEditorModule final : public HighResWebModule
 {
 public:
-	explicit HighResContourEditorModule(QString buildRoot = {});
+	explicit HighResContourEditorModule(
+		QString buildRoot = {},
+		QString modelDirectory = {}
+	);
+	~HighResContourEditorModule() override;
 
 	QVector<QString> mountPoints() const override;
 	void handleRequest(
@@ -37,13 +49,30 @@ private:
 		QString sourceReference;
 		QString maskPath;
 		QString contourPath;
+		QString legacyContourPath;
 		int targetGroup = -1;
 		int targetFrame = -1;
 		int sourceFrame = -1;
 	};
 
 	QByteArray editorPage();
+	QByteArray originalSourceAtlas(QString & error) const;
+	QImage loadMappingSourceFrameCached(
+		const QString & physicalPath,
+		const QString & entry,
+		int group,
+		int frame,
+		QString & error
+	) const;
+	HighResUpscale::CacheRequest highResRequest(
+		const QString & pairKey,
+		int frame,
+		QString & error
+	) const;
+	QStringList mappingPairKeys() const;
+	QJsonObject cacheEntryJson(const HighResUpscale::CacheEntry & entry) const;
 	QJsonObject mappingList() const;
+	QJsonObject highResStatuses() const;
 	MappingPairContext mappingPairContext(
 		const QString & pairKey,
 		QString & error
@@ -56,6 +85,26 @@ private:
 	void getMappingPairContour(
 		const QString & pairKey,
 		int frame,
+		HighResWebResponse & response
+	) const;
+	void getHighResStatus(
+		const QString & pairKey,
+		int frame,
+		HighResWebResponse & response
+	) const;
+	void generateHighRes(
+		const QString & pairKey,
+		int frame,
+		HighResWebResponse & response
+	);
+	void generateAllHighRes(HighResWebResponse & response);
+	void getHighResImage(
+		const QString & pairKey,
+		int frame,
+		HighResWebResponse & response
+	) const;
+	void getHighResJob(
+		const QString & jobId,
 		HighResWebResponse & response
 	) const;
 	void saveMappingPair(
@@ -72,6 +121,11 @@ private:
 	bool writeJsonObject(
 		const QString & path,
 		const QJsonObject & object,
+		QString & error
+	) const;
+	bool writeFile(
+		const QString & path,
+		const QByteArray & data,
 		QString & error
 	) const;
 	void getManualContour(
@@ -98,5 +152,10 @@ private:
 	);
 
 	QString buildRoot;
+	QString modelDirectory;
 	QByteArray cachedEditorPage;
+	mutable QByteArray cachedOriginalSourceAtlas;
+	mutable QHash<QString, QImage> cachedSourceFrames;
+	QHash<QString, QString> aiBatchJobs;
+	std::unique_ptr<HighResUpscaleService> upscaleService;
 };

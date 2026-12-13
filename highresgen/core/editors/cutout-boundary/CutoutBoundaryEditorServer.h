@@ -12,6 +12,7 @@
 
 #include "../../generation/HighResModGenerator.h"
 #include "../../generation/inference/RealESRGANUpscaler.h"
+#include "../../generation/upscale/HighResUpscaleCache.h"
 #include "../../web/HighResWebModule.h"
 
 #include <QImage>
@@ -73,6 +74,7 @@ private:
 
 	QVector<SourceData> sources;
 	std::vector<HighResModGenerator::ForegroundCutoutSource> extraSources;
+	HighResUpscale::Cache upscaleCache;
 	RealESRGANUpscaler upscaler;
 	QString modelDirectory;
 	QString upscalerError;

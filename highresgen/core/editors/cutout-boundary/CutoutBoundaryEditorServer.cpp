@@ -214,9 +214,42 @@ void CutoutBoundaryEditorServer::sendSourceImage(
 		return;
 	}
 
+	HighResUpscale::CacheRequest cacheRequest;
+	cacheRequest.source = source.frames[frameIndex];
+	cacheRequest.sourceReference = QString::fromStdString(
+		source.metadata.source.getName()
+	);
+	cacheRequest.group = 0;
+	cacheRequest.frame = frameIndex;
+	cacheRequest.modelDirectory = modelDirectory;
+	cacheRequest.modelName = QStringLiteral("realesrgan-x4plus");
+	cacheRequest.scale = 4;
+	if(const auto cached = upscaleCache.lookup(cacheRequest))
+	{
+		QImage image(cached->nativePath);
+		if(!image.isNull())
+		{
+			source.upscaledFrames[frameIndex] = image;
+			const QByteArray encoded = pngBytes(image);
+			setHighResWebBytes(response, 200, encoded, "image/png");
+			return;
+		}
+	}
+
 	QImage upscaled;
 	if(ensureUpscaler(error))
+	{
 		upscaled = upscaler.upscale(source.frames[frameIndex], error);
+		if(!upscaled.isNull())
+		{
+			QString cacheError;
+			if(!upscaleCache.store(cacheRequest, upscaled, cacheError))
+				logGlobal->warn(
+					"Failed to store cutout upscale cache: %s",
+					cacheError.toStdString()
+				);
+		}
+	}
 	if(upscaled.isNull())
 	{
 		const int scale = std::max(1, source.metadata.upscaleFactor);

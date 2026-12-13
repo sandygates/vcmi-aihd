@@ -117,6 +117,17 @@ public:
 		QImage & frame,
 		ResourceInfo & info
 	);
+	static bool loadResourceFrames(
+		const ResourcePath & resource,
+		std::map<size_t, std::vector<QImage>> & frames,
+		ResourceInfo & info
+	);
+	static bool loadResourceFramesFromFile(
+		const QString & path,
+		const ResourcePath & resource,
+		std::map<size_t, std::vector<QImage>> & frames,
+		ResourceInfo & info
+	);
 	static GeneratedResourceInfo generatedResourceInfo(
 		const ResourcePath & resource,
 		EAlgorithm algorithm,
@@ -294,6 +305,13 @@ private:
 	static QSize outputSizeFor(const PreparedImage & prepared);
 
 	static bool decodeImage(const QByteArray & data, QImage & image);
+	static bool decodeResourceFramesData(
+		const QByteArray & data,
+		const ResourcePath & resource,
+		qint64 byteSize,
+		std::map<size_t, std::vector<QImage>> & frames,
+		ResourceInfo & info
+	);
 	bool imageHasTransparency(const QImage & image) const;
 	bool prepareImageForUpscaling(
 		const QImage & image,

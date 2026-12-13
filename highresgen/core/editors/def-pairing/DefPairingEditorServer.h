@@ -16,6 +16,7 @@
 #include <QByteArray>
 #include <QHash>
 #include <QImage>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QMutex>
 #include <QObject>
@@ -58,8 +59,17 @@ public:
 		const QString & sourcePath,
 		const QString & sourceEntry
 	);
+	void setResourcePickerTree(
+		const QJsonArray & groups,
+		const QString & sourceLabel
+	);
 	using ManualCutoutHandler =
-		std::function<void(const ResourcePath &, int)>;
+		std::function<void(
+			const ResourcePath &,
+			const QString &,
+			const QString &,
+			int
+		)>;
 	void setManualCutoutHandler(ManualCutoutHandler handler);
 
 private:
@@ -79,6 +89,7 @@ private:
 		QVector<int> previewFrames;
 		QVector<QPair<int, int>> frameReferences;
 		QVector<QByteArray> previewPngs;
+		QVector<QByteArray> thumbnailPngs;
 		QVector<QByteArray> framePngs;
 		QVector<QImage> fingerprints;
 	};
@@ -120,6 +131,14 @@ private:
 		bool loaded = false;
 	};
 
+	struct ResourcePickerNode
+	{
+		QString id;
+		QString name;
+		QVector<ResourcePath> files;
+		QVector<ResourcePickerNode> children;
+	};
+
 	void handleEditorRequest(
 		httplib::Response & response,
 		const QByteArray & method,
@@ -127,6 +146,10 @@ private:
 		const QByteArray & body
 	);
 	void startScan(httplib::Response & response, const QByteArray & body);
+	void selectMapping(
+		httplib::Response & response,
+		const QByteArray & body
+	);
 	void openManualCutout(httplib::Response & response, const QByteArray & body);
 	void autoMap(httplib::Response & response);
 	bool beginScan(
@@ -142,6 +165,16 @@ private:
 	void sendPairingData(httplib::Response & response);
 	void sendGuiSelection(httplib::Response & response);
 	void sendStatus(httplib::Response & response);
+	void sendResourcePickerTree(httplib::Response & response);
+	void sendResourcePickerFiles(
+		httplib::Response & response,
+		const QByteArray & body
+	);
+	void sendResourcePickerDetail(
+		httplib::Response & response,
+		const QString & id
+	);
+	void addResources(httplib::Response & response, const QByteArray & body);
 	void sendPreview(
 		httplib::Response & response,
 		const QString & side,
@@ -177,14 +210,20 @@ private:
 	QByteArray resourceData(const QString & path) const;
 	QString pairingsPath() const;
 	QString mappingsPath() const;
+	QString mappingPathForName(const QString & name) const;
 	QJsonObject pairingsDocument() const;
 	QJsonObject mappingsDocument() const;
 	QJsonObject buildData() const;
 	QJsonObject guiSelectionJson() const;
+	QJsonObject resourcePickerFileJson(const ResourcePath & resource) const;
+	QJsonObject resourcePickerDetailJson(
+		const ResourcePath & resource
+	) const;
 	QString referenceForItem(const PairingItem & item, int frameIndex) const;
 	QString maskPathForItem(const PairingItem & item, int frameIndex) const;
 	bool itemHasCutout(const PairingItem & item, int frameIndex) const;
 	QString guiSelectionFileName(const GuiSelection & selection) const;
+	void ensureResourcePicker();
 	void ensureGuiSelectionItems();
 	void restoreSourceForTarget();
 	bool applySavedPairings();
@@ -196,6 +235,11 @@ private:
 	void fillUnpairedAutomatically();
 	bool ensureGuiSelectionPreview(GuiSelection & selection, QString & error);
 	bool ensureItemFrames(PairingItem & item, QString & error);
+	bool resourcePickerItem(
+		const ResourcePath & resource,
+		PairingItem & item,
+		QString & error
+	) const;
 	GuiSelection * guiSelectionForSide(const QString & side);
 	const PairingItem * itemForSide(const QString & side, int id) const;
 	PairingItem * mutableItemForSide(const QString & side, int id);
@@ -209,6 +253,7 @@ private:
 	ManualCutoutHandler manualCutoutHandler;
 	QString leftDirectory;
 	QString rightDirectory;
+	QString activeMappingName;
 	QString scanError;
 	int guiSelectionRevision = 0;
 	bool guiPairingPending = false;
@@ -220,7 +265,16 @@ private:
 	QVector<QVector<QPair<int, double>>> rightCandidates;
 	QVector<Pairing> pairs;
 	QHash<QString, QString> maskPaths;
+	QVector<ResourcePickerNode> resourcePickerGroups;
+	QHash<QString, QVector<ResourcePath>> resourcePickerFilesByNode;
+	QHash<QString, ResourcePath> resourcePickerResources;
+	QHash<QString, QJsonObject> resourcePickerDetailCache;
+	QVector<ResourcePath> resourcePickerAllResources;
+	QJsonArray resourcePickerSourceTree;
+	QString resourcePickerSourceLabel;
+	QString resourcePickerError;
 	std::thread scanThread;
 	std::atomic<int> scanProgress {0};
 	bool scanning = false;
+	bool resourcePickerReady = false;
 };
