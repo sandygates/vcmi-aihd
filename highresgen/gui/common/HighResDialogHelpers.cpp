@@ -163,6 +163,15 @@ QString resourceCacheKey(const ResourcePath & resource)
 	return QString::fromStdString(resource.getName()).toUpper() + QLatin1Char('|') + QString::number(static_cast<int>(resource.getType()));
 }
 
+QString resourceWebId(const ResourcePath & resource)
+{
+	return QStringLiteral("r") + QString::fromLatin1(
+		resourceCacheKey(resource).toUtf8().toBase64(
+			QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals
+		)
+	);
+}
+
 QString categoryPathKey(const HighResGeneration::ResourceCategoryPath & path)
 {
 	QStringList components;

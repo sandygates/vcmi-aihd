@@ -34,16 +34,13 @@ const PANE_RESIZER_WIDTH = 8;
 const leftItems = ref([]);
 const rightItems = ref([]);
 const pairs = ref(new Map());
-const guiSelection = ref({
-  target: { set: false },
-  source: { set: false },
-});
 const selectedLeftId = ref(null);
 const selectedCandidateId = ref(null);
 const selectedLeftFrame = ref(0);
 const selectedRightFrame = ref(0);
 const selectedSide = ref("left");
 const contentRevision = ref(0);
+const dataRevision = ref(0);
 const comparisonPreview = ref(null);
 const workspace = ref(null);
 const leftPaneWidth = ref(DEFAULT_LEFT_PANE);
@@ -77,9 +74,6 @@ const resourcePicker = ref({
 let saveTimer = null;
 let scanTimer = null;
 let toastTimer = null;
-let guiSelectionTimer = null;
-let lastGuiRevision = -1;
-let lastMaskRevision = -1;
 let paneResize = null;
 
 const workspaceStyle = computed(() => ({
@@ -326,6 +320,7 @@ function assignPair(
     score: suppliedScore ?? candidate?.score ?? current?.score ?? 0,
     locked: false,
     cutoutMode: current?.cutoutMode || "none",
+    process: current?.process || {},
     hasCutout: Boolean(keepsCutout && current?.hasCutout),
   });
   pairs.value = next;
@@ -361,6 +356,9 @@ async function setCutoutMode(mode) {
   const pair = currentPair.value;
   if (!pair || selectedLeftId.value === null) {
     showToast("请先选择一个已映射的帧", true);
+    return;
+  }
+  if (String(pair.process?.algorithm || "").startsWith("special.")) {
     return;
   }
   if (pair.cutoutMode !== mode) {
@@ -763,6 +761,7 @@ function pairPayload() {
         score: pair.score,
         locked: false,
         cutoutMode: pair.cutoutMode || "none",
+        process: pair.process || {},
       });
     }
   }
@@ -798,40 +797,6 @@ function markDirty() {
   saveTimer = setTimeout(() => {
     void savePairs(true);
   }, SAVE_DELAY);
-}
-
-function applyGuiSelection(selection) {
-  if (selection) {
-    guiSelection.value = selection;
-  }
-}
-
-async function refreshGuiSelection() {
-  try {
-    const selection = await request("api/gui-selection");
-    const changed = selection.revision !== lastGuiRevision;
-    const maskRevision = Number(selection.maskRevision ?? 0);
-    const maskChanged = maskRevision !== lastMaskRevision;
-    const hadGuiRevision = lastGuiRevision >= 0;
-    const hadMaskRevision = lastMaskRevision >= 0;
-    lastGuiRevision = selection.revision;
-    lastMaskRevision = maskRevision;
-    if (changed || !hadGuiRevision) {
-      applyGuiSelection(selection);
-    }
-    if (maskChanged) {
-      contentRevision.value += 1;
-      if (hadMaskRevision) {
-        showToast("轮廓已更新");
-      }
-    }
-    if (changed) {
-      await loadData();
-      await refreshScanStatus();
-    }
-  } catch {
-    // The service can still be starting while the page initializes.
-  }
 }
 
 async function refreshScanStatus() {
@@ -874,11 +839,12 @@ async function pollScan() {
 }
 
 function applyData(data) {
+  dataRevision.value = Number(data.dataRevision || 0);
+  contentRevision.value = Number(data.maskRevision || 0);
   leftItems.value = data.leftItems || [];
   rightItems.value = data.rightItems || [];
   setMappingNameInLocation(data.mappingName);
   pairingsPath.value = data.pairingsPath || "";
-  applyGuiSelection(data.guiSelection);
   const next = new Map();
   for (const pair of data.pairs || []) {
     const leftId = Number(pair.leftId);
@@ -893,6 +859,7 @@ function applyData(data) {
       score: Number(pair.score || 0),
       locked: false,
       cutoutMode: pair.cutoutMode || "none",
+      process: pair.process || {},
       hasCutout: Boolean(pair.hasCutout),
     });
   }
@@ -961,12 +928,9 @@ async function saveConfigEditor() {
 }
 
 onMounted(() => {
-  void loadData().then(() => refreshGuiSelection());
+  void loadData();
   loadPaneWidths();
   window.addEventListener("resize", fitPaneWidths);
-  guiSelectionTimer = setInterval(() => {
-    void refreshGuiSelection();
-  }, 1500);
   window.addEventListener("keydown", onKeyDown);
 });
 
@@ -974,7 +938,6 @@ onBeforeUnmount(() => {
   clearTimeout(saveTimer);
   clearTimeout(scanTimer);
   clearTimeout(toastTimer);
-  clearInterval(guiSelectionTimer);
   stopPaneResize();
   window.removeEventListener("resize", fitPaneWidths);
   window.removeEventListener("keydown", onKeyDown);
@@ -1024,7 +987,7 @@ function onKeyDown(event) {
       :filter="filter"
       :search="search"
       :low-confidence="LOW_CONFIDENCE"
-      :cache-key="guiSelection.revision || 0"
+      :cache-key="dataRevision"
       :selected-frame="selectedLeftFrame"
       :save-status="saveStatus"
       :pairings-path="pairingsPath"
@@ -1054,7 +1017,7 @@ function onKeyDown(event) {
       :pairs="pairs"
       :selected-candidate-id="selectedCandidateId"
       :low-confidence="LOW_CONFIDENCE"
-      :cache-key="guiSelection.revision || 0"
+      :cache-key="dataRevision"
       :selected-frame="selectedRightFrame"
       @select-candidate="selectCandidate"
       @bind="assignPair(
@@ -1087,9 +1050,6 @@ function onKeyDown(event) {
         :pair="currentPair"
         :left-frame="selectedLeftFrame"
         :right-frame="selectedRightFrame"
-        :gui-target="guiSelection.target"
-        :gui-source="guiSelection.source"
-        :gui-revision="guiSelection.revision || 0"
         :cache-key="contentRevision"
         @cutout-mode="setCutoutMode"
       />

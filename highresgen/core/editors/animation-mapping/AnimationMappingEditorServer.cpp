@@ -200,6 +200,7 @@ QVector<QString> AnimationMappingEditorServer::mountPoints() const
 void AnimationMappingEditorServer::handleRequest(
 	const QString &,
 	const QString & path,
+	const QString &,
 	const QByteArray & method,
 	const QByteArray & body,
 	HighResWebResponse & response

@@ -42,6 +42,8 @@ QColor excludedResourceColor();
 bool resourceNameLess(const std::string & lhs, const std::string & rhs);
 /// Returns a stable cache and selection key that includes the resource type.
 QString resourceCacheKey(const ResourcePath & resource);
+/// Returns a path-safe stable key for browser requests.
+QString resourceWebId(const ResourcePath & resource);
 /// Returns a stable key for a full group/folder/category path.
 QString categoryPathKey(const HighResGeneration::ResourceCategoryPath & path);
 QString categoryPathDisplayName(const HighResGeneration::ResourceCategoryPath & path);

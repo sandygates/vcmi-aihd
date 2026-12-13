@@ -57,6 +57,7 @@ QVector<QString> HighResStaticWebModule::mountPoints() const
 void HighResStaticWebModule::handleRequest(
 	const QString &,
 	const QString & path,
+	const QString &,
 	const QByteArray & method,
 	const QByteArray &,
 	HighResWebResponse & response

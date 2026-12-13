@@ -167,6 +167,8 @@ add_library(vcmiHighResEditors STATIC
 	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResStaticWebModule.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResContourEditorModule.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResContourEditorModule.h"
+	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResGuiEditorServer.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResGuiEditorServer.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResWebTypes.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/editors/animation-mapping/AnimationMappingEditorServer.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/editors/cutout-boundary/CutoutBoundaryEditorServer.cpp"
@@ -181,7 +183,9 @@ target_link_libraries(vcmiHighResEditors
 		vcmiHighResGeneration
 	PRIVATE
 		Qt${QT_VERSION_MAJOR}::Network
+		ZLIB::ZLIB
 )
+target_compile_definitions(vcmiHighResEditors PUBLIC CPPHTTPLIB_ZLIB_SUPPORT)
 
 # Preserve the original aggregate target for existing consumers.
 add_library(vcmiHighResGeneratorCore INTERFACE)

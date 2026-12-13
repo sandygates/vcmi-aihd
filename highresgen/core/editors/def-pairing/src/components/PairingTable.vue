@@ -1,6 +1,15 @@
 <script setup>
-import { nextTick, onMounted, ref, watch } from "vue";
-import { frameThumbnailUrl } from "../lib/api";
+import {
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
+import {
+  getThumbnailAtlasObjectUrl,
+  subscribeThumbnailAtlases,
+} from "../lib/api";
 import "../shared/MappingPanel.js";
 
 const props = defineProps({
@@ -65,19 +74,16 @@ const emit = defineEmits([
 ]);
 
 const panel = ref(null);
+let unsubscribeAtlases = null;
 
 function createFrameImageResolver() {
   return (kind, item, frameIndex) => {
     const side = kind === "source" ? "right" : "left";
-    const source = frameThumbnailUrl(
+    return getThumbnailAtlasObjectUrl(
       side,
       item,
-      frameIndex,
       props.cacheKey
     );
-    return source.startsWith("data:")
-      ? source
-      : new URL(source, window.location.href).href;
   };
 }
 
@@ -110,6 +116,13 @@ onMounted(() => {
     panel.value?.setFrameImageResolver(createFrameImageResolver());
     syncPanel();
   });
+  unsubscribeAtlases = subscribeThumbnailAtlases(() => {
+    panel.value?.refresh();
+  });
+});
+
+onBeforeUnmount(() => {
+  unsubscribeAtlases?.();
 });
 
 watch(

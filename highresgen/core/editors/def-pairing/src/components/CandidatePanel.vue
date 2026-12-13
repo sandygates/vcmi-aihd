@@ -1,10 +1,16 @@
 <script setup>
-import { computed, ref } from "vue";
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+} from "vue";
 import { Link2, Plus, Search, WandSparkles } from "@lucide/vue";
 import {
   frameLabel,
   framePairKey,
-  frameThumbnailUrl,
+  frameThumbnailAtlasStyle,
+  subscribeThumbnailAtlases,
 } from "../lib/api";
 
 const props = defineProps({
@@ -48,6 +54,8 @@ const emit = defineEmits([
 
 const search = ref("");
 const mappedFilter = ref("all");
+const atlasVersion = ref(0);
+let unsubscribeAtlases = null;
 
 const assignedRightFrames = computed(() => {
   return new Set([...props.pairs.values()].map((pair) => {
@@ -105,10 +113,17 @@ function visibleFrameIndices(item) {
 }
 
 function frameRowsForCandidate(candidate) {
-  if (candidate.id !== props.selectedCandidateId) {
-    return [];
-  }
   return visibleFrameIndices(candidate.item);
+}
+
+function thumbnailStyle(item, frameIndex) {
+  atlasVersion.value;
+  return frameThumbnailAtlasStyle(
+    "right",
+    item,
+    frameIndex,
+    props.cacheKey,
+  );
 }
 
 function selectMappedFilter(nextFilter) {
@@ -182,6 +197,16 @@ function selectCandidate(candidate) {
     emit("select-frame", { side: "right", frame });
   }
 }
+
+onMounted(() => {
+  unsubscribeAtlases = subscribeThumbnailAtlases(() => {
+    atlasVersion.value += 1;
+  });
+});
+
+onBeforeUnmount(() => {
+  unsubscribeAtlases?.();
+});
 </script>
 
 <template>
@@ -312,16 +337,10 @@ function selectCandidate(candidate) {
               </td>
               <td class="pic-cell">
                 <span class="sheet-thumb tiny">
-                  <img
-                    :src="frameThumbnailUrl(
-                      'right',
-                      candidate.item,
-                      frameIndex,
-                      cacheKey
-                    )"
-                    alt=""
-                    loading="lazy"
-                  >
+                  <span
+                    class="atlas-thumb"
+                    :style="thumbnailStyle(candidate.item, frameIndex)"
+                  />
                 </span>
               </td>
             </tr>

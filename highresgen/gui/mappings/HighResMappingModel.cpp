@@ -13,6 +13,7 @@
 
 #include "../../core/generation/HighResModGenerator.h"
 #include "../../core/generation/internal/HighResGenerationInternal.h"
+#include "../../realesrgan_mvp/src/SpecializedMapping.h"
 #include "../../../lib/VCMIDirs.h"
 #include "../../../lib/json/JsonNode.h"
 
@@ -588,21 +589,13 @@ bool HighResMappingModel::load(QString & error)
 	mappingGroups.clear();
 	if(!loadAdventureMappings(error))
 		return false;
-	if(!loadSpecialtyMappings(error))
-		return false;
 	if(!loadCutoutBoundaries(error))
-		return false;
-	if(!loadMoraleMappings(error))
-		return false;
-	if(!loadSkillMappings(error))
 		return false;
 	if(!loadHeroInfoMapping(error))
 		return false;
 	if(!loadSpellIntMapping(error))
 		return false;
 	if(!loadCreatureSmallMappings(error))
-		return false;
-	if(!loadFlagPortMappings(error))
 		return false;
 	if(!loadMainMenuMappings(error))
 		return false;
@@ -1868,84 +1861,6 @@ bool HighResMappingModel::loadCreatureSmallMappings(QString & error)
 	return true;
 }
 
-bool HighResMappingModel::loadFlagPortMappings(QString & error)
-{
-	const ResourcePath targetResource("SPRITES/FLAGPORT", EResType::ANIMATION);
-	HighResModGenerator::ResourceInfo targetInfo;
-	if(!HighResModGenerator::inspectResource(targetResource, targetInfo))
-	{
-		(void)error;
-		return true;
-	}
-
-	HighResMappingGroup group;
-	group.id = QStringLiteral("flagport:frame-sources");
-	group.category = QObject::tr("Creature interface mappings");
-	group.title = QObject::tr("FlagPort dwelling frames");
-	group.target = "SPRITES/FLAGPORT";
-	group.source = "Adventure dwellings";
-	for(const auto & [frame, source] :
-		HighResGenerationInternal::flagPortSourceAnimations())
-	{
-		QImage targetFrame;
-		HighResModGenerator::ResourceInfo targetFrameInfo;
-		if(frame < 0
-			|| static_cast<size_t>(frame) >= static_cast<size_t>(targetInfo.frameCount)
-			|| !frameImage(
-				targetResource,
-				static_cast<size_t>(frame),
-				targetFrame,
-				targetFrameInfo
-			))
-			continue;
-
-		const QString sourceName = QString::fromStdString(source.getName());
-		HighResMappingDefinition definition;
-		definition.id = group.id + QStringLiteral(":%1").arg(frame);
-		definition.groupId = group.id;
-		definition.target = targetResource;
-		definition.sources.push_back(animationSource(
-			sourceName,
-			"source",
-			size_t{0},
-			size_t{0}
-		));
-		definition.sources.push_back(animationSource(
-			"SPRITES/FLAGPORT",
-			"guide",
-			size_t{0},
-			static_cast<size_t>(frame)
-		));
-		definition.mapping = baseMapping(
-			definition.id,
-			"SPRITES/FLAGPORT",
-			EResType::ANIMATION,
-			QStringLiteral("special.flagport")
-		);
-		definition.mapping.target.groupIndex = 0;
-		definition.mapping.target.frameIndex = static_cast<size_t>(frame);
-		definition.mapping.target.canvas = HighResMvp::ManifestCanvas{
-			static_cast<uint32_t>(targetFrame.width()),
-			static_cast<uint32_t>(targetFrame.height()),
-			0,
-			0,
-		};
-		definition.mapping.metadataJson = metadataJson(QJsonObject{
-			{"mappingType", "flagport"},
-			{"targetResource", "SPRITES/FLAGPORT"},
-			{"sourceResource", sourceName},
-			{"targetFrame", frame},
-			{"sourceGroup", 0},
-			{"sourceFrame", 0},
-		});
-		group.mappings.push_back(std::move(definition));
-	}
-	group.ruleCount = group.mappings.size();
-	if(group.ruleCount > 0)
-		mappingGroups.push_back(std::move(group));
-	return true;
-}
-
 bool HighResMappingModel::loadMainMenuMappings(QString & error)
 {
 	QJsonObject config;
@@ -2460,13 +2375,42 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 			const std::string fit = normalizedFit(
 				process.value(QStringLiteral("fit")).toString()
 			);
+			const QString configuredAlgorithm = process
+				.value(QStringLiteral("algorithm"))
+				.toString()
+				.trimmed();
+			const bool specializedAlgorithm = HighResMvp::isSpecializedMappingAlgorithm(
+				configuredAlgorithm.toStdString()
+			);
+			if(
+				!configuredAlgorithm.isEmpty()
+				&& !specializedAlgorithm
+				&& configuredAlgorithm != QStringLiteral("precomposed")
+				&& configuredAlgorithm != QStringLiteral("realesrgan")
+			)
+			{
+				logGlobal->warn(
+					"HD mapping configuration entry skipped in %s: "
+					"unknown process algorithm '%s'",
+					mappingFile.toStdString(),
+					configuredAlgorithm.toStdString()
+				);
+				continue;
+			}
 			const QString configuredCutout = process
 				.value(QStringLiteral("cutout"))
 				.toString()
 				.trimmed()
 				.toUpper();
+			const QJsonArray configuredInputs =
+				process.value(QStringLiteral("inputs")).toArray();
+			const QJsonArray configuredOperations =
+				process.value(QStringLiteral("operations")).toArray();
 			QString maskPath;
-			if(configuredCutout == QStringLiteral("MANUAL"))
+			if(
+				!specializedAlgorithm
+				&& configuredCutout == QStringLiteral("MANUAL")
+			)
 			{
 				const QString maskValue =
 					masks.value(sourceText).toString();
@@ -2494,12 +2438,18 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				+ QLatin1Char(':') + QString::number(*target.frameIndex);
 			definition.groupId = groupId;
 			definition.target = target.resource;
+			QString sourceRole = process
+				.value(QStringLiteral("sourceRole"))
+				.toString()
+				.trimmed();
+			if(sourceRole.isEmpty())
+				sourceRole = QStringLiteral("source");
 			definition.sources.push_back(HighResMappingSource{
 				source.resource,
 				source.resource.getType() == EResType::ANIMATION
 					? HighResMvp::ManifestInputType::ANIMATION
 					: HighResMvp::ManifestInputType::IMAGE,
-				"source",
+				sourceRole.toStdString(),
 				source.groupIndex,
 				source.frameIndex,
 				source.physicalPath,
@@ -2509,60 +2459,241 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				definition.id,
 				QString::fromStdString(target.resource.getName()),
 				target.resource.getType(),
-				QStringLiteral("precomposed")
+				configuredAlgorithm.isEmpty()
+					? QStringLiteral("precomposed")
+					: configuredAlgorithm
 			);
 			definition.mapping.target.groupIndex = target.groupIndex;
 			definition.mapping.target.frameIndex = target.frameIndex;
+			const QString configuredMode = process
+				.value(QStringLiteral("mode"))
+				.toString()
+				.trimmed();
+			if(!configuredMode.isEmpty())
+				definition.mapping.mode = configuredMode.toStdString();
 
-			HighResMvp::ManifestMappingOperation fitOperation;
-			fitOperation.type = "fit";
-			fitOperation.input = "source";
-			fitOperation.fit = fit;
-			fitOperation.width = targetImage.width();
-			fitOperation.height = targetImage.height();
-			fitOperation.scaleWithOutput = true;
-			definition.mapping.operations.push_back(fitOperation);
-
-			if(configuredCutout == QStringLiteral("AUTO"))
+			bool inputsAvailable = true;
+			for(const QJsonValue & inputValue : configuredInputs)
 			{
-				HighResMvp::ManifestMappingOperation cutout;
-				cutout.type = "cutout";
-				cutout.input = "source";
-				definition.mapping.operations.push_back(std::move(cutout));
+				const QJsonObject input = inputValue.toObject();
+				const QString role = input
+					.value(QStringLiteral("role"))
+					.toString()
+					.trimmed();
+				const QString inputText = input
+					.value(QStringLiteral("source"))
+					.toString();
+				ConfigReference extraSource;
+				if(
+					role.isEmpty()
+					|| !parseReference(inputText, extraSource)
+					|| !resolveReference(extraSource)
+				)
+				{
+					logGlobal->warn(
+						"HD mapping input is unavailable in %s: %s",
+						mappingFile.toStdString(),
+						inputText.toStdString()
+					);
+					inputsAvailable = false;
+					break;
+				}
+				resolvePhysicalReference(extraSource);
+				definition.sources.push_back(HighResMappingSource{
+					extraSource.resource,
+					extraSource.resource.getType() == EResType::ANIMATION
+						? HighResMvp::ManifestInputType::ANIMATION
+						: HighResMvp::ManifestInputType::IMAGE,
+					role.toStdString(),
+					extraSource.groupIndex,
+					extraSource.frameIndex,
+					extraSource.physicalPath,
+					extraSource.entry,
+				});
 			}
-			else if(configuredCutout == QStringLiteral("MANUAL"))
+			if(!inputsAvailable)
+				continue;
+
+			const QJsonValue canvasValue =
+				process.value(QStringLiteral("canvas"));
+			std::optional<HighResMvp::ManifestCanvas> configuredCanvas;
+			if(canvasValue.isObject())
 			{
-				HighResMappingSource mask;
-				mask.resource = ResourcePath(
-					QFileInfo(maskPath).fileName().toStdString(),
-					EResType::IMAGE
+				const QJsonObject canvas = canvasValue.toObject();
+				const int width = canvas.value(QStringLiteral("width")).toInt();
+				const int height = canvas.value(QStringLiteral("height")).toInt();
+				if(width > 0 && height > 0)
+				{
+					configuredCanvas = HighResMvp::ManifestCanvas{
+						static_cast<uint32_t>(width),
+						static_cast<uint32_t>(height),
+						canvas.value(QStringLiteral("left")).toInt(),
+						canvas.value(QStringLiteral("top")).toInt(),
+					};
+				}
+			}
+			const bool targetCanvas = canvasValue
+				.toString()
+				.compare(QStringLiteral("target"), Qt::CaseInsensitive) == 0;
+			if(specializedAlgorithm)
+			{
+				const QString targetRole = process
+					.value(QStringLiteral("targetRole"))
+					.toString()
+					.trimmed();
+				if(!targetRole.isEmpty())
+				{
+					definition.sources.push_back(HighResMappingSource{
+						target.resource,
+						target.resource.getType() == EResType::ANIMATION
+							? HighResMvp::ManifestInputType::ANIMATION
+							: HighResMvp::ManifestInputType::IMAGE,
+						targetRole.toStdString(),
+						target.groupIndex,
+						target.frameIndex,
+						{},
+						{},
+					});
+				}
+			}
+			if(
+				specializedAlgorithm
+				|| targetCanvas
+				|| !configuredOperations.isEmpty()
+			)
+			{
+				definition.mapping.target.canvas = configuredCanvas.value_or(
+					HighResMvp::ManifestCanvas{
+						static_cast<uint32_t>(targetImage.width()),
+						static_cast<uint32_t>(targetImage.height()),
+						0,
+						0,
+					}
 				);
-				mask.type = HighResMvp::ManifestInputType::IMAGE;
-				mask.role = "mask";
-				mask.path = maskPath;
-				definition.sources.push_back(std::move(mask));
-				definition.mapping.mode = "compose";
-				++configuredMaskCount;
-
-				HighResMvp::ManifestMappingOperation maskFit;
-				maskFit.type = "fit";
-				maskFit.input = "mask";
-				maskFit.fit = fit;
-				maskFit.width = targetImage.width();
-				maskFit.height = targetImage.height();
-				maskFit.scaleWithOutput = true;
-				definition.mapping.operations.push_back(std::move(maskFit));
-
-				HighResMvp::ManifestMappingOperation applyMask;
-				applyMask.type = "mask";
-				applyMask.input = "source";
-				applyMask.guide = "mask";
-				definition.mapping.operations.push_back(std::move(applyMask));
 			}
 
-			definition.mapping.metadataJson = metadataJson(QJsonObject{
+			if(!specializedAlgorithm && !configuredOperations.isEmpty())
+			{
+				for(const QJsonValue & operationValue : configuredOperations)
+				{
+					const QJsonObject sourceOperation = operationValue.toObject();
+					HighResMvp::ManifestMappingOperation operation;
+					operation.type = sourceOperation
+						.value(QStringLiteral("type"))
+						.toString()
+						.toStdString();
+					operation.input = sourceOperation
+						.value(QStringLiteral("input"))
+						.toString()
+						.toStdString();
+					operation.guide = sourceOperation
+						.value(QStringLiteral("guide"))
+						.toString()
+						.toStdString();
+					operation.fit = sourceOperation
+						.value(QStringLiteral("fit"))
+						.toString(QStringLiteral("contain"))
+						.toStdString();
+					operation.anchor = sourceOperation
+						.value(QStringLiteral("anchor"))
+						.toString()
+						.toStdString();
+					operation.x = sourceOperation
+						.value(QStringLiteral("x"))
+						.toInt();
+					operation.y = sourceOperation
+						.value(QStringLiteral("y"))
+						.toInt();
+					operation.width = sourceOperation
+						.value(QStringLiteral("width"))
+						.toInt();
+					operation.height = sourceOperation
+						.value(QStringLiteral("height"))
+						.toInt();
+					operation.left = sourceOperation
+						.value(QStringLiteral("left"))
+						.toInt();
+					operation.top = sourceOperation
+						.value(QStringLiteral("top"))
+						.toInt();
+					operation.tolerance = sourceOperation
+						.value(QStringLiteral("tolerance"))
+						.toInt();
+					operation.threshold = sourceOperation
+						.value(QStringLiteral("threshold"))
+						.toInt();
+					operation.sourceWidth = sourceOperation
+						.value(QStringLiteral("sourceWidth"))
+						.toInt();
+					operation.sourceHeight = sourceOperation
+						.value(QStringLiteral("sourceHeight"))
+						.toInt();
+					operation.horizontal = sourceOperation
+						.value(QStringLiteral("horizontal"))
+						.toBool();
+					operation.vertical = sourceOperation
+						.value(QStringLiteral("vertical"))
+						.toBool();
+					operation.scaleWithOutput = sourceOperation
+						.value(QStringLiteral("scaleWithOutput"))
+						.toBool();
+					if(!operation.type.empty())
+						definition.mapping.operations.push_back(std::move(operation));
+				}
+			}
+			else if(!specializedAlgorithm)
+			{
+				HighResMvp::ManifestMappingOperation fitOperation;
+				fitOperation.type = "fit";
+				fitOperation.input = sourceRole.toStdString();
+				fitOperation.fit = fit;
+				fitOperation.width = targetImage.width();
+				fitOperation.height = targetImage.height();
+				fitOperation.scaleWithOutput = true;
+				definition.mapping.operations.push_back(fitOperation);
+
+				if(configuredCutout == QStringLiteral("AUTO"))
+				{
+					HighResMvp::ManifestMappingOperation cutout;
+					cutout.type = "cutout";
+					cutout.input = sourceRole.toStdString();
+					definition.mapping.operations.push_back(std::move(cutout));
+				}
+				else if(configuredCutout == QStringLiteral("MANUAL"))
+				{
+					HighResMappingSource mask;
+					mask.resource = ResourcePath(
+						QFileInfo(maskPath).fileName().toStdString(),
+						EResType::IMAGE
+					);
+					mask.type = HighResMvp::ManifestInputType::IMAGE;
+					mask.role = "mask";
+					mask.path = maskPath;
+					definition.sources.push_back(std::move(mask));
+					definition.mapping.mode = "compose";
+					++configuredMaskCount;
+
+					HighResMvp::ManifestMappingOperation maskFit;
+					maskFit.type = "fit";
+					maskFit.input = "mask";
+					maskFit.fit = fit;
+					maskFit.width = targetImage.width();
+					maskFit.height = targetImage.height();
+					maskFit.scaleWithOutput = true;
+					definition.mapping.operations.push_back(std::move(maskFit));
+
+					HighResMvp::ManifestMappingOperation applyMask;
+					applyMask.type = "mask";
+					applyMask.input = sourceRole.toStdString();
+					applyMask.guide = "mask";
+					definition.mapping.operations.push_back(std::move(applyMask));
+				}
+			}
+
+			QJsonObject metadata{
 				{"mappingType", "configured"},
 				{"mappingFile", QDir::fromNativeSeparators(mappingFile)},
+				{"algorithm", configuredAlgorithm},
 				{"targetResource", QString::fromStdString(
 					target.resource.getName()
 				)},
@@ -2573,7 +2704,16 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				{"sourceFrame", static_cast<qint64>(*source.frameIndex)},
 				{"fit", QString::fromStdString(fit)},
 				{"cutout", configuredCutout},
-			});
+			};
+			const QJsonObject configuredMetadata =
+				process.value(QStringLiteral("metadata")).toObject();
+			for(auto it = configuredMetadata.begin();
+				it != configuredMetadata.end();
+				++it)
+			{
+				metadata[it.key()] = it.value();
+			}
+			definition.mapping.metadataJson = metadataJson(metadata);
 
 			HighResMappingGroup & group =
 				configuredGroups[resourceMatchName(target.resource)];

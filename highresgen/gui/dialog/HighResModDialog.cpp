@@ -20,7 +20,7 @@
 #include "../../core/editors/cutout-boundary/CutoutBoundaryEditorServer.h"
 #include "../../core/editors/def-pairing/DefPairingEditorServer.h"
 #include "../../core/web/HighResContourEditorModule.h"
-#include "../../core/web/HighResStaticWebModule.h"
+#include "../../core/web/HighResGuiEditorServer.h"
 #include "../../core/web/HighResWebServer.h"
 
 #include "../../../client/filters/xBRZ/xbrz.h"
@@ -118,6 +118,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	, saveTreeButton(new QPushButton(tr("Save tree"), this))
 	, mappingSelectionButton(new QPushButton(tr("Mappings"), this))
 	, defPairingButton(new QPushButton(tr("DEF pairing"), this))
+	, advancedButton(new QPushButton(tr("Advanced"), this))
 	, selectRecommendedTreeButton(new QPushButton(tr("Recommended"), this))
 	, categoryTree(new SelectionTreeWidget(this))
 	, resourceTable(new ResourceTableWidget(this))
@@ -138,7 +139,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	, estimateLabel(new QLabel(tr("Estimated output: -"), this))
 	, progressBar(new ProgressBar(this))
 	, progressPercentLabel(new QLabel(QStringLiteral("..."), this))
-	, startButton(new QPushButton(tr("Start"), this))
+	, startButton(new QPushButton(tr("Generate"), this))
 	, cancelButton(new QPushButton(tr("Cancel"), this))
 	, diagnosticTabs(new QTabWidget(this))
 	, logView(new QPlainTextEdit(this))
@@ -224,8 +225,8 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	setWindowTitle(tr("Generate HD Graphics Mod"));
 	setWindowFlags(windowFlags() | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
 	setSizeGripEnabled(true);
-	setMinimumSize(1100, 650);
-	resize(1280, 720);
+	setMinimumSize(760, 480);
+	resize(1000, 680);
 
 	scale2CheckBox->setChecked(true);
 	scale2CheckBox->setToolTip(tr("Generate x2 assets from native x4 inference."));
@@ -253,6 +254,10 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	selectRecommendedTreeButton->setIcon(style()->standardIcon(QStyle::SP_DialogYesButton));
 	selectRecommendedTreeButton->setToolTip(tr("Select resources that use a non-xBRZ upscale algorithm."));
 	selectRecommendedTreeButton->setEnabled(false);
+	advancedButton->setIcon(style()->standardIcon(QStyle::SP_FileDialogDetailedView));
+	advancedButton->setToolTip(tr("Open the HTML resource tree, selection, and preview."));
+	advancedButton->setEnabled(false);
+	connect(advancedButton, &QPushButton::clicked, this, &HighResModDialog::openAdvancedGui);
 
 	estimateLabel->setWordWrap(false);
 	estimateLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -477,22 +482,27 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 		reloadResourceCatalog();
 	});
 
-	auto * categoryContainer = new QWidget(this);
-	auto * categoryLayout = new QVBoxLayout(categoryContainer);
-	categoryLayout->setContentsMargins(0, 0, 0, 0);
-	categoryLayout->setSpacing(6);
 	auto * sourceToolbar = new QHBoxLayout();
 	sourceToolbar->setContentsMargins(0, 0, 0, 0);
+	sourceToolbar->setSpacing(6);
 	sourceToolbar->addWidget(new QLabel(tr("Source"), this));
 	sourceToolbar->addWidget(sourceModCombo, 1);
-	auto * categoryToolbar = new QHBoxLayout();
-	categoryToolbar->setContentsMargins(0, 0, 0, 0);
-	categoryToolbar->addWidget(saveTreeButton);
-	categoryToolbar->addWidget(selectRecommendedTreeButton);
-	categoryToolbar->addStretch();
-	categoryLayout->addLayout(sourceToolbar);
-	categoryLayout->addLayout(categoryToolbar);
-	categoryLayout->addWidget(categoryTree);
+	sourceToolbar->addWidget(selectRecommendedTreeButton);
+	sourceToolbar->addWidget(mappingSelectionButton);
+	sourceToolbar->addWidget(defPairingButton);
+	sourceToolbar->addWidget(workerPathButton);
+	sourceToolbar->addWidget(advancedButton);
+
+	auto * generationToolbar = new QHBoxLayout();
+	generationToolbar->setContentsMargins(0, 0, 0, 0);
+	generationToolbar->setSpacing(6);
+	generationToolbar->addWidget(estimateLabel, 1);
+	generationToolbar->addWidget(new QLabel(tr("Output scales"), this));
+	generationToolbar->addWidget(scale2CheckBox);
+	generationToolbar->addWidget(scale3CheckBox);
+	generationToolbar->addWidget(scale4CheckBox);
+	generationToolbar->addWidget(startButton);
+	generationToolbar->addWidget(cancelButton);
 
 	previewPanel = new PreviewPanel(
 		this,
@@ -507,72 +517,33 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 		previewSideBySideButton,
 		previewPlaybackControls
 	);
-
-	categoryContainer->setMinimumWidth(180);
-	previewPanel->setMinimumWidth(320);
-	auto * resourceContainer = new QWidget(this);
-	auto * resourceLayout = new QVBoxLayout(resourceContainer);
-	resourceLayout->setContentsMargins(0, 0, 0, 0);
-	resourceLayout->setSpacing(6);
-	resourceLayout->addWidget(searchEdit);
-	resourceLayout->addWidget(resourceTable, 1);
-	resourceContainer->setMinimumWidth(320);
-	resourceSplitter->setChildrenCollapsible(false);
-	resourceSplitter->setHandleWidth(6);
-	resourceSplitter->addWidget(categoryContainer);
-	resourceSplitter->addWidget(resourceContainer);
-	resourceSplitter->addWidget(previewPanel);
-	resourceSplitter->setStretchFactor(0, 0);
-	resourceSplitter->setStretchFactor(1, 0);
-	resourceSplitter->setStretchFactor(2, 1);
-	resourceSplitter->setSizes({280, 520, 480});
-
-	auto * scaleLayout = new QHBoxLayout();
-	scaleLayout->setContentsMargins(0, 0, 0, 0);
-	scaleLayout->addWidget(scale2CheckBox);
-	scaleLayout->addWidget(scale3CheckBox);
-	scaleLayout->addWidget(scale4CheckBox);
-
-	auto * actionRow = new QHBoxLayout();
-	actionRow->setContentsMargins(0, 0, 0, 0);
-	actionRow->addWidget(estimateLabel, 1);
-	actionRow->addWidget(mappingSelectionButton);
-	actionRow->addWidget(defPairingButton);
-	actionRow->addWidget(new QLabel(tr("Output scales"), this));
-	actionRow->addLayout(scaleLayout);
-	auto * actionSeparator = new QFrame(this);
-	actionSeparator->setFrameShape(QFrame::VLine);
-	actionSeparator->setFrameShadow(QFrame::Sunken);
-	actionRow->addWidget(actionSeparator);
-	actionRow->addWidget(workerPathButton);
-	actionRow->addWidget(startButton);
-	actionRow->addWidget(cancelButton);
-
-	auto * lowerPanel = new QWidget(this);
-	lowerPanel->setMinimumHeight(180);
-	auto * lowerLayout = new QVBoxLayout(lowerPanel);
-	lowerLayout->setContentsMargins(0, 0, 0, 0);
-	lowerLayout->setSpacing(6);
-	lowerLayout->addLayout(actionRow);
-	lowerLayout->addWidget(diagnosticTabs, 1);
-
-	auto * mainSplitter = new QSplitter(Qt::Vertical, this);
-	mainSplitter->setChildrenCollapsible(false);
-	mainSplitter->setHandleWidth(6);
-	mainSplitter->addWidget(resourceSplitter);
-	mainSplitter->addWidget(lowerPanel);
-	mainSplitter->setStretchFactor(0, 3);
-	mainSplitter->setStretchFactor(1, 2);
-	mainSplitter->setSizes({430, 250});
-
 	auto * layout = new QVBoxLayout(this);
-	layout->addWidget(mainSplitter, 1);
+	layout->addLayout(sourceToolbar);
+	layout->addLayout(generationToolbar);
+	auto * hint = new QLabel(
+		tr("Resource tree, selection, and preview are available in Advanced."),
+		this
+	);
+	hint->setWordWrap(true);
+	layout->addWidget(hint);
+	layout->addWidget(diagnosticTabs, 1);
 	auto * progressLayout = new QHBoxLayout();
 	progressLayout->setContentsMargins(0, 0, 0, 0);
 	progressLayout->setSpacing(6);
 	progressLayout->addWidget(progressBar, 1);
 	progressLayout->addWidget(progressPercentLabel);
 	layout->addLayout(progressLayout);
+
+	for(QWidget * widget : {
+			static_cast<QWidget *>(categoryTree),
+			static_cast<QWidget *>(resourceTable),
+			static_cast<QWidget *>(searchEdit),
+			static_cast<QWidget *>(saveTreeButton),
+			static_cast<QWidget *>(previewPanel),
+		})
+	{
+		widget->hide();
+	}
 
 	generationController->state.realEsrganModelDirectory = defaultRealEsrganModelDirectory();
 	generationController->workerProcess->setExecutablePath(WorkerProcessController::discoverExecutable());
@@ -676,12 +647,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 			resourceTable->setCurrentCell(index.row(), 2, QItemSelectionModel::NoUpdate);
 			QMenu menu(this);
 			QAction * mappingAction = menu.addAction(tr("Mapping generation"));
-			QAction * defTargetAction = menu.addAction(
-				tr("Open DEF pairing as target")
-			);
-			QAction * defSourceAction = menu.addAction(
-				tr("Set as DEF pairing source")
-			);
 			QAction * generateAction = menu.addAction(tr("Generate HD images"));
 			QAction * openGeneratedAction = menu.addAction(tr("Open directory"));
 			QAction * deleteAction = menu.addAction(tr("Delete HD images"));
@@ -702,12 +667,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 			mappingAction->setEnabled(
 				index.row() >= 0
 				&& index.row() < resourceModel->listedResources.size()
-			);
-			defTargetAction->setEnabled(mappingAction->isEnabled());
-			defSourceAction->setEnabled(
-				mappingAction->isEnabled()
-				&& webServer != nullptr
-				&& webServer->isStarted()
 			);
 			deleteAction->setEnabled(anyGenerated);
 			QString generatedDirectory;
@@ -733,42 +692,10 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 			menu.addSeparator();
 			QAction * copyAction = menu.addAction(tr("Copy path"));
 			QAction * selected = menu.exec(resourceTable->viewport()->mapToGlobal(position));
-			const ResourcePath selectedResource =
-				index.row() >= 0
-					&& index.row() < resourceModel->listedResources.size()
-					? resourceModel->listedResources.at(index.row())
-					: ResourcePath();
-			QString sourcePath = resourceTable->item(index.row(), 2)
-				? resourceTable->item(index.row(), 2)->text()
-				: QString();
-			QString sourceEntry = resourceTable->item(index.row(), 3)
-				? resourceTable->item(index.row(), 3)->text()
-				: QString();
-			if(sourcePath == QStringLiteral("-"))
-				sourcePath.clear();
-			if(sourceEntry == QStringLiteral("-"))
-				sourceEntry.clear();
-
 			if(selected == mappingAction)
 			{
 				openMappingSelection(
 					resourceModel->listedResources.at(index.row())
-				);
-			}
-			else if(selected == defTargetAction)
-			{
-				openDefPairingEditor(
-					selectedResource,
-					sourcePath,
-					sourceEntry
-				);
-			}
-			else if(selected == defSourceAction)
-			{
-				setDefPairingSource(
-					selectedResource,
-					sourcePath,
-					sourceEntry
 				);
 			}
 			else if(selected == generateAction)

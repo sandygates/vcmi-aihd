@@ -1,6 +1,5 @@
 export async function request(path, options = {}) {
   const response = await fetch(path, {
-    cache: "no-store",
     ...options,
     headers: {
       ...(options.body ? { "Content-Type": "application/json" } : {}),
@@ -25,10 +24,107 @@ export function frameUrl(side, id, frame, cacheKey = 0) {
 }
 
 export function frameThumbnailUrl(side, item, frame, cacheKey = 0) {
-  const embedded = item?.thumbnails?.[frame];
-  return typeof embedded === "string" && embedded
-    ? embedded
-    : frameUrl(side, item.id, frame, cacheKey);
+  const query = cacheKey ? `?v=${encodeURIComponent(cacheKey)}` : "";
+  return `api/thumbnail/${side}/${item.id}/${frame}${query}`;
+}
+
+export const thumbnailAtlasTileSize = 24;
+export const thumbnailAtlasColumns = 16;
+const thumbnailAtlasCache = new Map();
+const thumbnailAtlasListeners = new Set();
+let thumbnailAtlasNotifyScheduled = false;
+
+export function frameThumbnailAtlasUrl(side, item, cacheKey = 0) {
+  const query = cacheKey ? `?v=${encodeURIComponent(cacheKey)}` : "";
+  return `api/thumbnail-atlas/${side}/${item.id}${query}`;
+}
+
+function notifyThumbnailAtlasListeners() {
+  if (thumbnailAtlasNotifyScheduled) {
+    return;
+  }
+  thumbnailAtlasNotifyScheduled = true;
+  queueMicrotask(() => {
+    thumbnailAtlasNotifyScheduled = false;
+    for (const listener of thumbnailAtlasListeners) {
+      listener();
+    }
+  });
+}
+
+async function loadThumbnailAtlas(key, url) {
+  try {
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const objectUrl = URL.createObjectURL(await response.blob());
+    const current = thumbnailAtlasCache.get(key);
+    if (!current || current.url) {
+      URL.revokeObjectURL(objectUrl);
+      return;
+    }
+    thumbnailAtlasCache.set(key, {
+      url: objectUrl,
+      retryAt: 0,
+      loading: false,
+    });
+  } catch {
+    const current = thumbnailAtlasCache.get(key);
+    if (current) {
+      thumbnailAtlasCache.set(key, {
+        url: "",
+        retryAt: Date.now() + 5000,
+        loading: false,
+      });
+    }
+  }
+  notifyThumbnailAtlasListeners();
+}
+
+export function getThumbnailAtlasObjectUrl(side, item, cacheKey = 0) {
+  if (!item) {
+    return "";
+  }
+  const key = `${side}:${item.id}:${cacheKey}`;
+  const current = thumbnailAtlasCache.get(key);
+  if (current?.url) {
+    return current.url;
+  }
+  if (!current || (!current.loading && Date.now() >= current.retryAt)) {
+    thumbnailAtlasCache.set(key, {
+      url: "",
+      retryAt: 0,
+      loading: true,
+    });
+    void loadThumbnailAtlas(
+      key,
+      frameThumbnailAtlasUrl(side, item, cacheKey),
+    );
+  }
+  return "";
+}
+
+export function subscribeThumbnailAtlases(listener) {
+  thumbnailAtlasListeners.add(listener);
+  return () => {
+    thumbnailAtlasListeners.delete(listener);
+  };
+}
+
+export function frameThumbnailAtlasStyle(
+  side,
+  item,
+  frame,
+  cacheKey = 0,
+) {
+  const atlasUrl = getThumbnailAtlasObjectUrl(side, item, cacheKey);
+  return {
+    backgroundImage: atlasUrl ? `url("${atlasUrl}")` : "none",
+    backgroundPosition:
+      `-${(frame % thumbnailAtlasColumns) * thumbnailAtlasTileSize}px `
+      + `-${Math.floor(frame / thumbnailAtlasColumns) * thumbnailAtlasTileSize}px`,
+  };
 }
 
 export function cutoutUrl(side, id, frame, cacheKey = 0) {

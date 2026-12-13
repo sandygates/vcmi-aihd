@@ -21,10 +21,30 @@
 #include "../../core/editors/cutout-boundary/CutoutBoundaryEditorServer.h"
 #include "../../core/editors/def-pairing/DefPairingEditorServer.h"
 #include "../../core/web/HighResContourEditorModule.h"
+#include "../../core/web/HighResGuiEditorServer.h"
 #include "../../core/web/HighResWebServer.h"
-#include "../../core/web/HighResStaticWebModule.h"
+
+#include <QBuffer>
+#include <QUrlQuery>
 
 using namespace HighResUi;
+
+namespace
+{
+QByteArray encodeGuiPreview(const QImage & image)
+{
+	QByteArray data;
+	QBuffer buffer(&data);
+	buffer.open(QIODevice::WriteOnly);
+	image.save(&buffer, "PNG");
+	return data;
+}
+
+QString guiSourceId(const QString & modId)
+{
+	return modId.isEmpty() ? QStringLiteral("data") : modId;
+}
+}
 
 bool HighResModDialog::ensureWebServer(QString & error)
 {
@@ -61,12 +81,18 @@ bool HighResModDialog::ensureWebServer(QString & error)
 			);
 			syncDefPairingResourceTree();
 		}
-		if(guiWebModule == nullptr)
+		if(guiEditorServer == nullptr)
 		{
-			guiWebModule = std::make_unique<HighResStaticWebModule>(
-				QStringLiteral("gui"),
-				QStringLiteral(":/highres/web"),
-				QStringLiteral("gui-placeholder.html")
+			guiEditorServer = std::make_unique<HighResGuiEditorServer>();
+			guiEditorServer->setRequestHandler(
+				[this](
+					const QString & action,
+					const QJsonObject & payload,
+					int & status
+				)
+				{
+					return guiRequest(action, payload, status);
+				}
 			);
 		}
 		if(contourEditorModule == nullptr)
@@ -82,7 +108,7 @@ bool HighResModDialog::ensureWebServer(QString & error)
 				static_cast<HighResWebModule *>(cutoutBoundaryServer.get()),
 				static_cast<HighResWebModule *>(defPairingServer.get()),
 				static_cast<HighResWebModule *>(contourEditorModule.get()),
-				static_cast<HighResWebModule *>(guiWebModule.get()),
+				static_cast<HighResWebModule *>(guiEditorServer.get()),
 			})
 		{
 			if(!candidate->mount(module, error))
@@ -143,6 +169,436 @@ void HighResModDialog::syncDefPairingResourceTree()
 		groups,
 		sourceModCombo->currentText()
 	);
+}
+
+QJsonArray HighResModDialog::guiResourceTreeGroups(
+	QHash<QString, ResourcePath> & resources
+) const
+{
+	struct Counts
+	{
+		int total = 0;
+		int generated = 0;
+		int selected = 0;
+		int selectable = 0;
+		int excluded = 0;
+		int unavailable = 0;
+
+		void add(const Counts & other)
+		{
+			total += other.total;
+			generated += other.generated;
+			selected += other.selected;
+			selectable += other.selectable;
+			excluded += other.excluded;
+			unavailable += other.unavailable;
+		}
+	};
+	struct FolderResult
+	{
+		QJsonObject json;
+		Counts counts;
+	};
+
+	const auto countFiles = [this](const std::vector<ResourcePath> & files)
+	{
+		Counts result;
+		for(const ResourcePath & resource : files)
+		{
+			const QString key = resourceCacheKey(resource);
+			const bool generated =
+				resourceModel->generatedResourceKeys.contains(key);
+			const bool excluded =
+				resourceModel->generationExcludedResourceKeys.contains(key);
+			const bool unavailable =
+				resourceModel->unavailableResourceKeys.contains(key);
+			const bool selectable = !generated && !excluded && !unavailable;
+			++result.total;
+			result.generated += generated ? 1 : 0;
+			result.excluded += excluded ? 1 : 0;
+			result.unavailable += unavailable ? 1 : 0;
+			result.selectable += selectable ? 1 : 0;
+			result.selected +=
+				selectable && resourceModel->selectedResourceKeys.contains(key)
+					? 1
+					: 0;
+		}
+		return result;
+	};
+	const auto fileIds = [&resources](const std::vector<ResourcePath> & files)
+	{
+		QJsonArray result;
+		for(const ResourcePath & resource : files)
+		{
+			const QString id = resourceWebId(resource);
+			resources.insert(id, resource);
+			result.append(id);
+		}
+		return result;
+	};
+
+	std::function<FolderResult(
+		const ResourceTreeFolder &,
+		const QString &,
+		int,
+		const QJsonArray &
+	)> folderJson;
+	folderJson = [&](
+		const ResourceTreeFolder & folder,
+		const QString & id,
+		int groupIndex,
+		const QJsonArray & parentPath
+	)
+	{
+		QJsonArray children;
+		Counts counts = countFiles(folder.files);
+		const QJsonArray path = [&parentPath]()
+		{
+			QJsonArray result = parentPath;
+			return result;
+		}();
+		for(int index = 0; index < static_cast<int>(folder.children.size()); ++index)
+		{
+			const ResourceTreeFolder & child = folder.children[index];
+			const QJsonArray childPath = [&path, index]()
+			{
+				QJsonArray result = path;
+				result.append(index);
+				return result;
+			}();
+			FolderResult childResult = folderJson(
+				child,
+				id + QLatin1Char('-') + QString::number(index),
+				groupIndex,
+				childPath
+			);
+			counts.add(childResult.counts);
+			children.append(childResult.json);
+		}
+		QJsonObject json{
+			{"id", id},
+			{"name", folder.name},
+			{"groupIndex", groupIndex},
+			{"path", path},
+			{"fileIds", fileIds(folder.files)},
+			{"totalCount", counts.total},
+			{"generatedCount", counts.generated},
+			{"selectedCount", counts.selected},
+			{"selectableCount", counts.selectable},
+			{"excludedCount", counts.excluded},
+			{"unavailableCount", counts.unavailable},
+			{"algorithm", algorithmTreeKey(folder.algorithm)},
+			{"skipGeneration", folder.skipGeneration},
+			{"marked", folder.marked},
+			{"children", children},
+		};
+		return FolderResult{std::move(json), counts};
+	};
+
+	QJsonArray groups;
+	for(int groupIndex = 0;
+		groupIndex < static_cast<int>(resourceModel->resourceTreeGroups.size());
+		++groupIndex)
+	{
+		const ResourceTreeGroup & group =
+			resourceModel->resourceTreeGroups[groupIndex];
+		QJsonArray children;
+		Counts counts = countFiles(group.files);
+		for(int folderIndex = 0;
+			folderIndex < static_cast<int>(group.folders.size());
+			++folderIndex)
+		{
+			FolderResult child = folderJson(
+				group.folders[folderIndex],
+				QStringLiteral("g%1-%2").arg(groupIndex).arg(folderIndex),
+				groupIndex,
+				QJsonArray{folderIndex}
+			);
+			counts.add(child.counts);
+			children.append(child.json);
+		}
+		groups.append(QJsonObject{
+			{"id", QStringLiteral("g%1").arg(groupIndex)},
+			{"name", group.name},
+			{"groupIndex", groupIndex},
+			{"path", QJsonArray()},
+			{"fileIds", fileIds(group.files)},
+			{"totalCount", counts.total},
+			{"generatedCount", counts.generated},
+			{"selectedCount", counts.selected},
+			{"selectableCount", counts.selectable},
+			{"excludedCount", counts.excluded},
+			{"unavailableCount", counts.unavailable},
+			{"algorithm", algorithmTreeKey(HDAlgorithm::REALESRGAN)},
+			{"skipGeneration", false},
+			{"marked", false},
+			{"children", children},
+		});
+	}
+	return groups;
+}
+
+QJsonObject HighResModDialog::guiRequest(
+	const QString & action,
+	const QJsonObject & payload,
+	int & status
+)
+{
+	const QString currentSourceId = guiSourceId(selectedSourceModId());
+	const QString requestedSourceId = payload.value("mod").toString();
+	if(
+		!requestedSourceId.isEmpty()
+		&& requestedSourceId.compare(currentSourceId, Qt::CaseSensitive) != 0
+	)
+	{
+		status = 409;
+		return {
+			{"ok", false},
+			{"error", tr("The selected source changed. Reload Advanced from the GUI.")},
+			{"sourceId", currentSourceId},
+		};
+	}
+
+	if(action == QStringLiteral("bootstrap"))
+	{
+		QHash<QString, ResourcePath> resources;
+		const QJsonArray groups = guiResourceTreeGroups(resources);
+		QStringList ids = resources.keys();
+		std::sort(ids.begin(), ids.end());
+		QJsonArray resourceArray;
+		for(const QString & id : ids)
+		{
+			const ResourcePath & resource = resources[id];
+			const QString key = resourceCacheKey(resource);
+			const QString resourceName =
+				QString::fromStdString(resource.getOriginalName());
+			QString sourcePath;
+			QString sourceEntry;
+			const auto source = resourceModel->resourceSources.find(resource);
+			if(
+				source != resourceModel->resourceSources.end()
+				&& !source->second.empty()
+			)
+			{
+				sourcePath = source->second.back().path;
+				sourceEntry = source->second.back().entry;
+			}
+			const bool generated =
+				resourceModel->generatedResourceKeys.contains(key);
+			const bool excluded =
+				resourceModel->generationExcludedResourceKeys.contains(key);
+			const bool unavailable =
+				resourceModel->unavailableResourceKeys.contains(key);
+			resourceArray.append(QJsonObject{
+				{"id", id},
+				{"name", resourceName},
+				{"path", resourceName},
+				{"fileName", QFileInfo(resourceName).fileName()},
+				{"type", static_cast<int>(resource.getType())},
+				{"animation", resource.getType() == EResType::ANIMATION},
+				{"selected", resourceModel->selectedResourceKeys.contains(key)},
+				{"generated", generated},
+				{"excluded", excluded},
+				{"unavailable", unavailable},
+				{"selectable", !generated && !excluded && !unavailable},
+				{"sourcePath", sourcePath},
+				{"sourceEntry", sourceEntry},
+				{"reference", resourceModel->resourceReferences.value(key)},
+				{
+					"algorithm",
+					algorithmTreeKey(resourceModel->algorithmForResource(resource))
+				},
+			});
+		}
+
+		QJsonArray scales;
+		for(const int scale : selectedScales())
+			scales.append(scale);
+		QJsonObject result{
+			{"ok", true},
+			{"sourceId", currentSourceId},
+			{"source", sourceModCombo->currentText()},
+			{"mod", currentSourceId},
+		};
+		result["groups"] = groups;
+		result["resources"] = resourceArray;
+		result["scales"] = scales;
+		result["workerPath"] =
+			generationController->state.workerExecutablePath;
+		status = 200;
+		return result;
+	}
+
+	if(action == QStringLiteral("detail"))
+		return guiResourceDetail(payload, status);
+
+	if(action == QStringLiteral("preview"))
+		return guiPreviewRequest(payload, status);
+
+	if(action == QStringLiteral("tree"))
+		return guiTreeRequest(payload, status);
+
+	if(action == QStringLiteral("resource-action"))
+		return guiResourceActionRequest(payload, status);
+
+	if(action == QStringLiteral("select"))
+	{
+		resourceModel->selectedResourceKeys.clear();
+		for(const ResourcePath & resource : guiResourcesByIds(payload.value("ids").toArray()))
+		{
+			const QString key = resourceCacheKey(resource);
+			if(
+				!resourceModel->generatedResourceKeys.contains(key)
+				&& !resourceModel->generationExcludedResourceKeys.contains(key)
+				&& !resourceModel->unavailableResourceKeys.contains(key)
+			)
+			{
+				resourceModel->selectedResourceKeys.insert(key);
+			}
+		}
+		resourceModel->selectionInitialized = true;
+		refreshGenerationStatus();
+		updateEstimateLabel();
+		status = 200;
+		QJsonObject result{{"ok", true}};
+		result["selectedIds"] = guiSelectedResourceIds();
+		return result;
+	}
+
+	if(action == QStringLiteral("scales"))
+	{
+		QJsonArray values = payload.value("values").toArray();
+		const QSignalBlocker blocker2(scale2CheckBox);
+		const QSignalBlocker blocker3(scale3CheckBox);
+		const QSignalBlocker blocker4(scale4CheckBox);
+		QSet<int> selected;
+		for(const QJsonValue & value : values)
+			selected.insert(value.toInt());
+		scale2CheckBox->setChecked(selected.contains(2));
+		scale3CheckBox->setChecked(selected.contains(3));
+		scale4CheckBox->setChecked(selected.contains(4));
+		scalesChanged();
+		status = 200;
+		return {{"ok", true}, {"scales", values}};
+	}
+
+	if(action == QStringLiteral("action"))
+	{
+		const QString command = payload.value("command").toString();
+		if(command == QStringLiteral("mapping"))
+		{
+			std::optional<ResourcePath> initial;
+			for(const auto & [category, resources] : resourceModel->resourceCatalog)
+			{
+				Q_UNUSED(category);
+				for(const ResourcePath & resource : resources)
+				{
+					if(
+						resourceModel->selectedResourceKeys.contains(
+							resourceCacheKey(resource)
+						)
+					)
+					{
+						initial = resource;
+						break;
+					}
+				}
+				if(initial)
+					break;
+			}
+			QMetaObject::invokeMethod(
+				this,
+				[this, initial]()
+				{
+					openMappingSelection(initial);
+				},
+				Qt::QueuedConnection
+			);
+		}
+		else if(command == QStringLiteral("def-pairing"))
+		{
+			QMetaObject::invokeMethod(
+				this,
+				[this]()
+				{
+					openDefPairingEditor();
+				},
+				Qt::QueuedConnection
+			);
+		}
+		else if(command == QStringLiteral("recommended"))
+		{
+			selectRecommendedTreeResources();
+		}
+		else if(command == QStringLiteral("worker"))
+		{
+			QMetaObject::invokeMethod(
+				this,
+				[this]()
+				{
+					chooseWorkerExecutable();
+				},
+				Qt::QueuedConnection
+			);
+		}
+		else if(command == QStringLiteral("save-tree"))
+		{
+			QMetaObject::invokeMethod(
+				this,
+				[this]()
+				{
+					saveResourceTree();
+				},
+				Qt::QueuedConnection
+			);
+		}
+		else
+		{
+			status = 400;
+			return {
+				{"ok", false},
+				{"error", tr("Unknown GUI action.")},
+			};
+		}
+		status = 200;
+		QJsonObject result{{"ok", true}};
+		if(command == QStringLiteral("recommended"))
+			result["selectedIds"] = guiSelectedResourceIds();
+		return result;
+	}
+
+	status = 400;
+	return {
+		{"ok", false},
+		{"error", tr("Unknown GUI request.")},
+	};
+}
+
+void HighResModDialog::openAdvancedGui()
+{
+	QString error;
+	if(!ensureWebServer(error))
+	{
+		QMessageBox::critical(
+			this,
+			tr("Advanced GUI"),
+			tr("Failed to start the Advanced GUI: %1").arg(error)
+		);
+		return;
+	}
+
+	QUrl url = webServer->url(QStringLiteral("main"));
+	QUrlQuery query;
+	query.addQueryItem("mod", guiSourceId(selectedSourceModId()));
+	url.setQuery(query);
+	if(!QDesktopServices::openUrl(url))
+	{
+		QMessageBox::warning(
+			this,
+			tr("Advanced GUI"),
+			tr("Failed to open the Advanced GUI in the default browser.")
+		);
+	}
 }
 
 void HighResModDialog::updateEstimateLabel()
@@ -332,11 +788,7 @@ void HighResModDialog::openAnimationMappingEditor()
 	}
 }
 
-void HighResModDialog::openDefPairingEditor(
-	std::optional<ResourcePath> initialTarget,
-	const QString & sourcePath,
-	const QString & sourceEntry
-)
+void HighResModDialog::openDefPairingEditor()
 {
 	QWidget * messageParent = QApplication::activeModalWidget();
 	if(messageParent == nullptr)
@@ -364,38 +816,11 @@ void HighResModDialog::openDefPairingEditor(
 		}
 	);
 	syncDefPairingResourceTree();
-	if(initialTarget)
-	{
-		defPairingServer->setTargetResource(
-			*initialTarget,
-			sourcePath,
-			sourceEntry
-		);
-	}
 
 	if(!QDesktopServices::openUrl(webServer->url(QStringLiteral("mapping/def-pairing"))))
 	{
 		QMessageBox::warning(
 			messageParent,
-			tr("DEF pairing"),
-			tr("Failed to open the DEF pairing page in the default browser.")
-		);
-	}
-}
-
-void HighResModDialog::setDefPairingSource(
-	const ResourcePath & source,
-	const QString & sourcePath,
-	const QString & sourceEntry
-)
-{
-	if(webServer == nullptr || !webServer->isStarted() || defPairingServer == nullptr)
-		return;
-	defPairingServer->setSourceResource(source, sourcePath, sourceEntry);
-	if(!QDesktopServices::openUrl(webServer->url(QStringLiteral("mapping/def-pairing"))))
-	{
-		QMessageBox::warning(
-			this,
 			tr("DEF pairing"),
 			tr("Failed to open the DEF pairing page in the default browser.")
 		);

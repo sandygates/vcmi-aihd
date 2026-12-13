@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AIHD Resource Studio</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <nav class="main-tabs" role="tablist" aria-label="Main pages" aria-orientation="horizontal">
+      <button class="main-tab active" data-main-tab="resources" type="button" role="tab" aria-selected="true">Resources</button>
+      <button class="main-tab" data-main-tab="mapping" type="button" role="tab" aria-selected="false">Mapping</button>
+    </nav>
+    <div class="brand">
+      <strong>AIHD Resource Studio</strong>
+      <span id="source-label">Loading source...</span>
+    </div>
+  </header>
+
+  <div id="notice" class="notice" hidden></div>
+
+  <section id="resources-tab" class="tab-view" role="tabpanel" aria-label="Resources">
+    <main class="workspace">
+      <aside class="panel tree-panel">
+        <div class="panel-heading">
+          <div>
+            <strong>Categories</strong>
+            <span id="tree-count"></span>
+          </div>
+          <div class="panel-actions">
+            <button id="add-group-button" class="icon-button" type="button" title="Add group" aria-label="Add group">+</button>
+            <button id="save-tree-button" class="icon-button" type="button" title="Save resource tree" aria-label="Save resource tree">S</button>
+          </div>
+        </div>
+        <div id="tree" class="tree-scroll" role="tree"></div>
+      </aside>
+
+      <section class="panel files-panel">
+        <div class="panel-heading">
+          <div>
+            <strong>Resources</strong>
+            <span id="file-count"></span>
+            <span id="selection-summary">0 selected</span>
+          </div>
+          <span id="resource-node-label" class="subtle"></span>
+        </div>
+        <div class="file-toolbar">
+          <label class="search-box">
+            <span>Search</span>
+            <input id="search" type="search" placeholder="resource path or file name">
+          </label>
+          <button id="select-visible" class="button secondary compact" type="button">Select visible</button>
+          <button id="clear-selection" class="button secondary compact" type="button">Clear</button>
+        </div>
+        <div class="file-table">
+          <div class="file-header">
+            <span></span>
+            <span>File</span>
+            <span>Path</span>
+            <span>Type</span>
+            <span>State</span>
+          </div>
+          <div id="file-list" class="file-list" tabindex="0"></div>
+        </div>
+      </section>
+
+      <aside class="panel preview-panel">
+        <div class="panel-heading preview-heading">
+          <strong>Preview</strong>
+          <div id="preview-modes" class="segmented" role="group" aria-label="Preview mode">
+            <button class="segment active" data-preview-mode="original" type="button">Original</button>
+            <button class="segment" data-preview-mode="scaled" type="button">x2</button>
+            <button class="segment" data-preview-mode="ai" type="button" disabled>AI</button>
+            <button class="segment" data-preview-mode="split" type="button" disabled>Split</button>
+            <button class="segment" data-preview-mode="side-by-side" type="button" disabled>Side by side</button>
+          </div>
+        </div>
+        <div id="preview-stage" class="preview-stage">
+          <div class="empty-state">Select a resource to preview it.</div>
+          <div id="preview-busy" class="preview-busy" hidden>Loading preview...</div>
+        </div>
+        <div class="playback-bar">
+          <div class="playback-group" title="Animation playback">
+            <button id="frame-previous" class="icon-button" type="button" title="Previous frame" aria-label="Previous frame">&lt;</button>
+            <button id="play-button" class="icon-button" type="button" title="Play" aria-label="Play">P</button>
+            <button id="frame-next" class="icon-button" type="button" title="Next frame" aria-label="Next frame">&gt;</button>
+            <button id="stop-button" class="icon-button" type="button" title="Stop" aria-label="Stop">X</button>
+            <label class="compact-field">Frame
+              <input id="frame-number" type="number" min="1" value="1">
+              <span id="frame-count">/ 1</span>
+            </label>
+            <label class="compact-field">Interval
+              <input id="frame-interval" type="number" min="20" max="2000" step="10" value="120">
+              <span>ms</span>
+            </label>
+          </div>
+          <label class="zoom-field" title="Preview zoom">
+            <span>Zoom</span>
+            <input id="preview-zoom" type="range" min="20" max="400" step="10" value="100">
+            <output id="zoom-value">100%</output>
+          </label>
+          <label id="split-control" class="split-field" title="Comparison split" hidden>
+            <span>Split</span>
+            <input id="split-position" type="range" min="0" max="100" step="1" value="50">
+            <output id="split-value">50%</output>
+          </label>
+        </div>
+        <div class="preview-meta">
+          <strong id="preview-name">No resource selected</strong>
+          <span id="preview-path"></span>
+          <span id="preview-detail"></span>
+          <span id="preview-source"></span>
+        </div>
+      </aside>
+    </main>
+  </section>
+
+  <section id="mapping-tab" class="tab-view" role="tabpanel" aria-label="Mapping" hidden>
+    <main class="mapping-workspace">
+      <aside class="panel mapping-config-panel">
+        <div class="panel-heading">
+          <div>
+            <strong>Mappings</strong>
+            <span id="mapping-count"></span>
+          </div>
+          <div class="panel-actions">
+            <button id="mapping-add-button" class="button compact" type="button">Add</button>
+            <button id="mapping-edit-button" class="button compact" type="button" disabled>Load</button>
+            <button id="mapping-editor-button" class="button compact" type="button" disabled>Edit</button>
+            <button id="mapping-delete-button" class="button compact danger" type="button" disabled>Delete</button>
+          </div>
+        </div>
+        <div id="mapping-list" class="mapping-list"></div>
+      </aside>
+
+      <section class="panel mapping-frames-panel">
+        <div class="panel-heading">
+          <div>
+            <strong id="mapping-frames-title">Mapping images</strong>
+            <span id="mapping-pair-count"></span>
+          </div>
+          <div class="panel-actions">
+            <label class="search-box mapping-search">
+              <span>Search</span>
+              <input id="mapping-search" type="search" placeholder="file or frame">
+            </label>
+            <button id="mapping-refresh-button" class="button compact" type="button">Refresh</button>
+          </div>
+        </div>
+        <div class="mapping-frame-header">
+          <span>Target</span>
+          <span></span>
+          <span>Source</span>
+          <span>Mode</span>
+        </div>
+        <div id="mapping-frame-list" class="mapping-frame-list"></div>
+      </section>
+
+      <aside class="panel mapping-preview-panel">
+        <div class="panel-heading mapping-preview-heading">
+          <strong>Preview</strong>
+          <div id="mapping-preview-modes" class="segmented" role="group" aria-label="Mapping preview mode">
+            <button class="segment active" data-mapping-preview-mode="side" type="button">Side by side</button>
+            <button class="segment" data-mapping-preview-mode="target" type="button">Target</button>
+            <button class="segment" data-mapping-preview-mode="source" type="button">Source</button>
+            <button class="segment" data-mapping-preview-mode="cutout" type="button" disabled>Cutout</button>
+            <button class="segment" data-mapping-preview-mode="edges" type="button" disabled>Edges</button>
+          </div>
+        </div>
+        <div id="mapping-preview-stage" class="mapping-preview-stage">
+          <div class="empty-state">Select a mapped frame to preview it.</div>
+        </div>
+        <div class="mapping-preview-meta">
+          <strong id="mapping-preview-title">No mapped frame selected</strong>
+          <span id="mapping-preview-detail"></span>
+          <span id="mapping-preview-process"></span>
+        </div>
+      </aside>
+    </main>
+  </section>
+
+  <div id="resource-menu" class="context-menu" hidden>
+    <button data-resource-command="mapping" type="button">Mapping generation</button>
+    <button data-resource-command="cutout" type="button">Manual cutout</button>
+    <span class="menu-separator"></span>
+    <button data-resource-command="open-directory" type="button">Open generated directory</button>
+    <button data-resource-command="copy-path" type="button">Copy path</button>
+  </div>
+
+  <div id="tree-menu" class="context-menu" hidden></div>
+
+  <div id="mapping-dialog-backdrop" class="modal-backdrop" hidden>
+    <form id="mapping-dialog" class="modal-dialog" aria-label="Create mapping">
+      <header>
+        <strong>New mapping</strong>
+        <button id="mapping-dialog-close" class="icon-button" type="button" title="Close" aria-label="Close">X</button>
+      </header>
+      <label class="modal-field">
+        <span>Name</span>
+        <input id="mapping-name-input" type="text" maxlength="100" autocomplete="off" required>
+      </label>
+      <span id="mapping-dialog-error" class="modal-error" hidden></span>
+      <footer>
+        <button id="mapping-dialog-cancel" class="button" type="button">Cancel</button>
+        <button id="mapping-dialog-create" class="button primary" type="submit">Create and edit</button>
+      </footer>
+    </form>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

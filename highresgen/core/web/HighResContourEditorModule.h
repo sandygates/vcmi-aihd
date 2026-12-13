@@ -35,6 +35,7 @@ public:
 	void handleRequest(
 		const QString & mountPoint,
 		const QString & path,
+		const QString & query,
 		const QByteArray & method,
 		const QByteArray & body,
 		HighResWebResponse & response

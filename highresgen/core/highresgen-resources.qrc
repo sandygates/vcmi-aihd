@@ -27,4 +27,9 @@
         <file alias="app.js">editors/def-pairing/web/app.js</file>
         <file alias="styles.css">editors/def-pairing/web/styles.css</file>
     </qresource>
+      <qresource prefix="/highres/main">
+        <file alias="index.html">web/gui/index.html</file>
+        <file alias="app.js">web/gui/app.js</file>
+        <file alias="styles.css">web/gui/styles.css</file>
+    </qresource>
 </RCC>

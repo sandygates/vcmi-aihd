@@ -30,18 +30,6 @@ const props = defineProps({
     type: Number,
     default: 0,
   },
-  guiTarget: {
-    type: Object,
-    default: null,
-  },
-  guiSource: {
-    type: Object,
-    default: null,
-  },
-  guiRevision: {
-    type: Number,
-    default: 0,
-  },
   cacheKey: {
     type: Number,
     default: 0,
@@ -87,44 +75,27 @@ const cutoutModes = [
   { value: "manual", label: "手工抠图" },
 ];
 
+const hasFixedProcess = computed(() => {
+  const algorithm = props.pair?.process?.algorithm;
+  return typeof algorithm === "string" && algorithm.startsWith("special.");
+});
+
 const previewLeft = computed(() => {
-  if (props.leftItem) {
-    return {
+  return props.leftItem
+    ? {
       ...props.leftItem,
       source: "pairing",
-    };
-  }
-  if (!props.guiTarget?.set || !props.guiTarget.previewCount) {
-    return null;
-  }
-  return {
-    id: `gui-target-${props.guiRevision}`,
-    name: props.guiTarget.resourceName,
-    previewCount: props.guiTarget.previewCount,
-    sourceFrameCount: props.guiTarget.sourceFrameCount,
-    animation: props.guiTarget.animation,
-    source: "gui",
-  };
+    }
+    : null;
 });
 
 const previewRight = computed(() => {
-  if (props.rightItem) {
-    return {
+  return props.rightItem
+    ? {
       ...props.rightItem,
       source: "pairing",
-    };
-  }
-  if (!props.guiSource?.set || !props.guiSource.previewCount) {
-    return null;
-  }
-  return {
-    id: `gui-source-${props.guiRevision}`,
-    name: props.guiSource.resourceName,
-    previewCount: props.guiSource.previewCount,
-    sourceFrameCount: props.guiSource.sourceFrameCount,
-    animation: props.guiSource.animation,
-    source: "gui",
-  };
+    }
+    : null;
 });
 
 const leftFrameCount = computed(() => {
@@ -161,11 +132,6 @@ const leftSource = computed(() => {
   if (!previewLeft.value) {
     return "";
   }
-  if (previewLeft.value.source === "gui") {
-    const previewIndex =
-      displayLeftFrame.value % (previewLeft.value.previewCount || 1);
-    return `api/gui-preview/target/${previewIndex}?v=${props.guiRevision}`;
-  }
   return frameUrl(
     "left",
     previewLeft.value.id,
@@ -177,11 +143,6 @@ const leftSource = computed(() => {
 const rightSource = computed(() => {
   if (!previewRight.value) {
     return "";
-  }
-  if (previewRight.value.source === "gui") {
-    const previewIndex =
-      displayRightFrame.value % (previewRight.value.previewCount || 1);
-    return `api/gui-preview/source/${previewIndex}?v=${props.guiRevision}`;
   }
   if (showCutout.value && hasCutout.value) {
     return cutoutUrl(
@@ -556,7 +517,7 @@ onBeforeUnmount(() => {
             v-for="option in cutoutModes"
             :key="option.value"
             type="button"
-            :disabled="!pair"
+            :disabled="!pair || hasFixedProcess"
             :class="{ 'is-active': (pair?.cutoutMode || 'none') === option.value }"
             @click="selectCutoutMode(option.value)"
           >

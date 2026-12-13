@@ -95,7 +95,6 @@ private:
 	bool loadHeroInfoMapping(QString & error);
 	bool loadSpellIntMapping(QString & error);
 	bool loadCreatureSmallMappings(QString & error);
-	bool loadFlagPortMappings(QString & error);
 	bool loadMainMenuMappings(QString & error);
 	bool loadConfiguredMappings(QString & error);
 	void loadSelection();

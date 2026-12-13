@@ -10,7 +10,7 @@ Current mount points:
 - `/mapping/animation/`
 - `/cutout/boundary/`
 - `/cutout/contour/`
-- `/gui/`
+- `/main/`
 
 `/api/system/status` reports the running server and mounted modules. Module
 business code stays in its owning editor or web module; the server only handles

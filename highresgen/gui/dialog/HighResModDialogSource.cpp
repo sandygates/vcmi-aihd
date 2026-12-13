@@ -519,6 +519,7 @@ void HighResModDialog::reloadResourceCatalog()
 	saveTreeButton->setEnabled(false);
 	selectRecommendedTreeButton->setEnabled(false);
 	startButton->setEnabled(false);
+	advancedButton->setEnabled(false);
 	sourceModCombo->setEnabled(false);
 	progressBar->setRange(0, 100);
 	progressBar->setValue(5);
@@ -618,6 +619,7 @@ void HighResModDialog::reloadResourceCatalog()
 		searchEdit->setEnabled(true);
 		saveTreeButton->setEnabled(isDataSourceSelected());
 		selectRecommendedTreeButton->setEnabled(true);
+		advancedButton->setEnabled(true);
 		sourceModCombo->setEnabled(true);
 		progressBar->setValue(100);
 		setStatusText(

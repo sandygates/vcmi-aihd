@@ -113,7 +113,7 @@ bool HighResWebServer::start(QString & error)
 			httpResponse.status = 503;
 			httpResponse.set_header(
 				"Content-Type",
-				"application/json; charset=utf-8"
+				"application/json"
 			);
 			httpResponse.body = R"({"ok":false,"error":"Server is stopping."})";
 			return;
@@ -121,17 +121,24 @@ bool HighResWebServer::start(QString & error)
 
 		ActiveRequestGuard active(activeRequests);
 		HighResWebResponse response;
-		const QString path = QUrl::fromPercentEncoding(
-			QByteArray::fromStdString(request.path)
+		const QString target = QUrl::fromPercentEncoding(
+			QByteArray::fromStdString(request.target)
 		);
+		const int queryStart = target.indexOf(QLatin1Char('?'));
+		const QString path = queryStart < 0
+			? target
+			: target.left(queryStart);
+		const QString query = queryStart < 0
+			? QString()
+			: target.mid(queryStart + 1);
 		const QByteArray method = QByteArray::fromStdString(request.method);
 		const QByteArray body(
 			request.body.data(),
 			static_cast<int>(request.body.size())
 		);
-		const auto processRequest = [this, &response, path, method, body]()
+		const auto processRequest = [this, &response, path, query, method, body]()
 		{
-			handleRequest(path, method, body, response);
+			handleRequest(path, query, method, body, response);
 		};
 		if(QThread::currentThread() == thread())
 			processRequest();
@@ -142,14 +149,25 @@ bool HighResWebServer::start(QString & error)
 		))
 		{
 			response.status = 503;
-			response.contentType = "application/json; charset=utf-8";
+			response.contentType = "application/json";
 			response.body = R"({"ok":false,"error":"Server is stopping."})";
 		}
 
 		httpResponse.status = response.status;
 		if(!response.contentType.isEmpty())
 			httpResponse.set_header("Content-Type", response.contentType.constData());
-		httpResponse.set_header("Cache-Control", "no-store");
+		bool hasCacheControl = false;
+		for(auto it = response.headers.cbegin(); it != response.headers.cend(); ++it)
+		{
+			httpResponse.set_header(
+				it.key().constData(),
+				it.value().constData()
+			);
+			if(it.key().compare("Cache-Control", Qt::CaseInsensitive) == 0)
+				hasCacheControl = true;
+		}
+		if(!hasCacheControl)
+			httpResponse.set_header("Cache-Control", "no-store");
 		httpResponse.body.assign(response.body.constData(), response.body.size());
 	};
 	server->Get(R"(/.*)", handleHttp);
@@ -234,6 +252,7 @@ bool HighResWebServer::mount(HighResWebModule * module, QString & error)
 
 void HighResWebServer::handleRequest(
 	const QString & requestPath,
+	const QString & query,
 	const QByteArray & method,
 	const QByteArray & body,
 	HighResWebResponse & response
@@ -306,6 +325,7 @@ void HighResWebServer::handleRequest(
 	selected->handleRequest(
 		selectedMount,
 		relative,
+		query,
 		method,
 		body,
 		response

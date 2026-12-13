@@ -18,6 +18,8 @@
 
 #include <QDateTime>
 #include <QElapsedTimer>
+#include <QJsonArray>
+#include <QJsonObject>
 
 #include <optional>
 
@@ -47,7 +49,7 @@ class AnimationMappingEditorServer;
 class CutoutBoundaryEditorServer;
 class DefPairingEditorServer;
 class HighResContourEditorModule;
-class HighResStaticWebModule;
+class HighResGuiEditorServer;
 class HighResWebServer;
 class PreviewLabel;
 class PreviewPanel;
@@ -169,6 +171,10 @@ private:
 	std::vector<ResourcePath> selectedTableResources() const;
 	void generateSelectedTableResources();
 	void deleteSelectedTableResources();
+	void deleteResources(
+		const std::vector<ResourcePath> & resources,
+		bool askForConfirmation = true
+	);
 	void appendDeletionLog(const QString & message);
 	void resourceSelected(int row, int column);
 	void showMultipleResourcePreview(const QList<int> & rows);
@@ -199,16 +205,7 @@ private:
 	void benchmarkPerformance();
 	void chooseWorkerExecutable();
 	void openAnimationMappingEditor();
-	void openDefPairingEditor(
-		std::optional<ResourcePath> initialTarget = std::nullopt,
-		const QString & sourcePath = {},
-		const QString & sourceEntry = {}
-	);
-	void setDefPairingSource(
-		const ResourcePath & source,
-		const QString & sourcePath,
-		const QString & sourceEntry
-	);
+	void openDefPairingEditor();
 	void openMappingSelection(std::optional<ResourcePath> initialSource = std::nullopt);
 	void openCutoutBoundaryEditor(const ResourcePath & source, int frame = 0);
 	void openManualContourEditor(
@@ -217,6 +214,22 @@ private:
 		int frame
 	);
 	bool ensureWebServer(QString & error);
+	void openAdvancedGui();
+	QJsonObject guiRequest(
+		const QString & action,
+		const QJsonObject & payload,
+		int & status
+	);
+	QJsonArray guiResourceTreeGroups(
+		QHash<QString, ResourcePath> & resources
+	) const;
+	std::optional<ResourcePath> guiResourceById(const QString & id) const;
+	std::vector<ResourcePath> guiResourcesByIds(const QJsonArray & ids) const;
+	QJsonArray guiSelectedResourceIds() const;
+	QJsonObject guiResourceDetail(const QJsonObject & payload, int & status);
+	QJsonObject guiPreviewRequest(const QJsonObject & payload, int & status);
+	QJsonObject guiTreeRequest(const QJsonObject & payload, int & status);
+	QJsonObject guiResourceActionRequest(const QJsonObject & payload, int & status);
 	void syncDefPairingResourceTree();
 	void updateMappingButton();
 	void setBusy(bool busy);
@@ -241,11 +254,12 @@ private:
 	QPushButton * saveTreeButton;
 	QPushButton * mappingSelectionButton;
 	QPushButton * defPairingButton;
+	QPushButton * advancedButton;
 	std::unique_ptr<AnimationMappingEditorServer> animationMappingServer;
 	std::unique_ptr<CutoutBoundaryEditorServer> cutoutBoundaryServer;
 	std::unique_ptr<DefPairingEditorServer> defPairingServer;
 	std::unique_ptr<HighResContourEditorModule> contourEditorModule;
-	std::unique_ptr<HighResStaticWebModule> guiWebModule;
+	std::unique_ptr<HighResGuiEditorServer> guiEditorServer;
 	std::unique_ptr<HighResWebServer> webServer;
 	QPushButton * selectRecommendedTreeButton;
 	QTreeWidget * categoryTree;
@@ -292,4 +306,8 @@ private:
 	std::vector<SourceModGroup> sourceModGroups;
 	QThread * resourceDeletionThread = nullptr;
 	QString currentStatus;
+	QString guiPreviewResourceId;
+	QVector<QImage> guiPreviewFrames;
+	QStringList guiPreviewGeneratedPaths;
+	int guiPreviewGeneratedFactor = 1;
 };

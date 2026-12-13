@@ -1,3 +1,8 @@
+import {
+  thumbnailAtlasColumns,
+  thumbnailAtlasTileSize,
+} from "../lib/api";
+
 const MAPPING_PANEL_STYLE = `
   :host {
     display: flex;
@@ -292,6 +297,14 @@ const MAPPING_PANEL_STYLE = `
     border: 1px solid var(--line, #c9d0d2);
   }
 
+  .atlas-frame {
+    width: 24px;
+    height: 24px;
+    display: block;
+    background-repeat: no-repeat;
+    image-rendering: auto;
+  }
+
   .sheet-thumb img,
   .sheet-thumb canvas {
     display: block;
@@ -424,7 +437,6 @@ class MappingPanel extends HTMLElement {
     this.visibleRows = [];
     this.focusPairKey = "";
     this.pendingScrollKey = "";
-    this.thumbnailCache = new Map();
     this.shadow = this.attachShadow({ mode: "open" });
     this.shadow.innerHTML = `
       <style>${MAPPING_PANEL_STYLE}</style>
@@ -488,12 +500,6 @@ class MappingPanel extends HTMLElement {
       this.state.selectedId,
       this.state.selectedFrame
     );
-    if (
-      Object.prototype.hasOwnProperty.call(data, "cacheKey")
-      && Number(data.cacheKey) !== Number(this.state.cacheKey)
-    ) {
-      this.thumbnailCache.clear();
-    }
     Object.assign(this.state, data);
     const nextSelection = pairKey(
       this.state.selectedId,
@@ -514,7 +520,6 @@ class MappingPanel extends HTMLElement {
       return;
     }
     this.state.frameImageResolver = resolver;
-    this.thumbnailCache.clear();
     this.render();
   }
 
@@ -717,25 +722,13 @@ class MappingPanel extends HTMLElement {
       frameIndex
     );
     if (typeof resolved === "string") {
-      let image;
-      if (resolved.startsWith("data:")) {
-        image = document.createElement("img");
-        image.src = resolved;
-        image.alt = "";
-        image.decoding = "async";
-        image.draggable = false;
-      } else {
-        image = this.thumbnailCache.get(resolved);
-        if (!image) {
-          image = document.createElement("img");
-          image.src = resolved;
-          image.alt = "";
-          image.loading = "lazy";
-          image.decoding = "async";
-          image.draggable = false;
-          this.thumbnailCache.set(resolved, image);
-        }
-      }
+      const image = document.createElement("span");
+      image.className = "atlas-frame";
+      image.style.backgroundImage = `url("${resolved}")`;
+      image.style.backgroundPosition = (
+        `-${(frameIndex % thumbnailAtlasColumns) * thumbnailAtlasTileSize}px `
+        + `-${Math.floor(frameIndex / thumbnailAtlasColumns) * thumbnailAtlasTileSize}px`
+      );
       wrapper.append(image);
     } else if (resolved instanceof Node) {
       wrapper.append(resolved);

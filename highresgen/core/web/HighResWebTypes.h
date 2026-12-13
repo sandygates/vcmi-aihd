@@ -11,6 +11,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QHash>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QString>
@@ -20,6 +21,7 @@ struct HighResWebResponse
 	int status = 200;
 	QByteArray contentType;
 	QByteArray body;
+	QHash<QByteArray, QByteArray> headers;
 };
 
 inline void setHighResWebJson(
@@ -29,7 +31,7 @@ inline void setHighResWebJson(
 )
 {
 	response.status = status;
-	response.contentType = "application/json; charset=utf-8";
+	response.contentType = "application/json";
 	response.body = QJsonDocument(payload).toJson(QJsonDocument::Compact);
 }
 

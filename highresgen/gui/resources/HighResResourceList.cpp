@@ -718,13 +718,18 @@ void HighResModDialog::generateSelectedTableResources()
 
 void HighResModDialog::deleteSelectedTableResources()
 {
-	if(selectionLocked || deletionRunning)
-		return;
-
 	const std::vector<ResourcePath> resources = selectedTableResources();
-	if(resources.empty())
+	deleteResources(resources);
+}
+
+void HighResModDialog::deleteResources(
+	const std::vector<ResourcePath> & resources,
+	bool askForConfirmation
+)
+{
+	if(selectionLocked || deletionRunning || resources.empty())
 		return;
-	if(QMessageBox::question(
+	if(askForConfirmation && QMessageBox::question(
 		   this,
 		   tr("Delete generated HD images"),
 		   tr(

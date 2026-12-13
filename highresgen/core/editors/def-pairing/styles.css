@@ -303,6 +303,13 @@ input:focus-visible {
   background: var(--choice-strong);
 }
 
+.atlas-thumb {
+  width: 24px;
+  height: 24px;
+  display: block;
+  background-repeat: no-repeat;
+}
+
 .source-list,
 .pairing-list {
   min-height: 0;
