@@ -77,7 +77,7 @@ bool readLodEntry(
 
 		const std::string requested = normalizeEntry(entry);
 		const std::string requestedFilename =
-			pathFromUtf8(requested).filename().generic_string();
+			pathToUtf8(pathFromUtf8(requested).filename());
 		bool found = false;
 		bool ambiguous = false;
 		uint32_t offset = 0;
@@ -103,7 +103,7 @@ bool readLodEntry(
 			const bool nameMatches = name == requested;
 			const bool filenameMatches =
 				!requestedFilename.empty()
-				&& pathFromUtf8(name).filename().generic_string()
+				&& pathToUtf8(pathFromUtf8(name).filename())
 					== requestedFilename;
 			if(!nameMatches && !filenameMatches)
 				continue;

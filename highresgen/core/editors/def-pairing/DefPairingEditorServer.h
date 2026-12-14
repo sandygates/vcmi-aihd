@@ -84,6 +84,7 @@ private:
 		QVector<QByteArray> thumbnailPngs;
 		QVector<QByteArray> framePngs;
 		QVector<QImage> fingerprints;
+		QVector<QByteArray> frameHashes;
 	};
 
 	struct Pairing
@@ -95,6 +96,14 @@ private:
 		double score = 0;
 		bool locked = false;
 		QString cutoutMode = QStringLiteral("none");
+		QJsonObject process;
+	};
+
+	struct AnimationPairing
+	{
+		int leftId = -1;
+		int rightId = -1;
+		double score = 0;
 		QJsonObject process;
 	};
 
@@ -235,6 +244,8 @@ private:
 	bool applyLegacyPairingsDocument(const QJsonObject & document);
 	void saveMappingsFile(QString & error) const;
 	void fillUnpairedAutomatically();
+	void fillAnimationPairsAutomatically();
+	QString animationReferenceForItem(const PairingItem & item) const;
 	bool ensureItemFrames(
 		PairingItem & item,
 		QString & error,
@@ -265,6 +276,8 @@ private:
 	QVector<QVector<QPair<int, double>>> leftCandidates;
 	QVector<QVector<QPair<int, double>>> rightCandidates;
 	QVector<Pairing> pairs;
+	QVector<AnimationPairing> animationPairs;
+	QJsonObject documentProcess;
 	QHash<QString, QString> maskPaths;
 	QVector<ResourcePickerNode> resourcePickerGroups;
 	QHash<QString, QVector<ResourcePath>> resourcePickerFilesByNode;

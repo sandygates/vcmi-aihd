@@ -3,6 +3,10 @@ import {
   thumbnailAtlasTileSize,
 } from "../lib/api";
 
+const ROW_HEIGHT = 30;
+const HEADER_HEIGHT = 27;
+const OVERSCAN_ROWS = 8;
+
 const MAPPING_PANEL_STYLE = `
   :host {
     display: flex;
@@ -68,6 +72,12 @@ const MAPPING_PANEL_STYLE = `
     font-size: 10px;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+  }
+
+  .save-status {
+    max-width: 62px;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .save-status.is-error {
@@ -154,6 +164,28 @@ const MAPPING_PANEL_STYLE = `
     background: var(--primary, #24735d);
   }
 
+  .dedupe-toggle {
+    display: inline-flex;
+    min-height: 28px;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 4px;
+    padding: 0 6px;
+    border: 1px solid var(--line, #c9d0d2);
+    border-radius: 4px;
+    color: var(--text-muted, #677378);
+    background: #fff;
+    font-size: 10px;
+    white-space: nowrap;
+  }
+
+  .dedupe-toggle input {
+    width: 13px;
+    height: 13px;
+    margin: 0;
+    accent-color: var(--primary, #24735d);
+  }
+
   .table-wrap {
     min-height: 0;
     flex: 1;
@@ -219,8 +251,19 @@ const MAPPING_PANEL_STYLE = `
     width: 48px;
   }
 
+  .pair-row,
+  .frame-row {
+    height: ${ROW_HEIGHT}px;
+  }
+
+  .pair-row td,
+  .frame-row td {
+    height: ${ROW_HEIGHT}px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+
   .pair-row td {
-    height: 29px;
     background: #dfe7e6;
     font-weight: 700;
   }
@@ -244,7 +287,6 @@ const MAPPING_PANEL_STYLE = `
   }
 
   .frame-row {
-    height: 31px;
     cursor: pointer;
   }
 
@@ -271,6 +313,13 @@ const MAPPING_PANEL_STYLE = `
   .frame-row:focus-visible {
     outline: 2px solid var(--focus, #2b6d9d);
     outline-offset: -2px;
+  }
+
+  .virtual-spacer td {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    pointer-events: none;
   }
 
   .frame-cell {
@@ -426,6 +475,8 @@ class MappingPanel extends HTMLElement {
       showFilters: true,
       showSearch: true,
       showActions: true,
+      deduplicateFrames: false,
+      animations: new Map(),
       saveStatus: { kind: "", text: "" },
       pairingsPath: "",
       aiStatusByKey: new Map(),
@@ -434,6 +485,13 @@ class MappingPanel extends HTMLElement {
       emptyText: "没有符合条件的映射",
     };
     this.visibleRows = [];
+    this.modelRows = [];
+    this.rowIndexByKey = new Map();
+    this.pairsByLeftId = new Map();
+    this.renderedStart = -1;
+    this.renderedEnd = -1;
+    this.renderScheduled = false;
+    this.hasRenderedModel = false;
     this.focusPairKey = "";
     this.pendingScrollKey = "";
     this.shadow = this.attachShadow({ mode: "open" });
@@ -446,6 +504,7 @@ class MappingPanel extends HTMLElement {
             <span class="count"></span>
             <span class="save-status" hidden></span>
             <button class="action-button edit-config" type="button" title="直接编辑映射配置 JSON">JSON</button>
+            <button class="action-button animation" type="button" title="进入动画帧映射" hidden>动画</button>
             <button class="action-button add" type="button">添加</button>
             <button class="action-button clear" type="button">解绑</button>
           </div>
@@ -454,6 +513,10 @@ class MappingPanel extends HTMLElement {
           <label class="search-field">
             <span>搜索</span>
             <input type="search" placeholder="path">
+          </label>
+          <label class="dedupe-toggle" title="删除重复图片，每个文件只保留相同图片中的一帧">
+            <input class="dedupe-toggle-input" type="checkbox">
+            <span>去重</span>
           </label>
           <div class="filters"></div>
         </div>
@@ -476,22 +539,43 @@ class MappingPanel extends HTMLElement {
     this.countElement = this.shadow.querySelector(".count");
     this.saveStatusElement = this.shadow.querySelector(".save-status");
     this.editConfigButton = this.shadow.querySelector(".edit-config");
+    this.animationButton = this.shadow.querySelector(".animation");
     this.addButton = this.shadow.querySelector(".add");
     this.clearButton = this.shadow.querySelector(".clear");
     this.searchInput = this.shadow.querySelector("input");
+    this.dedupeInput = this.shadow.querySelector(".dedupe-toggle-input");
     this.filtersElement = this.shadow.querySelector(".filters");
     this.tableWrap = this.shadow.querySelector(".table-wrap");
     this.tbody = this.shadow.querySelector("tbody");
     this.aiStatusHeader = this.shadow.querySelector(".ai-status-column");
     this.buildFilters();
     this.bindEvents();
+    this.tableWrap.addEventListener(
+      "scroll",
+      () => this.scheduleWindowRender(),
+      { passive: true }
+    );
   }
 
   connectedCallback() {
     if (!this.state.filter) {
       this.state.filter = "mapped";
     }
-    this.render();
+    if (!this.hasRenderedModel) {
+      this.rebuildModel();
+    }
+    if (!this.resizeObserver && typeof ResizeObserver !== "undefined") {
+      this.resizeObserver = new ResizeObserver(
+        () => this.scheduleWindowRender()
+      );
+      this.resizeObserver.observe(this.tableWrap);
+    }
+    this.render({ force: true });
+  }
+
+  disconnectedCallback() {
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
   }
 
   setData(data) {
@@ -499,6 +583,27 @@ class MappingPanel extends HTMLElement {
       this.state.selectedId,
       this.state.selectedFrame
     );
+    let modelChanged = !this.hasRenderedModel;
+    for (const key of [
+      "items",
+      "rightById",
+      "pairs",
+      "animations",
+      "filter",
+      "search",
+      "lowConfidence",
+      "deduplicateFrames",
+      "cacheKey",
+      "showAiStatus",
+      "aiStatusByKey",
+    ]) {
+      if (
+        Object.prototype.hasOwnProperty.call(data, key)
+        && data[key] !== this.state[key]
+      ) {
+        modelChanged = true;
+      }
+    }
     Object.assign(this.state, data);
     const nextSelection = pairKey(
       this.state.selectedId,
@@ -511,7 +616,10 @@ class MappingPanel extends HTMLElement {
     ) {
       this.pendingScrollKey = nextSelection;
     }
-    this.render();
+    if (modelChanged) {
+      this.rebuildModel();
+    }
+    this.render({ force: true });
   }
 
   setFrameImageResolver(resolver) {
@@ -519,11 +627,12 @@ class MappingPanel extends HTMLElement {
       return;
     }
     this.state.frameImageResolver = resolver;
-    this.render();
+    this.render({ force: true });
   }
 
   refresh() {
-    this.render();
+    this.rebuildModel();
+    this.render({ force: true });
   }
 
   emit(type, detail = {}) {
@@ -544,7 +653,8 @@ class MappingPanel extends HTMLElement {
       button.textContent = label;
       button.addEventListener("click", () => {
         this.state.filter = value;
-        this.render();
+        this.rebuildModel();
+        this.render({ force: true });
         this.emit("filter-change", { filter: value });
       });
       this.filterButtons.set(value, button);
@@ -555,13 +665,31 @@ class MappingPanel extends HTMLElement {
   bindEvents() {
     this.searchInput.addEventListener("input", () => {
       this.state.search = this.searchInput.value;
-      this.render();
+      this.rebuildModel();
+      this.render({ force: true });
       this.emit("search-change", { search: this.state.search });
+    });
+    this.dedupeInput.addEventListener("change", () => {
+      this.state.deduplicateFrames = this.dedupeInput.checked;
+      const selected = pairKey(
+        this.state.selectedId,
+        this.state.selectedFrame
+      );
+      if (this.state.selectedId !== null && this.state.selectedId !== undefined)
+        this.pendingScrollKey = selected;
+      this.rebuildModel();
+      this.render({ force: true });
     });
     this.editConfigButton.addEventListener(
       "click",
       () => this.emit("edit-config")
     );
+    this.animationButton.addEventListener("click", () => {
+      const animation = this.selectedAnimationPair();
+      if (animation) {
+        this.emit("open-animation", animation);
+      }
+    });
     this.addButton.addEventListener("click", () => this.emit("add"));
     this.clearButton.addEventListener("click", () => {
       const pair = this.selectedPair();
@@ -641,14 +769,21 @@ class MappingPanel extends HTMLElement {
     return this.pairFor(this.state.selectedId, this.state.selectedFrame);
   }
 
-  pairsForItem(itemId) {
-    const result = [];
-    for (const pair of this.state.pairs.values()) {
-      if (Number(pair.leftId) === Number(itemId)) {
-        result.push(pair);
-      }
+  selectedAnimationPair() {
+    if (
+      this.state.selectedId === null
+      || this.state.selectedId === undefined
+    ) {
+      return null;
     }
-    return result;
+    const id = Number(this.state.selectedId);
+    return this.state.animations instanceof Map
+      ? this.state.animations.get(id) || null
+      : this.state.animations?.[id] || null;
+  }
+
+  pairsForItem(itemId) {
+    return this.pairsByLeftId.get(Number(itemId)) || [];
   }
 
   frameCountFor(item) {
@@ -680,7 +815,7 @@ class MappingPanel extends HTMLElement {
         });
       }
       frames.sort((a, b) => a.frameIndex - b.frameIndex);
-      return frames;
+      return this.deduplicatedFrames(item, frames);
     }
     const frameCount = this.frameCountFor(item);
     for (let frameIndex = 0; frameIndex < frameCount; ++frameIndex) {
@@ -689,7 +824,42 @@ class MappingPanel extends HTMLElement {
         frames.push({ frameIndex, pair });
       }
     }
-    return frames;
+    return this.deduplicatedFrames(item, frames);
+  }
+
+  deduplicatedFrames(item, frames) {
+    if(!this.state.deduplicateFrames || frames.length < 2)
+      return frames;
+    const hashes = Array.isArray(item?.frameHashes)
+      ? item.frameHashes
+      : [];
+    const groups = new Map();
+    for(const entry of frames)
+    {
+      const hash = hashes[entry.frameIndex];
+      if(!hash)
+        continue;
+      let group = groups.get(hash);
+      if(!group)
+      {
+        group = [];
+        groups.set(hash, group);
+      }
+      group.push(entry);
+    }
+    const keep = new Set();
+    const selectedFrame = Number(item.id) === Number(this.state.selectedId)
+      ? Number(this.state.selectedFrame)
+      : -1;
+    for(const group of groups.values())
+    {
+      const selected = group.find((entry) => entry.frameIndex === selectedFrame);
+      keep.add((selected || group[0]).frameIndex);
+    }
+    return frames.filter((entry) => {
+      const hash = hashes[entry.frameIndex];
+      return !hash || keep.has(entry.frameIndex);
+    });
   }
 
   itemMatchesSearch(item, frames) {
@@ -748,21 +918,85 @@ class MappingPanel extends HTMLElement {
     });
   }
 
-  scrollRowIntoView(row) {
-    if (!row || !this.tableWrap) {
+  rebuildModel() {
+    const pairsByLeftId = new Map();
+    for (const pair of this.state.pairs.values()) {
+      const itemId = Number(pair.leftId);
+      let list = pairsByLeftId.get(itemId);
+      if (!list) {
+        list = [];
+        pairsByLeftId.set(itemId, list);
+      }
+      list.push(pair);
+    }
+    this.pairsByLeftId = pairsByLeftId;
+
+    const modelRows = [];
+    const visibleRows = [];
+    const rowIndexByKey = new Map();
+    for (const item of this.state.items) {
+      const frames = this.visibleFramesFor(item);
+      if (
+        frames.length === 0
+        || !this.itemMatchesSearch(item, frames)
+      ) {
+        continue;
+      }
+      modelRows.push({
+        kind: "group",
+        key: `group:${item.id}`,
+        item,
+        frames,
+        mappedCount: this.pairsForItem(item.id).length,
+      });
+      for (const { frameIndex, pair } of frames) {
+        const key = pairKey(item.id, frameIndex);
+        const descriptor = {
+          kind: "frame",
+          key,
+          item,
+          frameIndex,
+          pair,
+        };
+        rowIndexByKey.set(key, modelRows.length);
+        modelRows.push(descriptor);
+        visibleRows.push(descriptor);
+      }
+    }
+    this.modelRows = modelRows;
+    this.visibleRows = visibleRows;
+    this.rowIndexByKey = rowIndexByKey;
+    this.hasRenderedModel = true;
+    this.renderedStart = -1;
+    this.renderedEnd = -1;
+  }
+
+  scheduleWindowRender() {
+    if (this.renderScheduled || !this.isConnected) {
       return;
     }
-    const scrollerRect = this.tableWrap.getBoundingClientRect();
-    const rowRect = row.getBoundingClientRect();
-    const header = this.shadow.querySelector("thead");
-    const top = header
-      ? header.getBoundingClientRect().bottom + 2
-      : scrollerRect.top + 2;
-    const bottom = scrollerRect.bottom - 2;
-    if (rowRect.top < top) {
-      this.tableWrap.scrollTop -= top - rowRect.top;
-    } else if (rowRect.bottom > bottom) {
-      this.tableWrap.scrollTop += rowRect.bottom - bottom;
+    this.renderScheduled = true;
+    requestAnimationFrame(() => {
+      this.renderScheduled = false;
+      if (this.isConnected) {
+        this.renderWindow();
+      }
+    });
+  }
+
+  revealIndex(index) {
+    if (index === undefined || !this.tableWrap) {
+      return;
+    }
+    const scroller = this.tableWrap;
+    const rowTop = HEADER_HEIGHT + index * ROW_HEIGHT;
+    const rowBottom = rowTop + ROW_HEIGHT;
+    const visibleTop = scroller.scrollTop + HEADER_HEIGHT;
+    const visibleBottom = scroller.scrollTop + scroller.clientHeight;
+    if (rowTop < visibleTop) {
+      scroller.scrollTop = Math.max(0, rowTop - HEADER_HEIGHT);
+    } else if (rowBottom > visibleBottom) {
+      scroller.scrollTop = Math.max(0, rowBottom - scroller.clientHeight);
     }
   }
 
@@ -802,8 +1036,200 @@ class MappingPanel extends HTMLElement {
     }
   }
 
-  render() {
+  createSpacerRow(height, columns) {
+    const row = document.createElement("tr");
+    row.className = "virtual-spacer";
+    row.setAttribute("aria-hidden", "true");
+    const cell = document.createElement("td");
+    cell.colSpan = columns;
+    cell.style.height = `${Math.max(0, height)}px`;
+    row.append(cell);
+    return row;
+  }
+
+  createGroupRow(descriptor, index) {
+    const { item, frames, mappedCount } = descriptor;
+    const group = document.createElement("tr");
+    group.className = "pair-row";
+    group.dataset.rowIndex = String(index);
+    group.classList.toggle(
+      "is-active",
+      Number(item.id) === Number(this.state.selectedId)
+    );
+    const path = document.createElement("td");
+    path.className = "path-cell";
+    path.colSpan = 2;
+    const name = document.createElement("strong");
+    name.textContent = item.name;
+    path.append(name);
+    const count = document.createElement("td");
+    count.className = "frame-pic-cell";
+    count.colSpan = 2;
+    const badge = document.createElement("span");
+    badge.className = "frame-count-badge";
+    badge.textContent = `${mappedCount} / ${this.frameCountFor(item)}`;
+    count.append(badge);
+    group.append(path, count);
+    if (this.state.showAiStatus) {
+      const statusCell = document.createElement("td");
+      statusCell.className = "ai-status-cell";
+      const summary = this.aiStatusSummary(item, frames);
+      const statusBadge = this.createAiStatusBadge(summary.status);
+      statusBadge.textContent = summary.pending > 0
+        ? `${summary.ready} / ${summary.total} 生成中`
+        : `${summary.ready} / ${summary.total}`;
+      statusCell.append(statusBadge);
+      group.append(statusCell);
+    }
+    group.addEventListener("click", () => {
+      this.emit("select", { id: Number(item.id) });
+    });
+    return group;
+  }
+
+  createFrameRow(descriptor, index) {
+    const {
+      key,
+      item,
+      frameIndex,
+      pair,
+    } = descriptor;
+    const row = document.createElement("tr");
+    row.className = "frame-row";
+    row.dataset.rowIndex = String(index);
+    row.dataset.pairKey = key;
+    row.classList.toggle(
+      "is-active",
+      Number(item.id) === Number(this.state.selectedId)
+        && Number(frameIndex) === Number(this.state.selectedFrame)
+    );
+    row.classList.toggle(
+      "is-low",
+      Boolean(
+        pair && Number(pair.score) < Number(this.state.lowConfidence)
+      )
+    );
+    row.tabIndex = 0;
+
+    const pathCell = document.createElement("td");
+    pathCell.className = "path-cell";
+    const frameCell = document.createElement("td");
+    frameCell.className = "frame-cell";
+    frameCell.textContent = frameLabel(item, frameIndex);
+    const picCell = document.createElement("td");
+    picCell.className = "pic-cell";
+    this.appendThumb(picCell, "target", item, frameIndex);
+    const sourceCell = document.createElement("td");
+    sourceCell.className = "source-cell";
+    const right = pair
+      ? this.state.rightById.get(Number(pair.rightId))
+      : null;
+    if (right) {
+      const sourceFrame = Number(pair.rightFrameIndex);
+      const summary = document.createElement("div");
+      summary.className = "source-summary";
+      this.appendThumb(summary, "source", right, sourceFrame);
+      const copy = document.createElement("span");
+      copy.className = "source-copy";
+      const label = document.createElement("strong");
+      label.textContent = sourceLabel(right, sourceFrame);
+      copy.append(label);
+      summary.append(copy);
+      sourceCell.append(summary);
+    } else {
+      sourceCell.textContent = "-";
+    }
+    row.append(pathCell, frameCell, picCell, sourceCell);
+    if (this.state.showAiStatus) {
+      const statusCell = document.createElement("td");
+      statusCell.className = "ai-status-cell";
+      statusCell.append(
+        this.createAiStatusBadge(
+          this.aiStatusFor(item.id, frameIndex, pair)
+        )
+      );
+      row.append(statusCell);
+    }
+    row.addEventListener("click", (event) => {
+      event.stopPropagation();
+      this.emitFrameSelection(item, frameIndex, pair);
+    });
+    row.addEventListener(
+      "keydown",
+      (event) => this.rowKeydown(event, item, frameIndex, pair)
+    );
+    return row;
+  }
+
+  renderWindow(force = false) {
+    const total = this.modelRows.length;
+    const columns = this.state.showAiStatus ? 5 : 4;
+    if (total === 0) {
+      if (!force && this.renderedStart === 0 && this.renderedEnd === 0) {
+        return;
+      }
+      const emptyRow = document.createElement("tr");
+      emptyRow.className = "empty-row";
+      const emptyCell = document.createElement("td");
+      emptyCell.colSpan = columns;
+      emptyCell.textContent = this.state.emptyText;
+      emptyRow.append(emptyCell);
+      this.tbody.replaceChildren(emptyRow);
+      this.renderedStart = 0;
+      this.renderedEnd = 0;
+      return;
+    }
+
+    const viewportHeight = Math.max(1, this.tableWrap.clientHeight);
+    const bodyScrollTop = Math.max(
+      0,
+      this.tableWrap.scrollTop - HEADER_HEIGHT
+    );
+    const start = Math.min(
+      total - 1,
+      Math.max(
+        0,
+        Math.floor(bodyScrollTop / ROW_HEIGHT) - OVERSCAN_ROWS
+      )
+    );
+    const end = Math.min(
+      total,
+      Math.ceil((bodyScrollTop + viewportHeight) / ROW_HEIGHT)
+        + OVERSCAN_ROWS
+    );
+    if (
+      !force
+      && start === this.renderedStart
+      && end === this.renderedEnd
+    ) {
+      return;
+    }
+    this.renderedStart = start;
+    this.renderedEnd = end;
+
+    const fragment = document.createDocumentFragment();
+    if (start > 0) {
+      fragment.append(this.createSpacerRow(start * ROW_HEIGHT, columns));
+    }
+    for (let index = start; index < end; ++index) {
+      const descriptor = this.modelRows[index];
+      fragment.append(
+        descriptor.kind === "group"
+          ? this.createGroupRow(descriptor, index)
+          : this.createFrameRow(descriptor, index)
+      );
+    }
+    if (end < total) {
+      fragment.append(
+        this.createSpacerRow((total - end) * ROW_HEIGHT, columns)
+      );
+    }
+    this.tbody.replaceChildren(fragment);
+  }
+
+  render({ force = true } = {}) {
     this.searchInput.value = this.state.search;
+    this.dedupeInput.checked = Boolean(this.state.deduplicateFrames);
     this.searchInput.closest(".search-field").hidden =
       !this.state.showSearch;
     this.filtersElement.hidden = !this.state.showFilters;
@@ -815,6 +1241,9 @@ class MappingPanel extends HTMLElement {
 
     const showActions = this.state.showActions;
     this.editConfigButton.hidden = !showActions;
+    const animation = this.selectedAnimationPair();
+    this.animationButton.hidden = !showActions || !animation;
+    this.animationButton.disabled = !animation;
     this.addButton.hidden = !showActions;
     this.clearButton.hidden = !showActions;
     this.aiStatusHeader.hidden = !this.state.showAiStatus;
@@ -836,163 +1265,26 @@ class MappingPanel extends HTMLElement {
       ? `保存至 ${this.state.pairingsPath}`
       : "保存当前配对";
 
-    const visibleItems = [];
-    for (const item of this.state.items) {
-      const frames = this.visibleFramesFor(item);
-      if (
-        frames.length === 0
-        || !this.itemMatchesSearch(item, frames)
-      ) {
-        continue;
-      }
-      visibleItems.push({ item, frames });
-    }
-
-    const visibleCount = visibleItems.reduce(
-      (sum, entry) => sum + entry.frames.length,
-      0
+    this.countElement.textContent = `${this.visibleRows.length} 帧`;
+    const maximumScroll = Math.max(
+      0,
+      HEADER_HEIGHT + this.modelRows.length * ROW_HEIGHT
+        - this.tableWrap.clientHeight
     );
-    this.countElement.textContent = `${visibleCount} 帧`;
-    const previousScrollTop = this.tableWrap.scrollTop;
-    this.visibleRows = [];
-    this.tbody.replaceChildren();
-
-    for (const { item, frames } of visibleItems) {
-      const itemPairs = this.pairsForItem(item.id);
-      const group = document.createElement("tr");
-      group.className = "pair-row";
-      group.classList.toggle(
-        "is-active",
-        Number(item.id) === Number(this.state.selectedId)
-      );
-      const path = document.createElement("td");
-      path.className = "path-cell";
-      path.colSpan = 2;
-      const name = document.createElement("strong");
-      name.textContent = item.name;
-      path.append(name);
-      const count = document.createElement("td");
-      count.className = "frame-pic-cell";
-      count.colSpan = 2;
-      const badge = document.createElement("span");
-      badge.className = "frame-count-badge";
-      badge.textContent =
-        `${itemPairs.length} / ${this.frameCountFor(item)}`;
-      count.append(badge);
-      group.append(path, count);
-      if (this.state.showAiStatus) {
-        const statusCell = document.createElement("td");
-        statusCell.className = "ai-status-cell";
-        const summary = this.aiStatusSummary(item, frames);
-        const badge = this.createAiStatusBadge(summary.status);
-        badge.textContent = summary.pending > 0
-          ? `${summary.ready} / ${summary.total} 生成中`
-          : `${summary.ready} / ${summary.total}`;
-        statusCell.append(badge);
-        group.append(statusCell);
-      }
-      group.addEventListener("click", () => {
-        this.emit("select", { id: Number(item.id) });
-      });
-      this.tbody.append(group);
-
-      for (const { frameIndex, pair } of frames) {
-        const key = pairKey(item.id, frameIndex);
-        const row = document.createElement("tr");
-        row.className = "frame-row";
-        row.classList.toggle(
-          "is-active",
-          Number(item.id) === Number(this.state.selectedId)
-            && Number(frameIndex) === Number(this.state.selectedFrame)
-        );
-        row.classList.toggle(
-          "is-low",
-          Boolean(
-            pair && Number(pair.score) < Number(this.state.lowConfidence)
-          )
-        );
-        row.tabIndex = 0;
-        row.dataset.pairKey = key;
-
-        const pathCell = document.createElement("td");
-        pathCell.className = "path-cell";
-        const frameCell = document.createElement("td");
-        frameCell.className = "frame-cell";
-        frameCell.textContent = frameLabel(item, frameIndex);
-        const picCell = document.createElement("td");
-        picCell.className = "pic-cell";
-        this.appendThumb(picCell, "target", item, frameIndex);
-        const sourceCell = document.createElement("td");
-        sourceCell.className = "source-cell";
-        const right = pair
-          ? this.state.rightById.get(Number(pair.rightId))
-          : null;
-        if (right) {
-          const sourceFrame = Number(pair.rightFrameIndex);
-          const summary = document.createElement("div");
-          summary.className = "source-summary";
-          this.appendThumb(summary, "source", right, sourceFrame);
-          const copy = document.createElement("span");
-          copy.className = "source-copy";
-          const label = document.createElement("strong");
-          label.textContent = sourceLabel(right, sourceFrame);
-          copy.append(label);
-          summary.append(copy);
-          sourceCell.append(summary);
-        } else {
-          sourceCell.textContent = "-";
-        }
-        row.append(pathCell, frameCell, picCell, sourceCell);
-        if (this.state.showAiStatus) {
-          const statusCell = document.createElement("td");
-          statusCell.className = "ai-status-cell";
-          statusCell.append(
-            this.createAiStatusBadge(
-              this.aiStatusFor(item.id, frameIndex, pair)
-            )
-          );
-          row.append(statusCell);
-        }
-        row.addEventListener("click", (event) => {
-          event.stopPropagation();
-          this.emitFrameSelection(item, frameIndex, pair);
-        });
-        row.addEventListener(
-          "keydown",
-          (event) => this.rowKeydown(event, item, frameIndex, pair)
-        );
-        this.tbody.append(row);
-        this.visibleRows.push({
-          key,
-          item,
-          frameIndex,
-          pair,
-          row,
-        });
-      }
-    }
-
-    if (visibleItems.length === 0) {
-      const emptyRow = document.createElement("tr");
-      emptyRow.className = "empty-row";
-      const emptyCell = document.createElement("td");
-      emptyCell.colSpan = this.state.showAiStatus ? 5 : 4;
-      emptyCell.textContent = this.state.emptyText;
-      emptyRow.append(emptyCell);
-      this.tbody.append(emptyRow);
-    }
-
+    this.tableWrap.scrollTop = Math.min(
+      this.tableWrap.scrollTop,
+      maximumScroll
+    );
     const scrollKey = this.pendingScrollKey || this.focusPairKey;
-    const scrollTarget = scrollKey
-      ? this.visibleRows.find((entry) => entry.key === scrollKey)
-      : null;
-    if (scrollTarget) {
-      if (this.focusPairKey) {
-        scrollTarget.row.focus({ preventScroll: true });
-      }
-      this.scrollRowIntoView(scrollTarget.row);
-    } else {
-      this.tableWrap.scrollTop = previousScrollTop;
+    const focusKey = this.focusPairKey;
+    if (scrollKey) {
+      this.revealIndex(this.rowIndexByKey.get(scrollKey));
+    }
+    this.renderWindow(force);
+    if (focusKey) {
+      const row = [...this.tbody.querySelectorAll(".frame-row")]
+        .find((candidate) => candidate.dataset.pairKey === focusKey);
+      row?.focus({ preventScroll: true });
     }
     this.focusPairKey = "";
     this.pendingScrollKey = "";

@@ -625,10 +625,10 @@ void SimpleHighResDialog::setProgressText(const QString & status)
 {
 	const QString normalized = status.simplified();
 	progressBar->setFormat(
-		totalResources > 0
-			? tr("Resources %1/%2").arg(completedResources).arg(totalResources)
-			: totalTasks > 0
+		totalTasks > 0
 			? QStringLiteral("%1/%2").arg(completedTasks).arg(totalTasks)
+			: totalResources > 0
+				? tr("Resources %1/%2").arg(completedResources).arg(totalResources)
 			: normalized.isEmpty() ? QStringLiteral("%p%") : normalized + QStringLiteral(" - %p%")
 	);
 	progressBar->setToolTip(normalized);
@@ -660,7 +660,7 @@ void SimpleHighResDialog::startGeneration()
 	const QString timestamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz"));
 	const QDir outputDirectory(HighResModGenerator::generatedModPath(HighResModGenerator::EAlgorithm::REALESRGAN));
 	const QDir logDirectory(HighResUi::generationLogDirectory());
-	sessionLogPath = logDirectory.filePath(QStringLiteral("generation-%1.log").arg(timestamp));
+	sessionLogPath = HighResUi::coreLogPath();
 	sessionCsvPath = logDirectory.filePath(QStringLiteral("generation-%1.csv").arg(timestamp));
 
 	HighResModGenerator::Options options;

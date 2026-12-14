@@ -82,15 +82,15 @@ session log. Archive-backed inputs are passed as archive path plus entry, so
 the core reads them directly without creating a GUI input staging directory.
 Generated-image caches live in memory for the current job.
 
-The advanced GUI lists adventure frame mappings and UN specialty composition
-mappings with per-group checkboxes. Checked groups are converted to generic
-manifest mappings, and their source animations are passed as `skip` category
-inputs. Selecting a mapping target suppresses direct generation of the same
-target so two jobs cannot write the same output. Cutout polygons are listed as
-foreground cutout mappings. Each configured foreground source is expanded to
-its concrete targets, with the reviewed contours converted to generic mask
-operations. The mapping window previews both the target original and the
-generic mapping result.
+The advanced GUI lists configured mappings, including
+`ADVENTURE_FRAME_MAPPINGS`, with per-group checkboxes. Checked groups are
+converted to generic manifest mappings, and their source animations are passed
+as `skip` category inputs. Configured `process` entries support `fit`,
+`cutout`, `flipX`, `trim`, and `crop` without a separate animation mapping
+format. Cutout polygons are listed as foreground cutout mappings. Each
+configured foreground source is expanded to its concrete targets, with the
+reviewed contours converted to generic mask operations. The mapping window
+previews both the target original and the generic mapping result.
 
 Build with:
 

@@ -463,6 +463,116 @@ bool HighResModGenerator::loadResourcePreview(const ResourcePath & resource, QVe
 	}
 }
 
+bool HighResModGenerator::loadResourcePreviewSnapshot(
+	const ResourcePath & resource,
+	QByteArray & sourceData,
+	ResourceInfo & info,
+	std::vector<ResourceFrameReference> & references,
+	QImage & firstFrame
+)
+{
+	sourceData.clear();
+	references.clear();
+	firstFrame = {};
+	try
+	{
+		const ISimpleResourceLoader * loader =
+			CResourceHandler::get(ModScope::scopeBuiltin());
+		if(!loader)
+			return false;
+		const auto resourceStream = loader->load(resource);
+		if(!resourceStream)
+			return false;
+		auto rawData = resourceStream->readAll();
+		if(rawData.second <= 0 || rawData.second > std::numeric_limits<int>::max())
+			return false;
+
+		sourceData = QByteArray(
+			reinterpret_cast<const char *>(rawData.first.get()),
+			static_cast<int>(rawData.second)
+		);
+		info = ResourceInfo();
+		info.resource = resource;
+		info.byteSize = rawData.second;
+		info.animation = resource.getType() == EResType::ANIMATION;
+		if(!info.animation)
+		{
+			if(!decodeImage(sourceData, firstFrame))
+				return false;
+			info.dimensions = firstFrame.size();
+			info.frameCount = 1;
+			return !firstFrame.isNull();
+		}
+
+		std::vector<std::pair<size_t, size_t>> parsed;
+		QString error;
+		if(!inspectDefAnimationFrameReferences(sourceData, parsed, error)
+			|| parsed.empty())
+		{
+			return false;
+		}
+		references.reserve(parsed.size());
+		for(const auto & [groupIndex, frameIndex] : parsed)
+			references.push_back({groupIndex, frameIndex});
+
+		int inspectedFrames = 0;
+		if(inspectDefAnimation(
+			   sourceData,
+			   info.dimensions,
+			   inspectedFrames,
+			   error
+		   ))
+		{
+			info.frameCount = inspectedFrames;
+		}
+		else
+		{
+			info.frameCount = static_cast<int>(references.size());
+		}
+
+		if(!decodeDefAnimationFrame(
+			   sourceData,
+			   references.front().groupIndex,
+			   references.front().frameIndex,
+			   firstFrame,
+			   error
+		   ))
+		{
+			return false;
+		}
+		info.dimensions = firstFrame.size();
+		return !firstFrame.isNull();
+	}
+	catch(const std::exception & exception)
+	{
+		logGlobal->warn(
+			"HD mod generation: failed to load preview snapshot for %s: %s",
+			resource.getName(),
+			exception.what()
+		);
+		return false;
+	}
+}
+
+bool HighResModGenerator::decodeResourceFrame(
+	const QByteArray & sourceData,
+	const ResourceFrameReference & reference,
+	QImage & frame
+)
+{
+	frame = {};
+	if(sourceData.isEmpty())
+		return false;
+	QString error;
+	return decodeDefAnimationFrame(
+		sourceData,
+		reference.groupIndex,
+		reference.frameIndex,
+		frame,
+		error
+	);
+}
+
 bool HighResModGenerator::loadResourceFrame(
 	const ResourcePath & resource,
 	std::optional<size_t> groupIndex,
@@ -472,19 +582,84 @@ bool HighResModGenerator::loadResourceFrame(
 )
 {
 	frame = {};
-	std::map<size_t, std::vector<QImage>> groups;
-	if(!loadResourceFrames(resource, groups, info))
-		return false;
+	try
+	{
+		const ISimpleResourceLoader * loader =
+			CResourceHandler::get(ModScope::scopeBuiltin());
+		if(!loader)
+			return false;
+		const auto resourceStream = loader->load(resource);
+		if(!resourceStream)
+			return false;
+		auto rawData = resourceStream->readAll();
+		if(rawData.second <= 0 || rawData.second > std::numeric_limits<int>::max())
+			return false;
 
-	auto group = groups.find(groupIndex.value_or(groups.begin()->first));
-	if(group == groups.end() || group->second.empty())
+		const QByteArray data(
+			reinterpret_cast<const char *>(rawData.first.get()),
+			static_cast<int>(rawData.second)
+		);
+		info = ResourceInfo();
+		info.resource = resource;
+		info.byteSize = rawData.second;
+		info.animation = resource.getType() == EResType::ANIMATION;
+		if(!info.animation)
+		{
+			if(!decodeImage(data, frame))
+				return false;
+			info.dimensions = frame.size();
+			info.frameCount = 1;
+			return !frame.isNull();
+		}
+
+		std::vector<std::pair<size_t, size_t>> references;
+		QString error;
+		if(!inspectDefAnimationFrameReferences(data, references, error)
+			|| references.empty())
+		{
+			return false;
+		}
+		const size_t selectedGroup =
+			groupIndex.value_or(references.front().first);
+		const size_t selectedFrame = frameIndex.value_or(0);
+		const auto selected = std::find(
+			references.cbegin(),
+			references.cend(),
+			std::pair{selectedGroup, selectedFrame}
+		);
+		if(selected == references.cend())
+			return false;
+		if(!inspectDefAnimation(
+			   data,
+			   info.dimensions,
+			   info.frameCount,
+			   error
+		   ))
+		{
+			return false;
+		}
+		if(!decodeDefAnimationFrame(
+			   data,
+			   selected->first,
+			   selected->second,
+			   frame,
+			   error
+		   ))
+		{
+			return false;
+		}
+		info.dimensions = frame.size();
+		return !frame.isNull();
+	}
+	catch(const std::exception & exception)
+	{
+		logGlobal->warn(
+			"HD mod generation: failed to load preview frame for %s: %s",
+			resource.getName(),
+			exception.what()
+		);
 		return false;
-	const size_t selectedFrame = frameIndex.value_or(0);
-	if(selectedFrame >= group->second.size())
-		return false;
-	frame = group->second.at(selectedFrame);
-	info.dimensions = frame.size();
-	return !frame.isNull();
+	}
 }
 
 bool HighResModGenerator::loadResourceFrames(
@@ -680,14 +855,13 @@ bool HighResModGenerator::resourceFrameReferences(
 			return !frames.empty();
 		}
 
-		std::map<size_t, std::vector<QImage>> groups;
+		std::vector<std::pair<size_t, size_t>> parsed;
 		QString error;
-		if(!decodeDefAnimation(data, groups, error))
+		if(!inspectDefAnimationFrameReferences(data, parsed, error))
 			return false;
-		for(const auto & [groupIndex, groupFrames] : groups)
+		for(const auto & [groupIndex, frameIndex] : parsed)
 		{
-			for(size_t frameIndex = 0; frameIndex < groupFrames.size(); ++frameIndex)
-				frames.push_back({groupIndex, frameIndex});
+			frames.push_back({groupIndex, frameIndex});
 		}
 		return !frames.empty();
 	}

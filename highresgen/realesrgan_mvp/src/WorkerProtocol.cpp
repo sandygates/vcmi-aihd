@@ -9,6 +9,7 @@
  */
 #include "WorkerProtocol.h"
 
+#include "PathUtils.h"
 #include "RealEsrganBackend.h"
 
 #include "json.hpp"
@@ -188,7 +189,9 @@ std::string generationResultToJson(const GenerationRunSummary & result)
 	object["skipped"] = integerValue(static_cast<int64_t>(result.skipped));
 	object["failed"] = integerValue(static_cast<int64_t>(result.failed));
 	if(!result.outputDirectory.empty())
-		object["output"] = stringValue(result.outputDirectory.generic_string());
+		object["output"] = stringValue(
+			HighResMvp::pathToUtf8(result.outputDirectory)
+		);
 	if(!result.modId.empty())
 		object["mod"] = stringValue(result.modId);
 	return discord::json::stringify(root);

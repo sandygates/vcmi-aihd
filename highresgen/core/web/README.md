@@ -12,12 +12,41 @@ Current mount points:
 - `/cutout/contour/`
 - `/main/`
 
+The main workspace is served at `/main/<source-id>/` (for example,
+`/main/data/`). Main-page static assets use absolute `/main/...` paths, while
+business endpoints use explicit method-and-path routes under
+`/main/api/<source-id>/...`.
+
 The main page information architecture, data flow, and extension boundaries
 are documented in [`MAIN_PAGE_DESIGN.md`](MAIN_PAGE_DESIGN.md).
 
 `/api/system/status` reports the running server and mounted modules. Module
 business code stays in its owning editor or web module; the server only handles
 transport, routing, static assets, and common response types.
+
+## HTTP logging
+
+Server startup, shutdown, listener failures, request exceptions, and HTTP 5xx
+responses are written through `logGlobal`, so they appear in the Qt GUI log
+panel and the GUI log file.
+
+Successful and client-error HTTP requests are not written to the GUI log. They
+are appended to a dedicated CSV access log:
+
+```text
+<user-logs>/AIHD_HttpAccess.csv
+```
+
+The CSV has a fixed header and one row per request:
+
+```csv
+timestamp,client,protocol,method,target,status,bytes,duration_ms
+```
+
+`timestamp` is ISO 8601 with milliseconds, `bytes` is the serialized response
+body size, and `duration_ms` is the server-side request duration. The Qt
+diagnostic area exposes this file in the `HTTP Access` tab. Log and table views
+preserve their current scroll position when refreshed.
 
 High-resolution editor configuration is stored under `config/aihd/<mod-id>/`.
 Each mod owns a `category.json`; each mapping below that directory contains
@@ -26,6 +55,19 @@ use `data` as the mod ID. Legacy `config/mappings` and
 `config/highres-resource-tree.json` files are compatibility fallbacks only.
 `category.json` uses a recursive `name / dirs / files` root and does not impose
 a directory depth limit.
+
+Mapping entries use physical references such as
+`DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:2`. In URL path segments the same resource
+descriptor replaces `/`, `|`, and `:` with `*`, for example
+`DATA*H3SPRITE.LOD*TWCRPORT.DEF*0_2` or
+`DATA*H3SPRITE.LOD*TWCRPORT.DEF*T8`.
+
+Each mapping entry may override the inherited `process` object. Alongside
+existing `operations`, the configured mapping loader supports `trim` (integer
+alpha threshold), `crop` (`x`, `y`, `width`, `height` in source pixels), `fit`
+(`ASPECT_FIT`, `STRETCH`, `COVER`), and `flipX`. Explicit `crop` overrides an
+inherited `trim`. The HTML mapping preview applies the same transforms before
+displaying the mapped source frame.
 
 The contour editor reads the generated
 `build/cprsmall-contour-snap-editor.html` file and rewrites its old `8775` API

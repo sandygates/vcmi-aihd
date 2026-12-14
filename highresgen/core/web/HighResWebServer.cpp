@@ -17,6 +17,7 @@
 #include "../../../lib/logging/CLogger.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
@@ -94,6 +95,7 @@ void HighResWebServer::stop()
 	if(serverThread.joinable())
 		serverThread.join();
 	server.reset();
+	accessLog.close();
 	logGlobal->info("Local HTTP server stopped");
 }
 
@@ -115,6 +117,15 @@ bool HighResWebServer::start(QString & error)
 		"Starting local HTTP server on http://127.0.0.1:%d",
 		static_cast<int>(webPort)
 	);
+	QString accessLogError;
+	if(!accessLog.open(accessLogError))
+	{
+		logGlobal->error(
+			"Failed to open HTTP access CSV %s: %s",
+			HighResWebAccessLog::defaultPath().toStdString(),
+			accessLogError.toStdString()
+		);
+	}
 	stopping = false;
 	server = std::make_unique<httplib::Server>();
 	server->set_payload_max_length(maxRequestBytes);
@@ -123,33 +134,73 @@ bool HighResWebServer::start(QString & error)
 		httplib::Response & httpResponse
 	)
 	{
+		const QDateTime requestTime = QDateTime::currentDateTime();
 		QElapsedTimer requestTimer;
 		requestTimer.start();
 		const std::string rawTarget = request.target;
 		const std::string methodName = request.method;
-		const int bodyBytes = static_cast<int>(request.body.size());
-		logGlobal->trace(
-			"HTTP request received: method=%s target=%s body=%d bytes",
-			methodName,
-			rawTarget,
-			bodyBytes
-		);
+		const QString client = QString::fromStdString(request.remote_addr);
+		const QString protocol = QString::fromStdString(request.version);
+		const QString methodText = QString::fromStdString(request.method);
+		const QString targetText = QString::fromStdString(rawTarget);
+		const auto recordAccess = [&](const HighResWebResponse & response)
+		{
+			QString accessError;
+			if(!accessLog.write(
+				   requestTime,
+				   client,
+				   protocol,
+				   methodText,
+				   targetText,
+				   response.status,
+				   response.body.size(),
+				   requestTimer.elapsed(),
+				   accessError
+			   ))
+			{
+				logGlobal->error(
+					"Failed to write HTTP access CSV %s: %s",
+					HighResWebAccessLog::defaultPath().toStdString(),
+					accessError.toStdString()
+				);
+			}
+		};
+		const auto finishResponse = [&](const HighResWebResponse & response)
+		{
+			httpResponse.status = response.status;
+			if(!response.contentType.isEmpty())
+				httpResponse.set_header("Content-Type", response.contentType.constData());
+			bool hasCacheControl = false;
+			for(auto it = response.headers.cbegin(); it != response.headers.cend(); ++it)
+			{
+				httpResponse.set_header(
+					it.key().constData(),
+					it.value().constData()
+				);
+				if(it.key().compare("Cache-Control", Qt::CaseInsensitive) == 0)
+					hasCacheControl = true;
+			}
+			if(!hasCacheControl)
+				httpResponse.set_header("Cache-Control", "no-store");
+			httpResponse.body.assign(response.body.constData(), response.body.size());
+			recordAccess(response);
+		};
 
 		HighResWebResponse response;
 		QString path;
 		if(stopping)
 		{
-			httpResponse.status = 503;
-			httpResponse.set_header(
-				"Content-Type",
-				"application/json"
+			setHighResWebJson(
+				response,
+				503,
+				{{"ok", false}, {"error", QStringLiteral("Server is stopping.")}}
 			);
-			httpResponse.body = R"({"ok":false,"error":"Server is stopping."})";
 			logGlobal->warn(
 				"HTTP request rejected while stopping: method=%s target=%s",
 				methodName,
 				rawTarget
 			);
+			finishResponse(response);
 			return;
 		}
 
@@ -173,9 +224,13 @@ bool HighResWebServer::start(QString & error)
 		{
 			handleRequest(path, query, method, body, response);
 		};
+		bool exceptionLogged = false;
 		try
 		{
-			if(QThread::currentThread() == thread())
+			if(
+				QThread::currentThread() == thread()
+				|| canHandleRequestDirectly(path, method)
+			)
 				processRequest();
 			else if(!QMetaObject::invokeMethod(
 				this,
@@ -190,6 +245,7 @@ bool HighResWebServer::start(QString & error)
 		}
 		catch(const std::exception & exception)
 		{
+			exceptionLogged = true;
 			logGlobal->error(
 				"HTTP request failed: method=%s target=%s error=%s",
 				methodName,
@@ -204,6 +260,7 @@ bool HighResWebServer::start(QString & error)
 		}
 		catch(...)
 		{
+			exceptionLogged = true;
 			logGlobal->error(
 				"HTTP request failed with an unknown exception: method=%s target=%s",
 				methodName,
@@ -215,27 +272,7 @@ bool HighResWebServer::start(QString & error)
 				{{"ok", false}, {"error", QStringLiteral("Internal server error.")}}
 			);
 		}
-
-		httpResponse.status = response.status;
-		if(!response.contentType.isEmpty())
-			httpResponse.set_header("Content-Type", response.contentType.constData());
-		bool hasCacheControl = false;
-		for(auto it = response.headers.cbegin(); it != response.headers.cend(); ++it)
-		{
-			httpResponse.set_header(
-				it.key().constData(),
-				it.value().constData()
-			);
-			if(it.key().compare("Cache-Control", Qt::CaseInsensitive) == 0)
-				hasCacheControl = true;
-		}
-		if(!hasCacheControl)
-			httpResponse.set_header("Cache-Control", "no-store");
-		httpResponse.body.assign(response.body.constData(), response.body.size());
-
-		const qint64 elapsedMs = requestTimer.elapsed();
-		const bool apiRequest = path.contains(QStringLiteral("api/"));
-		if(response.status >= 500)
+		if(response.status >= 500 && !exceptionLogged)
 		{
 			logGlobal->error(
 				"HTTP %d %s %s (%d bytes, %lld ms)",
@@ -243,47 +280,46 @@ bool HighResWebServer::start(QString & error)
 				methodName,
 				rawTarget,
 				static_cast<int>(response.body.size()),
-				elapsedMs
+				requestTimer.elapsed()
 			);
 		}
-		else if(response.status >= 400)
-		{
-			logGlobal->warn(
-				"HTTP %d %s %s (%d bytes, %lld ms)",
-				response.status,
-				methodName,
-				rawTarget,
-				static_cast<int>(response.body.size()),
-				elapsedMs
-			);
-		}
-		else if(apiRequest)
-		{
-			logGlobal->info(
-				"HTTP %d %s %s (%d bytes, %lld ms)",
-				response.status,
-				methodName,
-				rawTarget,
-				static_cast<int>(response.body.size()),
-				elapsedMs
-			);
-		}
-		else
-		{
-			logGlobal->debug(
-				"HTTP %d %s %s (%d bytes, %lld ms)",
-				response.status,
-				methodName,
-				rawTarget,
-				static_cast<int>(response.body.size()),
-				elapsedMs
-			);
-		}
+		finishResponse(response);
 	};
 	server->Get(R"(/.*)", handleHttp);
 	server->Post(R"(/.*)", handleHttp);
+	server->Put(R"(/.*)", handleHttp);
+	server->Delete(R"(/.*)", handleHttp);
+	server->Patch(R"(/.*)", handleHttp);
 
-	if(!server->bind_to_port("127.0.0.1", webPort))
+	bool bound = false;
+	try
+	{
+		bound = server->bind_to_port("127.0.0.1", webPort);
+	}
+	catch(const std::exception & exception)
+	{
+		error = QString::fromUtf8(exception.what());
+		logGlobal->error(
+			"Local HTTP server failed to bind 127.0.0.1:%d: %s",
+			static_cast<int>(webPort),
+			exception.what()
+		);
+		server.reset();
+		accessLog.close();
+		return false;
+	}
+	catch(...)
+	{
+		error = QStringLiteral("Unknown bind error.");
+		logGlobal->error(
+			"Local HTTP server failed to bind 127.0.0.1:%d with an unknown exception",
+			static_cast<int>(webPort)
+		);
+		server.reset();
+		accessLog.close();
+		return false;
+	}
+	if(!bound)
 	{
 		error = QStringLiteral("Port %1 is unavailable.").arg(webPort);
 		logGlobal->error(
@@ -291,21 +327,36 @@ bool HighResWebServer::start(QString & error)
 			static_cast<int>(webPort)
 		);
 		server.reset();
+		accessLog.close();
 		return false;
 	}
 	serverThread = std::thread([this]()
 	{
-		const bool listening = server->listen_after_bind();
-		if(!stopping)
+		try
+		{
+			const bool listening = server->listen_after_bind();
+			if(!stopping)
+			{
+				logGlobal->error(
+					"Local HTTP server listener stopped unexpectedly (listen_after_bind=%d)",
+					listening
+				);
+			}
+			else
+			{
+				logGlobal->debug("Local HTTP server listener thread exited");
+			}
+		}
+		catch(const std::exception & exception)
 		{
 			logGlobal->error(
-				"Local HTTP server listener stopped unexpectedly (listen_after_bind=%d)",
-				listening
+				"Local HTTP server listener failed: %s",
+				exception.what()
 			);
 		}
-		else
+		catch(...)
 		{
-			logGlobal->debug("Local HTTP server listener thread exited");
+			logGlobal->error("Local HTTP server listener failed with an unknown exception");
 		}
 	});
 	logGlobal->info(
@@ -393,6 +444,46 @@ bool HighResWebServer::mount(HighResWebModule * module, QString & error)
 	return true;
 }
 
+bool HighResWebServer::canHandleRequestDirectly(
+	const QString & path,
+	const QByteArray & method
+) const
+{
+	QString normalizedPath = QUrl::fromPercentEncoding(path.toUtf8());
+	while(normalizedPath.startsWith(QLatin1Char('/')))
+		normalizedPath.remove(0, 1);
+	if(normalizedPath.isEmpty()
+		|| normalizedPath == QStringLiteral("index.html")
+		|| normalizedPath == QStringLiteral("api/system/status"))
+	{
+		return true;
+	}
+
+	HighResWebModule * selected = nullptr;
+	QString selectedMount;
+	for(HighResWebModule * module : modules)
+	{
+		for(const QString & point : module->mountPoints())
+		{
+			const QString normalized = normalizedMountPoint(point);
+			if(
+				pathMatchesMount(normalizedPath, normalized)
+				&& normalized.size() > selectedMount.size()
+			)
+			{
+				selected = module;
+				selectedMount = normalized;
+			}
+		}
+	}
+	if(selected == nullptr)
+		return false;
+	const QString relative = normalizedPath == selectedMount
+		? QString()
+		: normalizedPath.mid(selectedMount.size() + 1);
+	return selected->canHandleRequestDirectly(relative, method);
+}
+
 void HighResWebServer::handleRequest(
 	const QString & requestPath,
 	const QString & query,
@@ -461,11 +552,6 @@ void HighResWebServer::handleRequest(
 	}
 	if(selected == nullptr)
 	{
-		logGlobal->warn(
-			"HTTP route not found: path=%s query=%s",
-			path.toStdString(),
-			query.toStdString()
-		);
 		setHighResWebNotFound(response);
 		return;
 	}
@@ -473,13 +559,6 @@ void HighResWebServer::handleRequest(
 	QString relative = path == selectedMount
 		? QString()
 		: path.mid(selectedMount.size() + 1);
-	logGlobal->trace(
-		"HTTP routing path=%s method=%s to mount=%s relative=%s",
-		path.toStdString(),
-		method.constData(),
-		selectedMount.toStdString(),
-		relative.toStdString()
-	);
 	selected->handleRequest(
 		selectedMount,
 		relative,

@@ -22,6 +22,41 @@
 
 namespace HighResGenerationInternal
 {
+namespace
+{
+quint32 readDefEntryCount(const QByteArray & data, qint64 blockHeader)
+{
+	const auto * bytes = reinterpret_cast<const uchar *>(data.constData());
+	return readUInt32LE(bytes + blockHeader + 4);
+}
+
+quint32 readDefGroupIndex(const QByteArray & data, qint64 blockHeader)
+{
+	const auto * bytes = reinterpret_cast<const uchar *>(data.constData());
+	return readUInt32LE(bytes + blockHeader);
+}
+
+quint32 readDefFrameOffset(
+	const QByteArray & data,
+	qint64 frameOffsets,
+	quint32 frameIndex
+)
+{
+	const auto * bytes = reinterpret_cast<const uchar *>(data.constData());
+	return readUInt32LE(
+		bytes + frameOffsets + static_cast<qint64>(frameIndex) * 4
+	);
+}
+
+void appendUInt32LE(QByteArray & output, quint32 value)
+{
+	output.append(static_cast<char>(value & 0xFF));
+	output.append(static_cast<char>((value >> 8) & 0xFF));
+	output.append(static_cast<char>((value >> 16) & 0xFF));
+	output.append(static_cast<char>((value >> 24) & 0xFF));
+}
+}
+
 bool decodeDefAnimation(
 	const QByteArray & data,
 	std::map<size_t, std::vector<QImage>> & frames,
@@ -314,6 +349,190 @@ bool decodeDefAnimation(
 	if(frames.empty())
 	{
 		error = QStringLiteral("DEF contains no decodable frames");
+		return false;
+	}
+	return true;
+}
+
+bool decodeDefAnimationFrame(
+	const QByteArray & data,
+	size_t groupIndex,
+	size_t frameIndex,
+	QImage & frame,
+	QString & error
+)
+{
+	frame = {};
+	if(!hasBytes(data, 0, 16 + 256 * 3))
+	{
+		error = QStringLiteral("DEF header is truncated");
+		return false;
+	}
+
+	const auto * bytes = reinterpret_cast<const uchar *>(data.constData());
+	const quint32 totalBlocks = readUInt32LE(bytes + 12);
+	qint64 position = 16 + 256 * 3;
+	qint64 selectedBlockHeader = -1;
+	qint64 selectedFrameMetadata = -1;
+	quint32 selectedFrameOffset = 0;
+	std::vector<quint32> allFrameOffsets;
+
+	for(quint32 block = 0; block < totalBlocks; ++block)
+	{
+		if(!hasBytes(data, position, 16))
+		{
+			error = QStringLiteral("DEF group header is truncated");
+			return false;
+		}
+
+		const qint64 blockHeader = position;
+		const quint32 group = readDefGroupIndex(data, blockHeader);
+		const quint32 entries = readDefEntryCount(data, blockHeader);
+		position += 16;
+		const qint64 metadata = position;
+		const qint64 frameOffsets =
+			metadata + static_cast<qint64>(entries) * 13;
+		if(!hasBytes(data, metadata, static_cast<qint64>(entries) * 13)
+			|| !hasBytes(data, frameOffsets, static_cast<qint64>(entries) * 4))
+		{
+			error = QStringLiteral("DEF group data is truncated");
+			return false;
+		}
+
+		for(quint32 candidate = 0; candidate < entries; ++candidate)
+		{
+			const quint32 candidateOffset = readDefFrameOffset(
+				data,
+				frameOffsets,
+				candidate
+			);
+			allFrameOffsets.push_back(candidateOffset);
+			if(group == groupIndex && candidate == frameIndex)
+			{
+				selectedBlockHeader = blockHeader;
+				selectedFrameMetadata =
+					metadata + static_cast<qint64>(candidate) * 13;
+				selectedFrameOffset = candidateOffset;
+			}
+		}
+		position = frameOffsets + static_cast<qint64>(entries) * 4;
+	}
+
+	if(selectedBlockHeader < 0)
+	{
+		error = QStringLiteral("DEF frame was not found");
+		return false;
+	}
+	qint64 frameEnd = data.size();
+	for(const quint32 candidateOffset : allFrameOffsets)
+	{
+		if(
+			candidateOffset > selectedFrameOffset
+			&& static_cast<qint64>(candidateOffset) < frameEnd
+		)
+		{
+			frameEnd = candidateOffset;
+		}
+	}
+	if(!hasBytes(
+		   data,
+		   selectedFrameOffset,
+	   frameEnd - selectedFrameOffset
+	   ))
+	{
+		error = QStringLiteral("DEF frame data is truncated");
+		return false;
+	}
+
+	// Reuse the normal decoder on a one-frame DEF view so frame decoding
+	// remains identical without expanding the rest of the animation.
+	QByteArray singleFrame;
+	singleFrame.reserve(
+		16 + 256 * 3 + 16 + 13 + 4
+		+ static_cast<int>(frameEnd - selectedFrameOffset)
+	);
+	singleFrame.append(data.constData(), 16 + 256 * 3);
+	singleFrame[12] = 1;
+	singleFrame[13] = 0;
+	singleFrame[14] = 0;
+	singleFrame[15] = 0;
+	singleFrame.append(
+		data.constData() + selectedBlockHeader,
+		16
+	);
+	singleFrame[16 + 256 * 3 + 4] = 1;
+	singleFrame[16 + 256 * 3 + 5] = 0;
+	singleFrame[16 + 256 * 3 + 6] = 0;
+	singleFrame[16 + 256 * 3 + 7] = 0;
+	singleFrame.append(
+		data.constData() + selectedFrameMetadata,
+		13
+	);
+	appendUInt32LE(singleFrame, static_cast<quint32>(singleFrame.size() + 4));
+	singleFrame.append(
+		data.constData() + selectedFrameOffset,
+		static_cast<int>(frameEnd - selectedFrameOffset)
+	);
+
+	std::map<size_t, std::vector<QImage>> decoded;
+	if(!decodeDefAnimation(singleFrame, decoded, error))
+		return false;
+	for(auto & [group, frames] : decoded)
+	{
+		(void)group;
+		if(!frames.empty())
+		{
+			frame = std::move(frames.front());
+			return !frame.isNull();
+		}
+	}
+	error = QStringLiteral("DEF frame decode produced no image");
+	return false;
+}
+
+bool inspectDefAnimationFrameReferences(
+	const QByteArray & data,
+	std::vector<std::pair<size_t, size_t>> & references,
+	QString & error
+)
+{
+	references.clear();
+	if(!hasBytes(data, 0, 16 + 256 * 3))
+	{
+		error = QStringLiteral("DEF header is truncated");
+		return false;
+	}
+
+	const auto * bytes = reinterpret_cast<const uchar *>(data.constData());
+	const quint32 totalBlocks = readUInt32LE(bytes + 12);
+	qint64 position = 16 + 256 * 3;
+	for(quint32 block = 0; block < totalBlocks; ++block)
+	{
+		if(!hasBytes(data, position, 16))
+		{
+			error = QStringLiteral("DEF group header is truncated");
+			return false;
+		}
+		const quint32 group = readDefGroupIndex(data, position);
+		const quint32 entries = readDefEntryCount(data, position);
+		position += 16;
+		if(!hasBytes(data, position, static_cast<qint64>(entries) * 13)
+			|| !hasBytes(
+				data,
+				position + static_cast<qint64>(entries) * 13,
+				static_cast<qint64>(entries) * 4
+			))
+		{
+			error = QStringLiteral("DEF group data is truncated");
+			return false;
+		}
+		for(quint32 frame = 0; frame < entries; ++frame)
+			references.emplace_back(group, frame);
+		position += static_cast<qint64>(entries) * 17;
+	}
+	if(references.empty())
+	{
+		error = QStringLiteral("DEF contains no frame references");
 		return false;
 	}
 	return true;

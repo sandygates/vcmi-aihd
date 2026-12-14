@@ -8302,6 +8302,11 @@
                                     "type": 2
                                 },
                                 {
+                                    "name": "SPRITES/AVTRNDM0",
+                                    "reference": "config/objects/moddables.json:78",
+                                    "type": 2
+                                },
+                                {
                                     "name": "SPRITES/AVWMON1",
                                     "reference": "config/objects/generic.json:435",
                                     "type": 2
@@ -8393,126 +8398,6 @@
                             "dirs": [
                             ],
                             "files": [
-                                {
-                                    "name": "SPRITES/CLRDELT1",
-                                    "reference": "map: A Viking We Shall Go Allied.h3m; A Viking We Shall Go.h3m; All for One.h3m; Arrogance Allied.h3m; Arrogance.h3m; Ascension.h3m; Back For Revenge - Allied.h3m; Back For Revenge.h3m; Brave New World(Allies).h3m; Brave New World.h3m; Carpe Diem - Allied.h3m; Carpe Diem.h3m; Crimson and Clover.h3m; Crimson and CloverA.h3m; Darwin's Prize(Allies).h3m; Darwin's Prize.h3m; Freedom.h3m; Goblins in the Pantry.h3m; Good Witch, Bad Witch.h3m; Hoard(Allies).h3m; Hoard.h3m; Hold the middle.h3m; Islands and Caves.h3m; Judgement Day.h3m; Knee Deep in the Dead.h3m; Knight of Darkness.h3m; Knightmare.h3m; Land of Titans (Allied).h3m; Land of Titans.h3m; Loss of Innocence(Allies).h3m; Loss of Innocence.h3m; Marshland Menace.h3m; Myth and Legend.H3M; Noahs Ark.h3m; Pandora's Box .h3m; Peacemaker.h3m; Pestilence Lake Allies.h3m; Pestilence Lake.h3m; Pirates.h3m; Realm of Chaos.h3m; Realm of ChaosA.h3m; Reclamation Allied.h3m; Reclamation.h3m; Step by Step (Allies).h3m; Step by Step.h3m; The Challenge.h3m; The Five Rings.h3m; The Mandate of Heaven.h3m; Treasure Hunt.h3m; tsinghua.h3m; Undead Unrest.h3m; Unleashing the Bloodthirsty v2.h3m; VIM_cn.h3m; War of the Mighty (Allies).h3m; War of the Mighty.h3m; Warmongers.h3m; When Dragons Clash.h3m; 一个农民打天下.h3m; 一条小路通罗马.h3m; 上古预言之七领主BT版.h3m; 世界之树1.02一般版.h3m; 亚特兰蒂斯之灾.h3m; 亡命天涯（清爽版）.h3m; 亵渎.h3m; 勇士的奇遇.H3M; 双骑之恋-标准版.h3m; 反正不会输.h3m; 啊泰斯特叛变之谜(清爽版).h3m; 回家.h3m; 地震阴影--恶魔重生.h3m; 壮志雄心=正式版1.0=.h3m; 天使之翼.h3m; 天使的荣耀.h3m; 天使联盟.h3m; 寂静中的黎明.h3m; 征服——地狱风云.h3m; 新不可能任务.h3m; 旅行者.h3m; 暗黑.h3m; 最后的异次元之门III.h3m; 永不言弃.h3m; 永恒国度.h3m; 沐世之光.h3m; 测试时间.h3m; 激战千里之短兵相接.h3m; 玩家 vs 电脑 (12).h3m; 生死百年第三版3.3.h3m; 神魔战役.h3m; 祭祀IV.h3m; 突出重围.h3m; 精灵的光复二(正式版).h3m; 红豆.h3m; 绝地反击（大众版）.h3m; 英雄与神之争.h3m; 英雄无敌.h3m; 魔咒.h3m; 魔幻世代I.h3m; 魔界——无法实现的和平.h3m; 龙之吻.h3m",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/CLRDELT2",
-                                    "reference": "map: Arrogance Allied.h3m; Arrogance.h3m; Ascension.h3m; Carpe Diem - Allied.h3m; Carpe Diem.h3m; Good Witch, Bad Witch.h3m; Island King Allied.h3m; Island King.h3m; Loss of Innocence(Allies).h3m; Loss of Innocence.h3m; Pandora's Box .h3m; Pestilence Lake Allies.h3m; Pestilence Lake.h3m; Realm of Chaos.h3m; Realm of ChaosA.h3m; Reclamation Allied.h3m; Reclamation.h3m; Search for the Grail.h3m; Titans Winter.h3m; Treasure Hunt.h3m; tsinghua.h3m; Unleashing the Bloodthirsty v2.h3m; VIM_cn.h3m; Warmongers.h3m; Xathras Prize.h3m; 一个农民打天下.h3m; 一条小路通罗马.h3m; 亡命天涯（清爽版）.h3m; 勇士的奇遇.H3M; 反正不会输.h3m; 啊泰斯特叛变之谜(清爽版).h3m; 回家.h3m; 地震阴影--恶魔重生.h3m; 复仇.h3m; 天使之翼.h3m; 寂静中的黎明.h3m; 征服——地狱风云.h3m; 最后的异次元之门III.h3m; 止战之殇1.2不死机版.h3m; 永不言弃.h3m; 沐世之光.h3m; 测试时间.h3m; 激战千里之短兵相接.h3m; 祭祀IV.h3m; 精灵的光复二(正式版).h3m; 绝地反击（大众版）.h3m; 英雄与神之争.h3m; 英雄无敌.h3m; 谁与争锋.h3m; 魔咒.h3m; 魔幻世代I.h3m; 魔界——无法实现的和平.h3m; 魔龙之巢.h3m; 龙之吻.h3m",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/CLRDELT3",
-                                    "reference": "map: Arrogance Allied.h3m; Arrogance.h3m; Back For Revenge - Allied.h3m; Back For Revenge.h3m; Crimson and Clover.h3m; Crimson and CloverA.h3m; Dawn of War.h3m; Dead and Buried.h3m; Divided Loyalties.h3m; Divided LoyaltiesA.h3m; Dungeon Keeper.h3m; Faeries.h3m; Goblins in the Pantry.h3m; Islands and Caves.h3m; King of Pain.h3m; Knight of Darkness.h3m; Marshland Menace.h3m; Merchant Princes Allied.h3m; Merchant Princes.h3m; Myth and Legend.H3M; Pandora's Box .h3m; Pestilence Lake Allies.h3m; Pestilence Lake.h3m; Race for Ardintinny.h3m; Ready or Not.h3m; Realm of Chaos.h3m; Realm of ChaosA.h3m; Tale of two lands (Allies).h3m; Tale of two lands.h3m; The Challenge.h3m; The Five Rings.h3m; The Mandate of Heaven.h3m; The Newcomers.h3m; Thousand Islands (allies).h3m; Thousand Islands.h3m; Tovar's Fortress (Allies).h3m; Tovar's Fortress.h3m; Treasure Hunt.h3m; tsinghua.h3m; Unleashing the Bloodthirsty v2.h3m; Valleys of War.h3m; Vial of Life.h3m; VIM_cn.h3m; War of the Mighty (Allies).h3m; War of the Mighty.h3m; Warmongers.h3m; When Dragons Clash.h3m; Xathras Prize.h3m; 一个农民打天下.h3m; 一条小路通罗马.h3m; 亡命天涯（清爽版）.h3m; 勇士的奇遇.H3M; 十四年.h3m; 及第粥.h3m; 双骑之恋-标准版.h3m; 啊泰斯特叛变之谜(清爽版).h3m; 回家.h3m; 地震阴影--恶魔重生.h3m; 天使之翼.h3m; 天使的荣耀.h3m; 天使联盟.h3m; 寂静中的黎明.h3m; 挑战（混战）.h3m; 挑战（结盟）.h3m; 旅行者.h3m; 最后的异次元之门III.h3m; 末日审判.h3m; 毁灭之路BT版.h3m; 永不言弃.h3m; 永恒国度.h3m; 沐世之光.h3m; 测试时间.h3m; 激战千里之短兵相接.h3m; 精灵的光复.h3m; 精灵的光复二(正式版).h3m; 绝地反击（大众版）.h3m; 英雄无敌.h3m; 莎尔的平原.h3m; 魔幻世代I.h3m; 魔界——无法实现的和平.h3m; 龙之吻.h3m",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/CLRDELT4",
-                                    "reference": "map: A Viking We Shall Go Allied.h3m; A Viking We Shall Go.h3m; All for One.h3m; Arrogance Allied.h3m; Arrogance.h3m; Back For Revenge - Allied.h3m; Back For Revenge.h3m; Crimson and Clover.h3m; Crimson and CloverA.h3m; Divided Loyalties.h3m; Divided LoyaltiesA.h3m; Dungeon Keeper.h3m; Freedom.h3m; Goblins in the Pantry.h3m; Island King Allied.h3m; Island King.h3m; Islands and Caves.h3m; Knight of Darkness.h3m; Pandora's Box .h3m; Realm of Chaos.h3m; Realm of ChaosA.h3m; Rediscovery.h3m; Tale of two lands (Allies).h3m; Tale of two lands.h3m; The Newcomers.h3m; Treasure Hunt.h3m; tsinghua.h3m; Unleashing the Bloodthirsty v2.h3m; VIM_cn.h3m; War of the Mighty (Allies).h3m; War of the Mighty.h3m; Warmongers.h3m; Xathras Prize.h3m; 一个农民打天下.h3m; 一条小路通罗马.h3m; 上古预言之七领主BT版.h3m; 世界之树1.02一般版.h3m; 亚特兰蒂斯之灾.h3m; 亡命天涯（清爽版）.h3m; 勇士的奇遇.H3M; 十四年.h3m; 命运的抉择.h3m; 啊泰斯特叛变之谜(清爽版).h3m; 回家.h3m; 地震阴影--恶魔重生.h3m; 天使的荣耀.h3m; 天使联盟.h3m; 寂静中的黎明.h3m; 征服——地狱风云.h3m; 挑战（混战）.h3m; 挑战（结盟）.h3m; 新不可能任务.h3m; 旅行者.h3m; 最后的异次元之门III.h3m; 止战之殇1.2不死机版.h3m; 永不言弃.h3m; 沐世之光.h3m; 测试时间.h3m; 激战千里之短兵相接.h3m; 精灵的光复.h3m; 精灵的光复二(正式版).h3m; 绝地反击（大众版）.h3m; 英雄无敌.h3m; 魔幻世代I.h3m; 魔界——无法实现的和平.h3m; 魔龙之巢.h3m; 龙之吻.h3m",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/CLRRVR",
-                                    "reference": "client/render/hdEdition/HdImageLoader.cpp:52",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/COBBRD",
-                                    "reference": "config/roads.json:23",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/DIRTRD",
-                                    "reference": "config/roads.json:7",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/EDG",
-                                    "reference": "client/mapView/MapRenderer.cpp:287",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/GRAVRD",
-                                    "reference": "config/roads.json:15",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/ICEDELT1",
-                                    "reference": "map: A Viking We Shall Go Allied.h3m; A Viking We Shall Go.h3m; Dead and Buried.h3m; Knightmare.h3m; Lord Rings.h3m; Tale of two lands (Allies).h3m; Tale of two lands.h3m; tsinghua.h3m; 一条小路通罗马.h3m; 上帝传说(BT版).h3m; 世界之树1.02一般版.h3m; 亚特兰蒂斯之灾.h3m; 亵渎.h3m; 关云长千里走单骑.h3m; 勇士的奇遇.H3M; 勇敢的心.h3m; 善与恶之间.h3m; 善与恶之间不结盟.h3m; 回家.h3m; 天使联盟.h3m; 寂静中的黎明.h3m; 归途.h3m; 征服——地狱风云.h3m; 挑战（混战）.h3m; 挑战（结盟）.h3m; 最后的异次元之门III.h3m; 永不言弃.h3m; 江山如画-普通版.h3m; 沐世之光.h3m; 测试时间.h3m; 玩死了那才叫玩！Crazy.h3m; 精灵的光复二(正式版).h3m; 绝地反击（大众版）.h3m; 魔幻世代I.h3m; 魔界——无法实现的和平.h3m; 魔龙之巢.h3m",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/ICEDELT2",
-                                    "reference": "map: A Viking We Shall Go Allied.h3m; A Viking We Shall Go.h3m; Faeries.h3m; Knight of Darkness.h3m; Knightmare.h3m; Lord Rings.h3m; Magical journey.h3m; Tale of two lands (Allies).h3m; Tale of two lands.h3m; Titans Winter.h3m; Unleashing the Bloodthirsty v2.h3m; 一条小路通罗马.h3m; 上古七英雄之刀锋.h3m; 亚特兰蒂斯之灾.h3m; 亵渎.h3m; 勇敢的心.h3m; 回家.h3m; 地震阴影--恶魔重生.h3m; 复仇.h3m; 天使联盟.h3m; 寂静中的黎明.h3m; 归途.h3m; 征服——地狱风云.h3m; 旅行者.h3m; 最后的异次元之门III.h3m; 沐世之光.h3m; 测试时间.h3m; 精灵的呼唤.h3m; 绝地反击（大众版）.h3m; 魔咒.h3m; 魔界——无法实现的和平.h3m; 魔龙之巢.h3m",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/ICEDELT3",
-                                    "reference": "map: Knightmare.h3m; Lord Rings.h3m; The Newcomers.h3m; Unleashing the Bloodthirsty v2.h3m; Warmongers.h3m; 一条小路通罗马.h3m; 亡命天涯（清爽版）.h3m; 亵渎.h3m; 勇士的奇遇.H3M; 勇敢的心.h3m; 啊泰斯特叛变之谜(清爽版).h3m; 天使的荣耀.h3m; 寂静中的黎明.h3m; 归途.h3m; 征服——地狱风云.h3m; 旅行者.h3m; 最后的异次元之门III.h3m; 沐世之光.h3m; 测试时间.h3m; 精灵的光复.h3m; 绝地反击（大众版）.h3m; 英雄无敌.h3m; 魔界——无法实现的和平.h3m",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/ICEDELT4",
-                                    "reference": "map: A Viking We Shall Go Allied.h3m; A Viking We Shall Go.h3m; Knightmare.h3m; Lord Rings.h3m; Magical journey.h3m; Pandora's Box .h3m; South of Hell (Allies).h3m; South of Hell.h3m; tsinghua.h3m; VIM_cn.h3m; Wings of War.h3m; 一条小路通罗马.h3m; 上帝传说(BT版).h3m; 亵渎.h3m; 关云长千里走单骑.h3m; 勇士的奇遇.H3M; 命运的抉择.h3m; 回家.h3m; 复仇.h3m; 归途.h3m; 旅行者.h3m; 最后的异次元之门III.h3m; 永不言弃.h3m; 沐世之光.h3m; 测试时间.h3m; 精灵的光复二(正式版).h3m; 绝地反击（大众版）.h3m; 英雄无敌.h3m; 魔幻世代I.h3m; 魔界——无法实现的和平.h3m; 魔龙之巢.h3m",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/ICYRVR",
-                                    "reference": "config/rivers.json:19",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/LAVDELT1",
-                                    "reference": "map: Back For Revenge - Allied.h3m; Back For Revenge.h3m; Tale of two lands (Allies).h3m; Tale of two lands.h3m; Thousand Islands (allies).h3m; Thousand Islands.h3m; tsinghua.h3m; Unleashing the Bloodthirsty v2.h3m; VIM_cn.h3m; 一个农民打天下.h3m; 一条小路通罗马.h3m; 世界之树1.02一般版.h3m; 亵渎.h3m; 勇士的奇遇.H3M; 及第粥.h3m; 命运的抉择.h3m; 啊泰斯特叛变之谜(清爽版).h3m; 回家.h3m; 地震阴影--恶魔重生.h3m; 天使之翼.h3m; 天赐神兵.h3m; 寂静中的黎明.h3m; 征服——地狱风云.h3m; 挑战（混战）.h3m; 挑战（结盟）.h3m; 新不可能任务.h3m; 旅行者.h3m; 最后的异次元之门III.h3m; 格鲁的考试.h3m; 止战之殇1.2不死机版.h3m; 毁灭之路BT版.h3m; 沐世之光.h3m; 测试时间.h3m; 神的黄昏.h3m; 祭祀IV.h3m; 精灵的光复二(正式版).h3m; 绝地反击（大众版）.h3m; 英雄无敌.h3m; 谁与争锋.h3m; 魔咒.h3m; 魔幻世代I.h3m; 魔界——无法实现的和平.h3m; 魔龙之巢.h3m",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/LAVDELT2",
-                                    "reference": "map: Hold the middle.h3m; tsinghua.h3m; Unleashing the Bloodthirsty v2.h3m; VIM_cn.h3m; 一个农民打天下.h3m; 一条小路通罗马.h3m; 世界之树1.02一般版.h3m; 勇士的奇遇.H3M; 及第粥.h3m; 命运的抉择.h3m; 啊泰斯特叛变之谜(清爽版).h3m; 天使之翼.h3m; 寂静中的黎明.h3m; 征服——地狱风云.h3m; 挑战（混战）.h3m; 挑战（结盟）.h3m; 旅行者.h3m; 最后的异次元之门III.h3m; 末日审判.h3m; 止战之殇1.2不死机版.h3m; 毁灭之路BT版.h3m; 沐世之光.h3m; 测试时间.h3m; 精灵的光复二(正式版).h3m; 魔幻世代I.h3m; 魔界——无法实现的和平.h3m",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/LAVDELT3",
-                                    "reference": "map: Back For Revenge - Allied.h3m; Back For Revenge.h3m; Caught in the Middle.h3m; South of Hell (Allies).h3m; South of Hell.h3m; Tale of two lands (Allies).h3m; Tale of two lands.h3m; Unleashing the Bloodthirsty v2.h3m; VIM_cn.h3m; Warmongers.h3m; 一条小路通罗马.h3m; 亡命天涯（清爽版）.h3m; 及第粥.h3m; 命运的抉择.h3m; 啊泰斯特叛变之谜(清爽版).h3m; 回家.h3m; 天使之翼.h3m; 寂静中的黎明.h3m; 征服——地狱风云.h3m; 旅行者.h3m; 最后的异次元之门III.h3m; 末日审判.h3m; 止战之殇1.2不死机版.h3m; 毁灭之路BT版.h3m; 沐世之光.h3m; 测试时间.h3m; 激战千里之短兵相接.h3m; 英雄无敌.h3m; 谁与争锋.h3m; 魔幻世代I.h3m; 魔界——无法实现的和平.h3m",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/LAVDELT4",
-                                    "reference": "map: Hoard(Allies).h3m; Hoard.h3m; Rediscovery.h3m; The Newcomers.h3m; Unleashing the Bloodthirsty v2.h3m; VIM_cn.h3m; 一个农民打天下.h3m; 一条小路通罗马.h3m; 亡命天涯（清爽版）.h3m; 勇士的奇遇.H3M; 及第粥.h3m; 命运的抉择.h3m; 啊泰斯特叛变之谜(清爽版).h3m; 天使之翼.h3m; 天使的荣耀.h3m; 寂静中的黎明.h3m; 征服——地狱风云.h3m; 挑战（混战）.h3m; 挑战（结盟）.h3m; 新不可能任务.h3m; 旅行者.h3m; 最后的异次元之门III.h3m; 末日审判.h3m; 止战之殇1.2不死机版.h3m; 毁灭之路BT版.h3m; 沐世之光.h3m; 测试时间.h3m; 绝地反击（大众版）.h3m; 英雄无敌.h3m; 魔幻世代I.h3m; 魔界——无法实现的和平.h3m; 魔龙之巢.h3m",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/LAVRVR",
-                                    "reference": "client/render/hdEdition/HdImageLoader.cpp:52",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/MUDDELT1",
-                                    "reference": "map: Dead and Buried.h3m; Pestilence Lake Allies.h3m; Pestilence Lake.h3m; 一条小路通罗马.h3m; 啊泰斯特叛变之谜(清爽版).h3m; 天使之翼.h3m; 寂静中的黎明.h3m; 最后的异次元之门III.h3m; 末日审判.h3m; 沐世之光.h3m; 绝地反击（大众版）.h3m; 魔幻世代I.h3m; 魔龙之巢.h3m",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/MUDDELT2",
-                                    "reference": "map: 一条小路通罗马.h3m; 吸血鬼战神.h3m; 啊泰斯特叛变之谜(清爽版).h3m; 回家.h3m; 天使之翼.h3m; 寂静中的黎明.h3m; 挑战（混战）.h3m; 挑战（结盟）.h3m; 最后的异次元之门III.h3m; 末日审判.h3m; 沐世之光.h3m; 精灵的呼唤.h3m; 绝地反击（大众版）.h3m; 英雄无敌.h3m; 魔幻世代I.h3m",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/MUDDELT3",
-                                    "reference": "map: Pestilence Lake Allies.h3m; Pestilence Lake.h3m; Treasure Hunt.h3m; 一条小路通罗马.h3m; 世界之树1.02一般版.h3m; 亡命天涯（清爽版）.h3m; 及第粥.h3m; 回家.h3m; 天使之翼.h3m; 最后的异次元之门III.h3m; 沐世之光.h3m; 绝地反击（大众版）.h3m; 魔幻世代I.h3m",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/MUDDELT4",
-                                    "reference": "map: Pestilence Lake Allies.h3m; Pestilence Lake.h3m; 一条小路通罗马.h3m; 亡命天涯（清爽版）.h3m; 吸血鬼战神.h3m; 天使之翼.h3m; 天使的荣耀.h3m; 寂静中的黎明.h3m; 最后的异次元之门III.h3m; 永不言弃.h3m; 沐世之光.h3m; 精灵的呼唤.h3m; 绝地反击（大众版）.h3m; 魔幻世代I.h3m",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/MUDRVR",
-                                    "reference": "client/render/hdEdition/HdImageLoader.cpp:52",
-                                    "type": 2
-                                }
                             ],
                             "marked": true,
                             "name": "地表地块"
@@ -15618,7 +15503,7 @@
                             "name": "效果"
                         },
                         {
-                            "algorithm": "realesrgan",
+                            "algorithm": "xSRZ",
                             "dirs": [
                             ],
                             "files": [
@@ -16534,11 +16419,6 @@
                                 {
                                     "name": "SPRITES/AVTORE0",
                                     "reference": "config/objects/moddables.json:101",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/AVTRNDM0",
-                                    "reference": "config/objects/moddables.json:78",
                                     "type": 2
                                 },
                                 {
@@ -38333,5 +38213,5 @@
     ],
     "files": [
     ],
-    "name": "根目录"
+    "name": "分类结构"
 }

@@ -118,6 +118,7 @@ public:
 	explicit PreviewLabel(QWidget * parent = nullptr);
 	PreviewLabel(const QString & text, QWidget * parent = nullptr);
 
+	void setRegularPreview(const QPixmap & pixmap);
 	void setSplitImages(const QPixmap & left, const QPixmap & right);
 	void clearSplitImages();
 	bool hasPreview() const;

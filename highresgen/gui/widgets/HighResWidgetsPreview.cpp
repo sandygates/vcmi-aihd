@@ -47,6 +47,18 @@ PreviewLabel::PreviewLabel(const QString & text, QWidget * parent)
 	setMouseTracking(true);
 }
 
+void PreviewLabel::setRegularPreview(const QPixmap & pixmap)
+{
+	const bool wasSplit = splitEnabled;
+	splitEnabled = false;
+	dragging = false;
+	splitLeft = {};
+	splitRight = {};
+	if(wasSplit)
+		unsetCursor();
+	QLabel::setPixmap(pixmap);
+}
+
 void PreviewLabel::setSplitImages(const QPixmap & left, const QPixmap & right)
 {
 	splitLeft = left;

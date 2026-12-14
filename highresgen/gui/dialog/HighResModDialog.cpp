@@ -144,6 +144,9 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	, diagnosticTabs(new QTabWidget(this))
 	, logLevelCombo(new QComboBox(this))
 	, logView(new QPlainTextEdit(this))
+	, pipelineLogPanel(nullptr)
+	, pipelineLogView(new QPlainTextEdit(this))
+	, httpAccessTable(new QTableWidget(this))
 	, csvTable(new QTableWidget(this))
 	, resourceInfoTimer(new QTimer(this))
 	, previewTimer(new QTimer(this))
@@ -157,9 +160,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	QElapsedTimer constructionTimer;
 	constructionTimer.start();
 	logGlobal->debug("Qt GUI main window construction started");
-	const QString uiLogPath = QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation))
-								  .filePath(QStringLiteral("highres-generator-ui.log"));
-	generationController->beginUiSession(uiLogPath);
+	generationController->beginUiSession(HighResUi::coreLogPath());
 	auto guiLogTarget = std::make_unique<HighResGuiLogTarget>();
 	connect(
 		guiLogTarget.get(),
@@ -199,15 +200,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 		&WorkerProcessController::resourceGenerated,
 		this,
 		&HighResModDialog::resourceGenerated
-	);
-	connect(
-		generationController->workerProcess,
-		&WorkerProcessController::logMessage,
-		this,
-		[this](const QString & message)
-		{
-			appendUiLog(ELogLevel::INFO, message);
-		}
 	);
 	connect(
 		generationController->workerProcess,
@@ -430,6 +422,14 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	monospace.setStyleHint(QFont::Monospace);
 	monospace.setFamily(QStringLiteral("Consolas"));
 	logView->setFont(monospace);
+	pipelineLogView->setReadOnly(true);
+	pipelineLogView->setTextInteractionFlags(
+		Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard
+	);
+	pipelineLogView->setFocusPolicy(Qt::StrongFocus);
+	pipelineLogView->setLineWrapMode(QPlainTextEdit::NoWrap);
+	pipelineLogView->setMaximumBlockCount(1000);
+	pipelineLogView->setFont(monospace);
 	const std::array<std::pair<int, QString>, 5> logLevels{{
 		{ELogLevel::TRACE, QStringLiteral("TRACE")},
 		{ELogLevel::DEBUG, QStringLiteral("DEBUG")},
@@ -460,8 +460,20 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	csvTable->verticalHeader()->setVisible(false);
 	csvTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
 	csvTable->horizontalHeader()->setDefaultSectionSize(140);
+	httpAccessTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+	httpAccessTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+	httpAccessTable->setAlternatingRowColors(true);
+	httpAccessTable->setTextElideMode(Qt::ElideNone);
+	httpAccessTable->setWordWrap(false);
+	httpAccessTable->verticalHeader()->setVisible(false);
+	httpAccessTable->horizontalHeader()->setSectionResizeMode(
+		QHeaderView::Interactive
+	);
+	httpAccessTable->horizontalHeader()->setDefaultSectionSize(140);
 	logView->installEventFilter(this);
+	pipelineLogView->installEventFilter(this);
 	resourceTable->installEventFilter(this);
+	httpAccessTable->installEventFilter(this);
 	csvTable->installEventFilter(this);
 	auto * logPanel = new QWidget(diagnosticTabs);
 	auto * logLayout = new QVBoxLayout(logPanel);
@@ -474,9 +486,24 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	logFilterLayout->addStretch();
 	logLayout->addLayout(logFilterLayout);
 	logLayout->addWidget(logView, 1);
-	diagnosticTabs->addTab(logPanel, tr("Log"));
+	diagnosticTabs->addTab(logPanel, tr("GUI Log"));
+	pipelineLogPanel = new QWidget(diagnosticTabs);
+	auto * pipelineLogLayout = new QVBoxLayout(pipelineLogPanel);
+	pipelineLogLayout->setContentsMargins(0, 0, 0, 0);
+	pipelineLogLayout->addWidget(pipelineLogView, 1);
+	diagnosticTabs->addTab(pipelineLogPanel, tr("Core Log"));
+	diagnosticTabs->addTab(httpAccessTable, tr("HTTP Access"));
 	diagnosticTabs->addTab(csvTable, tr("CSV"));
 	diagnosticTabs->setMinimumHeight(150);
+	connect(
+		diagnosticTabs,
+		&QTabWidget::currentChanged,
+		this,
+		[this](int)
+		{
+			refreshDiagnostics();
+		}
+	);
 	previewScrollArea->viewport()->installEventFilter(this);
 	previewLabel->installEventFilter(this);
 	resourceInfoTimer->setInterval(10);

@@ -61,6 +61,7 @@ using HighResMvp::QuantizationMode;
 using HighResMvp::ReconstructMethod;
 using HighResMvp::UnsupportedPolicy;
 using HighResMvp::UpscaleMethod;
+using HighResMvp::pathToUtf8;
 
 std::atomic<CancellationToken *> manifestCancellation = nullptr;
 
@@ -243,32 +244,84 @@ bool isSubmodArchivePath(const std::string & value)
 }
 
 void writeSubmodModJson(
+	const std::filesystem::path & outputDirectory,
 	const std::filesystem::path & packPath,
 	const HighResMvp::ManifestCategory & category,
 	const HighResMvp::ManifestMod & mod
 )
 {
+	const std::filesystem::path relative =
+		packPath.lexically_relative(outputDirectory);
+	std::vector<std::filesystem::path> parts;
+	for(const std::filesystem::path & part : relative)
+		parts.push_back(part);
+	if(parts.size() < 3
+		|| parts.size() % 2 == 0
+		|| lowerWide(parts.back().wstring()) != L"content.zip")
+	{
+		throw std::runtime_error(
+			"Invalid generated submod archive path: "
+			+ pathToUtf8(packPath)
+		);
+	}
+
+	std::vector<std::filesystem::path> modDirectories;
+	std::filesystem::path current = outputDirectory;
+	for(size_t index = 0; index + 1 < parts.size(); index += 2)
+	{
+		if(lowerWide(parts[index].wstring()) != L"mods"
+			|| lowerWide(parts[index + 1].wstring()) == L"mods"
+			|| lowerWide(parts[index + 1].wstring()) == L"content.zip")
+		{
+			throw std::runtime_error(
+				"Invalid generated submod hierarchy: "
+				+ pathToUtf8(packPath)
+			);
+		}
+		current /= parts[index];
+		current /= parts[index + 1];
+		modDirectories.push_back(current);
+	}
+	if(modDirectories.empty())
+	{
+		throw std::runtime_error(
+			"Generated submod archive has no mod directory: "
+			+ pathToUtf8(packPath)
+		);
+	}
+
 	const auto stringOr = [](const std::string & value, const std::string & fallback)
 	{
 		return value.empty() ? fallback : value;
 	};
-	const std::filesystem::path path = packPath.parent_path() / "mod.json";
-	std::filesystem::create_directories(path.parent_path());
-	std::ofstream file(path, std::ios::binary | std::ios::trunc);
-	if(!file)
-		throw std::runtime_error("Failed to write submod mod.json.");
+	for(size_t index = 0; index < modDirectories.size(); ++index)
+	{
+		const std::filesystem::path & directory = modDirectories[index];
+		const std::string modName = HighResMvp::wideToUtf8(
+			directory.filename().wstring()
+		);
+		const bool leaf = index + 1 == modDirectories.size();
+		const std::string description = leaf
+			? "Generated high-resolution resources for category "
+				+ category.id + "."
+			: "Generated high-resolution resource category.";
 
-	const std::string parentName = stringOr(mod.name, "ai-hd");
-	file
-		<< "{\n"
-		<< "  \"modType\": \"Graphical\",\n"
-		<< "  \"name\": \"" << jsonEscape(parentName + " - " + category.id) << "\",\n"
-		<< "  \"description\": \"Generated high-resolution resources for category "
-		<< jsonEscape(category.id) << ".\",\n"
-		<< "  \"author\": \"" << jsonEscape(stringOr(mod.author, "VCMI")) << "\",\n"
-		<< "  \"version\": \"" << jsonEscape(stringOr(mod.version, "1.0")) << "\",\n"
-		<< "  \"contact\": \"" << jsonEscape(stringOr(mod.contact, "https://vcmi.eu")) << "\"\n"
-		<< "}\n";
+		std::filesystem::create_directories(directory);
+		const std::filesystem::path path = directory / "mod.json";
+		std::ofstream file(path, std::ios::binary | std::ios::trunc);
+		if(!file)
+			throw std::runtime_error("Failed to write submod mod.json.");
+
+		file
+			<< "{\n"
+			<< "  \"modType\": \"Graphical\",\n"
+			<< "  \"name\": \"" << jsonEscape(modName) << "\",\n"
+			<< "  \"description\": \"" << jsonEscape(description) << "\",\n"
+			<< "  \"author\": \"" << jsonEscape(stringOr(mod.author, "VCMI")) << "\",\n"
+			<< "  \"version\": \"" << jsonEscape(stringOr(mod.version, "1.0")) << "\",\n"
+			<< "  \"contact\": \"" << jsonEscape(stringOr(mod.contact, "https://vcmi.eu")) << "\"\n"
+			<< "}\n";
+	}
 }
 
 std::string globToRegex(const std::string & pattern)
@@ -426,6 +479,11 @@ std::filesystem::path animationResourceBase(const std::filesystem::path & resour
 	return result;
 }
 
+std::string normalizedOutputPath(const std::filesystem::path & path)
+{
+	return lowerAscii(pathToUtf8(path.lexically_normal()));
+}
+
 std::filesystem::path animationScaleRoot(int scale)
 {
 	return std::filesystem::path(
@@ -509,7 +567,7 @@ const std::vector<unsigned char> * archiveEntryAt(
 	if(error || relative.empty() || relative.native().starts_with(L".."))
 		return nullptr;
 
-	const auto entry = archive.find(relative.generic_string());
+	const auto entry = archive.find(pathToUtf8(relative));
 	if(entry == archive.end())
 		return nullptr;
 	return &entry->second;
@@ -596,9 +654,49 @@ bool packagedFileMatches(
 	return archived != nullptr && matches(*archived);
 }
 
+bool stageOutputsDifferFromArchive(
+	const std::filesystem::path & stageDirectory,
+	const HighResMvp::ZipArchiveEntries & archive,
+	const std::set<std::string> & expectedOutputs
+)
+{
+	if(stageDirectory.empty() || archive.empty())
+		return false;
+
+	for(const std::string & expected : expectedOutputs)
+	{
+		const std::filesystem::path output(expected);
+		if(!std::filesystem::is_regular_file(output))
+			continue;
+		std::error_code sizeError;
+		const uintmax_t outputSize =
+			std::filesystem::file_size(output, sizeError);
+		if(sizeError || outputSize == static_cast<uintmax_t>(-1))
+			return true;
+
+		const std::vector<unsigned char> * archived =
+			archiveEntryAt(archive, stageDirectory, output);
+		if(archived == nullptr || archived->size() != outputSize)
+			return true;
+
+		std::ifstream input(output, std::ios::binary);
+		if(!input)
+			return true;
+		const std::vector<unsigned char> bytes{
+			std::istreambuf_iterator<char>(input),
+			std::istreambuf_iterator<char>(),
+		};
+		if(!input.eof() && !input.good())
+			return true;
+		if(bytes != *archived)
+			return true;
+	}
+	return false;
+}
+
 std::string animationBasepath(const std::filesystem::path & basepath)
 {
-	std::string result = basepath.generic_string();
+	std::string result = pathToUtf8(basepath);
 	if(!result.empty() && !result.ends_with('/'))
 		result.push_back('/');
 	return result;
@@ -640,9 +738,9 @@ std::string animationLayoutContent(
 				<< "\n    {\"group\": " << group
 				<< ", \"frame\": " << frame
 				<< ", \"file\": \""
-				<< jsonEscape(relative.generic_string()) << "\""
+				<< jsonEscape(pathToUtf8(relative)) << "\""
 				<< ", \"defFile\": \""
-				<< jsonEscape(defFile.generic_string()) << "\""
+				<< jsonEscape(pathToUtf8(defFile)) << "\""
 				<< ", \"defGroup\": " << group
 				<< ", \"defFrame\": " << frame
 				<< '}';
@@ -688,9 +786,9 @@ std::string sparseAnimationLayoutContent(
 				<< "\n    {\"group\": " << group
 				<< ", \"frame\": " << frame
 				<< ", \"file\": \""
-				<< jsonEscape(relative.generic_string()) << "\""
+				<< jsonEscape(pathToUtf8(relative)) << "\""
 				<< ", \"defFile\": \""
-				<< jsonEscape(defFile.generic_string()) << "\""
+				<< jsonEscape(pathToUtf8(defFile)) << "\""
 				<< ", \"defGroup\": " << group
 				<< ", \"defFrame\": " << frame
 				<< '}';
@@ -705,10 +803,10 @@ void writeTextFile(const std::filesystem::path & path, std::string_view content)
 	std::filesystem::create_directories(path.parent_path());
 	std::ofstream output(path, std::ios::binary | std::ios::trunc);
 	if(!output)
-		throw std::runtime_error("Failed to write " + path.generic_string() + ".");
+		throw std::runtime_error("Failed to write " + pathToUtf8(path) + ".");
 	output.write(content.data(), static_cast<std::streamsize>(content.size()));
 	if(!output)
-		throw std::runtime_error("Failed to write " + path.generic_string() + ".");
+		throw std::runtime_error("Failed to write " + pathToUtf8(path) + ".");
 }
 
 void writeModJson(
@@ -844,7 +942,7 @@ bool ensureAssetBytes(const ResolvedAsset & asset, std::string & error)
 		return true;
 
 	std::vector<unsigned char> bytes;
-	const std::string extension = lowerAscii(asset.source.extension().string());
+	const std::string extension = lowerAscii(pathToUtf8(asset.source.extension()));
 	if(extension == ".lod" || extension == ".pac")
 	{
 		if(!HighResMvp::readLodEntry(
@@ -869,17 +967,17 @@ bool ensureAssetBytes(const ResolvedAsset & asset, std::string & error)
 			if(!HighResMvp::readZipArchive(asset.source, entries, error))
 			{
 				error = "Failed to read ZIP source archive '"
-					+ asset.source.generic_string() + "': " + error;
+					+ pathToUtf8(asset.source) + "': " + error;
 				return false;
 			}
 			asset.archiveCache->entries = std::move(entries);
 			asset.archiveCache->archive = asset.source;
 		}
 
-		const std::string entry =
+		const std::string entry = pathToUtf8(
 			HighResMvp::pathFromUtf8(*asset.definition->source.entry)
 				.lexically_normal()
-				.generic_string();
+		);
 		const auto found = asset.archiveCache->entries.find(entry);
 		if(found == asset.archiveCache->entries.end())
 		{
@@ -891,7 +989,7 @@ bool ensureAssetBytes(const ResolvedAsset & asset, std::string & error)
 	else
 	{
 		error = "Only LOD, PAC, and ZIP archives support entry lookup: "
-			+ asset.source.generic_string();
+			+ pathToUtf8(asset.source);
 		return false;
 	}
 	asset.sourceBytes = std::make_shared<const std::vector<unsigned char>>(
@@ -949,7 +1047,7 @@ std::string assetSourceKey(const ResolvedAsset & asset)
 {
 	return asset.sourceBytes
 		? "memory:" + asset.runtimeId
-		: "file:" + lowerAscii(asset.source.generic_string());
+		: "file:" + lowerAscii(pathToUtf8(asset.source));
 }
 
 bool loadAssetFrame(
@@ -1049,7 +1147,7 @@ bool selected(
 	const std::filesystem::path & resourcePath
 )
 {
-	const std::string resource = resourcePath.generic_string();
+	const std::string resource = pathToUtf8(resourcePath);
 	if(!manifest.selection.categories.empty())
 	{
 		const bool categoryMatches = std::any_of(
@@ -1119,7 +1217,7 @@ std::vector<ResolvedAsset> discoverAssets(
 				if(!std::filesystem::is_regular_file(file))
 					throw std::invalid_argument("Source entry does not exist.");
 				const std::string sourceKey = "file:" + lowerAscii(
-					std::filesystem::weakly_canonical(file).generic_string()
+					pathToUtf8(std::filesystem::weakly_canonical(file))
 				);
 				if(!seenSources.insert(sourceKey).second)
 					continue;
@@ -1136,19 +1234,19 @@ std::vector<ResolvedAsset> discoverAssets(
 			if(!std::filesystem::is_regular_file(sourcePath))
 				throw std::invalid_argument("Source path does not exist.");
 			const std::string extension = lowerAscii(
-				sourcePath.extension().string()
+				pathToUtf8(sourcePath.extension())
 			);
 			if(extension != ".lod" && extension != ".pac" && extension != ".zip")
 			{
 				throw std::invalid_argument(
 					"Only LOD, PAC, and ZIP archives support entry lookup: "
-					+ sourcePath.generic_string()
+					+ pathToUtf8(sourcePath)
 				);
 			}
 
 			const std::string sourceKey = "source:"
-				+ lowerAscii(std::filesystem::weakly_canonical(sourcePath).generic_string())
-				+ ":" + lowerAscii(resourcePath.generic_string());
+				+ lowerAscii(pathToUtf8(std::filesystem::weakly_canonical(sourcePath)))
+				+ ":" + lowerAscii(pathToUtf8(resourcePath));
 			if(!seenSources.insert(sourceKey).second)
 				continue;
 			result.push_back(ResolvedAsset{
@@ -1176,7 +1274,7 @@ std::vector<ResolvedAsset> discoverAssets(
 			if(type == HighResMvp::ManifestInputType::ANIMATION && !supportedAnimation(sourcePath))
 				throw std::invalid_argument("Input is not a DEF animation.");
 			const std::string sourceKey = "file:" + lowerAscii(
-				std::filesystem::weakly_canonical(sourcePath).generic_string()
+				pathToUtf8(std::filesystem::weakly_canonical(sourcePath))
 			);
 			if(!seenSources.insert(sourceKey).second)
 				continue;
@@ -1207,8 +1305,8 @@ std::vector<ResolvedAsset> discoverAssets(
 			if(cancellation.isCancelled())
 				break;
 			const std::filesystem::path relative =
-				std::filesystem::relative(file, sourcePath).generic_string();
-			const std::string relativeText = relative.generic_string();
+				std::filesystem::relative(file, sourcePath);
+			const std::string relativeText = pathToUtf8(relative);
 			if(!input.include.empty() && !matchesAny(relativeText, input.include))
 				continue;
 			if(matchesAny(relativeText, input.exclude))
@@ -1219,7 +1317,7 @@ std::vector<ResolvedAsset> discoverAssets(
 				continue;
 
 			const std::string sourceKey = "file:" + lowerAscii(
-				std::filesystem::weakly_canonical(file).generic_string()
+				pathToUtf8(std::filesystem::weakly_canonical(file))
 			);
 			if(!seenSources.insert(sourceKey).second)
 				continue;
@@ -1611,7 +1709,8 @@ GenerationRunSummary runGenerationJob(
 	ManifestProgressSink progress(events);
 	StageContext context{cancellation, progress};
 	std::error_code removeError;
-	std::filesystem::remove_all(workDirectory, removeError);
+	if(!manifest.output.resume || overrides.force || manifest.output.overwrite)
+		std::filesystem::remove_all(workDirectory, removeError);
 
 	size_t generated = 0;
 	size_t skipped = 0;
@@ -1623,7 +1722,6 @@ GenerationRunSummary runGenerationJob(
 	std::set<std::string> outputKeys;
 	const auto archiveCache = std::make_shared<SourceArchiveCache>();
 	std::set<std::string> mappingSourceCategories;
-	std::set<std::string> fullAnimationTargets;
 	for(const ManifestMapping & mapping : manifest.mappings)
 	{
 		for(const ManifestMappingSource & source : mapping.sources)
@@ -1671,19 +1769,6 @@ GenerationRunSummary runGenerationJob(
 			std::move(assets),
 		});
 	}
-	for(const DiscoveredCategory & discoveredCategory : discoveredCategories)
-	{
-		for(const ResolvedAsset & asset : discoveredCategory.assets)
-		{
-			if(asset.type != ManifestInputType::ANIMATION)
-				continue;
-			fullAnimationTargets.insert(
-				asset.category->id
-				+ '\x1f'
-				+ animationResourceBase(asset.resourcePath).generic_string()
-			);
-		}
-	}
 	if(cancellation.isCancelled())
 	{
 		events.report(GenerationEvent{
@@ -1698,24 +1783,85 @@ GenerationRunSummary runGenerationJob(
 		};
 	}
 
+	std::map<
+		std::pair<std::string, std::string>,
+		const ResolvedAsset *
+	> mappingAssetsById;
+	for(const ResolvedAsset & asset : mappingAssets)
+	{
+		mappingAssetsById.try_emplace(
+			std::pair{asset.category->id, asset.definition->id},
+			&asset
+		);
+	}
+	const auto animationOutputCount = [](const DefAnimation & animation)
+	{
+		size_t count = 0;
+		for(const auto & [group, frames] : animation.groups)
+		{
+			(void)group;
+			count += frames.size();
+		}
+		return count;
+	};
+	const auto decodedFrameCount = [&animationOutputCount](
+		const ResolvedAsset & asset
+	) -> size_t
+	{
+		DefAnimation animation;
+		std::string error;
+		if(!decodeAssetAnimation(asset, animation, error))
+		{
+			asset.sourceBytes.reset();
+			return 1;
+		}
+		const size_t count = std::max<size_t>(1, animationOutputCount(animation));
+		asset.sourceBytes.reset();
+		return count;
+	};
+
 	size_t totalUnits = 0;
 	for(const DiscoveredCategory & category : discoveredCategories)
 	{
 		for(const ResolvedAsset & asset : category.assets)
-			totalUnits += outputScales(manifest, *asset.definition).size();
+		{
+			const size_t scales =
+				outputScales(manifest, *asset.definition).size();
+			if(asset.type == ManifestInputType::ANIMATION)
+				totalUnits += decodedFrameCount(asset) * scales;
+			else
+				totalUnits += scales;
+		}
 		if(category.category->pack)
 			++totalUnits;
 	}
 	for(const ManifestMapping & mapping : manifest.mappings)
 	{
-		if(mapping.generic && mapping.enabled)
+		if(!mapping.generic || !mapping.enabled || mapping.sources.empty())
+			continue;
+
+		size_t frameCount = 1;
+		if(mapping.scope != "frame")
 		{
-			totalUnits += (
-				mapping.scales.empty()
+			const auto source = mappingAssetsById.find(
+				std::pair{
+					mapping.sources.front().category,
+					mapping.sources.front().file,
+				}
+			);
+			if(
+				source != mappingAssetsById.end()
+				&& mappingTargetIsAnimation(mapping, *source->second)
+			)
+			{
+				frameCount = decodedFrameCount(*source->second);
+			}
+		}
+		totalUnits += frameCount * (
+			mapping.scales.empty()
 				? manifest.generation.scales
 				: mapping.scales
-			).size();
-		}
+		).size();
 	}
 
 	struct CachedSourceHash
@@ -1823,7 +1969,7 @@ GenerationRunSummary runGenerationJob(
 				1,
 				scale,
 				std::nullopt,
-				output.generic_string(),
+				pathToUtf8(output),
 				durationMs,
 				sourceBytes,
 				fileBytes(output),
@@ -1850,7 +1996,7 @@ GenerationRunSummary runGenerationJob(
 			}
 			event.sourcePath = source.empty()
 				? resourcePath
-				: source.generic_string();
+				: pathToUtf8(source);
 			event.resourcePath = resourcePath;
 			event.category = category;
 			event.sourceArchive = originPath;
@@ -1917,6 +2063,19 @@ GenerationRunSummary runGenerationJob(
 			remainingMs,
 		});
 	};
+	if(totalUnits > 0)
+	{
+		events.report(GenerationEvent{
+			GenerationEventKind::PROGRESS,
+			"Run",
+			{},
+			{},
+			0,
+			totalUnits,
+			0,
+			std::nullopt,
+		});
+	}
 
 	class AssetTaskQueue
 	{
@@ -2092,6 +2251,30 @@ GenerationRunSummary runGenerationJob(
 		}
 		categoryDirty.emplace(category.id, false);
 	}
+	std::set<std::string> fullAnimationLayouts;
+	for(const DiscoveredCategory & discoveredCategory : discoveredCategories)
+	{
+		const auto outputContext = categoryOutputs.find(
+			discoveredCategory.category->id
+		);
+		if(outputContext == categoryOutputs.end())
+			continue;
+		for(const ResolvedAsset & asset : discoveredCategory.assets)
+		{
+			if(asset.type != ManifestInputType::ANIMATION)
+				continue;
+			const std::filesystem::path animationBase =
+				animationResourceBase(asset.resourcePath);
+			for(const int scale : outputScales(manifest, *asset.definition))
+			{
+				const std::filesystem::path layout =
+					outputContext->second.contentRoot
+					/ animationScaleRoot(scale)
+					/ (animationBase.generic_wstring() + L".JSON");
+				fullAnimationLayouts.insert(normalizedOutputPath(layout));
+			}
+		}
+	}
 	for(const ResolvedAsset & asset : mappingAssets)
 	{
 		assetsById.try_emplace(
@@ -2110,11 +2293,9 @@ GenerationRunSummary runGenerationJob(
 		const std::filesystem::path & output
 	)
 	{
-		const std::string key = output.lexically_normal().generic_string();
+		const std::string key = pathToUtf8(output.lexically_normal());
 		if(!outputKeys.insert(key).second)
-			throw std::invalid_argument(
-				"Duplicate output path: " + output.generic_string()
-			);
+			return;
 		if(!category.empty())
 			categoryExpectedOutputs[category].insert(key);
 	};
@@ -2262,6 +2443,15 @@ GenerationRunSummary runGenerationJob(
 					"Animation resource mapping requires an animation source: "
 						+ error,
 				});
+				for(const int scale : scales)
+				{
+					reportCompletedUnit(
+						mapping.id.empty()
+							? mapping.target.resourceId
+							: mapping.id,
+						scale
+					);
+				}
 				if(!manifest.execution.continueOnError)
 					break;
 				continue;
@@ -2282,6 +2472,15 @@ GenerationRunSummary runGenerationJob(
 				mapping.id,
 				"Mapping did not resolve any target frames.",
 			});
+			for(const int scale : scales)
+			{
+				reportCompletedUnit(
+					mapping.id.empty()
+						? mapping.target.resourceId
+						: mapping.id,
+					scale
+				);
+			}
 			if(!manifest.execution.continueOnError)
 				break;
 			continue;
@@ -2398,6 +2597,9 @@ GenerationRunSummary runGenerationJob(
 			return true;
 		};
 
+		const std::string mappingProgressId =
+			mapping.id.empty() ? mapping.target.resourceId : mapping.id;
+		size_t processedScales = 0;
 		for(const int scale : scales)
 		{
 			if(cancellation.isCancelled())
@@ -2410,20 +2612,18 @@ GenerationRunSummary runGenerationJob(
 			const std::string animationKey =
 				mapping.target.resourceId + "#" + std::to_string(scale);
 			MappingAnimationOutput * animationOutput = nullptr;
+			const std::filesystem::path mappingLayout =
+				animationRoot / (animationBase.generic_wstring() + L".JSON");
 			const bool fullAnimationTarget = animationTarget
-				&& !mapping.target.category.empty()
-				&& fullAnimationTargets.contains(
-					mapping.target.category
-					+ '\x1f'
-					+ animationBase.generic_string()
+				&& fullAnimationLayouts.contains(
+					normalizedOutputPath(mappingLayout)
 				);
 			if(animationTarget && !fullAnimationTarget)
 			{
 				auto & output = mappingAnimations[animationKey];
 				if(output.layout.empty())
 				{
-					output.layout =
-						animationRoot / (animationBase.generic_wstring() + L".JSON");
+					output.layout = mappingLayout;
 					output.basepath = animationBase.parent_path();
 					output.defFile = HighResMvp::pathFromUtf8(
 						mapping.target.resourceId
@@ -2436,6 +2636,7 @@ GenerationRunSummary runGenerationJob(
 			}
 
 			bool mappingFailed = false;
+			size_t completedTargets = 0;
 			for(const FrameReference & targetFrame : targetFrames)
 			{
 				if(cancellation.isCancelled())
@@ -2575,7 +2776,7 @@ GenerationRunSummary runGenerationJob(
 						0,
 						scale,
 						std::nullopt,
-						output.generic_string(),
+						pathToUtf8(output),
 						0,
 						static_cast<int64_t>(mappedSource->pixels.size()),
 						fileBytes(output),
@@ -2630,7 +2831,7 @@ GenerationRunSummary runGenerationJob(
 							1,
 							scale,
 							std::nullopt,
-							output.generic_string(),
+							pathToUtf8(output),
 							0,
 							static_cast<int64_t>(mappedSource->pixels.size()),
 							fileBytes(output),
@@ -2694,14 +2895,36 @@ GenerationRunSummary runGenerationJob(
 					animationOutput->changed =
 						animationOutput->changed || outputChanged;
 				}
+				reportCompletedUnit(mappingProgressId, scale);
+				++completedTargets;
 			}
 
+			while(
+				!cancellation.isCancelled()
+				&& completedTargets < targetFrames.size()
+			)
+			{
+				reportCompletedUnit(mappingProgressId, scale);
+				++completedTargets;
+			}
+			++processedScales;
 			if(mappingFailed && !manifest.execution.continueOnError)
 				break;
-			reportCompletedUnit(
-				mapping.id.empty() ? mapping.target.resourceId : mapping.id,
-				scale
-			);
+		}
+		while(
+			!cancellation.isCancelled()
+			&& processedScales < scales.size()
+		)
+		{
+			for(size_t frame = 0; frame < targetFrames.size(); ++frame)
+			{
+				(void)frame;
+				reportCompletedUnit(
+					mappingProgressId,
+					scales[processedScales]
+				);
+			}
+			++processedScales;
 		}
 		if(cancellation.isCancelled())
 			break;
@@ -2859,7 +3082,7 @@ GenerationRunSummary runGenerationJob(
 							0,
 							scale,
 							std::nullopt,
-							output.generic_string(),
+							pathToUtf8(output),
 							0,
 							assetBytes(asset),
 							fileBytes(output),
@@ -2868,8 +3091,8 @@ GenerationRunSummary runGenerationJob(
 						event.contentHash = sourceHash.hash;
 						event.sourceReadUs = sourceHash.timings.sourceReadUs;
 						event.decodeUs = sourceHash.timings.decodeUs;
-						event.sourcePath = asset.source.generic_string();
-						event.resourcePath = relativeOutput.generic_string();
+						event.sourcePath = pathToUtf8(asset.source);
+						event.resourcePath = pathToUtf8(relativeOutput);
 						event.category = asset.category->id;
 						event.sourceArchive = asset.definition->source.originPath;
 						event.sourceEntry = asset.definition->source.originEntry;
@@ -2881,7 +3104,7 @@ GenerationRunSummary runGenerationJob(
 					const std::string assetId =
 						asset.runtimeId + " x" + std::to_string(scale);
 					const std::string resourcePath =
-						relativeOutput.generic_string();
+						pathToUtf8(relativeOutput);
 					const std::string categoryId = asset.category->id;
 					const std::string originPath =
 						asset.definition->source.originPath;
@@ -3039,6 +3262,11 @@ GenerationRunSummary runGenerationJob(
 								);
 							}
 							registerOutput(category.id, frameOutput);
+							const std::string frameProgressId =
+								asset.runtimeId
+								+ " group " + std::to_string(groupIndex)
+								+ " frame " + std::to_string(frameIndex)
+								+ " x" + std::to_string(scale);
 
 							if(overrides.force
 								|| manifest.output.overwrite
@@ -3052,14 +3280,10 @@ GenerationRunSummary runGenerationJob(
 									frameImage->height
 								))
 							{
-								const std::string assetId =
-									asset.runtimeId
-									+ " group " + std::to_string(groupIndex)
-									+ " frame " + std::to_string(frameIndex)
-									+ " x" + std::to_string(scale);
+								const std::string assetId = frameProgressId;
 								const std::string resourcePath =
 									asset.definition->output.empty()
-										? asset.resourcePath.generic_string()
+										? pathToUtf8(asset.resourcePath)
 										: asset.definition->output;
 								const std::string categoryId =
 									asset.category->id;
@@ -3102,9 +3326,16 @@ GenerationRunSummary runGenerationJob(
 										&animationChanged,
 										&animationFailed,
 										&cancellation,
-										&manifest
+										&manifest,
+										&reportCompletedUnit,
+										frameProgressId,
+										scale
 									](bool generatedFrame)
 									{
+										reportCompletedUnit(
+											frameProgressId,
+											scale
+										);
 										if(generatedFrame)
 											animationChanged = true;
 										else
@@ -3128,15 +3359,15 @@ GenerationRunSummary runGenerationJob(
 									0,
 									scale,
 									std::nullopt,
-									frameOutput.generic_string(),
+									pathToUtf8(frameOutput),
 									0,
 									static_cast<int64_t>(frameImage->pixels.size()),
 									fileBytes(frameOutput),
 								};
 								event.contentHash = hashImage(*frameImage);
-								event.sourcePath = asset.source.generic_string();
+								event.sourcePath = pathToUtf8(asset.source);
 								event.resourcePath = asset.definition->output.empty()
-									? asset.resourcePath.generic_string()
+									? pathToUtf8(asset.resourcePath)
 									: asset.definition->output;
 								event.category = asset.category->id;
 								event.sourceArchive =
@@ -3145,10 +3376,12 @@ GenerationRunSummary runGenerationJob(
 									asset.definition->source.originEntry;
 								event.resourceType = "animation_frame";
 								events.report(event);
+								reportCompletedUnit(frameProgressId, scale);
 							}
 							frameFiles[groupIndex].push_back(frameOutput);
 						}
-						if(animationFailed)
+						if(animationFailed
+							&& !manifest.execution.continueOnError)
 							break;
 					}
 					assetTasks.drain();
@@ -3158,7 +3391,7 @@ GenerationRunSummary runGenerationJob(
 							layoutPath,
 							base.parent_path(),
 							HighResMvp::pathFromUtf8(
-								asset.resourcePath.generic_string()
+								pathToUtf8(asset.resourcePath)
 							),
 							frameFiles
 						);
@@ -3179,8 +3412,6 @@ GenerationRunSummary runGenerationJob(
 						if(animationChanged)
 							categoryDirty[category.id] = true;
 					}
-					if(!cancellation.isCancelled())
-						reportCompletedUnit(asset.runtimeId, scale);
 					if(animationFailed
 						&& !manifest.execution.continueOnError)
 						break;
@@ -3196,6 +3427,15 @@ GenerationRunSummary runGenerationJob(
 		{
 			const std::filesystem::path & packPath =
 				outputContext->second.packPath;
+			const auto expectedOutputs =
+				categoryExpectedOutputs.find(category.id);
+			const bool stagedChanges = expectedOutputs
+					!= categoryExpectedOutputs.end()
+				&& stageOutputsDifferFromArchive(
+					stageDirectory,
+					outputContext->second.archiveEntries,
+					expectedOutputs->second
+				);
 			if(failedCategories.contains(category.id))
 			{
 				events.report(GenerationEvent{
@@ -3206,8 +3446,16 @@ GenerationRunSummary runGenerationJob(
 				});
 			}
 			else if(!categoryDirty[category.id]
+				&& !stagedChanges
 				&& std::filesystem::is_regular_file(packPath))
 			{
+				if(isSubmodArchivePath(category.pack->path))
+					writeSubmodModJson(
+						outputDirectory,
+						packPath,
+						category,
+						manifest.output.mod
+					);
 				events.report(GenerationEvent{
 					GenerationEventKind::LOG,
 					"Pack",
@@ -3241,10 +3489,12 @@ GenerationRunSummary runGenerationJob(
 				{
 					if(cancellation.isCancelled())
 						break;
+					const std::filesystem::path expectedPath =
+						HighResMvp::pathFromUtf8(expected);
 					std::error_code relativeError;
 					const std::filesystem::path relative =
 						std::filesystem::relative(
-							std::filesystem::path(expected),
+							expectedPath,
 							stageDirectory,
 							relativeError
 						).lexically_normal();
@@ -3257,9 +3507,9 @@ GenerationRunSummary runGenerationJob(
 					}
 
 					std::vector<unsigned char> bytes;
-					if(std::filesystem::is_regular_file(expected))
+					if(std::filesystem::is_regular_file(expectedPath))
 					{
-						std::ifstream input(expected, std::ios::binary);
+						std::ifstream input(expectedPath, std::ios::binary);
 						bytes.assign(
 							std::istreambuf_iterator<char>(input),
 							std::istreambuf_iterator<char>()
@@ -3273,7 +3523,7 @@ GenerationRunSummary runGenerationJob(
 					else
 					{
 						const auto archived = outputContext->second.archiveEntries.find(
-							relative.generic_string()
+							pathToUtf8(relative)
 						);
 						if(archived == outputContext->second.archiveEntries.end())
 						{
@@ -3283,7 +3533,7 @@ GenerationRunSummary runGenerationJob(
 						bytes = archived->second;
 					}
 					sourceBytes += static_cast<int64_t>(bytes.size());
-					merged[relative.generic_string()] = std::move(bytes);
+					merged[pathToUtf8(relative)] = std::move(bytes);
 				}
 				if(cancellation.isCancelled())
 				{
@@ -3356,6 +3606,7 @@ GenerationRunSummary runGenerationJob(
 					{
 						if(isSubmodArchivePath(category.pack->path))
 							writeSubmodModJson(
+								outputDirectory,
 								packPath,
 								category,
 								manifest.output.mod
@@ -3374,7 +3625,7 @@ GenerationRunSummary runGenerationJob(
 							1,
 							0,
 							std::nullopt,
-							packPath.generic_string(),
+							pathToUtf8(packPath),
 							packDurationUs / 1000,
 							sourceBytes,
 							fileBytes(packPath),
@@ -3382,7 +3633,7 @@ GenerationRunSummary runGenerationJob(
 						event.category = category.id;
 						event.resourcePath = category.pack->path;
 						event.sourceArchive =
-							stageDirectory.generic_string();
+							pathToUtf8(stageDirectory);
 						event.resourceType = "zip";
 						event.commitUs = packDurationUs;
 						events.report(event);

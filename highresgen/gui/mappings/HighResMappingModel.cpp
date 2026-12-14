@@ -385,14 +385,6 @@ bool mappingDefinitionFromJson(
 	return true;
 }
 
-HighResMvp::ManifestMappingOperation flipOperation(bool horizontal)
-{
-	HighResMvp::ManifestMappingOperation operation;
-	operation.type = "flip";
-	operation.horizontal = horizontal;
-	return operation;
-}
-
 std::string metadataJson(const QJsonObject & object)
 {
 	return QJsonDocument(object)
@@ -617,10 +609,6 @@ bool HighResMappingModel::load(QString & error)
 	mappingGroups.clear();
 	QElapsedTimer timer;
 	timer.start();
-	if(!loadAdventureMappings(error))
-		return false;
-	logGlobal->debug("HD mapping load stage adventure: %lld ms", timer.elapsed());
-	timer.restart();
 	if(!loadCutoutBoundaries(error))
 		return false;
 	logGlobal->debug("HD mapping load stage cutout: %lld ms", timer.elapsed());
@@ -979,141 +967,6 @@ size_t HighResMappingModel::selectedGroupCountForResources(
 			++result;
 	}
 	return result;
-}
-
-bool HighResMappingModel::loadAdventureMappings(QString & error)
-{
-	const QString path = configFilePath(
-		QStringLiteral("highres-adventure-frame-mappings.json")
-	);
-	if(path.isEmpty())
-	{
-		error = QObject::tr("Adventure frame mapping configuration was not found.");
-		return false;
-	}
-
-	QJsonObject root;
-	if(!readJsonObject(path, root, error))
-		return false;
-	const QJsonArray resources = root.value(QStringLiteral("resources")).toArray();
-	if(resources.isEmpty())
-	{
-		error = QObject::tr("Adventure frame mapping configuration has no resources.");
-		return false;
-	}
-
-	for(const QJsonValue & value : resources)
-	{
-		const QJsonObject resource = value.toObject();
-		const QString targetName = resourceName(resource.value(QStringLiteral("mapAnimation")));
-		const QString sourceName = resourceName(resource.value(QStringLiteral("combatAnimation")));
-		if(targetName.isEmpty() || sourceName.isEmpty())
-			continue;
-
-		const bool horizontalFlip = resource.value(QStringLiteral("horizontalFlip")).toBool(false);
-		HighResMappingGroup group;
-		group.id = QStringLiteral("adventure:") + targetName;
-		group.category = QObject::tr("Adventure frame mappings");
-		group.title = resource.value(QStringLiteral("creature")).toString();
-		if(group.title.isEmpty())
-			group.title = targetName;
-		group.target = targetName;
-		group.source = sourceName;
-
-		HighResModGenerator::ResourceInfo targetInfo;
-		const bool targetInspected =
-			HighResModGenerator::inspectResource(
-				ResourcePath(targetName.toStdString(), EResType::ANIMATION),
-				targetInfo
-			)
-			&& targetInfo.dimensions.isValid();
-
-		std::set<int> mappedTargetFrames;
-		for(const QJsonValue & mappingValue : resource.value(QStringLiteral("mappings")).toArray())
-		{
-			const QJsonObject legacy = mappingValue.toObject();
-			const QJsonObject source = legacy.value(QStringLiteral("source")).toObject();
-			if(source.isEmpty())
-				continue;
-			const int sourceGroup = source.value(QStringLiteral("group")).toInt(-1);
-			const int sourceFrame = source.value(QStringLiteral("frame")).toInt(-1);
-			if(sourceGroup < 0 || sourceFrame < 0)
-				continue;
-
-			std::set<int> targetFrames;
-			for(const QJsonValue & frame : legacy.value(QStringLiteral("duplicateMapFrames")).toArray())
-				targetFrames.insert(frame.toInt(-1));
-			targetFrames.insert(legacy.value(QStringLiteral("mapFrame")).toInt(-1));
-
-			for(const int targetFrame : targetFrames)
-			{
-				if(targetFrame < 0 || !mappedTargetFrames.insert(targetFrame).second)
-					continue;
-
-				HighResMappingDefinition definition;
-				definition.id = QStringLiteral("adventure:%1:%2")
-									.arg(targetName)
-									.arg(targetFrame);
-				definition.groupId = group.id;
-				definition.target = ResourcePath(
-					targetName.toStdString(),
-					EResType::ANIMATION
-				);
-				definition.sources.push_back(animationSource(
-					sourceName,
-					"base",
-					static_cast<size_t>(sourceGroup),
-					static_cast<size_t>(sourceFrame)
-				));
-				definition.mapping.generic = true;
-				definition.mapping.enabled = true;
-				definition.mapping.id = definition.id.toStdString();
-				definition.mapping.mode = "replace";
-				definition.mapping.scope = "frame";
-				definition.mapping.target.resourceId = targetName.toStdString();
-				definition.mapping.target.kind = "animation";
-				definition.mapping.target.groupIndex = 0;
-				definition.mapping.target.frameIndex = static_cast<size_t>(targetFrame);
-				HighResMvp::ManifestMappingOperation trim;
-				trim.type = "trim";
-				trim.input = "base";
-				trim.threshold = 16;
-				definition.mapping.operations.push_back(std::move(trim));
-				if(horizontalFlip)
-				{
-					definition.mapping.operations.push_back(
-						flipOperation(true)
-					);
-				}
-				if(targetInspected)
-				{
-					HighResMvp::ManifestMappingOperation fit;
-					fit.type = "fit";
-					fit.input = "base";
-					fit.fit = "contain";
-					fit.width = targetInfo.dimensions.width();
-					fit.height = targetInfo.dimensions.height();
-					definition.mapping.operations.push_back(std::move(fit));
-				}
-				definition.mapping.metadataJson = metadataJson(QJsonObject{
-					{"mappingType", "adventure-frame"},
-					{"creature", resource.value(QStringLiteral("creature"))},
-					{"creatureId", resource.value(QStringLiteral("creatureId"))},
-					{"targetResource", targetName},
-					{"sourceResource", sourceName},
-					{"targetFrame", targetFrame},
-					{"sourceGroup", sourceGroup},
-					{"sourceFrame", sourceFrame},
-					{"horizontalFlip", horizontalFlip},
-				});
-				group.mappings.push_back(std::move(definition));
-			}
-		}
-		group.ruleCount = group.mappings.size();
-		if(group.ruleCount > 0)
-			mappingGroups.push_back(std::move(group));
-	}
-	return true;
 }
 
 bool HighResMappingModel::loadSpecialtyMappings(QString & error)
@@ -2467,6 +2320,110 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				process.value(QStringLiteral("inputs")).toArray();
 			const QJsonArray configuredOperations =
 				process.value(QStringLiteral("operations")).toArray();
+			const auto warnProcessField = [&](
+				const QString & field,
+				const QString & message
+			)
+			{
+				logGlobal->warn(
+					"HD mapping process.%s ignored in %s for %s: %s",
+					field.toStdString(),
+					mappingFile.toStdString(),
+					sourceText.toStdString(),
+					message.toStdString()
+				);
+			};
+			bool flipX = false;
+			if(process.contains(QStringLiteral("flipX")))
+			{
+				const QJsonValue value =
+					process.value(QStringLiteral("flipX"));
+				if(value.isBool())
+					flipX = value.toBool();
+				else
+					warnProcessField(
+						QStringLiteral("flipX"),
+						QStringLiteral("expected a boolean")
+					);
+			}
+			std::optional<int> trimThreshold;
+			if(process.contains(QStringLiteral("trim")))
+			{
+				const QJsonValue value =
+					process.value(QStringLiteral("trim"));
+				if(
+					value.isDouble()
+					&& value.toDouble() == static_cast<double>(value.toInt())
+					&& value.toInt() >= 0
+					&& value.toInt() <= 255
+				)
+				{
+					trimThreshold = value.toInt();
+				}
+				else
+				{
+					warnProcessField(
+						QStringLiteral("trim"),
+						QStringLiteral("expected an integer between 0 and 255")
+					);
+				}
+			}
+			struct ProcessCrop
+			{
+				int x = 0;
+				int y = 0;
+				int width = 0;
+				int height = 0;
+				bool valid = false;
+			};
+			ProcessCrop crop;
+			if(process.contains(QStringLiteral("crop")))
+			{
+				const QJsonValue value =
+					process.value(QStringLiteral("crop"));
+				const QJsonObject cropObject = value.toObject();
+				const QJsonValue xValue = cropObject.value(QStringLiteral("x"));
+				const QJsonValue yValue = cropObject.value(QStringLiteral("y"));
+				const QJsonValue widthValue =
+					cropObject.value(QStringLiteral("width"));
+				const QJsonValue heightValue =
+					cropObject.value(QStringLiteral("height"));
+				const auto integerValue = [](const QJsonValue & field)
+				{
+					return field.isDouble()
+						&& field.toDouble() == static_cast<double>(field.toInt());
+				};
+				if(
+					!value.isObject()
+					|| !integerValue(xValue)
+					|| !integerValue(yValue)
+					|| !integerValue(widthValue)
+					|| !integerValue(heightValue)
+					|| xValue.toInt() < 0
+					|| yValue.toInt() < 0
+					|| widthValue.toInt() <= 0
+					|| heightValue.toInt() <= 0
+				)
+				{
+					warnProcessField(
+						QStringLiteral("crop"),
+						QStringLiteral(
+							"expected integer x, y, width, height with "
+							"non-negative origin and positive size"
+						)
+					);
+				}
+				else
+				{
+					crop = {
+						xValue.toInt(),
+						yValue.toInt(),
+						widthValue.toInt(),
+						heightValue.toInt(),
+						true,
+					};
+				}
+			}
 			QString maskPath;
 			if(
 				!specializedAlgorithm
@@ -2633,6 +2590,33 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				);
 			}
 
+			if(!specializedAlgorithm)
+			{
+				if(crop.valid)
+				{
+					HighResMvp::ManifestMappingOperation cropOperation;
+					cropOperation.type = "crop";
+					cropOperation.input = sourceRole.toStdString();
+					cropOperation.x = crop.x;
+					cropOperation.y = crop.y;
+					cropOperation.width = crop.width;
+					cropOperation.height = crop.height;
+					definition.mapping.operations.push_back(
+						std::move(cropOperation)
+					);
+				}
+				else if(trimThreshold)
+				{
+					HighResMvp::ManifestMappingOperation trimOperation;
+					trimOperation.type = "trim";
+					trimOperation.input = sourceRole.toStdString();
+					trimOperation.threshold = *trimThreshold;
+					definition.mapping.operations.push_back(
+						std::move(trimOperation)
+					);
+				}
+			}
+
 			if(!specializedAlgorithm && !configuredOperations.isEmpty())
 			{
 				for(const QJsonValue & operationValue : configuredOperations)
@@ -2750,6 +2734,16 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 					definition.mapping.operations.push_back(std::move(applyMask));
 				}
 			}
+			if(!specializedAlgorithm && flipX)
+			{
+				HighResMvp::ManifestMappingOperation flipOperation;
+				flipOperation.type = "flip";
+				flipOperation.input = sourceRole.toStdString();
+				flipOperation.horizontal = true;
+				definition.mapping.operations.push_back(
+					std::move(flipOperation)
+				);
+			}
 
 			QJsonObject metadata{
 				{"mappingType", "configured"},
@@ -2766,6 +2760,19 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				{"fit", QString::fromStdString(fit)},
 				{"cutout", configuredCutout},
 			};
+			if(flipX)
+				metadata["flipX"] = true;
+			if(trimThreshold && !crop.valid)
+				metadata["trim"] = *trimThreshold;
+			if(crop.valid)
+			{
+				metadata["crop"] = QJsonObject{
+					{"x", crop.x},
+					{"y", crop.y},
+					{"width", crop.width},
+					{"height", crop.height},
+				};
+			}
 			const QJsonObject configuredMetadata =
 				process.value(QStringLiteral("metadata")).toObject();
 			for(auto it = configuredMetadata.begin();

@@ -27,6 +27,7 @@
 #include <QBuffer>
 #include <QCollator>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
@@ -66,6 +67,7 @@ struct LoadedVisual
 	QVector<int> previewFrames;
 	QVector<QPair<int, int>> frameReferences;
 	QVector<QImage> fingerprints;
+	QVector<QByteArray> frameHashes;
 	QSize sourceSize;
 	int sourceFrameCount = 0;
 	bool animation = false;
@@ -189,6 +191,20 @@ QByteArray encodePng(const QImage & image)
 	buffer.open(QIODevice::WriteOnly);
 	image.save(&buffer, "PNG");
 	return data;
+}
+
+QByteArray imageContentHash(const QImage & image)
+{
+	const QImage source = image.convertToFormat(QImage::Format_RGBA8888);
+	if(source.isNull())
+		return {};
+	return QCryptographicHash::hash(
+		QByteArray(
+			reinterpret_cast<const char *>(source.constBits()),
+			static_cast<int>(source.sizeInBytes())
+		),
+		QCryptographicHash::Sha256
+	);
 }
 
 QByteArray encodeThumbnail(const QImage & source)
@@ -441,6 +457,20 @@ QString cutoutModeFromProcess(const QJsonObject & process)
 	return QStringLiteral("none");
 }
 
+bool processAllowsSourceReuse(const QJsonObject & process)
+{
+	return process.value(QStringLiteral("algorithm"))
+			.toString()
+			.startsWith(QStringLiteral("special."))
+		|| process.value(QStringLiteral("mode"))
+			.toString()
+			.compare(QStringLiteral("compose"), Qt::CaseInsensitive) == 0
+		|| !process.value(QStringLiteral("inputs")).toArray().isEmpty()
+		|| process.value(QStringLiteral("flipX")).toBool(false)
+		|| process.contains(QStringLiteral("trim"))
+		|| process.contains(QStringLiteral("crop"));
+}
+
 bool loadStandardImage(const QString & path, LoadedVisual & visual)
 {
 	QImageReader reader(path);
@@ -457,6 +487,7 @@ bool loadStandardImage(const QString & path, LoadedVisual & visual)
 	visual.frameReferences = {{0, 0}};
 	visual.previews = {centeredPreview(image)};
 	visual.fingerprints = {fingerprint(image)};
+	visual.frameHashes = {imageContentHash(image)};
 	return true;
 }
 
@@ -530,6 +561,9 @@ bool loadedVisualFromGroups(
 	visual.sourceFrameCount = frames.size();
 	visual.frameReferences = std::move(frameReferences);
 	visual.animation = true;
+	visual.frameHashes.reserve(frames.size());
+	for(const QImage & frame : frames)
+		visual.frameHashes.push_back(imageContentHash(frame));
 	for(const int sampled : sampledFrames(frames.size(), maxPreviewFrames))
 	{
 		visual.previewFrames.push_back(logicalFrames.at(sampled));
@@ -1789,6 +1823,8 @@ void DefPairingEditorServer::selectMapping(
 					std::move(visual.frameReferences);
 				result.item.fingerprints =
 					std::move(visual.fingerprints);
+				result.item.frameHashes =
+					std::move(visual.frameHashes);
 				for(const QImage & preview : visual.previews)
 					result.item.previewPngs.push_back(encodePng(preview));
 				result.ok = true;
@@ -1889,6 +1925,45 @@ void DefPairingEditorServer::selectMapping(
 					sourceEntry
 				);
 			}
+		}
+		const auto addAnimationReference = [
+			&addReference,
+			&leftReferences,
+			&rightReferences,
+			&loadedLeftReferences,
+			&loadedRightReferences
+		](const QString & value, bool target)
+		{
+			const int separator = value.lastIndexOf(QLatin1Char('|'));
+			if(separator <= 0)
+				return;
+			if(target)
+				addReference(
+					leftReferences,
+					loadedLeftReferences,
+					value.left(separator),
+					value.mid(separator + 1)
+				);
+			else
+				addReference(
+					rightReferences,
+					loadedRightReferences,
+					value.left(separator),
+					value.mid(separator + 1)
+				);
+		};
+		for(const QJsonValue & value :
+			mappingDocument.object().value("animations").toArray())
+		{
+			const QJsonObject animation = value.toObject();
+			addAnimationReference(
+				animation.value("target").toString(),
+				true
+			);
+			addAnimationReference(
+				animation.value("source").toString(),
+				false
+			);
 		}
 	}
 	directLeftItems = loadReferences(leftReferences);
@@ -2040,7 +2115,40 @@ void DefPairingEditorServer::openManualCutout(
 void DefPairingEditorServer::autoMap(httplib::Response & response)
 {
 	invalidatePairingData();
-	pairs.clear();
+	fillAnimationPairsAutomatically();
+	QSet<QString> animationPairKeys;
+	for(const AnimationPairing & animation : animationPairs)
+	{
+		animationPairKeys.insert(
+			QString::number(animation.leftId)
+			+ QLatin1Char(':')
+			+ QString::number(animation.rightId)
+		);
+	}
+	QVector<Pairing> retainedPairs;
+	for(const Pairing & pairing : pairs)
+	{
+		if(
+			pairing.leftId < 0
+			|| pairing.leftId >= leftItems.size()
+			|| pairing.rightId < 0
+			|| pairing.rightId >= rightItems.size()
+		)
+			continue;
+		const PairingItem & left = leftItems.at(pairing.leftId);
+		const PairingItem & right = rightItems.at(pairing.rightId);
+		if(!left.animation && !right.animation)
+			continue;
+		if(
+			animationPairKeys.contains(
+				QString::number(left.id)
+				+ QLatin1Char(':')
+				+ QString::number(right.id)
+			)
+		)
+			retainedPairs.push_back(pairing);
+	}
+	pairs = std::move(retainedPairs);
 	fillUnpairedAutomatically();
 	sendPairingData(response);
 }
@@ -2182,6 +2290,7 @@ bool DefPairingEditorServer::beginScan(
 					item.previewFrames = std::move(loaded.previewFrames);
 					item.frameReferences = std::move(loaded.frameReferences);
 					item.fingerprints = std::move(loaded.fingerprints);
+					item.frameHashes = std::move(loaded.frameHashes);
 					for(const QImage & preview : loaded.previews)
 						item.previewPngs.push_back(encodePng(preview));
 					items.push_back(std::move(item));
@@ -2380,13 +2489,9 @@ void DefPairingEditorServer::savePairs(
 		);
 		QJsonObject process = object.value("process").toObject();
 		const bool allowsSourceReuse =
-			process.value("algorithm")
-				.toString()
-				.startsWith(QStringLiteral("special."))
-			|| process.value("mode")
-				.toString()
-				.compare(QStringLiteral("compose"), Qt::CaseInsensitive) == 0
-			|| !process.value("inputs").toArray().isEmpty();
+			processAllowsSourceReuse(process)
+			|| leftItem.animation
+			|| rightItem.animation;
 		if(
 			usedLeft.contains(leftKey)
 			|| (!allowsSourceReuse && usedRight.contains(rightKey))
@@ -2766,6 +2871,9 @@ bool DefPairingEditorServer::resourcePickerItem(
 	}
 
 	item.thumbnailPngs.resize(item.sourceFrameCount);
+	item.frameHashes.reserve(item.sourceFrameCount);
+	for(const QImage & frame : frames)
+		item.frameHashes.push_back(imageContentHash(frame));
 	for(const int frame :
 		sampledFrames(item.sourceFrameCount, maxPreviewFrames))
 	{
@@ -3120,6 +3228,8 @@ void DefPairingEditorServer::setActiveModId(const QString & modId)
 	leftCandidates.clear();
 	rightCandidates.clear();
 	pairs.clear();
+	animationPairs.clear();
+	documentProcess = {};
 	maskPaths.clear();
 	decodedItemCache.clear();
 	scanError.clear();
@@ -4243,6 +4353,23 @@ QString DefPairingEditorServer::referenceForItem(
 	);
 }
 
+QString DefPairingEditorServer::animationReferenceForItem(
+	const PairingItem & item
+) const
+{
+	const QString physical = !item.sourcePath.isEmpty()
+		? item.sourcePath
+		: item.localPath;
+	const QString entry = !item.sourceEntry.isEmpty()
+		? item.sourceEntry
+		: item.fileName;
+	if(physical.isEmpty() || entry.isEmpty())
+		return {};
+	return normalizedMappingPart(physical)
+		+ QLatin1Char('|')
+		+ normalizedMappingPart(entry);
+}
+
 QString DefPairingEditorServer::maskPathForItem(
 	const PairingItem & item,
 	int frameIndex
@@ -4386,18 +4513,50 @@ QJsonObject DefPairingEditorServer::mappingsDocument() const
 		}
 	}
 
-	return {
+	QJsonArray animations;
+	for(const AnimationPairing & animation : animationPairs)
+	{
+		if(
+			animation.leftId < 0
+			|| animation.leftId >= leftItems.size()
+			|| animation.rightId < 0
+			|| animation.rightId >= rightItems.size()
+		)
+			continue;
+		const PairingItem & leftItem = leftItems.at(animation.leftId);
+		const PairingItem & rightItem = rightItems.at(animation.rightId);
+		if(!leftItem.animation || !rightItem.animation)
+			continue;
+		const QString target = animationReferenceForItem(leftItem);
+		const QString source = animationReferenceForItem(rightItem);
+		if(target.isEmpty() || source.isEmpty())
+			continue;
+		QJsonObject entry{
+			{"target", target},
+			{"source", source},
+		};
+		if(!animation.process.isEmpty())
+			entry["process"] = animation.process;
+		animations.append(entry);
+	}
+
+	QJsonObject process = documentProcess;
+	if(process.isEmpty())
+	{
+		process = {
+			{"fit", QStringLiteral("ASPECT_FIT")},
+			{"cutout", QStringLiteral("NONE")},
+		};
+	}
+	QJsonObject result{
 		{"version", 1},
-		{
-			"process",
-			QJsonObject{
-				{"fit", QStringLiteral("ASPECT_FIT")},
-				{"cutout", QStringLiteral("NONE")},
-			}
-		},
+		{"process", process},
 		{"mapping", mapping},
 		{"masks", masks},
 	};
+	if(!animations.isEmpty() || !animationPairs.isEmpty())
+		result["animations"] = animations;
+	return result;
 }
 
 QJsonObject DefPairingEditorServer::pairingsDocument() const
@@ -4463,6 +4622,9 @@ QJsonObject DefPairingEditorServer::buildData() const
 
 	auto itemJson = [](const PairingItem & item)
 	{
+		QJsonArray frameHashes;
+		for(const QByteArray & hash : item.frameHashes)
+			frameHashes.append(QString::fromLatin1(hash.toHex()));
 		return QJsonObject{
 			{"id", item.id},
 			{"name", item.fileName},
@@ -4488,6 +4650,7 @@ QJsonObject DefPairingEditorServer::buildData() const
 				}()
 			)},
 			{"frames", frameReferenceArray(item.frameReferences)},
+			{"frameHashes", frameHashes},
 			{"animation", item.animation}
 		};
 	};
@@ -4549,6 +4712,24 @@ QJsonObject DefPairingEditorServer::buildData() const
 		});
 	}
 
+	QJsonArray animationArray;
+	for(const AnimationPairing & animation : animationPairs)
+	{
+		if(
+			animation.leftId < 0
+			|| animation.leftId >= leftItems.size()
+			|| animation.rightId < 0
+			|| animation.rightId >= rightItems.size()
+		)
+			continue;
+		animationArray.append(QJsonObject{
+			{"leftId", animation.leftId},
+			{"rightId", animation.rightId},
+			{"score", animation.score},
+			{"process", animation.process},
+		});
+	}
+
 	QSettings settings;
 	const QFileInfo mappingFile(mappingsPath());
 	const QString mappingName = activeMappingName.isEmpty()
@@ -4572,6 +4753,7 @@ QJsonObject DefPairingEditorServer::buildData() const
 		{"leftItems", leftArray},
 		{"rightItems", rightArray},
 		{"pairs", pairArray},
+		{"animations", animationArray},
 		{"mappingName", mappingName},
 		{"pairingsPath", QDir::toNativeSeparators(mappingsPath())},
 		{
@@ -4618,6 +4800,7 @@ bool DefPairingEditorServer::applyMappingsDocument(const QJsonObject & object)
 	if(!mappingValue.isArray())
 		return false;
 	const QJsonObject defaultProcess = object.value("process").toObject();
+	documentProcess = defaultProcess;
 
 	const auto findItem = [](
 		const QVector<PairingItem> & items,
@@ -4730,13 +4913,9 @@ bool DefPairingEditorServer::applyMappingsDocument(const QJsonObject & object)
 		for(auto it = override.begin(); it != override.end(); ++it)
 			process[it.key()] = it.value();
 		const bool allowsSourceReuse =
-			process.value("algorithm")
-				.toString()
-				.startsWith(QStringLiteral("special."))
-			|| process.value("mode")
-				.toString()
-				.compare(QStringLiteral("compose"), Qt::CaseInsensitive) == 0
-			|| !process.value("inputs").toArray().isEmpty();
+			processAllowsSourceReuse(process)
+			|| targetEntry.endsWith(QStringLiteral(".DEF"), Qt::CaseInsensitive)
+			|| sourceEntry.endsWith(QStringLiteral(".DEF"), Qt::CaseInsensitive);
 		if(
 			usedLeft.contains(leftKey)
 			|| (!allowsSourceReuse && usedRight.contains(rightKey))
@@ -4755,6 +4934,106 @@ bool DefPairingEditorServer::applyMappingsDocument(const QJsonObject & object)
 			cutoutModeFromProcess(process),
 			process,
 		});
+	}
+
+	animationPairs.clear();
+	QSet<int> usedAnimationLeft;
+	QSet<int> usedAnimationRight;
+	const auto animationItem = [](
+		const QVector<PairingItem> & items,
+		const QString & reference
+	) -> const PairingItem *
+	{
+		const int separator = reference.lastIndexOf(QLatin1Char('|'));
+		if(separator <= 0)
+			return nullptr;
+		const QString physical = normalizedMappingPart(reference.left(separator));
+		const QString entry = reference.mid(separator + 1);
+		const QString fileName = QFileInfo(entry).fileName();
+		for(const PairingItem & item : items)
+		{
+			if(!item.animation)
+				continue;
+			const QString itemEntry = !item.sourceEntry.isEmpty()
+				? item.sourceEntry
+				: item.fileName;
+			if(QFileInfo(itemEntry).fileName().compare(
+				fileName,
+				Qt::CaseInsensitive
+			) != 0)
+				continue;
+			if(
+				!item.sourcePath.isEmpty()
+				&& normalizedMappingPart(item.sourcePath) != physical
+			)
+				continue;
+			return &item;
+		}
+		return nullptr;
+	};
+	const QJsonValue animationsValue = object.value("animations");
+	if(animationsValue.isArray())
+	{
+		for(const QJsonValue & value : animationsValue.toArray())
+		{
+			const QJsonObject animation = value.toObject();
+			const PairingItem * left = animationItem(
+				leftItems,
+				animation.value("target").toString()
+			);
+			const PairingItem * right = animationItem(
+				rightItems,
+				animation.value("source").toString()
+			);
+			if(
+				left == nullptr
+				|| right == nullptr
+				|| usedAnimationLeft.contains(left->id)
+				|| usedAnimationRight.contains(right->id)
+			)
+				continue;
+			usedAnimationLeft.insert(left->id);
+			usedAnimationRight.insert(right->id);
+			animationPairs.push_back({
+				left->id,
+				right->id,
+				animation.value("score").toDouble(100.0),
+				animation.value("process").toObject(),
+			});
+		}
+	}
+	else
+	{
+		for(const Pairing & pairing : loadedPairs)
+		{
+			if(
+				pairing.leftId < 0
+				|| pairing.leftId >= leftItems.size()
+				|| pairing.rightId < 0
+				|| pairing.rightId >= rightItems.size()
+			)
+				continue;
+			const PairingItem & left = leftItems.at(pairing.leftId);
+			const PairingItem & right = rightItems.at(pairing.rightId);
+			if(
+				!left.animation
+				|| !right.animation
+				|| usedAnimationLeft.contains(left.id)
+				|| usedAnimationRight.contains(right.id)
+			)
+				continue;
+			usedAnimationLeft.insert(left.id);
+			usedAnimationRight.insert(right.id);
+			QJsonObject process;
+			if(pairing.process.value(QStringLiteral("flipX")).toBool(false))
+				process[QStringLiteral("flipX")] = true;
+			animationPairs.push_back({
+				left.id,
+				right.id,
+				pairing.score,
+				process,
+			});
+		}
 	}
 
 	QHash<QString, QString> loadedMasks;
@@ -4883,8 +5162,123 @@ bool DefPairingEditorServer::applyLegacyPairingsDocument(const QJsonObject & obj
 		}
 	}
 	pairs = std::move(saved);
+	animationPairs.clear();
+	documentProcess = {
+		{"fit", QStringLiteral("ASPECT_FIT")},
+		{"cutout", QStringLiteral("NONE")},
+	};
+	QSet<int> usedAnimationLeft;
+	QSet<int> usedAnimationRight;
+	for(const Pairing & pairing : pairs)
+	{
+		if(
+			pairing.leftId < 0
+			|| pairing.leftId >= leftItems.size()
+			|| pairing.rightId < 0
+			|| pairing.rightId >= rightItems.size()
+		)
+			continue;
+		const PairingItem & left = leftItems.at(pairing.leftId);
+		const PairingItem & right = rightItems.at(pairing.rightId);
+		if(
+			!left.animation
+			|| !right.animation
+			|| usedAnimationLeft.contains(left.id)
+			|| usedAnimationRight.contains(right.id)
+		)
+			continue;
+		usedAnimationLeft.insert(left.id);
+		usedAnimationRight.insert(right.id);
+		animationPairs.push_back({
+			left.id,
+			right.id,
+			pairing.score,
+			{},
+		});
+	}
 	maskPaths.clear();
 	return true;
+}
+
+void DefPairingEditorServer::fillAnimationPairsAutomatically()
+{
+	QVector<AnimationPairing> retained;
+	QSet<int> usedLeft;
+	QSet<int> usedRight;
+	for(const AnimationPairing & animation : animationPairs)
+	{
+		if(
+			animation.leftId < 0
+			|| animation.leftId >= leftItems.size()
+			|| animation.rightId < 0
+			|| animation.rightId >= rightItems.size()
+			|| !leftItems.at(animation.leftId).animation
+			|| !rightItems.at(animation.rightId).animation
+			|| usedLeft.contains(animation.leftId)
+			|| usedRight.contains(animation.rightId)
+		)
+			continue;
+		usedLeft.insert(animation.leftId);
+		usedRight.insert(animation.rightId);
+		retained.push_back(animation);
+	}
+	animationPairs = std::move(retained);
+
+	QVector<int> pendingLeft;
+	QVector<int> pendingRight;
+	for(const PairingItem & item : leftItems)
+	{
+		if(item.animation && !usedLeft.contains(item.id))
+			pendingLeft.push_back(item.id);
+	}
+	for(const PairingItem & item : rightItems)
+	{
+		if(item.animation && !usedRight.contains(item.id))
+			pendingRight.push_back(item.id);
+	}
+	if(pendingLeft.isEmpty() || pendingRight.isEmpty())
+		return;
+
+	QHash<int, int> rightColumn;
+	for(int column = 0; column < pendingRight.size(); ++column)
+		rightColumn.insert(pendingRight.at(column), column);
+	QVector<QVector<double>> scores(
+		pendingLeft.size(),
+		QVector<double>(pendingRight.size(), 0.0)
+	);
+	for(int row = 0; row < pendingLeft.size(); ++row)
+	{
+		const int leftId = pendingLeft.at(row);
+		if(leftId < 0 || leftId >= leftCandidates.size())
+			continue;
+		for(const auto & [rightId, score] : leftCandidates.at(leftId))
+		{
+			const auto column = rightColumn.constFind(rightId);
+			if(column == rightColumn.constEnd())
+				continue;
+			scores[row][column.value()] = std::max(
+				scores[row][column.value()],
+				score
+			);
+		}
+	}
+
+	for(const auto & [row, column] : optimalAssignment(scores))
+	{
+		if(
+			row < 0
+			|| row >= pendingLeft.size()
+			|| column < 0
+			|| column >= pendingRight.size()
+		)
+			continue;
+		animationPairs.push_back({
+			pendingLeft.at(row),
+			pendingRight.at(column),
+			scores.at(row).at(column),
+			{},
+		});
+	}
 }
 
 void DefPairingEditorServer::fillUnpairedAutomatically()
@@ -4941,6 +5335,8 @@ void DefPairingEditorServer::fillUnpairedAutomatically()
 	for(int leftId = 0; leftId < leftItems.size(); ++leftId)
 	{
 		const PairingItem & leftItem = leftItems.at(leftId);
+		if(leftItem.animation)
+			continue;
 		for(int leftFrame = 0; leftFrame < leftItem.sourceFrameCount; ++leftFrame)
 		{
 			const QString leftKey = frameKey(
@@ -4955,7 +5351,8 @@ void DefPairingEditorServer::fillUnpairedAutomatically()
 			for(const auto & [rightId, score] : leftCandidates.value(leftId))
 			{
 				if(
-					leftFrame < rightItems.at(rightId).sourceFrameCount
+					!rightItems.at(rightId).animation
+					&& leftFrame < rightItems.at(rightId).sourceFrameCount
 					&& !usedRight.contains(frameKey(
 						QStringLiteral("right"),
 						rightId,
@@ -4974,6 +5371,8 @@ void DefPairingEditorServer::fillUnpairedAutomatically()
 			for(const auto & [rightId, score] : leftCandidates.value(leftId))
 			{
 				const PairingItem & rightItem = rightItems.at(rightId);
+				if(rightItem.animation)
+					continue;
 				for(int rightFrame = 0; rightFrame < rightItem.sourceFrameCount; ++rightFrame)
 				{
 					if(usedRight.contains(frameKey(
@@ -4995,6 +5394,8 @@ void DefPairingEditorServer::fillUnpairedAutomatically()
 			for(int rightId = 0; rightId < rightItems.size() && !paired; ++rightId)
 			{
 				const PairingItem & rightItem = rightItems.at(rightId);
+				if(rightItem.animation)
+					continue;
 				for(int rightFrame = 0; rightFrame < rightItem.sourceFrameCount; ++rightFrame)
 				{
 					if(usedRight.contains(frameKey(
@@ -5178,6 +5579,10 @@ bool DefPairingEditorServer::ensureItemFrames(
 			frameReferences.push_back({0, frame});
 	}
 	item.frameReferences = std::move(frameReferences);
+	item.frameHashes.clear();
+	item.frameHashes.reserve(frames.size());
+	for(const QImage & frame : frames)
+		item.frameHashes.push_back(imageContentHash(frame));
 	if(includeFullFrames)
 	{
 		item.framePngs.clear();

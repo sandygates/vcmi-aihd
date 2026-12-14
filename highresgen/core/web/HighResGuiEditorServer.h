@@ -31,6 +31,10 @@ public:
 	explicit HighResGuiEditorServer(QObject * parent = nullptr);
 
 	QVector<QString> mountPoints() const override;
+	bool canHandleRequestDirectly(
+		const QString & path,
+		const QByteArray & method
+	) const override;
 	void handleRequest(
 		const QString & mountPoint,
 		const QString & path,

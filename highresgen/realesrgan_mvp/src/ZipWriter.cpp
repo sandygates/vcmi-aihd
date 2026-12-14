@@ -203,7 +203,7 @@ std::string normalizeEntryPath(const std::string & value)
 		if(part.empty() || part == L"." || part == L"..")
 			throw std::invalid_argument("ZIP entry path contains an invalid component.");
 	}
-	return path.generic_string();
+	return HighResMvp::pathToUtf8(path);
 }
 
 struct WrittenEntry

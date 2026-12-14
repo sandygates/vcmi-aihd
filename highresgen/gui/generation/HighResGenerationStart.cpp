@@ -248,10 +248,13 @@ void HighResModDialog::startGenerationInternal(bool confirmExistingMod)
 			return;
 	}
 
+	updateSessionPaths();
 	generationController->state.runStartedAt = QDateTime::currentDateTime();
 	generationController->state.runElapsedTimer.start();
 	generationController->state.currentCompleted = 0;
 	generationController->state.currentTotal = static_cast<int>(std::max<qint64>(0, generationController->state.currentTaskCount));
+	generationController->state.activeMappingCount =
+		static_cast<int>(mappings.size());
 	generationController->state.currentResourceCompleted = 0;
 	generationController->state.currentResourceTotal =
 		static_cast<int>(std::max<qint64>(0, generationController->state.currentResourceUnitCount));
@@ -275,8 +278,6 @@ void HighResModDialog::startGenerationInternal(bool confirmExistingMod)
 	progressBar->setValue(0);
 	setStatusText(tr("Starting... output %1 | start %2").arg(formatEstimatedSize(generationController->state.frozenEstimateBytes), startTime));
 	setBusy(true);
-	resourceModel->generatedScaleMasks.clear();
-	resourceModel->generatedResourceKeys.clear();
 
 	HighResModGenerator::Options options;
 	options.algorithm = algorithm;
@@ -343,7 +344,6 @@ void HighResModDialog::updateProgress(int percent, const QString & status)
 	}
 	setStatusText(status);
 	updateElapsedTime();
-	refreshDiagnostics();
 }
 
 
@@ -374,7 +374,7 @@ void HighResModDialog::updateProgressDetails(int completed, int total, qint64 re
 void HighResModDialog::generationFinished(const QString & modId)
 {
 	treeRefreshTimer->stop();
-	resourceModel->generatedScaleMasks.clear();
+	primeGenerationStatusCache();
 	generationController->state.lastRunDurationMs = generationController->state.runStartedAt.isValid() ? std::max<qint64>(0, generationController->state.runStartedAt.msecsTo(QDateTime::currentDateTime())) : -1;
 	generationController->state.lastRunSizeBytes = directorySizeBytes(
 		QDir(generatedModPathForSelection(selectedAlgorithm()))
@@ -402,7 +402,7 @@ void HighResModDialog::generationFinished(const QString & modId)
 void HighResModDialog::generationFailed(const QString & message)
 {
 	treeRefreshTimer->stop();
-	resourceModel->generatedScaleMasks.clear();
+	primeGenerationStatusCache();
 	setBusy(false);
 	progressBar->setRange(0, 100);
 	progressBar->setValue(0);
@@ -416,7 +416,7 @@ void HighResModDialog::generationFailed(const QString & message)
 void HighResModDialog::generationCanceled()
 {
 	treeRefreshTimer->stop();
-	resourceModel->generatedScaleMasks.clear();
+	primeGenerationStatusCache();
 	setBusy(false);
 	progressBar->setRange(0, 100);
 	progressBar->setValue(0);

@@ -7,6 +7,7 @@ import {
   ref,
   watch,
 } from "vue";
+import { LocateFixed } from "@lucide/vue";
 import { cutoutEdgeUrl, cutoutUrl, frameUrl } from "../lib/api";
 
 const props = defineProps({
@@ -41,17 +42,25 @@ const emit = defineEmits(["cutout-mode"]);
 const mode = ref("side");
 const leftImage = ref(null);
 const rightImage = ref(null);
-const leftWell = ref(null);
 const diffCanvas = ref(null);
-const sourceFit = ref("contain");
+const sourceFit = ref("original");
+const zoom = ref(100);
 const showCutout = ref(false);
 const showEdges = ref(false);
-const targetBox = ref({ width: 0, height: 0 });
 const targetNaturalSize = ref({ width: 0, height: 0 });
 const sourceNaturalSize = ref({ width: 0, height: 0 });
-let resizeObserver = null;
+const leftPan = ref({ x: 0, y: 0 });
+const rightPan = ref({ x: 0, y: 0 });
+const overlayPan = ref({ x: 0, y: 0 });
+const panningSide = ref("");
+let panState = null;
 
 const sourceFitModes = [
+  {
+    value: "original",
+    label: "原始",
+    title: "按原始像素尺寸显示，不缩放",
+  },
   {
     value: "contain",
     label: "填充适配",
@@ -203,72 +212,183 @@ const showSourceFitControls = computed(() => {
   );
 });
 
+const previewScale = computed(() => {
+  const percent = Math.min(400, Math.max(25, Number(zoom.value) || 100));
+  return percent / 100;
+});
+
+const targetDisplaySize = computed(() => ({
+  width: targetNaturalSize.value.width * previewScale.value,
+  height: targetNaturalSize.value.height * previewScale.value,
+}));
+
+const sourceOriginalDisplaySize = computed(() => ({
+  width: sourceNaturalSize.value.width * previewScale.value,
+  height: sourceNaturalSize.value.height * previewScale.value,
+}));
+
+const effectiveSourceFit = computed(() => {
+  if (!showSourceFitControls.value) {
+    return "original";
+  }
+  return sourceFitModes.some((option) => option.value === sourceFit.value)
+    ? sourceFit.value
+    : "original";
+});
+
 const showCoverCrop = computed(() => {
   return Boolean(
     showSourceFitControls.value
-      && sourceFit.value === "cover"
-      && targetBox.value.width
-      && targetBox.value.height
+      && effectiveSourceFit.value === "cover"
+      && targetDisplaySize.value.width
+      && targetDisplaySize.value.height
   );
 });
 
-const targetBoxStyle = computed(() => ({
-  width: targetBox.value.width ? `${targetBox.value.width}px` : "100%",
-  height: targetBox.value.height ? `${targetBox.value.height}px` : "100%",
-}));
+function displayStyle(size) {
+  return {
+    width: `${Math.max(1, Number(size?.width) || 1)}px`,
+    height: `${Math.max(1, Number(size?.height) || 1)}px`,
+  };
+}
 
-const sourcePreviewBoxStyle = computed(() => {
-  if (
-    !showCoverCrop.value
-    || !targetBox.value.width
-    || !targetBox.value.height
-  ) {
-    return targetBoxStyle.value;
+function activePan(side) {
+  if (mode.value === "overlay") {
+    return overlayPan.value;
   }
+  return side === "left" ? leftPan.value : rightPan.value;
+}
 
-  if (sourceAspect.value > targetAspect.value) {
+function positionedBoxStyle(size, side) {
+  const pan = activePan(side);
+  return {
+    ...displayStyle(size),
+    "--pan-x": `${pan.x}px`,
+    "--pan-y": `${pan.y}px`,
+  };
+}
+
+const targetBoxStyle = computed(() => {
+  return positionedBoxStyle(targetDisplaySize.value, "left");
+});
+
+const sourceDisplaySize = computed(() => {
+  const fit = effectiveSourceFit.value;
+  if (fit === "original") {
+    return sourceOriginalDisplaySize.value;
+  }
+  const target = targetDisplaySize.value;
+  if (
+    fit === "cover"
+    && showCoverCrop.value
+    && sourceAspect.value > 0
+  ) {
+    if (sourceAspect.value > targetAspect.value) {
+      return {
+        width: target.height * sourceAspect.value,
+        height: target.height,
+      };
+    }
     return {
-      width: `${targetBox.value.height * sourceAspect.value}px`,
-      height: `${targetBox.value.height}px`,
+      width: target.width,
+      height: target.width / sourceAspect.value,
     };
   }
-  return {
-    width: `${targetBox.value.width}px`,
-    height: `${targetBox.value.width / sourceAspect.value}px`,
-  };
+  return target;
 });
 
-const cropWindowStyle = computed(() => ({
-  width: targetBox.value.width ? `${targetBox.value.width}px` : "100%",
-  height: targetBox.value.height ? `${targetBox.value.height}px` : "100%",
-}));
+const sourcePreviewBoxStyle = computed(() => {
+  return positionedBoxStyle(sourceDisplaySize.value, "right");
+});
 
-function updateTargetBox() {
-  const well = leftWell.value;
-  const image = leftImage.value;
-  if (
-    !well
-    || !image?.naturalWidth
-    || !image?.naturalHeight
-    || !well.clientWidth
-    || !well.clientHeight
-  ) {
-    targetBox.value = { width: 0, height: 0 };
+const cropWindowStyle = computed(() => {
+  return displayStyle(targetDisplaySize.value);
+});
+
+function setActivePan(side, next) {
+  if (mode.value === "overlay") {
+    overlayPan.value = next;
+  } else if (side === "left") {
+    leftPan.value = next;
+  } else {
+    rightPan.value = next;
+  }
+}
+
+function clamp(value, minimum, maximum) {
+  return Math.min(maximum, Math.max(minimum, value));
+}
+
+function startPan(side, event) {
+  if (event.pointerType === "mouse" && event.button !== 0) {
     return;
   }
-  const scale = Math.min(
-    well.clientWidth / image.naturalWidth,
-    well.clientHeight / image.naturalHeight
-  );
-  targetBox.value = {
-    width: Math.max(1, Math.floor(image.naturalWidth * scale)),
-    height: Math.max(1, Math.floor(image.naturalHeight * scale)),
+  const well = event.currentTarget;
+  const box = well?.querySelector(".target-preview-box");
+  if (!well || !box) {
+    return;
+  }
+  event.preventDefault();
+  const startPanOffset = { ...activePan(side) };
+  panState = {
+    side,
+    well,
+    box,
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    startPan: startPanOffset,
+    startRect: box.getBoundingClientRect(),
   };
+  panningSide.value = side;
+  well.setPointerCapture?.(event.pointerId);
+}
+
+function movePan(event) {
+  if (!panState || event.pointerId !== panState.pointerId) {
+    return;
+  }
+  event.preventDefault();
+  const wellRect = panState.well.getBoundingClientRect();
+  const startRect = panState.startRect;
+  const visibleX = Math.min(24, startRect.width / 2);
+  const visibleY = Math.min(24, startRect.height / 2);
+  const minShiftX = wellRect.left + visibleX - startRect.right;
+  const maxShiftX = wellRect.right - visibleX - startRect.left;
+  const minShiftY = wellRect.top + visibleY - startRect.bottom;
+  const maxShiftY = wellRect.bottom - visibleY - startRect.top;
+  const rawShiftX = event.clientX - panState.startX;
+  const rawShiftY = event.clientY - panState.startY;
+  setActivePan(panState.side, {
+    x: panState.startPan.x + clamp(rawShiftX, minShiftX, maxShiftX),
+    y: panState.startPan.y + clamp(rawShiftY, minShiftY, maxShiftY),
+  });
+}
+
+function stopPan(event) {
+  if (
+    !panState
+    || (event?.pointerId !== undefined && event.pointerId !== panState.pointerId)
+  ) {
+    return;
+  }
+  const { well, pointerId } = panState;
+  panState = null;
+  panningSide.value = "";
+  if (well.hasPointerCapture?.(pointerId)) {
+    well.releasePointerCapture(pointerId);
+  }
+}
+
+function resetPan() {
+  stopPan();
+  leftPan.value = { x: 0, y: 0 };
+  rightPan.value = { x: 0, y: 0 };
+  overlayPan.value = { x: 0, y: 0 };
 }
 
 function handleTargetLoad() {
   syncNaturalSizes();
-  updateTargetBox();
   void updateDiff();
 }
 
@@ -295,7 +415,7 @@ function syncNaturalSizes() {
 function selectSourceFit(fit) {
   sourceFit.value = fit;
   try {
-    localStorage.setItem("defPairing.sourceFit", fit);
+    localStorage.setItem("defPairing.sourceFitV2", fit);
   } catch {
     // The selected fit remains active when storage is unavailable.
   }
@@ -400,7 +520,6 @@ watch(
     sourceNaturalSize.value = { width: 0, height: 0 };
     void nextTick(() => {
       syncNaturalSizes();
-      updateTargetBox();
       updateDiff();
     });
   }
@@ -413,9 +532,16 @@ watch([mode, displayLeftFrame, displayRightFrame], () => {
 watch([leftSource, rightSource], () => {
   void nextTick(() => {
     syncNaturalSizes();
-    updateTargetBox();
     updateDiff();
   });
+});
+
+watch(zoom, (value) => {
+  try {
+    localStorage.setItem("defPairing.previewZoomV2", String(value));
+  } catch {
+    // The zoom remains active when storage is unavailable.
+  }
 });
 
 watch(
@@ -442,26 +568,26 @@ watch(hasCutout, (available) => {
 
 onMounted(() => {
   try {
-    const savedFit = localStorage.getItem("defPairing.sourceFit");
+    const savedFit = localStorage.getItem("defPairing.sourceFitV2");
     if (sourceFitModes.some((option) => option.value === savedFit)) {
       sourceFit.value = savedFit;
     }
+    const storedZoom = localStorage.getItem("defPairing.previewZoomV2");
+    const savedZoom = storedZoom === null ? Number.NaN : Number(storedZoom);
+    if (Number.isFinite(savedZoom)) {
+      zoom.value = Math.min(400, Math.max(25, Math.round(savedZoom)));
+    }
   } catch {
-    // Keep the default fit mode.
-  }
-  resizeObserver = new ResizeObserver(updateTargetBox);
-  if (leftWell.value) {
-    resizeObserver.observe(leftWell.value);
+    // Keep the default fit mode and zoom.
   }
   void nextTick(() => {
     syncNaturalSizes();
-    updateTargetBox();
     updateDiff();
   });
 });
 
 onBeforeUnmount(() => {
-  resizeObserver?.disconnect();
+  stopPan();
 });
 </script>
 
@@ -485,6 +611,32 @@ onBeforeUnmount(() => {
             {{ option[1] }}
           </button>
         </div>
+        <label
+          v-if="mode !== 'diff'"
+          class="preview-zoom-control preview-control-group"
+          title="对比图缩放比例"
+        >
+          <span>Zoom</span>
+          <input
+            v-model.number="zoom"
+            type="range"
+            min="25"
+            max="400"
+            step="25"
+            aria-label="对比图缩放比例"
+          >
+          <output>{{ zoom }}%</output>
+        </label>
+        <button
+          v-if="mode !== 'diff'"
+          class="preview-position-reset preview-control-group"
+          type="button"
+          title="恢复对比图默认位置"
+          @click="resetPan"
+        >
+          <LocateFixed />
+          复位位置
+        </button>
         <div
           v-if="showSourceFitControls && mode !== 'diff'"
           class="source-fit-toolbar preview-control-group"
@@ -558,7 +710,17 @@ onBeforeUnmount(() => {
             {{ targetNaturalSize.width }} x {{ targetNaturalSize.height }}
           </span>
         </div>
-        <div ref="leftWell" class="image-well screenshot-well">
+        <div
+          class="image-well screenshot-well"
+          :class="{ 'is-panning': panningSide === 'left' }"
+          title="按住拖动图片位置"
+          @pointerdown="startPan('left', $event)"
+          @pointermove="movePan"
+          @pointerup="stopPan"
+          @pointercancel="stopPan"
+          @lostpointercapture="stopPan"
+          @dragstart.prevent
+        >
           <div
             v-if="leftSource"
             class="target-preview-box"
@@ -569,6 +731,7 @@ onBeforeUnmount(() => {
               class="target-preview-image"
               :src="leftSource"
               alt=""
+              draggable="false"
               @load="handleTargetLoad"
             >
           </div>
@@ -589,7 +752,17 @@ onBeforeUnmount(() => {
             {{ sourceNaturalSize.width }} x {{ sourceNaturalSize.height }}
           </span>
         </div>
-        <div class="image-well screenshot-well">
+        <div
+          class="image-well screenshot-well"
+          :class="{ 'is-panning': panningSide === 'right' }"
+          title="按住拖动图片位置"
+          @pointerdown="startPan('right', $event)"
+          @pointermove="movePan"
+          @pointerup="stopPan"
+          @pointercancel="stopPan"
+          @lostpointercapture="stopPan"
+          @dragstart.prevent
+        >
           <div
             v-if="rightSource"
             class="target-preview-box source-preview-box"
@@ -598,17 +771,19 @@ onBeforeUnmount(() => {
             <img
               ref="rightImage"
               class="source-preview-image source-fit-image"
-              :data-fit="sourceFit"
+              :data-fit="effectiveSourceFit"
               :src="rightSource"
               alt=""
+              draggable="false"
               @load="handleSourceLoad"
             >
             <img
               v-if="edgeSource"
               class="cutout-edge-image source-fit-image"
               :src="edgeSource"
-              :data-fit="sourceFit"
+              :data-fit="effectiveSourceFit"
               alt=""
+              draggable="false"
             >
             <div
               v-if="showCoverCrop"

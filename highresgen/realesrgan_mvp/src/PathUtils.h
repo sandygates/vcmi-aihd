@@ -10,9 +10,11 @@
 #pragma once
 
 #include <filesystem>
+#include <string>
 #include <string_view>
 
 namespace HighResMvp
 {
 std::filesystem::path pathFromUtf8(std::string_view value);
+std::string pathToUtf8(const std::filesystem::path & path);
 }

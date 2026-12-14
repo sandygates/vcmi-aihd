@@ -11,16 +11,53 @@
 #include "StdInc.h"
 
 #include "HighResGuiEditorServer.h"
-#include "../../../lib/logging/CLogger.h"
 
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonParseError>
-#include <QUrlQuery>
+#include <QSet>
 
 namespace
 {
+struct Route
+{
+	QByteArray method;
+	QString pattern;
+	QString action;
+	QString operation;
+};
+
+const QVector<Route> & routes()
+{
+	static const QVector<Route> value{
+		{"GET", "{mod}/bootstrap", "bootstrap", {}},
+		{"GET", "{mod}/generation/status", "generation-status", {}},
+		{"POST", "{mod}/generation/jobs", "generate", {}},
+		{"PUT", "{mod}/generation/selections", "select", {}},
+		{"PUT", "{mod}/generation/scales", "scales", {}},
+		{"GET", "{mod}/resources/{id}", "detail", {}},
+		{"GET", "{mod}/resource-previews/{mode}/{frame}/{id}", "preview", {}},
+		{"GET", "{mod}/animation-previews/{mode}/{id}", "preview-sequence", {}},
+		{"PUT", "{mod}/resource-tree", "tree", "save"},
+		{"POST", "{mod}/resource-tree/groups", "tree", "add-group"},
+		{"POST", "{mod}/resource-tree/folders", "tree", "add-folder"},
+		{"PUT", "{mod}/resource-tree/root", "tree", "rename-root"},
+		{"PUT", "{mod}/resource-tree/folders/name", "tree", "rename"},
+		{"DELETE", "{mod}/resource-tree/nodes", "tree", "delete"},
+		{"PUT", "{mod}/resource-tree/algorithms", "tree", "algorithm"},
+		{"PUT", "{mod}/resource-tree/marks", "tree", "mark"},
+		{"POST", "{mod}/resource-tree/node-moves", "tree", "move-node"},
+		{"POST", "{mod}/resource-tree/resource-moves", "tree", "move-resources"},
+		{"POST", "{mod}/generated-file-deletions", "resource-action", "delete-generated"},
+		{"GET", "{mod}/generated-file-deletions/status", "deletion-status", {}},
+		{"POST", "{mod}/generated-directory-opens", "resource-action", "open-directory"},
+		{"POST", "{mod}/mapping-editor-opens", "resource-action", "mapping"},
+		{"POST", "{mod}/cutout-editor-opens", "resource-action", "cutout"},
+	};
+	return value;
+}
+
 QByteArray contentTypeForPath(const QString & path)
 {
 	const QString suffix = QFileInfo(path).suffix().toLower();
@@ -29,6 +66,56 @@ QByteArray contentTypeForPath(const QString & path)
 	if(suffix == QStringLiteral("css"))
 		return "text/css; charset=utf-8";
 	return "text/html; charset=utf-8";
+}
+
+QStringList pathSegments(const QString & path)
+{
+	QString trimmed = path;
+	while(trimmed.endsWith(QLatin1Char('/')))
+		trimmed.chop(1);
+	return trimmed.isEmpty()
+		? QStringList()
+		: trimmed.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+}
+
+bool matchRoute(
+	const QString & pattern,
+	const QStringList & segments,
+	QHash<QString, QString> & params
+)
+{
+	const QStringList expected = pattern.split(QLatin1Char('/'));
+	if(expected.size() != segments.size())
+		return false;
+	for(qsizetype index = 0; index < expected.size(); ++index)
+	{
+		const QString & part = expected.at(index);
+		if(
+			part.startsWith(QLatin1Char('{'))
+			&& part.endsWith(QLatin1Char('}'))
+		)
+		{
+			params.insert(part.mid(1, part.size() - 2), segments.at(index));
+		}
+		else if(part != segments.at(index))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+void setJsonError(
+	HighResWebResponse & response,
+	int status,
+	const QString & error
+)
+{
+	setHighResWebJson(
+		response,
+		status,
+		{{"ok", false}, {"error", error}}
+	);
 }
 }
 
@@ -42,118 +129,163 @@ QVector<QString> HighResGuiEditorServer::mountPoints() const
 	return {QStringLiteral("main")};
 }
 
+bool HighResGuiEditorServer::canHandleRequestDirectly(
+	const QString & path,
+	const QByteArray & method
+) const
+{
+	return method == "GET" && !path.startsWith(QStringLiteral("api/"));
+}
+
 void HighResGuiEditorServer::handleRequest(
 	const QString &,
 	const QString & path,
-	const QString & query,
+	const QString &,
 	const QByteArray & method,
 	const QByteArray & body,
 	HighResWebResponse & response
 )
 {
-	if(method == "GET" && path.startsWith(QStringLiteral("api/")))
+	if(path.startsWith(QStringLiteral("api/")))
 	{
 		if(!handler)
 		{
-			logGlobal->warn("Main GUI HTTP API is unavailable for bootstrap");
-			setHighResWebJson(
-				response,
-				503,
-				{{"ok", false}, {"error", QStringLiteral("GUI service is unavailable.")}}
-			);
+			setJsonError(response, 503, QStringLiteral("GUI service is unavailable."));
 			return;
 		}
 
-		QJsonObject payload;
-		payload["mod"] = QUrlQuery(query).queryItemValue(QStringLiteral("mod"));
-		if(path == QStringLiteral("api/bootstrap"))
+		const QString apiPath = path.mid(QStringLiteral("api/").size());
+		const QStringList segments = pathSegments(apiPath);
+		const Route * matched = nullptr;
+		QHash<QString, QString> params;
+		QSet<QByteArray> allowedMethods;
+		for(const Route & candidate : routes())
 		{
-			logGlobal->debug(
-				"Main GUI HTTP API bootstrap: mod=%s",
-				payload.value("mod").toString().toStdString()
-			);
-			int status = 200;
-			QJsonObject result = handler(
-				QStringLiteral("bootstrap"),
-				payload,
-				status
-			);
-			setHighResWebJson(response, status, result);
+			QHash<QString, QString> candidateParams;
+			if(!matchRoute(candidate.pattern, segments, candidateParams))
+				continue;
+			allowedMethods.insert(candidate.method);
+			if(candidate.method == method)
+			{
+				matched = &candidate;
+				params = std::move(candidateParams);
+				break;
+			}
+		}
+		if(matched == nullptr)
+		{
+			if(!allowedMethods.isEmpty())
+			{
+				QStringList methods;
+				for(const QByteArray & allowed : allowedMethods)
+					methods.push_back(QString::fromLatin1(allowed));
+				methods.sort();
+				response.headers.insert(
+					"Allow",
+					methods.join(QStringLiteral(", ")).toLatin1()
+				);
+				setJsonError(
+					response,
+					405,
+					QStringLiteral("Method is not allowed for this API route.")
+				);
+			}
+			else
+			{
+				setJsonError(response, 404, QStringLiteral("API route was not found."));
+			}
 			return;
 		}
-	}
 
-	if(method == "POST" && path == QStringLiteral("api/request"))
-	{
-		if(!handler)
+		QJsonObject requestBody;
+		if(!body.trimmed().isEmpty())
 		{
-			logGlobal->warn("Main GUI HTTP API is unavailable for request");
-			setHighResWebJson(
-				response,
-				503,
-				{{"ok", false}, {"error", QStringLiteral("GUI service is unavailable.")}}
-			);
-			return;
+			QJsonParseError parseError;
+			const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
+			if(parseError.error != QJsonParseError::NoError || !document.isObject())
+			{
+				setJsonError(response, 400, QStringLiteral("Invalid JSON request body."));
+				return;
+			}
+			requestBody = document.object();
 		}
-		QJsonParseError parseError;
-		const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
-		if(parseError.error != QJsonParseError::NoError || !document.isObject())
+
+		QJsonObject payload = requestBody;
+		for(auto it = params.cbegin(); it != params.cend(); ++it)
 		{
-			logGlobal->warn(
-				"Main GUI HTTP API rejected invalid JSON at offset %lld: %s",
-				parseError.offset,
-				parseError.errorString().toStdString()
-			);
-			setHighResWebJson(
-				response,
-				400,
-				{{"ok", false}, {"error", QStringLiteral("Invalid GUI request.")}}
-			);
-			return;
+			if(it.key() == QStringLiteral("id"))
+			{
+				payload["id"] = it.value();
+			}
+			else if(it.key() == QStringLiteral("frame"))
+			{
+				bool frameOk = false;
+				const int frame = it.value().toInt(&frameOk);
+				if(!frameOk || frame < 0)
+				{
+					setJsonError(
+						response,
+						400,
+						QStringLiteral("Frame index must be a non-negative integer.")
+					);
+					return;
+				}
+				payload["frame"] = frame;
+			}
+			else
+			{
+				payload[it.key()] = it.value();
+			}
 		}
-		const QJsonObject request = document.object();
-		QJsonObject payload = request.value("payload").toObject();
-		payload["mod"] = request.value("mod").toString(
-			QUrlQuery(query).queryItemValue(QStringLiteral("mod"))
-		);
-		logGlobal->debug(
-			"Main GUI HTTP API request: action=%s mod=%s payload_fields=%d body=%d bytes",
-			request.value("action").toString().toStdString(),
-			payload.value("mod").toString().toStdString(),
-			payload.size(),
-			static_cast<int>(body.size())
-		);
+		payload["mod"] = params.value(QStringLiteral("mod"));
+		if(!matched->operation.isEmpty())
+		{
+			if(matched->action == QStringLiteral("resource-action"))
+				payload["command"] = matched->operation;
+			else
+				payload["operation"] = matched->operation;
+		}
+
 		int status = 200;
-		const QJsonObject result = handler(
-			request.value("action").toString(),
-			payload,
-			status
-		);
+		const QJsonObject result = handler(matched->action, payload, status);
 		setHighResWebJson(response, status, result);
 		return;
 	}
 
-	if(method != "GET" || path.startsWith(QStringLiteral("api/")))
+	if(method != "GET")
 	{
 		setHighResWebNotFound(response);
 		return;
 	}
 
-	const QString relative = path.isEmpty()
-		? QStringLiteral("index.html")
-		: path;
-	const QByteArray data = resourceData(relative);
-	if(data.isEmpty())
+	const QByteArray data = resourceData(path);
+	if(!data.isEmpty())
 	{
-		setHighResWebNotFound(response);
+		setHighResWebBytes(
+			response,
+			200,
+			data,
+			contentTypeForPath(path)
+			);
 		return;
 	}
-	setHighResWebBytes(
-		response,
-		200,
-		data,
-		contentTypeForPath(relative)
-	);
+
+	const QStringList segments = pathSegments(path);
+	if(path.isEmpty() || segments.size() == 1)
+	{
+		const QByteArray page = resourceData(QStringLiteral("index.html"));
+		if(!page.isEmpty())
+		{
+			setHighResWebBytes(
+				response,
+				200,
+				page,
+				"text/html; charset=utf-8"
+			);
+			return;
+		}
+	}
+	setHighResWebNotFound(response);
 }
 
 void HighResGuiEditorServer::setRequestHandler(RequestHandler value)

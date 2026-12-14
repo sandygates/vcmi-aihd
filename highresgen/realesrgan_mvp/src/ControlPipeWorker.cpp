@@ -206,7 +206,7 @@ public:
 		);
 		appendLog(
 			"  OUTPUT "
-			+ outputDirectory.generic_string()
+			+ HighResMvp::pathToUtf8(outputDirectory)
 		);
 		appendLog("  SETTINGS scales=" + scales);
 		appendLog(
@@ -217,7 +217,7 @@ public:
 				8u
 			))
 		);
-		appendLog("  CSV " + this->csvPath.generic_string());
+		appendLog("  CSV " + HighResMvp::pathToUtf8(this->csvPath));
 		appendCsvHeader();
 		startGpuMonitor();
 	}
@@ -266,7 +266,7 @@ public:
 			+ " failed=" + std::to_string(summary.failed)
 			+ " duration_ms=" + std::to_string(durationMs)
 			+ " output_bytes=" + std::to_string(outputBytes)
-			+ " csv=" + csvPath.generic_string()
+			+ " csv=" + HighResMvp::pathToUtf8(csvPath)
 		);
 	}
 
@@ -377,7 +377,7 @@ private:
 
 	static std::string relativeOutputPath(const std::filesystem::path & path)
 	{
-		const std::string value = path.generic_string();
+		const std::string value = HighResMvp::pathToUtf8(path);
 		const size_t marker = value.find("/category-");
 		if(marker == std::string::npos)
 			return value;
@@ -393,13 +393,13 @@ private:
 		if(path.empty())
 			return {};
 		if(base.empty() || !path.is_absolute())
-			return path.lexically_normal().generic_string();
+			return HighResMvp::pathToUtf8(path.lexically_normal());
 
 		std::error_code error;
 		std::filesystem::path relative =
 			std::filesystem::relative(path, base, error);
 		if(error || relative.empty())
-			return path.lexically_normal().generic_string();
+			return HighResMvp::pathToUtf8(path.lexically_normal());
 
 		const auto startsOutside = [](const std::filesystem::path & value)
 		{
@@ -418,7 +418,7 @@ private:
 			if(relative.empty())
 				break;
 		}
-		return relative.lexically_normal().generic_string();
+		return HighResMvp::pathToUtf8(relative.lexically_normal());
 	}
 
 	void appendLog(const std::string & message)

@@ -394,11 +394,15 @@ three scales and writes a single `CALIBRATION` log row. If the startup benchmark
 has not succeeded, the UI reports only the estimated output size and marks
 timing calibration as pending or failed.
 
-Each browser session creates a new `generation-<timestamp>.log` file under the
-VCMI user log directory. The matching CSV is created when the first data row is logged, so a session that
-produces no data does not leave a header-only file. No older session logs are
-read by the launcher or estimation code. The CSV is a single unified table for
-static images and DEF animations. Its `kind` column distinguishes `image`,
+The Qt GUI writes to `AIHD_HighResGenerator.log` in the VCMI user log directory.
+The generation core, worker stderr, and core pipeline output write to
+`AIHD_HighResGenerator_Core.log`. Each generation session writes its CSV to
+a separate `generation-<timestamp>.csv` file under the `highres-generation`
+subdirectory. The CSV is created when the first data row is logged, so a
+session that produces no data does not leave a header-only file. No older
+session logs are read by the launcher or estimation code. The CSV is a single
+unified table for static images and DEF animations. Its `kind`
+column distinguishes `image`,
 `animation_decode`, `animation_frame`, and `animation_layout`. Every row has a
 monotonic `no` and a
 millisecond-resolution `timestamp`; the session timestamp is already encoded
@@ -537,10 +541,14 @@ files are still readable and are converted to the recursive format on the next
 save. Resources found in mounted LOD archives but missing from every JSON node
 are appended to the top-level `未分类` node in their base or expansion group.
 
-Generation packs selected resources by the complete directory path. Each
-directory with files produces its own `content.zip` submod. The submod directory
-contains a sanitized path label and a short hash of the full directory path, so
-equal names at different positions do not share or overwrite a submod directory.
+Generation packs selected resources by the complete directory path. Files placed
+directly in the resource tree root are written to the generated mod's root
+`content.zip`. Each child directory with files produces its own `content.zip`
+submod, nested in the same way as regular VCMI mods. For example, the category
+path `本体 / 城镇 / 生物背景` produces
+`mods/本体/mods/城镇/mods/生物背景/content.zip`, with a `mod.json` at every
+intermediate mod level. Category names are kept as directory names; only
+characters invalid in Windows paths are replaced.
 
 File entries may contain an optional `reference` field. Source references use
 `path:line`; references found only in maps use `map: ` followed by map file
@@ -566,16 +574,38 @@ uppercase stems and uppercase `.PNG` or `.JSON` extensions. `mod.json` keeps
 its conventional lowercase name because VCMI requires it.
 
 Adventure-map creature animations reuse the corresponding battle animation as
-their high-resolution source. The generator resolves monster object type `54`
-in `DATA/Objects.txt` to a creature ID, then resolves that ID through the
-creature configuration and its `graphics.animation` path. The repeated map
-frame is treated as the idle pose and remains on the original atlas. Reviewed
-frame mappings are stored in `config/highres-adventure-frame-mappings.json`.
-The generator applies these explicit mappings and directions first, including
-null entries that intentionally leave a map frame unmapped. Resources without
-a reviewed entry keep the automatic behavior: repeated map frames share one
-mapping, and the remaining unique action frames are aligned cyclically to the
-best of battle groups `0`, `1` or `2` (`MOVING`, `MOUSEON` or `HOLDING`).
+their high-resolution source. The reviewed battle-to-map frame mappings are
+stored as a regular configured mapping in
+`config/aihd/data/ADVENTURE_FRAME_MAPPINGS/MAPPING.JSON`. Each target frame is
+one `mapping` entry using physical archive references such as
+`DATA/H3SPRITE.LOD|AVWPIKE.DEF:0:0`. The shared `process` block sets
+`"trim": 16` and `"fit": "ASPECT_FIT"`; mirrored entries add
+`"flipX": true`.
+
+Configured mapping `process` also accepts an optional integer `crop` rectangle:
+
+```json
+{
+  "process": {
+    "fit": "ASPECT_FIT",
+    "flipX": true,
+    "crop": { "x": 8, "y": 6, "width": 52, "height": 58 }
+  }
+}
+```
+
+The fixed order is `crop` or `trim`, the configured fit/cutout/mask pipeline
+(or explicit `operations`), then `flipX`. An explicit `crop` overrides an
+inherited `trim`. `HighResMappingModel` no longer loads
+`config/highres-adventure-frame-mappings.json`; that legacy file remains only
+for the direct-animation catalog fallback.
+
+The generator resolves monster object type `54` in `DATA/Objects.txt` to a
+creature ID, then resolves that ID through the creature configuration and its
+`graphics.animation` path. Resources without a configured mapping keep the
+automatic behavior: repeated map frames share one mapping, and the remaining
+unique action frames are aligned cyclically to the best of battle groups `0`,
+`1` or `2` (`MOVING`, `MOUSEON` or `HOLDING`).
 `MOVING` has the lowest selection penalty, and the other groups are used only
 when their positioned silhouette and colors match better. All built-in
 adventure monster animations have an explicit direction entry in

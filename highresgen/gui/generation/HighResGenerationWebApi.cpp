@@ -240,42 +240,59 @@ QJsonObject HighResModDialog::guiResourceDetail(
 	}
 
 	const QString id = resourceWebId(*resource);
-	HighResModGenerator::ResourceInfo info;
+	const QString key = resourceCacheKey(*resource);
+	HighResModGenerator::ResourceInfo info =
+		resourceModel->resourceInfoCache.value(key);
 	if(guiPreviewResourceId != id)
 	{
 		guiPreviewResourceId = id;
 		guiPreviewFrames.clear();
+		guiPreviewFrameReferences.clear();
+		guiPreviewSourceData.clear();
 		guiPreviewGeneratedPaths.clear();
 		guiPreviewGeneratedFactor = 1;
-		if(
-			!HighResModGenerator::loadResourcePreview(
-				*resource,
-				guiPreviewFrames,
-				info
-			)
-		)
+		QImage firstFrame;
+		HighResModGenerator::ResourceInfo snapshotInfo;
+		if(HighResModGenerator::loadResourcePreviewSnapshot(
+			   *resource,
+			   guiPreviewSourceData,
+			   snapshotInfo,
+			   guiPreviewFrameReferences,
+			   firstFrame
+		   ))
 		{
-			guiPreviewFrames.clear();
+			info = snapshotInfo;
+			const int frameCount = std::max<int>(
+				1,
+				info.animation
+					? static_cast<int>(guiPreviewFrameReferences.size())
+					: 1
+			);
+			info.frameCount = frameCount;
+			guiPreviewFrames.resize(frameCount);
+			guiPreviewFrames[0] = std::move(firstFrame);
+		}
+		else
+		{
+			HighResModGenerator::ResourceInfo inspected;
+			if(HighResModGenerator::inspectResource(*resource, inspected))
+				info = inspected;
+			info.frameCount = std::max(1, info.frameCount);
+			guiPreviewFrames.resize(info.frameCount);
 		}
 	}
-	else
+	else if(
+		guiPreviewFrames.isEmpty()
+		|| guiPreviewSourceData.isEmpty()
+	)
 	{
-		info = resourceModel->resourceInfoCache.value(
-			resourceCacheKey(*resource)
-		);
-		if(
-			!info.dimensions.isValid()
-			&& !HighResModGenerator::loadResourcePreview(
-				*resource,
-				guiPreviewFrames,
-				info
-			)
-		)
-		{
-			guiPreviewFrames.clear();
-		}
+		HighResModGenerator::ResourceInfo inspected;
+		if(HighResModGenerator::inspectResource(*resource, inspected))
+			info = inspected;
+		info.frameCount = std::max(1, info.frameCount);
+		guiPreviewFrames.resize(info.frameCount);
 	}
-	resourceModel->resourceInfoCache.insert(resourceCacheKey(*resource), info);
+	resourceModel->resourceInfoCache.insert(key, info);
 
 	const quint8 generatedMask = generatedScaleMaskForResource(*resource);
 	std::vector<int> generatedScales;
@@ -297,7 +314,11 @@ QJsonObject HighResModDialog::guiResourceDetail(
 			resourceModel->algorithmForResource(*resource)
 		)
 	);
-	guiPreviewGeneratedPaths = generatedPreviewPaths(*resource, generated);
+	guiPreviewGeneratedPaths = generatedPreviewPaths(
+		*resource,
+		generated,
+		&guiPreviewFrameReferences
+	);
 	for(const QString & path : guiPreviewGeneratedPaths)
 	{
 		if(path.isEmpty())
@@ -321,7 +342,6 @@ QJsonObject HighResModDialog::guiResourceDetail(
 		break;
 	}
 
-	const QString key = resourceCacheKey(*resource);
 	QString sourceEntry;
 	const QString sourcePath = sourcePathForResource(
 		resourceModel->resourceSources,
@@ -331,7 +351,9 @@ QJsonObject HighResModDialog::guiResourceDetail(
 	);
 	const int frameCount = std::max<int>(
 		1,
-		static_cast<int>(guiPreviewFrames.size())
+		info.frameCount > 0
+			? info.frameCount
+			: static_cast<int>(guiPreviewFrames.size())
 	);
 	QImage firstFrame;
 	for(const QImage & frame : guiPreviewFrames)
@@ -416,10 +438,159 @@ QJsonObject HighResModDialog::guiPreviewRequest(
 		mode = QStringLiteral("original");
 	}
 
+	return guiPreviewFramePayload(
+		*resource,
+		mode,
+		payload.value("frame").toInt(0),
+		status
+	);
+}
+
+QJsonObject HighResModDialog::guiPreviewSequenceRequest(
+	const QJsonObject & payload,
+	int & status
+)
+{
+	const auto resource = guiResourceById(payload.value("id").toString());
+	if(!resource)
+	{
+		status = 404;
+		return {
+			{"ok", false},
+			{"error", tr("Resource was not found.")},
+		};
+	}
+
+	QString mode = payload.value("mode").toString(
+		QStringLiteral("original")
+	);
+	if(
+		mode != QStringLiteral("original")
+		&& mode != QStringLiteral("scaled")
+		&& mode != QStringLiteral("ai")
+		&& mode != QStringLiteral("split")
+		&& mode != QStringLiteral("side-by-side")
+	)
+	{
+		mode = QStringLiteral("original");
+	}
+
+	int firstStatus = 200;
+	const QJsonObject first = guiPreviewRequest(
+		{
+			{"id", resourceWebId(*resource)},
+			{"mode", mode},
+			{"frame", 0},
+		},
+		firstStatus
+	);
+	if(firstStatus != 200)
+		return first;
+
+	const int frameCount = std::max(1, first.value("frameCount").toInt(1));
+	QJsonArray frames;
+	const auto appendFrame = [&frames](const QJsonObject & rendered)
+	{
+		QJsonObject frame{
+			{"width", rendered.value("width")},
+			{"height", rendered.value("height")},
+			{"image", rendered.value("image")},
+		};
+		if(rendered.contains("left"))
+			frame["left"] = rendered.value("left");
+		if(rendered.contains("right"))
+			frame["right"] = rendered.value("right");
+		frames.append(frame);
+	};
+	appendFrame(first);
+	for(int frameIndex = 1; frameIndex < frameCount; ++frameIndex)
+	{
+		int frameStatus = 200;
+		const QJsonObject rendered = guiPreviewFramePayload(
+			*resource,
+			mode,
+			frameIndex,
+			frameStatus
+		);
+		if(frameStatus != 200)
+		{
+			status = frameStatus;
+			return rendered;
+		}
+		appendFrame(rendered);
+	}
+
+	status = 200;
+	return {
+		{"ok", true},
+		{"id", resourceWebId(*resource)},
+		{"mode", mode},
+		{"frameCount", frameCount},
+		{"width", first.value("width")},
+		{"height", first.value("height")},
+		{"generatedFactor", first.value("generatedFactor")},
+		{"generatedAvailable", first.value("generatedAvailable")},
+		{"frames", frames},
+	};
+}
+
+QJsonObject HighResModDialog::guiPreviewFramePayload(
+	const ResourcePath & resource,
+	const QString & mode,
+	int requestedFrame,
+	int & status
+)
+{
 	const int frameCount = static_cast<int>(guiPreviewFrames.size());
-	const int requestedFrame = payload.value("frame").toInt(0);
+	if(frameCount <= 0)
+	{
+		status = 422;
+		return {
+			{"ok", false},
+			{"error", tr("Preview is unavailable.")},
+		};
+	}
 	const int frameIndex = ((requestedFrame % frameCount) + frameCount) % frameCount;
 	QImage original = guiPreviewFrames.at(frameIndex);
+	if(
+		original.isNull()
+		&& resource.getType() == EResType::ANIMATION
+		&& frameIndex < static_cast<int>(guiPreviewFrameReferences.size())
+		&& !guiPreviewSourceData.isEmpty()
+	)
+	{
+		const auto & reference = guiPreviewFrameReferences.at(frameIndex);
+		QImage loadedFrame;
+		if(HighResModGenerator::decodeResourceFrame(
+			   guiPreviewSourceData,
+			   reference,
+			   loadedFrame
+		   ))
+		{
+			QImage firstFrame;
+			for(const QImage & candidate : guiPreviewFrames)
+			{
+				if(!candidate.isNull())
+				{
+					firstFrame = candidate;
+					break;
+				}
+			}
+			if(
+				!firstFrame.isNull()
+				&& firstFrame.size() != loadedFrame.size()
+			)
+			{
+				loadedFrame = loadedFrame.scaled(
+					firstFrame.size(),
+					Qt::IgnoreAspectRatio,
+					Qt::SmoothTransformation
+				);
+			}
+			guiPreviewFrames[frameIndex] = loadedFrame;
+			original = std::move(loadedFrame);
+		}
+	}
 	if(original.isNull())
 	{
 		const auto found = std::find_if(
@@ -433,11 +604,23 @@ QJsonObject HighResModDialog::guiPreviewRequest(
 		if(found != guiPreviewFrames.cend())
 			original = *found;
 	}
+	if(original.isNull())
+	{
+		status = 422;
+		return {
+			{"ok", false},
+			{"error", tr("Preview is unavailable.")},
+		};
+	}
 
 	QImage ai;
-	if(!guiPreviewGeneratedPaths.isEmpty())
+	const bool usesGeneratedImage =
+		mode == QStringLiteral("ai")
+		|| mode == QStringLiteral("split")
+		|| mode == QStringLiteral("side-by-side");
+	if(usesGeneratedImage && !guiPreviewGeneratedPaths.isEmpty())
 	{
-		const int generatedIndex = ((requestedFrame % guiPreviewGeneratedPaths.size())
+		const int generatedIndex = ((frameIndex % guiPreviewGeneratedPaths.size())
 			+ guiPreviewGeneratedPaths.size()) % guiPreviewGeneratedPaths.size();
 		const QString path = guiPreviewGeneratedPaths.at(generatedIndex);
 		if(!path.isEmpty())
@@ -445,7 +628,18 @@ QJsonObject HighResModDialog::guiPreviewRequest(
 	}
 
 	const int scaleFactor = std::max(2, guiPreviewGeneratedFactor);
-	QImage scaled = scaleWithXbrz(original, scaleFactor);
+	QImage scaled;
+	if(
+		mode == QStringLiteral("scaled")
+		|| (
+			(mode == QStringLiteral("split")
+				|| mode == QStringLiteral("side-by-side"))
+			&& !ai.isNull()
+		)
+	)
+	{
+		scaled = scaleWithXbrz(original, scaleFactor);
+	}
 	QImage result = original;
 	QImage splitLeft;
 	QImage splitRight;
@@ -497,14 +691,14 @@ QJsonObject HighResModDialog::guiPreviewRequest(
 	status = 200;
 	QJsonObject response{
 		{"ok", true},
-		{"id", resourceWebId(*resource)},
+		{"id", resourceWebId(resource)},
 		{"mode", mode},
 		{"frame", frameIndex},
 		{"frameCount", frameCount},
 		{"width", result.width()},
 		{"height", result.height()},
 		{"generatedFactor", guiPreviewGeneratedFactor},
-		{"generatedAvailable", !ai.isNull()},
+		{"generatedAvailable", !guiPreviewGeneratedPaths.isEmpty()},
 		{"image", imageDataUrl(result)},
 	};
 	if(!splitLeft.isNull() && !splitRight.isNull())
@@ -1068,16 +1262,38 @@ QJsonObject HighResModDialog::guiResourceActionRequest(
 	const auto current = guiResourceById(currentId);
 	if(command == QStringLiteral("delete-generated"))
 	{
-		if(!current)
+		std::vector<ResourcePath> resources;
+		if(payload.contains(QStringLiteral("ids")))
+			resources = guiResourcesByIds(payload.value("ids").toArray());
+		else if(current)
+			resources.push_back(*current);
+		if(resources.empty())
 		{
 			status = 404;
 			return {{"ok", false}, {"error", tr("Resource was not found.")}};
 		}
-		const ResourcePath resource = *current;
+		resources.erase(
+			std::remove_if(
+				resources.begin(),
+				resources.end(),
+				[this](const ResourcePath & resource)
+				{
+					return generatedScaleMaskForResource(resource) == 0;
+				}
+			),
+			resources.end()
+		);
+		if(resources.empty())
+		{
+			status = 409;
+			return {
+				{"ok", false},
+				{"error", tr("The generated files cannot be deleted right now.")},
+			};
+		}
 		if(
 			selectionLocked
 			|| deletionRunning
-			|| generatedScaleMaskForResource(resource) == 0
 		)
 		{
 			status = 409;
@@ -1086,7 +1302,8 @@ QJsonObject HighResModDialog::guiResourceActionRequest(
 				{"error", tr("The generated files cannot be deleted right now.")},
 			};
 		}
-		deleteResources({resource}, false);
+		const int count = static_cast<int>(resources.size());
+		deleteResources(resources, false);
 		if(!deletionRunning)
 		{
 			status = 409;
@@ -1096,7 +1313,7 @@ QJsonObject HighResModDialog::guiResourceActionRequest(
 			};
 		}
 		status = 200;
-		return {{"ok", true}, {"started", true}};
+		return {{"ok", true}, {"started", true}, {"count", count}};
 	}
 	if(command == QStringLiteral("open-directory"))
 	{

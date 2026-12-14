@@ -2,6 +2,42 @@ const STORAGE_KEY = "avw-frame-reviewer-v1";
 const BACKUP_STORAGE_KEY = `${STORAGE_KEY}-backup`;
 const CONFLICT_STORAGE_KEY = `${STORAGE_KEY}-conflict`;
 const API_BASE = window.location.pathname.replace(/\/$/, "");
+const DEF_PAIRING_API = "/mapping/def-pairing";
+const LAUNCH_PARAMS = new URLSearchParams(window.location.search);
+const REQUESTED_MAPPING = LAUNCH_PARAMS.get("mapping") || "";
+const REQUESTED_MOD = LAUNCH_PARAMS.get("mod") || "data";
+const REQUESTED_LEFT_ID = Number.parseInt(
+  LAUNCH_PARAMS.get("leftId") || "",
+  10,
+);
+const REQUESTED_RIGHT_ID = Number.parseInt(
+  LAUNCH_PARAMS.get("rightId") || "",
+  10,
+);
+const CANDIDATE_GROUP_NAMES = [
+  "MOVING",
+  "MOUSEON",
+  "HOLDING",
+  "HITTED",
+  "DEFENCE",
+  "DEATH",
+  "DEATH_RANGED",
+  "TURN_L",
+  "TURN_R",
+  "UNUSED_9",
+  "UNUSED_10",
+  "ATTACK_UP",
+  "ATTACK_FRONT",
+  "ATTACK_DOWN",
+  "SHOOT_UP",
+  "SHOOT_FRONT",
+  "SHOOT_DOWN",
+  "SPECIAL_UP",
+  "SPECIAL_FRONT",
+  "SPECIAL_DOWN",
+  "MOVE_START",
+  "MOVE_END",
+];
 const MAPPING_RULE = {
   version: 1,
   description: "扫描结果可由用户拖拽调整，并保存到工程配置。",
@@ -51,6 +87,7 @@ let fileDirty = false;
 let imageLoadInFlight = false;
 let pointerDragCandidate = null;
 let suppressCandidateClick = false;
+let genericContext = null;
 
 const ANIMATION_INTERVAL_MS = 160;
 
@@ -174,6 +211,9 @@ function markStateChanged() {
 }
 
 function buildExportPayload() {
+  if (genericContext) {
+    return buildGenericPairsPayload();
+  }
   return {
     count: data.creatures.length,
     revision: stateRevision,
@@ -204,7 +244,10 @@ async function flushFileSave() {
     const payload = pendingAutosavePayload;
     pendingAutosavePayload = null;
     try {
-      const response = await fetch(`${API_BASE}/api/mappings`, {
+      const saveUrl = genericContext
+        ? `${DEF_PAIRING_API}/api/pairs?mod=${encodeURIComponent(genericContext.mod)}`
+        : `${API_BASE}/api/mappings`;
+      const response = await fetch(saveUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -222,6 +265,18 @@ async function flushFileSave() {
       if (autosaveRetryTimer !== null) {
         window.clearTimeout(autosaveRetryTimer);
         autosaveRetryTimer = null;
+      }
+      if (genericContext) {
+        if (!pendingAutosavePayload) {
+          fileDirty = false;
+        }
+        genericContext.savedAt = result.savedAt || new Date().toISOString();
+        updateSaveStatus(
+          genericContext.savedAt,
+          null,
+          result.path || genericContext.filePath,
+        );
+        continue;
       }
       if (Number(result.revision) > stateRevision) {
         stateRevision = Number(result.revision);
@@ -265,12 +320,23 @@ function flushOnPageHide() {
       [JSON.stringify(buildExportPayload())],
       { type: "application/json" },
     );
-    navigator.sendBeacon(`${API_BASE}/api/mappings`, payload);
+    const saveUrl = genericContext
+      ? `${DEF_PAIRING_API}/api/pairs?mod=${encodeURIComponent(genericContext.mod)}`
+      : `${API_BASE}/api/mappings`;
+    navigator.sendBeacon(saveUrl, payload);
   }
 }
 
 function persistState() {
   const savedAt = new Date().toISOString();
+  if (genericContext) {
+    genericContext.savedAt = savedAt;
+    updateSaveStatus(savedAt, null, genericContext.filePath);
+    if (fileStateLoaded && fileDirty) {
+      queueFileSave();
+    }
+    return;
+  }
 
   try {
     mirrorStateToLocal(savedAt);
@@ -305,12 +371,271 @@ function creatureOverrides(creature) {
   return savedState.overrides[creature.id] || {};
 }
 
+function mapFrameKey(mapFrame) {
+  return String(mapFrame.key ?? mapFrame.mapFrame);
+}
+
 function effectiveMapping(creature, mapFrame) {
   const overrides = creatureOverrides(creature);
-  if (Object.prototype.hasOwnProperty.call(overrides, mapFrame.mapFrame)) {
-    return overrides[mapFrame.mapFrame];
+  const key = mapFrameKey(mapFrame);
+  if (Object.prototype.hasOwnProperty.call(overrides, key)) {
+    return overrides[key];
   }
   return mapFrame.current;
+}
+
+function genericFrameReference(item, frameIndex) {
+  const reference = item?.frames?.[frameIndex];
+  return {
+    group: Number(reference?.group ?? 0),
+    frame: Number(reference?.frame ?? frameIndex),
+  };
+}
+
+function genericImageUrl(item, frameIndex) {
+  const reference = genericFrameReference(item, frameIndex);
+  const resource = `${item.resourcePath}*${reference.group}_${reference.frame}`;
+  return `/api/images/${encodeURIComponent(genericContext.mod)}/${encodeURIComponent(resource)}?variant=original`;
+}
+
+function buildGenericCreature(context) {
+  const { leftItem, rightItem, animation, pairs } = context;
+  const leftFrames = Array.isArray(leftItem.frames) && leftItem.frames.length
+    ? leftItem.frames
+    : [{ group: 0, frame: 0 }];
+  const rightFrames = Array.isArray(rightItem.frames) && rightItem.frames.length
+    ? rightItem.frames
+    : [{ group: 0, frame: 0 }];
+  const leftHashes = Array.isArray(leftItem.frameHashes)
+    ? leftItem.frameHashes
+    : [];
+  const rightHashes = Array.isArray(rightItem.frameHashes)
+    ? rightItem.frameHashes
+    : [];
+  const relatedPairs = pairs.filter((pair) => {
+    return Number(pair.leftId) === Number(leftItem.id)
+      && Number(pair.rightId) === Number(rightItem.id);
+  });
+
+  const mapFrames = [];
+  const targetByHash = new Map();
+  for (let index = 0; index < leftFrames.length; ++index) {
+    const reference = genericFrameReference(leftItem, index);
+    const hash = leftHashes[index] || `index:${index}`;
+    let mapFrame = targetByHash.get(hash);
+    if (!mapFrame) {
+      mapFrame = {
+        key: `${reference.group}:${reference.frame}`,
+        mapFrame: reference.frame,
+        mapGroup: reference.group,
+        mapFrames: [],
+        entries: [],
+        hash,
+        mapAsset: genericImageUrl(leftItem, index),
+        width: Math.max(1, Number(leftItem.width) || 1),
+        height: Math.max(1, Number(leftItem.height) || 1),
+        isIdle: false,
+        current: null,
+      };
+      targetByHash.set(hash, mapFrame);
+      mapFrames.push(mapFrame);
+    }
+    mapFrame.mapFrames.push(reference.frame);
+    mapFrame.entries.push({
+      group: reference.group,
+      frame: reference.frame,
+      frameIndex: index,
+    });
+  }
+  if (mapFrames.length) {
+    const idle = mapFrames.reduce((best, candidate) => {
+      return candidate.mapFrames.length > best.mapFrames.length ? candidate : best;
+    }, mapFrames[0]);
+    idle.isIdle = true;
+  }
+  for (const pair of relatedPairs) {
+    const targetIndex = Number(pair.leftFrameIndex);
+    const sourceIndex = Number(pair.rightFrameIndex);
+    if (
+      targetIndex < 0
+      || targetIndex >= leftFrames.length
+      || sourceIndex < 0
+      || sourceIndex >= rightFrames.length
+    ) {
+      continue;
+    }
+    const hash = leftHashes[targetIndex] || `index:${targetIndex}`;
+    const mapFrame = targetByHash.get(hash);
+    if (mapFrame && mapFrame.current === null) {
+      mapFrame.current = genericFrameReference(rightItem, sourceIndex);
+    }
+  }
+
+  const occurrencesByHash = new Map();
+  for (let index = 0; index < rightFrames.length; ++index) {
+    const reference = genericFrameReference(rightItem, index);
+    const hash = rightHashes[index] || `index:${index}`;
+    if (!occurrencesByHash.has(hash)) {
+      occurrencesByHash.set(hash, []);
+    }
+    occurrencesByHash.get(hash).push({
+      index,
+      group: reference.group,
+      frame: reference.frame,
+    });
+  }
+  const framesByGroup = new Map();
+  for (let index = 0; index < rightFrames.length; ++index) {
+    const reference = genericFrameReference(rightItem, index);
+    const hash = rightHashes[index] || `index:${index}`;
+    const duplicates = (occurrencesByHash.get(hash) || [])
+      .filter((occurrence) => occurrence.index !== index)
+      .map((occurrence) => ({
+        group: occurrence.group,
+        frame: occurrence.frame,
+      }));
+    if (!framesByGroup.has(reference.group)) {
+      framesByGroup.set(reference.group, []);
+    }
+    framesByGroup.get(reference.group).push({
+      frame: reference.frame,
+      width: Math.max(1, Number(rightItem.width) || 1),
+      height: Math.max(1, Number(rightItem.height) || 1),
+      asset: genericImageUrl(rightItem, index),
+      duplicates,
+    });
+  }
+  const candidateGroups = [...framesByGroup.entries()]
+    .sort(([leftGroup], [rightGroup]) => leftGroup - rightGroup)
+    .map(([group, frames]) => ({
+      group,
+      name: CANDIDATE_GROUP_NAMES[group] || String(group),
+      frames,
+    }));
+
+  const horizontalFlip = Boolean(animation.process?.flipX)
+    || relatedPairs.some((pair) => Boolean(pair.process?.flipX));
+  const mapAnimation = leftItem.name.replace(/\.DEF$/i, "");
+  const combatAnimation = rightItem.name.replace(/\.DEF$/i, "");
+  return {
+    id: leftItem.id,
+    name: mapAnimation,
+    mapAnimation,
+    combatAnimation,
+    combatGroup: candidateGroups[0]?.group ?? 0,
+    status: "ok",
+    score: Number(animation.score ?? 1),
+    directionConfidence: 1,
+    horizontalFlip,
+    flags: [],
+    configOnly: false,
+    mapFrames,
+    candidateGroups,
+  };
+}
+
+function buildGenericPairsPayload() {
+  const context = genericContext;
+  if (!context) {
+    return { pairs: [] };
+  }
+  const leftById = new Map(
+    context.leftItems.map((item) => [Number(item.id), item]),
+  );
+  const rightById = new Map(
+    context.rightItems.map((item) => [Number(item.id), item]),
+  );
+  const payload = [];
+  const appendPair = ({
+    left,
+    leftFrameIndex,
+    right,
+    rightFrameIndex,
+    score,
+    cutoutMode,
+    process,
+  }) => {
+    if (!left || !right || leftFrameIndex < 0 || rightFrameIndex < 0) {
+      return;
+    }
+    const leftReference = genericFrameReference(left, leftFrameIndex);
+    const rightReference = genericFrameReference(right, rightFrameIndex);
+    payload.push({
+      left: left.name,
+      leftFrameIndex,
+      leftGroup: leftReference.group,
+      leftFrame: leftReference.frame,
+      right: right.name,
+      rightFrameIndex,
+      rightGroup: rightReference.group,
+      rightFrame: rightReference.frame,
+      score: Number(score || 0),
+      locked: false,
+      cutoutMode: cutoutMode || "none",
+      process: process || {},
+    });
+  };
+
+  const activeLeftId = Number(context.leftItem.id);
+  for (const pair of context.data.pairs || []) {
+    if (Number(pair.leftId) === activeLeftId) {
+      continue;
+    }
+    appendPair({
+      left: leftById.get(Number(pair.leftId)),
+      leftFrameIndex: Number(pair.leftFrameIndex),
+      right: rightById.get(Number(pair.rightId)),
+      rightFrameIndex: Number(pair.rightFrameIndex),
+      score: pair.score,
+      cutoutMode: pair.cutoutMode,
+      process: pair.process,
+    });
+  }
+
+  const creature = currentCreature();
+  if (!creature) {
+    return { pairs: payload };
+  }
+  const existingByFrame = new Map(
+    (context.data.pairs || [])
+      .filter((pair) => {
+        return Number(pair.leftId) === activeLeftId
+          && Number(pair.rightId) === Number(context.rightItem.id);
+      })
+      .map((pair) => [Number(pair.leftFrameIndex), pair]),
+  );
+  for (const mapFrame of creature.mapFrames) {
+    const mapping = effectiveMapping(creature, mapFrame);
+    if (!mapping) {
+      continue;
+    }
+    for (const entry of mapFrame.entries || []) {
+      const rightFrameIndex = (context.rightItem.frames || []).findIndex(
+        (reference) => {
+          return Number(reference.group ?? 0) === Number(mapping.group)
+            && Number(reference.frame ?? 0) === Number(mapping.frame);
+        },
+      );
+      if (rightFrameIndex < 0) {
+        continue;
+      }
+      const existing = existingByFrame.get(Number(entry.frameIndex));
+      const process = { ...(existing?.process || {}) };
+      if (creature.horizontalFlip) {
+        process.flipX = true;
+      }
+      appendPair({
+        left: context.leftItem,
+        leftFrameIndex: Number(entry.frameIndex),
+        right: context.rightItem,
+        rightFrameIndex,
+        score: existing?.score ?? context.animation.score,
+        cutoutMode: existing?.cutoutMode || "none",
+        process,
+      });
+    }
+  }
+  return { pairs: payload };
 }
 
 function candidateLookup(creature) {
@@ -531,7 +856,10 @@ function renderMapping(creature) {
 
   for (const mapFrame of creature.mapFrames) {
     const mapping = effectiveMapping(creature, mapFrame);
-    const changed = Object.prototype.hasOwnProperty.call(overrides, mapFrame.mapFrame);
+    const changed = Object.prototype.hasOwnProperty.call(
+      overrides,
+      mapFrameKey(mapFrame),
+    );
     const column = document.createElement("article");
     column.className = "mapping-column";
 
@@ -559,7 +887,7 @@ function renderMapping(creature) {
     const slot = document.createElement("button");
     slot.type = "button";
     slot.className = `drop-slot${changed ? " is-modified" : ""}${mapping ? "" : " is-empty"}`;
-    slot.dataset.mapFrame = String(mapFrame.mapFrame);
+    slot.dataset.mapFrame = mapFrameKey(mapFrame);
     slot.setAttribute("aria-label", mapping
       ? `地图帧 ${mapFrame.mapFrame}，当前战斗帧组 ${mapping.group} 帧 ${mapping.frame}`
       : `地图帧 ${mapFrame.mapFrame}，未映射`);
@@ -898,7 +1226,7 @@ function applyCandidateGroupToMappings(creature, group) {
   for(let index = 0; index < frameCount; ++index) {
     const mapFrame = creature.mapFrames[mapStart + index];
     const frame = group.frames[index];
-    mappings[mapFrame.mapFrame] = {
+    mappings[mapFrameKey(mapFrame)] = {
       group: group.group,
       frame: frame.frame,
     };
@@ -1169,7 +1497,7 @@ function finishPointerDrag(event, cancelled = false) {
 
   const creature = currentCreature();
   const mapFrame = creature.mapFrames.find(
-    (frame) => String(frame.mapFrame) === target.dataset.mapFrame,
+    (frame) => mapFrameKey(frame) === target.dataset.mapFrame,
   );
   if (mapFrame) {
     applyMapping(creature, mapFrame, drag.candidate);
@@ -1205,7 +1533,7 @@ document.addEventListener("pointercancel", (event) => finishPointerDrag(event, t
 function applyMapping(creature, mapFrame, candidate) {
   const overrides = creatureOverrides(creature);
   markStateChanged();
-  overrides[mapFrame.mapFrame] = {
+  overrides[mapFrameKey(mapFrame)] = {
     group: candidate.group,
     frame: candidate.frame,
   };
@@ -1251,11 +1579,11 @@ function applyPatternToAll() {
         : { group: 1, frame: position };
       const sourceGroup = source.group === 2 ? group2 : group1;
       if (!sourceGroup || source.frame >= sourceGroup.frames.length) {
-        mappings[mapFrame.mapFrame] = null;
+        mappings[mapFrameKey(mapFrame)] = null;
         unmappedFrames++;
         continue;
       }
-      mappings[mapFrame.mapFrame] = source;
+      mappings[mapFrameKey(mapFrame)] = source;
       appliedFrames++;
     }
 
@@ -1348,6 +1676,8 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("storage", (event) => {
   if (
+    genericContext
+    ||
     !data
     || (event.key !== STORAGE_KEY && event.key !== BACKUP_STORAGE_KEY)
   ) {
@@ -1373,7 +1703,92 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+async function loadGenericReviewer() {
+  const selectUrl = `${DEF_PAIRING_API}/api/select-mapping?mod=${encodeURIComponent(REQUESTED_MOD)}`;
+  const response = await fetch(selectUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: REQUESTED_MAPPING }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload.ok === false) {
+    throw new Error(payload.error || `HTTP ${response.status}`);
+  }
+  const selection = payload.data || {};
+  const leftItems = selection.leftItems || [];
+  const rightItems = selection.rightItems || [];
+  const leftById = new Map(leftItems.map((item) => [Number(item.id), item]));
+  const rightById = new Map(rightItems.map((item) => [Number(item.id), item]));
+  const animations = selection.animations || [];
+  let animation = animations.find((entry) => {
+    return Number(entry.leftId) === REQUESTED_LEFT_ID
+      && (
+        !Number.isFinite(REQUESTED_RIGHT_ID)
+        || Number(entry.rightId) === REQUESTED_RIGHT_ID
+      );
+  });
+  if (!animation && Number.isFinite(REQUESTED_LEFT_ID)) {
+    animation = animations.find((entry) => {
+      return Number(entry.leftId) === REQUESTED_LEFT_ID;
+    });
+  }
+  if (!animation && animations.length) {
+    animation = animations[0];
+  }
+  if (!animation) {
+    throw new Error("该动画没有完成了初步 DEF 配对的映射。");
+  }
+  const leftItem = leftById.get(Number(animation.leftId));
+  const rightItem = rightById.get(Number(animation.rightId));
+  if (!leftItem || !rightItem) {
+    throw new Error("找不到 1:1 DEF 配对对应的动画文件。");
+  }
+
+  genericContext = {
+    mod: REQUESTED_MOD,
+    mapping: REQUESTED_MAPPING,
+    data: selection,
+    pairs: selection.pairs || [],
+    leftItems,
+    rightItems,
+    leftItem,
+    rightItem,
+    animation,
+    filePath: selection.pairingsPath || "",
+    savedAt: new Date().toISOString(),
+  };
+  const creature = buildGenericCreature(genericContext);
+  data = {
+    available: true,
+    configOnly: false,
+    count: 1,
+    creatures: [creature],
+  };
+  savedState = {
+    overrides: {},
+    selectedCreatureId: creature.id,
+  };
+  selectedCreatureId = creature.id;
+  stateRevision = Date.now();
+  fileStateLoaded = true;
+  fileDirty = false;
+  elements.scanButton.hidden = true;
+  updateSaveStatus(
+    genericContext.savedAt,
+    null,
+    genericContext.filePath,
+  );
+  renderCreatureOptions();
+  render();
+  if (window.lucide) {
+    window.lucide.createIcons({ attrs: { width: 16, height: 16 } });
+  }
+}
+
 async function loadReviewer() {
+  if (REQUESTED_MAPPING) {
+    return loadGenericReviewer();
+  }
   const [dataResponse, mappingResponse] = await Promise.all([
     fetch(`${API_BASE}/api/data`, { cache: "no-store" }),
     fetch(`${API_BASE}/api/mappings`, { cache: "no-store" }),

@@ -250,6 +250,30 @@ void HighResModDialog::updateCsvColumnWidths()
 }
 
 
+void HighResModDialog::updateHttpAccessColumnWidths()
+{
+	const QHash<QString, int> columnWidths{
+		{QStringLiteral("timestamp"), 210},
+		{QStringLiteral("client"), 110},
+		{QStringLiteral("protocol"), 90},
+		{QStringLiteral("method"), 80},
+		{QStringLiteral("target"), 520},
+		{QStringLiteral("status"), 80},
+		{QStringLiteral("bytes"), 100},
+		{QStringLiteral("duration_ms"), 100},
+	};
+	for(int column = 0; column < httpAccessTable->columnCount(); ++column)
+	{
+		const QTableWidgetItem * headerItem =
+			httpAccessTable->horizontalHeaderItem(column);
+		const int width = headerItem
+			? columnWidths.value(headerItem->text(), 140)
+			: 140;
+		httpAccessTable->setColumnWidth(column, width);
+	}
+}
+
+
 void HighResModDialog::copyTableSelection(QTableWidget * table)
 {
 	if(table == nullptr || table->selectionModel() == nullptr)
@@ -896,8 +920,7 @@ void HighResModDialog::appendDeletionLog(const QString & message)
 		QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss.zzz")),
 		message
 	);
-	logView->appendPlainText(line);
-	logView->moveCursor(QTextCursor::End);
+	appendPlainTextPreservingScroll(logView, line);
 	logStartupInfo(line);
 	setStatusText(message);
 }

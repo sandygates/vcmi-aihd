@@ -356,7 +356,6 @@ bool HighResModDialog::loadResourceTree()
 		}
 		if(isReservedResourceTreeName(node.name))
 			return false;
-		node.selectedByDefault = false;
 		node.marked = nodeObject.value("marked").toBool(false);
 		loadAlgorithm(nodeObject, node.algorithm, node.skipGeneration);
 		loadFiles(nodeObject.value("files").toArray(), node.files, node.name);

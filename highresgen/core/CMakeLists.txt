@@ -161,6 +161,8 @@ endif()
 # Browser-based editors depend on generation but are not part of image-only tests.
 add_library(vcmiHighResEditors STATIC
 	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResWebModule.h"
+	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResWebAccessLog.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResWebAccessLog.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResWebServer.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResWebServer.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResStaticWebModule.cpp"

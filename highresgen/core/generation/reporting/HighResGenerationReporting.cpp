@@ -51,7 +51,7 @@ void HighResModGenerator::beginSession(const QString & logPath, const QString & 
 	if(!activeLogPath.isEmpty() && QDir().mkpath(QFileInfo(activeLogPath).absolutePath()))
 	{
 		QFile file(activeLogPath);
-		if(file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+		if(file.open(QIODevice::WriteOnly | QIODevice::Append))
 			file.close();
 	}
 }

@@ -18,9 +18,12 @@
 #include "../../../vcmiqt/convpathqstring.h"
 
 #include <QCryptographicHash>
+#include <QAbstractScrollArea>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonValue>
+#include <QPlainTextEdit>
+#include <QScrollBar>
 
 #include <algorithm>
 
@@ -90,6 +93,24 @@ void releaseApplicationAfterBackgroundTask()
 				qApp->quit();
 		}
 	);
+}
+
+QString applicationLogPath()
+{
+	const QString path = pathToQString(
+		VCMIDirs::get().userLogsPath() / "AIHD_HighResGenerator.log"
+	);
+	QDir().mkpath(QFileInfo(path).absolutePath());
+	return QDir::cleanPath(path);
+}
+
+QString coreLogPath()
+{
+	const QString path = pathToQString(
+		VCMIDirs::get().userLogsPath() / "AIHD_HighResGenerator_Core.log"
+	);
+	QDir().mkpath(QFileInfo(path).absolutePath());
+	return QDir::cleanPath(path);
 }
 
 QString generationLogDirectory()
@@ -165,11 +186,12 @@ QString resourceCacheKey(const ResourcePath & resource)
 
 QString resourceWebId(const ResourcePath & resource)
 {
-	return QStringLiteral("r") + QString::fromLatin1(
-		resourceCacheKey(resource).toUtf8().toBase64(
-			QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals
-		)
-	);
+	QString id = QString::fromStdString(resource.getName()).toUpper();
+	id.replace(QLatin1Char('/'), QLatin1Char('*'));
+	id.replace(QLatin1Char('\\'), QLatin1Char('*'));
+	id.replace(QLatin1Char('|'), QLatin1Char('*'));
+	return id + QStringLiteral("*T")
+		+ QString::number(static_cast<int>(resource.getType()));
 }
 
 QString categoryPathKey(const HighResGeneration::ResourceCategoryPath & path)
@@ -188,48 +210,51 @@ QString categoryPathDisplayName(const HighResGeneration::ResourceCategoryPath & 
 	return components.join(QStringLiteral(" / "));
 }
 
-QString categoryPathDirectoryName(const HighResGeneration::ResourceCategoryPath & path)
+QString categoryPathPackPath(const HighResGeneration::ResourceCategoryPath & path)
 {
-	QStringList components;
+	if(path.empty())
+		return QStringLiteral("content.zip");
+
+	QStringList parts;
 	for(const QString & component : path)
 	{
-		QString slug;
-		for(const QChar character : component.toLower())
+		QString directory = component.trimmed();
+		for(QChar & character : directory)
 		{
-			const ushort value = character.unicode();
-			if((value >= 'a' && value <= 'z') || (value >= '0' && value <= '9'))
-			{
-				slug.push_back(character);
-			}
-			else if(!slug.isEmpty() && slug.back() != QLatin1Char('-'))
-			{
-				slug.push_back(QLatin1Char('-'));
-			}
+			if(character.unicode() < 32
+				|| QStringLiteral("<>:\"/\\|?*").contains(character))
+				character = QLatin1Char('_');
 		}
-		while(slug.endsWith(QLatin1Char('-')))
-			slug.chop(1);
-		components.push_back(slug.isEmpty() ? QStringLiteral("category") : slug);
-	}
+		while(directory.endsWith(QLatin1Char('.'))
+			|| directory.endsWith(QLatin1Char(' ')))
+			directory.chop(1);
+		if(directory.isEmpty()
+			|| directory == QStringLiteral(".")
+			|| directory == QStringLiteral(".."))
+			directory = QStringLiteral("category");
+		if(directory.compare(QStringLiteral("mods"), Qt::CaseInsensitive) == 0
+			|| directory.compare(QStringLiteral("content.zip"), Qt::CaseInsensitive) == 0)
+			directory += QLatin1Char('_');
 
-	QString readablePath = components.join(QStringLiteral("--")).left(180);
-	while(readablePath.endsWith(QLatin1Char('-')))
-		readablePath.chop(1);
-	if(readablePath.isEmpty())
-		readablePath = QStringLiteral("category");
-	if(path.size() == 1
-		&& components.front() != QStringLiteral("category")
-		&& path.front().trimmed().toLower() == components.front())
-	{
-		return components.front();
+		const QString stem = directory.section(QLatin1Char('.'), 0, 0).toUpper();
+		const bool reserved =
+			stem == QStringLiteral("CON")
+			|| stem == QStringLiteral("PRN")
+			|| stem == QStringLiteral("AUX")
+			|| stem == QStringLiteral("NUL")
+			|| (stem.size() == 4
+				&& (stem.startsWith(QStringLiteral("COM"))
+					|| stem.startsWith(QStringLiteral("LPT")))
+				&& stem.back() >= QLatin1Char('1')
+				&& stem.back() <= QLatin1Char('9'));
+		if(reserved)
+			directory += QLatin1Char('_');
+
+		parts.push_back(QStringLiteral("mods"));
+		parts.push_back(directory);
 	}
-	// The hash preserves distinct full paths when their readable labels sanitize to the same text.
-	const QString hash = QString::fromLatin1(
-		QCryptographicHash::hash(
-			categoryPathKey(path).toUtf8(),
-			QCryptographicHash::Sha1
-		).toHex().left(12)
-	);
-	return readablePath + QLatin1Char('-') + hash;
+	parts.push_back(QStringLiteral("content.zip"));
+	return parts.join(QLatin1Char('/'));
 }
 
 QStringList resourceKeysFromMimeData(const QMimeData * mimeData)
@@ -365,5 +390,50 @@ QString formatRunStartTime(const QDateTime & time)
 	return locale.toString(time.date(), QLocale::ShortFormat)
 		+ QLatin1Char(' ')
 		+ locale.toString(time.time(), QLocale::LongFormat);
+}
+
+ViewportScroll captureViewportScroll(const QAbstractScrollArea * view)
+{
+	if(view == nullptr)
+		return {};
+	return {
+		view->horizontalScrollBar()->value(),
+		view->verticalScrollBar()->value(),
+	};
+}
+
+void restoreViewportScroll(
+	QAbstractScrollArea * view,
+	const ViewportScroll & position
+)
+{
+	if(view == nullptr)
+		return;
+	view->horizontalScrollBar()->setValue(position.horizontal);
+	view->verticalScrollBar()->setValue(position.vertical);
+}
+
+void appendPlainTextPreservingScroll(
+	QPlainTextEdit * view,
+	const QString & text
+)
+{
+	if(view == nullptr)
+		return;
+	const ViewportScroll position = captureViewportScroll(view);
+	view->appendPlainText(text);
+	restoreViewportScroll(view, position);
+}
+
+void setPlainTextPreservingScroll(
+	QPlainTextEdit * view,
+	const QString & text
+)
+{
+	if(view == nullptr)
+		return;
+	const ViewportScroll position = captureViewportScroll(view);
+	view->setPlainText(text);
+	restoreViewportScroll(view, position);
 }
 }

@@ -213,7 +213,11 @@ void HighResModDialog::resourceSelected(int row, int column)
 }
 
 
-QStringList HighResModDialog::generatedPreviewPaths(const ResourcePath & resource, const HighResModGenerator::GeneratedResourceInfo & generated) const
+QStringList HighResModDialog::generatedPreviewPaths(
+	const ResourcePath & resource,
+	const HighResModGenerator::GeneratedResourceInfo & generated,
+	const std::vector<HighResModGenerator::ResourceFrameReference> * knownReferences
+) const
 {
 	if(!generated.generated)
 		return {};
@@ -222,8 +226,15 @@ QStringList HighResModDialog::generatedPreviewPaths(const ResourcePath & resourc
 	if(resource.getType() == EResType::ANIMATION)
 	{
 		std::vector<HighResModGenerator::ResourceFrameReference> references;
-		if(HighResModGenerator::resourceFrameReferences(resource, references)
-			&& !references.empty())
+		if(knownReferences != nullptr && !knownReferences->empty())
+		{
+			references = *knownReferences;
+		}
+		else
+		{
+			HighResModGenerator::resourceFrameReferences(resource, references);
+		}
+		if(!references.empty())
 		{
 			const QDir outputDirectory(generated.outputDirectory);
 			bool found = false;
@@ -514,7 +525,9 @@ void HighResModDialog::renderPreviewFrame(bool advanceFrame)
 			return;
 
 		previewLabel->setSplitImages(QPixmap::fromImage(imageWithCheckerboard(leftScaled)), QPixmap::fromImage(imageWithCheckerboard(rightScaled)));
-		previewLabel->resize(scaledSize.expandedTo(QSize(200, 200)));
+		const QSize labelSize = scaledSize.expandedTo(QSize(200, 200));
+		if(previewLabel->size() != labelSize)
+			previewLabel->resize(labelSize);
 		previewLabel->setToolTip({});
 		return;
 	}
@@ -541,9 +554,10 @@ void HighResModDialog::renderPreviewFrame(bool advanceFrame)
 	painter.drawImage(0, 0, scaledImage);
 	painter.end();
 
-	previewLabel->clearSplitImages();
-	previewLabel->setPixmap(QPixmap::fromImage(canvas));
-	previewLabel->resize(canvas.size().expandedTo(QSize(200, 200)));
+	previewLabel->setRegularPreview(QPixmap::fromImage(canvas));
+	const QSize labelSize = canvas.size().expandedTo(QSize(200, 200));
+	if(previewLabel->size() != labelSize)
+		previewLabel->resize(labelSize);
 	previewLabel->setToolTip({});
 }
 
@@ -560,6 +574,11 @@ bool HighResModDialog::eventFilter(QObject * watched, QEvent * event)
 				logView->copy();
 				return true;
 			}
+			if(watched == pipelineLogView)
+			{
+				pipelineLogView->copy();
+				return true;
+			}
 			if(watched == resourceTable)
 			{
 				copyTableSelection(resourceTable);
@@ -568,6 +587,11 @@ bool HighResModDialog::eventFilter(QObject * watched, QEvent * event)
 			if(watched == csvTable)
 			{
 				copyTableSelection(csvTable);
+				return true;
+			}
+			if(watched == httpAccessTable)
+			{
+				copyTableSelection(httpAccessTable);
 				return true;
 			}
 		}
@@ -725,10 +749,11 @@ void HighResModDialog::openPreviewWindow()
 			}
 			painter.drawImage(0, 0, scaledImage);
 			painter.end();
-			imageLabel->clearSplitImages();
-			imageLabel->setPixmap(QPixmap::fromImage(canvas));
+			imageLabel->setRegularPreview(QPixmap::fromImage(canvas));
 		}
-		imageLabel->resize(targetSize.expandedTo(QSize(320, 240)));
+		const QSize labelSize = targetSize.expandedTo(QSize(320, 240));
+		if(imageLabel->size() != labelSize)
+			imageLabel->resize(labelSize);
 		imageLabel->setToolTip({});
 		if(centerView)
 			centerPopupView();

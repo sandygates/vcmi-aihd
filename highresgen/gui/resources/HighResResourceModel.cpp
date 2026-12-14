@@ -48,13 +48,11 @@ HighResResourceModel::selectedResourceCategoryPaths() const
 		selectedKeys.insert(resourceCacheKey(resource));
 
 	std::map<ResourcePath, HighResGeneration::ResourceCategoryPath> result;
+	// The empty category path maps to the generated mod's root content.zip.
 	for(const ResourcePath & resource : resourceTreeRootFiles)
 	{
 		if(selectedKeys.contains(resourceCacheKey(resource)))
-			result.try_emplace(
-				resource,
-				HighResGeneration::ResourceCategoryPath{resourceTreeRootName}
-			);
+			result.try_emplace(resource, HighResGeneration::ResourceCategoryPath{});
 	}
 	std::function<void(
 		const Group &,

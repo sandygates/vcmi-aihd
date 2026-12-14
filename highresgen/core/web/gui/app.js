@@ -1,8 +1,13 @@
 (() => {
   "use strict";
 
+  const mainPathMatch = location.pathname.match(/^\/main\/([^/]+)\/?$/);
+  const initialMod = mainPathMatch
+    ? decodeURIComponent(mainPathMatch[1])
+    : "data";
+
   const state = {
-    mod: new URLSearchParams(location.search).get("mod") || "",
+    mod: initialMod,
     data: null,
     tree: null,
     treeSearch: "",
@@ -12,6 +17,8 @@
     expanded: new Set(),
     selectedNodeId: "",
     selectedIds: new Set(),
+    selectedRowIds: new Set(),
+    selectionAnchorId: "",
     mappings: [],
     selectedMappingName: "",
     activeTab: location.hash === "#mapping" ? "mapping" : "resources",
@@ -24,6 +31,9 @@
     mappingPreviewMode: "original",
     mappingPreviewZoom: 100,
     mappingPreviewFit: null,
+    mappingPreviewBounds: { width: 0, height: 0 },
+    mappingPreviewProcessUrl: "",
+    mappingPreviewRenderToken: 0,
     mappingLayout: {
       activeResizer: "",
       startX: 0,
@@ -83,7 +93,6 @@
       weights: {
         name: 3.2,
         scheme: 1.05,
-        files: 0.75,
         total: 1.05,
       },
       activeResizer: "",
@@ -94,12 +103,26 @@
     selectionTimer: null,
     noticeTimer: null,
     previewRequest: 0,
+    previewNavigation: 0,
+    previewRenderToken: 0,
+    previewInflight: new Map(),
     previewCache: new Map(),
+    previewSequences: new Map(),
+    previewSequenceInflight: new Map(),
+    multiPreviewRevision: 0,
+    thumbnailCache: new Map(),
+    thumbnailQueue: [],
+    thumbnailActive: 0,
+    thumbnailObserver: null,
+    mappingAtlasCache: new Map(),
+    mappingAtlasObserver: null,
+    mappingPreviewImageCache: new Map(),
     preview: {
       id: "",
       frame: 0,
       count: 1,
       mode: "original",
+      multiple: false,
       generatedAvailable: false,
       generatedFactor: 2,
       playing: false,
@@ -222,8 +245,11 @@
       button.className = "button compact";
       button.textContent = "Reload GUI";
       button.addEventListener("click", () => {
-        const url = new URL(location.href);
-        url.searchParams.set("mod", reloadMod);
+        const url = new URL(
+          `/main/${encodeURIComponent(reloadMod)}/`,
+          location.origin
+        );
+        url.hash = location.hash;
         location.href = url;
       });
       elements.notice.append(button);
@@ -259,14 +285,19 @@
     return payload;
   }
 
-  async function send(action, payload = {}) {
-    return request("api/request", {
-      method: "POST",
-      body: JSON.stringify({
-        action,
-        mod: state.mod,
-        payload,
-      }),
+  function mainApiPath(path) {
+    const mod = encodeURIComponent(state.mod || "data");
+    return `/main/api/${mod}/${path}`;
+  }
+
+  function apiGet(path) {
+    return request(mainApiPath(path));
+  }
+
+  function apiJson(method, path, payload = {}) {
+    return request(mainApiPath(path), {
+      method,
+      body: JSON.stringify(payload),
     });
   }
 
@@ -289,6 +320,7 @@
       : state.generation.canGenerate
         ? `Generate ${state.generation.selectedCount} selected resources`
         : "Select categories with ungenerated resources";
+    syncGenerationPolling();
   }
 
   async function refreshGenerationState() {
@@ -298,7 +330,7 @@
     state.generation.polling = true;
     const wasRunning = state.generation.running;
     try {
-      const result = await send("generation-status");
+      const result = await apiGet("generation/status");
       applyGenerationState(result.generation);
       state.generation.pollErrorShown = false;
       if (wasRunning && !state.generation.running) {
@@ -314,17 +346,33 @@
     }
   }
 
-  function startGenerationPolling() {
+  function stopGenerationPolling() {
     clearInterval(state.generation.timer);
+    state.generation.timer = null;
+  }
+
+  function startGenerationPolling() {
+    if (state.generation.timer) {
+      return;
+    }
     state.generation.timer = setInterval(() => {
       if (
+        state.generation.running
+        &&
         document.visibilityState === "visible"
         && state.activeTab === "resources"
       ) {
         void refreshGenerationState();
       }
     }, 2000);
-    void refreshGenerationState();
+  }
+
+  function syncGenerationPolling() {
+    if (state.generation.running) {
+      startGenerationPolling();
+    } else {
+      stopGenerationPolling();
+    }
   }
 
   function setColumnWidths(treeWidth, previewWidth) {
@@ -553,6 +601,8 @@
     }
     if (tab === "mapping") {
       void loadMappings({ loadCurrent: true });
+    } else if (state.generation.running) {
+      void refreshGenerationState();
     }
   }
 
@@ -769,9 +819,45 @@
     return "No cutout";
   }
 
-  function mappingAtlasStyle(side, item, frameIndex) {
+  function ensureMappingAtlas(atlasUrl) {
+    const cached = state.mappingAtlasCache.get(atlasUrl);
+    if (cached) {
+      return cached;
+    }
+    const entry = { url: "", failed: false, loading: true };
+    state.mappingAtlasCache.set(atlasUrl, entry);
+    fetch(atlasUrl)
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        return response.blob();
+      })
+      .then((blob) => {
+        entry.loading = false;
+        if (!blob.size) {
+          entry.failed = true;
+          return;
+        }
+        entry.url = URL.createObjectURL(blob);
+        for (const thumbnail of elements.mappingFrameList.querySelectorAll(
+          ".mapping-atlas-thumb"
+        )) {
+          if (thumbnail.dataset.atlasUrl === atlasUrl) {
+            thumbnail.style.backgroundImage = `url("${entry.url}")`;
+          }
+        }
+      })
+      .catch(() => {
+        entry.loading = false;
+        entry.failed = true;
+      });
+    return entry;
+  }
+
+  function mappingAtlasInfo(item, frameIndex) {
     if (!item) {
-      return {};
+      return { atlasUrl: "", style: {} };
     }
     const tile = 24;
     const columns = 16;
@@ -780,12 +866,56 @@
       tile,
       columns,
     });
+    const atlas = state.mappingAtlasCache.get(atlasUrl);
     return {
-      backgroundImage: atlasUrl ? `url("${atlasUrl}")` : "none",
-      backgroundPosition:
-        `-${(Number(frameIndex) % columns) * tile}px `
-        + `-${Math.floor(Number(frameIndex) / columns) * tile}px`,
+      atlasUrl,
+      style: {
+        backgroundImage: atlas?.url ? `url("${atlas.url}")` : "none",
+        backgroundPosition:
+          `-${(Number(frameIndex) % columns) * tile}px `
+          + `-${Math.floor(Number(frameIndex) / columns) * tile}px`,
+      },
     };
+  }
+
+  function disconnectMappingAtlasObserver() {
+    state.mappingAtlasObserver?.disconnect();
+    state.mappingAtlasObserver = null;
+  }
+
+  function observeMappingAtlasThumbnails() {
+    disconnectMappingAtlasObserver();
+    const thumbnails = [
+      ...elements.mappingFrameList.querySelectorAll(
+        ".mapping-atlas-thumb[data-atlas-url]"
+      ),
+    ].filter((thumbnail) => {
+      const entry = state.mappingAtlasCache.get(thumbnail.dataset.atlasUrl);
+      return !entry || (!entry.url && !entry.loading && !entry.failed);
+    });
+    if (!thumbnails.length) {
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) {
+          continue;
+        }
+        observer.unobserve(entry.target);
+        const atlasUrl = entry.target.dataset.atlasUrl;
+        if (atlasUrl) {
+          ensureMappingAtlas(atlasUrl);
+        }
+      }
+    }, {
+      root: elements.mappingFrameList,
+      rootMargin: "0px",
+      threshold: 0,
+    });
+    state.mappingAtlasObserver = observer;
+    for (const thumbnail of thumbnails) {
+      observer.observe(thumbnail);
+    }
   }
 
   function filteredMappingPairs() {
@@ -886,14 +1016,13 @@
   function createMappingFrameRow(pair, { image = false } = {}) {
     const left = mappingItem("left", pair.leftId);
     const right = mappingItem("right", pair.rightId);
+    const pairKey = mappingPairKey(pair);
     const row = document.createElement("button");
     row.type = "button";
     row.className = "mapping-frame-row";
+    row.dataset.pairKey = pairKey;
     row.classList.toggle("image-pair", image);
-    row.classList.toggle(
-      "active",
-      mappingPairKey(pair) === state.selectedPairKey
-    );
+    row.classList.toggle("active", pairKey === state.selectedPairKey);
     if (image) {
       row.append(
         mappingTableCell(left?.name || "", "path-frame-span target-path"),
@@ -931,7 +1060,11 @@
     const thumbnail = document.createElement("span");
     thumbnail.className = "mapping-atlas-thumb";
     thumbnail.setAttribute("aria-hidden", "true");
-    Object.assign(thumbnail.style, mappingAtlasStyle(side, item, frameIndex));
+    const atlas = mappingAtlasInfo(item, frameIndex);
+    if (atlas.atlasUrl) {
+      thumbnail.dataset.atlasUrl = atlas.atlasUrl;
+    }
+    Object.assign(thumbnail.style, atlas.style);
     cell.append(thumbnail);
     return cell;
   }
@@ -954,7 +1087,14 @@
       return;
     }
     state.selectedPairKey = mappingPairKey(pair);
-    renderMappingFrames();
+    for (const row of elements.mappingFrameList.querySelectorAll(
+      ".mapping-frame-row"
+    )) {
+      row.classList.toggle(
+        "active",
+        row.dataset.pairKey === state.selectedPairKey
+      );
+    }
     renderMappingPreview();
     if (focus) {
       focusSelectedMappingFrame();
@@ -963,6 +1103,7 @@
 
   function renderMappingFrames() {
     elements.mappingFrameList.replaceChildren();
+    disconnectMappingAtlasObserver();
     const mappingName = state.mappingData?.mappingName
       || state.mappingLoadedName
       || state.selectedMappingName;
@@ -1030,11 +1171,40 @@
         );
       }
     }
+    observeMappingAtlasThumbnails();
     requestAnimationFrame(syncMappingTableScrollbar);
   }
 
   function mappingPreviewUrl(variant, item, frameIndex) {
     return imageApiUrl(item, frameIndex, { variant });
+  }
+
+  function cachedMappingPreviewImage(source) {
+    if (!source) {
+      return Promise.resolve("");
+    }
+    let entry = state.mappingPreviewImageCache.get(source);
+    if (entry) {
+      return entry.promise;
+    }
+    entry = { url: "", promise: null };
+    entry.promise = fetch(source)
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        return response.blob();
+      })
+      .then((blob) => {
+        if (!blob.size) {
+          throw new Error("Empty image response.");
+        }
+        entry.url = URL.createObjectURL(blob);
+        return entry.url;
+      })
+      .catch(() => source);
+    state.mappingPreviewImageCache.set(source, entry);
+    return entry.promise;
   }
 
   function mappingPreviewFit(pair) {
@@ -1054,6 +1224,202 @@
     return { mode: "contain", label: "ASPECT FIT" };
   }
 
+  function mappingProcessHasGeometry(process) {
+    return Boolean(
+      process
+      && (
+        process.flipX === true
+        || (process.trim !== undefined && process.trim !== null)
+        || (process.crop && typeof process.crop === "object")
+      )
+    );
+  }
+
+  function mappingProcessCropRect(image, process) {
+    const width = image.naturalWidth;
+    const height = image.naturalHeight;
+    const crop = process?.crop;
+    if (crop && typeof crop === "object") {
+      const x = Math.max(0, Math.trunc(Number(crop.x)));
+      const y = Math.max(0, Math.trunc(Number(crop.y)));
+      const cropWidth = Math.trunc(Number(crop.width));
+      const cropHeight = Math.trunc(Number(crop.height));
+      if (
+        Number.isFinite(x)
+        && Number.isFinite(y)
+        && Number.isFinite(cropWidth)
+        && Number.isFinite(cropHeight)
+        && cropWidth > 0
+        && cropHeight > 0
+        && x < width
+        && y < height
+      ) {
+        return {
+          x,
+          y,
+          width: Math.min(cropWidth, width - x),
+          height: Math.min(cropHeight, height - y),
+        };
+      }
+    }
+    if (process?.trim !== undefined && process.trim !== null) {
+      const threshold = Math.max(
+        0,
+        Math.min(255, Math.trunc(Number(process.trim)))
+      );
+      if (Number.isFinite(threshold)) {
+        const probe = document.createElement("canvas");
+        probe.width = width;
+        probe.height = height;
+        const context = probe.getContext("2d", {
+          willReadFrequently: true,
+        });
+        context.drawImage(image, 0, 0);
+        const pixels = context.getImageData(0, 0, width, height).data;
+        let left = width;
+        let top = height;
+        let right = -1;
+        let bottom = -1;
+        for (let y = 0; y < height; ++y) {
+          for (let x = 0; x < width; ++x) {
+            if (pixels[(y * width + x) * 4 + 3] <= threshold) {
+              continue;
+            }
+            left = Math.min(left, x);
+            top = Math.min(top, y);
+            right = Math.max(right, x);
+            bottom = Math.max(bottom, y);
+          }
+        }
+        if (right >= left && bottom >= top) {
+          return {
+            x: left,
+            y: top,
+            width: right - left + 1,
+            height: bottom - top + 1,
+          };
+        }
+      }
+    }
+    return { x: 0, y: 0, width, height };
+  }
+
+  async function applyMappingProcessPreview(
+    pair,
+    leftFigure,
+    rightFigure,
+    renderToken
+  ) {
+    const leftImage = leftFigure.querySelector("img");
+    const rightImage = rightFigure.querySelector("img");
+    if (!leftImage || !rightImage || !mappingProcessHasGeometry(pair.process)) {
+      return;
+    }
+    await Promise.all([
+      mappingImageDimensions(leftImage),
+      mappingImageDimensions(rightImage),
+    ]);
+    if (renderToken !== state.mappingPreviewRenderToken) {
+      return;
+    }
+    const targetWidth = leftImage.naturalWidth;
+    const targetHeight = leftImage.naturalHeight;
+    const sourceWidth = rightImage.naturalWidth;
+    const sourceHeight = rightImage.naturalHeight;
+    if (!targetWidth || !targetHeight || !sourceWidth || !sourceHeight) {
+      rightFigure.classList.remove("is-processing");
+      return;
+    }
+    rightFigure.dataset.originalWidth = String(sourceWidth);
+    rightFigure.dataset.originalHeight = String(sourceHeight);
+    const crop = mappingProcessCropRect(rightImage, pair.process);
+    setMappingPreviewResolution(rightFigure, crop.width, crop.height, {
+      originalWidth: sourceWidth,
+      originalHeight: sourceHeight,
+    });
+    state.mappingPreviewFit?.();
+    const cropped = document.createElement("canvas");
+    cropped.width = crop.width;
+    cropped.height = crop.height;
+    const croppedContext = cropped.getContext("2d");
+    croppedContext.imageSmoothingEnabled = true;
+    croppedContext.save();
+    if (pair.process?.flipX === true) {
+      croppedContext.translate(crop.width, 0);
+      croppedContext.scale(-1, 1);
+    }
+    croppedContext.drawImage(
+      rightImage,
+      crop.x,
+      crop.y,
+      crop.width,
+      crop.height,
+      0,
+      0,
+      crop.width,
+      crop.height
+    );
+    croppedContext.restore();
+
+    const output = document.createElement("canvas");
+    output.width = targetWidth;
+    output.height = targetHeight;
+    const context = output.getContext("2d");
+    context.imageSmoothingEnabled = true;
+    const fit = mappingPreviewFit(pair).mode;
+    let drawWidth = targetWidth;
+    let drawHeight = targetHeight;
+    if (fit === "contain" || fit === "cover") {
+      const scaleX = targetWidth / crop.width;
+      const scaleY = targetHeight / crop.height;
+      const scale = fit === "cover"
+        ? Math.max(scaleX, scaleY)
+        : Math.min(scaleX, scaleY);
+      drawWidth = crop.width * scale;
+      drawHeight = crop.height * scale;
+    }
+    const drawX = (targetWidth - drawWidth) / 2;
+    const drawY = (targetHeight - drawHeight) / 2;
+    context.save();
+    context.beginPath();
+    context.rect(0, 0, targetWidth, targetHeight);
+    context.clip();
+    context.drawImage(
+      cropped,
+      0,
+      0,
+      crop.width,
+      crop.height,
+      drawX,
+      drawY,
+      drawWidth,
+      drawHeight
+    );
+    context.restore();
+
+    const blob = await new Promise((resolve) => {
+      output.toBlob(resolve, "image/png");
+    });
+    if (renderToken !== state.mappingPreviewRenderToken) {
+      return;
+    }
+    if (!blob) {
+      rightFigure.classList.remove("is-processing");
+      return;
+    }
+    if (state.mappingPreviewProcessUrl) {
+      URL.revokeObjectURL(state.mappingPreviewProcessUrl);
+    }
+    state.mappingPreviewProcessUrl = URL.createObjectURL(blob);
+    rightImage.dataset.fit = "fill";
+    rightImage.src = state.mappingPreviewProcessUrl;
+    await mappingImageDimensions(rightImage);
+    if (renderToken === state.mappingPreviewRenderToken) {
+      rightFigure.classList.remove("is-processing");
+      state.mappingPreviewFit?.();
+    }
+  }
+
   function mappingPreviewFigure(
     source,
     caption,
@@ -1070,7 +1436,13 @@
     image.dataset.fit = fit;
     canvas.append(image);
     const label = document.createElement("figcaption");
-    label.textContent = caption;
+    const captionText = document.createElement("span");
+    captionText.className = "mapping-preview-caption";
+    captionText.textContent = caption;
+    captionText.title = caption;
+    const resolution = document.createElement("span");
+    resolution.className = "mapping-preview-resolution";
+    label.append(captionText, resolution);
     figure.append(canvas, label);
     return figure;
   }
@@ -1079,6 +1451,10 @@
     if (state.mappingPreviewResizeObserver) {
       state.mappingPreviewResizeObserver.disconnect();
       state.mappingPreviewResizeObserver = null;
+    }
+    if (state.mappingPreviewProcessUrl) {
+      URL.revokeObjectURL(state.mappingPreviewProcessUrl);
+      state.mappingPreviewProcessUrl = "";
     }
     state.mappingPreviewFit = null;
     elements.mappingPreviewStage.classList.remove("is-zoomed");
@@ -1107,6 +1483,55 @@
     });
   }
 
+  function setMappingPreviewResolution(
+    figure,
+    width,
+    height,
+    original = null
+  ) {
+    const resolutionWidth = Math.max(0, Math.trunc(Number(width) || 0));
+    const resolutionHeight = Math.max(0, Math.trunc(Number(height) || 0));
+    if (!resolutionWidth || !resolutionHeight) {
+      return;
+    }
+    figure.dataset.resolutionWidth = String(resolutionWidth);
+    figure.dataset.resolutionHeight = String(resolutionHeight);
+    const resolution = figure.querySelector(".mapping-preview-resolution");
+    if (!resolution) {
+      return;
+    }
+    resolution.textContent = `${resolutionWidth} × ${resolutionHeight} px`;
+    const wasCropped = Boolean(
+      original
+      && (
+        original.originalWidth !== resolutionWidth
+        || original.originalHeight !== resolutionHeight
+      )
+    );
+    resolution.title = wasCropped
+      ? `Cropped from ${original.originalWidth} × ${original.originalHeight} px`
+      : `${resolutionWidth} × ${resolutionHeight} pixels`;
+  }
+
+  function applyMappingPreviewSize(
+    comparison,
+    leftFigure,
+    rightFigure,
+    divider,
+    displayWidth,
+    displayHeight
+  ) {
+    comparison.style.width = `${displayWidth * 2}px`;
+    comparison.style.gridTemplateColumns =
+      `${displayWidth}px ${displayWidth}px`;
+    for (const figure of [leftFigure, rightFigure]) {
+      const canvas = figure.querySelector(".mapping-preview-canvas");
+      canvas.style.width = `${displayWidth}px`;
+      canvas.style.height = `${displayHeight}px`;
+    }
+    divider.style.left = `${displayWidth}px`;
+  }
+
   function fitMappingSideBySidePreview(
     comparison,
     leftFigure,
@@ -1122,14 +1547,43 @@
     if (!leftImage || !rightImage || !note || !divider) {
       return;
     }
+    const cachedBounds = state.mappingPreviewBounds;
+    if (cachedBounds.width > 0 && cachedBounds.height > 0) {
+      applyMappingPreviewSize(
+        comparison,
+        leftFigure,
+        rightFigure,
+        divider,
+        cachedBounds.width,
+        cachedBounds.height
+      );
+    }
     const update = () => {
       const leftWidth = leftImage.naturalWidth;
       const leftHeight = leftImage.naturalHeight;
       const rightWidth = rightImage.naturalWidth;
       const rightHeight = rightImage.naturalHeight;
-      if (!leftWidth || !leftHeight || !rightWidth || !rightHeight) {
+      if (!leftWidth || !leftHeight) {
         return;
       }
+      setMappingPreviewResolution(leftFigure, leftWidth, leftHeight);
+      const rightDisplayWidth = Number(
+        rightFigure.dataset.resolutionWidth || rightWidth || 0
+      );
+      const rightDisplayHeight = Number(
+        rightFigure.dataset.resolutionHeight || rightHeight || 0
+      );
+      setMappingPreviewResolution(
+        rightFigure,
+        rightDisplayWidth,
+        rightDisplayHeight,
+        rightFigure.dataset.originalWidth
+          ? {
+            originalWidth: Number(rightFigure.dataset.originalWidth),
+            originalHeight: Number(rightFigure.dataset.originalHeight),
+          }
+          : null
+      );
       const stageStyle = getComputedStyle(elements.mappingPreviewStage);
       const horizontalPadding =
         Number.parseFloat(stageStyle.paddingLeft)
@@ -1147,7 +1601,7 @@
       );
       const leftAspect = leftWidth / leftHeight;
       const fitHeight = Math.min(
-        rightHeight,
+        leftHeight,
         availableWidth / (leftAspect * 2),
         availableHeight
       );
@@ -1156,26 +1610,31 @@
         fitHeight * (state.mappingPreviewZoom / 100)
       );
       const displayWidth = Math.max(1, displayHeight * leftAspect);
-      comparison.style.width = `${displayWidth * 2}px`;
-      comparison.style.gridTemplateColumns =
-        `${displayWidth}px ${displayWidth}px`;
-      for (const figure of [leftFigure, rightFigure]) {
-        const canvas = figure.querySelector(".mapping-preview-canvas");
-        canvas.style.width = `${displayWidth}px`;
-        canvas.style.height = `${displayHeight}px`;
+      state.mappingPreviewBounds = {
+        width: displayWidth,
+        height: displayHeight,
+      };
+      applyMappingPreviewSize(
+        comparison,
+        leftFigure,
+        rightFigure,
+        divider,
+        displayWidth,
+        displayHeight
+      );
+      if (rightDisplayWidth > 0 && rightDisplayHeight > 0) {
+        const xRatio = rightDisplayWidth / leftWidth;
+        const yRatio = rightDisplayHeight / leftHeight;
+        const ratio = Math.abs(xRatio - yRatio) < 0.005
+          ? `${((xRatio + yRatio) / 2).toFixed(2)}x`
+          : `X ${xRatio.toFixed(2)}x / Y ${yRatio.toFixed(2)}x`;
+        note.textContent =
+          `Frame ${leftAspect.toFixed(2)}:1 | `
+          + `${sourceFitLabel} | Scale ${ratio}`;
+        note.hidden = false;
+      } else {
+        note.hidden = true;
       }
-      divider.style.left = `${displayWidth}px`;
-      const xRatio = rightWidth / leftWidth;
-      const yRatio = rightHeight / leftHeight;
-      const ratio = Math.abs(xRatio - yRatio) < 0.005
-        ? `${((xRatio + yRatio) / 2).toFixed(2)}x`
-        : `X ${xRatio.toFixed(2)}x / Y ${yRatio.toFixed(2)}x`;
-      note.textContent =
-        `Target ${leftWidth}x${leftHeight} | `
-        + `Source ${rightWidth}x${rightHeight} | `
-        + `Frame ${leftAspect.toFixed(2)}:1 | `
-        + `${sourceFitLabel} | Scale ${ratio}`;
-      note.hidden = false;
       elements.mappingPreviewStage.classList.toggle(
         "is-zoomed",
         displayWidth * 2 > availableWidth + 1
@@ -1187,14 +1646,12 @@
     state.mappingPreviewResizeObserver.observe(
       elements.mappingPreviewStage
     );
-    Promise.all([
-      mappingImageDimensions(leftImage),
-      mappingImageDimensions(rightImage),
-    ]).then(update);
+    mappingImageDimensions(leftImage).then(update);
+    mappingImageDimensions(rightImage).then(update);
   }
 
-  function renderMappingPreview() {
-    disconnectMappingPreviewObserver();
+  async function renderMappingPreview() {
+    const renderToken = ++state.mappingPreviewRenderToken;
     const pair = selectedMappingPair();
     const left = pair ? mappingItem("left", pair.leftId) : null;
     const right = pair ? mappingItem("right", pair.rightId) : null;
@@ -1207,8 +1664,9 @@
       button.classList.toggle("active", mode === state.mappingPreviewMode);
       button.disabled = mode === "cutout" && !hasCutout;
     }
-    elements.mappingPreviewStage.replaceChildren();
     if (!pair || !left || !right) {
+      disconnectMappingPreviewObserver();
+      elements.mappingPreviewStage.replaceChildren();
       elements.mappingPreviewTitle.textContent = "No mapped frame selected";
       elements.mappingPreviewDetail.textContent = "";
       elements.mappingPreviewProcess.textContent = "";
@@ -1221,27 +1679,45 @@
       return;
     }
 
+    const previewMode = state.mappingPreviewMode;
     const leftLabel = `${left.name} ${mappingFrameLabel(left, pair.leftFrameIndex)}`;
     const rightLabel = `${right.name} ${mappingFrameLabel(right, pair.rightFrameIndex)}`;
-    const rightDisplayLabel = state.mappingPreviewMode === "cutout"
+    const rightDisplayLabel = previewMode === "cutout"
       ? `${rightLabel} | cutout`
       : rightLabel;
     const sourceFit = mappingPreviewFit(pair);
+    const [leftSource, rightSource] = await Promise.all([
+      cachedMappingPreviewImage(
+        mappingPreviewUrl("original", left, pair.leftFrameIndex)
+      ),
+      cachedMappingPreviewImage(
+        mappingPreviewUrl(
+          previewMode === "cutout" ? "cutout" : "original",
+          right,
+          pair.rightFrameIndex
+        )
+      ),
+    ]);
+    if (renderToken !== state.mappingPreviewRenderToken) {
+      return;
+    }
+    disconnectMappingPreviewObserver();
+    elements.mappingPreviewStage.replaceChildren();
     const leftFigure = mappingPreviewFigure(
-      mappingPreviewUrl("original", left, pair.leftFrameIndex),
+      leftSource,
       leftLabel,
       "mapping-preview-low",
       "fill"
     );
     const rightFigure = mappingPreviewFigure(
-      mappingPreviewUrl(
-        state.mappingPreviewMode === "cutout" ? "cutout" : "original",
-        right,
-        pair.rightFrameIndex
-      ),
+      rightSource,
       rightDisplayLabel,
       "mapping-preview-high",
       sourceFit.mode
+    );
+    rightFigure.classList.toggle(
+      "is-processing",
+      mappingProcessHasGeometry(pair.process)
     );
     const items = [leftFigure, rightFigure];
     const comparison = document.createElement("div");
@@ -1262,6 +1738,12 @@
       rightFigure,
       sourceFit.label
     );
+    void applyMappingProcessPreview(
+      pair,
+      leftFigure,
+      rightFigure,
+      renderToken
+    );
     elements.mappingPreviewTitle.textContent =
       `${leftLabel} -> ${rightDisplayLabel}`;
     elements.mappingPreviewDetail.textContent =
@@ -1269,7 +1751,12 @@
       + ` | mask revision ${state.mappingData.maskRevision || 0}`;
     const process = pair.process && Object.keys(pair.process).length
       ? Object.entries(pair.process)
-        .map(([key, value]) => `${key}=${value}`)
+        .map(([key, value]) => (
+          `${key}=`
+          + (value && typeof value === "object"
+            ? JSON.stringify(value)
+            : value)
+        ))
         .join(", ")
       : "No fixed process override";
     elements.mappingPreviewProcess.textContent = process;
@@ -1394,11 +1881,6 @@
 
   function countNode(node) {
     const directItems = directResources(node);
-    const directTotal = directItems.length;
-    const directGenerated = directItems.reduce(
-      (count, resource) => count + (resource.generated ? 1 : 0),
-      0
-    );
     let total = 0;
     let generated = 0;
     let selectable = 0;
@@ -1426,8 +1908,6 @@
     }
     node.totalCount = total;
     node.generatedCount = generated;
-    node.directTotalCount = directTotal;
-    node.directGeneratedCount = directGenerated;
     node.selectableCount = selectable;
     node.selectedCount = selected;
     node.excludedCount = excluded;
@@ -1642,14 +2122,6 @@
         scheme.textContent = schemeSummary(node);
         scheme.title = scheme.textContent;
 
-        const directCount = document.createElement("span");
-        directCount.className = "tree-attribute tree-number tree-cell";
-        directCount.textContent =
-          `${node.directGeneratedCount || 0}/${node.directTotalCount || 0}`;
-        directCount.title =
-          `当前目录已完成 ${node.directGeneratedCount || 0} / ` +
-          `直接文件 ${node.directTotalCount || 0}`;
-
         const totalCount = document.createElement("span");
         totalCount.className = "tree-attribute tree-number tree-cell";
         totalCount.textContent =
@@ -1658,12 +2130,18 @@
           `已完成 ${node.generatedCount || 0} / ` +
           `总文件 ${node.totalCount || 0}`;
 
-        row.append(main, scheme, directCount, totalCount);
+        row.append(main, scheme, totalCount);
 
         row.addEventListener("click", () => {
+          const previousId = state.currentId;
           state.selectedNodeId = node.id;
+          resetRowSelectionForResources(filteredResources(), true);
           renderTree();
           renderFiles();
+          updateSelectionSummary();
+          if (previousId !== state.currentId || !state.preview.id) {
+            showRowSelectionPreview();
+          }
         });
         row.addEventListener("keydown", (event) => {
           if (event.key === "Enter" || event.key === " ") {
@@ -1837,6 +2315,7 @@
   }
 
   function setFileStatusFilter(filter) {
+    const previousId = state.currentId;
     state.fileStatusFilter = filter;
     for (const button of elements.fileStatusButtons) {
       button.classList.toggle(
@@ -1844,7 +2323,12 @@
         button.dataset.fileStatus === filter
       );
     }
+    resetRowSelectionForResources(filteredResources(), true);
     renderFiles();
+    updateSelectionSummary();
+    if (previousId !== state.currentId || !state.preview.id) {
+      showRowSelectionPreview();
+    }
   }
 
   function fileColumnConfig() {
@@ -1875,11 +2359,10 @@
       resizerKey: "treeResizer",
       columnDataKey: "treeColumn",
       selector: ".tree-header-cell[data-tree-column]",
-      order: ["name", "scheme", "files", "total"],
+      order: ["name", "scheme", "total"],
       minimums: {
         name: 120,
         scheme: 62,
-        files: 48,
         total: 72,
       },
       cssPrefix: "tree",
@@ -2149,13 +2632,18 @@
       const row = document.createElement("div");
       row.className = "file-row";
       row.classList.toggle("active", resource.id === state.currentId);
+      row.classList.toggle("row-selected", state.selectedRowIds.has(resource.id));
       row.classList.toggle("selected", state.selectedIds.has(resource.id));
+      row.setAttribute(
+        "aria-selected",
+        String(state.selectedRowIds.has(resource.id))
+      );
       row.tabIndex = -1;
       row.draggable = isDataSource();
       row.dataset.resourceId = resource.id;
       row.addEventListener("dragstart", (event) => {
-        const ids = state.selectedIds.has(resource.id)
-          ? [...state.selectedIds]
+        const ids = state.selectedRowIds.has(resource.id)
+          ? selectedRowResources().map((candidate) => candidate.id)
           : [resource.id];
         event.dataTransfer.effectAllowed = "move";
         event.dataTransfer.setData(
@@ -2246,18 +2734,131 @@
       status.textContent = resourceStateLabel(resource);
       row.append(status);
 
-      row.addEventListener("click", () => selectPreview(resource.id));
+      row.addEventListener("click", (event) => {
+        selectResourceRow(resource.id, {
+          toggle: event.ctrlKey || event.metaKey,
+          range: event.shiftKey,
+        });
+      });
       row.addEventListener("contextmenu", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        if (state.currentId !== resource.id) {
-          selectPreview(resource.id);
+        if (!state.selectedRowIds.has(resource.id)) {
+          state.selectedRowIds = new Set([resource.id]);
+          state.selectionAnchorId = resource.id;
+          state.currentId = resource.id;
+          renderFiles();
+          updateSelectionSummary();
+          showRowSelectionPreview();
+        } else if (state.currentId !== resource.id) {
+          state.currentId = resource.id;
+          renderFiles();
         }
         openResourceMenu(event, resource.id);
       });
       elements.fileList.append(row);
     }
     requestAnimationFrame(syncFileTableScrollbar);
+  }
+
+  function selectedRowResources(resources = null) {
+    const visible = resources || filteredResources();
+    return visible.filter((resource) => state.selectedRowIds.has(resource.id));
+  }
+
+  function resetRowSelectionForResources(resources, selectFirst = true) {
+    state.selectedRowIds = new Set();
+    state.selectionAnchorId = "";
+    state.currentId = "";
+    if (!selectFirst || !resources.length) {
+      return;
+    }
+    const firstId = resources[0].id;
+    state.selectedRowIds.add(firstId);
+    state.selectionAnchorId = firstId;
+    state.currentId = firstId;
+  }
+
+  function scrollResourceRowIntoView(id) {
+    const row = elements.fileList.querySelector(
+      `[data-resource-id="${CSS.escape(id)}"]`
+    );
+    row?.scrollIntoView({ block: "nearest" });
+  }
+
+  function selectResourceRow(id, { toggle = false, range = false } = {}) {
+    const resources = filteredResources();
+    const ids = resources.map((resource) => resource.id);
+    const targetIndex = ids.indexOf(id);
+    if (targetIndex < 0) {
+      return;
+    }
+
+    if (range) {
+      let anchorId = state.selectionAnchorId || state.currentId;
+      let anchorIndex = ids.indexOf(anchorId);
+      if (anchorIndex < 0) {
+        anchorId = id;
+        anchorIndex = targetIndex;
+      }
+      const start = Math.min(anchorIndex, targetIndex);
+      const end = Math.max(anchorIndex, targetIndex);
+      state.selectedRowIds = new Set(ids.slice(start, end + 1));
+      state.selectionAnchorId = anchorId;
+      state.currentId = id;
+    } else if (toggle) {
+      if (state.selectedRowIds.has(id)) {
+        state.selectedRowIds.delete(id);
+      } else {
+        state.selectedRowIds.add(id);
+      }
+      state.selectionAnchorId = id;
+      state.currentId = id;
+    } else {
+      state.selectedRowIds = new Set([id]);
+      state.selectionAnchorId = id;
+      state.currentId = id;
+    }
+
+    renderFiles();
+    updateSelectionSummary();
+    scrollResourceRowIntoView(id);
+    elements.fileList.focus({ preventScroll: true });
+    showRowSelectionPreview();
+  }
+
+  function selectAllVisibleRows() {
+    const resources = filteredResources();
+    if (!resources.length) {
+      return;
+    }
+    state.selectedRowIds = new Set(
+      resources.map((resource) => resource.id)
+    );
+    if (!state.selectedRowIds.has(state.currentId)) {
+      state.currentId = resources[0].id;
+    }
+    if (!resources.some((resource) => resource.id === state.selectionAnchorId)) {
+      state.selectionAnchorId = resources[0].id;
+    }
+    renderFiles();
+    updateSelectionSummary();
+    scrollResourceRowIntoView(state.currentId);
+    showRowSelectionPreview();
+  }
+
+  function showRowSelectionPreview() {
+    const selected = selectedRowResources();
+    if (selected.length > 1) {
+      renderMultiResourcePreview(selected);
+      return;
+    }
+    const id = selected[0]?.id || state.currentId;
+    if (id) {
+      void loadPreview(id);
+    } else {
+      clearPreview();
+    }
   }
 
   function toggleResource(resource) {
@@ -2276,21 +2877,13 @@
     renderFiles();
     updateSelectionSummary();
     queueSelectionSave();
-    void loadPreview(resource.id);
-  }
-
-  function selectPreview(id) {
-    state.currentId = id;
-    renderFiles();
-    const row = elements.fileList.querySelector(
-      `[data-resource-id="${CSS.escape(id)}"]`
-    );
-    row?.scrollIntoView({ block: "nearest" });
-    void loadPreview(id);
   }
 
   function updateSelectionSummary() {
-    elements.selectionSummary.textContent = `${state.selectedIds.size} selected`;
+    const rowCount = state.selectedRowIds.size;
+    elements.selectionSummary.textContent = rowCount > 1
+      ? `${rowCount} rows · ${state.selectedIds.size} for generation`
+      : `${state.selectedIds.size} selected`;
   }
 
   function clearSelectedResources() {
@@ -2322,7 +2915,7 @@
   async function saveSelection() {
     clearTimeout(state.selectionTimer);
     state.selectionTimer = null;
-    const result = await send("select", {
+    const result = await apiJson("PUT", "generation/selections", {
       ids: [...state.selectedIds],
     });
     if (result.selectedIds) {
@@ -2348,7 +2941,8 @@
       const mode = button.dataset.previewMode;
       const generatedMode = ["ai", "split", "side-by-side"].includes(mode);
       button.classList.toggle("active", mode === state.preview.mode);
-      button.disabled = generatedMode && !state.preview.generatedAvailable;
+      button.disabled = state.preview.multiple
+        || (generatedMode && !state.preview.generatedAvailable);
     }
     const scaledButton = elements.previewModeButtons.find(
       (button) => button.dataset.previewMode === "scaled"
@@ -2367,7 +2961,7 @@
 
   function stopPlayback(resetFrame = false) {
     state.preview.playing = false;
-    clearInterval(state.preview.timer);
+    clearTimeout(state.preview.timer);
     state.preview.timer = null;
     elements.playButton.textContent = "P";
     elements.playButton.title = "Play";
@@ -2394,7 +2988,8 @@
       elements.frameNumber,
       elements.frameInterval,
     ]) {
-      control.disabled = !multiple && control !== elements.frameInterval;
+      control.disabled = state.preview.multiple
+        || (!multiple && control !== elements.frameInterval);
     }
   }
 
@@ -2406,11 +3001,21 @@
     if (splitView) {
       splitView.style.width = `${scaledWidth}px`;
       splitView.style.height = `${scaledHeight}px`;
-      for (const image of splitView.querySelectorAll("img")) {
-        image.style.width = `${scaledWidth}px`;
-        image.style.height = `${scaledHeight}px`;
+      for (const surface of splitView.querySelectorAll("canvas, img")) {
+        surface.style.width = `${scaledWidth}px`;
+        surface.style.height = `${scaledHeight}px`;
+        surface.style.imageRendering =
+          state.preview.zoom >= 200 ? "pixelated" : "auto";
       }
       updateSplitPosition();
+      return;
+    }
+    const canvas = directPreviewCanvas();
+    if (canvas) {
+      canvas.style.width = `${scaledWidth}px`;
+      canvas.style.height = `${scaledHeight}px`;
+      canvas.style.imageRendering =
+        state.preview.zoom >= 200 ? "pixelated" : "auto";
       return;
     }
     const image = elements.previewStage.querySelector("img");
@@ -2443,38 +3048,91 @@
     updateSplitPosition();
   }
 
-  function applyPreviewImage(imageData, width, height) {
-    elements.splitControl.hidden = true;
-    elements.previewStage.querySelector(".empty-state")?.remove();
-    elements.previewStage.querySelector(".split-view")?.remove();
-    let image = elements.previewStage.querySelector("img");
-    if (!image) {
-      image = document.createElement("img");
-      image.alt = "Resource preview";
-      elements.previewStage.prepend(image);
-    }
-    image.src = imageData;
-    state.preview.width = width || 0;
-    state.preview.height = height || 0;
-    image.onload = applyPreviewScale;
-    applyPreviewScale();
+  function directPreviewImage() {
+    return [...elements.previewStage.children].find(
+      (child) => child instanceof HTMLImageElement
+    ) || null;
   }
 
-  function applySplitPreview(left, right, width, height) {
+  function directPreviewCanvas() {
+    return [...elements.previewStage.children].find(
+      (child) => child instanceof HTMLCanvasElement
+    ) || null;
+  }
+
+  function directSplitView() {
+    return [...elements.previewStage.children].find(
+      (child) => child.classList.contains("split-view")
+    ) || null;
+  }
+
+  function replacePreviewContent(node) {
+    if (elements.previewBusy.parentElement !== elements.previewStage) {
+      elements.previewStage.append(elements.previewBusy);
+    }
     elements.previewStage.querySelector(".empty-state")?.remove();
-    elements.previewStage.querySelector("img")?.remove();
-    elements.previewStage.querySelector(".split-view")?.remove();
-    state.preview.width = width || 0;
-    state.preview.height = height || 0;
-    const view = document.createElement("div");
+    elements.previewStage.querySelector(".multi-preview-grid")?.remove();
+    const oldImage = directPreviewImage();
+    if (oldImage) {
+      oldImage.replaceWith(node);
+      return;
+    }
+    const oldCanvas = directPreviewCanvas();
+    if (oldCanvas) {
+      oldCanvas.replaceWith(node);
+      return;
+    }
+    const oldSplit = directSplitView();
+    if (oldSplit) {
+      oldSplit.replaceWith(node);
+      return;
+    }
+    elements.previewStage.insertBefore(node, elements.previewBusy);
+  }
+
+  function decodePreviewImage(source, alt) {
+    return new Promise((resolve, reject) => {
+      const image = new Image();
+      image.alt = alt;
+      image.onload = () => {
+        if (typeof image.decode === "function") {
+          image.decode().then(() => resolve(image), () => resolve(image));
+        } else {
+          resolve(image);
+        }
+      };
+      image.onerror = () => reject(new Error("Preview image failed to load."));
+      image.src = source;
+    });
+  }
+
+  function drawCanvasFrame(canvas, image, width, height) {
+    if (canvas.width !== width) {
+      canvas.width = width;
+    }
+    if (canvas.height !== height) {
+      canvas.height = height;
+    }
+    const context = canvas.getContext("2d");
+    if (!context) {
+      return;
+    }
+    context.clearRect(0, 0, width, height);
+    context.imageSmoothingEnabled = false;
+    context.drawImage(image, 0, 0, width, height);
+  }
+
+  function ensureSplitView() {
+    let view = directSplitView();
+    if (view) {
+      return view;
+    }
+    view = document.createElement("div");
     view.className = "split-view";
-    const base = document.createElement("img");
-    base.src = left;
-    base.alt = "Original preview";
-    const overlay = document.createElement("img");
+    const base = document.createElement("canvas");
+    base.className = "split-base";
+    const overlay = document.createElement("canvas");
     overlay.className = "split-overlay";
-    overlay.src = right;
-    overlay.alt = "AI preview";
     const divider = document.createElement("span");
     divider.className = "split-divider";
     divider.tabIndex = 0;
@@ -2544,92 +3202,521 @@
       setPreviewSplitPercent(next);
     });
     view.append(base, overlay, divider);
-    elements.previewStage.prepend(view);
-    elements.splitControl.hidden = false;
+    replacePreviewContent(view);
+    return view;
+  }
+
+  async function preparePreviewFrame(payload) {
+    if (payload.left && payload.right) {
+      const [left, right] = await Promise.all([
+        decodePreviewImage(payload.left, "Original preview"),
+        decodePreviewImage(payload.right, "AI preview"),
+      ]);
+      return {
+        left,
+        right,
+        width: Number(payload.width || left.naturalWidth || 1),
+        height: Number(payload.height || left.naturalHeight || 1),
+      };
+    }
+    if (!payload.image) {
+      throw new Error("Preview is unavailable.");
+    }
+    const image = await decodePreviewImage(
+      payload.image,
+      "Resource preview"
+    );
+    return {
+      image,
+      width: Number(payload.width || image.naturalWidth || 1),
+      height: Number(payload.height || image.naturalHeight || 1),
+    };
+  }
+
+  function applyPreparedPreview(frame, renderToken) {
+    if (renderToken !== state.previewRenderToken) {
+      return;
+    }
+    const width = Math.max(1, Math.round(Number(frame.width || 1)));
+    const height = Math.max(1, Math.round(Number(frame.height || 1)));
+    state.preview.width = width;
+    state.preview.height = height;
+    elements.previewStage.classList.remove("multi-selection");
+    if (frame.left && frame.right) {
+      const view = ensureSplitView();
+      const canvases = view.querySelectorAll("canvas");
+      drawCanvasFrame(canvases[0], frame.left, width, height);
+      drawCanvasFrame(canvases[1], frame.right, width, height);
+      elements.splitControl.hidden = false;
+      applyPreviewScale();
+      updateSplitPosition();
+      return;
+    }
+    elements.splitControl.hidden = true;
+    let canvas = directPreviewCanvas();
+    if (!canvas) {
+      canvas = document.createElement("canvas");
+      canvas.className = "preview-canvas";
+      replacePreviewContent(canvas);
+    }
+    drawCanvasFrame(canvas, frame.image, width, height);
     applyPreviewScale();
   }
 
-  function applyPreviewPayload(payload) {
-    if (
-      state.preview.mode === "split"
-      && payload.left
-      && payload.right
-    ) {
-      applySplitPreview(
-        payload.left,
-        payload.right,
-        payload.width,
-        payload.height
-      );
-    } else {
-      applyPreviewImage(payload.image, payload.width, payload.height);
+  function cachePreviewPayload(key, payload) {
+    state.previewCache.set(key, payload);
+    while (state.previewCache.size > 320) {
+      state.previewCache.delete(state.previewCache.keys().next().value);
     }
   }
 
-  async function loadPreviewFrame(frame) {
+  function fetchPreviewPayload(id, mode, frame) {
+    const key = `${id}|${mode}|${frame}`;
+    if (state.previewCache.has(key)) {
+      return Promise.resolve(state.previewCache.get(key));
+    }
+    if (state.previewInflight.has(key)) {
+      return state.previewInflight.get(key);
+    }
+    const promise = apiGet(
+      `resource-previews/${encodeURIComponent(mode)}/${frame}`
+      + `/${encodeURIComponent(id)}`
+    )
+      .then((payload) => {
+        cachePreviewPayload(key, payload);
+        return payload;
+      })
+      .finally(() => {
+        state.previewInflight.delete(key);
+      });
+    state.previewInflight.set(key, promise);
+    return promise;
+  }
+
+  function cachePreviewSequence(key, sequence) {
+    state.previewSequences.set(key, sequence);
+    while (state.previewSequences.size > 8) {
+      state.previewSequences.delete(
+        state.previewSequences.keys().next().value
+      );
+    }
+  }
+
+  function fetchPreviewSequence(id, mode) {
+    const key = `${id}|${mode}`;
+    if (state.previewSequences.has(key)) {
+      return Promise.resolve(state.previewSequences.get(key));
+    }
+    if (state.previewSequenceInflight.has(key)) {
+      return state.previewSequenceInflight.get(key);
+    }
+    const promise = apiGet(
+      `animation-previews/${encodeURIComponent(mode)}/${encodeURIComponent(id)}`
+    )
+      .then(async (payload) => {
+        const rawFrames = Array.isArray(payload.frames) ? payload.frames : [];
+        if (!rawFrames.length) {
+          throw new Error("Animation preview is unavailable.");
+        }
+        const frames = await Promise.all(
+          rawFrames.map((frame) => preparePreviewFrame(frame))
+        );
+        const sequence = {
+          id: payload.id || id,
+          mode: payload.mode || mode,
+          frameCount: Math.max(1, Number(payload.frameCount || frames.length)),
+          width: Number(payload.width || frames[0].width || 1),
+          height: Number(payload.height || frames[0].height || 1),
+          generatedAvailable: Boolean(payload.generatedAvailable),
+          generatedFactor: Number(payload.generatedFactor || 2),
+          frames,
+        };
+        cachePreviewSequence(key, sequence);
+        return sequence;
+      })
+      .finally(() => {
+        state.previewSequenceInflight.delete(key);
+      });
+    state.previewSequenceInflight.set(key, promise);
+    return promise;
+  }
+
+  async function loadPreviewFrame(frame, { playback = false } = {}) {
     const id = state.preview.id;
     if (!id) {
-      return;
+      return false;
     }
     const count = Math.max(1, state.preview.count);
     const normalized = ((frame % count) + count) % count;
     const mode = state.preview.mode;
-    const cacheKey = `${id}|${mode}|${normalized}`;
+    const navigation = ++state.previewNavigation;
     state.preview.frame = normalized;
     updatePlaybackControls();
-    if (state.previewCache.has(cacheKey)) {
-      const cached = state.previewCache.get(cacheKey);
-      applyPreviewPayload(cached);
-      return;
+    const hasVisiblePreview = Boolean(
+      directPreviewCanvas() || directPreviewImage() || directSplitView()
+    );
+    if (!playback && !hasVisiblePreview) {
+      setPreviewLoading(true);
     }
-
-    const requestId = ++state.previewRequest;
-    setPreviewLoading(true);
     try {
-      const payload = await send("preview", {
-        id,
-        frame: normalized,
-        mode,
-      });
-      if (requestId !== state.previewRequest) {
-        return;
+      if (count > 1) {
+        const sequence = await fetchPreviewSequence(id, mode);
+        if (
+          navigation !== state.previewNavigation
+          || id !== state.preview.id
+          || mode !== state.preview.mode
+        ) {
+          return false;
+        }
+        const sequenceCount = Math.max(
+          1,
+          Number(sequence.frameCount || count)
+        );
+        const sequenceFrame = ((normalized % sequenceCount) + sequenceCount)
+          % sequenceCount;
+        state.preview.frame = sequenceFrame;
+        state.preview.count = sequenceCount;
+        state.preview.generatedAvailable = sequence.generatedAvailable;
+        state.preview.generatedFactor = sequence.generatedFactor;
+        const prepared = sequence.frames[sequenceFrame] || sequence.frames[0];
+        if (!prepared) {
+          throw new Error("Animation preview is unavailable.");
+        }
+        const renderToken = ++state.previewRenderToken;
+        applyPreparedPreview(prepared, renderToken);
+      } else {
+        const payload = await fetchPreviewPayload(id, mode, normalized);
+        if (
+          navigation !== state.previewNavigation
+          || id !== state.preview.id
+          || mode !== state.preview.mode
+        ) {
+          return false;
+        }
+        state.preview.count = Number(payload.frameCount || 1);
+        state.preview.generatedAvailable = Boolean(
+          payload.generatedAvailable
+        );
+        state.preview.generatedFactor = Number(payload.generatedFactor || 2);
+        const prepared = await preparePreviewFrame(payload);
+        if (
+          navigation !== state.previewNavigation
+          || id !== state.preview.id
+          || mode !== state.preview.mode
+        ) {
+          return false;
+        }
+        const renderToken = ++state.previewRenderToken;
+        applyPreparedPreview(prepared, renderToken);
       }
-      state.preview.cacheKey = cacheKey;
-      state.preview.count = Number(payload.frameCount || 1);
-      state.preview.generatedAvailable = Boolean(payload.generatedAvailable);
-      state.preview.generatedFactor = Number(payload.generatedFactor || 2);
-      const cached = payload;
-      state.previewCache.set(cacheKey, cached);
-      if (state.previewCache.size > 80) {
-        state.previewCache.delete(state.previewCache.keys().next().value);
+      if (
+        navigation !== state.previewNavigation
+        || id !== state.preview.id
+        || mode !== state.preview.mode
+      ) {
+        return false;
       }
-      applyPreviewPayload(payload);
       setPreviewModeButtons();
       updatePlaybackControls();
+      return true;
     } catch (error) {
-      if (requestId !== state.previewRequest) {
-        return;
+      if (
+        navigation !== state.previewNavigation
+        || id !== state.preview.id
+      ) {
+        return false;
       }
-      elements.previewStage.replaceChildren();
-      const failure = document.createElement("div");
-      failure.className = "empty-state";
-      failure.textContent = error.message;
-      elements.previewStage.append(failure);
+      if (!directPreviewCanvas() && !directPreviewImage() && !directSplitView()) {
+        elements.previewStage.replaceChildren();
+        const failure = document.createElement("div");
+        failure.className = "empty-state";
+        failure.textContent = error.message;
+        elements.previewStage.append(failure, elements.previewBusy);
+      }
+      return false;
     } finally {
-      if (requestId === state.previewRequest) {
+      if (navigation === state.previewNavigation) {
         setPreviewLoading(false);
       }
     }
+  }
+
+  async function playbackStep() {
+    if (!state.preview.playing) {
+      return;
+    }
+    const count = Math.max(1, state.preview.count);
+    const next = (state.preview.frame + 1) % count;
+    await loadPreviewFrame(next, { playback: true });
+    if (!state.preview.playing) {
+      return;
+    }
+    state.preview.timer = setTimeout(
+      () => void playbackStep(),
+      Math.max(20, Number(elements.frameInterval.value || 120))
+    );
+  }
+
+  function cancelMultiPreviewLoading() {
+    state.multiPreviewRevision += 1;
+    state.thumbnailObserver?.disconnect();
+    state.thumbnailObserver = null;
+    state.thumbnailQueue.length = 0;
+  }
+
+  function createThumbnailDataUrl(imageData) {
+    if (!imageData) {
+      return Promise.resolve("");
+    }
+    return new Promise((resolve) => {
+      const image = new Image();
+      image.onload = () => {
+        const maxSide = Math.max(image.naturalWidth, image.naturalHeight);
+        if (maxSide <= 128) {
+          resolve(imageData);
+          return;
+        }
+        const scale = 128 / maxSide;
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+        const context = canvas.getContext("2d");
+        if (!context) {
+          resolve(imageData);
+          return;
+        }
+        context.imageSmoothingEnabled = true;
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL("image/png"));
+      };
+      image.onerror = () => resolve("");
+      image.src = imageData;
+    });
+  }
+
+  function pumpThumbnailQueue() {
+    while (state.thumbnailActive < 1 && state.thumbnailQueue.length) {
+      const task = state.thumbnailQueue.shift();
+      if (task.revision !== state.multiPreviewRevision) {
+        continue;
+      }
+      state.thumbnailActive += 1;
+      void (async () => {
+        try {
+          let preview = state.thumbnailCache.get(task.resource.id);
+          if (!state.thumbnailCache.has(task.resource.id)) {
+            const detail = await apiGet(
+              `resources/${encodeURIComponent(task.resource.id)}`
+            );
+            preview = await createThumbnailDataUrl(detail.preview || "");
+            state.thumbnailCache.set(task.resource.id, preview);
+            if (state.thumbnailCache.size > 200) {
+              state.thumbnailCache.delete(
+                state.thumbnailCache.keys().next().value
+              );
+            }
+          }
+          if (
+            task.revision !== state.multiPreviewRevision
+            || !task.image.isConnected
+          ) {
+            return;
+          }
+          if (preview) {
+            task.image.src = preview;
+            task.image.classList.remove("loading");
+            task.card.classList.remove("unavailable");
+          } else {
+            task.image.remove();
+            task.card.classList.add("unavailable");
+          }
+        } catch {
+          if (task.revision === state.multiPreviewRevision && task.image.isConnected) {
+            task.image.remove();
+            task.card.classList.add("unavailable");
+          }
+        } finally {
+          state.thumbnailActive = Math.max(0, state.thumbnailActive - 1);
+          pumpThumbnailQueue();
+        }
+      })();
+    }
+  }
+
+  function queueThumbnailLoad(card, image, resource, revision) {
+    state.thumbnailQueue.push({ card, image, resource, revision });
+    pumpThumbnailQueue();
+  }
+
+  function renderMultiResourcePreview(resources) {
+    cancelMultiPreviewLoading();
+    stopPlayback();
+    ++state.previewRequest;
+    ++state.previewNavigation;
+    ++state.previewRenderToken;
+    state.previewInflight.clear();
+    state.preview.multiple = true;
+    state.preview.id = "";
+    state.preview.frame = 0;
+    state.preview.count = 1;
+    elements.previewZoom.disabled = true;
+    elements.splitControl.hidden = true;
+    elements.previewStage.classList.add("multi-selection");
+    elements.previewStage.replaceChildren();
+    setPreviewLoading(false);
+
+    const revision = state.multiPreviewRevision;
+    const grid = document.createElement("div");
+    grid.className = "multi-preview-grid";
+    const pending = [];
+    const pendingByCard = new Map();
+    for (const resource of resources) {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "multi-preview-card";
+      card.title = resource.path;
+
+      const thumb = document.createElement("span");
+      thumb.className = "multi-preview-thumb";
+      const fallback = document.createElement("span");
+      fallback.className = "multi-preview-placeholder";
+      fallback.textContent = resource.animation ? "DEF" : "IMG";
+      const image = document.createElement("img");
+      image.className = "multi-preview-image";
+      image.alt = "";
+      thumb.append(fallback, image);
+
+      const name = document.createElement("span");
+      name.className = "multi-preview-name";
+      name.textContent = resource.fileName;
+      name.title = resource.path;
+      card.append(thumb, name);
+
+      const cached = state.thumbnailCache.get(resource.id);
+      if (state.thumbnailCache.has(resource.id)) {
+        if (cached) {
+          image.src = cached;
+        } else {
+          image.remove();
+          card.classList.add("unavailable");
+        }
+      } else {
+        image.classList.add("loading");
+        const task = { card, image, resource };
+        pending.push(task);
+        pendingByCard.set(card, task);
+      }
+      card.addEventListener("dblclick", () => {
+        selectResourceRow(resource.id);
+      });
+      grid.append(card);
+    }
+    elements.previewStage.append(grid);
+    elements.previewStage.append(elements.previewBusy);
+
+    if (
+      pending.length
+      && "IntersectionObserver" in window
+    ) {
+      const observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) {
+              continue;
+            }
+            observer.unobserve(entry.target);
+            const task = pendingByCard.get(entry.target);
+            if (task) {
+              queueThumbnailLoad(
+                task.card,
+                task.image,
+                task.resource,
+                revision
+              );
+            }
+          }
+        },
+        {
+          root: elements.previewStage,
+          rootMargin: "120px",
+        }
+      );
+      state.thumbnailObserver = observer;
+      for (const task of pending) {
+        observer.observe(task.card);
+      }
+    } else {
+      for (const task of pending) {
+        queueThumbnailLoad(
+          task.card,
+          task.image,
+          task.resource,
+          revision
+        );
+      }
+    }
+
+    elements.previewName.textContent =
+      `${resources.length} resources selected`;
+    elements.previewPath.textContent = `${resources.length} files`;
+    elements.previewDetail.textContent =
+      "Double-click a thumbnail to return to single-resource preview.";
+    elements.previewSource.textContent = "";
+    setPreviewModeButtons();
+    updatePlaybackControls();
+  }
+
+  function clearPreview() {
+    cancelMultiPreviewLoading();
+    stopPlayback();
+    ++state.previewRequest;
+    ++state.previewNavigation;
+    ++state.previewRenderToken;
+    state.previewInflight.clear();
+    state.previewCache.clear();
+    state.preview.multiple = false;
+    state.preview.id = "";
+    state.preview.frame = 0;
+    state.preview.count = 1;
+    state.preview.generatedAvailable = false;
+    elements.previewZoom.disabled = false;
+    elements.splitControl.hidden = true;
+    elements.previewStage.classList.remove("multi-selection");
+    elements.previewStage.replaceChildren();
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.textContent = "Select a resource to preview it.";
+    elements.previewStage.append(empty, elements.previewBusy);
+    elements.previewName.textContent = "No resource selected";
+    elements.previewPath.textContent = "";
+    elements.previewDetail.textContent = "";
+    elements.previewSource.textContent = "";
+    setPreviewLoading(false);
+    setPreviewModeButtons();
+    updatePlaybackControls();
   }
 
   async function loadPreview(id) {
     if (!id) {
       return;
     }
+    cancelMultiPreviewLoading();
     stopPlayback();
+    ++state.previewRequest;
+    ++state.previewNavigation;
+    ++state.previewRenderToken;
+    state.preview.multiple = false;
     state.preview.id = id;
     state.preview.frame = 0;
     state.preview.zoom = Number(elements.previewZoom.value || 100);
+    elements.previewZoom.disabled = false;
+    setPreviewModeButtons();
+    updatePlaybackControls();
+    elements.previewStage.classList.remove("multi-selection");
+    const loading = document.createElement("div");
+    loading.className = "empty-state";
+    loading.textContent = "Loading preview...";
+    replacePreviewContent(loading);
     const resource = state.resources.get(id);
     if (resource) {
       elements.previewName.textContent = resource.fileName;
@@ -2641,7 +3728,7 @@
     }
     setPreviewLoading(true);
     try {
-      const detail = await send("detail", { id });
+      const detail = await apiGet(`resources/${encodeURIComponent(id)}`);
       if (state.preview.id !== id) {
         return;
       }
@@ -2673,7 +3760,18 @@
       setPreviewModeButtons();
       updatePlaybackControls();
       if (detail.preview && state.preview.mode === "original") {
-        applyPreviewImage(detail.preview, detail.width, detail.height);
+        cachePreviewPayload(`${id}|original|0`, {
+          ok: true,
+          id,
+          mode: "original",
+          frame: 0,
+          frameCount: state.preview.count,
+          width: detail.width,
+          height: detail.height,
+          generatedAvailable: state.preview.generatedAvailable,
+          generatedFactor: state.preview.generatedFactor,
+          image: detail.preview,
+        });
       }
       await loadPreviewFrame(0);
     } catch (error) {
@@ -2683,10 +3781,12 @@
         const failure = document.createElement("div");
         failure.className = "empty-state";
         failure.textContent = error.message;
-        elements.previewStage.append(failure);
+        elements.previewStage.append(failure, elements.previewBusy);
       }
     } finally {
-      setPreviewLoading(false);
+      if (state.preview.id === id) {
+        setPreviewLoading(false);
+      }
     }
   }
 
@@ -2706,11 +3806,28 @@
 
   async function treeOperation(payload, { rethrow = false } = {}) {
     try {
-      const result = await send("tree", payload);
+      const routes = {
+        save: ["PUT", "resource-tree"],
+        "add-group": ["POST", "resource-tree/groups"],
+        "add-folder": ["POST", "resource-tree/folders"],
+        "rename-root": ["PUT", "resource-tree/root"],
+        rename: ["PUT", "resource-tree/folders/name"],
+        delete: ["DELETE", "resource-tree/nodes"],
+        algorithm: ["PUT", "resource-tree/algorithms"],
+        mark: ["PUT", "resource-tree/marks"],
+        "move-node": ["POST", "resource-tree/node-moves"],
+        "move-resources": ["POST", "resource-tree/resource-moves"],
+      };
+      const route = routes[payload.operation];
+      if (!route) {
+        throw new Error(`Unknown resource tree operation: ${payload.operation}`);
+      }
+      const { operation, ...body } = payload;
+      const result = await apiJson(route[0], route[1], body);
       if (result.selectedIds) {
         applySelectionIds(result.selectedIds);
       }
-      if (payload.operation !== "save") {
+      if (operation !== "save") {
         await load(true);
       }
     } catch (error) {
@@ -2758,22 +3875,29 @@
     });
   }
 
-  async function showDeleteResourceDialog(resource) {
-    if (!resource.hasGeneratedFiles) {
+  async function showDeleteResourcesDialog(resources) {
+    const targets = resources.filter((resource) => resource.hasGeneratedFiles);
+    if (!targets.length) {
       return;
     }
+    const single = targets.length === 1;
+    const preview = targets.slice(0, 3).map((resource) => resource.path).join("; ");
+    const summary = single
+      ? targets[0].path
+      : `${preview}${targets.length > 3 ? ` (+${targets.length - 3} more)` : ""}`;
     await dialogs.confirm({
       title: "Delete generated HD files",
       message:
-        "This removes generated x2/x3/x4 files for the selected resource. " +
+        `This removes generated x2/x3/x4 files for ${targets.length} ` +
+        `${single ? "selected resource" : "selected resources"}. ` +
         "Empty archives and an empty mod.json will also be removed.",
-      summaryLabel: "Resource",
-      summary: resource.path,
+      summaryLabel: single ? "Resource" : "Resources",
+      summary,
       confirmText: "Delete",
       busyText: "Deleting...",
       danger: true,
       onConfirm: async () => {
-        await deleteGeneratedResource(resource);
+        await deleteGeneratedResources(targets);
       },
     });
   }
@@ -2820,6 +3944,7 @@
     closeMenus();
     state.resourceMenuId = id;
     const resource = state.resources.get(id);
+    const selectedRows = selectedRowResources();
     for(const button of elements.resourceMenu.querySelectorAll("button")) {
       const command = button.dataset.resourceCommand;
       if (command === "clear-selection") {
@@ -2827,7 +3952,9 @@
       } else if (command === "open-directory") {
         button.disabled = !resource?.hasGeneratedFiles;
       } else if (command === "delete-generated") {
-        button.disabled = !resource?.hasGeneratedFiles;
+        button.disabled = !selectedRows.some(
+          (candidate) => candidate.hasGeneratedFiles
+        );
       }
     }
     positionMenu(elements.resourceMenu, event);
@@ -2975,7 +4102,7 @@
       return;
     }
     if (command === "delete-generated") {
-      await showDeleteResourceDialog(resource);
+      await showDeleteResourcesDialog(selectedRowResources());
       return;
     }
     if (command === "copy-path") {
@@ -2994,36 +4121,52 @@
       showTemporaryNotice(`Copied ${resource.path}`);
       return;
     }
-    const result = await send("resource-action", {
-      command,
-      currentId: resource.id,
-    });
+    const routes = {
+      "open-directory": "generated-directory-opens",
+      mapping: "mapping-editor-opens",
+      cutout: "cutout-editor-opens",
+    };
+    const route = routes[command];
+    if (!route) {
+      throw new Error(`Unknown resource command: ${command}`);
+    }
+    const result = await apiJson("POST", route, { currentId: resource.id });
     if (result.selectedIds) {
       applySelectionIds(result.selectedIds);
     }
   }
 
-  async function deleteGeneratedResource(resource) {
-    if (!resource.hasGeneratedFiles) {
+  async function deleteGeneratedResources(resources) {
+    const targets = resources.filter((resource) => resource.hasGeneratedFiles);
+    if (!targets.length) {
       return;
     }
 
-    showNotice(`Deleting generated HD files for ${resource.path}...`);
-    await send("resource-action", {
-      command: "delete-generated",
-      currentId: resource.id,
+    showNotice(
+      `Deleting generated HD files for ${targets.length} `
+      + `${targets.length === 1 ? "resource" : "resources"}...`
+    );
+    const started = await apiJson("POST", "generated-file-deletions", {
+      currentId: targets[0].id,
+      ids: targets.map((resource) => resource.id),
     });
+    const count = Number(started.count || targets.length);
 
-    const deadline = Date.now() + 120000;
+    const deadline = Date.now() + Math.max(120000, count * 15000);
     while (Date.now() < deadline) {
-      const result = await send("deletion-status");
+      const result = await apiGet("generated-file-deletions/status");
       if (!result.running) {
         await load(true);
-        if (!state.resources.get(resource.id)?.hasGeneratedFiles) {
-          showTemporaryNotice(`Deleted generated HD files for ${resource.path}`);
+        if (targets.every(
+          (resource) => !state.resources.get(resource.id)?.hasGeneratedFiles
+        )) {
+          showTemporaryNotice(
+            `Deleted generated HD files for ${targets.length} `
+            + `${targets.length === 1 ? "resource" : "resources"}.`
+          );
           return;
         }
-        throw new Error("Generated HD files could not be deleted.");
+        throw new Error("Some generated HD files could not be deleted.");
       }
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
@@ -3037,12 +4180,12 @@
     state.reloading = true;
     const previousNodeId = state.selectedNodeId;
     const previousCurrentId = state.currentId;
+    const previousSelectedRowIds = new Set(state.selectedRowIds);
+    const previousAnchorId = state.selectionAnchorId;
     const previousSearch = state.search;
     const previousExpanded = new Set(state.expanded);
     try {
-      const data = await request(
-        `api/bootstrap?mod=${encodeURIComponent(state.mod)}`
-      );
+      const data = await apiGet("bootstrap");
       state.data = data;
       applyGenerationState(data.generation);
       state.mod = data.mod || state.mod;
@@ -3117,15 +4260,49 @@
       }
       elements.sourceLabel.textContent =
         `${data.source || "Data"} | mod=${state.mod}`;
+      const visibleResources = filteredResources();
+      const visibleIds = new Set(
+        visibleResources.map((resource) => resource.id)
+      );
+      const retainedRows = preserveUi
+        ? [...previousSelectedRowIds].filter((id) => visibleIds.has(id))
+        : [];
+      const previousCurrentVisible =
+        preserveUi && visibleIds.has(previousCurrentId);
+      if (
+        !retainedRows.length
+        && preserveUi
+        && !previousCurrentVisible
+        && visibleResources.length
+      ) {
+        retainedRows.push(visibleResources[0].id);
+      }
+      if (
+        !retainedRows.length
+        && !preserveUi
+        && state.currentId
+        && visibleIds.has(state.currentId)
+      ) {
+        retainedRows.push(state.currentId);
+      }
+      if (!retainedRows.length && !preserveUi && visibleResources.length) {
+        retainedRows.push(visibleResources[0].id);
+      }
+      state.selectedRowIds = new Set(retainedRows);
+      state.currentId = previousCurrentVisible
+        ? previousCurrentId
+        : retainedRows[0] || visibleResources[0]?.id || "";
+      state.selectionAnchorId = visibleIds.has(previousAnchorId)
+        ? previousAnchorId
+        : state.currentId;
       updateAllNodeCounts();
       renderTree();
       renderFiles();
       updateSelectionSummary();
-      if (!state.currentId) {
-        state.currentId = filteredResources()[0]?.id || "";
-      }
       if (state.currentId) {
-        await loadPreview(state.currentId);
+        showRowSelectionPreview();
+      } else {
+        clearPreview();
       }
       hideNotice();
     } catch (error) {
@@ -3140,8 +4317,14 @@
   }
 
   elements.search.addEventListener("input", () => {
+    const previousId = state.currentId;
     state.search = elements.search.value;
+    resetRowSelectionForResources(filteredResources(), true);
     renderFiles();
+    updateSelectionSummary();
+    if (previousId !== state.currentId || !state.preview.id) {
+      showRowSelectionPreview();
+    }
   });
   for (const button of elements.fileStatusButtons) {
     button.addEventListener("click", () => {
@@ -3236,7 +4419,7 @@
       if (!state.generation.canGenerate) {
         throw new Error("Select categories with ungenerated resources.");
       }
-      const result = await send("generate");
+      const result = await apiJson("POST", "generation/jobs");
       applyGenerationState(result.generation);
       showNotice(
         `Generation started for ${state.generation.selectedCount} resources.`
@@ -3305,6 +4488,9 @@
         return;
       }
       state.preview.mode = button.dataset.previewMode;
+      ++state.previewRequest;
+      ++state.previewNavigation;
+      ++state.previewRenderToken;
       setPreviewModeButtons();
       void loadPreviewFrame(state.preview.frame);
     });
@@ -3330,10 +4516,11 @@
     state.preview.playing = true;
     elements.playButton.textContent = "||";
     elements.playButton.title = "Pause";
-    clearInterval(state.preview.timer);
-    state.preview.timer = setInterval(() => {
-      void loadPreviewFrame(state.preview.frame + 1);
-    }, Math.max(20, Number(elements.frameInterval.value || 120)));
+    clearTimeout(state.preview.timer);
+    state.preview.timer = setTimeout(
+      () => void playbackStep(),
+      Math.max(20, Number(elements.frameInterval.value || 120))
+    );
   });
   elements.frameNumber.addEventListener("change", () => {
     stopPlayback();
@@ -3355,7 +4542,11 @@
     setPreviewSplitPercent(elements.splitPosition.value || 50);
   });
   elements.previewStage.addEventListener("wheel", (event) => {
-    if (!event.ctrlKey || !elements.previewStage.querySelector("img")) {
+    if (
+      state.preview.multiple
+      || !event.ctrlKey
+      || !elements.previewStage.querySelector("canvas, img")
+    ) {
       return;
     }
     event.preventDefault();
@@ -3365,11 +4556,16 @@
     elements.previewZoom.dispatchEvent(new Event("input"));
   }, { passive: false });
   elements.previewStage.addEventListener("dblclick", (event) => {
-    if (event.target.closest(".split-divider")) {
+    if (
+      event.target.closest(".split-divider")
+      || event.target.closest(".multi-preview-card")
+    ) {
       return;
     }
-    const image = elements.previewStage.querySelector("img");
-    if (!image) {
+    const surface = directPreviewCanvas()
+      || directPreviewImage()
+      || elements.previewStage.querySelector(".split-view canvas, .split-view img");
+    if (!surface) {
       return;
     }
     const previewWindow = window.open("", "_blank");
@@ -3382,13 +4578,22 @@
       "html,body{margin:0;min-height:100%;background:#20262d}body{display:grid;place-items:center;overflow:auto}img{max-width:none;image-rendering:auto}";
     previewWindow.document.head.append(style);
     const popupImage = previewWindow.document.createElement("img");
-    popupImage.src = image.src;
-    popupImage.alt = image.alt;
+    popupImage.src = surface instanceof HTMLCanvasElement
+      ? surface.toDataURL("image/png")
+      : surface.src;
+    popupImage.alt = surface instanceof HTMLCanvasElement
+      ? "Resource preview"
+      : surface.alt;
     previewWindow.document.body.append(popupImage);
   });
   let previewDrag = null;
   elements.previewStage.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || !event.target.closest("img")) {
+    if (
+      state.preview.multiple
+      || event.button !== 0
+      || !event.target.closest("canvas, img, .split-view")
+      || event.target.closest(".multi-preview-card")
+    ) {
       return;
     }
     previewDrag = {
@@ -3467,7 +4672,33 @@
   }
 
   elements.fileList.addEventListener("keydown", (event) => {
-    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") {
+    const key = event.key;
+    const ctrl = event.ctrlKey || event.metaKey;
+    if (ctrl && key.toLowerCase() === "a") {
+      event.preventDefault();
+      selectAllVisibleRows();
+      return;
+    }
+    if (
+      key === " "
+      && !(event.target instanceof Element && event.target.closest("input"))
+    ) {
+      if (!state.currentId) {
+        return;
+      }
+      event.preventDefault();
+      selectResourceRow(state.currentId, { toggle: true });
+      return;
+    }
+    const navigationKeys = new Set([
+      "ArrowUp",
+      "ArrowDown",
+      "Home",
+      "End",
+      "PageUp",
+      "PageDown",
+    ]);
+    if (!navigationKeys.has(key)) {
       return;
     }
     event.preventDefault();
@@ -3475,11 +4706,41 @@
     if (!resources.length) {
       return;
     }
-    let index = resources.findIndex((resource) => resource.id === state.currentId);
-    index = event.key === "ArrowDown"
-      ? Math.min(resources.length - 1, index + 1)
-      : Math.max(0, index - 1);
-    selectPreview(resources[index].id);
+    let index = resources.findIndex(
+      (resource) => resource.id === state.currentId
+    );
+    if (index < 0) {
+      index = 0;
+    }
+    const pageSize = Math.max(
+      1,
+      Math.floor(elements.fileList.clientHeight / 34)
+    );
+    let nextIndex = index;
+    if (key === "ArrowUp") {
+      nextIndex = Math.max(0, index - 1);
+    } else if (key === "ArrowDown") {
+      nextIndex = Math.min(resources.length - 1, index + 1);
+    } else if (key === "Home") {
+      nextIndex = 0;
+    } else if (key === "End") {
+      nextIndex = resources.length - 1;
+    } else if (key === "PageUp") {
+      nextIndex = Math.max(0, index - pageSize);
+    } else if (key === "PageDown") {
+      nextIndex = Math.min(resources.length - 1, index + pageSize);
+    }
+    const targetId = resources[nextIndex].id;
+    if (event.shiftKey) {
+      selectResourceRow(targetId, { range: true });
+    } else if (ctrl) {
+      state.currentId = targetId;
+      renderFiles();
+      scrollResourceRowIntoView(targetId);
+      showRowSelectionPreview();
+    } else {
+      selectResourceRow(targetId);
+    }
   });
 
   document.addEventListener("click", (event) => {
@@ -3520,12 +4781,16 @@
   window.addEventListener("scroll", closeMenus, true);
   window.addEventListener("focus", () => {
     void loadMappings();
-    void refreshGenerationState();
+    if (state.generation.running) {
+      void refreshGenerationState();
+    }
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       void loadMappings();
-      void refreshGenerationState();
+      if (state.generation.running) {
+        void refreshGenerationState();
+      }
     }
   });
 
@@ -3537,5 +4802,5 @@
     void loadMappings();
   }
   void load();
-  startGenerationPolling();
+  syncGenerationPolling();
 })();

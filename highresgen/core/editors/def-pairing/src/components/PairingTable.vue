@@ -27,6 +27,10 @@ const props = defineProps({
     type: Map,
     required: true,
   },
+  animations: {
+    type: Map,
+    default: () => new Map(),
+  },
   selectedId: {
     type: Number,
     default: null,
@@ -67,6 +71,7 @@ const emit = defineEmits([
   "update:search",
   "add",
   "edit-config",
+  "open-animation",
   "clear",
   "select-frame",
 ]);
@@ -86,6 +91,7 @@ function syncPanel() {
     items: props.items,
     rightById: props.rightById,
     pairs: props.pairs,
+    animations: props.animations,
     selectedId: props.selectedId,
     selectedFrame: props.selectedFrame,
     filter: props.filter || "mapped",
@@ -112,6 +118,7 @@ watch(
     props.items,
     props.rightById,
     props.pairs,
+    props.animations,
     props.selectedId,
     props.selectedFrame,
     props.filter,
@@ -121,8 +128,7 @@ watch(
     props.saveStatus,
     props.pairingsPath,
   ],
-  syncPanel,
-  { deep: true }
+  syncPanel
 );
 </script>
 
@@ -136,6 +142,7 @@ watch(
     @search-change="emit('update:search', $event.detail.search)"
     @add="emit('add')"
     @edit-config="emit('edit-config')"
+    @open-animation="emit('open-animation', $event.detail)"
     @clear="emit('clear', $event.detail)"
   />
 </template>

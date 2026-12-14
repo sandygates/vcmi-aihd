@@ -43,6 +43,7 @@ public:
 		qint64 currentEstimateMs = 0;
 		qint64 currentTaskCount = 0;
 		qint64 currentResourceUnitCount = 0;
+		int activeMappingCount = 0;
 		int currentResourceCompleted = 0;
 		int currentResourceTotal = 0;
 		HighResModGenerator::Workload currentTotalWorkload;

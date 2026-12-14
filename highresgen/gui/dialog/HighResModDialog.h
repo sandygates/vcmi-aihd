@@ -16,6 +16,7 @@
 #include "../preview/HighResPreviewModel.h"
 #include "../resources/HighResResourceModel.h"
 
+#include <QByteArray>
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QJsonArray>
@@ -177,6 +178,7 @@ private:
 	void copyTableSelection(QTableWidget * table);
 	void setVisibleResourcesSelected(bool selected);
 	void updateCsvColumnWidths();
+	void updateHttpAccessColumnWidths();
 	void updateThreeColumnLayout();
 	void updateTreeSelectionStates();
 	void syncResourceRow(int row);
@@ -212,6 +214,7 @@ private:
 	bool checkAvailableDiskSpace(qint64 estimatedBytes);
 	void refreshGenerationStatus();
 	void refreshDiagnostics();
+	void refreshHttpAccessTable();
 	QTreeWidgetItem * categoryItemForResource(const ResourcePath & resource) const;
 	void updateStartButtonState();
 	void setStatusText(const QString & status);
@@ -254,6 +257,9 @@ private:
 		std::unique_ptr<HighResResourceModel> resourceModel;
 		QString previewResourceId;
 		QVector<QImage> previewFrames;
+		std::vector<HighResModGenerator::ResourceFrameReference>
+			previewFrameReferences;
+		QByteArray previewSourceData;
 		QStringList previewGeneratedPaths;
 		int previewGeneratedFactor = 1;
 	};
@@ -268,6 +274,16 @@ private:
 	QJsonArray guiSelectedResourceIds() const;
 	QJsonObject guiResourceDetail(const QJsonObject & payload, int & status);
 	QJsonObject guiPreviewRequest(const QJsonObject & payload, int & status);
+	QJsonObject guiPreviewSequenceRequest(
+		const QJsonObject & payload,
+		int & status
+	);
+	QJsonObject guiPreviewFramePayload(
+		const ResourcePath & resource,
+		const QString & mode,
+		int requestedFrame,
+		int & status
+	);
 	QJsonObject guiTreeRequest(const QJsonObject & payload, int & status);
 	QJsonObject guiResourceActionRequest(const QJsonObject & payload, int & status);
 	void syncDefPairingResourceTree();
@@ -276,7 +292,11 @@ private:
 	void primeGenerationStatusCache();
 	quint8 generatedScaleMaskForResource(const ResourcePath & resource);
 	bool isResourceUnavailableForGeneration(const ResourcePath & resource);
-	QStringList generatedPreviewPaths(const ResourcePath & resource, const HighResModGenerator::GeneratedResourceInfo & generated) const;
+	QStringList generatedPreviewPaths(
+		const ResourcePath & resource,
+		const HighResModGenerator::GeneratedResourceInfo & generated,
+		const std::vector<HighResModGenerator::ResourceFrameReference> * knownReferences = nullptr
+	) const;
 	QImage originalPreviewImage(int frameIndex, int factor);
 	QImage generatedPreviewImage(int frameIndex);
 	void updatePreviewModeButtons(bool generatedAvailable);
@@ -323,6 +343,9 @@ private:
 	QTabWidget * diagnosticTabs;
 	QComboBox * logLevelCombo;
 	QPlainTextEdit * logView;
+	QWidget * pipelineLogPanel;
+	QPlainTextEdit * pipelineLogView;
+	QTableWidget * httpAccessTable;
 	QTableWidget * csvTable;
 	struct UiLogEntry
 	{
@@ -331,6 +354,7 @@ private:
 	};
 	QVector<UiLogEntry> uiLogEntries;
 	int uiLogLevelThreshold = ELogLevel::INFO;
+	qint64 lastHttpAccessSize = -1;
 
 	QTimer * resourceInfoTimer;
 	QTimer * previewTimer;
@@ -357,6 +381,9 @@ private:
 	QString currentStatus;
 	QString guiPreviewResourceId;
 	QVector<QImage> guiPreviewFrames;
+	std::vector<HighResModGenerator::ResourceFrameReference>
+		guiPreviewFrameReferences;
+	QByteArray guiPreviewSourceData;
 	QStringList guiPreviewGeneratedPaths;
 	int guiPreviewGeneratedFactor = 1;
 };

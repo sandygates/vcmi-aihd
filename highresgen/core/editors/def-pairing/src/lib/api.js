@@ -1,4 +1,4 @@
-function currentModId() {
+export function currentModId() {
   return new URLSearchParams(location.search).get("mod") || "data";
 }
 

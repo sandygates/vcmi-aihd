@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include "HighResWebAccessLog.h"
 #include "HighResWebTypes.h"
 
 #include <QJsonObject>
@@ -50,6 +51,10 @@ private:
 		const QByteArray & body,
 		HighResWebResponse & response
 	);
+	bool canHandleRequestDirectly(
+		const QString & path,
+		const QByteArray & method
+	) const;
 	QByteArray homePage() const;
 	QJsonObject systemStatus() const;
 
@@ -58,4 +63,5 @@ private:
 	std::atomic<bool> stopping {false};
 	std::atomic<int> activeRequests {0};
 	QVector<HighResWebModule *> modules;
+	HighResWebAccessLog accessLog;
 };

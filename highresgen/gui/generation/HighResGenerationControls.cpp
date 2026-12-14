@@ -421,6 +421,8 @@ HighResModDialog::currentWebSourceContextSnapshot() const
 	}
 	context.previewResourceId = guiPreviewResourceId;
 	context.previewFrames = guiPreviewFrames;
+	context.previewFrameReferences = guiPreviewFrameReferences;
+	context.previewSourceData = guiPreviewSourceData;
 	context.previewGeneratedPaths = guiPreviewGeneratedPaths;
 	context.previewGeneratedFactor = guiPreviewGeneratedFactor;
 	return context;
@@ -442,6 +444,14 @@ bool HighResModDialog::switchWebSourceContext(const QString & sourceId)
 	std::swap(guiPreviewResourceId, context->second.previewResourceId);
 	std::swap(guiPreviewFrames, context->second.previewFrames);
 	std::swap(
+		guiPreviewFrameReferences,
+		context->second.previewFrameReferences
+	);
+	std::swap(
+		guiPreviewSourceData,
+		context->second.previewSourceData
+	);
+	std::swap(
 		guiPreviewGeneratedPaths,
 		context->second.previewGeneratedPaths
 	);
@@ -461,14 +471,6 @@ QJsonObject HighResModDialog::guiRequest(
 {
 	const QString currentSourceId = guiSourceId(selectedSourceModId());
 	const QString requestedSourceId = payload.value("mod").toString();
-	logGlobal->debug(
-		"GUI API request: action=%s source=%s payload_fields=%d",
-		action.toStdString(),
-		requestedSourceId.isEmpty()
-			? currentSourceId.toStdString()
-			: requestedSourceId.toStdString(),
-		payload.size()
-	);
 	if(
 		requestedSourceId.isEmpty()
 		|| requestedSourceId.compare(currentSourceId, Qt::CaseSensitive) == 0
@@ -669,6 +671,9 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 	if(action == QStringLiteral("preview"))
 		return guiPreviewRequest(payload, status);
 
+	if(action == QStringLiteral("preview-sequence"))
+		return guiPreviewSequenceRequest(payload, status);
+
 	if(action == QStringLiteral("tree"))
 		return guiTreeRequest(payload, status);
 
@@ -828,10 +833,9 @@ void HighResModDialog::openAdvancedGui()
 		return;
 	}
 
-	QUrl url = webServer->url(QStringLiteral("main"));
-	QUrlQuery query;
-	query.addQueryItem("mod", guiSourceId(selectedSourceModId()));
-	url.setQuery(query);
+	QUrl url = webServer->url(
+		QStringLiteral("main/") + guiSourceId(selectedSourceModId())
+	);
 	logGlobal->info("Opening Advanced GUI in browser: %s", url.toString().toStdString());
 	if(!QDesktopServices::openUrl(url))
 	{
@@ -859,15 +863,12 @@ void HighResModDialog::updateEstimateLabel()
 		return;
 	}
 
-	const std::vector<ResourcePath> resources = selectedResources();
 	const qint64 displayedResourceCount =
 		generationController->state.currentResourceUnitCount;
-	const size_t activeMappings =
-		mappingModel->selectedGroupCountForResources(resources);
 	if(displayedResourceCount == 0)
 	{
 		estimateLabel->setText(
-			tr("Resources %1 | Mappings %2 | Tasks %3 | Output %4 | Time %5")
+			tr("Resources %1 | Mappings %2 | Outputs %3 | Size %4 | Time %5")
 				.arg(0)
 				.arg(0)
 				.arg(0)
@@ -879,11 +880,13 @@ void HighResModDialog::updateEstimateLabel()
 	QString timeText;
 	if(selectionLocked)
 	{
+		const size_t activeMappings =
+			static_cast<size_t>(generationController->state.activeMappingCount);
 		const QString finish = generationController->state.expectedFinishAt.isValid()
 			? formatRunStartTime(generationController->state.expectedFinishAt)
 			: tr("pending measurement");
 		estimateLabel->setText(
-			tr("Resources %1 | Mappings %2 | Tasks %3 | Output %4 | Start %5 | Finish %6")
+			tr("Resources %1 | Mappings %2 | Outputs %3 | Size %4 | Start %5 | Finish %6")
 				.arg(displayedResourceCount)
 				.arg(activeMappings)
 				.arg(generationController->state.currentTaskCount)
@@ -893,7 +896,10 @@ void HighResModDialog::updateEstimateLabel()
 		);
 		return;
 	}
-	else if(generationController->state.currentEstimateMs > 0)
+	const std::vector<ResourcePath> resources = selectedResources();
+	const size_t activeMappings =
+		mappingModel->selectedGroupCountForResources(resources);
+	if(generationController->state.currentEstimateMs > 0)
 	{
 		QString duration = formatEstimatedDuration(generationController->state.currentEstimateMs);
 		if(generationController->state.benchmarkRunning)
@@ -908,7 +914,7 @@ void HighResModDialog::updateEstimateLabel()
 	else
 		timeText = tr("Timing failed");
 	estimateLabel->setText(
-		tr("Resources %1 | Mappings %2 | Tasks %3 | Output %4 | %5")
+		tr("Resources %1 | Mappings %2 | Outputs %3 | Size %4 | %5")
 			.arg(displayedResourceCount)
 			.arg(activeMappings)
 			.arg(generationController->state.currentTaskCount)
@@ -934,10 +940,10 @@ void HighResModDialog::updateElapsedTime()
 		remainingMs = 0;
 
 	QString center;
-	if(generationController->state.currentResourceTotal > 0)
-		center = tr("Resources %1/%2")
-			.arg(generationController->state.currentResourceCompleted)
-			.arg(generationController->state.currentResourceTotal);
+	if(generationController->state.currentTotal > 0)
+		center = tr("Outputs %1/%2")
+			.arg(generationController->state.currentCompleted)
+			.arg(generationController->state.currentTotal);
 	progressBar->setGenerationMetrics(
 		tr("Elapsed %1").arg(formatEstimatedDuration(std::max<qint64>(0, generationController->state.runElapsedTimer.elapsed()))),
 		center,
@@ -988,11 +994,12 @@ void HighResModDialog::appendUiLog(int level, const QString & message)
 	if(uiLogEntries.size() > maxBufferedEntries)
 		uiLogEntries.remove(0, uiLogEntries.size() - maxBufferedEntries);
 	if(level >= uiLogLevelThreshold)
-		logView->appendPlainText(message);
+		appendPlainTextPreservingScroll(logView, message);
 }
 
 void HighResModDialog::rebuildUiLogView()
 {
+	const ViewportScroll scroll = captureViewportScroll(logView);
 	logView->clear();
 	QStringList visible;
 	for(const UiLogEntry & entry : uiLogEntries)
@@ -1002,9 +1009,7 @@ void HighResModDialog::rebuildUiLogView()
 	}
 	if(!visible.isEmpty())
 		logView->setPlainText(visible.join(QLatin1Char('\n')));
-	logView->verticalScrollBar()->setValue(
-		logView->verticalScrollBar()->maximum()
-	);
+	restoreViewportScroll(logView, scroll);
 }
 
 

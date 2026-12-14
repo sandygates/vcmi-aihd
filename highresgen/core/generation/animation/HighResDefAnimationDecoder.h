@@ -15,6 +15,7 @@
 #include <QString>
 
 #include <map>
+#include <utility>
 #include <vector>
 
 namespace HighResGenerationInternal
@@ -26,7 +27,19 @@ bool decodeDefAnimation(
 	std::map<size_t, std::vector<QImage>> * flagRemovalMasks = nullptr,
 	int flagPortFrameIndex = -1
 );
+bool decodeDefAnimationFrame(
+	const QByteArray & data,
+	size_t groupIndex,
+	size_t frameIndex,
+	QImage & frame,
+	QString & error
+);
 bool inspectDefAnimation(const QByteArray & data, QSize & dimensions, int & frameCount, QString & error);
+bool inspectDefAnimationFrameReferences(
+	const QByteArray & data,
+	std::vector<std::pair<size_t, size_t>> & references,
+	QString & error
+);
 bool inspectDefAnimationFrameSizes(
 	const QByteArray & data,
 	std::map<size_t, std::vector<QSize>> & sizes,

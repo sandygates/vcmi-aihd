@@ -1483,6 +1483,28 @@ public:
 	std::vector<HighResMvp::GenerationEvent> events;
 };
 
+class CancelOnResourceGenerated final : public HighResMvp::GenerationEventSink
+{
+public:
+	explicit CancelOnResourceGenerated(
+		HighResPipeline::CancellationToken & cancellation
+	)
+		: cancellation(cancellation)
+	{}
+
+	void report(const HighResMvp::GenerationEvent & event) override
+	{
+		events.push_back(event);
+		if(event.kind == HighResMvp::GenerationEventKind::RESOURCE_GENERATED)
+			cancellation.cancel();
+	}
+
+	std::vector<HighResMvp::GenerationEvent> events;
+
+private:
+	HighResPipeline::CancellationToken & cancellation;
+};
+
 void testTransparentUpscaleAlphaMask(const std::filesystem::path & directory)
 {
 	const std::filesystem::path testDirectory = directory / "transparent-preparation";
@@ -1734,6 +1756,17 @@ void testGenericMappingExecution(const std::filesystem::path & directory)
 		}
 	);
 	writeBytes(testDirectory / "animation.def", makeDef());
+	std::filesystem::create_directories(
+		testDirectory / "DATA/MAPPED"
+	);
+	writeRgbaPng(
+		testDirectory / "DATA/MAPPED/RESOURCE.PNG",
+		1,
+		1,
+		{
+			255, 255, 0, 255,
+		}
+	);
 
 	HighResMvp::GenerationJob job = HighResMvp::parseManifest(
 		R"({
@@ -1744,6 +1777,11 @@ void testGenericMappingExecution(const std::filesystem::path & directory)
 					"files": [{
 						"id": "selected-background",
 						"source": {"path": "background.png"},
+						"type": "image"
+					},
+					{
+						"id": "mapped-resource",
+						"source": {"path": "DATA/MAPPED/RESOURCE.PNG"},
 						"type": "image"
 					}]
 				},
@@ -1936,6 +1974,28 @@ void testGenericMappingExecution(const std::filesystem::path & directory)
 		}
 	}
 	CHECK(result.exitCode == 0);
+	std::optional<size_t> progressTotal;
+	size_t lastCompleted = 0;
+	for(const HighResMvp::GenerationEvent & event : events.events)
+	{
+		if(event.kind != HighResMvp::GenerationEventKind::PROGRESS
+			|| event.stage != "Run")
+			continue;
+		CHECK(event.total > 0);
+		if(!progressTotal)
+		{
+			CHECK(event.completed == 0);
+			progressTotal = event.total;
+		}
+		else
+		{
+			CHECK(event.total == *progressTotal);
+			CHECK(event.completed == lastCompleted + 1);
+		}
+		lastCompleted = event.completed;
+	}
+	CHECK(progressTotal.has_value());
+	CHECK(lastCompleted == *progressTotal);
 
 	const std::filesystem::path output = testDirectory / "mapping-output/content";
 	CHECK(!std::filesystem::is_regular_file(output / "INPUT/background.PNG"));
@@ -2062,12 +2122,16 @@ void testPartialFrameMappingKeepsWholeAnimation(
 			"manifestVersion": 1,
 			"categories": [
 				{
-					"id": "selected",
+					"id": "Selected",
 					"files": [{
 						"id": "animation",
 						"source": {"path": "ANIMATION.DEF"},
 						"type": "animation"
 					}]
+				},
+				{
+					"id": "selected",
+					"files": []
 				},
 				{
 					"id": "inputs",
@@ -2408,7 +2472,7 @@ void testNestedCategoryPackPaths(const std::filesystem::path & directory)
 	const std::filesystem::path testDirectory =
 		directory / "nested-category-pack-paths";
 	std::filesystem::create_directories(testDirectory);
-	for(const char * name : {"root.png", "parent.png", "child.png"})
+	for(const char * name : {"root.png", "parent.png", "child.png", "deep.png"})
 	{
 		writeRgbaPng(
 			testDirectory / name,
@@ -2453,6 +2517,17 @@ void testNestedCategoryPackPaths(const std::filesystem::path & directory)
 						"source": {"path": "child.png"},
 						"type": "image"
 					}]
+				},
+				{
+					"id": "deep",
+					"pack": {
+						"path": "Mods/\u672c\u4f53/Mods/\u57ce\u9547/Mods/\u751f\u7269\u80cc\u666f\u2603/content.zip"
+					},
+					"files": [{
+						"id": "deep-file",
+						"source": {"path": "deep.png"},
+						"type": "image"
+					}]
 				}
 			],
 			"output": {
@@ -2476,6 +2551,20 @@ void testNestedCategoryPackPaths(const std::filesystem::path & directory)
 	HighResMvp::LocalGenerationService service;
 	const HighResMvp::GenerationRunSummary result =
 		service.run(job, {}, events, cancellation);
+	if(result.exitCode != 0)
+	{
+		std::string message = "nested category pack run failed";
+		for(const HighResMvp::GenerationEvent & event : events.events)
+		{
+			if(event.kind == HighResMvp::GenerationEventKind::ERROR_MESSAGE
+				|| event.kind == HighResMvp::GenerationEventKind::WARNING
+				|| event.kind == HighResMvp::GenerationEventKind::LOG)
+			{
+				message += "\n" + event.stage + ": " + event.message;
+			}
+		}
+		throw TestFailure(message);
+	}
 	CHECK(result.exitCode == 0);
 
 	const std::filesystem::path output = testDirectory / "output";
@@ -2491,6 +2580,18 @@ void testNestedCategoryPackPaths(const std::filesystem::path & directory)
 	));
 	CHECK(std::filesystem::is_regular_file(
 		output / "Mods/parent/Mods/child/mod.json"
+	));
+	const std::filesystem::path deepRoot =
+		output / L"Mods" / L"\u672c\u4f53" / L"Mods" / L"\u57ce\u9547"
+		/ L"Mods" / L"\u751f\u7269\u80cc\u666f\u2603";
+	CHECK(std::filesystem::is_regular_file(deepRoot / "content.zip"));
+	CHECK(std::filesystem::is_regular_file(deepRoot / "mod.json"));
+	CHECK(std::filesystem::is_regular_file(
+		deepRoot.parent_path().parent_path() / "mod.json"
+	));
+	CHECK(std::filesystem::is_regular_file(
+		deepRoot.parent_path().parent_path().parent_path().parent_path()
+			/ "mod.json"
 	));
 
 	std::ifstream rootModFile(output / "mod.json");
@@ -2637,6 +2738,140 @@ void testCategoryPackResume(const std::filesystem::path & directory)
 	));
 	const std::vector<unsigned char> originalPack = readBytes(packPath);
 	CHECK(readBytes(packPath) == originalPack);
+}
+
+void testCategoryPackCancellationResume(
+	const std::filesystem::path & directory
+)
+{
+	const std::filesystem::path testDirectory =
+		directory / "category-pack-cancellation-resume";
+	std::filesystem::create_directories(testDirectory);
+	writeRgbaPng(
+		testDirectory / "first.png",
+		2,
+		2,
+		{
+			255, 0, 0, 255,
+			0, 255, 0, 255,
+			0, 0, 255, 255,
+			255, 255, 255, 255,
+		}
+	);
+	writeRgbaPng(
+		testDirectory / "second.png",
+		2,
+		2,
+		{
+			255, 255, 0, 255,
+			0, 255, 255, 255,
+			255, 0, 255, 255,
+			0, 0, 0, 255,
+		}
+	);
+
+	HighResMvp::GenerationJob job;
+	job.baseDirectory = testDirectory;
+	job.output.directory = "output";
+	job.output.resume = true;
+	job.output.overwrite = false;
+	job.generation.scales = {2};
+	job.generation.pipeline.upscale = HighResMvp::UpscaleMethod::NONE;
+	job.generation.pipeline.reconstruct = HighResMvp::ReconstructMethod::NONE;
+	job.generation.pipeline.downscale = HighResMvp::DownscaleMethod::AREA;
+
+	HighResMvp::ManifestCategory category;
+	category.id = "packed";
+	category.pack = HighResMvp::ManifestPack{
+		"content.zip",
+		HighResMvp::ArchiveFormat::ZIP,
+		true,
+	};
+	HighResMvp::ManifestInput first;
+	first.id = "first";
+	first.source.path = "first.png";
+	first.type = HighResMvp::ManifestInputType::IMAGE;
+	category.files.push_back(first);
+	job.categories.push_back(category);
+
+	HighResMvp::LocalGenerationService service;
+	HighResPipeline::CancellationToken cancellation;
+	TestGenerationEvents initialEvents;
+	const HighResMvp::GenerationRunSummary initial =
+		service.run(job, {}, initialEvents, cancellation);
+	CHECK(initial.exitCode == 0);
+	CHECK(initial.generated == 1);
+	const auto firstGenerated = std::find_if(
+		initialEvents.events.begin(),
+		initialEvents.events.end(),
+		[](const HighResMvp::GenerationEvent & event)
+		{
+			return event.kind
+				== HighResMvp::GenerationEventKind::RESOURCE_GENERATED;
+		}
+	);
+	CHECK(firstGenerated != initialEvents.events.end());
+	CHECK(!firstGenerated->resourcePath.empty());
+	const std::string firstPath = firstGenerated->resourcePath;
+
+	const std::filesystem::path packPath =
+		testDirectory / "output/content.zip";
+	HighResMvp::ZipArchiveEntries entries;
+	std::string packError;
+	CHECK(HighResMvp::readZipArchive(packPath, entries, packError));
+	CHECK(entries.contains(firstPath));
+
+	HighResMvp::ManifestInput second;
+	second.id = "second";
+	second.source.path = "second.png";
+	second.type = HighResMvp::ManifestInputType::IMAGE;
+	job.categories.front().files.push_back(std::move(second));
+
+	HighResPipeline::CancellationToken interruptedCancellation;
+	CancelOnResourceGenerated interruptedEvents(interruptedCancellation);
+	const HighResMvp::GenerationRunSummary interrupted = service.run(
+		job,
+		{},
+		interruptedEvents,
+		interruptedCancellation
+	);
+	CHECK(interrupted.exitCode == 130);
+	CHECK(interrupted.cancelled);
+	const auto secondGenerated = std::find_if(
+		interruptedEvents.events.begin(),
+		interruptedEvents.events.end(),
+		[](const HighResMvp::GenerationEvent & event)
+		{
+			return event.kind
+				== HighResMvp::GenerationEventKind::RESOURCE_GENERATED;
+		}
+	);
+	CHECK(secondGenerated != interruptedEvents.events.end());
+	CHECK(!secondGenerated->resourcePath.empty());
+	const std::string secondPath = secondGenerated->resourcePath;
+	CHECK(std::filesystem::is_directory(testDirectory / "output/.work"));
+	CHECK(HighResMvp::readZipArchive(packPath, entries, packError));
+	CHECK(!entries.contains(secondPath));
+
+	TestGenerationEvents resumedEvents;
+	const HighResMvp::GenerationRunSummary resumed =
+		service.run(job, {}, resumedEvents, cancellation);
+	CHECK(resumed.exitCode == 0);
+	CHECK(resumed.generated == 0);
+	CHECK(resumed.skipped >= 2);
+	CHECK(!std::filesystem::exists(testDirectory / "output/.work"));
+	CHECK(HighResMvp::readZipArchive(packPath, entries, packError));
+	CHECK(entries.contains(firstPath));
+	CHECK(entries.contains(secondPath));
+	CHECK(std::any_of(
+		resumedEvents.events.begin(),
+		resumedEvents.events.end(),
+		[](const HighResMvp::GenerationEvent & event)
+		{
+			return event.kind
+				== HighResMvp::GenerationEventKind::PACK_GENERATED;
+		}
+	));
 }
 
 void testWorkerProtocol()
@@ -2802,13 +3037,29 @@ void testWorkerProcessClient(
 	category.files.push_back(input);
 	job.categories.push_back(category);
 
+	const std::filesystem::path sharedLog =
+		directory / "unified-worker.log";
+	std::ofstream parentLog(sharedLog, std::ios::binary | std::ios::trunc);
+	parentLog << "parent-startup\n";
+	parentLog.flush();
+
+	HighResMvp::GenerationRunOptions options;
+	options.sessionLogPath = sharedLog;
 	TestGenerationEvents events;
 	HighResPipeline::CancellationToken cancellation;
 	HighResMvp::GenerationWorkerClient client(workerExecutable);
 	const HighResMvp::GenerationRunSummary result =
-		client.run(job, {}, events, cancellation);
+		client.run(job, options, events, cancellation);
+	parentLog << "parent-after\n";
+	parentLog.close();
 	CHECK(result.exitCode != 0);
 	CHECK(!events.events.empty());
+	CHECK(!std::filesystem::exists(directory / "worker-stderr.log"));
+	const std::vector<unsigned char> logBytes = readBytes(sharedLog);
+	const std::string logText(logBytes.begin(), logBytes.end());
+	CHECK(logText.find("parent-startup") != std::string::npos);
+	CHECK(logText.find("BEGIN core-run") != std::string::npos);
+	CHECK(logText.find("parent-after") != std::string::npos);
 }
 
 void testWorkerCsv(
@@ -2817,7 +3068,7 @@ void testWorkerCsv(
 )
 {
 	const std::filesystem::path testDirectory =
-		directory / "Mods" / "worker-csv";
+		directory / L"Mods" / L"worker-csv-\u2603";
 	std::filesystem::create_directories(testDirectory);
 	const std::filesystem::path sourcePath = testDirectory / "source.png";
 	const std::filesystem::path sourceOriginPath =
@@ -2852,7 +3103,7 @@ void testWorkerCsv(
 	HighResMvp::GenerationInput input;
 	input.id = "source";
 	input.source.path = "source.png";
-	input.source.originPath = sourceOriginPath.generic_string();
+	input.source.originPath = HighResMvp::pathToUtf8(sourceOriginPath);
 	input.type = HighResMvp::GenerationInputType::IMAGE;
 	inputCategory.files.push_back(std::move(input));
 	job.categories.push_back(std::move(inputCategory));
@@ -2910,13 +3161,13 @@ void testWorkerCsv(
 	};
 	CHECK(csv.find("source_path") == std::string::npos);
 	CHECK(csv.find("\"Data/source.png\"") != std::string::npos);
-	CHECK(csv.find(sourceOriginPath.generic_string()) == std::string::npos);
+	CHECK(csv.find(HighResMvp::pathToUtf8(sourceOriginPath)) == std::string::npos);
 	CHECK(csv.find("../../Data/source.png") == std::string::npos);
 	CHECK(csv.find("\"mods/packed/content\"") != std::string::npos);
 	CHECK(csv.find("\"mods/packed/content.zip\"") != std::string::npos);
 	CHECK(
 		csv.find(
-			(testDirectory / "output").lexically_normal().generic_string()
+			HighResMvp::pathToUtf8(testDirectory / "output")
 		) == std::string::npos
 	);
 }
@@ -3180,6 +3431,7 @@ int main(int argc, char ** argv)
 		testCategoryPackMapping(directory);
 		testNestedCategoryPackPaths(directory);
 		testCategoryPackResume(directory);
+		testCategoryPackCancellationResume(directory);
 		testWorkerProtocol();
 		testControlFrame();
 		if(argc > 1)

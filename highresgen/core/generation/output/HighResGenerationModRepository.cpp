@@ -43,9 +43,14 @@ std::map<QString, qint64> generatedArchiveLastCheckedAt;
 void invalidateGeneratedArchiveIndex(const QDir & modRoot)
 {
 	const QString key = modRoot.absolutePath();
+	const QString packageKey = QStringLiteral("package|")
+		+ QFileInfo(modRoot.filePath(QStringLiteral("content.zip")))
+			  .absoluteFilePath();
 	QMutexLocker locker(&generatedArchiveCacheMutex);
 	generatedArchiveCache.erase(key);
 	generatedArchiveLastCheckedAt.erase(key);
+	generatedArchiveCache.erase(packageKey);
+	generatedArchiveLastCheckedAt.erase(packageKey);
 }
 QString archiveResourceKey(const ResourcePath & resource)
 {
@@ -521,9 +526,11 @@ QString generatedArchiveSignature(const QStringList & paths)
 	return signature;
 }
 
-std::shared_ptr<const GeneratedArchiveIndex> generatedArchiveIndex(const QDir & modRoot)
+std::shared_ptr<const GeneratedArchiveIndex> generatedArchiveIndexForPaths(
+	const QString & key,
+	const QStringList & paths
+)
 {
-	const QString key = modRoot.absolutePath();
 	const qint64 now = QDateTime::currentMSecsSinceEpoch();
 	{
 		QMutexLocker locker(&generatedArchiveCacheMutex);
@@ -537,7 +544,6 @@ std::shared_ptr<const GeneratedArchiveIndex> generatedArchiveIndex(const QDir & 
 		}
 	}
 
-	const QStringList paths = generatedArchivePaths(modRoot);
 	const QString signature = generatedArchiveSignature(paths);
 	{
 		QMutexLocker locker(&generatedArchiveCacheMutex);
@@ -585,12 +591,36 @@ std::shared_ptr<const GeneratedArchiveIndex> generatedArchiveIndex(const QDir & 
 	return index;
 }
 
+std::shared_ptr<const GeneratedArchiveIndex> generatedArchiveIndex(const QDir & modRoot)
+{
+	return generatedArchiveIndexForPaths(
+		modRoot.absolutePath(),
+		generatedArchivePaths(modRoot)
+	);
+}
+
+std::shared_ptr<const GeneratedArchiveIndex> generatedPackageArchiveIndex(
+	const QDir & modRoot
+)
+{
+	const QString packagePath = QFileInfo(
+		modRoot.filePath(QStringLiteral("content.zip"))
+	).absoluteFilePath();
+	if(!QFileInfo::exists(packagePath))
+		return {};
+	return generatedArchiveIndexForPaths(
+		QStringLiteral("package|") + packagePath,
+		{packagePath}
+	);
+}
+
 struct GeneratedOutputSnapshot
 {
 	QDir modRoot;
 	QDir contentRoot;
 	qint64 generationStart = -1;
 	std::shared_ptr<const GeneratedArchiveIndex> archiveIndex;
+	std::shared_ptr<const GeneratedArchiveIndex> packageArchiveIndex;
 };
 
 using GeneratedOutputSnapshotCache =
@@ -612,6 +642,7 @@ std::shared_ptr<const GeneratedOutputSnapshot> generatedOutputSnapshot(
 	snapshot->contentRoot = QDir(root.filePath(QStringLiteral("content")));
 	snapshot->generationStart = generatedModGenerationStart(root);
 	snapshot->archiveIndex = generatedArchiveIndex(root);
+	snapshot->packageArchiveIndex = generatedPackageArchiveIndex(root);
 	cache.emplace(key, snapshot);
 	return snapshot;
 }
@@ -667,6 +698,45 @@ bool generatedResourceInSnapshot(
 				) || generatedSnapshotContainsArchiveEntry(
 					snapshot,
 					relativePath
+				);
+			}
+		);
+	}
+	return false;
+}
+
+bool generatedPackagedResourceInSnapshot(
+	const GeneratedOutputSnapshot & snapshot,
+	const ResourcePath & resource,
+	int scale,
+	const QString & imageRelativePath
+)
+{
+	if(snapshot.packageArchiveIndex == nullptr)
+		return false;
+	const auto archiveContains = [&snapshot](const QString & path)
+	{
+		return snapshot.packageArchiveIndex->resources.contains(
+			archiveResourceKey(resourcePathFromQString(path))
+		);
+	};
+	if(resource.getType() == EResType::IMAGE)
+	{
+		return !imageRelativePath.isEmpty()
+			&& archiveContains(imageRelativePath + QStringLiteral(".PNG"));
+	}
+	if(resource.getType() == EResType::ANIMATION)
+	{
+		const QStringList baseNames = generatedAnimationBases(resource);
+		return std::any_of(
+			baseNames.begin(),
+			baseNames.end(),
+			[&archiveContains, scale](const QString & baseName)
+			{
+				return archiveContains(
+					QStringLiteral("SPRITES%1X/%2.JSON")
+						.arg(scale)
+						.arg(baseName)
 				);
 			}
 		);
@@ -1052,12 +1122,21 @@ HighResModGenerator::generatedResourceScaleMasks(
 						sourceRoot,
 						snapshots
 					);
-					if(!generatedResourceInSnapshot(
-						   *snapshot,
-						   query.resource,
-						   scale,
-						   imageRelativePath
-					   ))
+					const bool sourceGenerated =
+						source.outputDirectory.isEmpty()
+						? generatedResourceInSnapshot(
+							*snapshot,
+							query.resource,
+							scale,
+							imageRelativePath
+						)
+						: generatedPackagedResourceInSnapshot(
+							*snapshot,
+							query.resource,
+							scale,
+							imageRelativePath
+						);
+					if(!sourceGenerated)
 					{
 						generated = false;
 						break;
@@ -1089,11 +1168,24 @@ bool HighResModGenerator::isResourceGeneratedInSubmod(
 		outputModPath.isEmpty() ? generatedModPath(algorithm) : QDir(outputModPath)
 	);
 	const QDir submodRoot(modRoot.filePath(outputDirectory));
-	return isResourceGenerated(
-		resource,
-		algorithm,
-		scales,
-		submodRoot.absolutePath()
+	GeneratedOutputSnapshotCache snapshots;
+	const auto snapshot = generatedOutputSnapshot(submodRoot, snapshots);
+	return std::all_of(
+		scales.begin(),
+		scales.end(),
+		[&resource, &snapshot](int scale)
+		{
+			const QString imageRelativePath =
+				resource.getType() == EResType::IMAGE
+					? scaledResourcePath(resource, scale)
+					: QString();
+			return generatedPackagedResourceInSnapshot(
+				*snapshot,
+				resource,
+				scale,
+				imageRelativePath
+			);
+		}
 	);
 }
 

@@ -303,18 +303,18 @@ std::string makeSubmitMessage(
 	type.set_string("submit");
 	root.obj()["type"] = std::move(type);
 	discord::json::Value baseDirectory;
-	baseDirectory.set_string(job.baseDirectory.generic_string());
+	baseDirectory.set_string(HighResMvp::pathToUtf8(job.baseDirectory));
 	root.obj()["baseDirectory"] = std::move(baseDirectory);
 	if(!options.sessionLogPath.empty())
 	{
 		discord::json::Value logPath;
-		logPath.set_string(options.sessionLogPath.generic_string());
+		logPath.set_string(HighResMvp::pathToUtf8(options.sessionLogPath));
 		root.obj()["logPath"] = std::move(logPath);
 	}
 	if(!options.sessionCsvPath.empty())
 	{
 		discord::json::Value csvPath;
-		csvPath.set_string(options.sessionCsvPath.generic_string());
+		csvPath.set_string(HighResMvp::pathToUtf8(options.sessionCsvPath));
 		root.obj()["csvPath"] = std::move(csvPath);
 	}
 	root.obj()["job"] = std::move(jobValue);
@@ -526,10 +526,10 @@ GenerationRunSummary GenerationWorkerClient::runImpl(
 		FILE_ATTRIBUTE_NORMAL,
 		nullptr
 	));
-	const std::filesystem::path workerErrorPath =
-		!options.sessionLogPath.empty()
-			? options.sessionLogPath.parent_path() / L"worker-stderr.log"
-			: job.baseDirectory / L"worker-stderr.log";
+	const bool appendWorkerError = !options.sessionLogPath.empty();
+	const std::filesystem::path workerErrorPath = appendWorkerError
+		? options.sessionLogPath
+		: job.baseDirectory / L"worker-stderr.log";
 	std::error_code workerErrorDirectoryError;
 	if(!workerErrorPath.parent_path().empty())
 	{
@@ -540,10 +540,10 @@ GenerationRunSummary GenerationWorkerClient::runImpl(
 	}
 	Handle workerError(CreateFileW(
 		workerErrorPath.c_str(),
-		GENERIC_WRITE,
-		FILE_SHARE_READ,
+		appendWorkerError ? FILE_APPEND_DATA : GENERIC_WRITE,
+		FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
 		&attributes,
-		CREATE_ALWAYS,
+		appendWorkerError ? OPEN_ALWAYS : CREATE_ALWAYS,
 		FILE_ATTRIBUTE_NORMAL,
 		nullptr
 	));

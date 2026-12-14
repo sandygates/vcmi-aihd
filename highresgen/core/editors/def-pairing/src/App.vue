@@ -12,6 +12,7 @@ import ComparisonPreview from "./components/ComparisonPreview.vue";
 import PairingTable from "./components/PairingTable.vue";
 import ResourcePickerDialog from "./components/ResourcePickerDialog.vue";
 import {
+  currentModId,
   framePairKey,
   frameReference,
   mappingNameFromLocation,
@@ -34,6 +35,7 @@ const PANE_RESIZER_WIDTH = 8;
 const leftItems = ref([]);
 const rightItems = ref([]);
 const pairs = ref(new Map());
+const animationPairs = ref(new Map());
 const selectedLeftId = ref(null);
 const selectedCandidateId = ref(null);
 const selectedLeftFrame = ref(0);
@@ -42,6 +44,7 @@ const selectedSide = ref("left");
 const contentRevision = ref(0);
 const dataRevision = ref(0);
 const comparisonPreview = ref(null);
+const candidatePanel = ref(null);
 const workspace = ref(null);
 const leftPaneWidth = ref(DEFAULT_LEFT_PANE);
 const middlePaneWidth = ref(DEFAULT_MIDDLE_PANE);
@@ -410,21 +413,18 @@ function revealRowInScroller(row, scroller) {
 
 function scrollSelectedRowIntoView(side) {
   void nextTick(() => {
-    const paneSelector =
-      side === "right" ? ".candidate-pane" : ".mapping-pane";
+    if (side === "right") {
+      candidatePanel.value?.revealSelectedFrame();
+      return;
+    }
+    const mappingRoot = document.querySelector("mapping-panel")?.shadowRoot;
     const row =
-      document.querySelector(`${paneSelector} .frame-row.is-active`)
-      || document.querySelector(
-        side === "right"
-          ? `${paneSelector} .candidate-sheet tbody tr.is-active`
-          : `${paneSelector} .pair-row.is-active`
-      );
+      mappingRoot?.querySelector(".frame-row.is-active")
+      || mappingRoot?.querySelector(".pair-row.is-active");
     if (!row) {
       return;
     }
-    const scroller = row.closest(
-      side === "right" ? ".candidate-table-wrap" : ".sheet-wrap"
-    );
+    const scroller = row.closest(".sheet-wrap");
     if (scroller) {
       revealRowInScroller(row, scroller);
     } else {
@@ -435,10 +435,12 @@ function scrollSelectedRowIntoView(side) {
 
 function alignSelectedRows() {
   void nextTick(() => {
+    candidatePanel.value?.revealSelectedFrame();
     requestAnimationFrame(() => {
+      const mappingRoot = document.querySelector("mapping-panel")?.shadowRoot;
       const leftRow =
-        document.querySelector(".mapping-pane .frame-row.is-active")
-        || document.querySelector(".mapping-pane .pair-row.is-active");
+        mappingRoot?.querySelector(".frame-row.is-active")
+        || mappingRoot?.querySelector(".pair-row.is-active");
       const rightRow =
         document.querySelector(".candidate-pane .frame-row.is-active")
         || document.querySelector(
@@ -864,6 +866,20 @@ function applyData(data) {
     });
   }
   pairs.value = next;
+  const animations = new Map();
+  for (const animation of data.animations || []) {
+    const leftId = Number(animation.leftId);
+    const rightId = Number(animation.rightId);
+    if (Number.isFinite(leftId) && Number.isFinite(rightId)) {
+      animations.set(leftId, {
+        leftId,
+        rightId,
+        score: Number(animation.score || 0),
+        process: animation.process || {},
+      });
+    }
+  }
+  animationPairs.value = animations;
   if (leftItems.value.length) {
     restoreSelectionState();
     persistSelectionState();
@@ -895,6 +911,21 @@ async function loadData() {
     showToast(error.message, true);
     setSaveStatus("error", "载入失败");
   }
+}
+
+function openAnimationMapping(animation) {
+  if (!animation) {
+    return;
+  }
+  const url = new URL("/mapping/animation/", location.origin);
+  url.searchParams.set("mod", currentModId());
+  const mapping = mappingNameFromLocation();
+  if (mapping) {
+    url.searchParams.set("mapping", mapping);
+  }
+  url.searchParams.set("leftId", String(animation.leftId));
+  url.searchParams.set("rightId", String(animation.rightId));
+  window.open(url.toString(), "_blank", "noopener");
 }
 
 async function openConfigEditor() {
@@ -983,6 +1014,7 @@ function onKeyDown(event) {
       :all-count="leftItems.length"
       :right-by-id="rightById"
       :pairs="pairs"
+      :animations="animationPairs"
       :selected-id="selectedLeftId"
       :filter="filter"
       :search="search"
@@ -996,6 +1028,7 @@ function onKeyDown(event) {
       @update:search="search = $event"
       @add="addMapping"
       @edit-config="openConfigEditor"
+      @open-animation="openAnimationMapping"
       @clear="clearPair($event.leftId, $event.leftFrame)"
       @select-frame="selectFrame"
     />
@@ -1012,6 +1045,7 @@ function onKeyDown(event) {
     />
 
     <CandidatePanel
+      ref="candidatePanel"
       :left-item="selectedLeft"
       :right-by-id="rightById"
       :pairs="pairs"

@@ -22,6 +22,15 @@ public:
 	virtual ~HighResWebModule() = default;
 
 	virtual QVector<QString> mountPoints() const = 0;
+	virtual bool canHandleRequestDirectly(
+		const QString & path,
+		const QByteArray & method
+	) const
+	{
+		(void)path;
+		(void)method;
+		return false;
+	}
 	virtual void handleRequest(
 		const QString & mountPoint,
 		const QString & path,

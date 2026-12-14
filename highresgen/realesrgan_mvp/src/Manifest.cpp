@@ -875,11 +875,15 @@ GenerationJob loadManifest(const std::filesystem::path & path)
 {
 	std::ifstream input(path, std::ios::binary);
 	if(!input)
-		throw std::invalid_argument("Failed to open manifest: " + path.string());
+		throw std::invalid_argument(
+			"Failed to open manifest: " + pathToUtf8(path)
+		);
 	std::ostringstream contents;
 	contents << input.rdbuf();
 	if(!input.good() && !input.eof())
-		throw std::invalid_argument("Failed to read manifest: " + path.string());
+		throw std::invalid_argument(
+			"Failed to read manifest: " + pathToUtf8(path)
+		);
 	std::string json = contents.str();
 	if(json.size() >= 3
 		&& static_cast<unsigned char>(json[0]) == 0xef
@@ -907,7 +911,7 @@ std::string resolveManifestRelativePath(
 	const std::string & value
 )
 {
-	return resolveManifestPath(manifest, value).generic_string();
+	return pathToUtf8(resolveManifestPath(manifest, value));
 }
 
 void validateManifest(const GenerationJob & manifest)

@@ -9,6 +9,7 @@
  */
 #include "StdInc.h"
 
+#include "common/HighResDialogHelpers.h"
 #include "dialog/HighResModDialog.h"
 #include "dialog/SimpleHighResDialog.h"
 
@@ -18,6 +19,7 @@
 #include "../../lib/filesystem/Filesystem.h"
 #include "../../lib/logging/CBasicLogConfigurator.h"
 #include "../../lib/logging/CLogger.h"
+#include "../../vcmiqt/convpathqstring.h"
 #include "../../vcmiqt/launcherdirs.h"
 
 #include <QApplication>
@@ -99,10 +101,9 @@ int main(int argc, char * argv[])
 
 	CLauncherDirs::prepare();
 	CConsoleHandler console;
-	const auto logPath =
-		VCMIDirs::get().userLogsPath() / "VCMI_HighResGenerator_Log.txt";
+	const QString logPath = HighResUi::applicationLogPath();
 	CBasicLogConfigurator logConfigurator(
-		logPath,
+		qstringToPath(logPath),
 		&console
 	);
 	logConfigurator.configureDefault();
@@ -116,7 +117,7 @@ int main(int argc, char * argv[])
 		"Qt GUI bootstrap completed in %lld ms; working directory=%s; log file=%s",
 		startupTimer.elapsed(),
 		QDir::currentPath().toStdString(),
-		pathToQString(logPath).toStdString()
+		logPath.toStdString()
 	);
 	logGlobal->trace(
 		"Qt GUI command line: %s",

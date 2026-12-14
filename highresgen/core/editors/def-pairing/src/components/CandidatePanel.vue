@@ -1,7 +1,11 @@
 <script setup>
 import {
   computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
   ref,
+  watch,
 } from "vue";
 import { Link2, Plus, Search, WandSparkles } from "@lucide/vue";
 import {
@@ -9,6 +13,10 @@ import {
   framePairKey,
   frameThumbnailAtlasStyle,
 } from "../lib/api";
+
+const ROW_HEIGHT = 32;
+const HEADER_HEIGHT = 27;
+const OVERSCAN_ROWS = 8;
 
 const props = defineProps({
   leftItem: {
@@ -51,6 +59,12 @@ const emit = defineEmits([
 
 const search = ref("");
 const mappedFilter = ref("all");
+const deduplicateFrames = ref(false);
+const tableWrap = ref(null);
+const scrollTop = ref(0);
+const viewportHeight = ref(600);
+let resizeObserver = null;
+let scrollFrame = 0;
 
 const assignedRightFrames = computed(() => {
   return new Set([...props.pairs.values()].map((pair) => {
@@ -104,11 +118,36 @@ function visibleFrameIndices(item) {
       frames.push(frame);
     }
   }
-  return frames;
+  return deduplicatedFrameIndices(item, frames);
 }
 
-function frameRowsForCandidate(candidate) {
-  return visibleFrameIndices(candidate.item);
+function deduplicatedFrameIndices(item, frames) {
+  if (!deduplicateFrames.value || frames.length < 2) {
+    return frames;
+  }
+  const hashes = Array.isArray(item?.frameHashes) ? item.frameHashes : [];
+  const groups = new Map();
+  for (const frameIndex of frames) {
+    const hash = hashes[frameIndex];
+    if (!hash) {
+      continue;
+    }
+    if (!groups.has(hash)) {
+      groups.set(hash, []);
+    }
+    groups.get(hash).push(frameIndex);
+  }
+  const keep = new Set();
+  const selected = Number(item.id) === Number(props.selectedCandidateId)
+    ? Number(props.selectedFrame)
+    : -1;
+  for (const group of groups.values()) {
+    keep.add(group.includes(selected) ? selected : group[0]);
+  }
+  return frames.filter((frameIndex) => {
+    const hash = hashes[frameIndex];
+    return !hash || keep.has(frameIndex);
+  });
 }
 
 function thumbnailStyle(item, frameIndex) {
@@ -173,6 +212,151 @@ const filteredCandidates = computed(() => {
     }
     return true;
   });
+});
+
+const flatRows = computed(() => {
+  const rows = [];
+  for (const candidate of filteredCandidates.value) {
+    const frames = visibleFrameIndices(candidate.item);
+    rows.push({
+      kind: "candidate",
+      key: `candidate:${candidate.id}`,
+      candidate,
+      frameCount: frameCountFor(candidate.item),
+      mappedCount: mappedFrameCount(candidate.item),
+    });
+    for (const frameIndex of frames) {
+      rows.push({
+        kind: "frame",
+        key: `frame:${candidate.id}:${frameIndex}`,
+        candidate,
+        frameIndex,
+        mapped: assignedRightFrames.value.has(
+          framePairKey(candidate.id, frameIndex)
+        ),
+      });
+    }
+  }
+  return rows;
+});
+
+const viewportStart = computed(() => {
+  const bodyTop = Math.max(0, scrollTop.value - HEADER_HEIGHT);
+  return Math.max(
+    0,
+    Math.floor(bodyTop / ROW_HEIGHT) - OVERSCAN_ROWS
+  );
+});
+
+const viewportEnd = computed(() => {
+  const bodyTop = Math.max(0, scrollTop.value - HEADER_HEIGHT);
+  return Math.min(
+    flatRows.value.length,
+    Math.ceil((bodyTop + viewportHeight.value) / ROW_HEIGHT)
+      + OVERSCAN_ROWS
+  );
+});
+
+const visibleRows = computed(() => {
+  return flatRows.value.slice(viewportStart.value, viewportEnd.value);
+});
+
+const topSpacerHeight = computed(() => viewportStart.value * ROW_HEIGHT);
+const bottomSpacerHeight = computed(() => {
+  return Math.max(
+    0,
+    (flatRows.value.length - viewportEnd.value) * ROW_HEIGHT
+  );
+});
+
+function syncViewport() {
+  const element = tableWrap.value;
+  if (!element) {
+    return;
+  }
+  viewportHeight.value = Math.max(1, element.clientHeight);
+  scrollTop.value = element.scrollTop;
+}
+
+function handleScroll() {
+  if (scrollFrame) {
+    return;
+  }
+  const element = tableWrap.value;
+  scrollFrame = requestAnimationFrame(() => {
+    scrollFrame = 0;
+    if (element) {
+      scrollTop.value = element.scrollTop;
+    }
+  });
+}
+
+function revealFrame(candidateId, frameIndex) {
+  const element = tableWrap.value;
+  if (!element) {
+    return false;
+  }
+  const index = flatRows.value.findIndex((row) => {
+    return row.kind === "frame"
+      && row.candidate.id === candidateId
+      && row.frameIndex === frameIndex;
+  });
+  if (index < 0) {
+    return false;
+  }
+  const rowTop = HEADER_HEIGHT + index * ROW_HEIGHT;
+  const rowBottom = rowTop + ROW_HEIGHT;
+  const visibleTop = element.scrollTop + HEADER_HEIGHT;
+  const visibleBottom = element.scrollTop + element.clientHeight;
+  if (rowTop < visibleTop) {
+    element.scrollTop = Math.max(0, rowTop - HEADER_HEIGHT);
+  } else if (rowBottom > visibleBottom) {
+    element.scrollTop = Math.max(0, rowBottom - element.clientHeight);
+  }
+  scrollTop.value = element.scrollTop;
+  return true;
+}
+
+function revealSelectedFrame() {
+  if (props.selectedCandidateId === null) {
+    return;
+  }
+  revealFrame(props.selectedCandidateId, props.selectedFrame);
+}
+
+function syncViewportAndReveal() {
+  syncViewport();
+  revealSelectedFrame();
+}
+
+watch(
+  [
+    () => props.selectedCandidateId,
+    () => props.selectedFrame,
+    () => flatRows.value,
+  ],
+  () => {
+    void nextTick(syncViewportAndReveal);
+  }
+);
+
+onMounted(() => {
+  if (typeof ResizeObserver !== "undefined" && tableWrap.value) {
+    resizeObserver = new ResizeObserver(syncViewport);
+    resizeObserver.observe(tableWrap.value);
+  }
+  void nextTick(syncViewportAndReveal);
+});
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  if (scrollFrame) {
+    cancelAnimationFrame(scrollFrame);
+  }
+});
+
+defineExpose({
+  revealSelectedFrame,
 });
 
 function selectFrame(candidate, frame) {
@@ -252,9 +436,23 @@ function selectCandidate(candidate) {
           {{ option[1] }}
         </button>
       </div>
+      <label
+        class="dedupe-toggle"
+        title="删除重复图片，每个文件只保留相同图片中的一帧"
+      >
+        <input
+          v-model="deduplicateFrames"
+          type="checkbox"
+        >
+        <span>去重</span>
+      </label>
     </div>
 
-    <div class="candidate-table-wrap">
+    <div
+      ref="tableWrap"
+      class="candidate-table-wrap"
+      @scroll.passive="handleScroll"
+    >
       <table class="candidate-sheet">
         <thead>
           <tr>
@@ -264,36 +462,46 @@ function selectCandidate(candidate) {
           </tr>
         </thead>
         <tbody>
-          <template v-for="candidate in filteredCandidates" :key="candidate.id">
+          <tr
+            v-if="topSpacerHeight > 0"
+            class="virtual-spacer"
+            aria-hidden="true"
+          >
+            <td
+              colspan="3"
+              :style="{ height: `${topSpacerHeight}px` }"
+            />
+          </tr>
+          <template v-for="row in visibleRows" :key="row.key">
             <tr
+              v-if="row.kind === 'candidate'"
               class="candidate-row"
               :class="{
-                'is-active': candidate.id === selectedCandidateId,
-                'is-low': candidate.score < lowConfidence,
+                'is-active': row.candidate.id === selectedCandidateId,
+                'is-low': row.candidate.score < lowConfidence,
               }"
-              @click="selectCandidate(candidate)"
+              @click="selectCandidate(row.candidate)"
             >
               <td
-                v-if="candidate.item.animation"
+                v-if="row.candidate.item.animation"
                 class="path-cell"
               >
-                <strong>{{ candidate.item.name }}</strong>
+                <strong>{{ row.candidate.item.name }}</strong>
               </td>
               <td
                 v-else
                 class="path-cell"
                 colspan="2"
               >
-                <strong>{{ candidate.item.name }}</strong>
+                <strong>{{ row.candidate.item.name }}</strong>
               </td>
               <td
-                v-if="candidate.item.animation"
+                v-if="row.candidate.item.animation"
                 class="frame-pic-cell"
                 colspan="2"
               >
                 <span class="frame-count-badge">
-                  {{ mappedFrameCount(candidate.item) }}
-                  / {{ frameCountFor(candidate.item) }}
+                  {{ row.mappedCount }} / {{ row.frameCount }}
                 </span>
               </td>
               <td
@@ -302,34 +510,47 @@ function selectCandidate(candidate) {
               />
             </tr>
             <tr
-              v-for="frameIndex in frameRowsForCandidate(candidate)"
-              :key="`${candidate.id}-frame-${frameIndex}`"
-              :data-right-id="candidate.id"
-              :data-frame-index="frameIndex"
+              v-else
+              :data-right-id="row.candidate.id"
+              :data-frame-index="row.frameIndex"
               class="frame-row"
               :class="{
-                'is-active': selectedFrame === frameIndex,
-                'is-mapped': assignedRightFrames.has(
-                  framePairKey(candidate.id, frameIndex)
+                'is-active': (
+                  row.candidate.id === selectedCandidateId
+                  && row.frameIndex === selectedFrame
                 ),
+                'is-mapped': row.mapped,
               }"
-              @click.stop="selectFrame(candidate, frameIndex)"
+              @click.stop="selectFrame(row.candidate, row.frameIndex)"
             >
               <td class="path-cell" />
               <td class="frame-cell">
-                {{ frameLabel(candidate.item, frameIndex) }}
+                {{ frameLabel(row.candidate.item, row.frameIndex) }}
               </td>
               <td class="pic-cell">
                 <span class="sheet-thumb tiny">
                   <span
                     class="atlas-thumb"
-                    :style="thumbnailStyle(candidate.item, frameIndex)"
+                    :style="thumbnailStyle(
+                      row.candidate.item,
+                      row.frameIndex
+                    )"
                   />
                 </span>
               </td>
             </tr>
           </template>
-          <tr v-if="filteredCandidates.length === 0">
+          <tr
+            v-if="bottomSpacerHeight > 0"
+            class="virtual-spacer"
+            aria-hidden="true"
+          >
+            <td
+              colspan="3"
+              :style="{ height: `${bottomSpacerHeight}px` }"
+            />
+          </tr>
+          <tr v-if="flatRows.length === 0">
             <td colspan="3" class="table-empty">没有匹配文件</td>
           </tr>
         </tbody>

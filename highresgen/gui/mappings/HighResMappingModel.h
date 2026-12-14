@@ -87,7 +87,6 @@ public:
 	) const;
 
 private:
-	bool loadAdventureMappings(QString & error);
 	bool loadSpecialtyMappings(QString & error);
 	bool loadCutoutBoundaries(QString & error);
 	bool loadMoraleMappings(QString & error);

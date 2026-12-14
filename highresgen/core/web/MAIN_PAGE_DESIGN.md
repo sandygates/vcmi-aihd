@@ -8,11 +8,15 @@ HTML 主页面是高分辨率生成方案的浏览器配置工作区，用于选
 页面地址：
 
 ```text
-/main/?mod=<source-id>
+/main/<source-id>/
 ```
 
 页面由 `HighResGuiEditorServer` 提供。静态资源位于 `web/gui/`，浏览器业务请求由
 `HighResGenerationWebApi.cpp` 处理。
+
+页面静态资源使用绝对路径 `/main/styles.css`、`/main/app.js`、
+`/main/dialogs.js` 和 `/main/vue.global.prod.js`，因此页面内子路径变化不会影响
+资源加载。`<source-id>` 是 `data` 或某个 mod 标识，不需要通过查询参数传递。
 
 ## 设计目标
 
@@ -76,13 +80,10 @@ Tab 行为：
 
 资源列表只显示当前分类直接包含的文件，不自动包含全部子分类。
 
-Categories 使用树形表格。表头固定为
-`目录`、`高清方案`、`文件数`、`总文件数`、`已完成量`：
+Categories 使用树形表格。表头固定为 `目录`、`高清方案`、`总文件数`：
 
 - `高清方案`：目录文件使用 `不处理` 或 `RealESRGAN`；子目录方案不一致时显示 `混合`。
-- `文件数`：当前目录直接包含的文件数。
-- `总文件数`：当前目录及其全部子目录的文件总数。
-- `已完成量`：当前目录及其全部子目录中已完成生成的资源数。
+- `总文件数`：以 `已完成数/总数` 显示当前目录及其全部子目录的资源数量。
 
 目录的全部文件均已完成时，目录复选框显示为不可操作的灰色选中状态。
 右侧资源列表中，已生成的资源同样显示为灰色选中。
@@ -122,15 +123,20 @@ Categories 内的搜索框只过滤目录名称，不影响右侧资源文件搜
 
 资源行交互：
 
-- 单击：选中并加载预览。
-- 复选框：加入或移出生成资源集合。
-- 右键：映射生成、人工抠图、打开输出目录、复制路径。
-- 上下方向键：在可见资源列表中移动。
-- 拖放：把选中的资源拖到其他分类。
+- 单击：单选当前行并加载预览。
+- `Ctrl/Cmd` 单击：切换单行，保留其他已选行。
+- `Shift` 单击：从锚点行选择连续范围。
+- 方向键、`Home`、`End`、`PageUp/PageDown`：移动当前行；按住 `Shift` 扩展范围，`Ctrl/Cmd+A` 全选当前可见资源。
+- 行选择与复选框相互独立。行选择控制高亮、预览和批量操作；复选框控制参与生成的资源集合。
+- 选择多行时，预览区域显示所选资源的缩略图列表，并禁用单图模式、缩放和播放控件；双击缩略图返回该资源的单图预览。
+- 右键：映射生成、人工抠图、打开输出目录、复制路径；右键未选中行时折叠为单选，右键已选中行时保留多选。
+- 拖放：把当前选中的多行资源拖到其他分类。
+- 删除生成的 HD 文件：对全部已选行执行一次批量删除。
 
 预览区域负责：
 
 - 动画帧播放。
+- 动画段按资源与预览模式整段获取一次；切换帧和循环播放只绘制浏览器本地缓存的帧，不再请求后端。
 - 帧号和播放间隔设置。
 - 预览缩放。
 - Original、Scaled、AI、Split 和 Side by side 模式。
@@ -183,19 +189,37 @@ Categories 内的搜索框只过滤目录名称，不影响右侧资源文件搜
 ### 资源数据
 
 ```text
-GET  /api/bootstrap?mod=<source>
-POST /api/request
+GET    /main/api/<mod>/bootstrap
+GET    /main/api/<mod>/generation/status
+POST   /main/api/<mod>/generation/jobs
+PUT    /main/api/<mod>/generation/selections
+PUT    /main/api/<mod>/generation/scales
+
+GET    /main/api/<mod>/resources/<id>
+GET    /main/api/<mod>/resource-previews/<mode>/<frame>/<id>
+GET    /main/api/<mod>/animation-previews/<mode>/<id>
+
+PUT    /main/api/<mod>/resource-tree
+POST   /main/api/<mod>/resource-tree/groups
+POST   /main/api/<mod>/resource-tree/folders
+PUT    /main/api/<mod>/resource-tree/root
+PUT    /main/api/<mod>/resource-tree/folders/name
+DELETE /main/api/<mod>/resource-tree/nodes
+PUT    /main/api/<mod>/resource-tree/algorithms
+PUT    /main/api/<mod>/resource-tree/marks
+POST   /main/api/<mod>/resource-tree/node-moves
+POST   /main/api/<mod>/resource-tree/resource-moves
+
+POST   /main/api/<mod>/generated-file-deletions
+GET    /main/api/<mod>/generated-file-deletions/status
+POST   /main/api/<mod>/generated-directory-opens
+POST   /main/api/<mod>/mapping-editor-opens
+POST   /main/api/<mod>/cutout-editor-opens
 ```
 
-主要操作包括：
-
-```text
-select
-detail
-preview
-tree
-resource-action
-```
+每个操作使用明确的 HTTP 方法和路径，不再通过 `/main/api/request` 加
+`action` 字段路由。请求路径中的资源 `<id>` 使用可读形式，例如
+`DATA*ADOPBPNL*T8`；浏览器会按 URL 规则转义，C++ 后端再解码。
 
 浏览器只保存资源元数据、选择状态、树展开状态和预览状态。资源文件由 C++ 后端读取，
 前端不直接访问游戏文件。
@@ -213,6 +237,9 @@ GET  /mapping/def-pairing/api/cutout-edge/{side}/{item}/{frame}?mod=<mod-id>
 ```
 
 HTML 主页面只消费 DEF Pairing API，不直接生成或写入映射 JSON。
+
+映射相关的 DEF Pairing、Contour 和战斗动画转地图动画接口不在本轮路由调整范围内，
+继续沿用各自现有接口。
 
 配置文件按 mod 隔离：
 
@@ -299,13 +326,26 @@ config/aihd/<mod-id>/
 
 ## 性能约束
 
+- 动画整段预览缓存在浏览器内，使用 canvas 绘制当前帧；播放时不重新设置图片 URL。
+- `generation-status` 只在生成任务运行时轮询，空闲时不发送后台请求。
 - 不再调用 `/api/gui-selection`，该接口已经移除。
 - Mapping Tab 不在后台时，不轮询映射数据。
 - 缩略图图集按内容版本缓存。
 - 资源选择保存需要防抖。
 - 预览缓存必须有大小上限。
 - 不允许为帧列表中的每一行加载完整帧图片。
-- 切换帧时只加载当前预览需要的图片。
+- 切换或播放动画帧时只使用整段预览缓存，不再次加载帧图片。
+
+## HTTP 日志与诊断
+
+- 服务器启动、停止、监听线程异常、请求执行异常和 HTTP 5xx 通过 `logGlobal`
+  记录，进入 Qt 的 `GUI Log` 和 `AIHD_HighResGenerator.log`。
+- 普通访问请求不写入 GUI 日志，统一写入 `<user-logs>/AIHD_HttpAccess.csv`。
+- CSV 使用固定列：
+  `timestamp,client,protocol,method,target,status,bytes,duration_ms`。
+- `bytes` 记录响应体字节数，`duration_ms` 记录服务端处理耗时。
+- Qt 诊断区的 `HTTP Access` Tab 读取并展示该 CSV。
+- `GUI Log`、`Core Log`、`CSV` 和 `HTTP Access` 刷新时保持原滚动位置，不自动跳到末尾。
 
 ## 扩展规则
 

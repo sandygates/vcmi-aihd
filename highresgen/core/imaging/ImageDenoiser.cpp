@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <thread>
 #include <vector>
 
 namespace
@@ -77,11 +78,30 @@ QImage ImageDenoiser::denoise(const QImage & image)
 			spatialWeights[dy + radius][dx + radius] = std::exp(-static_cast<float>(dx * dx + dy * dy) / spatialScale);
 
 	const auto & colors = colorWeights();
-	for(int y = 0; y < source.height(); ++y)
+	const int width = source.width();
+	const int height = source.height();
+	std::array<std::vector<int>, radius * 2 + 1> neighborX;
+	for(int dx = -radius; dx <= radius; ++dx)
 	{
-		const uchar * centerRow = source.constScanLine(y);
-		uchar * resultRow = result.scanLine(y);
-		for(int x = 0; x < source.width(); ++x)
+		auto & indices = neighborX[dx + radius];
+		indices.resize(width);
+		for(int x = 0; x < width; ++x)
+			indices[x] = std::clamp(x + dx, 0, width - 1);
+	}
+
+	std::vector<const uchar *> sourceRows(height);
+	std::vector<uchar *> resultRows(height);
+	for(int y = 0; y < height; ++y)
+	{
+		sourceRows[y] = source.constScanLine(y);
+		resultRows[y] = result.scanLine(y);
+	}
+
+	const auto denoiseRow = [&](int y)
+	{
+		const uchar * centerRow = sourceRows[y];
+		uchar * resultRow = resultRows[y];
+		for(int x = 0; x < width; ++x)
 		{
 			const uchar * center = centerRow + x * 4;
 			uchar * output = resultRow + x * 4;
@@ -99,13 +119,15 @@ QImage ImageDenoiser::denoise(const QImage & image)
 			float weightedAlpha = 0.0f;
 			for(int dy = -radius; dy <= radius; ++dy)
 			{
-				const int neighborY = std::clamp(y + dy, 0, source.height() - 1);
-				const uchar * neighborRow = source.constScanLine(neighborY);
+				const int neighborY = std::clamp(y + dy, 0, height - 1);
+				const uchar * neighborRow = sourceRows[neighborY];
 				for(int dx = -radius; dx <= radius; ++dx)
 				{
-					const int neighborX = std::clamp(x + dx, 0, source.width() - 1);
-					const uchar * neighbor = neighborRow + neighborX * 4;
+					const uchar * neighbor =
+						neighborRow + neighborX[dx + radius][x] * 4;
 					const int neighborAlpha = neighbor[3];
+					if(neighborAlpha == 0)
+						continue;
 					const int distance = squaredColorDistance(center, neighbor);
 					const float weight = spatialWeights[dy + radius][dx + radius] * colors[distance];
 
@@ -130,6 +152,42 @@ QImage ImageDenoiser::denoise(const QImage & image)
 			output[2] = static_cast<uchar>(std::clamp(std::lround(weightedBlue / weightedAlpha), 0L, 255L));
 			output[3] = center[3];
 		}
+	};
+
+	const int workerCount = std::min(
+		height,
+		static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 8u))
+	);
+	if(workerCount <= 1)
+	{
+		for(int y = 0; y < height; ++y)
+			denoiseRow(y);
+		return result;
 	}
+
+	const auto worker = [&](int workerIndex)
+	{
+		const int begin = height * workerIndex / workerCount;
+		const int end = height * (workerIndex + 1) / workerCount;
+		for(int y = begin; y < end; ++y)
+			denoiseRow(y);
+	};
+
+	std::vector<std::thread> workers;
+	workers.reserve(static_cast<size_t>(workerCount - 1));
+	try
+	{
+		for(int index = 1; index < workerCount; ++index)
+			workers.emplace_back(worker, index);
+		worker(0);
+	}
+	catch(...)
+	{
+		for(std::thread & thread : workers)
+			thread.join();
+		throw;
+	}
+	for(std::thread & thread : workers)
+		thread.join();
 	return result;
 }

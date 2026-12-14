@@ -17,18 +17,30 @@
 #include <QString>
 #include <QStringList>
 
+class QAbstractScrollArea;
 class QMimeData;
+class QPlainTextEdit;
 
 namespace HighResUi
 {
 using HDAlgorithm = HighResModGenerator::EAlgorithm;
+
+struct ViewportScroll
+{
+	int horizontal = 0;
+	int vertical = 0;
+};
 
 /// Opens the system file browser at the selected path.
 void revealInFileBrowser(const QString & path);
 /// Keeps QApplication alive while a detached background task is still running.
 void retainApplicationForBackgroundTask();
 void releaseApplicationAfterBackgroundTask();
-/// Returns the directory used for generation session logs and CSV files.
+/// Returns the Qt GUI log file.
+QString applicationLogPath();
+/// Returns the generation core log file.
+QString coreLogPath();
+/// Returns the directory used for generation CSV files.
 QString generationLogDirectory();
 
 QString algorithmTreeKey(HDAlgorithm algorithm);
@@ -44,8 +56,8 @@ QString resourceWebId(const ResourcePath & resource);
 /// Returns a stable key for a full group/folder/category path.
 QString categoryPathKey(const HighResGeneration::ResourceCategoryPath & path);
 QString categoryPathDisplayName(const HighResGeneration::ResourceCategoryPath & path);
-/// Returns a stable, path-safe VCMI submod directory name for the full category path.
-QString categoryPathDirectoryName(const HighResGeneration::ResourceCategoryPath & path);
+/// Returns the nested VCMI submod pack path for a category path.
+QString categoryPathPackPath(const HighResGeneration::ResourceCategoryPath & path);
 QStringList resourceKeysFromMimeData(const QMimeData * mimeData);
 /// Composites transparent images over a checkerboard for preview display.
 QImage imageWithCheckerboard(const QImage & image);
@@ -54,4 +66,17 @@ QStringList parseCsvLine(const QString & line);
 QString formatEstimatedSize(qint64 bytes);
 QString formatEstimatedDuration(qint64 milliseconds);
 QString formatRunStartTime(const QDateTime & time);
+ViewportScroll captureViewportScroll(const QAbstractScrollArea * view);
+void restoreViewportScroll(
+	QAbstractScrollArea * view,
+	const ViewportScroll & position
+);
+void appendPlainTextPreservingScroll(
+	QPlainTextEdit * view,
+	const QString & text
+);
+void setPlainTextPreservingScroll(
+	QPlainTextEdit * view,
+	const QString & text
+);
 }

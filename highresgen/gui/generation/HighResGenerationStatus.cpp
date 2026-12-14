@@ -16,6 +16,7 @@
 #include "WorkerProcessController.h"
 
 #include "../../core/editors/animation-mapping/AnimationMappingEditorServer.h"
+#include "../../core/web/HighResWebAccessLog.h"
 
 #include <QElapsedTimer>
 
@@ -179,8 +180,6 @@ void HighResModDialog::resourceGenerated(const QString & resourceName, int resou
 			| static_cast<quint8>(1u << scale);
 		resourceModel->generatedScaleMasks.insert(key, mask);
 	}
-	if(!treeRefreshTimer->isActive())
-		treeRefreshTimer->start();
 
 	if(resource == resourceModel->resourceLookup.constEnd())
 		return;
@@ -189,17 +188,13 @@ void HighResModDialog::resourceGenerated(const QString & resourceName, int resou
 	bool generated = !scales.empty();
 	for(int selectedScale : scales)
 		generated = generated && (mask & (1u << selectedScale));
-	if(generated && resource->getType() == EResType::ANIMATION)
-		generated = HighResModGenerator::isResourceGenerated(
-			*resource,
-			resourceModel->algorithmForResource(*resource),
-			scales,
-			generatedModPathForSelection(resourceModel->algorithmForResource(*resource))
-		);
+	if(resource->getType() == EResType::ANIMATION)
+		generated = false;
 	const bool partial = !generated && mask != 0;
 
 	if(generated)
 		resourceModel->generatedResourceKeys.insert(key);
+	// Keep the run selection until the final status refresh; packed outputs may still be staged.
 
 	const auto listedRow = resourceModel->listedResourceRows.constFind(key);
 	if(listedRow == resourceModel->listedResourceRows.constEnd()
@@ -215,8 +210,6 @@ void HighResModDialog::resourceGenerated(const QString & resourceName, int resou
 	if(!selectItem || !doneItem || !pathItem || !entryItem)
 		return;
 
-	if(generated)
-		resourceModel->selectedResourceKeys.remove(key);
 	doneItem->setText(generated ? QString::fromUtf8("\xE2\x9C\x93") : partial ? QStringLiteral("~") : QString());
 	doneItem->setForeground(generated ? QBrush(QColor(35, 120, 55)) : partial ? QBrush(QColor(170, 105, 0)) : QBrush(palette().color(QPalette::Text)));
 	selectItem->setFlags(generated ? Qt::ItemIsEnabled : Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
@@ -395,32 +388,47 @@ void HighResModDialog::refreshDiagnostics()
 		generationController->state.lastCsvSize = -1;
 	}
 
-	const QFileInfo logInfo(generationController->state.sessionLogPath);
-	if(logInfo.size() != generationController->state.lastLogSize
-		&& !logView->textCursor().hasSelection())
+	const QWidget * activeDiagnostic = diagnosticTabs->currentWidget();
+	if(activeDiagnostic == pipelineLogPanel)
 	{
-		generationController->state.lastLogSize = logInfo.size();
-		QFile logFile(logInfo.absoluteFilePath());
-		if(logFile.open(QIODevice::ReadOnly))
+		const QFileInfo logInfo(generationController->state.sessionLogPath);
+		if(logInfo.size() != generationController->state.lastLogSize
+			&& !pipelineLogView->textCursor().hasSelection())
 		{
-			constexpr qint64 maxBytes = 512 * 1024;
-			if(logFile.size() > maxBytes)
-				logFile.seek(logFile.size() - maxBytes);
-			QStringList lines = QString::fromUtf8(logFile.readAll()).split('\n', Qt::SkipEmptyParts);
-			if(logFile.pos() > maxBytes && !lines.empty())
-				lines.removeFirst();
-			while(lines.size() > 400)
-				lines.removeFirst();
-			logView->setPlainText(lines.join('\n'));
-			logView->moveCursor(QTextCursor::End);
-		}
-		else
-		{
-			logView->setPlainText(tr("No generation log yet."));
+			generationController->state.lastLogSize = logInfo.size();
+			QFile logFile(logInfo.absoluteFilePath());
+			if(logFile.open(QIODevice::ReadOnly))
+			{
+				constexpr qint64 maxBytes = 512 * 1024;
+				if(logFile.size() > maxBytes)
+					logFile.seek(logFile.size() - maxBytes);
+				QStringList lines = QString::fromUtf8(logFile.readAll()).split('\n', Qt::SkipEmptyParts);
+				if(logFile.pos() > maxBytes && !lines.empty())
+					lines.removeFirst();
+				while(lines.size() > 400)
+					lines.removeFirst();
+				setPlainTextPreservingScroll(
+					pipelineLogView,
+					lines.join('\n')
+				);
+			}
+			else
+			{
+				setPlainTextPreservingScroll(
+					pipelineLogView,
+					tr("No pipeline log yet.")
+				);
+			}
 		}
 	}
 
-	if(diagnosticTabs->currentWidget() != csvTable)
+	if(activeDiagnostic == httpAccessTable)
+	{
+		refreshHttpAccessTable();
+		return;
+	}
+
+	if(activeDiagnostic != csvTable)
 		return;
 
 	const QFileInfo csvInfo(generationController->state.sessionCsvPath);
@@ -431,11 +439,13 @@ void HighResModDialog::refreshDiagnostics()
 	QFile csvFile(csvInfo.absoluteFilePath());
 	if(!csvFile.open(QIODevice::ReadOnly))
 	{
+		const ViewportScroll scroll = captureViewportScroll(csvTable);
 		csvTable->clear();
 		csvTable->setRowCount(0);
 		csvTable->setColumnCount(1);
 		csvTable->setHorizontalHeaderLabels({tr("CSV")});
 		csvTable->setItem(0, 0, new QTableWidgetItem(tr("No generation CSV yet.")));
+		restoreViewportScroll(csvTable, scroll);
 		return;
 	}
 
@@ -445,7 +455,7 @@ void HighResModDialog::refreshDiagnostics()
 	if(header.isEmpty())
 		header = QStringList{tr("CSV")};
 
-	constexpr qint64 maxBytes = 2 * 1024 * 1024;
+	constexpr qint64 maxBytes = 512 * 1024;
 	csvFile.seek(0);
 	if(csvFile.size() > maxBytes)
 		csvFile.seek(csvFile.size() - maxBytes);
@@ -454,32 +464,141 @@ void HighResModDialog::refreshDiagnostics()
 		lines.removeFirst();
 	QStringList fileLines;
 	const int eventColumn = header.indexOf(QStringLiteral("event"));
+	const int statusColumn = eventColumn >= 0
+		? eventColumn
+		: header.indexOf(QStringLiteral("status"));
 	for(const QString & line : lines)
 	{
 		const QStringList fields = parseCsvLine(line);
-		if(eventColumn < 0)
+		if(statusColumn < 0)
 			fileLines.push_back(line);
-		else if(fields.size() > eventColumn
-			&& (fields[eventColumn] == QStringLiteral("file") || fields[eventColumn] == QStringLiteral("skip")))
+		else if(
+			fields.size() > statusColumn
+			&& (
+				fields[statusColumn] == QStringLiteral("file")
+				|| fields[statusColumn] == QStringLiteral("skip")
+				|| fields[statusColumn] == QStringLiteral("generated")
+				|| fields[statusColumn] == QStringLiteral("reused")
+			)
+		)
 			fileLines.push_back(line);
 	}
-	while(fileLines.size() > 400)
+	while(fileLines.size() > 200)
 		fileLines.removeFirst();
 
+	const ViewportScroll scroll = captureViewportScroll(csvTable);
 	csvTable->setUpdatesEnabled(false);
-	csvTable->clear();
-	csvTable->setColumnCount(header.size());
-	csvTable->setHorizontalHeaderLabels(header);
+	QStringList existingHeader;
+	for(int column = 0; column < csvTable->columnCount(); ++column)
+	{
+		const QTableWidgetItem * headerItem = csvTable->horizontalHeaderItem(column);
+		existingHeader.push_back(headerItem ? headerItem->text() : QString());
+	}
+	if(existingHeader != header)
+	{
+		csvTable->clear();
+		csvTable->setColumnCount(header.size());
+		csvTable->setHorizontalHeaderLabels(header);
+	}
 	csvTable->setRowCount(fileLines.size());
 	for(int row = 0; row < fileLines.size(); ++row)
 	{
 		const QStringList fields = parseCsvLine(fileLines[row]);
 		for(int column = 0; column < header.size(); ++column)
-			csvTable->setItem(row, column, new QTableWidgetItem(column < fields.size() ? fields[column] : QString()));
+		{
+			QTableWidgetItem * item = csvTable->item(row, column);
+			if(!item)
+			{
+				item = new QTableWidgetItem();
+				csvTable->setItem(row, column, item);
+			}
+			item->setText(
+				column < fields.size() ? fields[column] : QString()
+			);
+		}
 	}
 	csvTable->setUpdatesEnabled(true);
 	updateCsvColumnWidths();
-	csvTable->scrollToBottom();
+	restoreViewportScroll(csvTable, scroll);
+}
+
+
+void HighResModDialog::refreshHttpAccessTable()
+{
+	const QString path = HighResWebAccessLog::defaultPath();
+	const QFileInfo fileInfo(path);
+	const qint64 fileSize = fileInfo.isFile() ? fileInfo.size() : 0;
+	if(fileSize == lastHttpAccessSize)
+		return;
+	lastHttpAccessSize = fileSize;
+
+	QStringList header = HighResWebAccessLog::headerFields();
+	QStringList fileLines;
+	QFile file(path);
+	if(file.open(QIODevice::ReadOnly))
+	{
+		const QString headerLine = QString::fromUtf8(file.readLine()).trimmed();
+		if(!headerLine.isEmpty())
+		{
+			const QStringList parsedHeader = parseCsvLine(headerLine);
+			if(!parsedHeader.isEmpty())
+				header = parsedHeader;
+		}
+
+		constexpr qint64 maxBytes = 512 * 1024;
+		const bool truncated = file.size() > maxBytes;
+		if(truncated)
+			file.seek(file.size() - maxBytes);
+		QStringList lines = QString::fromUtf8(file.readAll())
+			.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+		if(truncated && !lines.empty())
+			lines.removeFirst();
+		while(lines.size() > 500)
+			lines.removeFirst();
+		for(QString line : lines)
+		{
+			if(line.endsWith(QLatin1Char('\r')))
+				line.chop(1);
+			if(!line.isEmpty())
+				fileLines.push_back(line);
+		}
+	}
+
+	const ViewportScroll scroll = captureViewportScroll(httpAccessTable);
+	httpAccessTable->setUpdatesEnabled(false);
+	QStringList existingHeader;
+	for(int column = 0; column < httpAccessTable->columnCount(); ++column)
+	{
+		const QTableWidgetItem * headerItem =
+			httpAccessTable->horizontalHeaderItem(column);
+		existingHeader.push_back(headerItem ? headerItem->text() : QString());
+	}
+	if(existingHeader != header)
+	{
+		httpAccessTable->clear();
+		httpAccessTable->setColumnCount(header.size());
+		httpAccessTable->setHorizontalHeaderLabels(header);
+	}
+	httpAccessTable->setRowCount(fileLines.size());
+	for(int row = 0; row < fileLines.size(); ++row)
+	{
+		const QStringList fields = parseCsvLine(fileLines[row]);
+		for(int column = 0; column < header.size(); ++column)
+		{
+			QTableWidgetItem * item = httpAccessTable->item(row, column);
+			if(!item)
+			{
+				item = new QTableWidgetItem();
+				httpAccessTable->setItem(row, column, item);
+			}
+			item->setText(
+				column < fields.size() ? fields[column] : QString()
+			);
+		}
+	}
+	httpAccessTable->setUpdatesEnabled(true);
+	updateHttpAccessColumnWidths();
+	restoreViewportScroll(httpAccessTable, scroll);
 }
 
 
@@ -508,7 +627,7 @@ void HighResModDialog::updateEstimate()
 		generationController->state.currentTotalWorkload = {};
 		generationController->state.currentResourceWorkloads.clear();
 		estimateLabel->setText(
-			tr("Resources %1 | Mappings %2 | Tasks %3 | Output %4 | Time %5")
+			tr("Resources %1 | Mappings %2 | Outputs %3 | Size %4 | Time %5")
 				.arg(0)
 				.arg(0)
 				.arg(0)
@@ -581,12 +700,10 @@ void HighResModDialog::updateEstimate()
 		});
 	};
 	QSet<QString> packedCategories;
-	qint64 directResourceCount = 0;
 	for(const ResourcePath & resource : resources)
 	{
 		if(mappingTargets.contains(resourceCacheKey(resource)))
 			continue;
-		++directResourceCount;
 		packedCategories.insert(
 			QStringLiteral("%1|%2")
 				.arg(algorithmKey(resource))
@@ -601,10 +718,6 @@ void HighResModDialog::updateEstimate()
 				.arg(categoryKey(mapping.target))
 		);
 	}
-	const qint64 pipelineTaskCount =
-		(directResourceCount + static_cast<qint64>(mappings.size()))
-			* static_cast<qint64>(selectedScales().size())
-		+ static_cast<qint64>(packedCategories.size());
 
 	HighResModGenerator::GenerationEstimate estimate;
 	for(const auto & [algorithm, algorithmResources] : resourcesByAlgorithm)
@@ -631,11 +744,43 @@ void HighResModDialog::updateEstimate()
 		for(const auto & [resource, units] : algorithmEstimate.resourceUnits)
 			estimate.resourceUnits[resource] = units;
 	}
-	estimate.taskCount = pipelineTaskCount;
+	const qint64 scaleCount =
+		static_cast<qint64>(selectedScales().size());
+	qint64 outputUnits = static_cast<qint64>(packedCategories.size());
+	for(const ResourcePath & resource : resources)
+	{
+		if(mappingTargets.contains(resourceCacheKey(resource)))
+			continue;
+		const qint64 frames = std::max<qint64>(
+			1,
+			estimate.resourceUnits.contains(resource)
+				? estimate.resourceUnits.at(resource)
+				: 1
+		);
+		outputUnits += frames * scaleCount;
+	}
+	for(const HighResMappingDefinition & mapping : mappings)
+	{
+		const qint64 targetFrames =
+			mapping.mapping.scope == "frame"
+				? 1
+				: std::max<qint64>(
+					1,
+					estimate.resourceUnits.contains(mapping.target)
+						? estimate.resourceUnits.at(mapping.target)
+						: 1
+				);
+		const qint64 mappingScales = mapping.mapping.scales.empty()
+			? scaleCount
+			: static_cast<qint64>(mapping.mapping.scales.size());
+		outputUnits += targetFrames * mappingScales;
+	}
+	estimate.taskCount = outputUnits;
 	generationController->state.currentEstimateBytes = estimate.estimatedBytes;
 	generationController->state.currentEstimateMs = estimate.estimatedMs;
 	generationController->state.currentTaskCount = estimate.taskCount;
-	generationController->state.currentResourceUnitCount = estimate.sourceUnits;
+	generationController->state.currentResourceUnitCount =
+		estimate.selectedResources;
 	generationController->state.currentResourceUnits = estimate.resourceUnits;
 	generationController->state.currentTotalWorkload = estimate.totalWorkload;
 	generationController->state.currentResourceWorkloads = estimate.resourceWorkloads;
@@ -651,7 +796,7 @@ void HighResModDialog::updateEstimate()
 	{
 		logStartupInfo(
 			QStringLiteral(
-				"estimate scales=%1 selected=%2 tasks=%3 exact=%4 fallback=%5 defaults=%6 model_profiles=%7 bytes=%8 time_ms=%9 cpu_us=%10 gpu_us=%11 io_us=%12"
+				"estimate scales=%1 resources=%2 outputs=%3 exact=%4 fallback=%5 defaults=%6 model_profiles=%7 bytes=%8 time_ms=%9 cpu_us=%10 gpu_us=%11 io_us=%12"
 			)
 				.arg(scaleLabels.join(QLatin1Char(',')))
 				.arg(estimate.selectedResources)

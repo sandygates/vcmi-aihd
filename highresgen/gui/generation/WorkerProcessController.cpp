@@ -59,27 +59,23 @@ public:
 		const auto now = Clock::now();
 		if(event.kind == HighResMvp::GenerationEventKind::PROGRESS)
 		{
-			if(lastProgress
+			const bool finalProgress =
+				event.total > 0 && event.completed >= event.total;
+			if(!finalProgress
+				&& lastProgress
 				&& now - *lastProgress < std::chrono::milliseconds(100))
 				return;
 			lastProgress = now;
 		}
-		else if(event.kind == HighResMvp::GenerationEventKind::RESOURCE_GENERATED
-			|| event.kind == HighResMvp::GenerationEventKind::SKIPPED)
+		else if(
+			event.kind == HighResMvp::GenerationEventKind::RESOURCE_GENERATED
+			|| event.kind == HighResMvp::GenerationEventKind::SKIPPED
+			|| event.kind == HighResMvp::GenerationEventKind::PACK_GENERATED
+		)
 		{
-			if(lastResourceEvent
-				&& now - *lastResourceEvent < std::chrono::milliseconds(50))
-				return;
-			lastResourceEvent = now;
-		}
-		else if(event.kind == HighResMvp::GenerationEventKind::LOG
-			|| event.kind == HighResMvp::GenerationEventKind::WARNING
-			|| event.kind == HighResMvp::GenerationEventKind::ERROR_MESSAGE)
-		{
-			if(lastDiagnostic
-				&& now - *lastDiagnostic < std::chrono::milliseconds(100))
-				return;
-			lastDiagnostic = now;
+			// The core already persisted these events to the pipeline log and CSV.
+			// Forwarding every animation frame would flood the GUI event loop.
+			return;
 		}
 		callback(event);
 	}
@@ -87,8 +83,6 @@ public:
 private:
 	Callback callback;
 	std::optional<std::chrono::steady_clock::time_point> lastProgress;
-	std::optional<std::chrono::steady_clock::time_point> lastResourceEvent;
-	std::optional<std::chrono::steady_clock::time_point> lastDiagnostic;
 };
 
 std::string manifestSourcePath(const boost::filesystem::path & path)
@@ -415,6 +409,10 @@ bool WorkerProcessController::start(
 
 			const auto failPreparation = [this](QString message)
 			{
+				logGlobal->error(
+					"HD generation preparation failed: %s",
+					message.toStdString()
+				);
 				QMetaObject::invokeMethod(
 					this,
 					[this, message = std::move(message)]() mutable
@@ -522,17 +520,20 @@ bool WorkerProcessController::start(
 					if(categoryIt != indexes.end())
 						return categoryIt->second;
 
+					const bool rootCategory =
+						!target.mirrorSourceMod && target.key.empty();
 					const QString categoryId = target.mirrorSourceMod
 						? target.outputDirectory.isEmpty()
 							? QStringLiteral("root")
 							: target.outputDirectory
-						: categoryPathDisplayName(target.key);
+						: rootCategory
+							? QStringLiteral("root")
+							: categoryPathDisplayName(target.key);
 					const QString packPath = target.mirrorSourceMod
 						? target.outputDirectory.isEmpty()
 							? QStringLiteral("content.zip")
 							: target.outputDirectory + QStringLiteral("/content.zip")
-						: QStringLiteral("mods/%1/content.zip")
-							.arg(categoryPathDirectoryName(target.key));
+						: categoryPathPackPath(target.key);
 					HighResMvp::ManifestCategory manifestCategory;
 					manifestCategory.id = categoryId.toStdString();
 					manifestCategory.algorithm = categoryAlgorithm(algorithm);
@@ -1257,6 +1258,7 @@ void WorkerProcessController::finishRun(
 	}
 	const QString joinedModIds = modIds.join(QStringLiteral(", "));
 
+	cancellationRequested.store(false, std::memory_order_release);
 	if(cancelled)
 	{
 		emit generationCanceled();
@@ -1273,7 +1275,6 @@ void WorkerProcessController::finishRun(
 		emit generationFailed(failure);
 	}
 	emit processStopped();
-	cancellationRequested.store(false, std::memory_order_release);
 }
 
 void WorkerProcessController::resetSession()

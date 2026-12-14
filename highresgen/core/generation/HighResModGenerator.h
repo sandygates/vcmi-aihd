@@ -111,6 +111,18 @@ public:
 	static bool isExternalFrameAnimationStub(const ResourcePath & resource);
 	static bool isTerrainResource(const ResourcePath & resource);
 	static bool loadResourcePreview(const ResourcePath & resource, QVector<QImage> & frames, ResourceInfo & info);
+	static bool loadResourcePreviewSnapshot(
+		const ResourcePath & resource,
+		QByteArray & sourceData,
+		ResourceInfo & info,
+		std::vector<ResourceFrameReference> & references,
+		QImage & firstFrame
+	);
+	static bool decodeResourceFrame(
+		const QByteArray & sourceData,
+		const ResourceFrameReference & reference,
+		QImage & frame
+	);
 	static bool loadResourceFrame(
 		const ResourcePath & resource,
 		std::optional<size_t> groupIndex,
