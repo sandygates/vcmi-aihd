@@ -21,8 +21,30 @@
 
 #include <QApplication>
 #include <QMessageBox>
+#include <QTimer>
 
 #include <memory>
+
+namespace
+{
+bool initializeVcmi(QString & error)
+{
+	try
+	{
+		initializeBaseFilesystem(false);
+		auto library = std::make_unique<GameLibrary>();
+		library->initializeFilesystem();
+		library->initializeLibrary();
+		setGameLibrary(std::move(library));
+		return true;
+	}
+	catch(const std::exception & exception)
+	{
+		error = QString::fromUtf8(exception.what());
+		return false;
+	}
+}
+}
 
 int main(int argc, char * argv[])
 {
@@ -40,29 +62,32 @@ int main(int argc, char * argv[])
 	);
 	logConfigurator.configureDefault();
 
-	try
-	{
-		initializeBaseFilesystem(false);
-		auto library = std::make_unique<GameLibrary>();
-		library->initializeFilesystem();
-		library->initializeLibrary();
-		setGameLibrary(std::move(library));
-	}
-	catch(const std::exception & exception)
-	{
-		QMessageBox::critical(
-			nullptr,
-			QCoreApplication::translate("HighResModDialog", "High-resolution generator"),
-			QCoreApplication::translate("HighResModDialog", "Failed to initialize VCMI resources: %1").arg(exception.what())
-		);
-		return 1;
-	}
-
 	std::unique_ptr<QDialog> dialog;
 	if(QCoreApplication::arguments().contains(QStringLiteral("--simple")))
+	{
+		QString error;
+		if(!initializeVcmi(error))
+		{
+			QMessageBox::critical(
+				nullptr,
+				QCoreApplication::translate("HighResModDialog", "High-resolution generator"),
+				QCoreApplication::translate("HighResModDialog", "Failed to initialize VCMI resources: %1").arg(error)
+			);
+			return 1;
+		}
 		dialog = std::make_unique<SimpleHighResDialog>();
+	}
 	else
-		dialog = std::make_unique<HighResModDialog>();
+	{
+		auto highResDialog = std::make_unique<HighResModDialog>();
+		HighResModDialog * dialogPointer = highResDialog.get();
+		dialog = std::move(highResDialog);
+		QTimer::singleShot(
+			50,
+			dialogPointer,
+			&HighResModDialog::initializeVcmi
+		);
+	}
 	dialog->show();
 	const int result = app.exec();
 

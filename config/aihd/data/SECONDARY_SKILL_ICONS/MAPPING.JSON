@@ -1,0 +1,706 @@
+{
+  "version": 1,
+  "process": {
+    "algorithm": "special.upscale-crop-fit",
+    "sourceRole": "base",
+    "canvas": "target"
+  },
+  "mapping": [
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:0",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:0"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:1",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:1"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:2",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:2"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:3",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:3"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:4",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:4"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:5",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:5"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:6",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:6"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:7",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:7"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:8",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:8"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:9",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:9"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:10",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:10"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:11",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:11"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:12",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:12"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:13",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:13"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:14",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:14"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:15",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:15"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:16",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:16"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:17",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:17"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:18",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:18"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:19",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:19"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:20",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:20"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:21",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:21"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:22",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:22"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:23",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:23"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:24",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:24"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:25",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:25"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:26",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:26"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:27",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:27"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:28",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:28"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:29",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:29"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:30",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:30"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:31",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:31"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:32",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:32"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:33",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:33"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:34",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:34"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:35",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:35"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:36"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:37",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:37"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:38",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:38"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:39",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:39"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:40",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:40"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:41",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:41"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:42",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:42"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:43",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:43"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:44",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:44"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:45",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:45"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:46",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:46"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:47",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:47"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:48",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:48"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:49",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:49"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:50",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:50"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:51",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:51"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:52",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:52"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:53",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:53"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:54",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:54"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:55",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:55"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:56",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:56"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:57",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:57"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:58",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:58"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:59",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:59"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:60",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:60"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:61",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:61"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:62",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:62"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:63",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:63"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:64",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:64"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:65",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:65"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:66",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:66"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:67",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:67"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:68",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:68"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:69",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:69"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:70",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:70"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:71",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:71"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:72",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:72"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:73",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:73"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:74",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:74"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:75",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:75"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:76",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:76"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:77",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:77"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:78"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:79",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:79"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:80",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:80"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:81",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:81"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:82",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:82"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:83",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:83"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:84",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:84"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:85",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:85"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:86",
+      "target": "DATA/H3SPRITE.LOD|SECSKILL.DEF:0:86"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:0",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:0"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:1",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:1"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:2",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:2"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:3",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:3"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:4",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:4"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:5",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:5"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:6",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:6"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:7",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:7"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:8",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:8"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:9",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:9"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:10",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:10"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:11",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:11"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:12",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:12"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:13",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:13"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:14",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:14"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:15",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:15"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:16",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:16"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:17",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:17"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:18",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:18"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:19",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:19"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:20",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:20"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:21",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:21"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:22",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:22"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:23",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:23"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:24",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:24"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:25",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:25"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:26",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:26"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:27",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:27"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:28",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:28"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:29",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:29"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:30",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:30"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:31",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:31"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:32",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:32"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:33",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:33"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:34",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:34"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:35",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:35"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:36"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:37",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:37"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:38",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:38"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:39",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:39"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:40",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:40"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:41",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:41"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:42",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:42"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:43",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:43"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:44",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:44"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:45",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:45"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:46",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:46"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:47",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:47"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:48",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:48"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:49",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:49"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:50",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:50"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:51",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:51"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:52",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:52"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:53",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:53"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:54",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:54"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:55",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:55"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:56",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:56"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:57",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:57"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:58",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:58"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:59",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:59"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:60",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:60"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:61",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:61"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:62",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:62"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:63",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:63"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:64",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:64"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:65",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:65"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:66",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:66"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:67",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:67"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:68",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:68"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:69",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:69"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:70",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:70"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:71",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:71"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:72",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:72"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:73",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:73"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:74",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:74"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:75",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:75"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:76",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:76"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:77",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:77"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:78"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:79",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:79"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:80",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:80"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:81",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:81"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:82",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:82"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:83",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:83"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:84",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:84"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:85",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:85"
+    },
+    {
+      "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:86",
+      "target": "DATA/H3SPRITE.LOD|SECSK32.DEF:0:86"
+    }
+  ]
+}

@@ -110,7 +110,6 @@ void HighResModDialog::chooseWorkerExecutable()
 
 	generationController->workerProcess->setExecutablePath(selected);
 	generationController->state.workerExecutablePath = generationController->workerProcess->executablePath();
-	workerPathButton->setToolTip(tr("Generator core executable: %1").arg(generationController->state.workerExecutablePath));
 	updateStartButtonState();
 }
 

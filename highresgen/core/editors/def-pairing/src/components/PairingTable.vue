@@ -95,7 +95,6 @@ function syncPanel() {
     showFilters: true,
     showSearch: true,
     showActions: true,
-    expandSelectedOnly: true,
     saveStatus: props.saveStatus,
     pairingsPath: props.pairingsPath,
   });

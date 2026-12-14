@@ -1124,10 +1124,11 @@ input:focus-visible,
   display: grid;
   grid-template-columns:
     24px
-    minmax(0, var(--file-name-weight, 1.7fr))
-    minmax(0, var(--file-path-weight, 2.4fr))
-    minmax(0, var(--file-type-weight, 0.8fr))
-    minmax(0, var(--file-state-weight, 0.9fr));
+    minmax(0, var(--file-name-weight, 1.3fr))
+    minmax(0, var(--file-path-weight, 1.8fr))
+    minmax(0, var(--file-type-weight, 0.65fr))
+    minmax(0, var(--file-mapping-weight, 1.7fr))
+    minmax(0, var(--file-state-weight, 0.75fr));
   align-items: center;
   column-gap: 0;
 }
@@ -1148,6 +1149,7 @@ input:focus-visible,
 .file-row > .file-name,
 .file-row > .file-path,
 .file-row > .file-type,
+.file-row > .file-mapping,
 .file-row > .file-state {
   min-width: 0;
   align-self: stretch;
@@ -1166,6 +1168,7 @@ input:focus-visible,
 .file-row > .file-name,
 .file-row > .file-path,
 .file-row > .file-type,
+.file-row > .file-mapping,
 .file-row > .file-state {
   padding: 0 6px;
 }
@@ -1266,7 +1269,8 @@ body.mapping-panel-resizing {
 .file-name,
 .file-path,
 .file-state,
-.file-type {
+.file-type,
+.file-mapping {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1274,6 +1278,18 @@ body.mapping-panel-resizing {
 }
 
 .file-name {
+  font-weight: 600;
+}
+
+.file-mapping {
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.file-mapping.has-mapping {
+  color: var(--primary-strong);
   font-weight: 600;
 }
 

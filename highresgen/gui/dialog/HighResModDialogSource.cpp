@@ -534,12 +534,18 @@ void HighResModDialog::reloadResourceCatalog()
 	categoryTree->setEnabled(false);
 	searchEdit->setEnabled(false);
 	saveTreeButton->setEnabled(false);
-	selectRecommendedTreeButton->setEnabled(false);
 	startButton->setEnabled(false);
 	advancedButton->setEnabled(false);
 	sourceModCombo->setEnabled(false);
 	progressBar->setRange(0, 100);
-	progressBar->setValue(5);
+	const int progressBase = initialCatalogLoaded ? 0 : 70;
+	const auto setCatalogProgress = [this, progressBase](int units)
+	{
+		progressBar->setValue(
+			progressBase + (100 - progressBase) * std::clamp(units, 0, 100) / 100
+		);
+	};
+	setCatalogProgress(5);
 	const QString sourceName = sourceModCombo->currentText();
 	setStatusText(tr("Loading resources from %1...").arg(sourceName));
 	QGuiApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
@@ -547,8 +553,11 @@ void HighResModDialog::reloadResourceCatalog()
 	resourceModel->resourceCatalog = HighResModGenerator::categorizedResources(
 		[this](int completed, int total)
 		{
-			const int percent = total > 0 ? 5 + completed * 65 / total : 5;
-			progressBar->setValue(percent);
+			const int units = total > 0 ? 5 + completed * 65 / total : 5;
+			const int progressBase = initialCatalogLoaded ? 0 : 70;
+			progressBar->setValue(
+				progressBase + (100 - progressBase) * std::clamp(units, 0, 100) / 100
+			);
 			setStatusText(tr("Loading resource catalog... %1/%2").arg(completed).arg(total));
 			QGuiApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 		}
@@ -579,7 +588,7 @@ void HighResModDialog::reloadResourceCatalog()
 			.arg(counts.size())
 	);
 
-	progressBar->setValue(72);
+	setCatalogProgress(72);
 	setStatusText(tr("Preparing resource categories..."));
 	QGuiApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 	resourceModel->resourceTreeGroups.clear();
@@ -634,7 +643,7 @@ void HighResModDialog::reloadResourceCatalog()
 			.arg(resourceModel->resourceTreeGroups.size())
 	);
 
-	progressBar->setValue(85);
+	setCatalogProgress(85);
 	setStatusText(tr("Checking generated resources..."));
 	QGuiApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 	QTimer::singleShot(0, this, [this, totalResources]()
@@ -645,7 +654,6 @@ void HighResModDialog::reloadResourceCatalog()
 		categoryTree->setEnabled(true);
 		searchEdit->setEnabled(true);
 		saveTreeButton->setEnabled(isDataSourceSelected());
-		selectRecommendedTreeButton->setEnabled(true);
 		advancedButton->setEnabled(true);
 		sourceModCombo->setEnabled(true);
 		progressBar->setValue(100);

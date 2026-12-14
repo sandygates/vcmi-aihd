@@ -14,6 +14,7 @@
 #include "../mappings/HighResMappingModel.h"
 #include "../widgets/HighResWidgets.h"
 #include "../../../lib/filesystem/Filesystem.h"
+#include "../../../lib/GameLibrary.h"
 #include "HighResModDialog.h"
 
 #include "../../core/editors/animation-mapping/AnimationMappingEditorServer.h"
@@ -110,16 +111,12 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	, previewModel(new HighResPreviewModel())
 	, resourceModel(new HighResResourceModel())
 	, mappingModel(new HighResMappingModel())
-	, workerPathButton(new QToolButton(this))
 	, sourceModCombo(new QComboBox(this))
 	, scale2CheckBox(new QCheckBox(tr("X2"), this))
 	, scale3CheckBox(new QCheckBox(tr("X3"), this))
 	, scale4CheckBox(new QCheckBox(tr("X4"), this))
 	, saveTreeButton(new QPushButton(tr("Save tree"), this))
-	, mappingSelectionButton(new QPushButton(tr("Mappings"), this))
-	, defPairingButton(new QPushButton(tr("DEF pairing"), this))
 	, advancedButton(new QPushButton(tr("Advanced"), this))
-	, selectRecommendedTreeButton(new QPushButton(tr("Recommended"), this))
 	, categoryTree(new SelectionTreeWidget(this))
 	, resourceTable(new ResourceTableWidget(this))
 	, searchEdit(new QLineEdit(this))
@@ -217,11 +214,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 		this,
 		&HighResModDialog::updateStartButtonState
 	);
-	workerPathButton->setIcon(style()->standardIcon(QStyle::SP_FileDialogDetailedView));
-	workerPathButton->setToolTip(tr("Select the high-resolution generator worker executable."));
-	workerPathButton->setAccessibleName(tr("Worker executable"));
-	connect(workerPathButton, &QToolButton::clicked, this, &HighResModDialog::chooseWorkerExecutable);
-
 	setWindowTitle(tr("Generate HD Graphics Mod"));
 	setWindowFlags(windowFlags() | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
 	setSizeGripEnabled(true);
@@ -235,25 +227,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	saveTreeButton->setIcon(style()->standardIcon(QStyle::SP_DialogSaveButton));
 	saveTreeButton->setToolTip(tr("Save the resource tree to %1").arg(resourceTreePath()));
 	saveTreeButton->setEnabled(false);
-	mappingSelectionButton->setIcon(
-		style()->standardIcon(QStyle::SP_FileDialogListView)
-	);
-	mappingSelectionButton->setToolTip(
-		tr("Select legacy mapping relationships to convert and send to the generator core.")
-	);
-	QString mappingError;
-	if(!mappingModel->load(mappingError))
-	{
-		mappingSelectionButton->setEnabled(false);
-		mappingSelectionButton->setToolTip(mappingError);
-	}
-	else
-	{
-		updateMappingButton();
-	}
-	selectRecommendedTreeButton->setIcon(style()->standardIcon(QStyle::SP_DialogYesButton));
-	selectRecommendedTreeButton->setToolTip(tr("Select resources that use a non-xBRZ upscale algorithm."));
-	selectRecommendedTreeButton->setEnabled(false);
 	advancedButton->setIcon(style()->standardIcon(QStyle::SP_FileDialogDetailedView));
 	advancedButton->setToolTip(tr("Open the HTML resource tree, selection, and preview."));
 	advancedButton->setEnabled(false);
@@ -468,29 +441,21 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	resourcePreviewTimer->setInterval(80);
 	resourcePreviewTimer->setSingleShot(true);
 
-	setStatusText(tr("Loading resource catalog..."));
+	setStatusText(tr("Starting high-resolution generator..."));
 	progressBar->setRange(0, 100);
 	progressBar->setValue(0);
 	progressPercentLabel->setText(QStringLiteral("0%"));
 	categoryTree->setEnabled(false);
 	searchEdit->setEnabled(false);
 	startButton->setEnabled(false);
-
-	initializeSourceModCombo();
-	QTimer::singleShot(50, this, [this]()
-	{
-		reloadResourceCatalog();
-	});
+	sourceModCombo->addItem(tr("Initializing..."));
+	sourceModCombo->setEnabled(false);
 
 	auto * sourceToolbar = new QHBoxLayout();
 	sourceToolbar->setContentsMargins(0, 0, 0, 0);
 	sourceToolbar->setSpacing(6);
 	sourceToolbar->addWidget(new QLabel(tr("Source"), this));
 	sourceToolbar->addWidget(sourceModCombo, 1);
-	sourceToolbar->addWidget(selectRecommendedTreeButton);
-	sourceToolbar->addWidget(mappingSelectionButton);
-	sourceToolbar->addWidget(defPairingButton);
-	sourceToolbar->addWidget(workerPathButton);
 	sourceToolbar->addWidget(advancedButton);
 
 	auto * generationToolbar = new QHBoxLayout();
@@ -548,11 +513,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	generationController->state.realEsrganModelDirectory = defaultRealEsrganModelDirectory();
 	generationController->workerProcess->setExecutablePath(WorkerProcessController::discoverExecutable());
 	generationController->state.workerExecutablePath = generationController->workerProcess->executablePath();
-	workerPathButton->setToolTip(
-		generationController->state.workerExecutablePath.isEmpty()
-			? tr("Select the high-resolution generator core executable.")
-			: tr("Generator core executable: %1").arg(generationController->state.workerExecutablePath)
-	);
 	updateSessionPaths();
 	QStringList initialScaleLabels;
 	for(int scale : selectedScales())
@@ -568,15 +528,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	connect(categoryTree, &QTreeWidget::currentItemChanged, this, &HighResModDialog::categorySelected);
 	connect(categoryTree, &QTreeWidget::customContextMenuRequested, this, &HighResModDialog::showResourceTreeContextMenu);
 	connect(saveTreeButton, &QPushButton::clicked, this, &HighResModDialog::saveResourceTree);
-	connect(mappingSelectionButton, &QPushButton::clicked, this, [this]()
-	{
-		openMappingSelection();
-	});
-	connect(defPairingButton, &QPushButton::clicked, this, [this]()
-	{
-		openDefPairingEditor();
-	});
-	connect(selectRecommendedTreeButton, &QPushButton::clicked, this, &HighResModDialog::selectRecommendedTreeResources);
 	connect(searchEdit, &QLineEdit::textChanged, this, &HighResModDialog::resourceSearchTextChanged);
 	connect(searchTimer, &QTimer::timeout, this, &HighResModDialog::applyResourceSearch);
 	connect(
@@ -928,6 +879,153 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	setBusy(false);
 	monitorTimer->start();
 	refreshDiagnostics();
+}
+
+void HighResModDialog::initializeVcmi()
+{
+	if(vcmiInitializationStarted)
+		return;
+	vcmiInitializationStarted = true;
+	QTimer::singleShot(
+		0,
+		this,
+		&HighResModDialog::beginVcmiInitialization
+	);
+}
+
+void HighResModDialog::beginVcmiInitialization()
+{
+	setStartupStage(
+		2,
+		tr("Initializing VCMI base file system...")
+	);
+	try
+	{
+		initializeBaseFilesystem(false);
+	}
+	catch(const std::exception & exception)
+	{
+		failVcmiInitialization(QString::fromUtf8(exception.what()));
+		return;
+	}
+	QTimer::singleShot(
+		0,
+		this,
+		&HighResModDialog::initializeGameFilesystemStage
+	);
+}
+
+void HighResModDialog::initializeGameFilesystemStage()
+{
+	setStartupStage(
+		10,
+		tr("Scanning game data paths...")
+	);
+	try
+	{
+		auto library = std::make_unique<GameLibrary>();
+		library->initializeFilesystem();
+		setStartupStage(
+			25,
+			tr("Loading game resources and installed mods. This may take a while..."),
+			true
+		);
+		library->initializeLibrary();
+		setGameLibrary(std::move(library));
+	}
+	catch(const std::exception & exception)
+	{
+		failVcmiInitialization(QString::fromUtf8(exception.what()));
+		return;
+	}
+
+	setStartupStage(
+		65,
+		tr("Discovering installed source mods...")
+	);
+	try
+	{
+		initializeSourceModCombo();
+	}
+	catch(const std::exception & exception)
+	{
+		failVcmiInitialization(QString::fromUtf8(exception.what()));
+		return;
+	}
+	QTimer::singleShot(
+		0,
+		this,
+		&HighResModDialog::initializeMappingsStage
+	);
+}
+
+void HighResModDialog::initializeMappingsStage()
+{
+	setStartupStage(
+		72,
+		tr("Loading mapping definitions..."),
+		true
+	);
+	QString mappingError;
+	if(!mappingModel->load(mappingError))
+		logStartupInfo(QStringLiteral("mapping load failed=%1").arg(mappingError));
+	QTimer::singleShot(
+		0,
+		this,
+		&HighResModDialog::initializeCatalogStage
+	);
+}
+
+void HighResModDialog::initializeCatalogStage()
+{
+	setStartupStage(
+		75,
+		tr("Loading resource catalog...")
+	);
+	try
+	{
+		reloadResourceCatalog();
+	}
+	catch(const std::exception & exception)
+	{
+		failVcmiInitialization(QString::fromUtf8(exception.what()));
+	}
+}
+
+void HighResModDialog::failVcmiInitialization(const QString & error)
+{
+	progressBar->setRange(0, 100);
+	progressBar->setValue(0);
+	progressPercentLabel->setText(QStringLiteral("--"));
+	setStatusText(tr("Initialization failed: %1").arg(error));
+	QMessageBox::critical(
+		this,
+		tr("High-resolution generator"),
+		tr("Failed to initialize VCMI resources: %1").arg(error)
+	);
+}
+
+void HighResModDialog::setStartupStage(
+	int percent,
+	const QString & status,
+	bool indeterminate
+)
+{
+	if(indeterminate)
+	{
+		progressBar->setRange(0, 0);
+		progressPercentLabel->setText(QStringLiteral("..."));
+	}
+	else
+	{
+		progressBar->setRange(0, 100);
+		progressBar->setValue(std::clamp(percent, 0, 100));
+		progressPercentLabel->setText(
+			QStringLiteral("%1%").arg(std::clamp(percent, 0, 100))
+		);
+	}
+	setStatusText(status);
+	QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 }
 
 

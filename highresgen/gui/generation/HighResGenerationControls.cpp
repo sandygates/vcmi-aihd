@@ -46,6 +46,18 @@ QString guiSourceId(const QString & modId)
 {
 	return modId.isEmpty() ? QStringLiteral("data") : modId;
 }
+
+QString configuredMappingName(
+	const HighResMappingDefinition & definition
+)
+{
+	const QString prefix = QStringLiteral("configured:");
+	if(!definition.groupId.startsWith(prefix))
+		return {};
+	const QString value = definition.groupId.mid(prefix.size());
+	const qsizetype separator = value.indexOf(QLatin1Char(':'));
+	return separator > 0 ? value.left(separator) : value;
+}
 }
 
 bool HighResModDialog::ensureWebServer(QString & error)
@@ -462,6 +474,19 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 	{
 		QHash<QString, ResourcePath> resources;
 		const QJsonArray groups = guiResourceTreeGroups(resources);
+		QHash<QString, QSet<QString>> mappingNamesByResource;
+		for(const HighResMappingGroup & group : mappingModel->groups())
+		{
+			for(const HighResMappingDefinition & mapping : group.mappings)
+			{
+				const QString mappingName = configuredMappingName(mapping);
+				if(!mappingName.isEmpty())
+				{
+					mappingNamesByResource[resourceCacheKey(mapping.target)]
+						.insert(mappingName);
+				}
+			}
+		}
 		QJsonArray rootFileIds;
 		for(const ResourcePath & resource : resourceModel->resourceTreeRootFiles)
 		{
@@ -497,7 +522,17 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 				resourceModel->generationExcludedResourceKeys.contains(key);
 			const bool unavailable =
 				resourceModel->unavailableResourceKeys.contains(key);
-			resourceArray.append(QJsonObject{
+			QStringList mappingNames =
+				mappingNamesByResource.value(key).values();
+			std::sort(
+				mappingNames.begin(),
+				mappingNames.end(),
+				[](const QString & left, const QString & right)
+				{
+					return left.compare(right, Qt::CaseInsensitive) < 0;
+				}
+			);
+			QJsonObject resourceObject{
 				{"id", id},
 				{"name", resourceName},
 				{"path", resourceName},
@@ -517,7 +552,10 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 					"algorithm",
 					algorithmTreeKey(resourceModel->algorithmForResource(resource))
 				},
-			});
+			};
+			resourceObject["mappingNames"] =
+				QJsonArray::fromStringList(mappingNames);
+			resourceArray.append(resourceObject);
 		}
 
 		QJsonArray scales;
@@ -872,7 +910,6 @@ void HighResModDialog::updateStartButtonState()
 		&& !resourceModel->selectedResourceKeys.isEmpty()
 		&& !selectedScales().empty()
 	);
-	updateMappingButton();
 	scheduleEstimate();
 }
 
@@ -1116,33 +1153,6 @@ void HighResModDialog::openMappingSelection(
 	updateStartButtonState();
 }
 
-void HighResModDialog::updateMappingButton()
-{
-	const std::vector<ResourcePath> resources = selectedResources();
-	const size_t checkedGroups = mappingModel->selectedGroupCount();
-	const size_t groups =
-		mappingModel->selectedGroupCountForResources(resources);
-	const size_t rules =
-		mappingModel->selectedRuleCountForResources(resources);
-	mappingSelectionButton->setText(
-		checkedGroups == 0
-			? tr("Mappings")
-			: groups == checkedGroups
-				? tr("Mappings (%1)").arg(groups)
-				: tr("Mappings (%1/%2)").arg(groups).arg(checkedGroups)
-	);
-	mappingSelectionButton->setToolTip(
-		tr(
-			"%1 active mapping group(s), %2 frame rule(s). "
-			"%3 group(s) are checked, but mappings run only for targets selected in the file list."
-		)
-			.arg(groups)
-			.arg(rules)
-			.arg(checkedGroups)
-	);
-}
-
-
 void HighResModDialog::setBusy(bool busy)
 {
 	selectionLocked = busy;
@@ -1152,7 +1162,6 @@ void HighResModDialog::setBusy(bool busy)
 	sourceModCombo->setEnabled(!busy && !sourceLoading);
 	categoryTree->setEnabled(resourceModel->treeReady);
 	saveTreeButton->setEnabled(resourceModel->treeReady && !busy && isDataSourceSelected());
-	mappingSelectionButton->setEnabled(!busy);
 	resourceTable->setEnabled(true);
 	previewScrollArea->setEnabled(true);
 	previewZoom->setEnabled(true);
@@ -1179,7 +1188,6 @@ void HighResModDialog::setSelectionLocked(bool locked)
 	sourceModCombo->setEnabled(!locked && !sourceLoading);
 	categoryTree->setEnabled(resourceModel->treeReady);
 	saveTreeButton->setEnabled(resourceModel->treeReady && !locked && isDataSourceSelected());
-	selectRecommendedTreeButton->setEnabled(resourceModel->treeReady && !locked);
 	resourceTable->setEnabled(true);
 	static_cast<SelectionTreeWidget *>(categoryTree)->setCheckboxLocked(locked);
 	if(!locked)

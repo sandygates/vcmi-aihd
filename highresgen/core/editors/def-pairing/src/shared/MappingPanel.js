@@ -426,7 +426,6 @@ class MappingPanel extends HTMLElement {
       showFilters: true,
       showSearch: true,
       showActions: true,
-      expandSelectedOnly: true,
       saveStatus: { kind: "", text: "" },
       pairingsPath: "",
       aiStatusByKey: new Map(),
@@ -896,13 +895,6 @@ class MappingPanel extends HTMLElement {
         this.emit("select", { id: Number(item.id) });
       });
       this.tbody.append(group);
-
-      if (
-        this.state.expandSelectedOnly
-        && Number(item.id) !== Number(this.state.selectedId)
-      ) {
-        continue;
-      }
 
       for (const { frameIndex, pair } of frames) {
         const key = pairKey(item.id, frameIndex);

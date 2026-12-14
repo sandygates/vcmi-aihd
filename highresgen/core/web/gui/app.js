@@ -69,10 +69,11 @@
     fileStatusFilter: "all",
     fileColumns: {
       weights: {
-        name: 1.7,
-        path: 2.4,
-        type: 0.8,
-        state: 0.9,
+        name: 1.3,
+        path: 1.8,
+        type: 0.65,
+        mapping: 1.7,
+        state: 0.75,
       },
       activeResizer: "",
       startX: 0,
@@ -1853,11 +1854,12 @@
       resizerKey: "fileResizer",
       columnDataKey: "fileColumn",
       selector: ".file-header-cell[data-file-column]",
-      order: ["name", "path", "type", "state"],
+      order: ["name", "path", "type", "mapping", "state"],
       minimums: {
         name: 90,
         path: 120,
         type: 48,
+        mapping: 90,
         state: 62,
       },
       cssPrefix: "file",
@@ -2221,6 +2223,20 @@
       type.className = "file-type";
       type.textContent = resource.animation ? "DEF" : "IMG";
       row.append(type);
+
+      const mapping = document.createElement("span");
+      mapping.className = "file-mapping";
+      const mappingNames = Array.isArray(resource.mappingNames)
+        ? resource.mappingNames.filter(Boolean)
+        : [];
+      mapping.classList.toggle("has-mapping", mappingNames.length > 0);
+      mapping.textContent = mappingNames.length
+        ? mappingNames.join(", ")
+        : "-";
+      mapping.title = mappingNames.length
+        ? `Mapping configurations: ${mappingNames.join(", ")}`
+        : "No mapping configuration";
+      row.append(mapping);
 
       const status = document.createElement("span");
       status.className = "file-state";

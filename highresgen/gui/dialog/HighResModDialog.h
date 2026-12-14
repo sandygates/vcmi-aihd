@@ -71,6 +71,7 @@ class HighResModDialog : public QDialog
 public:
 	explicit HighResModDialog(QWidget * parent = nullptr);
 	~HighResModDialog() override;
+	void initializeVcmi();
 
 protected:
 	void closeEvent(QCloseEvent * event) override;
@@ -105,6 +106,16 @@ private:
 	std::vector<int> selectedScales() const;
 	QString defaultRealEsrganModelDirectory() const;
 	void initializeSourceModCombo();
+	void beginVcmiInitialization();
+	void initializeGameFilesystemStage();
+	void initializeMappingsStage();
+	void initializeCatalogStage();
+	void failVcmiInitialization(const QString & error);
+	void setStartupStage(
+		int percent,
+		const QString & status,
+		bool indeterminate = false
+	);
 	void sourceModChanged(int index);
 	void reloadResourceCatalog();
 	bool activateSelectedSource(
@@ -257,7 +268,6 @@ private:
 	QJsonObject guiTreeRequest(const QJsonObject & payload, int & status);
 	QJsonObject guiResourceActionRequest(const QJsonObject & payload, int & status);
 	void syncDefPairingResourceTree();
-	void updateMappingButton();
 	void setBusy(bool busy);
 	void setSelectionLocked(bool locked);
 	quint8 generatedScaleMaskForResource(const ResourcePath & resource);
@@ -272,14 +282,11 @@ private:
 	std::unique_ptr<HighResPreviewModel> previewModel;
 	std::unique_ptr<HighResResourceModel> resourceModel;
 	std::unique_ptr<HighResUi::HighResMappingModel> mappingModel;
-	QToolButton * workerPathButton;
 	QComboBox * sourceModCombo;
 	QCheckBox * scale2CheckBox;
 	QCheckBox * scale3CheckBox;
 	QCheckBox * scale4CheckBox;
 	QPushButton * saveTreeButton;
-	QPushButton * mappingSelectionButton;
-	QPushButton * defPairingButton;
 	QPushButton * advancedButton;
 	std::unique_ptr<AnimationMappingEditorServer> animationMappingServer;
 	std::unique_ptr<CutoutBoundaryEditorServer> cutoutBoundaryServer;
@@ -287,7 +294,6 @@ private:
 	std::unique_ptr<HighResContourEditorModule> contourEditorModule;
 	std::unique_ptr<HighResGuiEditorServer> guiEditorServer;
 	std::unique_ptr<HighResWebServer> webServer;
-	QPushButton * selectRecommendedTreeButton;
 	QTreeWidget * categoryTree;
 	QTableWidget * resourceTable;
 	QLineEdit * searchEdit;
@@ -326,6 +332,7 @@ private:
 	std::atomic_bool deletionRunning{false};
 	bool sourceLoading = false;
 	bool initialCatalogLoaded = false;
+	bool vcmiInitializationStarted = false;
 	int activeSourceIndex = 0;
 	QString activeSourceModId;
 	QString activeSourceDirectory;

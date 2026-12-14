@@ -542,7 +542,6 @@ void HighResModDialog::updateTreeSelectionStates()
 		}
 	};
 
-	bool hasRecommendedSelection = false;
 	const auto countResource = [this](Counts & counts, const ResourcePath & resource)
 	{
 		const QString key = resourceCacheKey(resource);
@@ -646,8 +645,6 @@ void HighResModDialog::updateTreeSelectionStates()
 						: Qt::Unchecked
 			);
 			item->setToolTip(0, tooltipWithAlgorithm(node.tooltip));
-			if(node.algorithm != HDAlgorithm::XBRZ)
-				hasRecommendedSelection = true;
 		}
 		return state;
 	};
@@ -745,8 +742,6 @@ void HighResModDialog::updateTreeSelectionStates()
 		allResourcesRoot->setCheckState(0, Qt::Checked);
 	else
 		allResourcesRoot->setCheckState(0, Qt::PartiallyChecked);
-	const bool treeEditable = resourceModel->treeReady && !selectionLocked;
-	selectRecommendedTreeButton->setEnabled(treeEditable && hasRecommendedSelection);
 	updateResourceTableHeaderState();
 }
 
