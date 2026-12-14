@@ -223,18 +223,10 @@ HighResDirect::FrameComposition HighResDirect::composeAnimationFrame(
 	}
 	else if(compositionMode == FrameCompositionMode::GUIDE_BOUNDARY)
 	{
-		const QImage * factionBackground = nullptr;
-		if(const std::optional<int> faction = creatureFactionForFrame(group, frame))
-		{
-			const auto background = animation.factionBackgrounds.find(*faction);
-			if(background != animation.factionBackgrounds.end())
-				factionBackground = &background->second;
-		}
 		const std::optional<InterfaceKeying::GuideCutout> guideCutout =
 			InterfaceKeying::buildGuideCutout(
 				result.image,
-				guide,
-				factionBackground ? *factionBackground : QImage()
+				guide
 			);
 		if(!guideCutout)
 		{

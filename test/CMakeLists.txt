@@ -303,6 +303,8 @@ if(TARGET Qt6::Gui OR TARGET Qt5::Gui)
 		../../highresgen/core/generation/pipeline/HighResDirectCoordinator.cpp
 		../../highresgen/core/generation/estimation/HighResEstimationPredictor.cpp
 		../../highresgen/core/generation/internal/HighResGenerationMetadata.cpp
+		../../highresgen/core/generation/animation/HighResDefAnimationDecoder.cpp
+		../../highresgen/core/generation/legacy/HighResPcxDecoder.cpp
 		../../highresgen/realesrgan_mvp/src/SpecializedMapping.cpp
 	)
 	if(NOT TARGET vcmiHighResImageCore)

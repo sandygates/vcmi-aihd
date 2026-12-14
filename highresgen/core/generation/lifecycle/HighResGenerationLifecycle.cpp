@@ -353,12 +353,11 @@ void HighResModGenerator::start(const Options & options)
 	}
 	loadInterfaceKeyingReferences();
 
-	const QSet<QString> terrainTiles = terrainTilePaths();
 	if(!options.selectedResources.empty())
 	{
 		for(const ResourcePath & resource : options.selectedResources)
 		{
-			if(isTerrainResource(resource, terrainTiles))
+			if(isTerrainResource(resource))
 				continue;
 			if(resource.getType() == EResType::IMAGE && !scaledResourcePath(resource, supportedScales.front()).isEmpty())
 				resources.push_back(resource);
@@ -369,9 +368,9 @@ void HighResModGenerator::start(const Options & options)
 	else
 	{
 		const auto foundResources = builtinResources->getFilteredFiles(
-			[&terrainTiles](const ResourcePath & resource)
+			[](const ResourcePath & resource)
 			{
-				return !isTerrainResource(resource, terrainTiles)
+				return !isTerrainResource(resource)
 					&& resource.getType() == EResType::IMAGE;
 			}
 		);
@@ -386,9 +385,9 @@ void HighResModGenerator::start(const Options & options)
 		if(options.algorithm == EAlgorithm::REALESRGAN)
 		{
 			const auto foundAnimations = builtinResources->getFilteredFiles(
-				[&terrainTiles](const ResourcePath & resource)
+				[](const ResourcePath & resource)
 				{
-					return !isTerrainResource(resource, terrainTiles)
+					return !isTerrainResource(resource)
 						&& resource.getType() == EResType::ANIMATION;
 				}
 			);
@@ -459,9 +458,9 @@ void HighResModGenerator::start(const Options & options)
 		{
 			catalog.write("resource,category,type\n");
 			const auto foundCatalogResources = builtinResources->getFilteredFiles(
-				[&terrainTiles](const ResourcePath & resource)
+				[](const ResourcePath & resource)
 				{
-					if(isTerrainResource(resource, terrainTiles))
+					if(isTerrainResource(resource))
 						return false;
 					if(resource.getType() == EResType::IMAGE)
 						return !scaledResourcePath(resource, supportedScales.front()).isEmpty();

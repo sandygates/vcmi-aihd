@@ -14,8 +14,10 @@
 
 #include "HighResWebModule.h"
 #include "third-party/cpp-httplib/httplib.h"
+#include "../../../lib/logging/CLogger.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QJsonArray>
@@ -77,6 +79,10 @@ HighResWebServer::~HighResWebServer()
 
 void HighResWebServer::stop()
 {
+	if(server == nullptr && !serverThread.joinable())
+		return;
+
+	logGlobal->info("Stopping local HTTP server");
 	stopping = true;
 	if(server)
 		server->stop();
@@ -88,18 +94,27 @@ void HighResWebServer::stop()
 	if(serverThread.joinable())
 		serverThread.join();
 	server.reset();
+	logGlobal->info("Local HTTP server stopped");
 }
 
 bool HighResWebServer::start(QString & error)
 {
 	if(serverThread.joinable())
+	{
+		logGlobal->debug("Local HTTP server start ignored: already running");
 		return true;
+	}
 	if(!QFile::exists(QStringLiteral(":/highres/web/index.html")))
 	{
 		error = QStringLiteral("Web resources are not available.");
+		logGlobal->error("Local HTTP server failed to start: web resources are unavailable");
 		return false;
 	}
 
+	logGlobal->info(
+		"Starting local HTTP server on http://127.0.0.1:%d",
+		static_cast<int>(webPort)
+	);
 	stopping = false;
 	server = std::make_unique<httplib::Server>();
 	server->set_payload_max_length(maxRequestBytes);
@@ -108,6 +123,20 @@ bool HighResWebServer::start(QString & error)
 		httplib::Response & httpResponse
 	)
 	{
+		QElapsedTimer requestTimer;
+		requestTimer.start();
+		const std::string rawTarget = request.target;
+		const std::string methodName = request.method;
+		const int bodyBytes = static_cast<int>(request.body.size());
+		logGlobal->trace(
+			"HTTP request received: method=%s target=%s body=%d bytes",
+			methodName,
+			rawTarget,
+			bodyBytes
+		);
+
+		HighResWebResponse response;
+		QString path;
 		if(stopping)
 		{
 			httpResponse.status = 503;
@@ -116,21 +145,25 @@ bool HighResWebServer::start(QString & error)
 				"application/json"
 			);
 			httpResponse.body = R"({"ok":false,"error":"Server is stopping."})";
+			logGlobal->warn(
+				"HTTP request rejected while stopping: method=%s target=%s",
+				methodName,
+				rawTarget
+			);
 			return;
 		}
 
 		ActiveRequestGuard active(activeRequests);
-		HighResWebResponse response;
-		const QString target = QUrl::fromPercentEncoding(
+		const QString decodedTarget = QUrl::fromPercentEncoding(
 			QByteArray::fromStdString(request.target)
 		);
-		const int queryStart = target.indexOf(QLatin1Char('?'));
-		const QString path = queryStart < 0
-			? target
-			: target.left(queryStart);
+		const int queryStart = decodedTarget.indexOf(QLatin1Char('?'));
+		path = queryStart < 0
+			? decodedTarget
+			: decodedTarget.left(queryStart);
 		const QString query = queryStart < 0
 			? QString()
-			: target.mid(queryStart + 1);
+			: decodedTarget.mid(queryStart + 1);
 		const QByteArray method = QByteArray::fromStdString(request.method);
 		const QByteArray body(
 			request.body.data(),
@@ -140,17 +173,47 @@ bool HighResWebServer::start(QString & error)
 		{
 			handleRequest(path, query, method, body, response);
 		};
-		if(QThread::currentThread() == thread())
-			processRequest();
-		else if(!QMetaObject::invokeMethod(
-			this,
-			processRequest,
-			Qt::BlockingQueuedConnection
-		))
+		try
 		{
-			response.status = 503;
-			response.contentType = "application/json";
-			response.body = R"({"ok":false,"error":"Server is stopping."})";
+			if(QThread::currentThread() == thread())
+				processRequest();
+			else if(!QMetaObject::invokeMethod(
+				this,
+				processRequest,
+				Qt::BlockingQueuedConnection
+			))
+			{
+				response.status = 503;
+				response.contentType = "application/json";
+				response.body = R"({"ok":false,"error":"Server is stopping."})";
+			}
+		}
+		catch(const std::exception & exception)
+		{
+			logGlobal->error(
+				"HTTP request failed: method=%s target=%s error=%s",
+				methodName,
+				rawTarget,
+				exception.what()
+			);
+			setHighResWebJson(
+				response,
+				500,
+				{{"ok", false}, {"error", QStringLiteral("Internal server error.")}}
+			);
+		}
+		catch(...)
+		{
+			logGlobal->error(
+				"HTTP request failed with an unknown exception: method=%s target=%s",
+				methodName,
+				rawTarget
+			);
+			setHighResWebJson(
+				response,
+				500,
+				{{"ok", false}, {"error", QStringLiteral("Internal server error.")}}
+			);
 		}
 
 		httpResponse.status = response.status;
@@ -169,6 +232,53 @@ bool HighResWebServer::start(QString & error)
 		if(!hasCacheControl)
 			httpResponse.set_header("Cache-Control", "no-store");
 		httpResponse.body.assign(response.body.constData(), response.body.size());
+
+		const qint64 elapsedMs = requestTimer.elapsed();
+		const bool apiRequest = path.contains(QStringLiteral("api/"));
+		if(response.status >= 500)
+		{
+			logGlobal->error(
+				"HTTP %d %s %s (%d bytes, %lld ms)",
+				response.status,
+				methodName,
+				rawTarget,
+				static_cast<int>(response.body.size()),
+				elapsedMs
+			);
+		}
+		else if(response.status >= 400)
+		{
+			logGlobal->warn(
+				"HTTP %d %s %s (%d bytes, %lld ms)",
+				response.status,
+				methodName,
+				rawTarget,
+				static_cast<int>(response.body.size()),
+				elapsedMs
+			);
+		}
+		else if(apiRequest)
+		{
+			logGlobal->info(
+				"HTTP %d %s %s (%d bytes, %lld ms)",
+				response.status,
+				methodName,
+				rawTarget,
+				static_cast<int>(response.body.size()),
+				elapsedMs
+			);
+		}
+		else
+		{
+			logGlobal->debug(
+				"HTTP %d %s %s (%d bytes, %lld ms)",
+				response.status,
+				methodName,
+				rawTarget,
+				static_cast<int>(response.body.size()),
+				elapsedMs
+			);
+		}
 	};
 	server->Get(R"(/.*)", handleHttp);
 	server->Post(R"(/.*)", handleHttp);
@@ -176,13 +286,32 @@ bool HighResWebServer::start(QString & error)
 	if(!server->bind_to_port("127.0.0.1", webPort))
 	{
 		error = QStringLiteral("Port %1 is unavailable.").arg(webPort);
+		logGlobal->error(
+			"Local HTTP server failed to bind 127.0.0.1:%d",
+			static_cast<int>(webPort)
+		);
 		server.reset();
 		return false;
 	}
 	serverThread = std::thread([this]()
 	{
-		server->listen_after_bind();
+		const bool listening = server->listen_after_bind();
+		if(!stopping)
+		{
+			logGlobal->error(
+				"Local HTTP server listener stopped unexpectedly (listen_after_bind=%d)",
+				listening
+			);
+		}
+		else
+		{
+			logGlobal->debug("Local HTTP server listener thread exited");
+		}
 	});
+	logGlobal->info(
+		"Local HTTP server started on http://127.0.0.1:%d",
+		static_cast<int>(webPort)
+	);
 	return true;
 }
 
@@ -210,12 +339,14 @@ bool HighResWebServer::mount(HighResWebModule * module, QString & error)
 	if(module == nullptr)
 	{
 		error = QStringLiteral("Cannot mount a null web module.");
+		logGlobal->error("Failed to mount HTTP module: module is null");
 		return false;
 	}
 	const auto points = module->mountPoints();
 	if(points.isEmpty())
 	{
 		error = QStringLiteral("Web module has no mount points.");
+		logGlobal->error("Failed to mount HTTP module: no mount points");
 		return false;
 	}
 	for(const QString & point : points)
@@ -224,6 +355,7 @@ bool HighResWebServer::mount(HighResWebModule * module, QString & error)
 		if(normalized.isEmpty())
 		{
 			error = QStringLiteral("Web module mount point cannot be empty.");
+			logGlobal->error("Failed to mount HTTP module: empty mount point");
 			return false;
 		}
 		const auto existing = std::find_if(
@@ -243,10 +375,21 @@ bool HighResWebServer::mount(HighResWebModule * module, QString & error)
 		{
 			error = QStringLiteral("Web mount point is already used: %1")
 				.arg(normalized);
+			logGlobal->error(
+				"Failed to mount HTTP module: mount point %s is already used",
+				normalized.toStdString()
+			);
 			return false;
 		}
 	}
 	modules.push_back(module);
+	for(const QString & point : points)
+	{
+		logGlobal->debug(
+			"Mounted HTTP module at /%s",
+			normalizedMountPoint(point).toStdString()
+		);
+	}
 	return true;
 }
 
@@ -276,11 +419,14 @@ void HighResWebServer::handleRequest(
 	{
 		const QByteArray page = homePage();
 		if(page.isEmpty())
+		{
+			logGlobal->error("HTTP home page resource is unavailable");
 			setHighResWebJson(
 				response,
 				500,
 				{{"ok", false}, {"error", QStringLiteral("Home page is unavailable.")}}
 			);
+		}
 		else
 			setHighResWebBytes(
 				response,
@@ -315,6 +461,11 @@ void HighResWebServer::handleRequest(
 	}
 	if(selected == nullptr)
 	{
+		logGlobal->warn(
+			"HTTP route not found: path=%s query=%s",
+			path.toStdString(),
+			query.toStdString()
+		);
 		setHighResWebNotFound(response);
 		return;
 	}
@@ -322,6 +473,13 @@ void HighResWebServer::handleRequest(
 	QString relative = path == selectedMount
 		? QString()
 		: path.mid(selectedMount.size() + 1);
+	logGlobal->trace(
+		"HTTP routing path=%s method=%s to mount=%s relative=%s",
+		path.toStdString(),
+		method.constData(),
+		selectedMount.toStdString(),
+		relative.toStdString()
+	);
 	selected->handleRequest(
 		selectedMount,
 		relative,

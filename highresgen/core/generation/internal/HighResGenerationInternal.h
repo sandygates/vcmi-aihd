@@ -145,13 +145,6 @@ AdventureFrameMapping mapAdventureFrames(
 	std::optional<bool> horizontalFlipOverride
 );
 
-std::optional<int> creatureFactionForFrame(size_t group, size_t frame);
-std::map<int, QImage> buildCreatureFactionBackgrounds(
-	const std::map<size_t, std::vector<QImage>> & sourceFrames,
-	const std::map<size_t, std::vector<QImage>> & targetFrames,
-	const std::vector<std::pair<size_t, size_t>> & frameOrder
-);
-
 AdventureFrameTransform makeAdventureFrameTransform(
 	const QImage & sourceImage,
 	const QImage & guideImage

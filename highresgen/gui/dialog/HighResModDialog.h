@@ -45,6 +45,7 @@ class QTreeWidget;
 class QTreeWidgetItem;
 class QToolButton;
 class CheckableHeaderView;
+class HighResModCatalog;
 class CResourceHandler;
 class AnimationMappingEditorServer;
 class CutoutBoundaryEditorServer;
@@ -215,6 +216,8 @@ private:
 	void updateStartButtonState();
 	void setStatusText(const QString & status);
 	void logStartupInfo(const QString & message) const;
+	void appendUiLog(int level, const QString & message);
+	void rebuildUiLogView();
 	void benchmarkPerformance();
 	void chooseWorkerExecutable();
 	void openAnimationMappingEditor();
@@ -270,6 +273,7 @@ private:
 	void syncDefPairingResourceTree();
 	void setBusy(bool busy);
 	void setSelectionLocked(bool locked);
+	void primeGenerationStatusCache();
 	quint8 generatedScaleMaskForResource(const ResourcePath & resource);
 	bool isResourceUnavailableForGeneration(const ResourcePath & resource);
 	QStringList generatedPreviewPaths(const ResourcePath & resource, const HighResModGenerator::GeneratedResourceInfo & generated) const;
@@ -278,6 +282,7 @@ private:
 	void updatePreviewModeButtons(bool generatedAvailable);
 
 	std::unique_ptr<CResourceHandler> sourceFilesystem;
+	std::unique_ptr<HighResModCatalog> modCatalog;
 	std::unique_ptr<HighResGenerationController> generationController;
 	std::unique_ptr<HighResPreviewModel> previewModel;
 	std::unique_ptr<HighResResourceModel> resourceModel;
@@ -316,8 +321,16 @@ private:
 	QPushButton * startButton;
 	QPushButton * cancelButton;
 	QTabWidget * diagnosticTabs;
+	QComboBox * logLevelCombo;
 	QPlainTextEdit * logView;
 	QTableWidget * csvTable;
+	struct UiLogEntry
+	{
+		int level = ELogLevel::INFO;
+		QString message;
+	};
+	QVector<UiLogEntry> uiLogEntries;
+	int uiLogLevelThreshold = ELogLevel::INFO;
 
 	QTimer * resourceInfoTimer;
 	QTimer * previewTimer;
@@ -340,6 +353,7 @@ private:
 	std::vector<SourceModGroup> sourceModGroups;
 	std::map<QString, WebSourceContext> webSourceContexts;
 	QThread * resourceDeletionThread = nullptr;
+	QElapsedTimer vcmiInitializationTimer;
 	QString currentStatus;
 	QString guiPreviewResourceId;
 	QVector<QImage> guiPreviewFrames;

@@ -17,9 +17,11 @@
 #include "../../lib/VCMIDirs.h"
 #include "../../lib/filesystem/Filesystem.h"
 #include "../../lib/logging/CBasicLogConfigurator.h"
+#include "../../lib/logging/CLogger.h"
 #include "../../vcmiqt/launcherdirs.h"
 
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QMessageBox>
 #include <QTimer>
 
@@ -27,20 +29,59 @@
 
 namespace
 {
+void qtMessageHandler(
+	QtMsgType type,
+	const QMessageLogContext & context,
+	const QString & message
+)
+{
+	const std::string text = message.toStdString();
+	const char * category = context.category != nullptr
+		? context.category
+		: "qt";
+
+	switch(type)
+	{
+	case QtDebugMsg:
+		logGlobal->debug("[Qt:%s] %s", category, text);
+		break;
+	case QtInfoMsg:
+		logGlobal->info("[Qt:%s] %s", category, text);
+		break;
+	case QtWarningMsg:
+		logGlobal->warn("[Qt:%s] %s", category, text);
+		break;
+	case QtCriticalMsg:
+		logGlobal->error("[Qt:%s] %s", category, text);
+		break;
+	case QtFatalMsg:
+		logGlobal->error("[Qt:%s] fatal: %s", category, text);
+		break;
+	}
+}
+
 bool initializeVcmi(QString & error)
 {
+	QElapsedTimer timer;
+	timer.start();
+	logGlobal->info("Simple GUI mode: initializing VCMI resources");
 	try
 	{
 		initializeBaseFilesystem(false);
-		auto library = std::make_unique<GameLibrary>();
-		library->initializeFilesystem();
-		library->initializeLibrary();
-		setGameLibrary(std::move(library));
+		logGlobal->info(
+			"Simple GUI mode: base filesystem initialized in %lld ms",
+			timer.elapsed()
+		);
 		return true;
 	}
 	catch(const std::exception & exception)
 	{
 		error = QString::fromUtf8(exception.what());
+		logGlobal->error(
+			"Simple GUI mode: VCMI resource initialization failed after %lld ms: %s",
+			timer.elapsed(),
+			error.toStdString()
+		);
 		return false;
 	}
 }
@@ -48,6 +89,8 @@ bool initializeVcmi(QString & error)
 
 int main(int argc, char * argv[])
 {
+	QElapsedTimer startupTimer;
+	startupTimer.start();
 	QApplication app(argc, argv);
 	QCoreApplication::setOrganizationName(QStringLiteral("VCMI"));
 	QCoreApplication::setApplicationName(QStringLiteral("VCMI High Resolution Generator"));
@@ -56,11 +99,29 @@ int main(int argc, char * argv[])
 
 	CLauncherDirs::prepare();
 	CConsoleHandler console;
+	const auto logPath =
+		VCMIDirs::get().userLogsPath() / "VCMI_HighResGenerator_Log.txt";
 	CBasicLogConfigurator logConfigurator(
-		VCMIDirs::get().userLogsPath() / "VCMI_HighResGenerator_Log.txt",
+		logPath,
 		&console
 	);
 	logConfigurator.configureDefault();
+	qInstallMessageHandler(qtMessageHandler);
+	logGlobal->info(
+		"Qt GUI starting: version=%s executable=%s",
+		QCoreApplication::applicationVersion().toStdString(),
+		QCoreApplication::applicationFilePath().toStdString()
+	);
+	logGlobal->debug(
+		"Qt GUI bootstrap completed in %lld ms; working directory=%s; log file=%s",
+		startupTimer.elapsed(),
+		QDir::currentPath().toStdString(),
+		pathToQString(logPath).toStdString()
+	);
+	logGlobal->trace(
+		"Qt GUI command line: %s",
+		QCoreApplication::arguments().join(QLatin1Char(' ')).toStdString()
+	);
 
 	std::unique_ptr<QDialog> dialog;
 	if(QCoreApplication::arguments().contains(QStringLiteral("--simple")))
@@ -82,6 +143,9 @@ int main(int argc, char * argv[])
 		auto highResDialog = std::make_unique<HighResModDialog>();
 		HighResModDialog * dialogPointer = highResDialog.get();
 		dialog = std::move(highResDialog);
+		logGlobal->debug(
+			"Scheduling VCMI initialization for the non-simple GUI in 50 ms"
+		);
 		QTimer::singleShot(
 			50,
 			dialogPointer,
@@ -89,9 +153,18 @@ int main(int argc, char * argv[])
 		);
 	}
 	dialog->show();
+	logGlobal->info(
+		"Qt GUI window shown after %lld ms",
+		startupTimer.elapsed()
+	);
 	const int result = app.exec();
+	logGlobal->info(
+		"Qt GUI event loop stopped with code %d after %lld ms",
+		result,
+		startupTimer.elapsed()
+	);
 
-	setGameLibrary(nullptr);
 	CResourceHandler::destroy();
+	qInstallMessageHandler(nullptr);
 	return result;
 }

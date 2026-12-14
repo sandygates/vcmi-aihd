@@ -852,138 +852,6 @@ bool processForeground(
 	);
 }
 
-QImage buildModalBackground(
-	const std::vector<std::pair<QImage, QImage>> & frames
-)
-{
-	if(frames.empty())
-		return {};
-	const QSize size = frames.front().first.size();
-	if(size.isEmpty()
-		|| std::any_of(
-			frames.begin(),
-			frames.end(),
-			[&size](const auto & frame)
-			{
-				return frame.first.size() != size || frame.second.isNull();
-			}
-		))
-		return {};
-
-	std::vector<QImage> masks;
-	masks.reserve(frames.size());
-	for(const auto & [source, guide] : frames)
-	{
-		masks.push_back(InterfaceKeying::buildGuideAlphaMask(source, guide));
-		if(masks.back().isNull())
-			return {};
-	}
-
-	constexpr int minimumMatchingFrames = 2;
-	const int width = size.width();
-	const int height = size.height();
-	const size_t pixelCount = static_cast<size_t>(width) * height;
-	QImage result(size, QImage::Format_RGBA8888);
-	result.fill(Qt::transparent);
-	std::vector<uchar> backgroundKnown(pixelCount);
-	for(int y = 0; y < height; ++y)
-	{
-		uchar * output = result.scanLine(y);
-		for(int x = 0; x < width; ++x)
-		{
-			std::array<std::vector<uchar>, 3> values;
-			for(size_t index = 0; index < frames.size(); ++index)
-			{
-				if(masks[index].constScanLine(y)[x * 4 + 3] != 0)
-					continue;
-				const uchar * row = frames[index].first.constScanLine(y);
-				for(int channel = 0; channel < 3; ++channel)
-					values[channel].push_back(row[x * 4 + channel]);
-			}
-			if(values[0].size() < minimumMatchingFrames)
-				continue;
-			for(int channel = 0; channel < 3; ++channel)
-			{
-				std::vector<uchar> & channelValues = values[channel];
-				const size_t middle = channelValues.size() / 2;
-				std::nth_element(
-					channelValues.begin(),
-					channelValues.begin() + middle,
-					channelValues.end()
-				);
-				if(channelValues.size() % 2 == 0)
-				{
-					const uchar upper = channelValues[middle];
-					const uchar lower = *std::max_element(
-						channelValues.begin(),
-						channelValues.begin() + middle
-					);
-					output[x * 4 + channel] =
-						static_cast<uchar>((lower + upper) / 2);
-				}
-				else
-					output[x * 4 + channel] = channelValues[middle];
-			}
-			output[x * 4 + 3] = 255;
-			backgroundKnown[static_cast<size_t>(y) * width + x] = 1;
-		}
-	}
-
-	static constexpr std::array<int, 4> offsetX = {0, 1, 0, -1};
-	static constexpr std::array<int, 4> offsetY = {-1, 0, 1, 0};
-	std::vector<int> queue;
-	queue.reserve(pixelCount);
-	// Keep only the shared backdrop contour connected to the frame edge.
-	const auto enqueue = [&](int index)
-	{
-		if(backgroundKnown[index] != 1)
-			return;
-		backgroundKnown[index] = 2;
-		queue.push_back(index);
-	};
-	for(int x = 0; x < width; ++x)
-	{
-		enqueue(x);
-		enqueue((height - 1) * width + x);
-	}
-	for(int y = 1; y + 1 < height; ++y)
-	{
-		enqueue(y * width);
-		enqueue(y * width + width - 1);
-	}
-	for(size_t queueIndex = 0; queueIndex < queue.size(); ++queueIndex)
-	{
-		const int index = queue[queueIndex];
-		const int x = index % width;
-		const int y = index / width;
-		for(size_t neighborIndex = 0; neighborIndex < offsetX.size(); ++neighborIndex)
-		{
-			const int neighborX = x + offsetX[neighborIndex];
-			const int neighborY = y + offsetY[neighborIndex];
-			if(neighborX < 0 || neighborY < 0 || neighborX >= width || neighborY >= height)
-				continue;
-			const int neighbor = neighborY * width + neighborX;
-			if(backgroundKnown[neighbor] != 1)
-				continue;
-			backgroundKnown[neighbor] = 2;
-			queue.push_back(neighbor);
-		}
-	}
-	for(size_t index = 0; index < pixelCount; ++index)
-	{
-		if(backgroundKnown[index] == 2)
-			continue;
-		const int x = static_cast<int>(index % width);
-		const int y = static_cast<int>(index / width);
-		uchar * row = result.scanLine(y);
-		row[x * 4] = 0;
-		row[x * 4 + 1] = 0;
-		row[x * 4 + 2] = 0;
-		row[x * 4 + 3] = 0;
-	}
-	return result;
-}
-
 bool processCreatureSmall(
 	const HighResMvp::ManifestMapping & mapping,
 	const std::vector<HighResMvp::MappingLayer> & layers,
@@ -1026,25 +894,13 @@ bool processCreatureSmall(
 		return fromQImage(finalImage, output, error);
 	}
 
-	const HighResMvp::SpecializedAnimation * sourceAnimation = nullptr;
-	const HighResMvp::SpecializedAnimation * guideAnimation = nullptr;
-	if(!context.loadAnimation
-		|| !context.loadAnimation("source", sourceAnimation, error)
-		|| !context.loadAnimation("guide", guideAnimation, error)
-		|| sourceAnimation == nullptr
-		|| guideAnimation == nullptr)
-		return false;
-
 	const QJsonObject data = metadata(context.metadataJson);
-	const QJsonObject factions = data.value(QStringLiteral("factions")).toObject();
 	const size_t targetFrame = mapping.target.frameIndex.value_or(0);
 	const size_t maskFrame = static_cast<size_t>(
 		data.value(QStringLiteral("sourceFrame")).toInt(
 			static_cast<int>(targetFrame)
 		)
 	);
-	const QString targetFrameKey = QString::number(maskFrame);
-	const QJsonValue factionValue = factions.value(targetFrameKey);
 	QImage highResolutionSource;
 	if(!upscaleImage(sourceImage, context, highResolutionSource, error))
 		return false;
@@ -1081,81 +937,10 @@ bool processCreatureSmall(
 		highResolutionSource,
 		guideImage
 	);
-	QImage factionBackground;
-	if(factionValue.isDouble())
-	{
-		const int faction = factionValue.toInt();
-		const auto cachedBackground =
-			context.creatureBackgroundCache
-				? context.creatureBackgroundCache->find(faction)
-				: std::map<int, HighResMvp::DecodedImage>::const_iterator{};
-		if(
-			context.creatureBackgroundCache
-			&& cachedBackground != context.creatureBackgroundCache->end()
-		)
-		{
-			factionBackground = toQImage(cachedBackground->second);
-		}
-		else
-		{
-			std::vector<std::pair<QImage, QImage>> factionFrames;
-			for(const auto & [frame, sourceLayer] : *sourceAnimation)
-			{
-				if(frame.first != 0)
-					continue;
-				const QJsonValue candidate = factions.value(QString::number(frame.second));
-				if(!candidate.isDouble() || candidate.toInt() != faction)
-					continue;
-				const auto guideLayer = guideAnimation->find(frame);
-				if(guideLayer == guideAnimation->end())
-					continue;
-				QImage highResolutionFrame;
-				if(!upscaleImage(
-					toQImage(sourceLayer.image),
-					context,
-					highResolutionFrame,
-					error
-				))
-					return false;
-				factionFrames.emplace_back(
-					std::move(highResolutionFrame),
-					toQImage(guideLayer->second.image)
-				);
-			}
-			factionBackground = buildModalBackground(factionFrames);
-			if(
-				context.creatureBackgroundCache
-				&& !factionBackground.isNull()
-			)
-			{
-				HighResMvp::DecodedImage cachedImage;
-				std::string cacheError;
-				if(fromQImage(factionBackground, cachedImage, cacheError))
-					context.creatureBackgroundCache->emplace(faction, std::move(cachedImage));
-			}
-		}
-	}
-	QImage highResolutionForegroundMask;
-	if(!factionBackground.isNull())
-	{
-		highResolutionForegroundMask = InterfaceKeying::buildAlphaMask(
-			highResolutionSource,
-			factionBackground
-		);
-		if(!highResolutionForegroundMask.isNull())
-		{
-			highResolutionForegroundMask =
-				InterfaceKeying::simplifyMainSilhouetteMask(
-					highResolutionForegroundMask,
-					highResolutionSource
-				);
-		}
-	}
 
 	const auto cutout = InterfaceKeying::buildGuideCutout(
 		highResolutionSource,
-		guideImage,
-		factionBackground
+		guideImage
 	);
 	QImage selected;
 	QImage guideDetailMask;
@@ -1193,30 +978,12 @@ bool processCreatureSmall(
 					row[x * 4 + 3] = maskRow[x * 4 + 3];
 			}
 			if(
-				!highResolutionForegroundMask.isNull()
-				&& !mergeAlphaMask(selected, highResolutionForegroundMask)
-			)
-			{
-				error = "Failed to merge the high-resolution foreground into the cutout.";
-				return false;
-			}
-			if(
 				!highResolutionGuideMask.isNull()
 				&& !mergeAlphaMask(selected, highResolutionGuideMask)
 			)
 			{
 				error = "Failed to merge the guide silhouette into the cutout.";
 				return false;
-			}
-			if(!factionBackground.isNull())
-			{
-				selected =
-					InterfaceKeying::carveBackgroundLikePixelsOutsideGuide(
-						selected,
-						highResolutionGuideMask,
-						selected,
-						factionBackground
-					);
 			}
 			const QImage simplifiedMask =
 				InterfaceKeying::simplifyMainSilhouetteMask(selected, selected);
@@ -1229,9 +996,7 @@ bool processCreatureSmall(
 	}
 	if(selected.isNull())
 	{
-		const QImage highResolutionMask = !highResolutionForegroundMask.isNull()
-			? highResolutionForegroundMask
-			: (cutout ? cutout->mask : QImage());
+		const QImage highResolutionMask = cutout ? cutout->mask : QImage();
 		if(!highResolutionMask.isNull())
 		{
 			selected = highResolutionSource;
@@ -1243,15 +1008,6 @@ bool processCreatureSmall(
 			{
 				error = "Failed to merge the guide silhouette into the foreground mask.";
 				return false;
-			}
-			if(!factionBackground.isNull())
-			{
-				mask = InterfaceKeying::carveBackgroundLikePixelsOutsideGuide(
-					mask,
-					highResolutionGuideMask,
-					selected,
-					factionBackground
-				);
 			}
 			mask = InterfaceKeying::simplifyMainSilhouetteMask(mask, selected);
 			if(mask.isNull() || !setAlphaMask(selected, mask))

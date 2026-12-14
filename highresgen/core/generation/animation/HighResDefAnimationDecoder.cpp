@@ -377,4 +377,236 @@ bool inspectDefAnimation(const QByteArray & data, QSize & dimensions, int & fram
 	dimensions = QSize(static_cast<int>(width), static_cast<int>(height));
 	return true;
 }
+
+bool inspectDefAnimationFrameSizes(
+	const QByteArray & data,
+	std::map<size_t, std::vector<QSize>> & sizes,
+	QString & error
+)
+{
+	sizes.clear();
+	if(!hasBytes(data, 0, 16 + 256 * 3))
+	{
+		error = QStringLiteral("DEF header is truncated");
+		return false;
+	}
+
+	const auto * bytes = reinterpret_cast<const uchar *>(data.constData());
+	const quint32 totalBlocks = readUInt32LE(bytes + 12);
+	qint64 position = 16 + 256 * 3;
+	size_t frameCount = 0;
+
+	for(quint32 block = 0; block < totalBlocks; ++block)
+	{
+		if(!hasBytes(data, position, 16))
+		{
+			error = QStringLiteral("DEF group header is truncated");
+			return false;
+		}
+
+		const size_t group = readUInt32LE(bytes + position);
+		const quint32 entries = readUInt32LE(bytes + position + 4);
+		position += 16;
+		if(!hasBytes(data, position, static_cast<qint64>(entries) * 13)
+			|| !hasBytes(data, position + static_cast<qint64>(entries) * 13, static_cast<qint64>(entries) * 4))
+		{
+			error = QStringLiteral("DEF group data is truncated");
+			return false;
+		}
+
+		position += static_cast<qint64>(entries) * 13;
+		auto & groupSizes = sizes[group];
+		for(quint32 frameIndex = 0; frameIndex < entries; ++frameIndex)
+		{
+			const quint32 frameOffset = readUInt32LE(
+				bytes + position + static_cast<qint64>(frameIndex) * 4
+			);
+			if(!hasBytes(data, frameOffset, 32))
+			{
+				error = QStringLiteral("DEF frame header is truncated");
+				return false;
+			}
+
+			const auto * frame = bytes + frameOffset;
+			const quint32 format = readUInt32LE(frame + 4);
+			const quint32 fullWidth = readUInt32LE(frame + 8);
+			const quint32 fullHeight = readUInt32LE(frame + 12);
+			quint32 width = readUInt32LE(frame + 16);
+			quint32 height = readUInt32LE(frame + 20);
+			quint32 pixelOffset = 32;
+			if(format > 3)
+			{
+				error = QStringLiteral("DEF frame uses unsupported format %1").arg(format);
+				return false;
+			}
+			if(format == 1 && width > fullWidth && height > fullHeight)
+			{
+				width = fullWidth;
+				height = fullHeight;
+				pixelOffset = 16;
+			}
+			if(format == 3 && width < 32)
+			{
+				error = QStringLiteral("DEF format 3 frame is narrower than 32 pixels");
+				return false;
+			}
+
+			constexpr quint32 maxDimension = 8192;
+			constexpr quint64 maxPixels = 16ull * 1024 * 1024;
+			if(fullWidth == 0
+				|| fullHeight == 0
+				|| fullWidth > maxDimension
+				|| fullHeight > maxDimension
+				|| width == 0
+				|| height == 0
+				|| width > maxDimension
+				|| height > maxDimension
+				|| static_cast<quint64>(fullWidth) * fullHeight > maxPixels
+				|| static_cast<quint64>(width) * height > maxPixels)
+			{
+				error = QStringLiteral("DEF frame has invalid dimensions");
+				return false;
+			}
+
+			const qint64 frameStart = static_cast<qint64>(frameOffset);
+			const auto hasFrameBytes = [&data, frameStart](qint64 offset, qint64 size)
+			{
+				return hasBytes(data, frameStart + offset, size);
+			};
+			if(format == 0)
+			{
+				if(!hasFrameBytes(pixelOffset, static_cast<qint64>(width) * height))
+				{
+					error = QStringLiteral("DEF raw pixel data is truncated");
+					return false;
+				}
+			}
+			else if(format == 1)
+			{
+				if(!hasFrameBytes(pixelOffset, static_cast<qint64>(height) * 4))
+				{
+					error = QStringLiteral("DEF row table is truncated");
+					return false;
+				}
+				for(quint32 y = 0; y < height; ++y)
+				{
+					size_t position = 0;
+					const quint32 rowOffset = readUInt32LE(
+						frame + pixelOffset + y * 4
+					);
+					qint64 current = pixelOffset + rowOffset;
+					while(position < width)
+					{
+						if(!hasFrameBytes(current, 2))
+						{
+							error = QStringLiteral("DEF row data is truncated");
+							return false;
+						}
+						const uchar type = frame[current++];
+						const size_t length = static_cast<size_t>(frame[current++]) + 1;
+						if(type == 0xFF)
+						{
+							if(!hasFrameBytes(current, static_cast<qint64>(length)))
+							{
+								error = QStringLiteral("DEF row data is truncated");
+								return false;
+							}
+							current += static_cast<qint64>(length);
+						}
+						position += length;
+					}
+				}
+			}
+			else if(format == 2)
+			{
+				if(!hasFrameBytes(pixelOffset, 2))
+				{
+					error = QStringLiteral("DEF RLE offset is truncated");
+					return false;
+				}
+				qint64 current = pixelOffset + readUInt16LE(frame + pixelOffset);
+				for(quint32 y = 0; y < height; ++y)
+				{
+					size_t position = 0;
+					while(position < width)
+					{
+						if(!hasFrameBytes(current, 1))
+						{
+							error = QStringLiteral("DEF RLE data is truncated");
+							return false;
+						}
+						const uchar segment = frame[current++];
+						const uchar code = segment / 32;
+						const size_t length = (segment & 31) + 1;
+						if(code == 7)
+						{
+							if(!hasFrameBytes(current, static_cast<qint64>(length)))
+							{
+								error = QStringLiteral("DEF raw RLE data is truncated");
+								return false;
+							}
+							current += static_cast<qint64>(length);
+						}
+						position += length;
+					}
+				}
+			}
+			else
+			{
+				const quint32 rowTableWidth = width / 32;
+				for(quint32 y = 0; y < height; ++y)
+				{
+					const qint64 tableOffset =
+						static_cast<qint64>(pixelOffset)
+						+ static_cast<qint64>(y) * rowTableWidth * 2;
+					if(!hasFrameBytes(tableOffset, 2))
+					{
+						error = QStringLiteral("DEF format 3 row table is truncated");
+						return false;
+					}
+					qint64 current =
+						pixelOffset + readUInt16LE(frame + tableOffset);
+					size_t position = 0;
+					while(position < width)
+					{
+						if(!hasFrameBytes(current, 1))
+						{
+							error = QStringLiteral("DEF format 3 data is truncated");
+							return false;
+						}
+						const uchar segment = frame[current++];
+						const uchar code = segment / 32;
+						const size_t length = (segment & 31) + 1;
+						if(code == 7)
+						{
+							if(!hasFrameBytes(current, static_cast<qint64>(length)))
+							{
+								error = QStringLiteral("DEF format 3 raw data is truncated");
+								return false;
+							}
+							current += static_cast<qint64>(length);
+						}
+						position += length;
+					}
+				}
+			}
+
+			groupSizes.push_back(QSize(
+				static_cast<int>(fullWidth),
+				static_cast<int>(fullHeight)
+			));
+			++frameCount;
+		}
+		if(groupSizes.empty())
+			sizes.erase(group);
+		position += static_cast<qint64>(entries) * 4;
+	}
+
+	if(frameCount == 0)
+	{
+		error = QStringLiteral("DEF contains no frame sizes");
+		return false;
+	}
+	return true;
+}
 }

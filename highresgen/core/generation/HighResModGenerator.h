@@ -63,6 +63,7 @@ public:
 	using Options = HighResGeneration::Options;
 	using ResourceInfo = HighResGeneration::ResourceInfo;
 	using ResourceFrameReference = HighResGeneration::ResourceFrameReference;
+	using ResourceGenerationStatusQuery = HighResGeneration::ResourceGenerationStatusQuery;
 	using GeneratedResourceInfo = HighResGeneration::GeneratedResourceInfo;
 	using ForegroundCutoutSource = HighResGeneration::ForegroundCutoutSource;
 	using GenerationEstimate = HighResGeneration::GenerationEstimate;
@@ -117,6 +118,12 @@ public:
 		QImage & frame,
 		ResourceInfo & info
 	);
+	static bool resourceFrameSize(
+		const ResourcePath & resource,
+		std::optional<size_t> groupIndex,
+		std::optional<size_t> frameIndex,
+		QSize & size
+	);
 	static bool loadResourceFrames(
 		const ResourcePath & resource,
 		std::map<size_t, std::vector<QImage>> & frames,
@@ -140,6 +147,10 @@ public:
 		EAlgorithm algorithm,
 		const std::vector<int> & scales,
 		const QString & outputModPath = {}
+	);
+	static std::map<ResourcePath, quint8> generatedResourceScaleMasks(
+		const std::vector<ResourceGenerationStatusQuery> & queries,
+		const std::vector<int> & scales
 	);
 	static bool isResourceGeneratedInSubmod(
 		const ResourcePath & resource,
@@ -297,8 +308,6 @@ private:
 	QString cacheModelDirectory(int resultScale) const;
 	QString cacheResultPath(const QString & contentHash, int resultScale) const;
 	QString resultPathForScale(const PreparedImage & prepared, int resultScale) const;
-	static QSet<QString> terrainTilePaths();
-	static bool isTerrainResource(const ResourcePath & resource, const QSet<QString> & terrainTiles);
 	bool isCachedResultValid(const QString & contentHash, int resultScale, const QSize & sourceSize);
 	bool needsBackendInput(const QString & contentHash, const QSize & sourceSize);
 	static bool largerAnimationSource(const ResourcePath & resource, ResourcePath & source);

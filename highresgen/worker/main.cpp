@@ -9,7 +9,6 @@
  */
 #include "../core/StdInc.h"
 
-#include "../core/editors/cutout-boundary/CutoutBoundaryEditorServer.h"
 #include "../core/generation/HighResModGenerator.h"
 
 #include "../../lib/CConsoleHandler.h"
@@ -242,11 +241,6 @@ int main(int argc, char * argv[])
 		QStringLiteral("Export cutout-affected low-resolution resources and exit."),
 		QStringLiteral("directory")
 	);
-	const QCommandLineOption cutoutEditorOption(
-		QStringLiteral("edit-cutout-boundaries"),
-		QStringLiteral("Serve the cutout boundary editor and keep running until canceled.")
-	);
-
 	parser.addOption(outputOption);
 	parser.addOption(backendOption);
 	parser.addOption(algorithmOption);
@@ -263,7 +257,6 @@ int main(int argc, char * argv[])
 	parser.addOption(csvFileOption);
 	parser.addOption(listResourcesOption);
 	parser.addOption(exportLowresOption);
-	parser.addOption(cutoutEditorOption);
 	parser.process(app);
 
 	QTextStream standardOutput(stdout);
@@ -323,18 +316,6 @@ int main(int argc, char * argv[])
 	catch(const std::exception & exception)
 	{
 		return fail(QStringLiteral("Failed to initialize VCMI resources: %1").arg(exception.what()));
-	}
-
-	if(parser.isSet(cutoutEditorOption))
-	{
-		const QString editorModelDirectory = QDir::cleanPath(QDir(parser.value(backendOption)).absolutePath());
-		CutoutBoundaryEditorServer editorServer(editorModelDirectory);
-		QString error;
-		if(!editorServer.start(error))
-			return fail(QStringLiteral("Failed to start cutout boundary editor: %1").arg(error));
-		standardOutput << QStringLiteral("Cutout boundary editor: %1\n").arg(editorServer.url().toString());
-		standardOutput.flush();
-		return app.exec();
 	}
 
 	std::vector<ResourcePath> affectedResources = HighResModGenerator::cutoutAffectedResources();
@@ -411,18 +392,6 @@ int main(int argc, char * argv[])
 	if(!QDir().mkpath(outputDir) || !QDir().mkpath(QDir(outputDir).filePath(QStringLiteral("content"))))
 		return fail(QStringLiteral("Failed to create output directory: %1").arg(outputDir));
 	qputenv("VCMI_HD_MOD_OUTPUT_DIR", outputDir.toUtf8());
-
-	try
-	{
-		auto library = std::make_unique<GameLibrary>();
-		library->initializeFilesystem();
-		library->initializeLibrary();
-		setGameLibrary(std::move(library));
-	}
-	catch(const std::exception & exception)
-	{
-		return fail(QStringLiteral("Failed to initialize VCMI game data: %1").arg(exception.what()));
-	}
 
 	std::vector<ResourcePath> selectedResources;
 	if(parser.isSet(resourcesFileOption))
@@ -589,7 +558,6 @@ int main(int argc, char * argv[])
 
 	QTimer::singleShot(0, &app, [&generator, options]() { generator.start(options); });
 	const int result = app.exec();
-	setGameLibrary(nullptr);
 	CResourceHandler::destroy();
 	return result;
 }

@@ -12,15 +12,15 @@
 #include "../common/HighResDialogHelpers.h"
 #include "../dialog/HighResModDialog.h"
 #include "../generation/WorkerProcessController.h"
+#include "../modding/HighResModCatalog.h"
 #include "../widgets/HighResWidgets.h"
 
-#include "../../../lib/GameLibrary.h"
 #include "../../../lib/VCMIDirs.h"
 #include "../../../lib/filesystem/CArchiveLoader.h"
 #include "../../../lib/filesystem/CZipLoader.h"
 #include "../../../lib/filesystem/Filesystem.h"
 #include "../../../lib/json/JsonNode.h"
-#include "../../../lib/modding/CModHandler.h"
+#include "../../../lib/logging/CLogger.h"
 #include "../../../lib/modding/ModDescription.h"
 #include "../../../lib/modding/ModScope.h"
 #include "../../../vcmiqt/convpathqstring.h"
@@ -79,25 +79,6 @@ QString modDirectoryName(const std::string & modId)
 	if(separator >= 0)
 		fallback.truncate(separator);
 	return fallback;
-}
-
-QString displayName(const std::string & modId)
-{
-	try
-	{
-		QString name = QString::fromStdString(LIBRARY->modh->getModInfo(modId).getName()).trimmed();
-		if(!name.isEmpty())
-			return name;
-	}
-	catch(const std::exception & exception)
-	{
-		logGlobal->warn(
-			"HD generator: failed to read mod name for %s: %s",
-			modId.c_str(),
-			exception.what()
-		);
-	}
-	return QString::fromStdString(modId);
 }
 
 bool isGeneratedModName(const QString & modId, const QString & directory)
@@ -195,25 +176,17 @@ void HighResModDialog::initializeSourceModCombo()
 		QString directory;
 	};
 	std::vector<ModSource> mods;
-	for(const std::string & modId : LIBRARY->modh->getAllMods())
+	if(!modCatalog)
+	{
+		logGlobal->error(
+			"HD generator: mod catalog is not initialized"
+		);
+		return;
+	}
+	for(const std::string & modId : modCatalog->allMods())
 	{
 		if(modId == ModScope::scopeBuiltin() || modId.find('.') != std::string::npos)
 			continue;
-
-		try
-		{
-			if(!LIBRARY->modh->getModInfo(modId).isInstalled())
-				continue;
-		}
-		catch(const std::exception & exception)
-		{
-			logGlobal->warn(
-				"HD generator: failed to inspect mod %s: %s",
-				modId.c_str(),
-				exception.what()
-			);
-			continue;
-		}
 
 		const QString directory = modDirectoryName(modId);
 		if(isGeneratedModName(QString::fromStdString(modId), directory))
@@ -221,9 +194,15 @@ void HighResModDialog::initializeSourceModCombo()
 
 		mods.push_back({
 			QString::fromStdString(modId),
-			displayName(modId),
+			modCatalog->name(modId),
 			directory,
 		});
+		logGlobal->debug(
+			"Mod source candidate: id=%s name=%s directory=%s",
+			modId,
+			mods.back().name.toStdString(),
+			directory.toStdString()
+		);
 	}
 	std::sort(
 		mods.begin(),
@@ -271,11 +250,20 @@ void HighResModDialog::sourceModChanged(int index)
 		return;
 	if(sourceLoading || selectionLocked || deletionRunning)
 	{
+		logGlobal->debug(
+			"Ignoring source change to index %d while source loading=%d selection locked=%d deletion running=%d",
+			index,
+			sourceLoading,
+			selectionLocked,
+			deletionRunning.load()
+		);
 		const QSignalBlocker blocker(sourceModCombo);
 		sourceModCombo->setCurrentIndex(activeSourceIndex);
 		return;
 	}
 
+	QElapsedTimer sourceTimer;
+	sourceTimer.start();
 	const int previousIndex = activeSourceIndex;
 	const QString previousModId = activeSourceModId;
 	const QString previousDirectory = activeSourceDirectory;
@@ -283,6 +271,12 @@ void HighResModDialog::sourceModChanged(int index)
 	WebSourceContext previousWebContext = currentWebSourceContextSnapshot();
 	activeSourceModId = sourceModCombo->itemData(index, SourceModIdRole).toString();
 	activeSourceDirectory = sourceModCombo->itemData(index, SourceDirectoryRole).toString();
+	logGlobal->info(
+		"Activating GUI source: id=%s directory=%s label=%s",
+		activeSourceModId.toStdString(),
+		activeSourceDirectory.toStdString(),
+		sourceModCombo->itemText(index).toStdString()
+	);
 	std::vector<SourceModGroup> groups;
 	std::map<ResourcePath, QString> resourceGroups;
 	std::map<ResourcePath, QString> resourceOutputDirectories;
@@ -307,6 +301,12 @@ void HighResModDialog::sourceModChanged(int index)
 		CResourceHandler::setCurrent(sourceFilesystem.get());
 		const QSignalBlocker blocker(sourceModCombo);
 		sourceModCombo->setCurrentIndex(previousIndex);
+		logGlobal->error(
+			"Failed to activate GUI source %s after %lld ms: %s",
+			activeSourceModId.toStdString(),
+			sourceTimer.elapsed(),
+			error.toStdString()
+		);
 		QMessageBox::warning(this, tr("Unable to load mod resources"), error);
 		return;
 	}
@@ -347,6 +347,12 @@ void HighResModDialog::sourceModChanged(int index)
 		}
 	}
 	updateSessionPaths();
+	logGlobal->info(
+		"Activated GUI source %s with %d mounted groups in %lld ms",
+		activeSourceModId.isEmpty() ? "data" : activeSourceModId.toStdString(),
+		static_cast<int>(sourceModGroups.size()),
+		sourceTimer.elapsed()
+	);
 	reloadResourceCatalog();
 }
 
@@ -375,7 +381,12 @@ bool HighResModDialog::activateSelectedSource(
 	const std::string rootId = modId.toStdString();
 	const QString rootDirectory = modDirectoryName(rootId);
 	std::vector<std::string> mods;
-	for(const std::string & candidate : LIBRARY->modh->getAllMods())
+	if(!modCatalog)
+	{
+		error = tr("The mod catalog is not initialized.");
+		return false;
+	}
+	for(const std::string & candidate : modCatalog->allMods())
 	{
 		if(candidate == rootId
 			|| candidate.starts_with(rootId + "."))
@@ -405,7 +416,7 @@ bool HighResModDialog::activateSelectedSource(
 		try
 		{
 			JsonNode filesystemConfig =
-				LIBRARY->modh->getModInfo(candidate).getFilesystemConfig();
+				modCatalog->filesystemConfig(candidate);
 			if(filesystemConfig.isNull())
 				filesystemConfig = defaultModFilesystem();
 
@@ -527,8 +538,17 @@ void HighResModDialog::clearResourceSourceState()
 void HighResModDialog::reloadResourceCatalog()
 {
 	if(sourceLoading || selectionLocked)
+	{
+		logGlobal->debug(
+			"Skipping resource catalog reload: source loading=%d selection locked=%d",
+			sourceLoading,
+			selectionLocked
+		);
 		return;
+	}
 
+	QElapsedTimer catalogTimer;
+	catalogTimer.start();
 	sourceLoading = true;
 	resourceModel->treeReady = false;
 	categoryTree->setEnabled(false);
@@ -547,6 +567,13 @@ void HighResModDialog::reloadResourceCatalog()
 	};
 	setCatalogProgress(5);
 	const QString sourceName = sourceModCombo->currentText();
+	logGlobal->info(
+		"Loading resource catalog for source %s (%s)",
+		selectedSourceModId().isEmpty()
+			? "data"
+			: selectedSourceModId().toStdString(),
+		sourceName.toStdString()
+	);
 	setStatusText(tr("Loading resources from %1...").arg(sourceName));
 	QGuiApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 
@@ -587,6 +614,16 @@ void HighResModDialog::reloadResourceCatalog()
 			.arg(animationResources)
 			.arg(counts.size())
 	);
+	logGlobal->info(
+		"Resource catalog scanned: source=%s resources=%d images=%d animations=%d categories=%d",
+		selectedSourceModId().isEmpty()
+			? "data"
+			: selectedSourceModId().toStdString(),
+		totalResources,
+		imageResources,
+		animationResources,
+		static_cast<int>(counts.size())
+	);
 
 	setCatalogProgress(72);
 	setStatusText(tr("Preparing resource categories..."));
@@ -616,6 +653,7 @@ void HighResModDialog::reloadResourceCatalog()
 			? QStringLiteral("default")
 			: QStringLiteral("physical");
 	refreshUnmappedResources();
+	primeGenerationStatusCache();
 
 	std::function<void(ResourceTreeFolder &)> sortNodeFiles;
 	sortNodeFiles = [&sortNodeFiles](ResourceTreeFolder & node)
@@ -646,7 +684,7 @@ void HighResModDialog::reloadResourceCatalog()
 	setCatalogProgress(85);
 	setStatusText(tr("Checking generated resources..."));
 	QGuiApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-	QTimer::singleShot(0, this, [this, totalResources]()
+	QTimer::singleShot(0, this, [this, totalResources, catalogTimer, treeSource]()
 	{
 		resourceModel->treeReady = true;
 		sourceLoading = false;
@@ -662,6 +700,22 @@ void HighResModDialog::reloadResourceCatalog()
 				? tr("Ready: %1 resources from %2.").arg(totalResources).arg(sourceModCombo->currentText())
 				: tr("No supported images or animations were found in %1.").arg(sourceModCombo->currentText())
 		);
+		logGlobal->info(
+			"Resource catalog ready: source=%s resources=%d elapsed=%lld ms tree=%s",
+			selectedSourceModId().isEmpty()
+				? "data"
+				: selectedSourceModId().toStdString(),
+			totalResources,
+			catalogTimer.elapsed(),
+			treeSource.toStdString()
+		);
+		if(!initialCatalogLoaded && vcmiInitializationTimer.isValid())
+		{
+			logGlobal->info(
+				"VCMI initialization completed in %lld ms",
+				vcmiInitializationTimer.elapsed()
+			);
+		}
 		if(allResourcesRoot && allResourcesRoot->childCount() > 0
 			&& allResourcesRoot->child(0)->childCount() > 0)
 		{

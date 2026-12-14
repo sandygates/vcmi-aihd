@@ -15,12 +15,6 @@
 #include "../../../../lib/VCMIDirs.h"
 #include "../../../../client/filters/xBRZ/xbrz.h"
 
-#pragma push_macro("emit")
-#undef emit
-#include "../../../../lib/CCreatureHandler.h"
-#include "../../../../lib/GameLibrary.h"
-#pragma pop_macro("emit")
-
 #include <QCryptographicHash>
 #include <QPainter>
 
@@ -262,117 +256,6 @@ QRect alphaComponentBounds(const QImage & source)
 	return largestBounds.isEmpty() ? bounds : largestBounds;
 }
 
-struct FactionBackgroundFrame
-{
-	const QImage * source = nullptr;
-	const QImage * guide = nullptr;
-};
-
-QImage buildModalBackground(const std::vector<FactionBackgroundFrame> & frames)
-{
-	if(frames.empty() || !frames.front().source || frames.front().source->isNull())
-		return {};
-
-	const QSize size = frames.front().source->size();
-	if(std::any_of(
-		frames.begin(),
-		frames.end(),
-		[&size](const FactionBackgroundFrame & frame)
-		{
-			return !frame.source
-				|| !frame.guide
-				|| frame.source->isNull()
-				|| frame.source->size() != size;
-		}
-	))
-	{
-		return {};
-	}
-
-	std::vector<QImage> guideMasks;
-	guideMasks.reserve(frames.size());
-	for(const FactionBackgroundFrame & frame : frames)
-	{
-		if(!frame.guide || frame.guide->isNull())
-			return {};
-		guideMasks.push_back(InterfaceKeying::buildGuideAlphaMask(*frame.source, *frame.guide));
-		if(guideMasks.back().isNull() || guideMasks.back().size() != size)
-			return {};
-	}
-
-	constexpr int colorBits = 4;
-	constexpr int colorLevels = 1 << colorBits;
-	constexpr int colorBins = colorLevels * colorLevels * colorLevels;
-	constexpr int channelShift = 8 - colorBits;
-	constexpr int minimumMatchingFrames = 2;
-	const int width = size.width();
-	const int height = size.height();
-	QImage result(size, QImage::Format_RGBA8888);
-	if(result.isNull())
-		return {};
-	result.fill(Qt::transparent);
-
-	for(int y = 0; y < height; ++y)
-	{
-		uchar * resultRow = result.scanLine(y);
-		for(int x = 0; x < width; ++x)
-		{
-			std::array<quint16, colorBins> counts{};
-			for(size_t frameIndex = 0; frameIndex < frames.size(); ++frameIndex)
-			{
-				const uchar * guideRow = guideMasks[frameIndex].constScanLine(y);
-				if(guideRow[x * 4 + 3] != 0)
-					continue;
-				const uchar * row = frames[frameIndex].source->constScanLine(y);
-				const int bin =
-					((row[x * 4] >> channelShift) * colorLevels + (row[x * 4 + 1] >> channelShift)) * colorLevels
-					+ (row[x * 4 + 2] >> channelShift);
-				++counts[bin];
-			}
-
-			const auto modal = std::max_element(counts.begin(), counts.end());
-			if(*modal < minimumMatchingFrames)
-				continue;
-			const int modalBin = static_cast<int>(std::distance(counts.begin(), modal));
-			std::array<std::vector<uchar>, 3> channelValues;
-			for(size_t frameIndex = 0; frameIndex < frames.size(); ++frameIndex)
-			{
-				const uchar * guideRow = guideMasks[frameIndex].constScanLine(y);
-				if(guideRow[x * 4 + 3] != 0)
-					continue;
-				const uchar * row = frames[frameIndex].source->constScanLine(y);
-				const int bin =
-					((row[x * 4] >> channelShift) * colorLevels + (row[x * 4 + 1] >> channelShift)) * colorLevels
-					+ (row[x * 4 + 2] >> channelShift);
-				if(bin != modalBin)
-					continue;
-				for(int channel = 0; channel < 3; ++channel)
-					channelValues[channel].push_back(row[x * 4 + channel]);
-			}
-			if(channelValues[0].empty())
-				continue;
-
-			for(int channel = 0; channel < 3; ++channel)
-			{
-				std::vector<uchar> & values = channelValues[channel];
-				const size_t middle = values.size() / 2;
-				std::nth_element(values.begin(), values.begin() + middle, values.end());
-				if(values.size() % 2 == 0)
-				{
-					const uchar upper = values[middle];
-					const uchar lower = *std::max_element(values.begin(), values.begin() + middle);
-					resultRow[x * 4 + channel] = static_cast<uchar>((static_cast<int>(lower) + upper) / 2);
-				}
-				else
-				{
-					resultRow[x * 4 + channel] = values[middle];
-				}
-			}
-			resultRow[x * 4 + 3] = 255;
-		}
-	}
-	return result;
-}
 }
 AdventureFrameMapping mapAdventureFrames(
 	const std::map<size_t, std::vector<QImage>> & targetFrames,
@@ -525,59 +408,6 @@ AdventureFrameMapping mapAdventureFrames(
 			for(const size_t targetIndex : targetIndicesByHash.at(activeHashes[index]))
 				result.frames[targetIndex] = std::pair{selectedSourceGroup, aligned[index]};
 		}
-	}
-	return result;
-}
-
-std::optional<int> creatureFactionForFrame(size_t group, size_t frame)
-{
-	if(
-		!LIBRARY
-		|| group != 0
-		|| frame < 2
-		|| frame - 2 >= LIBRARY->creh->size()
-	)
-		return std::nullopt;
-
-	const Creature * creature = LIBRARY->creatures()->getByIndex(static_cast<int>(frame - 2));
-	if(!creature)
-		return std::nullopt;
-	return creature->getFactionID().getNum();
-}
-
-std::map<int, QImage> buildCreatureFactionBackgrounds(
-	const std::map<size_t, std::vector<QImage>> & sourceFrames,
-	const std::map<size_t, std::vector<QImage>> & targetFrames,
-	const std::vector<std::pair<size_t, size_t>> & frameOrder
-)
-{
-	std::map<int, std::vector<FactionBackgroundFrame>> framesByFaction;
-	for(const auto & [group, frame] : frameOrder)
-	{
-		const std::optional<int> faction = creatureFactionForFrame(group, frame);
-		if(!faction)
-			continue;
-		const auto groupFrames = sourceFrames.find(group);
-		const auto targetGroupFrames = targetFrames.find(group);
-		if(
-			groupFrames == sourceFrames.end()
-			|| targetGroupFrames == targetFrames.end()
-			|| frame >= groupFrames->second.size()
-			|| frame >= targetGroupFrames->second.size()
-		)
-			continue;
-		framesByFaction[*faction].push_back({
-			&groupFrames->second[frame],
-			&targetGroupFrames->second[frame],
-		});
-	}
-
-	std::map<int, QImage> result;
-	for(const auto & [faction, frames] : framesByFaction)
-	{
-		const QImage background = buildModalBackground(frames);
-		if(!background.isNull())
-			result.emplace(faction, background);
 	}
 	return result;
 }

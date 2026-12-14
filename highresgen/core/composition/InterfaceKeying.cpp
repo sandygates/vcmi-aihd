@@ -332,147 +332,9 @@ QImage InterfaceKeying::simplifyMainSilhouetteMask(
 	return smoothMainSilhouette(mask, source);
 }
 
-QImage InterfaceKeying::carveBackgroundLikePixelsOutsideGuide(
-	const QImage & maskImage,
-	const QImage & guideMaskImage,
-	const QImage & sourceImage,
-	const QImage & backgroundImage
-)
-{
-	QImage mask = maskImage.convertToFormat(QImage::Format_RGBA8888);
-	const QImage guide = guideMaskImage.convertToFormat(QImage::Format_RGBA8888);
-	const QImage source = sourceImage.convertToFormat(QImage::Format_RGBA8888);
-	const QImage background = backgroundImage.convertToFormat(QImage::Format_RGBA8888);
-	if(
-		mask.isNull()
-		|| guide.isNull()
-		|| source.isNull()
-		|| background.isNull()
-		|| mask.size() != guide.size()
-		|| mask.size() != source.size()
-		|| mask.size() != background.size()
-	)
-	{
-		return mask;
-	}
-
-	const int width = mask.width();
-	const int height = mask.height();
-	const size_t pixelCount = static_cast<size_t>(width) * height;
-	std::vector<uchar> guideForeground(pixelCount);
-	for(int y = 0; y < height; ++y)
-	{
-		const uchar * row = guide.constScanLine(y);
-		for(int x = 0; x < width; ++x)
-			guideForeground[static_cast<size_t>(y) * width + x] =
-				row[x * 4 + 3] >= silhouetteAlphaThreshold;
-	}
-
-	constexpr int envelopeRadius = 2;
-	std::vector<uchar> guideEnvelope(pixelCount);
-	for(int y = 0; y < height; ++y)
-	{
-		for(int x = 0; x < width; ++x)
-		{
-			bool selected = false;
-			for(
-				int offsetY = -envelopeRadius;
-				offsetY <= envelopeRadius && !selected;
-				++offsetY
-			)
-			{
-				const int sampleY = std::clamp(y + offsetY, 0, height - 1);
-				for(int offsetX = -envelopeRadius; offsetX <= envelopeRadius; ++offsetX)
-				{
-					const int sampleX = std::clamp(x + offsetX, 0, width - 1);
-					if(guideForeground[static_cast<size_t>(sampleY) * width + sampleX])
-					{
-						selected = true;
-						break;
-					}
-				}
-			}
-			guideEnvelope[static_cast<size_t>(y) * width + x] = selected;
-		}
-	}
-
-	std::vector<std::array<uchar, 3>> completedBackground(pixelCount);
-	std::vector<uchar> backgroundKnown(pixelCount);
-	std::vector<int> queue;
-	queue.reserve(pixelCount);
-	for(int y = 0; y < height; ++y)
-	{
-		const uchar * row = background.constScanLine(y);
-		for(int x = 0; x < width; ++x)
-		{
-			if(row[x * 4 + 3] == 0)
-				continue;
-			const size_t index = static_cast<size_t>(y) * width + x;
-			completedBackground[index] = {row[x * 4], row[x * 4 + 1], row[x * 4 + 2]};
-			backgroundKnown[index] = 1;
-			queue.push_back(static_cast<int>(index));
-		}
-	}
-
-	static constexpr std::array<int, 4> offsetX = {0, 1, 0, -1};
-	static constexpr std::array<int, 4> offsetY = {-1, 0, 1, 0};
-	for(size_t queueIndex = 0; queueIndex < queue.size(); ++queueIndex)
-	{
-		const int index = queue[queueIndex];
-		const int x = index % width;
-		const int y = index / width;
-		for(size_t neighborIndex = 0; neighborIndex < offsetX.size(); ++neighborIndex)
-		{
-			const int neighborX = x + offsetX[neighborIndex];
-			const int neighborY = y + offsetY[neighborIndex];
-			if(neighborX < 0 || neighborY < 0 || neighborX >= width || neighborY >= height)
-				continue;
-			const int neighbor = neighborY * width + neighborX;
-			if(backgroundKnown[neighbor])
-				continue;
-			completedBackground[neighbor] = completedBackground[index];
-			backgroundKnown[neighbor] = 1;
-			queue.push_back(neighbor);
-		}
-	}
-
-	for(int y = 0; y < height; ++y)
-	{
-		uchar * maskRow = mask.scanLine(y);
-		const uchar * guideRow = guide.constScanLine(y);
-		const uchar * sourceRow = source.constScanLine(y);
-		for(int x = 0; x < width; ++x)
-		{
-			const size_t index = static_cast<size_t>(y) * width + x;
-			if(guideForeground[index])
-				continue;
-			if(!guideEnvelope[index])
-			{
-				maskRow[x * 4 + 3] = 0;
-				continue;
-			}
-			if(!backgroundKnown[index])
-				continue;
-			const std::array<uchar, 3> & color = completedBackground[index];
-			const int red = static_cast<int>(sourceRow[x * 4]) - color[0];
-			const int green = static_cast<int>(sourceRow[x * 4 + 1]) - color[1];
-			const int blue = static_cast<int>(sourceRow[x * 4 + 2]) - color[2];
-			if(
-				red * red + green * green + blue * blue
-				<= unifiedBackgroundThreshold * unifiedBackgroundThreshold
-			)
-			{
-				maskRow[x * 4 + 3] = 0;
-			}
-		}
-	}
-	return mask;
-}
-
 std::optional<InterfaceKeying::GuideCutout> InterfaceKeying::buildGuideCutout(
 	const QImage & sourceImage,
-	const QImage & guideImage,
-	const QImage & factionBackground
+	const QImage & guideImage
 )
 {
 	const QImage source = sourceImage.convertToFormat(QImage::Format_RGBA8888);
@@ -482,11 +344,7 @@ std::optional<InterfaceKeying::GuideCutout> InterfaceKeying::buildGuideCutout(
 
 	GuideTranslationAlignment alignment = alignGuideTranslation(source, guide);
 	if(!hasGuideCorrespondence(alignment))
-	{
-		if(factionBackground.isNull())
-			return std::nullopt;
-		alignment = {};
-	}
+		return std::nullopt;
 
 	const double scale = std::min(static_cast<double>(source.width()) / guide.width(), static_cast<double>(source.height()) / guide.height());
 	const int sourceOffsetX = static_cast<int>(std::lround(alignment.offsetX * scale));
@@ -500,63 +358,40 @@ std::optional<InterfaceKeying::GuideCutout> InterfaceKeying::buildGuideCutout(
 		return std::nullopt;
 	QImage mask = guideMask;
 
-	bool refinedBySource = false;
 	double refinedScale = 1.0;
 	int refinedOffsetX = 0;
 	int refinedOffsetY = 0;
 	QImage alignedSource = source;
 	QImage guideDetailMask;
-	bool usedUnifiedMask = false;
-	const QImage unifiedMask = unifiedForegroundMask(source, mask, factionBackground);
-	if(!unifiedMask.isNull())
+	bool refinedBySource = false;
+	QImage refinedMask = refineGuideBoundary(source, mask);
+	if(!refinedMask.isNull())
 	{
-		mask = unifiedMask;
-		removeSmallMaskComponents(mask);
-		fillEnclosedMaskHoles(mask);
-		mask = smoothMainSilhouette(mask, alignedSource);
-		mask = restoreBorderConnectedGuideDetails(
-			mask,
-			guideMask,
-			&guideDetailMask
-		);
-		mask = restoreNarrowBoundaryDetails(mask, guideMask);
-		if(mask.isNull())
-			return std::nullopt;
-		refinedBySource = true;
-		usedUnifiedMask = true;
+		const BoundaryAlignment boundaryAlignment = alignRefinedBoundary(mask, refinedMask, 1.125);
+		QImage sourceForBoundary = alignedSource;
+		QImage boundaryMask = refinedMask;
+		if(boundaryAlignment.score > 0.0)
+		{
+			sourceForBoundary = transformedImage(source, boundaryAlignment, true);
+			boundaryMask = transformedMaskImage(refinedMask, boundaryAlignment);
+			refinedScale = boundaryAlignment.scale;
+			refinedOffsetX = boundaryAlignment.offsetX;
+			refinedOffsetY = boundaryAlignment.offsetY;
+		}
+		const QImage combined = combineGuideWithRefinedBoundary(mask, boundaryMask, refinedBySource);
+		if(!combined.isNull())
+		{
+			alignedSource = sourceForBoundary;
+			mask = combined;
+		}
 	}
 	else
 	{
-		QImage refinedMask = refineGuideBoundary(source, mask);
-		if(!refinedMask.isNull())
-		{
-			const BoundaryAlignment boundaryAlignment = alignRefinedBoundary(mask, refinedMask, 1.125);
-			QImage sourceForBoundary = alignedSource;
-			QImage boundaryMask = refinedMask;
-			if(boundaryAlignment.score > 0.0)
-			{
-				sourceForBoundary = transformedImage(source, boundaryAlignment, true);
-				boundaryMask = transformedMaskImage(refinedMask, boundaryAlignment);
-				refinedScale = boundaryAlignment.scale;
-				refinedOffsetX = boundaryAlignment.offsetX;
-				refinedOffsetY = boundaryAlignment.offsetY;
-			}
-			const QImage combined = combineGuideWithRefinedBoundary(mask, boundaryMask, refinedBySource);
-			if(!combined.isNull())
-			{
-				alignedSource = sourceForBoundary;
-				mask = combined;
-			}
-		}
-		else
-		{
-			alignedSource = colorAlignedSource;
-			mask = buildGuideAlphaMask(colorAlignedSource, guide);
-		}
+		alignedSource = colorAlignedSource;
+		mask = buildGuideAlphaMask(colorAlignedSource, guide);
 	}
 	if(mask.isNull())
 		return std::nullopt;
-	if(!usedUnifiedMask)
 	{
 		const QImage boundaryDetailMask = mask;
 		mask = smoothMainSilhouette(mask, alignedSource);

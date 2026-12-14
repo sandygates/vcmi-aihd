@@ -17,6 +17,8 @@
 
 #include "../../core/editors/animation-mapping/AnimationMappingEditorServer.h"
 
+#include <QElapsedTimer>
+
 using namespace HighResUi;
 
 bool HighResModDialog::isResourceUnavailableForGeneration(const ResourcePath & resource)
@@ -34,6 +36,56 @@ bool HighResModDialog::isResourceUnavailableForGeneration(const ResourcePath & r
 		return true;
 	}
 	return false;
+}
+
+void HighResModDialog::primeGenerationStatusCache()
+{
+	QElapsedTimer timer;
+	timer.start();
+	std::vector<HighResModGenerator::ResourceGenerationStatusQuery> queries;
+	QSet<QString> seenResources;
+	for(const auto & [category, resources] : resourceModel->resourceCatalog)
+	{
+		Q_UNUSED(category);
+		for(const ResourcePath & resource : resources)
+		{
+			const QString key = resourceCacheKey(resource);
+			if(seenResources.contains(key))
+				continue;
+			seenResources.insert(key);
+
+			const auto algorithm = resourceModel->algorithmForResource(resource);
+			HighResModGenerator::ResourceGenerationStatusQuery query;
+			query.resource = resource;
+			query.outputModPath = generatedModPathForSelection(algorithm);
+			const auto sources = resourceModel->resourceSources.find(resource);
+			if(sources != resourceModel->resourceSources.end())
+				query.sourceLocations = sources->second;
+			queries.push_back(std::move(query));
+		}
+	}
+
+	resourceModel->generatedScaleMasks.clear();
+	const std::vector<int> supportedScales(
+		HighResModGenerator::supportedScales.begin(),
+		HighResModGenerator::supportedScales.end()
+	);
+	const auto masks = HighResModGenerator::generatedResourceScaleMasks(
+		queries,
+		supportedScales
+	);
+	for(const auto & [resource, mask] : masks)
+	{
+		resourceModel->generatedScaleMasks.insert(
+			resourceCacheKey(resource),
+			mask
+		);
+	}
+	logGlobal->info(
+		"HD generation status indexed: resources=%d elapsed=%lld ms",
+		static_cast<int>(masks.size()),
+		timer.elapsed()
+	);
 }
 
 quint8 HighResModDialog::generatedScaleMaskForResource(const ResourcePath & resource)

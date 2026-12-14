@@ -124,9 +124,6 @@ HighResDirect::AnimationPreparationResult HighResModGenerator::prepareDirectAnim
 		sourceDecoded = targetDecoded;
 		mapped = false;
 	}
-	std::map<int, QImage> factionBackgrounds;
-	if(mapped && upscaleSource.getName() == "SPRITES/TWCRPORT")
-		factionBackgrounds = buildCreatureFactionBackgrounds(sourceFrames, targetFrames, targetOrder);
 	bool spellIntFromScroll =
 		mapped
 		&& resource.getName() == "SPRITES/SPELLINT"
@@ -622,7 +619,6 @@ HighResDirect::AnimationPreparationResult HighResModGenerator::prepareDirectAnim
 	data.sourceOrder = std::move(sourceOrder);
 	data.targetOrder = std::move(targetOrder);
 	data.sourceMapping = std::move(sourceMapping);
-	data.factionBackgrounds = std::move(factionBackgrounds);
 	data.preUpscaledSpellIntSourceFrames = std::move(preUpscaledSpellIntSourceFrames);
 	data.adventureFrameTransforms = std::move(adventureFrameTransforms);
 	data.flagPortFlagRemovalMasks = std::move(flagPortFlagRemovalMasks);

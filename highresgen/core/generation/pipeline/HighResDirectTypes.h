@@ -71,7 +71,6 @@ struct AnimationData
 	std::vector<std::pair<size_t, size_t>> sourceOrder;
 	std::vector<std::pair<size_t, size_t>> targetOrder;
 	std::vector<std::optional<std::pair<size_t, size_t>>> sourceMapping;
-	std::map<int, QImage> factionBackgrounds;
 	std::map<ForegroundFrameKey, QImage> preUpscaledSpellIntSourceFrames;
 	std::map<size_t, AdventureTransform> adventureFrameTransforms;
 	std::map<size_t, std::vector<QImage>> flagPortFlagRemovalMasks;

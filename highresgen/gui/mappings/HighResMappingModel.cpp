@@ -20,6 +20,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -482,6 +483,33 @@ bool frameImage(
 	) && !image.isNull();
 }
 
+bool frameSize(
+	const ResourcePath & resource,
+	size_t group,
+	size_t frame,
+	QSize & size
+)
+{
+	if(HighResModGenerator::resourceFrameSize(resource, group, frame, size))
+		return true;
+
+	QImage image;
+	HighResModGenerator::ResourceInfo info;
+	if(!HighResModGenerator::loadResourceFrame(
+		   resource,
+		   group,
+		   frame,
+		   image,
+		   info
+	   )
+		|| image.isNull())
+	{
+		return false;
+	}
+	size = image.size();
+	return true;
+}
+
 HighResMvp::ManifestMapping baseMapping(
 	const QString & id,
 	const QString & target,
@@ -587,22 +615,39 @@ namespace HighResUi
 bool HighResMappingModel::load(QString & error)
 {
 	mappingGroups.clear();
+	QElapsedTimer timer;
+	timer.start();
 	if(!loadAdventureMappings(error))
 		return false;
+	logGlobal->debug("HD mapping load stage adventure: %lld ms", timer.elapsed());
+	timer.restart();
 	if(!loadCutoutBoundaries(error))
 		return false;
+	logGlobal->debug("HD mapping load stage cutout: %lld ms", timer.elapsed());
+	timer.restart();
 	if(!loadHeroInfoMapping(error))
 		return false;
+	logGlobal->debug("HD mapping load stage hero-info: %lld ms", timer.elapsed());
+	timer.restart();
 	if(!loadSpellIntMapping(error))
 		return false;
+	logGlobal->debug("HD mapping load stage spell-int: %lld ms", timer.elapsed());
+	timer.restart();
 	if(!loadCreatureSmallMappings(error))
 		return false;
+	logGlobal->debug("HD mapping load stage creature-small: %lld ms", timer.elapsed());
+	timer.restart();
 	if(!loadMainMenuMappings(error))
 		return false;
+	logGlobal->debug("HD mapping load stage main-menu: %lld ms", timer.elapsed());
+	timer.restart();
 	if(!loadConfiguredMappings(error))
 		return false;
+	logGlobal->debug("HD mapping load stage configured: %lld ms", timer.elapsed());
+	timer.restart();
 	loadUserMappings();
 	loadSelection();
+	logGlobal->debug("HD mapping load stage overrides: %lld ms", timer.elapsed());
 	return true;
 }
 
@@ -1624,7 +1669,6 @@ bool HighResMappingModel::loadHeroInfoMapping(QString & error)
 	const ResourcePath targetResource("DATA/ADSTATHR", EResType::IMAGE);
 	const ResourcePath sourceResource("SPRITES/PSKILL", EResType::ANIMATION);
 	QImage targetImage;
-	QImage sourceImage;
 	HighResModGenerator::ResourceInfo targetInfo;
 	HighResModGenerator::ResourceInfo sourceInfo;
 	if(!HighResModGenerator::loadResourceFrame(
@@ -1759,25 +1803,28 @@ bool HighResMappingModel::loadCreatureSmallMappings(QString & error)
 	const ResourcePath sourceResource("SPRITES/TWCRPORT", EResType::ANIMATION);
 	HighResModGenerator::ResourceInfo targetInfo;
 	HighResModGenerator::ResourceInfo sourceInfo;
-	if(!HighResModGenerator::inspectResource(targetResource, targetInfo)
+	std::map<size_t, std::vector<QImage>> targetGroups;
+	if(!HighResModGenerator::loadResourceFrames(
+		   targetResource,
+		   targetGroups,
+		   targetInfo
+	   )
 		|| !HighResModGenerator::inspectResource(sourceResource, sourceInfo))
 	{
 		(void)error;
 		return true;
 	}
 
-	QJsonObject factions;
-	const int frameCount = std::min(targetInfo.frameCount, sourceInfo.frameCount);
-	for(int frame = 2; frame < frameCount; ++frame)
+	const auto targetGroup = targetGroups.find(0);
+	if(targetGroup == targetGroups.end())
 	{
-		const std::optional<int> faction =
-			HighResGenerationInternal::creatureFactionForFrame(
-				0,
-				static_cast<size_t>(frame)
-			);
-		if(faction)
-			factions.insert(QString::number(frame), *faction);
+		(void)error;
+		return true;
 	}
+	const int frameCount = std::min(
+		static_cast<int>(targetGroup->second.size()),
+		sourceInfo.frameCount
+	);
 
 	HighResMappingGroup group;
 	group.id = QStringLiteral("creatures:CPRSMALL");
@@ -1789,15 +1836,7 @@ bool HighResMappingModel::loadCreatureSmallMappings(QString & error)
 	std::vector<std::pair<size_t, QImage>> distinctTargetFrames;
 	for(int frame = 0; frame < frameCount; ++frame)
 	{
-		QImage targetFrame;
-		HighResModGenerator::ResourceInfo targetFrameInfo;
-		if(!frameImage(
-			targetResource,
-			static_cast<size_t>(frame),
-			targetFrame,
-			targetFrameInfo
-		))
-			continue;
+		const QImage & targetFrame = targetGroup->second.at(frame);
 
 		const auto duplicate = std::find_if(
 			distinctTargetFrames.begin(),
@@ -1810,10 +1849,13 @@ bool HighResMappingModel::loadCreatureSmallMappings(QString & error)
 		const size_t sourceFrame = duplicate == distinctTargetFrames.end()
 			? static_cast<size_t>(frame)
 			: duplicate->first;
-		distinctTargetFrames.emplace_back(
-			static_cast<size_t>(frame),
-			targetFrame
-		);
+		if(duplicate == distinctTargetFrames.end())
+		{
+			distinctTargetFrames.emplace_back(
+				static_cast<size_t>(frame),
+				targetFrame
+			);
+		}
 
 		HighResMappingDefinition definition;
 		definition.id = group.id + QStringLiteral(":%1").arg(frame);
@@ -1851,7 +1893,6 @@ bool HighResMappingModel::loadCreatureSmallMappings(QString & error)
 			{"sourceResource", "SPRITES/TWCRPORT"},
 			{"targetFrame", frame},
 			{"sourceFrame", static_cast<qint64>(sourceFrame)},
-			{"factions", factions},
 		});
 		group.mappings.push_back(std::move(definition));
 	}
@@ -2150,7 +2191,11 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 	if(mappingFiles.empty())
 		return true;
 
-	const auto catalog = HighResModGenerator::categorizedResources();
+	using CategorizedResources = std::map<
+		HighResModGenerator::EResourceCategory,
+		std::vector<ResourcePath>
+	>;
+	std::optional<CategorizedResources> catalog;
 	std::map<QString, ResourcePath> resourceCache;
 	size_t configuredCount = 0;
 	size_t configuredMaskCount = 0;
@@ -2276,8 +2321,19 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 			}
 		}
 
+		if(!catalog)
+		{
+			QElapsedTimer catalogTimer;
+			catalogTimer.start();
+			catalog = HighResModGenerator::categorizedResources();
+			logGlobal->debug(
+				"HD configured mapping resource catalog fallback: %lld ms",
+				catalogTimer.elapsed()
+			);
+		}
+
 		const std::string wantedName = resourceMatchName(reference.resource);
-		for(const auto & [category, resources] : catalog)
+		for(const auto & [category, resources] : *catalog)
 		{
 			static_cast<void>(category);
 			for(const ResourcePath & resource : resources)
@@ -2306,6 +2362,9 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 
 	for(const QString & mappingFile : mappingFiles)
 	{
+		const size_t configuredBefore = configuredCount;
+		QElapsedTimer fileTimer;
+		fileTimer.start();
 		QJsonObject document;
 		QString readError;
 		if(!readJsonObject(mappingFile, document, readError))
@@ -2351,15 +2410,13 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 			}
 			resolvePhysicalReference(source);
 
-			QImage targetImage;
-			HighResModGenerator::ResourceInfo targetInfo;
-			if(!HighResModGenerator::loadResourceFrame(
-				target.resource,
-				target.groupIndex,
-				target.frameIndex,
-				targetImage,
-				targetInfo
-			) || targetImage.isNull())
+			QSize targetSize;
+			if(!frameSize(
+				   target.resource,
+				   target.groupIndex.value_or(0),
+				   target.frameIndex.value_or(0),
+				   targetSize
+			   ))
 			{
 				logGlobal->warn(
 					"HD mapping target frame is unavailable in %s: %s",
@@ -2568,8 +2625,8 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 			{
 				definition.mapping.target.canvas = configuredCanvas.value_or(
 					HighResMvp::ManifestCanvas{
-						static_cast<uint32_t>(targetImage.width()),
-						static_cast<uint32_t>(targetImage.height()),
+						static_cast<uint32_t>(targetSize.width()),
+						static_cast<uint32_t>(targetSize.height()),
 						0,
 						0,
 					}
@@ -2651,8 +2708,8 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				fitOperation.type = "fit";
 				fitOperation.input = sourceRole.toStdString();
 				fitOperation.fit = fit;
-				fitOperation.width = targetImage.width();
-				fitOperation.height = targetImage.height();
+				fitOperation.width = targetSize.width();
+				fitOperation.height = targetSize.height();
 				fitOperation.scaleWithOutput = true;
 				definition.mapping.operations.push_back(fitOperation);
 
@@ -2681,8 +2738,8 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 					maskFit.type = "fit";
 					maskFit.input = "mask";
 					maskFit.fit = fit;
-					maskFit.width = targetImage.width();
-					maskFit.height = targetImage.height();
+					maskFit.width = targetSize.width();
+					maskFit.height = targetSize.height();
 					maskFit.scaleWithOutput = true;
 					definition.mapping.operations.push_back(std::move(maskFit));
 
@@ -2800,6 +2857,12 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 			existing->selected = true;
 			existing->status = configured.status;
 		}
+		logGlobal->debug(
+			"HD configured mapping file %s: entries=%d elapsed=%lld ms",
+			mappingFile.toStdString(),
+			static_cast<int>(configuredCount - configuredBefore),
+			fileTimer.elapsed()
+		);
 	}
 
 	if(configuredCount > 0)

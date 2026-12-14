@@ -11,6 +11,7 @@
 #include "StdInc.h"
 
 #include "HighResGuiEditorServer.h"
+#include "../../../lib/logging/CLogger.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -54,6 +55,7 @@ void HighResGuiEditorServer::handleRequest(
 	{
 		if(!handler)
 		{
+			logGlobal->warn("Main GUI HTTP API is unavailable for bootstrap");
 			setHighResWebJson(
 				response,
 				503,
@@ -66,6 +68,10 @@ void HighResGuiEditorServer::handleRequest(
 		payload["mod"] = QUrlQuery(query).queryItemValue(QStringLiteral("mod"));
 		if(path == QStringLiteral("api/bootstrap"))
 		{
+			logGlobal->debug(
+				"Main GUI HTTP API bootstrap: mod=%s",
+				payload.value("mod").toString().toStdString()
+			);
 			int status = 200;
 			QJsonObject result = handler(
 				QStringLiteral("bootstrap"),
@@ -81,6 +87,7 @@ void HighResGuiEditorServer::handleRequest(
 	{
 		if(!handler)
 		{
+			logGlobal->warn("Main GUI HTTP API is unavailable for request");
 			setHighResWebJson(
 				response,
 				503,
@@ -92,6 +99,11 @@ void HighResGuiEditorServer::handleRequest(
 		const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
 		if(parseError.error != QJsonParseError::NoError || !document.isObject())
 		{
+			logGlobal->warn(
+				"Main GUI HTTP API rejected invalid JSON at offset %lld: %s",
+				parseError.offset,
+				parseError.errorString().toStdString()
+			);
 			setHighResWebJson(
 				response,
 				400,
@@ -103,6 +115,13 @@ void HighResGuiEditorServer::handleRequest(
 		QJsonObject payload = request.value("payload").toObject();
 		payload["mod"] = request.value("mod").toString(
 			QUrlQuery(query).queryItemValue(QStringLiteral("mod"))
+		);
+		logGlobal->debug(
+			"Main GUI HTTP API request: action=%s mod=%s payload_fields=%d body=%d bytes",
+			request.value("action").toString().toStdString(),
+			payload.value("mod").toString().toStdString(),
+			payload.size(),
+			static_cast<int>(body.size())
 		);
 		int status = 200;
 		const QJsonObject result = handler(

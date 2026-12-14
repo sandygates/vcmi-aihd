@@ -48,6 +48,13 @@ struct ResourceSourceLocation
 	QString outputDirectory;
 };
 
+struct ResourceGenerationStatusQuery
+{
+	ResourcePath resource;
+	QString outputModPath;
+	std::vector<ResourceSourceLocation> sourceLocations;
+};
+
 enum class EFaceRestorationDevice
 {
 	AUTO,

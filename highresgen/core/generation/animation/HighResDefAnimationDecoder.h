@@ -27,4 +27,9 @@ bool decodeDefAnimation(
 	int flagPortFrameIndex = -1
 );
 bool inspectDefAnimation(const QByteArray & data, QSize & dimensions, int & frameCount, QString & error);
+bool inspectDefAnimationFrameSizes(
+	const QByteArray & data,
+	std::map<size_t, std::vector<QSize>> & sizes,
+	QString & error
+);
 }

@@ -40,7 +40,6 @@ struct SpecializedMappingContext
 	std::string metadataJson;
 	SpecializedUpscaler upscaleX4;
 	SpecializedAnimationLoader loadAnimation;
-	std::shared_ptr<std::map<int, DecodedImage>> creatureBackgroundCache;
 };
 
 bool isSpecializedMappingAlgorithm(const std::string & algorithm);

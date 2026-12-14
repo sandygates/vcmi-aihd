@@ -20,10 +20,8 @@
 #include "../../../../lib/filesystem/CArchiveLoader.h"
 #include "../../../../lib/filesystem/CZipLoader.h"
 #include "../../../../lib/filesystem/Filesystem.h"
-#include "../../../../lib/GameLibrary.h"
 #include "../../../../lib/logging/CLogger.h"
 #include "../../../../lib/modding/ModScope.h"
-#include "../../../../lib/TerrainHandler.h"
 
 #include <QDirIterator>
 #include <QFile>
@@ -34,63 +32,9 @@
 
 using namespace HighResGenerationInternal;
 
-namespace
-{
-QString normalizedResourceName(std::string name)
-{
-	QString result = QString::fromStdString(std::move(name));
-	result.replace(QLatin1Char('\\'), QLatin1Char('/'));
-	return result;
-}
-}
-
-QSet<QString> HighResModGenerator::terrainTilePaths()
-{
-	QSet<QString> result;
-	if(!LIBRARY || !LIBRARY->terrainTypeHandler.get())
-		return result;
-
-	for(const TerrainType * terrain : LIBRARY->terrainTypeHandler->getObjects())
-	{
-		if(!terrain || terrain->tilesFilename.empty())
-			continue;
-
-		QString path = normalizedResourceName(terrain->tilesFilename.getName());
-		while(path.startsWith(QLatin1Char('/')))
-			path.remove(0, 1);
-		while(path.endsWith(QLatin1Char('/')))
-			path.chop(1);
-		if(!path.isEmpty())
-			result.insert(path);
-	}
-	return result;
-}
-
 bool HighResModGenerator::isTerrainResource(const ResourcePath & resource)
 {
-	return isTerrainResource(resource, terrainTilePaths());
-}
-
-bool HighResModGenerator::isTerrainResource(
-	const ResourcePath & resource,
-	const QSet<QString> & terrainTiles
-)
-{
-	if(terrainTiles.isEmpty())
-		return false;
-
-	const QString resourceName = normalizedResourceName(resource.getName());
-	for(const QString & terrainTile : terrainTiles)
-	{
-		if(resourceName == terrainTile
-			|| resourceName.startsWith(terrainTile + QLatin1Char('/'))
-			|| resourceName.contains(QLatin1Char('/') + terrainTile + QLatin1Char('/'))
-			|| resourceName.endsWith(QLatin1Char('/') + terrainTile))
-		{
-			return true;
-		}
-	}
-	return false;
+	return categoryForResource(resource) == EResourceCategory::TERRAIN_TILES;
 }
 
 std::map<HighResModGenerator::EResourceCategory, int> HighResModGenerator::categoryCounts()
@@ -109,11 +53,10 @@ HighResModGenerator::categorizedResources(const std::function<void(int, int)> & 
 	if(!builtinResources)
 		return result;
 
-	const QSet<QString> terrainTiles = terrainTilePaths();
 	const auto resources = builtinResources->getFilteredFiles(
-		[&terrainTiles](const ResourcePath & resource)
+		[](const ResourcePath & resource)
 		{
-			if(isTerrainResource(resource, terrainTiles))
+			if(isTerrainResource(resource))
 				return false;
 			if(resource.getType() == EResType::IMAGE)
 				return !scaledResourcePath(resource, supportedScales.front()).isEmpty();
@@ -300,6 +243,85 @@ bool HighResModGenerator::inspectResource(const ResourcePath & resource, Resourc
 	catch(const std::exception & exception)
 	{
 		logGlobal->warn("HD mod generation: failed to inspect %s: %s", resource.getName(), exception.what());
+		return false;
+	}
+}
+
+bool HighResModGenerator::resourceFrameSize(
+	const ResourcePath & resource,
+	std::optional<size_t> groupIndex,
+	std::optional<size_t> frameIndex,
+	QSize & size
+)
+{
+	size = {};
+	if(resource.getType() == EResType::IMAGE)
+	{
+		ResourceInfo info;
+		if(!inspectResource(resource, info))
+			return false;
+		size = info.dimensions;
+		return size.isValid();
+	}
+	if(resource.getType() != EResType::ANIMATION)
+		return false;
+
+	try
+	{
+		const ISimpleResourceLoader * loader = CResourceHandler::get(ModScope::scopeBuiltin());
+		if(!loader)
+			return false;
+		const QString cacheKey =
+			QString::number(reinterpret_cast<quintptr>(loader), 16)
+			+ QLatin1Char('|')
+			+ QString::fromStdString(resource.getName());
+		static QHash<QString, std::map<size_t, std::vector<QSize>>> frameSizeCache;
+		auto cached = frameSizeCache.find(cacheKey);
+		if(cached == frameSizeCache.end())
+		{
+			const auto resourceStream = loader->load(resource);
+			if(!resourceStream)
+				return false;
+			const auto rawData = resourceStream->readAll();
+			if(rawData.second <= 0 || rawData.second > std::numeric_limits<int>::max())
+				return false;
+
+			const QByteArray data(
+				reinterpret_cast<const char *>(rawData.first.get()),
+				static_cast<int>(rawData.second)
+			);
+			std::map<size_t, std::vector<QSize>> sizes;
+			QString error;
+			if(!inspectDefAnimationFrameSizes(data, sizes, error))
+			{
+				logGlobal->debug(
+					"HD mod generation: failed to inspect frame sizes for %s: %s",
+					resource.getName(),
+					error.toStdString()
+				);
+				return false;
+			}
+			cached = frameSizeCache.insert(cacheKey, std::move(sizes));
+		}
+
+		const auto group = groupIndex
+			? cached->find(*groupIndex)
+			: cached->begin();
+		if(group == cached->end() || group->second.empty())
+			return false;
+		const size_t selectedFrame = frameIndex.value_or(0);
+		if(selectedFrame >= group->second.size())
+			return false;
+		size = group->second.at(selectedFrame);
+		return size.isValid();
+	}
+	catch(const std::exception & exception)
+	{
+		logGlobal->warn(
+			"HD mod generation: failed to inspect frame size for %s: %s",
+			resource.getName(),
+			exception.what()
+		);
 		return false;
 	}
 }

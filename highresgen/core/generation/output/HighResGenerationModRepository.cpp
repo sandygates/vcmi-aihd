@@ -585,6 +585,95 @@ std::shared_ptr<const GeneratedArchiveIndex> generatedArchiveIndex(const QDir & 
 	return index;
 }
 
+struct GeneratedOutputSnapshot
+{
+	QDir modRoot;
+	QDir contentRoot;
+	qint64 generationStart = -1;
+	std::shared_ptr<const GeneratedArchiveIndex> archiveIndex;
+};
+
+using GeneratedOutputSnapshotCache =
+	std::map<QString, std::shared_ptr<const GeneratedOutputSnapshot>>;
+
+std::shared_ptr<const GeneratedOutputSnapshot> generatedOutputSnapshot(
+	const QDir & modRoot,
+	GeneratedOutputSnapshotCache & cache
+)
+{
+	const QDir root(modRoot.absolutePath());
+	const QString key = root.absolutePath();
+	const auto cached = cache.find(key);
+	if(cached != cache.end())
+		return cached->second;
+
+	auto snapshot = std::make_shared<GeneratedOutputSnapshot>();
+	snapshot->modRoot = root;
+	snapshot->contentRoot = QDir(root.filePath(QStringLiteral("content")));
+	snapshot->generationStart = generatedModGenerationStart(root);
+	snapshot->archiveIndex = generatedArchiveIndex(root);
+	cache.emplace(key, snapshot);
+	return snapshot;
+}
+
+bool generatedSnapshotContainsArchiveEntry(
+	const GeneratedOutputSnapshot & snapshot,
+	const QString & path
+)
+{
+	return snapshot.archiveIndex->resources.contains(
+		archiveResourceKey(resourcePathFromQString(path))
+	);
+}
+
+bool generatedResourceInSnapshot(
+	const GeneratedOutputSnapshot & snapshot,
+	const ResourcePath & resource,
+	int scale,
+	const QString & imageRelativePath
+)
+{
+	if(resource.getType() == EResType::IMAGE)
+	{
+		if(imageRelativePath.isEmpty())
+			return false;
+		const QString path = snapshot.contentRoot.filePath(
+			imageRelativePath + QStringLiteral(".PNG")
+		);
+		return generatedFileIsComplete(
+			QFileInfo(path),
+			snapshot.generationStart
+		) || generatedSnapshotContainsArchiveEntry(
+			snapshot,
+			imageRelativePath + QStringLiteral(".PNG")
+		);
+	}
+
+	if(resource.getType() == EResType::ANIMATION)
+	{
+		const QStringList baseNames = generatedAnimationBases(resource);
+		return std::any_of(
+			baseNames.begin(),
+			baseNames.end(),
+			[&snapshot, scale](const QString & baseName)
+			{
+				const QString relativePath =
+					QStringLiteral("SPRITES%1X/%2.JSON")
+						.arg(scale)
+						.arg(baseName);
+				return generatedFileIsComplete(
+					QFileInfo(snapshot.contentRoot.filePath(relativePath)),
+					snapshot.generationStart
+				) || generatedSnapshotContainsArchiveEntry(
+					snapshot,
+					relativePath
+				);
+			}
+		);
+	}
+	return false;
+}
+
 QString extractedArchiveResourcePath(
 	const QDir & modRoot,
 	const GeneratedArchiveIndex & index,
@@ -917,6 +1006,70 @@ bool HighResModGenerator::isResourceGenerated(
 		);
 	}
 	return false;
+}
+
+std::map<ResourcePath, quint8>
+HighResModGenerator::generatedResourceScaleMasks(
+	const std::vector<ResourceGenerationStatusQuery> & queries,
+	const std::vector<int> & scales
+)
+{
+	std::map<ResourcePath, quint8> result;
+	GeneratedOutputSnapshotCache snapshots;
+	for(const ResourceGenerationStatusQuery & query : queries)
+	{
+		const QDir outputRoot(
+			query.outputModPath.isEmpty()
+				? generatedModPath(EAlgorithm::REALESRGAN)
+				: query.outputModPath
+		);
+		quint8 mask = 0;
+		for(int scale : scales)
+		{
+			const QString imageRelativePath =
+				query.resource.getType() == EResType::IMAGE
+					? scaledResourcePath(query.resource, scale)
+					: QString();
+			bool generated = true;
+			if(query.sourceLocations.empty())
+			{
+				const auto snapshot = generatedOutputSnapshot(outputRoot, snapshots);
+				generated = generatedResourceInSnapshot(
+					*snapshot,
+					query.resource,
+					scale,
+					imageRelativePath
+				);
+			}
+			else
+			{
+				for(const HighResGeneration::ResourceSourceLocation & source : query.sourceLocations)
+				{
+					const QDir sourceRoot = source.outputDirectory.isEmpty()
+						? outputRoot
+						: QDir(outputRoot.filePath(source.outputDirectory));
+					const auto snapshot = generatedOutputSnapshot(
+						sourceRoot,
+						snapshots
+					);
+					if(!generatedResourceInSnapshot(
+						   *snapshot,
+						   query.resource,
+						   scale,
+						   imageRelativePath
+					   ))
+					{
+						generated = false;
+						break;
+					}
+				}
+			}
+			if(generated)
+				mask |= static_cast<quint8>(1u << scale);
+		}
+		result[query.resource] = mask;
+	}
+	return result;
 }
 
 bool HighResModGenerator::isResourceGeneratedInSubmod(

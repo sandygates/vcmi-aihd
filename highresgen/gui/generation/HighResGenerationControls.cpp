@@ -25,8 +25,10 @@
 #include "../../core/web/HighResWebServer.h"
 
 #include "../../../lib/filesystem/Filesystem.h"
+#include "../../../lib/logging/CLogger.h"
 
 #include <QBuffer>
+#include <QScrollBar>
 #include <QUrlQuery>
 
 using namespace HighResUi;
@@ -63,24 +65,33 @@ QString configuredMappingName(
 bool HighResModDialog::ensureWebServer(QString & error)
 {
 	if(webServer != nullptr && webServer->isStarted())
+	{
+		logGlobal->debug("Local HTTP services are already running");
 		return true;
+	}
 
+	QElapsedTimer startupTimer;
+	startupTimer.start();
+	logGlobal->info("Preparing local HTTP services");
 	if(webServer == nullptr)
 	{
 		auto candidate = std::make_unique<HighResWebServer>();
 		if(animationMappingServer == nullptr)
 		{
+			logGlobal->debug("Creating animation mapping HTTP module");
 			animationMappingServer =
 				std::make_unique<AnimationMappingEditorServer>();
 		}
 		if(cutoutBoundaryServer == nullptr)
 		{
+			logGlobal->debug("Creating cutout boundary HTTP module");
 			cutoutBoundaryServer = std::make_unique<CutoutBoundaryEditorServer>(
 				defaultRealEsrganModelDirectory()
 			);
 		}
 		if(defPairingServer == nullptr)
 		{
+			logGlobal->debug("Creating DEF pairing HTTP module");
 			defPairingServer = std::make_unique<DefPairingEditorServer>();
 			defPairingServer->setManualCutoutHandler(
 				[this](
@@ -97,6 +108,7 @@ bool HighResModDialog::ensureWebServer(QString & error)
 		}
 		if(guiEditorServer == nullptr)
 		{
+			logGlobal->debug("Creating main GUI HTTP module");
 			guiEditorServer = std::make_unique<HighResGuiEditorServer>();
 			guiEditorServer->setRequestHandler(
 				[this](
@@ -111,6 +123,7 @@ bool HighResModDialog::ensureWebServer(QString & error)
 		}
 		if(contourEditorModule == nullptr)
 		{
+			logGlobal->debug("Creating contour editor HTTP module");
 			contourEditorModule = std::make_unique<HighResContourEditorModule>(
 				QString(),
 				defaultRealEsrganModelDirectory()
@@ -126,11 +139,30 @@ bool HighResModDialog::ensureWebServer(QString & error)
 			})
 		{
 			if(!candidate->mount(module, error))
+			{
+				logGlobal->error(
+					"Failed to initialize local HTTP services: %s",
+					error.toStdString()
+				);
 				return false;
+			}
 		}
 		webServer = std::move(candidate);
 	}
-	return webServer->start(error);
+	if(!webServer->start(error))
+	{
+		logGlobal->error(
+			"Failed to start local HTTP services: %s",
+			error.toStdString()
+		);
+		return false;
+	}
+	logGlobal->info(
+		"Local HTTP services ready at %s in %lld ms",
+		webServer->url().toString().toStdString(),
+		startupTimer.elapsed()
+	);
+	return true;
 }
 
 void HighResModDialog::syncDefPairingResourceTree()
@@ -429,6 +461,14 @@ QJsonObject HighResModDialog::guiRequest(
 {
 	const QString currentSourceId = guiSourceId(selectedSourceModId());
 	const QString requestedSourceId = payload.value("mod").toString();
+	logGlobal->debug(
+		"GUI API request: action=%s source=%s payload_fields=%d",
+		action.toStdString(),
+		requestedSourceId.isEmpty()
+			? currentSourceId.toStdString()
+			: requestedSourceId.toStdString(),
+		payload.size()
+	);
 	if(
 		requestedSourceId.isEmpty()
 		|| requestedSourceId.compare(currentSourceId, Qt::CaseSensitive) == 0
@@ -792,8 +832,13 @@ void HighResModDialog::openAdvancedGui()
 	QUrlQuery query;
 	query.addQueryItem("mod", guiSourceId(selectedSourceModId()));
 	url.setQuery(query);
+	logGlobal->info("Opening Advanced GUI in browser: %s", url.toString().toStdString());
 	if(!QDesktopServices::openUrl(url))
 	{
+		logGlobal->warn(
+			"Failed to open Advanced GUI in browser: %s",
+			url.toString().toStdString()
+		);
 		QMessageBox::warning(
 			this,
 			tr("Advanced GUI"),
@@ -925,6 +970,7 @@ void HighResModDialog::setStatusText(const QString & status)
 
 void HighResModDialog::logStartupInfo(const QString & message) const
 {
+	logGlobal->info("Qt GUI startup info: %s", message.toStdString());
 	QMetaObject::invokeMethod(
 		generationController->generator,
 		[generator = generationController->generator, message]()
@@ -932,6 +978,32 @@ void HighResModDialog::logStartupInfo(const QString & message) const
 			generator->logSessionInfo(message);
 		},
 		Qt::QueuedConnection
+	);
+}
+
+void HighResModDialog::appendUiLog(int level, const QString & message)
+{
+	uiLogEntries.push_back({level, message});
+	constexpr int maxBufferedEntries = 5000;
+	if(uiLogEntries.size() > maxBufferedEntries)
+		uiLogEntries.remove(0, uiLogEntries.size() - maxBufferedEntries);
+	if(level >= uiLogLevelThreshold)
+		logView->appendPlainText(message);
+}
+
+void HighResModDialog::rebuildUiLogView()
+{
+	logView->clear();
+	QStringList visible;
+	for(const UiLogEntry & entry : uiLogEntries)
+	{
+		if(entry.level >= uiLogLevelThreshold)
+			visible.push_back(entry.message);
+	}
+	if(!visible.isEmpty())
+		logView->setPlainText(visible.join(QLatin1Char('\n')));
+	logView->verticalScrollBar()->setValue(
+		logView->verticalScrollBar()->maximum()
 	);
 }
 

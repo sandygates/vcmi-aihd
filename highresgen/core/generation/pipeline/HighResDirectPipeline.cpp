@@ -30,12 +30,6 @@
 
 #include "../../../../lib/VCMIDirs.h"
 
-#pragma push_macro("emit")
-#undef emit
-#include "../../../../lib/CCreatureHandler.h"
-#include "../../../../lib/GameLibrary.h"
-#pragma pop_macro("emit")
-
 #include "../../../../lib/ScopeGuard.h"
 #include "../../../../lib/constants/EntityIdentifiers.h"
 #include "../../../../lib/filesystem/Filesystem.h"

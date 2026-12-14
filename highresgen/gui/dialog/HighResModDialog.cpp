@@ -11,10 +11,13 @@
 
 #include "../common/HighResDialogHelpers.h"
 #include "../generation/WorkerProcessController.h"
+#include "../logging/HighResGuiLogTarget.h"
 #include "../mappings/HighResMappingModel.h"
+#include "../modding/HighResModCatalog.h"
 #include "../widgets/HighResWidgets.h"
 #include "../../../lib/filesystem/Filesystem.h"
 #include "../../../lib/GameLibrary.h"
+#include "../../../lib/logging/CLogger.h"
 #include "HighResModDialog.h"
 
 #include "../../core/editors/animation-mapping/AnimationMappingEditorServer.h"
@@ -139,6 +142,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	, startButton(new QPushButton(tr("Generate"), this))
 	, cancelButton(new QPushButton(tr("Cancel"), this))
 	, diagnosticTabs(new QTabWidget(this))
+	, logLevelCombo(new QComboBox(this))
 	, logView(new QPlainTextEdit(this))
 	, csvTable(new QTableWidget(this))
 	, resourceInfoTimer(new QTimer(this))
@@ -150,9 +154,21 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	, selectionPreviewTimer(new QTimer(this))
 	, resourcePreviewTimer(new QTimer(this))
 {
+	QElapsedTimer constructionTimer;
+	constructionTimer.start();
+	logGlobal->debug("Qt GUI main window construction started");
 	const QString uiLogPath = QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation))
 								  .filePath(QStringLiteral("highres-generator-ui.log"));
 	generationController->beginUiSession(uiLogPath);
+	auto guiLogTarget = std::make_unique<HighResGuiLogTarget>();
+	connect(
+		guiLogTarget.get(),
+		&HighResGuiLogTarget::messageReady,
+		this,
+		&HighResModDialog::appendUiLog
+	);
+	CLogger::getGlobalLogger()->addTarget(std::move(guiLogTarget));
+	logGlobal->info("Qt GUI Log tab started");
 	connect(
 		generationController->workerProcess,
 		&WorkerProcessController::progressUpdated,
@@ -187,8 +203,11 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	connect(
 		generationController->workerProcess,
 		&WorkerProcessController::logMessage,
-		logView,
-		&QPlainTextEdit::appendPlainText
+		this,
+		[this](const QString & message)
+		{
+			appendUiLog(ELogLevel::INFO, message);
+		}
 	);
 	connect(
 		generationController->workerProcess,
@@ -411,6 +430,28 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	monospace.setStyleHint(QFont::Monospace);
 	monospace.setFamily(QStringLiteral("Consolas"));
 	logView->setFont(monospace);
+	const std::array<std::pair<int, QString>, 5> logLevels{{
+		{ELogLevel::TRACE, QStringLiteral("TRACE")},
+		{ELogLevel::DEBUG, QStringLiteral("DEBUG")},
+		{ELogLevel::INFO, QStringLiteral("INFO")},
+		{ELogLevel::WARN, QStringLiteral("WARN")},
+		{ELogLevel::ERROR, QStringLiteral("ERROR")},
+	}};
+	for(const auto & [level, label] : logLevels)
+		logLevelCombo->addItem(label, level);
+	logLevelCombo->setCurrentIndex(logLevelCombo->findData(ELogLevel::INFO));
+	logLevelCombo->setAccessibleName(tr("Log level"));
+	logLevelCombo->setToolTip(tr("Show messages at this level and above."));
+	connect(
+		logLevelCombo,
+		QOverload<int>::of(&QComboBox::currentIndexChanged),
+		this,
+		[this](int)
+		{
+			uiLogLevelThreshold = logLevelCombo->currentData().toInt();
+			rebuildUiLogView();
+		}
+	);
 	csvTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
 	csvTable->setSelectionBehavior(QAbstractItemView::SelectRows);
 	csvTable->setAlternatingRowColors(true);
@@ -422,7 +463,18 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	logView->installEventFilter(this);
 	resourceTable->installEventFilter(this);
 	csvTable->installEventFilter(this);
-	diagnosticTabs->addTab(logView, tr("Log"));
+	auto * logPanel = new QWidget(diagnosticTabs);
+	auto * logLayout = new QVBoxLayout(logPanel);
+	logLayout->setContentsMargins(0, 0, 0, 0);
+	logLayout->setSpacing(4);
+	auto * logFilterLayout = new QHBoxLayout();
+	logFilterLayout->setContentsMargins(6, 4, 6, 0);
+	logFilterLayout->addWidget(new QLabel(tr("Level"), logPanel));
+	logFilterLayout->addWidget(logLevelCombo);
+	logFilterLayout->addStretch();
+	logLayout->addLayout(logFilterLayout);
+	logLayout->addWidget(logView, 1);
+	diagnosticTabs->addTab(logPanel, tr("Log"));
 	diagnosticTabs->addTab(csvTable, tr("CSV"));
 	diagnosticTabs->setMinimumHeight(150);
 	previewScrollArea->viewport()->installEventFilter(this);
@@ -879,13 +931,21 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	setBusy(false);
 	monitorTimer->start();
 	refreshDiagnostics();
+	logGlobal->info(
+		"Qt GUI main window constructed in %lld ms",
+		constructionTimer.elapsed()
+	);
 }
 
 void HighResModDialog::initializeVcmi()
 {
 	if(vcmiInitializationStarted)
+	{
+		logGlobal->debug("Ignoring duplicate VCMI initialization request");
 		return;
+	}
 	vcmiInitializationStarted = true;
+	logGlobal->info("Qt GUI initialization requested");
 	QTimer::singleShot(
 		0,
 		this,
@@ -895,6 +955,8 @@ void HighResModDialog::initializeVcmi()
 
 void HighResModDialog::beginVcmiInitialization()
 {
+	vcmiInitializationTimer.start();
+	logGlobal->info("Qt GUI VCMI initialization started");
 	setStartupStage(
 		2,
 		tr("Initializing VCMI base file system...")
@@ -908,6 +970,7 @@ void HighResModDialog::beginVcmiInitialization()
 		failVcmiInitialization(QString::fromUtf8(exception.what()));
 		return;
 	}
+	logGlobal->debug("VCMI base filesystem initialized");
 	QTimer::singleShot(
 		0,
 		this,
@@ -921,17 +984,17 @@ void HighResModDialog::initializeGameFilesystemStage()
 		10,
 		tr("Scanning game data paths...")
 	);
+	logGlobal->info("Scanning game data paths");
 	try
 	{
-		auto library = std::make_unique<GameLibrary>();
-		library->initializeFilesystem();
+		modCatalog = std::make_unique<HighResModCatalog>();
+		logGlobal->debug("Mod metadata catalog initialized");
 		setStartupStage(
 			25,
-			tr("Loading game resources and installed mods. This may take a while..."),
+			tr("Loading installed mod metadata..."),
 			true
 		);
-		library->initializeLibrary();
-		setGameLibrary(std::move(library));
+		logGlobal->info("Installed mod metadata loaded");
 	}
 	catch(const std::exception & exception)
 	{
@@ -943,9 +1006,14 @@ void HighResModDialog::initializeGameFilesystemStage()
 		65,
 		tr("Discovering installed source mods...")
 	);
+	logGlobal->info("Discovering installed source mods");
 	try
 	{
 		initializeSourceModCombo();
+		logGlobal->debug(
+			"Discovered %d source mods",
+			std::max(0, sourceModCombo->count() - 1)
+		);
 	}
 	catch(const std::exception & exception)
 	{
@@ -966,9 +1034,23 @@ void HighResModDialog::initializeMappingsStage()
 		tr("Loading mapping definitions..."),
 		true
 	);
+	logGlobal->info("Loading mapping definitions");
 	QString mappingError;
 	if(!mappingModel->load(mappingError))
+	{
+		logGlobal->warn(
+			"Mapping definitions failed to load: %s",
+			mappingError.toStdString()
+		);
 		logStartupInfo(QStringLiteral("mapping load failed=%1").arg(mappingError));
+	}
+	else
+	{
+		logGlobal->info(
+			"Loaded %d mapping groups",
+			static_cast<int>(mappingModel->groups().size())
+		);
+	}
 	QTimer::singleShot(
 		0,
 		this,
@@ -982,9 +1064,11 @@ void HighResModDialog::initializeCatalogStage()
 		75,
 		tr("Loading resource catalog...")
 	);
+	logGlobal->info("Loading resource catalog");
 	try
 	{
 		reloadResourceCatalog();
+		logGlobal->debug("Resource catalog initialization scheduled");
 	}
 	catch(const std::exception & exception)
 	{
@@ -994,6 +1078,13 @@ void HighResModDialog::initializeCatalogStage()
 
 void HighResModDialog::failVcmiInitialization(const QString & error)
 {
+	logGlobal->error(
+		"VCMI initialization failed after %lld ms: %s",
+		vcmiInitializationTimer.isValid()
+			? vcmiInitializationTimer.elapsed()
+			: -1,
+		error.toStdString()
+	);
 	progressBar->setRange(0, 100);
 	progressBar->setValue(0);
 	progressPercentLabel->setText(QStringLiteral("--"));
@@ -1025,12 +1116,18 @@ void HighResModDialog::setStartupStage(
 		);
 	}
 	setStatusText(status);
+	logGlobal->debug(
+		"Qt GUI initialization stage: %d%%, status=%s",
+		std::clamp(percent, 0, 100),
+		status.toStdString()
+	);
 	QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 }
 
 
 HighResModDialog::~HighResModDialog()
 {
+	logGlobal->info("Qt GUI main window shutting down");
 	webServer.reset();
 	if(resourceDeletionThread != nullptr)
 		resourceDeletionThread->wait();
@@ -1045,6 +1142,7 @@ void HighResModDialog::closeEvent(QCloseEvent * event)
 {
 	if(deletionRunning)
 	{
+		logGlobal->warn("Qt GUI close postponed: archive deletion is still running");
 		event->ignore();
 		setStatusText(tr("Archive deletion is still running."));
 		return;
