@@ -26,6 +26,22 @@ const std::vector<AlgorithmDefinition> & algorithmDefinitions()
 			true,
 		},
 		{
+			EAlgorithm::SEEDVR2_3B,
+			"seedvr2-3b",
+			"SeedVR2-3B INT8",
+			"seedvr2_3b_int8_convrot",
+			"hd-seedvr2-3b",
+			true,
+		},
+		{
+			EAlgorithm::GFPGAN,
+			"gfpgan",
+			"Real-ESRGAN + GFPGAN",
+			"GFPGANv1.4",
+			"hd-gfpgan",
+			true,
+		},
+		{
 			EAlgorithm::REALESRGAN_ANIME,
 			"realesrgan-anime",
 			"Real-ESRGAN x4plus Anime 6B",
@@ -121,6 +137,14 @@ const std::vector<AlgorithmDefinition> & algorithmDefinitions()
 			"hd-xbrz",
 			false,
 		},
+		{
+			EAlgorithm::TERRAIN_SEAM_HD,
+			"terrain-seam-hd",
+			"Terrain Seam HD",
+			"xBRZ + fine grain + seam blend",
+			"hd-terrain-seam",
+			false,
+		},
 	};
 	return definitions;
 }
@@ -174,5 +198,11 @@ bool isAiUpscalerAlgorithm(EAlgorithm algorithm)
 {
 	const AlgorithmDefinition * definition = algorithmDefinition(algorithm);
 	return definition != nullptr && definition->aiUpscaler;
+}
+
+bool isGeneratorCoreAlgorithm(EAlgorithm algorithm)
+{
+	return isAiUpscalerAlgorithm(algorithm)
+		|| algorithm == EAlgorithm::TERRAIN_SEAM_HD;
 }
 }

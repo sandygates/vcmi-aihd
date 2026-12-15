@@ -59,6 +59,49 @@ target_link_libraries(vcmiHighResRealEsrganInference
 		ncnn
 )
 
+add_library(vcmiHighResFaceRestoration STATIC
+	"${CMAKE_CURRENT_SOURCE_DIR}/generation/inference/GFPGANFaceRestorer.cpp"
+)
+target_include_directories(vcmiHighResFaceRestoration
+	PUBLIC
+		"${CMAKE_CURRENT_SOURCE_DIR}"
+		${VCMI_HIGH_RES_QT_INCLUDE_DIRS}
+	PRIVATE
+		"${CMAKE_SOURCE_DIR}"
+		"${CMAKE_SOURCE_DIR}/include"
+)
+target_link_libraries(vcmiHighResFaceRestoration
+	PUBLIC
+		Qt${QT_VERSION_MAJOR}::Core
+		Qt${QT_VERSION_MAJOR}::Gui
+)
+target_compile_definitions(vcmiHighResFaceRestoration
+	PRIVATE
+		NOMINMAX
+		WIN32_LEAN_AND_MEAN
+)
+if(VCMI_HIGH_RES_FACE_RUNTIME_TARGET)
+	target_sources(vcmiHighResFaceRestoration PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}/facedetection/facedetectcnn.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/facedetection/facedetectcnn-data.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/facedetection/facedetectcnn-model.cpp"
+	)
+	target_link_libraries(vcmiHighResFaceRestoration
+		PRIVATE
+			${VCMI_HIGH_RES_FACE_RUNTIME_TARGET}
+	)
+	target_compile_definitions(vcmiHighResFaceRestoration
+		PRIVATE
+			VCMI_INPROCESS_GFPGAN
+	)
+	if(VCMI_HIGH_RES_DIRECTML_RUNTIME_AVAILABLE)
+		target_compile_definitions(vcmiHighResFaceRestoration
+			PRIVATE
+				VCMI_ONNXRUNTIME_DIRECTML
+		)
+	endif()
+endif()
+
 # Generation owns inference and generator orchestration.
 set(VCMI_HIGH_RES_GENERATION_SOURCES
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/animation/HighResAnimationCatalog.cpp"
@@ -77,7 +120,6 @@ set(VCMI_HIGH_RES_GENERATION_SOURCES
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/estimation/HighResEstimationSamples.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/estimation/HighResEstimationSamples.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/estimation/HighResEstimationTypes.h"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/inference/GFPGANFaceRestorer.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResAlgorithmCatalog.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResAlgorithmCatalog.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationState.h"
@@ -121,7 +163,6 @@ set(VCMI_HIGH_RES_GENERATION_SOURCES
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/upscale/HighResUpscaleCache.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/upscale/HighResUpscaleService.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/upscale/HighResUpscaleService.h"
-	"${CMAKE_SOURCE_DIR}/client/filters/xBRZ/xbrz.cpp"
 )
 
 add_library(vcmiHighResGeneration STATIC ${VCMI_HIGH_RES_GENERATION_SOURCES})
@@ -138,6 +179,8 @@ target_link_libraries(vcmiHighResGeneration
 	PUBLIC
 		vcmiHighResImageCore
 		vcmiHighResRealEsrganInference
+		vcmiHighResFaceRestoration
+		highres_xbrz
 		vcmi
 		Qt${QT_VERSION_MAJOR}::Core
 		Qt${QT_VERSION_MAJOR}::Gui
@@ -146,19 +189,6 @@ target_link_libraries(vcmiHighResGeneration
 		ncnn
 )
 target_compile_definitions(vcmiHighResGeneration PUBLIC VCMI_INPROCESS_REALESRGAN)
-
-if(VCMI_HIGH_RES_FACE_RUNTIME_TARGET)
-	target_sources(vcmiHighResGeneration PRIVATE
-		"${CMAKE_CURRENT_SOURCE_DIR}/facedetection/facedetectcnn.cpp"
-		"${CMAKE_CURRENT_SOURCE_DIR}/facedetection/facedetectcnn-data.cpp"
-		"${CMAKE_CURRENT_SOURCE_DIR}/facedetection/facedetectcnn-model.cpp"
-	)
-	target_link_libraries(vcmiHighResGeneration PUBLIC ${VCMI_HIGH_RES_FACE_RUNTIME_TARGET})
-	target_compile_definitions(vcmiHighResGeneration PUBLIC VCMI_INPROCESS_GFPGAN)
-	if(VCMI_HIGH_RES_DIRECTML_RUNTIME_AVAILABLE)
-		target_compile_definitions(vcmiHighResGeneration PUBLIC VCMI_ONNXRUNTIME_DIRECTML)
-	endif()
-endif()
 
 # Browser-based editors depend on generation but are not part of image-only tests.
 add_library(vcmiHighResEditors STATIC

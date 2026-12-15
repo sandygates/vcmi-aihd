@@ -69,6 +69,7 @@ public:
 	/// Keeps every mounted submod copy even when multiple copies share one ResourcePath.
 	std::map<ResourcePath, std::vector<HighResGeneration::ResourceSourceLocation>> resourceSources;
 	QHash<QString, quint8> generatedScaleMasks;
+	bool generatedScaleCacheComplete = false;
 	std::map<HighResModGenerator::EResourceCategory, std::vector<ResourcePath>> resourceCatalog;
 	QString resourceTreeRootName = QStringLiteral("根目录");
 	std::vector<ResourcePath> resourceTreeRootFiles;

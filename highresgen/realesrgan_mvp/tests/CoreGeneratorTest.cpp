@@ -24,6 +24,8 @@
 #include "WorkerProtocol.h"
 #include "ZipWriter.h"
 
+#include "../../common/TerrainTileResources.h"
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -877,10 +879,11 @@ void testRealEsrganMemoryCacheReuse()
 
 void testTerrainTileUpscaler()
 {
-	CHECK(HighResMvp::isTerrainTileResource("SPRITES/GRASTL.DEF"));
-	CHECK(HighResMvp::isTerrainTileResource("grastl"));
-	CHECK(!HighResMvp::isTerrainTileResource("SPRITES/GRASTL_SHIFTED.DEF"));
-	CHECK(!HighResMvp::isTerrainTileResource("SPRITES/AVWPIKE.DEF"));
+	const auto grassRange = HighResTerrainTiles::uniformFrameRange("GRASTL");
+	CHECK(grassRange.has_value());
+	CHECK(grassRange->first == 49);
+	CHECK(grassRange->last == 72);
+	CHECK(!HighResTerrainTiles::uniformFrameRange("ROCKTL").has_value());
 
 	HighResMvp::DecodedImage flat;
 	flat.width = 32;
@@ -903,6 +906,8 @@ void testTerrainTileUpscaler()
 	config.cache = std::make_shared<HighResMvp::ImageMemoryCache>();
 	config.realEsrganBackend = shiftedBackend;
 	config.terrainTile = true;
+	config.terrainPlainFrame = true;
+	config.terrainTileStem = "GRASTL";
 	HighResMvp::RealEsrganStage stage(config);
 
 	auto sourceOwner = std::make_shared<std::vector<unsigned char>>(flat.pixels);
@@ -923,21 +928,20 @@ void testTerrainTileUpscaler()
 	frame.currentExtent = HighResPipeline::Extent{32, 32};
 	payload.frames.push_back(std::move(frame));
 	payload.attributes["contentHash"] = "terrain-flat";
+	payload.targetScale = 3;
 
 	HighResPipeline::CancellationToken cancellation;
 	HighResPipeline::NullProgressSink progress;
 	HighResPipeline::StageContext context{cancellation, progress};
 	const auto result = stage.submit(std::move(payload), context).get();
 	CHECK(result);
-	CHECK(shiftedBackend->calls == 1);
-	CHECK(shiftedBackend->lastInput.width == 64);
-	CHECK(shiftedBackend->lastInput.height == 64);
+	CHECK(shiftedBackend->calls == 0);
 	const auto & output = *result.value().frames.front().image;
-	CHECK(output.extent.width == 128);
-	CHECK(output.extent.height == 128);
+	CHECK(output.extent.width == 96);
+	CHECK(output.extent.height == 96);
 	const auto * outputPixels =
 		static_cast<const unsigned char *>(output.pixels.get());
-	for(size_t offset = 0; offset < 128 * 128 * 4; offset += 4)
+	for(size_t offset = 0; offset < 96 * 96 * 4; offset += 4)
 	{
 		CHECK(outputPixels[offset + 0] == 80);
 		CHECK(outputPixels[offset + 1] == 160);
@@ -945,27 +949,167 @@ void testTerrainTileUpscaler()
 		CHECK(outputPixels[offset + 3] == 255);
 	}
 
-	TerrainTestBackend texturedBackend({80, 160, 40}, 20);
 	HighResMvp::DecodedImage textured;
+	textured.width = 16;
+	textured.height = 16;
+	textured.quantizationBits = 5;
+	textured.pixels.resize(16 * 16 * 4);
+	for(uint32_t y = 0; y < textured.height; ++y)
+	{
+		for(uint32_t x = 0; x < textured.width; ++x)
+		{
+			const int pattern = static_cast<int>((x * 37 + y * 53 + x * y * 17) & 31U) - 16;
+			const size_t offset = (static_cast<size_t>(y) * textured.width + x) * 4;
+			textured.pixels[offset + 0] = static_cast<unsigned char>(
+				std::clamp(80 + pattern, 0, 255)
+			);
+			textured.pixels[offset + 1] = static_cast<unsigned char>(
+				std::clamp(130 + pattern * 2, 0, 255)
+			);
+			textured.pixels[offset + 2] = static_cast<unsigned char>(
+				std::clamp(60 - pattern / 2, 0, 255)
+			);
+			textured.pixels[offset + 3] = 255;
+		}
+	}
+
 	std::string error;
+	HighResMvp::DecodedImage texturedOutput;
 	CHECK(HighResMvp::upscaleTerrainTile(
-		flat,
-		texturedBackend,
 		textured,
+		4,
+		texturedOutput,
+		error,
+		cancellation,
+		"GRASTL"
+	) == HighResMvp::RealEsrganBackendStatus::COMPLETED);
+	CHECK(texturedOutput.width == 64);
+	CHECK(texturedOutput.height == 64);
+
+	std::array<double, 3> sourceMean{};
+	std::array<double, 3> outputMean{};
+	for(size_t offset = 0; offset < textured.pixels.size(); offset += 4)
+	{
+		for(size_t channel = 0; channel < 3; ++channel)
+			sourceMean[channel] += textured.pixels[offset + channel];
+	}
+	for(size_t offset = 0; offset < texturedOutput.pixels.size(); offset += 4)
+	{
+		for(size_t channel = 0; channel < 3; ++channel)
+			outputMean[channel] += texturedOutput.pixels[offset + channel];
+	}
+	for(size_t channel = 0; channel < 3; ++channel)
+	{
+		sourceMean[channel] /= static_cast<double>(textured.width) * textured.height;
+		outputMean[channel] /=
+			static_cast<double>(texturedOutput.width) * texturedOutput.height;
+		CHECK(std::abs(sourceMean[channel] - outputMean[channel]) < 0.51);
+	}
+
+	std::array<bool, 3> channelVariation{};
+	for(size_t offset = 0; offset < texturedOutput.pixels.size(); offset += 4)
+	{
+		for(size_t channel = 0; channel < 3; ++channel)
+		{
+			if(texturedOutput.pixels[offset + channel]
+				!= texturedOutput.pixels[channel])
+			{
+				channelVariation[channel] = true;
+			}
+		}
+	}
+	CHECK(channelVariation[0] && channelVariation[1] && channelVariation[2]);
+
+	HighResMvp::DecodedImage texturedRepeat;
+	CHECK(HighResMvp::upscaleTerrainTile(
+		textured,
+		4,
+		texturedRepeat,
+		error,
+		cancellation,
+		"GRASTL"
+	) == HighResMvp::RealEsrganBackendStatus::COMPLETED);
+	CHECK(texturedRepeat.pixels == texturedOutput.pixels);
+
+	HighResMvp::DecodedImage texturedWithoutGrain;
+	CHECK(HighResMvp::upscaleTerrainTile(
+		textured,
+		4,
+		texturedWithoutGrain,
 		error,
 		cancellation
 	) == HighResMvp::RealEsrganBackendStatus::COMPLETED);
-	CHECK(textured.width == 128);
-	CHECK(textured.height == 128);
-	const bool hasDetail = std::any_of(
-		textured.pixels.begin(),
-		textured.pixels.end(),
-		[](unsigned char value)
+	CHECK(texturedWithoutGrain.pixels != texturedOutput.pixels);
+
+	HighResMvp::DecodedImage arbitraryNameOutput;
+	CHECK(HighResMvp::upscaleTerrainTile(
+		textured,
+		4,
+		arbitraryNameOutput,
+		error,
+		cancellation,
+		"CUSTOM_SURFACE"
+	) == HighResMvp::RealEsrganBackendStatus::COMPLETED);
+	CHECK(arbitraryNameOutput.pixels != texturedWithoutGrain.pixels);
+
+	HighResMvp::DecodedImage seamOnlyOutput;
+	CHECK(HighResMvp::upscaleTerrainTile(
+		textured,
+		4,
+		seamOnlyOutput,
+		error,
+		cancellation,
+		"GRASTL",
+		false
+	) == HighResMvp::RealEsrganBackendStatus::COMPLETED);
+	CHECK(seamOnlyOutput.pixels != texturedWithoutGrain.pixels);
+	CHECK(seamOnlyOutput.pixels != texturedOutput.pixels);
+
+	HighResMvp::DecodedImage edgeConditioned;
+	CHECK(HighResMvp::upscaleTerrainTile(
+		textured,
+		4,
+		edgeConditioned,
+		error,
+		cancellation,
+		"SANDTL"
+	) == HighResMvp::RealEsrganBackendStatus::COMPLETED);
+	CHECK(edgeConditioned.pixels != texturedWithoutGrain.pixels);
+	const auto cornerDistance = [](const HighResMvp::DecodedImage & image)
+	{
+		std::array<double, 3> mean{};
+		for(size_t offset = 0; offset < image.pixels.size(); offset += 4)
 		{
-			return value != 80 && value != 160 && value != 40 && value != 255;
+			for(size_t channel = 0; channel < 3; ++channel)
+				mean[channel] += image.pixels[offset + channel];
 		}
-	);
-	CHECK(hasDetail);
+		for(double & value : mean)
+			value /= static_cast<double>(image.width) * image.height;
+		double squared = 0.0;
+		for(size_t channel = 0; channel < 3; ++channel)
+		{
+			const double difference =
+				image.pixels[channel] - mean[channel];
+			squared += difference * difference;
+		}
+		return std::sqrt(squared);
+	};
+	CHECK(cornerDistance(edgeConditioned) < cornerDistance(texturedWithoutGrain));
+
+	for(const uint32_t scale : {2U, 3U})
+	{
+		HighResMvp::DecodedImage scaledOutput;
+		CHECK(HighResMvp::upscaleTerrainTile(
+			textured,
+			scale,
+			scaledOutput,
+			error,
+			cancellation,
+			"GRASTL"
+		) == HighResMvp::RealEsrganBackendStatus::COMPLETED);
+		CHECK(scaledOutput.width == textured.width * scale);
+		CHECK(scaledOutput.height == textured.height * scale);
+	}
 
 	HighResMvp::DecodedImage transparent;
 	transparent.width = 8;
@@ -985,38 +1129,104 @@ void testTerrainTileUpscaler()
 		}
 	}
 
-	TerrainTestBackend transparentBackend({40, 120, 240});
 	HighResMvp::DecodedImage transparentOutput;
 	CHECK(HighResMvp::upscaleTerrainTile(
 		transparent,
-		transparentBackend,
+		4,
 		transparentOutput,
 		error,
 		cancellation
 	) == HighResMvp::RealEsrganBackendStatus::COMPLETED);
 	CHECK(transparentOutput.width == 32);
 	CHECK(transparentOutput.height == 32);
-	CHECK(transparentBackend.lastInput.width == 24);
-	CHECK(transparentBackend.lastInput.height == 24);
-	const bool inputHasBlack = std::any_of(
-		transparentBackend.lastInput.pixels.begin(),
-		transparentBackend.lastInput.pixels.end(),
-		[](unsigned char value)
-		{
-			return value == 0;
-		}
-	);
-	CHECK(!inputHasBlack);
 	const size_t opaqueOffset = (16 * 32 + 4) * 4;
 	CHECK(transparentOutput.pixels[opaqueOffset + 0] == 20);
 	CHECK(transparentOutput.pixels[opaqueOffset + 1] == 100);
 	CHECK(transparentOutput.pixels[opaqueOffset + 2] == 220);
 	CHECK(transparentOutput.pixels[opaqueOffset + 3] == 255);
+	const size_t edgeOffset = (16 * 32 + 15) * 4;
+	CHECK(transparentOutput.pixels[edgeOffset + 3] > 0);
+	CHECK(
+		transparentOutput.pixels[edgeOffset + 0] != 0
+		|| transparentOutput.pixels[edgeOffset + 1] != 0
+		|| transparentOutput.pixels[edgeOffset + 2] != 0
+	);
 	const size_t transparentOffset = (16 * 32 + 28) * 4;
 	CHECK(transparentOutput.pixels[transparentOffset + 0] == 0);
 	CHECK(transparentOutput.pixels[transparentOffset + 1] == 0);
 	CHECK(transparentOutput.pixels[transparentOffset + 2] == 0);
 	CHECK(transparentOutput.pixels[transparentOffset + 3] == 0);
+
+	std::vector<HighResMvp::DecodedImage> familyFrames(24);
+	for(size_t frameIndex = 0; frameIndex < familyFrames.size(); ++frameIndex)
+	{
+		HighResMvp::DecodedImage & frame = familyFrames[frameIndex];
+		frame.width = 32;
+		frame.height = 32;
+		frame.quantizationBits = 5;
+		frame.pixels.resize(32 * 32 * 4);
+		const bool decorated = frameIndex >= 19;
+		const bool extreme = frameIndex == 18;
+		const int frameShift = extreme ? 30 : static_cast<int>(frameIndex % 5) - 2;
+		for(uint32_t y = 0; y < frame.height; ++y)
+		{
+			for(uint32_t x = 0; x < frame.width; ++x)
+			{
+				const int texture = static_cast<int>((x * 29 + y * 47) & 15U) - 8;
+				int patch = 0;
+				if(decorated && x < 16 && y < 16)
+					patch = 45;
+				const size_t offset = (static_cast<size_t>(y) * frame.width + x) * 4;
+				frame.pixels[offset + 0] = static_cast<unsigned char>(
+					std::clamp(120 + frameShift + texture + patch, 0, 255)
+				);
+				frame.pixels[offset + 1] = static_cast<unsigned char>(
+					std::clamp(110 + frameShift + texture + patch, 0, 255)
+				);
+				frame.pixels[offset + 2] = static_cast<unsigned char>(
+					std::clamp(90 + frameShift + texture + patch, 0, 255)
+				);
+				frame.pixels[offset + 3] = 255;
+			}
+		}
+	}
+
+	std::vector<HighResMvp::TerrainFrameView> familyViews;
+	familyViews.reserve(familyFrames.size());
+	for(const HighResMvp::DecodedImage & frame : familyFrames)
+	{
+		familyViews.push_back(HighResMvp::TerrainFrameView{
+			frame.width,
+			frame.height,
+			&frame.pixels,
+		});
+	}
+	const HighResMvp::TerrainTileFamily family =
+		HighResMvp::analyzeTerrainTileFamily(
+			"SPRITES/SANDTL.DEF",
+			familyViews
+		);
+	CHECK(family.valid);
+	CHECK(family.normalizeFrames.size() == 18);
+
+	HighResMvp::DecodedImage normalizedFrame = familyFrames[0];
+	HighResMvp::normalizeTerrainTileFrame(family, 0, normalizedFrame);
+	std::array<double, 3> normalizedMean{};
+	for(size_t offset = 0; offset < normalizedFrame.pixels.size(); offset += 4)
+	{
+		for(size_t channel = 0; channel < 3; ++channel)
+			normalizedMean[channel] += normalizedFrame.pixels[offset + channel] / (32.0 * 32.0);
+	}
+	for(size_t channel = 0; channel < 3; ++channel)
+		CHECK(std::abs(normalizedMean[channel] - family.mean[channel]) < 1.0);
+
+	HighResMvp::DecodedImage extremeFrame = familyFrames[18];
+	HighResMvp::normalizeTerrainTileFrame(family, 18, extremeFrame);
+	CHECK(extremeFrame.pixels == familyFrames[18].pixels);
+
+	HighResMvp::DecodedImage decoratedFrame = familyFrames[19];
+	HighResMvp::normalizeTerrainTileFrame(family, 19, decoratedFrame);
+	CHECK(decoratedFrame.pixels == familyFrames[19].pixels);
 }
 
 void testBilateralDenoise()
@@ -1232,6 +1442,94 @@ void testManifestParsing(const std::filesystem::path & directory)
 	CHECK(!decoded.categories.front().files.front().source.entry);
 	CHECK(decoded.generation.scales == std::vector<int>{4});
 	CHECK(decoded.output.format == HighResMvp::OutputFormat::PNG);
+
+	const HighResMvp::GenerationJob gfpganManifest =
+		HighResMvp::parseManifest(
+			R"({
+				"manifestVersion": 1,
+				"requiredCapabilities": ["realesrgan", "gfpgan", "png"],
+				"categories": [{
+					"id": "portraits",
+					"algorithm": "gfpgan",
+					"files": [{"id": "hero", "path": "hero.png"}]
+				}],
+				"output": {"directory": "out"},
+				"generation": {
+					"scales": [4],
+					"faceRestoration": {
+						"enabled": true,
+						"device": "gpu",
+						"modelPath": "models/GFPGANv1.4.onnx"
+					}
+				}
+			})",
+			manifestPath
+		);
+	CHECK(
+		gfpganManifest.categories.front().algorithm
+		== HighResMvp::CategoryAlgorithm::GFPGAN
+	);
+	CHECK(gfpganManifest.generation.faceRestoration.enabled);
+	CHECK(
+		gfpganManifest.generation.faceRestoration.device
+		== HighResMvp::FaceRestorationDevice::GPU
+	);
+	CHECK(
+		gfpganManifest.generation.faceRestoration.modelPath
+		== "models/GFPGANv1.4.onnx"
+	);
+	const HighResMvp::GenerationJob decodedGfpgan =
+		HighResMvp::decodeGenerationJob(
+			HighResMvp::encodeGenerationJob(gfpganManifest),
+			manifestPath
+		);
+	CHECK(
+		decodedGfpgan.categories.front().algorithm
+		== HighResMvp::CategoryAlgorithm::GFPGAN
+	);
+	CHECK(decodedGfpgan.generation.faceRestoration.enabled);
+	CHECK(
+		decodedGfpgan.generation.faceRestoration.device
+		== HighResMvp::FaceRestorationDevice::GPU
+	);
+	CHECK(
+		decodedGfpgan.generation.faceRestoration.modelPath
+		== "models/GFPGANv1.4.onnx"
+	);
+
+	const HighResMvp::GenerationJob terrainManifest =
+		HighResMvp::parseManifest(
+			R"({
+				"manifestVersion": 1,
+				"requiredCapabilities": ["png"],
+				"categories": [{
+					"id": "custom-terrain",
+					"algorithm": "terrain-seam-hd",
+					"files": [{"id": "surface", "path": "surface.png"}]
+				}],
+				"output": {"directory": "out"},
+				"generation": {
+					"scales": [2],
+					"pipeline": {
+						"upscale": "none"
+					}
+				}
+			})",
+			manifestPath
+		);
+	CHECK(
+		terrainManifest.categories.front().algorithm
+		== HighResMvp::CategoryAlgorithm::TERRAIN_SEAM_HD
+	);
+	const HighResMvp::GenerationJob decodedTerrain =
+		HighResMvp::decodeGenerationJob(
+			HighResMvp::encodeGenerationJob(terrainManifest),
+			manifestPath
+		);
+	CHECK(
+		decodedTerrain.categories.front().algorithm
+		== HighResMvp::CategoryAlgorithm::TERRAIN_SEAM_HD
+	);
 
 	const HighResMvp::GenerationJob legacy = HighResMvp::parseManifest(
 		R"({
@@ -1828,6 +2126,68 @@ void testDenoiseWithoutRealEsrgan(const std::filesystem::path & directory)
 	));
 	CHECK(output.pixels[center + 0] < 128);
 	CHECK(output.pixels[center + 3] == 255);
+}
+
+void testTerrainSeamArbitraryResourceName(
+	const std::filesystem::path & directory
+)
+{
+	const std::filesystem::path testDirectory =
+		directory / "terrain-seam-arbitrary-name";
+	std::filesystem::create_directories(testDirectory);
+	std::vector<unsigned char> pixels(16 * 16 * 4);
+	for(uint32_t y = 0; y < 16; ++y)
+	{
+		for(uint32_t x = 0; x < 16; ++x)
+		{
+			const int pattern =
+				static_cast<int>((x * 37 + y * 53 + x * y * 17) & 31U) - 16;
+			const size_t offset = (static_cast<size_t>(y) * 16 + x) * 4;
+			pixels[offset + 0] =
+				static_cast<unsigned char>(std::clamp(80 + pattern, 0, 255));
+			pixels[offset + 1] =
+				static_cast<unsigned char>(std::clamp(130 + pattern * 2, 0, 255));
+			pixels[offset + 2] =
+				static_cast<unsigned char>(std::clamp(60 - pattern / 2, 0, 255));
+			pixels[offset + 3] = 255;
+		}
+	}
+	writeRgbaPng(testDirectory / "custom_surface.png", 16, 16, pixels);
+
+	HighResMvp::GenerationJob job;
+	job.baseDirectory = testDirectory;
+	job.manifestVersion = 1;
+	job.output.directory = "output";
+	job.output.resume = false;
+	job.generation.scales = {2};
+	job.generation.pipeline.upscale = HighResMvp::UpscaleMethod::NONE;
+
+	HighResMvp::ManifestCategory category;
+	category.id = "custom-terrain";
+	category.algorithm = HighResMvp::CategoryAlgorithm::TERRAIN_SEAM_HD;
+	HighResMvp::ManifestInput input;
+	input.id = "surface";
+	input.source.path = "custom_surface.png";
+	input.type = HighResMvp::ManifestInputType::IMAGE;
+	category.files.push_back(std::move(input));
+	job.categories.push_back(std::move(category));
+
+	TestGenerationEvents events;
+	HighResPipeline::CancellationToken cancellation;
+	HighResMvp::LocalGenerationService service;
+	const HighResMvp::GenerationRunSummary result =
+		service.run(job, {}, events, cancellation);
+	CHECK(result.exitCode == 0);
+
+	HighResMvp::DecodedImage output;
+	std::string error;
+	CHECK(HighResMvp::decodeImage(
+		testDirectory / "output/content/DATA2X/GENERIC/custom_surface.PNG",
+		output,
+		error
+	));
+	CHECK(output.width == 32);
+	CHECK(output.height == 32);
 }
 
 void testTypedGenerationService(const std::filesystem::path & directory)
@@ -3627,6 +3987,7 @@ int main(int argc, char ** argv)
 		testImageMemoryCache();
 		testRealEsrganMemoryCacheReuse();
 		testTerrainTileUpscaler();
+		testTerrainSeamArbitraryResourceName(directory);
 		testBilateralDenoise();
 		testDefDecode(directory);
 		testLodEntry(directory);

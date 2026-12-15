@@ -40,11 +40,18 @@ QString findFaceRestorationModelPath(const QString & backendPath)
 	if(!environmentPath.isEmpty() && QFileInfo(environmentPath).isFile())
 		return QFileInfo(environmentPath).absoluteFilePath();
 
-	const QDir executableDirectory(QFileInfo(backendPath).absolutePath());
+	const QFileInfo backendInfo(backendPath);
+	const QString backendDirectory = backendInfo.isDir()
+		? backendInfo.absoluteFilePath()
+		: backendInfo.absolutePath();
+	const QString backendParent = QFileInfo(backendDirectory).absolutePath();
 	const QString applicationDirectory = QCoreApplication::applicationDirPath();
 	const QStringList roots = {
-		QDir(executableDirectory.filePath("../gfpgan/models")).absolutePath(),
-		QDir(executableDirectory.filePath("../gfpgan")).absolutePath(),
+		QDir(backendDirectory).absolutePath(),
+		QDir(backendParent).filePath("gfpgan/models"),
+		QDir(backendParent).filePath("gfpgan"),
+		QDir(backendParent).filePath("../gfpgan/models"),
+		QDir(backendParent).filePath("../gfpgan"),
 		QDir(applicationDirectory).filePath("highres/gfpgan/models"),
 		QDir(applicationDirectory).filePath("highres/gfpgan")
 	};

@@ -123,14 +123,20 @@ The batch generator supports:
 - Deterministic zlib DEFLATE ZIP output with stored entries when compression
   would increase the entry size.
 - Persistent in-process Real-ESRGAN inference.
+- Optional GFPGAN face restoration after Real-ESRGAN for selected categories.
 - Alpha-aware bilateral denoise for non-Real-ESRGAN processing paths.
 
 The batch command accepts `--force` to regenerate completed outputs and the same
 `--model`, `--model-dir`, and `--gpu` overrides as the single-image command.
 
-The current core scope supports Real-ESRGAN upscaling and denoise. xBRZ is not
-offered because VCMI already applies it as a built-in fallback. GFPGAN and
-other reconstruction backends are intentionally not exposed.
+The current core scope supports Real-ESRGAN upscaling, optional GFPGAN face
+restoration, denoise, and terrain tile generation. Terrain tiles are upscaled
+with xBRZ; plain grass, dirt, and swamp frames add deterministic
+target-resolution fine grain while decorations and transparent frames retain
+plain xBRZ. Plain frames also blend their outer source-pixel ring toward the
+frame mean to reduce seams between adjacent terrain variants. GFPGAN runs on
+detected faces after Real-ESRGAN, while images without faces pass through
+unchanged.
 Categories select files and configure one algorithm for the group. Specialized
 resource handling is selected explicitly through mapping algorithms rather
 than being hidden in a category.

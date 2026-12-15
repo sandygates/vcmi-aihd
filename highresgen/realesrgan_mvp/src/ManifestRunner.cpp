@@ -26,6 +26,10 @@
 
 #include "highresgen/pipeline/PipelineRegistry.h"
 
+#if defined(HIGHRES_REALESRGAN_HAS_GFPGAN)
+#include "generation/inference/GFPGANFaceRestorer.h"
+#endif
+
 #include <windows.h>
 
 #include <algorithm>
@@ -485,6 +489,38 @@ std::string normalizedOutputPath(const std::filesystem::path & path)
 	return lowerAscii(pathToUtf8(path.lexically_normal()));
 }
 
+HighResMvp::ZipArchiveEntries::const_iterator findArchiveEntry(
+	const HighResMvp::ZipArchiveEntries & archive,
+	const std::filesystem::path & stageDirectory,
+	const std::filesystem::path & path
+)
+{
+	if(archive.empty() || stageDirectory.empty())
+		return archive.end();
+
+	std::error_code error;
+	const std::filesystem::path relative =
+		std::filesystem::relative(path, stageDirectory, error)
+			.lexically_normal();
+	if(error || relative.empty() || relative.native().starts_with(L".."))
+		return archive.end();
+
+	const std::string relativePath = pathToUtf8(relative);
+	const auto exact = archive.find(relativePath);
+	if(exact != archive.end())
+		return exact;
+
+	const std::string normalized = lowerAscii(relativePath);
+	return std::find_if(
+		archive.begin(),
+		archive.end(),
+		[&normalized](const auto & item)
+		{
+			return lowerAscii(item.first) == normalized;
+		}
+	);
+}
+
 std::filesystem::path animationScaleRoot(int scale)
 {
 	return std::filesystem::path(
@@ -561,14 +597,7 @@ const std::vector<unsigned char> * archiveEntryAt(
 	if(archive.empty() || stageDirectory.empty())
 		return nullptr;
 
-	std::error_code error;
-	const std::filesystem::path relative =
-		std::filesystem::relative(path, stageDirectory, error)
-			.lexically_normal();
-	if(error || relative.empty() || relative.native().starts_with(L".."))
-		return nullptr;
-
-	const auto entry = archive.find(pathToUtf8(relative));
+	const auto entry = findArchiveEntry(archive, stageDirectory, path);
 	if(entry == archive.end())
 		return nullptr;
 	return &entry->second;
@@ -1446,14 +1475,28 @@ bool usesRealEsrgan(const HighResMvp::Manifest & manifest)
 	}
 	for(const HighResMvp::ManifestCategory & category : manifest.categories)
 	{
-		if(category.algorithm == CategoryAlgorithm::REALESRGAN)
-			return true;
-		if((category.algorithm == CategoryAlgorithm::INHERIT
+		const bool realEsrganUpscale =
+			category.algorithm == CategoryAlgorithm::REALESRGAN
+			|| category.algorithm == CategoryAlgorithm::GFPGAN
+			|| ((category.algorithm == CategoryAlgorithm::INHERIT
 				|| category.algorithm == CategoryAlgorithm::SKIP)
-			&& manifest.generation.pipeline.upscale == UpscaleMethod::REALESRGAN)
-		{
+				&& manifest.generation.pipeline.upscale
+					== UpscaleMethod::REALESRGAN);
+		if(realEsrganUpscale)
 			return true;
-		}
+	}
+	return false;
+}
+
+bool usesFaceRestoration(const HighResMvp::Manifest & manifest)
+{
+	for(const HighResMvp::ManifestCategory & category : manifest.categories)
+	{
+		if(category.algorithm == CategoryAlgorithm::GFPGAN)
+			return true;
+		if(manifest.generation.faceRestoration.enabled
+			&& category.algorithm != CategoryAlgorithm::SKIP)
+			return true;
 	}
 	return false;
 }
@@ -1463,20 +1506,30 @@ PipelinePlan makePipelinePlan(
 	CategoryAlgorithm categoryAlgorithm
 )
 {
+	const bool terrainSeam =
+		categoryAlgorithm == CategoryAlgorithm::TERRAIN_SEAM_HD;
 	UpscaleMethod upscale = manifest.generation.pipeline.upscale;
-	if(categoryAlgorithm == CategoryAlgorithm::REALESRGAN)
+	if(categoryAlgorithm == CategoryAlgorithm::REALESRGAN
+		|| categoryAlgorithm == CategoryAlgorithm::GFPGAN
+		|| terrainSeam)
 		upscale = UpscaleMethod::REALESRGAN;
-	const bool realEsrganUpscale = upscale == UpscaleMethod::REALESRGAN;
+	const bool upscaleStage = upscale == UpscaleMethod::REALESRGAN;
+	const bool faceRestoration =
+		categoryAlgorithm == CategoryAlgorithm::GFPGAN
+		|| (manifest.generation.faceRestoration.enabled
+			&& categoryAlgorithm != CategoryAlgorithm::SKIP);
 
 	return PipelinePlan{
 		.name = "realesrgan-manifest",
 		.decode = "decode.input",
 		.prepare = "prepare.identity",
-		.upscale = realEsrganUpscale
+		.upscale = upscaleStage
 			? "upscale.realesrgan"
 			: "upscale.identity",
-		.reconstruct = "reconstruct.identity",
-		.postprocess = realEsrganUpscale
+		.reconstruct = faceRestoration
+			? "reconstruct.gfpgan"
+			: "reconstruct.identity",
+		.postprocess = upscaleStage || faceRestoration
 			? "postprocess.identity"
 			: "postprocess.denoise",
 		.downscale = "downscale.area",
@@ -1493,6 +1546,8 @@ void validateRuntimeSupport(
 	static const std::set<CategoryAlgorithm> supportedAlgorithms{
 		CategoryAlgorithm::INHERIT,
 		CategoryAlgorithm::REALESRGAN,
+		CategoryAlgorithm::GFPGAN,
+		CategoryAlgorithm::TERRAIN_SEAM_HD,
 		CategoryAlgorithm::SKIP,
 	};
 	for(const HighResMvp::ManifestCategory & category : manifest.categories)
@@ -1586,6 +1641,13 @@ GenerationRunSummary runGenerationJob(
 		: std::make_shared<ImageMemoryCache>();
 
 	const bool needsRealEsrgan = usesRealEsrgan(manifest);
+	const bool needsFaceRestoration = usesFaceRestoration(manifest);
+#if !defined(HIGHRES_REALESRGAN_HAS_GFPGAN)
+	if(needsFaceRestoration)
+		throw std::invalid_argument(
+			"GFPGAN face enhancement is not available in this build."
+		);
+#endif
 
 	std::filesystem::path modelDirectory;
 	std::wstring model;
@@ -1642,6 +1704,84 @@ GenerationRunSummary runGenerationJob(
 				+ currentConfig->realEsrganBackend->name(),
 		});
 	}
+#if defined(HIGHRES_REALESRGAN_HAS_GFPGAN)
+	if(needsFaceRestoration)
+	{
+		std::filesystem::path faceModelPath;
+		if(!manifest.generation.faceRestoration.modelPath.empty())
+		{
+			faceModelPath = resolveManifestPath(
+				manifest,
+				manifest.generation.faceRestoration.modelPath
+			);
+			if(std::filesystem::is_directory(faceModelPath))
+			{
+				const QString found = GFPGANFaceRestorer::findModelPath(
+					QString::fromStdWString(faceModelPath.wstring())
+				);
+				faceModelPath = found.isEmpty()
+					? std::filesystem::path{}
+					: std::filesystem::path(found.toStdWString());
+			}
+		}
+		else
+		{
+			const std::filesystem::path discoveryDirectory =
+				modelDirectory.empty()
+					? executableDirectory()
+					: modelDirectory;
+			const QString found = GFPGANFaceRestorer::findModelPath(
+				QString::fromStdWString(discoveryDirectory.wstring())
+			);
+			faceModelPath = found.isEmpty()
+				? std::filesystem::path{}
+				: std::filesystem::path(found.toStdWString());
+		}
+		if(faceModelPath.empty()
+			|| !std::filesystem::is_regular_file(faceModelPath))
+		{
+			throw std::invalid_argument(
+				"GFPGAN face restoration model is missing."
+			);
+		}
+
+		GFPGANFaceRestorer::EDevice device =
+			GFPGANFaceRestorer::EDevice::AUTO;
+		switch(manifest.generation.faceRestoration.device)
+		{
+		case FaceRestorationDevice::CPU:
+			device = GFPGANFaceRestorer::EDevice::CPU;
+			break;
+		case FaceRestorationDevice::GPU:
+			device = GFPGANFaceRestorer::EDevice::GPU;
+			break;
+		case FaceRestorationDevice::AUTO:
+			break;
+		}
+
+		auto restorer = std::make_shared<GFPGANFaceRestorer>();
+		QString loadError;
+		const QString faceModelPathQString =
+			QString::fromStdWString(faceModelPath.wstring());
+		if(!restorer->load(faceModelPathQString, device, loadError))
+		{
+			throw std::invalid_argument(
+				"Failed to load GFPGAN face restoration model: "
+					+ loadError.toStdString()
+			);
+		}
+		currentConfig->faceRestorer = restorer;
+		events.report(GenerationEvent{
+			GenerationEventKind::LOG,
+			{},
+			{},
+			"GFPGAN face restoration: "
+				+ GFPGANFaceRestorer::modelDisplayName(faceModelPathQString)
+					.toStdString()
+				+ " (" + restorer->executionProvider().toStdString() + ")",
+		});
+	}
+#endif
 
 	PipelineRegistry registry;
 	registry.registerDecode(
@@ -1678,6 +1818,19 @@ GenerationRunSummary runGenerationJob(
 		"reconstruct.identity",
 		[]() { return std::make_shared<IdentityTransformStage>("Reconstruct"); }
 	);
+#if defined(HIGHRES_REALESRGAN_HAS_GFPGAN)
+	if(needsFaceRestoration)
+	{
+		registry.registerTransform(
+			PipelineSlot::Reconstruct,
+			"reconstruct.gfpgan",
+			[currentConfig]()
+			{
+				return std::make_shared<GfpganStage>(*currentConfig);
+			}
+		);
+	}
+#endif
 	registry.registerTransform(
 		PipelineSlot::Postprocess,
 		"postprocess.identity",
@@ -1910,7 +2063,9 @@ GenerationRunSummary runGenerationJob(
 		const std::string & originEntry,
 		const std::string & resourceType,
 		const PipelinePlan & plan,
-		bool terrainTile
+		bool terrainTile,
+		bool terrainPlainFrame,
+		const std::string & terrainStem
 	)
 	{
 		const auto assetStarted = std::chrono::steady_clock::now();
@@ -1927,6 +2082,8 @@ GenerationRunSummary runGenerationJob(
 			currentConfig->scale = scale;
 			currentConfig->quantizationBits = bits;
 			currentConfig->terrainTile = terrainTile;
+			currentConfig->terrainPlainFrame = terrainPlainFrame;
+			currentConfig->terrainTileStem = terrainStem;
 			built = registry.build(plan);
 		}
 		if(!built)
@@ -2403,6 +2560,13 @@ GenerationRunSummary runGenerationJob(
 			? CategoryAlgorithm::INHERIT
 			: algorithmCategory->algorithm;
 		const PipelinePlan mappingPlan = makePipelinePlan(manifest, algorithm);
+		const bool mappingTerrainTile =
+			algorithm == CategoryAlgorithm::TERRAIN_SEAM_HD;
+		const std::filesystem::path mappingTargetPath =
+			HighResMvp::pathFromUtf8(mapping.target.resourceId);
+		const std::string mappingTerrainStem = mappingTerrainTile
+			? mappingTargetPath.filename().stem().string()
+			: std::string{};
 		const std::vector<int> scales =
 			mapping.scales.empty() ? manifest.generation.scales : mapping.scales;
 		const bool animationTarget = mappingTargetIsAnimation(mapping, firstSource);
@@ -2879,9 +3043,9 @@ GenerationRunSummary runGenerationJob(
 							? "image"
 							: mapping.target.kind,
 						mappingPlan,
-						isTerrainTileResource(
-							HighResMvp::pathFromUtf8(mapping.target.resourceId)
-						)
+						mappingTerrainTile,
+						false,
+						mappingTerrainStem
 					);
 					outputChanged = mapped;
 				}
@@ -3028,7 +3192,11 @@ GenerationRunSummary runGenerationJob(
 					continue;
 				}
 				auto sourceImage = std::make_shared<DecodedImage>(sourceInfo);
-				const bool terrainTile = isTerrainTileResource(asset.resourcePath);
+				const bool terrainTile =
+					category.algorithm == CategoryAlgorithm::TERRAIN_SEAM_HD;
+				const std::string terrainStem = terrainTile
+					? asset.resourcePath.filename().stem().string()
+					: std::string{};
 				for(const int scale : scales)
 				{
 					if(cancellation.isCancelled())
@@ -3134,7 +3302,8 @@ GenerationRunSummary runGenerationJob(
 							originPath,
 							originEntry,
 							plan = categoryPlan,
-							terrainTile
+							terrainTile,
+							terrainStem
 						]()
 						{
 							return runAsset(
@@ -3150,7 +3319,9 @@ GenerationRunSummary runGenerationJob(
 								originEntry,
 								"image",
 								plan,
-								terrainTile
+								terrainTile,
+								terrainTile,
+								terrainStem
 							);
 						},
 						[
@@ -3205,7 +3376,32 @@ GenerationRunSummary runGenerationJob(
 					continue;
 				}
 
-				const bool terrainTile = isTerrainTileResource(asset.resourcePath);
+				const bool terrainTile =
+					category.algorithm == CategoryAlgorithm::TERRAIN_SEAM_HD;
+				const std::string terrainStem = terrainTile
+					? asset.resourcePath.filename().stem().string()
+					: std::string{};
+				TerrainTileFamily terrainFamily;
+				if(terrainTile
+					&& animation.groups.size() == 1
+					&& animation.groups.begin()->first == 0)
+				{
+					std::vector<TerrainFrameView> views;
+					const auto & frames = animation.groups.begin()->second;
+					views.reserve(frames.size());
+					for(const DefFrame & frame : frames)
+					{
+						views.push_back(TerrainFrameView{
+							frame.width,
+							frame.height,
+							&frame.pixels,
+						});
+					}
+					terrainFamily = analyzeTerrainTileFamily(
+						asset.resourcePath,
+						views
+					);
+				}
 				for(const int scale : scales)
 				{
 					if(cancellation.isCancelled())
@@ -3246,12 +3442,28 @@ GenerationRunSummary runGenerationJob(
 						for(size_t frameIndex = 0; frameIndex < frames.size(); ++frameIndex)
 						{
 							const DefFrame & frame = frames[frameIndex];
+							const bool terrainPlainFrame = terrainTile
+								&& terrainFamily.valid
+								&& groupIndex == 0
+								&& std::find(
+									terrainFamily.normalizeFrames.begin(),
+									terrainFamily.normalizeFrames.end(),
+									static_cast<uint32_t>(frameIndex)
+								) != terrainFamily.normalizeFrames.end();
 							auto frameImage = std::make_shared<DecodedImage>();
 							frameImage->width = frame.width;
 							frameImage->height = frame.height;
 							frameImage->quantizationBits =
 								quantizationBits(manifest, 5);
 							frameImage->pixels = frame.pixels;
+							if(terrainFamily.valid && groupIndex == 0)
+							{
+								normalizeTerrainTileFrame(
+									terrainFamily,
+									static_cast<uint32_t>(frameIndex),
+									*frameImage
+								);
+							}
 
 							std::filesystem::path frameOutput =
 								frameRoot / animationFrameName(groupIndex, frameIndex);
@@ -3315,7 +3527,9 @@ GenerationRunSummary runGenerationJob(
 										originPath,
 										originEntry,
 										plan = categoryPlan,
-										terrainTile
+										terrainTile,
+										terrainPlainFrame,
+										terrainStem
 									]()
 									{
 										return runAsset(
@@ -3331,7 +3545,9 @@ GenerationRunSummary runGenerationJob(
 											originEntry,
 											"animation_frame",
 											plan,
-											terrainTile
+											terrainTile,
+											terrainPlainFrame,
+											terrainStem
 										);
 									},
 									[
@@ -3534,8 +3750,10 @@ GenerationRunSummary runGenerationJob(
 					}
 					else
 					{
-						const auto archived = outputContext->second.archiveEntries.find(
-							pathToUtf8(relative)
+						const auto archived = findArchiveEntry(
+							outputContext->second.archiveEntries,
+							stageDirectory,
+							expectedPath
 						);
 						if(archived == outputContext->second.archiveEntries.end())
 						{
@@ -3545,7 +3763,16 @@ GenerationRunSummary runGenerationJob(
 						bytes = archived->second;
 					}
 					sourceBytes += static_cast<int64_t>(bytes.size());
-					merged[pathToUtf8(relative)] = std::move(bytes);
+					const std::string outputKey = pathToUtf8(relative);
+					const std::string normalizedKey = lowerAscii(outputKey);
+					for(auto it = merged.begin(); it != merged.end();)
+					{
+						if(lowerAscii(it->first) == normalizedKey)
+							it = merged.erase(it);
+						else
+							++it;
+					}
+					merged[outputKey] = std::move(bytes);
 				}
 				if(cancellation.isCancelled())
 				{

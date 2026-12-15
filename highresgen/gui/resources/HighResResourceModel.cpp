@@ -123,4 +123,5 @@ void HighResResourceModel::clearGeneratedState()
 {
 	generatedScaleMasks.clear();
 	generatedResourceKeys.clear();
+	generatedScaleCacheComplete = false;
 }

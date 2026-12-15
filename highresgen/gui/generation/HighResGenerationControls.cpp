@@ -517,6 +517,8 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 	const QString currentSourceId = guiSourceId(selectedSourceModId());
 	if(action == QStringLiteral("bootstrap"))
 	{
+		if(!resourceModel->generatedScaleCacheComplete)
+			primeGenerationStatusCache();
 		QHash<QString, ResourcePath> resources;
 		const QJsonArray groups = guiResourceTreeGroups(resources);
 		QHash<QString, QSet<QString>> mappingNamesByResource;
@@ -632,7 +634,7 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 			schemes.append(QJsonObject{
 				{"id", status.scheme.id},
 				{"algorithm", algorithmTreeKey(status.scheme.algorithm)},
-				{"name", status.scheme.name},
+				{"name", HighResGeneration::algorithmDisplayName(status.scheme.algorithm)},
 				{"summary", status.scheme.summary},
 				{"tags", status.scheme.tags},
 				{"installed", ready},

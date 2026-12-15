@@ -12,6 +12,7 @@
 
 #include "../common/HighResDialogHelpers.h"
 #include "../dialog/HighResModDialog.h"
+#include "../schemes/HighResSchemeManager.h"
 #include "../widgets/HighResWidgets.h"
 
 #include "../../../lib/VCMIDirs.h"
@@ -310,7 +311,7 @@ bool HighResModDialog::loadResourceTree()
 		}
 	};
 
-	const auto loadAlgorithm = [](
+	const auto loadAlgorithm = [this](
 		const QJsonObject & object,
 		HighResModGenerator::EAlgorithm & algorithm,
 		bool & skipGeneration
@@ -324,6 +325,16 @@ bool HighResModDialog::loadResourceTree()
 		skipGeneration = object.value("skipGeneration").toBool(false)
 			|| algorithmKey.compare(QStringLiteral("xsrz"), Qt::CaseInsensitive) == 0
 			|| algorithmKey.compare(QStringLiteral("xbrz"), Qt::CaseInsensitive) == 0;
+		if(!skipGeneration
+			&& algorithm != HighResModGenerator::EAlgorithm::REALESRGAN
+			&& schemeManager->schemeForAlgorithm(algorithm) == nullptr)
+		{
+			logGlobal->warn(
+				"HD resource tree: replacing removed model scheme '%s' with Real-ESRGAN x4plus",
+				algorithmKey.toStdString()
+			);
+			algorithm = HighResModGenerator::EAlgorithm::REALESRGAN;
+		}
 	};
 
 	const auto childDirectories = [](const QJsonObject & object)
@@ -899,8 +910,12 @@ void HighResModDialog::refreshGenerationExcludedResources()
 			scanNode(folder, group.skipGeneration);
 	}
 
+	const bool algorithmsChanged =
+		resourceModel->resourceAlgorithms != algorithms;
 	resourceModel->generationExcludedResourceKeys = std::move(excluded);
 	resourceModel->resourceAlgorithms = std::move(algorithms);
+	if(algorithmsChanged)
+		resourceModel->clearGeneratedState();
 	for(const QString & key : resourceModel->generationExcludedResourceKeys)
 		resourceModel->selectedResourceKeys.remove(key);
 }

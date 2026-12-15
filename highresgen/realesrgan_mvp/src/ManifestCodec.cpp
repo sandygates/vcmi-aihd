@@ -55,6 +55,10 @@ std::string categoryAlgorithmName(HighResMvp::CategoryAlgorithm value)
 		return "realesrgan";
 	case HighResMvp::CategoryAlgorithm::REALESRGAN:
 		return "realesrgan";
+	case HighResMvp::CategoryAlgorithm::GFPGAN:
+		return "gfpgan";
+	case HighResMvp::CategoryAlgorithm::TERRAIN_SEAM_HD:
+		return "terrain-seam-hd";
 	case HighResMvp::CategoryAlgorithm::SKIP:
 		return "skip";
 	}
@@ -91,6 +95,22 @@ std::string downscaleName(HighResMvp::DownscaleMethod value)
 		return "area";
 	}
 	throw std::logic_error("Invalid downscale method.");
+}
+
+std::string faceRestorationDeviceName(
+	HighResMvp::FaceRestorationDevice value
+)
+{
+	switch(value)
+	{
+	case HighResMvp::FaceRestorationDevice::AUTO:
+		return "auto";
+	case HighResMvp::FaceRestorationDevice::CPU:
+		return "cpu";
+	case HighResMvp::FaceRestorationDevice::GPU:
+		return "gpu";
+	}
+	throw std::logic_error("Invalid face restoration device.");
 }
 
 std::string quantizationName(HighResMvp::QuantizationMode value)
@@ -534,6 +554,27 @@ std::string encodeGenerationJob(const GenerationJob & job)
 	realesrgan.obj()["model"] = stringValue(job.generation.realesrgan.model);
 	realesrgan.obj()["gpuDevice"] = integerValue(job.generation.realesrgan.gpuDevice);
 	generation.obj()["realesrgan"] = std::move(realesrgan);
+	if(job.generation.faceRestoration.enabled
+		|| job.generation.faceRestoration.device
+			!= HighResMvp::FaceRestorationDevice::AUTO
+		|| !job.generation.faceRestoration.modelPath.empty())
+	{
+		Value faceRestoration;
+		faceRestoration.set_object();
+		faceRestoration.obj()["enabled"] = booleanValue(
+			job.generation.faceRestoration.enabled
+		);
+		faceRestoration.obj()["device"] = stringValue(
+			faceRestorationDeviceName(job.generation.faceRestoration.device)
+		);
+		if(!job.generation.faceRestoration.modelPath.empty())
+		{
+			faceRestoration.obj()["modelPath"] = stringValue(
+				job.generation.faceRestoration.modelPath
+			);
+		}
+		generation.obj()["faceRestoration"] = std::move(faceRestoration);
+	}
 	Value quantization;
 	quantization.set_object();
 	quantization.obj()["mode"] = stringValue(

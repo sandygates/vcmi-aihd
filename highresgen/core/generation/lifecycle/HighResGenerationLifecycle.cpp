@@ -357,8 +357,6 @@ void HighResModGenerator::start(const Options & options)
 	{
 		for(const ResourcePath & resource : options.selectedResources)
 		{
-			if(isTerrainResource(resource))
-				continue;
 			if(resource.getType() == EResType::IMAGE && !scaledResourcePath(resource, supportedScales.front()).isEmpty())
 				resources.push_back(resource);
 			else if(resource.getType() == EResType::ANIMATION && options.algorithm == EAlgorithm::REALESRGAN)
@@ -370,8 +368,7 @@ void HighResModGenerator::start(const Options & options)
 		const auto foundResources = builtinResources->getFilteredFiles(
 			[](const ResourcePath & resource)
 			{
-				return !isTerrainResource(resource)
-					&& resource.getType() == EResType::IMAGE;
+				return resource.getType() == EResType::IMAGE;
 			}
 		);
 		resources.reserve(static_cast<int>(foundResources.size()));
@@ -387,8 +384,7 @@ void HighResModGenerator::start(const Options & options)
 			const auto foundAnimations = builtinResources->getFilteredFiles(
 				[](const ResourcePath & resource)
 				{
-					return !isTerrainResource(resource)
-						&& resource.getType() == EResType::ANIMATION;
+					return resource.getType() == EResType::ANIMATION;
 				}
 			);
 			animations.reserve(static_cast<int>(foundAnimations.size()));
@@ -460,8 +456,6 @@ void HighResModGenerator::start(const Options & options)
 			const auto foundCatalogResources = builtinResources->getFilteredFiles(
 				[](const ResourcePath & resource)
 				{
-					if(isTerrainResource(resource))
-						return false;
 					if(resource.getType() == EResType::IMAGE)
 						return !scaledResourcePath(resource, supportedScales.front()).isEmpty();
 					return resource.getType() == EResType::ANIMATION;

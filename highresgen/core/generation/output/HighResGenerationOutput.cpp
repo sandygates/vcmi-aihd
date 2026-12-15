@@ -454,7 +454,6 @@ bool HighResModGenerator::writeAnimationLayouts(int scale)
 
 bool HighResModGenerator::writeModJson() const
 {
-	const bool realEsrgan = currentOptions.algorithm == EAlgorithm::REALESRGAN;
 	const QJsonValue faceRestoration = faceRestorationManifestFinalized ? QJsonValue(currentOptions.faceRestoration) : QJsonValue(QJsonValue::Null);
 	const QJsonObject metadata{
 		{"generationVersion",   generationFormatVersion},
@@ -470,11 +469,9 @@ bool HighResModGenerator::writeModJson() const
 
 	const QJsonObject mod{
 		{"modType",               "Graphical"																							   },
-		{"name",                  realEsrgan ? QString("ai-hd") : QString("HD Graphics (DiffBIR)")                                     },
-		{"description",
-		 realEsrgan ? QString("Selected static images and DEF animations upscaled with Real-ESRGAN, denoised, and written for %1 resolution scaling.")
-						  .arg(scaleListLabel(selectedScales))
-					: QString("Selected static images upscaled with DiffBIR for %1 resolution scaling.").arg(scaleListLabel(selectedScales))},
+		{"name",                  QString("ai-hd")                                                                                      },
+		{"description",           QString("Selected images and animations upscaled and written for %1 resolution scaling.")
+									  .arg(scaleListLabel(selectedScales))                                                             },
 		{"author",                "VCMI"																									},
 		{"version",               "1.0"																									 },
 		{"contact",               "https://vcmi.eu"																						 }

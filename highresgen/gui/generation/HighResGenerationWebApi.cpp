@@ -191,16 +191,24 @@ std::vector<ResourcePath> HighResModDialog::guiResourcesByIds(
 ) const
 {
 	std::vector<ResourcePath> resources;
+	QHash<QString, ResourcePath> lookup;
+	for(const auto & [category, categoryResources] : resourceModel->resourceCatalog)
+	{
+		Q_UNUSED(category);
+		for(const ResourcePath & resource : categoryResources)
+			lookup.insert(resourceWebId(resource), resource);
+	}
 	QSet<QString> seen;
 	for(const QJsonValue & value : ids)
 	{
 		const QString id = value.toString();
 		if(id.isEmpty() || seen.contains(id))
 			continue;
-		if(const auto resource = guiResourceById(id))
+		const auto resource = lookup.constFind(id);
+		if(resource != lookup.constEnd())
 		{
 			seen.insert(id);
-			resources.push_back(*resource);
+			resources.push_back(resource.value());
 		}
 	}
 	return resources;
@@ -951,12 +959,20 @@ QJsonObject HighResModDialog::guiTreeRequest(
 		{
 			selectedAlgorithm = HighResGeneration::algorithmFromKey(algorithm);
 			if(!selectedAlgorithm
-				|| !HighResGeneration::isAiUpscalerAlgorithm(*selectedAlgorithm))
+				|| !HighResGeneration::isGeneratorCoreAlgorithm(*selectedAlgorithm))
 			{
 				status = 400;
 				return {
 					{"ok", false},
 					{"error", tr("The selected HD scheme is unknown.")},
+				};
+			}
+			if(schemeManager->schemeForAlgorithm(*selectedAlgorithm) == nullptr)
+			{
+				status = 400;
+				return {
+					{"ok", false},
+					{"error", tr("The selected HD scheme is no longer available.")},
 				};
 			}
 			if(!schemeManager->isReady(*selectedAlgorithm))

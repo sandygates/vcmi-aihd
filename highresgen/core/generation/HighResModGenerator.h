@@ -91,6 +91,7 @@ public:
 	static QString modId(EAlgorithm algorithm);
 	static QString generatedModPath(EAlgorithm algorithm);
 	static bool isGeneratedModCurrent(EAlgorithm algorithm);
+	static void invalidateGeneratedCache(const QString & outputModPath);
 	static QString faceRestorationDeviceName(EFaceRestorationDevice device);
 	static EResourceCategory categoryForResource(const ResourcePath & resource);
 	static EResourceCategory semanticCategoryForResource(const ResourcePath & resource);

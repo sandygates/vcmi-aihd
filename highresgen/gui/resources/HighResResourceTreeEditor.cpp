@@ -89,10 +89,12 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 				const bool ready =
 					status.state == HighResSchemeManager::EState::BUILT_IN
 					|| status.state == HighResSchemeManager::EState::READY;
+				const QString algorithmName =
+					algorithmDisplayName(status.scheme.algorithm);
 				QAction * algorithmAction = menu.addAction(
 					ready
-						? status.scheme.name
-						: tr("%1 (not installed)").arg(status.scheme.name)
+						? algorithmName
+						: tr("%1 (not installed)").arg(algorithmName)
 				);
 				algorithmAction->setCheckable(true);
 				algorithmAction->setEnabled(ready);
@@ -304,6 +306,8 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 				setAlgorithm(node);
 		}
 		refreshGenerationExcludedResources();
+		refreshGenerationStatus();
+		scheduleEstimate();
 		updateTreeSelectionStates();
 		saveResourceTree();
 		setStatusText(tr("Selected %1 for this category.").arg(algorithmDisplayName(algorithm)));

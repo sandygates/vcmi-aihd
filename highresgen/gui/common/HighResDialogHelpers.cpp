@@ -146,8 +146,14 @@ QColor algorithmColor(HDAlgorithm algorithm)
 	{
 	case HDAlgorithm::XBRZ:
 		return QColor(190, 145, 0);
+	case HDAlgorithm::TERRAIN_SEAM_HD:
+		return QColor(0, 128, 128);
 	case HDAlgorithm::REALESRGAN:
 		return QColor(Qt::black);
+	case HDAlgorithm::SEEDVR2_3B:
+		return QColor(143, 70, 132);
+	case HDAlgorithm::GFPGAN:
+		return QColor(194, 94, 40);
 	case HDAlgorithm::REALESRGAN_ANIME:
 		return QColor(122, 62, 157);
 	case HDAlgorithm::REALESRGAN_ANIMEVIDEO:

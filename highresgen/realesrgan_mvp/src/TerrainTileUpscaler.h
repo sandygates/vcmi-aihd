@@ -12,18 +12,49 @@
 #include "ImageCodec.h"
 #include "RealEsrganBackend.h"
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace HighResMvp
 {
-bool isTerrainTileResource(const std::filesystem::path & resourcePath);
+struct TerrainFrameView
+{
+	uint32_t width = 0;
+	uint32_t height = 0;
+	const std::vector<unsigned char> * pixels = nullptr;
+};
+
+struct TerrainTileFamily
+{
+	bool valid = false;
+	std::array<double, 3> mean{};
+	double lumaStd = 0.0;
+	std::vector<uint32_t> normalizeFrames;
+};
+
+TerrainTileFamily analyzeTerrainTileFamily(
+	const std::filesystem::path & resourcePath,
+	const std::vector<TerrainFrameView> & frames
+);
+
+void normalizeTerrainTileFrame(
+	const TerrainTileFamily & family,
+	uint32_t frameIndex,
+	DecodedImage & image
+);
 
 RealEsrganBackendStatus upscaleTerrainTile(
 	const DecodedImage & source,
-	IRealEsrganBackend & backend,
+	uint32_t targetScale,
 	DecodedImage & output,
 	std::string & error,
-	HighResPipeline::CancellationToken & cancellation
+	HighResPipeline::CancellationToken & cancellation,
+	std::string_view resourceStem = {},
+	bool applyFineGrain = true
 );
 }

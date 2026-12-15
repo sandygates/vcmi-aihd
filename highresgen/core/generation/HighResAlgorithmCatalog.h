@@ -34,4 +34,5 @@ QString algorithmDisplayName(EAlgorithm algorithm);
 QString algorithmModelName(EAlgorithm algorithm);
 QString algorithmModId(EAlgorithm algorithm);
 bool isAiUpscalerAlgorithm(EAlgorithm algorithm);
+bool isGeneratorCoreAlgorithm(EAlgorithm algorithm);
 }

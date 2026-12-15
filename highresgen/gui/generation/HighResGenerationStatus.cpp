@@ -59,6 +59,7 @@ void HighResModDialog::primeGenerationStatusCache()
 			HighResModGenerator::ResourceGenerationStatusQuery query;
 			query.resource = resource;
 			query.outputModPath = generatedModPathForSelection(algorithm);
+			query.algorithm = algorithm;
 			const auto sources = resourceModel->resourceSources.find(resource);
 			if(sources != resourceModel->resourceSources.end())
 				query.sourceLocations = sources->second;
@@ -82,6 +83,7 @@ void HighResModDialog::primeGenerationStatusCache()
 			mask
 		);
 	}
+	resourceModel->generatedScaleCacheComplete = true;
 	logGlobal->info(
 		"HD generation status indexed: resources=%d elapsed=%lld ms",
 		static_cast<int>(masks.size()),
@@ -96,63 +98,25 @@ quint8 HighResModDialog::generatedScaleMaskForResource(const ResourcePath & reso
 	if(cached != resourceModel->generatedScaleMasks.constEnd())
 		return cached.value();
 
-	quint8 mask = 0;
 	const auto algorithm = resourceModel->algorithmForResource(resource);
 	const QString outputModPath = generatedModPathForSelection(algorithm);
 	const auto sourceLocations = resourceModel->resourceSources.find(resource);
-	const bool mirroredSourceMod =
-		sourceLocations != resourceModel->resourceSources.end()
-		&& !sourceLocations->second.empty();
-	const std::vector<int> requestedScales = selectedScales();
-	for(int scale : HighResModGenerator::supportedScales)
-	{
-		bool generated = true;
-		if(mirroredSourceMod)
-		{
-			for(const auto & location : sourceLocations->second)
-			{
-				generated = generated
-					&& HighResModGenerator::isResourceGeneratedInSubmod(
-						resource,
-						algorithm,
-						{scale},
-						outputModPath,
-						location.outputDirectory
-					);
-				if(!generated)
-				{
-					static std::atomic_int loggedMissing{0};
-					if(std::find(
-						   requestedScales.begin(),
-						   requestedScales.end(),
-						   scale
-					   ) != requestedScales.end()
-						&& loggedMissing.fetch_add(1) < 12)
-					{
-						logGlobal->info(
-							"HD resource status: missing resource=%s output=%s submod=%s scale=x%d",
-							resource.getName(),
-							outputModPath.toStdString(),
-							location.outputDirectory.toStdString(),
-							scale
-						);
-					}
-					break;
-				}
-			}
-		}
-		else
-		{
-			generated = HighResModGenerator::isResourceGenerated(
-				resource,
-				algorithm,
-				{scale},
-				outputModPath
-			);
-		}
-		if(generated)
-			mask |= static_cast<quint8>(1u << scale);
-	}
+	HighResModGenerator::ResourceGenerationStatusQuery query;
+	query.resource = resource;
+	query.outputModPath = outputModPath;
+	query.algorithm = algorithm;
+	if(sourceLocations != resourceModel->resourceSources.end())
+		query.sourceLocations = sourceLocations->second;
+	const std::vector<int> scales(
+		HighResModGenerator::supportedScales.begin(),
+		HighResModGenerator::supportedScales.end()
+	);
+	const auto masks = HighResModGenerator::generatedResourceScaleMasks(
+		{query},
+		scales
+	);
+	const auto computed = masks.find(resource);
+	const quint8 mask = computed == masks.end() ? 0 : computed->second;
 	resourceModel->generatedScaleMasks.insert(key, mask);
 	return mask;
 }
@@ -237,6 +201,8 @@ void HighResModDialog::refreshGenerationStatus()
 {
 	if(!allResourcesRoot)
 		return;
+	if(!resourceModel->generatedScaleCacheComplete)
+		primeGenerationStatusCache();
 
 	const bool resetSelection = !resourceModel->selectionInitialized;
 	if(resetSelection)

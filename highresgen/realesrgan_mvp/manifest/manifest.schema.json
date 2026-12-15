@@ -58,6 +58,8 @@
     "algorithm": {
       "enum": [
         "realesrgan",
+        "gfpgan",
+        "terrain-seam-hd",
         "skip"
       ]
     },
@@ -765,6 +767,9 @@
         },
         "realesrgan": {
           "$ref": "#/$defs/realesrgan"
+        },
+        "faceRestoration": {
+          "$ref": "#/$defs/faceRestoration"
         },
         "quantization": {
           "$ref": "#/$defs/quantization"

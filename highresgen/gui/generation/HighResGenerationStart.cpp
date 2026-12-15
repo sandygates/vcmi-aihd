@@ -202,15 +202,23 @@ void HighResModDialog::startGenerationInternal(bool confirmExistingMod)
 	QStringList unsupportedAlgorithms;
 	QStringList missingSchemes;
 	std::set<HighResModGenerator::EAlgorithm> targetAlgorithms;
+	bool needsRealEsrganModel = false;
 	for(const auto & [resource, algorithm] : resourceAlgorithms)
 	{
 		Q_UNUSED(resource);
-		if(!HighResGeneration::isAiUpscalerAlgorithm(algorithm))
+		if(!HighResGeneration::isGeneratorCoreAlgorithm(algorithm))
+		{
+			unsupportedAlgorithms.push_back(HighResUi::algorithmDisplayName(algorithm));
+			continue;
+		}
+		if(schemeManager->schemeForAlgorithm(algorithm) == nullptr)
 		{
 			unsupportedAlgorithms.push_back(HighResUi::algorithmDisplayName(algorithm));
 			continue;
 		}
 		targetAlgorithms.insert(algorithm);
+		if(algorithm == HighResModGenerator::EAlgorithm::GFPGAN)
+			needsRealEsrganModel = true;
 		if(!schemeManager->isReady(algorithm))
 			missingSchemes.push_back(HighResUi::algorithmDisplayName(algorithm));
 	}
@@ -225,6 +233,15 @@ void HighResModDialog::startGenerationInternal(bool confirmExistingMod)
 			)
 		);
 		return;
+	}
+	if(needsRealEsrganModel
+		&& !schemeManager->isReady(
+			HighResModGenerator::EAlgorithm::REALESRGAN
+		))
+	{
+		missingSchemes.push_back(
+			tr("Real-ESRGAN x4plus (required by GFPGAN)")
+		);
 	}
 	missingSchemes.removeDuplicates();
 	if(!missingSchemes.isEmpty())
@@ -326,7 +343,12 @@ void HighResModDialog::startGenerationInternal(bool confirmExistingMod)
 
 	HighResModGenerator::Options options;
 	options.algorithm = algorithm;
-	options.backendPath = generationController->state.realEsrganModelDirectory;
+	options.backendPath =
+		schemeManager->isReady(HighResModGenerator::EAlgorithm::REALESRGAN)
+		? schemeManager->modelDirectoryFor(
+			HighResModGenerator::EAlgorithm::REALESRGAN
+		)
+		: generationController->state.realEsrganModelDirectory;
 	for(const auto targetAlgorithm : targetAlgorithms)
 	{
 		options.algorithmBackendPaths[targetAlgorithm] =

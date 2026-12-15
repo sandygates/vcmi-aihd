@@ -653,7 +653,6 @@ void HighResModDialog::reloadResourceCatalog()
 			? QStringLiteral("default")
 			: QStringLiteral("physical");
 	refreshUnmappedResources();
-	primeGenerationStatusCache();
 
 	std::function<void(ResourceTreeFolder &)> sortNodeFiles;
 	sortNodeFiles = [&sortNodeFiles](ResourceTreeFolder & node)
@@ -675,6 +674,7 @@ void HighResModDialog::reloadResourceCatalog()
 			sortNodeFiles(folder);
 	}
 	rebuildResourceTreeWidget();
+	primeGenerationStatusCache();
 	logStartupInfo(
 		QStringLiteral("resource tree source=%1 groups=%2")
 			.arg(treeSource)

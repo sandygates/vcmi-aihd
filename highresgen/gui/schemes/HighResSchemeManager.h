@@ -52,6 +52,10 @@ public:
 		QString id;
 		QString name;
 		QString summary;
+		QString requirements;
+		QString features;
+		QString speed;
+		QString quality;
 		QString tags;
 		QString modelName;
 		QString sourceUrl;
@@ -103,7 +107,8 @@ signals:
 
 private:
 	void buildCatalog();
-	QString builtInModelDirectory() const;
+	void refreshBundledSchemeState();
+	QString builtInModelDirectory(HighResModGenerator::EAlgorithm algorithm) const;
 	static QString defaultModelDirectory();
 	Status computeStatus(const Scheme & scheme) const;
 	bool checkDiskSpace(const Scheme & scheme, QString & error) const;

@@ -17,6 +17,8 @@
 #include <memory>
 #include <string>
 
+class GFPGANFaceRestorer;
+
 namespace HighResMvp
 {
 struct DecodedImage;
@@ -31,11 +33,14 @@ struct MvpConfig
 	std::shared_ptr<const DecodedImage> inputImage;
 	std::shared_ptr<IRealEsrganBackend> realEsrganBackend;
 	std::shared_ptr<ImageMemoryCache> cache;
+	std::shared_ptr<GFPGANFaceRestorer> faceRestorer;
 	std::wstring model;
 	int scale = 4;
 	int gpu = -1;
 	int quantizationBits = 0;
 	bool terrainTile = false;
+	bool terrainPlainFrame = false;
+	std::string terrainTileStem;
 };
 
 class InputDecodeStage final : public HighResPipeline::Stage<
@@ -70,6 +75,26 @@ class RealEsrganStage final : public HighResPipeline::Stage<
 {
 public:
 	explicit RealEsrganStage(MvpConfig config);
+
+	std::string name() const override;
+	std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> submit(
+		HighResPipeline::AssetPayload payload,
+		HighResPipeline::StageContext & context
+	) override;
+	void closeInput() override;
+	void cancel() override;
+
+private:
+	MvpConfig config;
+	std::atomic_bool cancelled = false;
+};
+
+class GfpganStage final : public HighResPipeline::Stage<
+	HighResPipeline::AssetPayload,
+	HighResPipeline::AssetPayload>
+{
+public:
+	explicit GfpganStage(MvpConfig config);
 
 	std::string name() const override;
 	std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> submit(

@@ -30,6 +30,7 @@
 namespace HighResGeneration
 {
 inline constexpr std::array<int, 3> supportedScales = {2, 3, 4};
+inline constexpr const char * generatedSchemeMetadataFileName = "hd-scheme.json";
 
 using ResourceCategoryPath = std::vector<QString>;
 
@@ -39,6 +40,7 @@ enum class EAlgorithm
 	DIFFBIR,
 	DIFFBIR_STABLE,
 	XBRZ,
+	TERRAIN_SEAM_HD,
 	REALESRGAN_ANIME,
 	REALESRGAN_ANIMEVIDEO,
 	UPSCAYL_STANDARD,
@@ -47,7 +49,9 @@ enum class EAlgorithm
 	UPSCAYL_REMACRI,
 	UPSCAYL_ULTRAMIX,
 	UPSCAYL_DIGITAL_ART,
-	UPSCAYL_LITE
+	UPSCAYL_LITE,
+	SEEDVR2_3B,
+	GFPGAN
 };
 
 struct ResourceSourceLocation
@@ -62,6 +66,7 @@ struct ResourceGenerationStatusQuery
 	ResourcePath resource;
 	QString outputModPath;
 	std::vector<ResourceSourceLocation> sourceLocations;
+	EAlgorithm algorithm = EAlgorithm::REALESRGAN;
 };
 
 enum class EFaceRestorationDevice

@@ -8394,10 +8394,146 @@
                             "name": "物品"
                         },
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "terrain-seam-hd",
                             "dirs": [
                             ],
                             "files": [
+                                {
+                                    "name": "SPRITES/CLRDELT1",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/CLRDELT2",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/CLRDELT3",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/CLRDELT4",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/CLRRVR",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/COBBRD",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/DIRTRD",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/DIRTTL",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/EDG",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/GRASTL",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/GRAVRD",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/ICEDELT1",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/ICEDELT2",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/ICEDELT3",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/ICEDELT4",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/ICYRVR",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/LAVATL",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/LAVDELT1",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/LAVDELT2",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/LAVDELT3",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/LAVDELT4",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/LAVRVR",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/MUDDELT1",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/MUDDELT2",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/MUDDELT3",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/MUDDELT4",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/MUDRVR",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/ROCKTL",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/ROUGTL",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/SANDTL",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/SNOWTL",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/SUBBTL",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/SWMPTL",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/WATRTL",
+                                    "type": 2
+                                }
                             ],
                             "marked": true,
                             "name": "地表地块"
@@ -11780,7 +11916,7 @@
                 {
                     "dirs": [
                         {
-                            "algorithm": "realesrgan",
+                            "algorithm": "gfpgan",
                             "dirs": [
                             ],
                             "files": [
@@ -12693,7 +12829,7 @@
                             "name": "地图动画"
                         },
                         {
-                            "algorithm": "realesrgan",
+                            "algorithm": "gfpgan",
                             "dirs": [
                             ],
                             "files": [
@@ -23761,7 +23897,7 @@
                 {
                     "dirs": [
                         {
-                            "algorithm": "realesrgan",
+                            "algorithm": "gfpgan",
                             "dirs": [
                             ],
                             "files": [
@@ -23978,7 +24114,7 @@
                             "name": "动画"
                         },
                         {
-                            "algorithm": "realesrgan",
+                            "algorithm": "gfpgan",
                             "dirs": [
                             ],
                             "files": [

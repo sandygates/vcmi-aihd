@@ -83,6 +83,9 @@ const std::vector<std::string> & generationCapabilities()
 		};
 		if(isInProcessRealEsrganBackendAvailable())
 			result.emplace_back("realesrgan");
+#if defined(HIGHRES_REALESRGAN_HAS_GFPGAN)
+		result.emplace_back("gfpgan");
+#endif
 #ifdef HIGHRES_HAS_QT_COMPOSITION
 		result.emplace_back("specializedMapping");
 #endif

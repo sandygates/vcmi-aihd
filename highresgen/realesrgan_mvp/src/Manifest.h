@@ -53,6 +53,13 @@ enum class ReconstructMethod
 	NONE,
 };
 
+enum class FaceRestorationDevice
+{
+	AUTO,
+	CPU,
+	GPU,
+};
+
 enum class DownscaleMethod
 {
 	AREA,
@@ -62,6 +69,8 @@ enum class CategoryAlgorithm
 {
 	INHERIT,
 	REALESRGAN,
+	GFPGAN,
+	TERRAIN_SEAM_HD,
 	SKIP,
 };
 
@@ -121,6 +130,13 @@ struct ManifestRealEsrgan
 	int gpuDevice = -1;
 };
 
+struct ManifestFaceRestoration
+{
+	bool enabled = false;
+	FaceRestorationDevice device = FaceRestorationDevice::AUTO;
+	std::string modelPath;
+};
+
 struct ManifestQuantization
 {
 	QuantizationMode mode = QuantizationMode::SOURCE;
@@ -138,6 +154,7 @@ struct ManifestGeneration
 	std::vector<int> scales;
 	ManifestPipeline pipeline;
 	ManifestRealEsrgan realesrgan;
+	ManifestFaceRestoration faceRestoration;
 	ManifestQuantization quantization;
 	ManifestAnimations animations;
 	UnsupportedPolicy unsupportedPolicy = UnsupportedPolicy::REJECT;

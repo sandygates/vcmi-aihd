@@ -26,8 +26,13 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
 #include <QMetaObject>
+#include <QSaveFile>
 #include <QSet>
 #include <QSettings>
 #include <QStringList>
@@ -132,10 +137,71 @@ QString algorithmLabel(HighResModGenerator::EAlgorithm algorithm)
 	return HighResGeneration::algorithmDisplayName(algorithm);
 }
 
+QString generatedSchemePathForPack(const QString & packPath)
+{
+	return QFileInfo(packPath).dir().filePath(
+		QString::fromLatin1(
+			HighResGeneration::generatedSchemeMetadataFileName
+		)
+	);
+}
+
+std::optional<HighResModGenerator::EAlgorithm> readGeneratedSchemeForPack(
+	const QString & packPath
+)
+{
+	const QString path = generatedSchemePathForPack(packPath);
+	if(!QFileInfo::exists(path))
+		return HighResModGenerator::EAlgorithm::REALESRGAN;
+
+	QFile file(path);
+	if(!file.open(QIODevice::ReadOnly))
+		return std::nullopt;
+	QJsonParseError error{};
+	const QJsonDocument document = QJsonDocument::fromJson(
+		file.readAll(),
+		&error
+	);
+	if(error.error != QJsonParseError::NoError || !document.isObject())
+		return std::nullopt;
+	return HighResGeneration::algorithmFromKey(
+		document.object().value(QStringLiteral("algorithm")).toString()
+	);
+}
+
+bool writeGeneratedSchemeForPack(
+	const QString & packPath,
+	HighResModGenerator::EAlgorithm algorithm
+)
+{
+	const QString path = generatedSchemePathForPack(packPath);
+	QDir().mkpath(QFileInfo(path).absolutePath());
+	QSaveFile file(path);
+	if(!file.open(QIODevice::WriteOnly))
+		return false;
+	const QByteArray data = QJsonDocument(
+		QJsonObject{
+			{
+				QStringLiteral("algorithm"),
+				HighResGeneration::algorithmKey(algorithm),
+			},
+		}
+	).toJson(QJsonDocument::Compact) + '\n';
+	return file.write(data) == data.size() && file.commit();
+}
+
 HighResMvp::CategoryAlgorithm categoryAlgorithm(
 	HighResModGenerator::EAlgorithm algorithm
 )
 {
+	if(algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B)
+		throw std::invalid_argument(
+			"SeedVR2-3B requires the Python worker backend."
+		);
+	if(algorithm == HighResModGenerator::EAlgorithm::GFPGAN)
+		return HighResMvp::CategoryAlgorithm::GFPGAN;
+	if(algorithm == HighResModGenerator::EAlgorithm::TERRAIN_SEAM_HD)
+		return HighResMvp::CategoryAlgorithm::TERRAIN_SEAM_HD;
 	if(HighResGeneration::isAiUpscalerAlgorithm(algorithm))
 		return HighResMvp::CategoryAlgorithm::REALESRGAN;
 	throw std::invalid_argument("Unsupported generation algorithm.");
@@ -449,6 +515,32 @@ bool WorkerProcessController::start(
 				);
 			};
 
+			const auto realEsrganModelDirectoryForJob =
+				[&options]() -> QString
+			{
+				const auto configured =
+					options.algorithmBackendPaths.find(
+						HighResModGenerator::EAlgorithm::REALESRGAN
+					);
+				if(configured != options.algorithmBackendPaths.end()
+					&& !configured->second.isEmpty())
+				{
+					return configured->second;
+				}
+				return options.backendPath;
+			};
+			const auto gfpganModelDirectoryForJob =
+				[&options]() -> QString
+			{
+				const auto configured =
+					options.algorithmBackendPaths.find(
+						HighResModGenerator::EAlgorithm::GFPGAN
+					);
+				return configured == options.algorithmBackendPaths.end()
+					? QString{}
+					: configured->second;
+			};
+
 			try
 			{
 				struct CategoryTarget
@@ -551,7 +643,9 @@ bool WorkerProcessController::start(
 					&jobs,
 					&options,
 					&outputDirectory,
-					&outputModId
+					&outputModId,
+					&realEsrganModelDirectoryForJob,
+					&gfpganModelDirectoryForJob
 				](HighResModGenerator::EAlgorithm algorithm)
 					-> HighResMvp::GenerationJob &
 				{
@@ -584,16 +678,55 @@ bool WorkerProcessController::start(
 					job.output.mod.author = "VCMI";
 					job.output.mod.version = "1.0";
 					job.generation.scales = options.scales;
-					job.generation.pipeline.upscale =
-						HighResMvp::UpscaleMethod::REALESRGAN;
+					const bool terrainSeam =
+						algorithm
+						== HighResModGenerator::EAlgorithm::TERRAIN_SEAM_HD;
+					job.generation.pipeline.upscale = terrainSeam
+						? HighResMvp::UpscaleMethod::NONE
+						: HighResMvp::UpscaleMethod::REALESRGAN;
 					job.generation.pipeline.reconstruct =
 						HighResMvp::ReconstructMethod::NONE;
+					job.generation.realesrgan.model =
+						"realesrgan-x4plus";
 					job.generation.animations.enabled = true;
 					job.generation.animations.writeLayouts = true;
 					job.execution.continueOnError = true;
 					job.execution.cacheMode = HighResMvp::CacheMode::REUSE;
 					job.requiredCapabilities.emplace_back("png");
-					job.requiredCapabilities.emplace_back("realesrgan");
+					if(!terrainSeam)
+						job.requiredCapabilities.emplace_back("realesrgan");
+					if(algorithm == HighResModGenerator::EAlgorithm::GFPGAN)
+					{
+						const QString realEsrganModelDirectory =
+							realEsrganModelDirectoryForJob();
+						if(!realEsrganModelDirectory.isEmpty())
+						{
+							job.generation.realesrgan.modelDirectory =
+								QFileInfo(realEsrganModelDirectory)
+									.absoluteFilePath()
+									.toUtf8()
+									.toStdString();
+						}
+						job.generation.faceRestoration.enabled = true;
+						job.generation.faceRestoration.device =
+							HighResMvp::FaceRestorationDevice::AUTO;
+						const QString faceModelDirectory =
+							gfpganModelDirectoryForJob();
+						if(!faceModelDirectory.isEmpty())
+						{
+							job.generation.faceRestoration.modelPath =
+								QDir(faceModelDirectory)
+									.filePath(
+										HighResGeneration::algorithmModelName(
+											HighResModGenerator::EAlgorithm::GFPGAN
+										)
+										+ QStringLiteral(".onnx")
+									)
+									.toUtf8()
+									.toStdString();
+						}
+						job.requiredCapabilities.emplace_back("gfpgan");
+					}
 					return jobs.emplace(algorithm, std::move(job)).first->second;
 				};
 
@@ -711,7 +844,7 @@ bool WorkerProcessController::start(
 						algorithmIt == options.resourceAlgorithms.end()
 						? options.algorithm
 						: algorithmIt->second;
-					if(!HighResGeneration::isAiUpscalerAlgorithm(algorithm))
+					if(!HighResGeneration::isGeneratorCoreAlgorithm(algorithm))
 					{
 						failPreparation(
 							tr("The new generator core does not implement %1.")
@@ -827,7 +960,7 @@ bool WorkerProcessController::start(
 						algorithmIt == options.resourceAlgorithms.end()
 						? options.algorithm
 						: algorithmIt->second;
-					if(!HighResGeneration::isAiUpscalerAlgorithm(algorithm))
+					if(!HighResGeneration::isGeneratorCoreAlgorithm(algorithm))
 					{
 						failPreparation(
 							tr("The new generator core does not implement %1.")
@@ -1066,9 +1199,13 @@ bool WorkerProcessController::start(
 			const std::filesystem::path workerPath = std::filesystem::path(
 				QFileInfo(corePath).absoluteFilePath().toStdWString()
 			);
-			std::vector<
-				std::pair<HighResMvp::GenerationJob, HighResMvp::GenerationRunOptions>
-			> runs;
+			struct PreparedGenerationRun
+			{
+				HighResModGenerator::EAlgorithm algorithm;
+				HighResMvp::GenerationJob job;
+				HighResMvp::GenerationRunOptions runOptions;
+			};
+			std::vector<PreparedGenerationRun> runs;
 			for(auto & [algorithm, job] : jobs)
 			{
 				HighResMvp::GenerationRunOptions runOptions;
@@ -1080,19 +1217,41 @@ bool WorkerProcessController::start(
 				);
 				if(HighResGeneration::isAiUpscalerAlgorithm(algorithm))
 				{
-					const QString modelDirectory =
+					QString modelDirectory;
+					if(algorithm == HighResModGenerator::EAlgorithm::GFPGAN)
+					{
+						modelDirectory = realEsrganModelDirectoryForJob();
+					}
+					else if(
 						options.algorithmBackendPaths.contains(algorithm)
-						? options.algorithmBackendPaths.at(algorithm)
-						: options.backendPath;
-					runOptions.modelDirectory = std::filesystem::path(
-						QFileInfo(modelDirectory)
-							.absoluteFilePath()
-							.toStdWString()
-					);
-					runOptions.model = HighResGeneration::algorithmModelName(algorithm)
-						.toStdWString();
+					)
+					{
+						modelDirectory =
+							options.algorithmBackendPaths.at(algorithm);
+					}
+					else
+					{
+						modelDirectory = options.backendPath;
+					}
+					if(!modelDirectory.isEmpty())
+					{
+						runOptions.modelDirectory = std::filesystem::path(
+							QFileInfo(modelDirectory)
+								.absoluteFilePath()
+								.toStdWString()
+						);
+					}
+					runOptions.model =
+						algorithm == HighResModGenerator::EAlgorithm::GFPGAN
+						? std::wstring(L"realesrgan-x4plus")
+						: HighResGeneration::algorithmModelName(algorithm)
+							.toStdWString();
 				}
-				runs.emplace_back(std::move(job), std::move(runOptions));
+				runs.push_back(PreparedGenerationRun{
+					algorithm,
+					std::move(job),
+					std::move(runOptions),
+				});
 			}
 
 			CallbackEventSink events([this](const HighResMvp::GenerationEvent & event)
@@ -1107,15 +1266,84 @@ bool WorkerProcessController::start(
 				);
 			});
 			std::vector<HighResMvp::GenerationRunSummary> summaries;
-			for(auto & [job, runOptions] : runs)
+			for(auto & run : runs)
 			{
 				if(cancellation->isCancelled())
 					break;
+
+				const auto packPathForCategory = [
+					&run
+				](const HighResMvp::ManifestCategory & category) -> QString
+				{
+					if(!category.pack)
+						return {};
+					const std::filesystem::path path =
+						run.job.baseDirectory
+						/ HighResMvp::pathFromUtf8(category.pack->path);
+					return QFileInfo(
+						QString::fromStdWString(path.wstring())
+					).absoluteFilePath();
+				};
+				HighResMvp::GenerationRunSummary summary;
 				try
 				{
+					bool schemeMismatch = false;
+					for(const HighResMvp::ManifestCategory & category :
+						run.job.categories)
+					{
+						if(
+							!category.pack
+							|| category.algorithm
+								== HighResMvp::CategoryAlgorithm::SKIP
+						)
+						{
+							continue;
+						}
+						const QString packPath = packPathForCategory(category);
+						if(!QFileInfo::exists(packPath))
+							continue;
+						const auto existingScheme =
+							readGeneratedSchemeForPack(packPath);
+						if(
+							existingScheme
+							&& *existingScheme == run.algorithm
+						)
+						{
+							continue;
+						}
+						// A pack records one scheme; stale outputs from another
+						// model must not be merged into the new pack.
+						if(!QFile::remove(packPath))
+						{
+							throw std::runtime_error(
+								tr("Failed to replace the existing HD pack: %1")
+									.arg(packPath)
+									.toStdString()
+							);
+						}
+						const QString schemePath =
+							generatedSchemePathForPack(packPath);
+						if(
+							QFileInfo::exists(schemePath)
+							&& !QFile::remove(schemePath)
+						)
+						{
+							throw std::runtime_error(
+								tr("Failed to replace the HD scheme metadata: %1")
+									.arg(schemePath)
+									.toStdString()
+							);
+						}
+						schemeMismatch = true;
+					}
+					run.runOptions.force = schemeMismatch;
+
 					HighResMvp::GenerationWorkerClient client(workerPath);
-					summaries.push_back(
-						client.run(job, runOptions, events, *cancellation)
+					summary = client.run(
+						run.job,
+						run.runOptions,
+						events,
+						*cancellation
 					);
 				}
 				catch(const std::exception & exception)
@@ -1126,11 +1354,49 @@ bool WorkerProcessController::start(
 						{},
 						exception.what(),
 					});
-					HighResMvp::GenerationRunSummary summary;
 					summary.exitCode = 1;
-					summary.modId = job.output.mod.id;
-					summaries.push_back(std::move(summary));
+					summary.modId = run.job.output.mod.id;
 				}
+				if(summary.exitCode == 0)
+				{
+					for(const HighResMvp::ManifestCategory & category :
+						run.job.categories)
+					{
+						if(
+							!category.pack
+							|| category.algorithm == HighResMvp::CategoryAlgorithm::SKIP
+						)
+						{
+							continue;
+						}
+						const QString packPath =
+							packPathForCategory(category);
+						if(!QFileInfo::exists(packPath))
+							continue;
+						if(
+							!writeGeneratedSchemeForPack(
+								packPath,
+								run.algorithm
+							)
+						)
+						{
+							const QString message = tr(
+								"Failed to record the generated HD scheme: %1"
+							).arg(packPath);
+							logGlobal->warn("%s", message.toStdString());
+							events.report(HighResMvp::GenerationEvent{
+								HighResMvp::GenerationEventKind::WARNING,
+								"Scheme",
+								{},
+								message.toStdString(),
+							});
+						}
+					}
+				}
+				HighResModGenerator::invalidateGeneratedCache(
+					QString::fromStdWString(run.job.baseDirectory.wstring())
+				);
+				summaries.push_back(std::move(summary));
 			}
 			QMetaObject::invokeMethod(
 				this,

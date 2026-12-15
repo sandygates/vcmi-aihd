@@ -195,6 +195,19 @@ HighResMvp::ReconstructMethod parseReconstructMethod(const std::string & value)
 	fail("generation.pipeline.reconstruct", "unknown value '" + value + "'.");
 }
 
+HighResMvp::FaceRestorationDevice parseFaceRestorationDevice(
+	const std::string & value
+)
+{
+	if(value.empty() || value == "auto")
+		return HighResMvp::FaceRestorationDevice::AUTO;
+	if(value == "cpu")
+		return HighResMvp::FaceRestorationDevice::CPU;
+	if(value == "gpu")
+		return HighResMvp::FaceRestorationDevice::GPU;
+	fail("generation.faceRestoration.device", "unknown value '" + value + "'.");
+}
+
 HighResMvp::DownscaleMethod parseDownscaleMethod(const std::string & value)
 {
 	if(value == "area")
@@ -208,6 +221,10 @@ HighResMvp::CategoryAlgorithm parseCategoryAlgorithm(const std::string & value)
 		return HighResMvp::CategoryAlgorithm::INHERIT;
 	if(value == "realesrgan")
 		return HighResMvp::CategoryAlgorithm::REALESRGAN;
+	if(value == "gfpgan")
+		return HighResMvp::CategoryAlgorithm::GFPGAN;
+	if(value == "terrain-seam-hd")
+		return HighResMvp::CategoryAlgorithm::TERRAIN_SEAM_HD;
 	if(value == "skip")
 		return HighResMvp::CategoryAlgorithm::SKIP;
 	fail("category.algorithm", "unknown value '" + value + "'.");
@@ -772,6 +789,7 @@ GenerationJob parseManifest(std::string_view json, const std::filesystem::path &
 			"scales",
 			"pipeline",
 			"realesrgan",
+			"faceRestoration",
 			"quantization",
 			"animations",
 			"unsupportedPolicy",
@@ -813,6 +831,26 @@ GenerationJob parseManifest(std::string_view json, const std::filesystem::path &
 			: getString(*realesrgan, "model");
 		result.generation.realesrgan.gpuDevice = static_cast<int>(
 			getInteger(*realesrgan, "gpuDevice", -1, -1)
+		);
+	}
+	if(const Value * faceRestoration = generation->get("faceRestoration"))
+	{
+		ensureAllowedKeys(
+			requireObject(*faceRestoration, "generation.faceRestoration"),
+			{"enabled", "device", "modelPath"},
+			"generation.faceRestoration"
+		);
+		result.generation.faceRestoration.enabled = getBoolean(
+			*faceRestoration,
+			"enabled",
+			false
+		);
+		result.generation.faceRestoration.device = parseFaceRestorationDevice(
+			getString(*faceRestoration, "device")
+		);
+		result.generation.faceRestoration.modelPath = getString(
+			*faceRestoration,
+			"modelPath"
 		);
 	}
 	if(const Value * quantization = generation->get("quantization"))
@@ -957,6 +995,7 @@ void validateManifest(const GenerationJob & manifest)
 
 	static const std::set<std::string> capabilities{
 		"realesrgan",
+		"gfpgan",
 		"pcx",
 		"def",
 		"alphaMask",
@@ -975,6 +1014,10 @@ void validateManifest(const GenerationJob & manifest)
 
 	if(manifest.generation.pipeline.downscale != DownscaleMethod::AREA)
 		fail("generation.pipeline.downscale", "only area is supported.");
+	requireInputPath(
+		manifest.generation.faceRestoration.modelPath,
+		"generation.faceRestoration.modelPath"
+	);
 
 	std::set<std::string> categoryIds;
 	std::set<std::string> fileIds;

@@ -30,23 +30,25 @@
 namespace
 {
 constexpr qint64 storageReserveBytes = 64ll * 1024 * 1024;
-const QString upscaylCommit = QStringLiteral("a00d55fee90e0f9435d5eaa86e76700df8199af8");
 
-HighResSchemeManager::SchemeFile downloadedFile(
+HighResSchemeManager::SchemeFile seedVr2File(
 	const QString & fileName,
+	const QString & repositoryPath,
 	qint64 bytes,
 	const QString & sha256
 )
 {
-	const QString encodedName = QString::fromLatin1(QUrl::toPercentEncoding(fileName));
+	const QString encodedPath = QString::fromLatin1(
+		QUrl::toPercentEncoding(repositoryPath, QByteArrayLiteral("/"))
+	);
 	return {
 		fileName,
 		QUrl(QStringLiteral(
-			"https://api.github.com/repos/upscayl/upscayl/contents/resources/models/%1?ref=%2"
-		).arg(encodedName, upscaylCommit)),
+			"https://modelscope.cn/models/Comfy-Org/SeedVR2/resolve/master/%1"
+		).arg(encodedPath)),
 		QUrl(QStringLiteral(
-			"https://raw.githubusercontent.com/upscayl/upscayl/%1/resources/models/%2"
-		).arg(upscaylCommit, encodedName)),
+			"https://hf-mirror.com/Comfy-Org/SeedVR2/resolve/main/%1"
+		).arg(encodedPath)),
 		sha256,
 		bytes,
 	};
@@ -55,6 +57,19 @@ HighResSchemeManager::SchemeFile downloadedFile(
 HighResSchemeManager::SchemeFile bundledFile(const QString & fileName)
 {
 	return {fileName, {}, {}, {}, 0};
+}
+
+HighResSchemeManager::SchemeFile faceEnhancementFile()
+{
+	return {
+		QStringLiteral("GFPGANv1.4.onnx"),
+		QUrl(QStringLiteral(
+			"https://github.com/harisreedhar/Face-Upscalers-ONNX/releases/download/Models/GFPGANv1.4.onnx"
+		)),
+		{},
+		QStringLiteral("6548e54cbcf248af385248f0c1193b359c37a0f98b836282b09cf48af4fd2b73"),
+		340256690,
+	};
 }
 
 bool prepareWritableDirectory(const QString & path)
@@ -103,6 +118,7 @@ HighResSchemeManager::HighResSchemeManager(QObject * parent)
 		)).filePath(QStringLiteral("models"));
 	prepareWritableDirectory(configured);
 	modelsDirectory = QDir::cleanPath(QDir(configured).absolutePath());
+	refreshBundledSchemeState();
 }
 
 HighResSchemeManager::~HighResSchemeManager()
@@ -122,7 +138,7 @@ void HighResSchemeManager::buildCatalog()
 		const QString & licenseNote,
 		bool builtIn,
 		QVector<SchemeFile> files
-	)
+	) -> Scheme &
 	{
 		Scheme scheme;
 		scheme.algorithm = algorithm;
@@ -136,10 +152,11 @@ void HighResSchemeManager::buildCatalog()
 		scheme.builtIn = builtIn;
 		scheme.files = std::move(files);
 		catalog.push_back(std::move(scheme));
+		return catalog.back();
 	};
 
 	const QString realEsrganSource = QStringLiteral("https://github.com/xinntao/Real-ESRGAN");
-	addScheme(
+	Scheme & realEsrgan = addScheme(
 		HighResModGenerator::EAlgorithm::REALESRGAN,
 		QStringLiteral("realesrgan"),
 		tr("Real-ESRGAN x4plus"),
@@ -150,185 +167,72 @@ void HighResSchemeManager::buildCatalog()
 		true,
 		{bundledFile(QStringLiteral("realesrgan-x4plus.param")), bundledFile(QStringLiteral("realesrgan-x4plus.bin"))}
 	);
-	addScheme(
-		HighResModGenerator::EAlgorithm::REALESRGAN_ANIME,
-		QStringLiteral("realesrgan-anime"),
-		tr("Real-ESRGAN x4plus Anime 6B"),
-		tr("Anime-oriented model for portraits, icons, and clean illustration edges."),
-		tr("Built-in | Anime"),
-		realEsrganSource,
-		tr("BSD-3-Clause"),
-		true,
-		{bundledFile(QStringLiteral("realesrgan-x4plus-anime.param")), bundledFile(QStringLiteral("realesrgan-x4plus-anime.bin"))}
-	);
-	addScheme(
-		HighResModGenerator::EAlgorithm::REALESRGAN_ANIMEVIDEO,
-		QStringLiteral("realesrgan-animevideo"),
-		tr("Real-ESRGAN AnimeVideo v3"),
-		tr("Fast lightweight model for anime-style sprites and creature portraits."),
-		tr("Built-in | Fast"),
-		realEsrganSource,
-		tr("BSD-3-Clause"),
-		true,
-		{bundledFile(QStringLiteral("realesr-animevideov3-x4.param")), bundledFile(QStringLiteral("realesr-animevideov3-x4.bin"))}
-	);
+	realEsrgan.requirements = tr("Built in. Runs locally with the ncnn backend on CPU or a compatible GPU; no separate model or Python runtime.");
+	realEsrgan.features = tr("General-purpose 4x upscaling with clean edges and balanced texture across buildings, maps, portraits, and icons.");
+	realEsrgan.speed = tr("Fastest available scheme; best throughput for large batches.");
+	realEsrgan.quality = tr("Good, balanced quality. Clean shapes and edges; very fine texture may stay softer than SeedVR2.");
 
-	const QString upscaylSource = QStringLiteral("https://github.com/upscayl/upscayl/tree/%1/resources/models").arg(upscaylCommit);
-	const QString upscaylLicense = tr("Model authors listed in the Upscayl repository");
-	addScheme(
-		HighResModGenerator::EAlgorithm::UPSCAYL_STANDARD,
-		QStringLiteral("upscayl-standard"),
-		tr("Upscayl Standard"),
-		tr("General illustration model with balanced sharpening and texture recovery."),
-		tr("Download | General"),
-		upscaylSource,
-		upscaylLicense,
+	Scheme & terrainSeam = addScheme(
+		HighResModGenerator::EAlgorithm::TERRAIN_SEAM_HD,
+		QStringLiteral("terrain-seam-hd"),
+		tr("Terrain Seam HD"),
+		tr("Built-in terrain-tile pipeline with xBRZ, fine grain, and edge seam blending."),
+		tr("Built-in | Terrain"),
+		QStringLiteral("https://github.com/vcmi/vcmi"),
+		tr("GPL-2.0-or-later (VCMI)"),
+		true,
+		{}
+	);
+	terrainSeam.requirements = tr("Built in. No model download or GPU is required.");
+	terrainSeam.features = tr("Dedicated to terrain tiles: xBRZ upscaling, target-resolution fine grain on grass, dirt, and swamp, per-frame tone normalization, and symmetric edge blending. Decorations and transparent overlay tiles retain plain xBRZ.");
+	terrainSeam.speed = tr("Fast CPU-only generation.");
+	terrainSeam.quality = tr("Produces HD Edition-like fine grain while preserving the original palette and reducing visible tile seams.");
+
+	Scheme & gfpgan = addScheme(
+		HighResModGenerator::EAlgorithm::GFPGAN,
+		QStringLiteral("gfpgan"),
+		tr("GFPGAN"),
+		tr("Face enhancement pass after Real-ESRGAN x4plus. Detected faces are restored; other images are left unchanged."),
+		tr("Face enhancement | Real-ESRGAN + GFPGAN"),
+		QStringLiteral("https://github.com/TencentARC/GFPGAN"),
+		tr("Apache-2.0 (GFPGAN); ONNX conversion by Face-Upscalers-ONNX"),
+		false,
+		{faceEnhancementFile()}
+	);
+	gfpgan.requirements = tr("Built in when bundled. Requires Real-ESRGAN x4plus; uses DirectML GPU when available with CPU fallback.");
+	gfpgan.features = tr("Face-only restoration pass. Improves eyes, mouths, and facial structure; non-face areas stay as Real-ESRGAN output and alpha is preserved.");
+	gfpgan.speed = tr("Fast on DirectML GPU, slower on CPU. Face detection runs on every image; restoration runs only when faces are found.");
+	gfpgan.quality = tr("Best for hero and creature faces. Clearer facial detail; does not improve non-face textures.");
+
+	const QString seedVr2Source = QStringLiteral("https://github.com/ByteDance-Seed/SeedVR");
+	Scheme & seedVr2 = addScheme(
+		HighResModGenerator::EAlgorithm::SEEDVR2_3B,
+		QStringLiteral("seedvr2-3b"),
+		tr("SeedVR2-3B INT8"),
+		tr("One-step diffusion restoration model for detailed buildings, maps, and portraits."),
+		tr("Download | Detailed | Python worker"),
+		seedVr2Source,
+		tr("Apache-2.0 (SeedVR2); Comfy-Org repackaged weights"),
 		false,
 		{
-			downloadedFile(
-				QStringLiteral("upscayl-standard-4x.param"),
-				116029,
-				QStringLiteral("35330ececcea33b6c397a72548e788d5d53becee4734c50b7fada36e89f10a86")
+			seedVr2File(
+				QStringLiteral("seedvr2_3b_int8_convrot.safetensors"),
+				QStringLiteral("diffusion_models/seedvr2_3b_int8_convrot.safetensors"),
+				3458259704,
+				QStringLiteral("c3dec8bcc5916843a8a858572970597462e1f2dc598d6dfd818f6cd40f53a157")
 			),
-			downloadedFile(
-				QStringLiteral("upscayl-standard-4x.bin"),
-				33424520,
-				QStringLiteral("713ee713b0353afaa27976f0563a64a5043bd70b9bd8936c2e26e25ebcdbcddf")
+			seedVr2File(
+				QStringLiteral("seedvr2_ema_vae_fp16.safetensors"),
+				QStringLiteral("vae/seedvr2_ema_vae_fp16.safetensors"),
+				501324814,
+				QStringLiteral("20678548f420d98d26f11442d3528f8b8c94e57ee046ef93dbb7633da8612ca1")
 			),
 		}
 	);
-	addScheme(
-		HighResModGenerator::EAlgorithm::UPSCAYL_HIGH_FIDELITY,
-		QStringLiteral("upscayl-high-fidelity"),
-		tr("Upscayl High Fidelity"),
-		tr("Preserves fine structure with restrained contrast and texture enhancement."),
-		tr("Download | Detailed"),
-		upscaylSource,
-		upscaylLicense,
-		false,
-		{
-			downloadedFile(
-				QStringLiteral("high-fidelity-4x.param"),
-				108039,
-				QStringLiteral("4576ed5c2fc5fa250d3c3d585ef02248f26abdfc1867088078f501fe71e5d61e")
-			),
-			downloadedFile(
-				QStringLiteral("high-fidelity-4x.bin"),
-				33424520,
-				QStringLiteral("8a135402b4f39286121b76abb47601a6b7b7e8d4f3e999a5aaa45ed277824fb4")
-			),
-		}
-	);
-	addScheme(
-		HighResModGenerator::EAlgorithm::UPSCAYL_ULTRASHARP,
-		QStringLiteral("upscayl-ultrasharp"),
-		tr("4x-UltraSharp"),
-		tr("Sharp pixel-art and building detail with strong edge definition."),
-		tr("Download | Sharp"),
-		upscaylSource,
-		upscaylLicense,
-		false,
-		{
-			downloadedFile(
-				QStringLiteral("ultrasharp-4x.param"),
-				116029,
-				QStringLiteral("0136ca83686809a8f17f7111f11b951e8db93610e24b7f4137c9ffe4dbc4a806")
-			),
-			downloadedFile(
-				QStringLiteral("ultrasharp-4x.bin"),
-				33424520,
-				QStringLiteral("fb3e279d40d4cddb44db4e684d59e68d0aa39852c8cc14dc3f23ccc7e6eee9c1")
-			),
-		}
-	);
-	addScheme(
-		HighResModGenerator::EAlgorithm::UPSCAYL_REMACRI,
-		QStringLiteral("upscayl-remacri"),
-		tr("4x-Remacri"),
-		tr("Natural photographic detail with moderate sharpening for landscape art."),
-		tr("Download | Natural"),
-		upscaylSource,
-		upscaylLicense,
-		false,
-		{
-			downloadedFile(
-				QStringLiteral("remacri-4x.param"),
-				140295,
-				QStringLiteral("859ecba5b3592ecf3e76c93bed65e9f627b5236dd696aae5a84ecf8c93ab65ce")
-			),
-			downloadedFile(
-				QStringLiteral("remacri-4x.bin"),
-				33424520,
-				QStringLiteral("a43be595c0d743314c30b50fe7ef188be0c61cc55c46ce81adb79ba4b3c3fb7a")
-			),
-		}
-	);
-	addScheme(
-		HighResModGenerator::EAlgorithm::UPSCAYL_ULTRAMIX,
-		QStringLiteral("upscayl-ultramix"),
-		tr("4x-UltraMix Balanced"),
-		tr("Mixed game-art model balancing clean edges, texture, and contrast."),
-		tr("Download | Balanced"),
-		upscaylSource,
-		upscaylLicense,
-		false,
-		{
-			downloadedFile(
-				QStringLiteral("ultramix-balanced-4x.param"),
-				140295,
-				QStringLiteral("859ecba5b3592ecf3e76c93bed65e9f627b5236dd696aae5a84ecf8c93ab65ce")
-			),
-			downloadedFile(
-				QStringLiteral("ultramix-balanced-4x.bin"),
-				33424520,
-				QStringLiteral("171cae5968485d366b4fb575d232f98d117d94b766b15f22849cfccde40d2050")
-			),
-		}
-	);
-	addScheme(
-		HighResModGenerator::EAlgorithm::UPSCAYL_DIGITAL_ART,
-		QStringLiteral("upscayl-digital-art"),
-		tr("Upscayl Digital Art"),
-		tr("Clean illustrated shapes for hero portraits, icons, and interface art."),
-		tr("Download | Illustration"),
-		upscaylSource,
-		upscaylLicense,
-		false,
-		{
-			downloadedFile(
-				QStringLiteral("digital-art-4x.param"),
-				30290,
-				QStringLiteral("2b8fb6e0ae4d2d85704ca08c119a2f5ea40add4f2ecd512eb7f4cd44b6127ed4")
-			),
-			downloadedFile(
-				QStringLiteral("digital-art-4x.bin"),
-				8943500,
-				QStringLiteral("fe01c269cfd10cdef8e018ab66ebe750cf79c7af4d1f9c16c737e1295229bacc")
-			),
-		}
-	);
-	addScheme(
-		HighResModGenerator::EAlgorithm::UPSCAYL_LITE,
-		QStringLiteral("upscayl-lite"),
-		tr("Upscayl Lite (Real-ESRGAN General v3)"),
-		tr("Small fast model for previews and batches where speed matters."),
-		tr("Download | Fast"),
-		upscaylSource,
-		upscaylLicense,
-		false,
-		{
-			downloadedFile(
-				QStringLiteral("upscayl-lite-4x.param"),
-				5019,
-				QStringLiteral("22174924330297357434ad21ed0af7f4b820008d2a502b492754d130d4142714")
-			),
-			downloadedFile(
-				QStringLiteral("upscayl-lite-4x.bin"),
-				2435272,
-				QStringLiteral("85ee266b632a765a725425ba6a5620c088c8aa2939a03063b2d83b3462724cc1")
-			),
-		}
-	);
+	seedVr2.requirements = tr("Requires the Python worker backend, a compatible PyTorch runtime, and a GPU with sufficient VRAM. Downloads about 3.69 GiB.");
+	seedVr2.features = tr("One-step diffusion reconstruction that generates natural texture and structure instead of only sharpening edges.");
+	seedVr2.speed = tr("Slowest available scheme; best for small, high-value batches.");
+	seedVr2.quality = tr("Highest detail and texture recovery; strongest for buildings, maps, and portraits.");
 }
 
 const QVector<HighResSchemeManager::Scheme> & HighResSchemeManager::schemes() const
@@ -360,11 +264,36 @@ const HighResSchemeManager::Scheme * HighResSchemeManager::schemeById(
 	return nullptr;
 }
 
-QString HighResSchemeManager::builtInModelDirectory() const
+void HighResSchemeManager::refreshBundledSchemeState()
 {
-	return QDir(QCoreApplication::applicationDirPath()).filePath(
-		QStringLiteral("highres/realesrgan/models")
-	);
+	for(Scheme & scheme : catalog)
+	{
+		if(scheme.algorithm != HighResModGenerator::EAlgorithm::GFPGAN)
+			continue;
+		const QDir directory(builtInModelDirectory(scheme.algorithm));
+		scheme.builtIn = !scheme.files.empty()
+			&& std::all_of(
+				scheme.files.begin(),
+				scheme.files.end(),
+				[&directory](const SchemeFile & file)
+				{
+					return fileMatches(
+						directory.filePath(file.fileName),
+						file
+					);
+				}
+			);
+	}
+}
+
+QString HighResSchemeManager::builtInModelDirectory(
+	HighResModGenerator::EAlgorithm algorithm
+) const
+{
+	const QDir applicationDirectory(QCoreApplication::applicationDirPath());
+	if(algorithm == HighResModGenerator::EAlgorithm::GFPGAN)
+		return applicationDirectory.filePath(QStringLiteral("highres/gfpgan/models"));
+	return applicationDirectory.filePath(QStringLiteral("highres/realesrgan/models"));
 }
 
 QString HighResSchemeManager::defaultModelDirectory()
@@ -425,7 +354,9 @@ HighResSchemeManager::Status HighResSchemeManager::computeStatus(
 	status.totalFiles = static_cast<int>(scheme.files.size());
 	status.downloadBytes = scheme.downloadBytes();
 	const QDir directory(
-		scheme.builtIn ? builtInModelDirectory() : modelsDirectory
+		scheme.builtIn
+			? builtInModelDirectory(scheme.algorithm)
+			: modelsDirectory
 	);
 	for(const SchemeFile & file : scheme.files)
 	{
@@ -537,7 +468,9 @@ QString HighResSchemeManager::modelDirectoryFor(
 {
 	const Scheme * scheme = schemeForAlgorithm(algorithm);
 	if(scheme != nullptr && scheme->builtIn)
-		return QDir::cleanPath(QDir(builtInModelDirectory()).absolutePath());
+		return QDir::cleanPath(
+			QDir(builtInModelDirectory(algorithm)).absolutePath()
+		);
 	return modelsDirectory;
 }
 
@@ -710,8 +643,6 @@ void HighResSchemeManager::startFileRequest()
 		QStringLiteral("1"),
 		QStringLiteral("--user-agent"),
 		QStringLiteral("VCMI-HighResGenerator/1.0"),
-		QStringLiteral("--header"),
-		QStringLiteral("Accept: application/vnd.github.raw+json"),
 		QStringLiteral("--output"),
 		partialPath,
 		url.toString(QUrl::FullyEncoded),

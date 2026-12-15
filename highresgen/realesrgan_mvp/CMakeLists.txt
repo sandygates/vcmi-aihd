@@ -108,6 +108,16 @@ add_library(highres_realesrgan_runtime STATIC
 	src/ZipWriter.cpp
 )
 
+if(NOT TARGET highres_xbrz)
+	add_library(highres_xbrz STATIC
+		"${CMAKE_CURRENT_SOURCE_DIR}/../../client/filters/xBRZ/xbrz.cpp"
+	)
+	target_include_directories(highres_xbrz
+		PUBLIC
+			"${CMAKE_CURRENT_SOURCE_DIR}/../../client/filters/xBRZ"
+	)
+endif()
+
 if(Qt5_FOUND)
 	target_sources(highres_realesrgan_runtime PRIVATE
 		src/SpecializedMapping.cpp
@@ -177,6 +187,7 @@ target_compile_definitions(highres_realesrgan_runtime
 target_link_libraries(highres_realesrgan_runtime
 	PUBLIC
 		highres_pipeline_next
+		highres_xbrz
 	PRIVATE
 		Threads::Threads
 		bcrypt
@@ -192,6 +203,19 @@ if(HIGHRES_REALESRGAN_INPROCESS_TARGET)
 		PRIVATE
 			HIGHRES_REALESRGAN_HAS_INPROCESS=1
 	)
+endif()
+
+if(VCMI_HIGH_RES_FACE_RUNTIME_TARGET)
+	if(TARGET vcmiHighResFaceRestoration)
+		target_link_libraries(highres_realesrgan_runtime
+			PRIVATE
+				vcmiHighResFaceRestoration
+		)
+		target_compile_definitions(highres_realesrgan_runtime
+			PRIVATE
+				HIGHRES_REALESRGAN_HAS_GFPGAN=1
+		)
+	endif()
 endif()
 
 function(add_highres_realesrgan_app target source)
@@ -242,8 +266,15 @@ if(HIGHRES_REALESRGAN_BUILD_TESTS AND HIGHRES_REALESRGAN_BUILD_EXECUTABLES)
 	target_link_libraries(highres_realesrgan_core_tests
 		PRIVATE
 			highres_realesrgan_runtime
+			highres_xbrz
 			ZLIB::ZLIB
 	)
+	if(TARGET vcmiHighResFaceRestoration)
+		target_link_libraries(highres_realesrgan_core_tests
+			PRIVATE
+				vcmiHighResFaceRestoration
+		)
+	endif()
 
 	enable_testing()
 	add_test(NAME highres_realesrgan_mvp_help COMMAND highres_realesrgan_mvp --help)

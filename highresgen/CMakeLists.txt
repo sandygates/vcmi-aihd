@@ -13,6 +13,13 @@ set(CMAKE_POLICY_VERSION_MINIMUM "3.5" CACHE STRING "" FORCE)
 
 # Runtime helpers are defined before targets that attach their post-build packaging.
 add_subdirectory(dependencies)
+add_library(highres_xbrz STATIC
+	"${CMAKE_CURRENT_SOURCE_DIR}/../client/filters/xBRZ/xbrz.cpp"
+)
+target_include_directories(highres_xbrz
+	PUBLIC
+		"${CMAKE_CURRENT_SOURCE_DIR}/../client/filters/xBRZ"
+)
 add_subdirectory(core)
 add_subdirectory(runtime)
 

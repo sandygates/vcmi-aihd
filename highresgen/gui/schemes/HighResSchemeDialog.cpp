@@ -72,8 +72,8 @@ HighResSchemeDialog::HighResSchemeDialog(
 {
 	setWindowTitle(tr("HD Model Schemes"));
 	setWindowFlags(windowFlags() | Qt::WindowCloseButtonHint);
-	setMinimumSize(820, 560);
-	resize(1040, 680);
+	setMinimumSize(860, 620);
+	resize(1080, 760);
 
 	auto * storageLayout = new QHBoxLayout();
 	storageLayout->setContentsMargins(0, 0, 0, 0);
@@ -92,7 +92,7 @@ HighResSchemeDialog::HighResSchemeDialog(
 	storageLayout->addWidget(openDirectoryButton);
 
 	auto * summaryLabel = new QLabel(
-		tr("Built-in Real-ESRGAN is ready. Downloads are SHA-256 verified before installation."),
+		tr("Real-ESRGAN x4plus is built in. Additional models are SHA-256 verified before installation."),
 		this
 	);
 	summaryLabel->setWordWrap(true);
@@ -119,7 +119,7 @@ HighResSchemeDialog::HighResSchemeDialog(
 		Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard
 	);
 	detailsLabel->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-	detailsLabel->setMinimumHeight(96);
+	detailsLabel->setMinimumHeight(190);
 	detailsLabel->setStyleSheet(QStringLiteral("padding: 6px;"));
 
 	auto * buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
@@ -355,15 +355,16 @@ void HighResSchemeDialog::updateDetails()
 		return;
 	}
 	const auto status = manager->statusById(scheme->id);
-	const QString location = scheme->builtIn
-		? QDir::toNativeSeparators(
-			QDir(QCoreApplication::applicationDirPath())
-				.filePath(QStringLiteral("highres/realesrgan/models"))
-		)
-		: QDir::toNativeSeparators(manager->modelDirectory());
+	const QString location = QDir::toNativeSeparators(
+		manager->modelDirectoryFor(scheme->algorithm)
+	);
 	QStringList lines;
 	lines.push_back(QStringLiteral("%1").arg(scheme->name));
-	lines.push_back(scheme->summary);
+	lines.push_back(tr("Introduction: %1").arg(scheme->summary));
+	lines.push_back(tr("Requirements: %1").arg(scheme->requirements));
+	lines.push_back(tr("Features: %1").arg(scheme->features));
+	lines.push_back(tr("Speed: %1").arg(scheme->speed));
+	lines.push_back(tr("Quality: %1").arg(scheme->quality));
 	lines.push_back(tr("Status: %1 | Tags: %2").arg(status.message, scheme->tags));
 	lines.push_back(tr("Model: %1").arg(scheme->modelName));
 	if(!scheme->builtIn)

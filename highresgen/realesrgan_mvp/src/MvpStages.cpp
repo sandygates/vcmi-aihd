@@ -15,6 +15,12 @@
 #include "RealEsrganProcess.h"
 #include "TerrainTileUpscaler.h"
 
+#if defined(HIGHRES_REALESRGAN_HAS_GFPGAN)
+#include "generation/inference/GFPGANFaceRestorer.h"
+
+#include <QImage>
+#endif
+
 #include <windows.h>
 
 #include <algorithm>
@@ -305,13 +311,19 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 			}
 
 			const std::string & hash = hashIt->second;
+			const int outputScale = config.terrainTile
+				? payload.targetScale
+				: 4;
 			const HighResPipeline::Extent expected = HighResPipeline::scaledExtent(
 				payload.frames.front().sourceExtent,
-				4
+				outputScale
 			);
-			const std::string cacheKey =
-				std::string(config.terrainTile ? "terrain-" : "")
-				+ "realesrgan:" + wideToUtf8(config.model) + ":" + hash;
+			const std::string cacheKey = config.terrainTile
+				? "terrain-xbrz-v2:"
+					+ config.terrainTileStem
+					+ (config.terrainPlainFrame ? ":grain:" : ":seam:")
+					+ std::to_string(outputScale) + ":" + hash
+				: "realesrgan:" + wideToUtf8(config.model) + ":" + hash;
 
 			DecodedImage outputImage;
 			std::string error;
@@ -326,7 +338,7 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 				|| outputImage.height != expected.height)
 			{
 				outputImage = {};
-				if(config.realEsrganBackend == nullptr)
+				if(!config.terrainTile && config.realEsrganBackend == nullptr)
 				{
 					return HighResPipeline::StageError{
 						HighResPipeline::ErrorKind::FATAL,
@@ -363,10 +375,12 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 				const RealEsrganBackendStatus backendStatus = config.terrainTile
 					? upscaleTerrainTile(
 						sourceImage,
-						*config.realEsrganBackend,
+						static_cast<uint32_t>(outputScale),
 						outputImage,
 						error,
-						context.cancellation
+						context.cancellation,
+						std::string_view(config.terrainTileStem),
+						config.terrainPlainFrame
 					)
 					: config.realEsrganBackend->upscale(
 						sourceImage,
@@ -407,11 +421,17 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 				outputImage.height
 			);
 			payload.frames.front().currentExtent = expected;
-			payload.frames.front().nominalScale = 4;
+			payload.frames.front().nominalScale = outputScale;
+			if(config.terrainTile)
+				payload.frames.front().mask.reset();
 			payload.attributes["realEsrganBackend"] =
-				config.realEsrganBackend == nullptr
-				? std::string()
-				: config.realEsrganBackend->name();
+				config.terrainTile
+				? (config.terrainPlainFrame
+					? std::string("xbrz-terrain-grain-seam")
+					: std::string("xbrz-terrain-seam"))
+				: (config.realEsrganBackend == nullptr
+					? std::string()
+					: config.realEsrganBackend->name());
 			context.progress.report(HighResPipeline::ProgressEvent{
 				name(),
 				payload.id,
@@ -430,6 +450,195 @@ void RealEsrganStage::cancel()
 {
 	cancelled.store(true, std::memory_order_release);
 }
+
+#if defined(HIGHRES_REALESRGAN_HAS_GFPGAN)
+GfpganStage::GfpganStage(MvpConfig config)
+	: config(std::move(config))
+{}
+
+std::string GfpganStage::name() const
+{
+	return "Reconstruct";
+}
+
+std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> GfpganStage::submit(
+	HighResPipeline::AssetPayload payload,
+	HighResPipeline::StageContext & context
+)
+{
+	return std::async(
+		std::launch::deferred,
+		[this, payload = std::move(payload), &context]() mutable
+			-> HighResPipeline::Result<HighResPipeline::AssetPayload>
+		{
+			if(isCancelled(context, cancelled))
+				return HighResPipeline::cancelledError(name(), payload.id);
+			if(payload.frames.size() != 1 || payload.frames.front().image == nullptr)
+			{
+				return HighResPipeline::StageError{
+					HighResPipeline::ErrorKind::UNSUPPORTED,
+					name(),
+					payload.id,
+					"GFPGAN requires exactly one image frame.",
+				};
+			}
+			if(config.faceRestorer == nullptr || !config.faceRestorer->isReady())
+			{
+				return HighResPipeline::StageError{
+					HighResPipeline::ErrorKind::FATAL,
+					name(),
+					payload.id,
+					"GFPGAN face restoration backend is not configured.",
+				};
+			}
+
+			const HighResPipeline::ImageBuffer & image =
+				*payload.frames.front().image;
+			const uint32_t width = image.extent.width;
+			const uint32_t height = image.extent.height;
+			const auto * sourcePixels =
+				static_cast<const unsigned char *>(image.pixels.get());
+			if(sourcePixels == nullptr
+				|| image.format != HighResPipeline::PixelFormat::RGBA8
+				|| width == 0
+				|| height == 0
+				|| image.stride < width * 4)
+			{
+				return HighResPipeline::StageError{
+					HighResPipeline::ErrorKind::FATAL,
+					name(),
+					payload.id,
+					"GFPGAN requires a non-empty RGBA8 image.",
+				};
+			}
+
+			context.progress.report(HighResPipeline::ProgressEvent{
+				name(),
+				payload.id,
+				0,
+				1,
+			});
+
+			QImage sourceImage(
+				const_cast<unsigned char *>(sourcePixels),
+				static_cast<int>(width),
+				static_cast<int>(height),
+				static_cast<int>(image.stride),
+				QImage::Format_RGBA8888
+			);
+			sourceImage = sourceImage.copy();
+			if(sourceImage.isNull())
+			{
+				return HighResPipeline::StageError{
+					HighResPipeline::ErrorKind::FATAL,
+					name(),
+					payload.id,
+					"Failed to copy the image for GFPGAN face restoration.",
+				};
+			}
+
+			QString restoreError;
+			const GFPGANFaceRestorer::RestoreResult result =
+				config.faceRestorer->restore(
+					sourceImage,
+					restoreError,
+					[&context, this]()
+					{
+						return isCancelled(context, cancelled);
+					}
+				);
+			if(result.image.isNull())
+			{
+				if(isCancelled(context, cancelled))
+					return HighResPipeline::cancelledError(name(), payload.id);
+				return HighResPipeline::StageError{
+					HighResPipeline::ErrorKind::FATAL,
+					name(),
+					payload.id,
+					restoreError.isEmpty()
+						? std::string("GFPGAN face restoration failed.")
+						: restoreError.toStdString(),
+				};
+			}
+
+			if(!result.applied)
+			{
+				payload.attributes["faceRestoration"] = "none";
+				context.progress.report(HighResPipeline::ProgressEvent{
+					name(),
+					payload.id,
+					1,
+					1,
+				});
+				return HighResPipeline::Result<HighResPipeline::AssetPayload>(
+					std::move(payload)
+				);
+			}
+
+			QImage restored =
+				result.image.convertToFormat(QImage::Format_RGBA8888);
+			if(restored.isNull()
+				|| restored.width() != static_cast<int>(width)
+				|| restored.height() != static_cast<int>(height))
+			{
+				return HighResPipeline::StageError{
+					HighResPipeline::ErrorKind::FATAL,
+					name(),
+					payload.id,
+					"GFPGAN returned an unexpected image extent.",
+				};
+			}
+
+			std::vector<unsigned char> output(
+				static_cast<size_t>(width) * height * 4
+			);
+			for(uint32_t y = 0; y < height; ++y)
+			{
+				const unsigned char * restoredRow =
+					restored.constScanLine(static_cast<int>(y));
+				const unsigned char * originalRow =
+					sourceImage.constScanLine(static_cast<int>(y));
+				unsigned char * targetRow =
+					output.data() + static_cast<size_t>(y) * width * 4;
+				for(uint32_t x = 0; x < width; ++x)
+				{
+					std::memcpy(
+						targetRow + static_cast<size_t>(x) * 4,
+						restoredRow + static_cast<size_t>(x) * 4,
+						4
+					);
+					targetRow[static_cast<size_t>(x) * 4 + 3] =
+						originalRow[static_cast<size_t>(x) * 4 + 3];
+				}
+			}
+
+			payload.frames.front().image = makeImageBuffer(
+				std::move(output),
+				width,
+				height
+			);
+			payload.attributes["faceRestoration"] = "gfpgan";
+			context.progress.report(HighResPipeline::ProgressEvent{
+				name(),
+				payload.id,
+				1,
+				1,
+			});
+			return HighResPipeline::Result<HighResPipeline::AssetPayload>(
+				std::move(payload)
+			);
+		}
+	);
+}
+
+void GfpganStage::closeInput()
+{}
+
+void GfpganStage::cancel()
+{
+	cancelled.store(true, std::memory_order_release);
+}
+#endif
 
 std::string DenoiseStage::name() const
 {
@@ -739,12 +948,18 @@ std::future<HighResPipeline::Result<HighResPipeline::ScaledAsset>> FinalizeScale
 			);
 			DecodedImage target;
 			std::string error;
-			if(!resizeArea(
-				source,
-				targetExtent.width,
-				targetExtent.height,
-				target,
-				error))
+			if(source.width == targetExtent.width
+				&& source.height == targetExtent.height)
+			{
+				target = std::move(source);
+			}
+			else if(!resizeArea(
+						source,
+						targetExtent.width,
+						targetExtent.height,
+						target,
+						error
+					))
 			{
 				return HighResPipeline::StageError{
 					HighResPipeline::ErrorKind::FATAL,
@@ -888,6 +1103,9 @@ std::future<HighResPipeline::Result<HighResPipeline::EncodedAsset>> PngEncodeSta
 					quantizationBits = 8;
 				}
 			}
+			// Source-depth quantization reintroduces tile tone drift after xBRZ color blending.
+			if(config.terrainTile)
+				quantizationBits = 8;
 
 			const auto * pixelData =
 				static_cast<const unsigned char *>(image.pixels.get());
