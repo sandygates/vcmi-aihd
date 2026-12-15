@@ -769,11 +769,10 @@ QString HighResModDialog::generatedModPathForSelection(
 	if(isDataSourceSelected())
 		return HighResModGenerator::generatedModPath(algorithm);
 
-	QString directory = selectedSourceDirectoryName();
-	if(directory.isEmpty())
-		directory = selectedSourceModId();
 	return pathToQString(
-		VCMIDirs::get().userDataPath() / "Mods" / (directory + QStringLiteral("-aihd")).toStdString()
+		VCMIDirs::get().userDataPath()
+			/ "Mods"
+			/ generatedModIdForSelection(algorithm).toStdString()
 	);
 }
 
@@ -788,7 +787,11 @@ QString HighResModDialog::generatedModIdForSelection(
 	QString directory = selectedSourceDirectoryName();
 	if(directory.isEmpty())
 		directory = selectedSourceModId();
-	return directory + QStringLiteral("-aihd");
+	if(algorithm == HighResModGenerator::EAlgorithm::REALESRGAN)
+		return directory + QStringLiteral("-aihd");
+	return directory
+		+ QStringLiteral("-aihd-")
+		+ algorithmTreeKey(algorithm);
 }
 
 

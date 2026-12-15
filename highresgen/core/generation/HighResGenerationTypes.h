@@ -38,7 +38,16 @@ enum class EAlgorithm
 	REALESRGAN,
 	DIFFBIR,
 	DIFFBIR_STABLE,
-	XBRZ
+	XBRZ,
+	REALESRGAN_ANIME,
+	REALESRGAN_ANIMEVIDEO,
+	UPSCAYL_STANDARD,
+	UPSCAYL_HIGH_FIDELITY,
+	UPSCAYL_ULTRASHARP,
+	UPSCAYL_REMACRI,
+	UPSCAYL_ULTRAMIX,
+	UPSCAYL_DIGITAL_ART,
+	UPSCAYL_LITE
 };
 
 struct ResourceSourceLocation
@@ -161,6 +170,9 @@ struct Options
 	std::map<ResourcePath, std::vector<ResourceSourceLocation>> resourceSources;
 	std::map<ResourcePath, ResourceCategoryPath> resourceCategoryPaths;
 	std::map<ResourcePath, QString> resourceOutputModDirectories;
+	std::map<EAlgorithm, QString> algorithmBackendPaths;
+	std::map<EAlgorithm, QString> algorithmOutputModDirectories;
+	std::map<EAlgorithm, QString> algorithmOutputModIds;
 	std::set<QString> sourceModOutputDirectories;
 	std::map<ResourcePath, EAlgorithm> resourceAlgorithms;
 	std::vector<int> scales = {2};

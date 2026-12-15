@@ -35,6 +35,7 @@ struct MvpConfig
 	int scale = 4;
 	int gpu = -1;
 	int quantizationBits = 0;
+	bool terrainTile = false;
 };
 
 class InputDecodeStage final : public HighResPipeline::Stage<

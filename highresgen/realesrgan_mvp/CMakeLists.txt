@@ -102,6 +102,8 @@ add_library(highres_realesrgan_runtime STATIC
 	src/RealEsrganBackend.cpp
 	src/RealEsrganProcess.cpp
 	src/StbImage.cpp
+	src/TerrainTileUpscaler.cpp
+	src/TerrainTileUpscaler.h
 	src/WorkerProtocol.cpp
 	src/ZipWriter.cpp
 )

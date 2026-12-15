@@ -13,9 +13,11 @@
 #include "../common/HighResDialogHelpers.h"
 #include "../dialog/HighResModDialog.h"
 #include "../mappings/HighResMappingModel.h"
+#include "../schemes/HighResSchemeManager.h"
 #include "../widgets/HighResWidgets.h"
 #include "WorkerProcessController.h"
 
+#include "../../core/generation/HighResAlgorithmCatalog.h"
 #include "../../core/editors/animation-mapping/AnimationMappingEditorServer.h"
 
 using namespace HighResUi;
@@ -116,7 +118,11 @@ void HighResModDialog::chooseWorkerExecutable()
 
 bool HighResModDialog::checkAvailableDiskSpace(qint64 estimatedBytes)
 {
-	const QString targetPath = generatedModPathForSelection(selectedAlgorithm());
+	HighResModGenerator::EAlgorithm storageAlgorithm = selectedAlgorithm();
+	const auto algorithms = selectedResourceAlgorithms();
+	if(!algorithms.empty())
+		storageAlgorithm = algorithms.begin()->second;
+	const QString targetPath = generatedModPathForSelection(storageAlgorithm);
 	QString storagePath = targetPath;
 	while(!QFileInfo::exists(storagePath))
 	{
@@ -193,15 +199,20 @@ void HighResModDialog::startGenerationInternal(bool confirmExistingMod)
 	}
 
 	const auto resourceAlgorithms = selectedResourceAlgorithms();
-	bool needsRealEsrgan = false;
 	QStringList unsupportedAlgorithms;
+	QStringList missingSchemes;
+	std::set<HighResModGenerator::EAlgorithm> targetAlgorithms;
 	for(const auto & [resource, algorithm] : resourceAlgorithms)
 	{
 		Q_UNUSED(resource);
-		if(algorithm == HighResModGenerator::EAlgorithm::REALESRGAN)
-			needsRealEsrgan = true;
-		else
-			unsupportedAlgorithms.push_back(algorithmDisplayName(algorithm));
+		if(!HighResGeneration::isAiUpscalerAlgorithm(algorithm))
+		{
+			unsupportedAlgorithms.push_back(HighResUi::algorithmDisplayName(algorithm));
+			continue;
+		}
+		targetAlgorithms.insert(algorithm);
+		if(!schemeManager->isReady(algorithm))
+			missingSchemes.push_back(HighResUi::algorithmDisplayName(algorithm));
 	}
 	unsupportedAlgorithms.removeDuplicates();
 	if(!unsupportedAlgorithms.isEmpty())
@@ -215,32 +226,62 @@ void HighResModDialog::startGenerationInternal(bool confirmExistingMod)
 		);
 		return;
 	}
+	missingSchemes.removeDuplicates();
+	if(!missingSchemes.isEmpty())
+	{
+		QMessageBox::warning(
+			this,
+			tr("Model schemes not installed"),
+			tr("Install the required schemes from Model schemes before generating:\n%1")
+				.arg(missingSchemes.join(QStringLiteral(", ")))
+		);
+		return;
+	}
 
 	const auto algorithm = selectedAlgorithm();
-	if(!mappings.empty()
-		&& algorithm == HighResModGenerator::EAlgorithm::REALESRGAN)
-	{
-		needsRealEsrgan = true;
-	}
 	const QString targetMod = generatedModPathForSelection(algorithm);
 	const QString outputModId = generatedModIdForSelection(algorithm);
-	if(needsRealEsrgan && generationController->state.realEsrganModelDirectory.isEmpty())
+	if(targetAlgorithms.empty())
 	{
-		QMessageBox::warning(this, tr("Real-ESRGAN models not found"), tr("The bundled Real-ESRGAN model files were not found."));
+		QMessageBox::warning(
+			this,
+			tr("No generation tasks selected"),
+			tr("Select at least one file before starting generation.")
+		);
 		return;
+	}
+	for(const auto targetAlgorithm : targetAlgorithms)
+	{
+		if(!schemeManager->isReady(targetAlgorithm))
+		{
+			QMessageBox::warning(
+				this,
+				tr("Model schemes not installed"),
+				tr("The selected model scheme is not installed: %1")
+					.arg(HighResUi::algorithmDisplayName(targetAlgorithm))
+			);
+			return;
+		}
 	}
 	generationController->state.showLastRunSummary = false;
 	updateEstimate();
 	if(!checkAvailableDiskSpace(generationController->state.currentEstimateBytes))
 		return;
 
-	if(confirmExistingMod && QDir(targetMod).exists())
+	QStringList existingMods;
+	for(const auto targetAlgorithm : targetAlgorithms)
+	{
+		if(QDir(generatedModPathForSelection(targetAlgorithm)).exists())
+			existingMods.push_back(generatedModIdForSelection(targetAlgorithm));
+	}
+	existingMods.removeDuplicates();
+	if(confirmExistingMod && !existingMods.isEmpty())
 	{
 		const auto result = QMessageBox::question(
 			this,
 			tr("Continue generated mod"),
-			tr("A generated mod with this name already exists. Continue? Completed files are reused when their format is current; outdated files will be "
-			   "replaced."),
+			tr("Generated mods already exist (%1). Continue? Completed files are reused when their format is current; outdated files will be replaced.")
+				.arg(existingMods.join(QStringLiteral(", "))),
 			QMessageBox::Yes | QMessageBox::No,
 			QMessageBox::Yes
 		);
@@ -251,6 +292,10 @@ void HighResModDialog::startGenerationInternal(bool confirmExistingMod)
 	updateSessionPaths();
 	generationController->state.runStartedAt = QDateTime::currentDateTime();
 	generationController->state.runElapsedTimer.start();
+	generationController->state.activeAlgorithms.assign(
+		targetAlgorithms.begin(),
+		targetAlgorithms.end()
+	);
 	generationController->state.currentCompleted = 0;
 	generationController->state.currentTotal = static_cast<int>(std::max<qint64>(0, generationController->state.currentTaskCount));
 	generationController->state.activeMappingCount =
@@ -282,6 +327,15 @@ void HighResModDialog::startGenerationInternal(bool confirmExistingMod)
 	HighResModGenerator::Options options;
 	options.algorithm = algorithm;
 	options.backendPath = generationController->state.realEsrganModelDirectory;
+	for(const auto targetAlgorithm : targetAlgorithms)
+	{
+		options.algorithmBackendPaths[targetAlgorithm] =
+			schemeManager->modelDirectoryFor(targetAlgorithm);
+		options.algorithmOutputModDirectories[targetAlgorithm] =
+			generatedModPathForSelection(targetAlgorithm);
+		options.algorithmOutputModIds[targetAlgorithm] =
+			generatedModIdForSelection(targetAlgorithm);
+	}
 	options.selectedResources = resources;
 	options.resourceSources = resourceModel->resourceSources;
 	options.resourceCategoryPaths = resourceModel->selectedResourceCategoryPaths();
@@ -376,9 +430,14 @@ void HighResModDialog::generationFinished(const QString & modId)
 	treeRefreshTimer->stop();
 	primeGenerationStatusCache();
 	generationController->state.lastRunDurationMs = generationController->state.runStartedAt.isValid() ? std::max<qint64>(0, generationController->state.runStartedAt.msecsTo(QDateTime::currentDateTime())) : -1;
-	generationController->state.lastRunSizeBytes = directorySizeBytes(
-		QDir(generatedModPathForSelection(selectedAlgorithm()))
-	);
+	generationController->state.lastRunSizeBytes = 0;
+	std::set<QString> countedPaths;
+	for(const auto algorithm : generationController->state.activeAlgorithms)
+	{
+		const QString path = generatedModPathForSelection(algorithm);
+		if(countedPaths.insert(path).second)
+			generationController->state.lastRunSizeBytes += directorySizeBytes(QDir(path));
+	}
 	setBusy(false);
 	estimateTimer->stop();
 	generationController->state.showLastRunSummary = true;

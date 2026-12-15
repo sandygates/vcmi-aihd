@@ -56,8 +56,6 @@ HighResModGenerator::categorizedResources(const std::function<void(int, int)> & 
 	const auto resources = builtinResources->getFilteredFiles(
 		[](const ResourcePath & resource)
 		{
-			if(isTerrainResource(resource))
-				return false;
 			if(resource.getType() == EResType::IMAGE)
 				return !scaledResourcePath(resource, supportedScales.front()).isEmpty();
 			return resource.getType() == EResType::ANIMATION;

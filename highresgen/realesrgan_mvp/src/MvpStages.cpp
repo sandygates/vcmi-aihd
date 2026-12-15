@@ -13,6 +13,7 @@
 #include "ImageMemoryCache.h"
 #include "RealEsrganBackend.h"
 #include "RealEsrganProcess.h"
+#include "TerrainTileUpscaler.h"
 
 #include <windows.h>
 
@@ -309,7 +310,8 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 				4
 			);
 			const std::string cacheKey =
-				"realesrgan:" + wideToUtf8(config.model) + ":" + hash;
+				std::string(config.terrainTile ? "terrain-" : "")
+				+ "realesrgan:" + wideToUtf8(config.model) + ":" + hash;
 
 			DecodedImage outputImage;
 			std::string error;
@@ -358,8 +360,15 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 						* 4
 				);
 
-				const RealEsrganBackendStatus backendStatus =
-					config.realEsrganBackend->upscale(
+				const RealEsrganBackendStatus backendStatus = config.terrainTile
+					? upscaleTerrainTile(
+						sourceImage,
+						*config.realEsrganBackend,
+						outputImage,
+						error,
+						context.cancellation
+					)
+					: config.realEsrganBackend->upscale(
 						sourceImage,
 						outputImage,
 						error,

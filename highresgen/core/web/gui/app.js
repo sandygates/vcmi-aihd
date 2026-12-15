@@ -11,6 +11,7 @@
     data: null,
     tree: null,
     treeSearch: "",
+    schemes: [],
     resources: new Map(),
     nodes: new Map(),
     parents: new Map(),
@@ -1924,9 +1925,16 @@
 
   function schemeSummary(node) {
     const schemes = new Set();
+    const schemeNames = new Map(
+      (state.schemes || []).map((scheme) => [scheme.algorithm, scheme.name])
+    );
+    const schemeLabel = (value) => {
+      const key = value.algorithm || "realesrgan";
+      return schemeNames.get(key) || key;
+    };
     const collect = (value) => {
       if (value.fileIds?.length) {
-        schemes.add(value.skipGeneration ? "不处理" : "RealESRGAN");
+        schemes.add(value.skipGeneration ? "不处理" : schemeLabel(value));
       }
       for (const child of value.children || []) {
         collect(child);
@@ -1938,7 +1946,7 @@
         ? "-"
         : node.skipGeneration
           ? "不处理"
-          : "RealESRGAN";
+          : schemeLabel(node);
     }
     return schemes.size === 1 ? [...schemes][0] : "混合";
   }
@@ -4059,12 +4067,24 @@
     separator.className = "menu-separator";
     elements.treeMenu.append(separator);
     addMenuGroupLabel(elements.treeMenu, "高清方案");
-    const activeAlgorithm = node.skipGeneration ? "none" : "realesrgan";
-    for (const option of [
-      { value: "none", label: "不处理" },
-      { value: "realesrgan", label: "RealESRGAN" },
-    ]) {
-      const button = addMenuButton(elements.treeMenu, option.label, async () => {
+    const activeAlgorithm = node.skipGeneration
+      ? "none"
+      : node.algorithm || "realesrgan";
+    const options = [
+      { value: "none", label: "不处理", installed: true },
+      ...(state.schemes || []).map((scheme) => ({
+        value: scheme.algorithm,
+        label: scheme.name,
+        installed: Boolean(scheme.installed),
+        description: scheme.summary,
+        status: scheme.status,
+      })),
+    ];
+    for (const option of options) {
+      const label = option.installed
+        ? option.label
+        : `${option.label}（未安装）`;
+      const button = addMenuButton(elements.treeMenu, label, async () => {
         await treeOperation({
           operation: "algorithm",
           groupIndex: node.groupIndex,
@@ -4072,11 +4092,23 @@
           algorithm: option.value,
         });
       });
+      button.disabled = !option.installed;
+      button.title = option.installed
+        ? option.description || option.label
+        : option.status || "在 Qt 窗口的 Model schemes 中安装";
       button.classList.toggle("is-active", activeAlgorithm === option.value);
       button.setAttribute(
         "aria-pressed",
         String(activeAlgorithm === option.value)
       );
+    }
+    if ((state.schemes || []).some((scheme) => !scheme.installed)) {
+      const installHint = addMenuButton(
+        elements.treeMenu,
+        "在 Qt 窗口的 Model schemes 中安装",
+        async () => {}
+      );
+      installHint.disabled = true;
     }
     const deleteSeparator = document.createElement("span");
     deleteSeparator.className = "menu-separator";
@@ -4187,6 +4219,7 @@
     try {
       const data = await apiGet("bootstrap");
       state.data = data;
+      state.schemes = Array.isArray(data.schemes) ? data.schemes : [];
       applyGenerationState(data.generation);
       state.mod = data.mod || state.mod;
       state.resources = new Map(

@@ -12,6 +12,9 @@
 
 #include "../common/HighResDialogHelpers.h"
 #include "../dialog/HighResModDialog.h"
+#include "../schemes/HighResSchemeManager.h"
+
+#include "../../core/generation/HighResAlgorithmCatalog.h"
 
 #include "../../../lib/VCMIDirs.h"
 #include "../../../lib/filesystem/CArchiveLoader.h"
@@ -943,6 +946,28 @@ QJsonObject HighResModDialog::guiTreeRequest(
 		const bool skip = algorithm == QStringLiteral("none")
 			|| algorithm == QStringLiteral("skip")
 			|| algorithm == QStringLiteral("-1");
+		std::optional<HighResModGenerator::EAlgorithm> selectedAlgorithm;
+		if(!skip)
+		{
+			selectedAlgorithm = HighResGeneration::algorithmFromKey(algorithm);
+			if(!selectedAlgorithm
+				|| !HighResGeneration::isAiUpscalerAlgorithm(*selectedAlgorithm))
+			{
+				status = 400;
+				return {
+					{"ok", false},
+					{"error", tr("The selected HD scheme is unknown.")},
+				};
+			}
+			if(!schemeManager->isReady(*selectedAlgorithm))
+			{
+				status = 409;
+				return {
+					{"ok", false},
+					{"error", tr("The selected HD scheme is not installed. Install it from Model schemes in the Qt window.")},
+				};
+			}
+		}
 		const bool marked = payload.value("marked").toBool(false);
 		std::function<void(ResourceTreeFolder &)> updateNode;
 		updateNode = [&](ResourceTreeFolder & node)
@@ -952,8 +977,8 @@ QJsonObject HighResModDialog::guiTreeRequest(
 			if(operation == QStringLiteral("algorithm"))
 			{
 				node.skipGeneration = skip;
-				if(!skip)
-					node.algorithm = HighResModGenerator::EAlgorithm::REALESRGAN;
+				if(selectedAlgorithm)
+					node.algorithm = *selectedAlgorithm;
 			}
 			for(ResourceTreeFolder & child : node.children)
 				updateNode(child);
@@ -975,9 +1000,8 @@ QJsonObject HighResModDialog::guiTreeRequest(
 			if(operation == QStringLiteral("algorithm"))
 			{
 				group.skipGeneration = skip;
-				if(!skip)
-					group.algorithm =
-						HighResModGenerator::EAlgorithm::REALESRGAN;
+				if(selectedAlgorithm)
+					group.algorithm = *selectedAlgorithm;
 			}
 			for(ResourceTreeFolder & folder :
 				group.folders)

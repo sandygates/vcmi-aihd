@@ -47,6 +47,7 @@ class QTreeWidgetItem;
 class QToolButton;
 class CheckableHeaderView;
 class HighResModCatalog;
+class HighResSchemeManager;
 class CResourceHandler;
 class AnimationMappingEditorServer;
 class CutoutBoundaryEditorServer;
@@ -222,6 +223,8 @@ private:
 	void appendUiLog(int level, const QString & message);
 	void rebuildUiLogView();
 	void benchmarkPerformance();
+	void openSchemeManager();
+	void refreshSchemePresentation();
 	void chooseWorkerExecutable();
 	void openAnimationMappingEditor();
 	void openDefPairingEditor();
@@ -307,7 +310,9 @@ private:
 	std::unique_ptr<HighResPreviewModel> previewModel;
 	std::unique_ptr<HighResResourceModel> resourceModel;
 	std::unique_ptr<HighResUi::HighResMappingModel> mappingModel;
+	std::unique_ptr<HighResSchemeManager> schemeManager;
 	QComboBox * sourceModCombo;
+	QPushButton * schemesButton;
 	QCheckBox * scale2CheckBox;
 	QCheckBox * scale3CheckBox;
 	QCheckBox * scale4CheckBox;

@@ -9,6 +9,7 @@
  */
 #include "StdInc.h"
 
+#include "../HighResAlgorithmCatalog.h"
 #include "../internal/HighResGenerationCommon.h"
 
 #include "../../../../lib/filesystem/CZipLoader.h"
@@ -835,18 +836,7 @@ QStringList extractedAnimationPreviewPaths(
 
 QString HighResModGenerator::modId(EAlgorithm algorithm)
 {
-	switch(algorithm)
-	{
-		case EAlgorithm::XBRZ:
-			return QStringLiteral("hd-xbrz");
-		case EAlgorithm::REALESRGAN:
-			return QStringLiteral("ai-hd");
-		case EAlgorithm::DIFFBIR:
-			return QStringLiteral("hd-diffbir");
-		case EAlgorithm::DIFFBIR_STABLE:
-			return QStringLiteral("hd-diffbir-stable");
-	}
-	return {};
+	return ::HighResGeneration::algorithmModId(algorithm);
 }
 
 QString HighResModGenerator::generatedModPath(EAlgorithm algorithm)

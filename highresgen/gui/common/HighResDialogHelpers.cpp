@@ -13,6 +13,7 @@
 #include "../dialog/HighResModDialog.h"
 #include "../widgets/HighResWidgets.h"
 
+#include "../../core/generation/HighResAlgorithmCatalog.h"
 #include "../../../client/filters/xBRZ/xbrz.h"
 #include "../../../lib/VCMIDirs.h"
 #include "../../../vcmiqt/convpathqstring.h"
@@ -124,36 +125,19 @@ QString generationLogDirectory()
 
 QString algorithmTreeKey(HDAlgorithm algorithm)
 {
-	switch(algorithm)
-	{
-	case HDAlgorithm::XBRZ:
-		return QStringLiteral("xbrz");
-	case HDAlgorithm::REALESRGAN:
-		return QStringLiteral("realesrgan");
-	}
-	return QStringLiteral("xbrz");
+	return HighResGeneration::algorithmKey(algorithm);
 }
 
 QString algorithmDisplayName(HDAlgorithm algorithm)
 {
-	switch(algorithm)
-	{
-	case HDAlgorithm::XBRZ:
-		return QStringLiteral("xBRZ");
-	case HDAlgorithm::REALESRGAN:
-		return QStringLiteral("Real-ESRGAN");
-	}
-	return QStringLiteral("xBRZ");
+	const QString name = HighResGeneration::algorithmDisplayName(algorithm);
+	return name.isEmpty() ? QStringLiteral("xBRZ") : name;
 }
 
 HDAlgorithm algorithmFromTreeKey(const QString & key, HDAlgorithm fallback)
 {
-	const QString normalized = key.trimmed().toLower();
-	if(normalized == QStringLiteral("xbrz") || normalized == QStringLiteral("xsrz"))
-		return HDAlgorithm::REALESRGAN;
-	if(normalized == QStringLiteral("realesrgan"))
-		return HDAlgorithm::REALESRGAN;
-	return fallback;
+	const auto algorithm = HighResGeneration::algorithmFromKey(key);
+	return algorithm.value_or(fallback);
 }
 
 QColor algorithmColor(HDAlgorithm algorithm)
@@ -164,6 +148,27 @@ QColor algorithmColor(HDAlgorithm algorithm)
 		return QColor(190, 145, 0);
 	case HDAlgorithm::REALESRGAN:
 		return QColor(Qt::black);
+	case HDAlgorithm::REALESRGAN_ANIME:
+		return QColor(122, 62, 157);
+	case HDAlgorithm::REALESRGAN_ANIMEVIDEO:
+		return QColor(31, 111, 139);
+	case HDAlgorithm::UPSCAYL_STANDARD:
+		return QColor(29, 107, 79);
+	case HDAlgorithm::UPSCAYL_HIGH_FIDELITY:
+		return QColor(39, 93, 153);
+	case HDAlgorithm::UPSCAYL_ULTRASHARP:
+		return QColor(156, 77, 22);
+	case HDAlgorithm::UPSCAYL_REMACRI:
+		return QColor(118, 90, 16);
+	case HDAlgorithm::UPSCAYL_ULTRAMIX:
+		return QColor(124, 63, 94);
+	case HDAlgorithm::UPSCAYL_DIGITAL_ART:
+		return QColor(95, 75, 158);
+	case HDAlgorithm::UPSCAYL_LITE:
+		return QColor(85, 99, 110);
+	case HDAlgorithm::DIFFBIR:
+	case HDAlgorithm::DIFFBIR_STABLE:
+		return QColor(75, 75, 75);
 	}
 	return QColor(190, 145, 0);
 }

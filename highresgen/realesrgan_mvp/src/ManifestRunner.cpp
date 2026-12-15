@@ -21,6 +21,7 @@
 #include "RealEsrganBackend.h"
 #include "RealEsrganProcess.h"
 #include "SpecializedMapping.h"
+#include "TerrainTileUpscaler.h"
 #include "ZipWriter.h"
 
 #include "highresgen/pipeline/PipelineRegistry.h"
@@ -1908,7 +1909,8 @@ GenerationRunSummary runGenerationJob(
 		const std::string & originPath,
 		const std::string & originEntry,
 		const std::string & resourceType,
-		const PipelinePlan & plan
+		const PipelinePlan & plan,
+		bool terrainTile
 	)
 	{
 		const auto assetStarted = std::chrono::steady_clock::now();
@@ -1924,6 +1926,7 @@ GenerationRunSummary runGenerationJob(
 			currentConfig->outputPath = output;
 			currentConfig->scale = scale;
 			currentConfig->quantizationBits = bits;
+			currentConfig->terrainTile = terrainTile;
 			built = registry.build(plan);
 		}
 		if(!built)
@@ -2875,7 +2878,10 @@ GenerationRunSummary runGenerationJob(
 						mapping.target.kind.empty()
 							? "image"
 							: mapping.target.kind,
-						mappingPlan
+						mappingPlan,
+						isTerrainTileResource(
+							HighResMvp::pathFromUtf8(mapping.target.resourceId)
+						)
 					);
 					outputChanged = mapped;
 				}
@@ -3022,6 +3028,7 @@ GenerationRunSummary runGenerationJob(
 					continue;
 				}
 				auto sourceImage = std::make_shared<DecodedImage>(sourceInfo);
+				const bool terrainTile = isTerrainTileResource(asset.resourcePath);
 				for(const int scale : scales)
 				{
 					if(cancellation.isCancelled())
@@ -3126,7 +3133,8 @@ GenerationRunSummary runGenerationJob(
 							categoryId,
 							originPath,
 							originEntry,
-							plan = categoryPlan
+							plan = categoryPlan,
+							terrainTile
 						]()
 						{
 							return runAsset(
@@ -3141,7 +3149,8 @@ GenerationRunSummary runGenerationJob(
 								originPath,
 								originEntry,
 								"image",
-								plan
+								plan,
+								terrainTile
 							);
 						},
 						[
@@ -3196,6 +3205,7 @@ GenerationRunSummary runGenerationJob(
 					continue;
 				}
 
+				const bool terrainTile = isTerrainTileResource(asset.resourcePath);
 				for(const int scale : scales)
 				{
 					if(cancellation.isCancelled())
@@ -3304,7 +3314,8 @@ GenerationRunSummary runGenerationJob(
 										categoryId,
 										originPath,
 										originEntry,
-										plan = categoryPlan
+										plan = categoryPlan,
+										terrainTile
 									]()
 									{
 										return runAsset(
@@ -3319,7 +3330,8 @@ GenerationRunSummary runGenerationJob(
 											originPath,
 											originEntry,
 											"animation_frame",
-											plan
+											plan,
+											terrainTile
 										);
 									},
 									[

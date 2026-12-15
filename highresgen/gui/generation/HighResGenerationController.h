@@ -61,6 +61,7 @@ public:
 		QDateTime expectedFinishAt;
 		bool showLastRunSummary = false;
 		QString realEsrganModelDirectory;
+		std::vector<HighResModGenerator::EAlgorithm> activeAlgorithms;
 	};
 
 	explicit HighResGenerationController(QObject * parent = nullptr);

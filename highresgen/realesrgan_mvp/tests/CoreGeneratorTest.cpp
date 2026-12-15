@@ -20,10 +20,12 @@
 #include "MvpStages.h"
 #include "PathUtils.h"
 #include "RealEsrganBackend.h"
+#include "TerrainTileUpscaler.h"
 #include "WorkerProtocol.h"
 #include "ZipWriter.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
@@ -771,6 +773,69 @@ public:
 	int calls = 0;
 };
 
+class TerrainTestBackend final : public HighResMvp::IRealEsrganBackend
+{
+public:
+	TerrainTestBackend(
+		std::array<unsigned char, 3> color,
+		int textureAmplitude = 0
+	)
+		: color(color)
+		, textureAmplitude(textureAmplitude)
+	{}
+
+	std::string name() const override
+	{
+		return "terrain-test";
+	}
+
+	HighResMvp::RealEsrganBackendStatus upscale(
+		const HighResMvp::DecodedImage & source,
+		HighResMvp::DecodedImage & output,
+		std::string &,
+		HighResPipeline::CancellationToken &
+	) override
+	{
+		lastInput = source;
+		++calls;
+		output.width = source.width * 4;
+		output.height = source.height * 4;
+		output.quantizationBits = source.quantizationBits;
+		output.pixels.resize(
+			static_cast<size_t>(output.width) * output.height * 4
+		);
+		for(uint32_t y = 0; y < output.height; ++y)
+		{
+			for(uint32_t x = 0; x < output.width; ++x)
+			{
+				const int pattern = textureAmplitude == 0
+					? 0
+					: (((x / 2 + y / 2) & 1U) == 0
+						? textureAmplitude
+						: -textureAmplitude);
+				const size_t offset =
+					(static_cast<size_t>(y) * output.width + x) * 4;
+				for(size_t channel = 0; channel < 3; ++channel)
+				{
+					output.pixels[offset + channel] =
+						static_cast<unsigned char>(std::clamp(
+							static_cast<int>(color[channel]) + pattern,
+							0,
+							255
+						));
+				}
+				output.pixels[offset + 3] = 255;
+			}
+		}
+		return HighResMvp::RealEsrganBackendStatus::COMPLETED;
+	}
+
+	HighResMvp::DecodedImage lastInput;
+	std::array<unsigned char, 3> color;
+	int textureAmplitude = 0;
+	int calls = 0;
+};
+
 void testRealEsrganMemoryCacheReuse()
 {
 	auto backend = std::make_shared<CountingRealEsrganBackend>();
@@ -808,6 +873,150 @@ void testRealEsrganMemoryCacheReuse()
 	CHECK(first);
 	CHECK(second);
 	CHECK(backend->calls == 1);
+}
+
+void testTerrainTileUpscaler()
+{
+	CHECK(HighResMvp::isTerrainTileResource("SPRITES/GRASTL.DEF"));
+	CHECK(HighResMvp::isTerrainTileResource("grastl"));
+	CHECK(!HighResMvp::isTerrainTileResource("SPRITES/GRASTL_SHIFTED.DEF"));
+	CHECK(!HighResMvp::isTerrainTileResource("SPRITES/AVWPIKE.DEF"));
+
+	HighResMvp::DecodedImage flat;
+	flat.width = 32;
+	flat.height = 32;
+	flat.quantizationBits = 5;
+	flat.pixels.resize(32 * 32 * 4);
+	for(size_t offset = 0; offset < flat.pixels.size(); offset += 4)
+	{
+		flat.pixels[offset + 0] = 80;
+		flat.pixels[offset + 1] = 160;
+		flat.pixels[offset + 2] = 40;
+		flat.pixels[offset + 3] = 255;
+	}
+
+	auto shiftedBackend = std::make_shared<TerrainTestBackend>(
+		std::array<unsigned char, 3>{96, 176, 56}
+	);
+	HighResMvp::MvpConfig config;
+	config.model = L"terrain-test";
+	config.cache = std::make_shared<HighResMvp::ImageMemoryCache>();
+	config.realEsrganBackend = shiftedBackend;
+	config.terrainTile = true;
+	HighResMvp::RealEsrganStage stage(config);
+
+	auto sourceOwner = std::make_shared<std::vector<unsigned char>>(flat.pixels);
+	auto source = std::make_shared<HighResPipeline::ImageBuffer>();
+	source->extent = HighResPipeline::Extent{32, 32};
+	source->stride = 32 * 4;
+	source->format = HighResPipeline::PixelFormat::RGBA8;
+	source->pixels = std::shared_ptr<const void>(
+		sourceOwner,
+		sourceOwner->data()
+	);
+
+	HighResPipeline::AssetPayload payload;
+	payload.id = "terrain-flat";
+	HighResPipeline::FrameData frame;
+	frame.image = source;
+	frame.sourceExtent = HighResPipeline::Extent{32, 32};
+	frame.currentExtent = HighResPipeline::Extent{32, 32};
+	payload.frames.push_back(std::move(frame));
+	payload.attributes["contentHash"] = "terrain-flat";
+
+	HighResPipeline::CancellationToken cancellation;
+	HighResPipeline::NullProgressSink progress;
+	HighResPipeline::StageContext context{cancellation, progress};
+	const auto result = stage.submit(std::move(payload), context).get();
+	CHECK(result);
+	CHECK(shiftedBackend->calls == 1);
+	CHECK(shiftedBackend->lastInput.width == 64);
+	CHECK(shiftedBackend->lastInput.height == 64);
+	const auto & output = *result.value().frames.front().image;
+	CHECK(output.extent.width == 128);
+	CHECK(output.extent.height == 128);
+	const auto * outputPixels =
+		static_cast<const unsigned char *>(output.pixels.get());
+	for(size_t offset = 0; offset < 128 * 128 * 4; offset += 4)
+	{
+		CHECK(outputPixels[offset + 0] == 80);
+		CHECK(outputPixels[offset + 1] == 160);
+		CHECK(outputPixels[offset + 2] == 40);
+		CHECK(outputPixels[offset + 3] == 255);
+	}
+
+	TerrainTestBackend texturedBackend({80, 160, 40}, 20);
+	HighResMvp::DecodedImage textured;
+	std::string error;
+	CHECK(HighResMvp::upscaleTerrainTile(
+		flat,
+		texturedBackend,
+		textured,
+		error,
+		cancellation
+	) == HighResMvp::RealEsrganBackendStatus::COMPLETED);
+	CHECK(textured.width == 128);
+	CHECK(textured.height == 128);
+	const bool hasDetail = std::any_of(
+		textured.pixels.begin(),
+		textured.pixels.end(),
+		[](unsigned char value)
+		{
+			return value != 80 && value != 160 && value != 40 && value != 255;
+		}
+	);
+	CHECK(hasDetail);
+
+	HighResMvp::DecodedImage transparent;
+	transparent.width = 8;
+	transparent.height = 8;
+	transparent.quantizationBits = 5;
+	transparent.pixels.assign(8 * 8 * 4, 0);
+	for(uint32_t y = 0; y < transparent.height; ++y)
+	{
+		for(uint32_t x = 0; x < 4; ++x)
+		{
+			const size_t offset =
+				(static_cast<size_t>(y) * transparent.width + x) * 4;
+			transparent.pixels[offset + 0] = 20;
+			transparent.pixels[offset + 1] = 100;
+			transparent.pixels[offset + 2] = 220;
+			transparent.pixels[offset + 3] = 255;
+		}
+	}
+
+	TerrainTestBackend transparentBackend({40, 120, 240});
+	HighResMvp::DecodedImage transparentOutput;
+	CHECK(HighResMvp::upscaleTerrainTile(
+		transparent,
+		transparentBackend,
+		transparentOutput,
+		error,
+		cancellation
+	) == HighResMvp::RealEsrganBackendStatus::COMPLETED);
+	CHECK(transparentOutput.width == 32);
+	CHECK(transparentOutput.height == 32);
+	CHECK(transparentBackend.lastInput.width == 24);
+	CHECK(transparentBackend.lastInput.height == 24);
+	const bool inputHasBlack = std::any_of(
+		transparentBackend.lastInput.pixels.begin(),
+		transparentBackend.lastInput.pixels.end(),
+		[](unsigned char value)
+		{
+			return value == 0;
+		}
+	);
+	CHECK(!inputHasBlack);
+	const size_t opaqueOffset = (16 * 32 + 4) * 4;
+	CHECK(transparentOutput.pixels[opaqueOffset + 0] == 20);
+	CHECK(transparentOutput.pixels[opaqueOffset + 1] == 100);
+	CHECK(transparentOutput.pixels[opaqueOffset + 2] == 220);
+	CHECK(transparentOutput.pixels[opaqueOffset + 3] == 255);
+	const size_t transparentOffset = (16 * 32 + 28) * 4;
+	CHECK(transparentOutput.pixels[transparentOffset + 0] == 0);
+	CHECK(transparentOutput.pixels[transparentOffset + 1] == 0);
+	CHECK(transparentOutput.pixels[transparentOffset + 2] == 0);
+	CHECK(transparentOutput.pixels[transparentOffset + 3] == 0);
 }
 
 void testBilateralDenoise()
@@ -3417,6 +3626,7 @@ int main(int argc, char ** argv)
 		testHashing();
 		testImageMemoryCache();
 		testRealEsrganMemoryCacheReuse();
+		testTerrainTileUpscaler();
 		testBilateralDenoise();
 		testDefDecode(directory);
 		testLodEntry(directory);

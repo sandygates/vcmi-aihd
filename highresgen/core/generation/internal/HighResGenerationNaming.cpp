@@ -10,6 +10,7 @@
 #include "StdInc.h"
 
 #include "HighResGenerationInternal.h"
+#include "../HighResAlgorithmCatalog.h"
 #include "../HighResModGenerator.h"
 #include "../../../../lib/VCMIDirs.h"
 namespace HighResGenerationInternal
@@ -56,18 +57,7 @@ QStringList parseCsvLine(const QString & line)
 
 QString algorithmKey(HighResModGenerator::EAlgorithm algorithm)
 {
-	switch(algorithm)
-	{
-	case HighResModGenerator::EAlgorithm::XBRZ:
-		return QStringLiteral("xbrz");
-	case HighResModGenerator::EAlgorithm::REALESRGAN:
-		return QStringLiteral("realesrgan");
-	case HighResModGenerator::EAlgorithm::DIFFBIR:
-		return QStringLiteral("diffbir");
-	case HighResModGenerator::EAlgorithm::DIFFBIR_STABLE:
-		return QStringLiteral("diffbir-stable");
-	}
-	return {};
+	return ::HighResGeneration::algorithmKey(algorithm);
 }
 
 QString sizeBucket(qint64 pixels)
@@ -85,6 +75,10 @@ QString sizeBucket(qint64 pixels)
 
 QString timingKey(HighResModGenerator::EAlgorithm algorithm, int scale, HighResModGenerator::EResourceCategory category, qint64 pixels)
 {
-	return QStringLiteral("%1|%2|%3|%4").arg(algorithmKey(algorithm)).arg(scale).arg(HighResModGenerator::categoryKey(category)).arg(sizeBucket(pixels));
+	return QStringLiteral("%1|%2|%3|%4")
+		.arg(::HighResGenerationInternal::algorithmKey(algorithm))
+		.arg(scale)
+		.arg(HighResModGenerator::categoryKey(category))
+		.arg(sizeBucket(pixels));
 }
 }

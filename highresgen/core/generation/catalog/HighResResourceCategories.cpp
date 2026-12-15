@@ -13,6 +13,8 @@
 #include "../internal/HighResGenerationInternal.h"
 #include "HighResResourceCategoryRules.h"
 
+#include "../../../common/TerrainTileResources.h"
+
 #include "../../../../lib/VCMIDirs.h"
 #include "../../../../lib/constants/EntityIdentifiers.h"
 #include "../../../../lib/filesystem/Filesystem.h"
@@ -56,17 +58,13 @@ HighResModGenerator::EResourceCategory categoryForResourceImpl(const ResourcePat
 		return EResourceCategory::SPELLS;
 
 	// Terrain tiles are a fixed asset set. Do not infer additions from name suffixes.
-	static const QSet<QString> terrainTileNames = {
-		QStringLiteral("DIRTTL"), QStringLiteral("SANDTL"), QStringLiteral("GRASTL"), QStringLiteral("SNOWTL"),
-		QStringLiteral("SWMPTL"), QStringLiteral("ROUGTL"), QStringLiteral("SUBBTL"), QStringLiteral("LAVATL"),
-		QStringLiteral("WATRTL"), QStringLiteral("ROCKTL"), QStringLiteral("CLRRVR"), QStringLiteral("ICYRVR"),
-		QStringLiteral("MUDRVR"), QStringLiteral("LAVRVR"), QStringLiteral("DIRTRD"), QStringLiteral("GRAVRD"),
-		QStringLiteral("COBBRD"), QStringLiteral("CLRDELT1"), QStringLiteral("CLRDELT2"), QStringLiteral("CLRDELT3"),
-		QStringLiteral("CLRDELT4"), QStringLiteral("ICEDELT1"), QStringLiteral("ICEDELT2"), QStringLiteral("ICEDELT3"),
-		QStringLiteral("ICEDELT4"), QStringLiteral("MUDDELT1"), QStringLiteral("MUDDELT2"), QStringLiteral("MUDDELT3"),
-		QStringLiteral("MUDDELT4"), QStringLiteral("LAVDELT1"), QStringLiteral("LAVDELT2"), QStringLiteral("LAVDELT3"),
-		QStringLiteral("LAVDELT4"), QStringLiteral("EDG")
-	};
+	static const QSet<QString> terrainTileNames = []
+	{
+		QSet<QString> result;
+		for(const std::string_view name : HighResTerrainTiles::resourceStems)
+			result.insert(QString::fromLatin1(name.data(), static_cast<int>(name.size())));
+		return result;
+	}();
 	if(terrainTileNames.contains(upperStem))
 		return EResourceCategory::TERRAIN_TILES;
 

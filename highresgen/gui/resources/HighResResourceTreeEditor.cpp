@@ -12,6 +12,7 @@
 
 #include "../common/HighResDialogHelpers.h"
 #include "../dialog/HighResModDialog.h"
+#include "../schemes/HighResSchemeManager.h"
 #include "../widgets/HighResWidgets.h"
 
 using namespace HighResUi;
@@ -59,6 +60,7 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 	QAction * markAction = nullptr;
 	QAction * renameAction = nullptr;
 	QAction * deleteAction = nullptr;
+	QAction * manageSchemesAction = nullptr;
 
 	if(isRoot)
 	{
@@ -82,16 +84,30 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 				tr("Exclude this category from HD generation.")
 			);
 			algorithmGroup->addAction(skipGenerationAction);
-			const std::array<HDAlgorithm, 1> algorithms = {
-				HDAlgorithm::REALESRGAN,
-			};
-			for(HDAlgorithm algorithm : algorithms)
+			for(const auto & status : schemeManager->statuses())
 			{
-				QAction * algorithmAction = menu.addAction(algorithmDisplayName(algorithm));
+				const bool ready =
+					status.state == HighResSchemeManager::EState::BUILT_IN
+					|| status.state == HighResSchemeManager::EState::READY;
+				QAction * algorithmAction = menu.addAction(
+					ready
+						? status.scheme.name
+						: tr("%1 (not installed)").arg(status.scheme.name)
+				);
 				algorithmAction->setCheckable(true);
-				algorithmAction->setData(static_cast<int>(algorithm));
+				algorithmAction->setEnabled(ready);
+				algorithmAction->setData(
+					static_cast<int>(status.scheme.algorithm)
+				);
+				algorithmAction->setToolTip(
+					ready
+						? status.scheme.summary
+						: tr("Install this scheme from Model schemes.")
+				);
 				algorithmGroup->addAction(algorithmAction);
 			}
+			menu.addSeparator();
+			manageSchemesAction = menu.addAction(tr("Manage model schemes..."));
 		}
 
 		if(algorithmApplicable)
@@ -207,6 +223,11 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 	if(selected == addGroupAction)
 	{
 		addResourceTreeGroup();
+		return;
+	}
+	if(selected == manageSchemesAction)
+	{
+		openSchemeManager();
 		return;
 	}
 	if(selected == renameAction)

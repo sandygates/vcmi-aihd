@@ -14,7 +14,10 @@
 #include "../logging/HighResGuiLogTarget.h"
 #include "../mappings/HighResMappingModel.h"
 #include "../modding/HighResModCatalog.h"
+#include "../schemes/HighResSchemeDialog.h"
+#include "../schemes/HighResSchemeManager.h"
 #include "../widgets/HighResWidgets.h"
+#include "../../core/generation/HighResAlgorithmCatalog.h"
 #include "../../../lib/filesystem/Filesystem.h"
 #include "../../../lib/GameLibrary.h"
 #include "../../../lib/logging/CLogger.h"
@@ -114,7 +117,9 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	, previewModel(new HighResPreviewModel())
 	, resourceModel(new HighResResourceModel())
 	, mappingModel(new HighResMappingModel())
+	, schemeManager(new HighResSchemeManager(this))
 	, sourceModCombo(new QComboBox(this))
+	, schemesButton(new QPushButton(tr("Model schemes"), this))
 	, scale2CheckBox(new QCheckBox(tr("X2"), this))
 	, scale3CheckBox(new QCheckBox(tr("X3"), this))
 	, scale4CheckBox(new QCheckBox(tr("X4"), this))
@@ -242,6 +247,52 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	advancedButton->setToolTip(tr("Open the HTML resource tree, selection, and preview."));
 	advancedButton->setEnabled(false);
 	connect(advancedButton, &QPushButton::clicked, this, &HighResModDialog::openAdvancedGui);
+	schemesButton->setIcon(style()->standardIcon(QStyle::SP_DriveHDIcon));
+	schemesButton->setToolTip(tr("Install and manage HD model schemes."));
+	connect(schemesButton, &QPushButton::clicked, this, &HighResModDialog::openSchemeManager);
+	connect(
+		schemeManager.get(),
+		&HighResSchemeManager::schemesChanged,
+		this,
+		&HighResModDialog::refreshSchemePresentation
+	);
+	connect(
+		schemeManager.get(),
+		&HighResSchemeManager::modelDirectoryChanged,
+		this,
+		[this](const QString & path)
+		{
+			logGlobal->info("HD model storage changed: %s", path.toStdString());
+			refreshSchemePresentation();
+		}
+	);
+	connect(
+		schemeManager.get(),
+		&HighResSchemeManager::downloadFinished,
+		this,
+		[this](const QString & id)
+		{
+			const auto * scheme = schemeManager->schemeById(id);
+			setStatusText(
+				tr("Installed HD model scheme: %1.")
+					.arg(scheme ? scheme->name : id)
+			);
+		}
+	);
+	connect(
+		schemeManager.get(),
+		&HighResSchemeManager::downloadFailed,
+		this,
+		[this](const QString & id, const QString & error)
+		{
+			logGlobal->warn(
+				"HD model scheme download failed: %s: %s",
+				id.toStdString(),
+				error.toStdString()
+			);
+			setStatusText(tr("HD model scheme download failed: %1").arg(error));
+		}
+	);
 
 	estimateLabel->setWordWrap(false);
 	estimateLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -535,6 +586,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	sourceToolbar->setSpacing(6);
 	sourceToolbar->addWidget(new QLabel(tr("Source"), this));
 	sourceToolbar->addWidget(sourceModCombo, 1);
+	sourceToolbar->addWidget(schemesButton);
 	sourceToolbar->addWidget(advancedButton);
 
 	auto * generationToolbar = new QHBoxLayout();
@@ -589,10 +641,10 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 		widget->hide();
 	}
 
-	generationController->state.realEsrganModelDirectory = defaultRealEsrganModelDirectory();
 	generationController->workerProcess->setExecutablePath(WorkerProcessController::discoverExecutable());
 	generationController->state.workerExecutablePath = generationController->workerProcess->executablePath();
 	updateSessionPaths();
+	refreshSchemePresentation();
 	QStringList initialScaleLabels;
 	for(int scale : selectedScales())
 		initialScaleLabels.push_back(QStringLiteral("x%1").arg(scale));

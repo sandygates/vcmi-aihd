@@ -403,6 +403,10 @@ Real-ESRGAN output skips bilateral denoise and cutout edge postprocessing
 before downscaling so synthesized detail is preserved. Non-Real-ESRGAN
 processing paths retain alpha-aware bilateral denoise.
 The GUI generation path preserves the source image's RGB quantization depth.
+Known H3 terrain tile DEFs use a terrain-specific Real-ESRGAN path. Each frame
+is mirror-padded before inference, cropped back at X4, and anchored to the
+source low-frequency color to prevent seams and per-frame color drift. Source
+alpha is preserved for rivers, roads, and deltas.
 
 Quantization modes:
 

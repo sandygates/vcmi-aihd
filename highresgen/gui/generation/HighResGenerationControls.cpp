@@ -14,9 +14,12 @@
 #include "../dialog/HighResModDialog.h"
 #include "../mappings/HighResMappingDialog.h"
 #include "../mappings/HighResMappingModel.h"
+#include "../schemes/HighResSchemeDialog.h"
+#include "../schemes/HighResSchemeManager.h"
 #include "../widgets/HighResWidgets.h"
 #include "WorkerProcessController.h"
 
+#include "../../core/generation/HighResAlgorithmCatalog.h"
 #include "../../core/editors/animation-mapping/AnimationMappingEditorServer.h"
 #include "../../core/editors/cutout-boundary/CutoutBoundaryEditorServer.h"
 #include "../../core/editors/def-pairing/DefPairingEditorServer.h"
@@ -620,6 +623,25 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 		result["resources"] = resourceArray;
 		result["scales"] = scales;
 		result["generation"] = guiGenerationState();
+		QJsonArray schemes;
+		for(const auto & status : schemeManager->statuses())
+		{
+			const bool ready =
+				status.state == HighResSchemeManager::EState::BUILT_IN
+				|| status.state == HighResSchemeManager::EState::READY;
+			schemes.append(QJsonObject{
+				{"id", status.scheme.id},
+				{"algorithm", algorithmTreeKey(status.scheme.algorithm)},
+				{"name", status.scheme.name},
+				{"summary", status.scheme.summary},
+				{"tags", status.scheme.tags},
+				{"installed", ready},
+				{"builtIn", status.scheme.builtIn},
+				{"sizeBytes", status.scheme.downloadBytes()},
+				{"status", status.message},
+			});
+		}
+		result["schemes"] = schemes;
 		result["workerPath"] =
 			generationController->state.workerExecutablePath;
 		status = 200;
@@ -1038,6 +1060,49 @@ void HighResModDialog::benchmarkPerformance()
 	);
 }
 
+void HighResModDialog::openSchemeManager()
+{
+	HighResSchemeDialog dialog(schemeManager.get(), this);
+	dialog.exec();
+	refreshSchemePresentation();
+}
+
+void HighResModDialog::refreshSchemePresentation()
+{
+	int readyCount = 0;
+	const auto statuses = schemeManager->statuses();
+	QStringList tooltipLines;
+	for(const auto & status : statuses)
+	{
+		const bool ready =
+			status.state == HighResSchemeManager::EState::BUILT_IN
+			|| status.state == HighResSchemeManager::EState::READY;
+		if(ready)
+			++readyCount;
+		tooltipLines.push_back(
+			QStringLiteral("%1: %2").arg(status.scheme.name, status.message)
+		);
+	}
+	schemesButton->setText(
+		tr("Model schemes (%1/%2 ready)")
+			.arg(readyCount)
+			.arg(statuses.size())
+	);
+	schemesButton->setToolTip(tooltipLines.join(QLatin1Char('\n')));
+
+	const auto realEsrgan = schemeManager->statusForAlgorithm(
+		HighResModGenerator::EAlgorithm::REALESRGAN
+	);
+	const bool realEsrganReady =
+		realEsrgan.state == HighResSchemeManager::EState::BUILT_IN
+		|| realEsrgan.state == HighResSchemeManager::EState::READY;
+	generationController->state.realEsrganModelDirectory = realEsrganReady
+		? schemeManager->modelDirectoryFor(
+			HighResModGenerator::EAlgorithm::REALESRGAN
+		)
+		: QString();
+}
+
 
 void HighResModDialog::openAnimationMappingEditor()
 {
@@ -1237,6 +1302,7 @@ void HighResModDialog::setBusy(bool busy)
 	scale3CheckBox->setEnabled(!busy);
 	scale4CheckBox->setEnabled(!busy);
 	sourceModCombo->setEnabled(!busy && !sourceLoading);
+	schemesButton->setEnabled(!busy);
 	categoryTree->setEnabled(resourceModel->treeReady);
 	saveTreeButton->setEnabled(resourceModel->treeReady && !busy && isDataSourceSelected());
 	resourceTable->setEnabled(true);
