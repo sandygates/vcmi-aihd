@@ -24,7 +24,6 @@
 #include "render/CDefFile.h"
 #include "render/Colors.h"
 #include "render/ColorFilter.h"
-#include "render/HighResFallbackLog.h"
 #include "IScreenHandler.h"
 #include "render/hdEdition/HdImageLoader.h"
 
@@ -51,23 +50,6 @@
 #include <vcmi/ResourceTypeService.h>
 
 #include <tbb/parallel_for.h>
-
-static std::string highResLayerName(EImageBlitMode mode)
-{
-	switch(mode)
-	{
-	case EImageBlitMode::ONLY_SHADOW_HIDE_SELECTION:
-	case EImageBlitMode::ONLY_SHADOW_HIDE_FLAG_COLOR:
-		return "shadow";
-	case EImageBlitMode::ONLY_SELECTION:
-	case EImageBlitMode::ONLY_FLAG_COLOR:
-		return "overlay";
-	case EImageBlitMode::GRAYSCALE_BODY_HIDE_SELECTION:
-		return "grayscale";
-	default:
-		return "body";
-	}
-}
 
 std::atomic<uint32_t> RenderHandler::placeholderDraws{0};
 
@@ -353,9 +335,6 @@ std::shared_ptr<ISharedImage> RenderHandler::loadImageFromFileUncached(const Ima
 		if(CResourceHandler::get()->existsResource(imagePathData))
 			return std::make_shared<SDLImageShared>(imagePathData);
 
-		if(CResourceHandler::get()->existsResource(imagePath))
-			return std::make_shared<SDLImageShared>(imagePath);
-
 		auto generated = assetGenerator->generateImage(imagePath);
 		if (generated)
 		{
@@ -533,14 +512,6 @@ std::shared_ptr<SDLImageShared> RenderHandler::loadScaledImage(const ImageLocato
 			img = std::make_shared<SDLImageShared>(uncoloredSprites, optimizeImage);
 		else if(CResourceHandler::get()->existsResource(uncoloredData))
 			img = std::make_shared<SDLImageShared>(uncoloredData, optimizeImage);
-	}
-	if(!img && CResourceHandler::get()->existsResource(imagePath))
-	{
-		img = std::make_shared<SDLImageShared>(imagePath, optimizeImage);
-		if(locator.defFile)
-			HighResFallbackLog::missingAnimation(*locator.defFile, locator.scalingFactor, locator.defGroup, locator.defFrame, imagePath.getName(), highResLayerName(locator.layer));
-		else if(locator.image)
-			HighResFallbackLog::missingImage(*locator.image, locator.scalingFactor, imagePath.getName(), highResLayerName(locator.layer));
 	}
 	if(!img && locator.scalingFactor == 1)
 		img = std::dynamic_pointer_cast<SDLImageShared>(assetGenerator->generateImage(imagePath));
@@ -756,6 +727,21 @@ void RenderHandler::onLibraryLoadingFinished(const Services * services)
 			detectOverlappingBuildings(this, factionBase);
 		});
 	}
+}
+
+void RenderHandler::onLibraryUnloading()
+{
+	animationSpriteDefs.clear();
+	animationFiles.clear();
+	animationLayouts.clear();
+	animationLayoutModes.clear();
+	animationLayoutVariants.clear();
+	imageFiles.clear();
+	retainedAssets.clear();
+	fonts.clear();
+	paletteShiftedFrames.clear();
+	hdImageLoader.reset();
+	assetGenerator = std::make_shared<AssetGenerator>();
 }
 
 std::shared_ptr<const IFont> RenderHandler::loadFont(EFonts font)

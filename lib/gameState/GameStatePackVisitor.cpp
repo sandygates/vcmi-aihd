@@ -923,23 +923,23 @@ void GameStatePackVisitor::visitRebalanceStacks(RebalanceStacks & pack)
 				{
 					bool artifactIsLost = true;
 
-					if(srcHero)
+					for(auto * hero : {srcHero, dstHero})
 					{
-						auto dstSlot = ArtifactUtils::getArtBackpackPosition(srcHero, dstArt->getTypeId());
-						if (dstSlot != ArtifactPosition::PRE_FIRST)
+						if(!hero)
+							continue;
+
+						auto backpackSlot = ArtifactUtils::getArtBackpackPosition(hero, dstArt->getTypeId());
+						if (backpackSlot != ArtifactPosition::PRE_FIRST)
 						{
-							gs.getMap().moveArtifactInstance(*dstStack, ArtifactPosition::CREATURE_SLOT, *srcHero, dstSlot);
+							gs.getMap().moveArtifactInstance(*dstStack, ArtifactPosition::CREATURE_SLOT, *hero, backpackSlot);
 							artifactIsLost = false;
+							break;
 						}
 					}
 
 					if (artifactIsLost)
 					{
-						BulkEraseArtifacts ea;
-						ea.artHolder = dstHero->id;
-						ea.posPack.emplace_back(ArtifactPosition::CREATURE_SLOT);
-						ea.creature = dst.slot;
-						ea.visit(*this);
+						gs.getMap().removeArtifactInstance(*dstStack, ArtifactPosition::CREATURE_SLOT);
 						logNetwork->warn("Cannot move artifact! No free slots");
 					}
 					gs.getMap().moveArtifactInstance(*srcStack, ArtifactPosition::CREATURE_SLOT, *dstStack, ArtifactPosition::CREATURE_SLOT);
@@ -1208,9 +1208,7 @@ void GameStatePackVisitor::visitSetAvailableArtifacts(SetAvailableArtifacts & pa
 	if(pack.id != ObjectInstanceID::NONE)
 	{
 		if(auto * bm = dynamic_cast<CGBlackMarket *>(gs.getObjInstance(pack.id)))
-		{
 			bm->artifacts = pack.arts;
-		}
 		else
 		{
 			logNetwork->error("Wrong black market id!");

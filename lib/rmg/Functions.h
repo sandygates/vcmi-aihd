@@ -59,11 +59,19 @@ float getNativeDwellingValueModifier(RmgMap & map, FactionID faction);
 /// Value of a dwelling producing given creature, placed in a zone of its own faction, as in SoD
 ui32 getNativeDwellingValue(RmgMap & map, const CCreature * creature);
 
-/// Creature of a random dwelling of given level (0-based) that becomes a dwelling of given faction, nullptr if there is none
-const CCreature * getRandomDwellingCreature(FactionID faction, int level);
+struct DwellingCandidate
+{
+	CompoundMapObjectID id;
+	const CCreature * creature; // first produced creature: decides faction and level
+};
 
-/// Value of a random dwelling of given level (0-based) that becomes a dwelling of given faction, 0 if it can't be determined
-ui32 getRandomDwellingValue(RmgMap & map, FactionID faction, int level);
+/// Every dwelling whose first produced creature has `faction` and which has a template for `terrain`; the native dwelling pool of a zone
+std::vector<DwellingCandidate> factionDwellings(FactionID faction, TerrainId terrain);
+/// Dwellings a level entry may become: factionDwellings() limited to creatures of `level`,
+/// without bannedForRandomDwelling dwellings, one dwelling per creature
+std::vector<DwellingCandidate> dwellingCandidates(FactionID faction, int level, TerrainId terrain, vstd::RNG & rand);
+/// RMG value of a dwelling: its rmg value or AI value x growth, times the native-zone modifier of its faction
+ui32 dwellingValue(RmgMap & map, const DwellingCandidate & dwelling);
 
 /// Levels that get their own water zone, ascending
 std::vector<int> waterZoneLevels(EWaterContent::EWaterContent water,
@@ -104,9 +112,25 @@ bool canJoinTreasurePile(const ObjectInfo & candidate, const std::vector<ObjectI
 /// Whether every tile of footprint is at least minDistance (squared tile distance, as in the RMG distance map) away from placed
 bool footprintKeepsDistance(const rmg::Area & footprint, const rmg::Area & placed, float minDistance);
 
+/// Minimal distance (squared tile distance, as in the RMG distance map) between treasure piles of a tier with
+/// given `tierMin` value. `cumulativeDensity` sums the densities of this tier and all more valuable ones;
+/// objects placed in the zone before treasures add as much density as the same number of treasure piles.
+float treasureMinDistance(ui32 tierMin, int cumulativeDensity, size_t preplacedObjects, size_t zoneArea);
+
 /// Spell scroll map object holding `spell`.
 std::shared_ptr<CGObjectInstance> createSpellScroll(RmgMap & map, SpellID spell);
 
 /// The tile where IBoatGenerator::bestLocation() will put the boat:
 /// the first origin + offset, in offsets order, that isWater accepts; int3(-1,-1,-1) if none.
 DLL_LINKAGE int3 predictBoatTile(const std::vector<int3> & offsets, const int3 & origin, const std::function<bool(const int3 &)> & isWater);
+
+/// A placed subterranean gate with the squared 2D distance to the gate it was paired with
+struct ReservedGate
+{
+	int3 pos;
+	int pairingDistanceSqr;
+};
+
+/// True if gates at posA and posB, paired with each other, would make some gate's nearest other-level gate a stranger.
+/// Ties count as conflicts, since in-game pairing breaks them by position order rather than by intent.
+DLL_LINKAGE bool gatePairConflicts(const std::vector<ReservedGate> & reserved, const int3 & posA, const int3 & posB);

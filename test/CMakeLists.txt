@@ -26,7 +26,7 @@ set(test_SRCS
 		bonus/BonusMigrationTest.cpp
 		bonus/BonusSystemTest.cpp
 
-		combatScripts/CombatScriptDescriptionTest.cpp
+		battleScripts/BattleEventDescriptionTest.cpp
 
 		entity/CArtifactTest.cpp
 		entity/CCreatureTest.cpp
@@ -60,6 +60,9 @@ set(test_SRCS
 
 		json/JsonTests.cpp
 
+		launcher/DataMigrationTest.cpp
+		../launcher/firstLaunch/datamigration.cpp
+
 		serializer/BattleActionSerializationTest.cpp
 		serializer/SaveFileTest.cpp
 
@@ -77,7 +80,10 @@ set(test_SRCS
 		rmg/RmgObjectTest.cpp
 		rmg/StandaloneObjectRulesTest.cpp
 
+		modding/LibraryReloadTest.cpp
 		modding/ModDescriptionTest.cpp
+		modding/ModManagerTest.cpp
+		modding/ModSnapshotTest.cpp
 
 		quest/QuestTest.cpp
 		quest/QuestAssertions.cpp
@@ -94,6 +100,7 @@ set(test_SRCS
 		rmg/CRmgTemplateTest.cpp
 		rmg/MonsterJoiningOptionsTest.cpp
 		rmg/ObjectConfigTest.cpp
+		rmg/DwellingCandidatesTest.cpp
 		rmg/SeerHutTreasuresTest.cpp
 		rmg/ModificatorSchedulerTest.cpp
 		rmg/TreasurePlacerTest.cpp
@@ -142,7 +149,7 @@ set(test_SRCS
 		server/battles/BallistaDamageTest.cpp
 		server/battles/BattleDrawTest.cpp
 		server/battles/BattleTestFixture.cpp
-		server/battles/CombatEventTriggerTest.cpp
+		server/battles/BattleEventTriggerTest.cpp
 		server/battles/DamageCalculatorTest.cpp
 		server/battles/BindTest.cpp
 		server/battles/DeathStareTest.cpp
@@ -188,6 +195,7 @@ set(test_SRCS
 		rmg/CRoadRandomizerTest.cpp
 		rmg/PenroseTilingTest.cpp
 		rmg/CRmgTemplatePenroseScaleTest.cpp
+		rmg/GatePairingTest.cpp
 
 		mock/BattleFake.cpp
 		mock/GameHandlerTestClient.cpp
@@ -274,6 +282,7 @@ if(ENABLE_NULLKILLER2_AI)
 		nullkiller2/Pathfinding/AdventureCastActionTest.cpp
 		nullkiller2/Pathfinding/ArmyLossTest.cpp
 		nullkiller2/Pathfinding/DimensionDoorActionTest.cpp
+		nullkiller2/Pathfinding/GuardedObjectTest.cpp
 		nullkiller2/Pathfinding/QuestActionTest.cpp
 	)
 

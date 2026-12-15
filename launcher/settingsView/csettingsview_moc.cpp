@@ -144,7 +144,7 @@ void CSettingsView::fillValidCombatAILibraries(QComboBox * comboBox, QString act
 #endif
 
 #ifdef ENABLE_MMAI
-	comboBox->addItem(tr("MMAI (experimental)"), "MMAI");
+	comboBox->addItem(tr("MMAI"), "MMAI");
 #endif
 
 	fillValidAnyAILibraries(comboBox, activeAI);
@@ -225,6 +225,9 @@ void CSettingsView::loadSettings()
 	ui->buttonHandleBackRightMouseButton->hide();
 	ui->labelHandleBackRightMouseButton->hide();
 #endif
+	const bool hasPhysicalKeyboardSettings = Helper::hasPhysicalKeyboardSettings();
+	ui->buttonPhysicalKeyboardSettings->setVisible(hasPhysicalKeyboardSettings);
+	ui->labelPhysicalKeyboardSettings->setVisible(hasPhysicalKeyboardSettings);
 #ifndef VCMI_IOS
 	ui->labelIgnoreMuteSwitch->hide();
 	ui->buttonIgnoreMuteSwitch->hide();
@@ -814,6 +817,11 @@ void CSettingsView::on_pushButtonResetTutorialTouchscreen_clicked()
 	node1->Bool() = false;
 
 	ui->pushButtonResetTutorialTouchscreen->hide();
+}
+
+void CSettingsView::on_buttonPhysicalKeyboardSettings_clicked()
+{
+	Helper::openPhysicalKeyboardSettings();
 }
 
 void CSettingsView::on_buttonRepositoryDefault_toggled(bool value)

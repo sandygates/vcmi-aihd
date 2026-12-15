@@ -6,6 +6,7 @@ endif()
 
 set(launcher_SRCS
 		StdInc.cpp
+		ScrollableMessageBox.cpp
 		aboutProject/aboutproject_moc.cpp
 		aboutProject/dataexporter.cpp
 		aboutProject/deviceinfo.cpp
@@ -21,6 +22,7 @@ set(launcher_SRCS
 		settingsView/csettingsview_moc.cpp
 		settingsView/configeditordialog_moc.cpp
 		startGame/StartGameTab.cpp
+		firstLaunch/datamigration.cpp
 		firstLaunch/firstlaunch_moc.cpp
 		firstLaunch/progressoverlay.cpp
 		demo.cpp
@@ -30,15 +32,14 @@ set(launcher_SRCS
 		mainwindow_moc.cpp
 		languages.cpp
 		updates/UpdateChecker.cpp
+		updates/UpdateInstaller.cpp
 		updates/UpdateView.cpp
 		prepare.cpp
 )
 if(IOS)
 	list(APPEND launcher_SRCS
 		ios/launchGame.m
-		ios/revealdirectoryinfiles.h
 		ios/revealdirectoryinfiles.mm
-		ios/selectdirectory.h
 		ios/selectdirectory.mm
 		prepare_ios.mm
 	)
@@ -50,6 +51,7 @@ endif()
 
 set(launcher_HEADERS
 		StdInc.h
+		ScrollableMessageBox.h
 		aboutProject/aboutproject_moc.h
 		aboutProject/deviceinfo.h
 		modManager/cdownloadmanager_moc.h
@@ -64,11 +66,13 @@ set(launcher_HEADERS
 		settingsView/configeditordialog_moc.h
 		settingsView/csettingsview_moc.h
 		startGame/StartGameTab.h
+		firstLaunch/datamigration.h
 		firstLaunch/firstlaunch_moc.h
 		firstLaunch/progressoverlay.h
 		mainwindow_moc.h
 		languages.h
 		updates/UpdateChecker.h
+		updates/UpdateInstaller.h
 		updates/UpdateView.h
 		demo.h
 		main.h
@@ -77,6 +81,12 @@ set(launcher_HEADERS
 		prepare.h
 		prepare_p.h
 )
+if(IOS)
+	list(APPEND launcher_HEADERS
+		ios/revealdirectoryinfiles.h
+		ios/selectdirectory.h
+	)
+endif()
 
 # gamepad support relies on SDL, which is not linked into launcher on mobile platforms
 if(NOT ANDROID AND NOT IOS)
@@ -85,6 +95,7 @@ if(NOT ANDROID AND NOT IOS)
 endif()
 
 set(launcher_FORMS
+		ScrollableMessageBox.ui
 		aboutProject/aboutproject_moc.ui
 		modManager/cmodlistview_moc.ui
 		modManager/imageviewer_moc.ui
@@ -174,7 +185,9 @@ endif()
 # to always look for includes there:
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 
-if(ENABLE_SINGLE_APP_BUILD OR ANDROID)
+if(ANDROID)
+	add_library(vcmilauncher SHARED ${launcher_QM})
+elseif(ENABLE_SINGLE_APP_BUILD)
 	add_library(vcmilauncher OBJECT ${launcher_QM})
 else()
 	add_executable(vcmilauncher WIN32 ${launcher_QM} ${launcher_ICON})
@@ -188,7 +201,7 @@ set_target_properties(vcmilauncher PROPERTIES AUTOMOC ON)
 set_target_properties(vcmilauncher PROPERTIES AUTORCC ON)
 
 if(ENABLE_TRANSLATIONS)
-	if(TARGET Qt6::Core)
+	if(QT_VERSION_MAJOR GREATER_EQUAL 6)
 		qt_add_translations(vcmilauncher
 			TS_FILES ${launcher_TS}
 			RESOURCE_PREFIX "/${translationsDir}"
@@ -255,6 +268,7 @@ if(APPLE)
 endif()
 
 if(ANDROID)
+	target_link_libraries(vcmilauncher vcmiclient)
 	target_link_libraries(vcmilauncher Qt${QT_VERSION_MAJOR}::AndroidExtras)
 endif()
 
@@ -286,6 +300,10 @@ endif()
 vcmi_set_output_dir(vcmilauncher "")
 enable_pch(vcmilauncher)
 
+if(ANDROID AND ENABLE_SINGLE_APP_BUILD AND ENABLE_EDITOR)
+	target_link_libraries(vcmilauncher vcmieditor)
+endif()
+
 if(ENABLE_INNOEXTRACT)
 	target_compile_definitions(vcmilauncher PRIVATE ENABLE_INNOEXTRACT)
 	target_link_libraries(vcmilauncher innoextract)
@@ -311,7 +329,27 @@ if(IOS)
 			qt::QIOSIntegrationPlugin
 		)
 	endif()
-elseif(NOT ANDROID)
+elseif(ANDROID)
+	add_custom_target(android_deploy ALL
+		COMMAND ${CMAKE_COMMAND} --install "${CMAKE_BINARY_DIR}" --config "$<CONFIG>" --prefix "${androidQtBuildDir}"
+		COMMAND_EXPAND_LISTS
+		VERBATIM
+		COMMENT "Copy android libs"
+	)
+	add_dependencies(android_deploy vcmilauncher)
+
+	foreach(androidTarget apk aab)
+		set(wrapperTarget "build_${androidTarget}")	
+		add_custom_target(${wrapperTarget}
+			${CMAKE_COMMAND} -D "QT_ANDROID_TARGET=${androidTarget}" -P "${CMAKE_SOURCE_DIR}/cmake_modules/android_target_wrapper.cmake"
+			VERBATIM
+			USES_TERMINAL
+			WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+			COMMENT "Building ${androidTarget}"
+		)
+		add_dependencies(${wrapperTarget} android_deploy)
+	endforeach()
+else()
 	install(TARGETS vcmilauncher DESTINATION ${BIN_DIR})
 
 	# Install icons and desktop file on Linux

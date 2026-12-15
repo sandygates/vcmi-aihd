@@ -20,6 +20,6 @@
 * `-G Ninja`
   * Use Ninja build system instead of Make, which speeds up the build and doesn't require a `-j` flag
 * `-D VCMI_UPDATE_CHANNEL=none`
-  * Update channel of the build: `stable` (default), `beta`, `develop` or `none`. The launcher checks for updates only in `stable` builds. CI sets it from the branch; `none` disables the check
+  * Update channel of the build: `stable` (default), `beta`, `develop` or `none`. `stable` builds are offered releases, `beta` and `develop` builds the latest build of their branch. CI sets it from the branch; `none` disables the check
 * `-D VCMI_LAUNCHER_BUILD_SUFFIX=_dev`
   * Windows only. Renames `VCMI_launcher.exe`, `VCMI_lib.dll`, and `VCMI_vcmiqt.dll` to names with the suffix. This allows a build to run while another launcher has locked the unsuffixed binaries

@@ -459,13 +459,6 @@ endif()
 
 if(IOS)
 	set(CMAKE_MACOSX_RPATH 1)
-
-	if(NOT USING_CONAN)
-		list(APPEND CMAKE_FIND_ROOT_PATH "${CMAKE_PREFIX_PATH}") # required for Boost
-		set(CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH FALSE)
-		set(CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH FALSE)
-	endif()
-
 	set(CMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED NO)
 	set(CMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED_FOR_APPS YES)
 	set(CMAKE_XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${BUNDLE_IDENTIFIER_PREFIX}.$(PRODUCT_NAME)")
@@ -709,7 +702,7 @@ endif()
 if(ENABLE_LAUNCHER OR ENABLE_EDITOR OR ENABLE_HIGH_RES_GENERATOR)
 	if(ANDROID)
 		# required by Qt, see Qt5AndroidSupport.cmake
-		set(QT_ANDROID_APPLICATION_BINARY vcmiclient)
+		set(QT_ANDROID_APPLICATION_BINARY vcmilauncher)
 
 		# proper way is to set ANDROID_SDK_PLATFORM, but Qt's CMake code has a bug:
 		# it sets 2 command line parameters in a single string, which we fix here
@@ -720,8 +713,6 @@ if(ENABLE_LAUNCHER OR ENABLE_EDITOR OR ENABLE_HIGH_RES_GENERATOR)
 
 		set(ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_SOURCE_DIR}/android" CACHE INTERNAL "")
 		set(QT_CREATOR_SKIP_CONAN_SETUP ON)
-		# needed only for Qt Creator < 21 to avoid "Product type is not an application, not building an APK"
-		set(ANDROID_DEPLOYMENT_SETTINGS_FILE "${CMAKE_BINARY_DIR}/android_deployment_settings.json" CACHE INTERNAL "")
 	endif()
 
 	# Widgets finds its own dependencies (QtGui and QtCore).
@@ -734,7 +725,7 @@ if(ENABLE_LAUNCHER OR ENABLE_EDITOR OR ENABLE_HIGH_RES_GENERATOR)
 	endif()
 	if(ENABLE_TEMPLATE_EDITOR)
 		list(APPEND qtComponents Svg Xml)
-		if(QT_VERSION_MAJOR EQUAL 6)
+		if(QT_VERSION_MAJOR GREATER_EQUAL 6)
 			list(APPEND qtComponents SvgWidgets)
 		endif()
 	endif()
@@ -873,10 +864,6 @@ if(ENABLE_LAUNCHER OR ENABLE_EDITOR OR ENABLE_HIGH_RES_GENERATOR)
 	add_subdirectory(vcmiqt)
 endif()
 
-if(ENABLE_LAUNCHER)
-	add_subdirectory(launcher)
-endif()
-
 if(WIN32 AND ENABLE_HIGH_RES_GENERATOR AND NOT ENABLE_SINGLE_APP_BUILD)
 	add_subdirectory(highresgen)
 endif()
@@ -897,6 +884,10 @@ if (ENABLE_CLIENT)
 		add_subdirectory(clientsdl2)
 	endif()
 	add_subdirectory(clientapp)
+endif()
+
+if(ENABLE_LAUNCHER)
+	add_subdirectory(launcher)
 endif()
 
 if(ENABLE_SERVER)
