@@ -2063,9 +2063,7 @@ GenerationRunSummary runGenerationJob(
 		const std::string & originEntry,
 		const std::string & resourceType,
 		const PipelinePlan & plan,
-		bool terrainTile,
-		bool terrainPlainFrame,
-		const std::string & terrainStem
+		bool terrainTile
 	)
 	{
 		const auto assetStarted = std::chrono::steady_clock::now();
@@ -2082,8 +2080,6 @@ GenerationRunSummary runGenerationJob(
 			currentConfig->scale = scale;
 			currentConfig->quantizationBits = bits;
 			currentConfig->terrainTile = terrainTile;
-			currentConfig->terrainPlainFrame = terrainPlainFrame;
-			currentConfig->terrainTileStem = terrainStem;
 			built = registry.build(plan);
 		}
 		if(!built)
@@ -2562,11 +2558,6 @@ GenerationRunSummary runGenerationJob(
 		const PipelinePlan mappingPlan = makePipelinePlan(manifest, algorithm);
 		const bool mappingTerrainTile =
 			algorithm == CategoryAlgorithm::TERRAIN_SEAM_HD;
-		const std::filesystem::path mappingTargetPath =
-			HighResMvp::pathFromUtf8(mapping.target.resourceId);
-		const std::string mappingTerrainStem = mappingTerrainTile
-			? mappingTargetPath.filename().stem().string()
-			: std::string{};
 		const std::vector<int> scales =
 			mapping.scales.empty() ? manifest.generation.scales : mapping.scales;
 		const bool animationTarget = mappingTargetIsAnimation(mapping, firstSource);
@@ -3043,9 +3034,7 @@ GenerationRunSummary runGenerationJob(
 							? "image"
 							: mapping.target.kind,
 						mappingPlan,
-						mappingTerrainTile,
-						false,
-						mappingTerrainStem
+						mappingTerrainTile
 					);
 					outputChanged = mapped;
 				}
@@ -3194,9 +3183,6 @@ GenerationRunSummary runGenerationJob(
 				auto sourceImage = std::make_shared<DecodedImage>(sourceInfo);
 				const bool terrainTile =
 					category.algorithm == CategoryAlgorithm::TERRAIN_SEAM_HD;
-				const std::string terrainStem = terrainTile
-					? asset.resourcePath.filename().stem().string()
-					: std::string{};
 				for(const int scale : scales)
 				{
 					if(cancellation.isCancelled())
@@ -3302,8 +3288,7 @@ GenerationRunSummary runGenerationJob(
 							originPath,
 							originEntry,
 							plan = categoryPlan,
-							terrainTile,
-							terrainStem
+							terrainTile
 						]()
 						{
 							return runAsset(
@@ -3319,9 +3304,7 @@ GenerationRunSummary runGenerationJob(
 								originEntry,
 								"image",
 								plan,
-								terrainTile,
-								terrainTile,
-								terrainStem
+								terrainTile
 							);
 						},
 						[
@@ -3378,9 +3361,6 @@ GenerationRunSummary runGenerationJob(
 
 				const bool terrainTile =
 					category.algorithm == CategoryAlgorithm::TERRAIN_SEAM_HD;
-				const std::string terrainStem = terrainTile
-					? asset.resourcePath.filename().stem().string()
-					: std::string{};
 				TerrainTileFamily terrainFamily;
 				if(terrainTile
 					&& animation.groups.size() == 1
@@ -3397,10 +3377,7 @@ GenerationRunSummary runGenerationJob(
 							&frame.pixels,
 						});
 					}
-					terrainFamily = analyzeTerrainTileFamily(
-						asset.resourcePath,
-						views
-					);
+					terrainFamily = analyzeTerrainTileFamily(views);
 				}
 				for(const int scale : scales)
 				{
@@ -3442,14 +3419,6 @@ GenerationRunSummary runGenerationJob(
 						for(size_t frameIndex = 0; frameIndex < frames.size(); ++frameIndex)
 						{
 							const DefFrame & frame = frames[frameIndex];
-							const bool terrainPlainFrame = terrainTile
-								&& terrainFamily.valid
-								&& groupIndex == 0
-								&& std::find(
-									terrainFamily.normalizeFrames.begin(),
-									terrainFamily.normalizeFrames.end(),
-									static_cast<uint32_t>(frameIndex)
-								) != terrainFamily.normalizeFrames.end();
 							auto frameImage = std::make_shared<DecodedImage>();
 							frameImage->width = frame.width;
 							frameImage->height = frame.height;
@@ -3527,9 +3496,7 @@ GenerationRunSummary runGenerationJob(
 										originPath,
 										originEntry,
 										plan = categoryPlan,
-										terrainTile,
-										terrainPlainFrame,
-										terrainStem
+										terrainTile
 									]()
 									{
 										return runAsset(
@@ -3545,9 +3512,7 @@ GenerationRunSummary runGenerationJob(
 											originEntry,
 											"animation_frame",
 											plan,
-											terrainTile,
-											terrainPlainFrame,
-											terrainStem
+											terrainTile
 										);
 									},
 									[

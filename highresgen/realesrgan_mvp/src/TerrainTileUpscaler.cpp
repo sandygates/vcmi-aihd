@@ -9,7 +9,6 @@
  */
 #include "TerrainTileUpscaler.h"
 
-#include "../../common/TerrainTileResources.h"
 #include "xbrz.h"
 
 #include <algorithm>
@@ -30,7 +29,6 @@ constexpr double luminanceGreen = 0.587;
 constexpr double luminanceBlue = 0.114;
 
 constexpr uint32_t blockSize = 8;
-constexpr double plainRangeFactor = 1.8;
 constexpr double normalizeRangeFactor = 2.2;
 constexpr double normalizeMeanDistance = 14.5;
 constexpr double normalizePower = 0.85;
@@ -39,11 +37,23 @@ constexpr double normalizeMaxGain = 1.14;
 constexpr double normalizeMinStd = 0.5;
 constexpr double xbrzEqualColorTolerance = 5.0;
 constexpr double grainHighPassSigma = 1.0;
-constexpr double grainBaseSofteningSigma = 0.35;
-constexpr double grainSoftSigma = 0.55;
-constexpr double grainBandInnerSigma = 0.5;
-constexpr double grainBandOuterSigma = 1.5;
-constexpr double grainBandOuterWeight = 0.45;
+constexpr double grainLumaSoftenSigmaPerScale = 0.22;
+constexpr double grainChromaSoftenSigmaPerScale = 0.36;
+constexpr double grainTargetSourceRatio = 0.60;
+constexpr double grainTargetSaturationRatio = 0.08;
+constexpr double grainTargetSaturationHighPass = 12.0;
+constexpr double grainTargetRamp = 0.60;
+constexpr double grainTargetMax = 11.8;
+constexpr double grainScaleExponent = 0.85;
+constexpr double grainBandInnerSigmaPerScale = 0.325;
+constexpr double grainBandOuterSigmaPerScale = 0.85;
+constexpr double grainBandOuterWeight = 0.40;
+constexpr double grainActivityHighPassSigma = 0.8;
+constexpr double grainActivityBlurSigma = 0.65;
+constexpr double grainActivityBase = 0.55;
+constexpr double grainActivityGain = 0.45;
+constexpr double grainActivityMin = 0.60;
+constexpr double grainActivityMax = 1.35;
 constexpr double seamBlendStrength = 0.60;
 constexpr double seamBlendFalloffPower = 1.5;
 constexpr uint32_t seamBlendSourceCells = 1;
@@ -252,6 +262,31 @@ void blurPlane(
 	}
 }
 
+double samplePlaneBilinear(
+	const std::vector<double> & plane,
+	uint32_t width,
+	uint32_t height,
+	double x,
+	double y
+)
+{
+	const double sampleX = std::clamp(x, 0.0, static_cast<double>(width - 1));
+	const double sampleY = std::clamp(y, 0.0, static_cast<double>(height - 1));
+	const uint32_t left = static_cast<uint32_t>(std::floor(sampleX));
+	const uint32_t top = static_cast<uint32_t>(std::floor(sampleY));
+	const uint32_t right = std::min(left + 1, width - 1);
+	const uint32_t bottom = std::min(top + 1, height - 1);
+	const double fractionX = sampleX - left;
+	const double fractionY = sampleY - top;
+	const double upper =
+		plane[static_cast<size_t>(top) * width + left] * (1.0 - fractionX)
+		+ plane[static_cast<size_t>(top) * width + right] * fractionX;
+	const double lower =
+		plane[static_cast<size_t>(bottom) * width + left] * (1.0 - fractionX)
+		+ plane[static_cast<size_t>(bottom) * width + right] * fractionX;
+	return upper * (1.0 - fractionY) + lower * fractionY;
+}
+
 double highPassRms(
 	const std::vector<double> & plane,
 	uint32_t width,
@@ -278,25 +313,55 @@ double imageHighPassRms(const DecodedImage & image)
 	return highPassRms(luma, image.width, image.height);
 }
 
-void softenImage(DecodedImage & image, double sigma)
+void softenImage(DecodedImage & image, double lumaSigma, double chromaSigma)
 {
 	const size_t pixelCount = static_cast<size_t>(image.width) * image.height;
-	std::vector<double> plane(pixelCount);
-	std::vector<double> blurred;
-	for(size_t channel = 0; channel < 3; ++channel)
+	std::vector<double> luma(pixelCount);
+	std::vector<double> chromaBlue(pixelCount);
+	std::vector<double> chromaRed(pixelCount);
+	for(size_t pixel = 0; pixel < pixelCount; ++pixel)
 	{
-		for(size_t pixel = 0; pixel < pixelCount; ++pixel)
-			plane[pixel] = image.pixels[pixel * 4 + channel];
-		blurPlane(plane, image.width, image.height, sigma, blurred);
-		for(size_t pixel = 0; pixel < pixelCount; ++pixel)
-		{
-			image.pixels[pixel * 4 + channel] =
-				static_cast<unsigned char>(std::clamp(
-					std::lround(blurred[pixel]),
-					0L,
-					255L
-				));
-		}
+		const unsigned char * current = image.pixels.data() + pixel * 4;
+		const double y = pixelLuma(current);
+		luma[pixel] = y;
+		chromaBlue[pixel] = (current[2] - y) / 1.772;
+		chromaRed[pixel] = (current[0] - y) / 1.402;
+	}
+	std::vector<double> blurredLuma;
+	std::vector<double> blurredBlue;
+	std::vector<double> blurredRed;
+	blurPlane(luma, image.width, image.height, lumaSigma, blurredLuma);
+	blurPlane(
+		chromaBlue,
+		image.width,
+		image.height,
+		chromaSigma,
+		blurredBlue
+	);
+	blurPlane(
+		chromaRed,
+		image.width,
+		image.height,
+		chromaSigma,
+		blurredRed
+	);
+	for(size_t pixel = 0; pixel < pixelCount; ++pixel)
+	{
+		const double y = blurredLuma[pixel];
+		const double red = y + 1.402 * blurredRed[pixel];
+		const double blue = y + 1.772 * blurredBlue[pixel];
+		const double green =
+			(y - luminanceRed * red - luminanceBlue * blue) / luminanceGreen;
+		unsigned char * target = image.pixels.data() + pixel * 4;
+		target[0] = static_cast<unsigned char>(std::clamp(
+			std::lround(red), 0L, 255L
+		));
+		target[1] = static_cast<unsigned char>(std::clamp(
+			std::lround(green), 0L, 255L
+		));
+		target[2] = static_cast<unsigned char>(std::clamp(
+			std::lround(blue), 0L, 255L
+		));
 	}
 }
 
@@ -390,34 +455,34 @@ uint64_t hashImagePixels(const std::vector<unsigned char> & pixels)
 	return hash;
 }
 
-bool applyTerrainFineGrain(
+bool applyAdaptiveTerrainGrain(
 	const DecodedImage & source,
 	DecodedImage & image,
 	uint32_t targetScale,
-	const HighResTerrainTiles::TerrainFineGrainProfile & profile,
 	HighResPipeline::CancellationToken & cancellation
 )
 {
-	if(profile.highFrequencyRatio <= 1.0)
+	const double sourceHighPass = imageHighPassRms(source);
+	if(sourceHighPass <= 1e-6)
 		return true;
-
-	const FrameStatistics sourceStatistics = measureFrame(
-		source.pixels.data(),
-		source.width,
-		source.height
+	const double targetBeforeScale = std::min(
+		grainTargetMax,
+		grainTargetSourceRatio * sourceHighPass
+			+ grainTargetSaturationRatio
+				* std::min(sourceHighPass, grainTargetSaturationHighPass)
+			+ grainTargetRamp
+				* std::max(
+					sourceHighPass - grainTargetSaturationHighPass,
+					0.0
+				)
 	);
-	if(sourceStatistics.lumaStd < normalizeMinStd)
+	const double targetHighPass = targetBeforeScale
+		* std::pow(
+			2.0 / static_cast<double>(targetScale),
+			grainScaleExponent
+		);
+	if(targetHighPass <= 1e-6)
 		return true;
-
-	const double originalHighPass = imageHighPassRms(image);
-	if(originalHighPass <= 1e-6)
-		return true;
-	const double targetHighPass = originalHighPass * profile.highFrequencyRatio;
-
-	if(profile.softenBase)
-		softenImage(image, grainBaseSofteningSigma);
-	if(cancellation.isCancelled())
-		return false;
 
 	const double baseHighPass = imageHighPassRms(image);
 	const double grainContribution = std::sqrt(std::max(
@@ -427,11 +492,60 @@ bool applyTerrainFineGrain(
 	if(grainContribution <= 1e-6)
 		return true;
 
+	const size_t sourcePixelCount =
+		static_cast<size_t>(source.width) * source.height;
+	std::vector<double> sourceLuma(sourcePixelCount);
+	for(size_t pixel = 0; pixel < sourcePixelCount; ++pixel)
+		sourceLuma[pixel] = pixelLuma(source.pixels.data() + pixel * 4);
+
+	std::vector<double> sourceSmoothed;
+	blurPlane(
+		sourceLuma,
+		source.width,
+		source.height,
+		grainActivityHighPassSigma,
+		sourceSmoothed
+	);
+	std::vector<double> activity(sourcePixelCount);
+	double activityMean = 0.0;
+	for(size_t pixel = 0; pixel < sourcePixelCount; ++pixel)
+	{
+		activity[pixel] = std::abs(sourceLuma[pixel] - sourceSmoothed[pixel]);
+		activityMean += activity[pixel];
+	}
+	activityMean /= std::max<size_t>(sourcePixelCount, 1);
+
+	std::vector<double> modulation(sourcePixelCount, 1.0);
+	if(activityMean > 1e-6)
+	{
+		std::vector<double> smoothedActivity;
+		blurPlane(
+			activity,
+			source.width,
+			source.height,
+			grainActivityBlurSigma,
+			smoothedActivity
+		);
+		for(size_t pixel = 0; pixel < sourcePixelCount; ++pixel)
+		{
+			modulation[pixel] = std::clamp(
+				grainActivityBase
+					+ grainActivityGain
+						* smoothedActivity[pixel] / activityMean,
+				grainActivityMin,
+				grainActivityMax
+			);
+		}
+	}
+	if(cancellation.isCancelled())
+		return false;
+
 	const size_t pixelCount = static_cast<size_t>(image.width) * image.height;
 	std::vector<double> white(pixelCount);
 	const uint64_t seed = hashImagePixels(source.pixels)
 		^ (static_cast<uint64_t>(targetScale) * 0x9E3779B97F4A7C15ULL)
-		^ static_cast<uint64_t>(std::llround(profile.highFrequencyRatio * 1e6));
+		^ static_cast<uint64_t>(std::llround(targetHighPass * 1e6))
+		^ 0xA24BAED4963EE407ULL;
 	SplitMix64 random(seed);
 	for(double & value : white)
 	{
@@ -442,21 +556,27 @@ bool applyTerrainFineGrain(
 	if(cancellation.isCancelled())
 		return false;
 
-	std::vector<double> shaped;
-	if(profile.smoothNoise)
-	{
-		blurPlane(white, image.width, image.height, grainSoftSigma, shaped);
-	}
-	else
-	{
-		std::vector<double> inner;
-		std::vector<double> outer;
-		blurPlane(white, image.width, image.height, grainBandInnerSigma, inner);
-		blurPlane(white, image.width, image.height, grainBandOuterSigma, outer);
-		shaped.resize(pixelCount);
-		for(size_t pixel = 0; pixel < pixelCount; ++pixel)
-			shaped[pixel] = inner[pixel] - grainBandOuterWeight * outer[pixel];
-	}
+	std::vector<double> inner;
+	std::vector<double> outer;
+	blurPlane(
+		white,
+		image.width,
+		image.height,
+		grainBandInnerSigmaPerScale * targetScale,
+		inner
+	);
+	blurPlane(
+		white,
+		image.width,
+		image.height,
+		grainBandOuterSigmaPerScale * targetScale,
+		outer
+	);
+	std::vector<double> shaped(pixelCount);
+	for(size_t pixel = 0; pixel < pixelCount; ++pixel)
+		shaped[pixel] = inner[pixel] - grainBandOuterWeight * outer[pixel];
+	if(cancellation.isCancelled())
+		return false;
 
 	double total = 0.0;
 	for(uint32_t cellY = 0; cellY < source.height; ++cellY)
@@ -495,6 +615,27 @@ bool applyTerrainFineGrain(
 	for(double & value : shaped)
 		value -= mean;
 
+	for(uint32_t y = 0; y < image.height; ++y)
+	{
+		for(uint32_t x = 0; x < image.width; ++x)
+		{
+			const size_t index = static_cast<size_t>(y) * image.width + x;
+			shaped[index] *= samplePlaneBilinear(
+				modulation,
+				source.width,
+				source.height,
+				(static_cast<double>(x) + 0.5) / targetScale - 0.5,
+				(static_cast<double>(y) + 0.5) / targetScale - 0.5
+			);
+		}
+	}
+	total = 0.0;
+	for(const double value : shaped)
+		total += value;
+	const double modulatedMean = total / std::max<size_t>(pixelCount, 1);
+	for(double & value : shaped)
+		value -= modulatedMean;
+
 	const double noiseHighPass = highPassRms(
 		shaped,
 		image.width,
@@ -523,21 +664,10 @@ bool applyTerrainFineGrain(
 }
 
 TerrainTileFamily analyzeTerrainTileFamily(
-	const std::filesystem::path & resourcePath,
 	const std::vector<TerrainFrameView> & frames
 )
 {
 	TerrainTileFamily family;
-	const auto range = HighResTerrainTiles::uniformFrameRange(
-		resourcePath.filename().stem().string()
-	);
-	if(!range || frames.empty() || range->first >= frames.size())
-		return family;
-
-	const uint32_t lastFrame = static_cast<uint32_t>(std::min<size_t>(
-		range->last,
-		frames.size() - 1
-	));
 
 	struct Candidate
 	{
@@ -545,13 +675,13 @@ TerrainTileFamily analyzeTerrainTileFamily(
 		FrameStatistics statistics;
 	};
 	std::vector<Candidate> candidates;
-	for(uint32_t index = range->first; index <= lastFrame; ++index)
+	for(size_t index = 0; index < frames.size(); ++index)
 	{
 		const TerrainFrameView & view = frames[index];
 		if(!validFrameView(view) || !frameIsOpaque(view))
 			continue;
 		candidates.push_back(Candidate{
-			index,
+			static_cast<uint32_t>(index),
 			measureFrame(
 				view.pixels->data(),
 				view.width,
@@ -562,38 +692,49 @@ TerrainTileFamily analyzeTerrainTileFamily(
 	if(candidates.empty())
 		return family;
 
-	std::vector<double> ranges;
-	ranges.reserve(candidates.size());
+	const size_t seedTarget = std::max<size_t>(
+		1,
+		(candidates.size() + 2) / 3
+	);
+	const size_t seedCount = std::min(
+		candidates.size(),
+		std::min<size_t>(24, seedTarget)
+	);
+	std::vector<const Candidate *> seeds;
+	seeds.reserve(candidates.size());
 	for(const Candidate & candidate : candidates)
-		ranges.push_back(candidate.statistics.lowFrequencyRange);
-	const double medianRange = median(std::move(ranges));
-	const double plainThreshold = plainRangeFactor * medianRange + 1e-9;
+		seeds.push_back(&candidate);
+	std::sort(
+		seeds.begin(),
+		seeds.end(),
+		[](const Candidate * left, const Candidate * right)
+		{
+			return left->statistics.lowFrequencyRange
+				< right->statistics.lowFrequencyRange;
+		}
+	);
 
-	std::vector<const Candidate *> plain;
-	for(const Candidate & candidate : candidates)
-	{
-		if(candidate.statistics.lowFrequencyRange <= plainThreshold)
-			plain.push_back(&candidate);
-	}
-	if(plain.empty())
-		return family;
-
+	std::vector<double> seedRanges;
+	seedRanges.reserve(seedCount);
 	for(size_t channel = 0; channel < 3; ++channel)
 	{
 		std::vector<double> channelMeans;
-		channelMeans.reserve(plain.size());
-		for(const Candidate * candidate : plain)
+		channelMeans.reserve(seedCount);
+		for(size_t index = 0; index < seedCount; ++index)
+		{
+			const Candidate * candidate = seeds[index];
 			channelMeans.push_back(candidate->statistics.mean[channel]);
+			if(channel == 0)
+				seedRanges.push_back(
+					candidate->statistics.lowFrequencyRange
+				);
+		}
 		family.mean[channel] = median(std::move(channelMeans));
 	}
-	std::vector<double> lumaStds;
-	lumaStds.reserve(plain.size());
-	for(const Candidate * candidate : plain)
-		lumaStds.push_back(candidate->statistics.lumaStd);
-	family.lumaStd = median(std::move(lumaStds));
-
+	const double medianRange = median(std::move(seedRanges));
 	const double normalizeThreshold =
 		normalizeRangeFactor * medianRange + 1e-9;
+	std::vector<const Candidate *> selected;
 	for(const Candidate & candidate : candidates)
 	{
 		double squaredDistance = 0.0;
@@ -606,9 +747,28 @@ TerrainTileFamily analyzeTerrainTileFamily(
 		if(candidate.statistics.lowFrequencyRange <= normalizeThreshold
 			&& std::sqrt(squaredDistance) <= normalizeMeanDistance)
 		{
-			family.normalizeFrames.push_back(candidate.index);
+			selected.push_back(&candidate);
 		}
 	}
+	if(selected.empty())
+		selected.assign(seeds.begin(), seeds.begin() + seedCount);
+
+	for(size_t channel = 0; channel < 3; ++channel)
+	{
+		std::vector<double> channelMeans;
+		channelMeans.reserve(selected.size());
+		for(const Candidate * candidate : selected)
+			channelMeans.push_back(candidate->statistics.mean[channel]);
+		family.mean[channel] = median(std::move(channelMeans));
+	}
+	std::vector<double> lumaStds;
+	lumaStds.reserve(selected.size());
+	for(const Candidate * candidate : selected)
+		lumaStds.push_back(candidate->statistics.lumaStd);
+	family.lumaStd = median(std::move(lumaStds));
+	family.normalizeFrames.reserve(selected.size());
+	for(const Candidate * candidate : selected)
+		family.normalizeFrames.push_back(candidate->index);
 	family.valid = !family.normalizeFrames.empty();
 	return family;
 }
@@ -669,9 +829,7 @@ RealEsrganBackendStatus upscaleTerrainTile(
 	uint32_t targetScale,
 	DecodedImage & output,
 	std::string & error,
-	HighResPipeline::CancellationToken & cancellation,
-	std::string_view resourceStem,
-	bool applyFineGrain
+	HighResPipeline::CancellationToken & cancellation
 )
 {
 	output = {};
@@ -755,18 +913,21 @@ RealEsrganBackendStatus upscaleTerrainTile(
 		}
 	}
 
-	if(!transparent && !resourceStem.empty())
+	if(!transparent)
 	{
-		const bool fineGrainOk = !applyFineGrain
-			|| applyTerrainFineGrain(
+		softenImage(
+			output,
+			grainLumaSoftenSigmaPerScale * targetScale,
+			grainChromaSoftenSigmaPerScale * targetScale
+		);
+		if(cancellation.isCancelled()
+			|| !applyTerrainSeamBlend(output, targetScale, cancellation)
+			|| !applyAdaptiveTerrainGrain(
 				source,
 				output,
 				targetScale,
-				HighResTerrainTiles::fineGrainProfile(resourceStem, targetScale),
 				cancellation
-			);
-		if(!fineGrainOk
-			|| !applyTerrainSeamBlend(output, targetScale, cancellation))
+			))
 		{
 			return RealEsrganBackendStatus::CANCELLED;
 		}

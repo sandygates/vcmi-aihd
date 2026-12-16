@@ -24,8 +24,6 @@
 #include "WorkerProtocol.h"
 #include "ZipWriter.h"
 
-#include "../../common/TerrainTileResources.h"
-
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -879,12 +877,6 @@ void testRealEsrganMemoryCacheReuse()
 
 void testTerrainTileUpscaler()
 {
-	const auto grassRange = HighResTerrainTiles::uniformFrameRange("GRASTL");
-	CHECK(grassRange.has_value());
-	CHECK(grassRange->first == 49);
-	CHECK(grassRange->last == 72);
-	CHECK(!HighResTerrainTiles::uniformFrameRange("ROCKTL").has_value());
-
 	HighResMvp::DecodedImage flat;
 	flat.width = 32;
 	flat.height = 32;
@@ -906,8 +898,6 @@ void testTerrainTileUpscaler()
 	config.cache = std::make_shared<HighResMvp::ImageMemoryCache>();
 	config.realEsrganBackend = shiftedBackend;
 	config.terrainTile = true;
-	config.terrainPlainFrame = true;
-	config.terrainTileStem = "GRASTL";
 	HighResMvp::RealEsrganStage stage(config);
 
 	auto sourceOwner = std::make_shared<std::vector<unsigned char>>(flat.pixels);
@@ -980,8 +970,7 @@ void testTerrainTileUpscaler()
 		4,
 		texturedOutput,
 		error,
-		cancellation,
-		"GRASTL"
+		cancellation
 	) == HighResMvp::RealEsrganBackendStatus::COMPLETED);
 	CHECK(texturedOutput.width == 64);
 	CHECK(texturedOutput.height == 64);
@@ -1026,75 +1015,72 @@ void testTerrainTileUpscaler()
 		4,
 		texturedRepeat,
 		error,
-		cancellation,
-		"GRASTL"
+		cancellation
 	) == HighResMvp::RealEsrganBackendStatus::COMPLETED);
 	CHECK(texturedRepeat.pixels == texturedOutput.pixels);
 
-	HighResMvp::DecodedImage texturedWithoutGrain;
+	const auto interiorDetail = [](const HighResMvp::DecodedImage & image)
+	{
+		double sum = 0.0;
+		size_t count = 0;
+		for(uint32_t y = 1; y + 1 < image.height; ++y)
+		{
+			for(uint32_t x = 1; x + 1 < image.width; ++x)
+			{
+				const auto luma = [&image](uint32_t sampleX, uint32_t sampleY)
+				{
+					const size_t offset =
+						(static_cast<size_t>(sampleY) * image.width + sampleX) * 4;
+					return 0.299 * image.pixels[offset + 0]
+						+ 0.587 * image.pixels[offset + 1]
+						+ 0.114 * image.pixels[offset + 2];
+				};
+				const double center = luma(x, y);
+				const double neighbors = 0.25
+					* (luma(x - 1, y) + luma(x + 1, y)
+						+ luma(x, y - 1) + luma(x, y + 1));
+				const double difference = center - neighbors;
+				sum += difference * difference;
+				++count;
+			}
+		}
+		return count > 0 ? std::sqrt(sum / count) : 0.0;
+	};
+
+	HighResMvp::DecodedImage gentle = textured;
+	HighResMvp::DecodedImage busy = textured;
+	for(size_t offset = 0; offset < gentle.pixels.size(); offset += 4)
+	{
+		for(size_t channel = 0; channel < 3; ++channel)
+		{
+			const int base = channel == 0 ? 80 : channel == 1 ? 130 : 60;
+			const int gentleDelta = (static_cast<int>(gentle.pixels[offset + channel]) - base) / 3;
+			const int busyDelta = (static_cast<int>(busy.pixels[offset + channel]) - base);
+			gentle.pixels[offset + channel] = static_cast<unsigned char>(
+				std::clamp(base + gentleDelta, 0, 255)
+			);
+			busy.pixels[offset + channel] = static_cast<unsigned char>(
+				std::clamp(base + busyDelta, 0, 255)
+			);
+		}
+	}
+	HighResMvp::DecodedImage gentleOutput;
+	HighResMvp::DecodedImage busyOutput;
 	CHECK(HighResMvp::upscaleTerrainTile(
-		textured,
+		gentle,
 		4,
-		texturedWithoutGrain,
+		gentleOutput,
 		error,
 		cancellation
 	) == HighResMvp::RealEsrganBackendStatus::COMPLETED);
-	CHECK(texturedWithoutGrain.pixels != texturedOutput.pixels);
-
-	HighResMvp::DecodedImage arbitraryNameOutput;
 	CHECK(HighResMvp::upscaleTerrainTile(
-		textured,
+		busy,
 		4,
-		arbitraryNameOutput,
+		busyOutput,
 		error,
-		cancellation,
-		"CUSTOM_SURFACE"
+		cancellation
 	) == HighResMvp::RealEsrganBackendStatus::COMPLETED);
-	CHECK(arbitraryNameOutput.pixels != texturedWithoutGrain.pixels);
-
-	HighResMvp::DecodedImage seamOnlyOutput;
-	CHECK(HighResMvp::upscaleTerrainTile(
-		textured,
-		4,
-		seamOnlyOutput,
-		error,
-		cancellation,
-		"GRASTL",
-		false
-	) == HighResMvp::RealEsrganBackendStatus::COMPLETED);
-	CHECK(seamOnlyOutput.pixels != texturedWithoutGrain.pixels);
-	CHECK(seamOnlyOutput.pixels != texturedOutput.pixels);
-
-	HighResMvp::DecodedImage edgeConditioned;
-	CHECK(HighResMvp::upscaleTerrainTile(
-		textured,
-		4,
-		edgeConditioned,
-		error,
-		cancellation,
-		"SANDTL"
-	) == HighResMvp::RealEsrganBackendStatus::COMPLETED);
-	CHECK(edgeConditioned.pixels != texturedWithoutGrain.pixels);
-	const auto cornerDistance = [](const HighResMvp::DecodedImage & image)
-	{
-		std::array<double, 3> mean{};
-		for(size_t offset = 0; offset < image.pixels.size(); offset += 4)
-		{
-			for(size_t channel = 0; channel < 3; ++channel)
-				mean[channel] += image.pixels[offset + channel];
-		}
-		for(double & value : mean)
-			value /= static_cast<double>(image.width) * image.height;
-		double squared = 0.0;
-		for(size_t channel = 0; channel < 3; ++channel)
-		{
-			const double difference =
-				image.pixels[channel] - mean[channel];
-			squared += difference * difference;
-		}
-		return std::sqrt(squared);
-	};
-	CHECK(cornerDistance(edgeConditioned) < cornerDistance(texturedWithoutGrain));
+	CHECK(interiorDetail(busyOutput) > interiorDetail(gentleOutput) * 1.5);
 
 	for(const uint32_t scale : {2U, 3U})
 	{
@@ -1104,8 +1090,7 @@ void testTerrainTileUpscaler()
 			scale,
 			scaledOutput,
 			error,
-			cancellation,
-			"GRASTL"
+			cancellation
 		) == HighResMvp::RealEsrganBackendStatus::COMPLETED);
 		CHECK(scaledOutput.width == textured.width * scale);
 		CHECK(scaledOutput.height == textured.height * scale);
@@ -1202,10 +1187,7 @@ void testTerrainTileUpscaler()
 		});
 	}
 	const HighResMvp::TerrainTileFamily family =
-		HighResMvp::analyzeTerrainTileFamily(
-			"SPRITES/SANDTL.DEF",
-			familyViews
-		);
+		HighResMvp::analyzeTerrainTileFamily(familyViews);
 	CHECK(family.valid);
 	CHECK(family.normalizeFrames.size() == 18);
 

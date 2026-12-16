@@ -39,8 +39,6 @@ struct MvpConfig
 	int gpu = -1;
 	int quantizationBits = 0;
 	bool terrainTile = false;
-	bool terrainPlainFrame = false;
-	std::string terrainTileStem;
 };
 
 class InputDecodeStage final : public HighResPipeline::Stage<

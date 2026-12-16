@@ -15,9 +15,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <string>
-#include <string_view>
 #include <vector>
 
 namespace HighResMvp
@@ -38,7 +36,6 @@ struct TerrainTileFamily
 };
 
 TerrainTileFamily analyzeTerrainTileFamily(
-	const std::filesystem::path & resourcePath,
 	const std::vector<TerrainFrameView> & frames
 );
 
@@ -53,8 +50,6 @@ RealEsrganBackendStatus upscaleTerrainTile(
 	uint32_t targetScale,
 	DecodedImage & output,
 	std::string & error,
-	HighResPipeline::CancellationToken & cancellation,
-	std::string_view resourceStem = {},
-	bool applyFineGrain = true
+	HighResPipeline::CancellationToken & cancellation
 );
 }

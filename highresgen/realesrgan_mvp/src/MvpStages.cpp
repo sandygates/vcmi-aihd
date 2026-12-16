@@ -319,9 +319,7 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 				outputScale
 			);
 			const std::string cacheKey = config.terrainTile
-				? "terrain-xbrz-v2:"
-					+ config.terrainTileStem
-					+ (config.terrainPlainFrame ? ":grain:" : ":seam:")
+				? "terrain-xbrz-v3:"
 					+ std::to_string(outputScale) + ":" + hash
 				: "realesrgan:" + wideToUtf8(config.model) + ":" + hash;
 
@@ -378,9 +376,7 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 						static_cast<uint32_t>(outputScale),
 						outputImage,
 						error,
-						context.cancellation,
-						std::string_view(config.terrainTileStem),
-						config.terrainPlainFrame
+						context.cancellation
 					)
 					: config.realEsrganBackend->upscale(
 						sourceImage,
@@ -426,9 +422,7 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 				payload.frames.front().mask.reset();
 			payload.attributes["realEsrganBackend"] =
 				config.terrainTile
-				? (config.terrainPlainFrame
-					? std::string("xbrz-terrain-grain-seam")
-					: std::string("xbrz-terrain-seam"))
+				? std::string("xbrz-terrain-adaptive-grain-seam")
 				: (config.realEsrganBackend == nullptr
 					? std::string()
 					: config.realEsrganBackend->name());
