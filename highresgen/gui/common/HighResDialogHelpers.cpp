@@ -678,8 +678,6 @@ void restoreViewportScroll(
 	view->verticalScrollBar()->setValue(position.vertical);
 }
 
-namespace
-{
 bool viewportAtBottom(const QAbstractScrollArea * view)
 {
 	if(view == nullptr)
@@ -688,6 +686,8 @@ bool viewportAtBottom(const QAbstractScrollArea * view)
 	return vertical->value() >= vertical->maximum();
 }
 
+namespace
+{
 void scrollLogToLatestLineStart(QPlainTextEdit * view)
 {
 	QTextCursor cursor = view->textCursor();

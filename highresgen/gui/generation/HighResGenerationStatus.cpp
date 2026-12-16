@@ -452,6 +452,7 @@ void HighResModDialog::refreshDiagnostics()
 	while(fileLines.size() > 200)
 		fileLines.removeFirst();
 
+	const bool followTail = viewportAtBottom(csvTable);
 	const ViewportScroll scroll = captureViewportScroll(csvTable);
 	csvTable->setUpdatesEnabled(false);
 	QStringList existingHeader;
@@ -486,6 +487,8 @@ void HighResModDialog::refreshDiagnostics()
 	csvTable->setUpdatesEnabled(true);
 	updateCsvColumnWidths();
 	restoreViewportScroll(csvTable, scroll);
+	if(followTail)
+		csvTable->scrollToBottom();
 }
 
 

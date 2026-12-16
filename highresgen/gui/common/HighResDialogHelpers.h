@@ -82,6 +82,7 @@ QString formatEstimatedSize(qint64 bytes);
 QString formatEstimatedDuration(qint64 milliseconds);
 QString formatRunStartTime(const QDateTime & time);
 ViewportScroll captureViewportScroll(const QAbstractScrollArea * view);
+bool viewportAtBottom(const QAbstractScrollArea * view);
 void restoreViewportScroll(
 	QAbstractScrollArea * view,
 	const ViewportScroll & position
