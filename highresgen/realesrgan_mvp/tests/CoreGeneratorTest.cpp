@@ -24,6 +24,8 @@
 #include "WorkerProtocol.h"
 #include "ZipWriter.h"
 
+#include "../../common/TerrainTileResources.h"
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -1209,6 +1211,21 @@ void testTerrainTileUpscaler()
 	HighResMvp::DecodedImage decoratedFrame = familyFrames[19];
 	HighResMvp::normalizeTerrainTileFrame(family, 19, decoratedFrame);
 	CHECK(decoratedFrame.pixels == familyFrames[19].pixels);
+}
+
+void testTerrainTileResourceStems()
+{
+	CHECK(HighResTerrainTiles::isTerrainTileStem("DIRTTL"));
+	CHECK(HighResTerrainTiles::isTerrainTileStem("ROUGTL"));
+	CHECK(HighResTerrainTiles::isTerrainTileStem("WSTLT000"));
+	CHECK(HighResTerrainTiles::isTerrainTileStem("WSTLT123"));
+	CHECK(HighResTerrainTiles::isTerrainTileStem("HGLNT000"));
+	CHECK(HighResTerrainTiles::isTerrainTileStem("HGLNT123"));
+	CHECK(!HighResTerrainTiles::isTerrainTileStem("WSTLT"));
+	CHECK(!HighResTerrainTiles::isTerrainTileStem("WSTLT12"));
+	CHECK(!HighResTerrainTiles::isTerrainTileStem("WSTLT1234"));
+	CHECK(!HighResTerrainTiles::isTerrainTileStem("WSTLT12A"));
+	CHECK(!HighResTerrainTiles::isTerrainTileStem("AVMORE0"));
 }
 
 void testBilateralDenoise()
@@ -3969,6 +3986,7 @@ int main(int argc, char ** argv)
 		testImageMemoryCache();
 		testRealEsrganMemoryCacheReuse();
 		testTerrainTileUpscaler();
+		testTerrainTileResourceStems();
 		testTerrainSeamArbitraryResourceName(directory);
 		testBilateralDenoise();
 		testDefDecode(directory);

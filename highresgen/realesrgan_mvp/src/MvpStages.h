@@ -12,6 +12,7 @@
 #include "highresgen/pipeline/Stage.h"
 
 #include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <future>
 #include <memory>
@@ -23,7 +24,9 @@ namespace HighResMvp
 {
 struct DecodedImage;
 class IRealEsrganBackend;
+class ISeedVr2Backend;
 class ImageMemoryCache;
+struct TerrainTileFamily;
 
 struct MvpConfig
 {
@@ -32,12 +35,15 @@ struct MvpConfig
 	std::filesystem::path modelDirectory;
 	std::shared_ptr<const DecodedImage> inputImage;
 	std::shared_ptr<IRealEsrganBackend> realEsrganBackend;
+	std::shared_ptr<ISeedVr2Backend> seedVr2Backend;
 	std::shared_ptr<ImageMemoryCache> cache;
 	std::shared_ptr<GFPGANFaceRestorer> faceRestorer;
+	std::shared_ptr<const TerrainTileFamily> terrainFamily;
 	std::wstring model;
 	int scale = 4;
 	int gpu = -1;
 	int quantizationBits = 0;
+	uint32_t terrainFrameIndex = 0;
 	bool terrainTile = false;
 };
 
@@ -73,6 +79,26 @@ class RealEsrganStage final : public HighResPipeline::Stage<
 {
 public:
 	explicit RealEsrganStage(MvpConfig config);
+
+	std::string name() const override;
+	std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> submit(
+		HighResPipeline::AssetPayload payload,
+		HighResPipeline::StageContext & context
+	) override;
+	void closeInput() override;
+	void cancel() override;
+
+private:
+	MvpConfig config;
+	std::atomic_bool cancelled = false;
+};
+
+class SeedVr2Stage final : public HighResPipeline::Stage<
+	HighResPipeline::AssetPayload,
+	HighResPipeline::AssetPayload>
+{
+public:
+	explicit SeedVr2Stage(MvpConfig config);
 
 	std::string name() const override;
 	std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> submit(

@@ -829,7 +829,9 @@ RealEsrganBackendStatus upscaleTerrainTile(
 	uint32_t targetScale,
 	DecodedImage & output,
 	std::string & error,
-	HighResPipeline::CancellationToken & cancellation
+	HighResPipeline::CancellationToken & cancellation,
+	const TerrainTileFamily * family,
+	uint32_t frameIndex
 )
 {
 	output = {};
@@ -915,13 +917,26 @@ RealEsrganBackendStatus upscaleTerrainTile(
 
 	if(!transparent)
 	{
+		bool blendEdges = true;
+		if(family != nullptr && family->valid)
+		{
+			// Uniform base tiles benefit from edge blending; transition tiles
+			// border another terrain, so pulling their edges toward the tile
+			// mean leaves a visible rectangular halo.
+			blendEdges = std::find(
+				family->normalizeFrames.begin(),
+				family->normalizeFrames.end(),
+				frameIndex
+			) != family->normalizeFrames.end();
+		}
 		softenImage(
 			output,
 			grainLumaSoftenSigmaPerScale * targetScale,
 			grainChromaSoftenSigmaPerScale * targetScale
 		);
 		if(cancellation.isCancelled()
-			|| !applyTerrainSeamBlend(output, targetScale, cancellation)
+			|| (blendEdges
+				&& !applyTerrainSeamBlend(output, targetScale, cancellation))
 			|| !applyAdaptiveTerrainGrain(
 				source,
 				output,

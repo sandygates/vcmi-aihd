@@ -83,6 +83,7 @@ const std::vector<std::string> & generationCapabilities()
 		};
 		if(isInProcessRealEsrganBackendAvailable())
 			result.emplace_back("realesrgan");
+		result.emplace_back("seedvr2");
 #if defined(HIGHRES_REALESRGAN_HAS_GFPGAN)
 		result.emplace_back("gfpgan");
 #endif

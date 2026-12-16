@@ -482,8 +482,9 @@ Hard-coded resource families use dedicated categories:
 - Interface legacy assets cover hard-coded window, menu, spellbook, status-bar,
   and dialog resources that are not listed in JSON configuration.
 - The terrain-tile category covers the terrain, river, road, river-delta, and
-  map-edge tile animations. Whether they are selected is controlled by the
-  resource tree; the default tree assigns them the xBRZ algorithm.
+  map-edge tile animations, plus HoTA's numbered Highlands and Wasteland tile
+  images (`HGLNT###` and `WSTLT###`). Whether they are selected is controlled
+  by the resource tree; the default tree assigns them Terrain Seam HD.
 - Battle-effect groups cover projectile and explosion DEFs that do not have a
   stable entity reference. Spell effects use their own category.
 - Unknown images use the current `Magic` folder, while unknown animations stay
@@ -499,9 +500,11 @@ add unrelated resources to it.
 The resource tree is stored in
 `config/aihd/<mod-id>/<config-name>/category.json`. Built-in game resources use
 `data` as the mod ID, with `Real-ESRGAN` and `SeedVR2` configurations. The Qt
-GUI Config selector chooses the direct subdirectory under the source root. The
-format is recursive: every directory can contain both `dirs` and `files`, with
-no fixed depth:
+GUI Config selector chooses the direct subdirectory under the source root.
+The built-in game data writes to `Mods/AIHD-<config-name>`, such as
+`Mods/AIHD-Real-ESRGAN` and `Mods/AIHD-SeedVR2`; mod sources write to
+`Mods/<source-directory>-AIHD-<config-name>`. The format is recursive: every
+directory can contain both `dirs` and `files`, with no fixed depth:
 
 ```json
 {

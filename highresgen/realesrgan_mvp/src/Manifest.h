@@ -45,6 +45,7 @@ enum class ArchiveFormat
 enum class UpscaleMethod
 {
 	REALESRGAN,
+	SEEDVR2,
 	NONE,
 };
 
@@ -70,6 +71,7 @@ enum class CategoryAlgorithm
 	INHERIT,
 	REALESRGAN,
 	GFPGAN,
+	SEEDVR2_3B,
 	TERRAIN_SEAM_HD,
 	SKIP,
 };

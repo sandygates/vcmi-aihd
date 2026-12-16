@@ -50,6 +50,8 @@ RealEsrganBackendStatus upscaleTerrainTile(
 	uint32_t targetScale,
 	DecodedImage & output,
 	std::string & error,
-	HighResPipeline::CancellationToken & cancellation
+	HighResPipeline::CancellationToken & cancellation,
+	const TerrainTileFamily * family = nullptr,
+	uint32_t frameIndex = 0
 );
 }

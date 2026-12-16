@@ -85,6 +85,270 @@ bool prepareWritableDirectory(const QString & path)
 	file.remove();
 	return true;
 }
+
+QString findPythonExecutable()
+{
+	const QString environmentPython = qEnvironmentVariable("VCMI_PYTHON").trimmed();
+	if(QFileInfo(environmentPython).isFile())
+		return QFileInfo(environmentPython).absoluteFilePath();
+
+	const QDir applicationDir(QCoreApplication::applicationDirPath());
+	for(const QString & executable :
+		{
+			applicationDir.filePath(QStringLiteral("python.exe")),
+			applicationDir.filePath(QStringLiteral("python3.exe")),
+		})
+	{
+		if(QFileInfo(executable).isFile())
+			return QFileInfo(executable).absoluteFilePath();
+	}
+
+	const QDir localPrograms(
+		qEnvironmentVariable("LOCALAPPDATA") + QStringLiteral("/Programs/Python")
+	);
+	for(const QString & version :
+		{
+			QStringLiteral("Python313"),
+			QStringLiteral("Python312"),
+			QStringLiteral("Python311"),
+		})
+	{
+		const QString executable = localPrograms.filePath(version + QStringLiteral("/python.exe"));
+		if(QFileInfo(executable).isFile())
+			return QFileInfo(executable).absoluteFilePath();
+	}
+
+	for(const QString & executable :
+		{
+			QStringLiteral("python"),
+			QStringLiteral("python3"),
+		})
+	{
+		const QString resolved = QStandardPaths::findExecutable(executable);
+		if(!resolved.isEmpty())
+			return resolved;
+	}
+	return {};
+}
+
+QString findSeedVr2WorkerScript()
+{
+	const QDir applicationDir(QCoreApplication::applicationDirPath());
+	for(const QString & relative :
+		{
+			QStringLiteral("seedvr2/vcmi_seedvr2_worker.py"),
+			QStringLiteral("highresgen/seedvr2/vcmi_seedvr2_worker.py"),
+		})
+	{
+		const QFileInfo candidate(applicationDir.filePath(relative));
+		if(candidate.isFile())
+			return candidate.absoluteFilePath();
+	}
+	return {};
+}
+
+bool seedVr2RuntimeDirectoryReady(const QString & modelsDirectory)
+{
+	const QDir runtimeDirectory(QDir(modelsDirectory).filePath(QStringLiteral("seedvr2-runtime")));
+	return QFileInfo(runtimeDirectory.filePath(QStringLiteral("ready.json"))).isFile()
+		&& QFileInfo(runtimeDirectory.filePath(QStringLiteral("venv/Scripts/python.exe"))).isFile()
+		&& QFileInfo(runtimeDirectory.filePath(QStringLiteral("backend/inference_cli.py"))).isFile();
+}
+
+QString seedVr2BootstrapScript()
+{
+	return QStringLiteral(R"PY(
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+import zipfile
+from pathlib import Path
+
+BACKEND_URL = "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler/archive/f7362118d67db1045f4374428a0f5c814c7d0b7a.zip"
+BACKEND_COMMIT = "f7362118d67db1045f4374428a0f5c814c7d0b7a"
+
+
+def emit(stage, message):
+    print(f"VCMI_STAGE|{stage}|{message}", flush=True)
+
+
+def write_log(log_path, text):
+    with log_path.open("a", encoding="utf-8") as stream:
+        stream.write(text.rstrip() + "\n")
+
+
+def run_command(log_path, command, cwd=None):
+    command = [str(part) for part in command]
+    write_log(log_path, "+ " + subprocess.list2cmdline(command))
+    environment = os.environ.copy()
+    environment["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+    environment["PYTHONUTF8"] = "1"
+    environment["PYTHONIOENCODING"] = "utf-8"
+    with log_path.open("ab") as log_stream:
+        completed = subprocess.run(
+            command,
+            cwd=str(cwd) if cwd is not None else None,
+            env=environment,
+            stdout=log_stream,
+            stderr=subprocess.STDOUT,
+        )
+    if completed.returncode != 0:
+        raise RuntimeError(
+            f"Command failed with exit code {completed.returncode}: "
+            + subprocess.list2cmdline(command)
+        )
+
+
+def download_file(log_path, url, target):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    last_error = None
+    for attempt in range(3):
+        partial = target.with_name(target.name + ".part")
+        try:
+            write_log(log_path, f"Downloading {url} (attempt {attempt + 1}/3)")
+            request = urllib.request.Request(
+                url,
+                headers={"User-Agent": "VCMI-HighResGenerator/1.0"},
+            )
+            with urllib.request.urlopen(request, timeout=120) as response, partial.open("wb") as output:
+                shutil.copyfileobj(response, output, 1024 * 1024)
+            os.replace(partial, target)
+            return
+        except Exception as exc:
+            last_error = exc
+            if partial.exists():
+                partial.unlink()
+            time.sleep(2 * (attempt + 1))
+    raise RuntimeError(f"Failed to download {url}: {last_error}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--models-dir", required=True)
+    parser.add_argument("--worker-script", default="")
+    cli = parser.parse_args()
+
+    models_dir = Path(cli.models_dir).resolve()
+    runtime_dir = models_dir / "seedvr2-runtime"
+    backend_dir = runtime_dir / "backend"
+    venv_dir = runtime_dir / "venv"
+    log_path = runtime_dir / "install.log"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    write_log(log_path, "\n=== VCMI SeedVR2 environment setup ===")
+
+    marker_path = backend_dir / ".vcmi_backend_commit"
+    marker_matches = (
+        marker_path.is_file()
+        and marker_path.read_text(encoding="utf-8").strip() == BACKEND_COMMIT
+        and (backend_dir / "inference_cli.py").is_file()
+    )
+    if not marker_matches:
+        emit("backend", "Downloading SeedVR2 backend source...")
+        archive_path = runtime_dir / "seedvr2-backend.zip"
+        if not archive_path.is_file() or not zipfile.is_zipfile(archive_path):
+            download_file(log_path, BACKEND_URL, archive_path)
+        extract_dir = runtime_dir / "backend-extract"
+        if extract_dir.exists():
+            shutil.rmtree(extract_dir)
+        with zipfile.ZipFile(archive_path) as archive:
+            archive.extractall(extract_dir)
+        roots = [entry for entry in extract_dir.iterdir() if entry.is_dir()]
+        if len(roots) != 1:
+            raise RuntimeError("The SeedVR2 backend archive has an unexpected layout.")
+        if backend_dir.exists():
+            shutil.rmtree(backend_dir)
+        shutil.move(str(roots[0]), str(backend_dir))
+        shutil.rmtree(extract_dir, ignore_errors=True)
+        marker_path.write_text(BACKEND_COMMIT + "\n", encoding="utf-8")
+
+    if cli.worker_script:
+        worker_source = Path(cli.worker_script)
+        if worker_source.is_file():
+            shutil.copy2(worker_source, backend_dir / "vcmi_seedvr2_worker.py")
+
+    venv_python = venv_dir / "Scripts" / "python.exe"
+    if not venv_python.is_file():
+        emit("venv", "Creating the SeedVR2 Python environment...")
+        run_command(log_path, [sys.executable, "-m", "venv", venv_dir])
+
+    emit("torch", "Installing CUDA PyTorch (this can take several minutes)...")
+    run_command(
+        log_path,
+        [
+            venv_python,
+            "-m",
+            "pip",
+            "install",
+            "--retries",
+            "10",
+            "--timeout",
+            "300",
+            "torch==2.9.1",
+            "torchvision==0.24.1",
+            "--index-url",
+            "https://download.pytorch.org/whl/cu126",
+        ],
+    )
+
+    emit("dependencies", "Installing SeedVR2 Python dependencies...")
+    run_command(
+        log_path,
+        [
+            venv_python,
+            "-m",
+            "pip",
+            "install",
+            "--retries",
+            "10",
+            "--timeout",
+            "300",
+            "safetensors==0.8.0",
+            "tqdm==4.67.1",
+            "psutil==7.2.2",
+            "einops==0.8.2",
+            "omegaconf==2.3.0",
+            "diffusers==0.36.0",
+            "rotary_embedding_torch==0.6.5",
+            "opencv-python==4.11.0.86",
+        ],
+    )
+
+    emit("verify", "Verifying the SeedVR2 CUDA runtime...")
+    run_command(
+        log_path,
+        [
+            venv_python,
+            "-c",
+            "import cv2, safetensors, inference_cli, diffusers, torchvision, torch; assert torch.cuda.is_available(), 'CUDA is not available'; print(torch.__version__)",
+        ],
+        cwd=backend_dir,
+    )
+
+    ready = {
+        "backendCommit": BACKEND_COMMIT,
+        "torch": "2.9.1+cu126",
+        "torchvision": "0.24.1+cu126",
+    }
+    (runtime_dir / "ready.json").write_text(
+        json.dumps(ready, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    emit("done", "SeedVR2 environment ready.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        print(f"SeedVR2 environment setup failed: {error}", file=sys.stderr, flush=True)
+        sys.exit(1)
+)PY");
+}
 }
 
 qint64 HighResSchemeManager::Scheme::downloadBytes() const
@@ -209,27 +473,27 @@ void HighResSchemeManager::buildCatalog()
 		HighResModGenerator::EAlgorithm::SEEDVR2_3B,
 		QStringLiteral("seedvr2-3b"),
 		tr("SeedVR2-3B INT8"),
-		tr("One-step diffusion restoration model for detailed buildings, maps, and portraits."),
+		tr("One-step diffusion restoration environment for detailed buildings, maps, and portraits."),
 		tr("Download | Detailed | Python worker"),
 		seedVr2Source,
 		tr("Apache-2.0 (SeedVR2); Comfy-Org repackaged weights"),
 		false,
 		{
 			seedVr2File(
-				QStringLiteral("seedvr2_3b_int8_convrot.safetensors"),
+				QStringLiteral("seedvr2_3b_int8.safetensors"),
 				QStringLiteral("diffusion_models/seedvr2_3b_int8_convrot.safetensors"),
 				3458259704,
 				QStringLiteral("c3dec8bcc5916843a8a858572970597462e1f2dc598d6dfd818f6cd40f53a157")
 			),
 			seedVr2File(
-				QStringLiteral("seedvr2_ema_vae_fp16.safetensors"),
-				QStringLiteral("vae/seedvr2_ema_vae_fp16.safetensors"),
+				QStringLiteral("ema_vae_fp16.safetensors"),
+				QStringLiteral("vae/ema_vae_fp16.safetensors"),
 				501324814,
 				QStringLiteral("20678548f420d98d26f11442d3528f8b8c94e57ee046ef93dbb7633da8612ca1")
 			),
 		}
 	);
-	seedVr2.requirements = tr("Requires the Python worker backend, a compatible PyTorch runtime, and a GPU with sufficient VRAM. Downloads about 3.69 GiB.");
+	seedVr2.requirements = tr("Installs a local Python runtime with CUDA PyTorch, the SeedVR2 backend sources, and about 3.69 GiB of model weights. Requires a compatible NVIDIA GPU.");
 	seedVr2.features = tr("One-step diffusion reconstruction that generates natural texture and structure instead of only sharpening edges.");
 	seedVr2.speed = tr("Slowest available scheme; best for small, high-value batches.");
 	seedVr2.quality = tr("Highest detail and texture recovery; strongest for buildings, maps, and portraits.");
@@ -382,7 +646,7 @@ HighResSchemeManager::Status HighResSchemeManager::computeStatus(
 	if(activeId == scheme.id)
 	{
 		status.state = EState::DOWNLOADING;
-		status.progress = activeTotalBytes > 0
+		status.progress = !installingRuntime && activeTotalBytes > 0
 			? static_cast<int>(
 				std::clamp(
 					(activeCompletedBytes + activeCurrentBytes) * 100 / activeTotalBytes,
@@ -390,8 +654,10 @@ HighResSchemeManager::Status HighResSchemeManager::computeStatus(
 					100LL
 				)
 			)
-			: 0;
-		status.message = tr("Downloading (%1%)").arg(status.progress);
+			: installingRuntime ? -1 : 0;
+		status.message = installingRuntime && !runtimeStatusMessage.isEmpty()
+			? runtimeStatusMessage
+			: tr("Downloading (%1%)").arg(std::max(0, status.progress));
 		return status;
 	}
 
@@ -402,7 +668,14 @@ HighResSchemeManager::Status HighResSchemeManager::computeStatus(
 		return status;
 	}
 
-	if(status.installedFiles == status.totalFiles)
+	if(scheme.algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B
+		&& status.installedFiles == status.totalFiles
+		&& !seedVr2RuntimeReady())
+	{
+		status.state = EState::NOT_INSTALLED;
+		status.message = tr("Model files installed; Python environment missing");
+	}
+	else if(status.installedFiles == status.totalFiles)
 	{
 		status.state = EState::READY;
 		status.message = tr("Ready");
@@ -415,6 +688,11 @@ HighResSchemeManager::Status HighResSchemeManager::computeStatus(
 			: tr("Not installed");
 	}
 	return status;
+}
+
+bool HighResSchemeManager::seedVr2RuntimeReady() const
+{
+	return seedVr2RuntimeDirectoryReady(modelsDirectory);
 }
 
 HighResSchemeManager::Status HighResSchemeManager::statusForAlgorithm(
@@ -515,7 +793,12 @@ bool HighResSchemeManager::checkDiskSpace(
 	if(!storage.isValid() || !storage.isReady())
 		return true;
 
-	const qint64 required = scheme.downloadBytes() + storageReserveBytes;
+	qint64 required = scheme.downloadBytes() + storageReserveBytes;
+	if(scheme.algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B
+		&& !seedVr2RuntimeReady())
+	{
+		required += 8ll * 1024 * 1024 * 1024;
+	}
 	if(storage.bytesAvailable() >= required)
 		return true;
 
@@ -575,14 +858,62 @@ bool HighResSchemeManager::install(const QString & schemeId, QString & error)
 	if(!checkDiskSpace(*scheme, error))
 		return false;
 
+	const bool modelsInstalled = std::all_of(
+		scheme->files.begin(),
+		scheme->files.end(),
+		[this](const SchemeFile & file)
+		{
+			return fileMatches(
+				QDir(modelsDirectory).filePath(file.fileName),
+				file
+			);
+		}
+	);
+	if(modelsInstalled
+		&& (scheme->algorithm != HighResModGenerator::EAlgorithm::SEEDVR2_3B
+			|| seedVr2RuntimeReady()))
+	{
+		error = tr("This scheme is already installed.");
+		return false;
+	}
+
 	errors.remove(schemeId);
 	activeId = schemeId;
 	activeFileIndex = 0;
 	activeUrlAttempt = 0;
 	activeCompletedBytes = 0;
 	activeCurrentBytes = 0;
+	activeTotalBytes = 0;
+	installingRuntime = false;
+	runtimeStatusMessage.clear();
+	runtimeStdoutBuffer.clear();
+	for(const SchemeFile & file : scheme->files)
+	{
+		const QString targetPath = QDir(modelsDirectory).filePath(file.fileName);
+		if(fileMatches(targetPath, file))
+		{
+			activeCompletedBytes += std::max<qint64>(0, file.bytes);
+			++activeFileIndex;
+		}
+		else
+		{
+			break;
+		}
+	}
 	activeTotalBytes = scheme->downloadBytes();
 	emit schemesChanged();
+	if(activeFileIndex >= scheme->files.size())
+	{
+		if(scheme->algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B
+			&& !seedVr2RuntimeReady()
+			&& startSeedVr2RuntimeSetup())
+		{
+			return true;
+		}
+		if(activeId == schemeId)
+			finishSchemeInstall();
+		return true;
+	}
 	startFileRequest();
 	return true;
 }
@@ -692,7 +1023,7 @@ QString HighResSchemeManager::partPathForActive() const
 
 void HighResSchemeManager::updateActiveProgress()
 {
-	if(activeProcess == nullptr || activeId.isEmpty())
+	if(activeProcess == nullptr || activeId.isEmpty() || installingRuntime)
 		return;
 	const QFileInfo partial(partPathForActive());
 	activeCurrentBytes = partial.isFile() ? partial.size() : 0;
@@ -715,6 +1046,18 @@ void HighResSchemeManager::finishProcess(
 		return;
 	}
 	progressTimer->stop();
+	if(installingRuntime)
+	{
+		appendSeedVr2RuntimeOutput();
+		const QString errorOutput = QString::fromLocal8Bit(
+			process->readAllStandardError()
+		).trimmed();
+		activeProcess = nullptr;
+		process->deleteLater();
+		finishSeedVr2RuntimeSetup(exitCode, normalExit, errorOutput);
+		return;
+	}
+
 	const Scheme * scheme = schemeById(activeId);
 	if(scheme == nullptr
 		|| activeFileIndex < 0
@@ -810,18 +1153,193 @@ void HighResSchemeManager::completeFile()
 	++activeFileIndex;
 	if(activeFileIndex >= scheme->files.size())
 	{
-		const QString completedId = activeId;
-		activeId.clear();
-		activeFileIndex = -1;
-		activeCompletedBytes = 0;
-		activeCurrentBytes = 0;
-		activeTotalBytes = 0;
-		emit schemesChanged();
-		emit downloadFinished(completedId);
+		if(scheme->algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B
+			&& !seedVr2RuntimeReady())
+		{
+			emit downloadProgress(activeId, activeCompletedBytes, activeTotalBytes);
+			if(!startSeedVr2RuntimeSetup() && activeId == scheme->id)
+				finishSchemeInstall();
+			return;
+		}
+		finishSchemeInstall();
 		return;
 	}
 	emit downloadProgress(activeId, activeCompletedBytes, activeTotalBytes);
 	startFileRequest();
+}
+
+void HighResSchemeManager::finishSchemeInstall()
+{
+	const QString completedId = activeId;
+	activeId.clear();
+	activeFileIndex = -1;
+	activeUrlAttempt = 0;
+	activeCompletedBytes = 0;
+	activeCurrentBytes = 0;
+	activeTotalBytes = 0;
+	installingRuntime = false;
+	runtimeStatusMessage.clear();
+	runtimeStdoutBuffer.clear();
+	emit schemesChanged();
+	if(!completedId.isEmpty())
+		emit downloadFinished(completedId);
+}
+
+bool HighResSchemeManager::startSeedVr2RuntimeSetup()
+{
+	const QString pythonExecutable = findPythonExecutable();
+	if(pythonExecutable.isEmpty())
+	{
+		failActiveDownload(
+			tr("Python 3 was not found. Install Python 3.11 or newer and try again.")
+		);
+		return false;
+	}
+
+	const QDir runtimeDirectory(
+		QDir(modelsDirectory).filePath(QStringLiteral("seedvr2-runtime"))
+	);
+	if(!QDir().mkpath(runtimeDirectory.absolutePath()))
+	{
+		failActiveDownload(
+			tr("Failed to create the SeedVR2 runtime directory: %1")
+				.arg(runtimeDirectory.absolutePath())
+		);
+		return false;
+	}
+
+	installingRuntime = true;
+	runtimeStatusMessage = tr("Preparing SeedVR2 Python environment...");
+	runtimeStdoutBuffer.clear();
+	activeCompletedBytes = 0;
+	activeCurrentBytes = 0;
+	activeTotalBytes = 0;
+	emit schemesChanged();
+
+	QStringList arguments{
+		QStringLiteral("-u"),
+		QStringLiteral("-c"),
+		seedVr2BootstrapScript(),
+		QStringLiteral("--models-dir"),
+		modelsDirectory,
+	};
+	const QString workerScript = findSeedVr2WorkerScript();
+	if(!workerScript.isEmpty())
+	{
+		arguments.push_back(QStringLiteral("--worker-script"));
+		arguments.push_back(workerScript);
+	}
+
+	auto * process = new QProcess(this);
+	process->setProcessChannelMode(QProcess::SeparateChannels);
+	process->setWorkingDirectory(modelsDirectory);
+	activeProcess = process;
+	connect(
+		process,
+		&QProcess::readyReadStandardOutput,
+		this,
+		&HighResSchemeManager::appendSeedVr2RuntimeOutput
+	);
+	connect(
+		process,
+		QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+		this,
+		[this, process](int exitCode, QProcess::ExitStatus exitStatus)
+		{
+			finishProcess(
+				process,
+				exitCode,
+				exitStatus == QProcess::NormalExit
+			);
+		}
+	);
+	connect(
+		process,
+		&QProcess::errorOccurred,
+		this,
+		[this, process](QProcess::ProcessError processError)
+		{
+			if(processError == QProcess::FailedToStart)
+				finishProcess(process, -1, false);
+		}
+	);
+	process->start(pythonExecutable, arguments);
+	if(!process->waitForStarted(5000))
+	{
+		if(activeProcess == process)
+			finishProcess(process, -1, false);
+		return false;
+	}
+	return true;
+}
+
+void HighResSchemeManager::appendSeedVr2RuntimeOutput()
+{
+	if(activeProcess == nullptr)
+		return;
+	runtimeStdoutBuffer += QString::fromUtf8(
+		activeProcess->readAllStandardOutput()
+	);
+	while(true)
+	{
+		const int newline = runtimeStdoutBuffer.indexOf(QLatin1Char('\n'));
+		if(newline < 0)
+			break;
+		QString line = runtimeStdoutBuffer.left(newline).trimmed();
+		runtimeStdoutBuffer.remove(0, newline + 1);
+		if(line.startsWith(QStringLiteral("VCMI_STAGE|")))
+		{
+			const QStringList parts = line.split(QLatin1Char('|'));
+			if(parts.size() >= 3)
+			{
+				runtimeStatusMessage = parts.mid(2).join(QLatin1Char('|')).trimmed();
+				if(!runtimeStatusMessage.isEmpty())
+					emit schemesChanged();
+			}
+		}
+	}
+}
+
+void HighResSchemeManager::finishSeedVr2RuntimeSetup(
+	int exitCode,
+	bool normalExit,
+	const QString & errorOutput
+)
+{
+	if(!normalExit || exitCode != 0)
+	{
+		QString details = errorOutput.trimmed();
+		if(details.isEmpty())
+		{
+			const QFileInfo logFile(
+				QDir(modelsDirectory)
+					.filePath(QStringLiteral("seedvr2-runtime/install.log"))
+			);
+			if(logFile.isFile())
+			{
+				QFile file(logFile.absoluteFilePath());
+				if(file.open(QIODevice::ReadOnly))
+					details = QString::fromUtf8(file.readAll()).trimmed();
+			}
+		}
+		if(details.size() > 4000)
+			details = details.right(4000);
+		failActiveDownload(
+			details.isEmpty()
+				? tr("SeedVR2 environment setup failed with exit code %1.")
+					.arg(exitCode)
+				: tr("SeedVR2 environment setup failed:\n%1").arg(details)
+		);
+		return;
+	}
+	if(!seedVr2RuntimeReady())
+	{
+		failActiveDownload(
+			tr("SeedVR2 environment setup finished, but the runtime is incomplete.")
+		);
+		return;
+	}
+	finishSchemeInstall();
 }
 
 void HighResSchemeManager::failActiveDownload(const QString & error)
@@ -863,6 +1381,9 @@ void HighResSchemeManager::abortActiveDownload()
 	activeCompletedBytes = 0;
 	activeCurrentBytes = 0;
 	activeTotalBytes = 0;
+	installingRuntime = false;
+	runtimeStatusMessage.clear();
+	runtimeStdoutBuffer.clear();
 }
 
 void HighResSchemeManager::cancel(const QString & schemeId)
@@ -888,6 +1409,19 @@ bool HighResSchemeManager::remove(const QString & schemeId, QString & error)
 	}
 	for(const SchemeFile & file : scheme->files)
 		QFile::remove(QDir(modelsDirectory).filePath(file.fileName));
+	if(scheme->algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B)
+	{
+		QDir runtimeDirectory(
+			QDir(modelsDirectory).filePath(QStringLiteral("seedvr2-runtime"))
+		);
+		if(runtimeDirectory.exists()
+			&& !runtimeDirectory.removeRecursively())
+		{
+			error = tr("Failed to remove the SeedVR2 runtime: %1")
+				.arg(runtimeDirectory.absolutePath());
+			return false;
+		}
+	}
 	errors.remove(schemeId);
 	emit schemesChanged();
 	return true;

@@ -92,7 +92,7 @@ HighResSchemeDialog::HighResSchemeDialog(
 	storageLayout->addWidget(openDirectoryButton);
 
 	auto * summaryLabel = new QLabel(
-		tr("Real-ESRGAN x4plus is built in. Additional models are SHA-256 verified before installation."),
+		tr("Real-ESRGAN x4plus is built in. Additional schemes are SHA-256 verified; SeedVR2 also installs its local Python CUDA runtime."),
 		this
 	);
 	summaryLabel->setWordWrap(true);
@@ -228,9 +228,17 @@ void HighResSchemeDialog::refresh()
 		if(status.state == HighResSchemeManager::EState::DOWNLOADING)
 		{
 			auto * progress = new QProgressBar(table);
-			progress->setRange(0, 100);
-			progress->setValue(std::clamp(status.progress, 0, 100));
-			progress->setFormat(tr("Downloading %p%"));
+			if(status.progress < 0)
+			{
+				progress->setRange(0, 0);
+				progress->setFormat(status.message);
+			}
+			else
+			{
+				progress->setRange(0, 100);
+				progress->setValue(std::clamp(status.progress, 0, 100));
+				progress->setFormat(tr("Downloading %p%"));
+			}
 			progress->setTextVisible(true);
 			progress->setMinimumWidth(170);
 			table->setCellWidget(row, 1, progress);

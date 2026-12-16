@@ -101,6 +101,7 @@ add_library(highres_realesrgan_runtime STATIC
 	src/PathUtils.cpp
 	src/RealEsrganBackend.cpp
 	src/RealEsrganProcess.cpp
+	src/SeedVr2Backend.cpp
 	src/StbImage.cpp
 	src/TerrainTileUpscaler.cpp
 	src/TerrainTileUpscaler.h
@@ -247,6 +248,11 @@ function(add_highres_realesrgan_app target source)
 		COMMAND "${CMAKE_COMMAND}" -E copy_if_different
 			"${CPRSMALL_MASK_ATLAS}"
 			"$<TARGET_FILE_DIR:${target}>/special-data/cprsmall-mask-atlas.png"
+		COMMAND "${CMAKE_COMMAND}" -E make_directory
+			"$<TARGET_FILE_DIR:${target}>/seedvr2"
+		COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+			"${CMAKE_CURRENT_SOURCE_DIR}/src/seedvr2/vcmi_seedvr2_worker.py"
+			"$<TARGET_FILE_DIR:${target}>/seedvr2/vcmi_seedvr2_worker.py"
 	)
 endfunction()
 

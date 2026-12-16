@@ -8272,7 +8272,7 @@
                             "name": "对象"
                         },
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "seedvr2-3b",
                             "dirs": [
                             ],
                             "files": [
@@ -8394,7 +8394,7 @@
                             "name": "物品"
                         },
                         {
-                            "algorithm": "terrain-seam-hd",
+                            "algorithm": "seedvr2-3b",
                             "dirs": [
                             ],
                             "files": [
@@ -8546,7 +8546,7 @@
                 {
                     "dirs": [
                         {
-                            "algorithm": "seedvr2-3b",
+                            "algorithm": "realesrgan",
                             "dirs": [
                             ],
                             "files": [
@@ -10211,7 +10211,7 @@
                             "name": "面板"
                         },
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "seedvr2-3b",
                             "dirs": [
                             ],
                             "files": [
@@ -10441,7 +10441,7 @@
                 {
                     "dirs": [
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "seedvr2-3b",
                             "dirs": [
                             ],
                             "files": [
@@ -10570,7 +10570,7 @@
                             "name": "船只"
                         },
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "seedvr2-3b",
                             "dirs": [
                             ],
                             "files": [
@@ -11916,7 +11916,7 @@
                 {
                     "dirs": [
                         {
-                            "algorithm": "gfpgan",
+                            "algorithm": "seedvr2-3b",
                             "dirs": [
                             ],
                             "files": [
@@ -12829,7 +12829,7 @@
                             "name": "地图动画"
                         },
                         {
-                            "algorithm": "gfpgan",
+                            "algorithm": "seedvr2-3b",
                             "dirs": [
                             ],
                             "files": [
@@ -15639,7 +15639,7 @@
                             "name": "效果"
                         },
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "seedvr2-3b",
                             "dirs": [
                             ],
                             "files": [
@@ -15767,7 +15767,7 @@
                             "name": "地图背景"
                         },
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "seedvr2-3b",
                             "dirs": [
                             ],
                             "files": [
@@ -23897,7 +23897,7 @@
                 {
                     "dirs": [
                         {
-                            "algorithm": "gfpgan",
+                            "algorithm": "seedvr2-3b",
                             "dirs": [
                             ],
                             "files": [
@@ -24114,7 +24114,7 @@
                             "name": "动画"
                         },
                         {
-                            "algorithm": "gfpgan",
+                            "algorithm": "seedvr2-3b",
                             "dirs": [
                             ],
                             "files": [
@@ -25143,7 +25143,7 @@
                             "name": "地图背景"
                         },
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "seedvr2-3b",
                             "dirs": [
                             ],
                             "files": [
@@ -38319,7 +38319,7 @@
                 {
                     "dirs": [
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "seedvr2-3b",
                             "dirs": [
                             ],
                             "files": [

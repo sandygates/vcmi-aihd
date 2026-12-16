@@ -195,9 +195,7 @@ HighResMvp::CategoryAlgorithm categoryAlgorithm(
 )
 {
 	if(algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B)
-		throw std::invalid_argument(
-			"SeedVR2-3B requires the Python worker backend."
-		);
+		return HighResMvp::CategoryAlgorithm::SEEDVR2_3B;
 	if(algorithm == HighResModGenerator::EAlgorithm::GFPGAN)
 		return HighResMvp::CategoryAlgorithm::GFPGAN;
 	if(algorithm == HighResModGenerator::EAlgorithm::TERRAIN_SEAM_HD)
@@ -681,9 +679,14 @@ bool WorkerProcessController::start(
 					const bool terrainSeam =
 						algorithm
 						== HighResModGenerator::EAlgorithm::TERRAIN_SEAM_HD;
+					const bool seedVr2 =
+						algorithm
+						== HighResModGenerator::EAlgorithm::SEEDVR2_3B;
 					job.generation.pipeline.upscale = terrainSeam
 						? HighResMvp::UpscaleMethod::NONE
-						: HighResMvp::UpscaleMethod::REALESRGAN;
+						: seedVr2
+							? HighResMvp::UpscaleMethod::SEEDVR2
+							: HighResMvp::UpscaleMethod::REALESRGAN;
 					job.generation.pipeline.reconstruct =
 						HighResMvp::ReconstructMethod::NONE;
 					job.generation.realesrgan.model =
@@ -693,8 +696,10 @@ bool WorkerProcessController::start(
 					job.execution.continueOnError = true;
 					job.execution.cacheMode = HighResMvp::CacheMode::REUSE;
 					job.requiredCapabilities.emplace_back("png");
-					if(!terrainSeam)
+					if(!terrainSeam && !seedVr2)
 						job.requiredCapabilities.emplace_back("realesrgan");
+					if(seedVr2)
+						job.requiredCapabilities.emplace_back("seedvr2");
 					if(algorithm == HighResModGenerator::EAlgorithm::GFPGAN)
 					{
 						const QString realEsrganModelDirectory =

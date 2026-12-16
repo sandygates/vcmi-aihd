@@ -20,6 +20,7 @@
 #include "PathUtils.h"
 #include "RealEsrganBackend.h"
 #include "RealEsrganProcess.h"
+#include "SeedVr2Backend.h"
 #include "SpecializedMapping.h"
 #include "TerrainTileUpscaler.h"
 #include "ZipWriter.h"
@@ -1459,20 +1460,6 @@ bool warnUnsupported(
 
 bool usesRealEsrgan(const HighResMvp::Manifest & manifest)
 {
-	if(std::any_of(
-		manifest.mappings.begin(),
-		manifest.mappings.end(),
-		[](const HighResMvp::ManifestMapping & mapping)
-		{
-			return mapping.enabled
-				&& HighResMvp::isSpecializedMappingAlgorithm(
-					mapping.processing.algorithm
-				);
-		}
-	))
-	{
-		return true;
-	}
 	for(const HighResMvp::ManifestCategory & category : manifest.categories)
 	{
 		const bool realEsrganUpscale =
@@ -1485,7 +1472,36 @@ bool usesRealEsrgan(const HighResMvp::Manifest & manifest)
 		if(realEsrganUpscale)
 			return true;
 	}
+	if(manifest.generation.pipeline.upscale == UpscaleMethod::REALESRGAN
+		&& std::any_of(
+			manifest.mappings.begin(),
+			manifest.mappings.end(),
+			[](const HighResMvp::ManifestMapping & mapping)
+			{
+				return mapping.enabled
+					&& HighResMvp::isSpecializedMappingAlgorithm(
+						mapping.processing.algorithm
+					);
+			}
+		))
+	{
+		return true;
+	}
 	return false;
+}
+
+bool usesSeedVr2(const HighResMvp::Manifest & manifest)
+{
+	if(manifest.generation.pipeline.upscale == UpscaleMethod::SEEDVR2)
+		return true;
+	return std::any_of(
+		manifest.categories.begin(),
+		manifest.categories.end(),
+		[](const HighResMvp::ManifestCategory & category)
+		{
+			return category.algorithm == CategoryAlgorithm::SEEDVR2_3B;
+		}
+	);
 }
 
 bool usesFaceRestoration(const HighResMvp::Manifest & manifest)
@@ -1513,7 +1529,9 @@ PipelinePlan makePipelinePlan(
 		|| categoryAlgorithm == CategoryAlgorithm::GFPGAN
 		|| terrainSeam)
 		upscale = UpscaleMethod::REALESRGAN;
-	const bool upscaleStage = upscale == UpscaleMethod::REALESRGAN;
+	else if(categoryAlgorithm == CategoryAlgorithm::SEEDVR2_3B)
+		upscale = UpscaleMethod::SEEDVR2;
+	const bool upscaleStage = upscale != UpscaleMethod::NONE;
 	const bool faceRestoration =
 		categoryAlgorithm == CategoryAlgorithm::GFPGAN
 		|| (manifest.generation.faceRestoration.enabled
@@ -1523,9 +1541,11 @@ PipelinePlan makePipelinePlan(
 		.name = "realesrgan-manifest",
 		.decode = "decode.input",
 		.prepare = "prepare.identity",
-		.upscale = upscaleStage
-			? "upscale.realesrgan"
-			: "upscale.identity",
+		.upscale = upscale == UpscaleMethod::SEEDVR2
+			? "upscale.seedvr2"
+			: upscale == UpscaleMethod::REALESRGAN
+				? "upscale.realesrgan"
+				: "upscale.identity",
 		.reconstruct = faceRestoration
 			? "reconstruct.gfpgan"
 			: "reconstruct.identity",
@@ -1547,6 +1567,7 @@ void validateRuntimeSupport(
 		CategoryAlgorithm::INHERIT,
 		CategoryAlgorithm::REALESRGAN,
 		CategoryAlgorithm::GFPGAN,
+		CategoryAlgorithm::SEEDVR2_3B,
 		CategoryAlgorithm::TERRAIN_SEAM_HD,
 		CategoryAlgorithm::SKIP,
 	};
@@ -1641,6 +1662,7 @@ GenerationRunSummary runGenerationJob(
 		: std::make_shared<ImageMemoryCache>();
 
 	const bool needsRealEsrgan = usesRealEsrgan(manifest);
+	const bool needsSeedVr2 = usesSeedVr2(manifest);
 	const bool needsFaceRestoration = usesFaceRestoration(manifest);
 #if !defined(HIGHRES_REALESRGAN_HAS_GFPGAN)
 	if(needsFaceRestoration)
@@ -1676,9 +1698,32 @@ GenerationRunSummary runGenerationJob(
 		}
 	}
 
+	std::filesystem::path seedVr2ModelDirectory;
+	std::wstring seedVr2Model;
+	if(needsSeedVr2)
+	{
+		seedVr2ModelDirectory = overrides.modelDirectory;
+		if(seedVr2ModelDirectory.empty()
+			&& !manifest.generation.realesrgan.modelDirectory.empty())
+		{
+			seedVr2ModelDirectory = resolveManifestPath(
+				manifest,
+				manifest.generation.realesrgan.modelDirectory
+			);
+		}
+		if(seedVr2ModelDirectory.empty())
+			seedVr2ModelDirectory =
+				executableDirectory() / L"seedvr2" / L"models";
+		seedVr2Model = overrides.model.value_or(
+			L"seedvr2_3b_int8"
+		);
+	}
+
 	auto currentConfig = std::make_shared<MvpConfig>();
-	currentConfig->modelDirectory = modelDirectory;
-	currentConfig->model = model;
+	currentConfig->modelDirectory = modelDirectory.empty()
+		? seedVr2ModelDirectory
+		: modelDirectory;
+	currentConfig->model = model.empty() ? seedVr2Model : model;
 	currentConfig->gpu = overrides.gpu.value_or(
 		manifest.generation.realesrgan.gpuDevice
 	);
@@ -1702,6 +1747,27 @@ GenerationRunSummary runGenerationJob(
 			{},
 			"Real-ESRGAN backend: "
 				+ currentConfig->realEsrganBackend->name(),
+		});
+	}
+	if(needsSeedVr2)
+	{
+		std::string backendError;
+		currentConfig->seedVr2Backend = makeSeedVr2Backend(
+			SeedVr2BackendConfiguration{
+				seedVr2ModelDirectory,
+				seedVr2Model,
+				currentConfig->gpu,
+			},
+			backendError
+		);
+		if(currentConfig->seedVr2Backend == nullptr)
+			throw std::invalid_argument(backendError);
+		events.report(GenerationEvent{
+			GenerationEventKind::LOG,
+			{},
+			{},
+			"SeedVR2 backend: "
+				+ currentConfig->seedVr2Backend->name(),
 		});
 	}
 #if defined(HIGHRES_REALESRGAN_HAS_GFPGAN)
@@ -1808,6 +1874,17 @@ GenerationRunSummary runGenerationJob(
 			return std::make_shared<RealEsrganStage>(*currentConfig);
 		}
 	);
+	if(needsSeedVr2)
+	{
+		registry.registerTransform(
+			PipelineSlot::Upscale,
+			"upscale.seedvr2",
+			[currentConfig]()
+			{
+				return std::make_shared<SeedVr2Stage>(*currentConfig);
+			}
+		);
+	}
 	registry.registerTransform(
 		PipelineSlot::Upscale,
 		"upscale.identity",
@@ -2063,7 +2140,9 @@ GenerationRunSummary runGenerationJob(
 		const std::string & originEntry,
 		const std::string & resourceType,
 		const PipelinePlan & plan,
-		bool terrainTile
+		bool terrainTile,
+		std::shared_ptr<const HighResMvp::TerrainTileFamily> terrainFamily,
+		uint32_t terrainFrameIndex
 	)
 	{
 		const auto assetStarted = std::chrono::steady_clock::now();
@@ -2080,6 +2159,8 @@ GenerationRunSummary runGenerationJob(
 			currentConfig->scale = scale;
 			currentConfig->quantizationBits = bits;
 			currentConfig->terrainTile = terrainTile;
+			currentConfig->terrainFamily = std::move(terrainFamily);
+			currentConfig->terrainFrameIndex = terrainFrameIndex;
 			built = registry.build(plan);
 		}
 		if(!built)
@@ -2711,14 +2792,16 @@ GenerationRunSummary runGenerationJob(
 			std::string & error
 		)
 		{
-			if(currentConfig->realEsrganBackend == nullptr)
+			if(currentConfig->seedVr2Backend == nullptr
+				&& currentConfig->realEsrganBackend == nullptr)
 			{
-				error = "Specialized mapping requires Real-ESRGAN.";
+				error = "Specialized mapping requires an upscaling backend.";
 				return false;
 			}
 			const std::string hash = hashImage(source);
-			const std::string cacheKey =
-				"realesrgan:" + wideToUtf8(currentConfig->model) + ":" + hash;
+			const std::string cacheKey = currentConfig->seedVr2Backend != nullptr
+				? "seedvr2:" + wideToUtf8(currentConfig->model) + ":4:" + hash
+				: "realesrgan:" + wideToUtf8(currentConfig->model) + ":" + hash;
 			if(currentConfig->cache)
 			{
 				const auto cached = currentConfig->cache->get(cacheKey);
@@ -2728,26 +2811,46 @@ GenerationRunSummary runGenerationJob(
 					return true;
 				}
 			}
-			const RealEsrganBackendStatus status =
-				currentConfig->realEsrganBackend->upscale(
-					source,
-					output,
-					error,
-					context.cancellation
-				);
-			if(status == RealEsrganBackendStatus::CANCELLED)
+			bool cancelled = false;
+			bool completed = false;
+			if(currentConfig->seedVr2Backend != nullptr)
+			{
+				const SeedVr2BackendStatus status =
+					currentConfig->seedVr2Backend->upscale(
+						source,
+						output,
+						4,
+						error,
+						context.cancellation
+					);
+				cancelled = status == SeedVr2BackendStatus::CANCELLED;
+				completed = status == SeedVr2BackendStatus::COMPLETED;
+			}
+			else
+			{
+				const RealEsrganBackendStatus status =
+					currentConfig->realEsrganBackend->upscale(
+						source,
+						output,
+						error,
+						context.cancellation
+					);
+				cancelled = status == RealEsrganBackendStatus::CANCELLED;
+				completed = status == RealEsrganBackendStatus::COMPLETED;
+			}
+			if(cancelled)
 			{
 				error = "Specialized mapping was cancelled.";
 				return false;
 			}
-			if(status == RealEsrganBackendStatus::FAILED)
+			if(!completed)
 				return false;
 			if(output.width != source.width * 4
 				|| output.height != source.height * 4
 				|| output.pixels.size()
 					!= static_cast<size_t>(output.width) * output.height * 4)
 			{
-				error = "Real-ESRGAN returned invalid X4 dimensions.";
+				error = "The selected upscaler returned invalid X4 dimensions.";
 				return false;
 			}
 			if(currentConfig->cache)
@@ -3034,7 +3137,9 @@ GenerationRunSummary runGenerationJob(
 							? "image"
 							: mapping.target.kind,
 						mappingPlan,
-						mappingTerrainTile
+						mappingTerrainTile,
+						nullptr,
+						0
 					);
 					outputChanged = mapped;
 				}
@@ -3304,7 +3409,9 @@ GenerationRunSummary runGenerationJob(
 								originEntry,
 								"image",
 								plan,
-								terrainTile
+								terrainTile,
+								nullptr,
+								0
 							);
 						},
 						[
@@ -3362,6 +3469,7 @@ GenerationRunSummary runGenerationJob(
 				const bool terrainTile =
 					category.algorithm == CategoryAlgorithm::TERRAIN_SEAM_HD;
 				TerrainTileFamily terrainFamily;
+				std::shared_ptr<const TerrainTileFamily> terrainFamilyPtr;
 				if(terrainTile
 					&& animation.groups.size() == 1
 					&& animation.groups.begin()->first == 0)
@@ -3378,6 +3486,13 @@ GenerationRunSummary runGenerationJob(
 						});
 					}
 					terrainFamily = analyzeTerrainTileFamily(views);
+					if(terrainFamily.valid)
+					{
+						terrainFamilyPtr =
+							std::make_shared<const TerrainTileFamily>(
+								terrainFamily
+							);
+					}
 				}
 				for(const int scale : scales)
 				{
@@ -3496,7 +3611,10 @@ GenerationRunSummary runGenerationJob(
 										originPath,
 										originEntry,
 										plan = categoryPlan,
-										terrainTile
+										terrainTile,
+										terrainFamilyPtr,
+										terrainFrameIndex =
+											static_cast<uint32_t>(frameIndex)
 									]()
 									{
 										return runAsset(
@@ -3512,7 +3630,9 @@ GenerationRunSummary runGenerationJob(
 											originEntry,
 											"animation_frame",
 											plan,
-											terrainTile
+											terrainTile,
+											terrainFamilyPtr,
+											terrainFrameIndex
 										);
 									},
 									[

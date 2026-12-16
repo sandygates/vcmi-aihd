@@ -88,7 +88,11 @@ bool isGeneratedModName(const QString & modId, const QString & directory)
 	{
 		return name.compare(QStringLiteral("ai-hd"), Qt::CaseInsensitive) == 0
 			|| name.compare(QStringLiteral("hd-edition"), Qt::CaseInsensitive) == 0
-			|| name.endsWith(QStringLiteral("-aihd"), Qt::CaseInsensitive);
+			|| name.endsWith(QStringLiteral("-aihd"), Qt::CaseInsensitive)
+			|| name.startsWith(QStringLiteral("AIHD-"), Qt::CaseInsensitive)
+			|| name.contains(QStringLiteral("-AIHD-"), Qt::CaseInsensitive)
+			|| name.startsWith(QStringLiteral("aihd+"), Qt::CaseInsensitive)
+			|| name.contains(QStringLiteral("-aihd+"), Qt::CaseInsensitive);
 	};
 	return isGenerated(modId) || isGenerated(directory);
 }
@@ -166,7 +170,7 @@ void HighResModDialog::initializeSourceModCombo()
 	);
 	sourceModCombo->setItemData(
 		0,
-		tr("Use the built-in game data and write to ai-hd."),
+		tr("Use the built-in game data as the source."),
 		Qt::ToolTipRole
 	);
 
@@ -221,7 +225,7 @@ void HighResModDialog::initializeSourceModCombo()
 		sourceModCombo->setItemData(index, mod.directory, SourceDirectoryRole);
 		sourceModCombo->setItemData(
 			index,
-			tr("Generate from %1 into %2.").arg(mod.name, mod.directory + QStringLiteral("-aihd")),
+			tr("Generate from %1 as the source.").arg(mod.name),
 			Qt::ToolTipRole
 		);
 	}
@@ -313,10 +317,13 @@ void HighResModDialog::refreshSourceConfigCombo(
 		tr("Save the resource tree to %1").arg(resourceTreePath())
 	);
 	logGlobal->debug(
-		"Source configs: source=%s selected=%s count=%d",
+		"Source configs: source=%s selected=%s count=%d output=%s",
 		sourceId.toStdString(),
 		activeConfigName.toStdString(),
-		static_cast<int>(configs.size())
+		static_cast<int>(configs.size()),
+		generatedModIdForSelection(
+			HighResModGenerator::EAlgorithm::REALESRGAN
+		).toStdString()
 	);
 }
 
@@ -376,11 +383,14 @@ void HighResModDialog::sourceConfigChanged(int index)
 		activeConfigName
 	);
 	logGlobal->info(
-		"Activating source config: source=%s config=%s",
+		"Activating source config: source=%s config=%s output=%s",
 		selectedSourceModId().isEmpty()
 			? "data"
 			: selectedSourceModId().toStdString(),
-		activeConfigName.toStdString()
+		activeConfigName.toStdString(),
+		generatedModIdForSelection(
+			HighResModGenerator::EAlgorithm::REALESRGAN
+		).toStdString()
 	);
 	loadMappingsForSource();
 	clearResourceSourceState(true);
@@ -914,7 +924,12 @@ QString HighResModDialog::generatedModPathForSelection(
 ) const
 {
 	if(isDataSourceSelected())
-		return HighResModGenerator::generatedModPath(algorithm);
+	{
+		const QString overridePath =
+			qEnvironmentVariable("VCMI_HD_MOD_OUTPUT_DIR").trimmed();
+		if(!overridePath.isEmpty())
+			return QDir::cleanPath(QDir(overridePath).absolutePath());
+	}
 
 	return pathToQString(
 		VCMIDirs::get().userDataPath()
@@ -928,17 +943,18 @@ QString HighResModDialog::generatedModIdForSelection(
 	HighResModGenerator::EAlgorithm algorithm
 ) const
 {
+	const QString configName = selectedConfigName();
 	if(isDataSourceSelected())
-		return HighResModGenerator::modId(algorithm);
+		return QStringLiteral("AIHD-") + configName;
 
 	QString directory = selectedSourceDirectoryName();
 	if(directory.isEmpty())
 		directory = selectedSourceModId();
+	const QString base =
+		directory + QStringLiteral("-AIHD-") + configName;
 	if(algorithm == HighResModGenerator::EAlgorithm::REALESRGAN)
-		return directory + QStringLiteral("-aihd");
-	return directory
-		+ QStringLiteral("-aihd-")
-		+ algorithmTreeKey(algorithm);
+		return base;
+	return base + QLatin1Char('-') + algorithmTreeKey(algorithm);
 }
 
 

@@ -479,6 +479,11 @@ void HighResModDialog::buildFallbackResourceTree()
 			{
 				ResourceTreeFolder created;
 				created.name = categoryName;
+				if(HighResModGenerator::semanticCategoryForResource(resource)
+					== HighResModGenerator::EResourceCategory::TERRAIN_TILES)
+				{
+					created.algorithm = HighResModGenerator::EAlgorithm::TERRAIN_SEAM_HD;
+				}
 				folder->children.push_back(std::move(created));
 				category = std::prev(folder->children.end());
 			}
@@ -728,8 +733,29 @@ void HighResModDialog::refreshUnmappedResources()
 			}
 		);
 	};
+	std::function<void(ResourceTreeFolder &)> assignTerrainDefaults =
+		[&assignTerrainDefaults](ResourceTreeFolder & node)
+	{
+		const bool allTerrainTiles = !node.files.empty()
+			&& std::all_of(
+				node.files.begin(),
+				node.files.end(),
+				[](const ResourcePath & resource)
+				{
+					return HighResModGenerator::semanticCategoryForResource(resource)
+						== HighResModGenerator::EResourceCategory::TERRAIN_TILES;
+				}
+			);
+		if(allTerrainTiles)
+			node.algorithm = HighResModGenerator::EAlgorithm::TERRAIN_SEAM_HD;
+		for(ResourceTreeFolder & child : node.children)
+			assignTerrainDefaults(child);
+	};
 	for(ResourceTreeFolder & folder : physical.folders)
+	{
+		assignTerrainDefaults(folder);
 		sortFolder(folder);
+	}
 	std::sort(
 		physical.files.begin(),
 		physical.files.end(),

@@ -58,14 +58,10 @@ HighResModGenerator::EResourceCategory categoryForResourceImpl(const ResourcePat
 		return EResourceCategory::SPELLS;
 
 	// Terrain tiles are a fixed asset set. Do not infer additions from name suffixes.
-	static const QSet<QString> terrainTileNames = []
-	{
-		QSet<QString> result;
-		for(const std::string_view name : HighResTerrainTiles::resourceStems)
-			result.insert(QString::fromLatin1(name.data(), static_cast<int>(name.size())));
-		return result;
-	}();
-	if(terrainTileNames.contains(upperStem))
+	const QByteArray upperStemAscii = upperStem.toLatin1();
+	if(HighResTerrainTiles::isTerrainTileStem(
+		   std::string_view(upperStemAscii.constData(), upperStemAscii.size())
+	   ))
 		return EResourceCategory::TERRAIN_TILES;
 
 	// These hard-coded families are either referenced by prefix or shared by unrelated config entities.

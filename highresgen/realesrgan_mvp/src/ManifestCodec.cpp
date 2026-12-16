@@ -57,6 +57,8 @@ std::string categoryAlgorithmName(HighResMvp::CategoryAlgorithm value)
 		return "realesrgan";
 	case HighResMvp::CategoryAlgorithm::GFPGAN:
 		return "gfpgan";
+	case HighResMvp::CategoryAlgorithm::SEEDVR2_3B:
+		return "seedvr2-3b";
 	case HighResMvp::CategoryAlgorithm::TERRAIN_SEAM_HD:
 		return "terrain-seam-hd";
 	case HighResMvp::CategoryAlgorithm::SKIP:
@@ -71,6 +73,8 @@ std::string upscaleName(HighResMvp::UpscaleMethod value)
 	{
 	case HighResMvp::UpscaleMethod::REALESRGAN:
 		return "realesrgan";
+	case HighResMvp::UpscaleMethod::SEEDVR2:
+		return "seedvr2";
 	case HighResMvp::UpscaleMethod::NONE:
 		return "none";
 	}

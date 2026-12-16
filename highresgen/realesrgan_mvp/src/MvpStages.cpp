@@ -13,6 +13,7 @@
 #include "ImageMemoryCache.h"
 #include "RealEsrganBackend.h"
 #include "RealEsrganProcess.h"
+#include "SeedVr2Backend.h"
 #include "TerrainTileUpscaler.h"
 
 #if defined(HIGHRES_REALESRGAN_HAS_GFPGAN)
@@ -319,7 +320,7 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 				outputScale
 			);
 			const std::string cacheKey = config.terrainTile
-				? "terrain-xbrz-v3:"
+				? "terrain-xbrz-v4:"
 					+ std::to_string(outputScale) + ":" + hash
 				: "realesrgan:" + wideToUtf8(config.model) + ":" + hash;
 
@@ -376,7 +377,9 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 						static_cast<uint32_t>(outputScale),
 						outputImage,
 						error,
-						context.cancellation
+						context.cancellation,
+						config.terrainFamily.get(),
+						config.terrainFrameIndex
 					)
 					: config.realEsrganBackend->upscale(
 						sourceImage,
@@ -441,6 +444,179 @@ void RealEsrganStage::closeInput()
 {}
 
 void RealEsrganStage::cancel()
+{
+	cancelled.store(true, std::memory_order_release);
+}
+
+SeedVr2Stage::SeedVr2Stage(MvpConfig config)
+	: config(std::move(config))
+{}
+
+std::string SeedVr2Stage::name() const
+{
+	return "Upscale";
+}
+
+std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> SeedVr2Stage::submit(
+	HighResPipeline::AssetPayload payload,
+	HighResPipeline::StageContext & context
+)
+{
+	return std::async(
+		std::launch::deferred,
+		[this, payload = std::move(payload), &context]() mutable
+			-> HighResPipeline::Result<HighResPipeline::AssetPayload>
+		{
+			if(isCancelled(context, cancelled))
+				return HighResPipeline::cancelledError(name(), payload.id);
+			if(payload.frames.size() != 1)
+			{
+				return HighResPipeline::StageError{
+					HighResPipeline::ErrorKind::UNSUPPORTED,
+					name(),
+					payload.id,
+					"SeedVR2 supports exactly one image per input.",
+				};
+			}
+			if(payload.frames.front().image == nullptr)
+			{
+				return HighResPipeline::StageError{
+					HighResPipeline::ErrorKind::FATAL,
+					name(),
+					payload.id,
+					"Decoded image data is missing.",
+				};
+			}
+			const auto hashIt = payload.attributes.find("contentHash");
+			if(hashIt == payload.attributes.end())
+			{
+				return HighResPipeline::StageError{
+					HighResPipeline::ErrorKind::FATAL,
+					name(),
+					payload.id,
+					"Image content hash is missing.",
+				};
+			}
+
+			const std::string & hash = hashIt->second;
+			const int outputScale = 4;
+			const HighResPipeline::Extent expected = HighResPipeline::scaledExtent(
+				payload.frames.front().sourceExtent,
+				outputScale
+			);
+			const std::string cacheKey = "seedvr2:"
+				+ wideToUtf8(config.model) + ":"
+				+ std::to_string(outputScale) + ":" + hash;
+
+			DecodedImage outputImage;
+			std::string error;
+			if(config.cache)
+			{
+				const auto cached = config.cache->get(cacheKey);
+				if(cached)
+					outputImage = *cached;
+			}
+
+			if(outputImage.width != expected.width
+				|| outputImage.height != expected.height)
+			{
+				outputImage = {};
+				if(config.seedVr2Backend == nullptr)
+				{
+					return HighResPipeline::StageError{
+						HighResPipeline::ErrorKind::FATAL,
+						name(),
+						payload.id,
+						"SeedVR2 backend is not configured.",
+					};
+				}
+				const HighResPipeline::ImageBuffer & source =
+					*payload.frames.front().image;
+				const auto * sourceBytes =
+					static_cast<const unsigned char *>(source.pixels.get());
+				if(sourceBytes == nullptr
+					|| source.format != HighResPipeline::PixelFormat::RGBA8)
+				{
+					return HighResPipeline::StageError{
+						HighResPipeline::ErrorKind::FATAL,
+						name(),
+						payload.id,
+						"SeedVR2 requires an RGBA8 image.",
+					};
+				}
+				DecodedImage sourceImage;
+				sourceImage.width = source.extent.width;
+				sourceImage.height = source.extent.height;
+				sourceImage.quantizationBits =
+					config.quantizationBits > 0 ? config.quantizationBits : 8;
+				sourceImage.pixels.assign(
+					sourceBytes,
+					sourceBytes + static_cast<size_t>(source.extent.width)
+						* source.extent.height * 4
+				);
+
+				const SeedVr2BackendStatus backendStatus =
+					config.seedVr2Backend->upscale(
+						sourceImage,
+						outputImage,
+						outputScale,
+						error,
+						context.cancellation
+					);
+				if(backendStatus == SeedVr2BackendStatus::CANCELLED)
+					return HighResPipeline::cancelledError(name(), payload.id);
+				if(backendStatus == SeedVr2BackendStatus::FAILED)
+				{
+					return HighResPipeline::StageError{
+						HighResPipeline::ErrorKind::FATAL,
+						name(),
+						payload.id,
+						std::move(error),
+					};
+				}
+				if(isCancelled(context, cancelled))
+					return HighResPipeline::cancelledError(name(), payload.id);
+				if(config.cache)
+					config.cache->put(cacheKey, outputImage);
+			}
+
+			if(outputImage.width != expected.width
+				|| outputImage.height != expected.height)
+			{
+				return HighResPipeline::StageError{
+					HighResPipeline::ErrorKind::FATAL,
+					name(),
+					payload.id,
+					"SeedVR2 returned an unexpected output extent.",
+				};
+			}
+
+			payload.frames.front().image = makeImageBuffer(
+				std::move(outputImage.pixels),
+				outputImage.width,
+				outputImage.height
+			);
+			payload.frames.front().currentExtent = expected;
+			payload.frames.front().nominalScale = outputScale;
+			payload.attributes["seedVr2Backend"] =
+				config.seedVr2Backend->name();
+			context.progress.report(HighResPipeline::ProgressEvent{
+				name(),
+				payload.id,
+				1,
+				1,
+			});
+			return HighResPipeline::Result<HighResPipeline::AssetPayload>(
+				std::move(payload)
+			);
+		}
+	);
+}
+
+void SeedVr2Stage::closeInput()
+{}
+
+void SeedVr2Stage::cancel()
 {
 	cancelled.store(true, std::memory_order_release);
 }

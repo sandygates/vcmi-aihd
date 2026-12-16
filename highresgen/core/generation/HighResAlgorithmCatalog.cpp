@@ -29,7 +29,7 @@ const std::vector<AlgorithmDefinition> & algorithmDefinitions()
 			EAlgorithm::SEEDVR2_3B,
 			"seedvr2-3b",
 			"SeedVR2-3B INT8",
-			"seedvr2_3b_int8_convrot",
+			"seedvr2_3b_int8",
 			"hd-seedvr2-3b",
 			true,
 		},

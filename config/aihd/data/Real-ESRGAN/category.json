@@ -8431,10 +8431,6 @@
                                     "type": 2
                                 },
                                 {
-                                    "name": "SPRITES/EDG",
-                                    "type": 2
-                                },
-                                {
                                     "name": "SPRITES/GRASTL",
                                     "type": 2
                                 },
@@ -10427,6 +10423,10 @@
                                 {
                                     "name": "SPRITES/AGEMUR",
                                     "reference": "config/widgets/adventureMap.json:877",
+                                    "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/EDG",
                                     "type": 2
                                 }
                             ],

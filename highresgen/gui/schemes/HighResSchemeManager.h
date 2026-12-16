@@ -115,9 +115,18 @@ private:
 	void startFileRequest();
 	void finishProcess(QProcess * process, int exitCode, bool normalExit);
 	void completeFile();
+	void finishSchemeInstall();
+	bool startSeedVr2RuntimeSetup();
+	void appendSeedVr2RuntimeOutput();
+	void finishSeedVr2RuntimeSetup(
+		int exitCode,
+		bool normalExit,
+		const QString & errorOutput
+	);
 	void failActiveDownload(const QString & error);
 	void abortActiveDownload();
 	void updateActiveProgress();
+	bool seedVr2RuntimeReady() const;
 	QString partPath(const SchemeFile & file) const;
 	QString partPathForActive() const;
 	static QString hashFile(const QString & path);
@@ -134,4 +143,7 @@ private:
 	qint64 activeCompletedBytes = 0;
 	qint64 activeCurrentBytes = 0;
 	qint64 activeTotalBytes = 0;
+	bool installingRuntime = false;
+	QString runtimeStatusMessage;
+	QString runtimeStdoutBuffer;
 };

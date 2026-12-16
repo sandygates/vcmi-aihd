@@ -65,7 +65,11 @@ bool isGeneratedDirectory(const QString & directory)
 {
 	return directory.compare(QStringLiteral("ai-hd"), Qt::CaseInsensitive) == 0
 		|| directory.compare(QStringLiteral("hd-edition"), Qt::CaseInsensitive) == 0
-		|| directory.endsWith(QStringLiteral("-aihd"), Qt::CaseInsensitive);
+		|| directory.endsWith(QStringLiteral("-aihd"), Qt::CaseInsensitive)
+		|| directory.startsWith(QStringLiteral("AIHD-"), Qt::CaseInsensitive)
+		|| directory.contains(QStringLiteral("-AIHD-"), Qt::CaseInsensitive)
+		|| directory.startsWith(QStringLiteral("aihd+"), Qt::CaseInsensitive)
+		|| directory.contains(QStringLiteral("-aihd+"), Qt::CaseInsensitive);
 }
 }
 

@@ -23,4 +23,29 @@ inline constexpr std::array<std::string_view, 34> resourceStems = {
 	"ICEDELT3", "ICEDELT4", "MUDDELT1", "MUDDELT2", "MUDDELT3", "MUDDELT4", "LAVDELT1",
 	"LAVDELT2", "LAVDELT3", "LAVDELT4", "EDG"
 };
+
+inline constexpr std::array<std::string_view, 2> numberedResourcePrefixes = {
+	"WSTLT", "HGLNT"
+};
+
+inline bool isTerrainTileStem(std::string_view stem)
+{
+	for(const std::string_view candidate : resourceStems)
+	{
+		if(stem == candidate)
+			return true;
+	}
+	for(const std::string_view prefix : numberedResourcePrefixes)
+	{
+		if(stem.size() != prefix.size() + 3 || !stem.starts_with(prefix))
+			continue;
+		for(size_t index = prefix.size(); index < stem.size(); ++index)
+		{
+			if(stem[index] < '0' || stem[index] > '9')
+				return false;
+		}
+		return true;
+	}
+	return false;
+}
 }

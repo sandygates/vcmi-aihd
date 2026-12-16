@@ -258,7 +258,8 @@ config/aihd/<mod-id>/
 `data` 是内置游戏资源对应的 mod 目录名，内置 `Real-ESRGAN` 与 `SeedVR2`
 两个配置。MAPPING.JSON 中的 mask 路径使用小写 `mask/`；旧版 `MASK/`
 路径只用于兼容读取。主页面和 DEF Pairing API 使用 `config=<config-name>`
-选择当前配置。
+选择当前配置。不同配置生成到独立的 mod 目录：内置资源使用
+`Mods/AIHD-<配置名>`，Mod 源使用 `Mods/<源目录>-AIHD-<配置名>`。
 
 ### 缩略图图集
 
