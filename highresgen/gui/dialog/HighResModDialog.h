@@ -112,6 +112,7 @@ private:
 	void beginVcmiInitialization();
 	void initializeGameFilesystemStage();
 	void initializeMappingsStage();
+	void loadMappingsForSource();
 	void initializeCatalogStage();
 	void failVcmiInitialization(const QString & error);
 	void setStartupStage(
@@ -120,6 +121,8 @@ private:
 		bool indeterminate = false
 	);
 	void sourceModChanged(int index);
+	void sourceConfigChanged(int index);
+	void refreshSourceConfigCombo(const QString & preferredConfig = {});
 	void reloadResourceCatalog();
 	bool activateSelectedSource(
 		std::vector<SourceModGroup> & groups,
@@ -129,9 +132,10 @@ private:
 		std::unique_ptr<CResourceHandler> & filesystem,
 		QString & error
 	);
-	void clearResourceSourceState();
+	void clearResourceSourceState(bool keepSourceLocations = false);
 	bool isDataSourceSelected() const;
 	QString selectedSourceModId() const;
+	QString selectedConfigName() const;
 	QString selectedSourceDirectoryName() const;
 	std::set<QString> selectedSourceSubmodDirectories() const;
 	QString generatedModPathForSelection(HighResModGenerator::EAlgorithm algorithm) const;
@@ -251,13 +255,15 @@ private:
 	struct WebSourceContext
 	{
 		QString sourceId;
+		QString configName;
 		QString sourceModId;
 		QString sourceDirectory;
 		QString sourceLabel;
 		int sourceIndex = 0;
 		std::vector<SourceModGroup> sourceModGroups;
-		std::unique_ptr<CResourceHandler> sourceFilesystem;
+		std::shared_ptr<CResourceHandler> sourceFilesystem;
 		std::unique_ptr<HighResResourceModel> resourceModel;
+		std::unique_ptr<HighResUi::HighResMappingModel> mappingModel;
 		QString previewResourceId;
 		QVector<QImage> previewFrames;
 		std::vector<HighResModGenerator::ResourceFrameReference>
@@ -267,7 +273,14 @@ private:
 		int previewGeneratedFactor = 1;
 	};
 	WebSourceContext currentWebSourceContextSnapshot() const;
-	bool switchWebSourceContext(const QString & sourceId);
+	QString webSourceContextKey(
+		const QString & sourceId,
+		const QString & configName
+	) const;
+	bool switchWebSourceContext(
+		const QString & sourceId,
+		const QString & configName
+	);
 	QJsonArray guiResourceTreeGroups(
 		QHash<QString, ResourcePath> & resources
 	) const;
@@ -304,7 +317,7 @@ private:
 	QImage generatedPreviewImage(int frameIndex);
 	void updatePreviewModeButtons(bool generatedAvailable);
 
-	std::unique_ptr<CResourceHandler> sourceFilesystem;
+	std::shared_ptr<CResourceHandler> sourceFilesystem;
 	std::unique_ptr<HighResModCatalog> modCatalog;
 	std::unique_ptr<HighResGenerationController> generationController;
 	std::unique_ptr<HighResPreviewModel> previewModel;
@@ -312,6 +325,7 @@ private:
 	std::unique_ptr<HighResUi::HighResMappingModel> mappingModel;
 	std::unique_ptr<HighResSchemeManager> schemeManager;
 	QComboBox * sourceModCombo;
+	QComboBox * sourceConfigCombo;
 	QPushButton * schemesButton;
 	QCheckBox * scale2CheckBox;
 	QCheckBox * scale3CheckBox;
@@ -377,6 +391,7 @@ private:
 	bool vcmiInitializationStarted = false;
 	int activeSourceIndex = 0;
 	QString activeSourceModId;
+	QString activeConfigName;
 	QString activeSourceDirectory;
 	QString activeSourceLabel;
 	std::vector<SourceModGroup> sourceModGroups;

@@ -497,9 +497,11 @@ The terrain-tile category is an explicit asset list; suffix matching must not
 add unrelated resources to it.
 
 The resource tree is stored in
-`config/aihd/<mod-id>/category.json`. Built-in game resources use `data` as the
-mod ID. The format is recursive: every directory can contain both `dirs` and
-`files`, with no fixed depth:
+`config/aihd/<mod-id>/<config-name>/category.json`. Built-in game resources use
+`data` as the mod ID, with `Real-ESRGAN` and `SeedVR2` configurations. The Qt
+GUI Config selector chooses the direct subdirectory under the source root. The
+format is recursive: every directory can contain both `dirs` and `files`, with
+no fixed depth:
 
 ```json
 {
@@ -576,7 +578,7 @@ its conventional lowercase name because VCMI requires it.
 Adventure-map creature animations reuse the corresponding battle animation as
 their high-resolution source. The reviewed battle-to-map frame mappings are
 stored as a regular configured mapping in
-`config/aihd/data/ADVENTURE_FRAME_MAPPINGS/MAPPING.JSON`. Each target frame is
+`config/aihd/data/Real-ESRGAN/ADVENTURE_FRAME_MAPPINGS/MAPPING.JSON`. Each target frame is
 one `mapping` entry using physical archive references such as
 `DATA/H3SPRITE.LOD|AVWPIKE.DEF:0:0`. The shared `process` block sets
 `"trim": 16` and `"fit": "ASPECT_FIT"`; mirrored entries add

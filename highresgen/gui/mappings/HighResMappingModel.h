@@ -60,7 +60,11 @@ struct HighResMappingGroup
 class HighResMappingModel
 {
 public:
-	bool load(QString & error);
+	bool load(
+		const QString & sourceId,
+		const QString & configName,
+		QString & error
+	);
 
 	const std::vector<HighResMappingGroup> & groups() const;
 	HighResMappingGroup * findGroup(const QString & id);
@@ -99,5 +103,7 @@ private:
 	void loadSelection();
 
 	std::vector<HighResMappingGroup> mappingGroups;
+	QString configuredSourceId = QStringLiteral("data");
+	QString configuredConfigName = QStringLiteral("Real-ESRGAN");
 };
 }

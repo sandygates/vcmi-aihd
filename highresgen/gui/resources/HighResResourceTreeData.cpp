@@ -32,20 +32,6 @@ struct PhysicalSource
 	QString entry;
 };
 
-QString sourceConfigDirectoryName(const QString & sourceId)
-{
-	const QString normalized = sourceId.trimmed();
-	if(
-		normalized.isEmpty()
-		|| normalized == QStringLiteral(".")
-		|| normalized == QStringLiteral("..")
-		|| normalized.contains(QLatin1Char('/'))
-		|| normalized.contains(QLatin1Char('\\'))
-	)
-		return QStringLiteral("data");
-	return normalized;
-}
-
 QString relativeSourcePath(const boost::filesystem::path & value)
 {
 	const QString absolute = QDir::fromNativeSeparators(pathToQString(value));
@@ -200,11 +186,11 @@ QStringList physicalComponents(
 
 QString HighResModDialog::resourceTreePath() const
 {
-	const QString modId = sourceConfigDirectoryName(selectedSourceModId());
-	return QDir(QCoreApplication::applicationDirPath())
-		.filePath(
-			QStringLiteral("config/aihd/%1/category.json").arg(modId)
-		);
+	return QDir(sourceConfigDirectory(
+		selectedSourceModId(),
+		selectedConfigName()
+	))
+		.filePath(QStringLiteral("category.json"));
 }
 
 
@@ -214,7 +200,14 @@ bool HighResModDialog::loadResourceTree()
 	const QString path = resourceTreePath();
 	QFile file(path);
 	QString legacyPath;
-	if(!file.exists() && isDataSourceSelected())
+	if(
+		!file.exists()
+		&& isDataSourceSelected()
+		&& selectedConfigName().compare(
+			QStringLiteral("Real-ESRGAN"),
+			Qt::CaseInsensitive
+		) == 0
+	)
 	{
 		legacyPath = QDir(QCoreApplication::applicationDirPath())
 			.filePath(QStringLiteral("config/highres-resource-tree.json"));

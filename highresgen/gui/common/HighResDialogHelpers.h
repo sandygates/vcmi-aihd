@@ -42,6 +42,21 @@ QString applicationLogPath();
 QString coreLogPath();
 /// Returns the directory used for generation CSV files.
 QString generationLogDirectory();
+/// Returns the safe directory name used for a source's configuration files.
+QString sourceConfigDirectoryName(const QString & sourceId);
+/// Returns the safe directory name used for a named configuration.
+QString sourceConfigName(const QString & configName);
+/// Returns the root directory that contains all configurations for a source.
+QString sourceConfigRootDirectory(const QString & sourceId);
+/// Returns the directory for one named configuration under config/aihd.
+QString sourceConfigDirectory(
+	const QString & sourceId,
+	const QString & configName
+);
+/// Returns the named configurations available for a source.
+QStringList sourceConfigNames(const QString & sourceId);
+/// Moves legacy source-root configuration entries into the Real-ESRGAN config.
+void migrateLegacySourceConfig(const QString & sourceId);
 
 QString algorithmTreeKey(HDAlgorithm algorithm);
 QString algorithmDisplayName(HDAlgorithm algorithm);

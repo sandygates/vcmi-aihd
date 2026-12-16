@@ -140,6 +140,14 @@ void copyMissingDirectoryContents(
 	}
 }
 
+void copyFileIfMissing(const QString & sourcePath, const QString & targetPath)
+{
+	if(!QFileInfo(sourcePath).isFile() || QFileInfo::exists(targetPath))
+		return;
+	QDir().mkpath(QFileInfo(targetPath).absolutePath());
+	QFile::copy(sourcePath, targetPath);
+}
+
 QImage centeredPreview(const QImage & source)
 {
 	QImage canvas(previewSize, previewSize, QImage::Format_RGBA8888);
@@ -1128,6 +1136,7 @@ DefPairingEditorServer::DefPairingEditorServer(QObject * parent)
 	: QObject(parent)
 {
 	activeModId = QStringLiteral("data");
+	activeConfigName = QStringLiteral("Real-ESRGAN");
 	migrateLegacyConfig();
 }
 
@@ -1162,10 +1171,20 @@ void DefPairingEditorServer::handleRequest(
 	else
 	{
 		QMutexLocker locker(&requestMutex);
+		const QUrlQuery queryItems(query);
 		const QString requestedModId =
-			QUrlQuery(query).queryItemValue(QStringLiteral("mod"));
-		if(!requestedModId.isEmpty())
-			setActiveModId(requestedModId);
+			queryItems.queryItemValue(QStringLiteral("mod"));
+		const QString requestedConfigName =
+			queryItems.queryItemValue(QStringLiteral("config"));
+		if(!requestedModId.isEmpty() || !requestedConfigName.isEmpty())
+		{
+			setActiveModId(
+				requestedModId.isEmpty() ? activeModId : requestedModId,
+				requestedConfigName.isEmpty()
+					? QStringLiteral("Real-ESRGAN")
+					: requestedConfigName
+			);
+		}
 		handleEditorRequest(editorResponse, method, path, body);
 	}
 	response.status = editorResponse.status;
@@ -2099,7 +2118,15 @@ void DefPairingEditorServer::openManualCutout(
 	}
 	const ResourcePath source = *sourceItem->resource;
 	const int frame = pairing->rightFrame;
-	const QString mappingName = activeMappingName;
+	QStringList mappingParts{
+		activeModId.isEmpty() ? QStringLiteral("data") : activeModId,
+		activeConfigName.isEmpty()
+			? QStringLiteral("Real-ESRGAN")
+			: activeConfigName,
+	};
+	if(!activeMappingName.isEmpty())
+		mappingParts.push_back(activeMappingName);
+	const QString mappingName = mappingParts.join(QLatin1Char('/'));
 	auto handler = manualCutoutHandler;
 	QMetaObject::invokeMethod(
 		this,
@@ -3213,15 +3240,28 @@ void DefPairingEditorServer::ensureResourcePicker()
 	resourcePickerReady = true;
 }
 
-void DefPairingEditorServer::setActiveModId(const QString & modId)
+void DefPairingEditorServer::setActiveModId(
+	const QString & modId,
+	const QString & configName
+)
 {
 	QString normalized = safeConfigDirectoryName(modId);
 	if(normalized.isEmpty())
 		normalized = QStringLiteral("data");
-	if(activeModId.compare(normalized, Qt::CaseInsensitive) == 0)
+	QString normalizedConfig = safeConfigDirectoryName(configName);
+	if(normalizedConfig.isEmpty())
+		normalizedConfig = QStringLiteral("Real-ESRGAN");
+	if(
+		activeModId.compare(normalized, Qt::CaseInsensitive) == 0
+		&& activeConfigName.compare(
+			normalizedConfig,
+			Qt::CaseInsensitive
+		) == 0
+	)
 		return;
 
 	activeModId = normalized;
+	activeConfigName = normalizedConfig;
 	activeMappingName.clear();
 	leftItems.clear();
 	rightItems.clear();
@@ -4042,6 +4082,7 @@ void DefPairingEditorServer::handleImageRequest(
 
 	const QString maskPath = maskPathForImageResource(
 		modId,
+		parameters.queryItemValue(QStringLiteral("config")),
 		imageResource.physicalPath,
 		imageResource.entry,
 		imageResource.group,
@@ -4151,16 +4192,76 @@ QString DefPairingEditorServer::modConfigRootPath() const
 	const QString mod = activeModId.isEmpty()
 		? QStringLiteral("data")
 		: activeModId;
-	return QDir(configRootPath()).filePath(mod);
+	QString config = safeConfigDirectoryName(activeConfigName);
+	if(config.isEmpty())
+		config = QStringLiteral("Real-ESRGAN");
+	return QDir(QDir(configRootPath()).filePath(mod)).filePath(config);
 }
 
 void DefPairingEditorServer::migrateLegacyConfig() const
 {
-	if(activeModId.compare(QStringLiteral("data"), Qt::CaseInsensitive) != 0)
-		return;
+	const QString mod = activeModId.isEmpty()
+		? QStringLiteral("data")
+		: activeModId;
+	const QString sourceRoot = QDir(configRootPath()).filePath(mod);
+	const QString realEsrganRoot =
+		QDir(sourceRoot).filePath(QStringLiteral("Real-ESRGAN"));
+	QDir().mkpath(realEsrganRoot);
 
-	const QString modRoot = modConfigRootPath();
-	QDir().mkpath(modRoot);
+	const QDir sourceDir(sourceRoot);
+	if(sourceDir.exists())
+	{
+		for(const QFileInfo & entry : sourceDir.entryInfoList(
+			QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot,
+			QDir::Name | QDir::IgnoreCase
+		))
+		{
+			const QString name = entry.fileName();
+			if(
+				entry.isDir()
+				&& name.compare(
+					QStringLiteral("Real-ESRGAN"),
+					Qt::CaseInsensitive
+				) != 0
+				&& name.compare(
+					QStringLiteral("SeedVR2"),
+					Qt::CaseInsensitive
+				) != 0
+				&& QFileInfo(
+					QDir(entry.absoluteFilePath())
+						.filePath(QStringLiteral("MAPPING.JSON"))
+				).isFile()
+			)
+			{
+				copyMissingDirectoryContents(
+					entry.absoluteFilePath(),
+					QDir(realEsrganRoot).filePath(name)
+				);
+			}
+			else if(
+				entry.isFile()
+				&& (
+					name.compare(
+						QStringLiteral("category.json"),
+						Qt::CaseInsensitive
+					) == 0
+					|| name.compare(
+						QStringLiteral("legacy-def-pairings.json"),
+						Qt::CaseInsensitive
+					) == 0
+				)
+			)
+			{
+				copyFileIfMissing(
+					entry.absoluteFilePath(),
+					QDir(realEsrganRoot).filePath(name)
+				);
+			}
+		}
+	}
+
+	if(mod.compare(QStringLiteral("data"), Qt::CaseInsensitive) != 0)
+		return;
 
 	const QDir legacyMappings(
 		QDir(QCoreApplication::applicationDirPath())
@@ -4174,7 +4275,8 @@ void DefPairingEditorServer::migrateLegacyConfig() const
 		);
 		for(const QFileInfo & directory : directories)
 		{
-			const QString target = QDir(modRoot).filePath(directory.fileName());
+			const QString target =
+				QDir(realEsrganRoot).filePath(directory.fileName());
 			copyMissingDirectoryContents(directory.absoluteFilePath(), target);
 		}
 	}
@@ -4183,27 +4285,16 @@ void DefPairingEditorServer::migrateLegacyConfig() const
 		QDir(QCoreApplication::applicationDirPath())
 			.filePath(QStringLiteral("config/highres-resource-tree.json"));
 	const QString targetCategory =
-		QDir(modRoot).filePath(QStringLiteral("category.json"));
-	if(
-		QFileInfo(legacyCategory).isFile()
-		&& !QFileInfo::exists(targetCategory)
-	)
-	{
-		QFile::copy(legacyCategory, targetCategory);
-	}
+		QDir(realEsrganRoot).filePath(QStringLiteral("category.json"));
+	copyFileIfMissing(legacyCategory, targetCategory);
 
 	const QString legacyPairings =
 		QDir(QCoreApplication::applicationDirPath())
 			.filePath(QStringLiteral("config/def-pairings.json"));
 	const QString targetPairings =
-		QDir(modRoot).filePath(QStringLiteral("legacy-def-pairings.json"));
-	if(
-		QFileInfo(legacyPairings).isFile()
-		&& !QFileInfo::exists(targetPairings)
-	)
-	{
-		QFile::copy(legacyPairings, targetPairings);
-	}
+		QDir(realEsrganRoot)
+			.filePath(QStringLiteral("legacy-def-pairings.json"));
+	copyFileIfMissing(legacyPairings, targetPairings);
 }
 
 QString DefPairingEditorServer::pairingsPath() const
@@ -4407,6 +4498,7 @@ QString DefPairingEditorServer::maskPathForItem(
 
 QString DefPairingEditorServer::maskPathForImageResource(
 	const QString & modId,
+	const QString & configName,
 	const QString & physicalPath,
 	const QString & entry,
 	int group,
@@ -4414,10 +4506,15 @@ QString DefPairingEditorServer::maskPathForImageResource(
 ) const
 {
 	const QString mod = safeConfigDirectoryName(modId);
+	QString config = safeConfigDirectoryName(configName);
+	if(config.isEmpty())
+		config = QStringLiteral("Real-ESRGAN");
 	if(mod.isEmpty() || QDir::isAbsolutePath(physicalPath))
 		return {};
 
-	const QDir modRoot(QDir(configRootPath()).filePath(mod));
+	const QDir modRoot(
+		QDir(QDir(configRootPath()).filePath(mod)).filePath(config)
+	);
 	const QString relativeMask =
 		QDir::fromNativeSeparators(physicalPath)
 		+ QLatin1Char('/')

@@ -725,14 +725,6 @@ QJsonObject HighResModDialog::guiTreeRequest(
 	int & status
 )
 {
-	if(!isDataSourceSelected())
-	{
-		status = 409;
-		return {
-			{"ok", false},
-			{"error", tr("The resource tree can only be edited for Data.")},
-		};
-	}
 	if(selectionLocked || sourceLoading || !resourceModel->treeReady)
 	{
 		status = 423;

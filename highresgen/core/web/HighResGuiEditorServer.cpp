@@ -17,6 +17,7 @@
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QSet>
+#include <QUrlQuery>
 
 namespace
 {
@@ -140,7 +141,7 @@ bool HighResGuiEditorServer::canHandleRequestDirectly(
 void HighResGuiEditorServer::handleRequest(
 	const QString &,
 	const QString & path,
-	const QString &,
+	const QString & query,
 	const QByteArray & method,
 	const QByteArray & body,
 	HighResWebResponse & response
@@ -238,6 +239,13 @@ void HighResGuiEditorServer::handleRequest(
 			}
 		}
 		payload["mod"] = params.value(QStringLiteral("mod"));
+		const QUrlQuery queryItems(query);
+		if(queryItems.hasQueryItem(QStringLiteral("config")))
+		{
+			payload["config"] = queryItems.queryItemValue(
+				QStringLiteral("config")
+			);
+		}
 		if(!matched->operation.isEmpty())
 		{
 			if(matched->action == QStringLiteral("resource-action"))

@@ -20,6 +20,7 @@
 
 #include <QCryptographicHash>
 #include <QAbstractScrollArea>
+#include <QDirIterator>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonValue>
@@ -103,6 +104,259 @@ QString applicationLogPath()
 	);
 	QDir().mkpath(QFileInfo(path).absolutePath());
 	return QDir::cleanPath(path);
+}
+
+QString sourceConfigDirectoryName(const QString & sourceId)
+{
+	const QString normalized = sourceId.trimmed();
+	const QString invalidCharacters = QStringLiteral("<>:\"/\\|?*");
+	const auto hasInvalidCharacter = [&invalidCharacters](const QChar character)
+	{
+		return character.unicode() < 32
+			|| invalidCharacters.contains(character);
+	};
+	if(
+		normalized.isEmpty()
+		|| normalized == QStringLiteral(".")
+		|| normalized == QStringLiteral("..")
+		|| normalized.endsWith(QLatin1Char('.'))
+		|| normalized.endsWith(QLatin1Char(' '))
+		|| std::any_of(
+			normalized.begin(),
+			normalized.end(),
+			hasInvalidCharacter
+		)
+	)
+	{
+		return QStringLiteral("data");
+	}
+	return normalized;
+}
+
+QString sourceConfigName(const QString & configName)
+{
+	const QString normalized = configName.trimmed();
+	const QString invalidCharacters = QStringLiteral("<>:\"/\\|?*");
+	const auto hasInvalidCharacter = [&invalidCharacters](const QChar character)
+	{
+		return character.unicode() < 32
+			|| invalidCharacters.contains(character);
+	};
+	if(
+		normalized.isEmpty()
+		|| normalized == QStringLiteral(".")
+		|| normalized == QStringLiteral("..")
+		|| normalized.endsWith(QLatin1Char('.'))
+		|| normalized.endsWith(QLatin1Char(' '))
+		|| std::any_of(
+			normalized.begin(),
+			normalized.end(),
+			hasInvalidCharacter
+		)
+	)
+	{
+		return QStringLiteral("Real-ESRGAN");
+	}
+	return normalized;
+}
+
+QString sourceConfigRootDirectory(const QString & sourceId)
+{
+	return QDir(QCoreApplication::applicationDirPath())
+		.filePath(
+			QStringLiteral("config/aihd/%1")
+				.arg(sourceConfigDirectoryName(sourceId))
+		);
+}
+
+QString sourceConfigDirectory(
+	const QString & sourceId,
+	const QString & configName
+)
+{
+	return QDir(sourceConfigRootDirectory(sourceId))
+		.filePath(sourceConfigName(configName));
+}
+
+namespace
+{
+void copyDirectoryContentsIfMissing(
+	const QString & sourcePath,
+	const QString & targetPath
+)
+{
+	const QDir source(sourcePath);
+	if(!source.exists())
+		return;
+
+	QDirIterator iterator(
+		sourcePath,
+		QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot,
+		QDirIterator::Subdirectories
+	);
+	while(iterator.hasNext())
+	{
+		const QString sourceEntry = iterator.next();
+		const QFileInfo sourceInfo(sourceEntry);
+		if(sourceInfo.isDir())
+			continue;
+
+		const QString targetEntry = QDir(targetPath).filePath(
+			source.relativeFilePath(sourceEntry)
+		);
+		if(QFileInfo::exists(targetEntry))
+			continue;
+		QDir().mkpath(QFileInfo(targetEntry).absolutePath());
+		QFile::copy(sourceEntry, targetEntry);
+	}
+}
+
+void copyFileIfMissing(const QString & sourcePath, const QString & targetPath)
+{
+	if(!QFileInfo(sourcePath).isFile() || QFileInfo::exists(targetPath))
+		return;
+	QDir().mkpath(QFileInfo(targetPath).absolutePath());
+	QFile::copy(sourcePath, targetPath);
+}
+}
+
+void migrateLegacySourceConfig(const QString & sourceId)
+{
+	const QString sourceRoot = sourceConfigRootDirectory(sourceId);
+	const QString realEsrganRoot = sourceConfigDirectory(
+		sourceId,
+		QStringLiteral("Real-ESRGAN")
+	);
+	const QDir root(sourceRoot);
+	if(root.exists())
+	{
+		for(const QFileInfo & entry : root.entryInfoList(
+			QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot,
+			QDir::Name | QDir::IgnoreCase
+		))
+		{
+			const QString name = entry.fileName();
+			if(
+				entry.isDir()
+				&& entry.fileName().compare(
+					QStringLiteral("Real-ESRGAN"),
+					Qt::CaseInsensitive
+				) != 0
+				&& entry.fileName().compare(
+					QStringLiteral("SeedVR2"),
+					Qt::CaseInsensitive
+				) != 0
+				&& QFileInfo(
+					QDir(entry.absoluteFilePath())
+						.filePath(QStringLiteral("MAPPING.JSON"))
+				).isFile()
+			)
+			{
+				copyDirectoryContentsIfMissing(
+					entry.absoluteFilePath(),
+					QDir(realEsrganRoot).filePath(name)
+				);
+			}
+			else if(
+				entry.isFile()
+				&& (
+					name.compare(
+						QStringLiteral("category.json"),
+						Qt::CaseInsensitive
+					) == 0
+					|| name.compare(
+						QStringLiteral("legacy-def-pairings.json"),
+						Qt::CaseInsensitive
+					) == 0
+				)
+			)
+			{
+				copyFileIfMissing(
+					entry.absoluteFilePath(),
+					QDir(realEsrganRoot).filePath(name)
+				);
+			}
+		}
+	}
+
+	if(sourceConfigDirectoryName(sourceId).compare(
+		   QStringLiteral("data"),
+		   Qt::CaseInsensitive
+	   ) != 0)
+	{
+		return;
+	}
+
+	const QDir applicationDir(QCoreApplication::applicationDirPath());
+	const QString legacyMappings =
+		applicationDir.filePath(QStringLiteral("config/mappings"));
+	if(QFileInfo(legacyMappings).isDir())
+	{
+		for(const QFileInfo & directory : QDir(legacyMappings).entryInfoList(
+			QDir::Dirs | QDir::NoDotAndDotDot,
+			QDir::Name | QDir::IgnoreCase
+		))
+		{
+			copyDirectoryContentsIfMissing(
+				directory.absoluteFilePath(),
+				QDir(realEsrganRoot).filePath(directory.fileName())
+			);
+		}
+	}
+	copyFileIfMissing(
+		applicationDir.filePath(
+			QStringLiteral("config/highres-resource-tree.json")
+		),
+		QDir(realEsrganRoot).filePath(QStringLiteral("category.json"))
+	);
+	copyFileIfMissing(
+		applicationDir.filePath(QStringLiteral("config/def-pairings.json")),
+		QDir(realEsrganRoot).filePath(
+			QStringLiteral("legacy-def-pairings.json")
+		)
+	);
+}
+
+QStringList sourceConfigNames(const QString & sourceId)
+{
+	migrateLegacySourceConfig(sourceId);
+	const QDir root(sourceConfigRootDirectory(sourceId));
+	QStringList names;
+	for(const QFileInfo & entry : root.entryInfoList(
+		QDir::Dirs | QDir::NoDotAndDotDot,
+		QDir::Name | QDir::IgnoreCase
+	))
+	{
+		if(QFileInfo(
+			   QDir(entry.absoluteFilePath())
+				   .filePath(QStringLiteral("MAPPING.JSON"))
+		   ).isFile())
+		{
+			continue;
+		}
+		const QString name = sourceConfigName(entry.fileName());
+		if(name == entry.fileName() && !names.contains(name))
+			names.push_back(name);
+	}
+	std::sort(
+		names.begin(),
+		names.end(),
+		[](const QString & left, const QString & right)
+		{
+			const bool leftDefault = left.compare(
+				QStringLiteral("Real-ESRGAN"),
+				Qt::CaseInsensitive
+			) == 0;
+			const bool rightDefault = right.compare(
+				QStringLiteral("Real-ESRGAN"),
+				Qt::CaseInsensitive
+			) == 0;
+			if(leftDefault != rightDefault)
+				return leftDefault;
+			return left.compare(right, Qt::CaseInsensitive) < 0;
+		}
+	);
+	return names;
 }
 
 QString coreLogPath()
@@ -424,6 +678,28 @@ void restoreViewportScroll(
 	view->verticalScrollBar()->setValue(position.vertical);
 }
 
+namespace
+{
+bool viewportAtBottom(const QAbstractScrollArea * view)
+{
+	if(view == nullptr)
+		return false;
+	const QScrollBar * vertical = view->verticalScrollBar();
+	return vertical->value() >= vertical->maximum();
+}
+
+void scrollLogToLatestLineStart(QPlainTextEdit * view)
+{
+	QTextCursor cursor = view->textCursor();
+	cursor.movePosition(QTextCursor::End);
+	cursor.movePosition(QTextCursor::StartOfBlock);
+	view->setTextCursor(cursor);
+	view->ensureCursorVisible();
+	view->verticalScrollBar()->setValue(view->verticalScrollBar()->maximum());
+	view->horizontalScrollBar()->setValue(view->horizontalScrollBar()->minimum());
+}
+}
+
 void appendPlainTextPreservingScroll(
 	QPlainTextEdit * view,
 	const QString & text
@@ -431,9 +707,13 @@ void appendPlainTextPreservingScroll(
 {
 	if(view == nullptr)
 		return;
+	const bool followTail = viewportAtBottom(view);
 	const ViewportScroll position = captureViewportScroll(view);
 	view->appendPlainText(text);
-	restoreViewportScroll(view, position);
+	if(followTail)
+		scrollLogToLatestLineStart(view);
+	else
+		restoreViewportScroll(view, position);
 }
 
 void setPlainTextPreservingScroll(
@@ -443,8 +723,12 @@ void setPlainTextPreservingScroll(
 {
 	if(view == nullptr)
 		return;
+	const bool followTail = viewportAtBottom(view);
 	const ViewportScroll position = captureViewportScroll(view);
 	view->setPlainText(text);
-	restoreViewportScroll(view, position);
+	if(followTail)
+		scrollLogToLatestLineStart(view);
+	else
+		restoreViewportScroll(view, position);
 }
 }

@@ -2,12 +2,18 @@ export function currentModId() {
   return new URLSearchParams(location.search).get("mod") || "data";
 }
 
+export function currentConfigName() {
+  return new URLSearchParams(location.search).get("config")
+    || "Real-ESRGAN";
+}
+
 function contextualApiUrl(path) {
   if (typeof path !== "string" || !path.startsWith("api/")) {
     return path;
   }
   const url = new URL(path, location.href);
   url.searchParams.set("mod", currentModId());
+  url.searchParams.set("config", currentConfigName());
   return url;
 }
 
@@ -46,6 +52,7 @@ export function imageUrl(item, frameIndex = null, parameters = {}) {
     `/api/images/${encodeURIComponent(currentModId())}/${encodeURIComponent(resource)}`,
     location.origin,
   );
+  url.searchParams.set("config", currentConfigName());
   for (const [key, value] of Object.entries(parameters)) {
     if (value !== undefined && value !== null && value !== "") {
       url.searchParams.set(key, String(value));

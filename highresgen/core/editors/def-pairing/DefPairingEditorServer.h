@@ -54,7 +54,10 @@ public:
 		const QJsonArray & groups,
 		const QString & sourceLabel
 	);
-	void setActiveModId(const QString & modId);
+	void setActiveModId(
+		const QString & modId,
+		const QString & configName = {}
+	);
 	using ManualCutoutHandler =
 		std::function<void(
 			const ResourcePath &,
@@ -232,6 +235,7 @@ private:
 	QString maskPathForItem(const PairingItem & item, int frameIndex) const;
 	QString maskPathForImageResource(
 		const QString & modId,
+		const QString & configName,
 		const QString & physicalPath,
 		const QString & entry,
 		int group,
@@ -269,6 +273,7 @@ private:
 	QString leftDirectory;
 	QString rightDirectory;
 	QString activeModId;
+	QString activeConfigName;
 	QString activeMappingName;
 	QString scanError;
 	QVector<PairingItem> leftItems;

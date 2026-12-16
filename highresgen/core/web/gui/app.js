@@ -5,9 +5,12 @@
   const initialMod = mainPathMatch
     ? decodeURIComponent(mainPathMatch[1])
     : "data";
+  const initialConfig =
+    new URLSearchParams(location.search).get("config") || "Real-ESRGAN";
 
   const state = {
     mod: initialMod,
+    config: initialConfig,
     data: null,
     tree: null,
     treeSearch: "",
@@ -228,10 +231,6 @@
 
   const dialogs = window.AihdDialogs;
 
-  function isDataSource() {
-    return state.mod === "data";
-  }
-
   function showNotice(message, reloadMod = "") {
     clearTimeout(state.noticeTimer);
     state.noticeTimer = null;
@@ -250,6 +249,7 @@
           `/main/${encodeURIComponent(reloadMod)}/`,
           location.origin
         );
+        url.searchParams.set("config", state.config || "Real-ESRGAN");
         url.hash = location.hash;
         location.href = url;
       });
@@ -288,7 +288,9 @@
 
   function mainApiPath(path) {
     const mod = encodeURIComponent(state.mod || "data");
-    return `/main/api/${mod}/${path}`;
+    const config = encodeURIComponent(state.config || "Real-ESRGAN");
+    const separator = path.includes("?") ? "&" : "?";
+    return `/main/api/${mod}/${path}${separator}config=${config}`;
   }
 
   function apiGet(path) {
@@ -539,6 +541,7 @@
   function defPairingApiUrl(path, params = {}) {
     const url = new URL(path, location.origin);
     url.searchParams.set("mod", state.mod || "data");
+    url.searchParams.set("config", state.config || "Real-ESRGAN");
     for (const [key, value] of Object.entries(params)) {
       if (value !== undefined && value !== null && value !== "") {
         url.searchParams.set(key, String(value));
@@ -568,6 +571,7 @@
         + `${encodeURIComponent(resource)}`,
       location.origin
     );
+    url.searchParams.set("config", state.config || "Real-ESRGAN");
     for (const [key, value] of Object.entries(params)) {
       if (value !== undefined && value !== null && value !== "") {
         url.searchParams.set(key, String(value));
@@ -584,7 +588,7 @@
     }
   }
 
-  function activateTab(name, updateLocation = true) {
+  function activateTab(name, updateLocation = true, loadMappingList = true) {
     const tab = name === "mapping" ? "mapping" : "resources";
     state.activeTab = tab;
     for (const button of elements.tabButtons) {
@@ -601,7 +605,9 @@
       history.replaceState(null, "", url);
     }
     if (tab === "mapping") {
-      void loadMappings({ loadCurrent: true });
+      if (loadMappingList) {
+        void loadMappings({ loadCurrent: true });
+      }
     } else if (state.generation.running) {
       void refreshGenerationState();
     }
@@ -656,12 +662,17 @@
     const url = new URL("/mapping/def-pairing/", location.origin);
     url.searchParams.set("mapping", state.selectedMappingName);
     url.searchParams.set("mod", state.mod || "data");
+    url.searchParams.set("config", state.config || "Real-ESRGAN");
     const pair = selectedMappingPair();
     if (pair) {
       url.hash = new URLSearchParams({
         pair: `${pair.leftId}:${pair.leftFrameIndex}`,
       }).toString();
     }
+    openUrlInNewTab(url);
+  }
+
+  function openUrlInNewTab(url) {
     const editor = window.open(url.href, "_blank");
     if (!editor) {
       location.assign(url.href);
@@ -727,12 +738,13 @@
         body: JSON.stringify({ name }),
       }
     );
+    const mappingName = result.mapping?.name || name;
     await loadMappings();
-    state.selectedMappingName = result.mapping?.name || name;
+    state.selectedMappingName = mappingName;
     renderMappings();
-    activateTab("mapping");
-    await loadMappingData(state.selectedMappingName, true);
-    showTemporaryNotice(`Created mapping ${state.selectedMappingName}`);
+    activateTab("mapping", true, false);
+    await loadMappingData(mappingName, true);
+    showTemporaryNotice(`Created mapping ${mappingName}`);
   }
 
   async function deleteSelectedMapping() {
@@ -2028,8 +2040,7 @@
         row.classList.toggle("active", node.id === state.selectedNodeId);
         row.setAttribute("role", "treeitem");
         row.tabIndex = 0;
-        row.draggable = isDataSource()
-          && !node.virtualRoot
+        row.draggable = !node.virtualRoot
           && !node.configuredRoot
           && !node.virtualGroup;
         row.dataset.nodeId = node.id;
@@ -2048,8 +2059,7 @@
           && !completed
           && node.selectedCount > 0
           && node.selectedCount < node.selectableCount;
-        check.disabled = !isDataSource()
-          || node.skipGeneration
+        check.disabled = node.skipGeneration
           || node.selectableCount === 0;
         check.checked = completed || fullySelected;
         check.indeterminate = partiallySelected;
@@ -2064,7 +2074,7 @@
           checkState = check.disabled
             ? "partial-generated-disabled"
             : "partial-generated";
-        } else if (!isDataSource() || node.skipGeneration) {
+        } else if (node.skipGeneration) {
           checkState = "disabled";
         } else if (check.disabled) {
           checkState = "disabled";
@@ -2170,7 +2180,7 @@
           }));
         });
         row.addEventListener("dragover", (event) => {
-          if (!isDataSource() || node.virtualGroup) {
+          if (node.virtualGroup) {
             return;
           }
           event.preventDefault();
@@ -2265,8 +2275,8 @@
       elements.tree.append(empty);
     }
     elements.treeCount.textContent = `${state.resources.size} resources`;
-    elements.addGroupButton.disabled = !isDataSource();
-    elements.saveTreeButton.disabled = !isDataSource();
+    elements.addGroupButton.disabled = false;
+    elements.saveTreeButton.disabled = false;
     elements.expandTreeButton.disabled = searching;
     elements.collapseTreeButton.disabled = searching;
     requestAnimationFrame(syncTreeTableScrollbar);
@@ -2647,7 +2657,7 @@
         String(state.selectedRowIds.has(resource.id))
       );
       row.tabIndex = -1;
-      row.draggable = isDataSource();
+      row.draggable = true;
       row.dataset.resourceId = resource.id;
       row.addEventListener("dragstart", (event) => {
         const ids = state.selectedRowIds.has(resource.id)
@@ -3995,16 +4005,6 @@
   function openTreeMenu(event, node) {
     closeMenus();
     elements.treeMenu.replaceChildren();
-    if (!isDataSource()) {
-      addMenuButton(
-        elements.treeMenu,
-        "Resource tree editing is available for Data only.",
-        async () => {},
-        true
-      );
-      positionMenu(elements.treeMenu, event);
-      return;
-    }
     if (node.virtualGroup) {
       addMenuButton(
         elements.treeMenu,
@@ -4222,6 +4222,7 @@
       state.schemes = Array.isArray(data.schemes) ? data.schemes : [];
       applyGenerationState(data.generation);
       state.mod = data.mod || state.mod;
+      state.config = data.config || state.config;
       state.resources = new Map(
         (data.resources || []).map((resource) => {
           const path = String(resource.path || resource.name || "");
@@ -4292,7 +4293,7 @@
         }
       }
       elements.sourceLabel.textContent =
-        `${data.source || "Data"} | mod=${state.mod}`;
+        `${data.source || "Data"} | config=${state.config} | mod=${state.mod}`;
       const visibleResources = filteredResources();
       const visibleIds = new Set(
         visibleResources.map((resource) => resource.id)
@@ -4486,15 +4487,11 @@
   elements.mappingDeleteButton.addEventListener("click", () => {
     void deleteSelectedMapping();
   });
-
   elements.tree.addEventListener("contextmenu", (event) => {
     if (event.target.closest(".tree-row")) {
       return;
     }
     event.preventDefault();
-    if (!isDataSource()) {
-      return;
-    }
     elements.treeMenu.replaceChildren();
     addMenuButton(elements.treeMenu, "Add group", async () => {
       await promptAddGroup();

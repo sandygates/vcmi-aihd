@@ -159,14 +159,14 @@ Categories 内的搜索框只过滤目录名称，不影响右侧资源文件搜
 - `Edit`：打开对应的 DEF Pairing 页面。
 - `Delete`：确认后删除当前映射。
 
-点击 `Edit` 时，URL 同时携带映射名和当前帧：
+点击 `Edit` 时，URL 同时携带映射名、配置名和当前帧：
 
 ```text
-/mapping/def-pairing/?mapping=<name>&mod=<mod-id>#pair=<left-id>:<left-frame>
+/mapping/def-pairing/?mapping=<name>&mod=<mod-id>&config=<config-name>#pair=<left-id>:<left-frame>
 ```
 
-映射名称只表示当前 `config/aihd/<mod-id>` 下的目录名。页面重新加载后，
-`mod` 和 `mapping` 都必须保留，避免切换数据源后读到其他 mod 的配置。
+映射名称只表示当前 `config/aihd/<mod-id>/<config-name>` 下的目录名。页面重新加载后，
+`mod`、`config` 和 `mapping` 都必须保留，避免切换数据源或配置后读错配置。
 
 帧配对列表按 Target 帧索引排序，每行包含：
 
@@ -241,18 +241,24 @@ HTML 主页面只消费 DEF Pairing API，不直接生成或写入映射 JSON。
 映射相关的 DEF Pairing、Contour 和战斗动画转地图动画接口不在本轮路由调整范围内，
 继续沿用各自现有接口。
 
-配置文件按 mod 隔离：
+配置按 mod 与配置名隔离，`config/aihd/<mod-id>/` 的直接子目录名就是配置名：
 
 ```text
 config/aihd/<mod-id>/
-├── category.json
-└── <mapping-name>/
-    ├── MAPPING.JSON
-    └── mask/
+├── Real-ESRGAN/
+│   ├── category.json
+│   ├── legacy-def-pairings.json
+│   └── <mapping-name>/
+│       ├── MAPPING.JSON
+│       └── mask/
+└── SeedVR2/
+    └── ...
 ```
 
-`data` 是内置游戏资源对应的 mod 目录名。MAPPING.JSON 中的 mask 路径使用
-小写 `mask/`；旧版 `MASK/` 路径只用于兼容读取。
+`data` 是内置游戏资源对应的 mod 目录名，内置 `Real-ESRGAN` 与 `SeedVR2`
+两个配置。MAPPING.JSON 中的 mask 路径使用小写 `mask/`；旧版 `MASK/`
+路径只用于兼容读取。主页面和 DEF Pairing API 使用 `config=<config-name>`
+选择当前配置。
 
 ### 缩略图图集
 

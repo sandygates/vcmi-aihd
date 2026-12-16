@@ -410,6 +410,7 @@ HighResModDialog::currentWebSourceContextSnapshot() const
 	context.sourceId = activeSourceModId.isEmpty()
 		? QStringLiteral("data")
 		: activeSourceModId;
+	context.configName = selectedConfigName();
 	context.sourceModId = activeSourceModId;
 	context.sourceDirectory = activeSourceDirectory;
 	context.sourceLabel = activeSourceLabel;
@@ -417,10 +418,16 @@ HighResModDialog::currentWebSourceContextSnapshot() const
 		context.sourceLabel = sourceModCombo->itemText(activeSourceIndex);
 	context.sourceIndex = activeSourceIndex;
 	context.sourceModGroups = sourceModGroups;
+	context.sourceFilesystem = sourceFilesystem;
 	if(resourceModel)
 	{
 		context.resourceModel =
 			std::make_unique<HighResResourceModel>(*resourceModel);
+	}
+	if(mappingModel)
+	{
+		context.mappingModel =
+			std::make_unique<HighResMappingModel>(*mappingModel);
 	}
 	context.previewResourceId = guiPreviewResourceId;
 	context.previewFrames = guiPreviewFrames;
@@ -431,15 +438,32 @@ HighResModDialog::currentWebSourceContextSnapshot() const
 	return context;
 }
 
-bool HighResModDialog::switchWebSourceContext(const QString & sourceId)
+QString HighResModDialog::webSourceContextKey(
+	const QString & sourceId,
+	const QString & configName
+) const
 {
-	auto context = webSourceContexts.find(sourceId);
+	return guiSourceId(sourceId).toCaseFolded()
+		+ QLatin1Char('|')
+		+ sourceConfigName(configName).toCaseFolded();
+}
+
+bool HighResModDialog::switchWebSourceContext(
+	const QString & sourceId,
+	const QString & configName
+)
+{
+	auto context = webSourceContexts.find(
+		webSourceContextKey(sourceId, configName)
+	);
 	if(context == webSourceContexts.end())
 		return false;
 
 	std::swap(sourceFilesystem, context->second.sourceFilesystem);
 	std::swap(resourceModel, context->second.resourceModel);
+	std::swap(mappingModel, context->second.mappingModel);
 	std::swap(activeSourceModId, context->second.sourceModId);
+	std::swap(activeConfigName, context->second.configName);
 	std::swap(activeSourceDirectory, context->second.sourceDirectory);
 	std::swap(activeSourceLabel, context->second.sourceLabel);
 	std::swap(activeSourceIndex, context->second.sourceIndex);
@@ -473,22 +497,33 @@ QJsonObject HighResModDialog::guiRequest(
 )
 {
 	const QString currentSourceId = guiSourceId(selectedSourceModId());
-	const QString requestedSourceId = payload.value("mod").toString();
+	const QString currentConfigName = selectedConfigName();
+	const QString requestedSourceId = guiSourceId(
+		payload.value("mod").toString()
+	);
+	const QString payloadConfig = payload.value("config").toString().trimmed();
+	const QString requestedConfigName = payloadConfig.isEmpty()
+		? currentConfigName
+		: sourceConfigName(payloadConfig);
 	if(
-		requestedSourceId.isEmpty()
-		|| requestedSourceId.compare(currentSourceId, Qt::CaseSensitive) == 0
+		requestedSourceId.compare(currentSourceId, Qt::CaseInsensitive) == 0
+		&& requestedConfigName.compare(
+			currentConfigName,
+			Qt::CaseInsensitive
+		) == 0
 	)
 	{
 		return guiRequestForCurrentSource(action, payload, status);
 	}
 
-	if(!switchWebSourceContext(requestedSourceId))
+	if(!switchWebSourceContext(requestedSourceId, requestedConfigName))
 	{
 		status = 410;
 		return {
 			{"ok", false},
 			{"error", tr("The requested source is no longer available.")},
 			{"sourceId", currentSourceId},
+			{"config", currentConfigName},
 		};
 	}
 	try
@@ -498,12 +533,12 @@ QJsonObject HighResModDialog::guiRequest(
 			payload,
 			status
 		);
-		switchWebSourceContext(requestedSourceId);
+		switchWebSourceContext(requestedSourceId, requestedConfigName);
 		return result;
 	}
 	catch(...)
 	{
-		switchWebSourceContext(requestedSourceId);
+		switchWebSourceContext(requestedSourceId, requestedConfigName);
 		throw;
 	}
 }
@@ -515,6 +550,7 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 )
 {
 	const QString currentSourceId = guiSourceId(selectedSourceModId());
+	const QString currentConfigName = selectedConfigName();
 	if(action == QStringLiteral("bootstrap"))
 	{
 		if(!resourceModel->generatedScaleCacheComplete)
@@ -615,6 +651,7 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 				? sourceModCombo->currentText()
 				: activeSourceLabel},
 			{"mod", currentSourceId},
+			{"config", currentConfigName},
 		};
 		result["groups"] = groups;
 		result["treeRoot"] = QJsonObject{
@@ -860,6 +897,9 @@ void HighResModDialog::openAdvancedGui()
 	QUrl url = webServer->url(
 		QStringLiteral("main/") + guiSourceId(selectedSourceModId())
 	);
+	QUrlQuery query;
+	query.addQueryItem("config", selectedConfigName());
+	url.setQuery(query);
 	logGlobal->info("Opening Advanced GUI in browser: %s", url.toString().toStdString());
 	if(!QDesktopServices::openUrl(url))
 	{
@@ -1023,17 +1063,13 @@ void HighResModDialog::appendUiLog(int level, const QString & message)
 
 void HighResModDialog::rebuildUiLogView()
 {
-	const ViewportScroll scroll = captureViewportScroll(logView);
-	logView->clear();
 	QStringList visible;
 	for(const UiLogEntry & entry : uiLogEntries)
 	{
 		if(entry.level >= uiLogLevelThreshold)
 			visible.push_back(entry.message);
 	}
-	if(!visible.isEmpty())
-		logView->setPlainText(visible.join(QLatin1Char('\n')));
-	restoreViewportScroll(logView, scroll);
+	setPlainTextPreservingScroll(logView, visible.join(QLatin1Char('\n')));
 }
 
 
@@ -1159,12 +1195,16 @@ void HighResModDialog::openDefPairingEditor()
 			openManualContourEditor(mappingName, pair, frame);
 		}
 	);
-	defPairingServer->setActiveModId(guiSourceId(selectedSourceModId()));
+	defPairingServer->setActiveModId(
+		guiSourceId(selectedSourceModId()),
+		selectedConfigName()
+	);
 	syncDefPairingResourceTree();
 
 	QUrl url = webServer->url(QStringLiteral("mapping/def-pairing"));
 	QUrlQuery query;
 	query.addQueryItem("mod", guiSourceId(selectedSourceModId()));
+	query.addQueryItem("config", selectedConfigName());
 	url.setQuery(query);
 	if(!QDesktopServices::openUrl(url))
 	{
@@ -1304,9 +1344,12 @@ void HighResModDialog::setBusy(bool busy)
 	scale3CheckBox->setEnabled(!busy);
 	scale4CheckBox->setEnabled(!busy);
 	sourceModCombo->setEnabled(!busy && !sourceLoading);
+	sourceConfigCombo->setEnabled(
+		!busy && !sourceLoading && !deletionRunning
+	);
 	schemesButton->setEnabled(!busy);
 	categoryTree->setEnabled(resourceModel->treeReady);
-	saveTreeButton->setEnabled(resourceModel->treeReady && !busy && isDataSourceSelected());
+	saveTreeButton->setEnabled(resourceModel->treeReady && !busy);
 	resourceTable->setEnabled(true);
 	previewScrollArea->setEnabled(true);
 	previewZoom->setEnabled(true);
@@ -1331,8 +1374,11 @@ void HighResModDialog::setSelectionLocked(bool locked)
 {
 	selectionLocked = locked;
 	sourceModCombo->setEnabled(!locked && !sourceLoading);
+	sourceConfigCombo->setEnabled(
+		!locked && !sourceLoading && !deletionRunning
+	);
 	categoryTree->setEnabled(resourceModel->treeReady);
-	saveTreeButton->setEnabled(resourceModel->treeReady && !locked && isDataSourceSelected());
+	saveTreeButton->setEnabled(resourceModel->treeReady && !locked);
 	resourceTable->setEnabled(true);
 	static_cast<SelectionTreeWidget *>(categoryTree)->setCheckboxLocked(locked);
 	if(!locked)

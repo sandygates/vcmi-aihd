@@ -41,28 +41,33 @@ the existing PNG mask by resource identity under the selected mod.
 
 ## Configuration layout
 
-The active configuration root is `config/aihd`. Built-in game resources use
-`data` as the mod directory name:
+The configuration root is `config/aihd`. Built-in game resources use `data`
+as the mod directory name. Each direct subdirectory under the mod directory is
+one named configuration:
 
 ```text
 config/
 └── aihd/
     └── <mod-id>/
-        ├── category.json
-        └── <mapping-name>/
-            ├── MAPPING.JSON
-            └── mask/
-                └── <physical path>/
-                    └── <DEF file>/
-                        └── <group>_<frame>.PNG
+        ├── Real-ESRGAN/
+        │   ├── category.json
+        │   ├── legacy-def-pairings.json
+        │   └── <mapping-name>/
+        │       ├── MAPPING.JSON
+        │       └── mask/
+        │           └── <physical path>/
+        │               └── <DEF file>/
+        │                   └── <group>_<frame>.PNG
+        └── SeedVR2/
+            └── ...
 ```
 
-`category.json` stores the resource tree for that mod. Its root contains
+`category.json` stores the resource tree for that mod and configuration. Its root contains
 `name`, recursive `dirs`, and `files`; every directory can contain both child
 directories and files. Each mapping directory contains one `MAPPING.JSON` and
 optional PNG masks and SVG contour sidecars under `mask`. `config/mappings` and
 `config/highres-resource-tree.json` are read only as legacy fallbacks for
-`data`.
+`data/Real-ESRGAN`. API requests carry both `mod` and `config` query parameters.
 
 ## Mapping format
 

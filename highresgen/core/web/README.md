@@ -48,8 +48,10 @@ body size, and `duration_ms` is the server-side request duration. The Qt
 diagnostic area exposes this file in the `HTTP Access` tab. Log and table views
 preserve their current scroll position when refreshed.
 
-High-resolution editor configuration is stored under `config/aihd/<mod-id>/`.
-Each mod owns a `category.json`; each mapping below that directory contains
+High-resolution editor configuration is stored under
+`config/aihd/<mod-id>/<config-name>/`. The direct subdirectory name is the
+configuration name; `data` ships `Real-ESRGAN` and `SeedVR2`. Each
+configuration owns a `category.json`, and each mapping below it contains
 `MAPPING.JSON` and an optional lowercase `mask/` directory. Built-in resources
 use `data` as the mod ID. Legacy `config/mappings` and
 `config/highres-resource-tree.json` files are compatibility fallbacks only.

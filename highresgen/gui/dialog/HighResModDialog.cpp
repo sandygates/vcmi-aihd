@@ -119,6 +119,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	, mappingModel(new HighResMappingModel())
 	, schemeManager(new HighResSchemeManager(this))
 	, sourceModCombo(new QComboBox(this))
+	, sourceConfigCombo(new QComboBox(this))
 	, schemesButton(new QPushButton(tr("Model schemes"), this))
 	, scale2CheckBox(new QCheckBox(tr("X2"), this))
 	, scale3CheckBox(new QCheckBox(tr("X3"), this))
@@ -247,6 +248,15 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	advancedButton->setToolTip(tr("Open the HTML resource tree, selection, and preview."));
 	advancedButton->setEnabled(false);
 	connect(advancedButton, &QPushButton::clicked, this, &HighResModDialog::openAdvancedGui);
+	sourceConfigCombo->setToolTip(
+		tr("Select the configuration directory under config/aihd for this source.")
+	);
+	connect(
+		sourceConfigCombo,
+		QOverload<int>::of(&QComboBox::currentIndexChanged),
+		this,
+		&HighResModDialog::sourceConfigChanged
+	);
 	schemesButton->setIcon(style()->standardIcon(QStyle::SP_DriveHDIcon));
 	schemesButton->setToolTip(tr("Install and manage HD model schemes."));
 	connect(schemesButton, &QPushButton::clicked, this, &HighResModDialog::openSchemeManager);
@@ -580,12 +590,16 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	startButton->setEnabled(false);
 	sourceModCombo->addItem(tr("Initializing..."));
 	sourceModCombo->setEnabled(false);
+	sourceConfigCombo->addItem(tr("Initializing..."));
+	sourceConfigCombo->setEnabled(false);
 
 	auto * sourceToolbar = new QHBoxLayout();
 	sourceToolbar->setContentsMargins(0, 0, 0, 0);
 	sourceToolbar->setSpacing(6);
 	sourceToolbar->addWidget(new QLabel(tr("Source"), this));
-	sourceToolbar->addWidget(sourceModCombo, 1);
+	sourceToolbar->addWidget(sourceModCombo, 2);
+	sourceToolbar->addWidget(new QLabel(tr("Config"), this));
+	sourceToolbar->addWidget(sourceConfigCombo, 1);
 	sourceToolbar->addWidget(schemesButton);
 	sourceToolbar->addWidget(advancedButton);
 
@@ -1114,27 +1128,43 @@ void HighResModDialog::initializeMappingsStage()
 		true
 	);
 	logGlobal->info("Loading mapping definitions");
-	QString mappingError;
-	if(!mappingModel->load(mappingError))
-	{
-		logGlobal->warn(
-			"Mapping definitions failed to load: %s",
-			mappingError.toStdString()
-		);
-		logStartupInfo(QStringLiteral("mapping load failed=%1").arg(mappingError));
-	}
-	else
-	{
-		logGlobal->info(
-			"Loaded %d mapping groups",
-			static_cast<int>(mappingModel->groups().size())
-		);
-	}
+	loadMappingsForSource();
 	QTimer::singleShot(
 		0,
 		this,
 		&HighResModDialog::initializeCatalogStage
 	);
+}
+
+void HighResModDialog::loadMappingsForSource()
+{
+	const QString sourceId = selectedSourceModId().isEmpty()
+		? QStringLiteral("data")
+		: selectedSourceModId();
+	const QString configName = selectedConfigName();
+	QString mappingError;
+	if(!mappingModel->load(sourceId, configName, mappingError))
+	{
+		logGlobal->warn(
+			"Mapping definitions failed to load for %s/%s: %s",
+			sourceId.toStdString(),
+			configName.toStdString(),
+			mappingError.toStdString()
+		);
+		logStartupInfo(
+			QStringLiteral("mapping load failed source=%1 config=%2 error=%3")
+				.arg(sourceId, configName, mappingError)
+		);
+	}
+	else
+	{
+		logGlobal->info(
+			"Loaded %d mapping groups for %s/%s",
+			static_cast<int>(mappingModel->groups().size()),
+			sourceId.toStdString(),
+			configName.toStdString()
+		);
+	}
 }
 
 void HighResModDialog::initializeCatalogStage()

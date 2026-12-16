@@ -32,6 +32,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QMessageBox>
+#include <QSettings>
 #include <QSignalBlocker>
 #include <QTimer>
 #include <QVariant>
@@ -230,6 +231,7 @@ void HighResModDialog::initializeSourceModCombo()
 	activeSourceModId.clear();
 	activeSourceDirectory.clear();
 	activeSourceLabel = sourceModCombo->itemText(0);
+	refreshSourceConfigCombo();
 
 	connect(
 		sourceModCombo,
@@ -241,6 +243,148 @@ void HighResModDialog::initializeSourceModCombo()
 	logStartupInfo(
 		QStringLiteral("source list mods=%1").arg(sourceModCombo->count() - 1)
 	);
+}
+
+void HighResModDialog::refreshSourceConfigCombo(
+	const QString & preferredConfig
+)
+{
+	const QString sourceId = selectedSourceModId().isEmpty()
+		? QStringLiteral("data")
+		: selectedSourceModId();
+	QStringList configs = sourceConfigNames(sourceId);
+	if(configs.isEmpty())
+		configs.push_back(QStringLiteral("Real-ESRGAN"));
+
+	QSettings settings;
+	const QString settingsKey =
+		QStringLiteral("highres/sourceConfigs/%1").arg(sourceId);
+	QString desired = preferredConfig.trimmed();
+	if(desired.isEmpty())
+		desired = settings.value(settingsKey).toString().trimmed();
+	if(desired.isEmpty())
+		desired = QStringLiteral("Real-ESRGAN");
+
+	int targetIndex = -1;
+	for(int index = 0; index < configs.size(); ++index)
+	{
+		if(configs.at(index).compare(desired, Qt::CaseInsensitive) == 0)
+		{
+			targetIndex = index;
+			break;
+		}
+	}
+	if(targetIndex < 0)
+	{
+		for(int index = 0; index < configs.size(); ++index)
+		{
+			if(configs.at(index).compare(
+				   QStringLiteral("Real-ESRGAN"),
+				   Qt::CaseInsensitive
+			   ) == 0)
+			{
+				targetIndex = index;
+				break;
+			}
+		}
+		if(targetIndex < 0)
+			targetIndex = 0;
+	}
+
+	const QSignalBlocker blocker(sourceConfigCombo);
+	sourceConfigCombo->clear();
+	for(const QString & config : configs)
+		sourceConfigCombo->addItem(config, config);
+	sourceConfigCombo->setCurrentIndex(targetIndex);
+	activeConfigName = configs.at(targetIndex);
+	sourceConfigCombo->setEnabled(
+		sourceModCombo->isEnabled()
+		&& !sourceLoading
+		&& !selectionLocked
+		&& !deletionRunning
+	);
+	sourceConfigCombo->setToolTip(
+		tr("Config directory: %1").arg(sourceConfigDirectory(
+			sourceId,
+			activeConfigName
+		))
+	);
+	saveTreeButton->setToolTip(
+		tr("Save the resource tree to %1").arg(resourceTreePath())
+	);
+	logGlobal->debug(
+		"Source configs: source=%s selected=%s count=%d",
+		sourceId.toStdString(),
+		activeConfigName.toStdString(),
+		static_cast<int>(configs.size())
+	);
+}
+
+void HighResModDialog::sourceConfigChanged(int index)
+{
+	if(
+		index < 0
+		|| sourceConfigCombo == nullptr
+		|| index >= sourceConfigCombo->count()
+	)
+	{
+		return;
+	}
+	const QString nextConfig = sourceConfigCombo->itemData(index).toString();
+	if(nextConfig.isEmpty() || nextConfig == activeConfigName)
+		return;
+	if(sourceLoading || selectionLocked || deletionRunning)
+	{
+		const int activeIndex =
+			sourceConfigCombo->findData(activeConfigName);
+		const QSignalBlocker blocker(sourceConfigCombo);
+		if(activeIndex >= 0)
+			sourceConfigCombo->setCurrentIndex(activeIndex);
+		return;
+	}
+
+	WebSourceContext previousWebContext = currentWebSourceContextSnapshot();
+	if(
+		!previousWebContext.sourceId.isEmpty()
+		&& previousWebContext.resourceModel
+	)
+	{
+		webSourceContexts[webSourceContextKey(
+			previousWebContext.sourceId,
+			previousWebContext.configName
+		)] = std::move(previousWebContext);
+	}
+
+	activeConfigName = nextConfig;
+	sourceConfigCombo->setToolTip(
+		tr("Config directory: %1").arg(sourceConfigDirectory(
+			selectedSourceModId().isEmpty()
+				? QStringLiteral("data")
+				: selectedSourceModId(),
+			activeConfigName
+		))
+	);
+	saveTreeButton->setToolTip(
+		tr("Save the resource tree to %1").arg(resourceTreePath())
+	);
+	QSettings().setValue(
+		QStringLiteral("highres/sourceConfigs/%1").arg(
+			selectedSourceModId().isEmpty()
+				? QStringLiteral("data")
+				: selectedSourceModId()
+		),
+		activeConfigName
+	);
+	logGlobal->info(
+		"Activating source config: source=%s config=%s",
+		selectedSourceModId().isEmpty()
+			? "data"
+			: selectedSourceModId().toStdString(),
+		activeConfigName.toStdString()
+	);
+	loadMappingsForSource();
+	clearResourceSourceState(true);
+	reloadResourceCatalog();
 }
 
 
@@ -313,14 +457,20 @@ void HighResModDialog::sourceModChanged(int index)
 
 	activeSourceIndex = index;
 	activeSourceLabel = sourceModCombo->itemText(index);
+	refreshSourceConfigCombo();
 	if(!previousWebContext.sourceId.isEmpty() && previousWebContext.resourceModel)
 	{
-		previousWebContext.sourceFilesystem = std::move(sourceFilesystem);
-		webSourceContexts[previousWebContext.sourceId] =
+		webSourceContexts[webSourceContextKey(
+			previousWebContext.sourceId,
+			previousWebContext.configName
+		)] =
 			std::move(previousWebContext);
 	}
-	sourceFilesystem = std::move(nextSourceFilesystem);
+	sourceFilesystem = std::shared_ptr<CResourceHandler>(
+		std::move(nextSourceFilesystem)
+	);
 	CResourceHandler::setCurrent(sourceFilesystem.get());
+	loadMappingsForSource();
 	clearResourceSourceState();
 	sourceModGroups = std::move(groups);
 	resourceModel->resourceSourceGroups = std::move(resourceGroups);
@@ -492,7 +642,7 @@ bool HighResModDialog::activateSelectedSource(
 }
 
 
-void HighResModDialog::clearResourceSourceState()
+void HighResModDialog::clearResourceSourceState(bool keepSourceLocations)
 {
 	treeRefreshTimer->stop();
 	resourceInfoTimer->stop();
@@ -507,9 +657,12 @@ void HighResModDialog::clearResourceSourceState()
 	resourceModel->resourceInfoCache.clear();
 	resourceModel->resourceReferences.clear();
 	resourceModel->resourceAlgorithms.clear();
-	resourceModel->resourceSourceGroups.clear();
-	resourceModel->resourceOutputDirectories.clear();
-	resourceModel->resourceSources.clear();
+	if(!keepSourceLocations)
+	{
+		resourceModel->resourceSourceGroups.clear();
+		resourceModel->resourceOutputDirectories.clear();
+		resourceModel->resourceSources.clear();
+	}
 	resourceModel->selectedResourceKeys.clear();
 	resourceModel->generatedResourceKeys.clear();
 	resourceModel->generationExcludedResourceKeys.clear();
@@ -557,6 +710,7 @@ void HighResModDialog::reloadResourceCatalog()
 	startButton->setEnabled(false);
 	advancedButton->setEnabled(false);
 	sourceModCombo->setEnabled(false);
+	sourceConfigCombo->setEnabled(false);
 	progressBar->setRange(0, 100);
 	const int progressBase = initialCatalogLoaded ? 0 : 70;
 	const auto setCatalogProgress = [this, progressBase](int units)
@@ -633,25 +787,12 @@ void HighResModDialog::reloadResourceCatalog()
 	QString treeSource;
 	const bool loadedTree = loadResourceTree();
 	if(!loadedTree)
-	{
-		if(isDataSourceSelected())
-		{
-			buildFallbackResourceTree();
-		}
-		else
-		{
-			resourceModel->resourceTreeRootName = tr("Root directory");
-			resourceModel->resourceTreeRootFiles.clear();
-			resourceModel->resourceTreeGroups.clear();
-		}
-	}
+		buildFallbackResourceTree();
 	if(isDataSourceSelected())
 		regroupMainMenuResources();
 	treeSource = loadedTree
 		? QStringLiteral("json")
-		: isDataSourceSelected()
-			? QStringLiteral("default")
-			: QStringLiteral("physical");
+		: QStringLiteral("default");
 	refreshUnmappedResources();
 
 	std::function<void(ResourceTreeFolder &)> sortNodeFiles;
@@ -691,9 +832,10 @@ void HighResModDialog::reloadResourceCatalog()
 		refreshGenerationStatus();
 		categoryTree->setEnabled(true);
 		searchEdit->setEnabled(true);
-		saveTreeButton->setEnabled(isDataSourceSelected());
+		saveTreeButton->setEnabled(true);
 		advancedButton->setEnabled(true);
 		sourceModCombo->setEnabled(true);
+		sourceConfigCombo->setEnabled(true);
 		progressBar->setValue(100);
 		setStatusText(
 			totalResources > 0
@@ -741,6 +883,11 @@ bool HighResModDialog::isDataSourceSelected() const
 QString HighResModDialog::selectedSourceModId() const
 {
 	return activeSourceModId;
+}
+
+QString HighResModDialog::selectedConfigName() const
+{
+	return sourceConfigName(activeConfigName);
 }
 
 

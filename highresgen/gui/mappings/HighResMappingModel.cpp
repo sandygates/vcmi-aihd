@@ -11,6 +11,8 @@
 
 #include "HighResMappingModel.h"
 
+#include "../common/HighResDialogHelpers.h"
+
 #include "../../core/generation/HighResModGenerator.h"
 #include "../../core/generation/internal/HighResGenerationInternal.h"
 #include "../../realesrgan_mvp/src/SpecializedMapping.h"
@@ -36,6 +38,9 @@
 
 namespace
 {
+constexpr const char * defaultSourceId = "data";
+constexpr const char * defaultConfigName = "Real-ESRGAN";
+
 QString configFilePath(const QString & fileName)
 {
 	QStringList directories{
@@ -604,9 +609,17 @@ HighResUi::HighResMappingDefinition mappedDefinition(
 
 namespace HighResUi
 {
-bool HighResMappingModel::load(QString & error)
+bool HighResMappingModel::load(
+	const QString & sourceId,
+	const QString & configName,
+	QString & error
+)
 {
 	mappingGroups.clear();
+	configuredSourceId = sourceId.trimmed().isEmpty()
+		? QString::fromLatin1(defaultSourceId)
+		: sourceId.trimmed();
+	configuredConfigName = sourceConfigName(configName);
 	QElapsedTimer timer;
 	timer.start();
 	if(!loadCutoutBoundaries(error))
@@ -2003,19 +2016,54 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 		ResourcePath resource;
 	};
 
-	QStringList mappingRoots;
-	mappingRoots.push_back(
-		QDir(QCoreApplication::applicationDirPath())
-			.filePath(QStringLiteral("config/aihd"))
-	);
+	const QString sourceDirectoryName =
+		sourceConfigDirectoryName(configuredSourceId);
+	const QString configDirectoryName =
+		sourceConfigName(configuredConfigName);
+	QStringList mappingRoots{
+		sourceConfigDirectory(
+			sourceDirectoryName,
+			configDirectoryName
+		)
+	};
 	for(const auto & path : VCMIDirs::get().dataPaths())
+	{
 		mappingRoots.push_back(
-			QString::fromStdWString((path / "config/aihd").wstring())
+			QString::fromStdWString(
+				(
+					path
+					/ "config"
+					/ "aihd"
+					/ sourceDirectoryName.toStdWString()
+					/ configDirectoryName.toStdWString()
+				).wstring()
+			)
 		);
-	mappingRoots.push_back(
-		QDir(QCoreApplication::applicationDirPath())
-			.filePath(QStringLiteral("config/mappings"))
-	);
+	}
+	if(
+		sourceDirectoryName.compare(
+			QStringLiteral("data"),
+		   Qt::CaseInsensitive
+		) == 0
+		&& configDirectoryName.compare(
+			QString::fromLatin1(defaultConfigName),
+			Qt::CaseInsensitive
+		) == 0
+	)
+	{
+		mappingRoots.push_back(
+			QDir(QCoreApplication::applicationDirPath())
+				.filePath(QStringLiteral("config/mappings"))
+		);
+		for(const auto & path : VCMIDirs::get().dataPaths())
+		{
+			mappingRoots.push_back(
+				QString::fromStdWString(
+					(path / "config" / "mappings").wstring()
+				)
+			);
+		}
+	}
 	mappingRoots.removeDuplicates();
 
 	QStringList mappingFiles;

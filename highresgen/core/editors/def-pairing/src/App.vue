@@ -12,6 +12,7 @@ import ComparisonPreview from "./components/ComparisonPreview.vue";
 import PairingTable from "./components/PairingTable.vue";
 import ResourcePickerDialog from "./components/ResourcePickerDialog.vue";
 import {
+  currentConfigName,
   currentModId,
   framePairKey,
   frameReference,
@@ -919,6 +920,7 @@ function openAnimationMapping(animation) {
   }
   const url = new URL("/mapping/animation/", location.origin);
   url.searchParams.set("mod", currentModId());
+  url.searchParams.set("config", currentConfigName());
   const mapping = mappingNameFromLocation();
   if (mapping) {
     url.searchParams.set("mapping", mapping);
