@@ -160,6 +160,9 @@ The in-process backend keeps the model and GPU instance resident across images.
 Real-ESRGAN output skips bilateral denoise and cutout edge postprocessing to
 preserve synthesized detail. Non-Real-ESRGAN processing remains available for
 the denoise stage, using radius 2, spatial sigma 1.8, and color sigma 18.
+Ore mine resources (`SPRITES/AVMOR*`) additionally blend xBRZ edge and texture
+detail into the X4 output and use xBRZ alpha resampling, preserving their
+pixel-art outlines against terrain tiles.
 The GUI generation path preserves the source image's RGB quantization depth.
 
 Pipeline utilization logs report each stage independently. The percentage is

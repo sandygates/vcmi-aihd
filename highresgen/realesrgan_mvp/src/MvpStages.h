@@ -45,6 +45,7 @@ struct MvpConfig
 	int quantizationBits = 0;
 	uint32_t terrainFrameIndex = 0;
 	bool terrainTile = false;
+	bool preserveMineDetail = false;
 };
 
 class InputDecodeStage final : public HighResPipeline::Stage<

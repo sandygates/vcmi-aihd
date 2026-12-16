@@ -183,6 +183,26 @@ std::string lowerAscii(std::string value)
 	return value;
 }
 
+bool isOreMineSpriteResource(const std::string & resourcePath)
+{
+	const std::string lowered = lowerAscii(resourcePath);
+	size_t start = 0;
+	while(start < lowered.size())
+	{
+		size_t end = lowered.find_first_of("/\\", start);
+		if(end == std::string::npos)
+			end = lowered.size();
+		const std::string component = lowered.substr(start, end - start);
+		const std::string stem = component.substr(0, component.find('.'));
+		if(stem.rfind("avmor", 0) == 0)
+			return true;
+		if(end == lowered.size())
+			break;
+		start = end + 1;
+	}
+	return false;
+}
+
 bool supportedImage(const std::filesystem::path & path)
 {
 	static const std::set<std::wstring> extensions{
@@ -2159,6 +2179,8 @@ GenerationRunSummary runGenerationJob(
 			currentConfig->scale = scale;
 			currentConfig->quantizationBits = bits;
 			currentConfig->terrainTile = terrainTile;
+			currentConfig->preserveMineDetail =
+				!terrainTile && isOreMineSpriteResource(resourcePath);
 			currentConfig->terrainFamily = std::move(terrainFamily);
 			currentConfig->terrainFrameIndex = terrainFrameIndex;
 			built = registry.build(plan);

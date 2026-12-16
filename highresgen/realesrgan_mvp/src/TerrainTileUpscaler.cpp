@@ -60,8 +60,8 @@ constexpr uint32_t seamBlendSourceCells = 1;
 
 struct FrameStatistics
 {
-	std::array<double, 3> mean{};
-	double lumaStd = 0.0;
+	std::array<double, 3> borderMean{};
+	double borderLumaStd = 0.0;
 	double lowFrequencyRange = 0.0;
 };
 
@@ -129,25 +129,40 @@ FrameStatistics measureFrame(
 {
 	FrameStatistics result;
 	const size_t pixelCount = static_cast<size_t>(width) * height;
-	std::array<double, 3> sums{};
-	double lumaSum = 0.0;
-	double lumaSquares = 0.0;
-	for(size_t pixel = 0; pixel < pixelCount; ++pixel)
+	std::array<double, 3> borderSums{};
+	double borderLumaSum = 0.0;
+	double borderLumaSquares = 0.0;
+	size_t borderPixels = 0;
+	for(uint32_t y = 0; y < height; ++y)
 	{
-		const unsigned char * current = pixels + pixel * 4;
-		sums[0] += current[0];
-		sums[1] += current[1];
-		sums[2] += current[2];
-		const double luma = pixelLuma(current);
-		lumaSum += luma;
-		lumaSquares += luma * luma;
+		for(uint32_t x = 0; x < width; ++x)
+		{
+			if(x >= seamBlendSourceCells
+				&& x + seamBlendSourceCells < width
+				&& y >= seamBlendSourceCells
+				&& y + seamBlendSourceCells < height)
+			{
+				continue;
+			}
+			const unsigned char * current =
+				pixels + (static_cast<size_t>(y) * width + x) * 4;
+			for(size_t channel = 0; channel < 3; ++channel)
+				borderSums[channel] += current[channel];
+			const double luma = pixelLuma(current);
+			borderLumaSum += luma;
+			borderLumaSquares += luma * luma;
+			++borderPixels;
+		}
 	}
 	for(size_t channel = 0; channel < 3; ++channel)
-		result.mean[channel] = sums[channel] / pixelCount;
-	const double lumaMean = lumaSum / pixelCount;
-	result.lumaStd = std::sqrt(std::max(
+		result.borderMean[channel] =
+			borderSums[channel] / std::max<size_t>(borderPixels, 1);
+	const double borderLumaMean =
+		borderLumaSum / std::max<size_t>(borderPixels, 1);
+	result.borderLumaStd = std::sqrt(std::max(
 		0.0,
-		lumaSquares / pixelCount - lumaMean * lumaMean
+		borderLumaSquares / std::max<size_t>(borderPixels, 1)
+			- borderLumaMean * borderLumaMean
 	));
 
 	double minimumBlockMean = std::numeric_limits<double>::max();
@@ -371,19 +386,35 @@ bool applyTerrainSeamBlend(
 	HighResPipeline::CancellationToken & cancellation
 )
 {
-	const size_t pixelCount = static_cast<size_t>(image.width) * image.height;
-	std::array<double, 3> mean{};
-	for(size_t pixel = 0; pixel < pixelCount; ++pixel)
-	{
-		for(size_t channel = 0; channel < 3; ++channel)
-			mean[channel] += image.pixels[pixel * 4 + channel];
-	}
-	for(double & value : mean)
-		value /= pixelCount;
-
 	const uint32_t margin = targetScale * seamBlendSourceCells;
 	if(margin == 0)
 		return true;
+
+	std::array<double, 3> borderMean{};
+	size_t borderPixels = 0;
+	for(uint32_t y = 0; y < image.height; ++y)
+	{
+		for(uint32_t x = 0; x < image.width; ++x)
+		{
+			const uint32_t distance = std::min({
+				x,
+				y,
+				image.width - 1 - x,
+				image.height - 1 - y,
+			});
+			if(distance >= margin)
+				continue;
+			const size_t offset =
+				(static_cast<size_t>(y) * image.width + x) * 4;
+			for(size_t channel = 0; channel < 3; ++channel)
+				borderMean[channel] += image.pixels[offset + channel];
+			++borderPixels;
+		}
+	}
+	if(borderPixels == 0)
+		return true;
+	for(double & value : borderMean)
+		value /= borderPixels;
 
 	for(uint32_t y = 0; y < image.height; ++y)
 	{
@@ -407,7 +438,7 @@ bool applyTerrainSeamBlend(
 			{
 				const double value =
 					image.pixels[offset + channel] * (1.0 - weight)
-					+ mean[channel] * weight;
+					+ borderMean[channel] * weight;
 				image.pixels[offset + channel] =
 					static_cast<unsigned char>(std::clamp(
 						std::lround(value),
@@ -723,13 +754,13 @@ TerrainTileFamily analyzeTerrainTileFamily(
 		for(size_t index = 0; index < seedCount; ++index)
 		{
 			const Candidate * candidate = seeds[index];
-			channelMeans.push_back(candidate->statistics.mean[channel]);
+			channelMeans.push_back(candidate->statistics.borderMean[channel]);
 			if(channel == 0)
 				seedRanges.push_back(
 					candidate->statistics.lowFrequencyRange
 				);
 		}
-		family.mean[channel] = median(std::move(channelMeans));
+		family.borderMean[channel] = median(std::move(channelMeans));
 	}
 	const double medianRange = median(std::move(seedRanges));
 	const double normalizeThreshold =
@@ -741,7 +772,8 @@ TerrainTileFamily analyzeTerrainTileFamily(
 		for(size_t channel = 0; channel < 3; ++channel)
 		{
 			const double difference =
-				candidate.statistics.mean[channel] - family.mean[channel];
+				candidate.statistics.borderMean[channel]
+				- family.borderMean[channel];
 			squaredDistance += difference * difference;
 		}
 		if(candidate.statistics.lowFrequencyRange <= normalizeThreshold
@@ -758,14 +790,14 @@ TerrainTileFamily analyzeTerrainTileFamily(
 		std::vector<double> channelMeans;
 		channelMeans.reserve(selected.size());
 		for(const Candidate * candidate : selected)
-			channelMeans.push_back(candidate->statistics.mean[channel]);
-		family.mean[channel] = median(std::move(channelMeans));
+			channelMeans.push_back(candidate->statistics.borderMean[channel]);
+		family.borderMean[channel] = median(std::move(channelMeans));
 	}
-	std::vector<double> lumaStds;
-	lumaStds.reserve(selected.size());
+	std::vector<double> borderLumaStds;
+	borderLumaStds.reserve(selected.size());
 	for(const Candidate * candidate : selected)
-		lumaStds.push_back(candidate->statistics.lumaStd);
-	family.lumaStd = median(std::move(lumaStds));
+		borderLumaStds.push_back(candidate->statistics.borderLumaStd);
+	family.borderLumaStd = median(std::move(borderLumaStds));
 	family.normalizeFrames.reserve(selected.size());
 	for(const Candidate * candidate : selected)
 		family.normalizeFrames.push_back(candidate->index);
@@ -796,12 +828,15 @@ void normalizeTerrainTileFrame(
 		image.height
 	);
 	double gain = 1.0;
-	if(statistics.lumaStd >= normalizeMinStd
-		&& family.lumaStd > 0.0
-		&& statistics.lumaStd > 0.0)
+	if(statistics.borderLumaStd >= normalizeMinStd
+		&& family.borderLumaStd > 0.0
+		&& statistics.borderLumaStd > 0.0)
 	{
 		gain = std::clamp(
-			std::pow(family.lumaStd / statistics.lumaStd, normalizePower),
+			std::pow(
+				family.borderLumaStd / statistics.borderLumaStd,
+				normalizePower
+			),
 			normalizeMinGain,
 			normalizeMaxGain
 		);
@@ -813,9 +848,9 @@ void normalizeTerrainTileFrame(
 	{
 		for(size_t channel = 0; channel < 3; ++channel)
 		{
-			const double value = family.mean[channel]
+			const double value = family.borderMean[channel]
 				+ (static_cast<double>(image.pixels[pixel * 4 + channel])
-					- statistics.mean[channel])
+					- statistics.borderMean[channel])
 					* gain;
 			image.pixels[pixel * 4 + channel] = static_cast<unsigned char>(
 				std::clamp(std::lround(value), 0L, 255L)
@@ -824,25 +859,23 @@ void normalizeTerrainTileFrame(
 	}
 }
 
-RealEsrganBackendStatus upscaleTerrainTile(
+RealEsrganBackendStatus upscaleXbrz(
 	const DecodedImage & source,
 	uint32_t targetScale,
 	DecodedImage & output,
 	std::string & error,
-	HighResPipeline::CancellationToken & cancellation,
-	const TerrainTileFamily * family,
-	uint32_t frameIndex
+	HighResPipeline::CancellationToken & cancellation
 )
 {
 	output = {};
 	if(!validImage(source))
 	{
-		error = "Terrain tile upscaling requires a valid RGBA image.";
+		error = "xBRZ upscaling requires a valid RGBA image.";
 		return RealEsrganBackendStatus::FAILED;
 	}
 	if(targetScale < 1 || targetScale > xbrz::SCALE_FACTOR_MAX)
 	{
-		error = "Terrain tile xBRZ scale must be between 1 and 6.";
+		error = "xBRZ scale must be between 1 and 6.";
 		return RealEsrganBackendStatus::FAILED;
 	}
 	if(cancellation.isCancelled())
@@ -857,7 +890,7 @@ RealEsrganBackendStatus upscaleTerrainTile(
 		|| targetWidth * targetHeight
 			> std::numeric_limits<size_t>::max() / 4)
 	{
-		error = "Terrain tile output exceeds the image size limit.";
+		error = "xBRZ output exceeds the image size limit.";
 		return RealEsrganBackendStatus::FAILED;
 	}
 
@@ -914,7 +947,34 @@ RealEsrganBackendStatus upscaleTerrainTile(
 			target[2] = 0;
 		}
 	}
+	return RealEsrganBackendStatus::COMPLETED;
+}
 
+RealEsrganBackendStatus upscaleTerrainTile(
+	const DecodedImage & source,
+	uint32_t targetScale,
+	DecodedImage & output,
+	std::string & error,
+	HighResPipeline::CancellationToken & cancellation,
+	const TerrainTileFamily * family,
+	uint32_t frameIndex
+)
+{
+	const RealEsrganBackendStatus status = upscaleXbrz(
+		source,
+		targetScale,
+		output,
+		error,
+		cancellation
+	);
+	if(status != RealEsrganBackendStatus::COMPLETED || targetScale == 1)
+		return status;
+
+	const bool transparent = hasTransparency(source);
+	const size_t sourcePixelCount =
+		static_cast<size_t>(source.width) * source.height;
+	const size_t targetPixelCount =
+		output.pixels.size() / 4;
 	if(!transparent)
 	{
 		bool blendEdges = true;

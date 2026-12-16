@@ -26,6 +26,95 @@ namespace
 constexpr int scaleFactor = 4;
 constexpr int tileSize = 256;
 constexpr int tilePadding = 10;
+
+QImage bleedTransparentColors(const QImage & source)
+{
+	const int width = source.width();
+	const int height = source.height();
+	if(width <= 0 || height <= 0)
+		return source;
+
+	const size_t pixelCount = static_cast<size_t>(width) * height;
+	bool hasTransparent = false;
+	bool hasVisible = false;
+	for(int y = 0; y < height; ++y)
+	{
+		const uchar * row = source.constScanLine(y);
+		for(int x = 0; x < width; ++x)
+		{
+			if(row[x * 4 + 3] == 0)
+				hasTransparent = true;
+			else
+				hasVisible = true;
+		}
+	}
+	if(!hasTransparent || !hasVisible)
+		return source;
+
+	QImage output = source.copy();
+	std::vector<uchar> filled(pixelCount, 0);
+	std::vector<int> queue;
+	queue.reserve(pixelCount);
+	static constexpr int offsets[8][2] = {
+		{-1, -1}, {0, -1}, {1, -1},
+		{-1,  0},          {1,  0},
+		{-1,  1}, {0,  1}, {1,  1},
+	};
+	for(int y = 0; y < height; ++y)
+	{
+		const uchar * row = output.constScanLine(y);
+		for(int x = 0; x < width; ++x)
+		{
+			if(row[x * 4 + 3] == 0)
+				continue;
+			bool boundary = false;
+			for(const auto & offset : offsets)
+			{
+				const int nx = x + offset[0];
+				const int ny = y + offset[1];
+				if(nx < 0 || nx >= width || ny < 0 || ny >= height)
+					continue;
+				if(output.constScanLine(ny)[nx * 4 + 3] == 0)
+				{
+					boundary = true;
+					break;
+				}
+			}
+			if(boundary)
+				queue.push_back(y * width + x);
+		}
+	}
+
+	for(size_t head = 0; head < queue.size(); ++head)
+	{
+		const int index = queue[head];
+		const int x = index % width;
+		const int y = index / width;
+		const uchar * parent = output.constScanLine(y) + x * 4;
+		const uchar red = parent[0];
+		const uchar green = parent[1];
+		const uchar blue = parent[2];
+		for(const auto & offset : offsets)
+		{
+			const int nx = x + offset[0];
+			const int ny = y + offset[1];
+			if(nx < 0 || nx >= width || ny < 0 || ny >= height)
+				continue;
+			const int neighbor = ny * width + nx;
+			if(filled[neighbor] != 0)
+				continue;
+			uchar * target = output.scanLine(ny) + nx * 4;
+			if(target[3] != 0)
+				continue;
+			target[0] = red;
+			target[1] = green;
+			target[2] = blue;
+			filled[neighbor] = 1;
+			queue.push_back(neighbor);
+		}
+	}
+	return output;
+}
 }
 
 struct RealESRGANUpscaler::Impl
@@ -87,6 +176,7 @@ struct RealESRGANUpscaler::Impl
 			error = QStringLiteral("Failed to convert input image to RGBA");
 			return false;
 		}
+		rgba = bleedTransparentColors(rgba);
 
 		QImage result(rgba.width() * scaleFactor, rgba.height() * scaleFactor, QImage::Format_RGB888);
 		if(result.isNull())

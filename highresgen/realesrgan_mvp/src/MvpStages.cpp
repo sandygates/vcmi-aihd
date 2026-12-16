@@ -130,6 +130,53 @@ std::shared_ptr<const HighResPipeline::ImageBuffer> makeImageBuffer(
 	buffer->pixels = std::shared_ptr<const void>(owner, owner->data());
 	return buffer;
 }
+
+constexpr double oreMineDetailBlend = 0.50;
+
+RealEsrganBackendStatus preserveOreMineDetail(
+	const DecodedImage & source,
+	DecodedImage & upscaled,
+	uint32_t outputScale,
+	std::string & error,
+	HighResPipeline::CancellationToken & cancellation
+)
+{
+	DecodedImage guide;
+	const RealEsrganBackendStatus status = upscaleXbrz(
+		source,
+		outputScale,
+		guide,
+		error,
+		cancellation
+	);
+	if(status != RealEsrganBackendStatus::COMPLETED)
+		return status;
+	if(guide.width != upscaled.width
+		|| guide.height != upscaled.height
+		|| guide.pixels.size() != upscaled.pixels.size())
+	{
+		error = "Ore mine xBRZ detail guide has an unexpected output extent.";
+		return RealEsrganBackendStatus::FAILED;
+	}
+
+	for(size_t offset = 0; offset < upscaled.pixels.size(); offset += 4)
+	{
+		const double alphaWeight = guide.pixels[offset + 3] / 255.0;
+		if(alphaWeight <= 0.0)
+			continue;
+		const double weight = oreMineDetailBlend * alphaWeight;
+		for(size_t channel = 0; channel < 3; ++channel)
+		{
+			const double value =
+				upscaled.pixels[offset + channel] * (1.0 - weight)
+				+ guide.pixels[offset + channel] * weight;
+			upscaled.pixels[offset + channel] = static_cast<unsigned char>(
+				std::clamp(std::lround(value), 0L, 255L)
+			);
+		}
+	}
+	return RealEsrganBackendStatus::COMPLETED;
+}
 }
 
 InputDecodeStage::InputDecodeStage(
@@ -312,6 +359,8 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 			}
 
 			const std::string & hash = hashIt->second;
+			const bool preserveMineDetail =
+				config.preserveMineDetail && !config.terrainTile;
 			const int outputScale = config.terrainTile
 				? payload.targetScale
 				: 4;
@@ -319,10 +368,12 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 				payload.frames.front().sourceExtent,
 				outputScale
 			);
-			const std::string cacheKey = config.terrainTile
+			std::string cacheKey = config.terrainTile
 				? "terrain-xbrz-v4:"
 					+ std::to_string(outputScale) + ":" + hash
 				: "realesrgan:" + wideToUtf8(config.model) + ":" + hash;
+			if(preserveMineDetail)
+				cacheKey += ":ore-mine-edge-v1";
 
 			DecodedImage outputImage;
 			std::string error;
@@ -398,6 +449,28 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 						std::move(error),
 					};
 				}
+				if(preserveMineDetail)
+				{
+					const RealEsrganBackendStatus detailStatus =
+						preserveOreMineDetail(
+							sourceImage,
+							outputImage,
+							static_cast<uint32_t>(outputScale),
+							error,
+							context.cancellation
+						);
+					if(detailStatus == RealEsrganBackendStatus::CANCELLED)
+						return HighResPipeline::cancelledError(name(), payload.id);
+					if(detailStatus == RealEsrganBackendStatus::FAILED)
+					{
+						return HighResPipeline::StageError{
+							HighResPipeline::ErrorKind::FATAL,
+							name(),
+							payload.id,
+							std::move(error),
+						};
+					}
+				}
 				if(isCancelled(context, cancelled))
 					return HighResPipeline::cancelledError(name(), payload.id);
 				if(config.cache)
@@ -423,6 +496,8 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 			payload.frames.front().nominalScale = outputScale;
 			if(config.terrainTile)
 				payload.frames.front().mask.reset();
+			if(preserveMineDetail)
+				payload.attributes["preserveMineEdges"] = "1";
 			payload.attributes["realEsrganBackend"] =
 				config.terrainTile
 				? std::string("xbrz-terrain-adaptive-grain-seam")
@@ -1154,13 +1229,27 @@ std::future<HighResPipeline::Result<HighResPipeline::ScaledAsset>> FinalizeScale
 							* mask.extent.height * 4
 				);
 				std::vector<unsigned char> alpha;
-				if(!resizeMaskAlpha(
-					   sourceMask,
-					   target.width,
-					   target.height,
-					   alpha,
-					   error
-				   ))
+				const auto preserveAttribute =
+					payload.attributes.find("preserveMineEdges");
+				const bool preserveMineEdges =
+					preserveAttribute != payload.attributes.end()
+					&& preserveAttribute->second == "1";
+				const bool alphaResized = preserveMineEdges
+					? resizeAlphaXbrz(
+						sourceMask,
+						target.width,
+						target.height,
+						alpha,
+						error
+					)
+					: resizeMaskAlpha(
+						sourceMask,
+						target.width,
+						target.height,
+						alpha,
+						error
+					);
+				if(!alphaResized)
 				{
 					return HighResPipeline::StageError{
 						HighResPipeline::ErrorKind::FATAL,

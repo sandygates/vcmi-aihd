@@ -43,6 +43,7 @@ bool decodeImageFromMemory(
 	std::string & error,
 	ImageDecodeTimings * timings = nullptr
 );
+void bleedTransparentColors(DecodedImage & image);
 bool imageInfo(
 	const std::filesystem::path & path,
 	uint32_t & width,
@@ -59,6 +60,14 @@ bool resizeArea(
 );
 
 bool resizeAlphaBicubic(
+	const DecodedImage & source,
+	uint32_t targetWidth,
+	uint32_t targetHeight,
+	std::vector<unsigned char> & alpha,
+	std::string & error
+);
+
+bool resizeAlphaXbrz(
 	const DecodedImage & source,
 	uint32_t targetWidth,
 	uint32_t targetHeight,

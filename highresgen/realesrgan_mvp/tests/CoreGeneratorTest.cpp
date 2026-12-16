@@ -1195,14 +1195,56 @@ void testTerrainTileUpscaler()
 
 	HighResMvp::DecodedImage normalizedFrame = familyFrames[0];
 	HighResMvp::normalizeTerrainTileFrame(family, 0, normalizedFrame);
-	std::array<double, 3> normalizedMean{};
-	for(size_t offset = 0; offset < normalizedFrame.pixels.size(); offset += 4)
+	const auto borderMean = [](const HighResMvp::DecodedImage & image)
 	{
-		for(size_t channel = 0; channel < 3; ++channel)
-			normalizedMean[channel] += normalizedFrame.pixels[offset + channel] / (32.0 * 32.0);
-	}
+		std::array<double, 3> sums{};
+		size_t count = 0;
+		for(uint32_t y = 0; y < image.height; ++y)
+		{
+			for(uint32_t x = 0; x < image.width; ++x)
+			{
+				if(x > 0 && x + 1 < image.width
+					&& y > 0 && y + 1 < image.height)
+				{
+					continue;
+				}
+				const size_t offset =
+					(static_cast<size_t>(y) * image.width + x) * 4;
+				for(size_t channel = 0; channel < 3; ++channel)
+					sums[channel] += image.pixels[offset + channel];
+				++count;
+			}
+		}
+		for(double & value : sums)
+			value /= std::max<size_t>(count, 1);
+		return sums;
+	};
+	const std::array<double, 3> normalizedBorder = borderMean(normalizedFrame);
 	for(size_t channel = 0; channel < 3; ++channel)
-		CHECK(std::abs(normalizedMean[channel] - family.mean[channel]) < 1.0);
+		CHECK(std::abs(normalizedBorder[channel] - family.borderMean[channel]) < 1.0);
+
+	HighResMvp::DecodedImage markedFrame = familyFrames[0];
+	for(uint32_t y = 8; y < 24; ++y)
+	{
+		for(uint32_t x = 8; x < 24; ++x)
+		{
+			const size_t offset =
+				(static_cast<size_t>(y) * markedFrame.width + x) * 4;
+			for(size_t channel = 0; channel < 3; ++channel)
+			{
+				markedFrame.pixels[offset + channel] =
+					static_cast<unsigned char>(
+						markedFrame.pixels[offset + channel] > 40
+							? markedFrame.pixels[offset + channel] - 40
+							: 0
+					);
+			}
+		}
+	}
+	HighResMvp::normalizeTerrainTileFrame(family, 0, markedFrame);
+	const std::array<double, 3> markedBorder = borderMean(markedFrame);
+	for(size_t channel = 0; channel < 3; ++channel)
+		CHECK(std::abs(markedBorder[channel] - family.borderMean[channel]) < 1.0);
 
 	HighResMvp::DecodedImage extremeFrame = familyFrames[18];
 	HighResMvp::normalizeTerrainTileFrame(family, 18, extremeFrame);
@@ -1226,6 +1268,130 @@ void testTerrainTileResourceStems()
 	CHECK(!HighResTerrainTiles::isTerrainTileStem("WSTLT1234"));
 	CHECK(!HighResTerrainTiles::isTerrainTileStem("WSTLT12A"));
 	CHECK(!HighResTerrainTiles::isTerrainTileStem("AVMORE0"));
+}
+
+void testOreMineEdgePreservation()
+{
+	HighResMvp::DecodedImage sourceImage;
+	sourceImage.width = 8;
+	sourceImage.height = 8;
+	sourceImage.quantizationBits = 8;
+	sourceImage.pixels.assign(8 * 8 * 4, 0);
+	for(uint32_t y = 2; y < 6; ++y)
+	{
+		for(uint32_t x = 2; x < 6; ++x)
+		{
+			const size_t offset = (static_cast<size_t>(y) * 8 + x) * 4;
+			sourceImage.pixels[offset + 0] = 255;
+			sourceImage.pixels[offset + 1] = 0;
+			sourceImage.pixels[offset + 2] = 0;
+			sourceImage.pixels[offset + 3] = 255;
+		}
+	}
+
+	auto backend = std::make_shared<CountingRealEsrganBackend>();
+	HighResMvp::MvpConfig config;
+	config.model = L"mine-test";
+	config.cache = std::make_shared<HighResMvp::ImageMemoryCache>();
+	config.realEsrganBackend = backend;
+	config.preserveMineDetail = true;
+	HighResMvp::RealEsrganStage stage(config);
+
+	auto sourceOwner = std::make_shared<std::vector<unsigned char>>(sourceImage.pixels);
+	auto source = std::make_shared<HighResPipeline::ImageBuffer>();
+	source->extent = HighResPipeline::Extent{8, 8};
+	source->stride = 8 * 4;
+	source->format = HighResPipeline::PixelFormat::RGBA8;
+	source->pixels = std::shared_ptr<const void>(sourceOwner, sourceOwner->data());
+
+	HighResPipeline::AssetPayload payload;
+	payload.id = "mine";
+	HighResPipeline::FrameData frame;
+	frame.image = source;
+	frame.sourceExtent = HighResPipeline::Extent{8, 8};
+	frame.currentExtent = HighResPipeline::Extent{8, 8};
+	payload.frames.push_back(std::move(frame));
+	payload.attributes["contentHash"] = "mine-content";
+
+	HighResPipeline::CancellationToken cancellation;
+	HighResPipeline::NullProgressSink progress;
+	HighResPipeline::StageContext context{cancellation, progress};
+	const auto upscaled = stage.submit(std::move(payload), context).get();
+	CHECK(upscaled);
+	CHECK(upscaled.value().attributes.at("preserveMineEdges") == "1");
+	const auto & upscaledFrame = upscaled.value().frames.front();
+	const auto & upscaledBuffer = *upscaledFrame.image;
+	const auto * upscaledPixels =
+		static_cast<const unsigned char *>(upscaledBuffer.pixels.get());
+	const size_t interior = (static_cast<size_t>(16 * 32 + 16) * 4);
+	CHECK(upscaledPixels[interior + 0] == 255);
+	CHECK(upscaledPixels[interior + 1] == 128);
+	CHECK(upscaledPixels[interior + 2] == 128);
+	const size_t transparent = 0;
+	CHECK(upscaledPixels[transparent + 0] == 255);
+	CHECK(upscaledPixels[transparent + 1] == 255);
+	CHECK(upscaledPixels[transparent + 2] == 255);
+
+	HighResMvp::DecodedImage mask;
+	mask.width = 8;
+	mask.height = 8;
+	mask.pixels = sourceImage.pixels;
+	std::vector<unsigned char> xbrzAlpha;
+	std::string error;
+	CHECK(HighResMvp::resizeAlphaXbrz(mask, 16, 16, xbrzAlpha, error));
+	std::vector<unsigned char> bicubicAlpha;
+	CHECK(HighResMvp::resizeAlphaBicubic(mask, 16, 16, bicubicAlpha, error));
+	const auto partialAlpha = [](const std::vector<unsigned char> & alpha)
+	{
+		return static_cast<int>(std::count_if(
+			alpha.begin(),
+			alpha.end(),
+			[](unsigned char value)
+			{
+				return value > 0 && value < 255;
+			}
+		));
+	};
+	CHECK(xbrzAlpha[0] == 0);
+	CHECK(xbrzAlpha[8 * 16 + 8] == 255);
+	CHECK(partialAlpha(xbrzAlpha) < partialAlpha(bicubicAlpha));
+
+	auto scaledPayload = upscaled.value();
+	scaledPayload.frames.front().mask = source;
+	scaledPayload.targetScale = 2;
+	HighResMvp::FinalizeScaleStage finalize;
+	const auto scaled = finalize.submit(std::move(scaledPayload), context).get();
+	CHECK(scaled);
+	const auto & scaledBuffer = *scaled.value().frames.front().image;
+	CHECK(scaledBuffer.extent.width == 16);
+	CHECK(scaledBuffer.extent.height == 16);
+	const auto * scaledPixels =
+		static_cast<const unsigned char *>(scaledBuffer.pixels.get());
+	for(size_t index = 0; index < xbrzAlpha.size(); ++index)
+		CHECK(scaledPixels[index * 4 + 3] == xbrzAlpha[index]);
+}
+
+void testTransparentColorBleed()
+{
+	HighResMvp::DecodedImage image;
+	image.width = 8;
+	image.height = 8;
+	image.pixels.assign(8 * 8 * 4, 0);
+	const size_t visible = (static_cast<size_t>(4) * 8 + 4) * 4;
+	image.pixels[visible + 0] = 200;
+	image.pixels[visible + 1] = 100;
+	image.pixels[visible + 2] = 50;
+	image.pixels[visible + 3] = 255;
+
+	HighResMvp::bleedTransparentColors(image);
+	CHECK(image.pixels[visible + 0] == 200);
+	CHECK(image.pixels[visible + 1] == 100);
+	CHECK(image.pixels[visible + 2] == 50);
+	CHECK(image.pixels[visible + 3] == 255);
+	CHECK(image.pixels[0] == 200);
+	CHECK(image.pixels[1] == 100);
+	CHECK(image.pixels[2] == 50);
+	CHECK(image.pixels[3] == 0);
 }
 
 void testBilateralDenoise()
@@ -3987,6 +4153,8 @@ int main(int argc, char ** argv)
 		testRealEsrganMemoryCacheReuse();
 		testTerrainTileUpscaler();
 		testTerrainTileResourceStems();
+		testOreMineEdgePreservation();
+		testTransparentColorBleed();
 		testTerrainSeamArbitraryResourceName(directory);
 		testBilateralDenoise();
 		testDefDecode(directory);

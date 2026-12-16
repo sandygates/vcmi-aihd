@@ -30,8 +30,8 @@ struct TerrainFrameView
 struct TerrainTileFamily
 {
 	bool valid = false;
-	std::array<double, 3> mean{};
-	double lumaStd = 0.0;
+	std::array<double, 3> borderMean{};
+	double borderLumaStd = 0.0;
 	std::vector<uint32_t> normalizeFrames;
 };
 
@@ -43,6 +43,14 @@ void normalizeTerrainTileFrame(
 	const TerrainTileFamily & family,
 	uint32_t frameIndex,
 	DecodedImage & image
+);
+
+RealEsrganBackendStatus upscaleXbrz(
+	const DecodedImage & source,
+	uint32_t targetScale,
+	DecodedImage & output,
+	std::string & error,
+	HighResPipeline::CancellationToken & cancellation
 );
 
 RealEsrganBackendStatus upscaleTerrainTile(

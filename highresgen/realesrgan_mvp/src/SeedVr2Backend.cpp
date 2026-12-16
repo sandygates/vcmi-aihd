@@ -153,11 +153,13 @@ public:
 			std::filesystem::remove(responsePath, cleanupError);
 		};
 
+		DecodedImage workerInput = source;
+		bleedTransparentColors(workerInput);
 		if(!writePngFile(
 			   inputPath,
-			   source.pixels,
-			   source.width,
-			   source.height,
+			   workerInput.pixels,
+			   workerInput.width,
+			   workerInput.height,
 			   8,
 			   error
 		   ))

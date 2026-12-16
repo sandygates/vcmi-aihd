@@ -13,6 +13,8 @@
 
 #include "../../core/composition/H3Palette.h"
 
+#include "xbrz.h"
+
 #include "stb_image.h"
 #include "stb_image_write.h"
 
@@ -285,6 +287,103 @@ bool decodeImageFromMemory(
 	return true;
 }
 
+void bleedTransparentColors(DecodedImage & image)
+{
+	if(image.width == 0 || image.height == 0
+		|| image.pixels.size()
+			!= static_cast<size_t>(image.width) * image.height * 4)
+	{
+		return;
+	}
+
+	const size_t pixelCount = static_cast<size_t>(image.width) * image.height;
+	bool hasTransparent = false;
+	bool hasVisible = false;
+	for(size_t offset = 3; offset < image.pixels.size(); offset += 4)
+	{
+		if(image.pixels[offset] == 0)
+			hasTransparent = true;
+		else
+			hasVisible = true;
+	}
+	if(!hasTransparent || !hasVisible)
+		return;
+
+	std::vector<unsigned char> filled(pixelCount, 0);
+	std::vector<size_t> queue;
+	queue.reserve(pixelCount);
+	static constexpr int offsets[8][2] = {
+		{-1, -1}, {0, -1}, {1, -1},
+		{-1,  0},          {1,  0},
+		{-1,  1}, {0,  1}, {1,  1},
+	};
+	const auto pixelAt = [&image](uint32_t x, uint32_t y) -> unsigned char *
+	{
+		return image.pixels.data()
+			+ (static_cast<size_t>(y) * image.width + x) * 4;
+	};
+	for(uint32_t y = 0; y < image.height; ++y)
+	{
+		for(uint32_t x = 0; x < image.width; ++x)
+		{
+			if(pixelAt(x, y)[3] == 0)
+				continue;
+			bool boundary = false;
+			for(const auto & offset : offsets)
+			{
+				const int nx = static_cast<int>(x) + offset[0];
+				const int ny = static_cast<int>(y) + offset[1];
+				if(nx < 0 || nx >= static_cast<int>(image.width)
+					|| ny < 0 || ny >= static_cast<int>(image.height))
+				{
+					continue;
+				}
+				if(pixelAt(static_cast<uint32_t>(nx), static_cast<uint32_t>(ny))[3] == 0)
+				{
+					boundary = true;
+					break;
+				}
+			}
+			if(boundary)
+				queue.push_back(static_cast<size_t>(y) * image.width + x);
+		}
+	}
+
+	for(size_t head = 0; head < queue.size(); ++head)
+	{
+		const size_t index = queue[head];
+		const uint32_t x = static_cast<uint32_t>(index % image.width);
+		const uint32_t y = static_cast<uint32_t>(index / image.width);
+		const unsigned char * parent = pixelAt(x, y);
+		const unsigned char red = parent[0];
+		const unsigned char green = parent[1];
+		const unsigned char blue = parent[2];
+		for(const auto & offset : offsets)
+		{
+			const int nx = static_cast<int>(x) + offset[0];
+			const int ny = static_cast<int>(y) + offset[1];
+			if(nx < 0 || nx >= static_cast<int>(image.width)
+				|| ny < 0 || ny >= static_cast<int>(image.height))
+			{
+				continue;
+			}
+			const size_t neighbor =
+				static_cast<size_t>(ny) * image.width + static_cast<size_t>(nx);
+			if(filled[neighbor] != 0)
+				continue;
+			unsigned char * target =
+				pixelAt(static_cast<uint32_t>(nx), static_cast<uint32_t>(ny));
+			if(target[3] != 0)
+				continue;
+			target[0] = red;
+			target[1] = green;
+			target[2] = blue;
+			filled[neighbor] = 1;
+			queue.push_back(neighbor);
+		}
+	}
+}
+
 bool imageInfo(
 	const std::filesystem::path & path,
 	uint32_t & width,
@@ -486,6 +585,72 @@ bool resizeAlphaBicubic(
 				));
 		}
 	}
+	return true;
+}
+
+bool resizeAlphaXbrz(
+	const DecodedImage & source,
+	uint32_t targetWidth,
+	uint32_t targetHeight,
+	std::vector<unsigned char> & alpha,
+	std::string & error
+)
+{
+	if(source.width == 0
+		|| source.height == 0
+		|| source.pixels.size() != static_cast<size_t>(source.width) * source.height * 4
+		|| targetWidth == 0
+		|| targetHeight == 0)
+	{
+		error = "Cannot resize an invalid alpha mask.";
+		return false;
+	}
+
+	const uint32_t factorX = targetWidth / source.width;
+	const uint32_t factorY = targetHeight / source.height;
+	if(targetWidth != source.width * factorX
+		|| targetHeight != source.height * factorY
+		|| factorX != factorY
+		|| factorX < 2
+		|| factorX > static_cast<uint32_t>(xbrz::SCALE_FACTOR_MAX))
+	{
+		return resizeAlphaBicubic(
+			source,
+			targetWidth,
+			targetHeight,
+			alpha,
+			error
+		);
+	}
+
+	const size_t sourcePixelCount =
+		static_cast<size_t>(source.width) * source.height;
+	std::vector<uint32_t> sourcePixels(sourcePixelCount);
+	for(size_t pixel = 0; pixel < sourcePixelCount; ++pixel)
+	{
+		sourcePixels[pixel] =
+			(static_cast<uint32_t>(source.pixels[pixel * 4 + 3]) << 24)
+			| 0x00FFFFFFU;
+	}
+
+	const size_t targetPixelCount =
+		static_cast<size_t>(targetWidth) * targetHeight;
+	std::vector<uint32_t> targetPixels(targetPixelCount);
+	xbrz::ScalerCfg config;
+	config.equalColorTolerance = 5.0;
+	xbrz::scale(
+		factorX,
+		sourcePixels.data(),
+		targetPixels.data(),
+		static_cast<int>(source.width),
+		static_cast<int>(source.height),
+		xbrz::ColorFormat::ARGB,
+		config
+	);
+
+	alpha.resize(targetPixelCount);
+	for(size_t pixel = 0; pixel < targetPixelCount; ++pixel)
+		alpha[pixel] = static_cast<unsigned char>((targetPixels[pixel] >> 24) & 0xFFU);
 	return true;
 }
 
