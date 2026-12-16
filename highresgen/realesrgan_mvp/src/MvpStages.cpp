@@ -131,7 +131,207 @@ std::shared_ptr<const HighResPipeline::ImageBuffer> makeImageBuffer(
 	return buffer;
 }
 
-constexpr double oreMineDetailBlend = 0.50;
+constexpr uint32_t oreMineEdgeBandOriginalPixels = 5;
+constexpr double oreMineGrainStrength = 0.55;
+constexpr double cutoutEdgeLumaMargin = 10.0;
+constexpr double cutoutEdgeDarkLimit = 100.0;
+constexpr double cutoutEdgeMinBright = 150.0;
+constexpr double cutoutEdgeMinContrast = 30.0;
+constexpr uint32_t cutoutEdgeContrastRadiusOriginalPixels = 2;
+
+std::vector<float> inwardDistanceFromTransparent(
+	const DecodedImage & image,
+	unsigned char threshold
+)
+{
+	const size_t pixelCount = static_cast<size_t>(image.width) * image.height;
+	constexpr float outsideDistance = 1e9f;
+	constexpr float diagonal = 1.41421356f;
+	std::vector<float> distance(pixelCount, outsideDistance);
+	for(size_t pixel = 0; pixel < pixelCount; ++pixel)
+	{
+		if(image.pixels[pixel * 4 + 3] < threshold)
+			distance[pixel] = 0.0f;
+	}
+	for(uint32_t y = 0; y < image.height; ++y)
+	{
+		for(uint32_t x = 0; x < image.width; ++x)
+		{
+			const size_t pixel = static_cast<size_t>(y) * image.width + x;
+			if(distance[pixel] <= 0.0f)
+				continue;
+			float current = distance[pixel];
+			if(x > 0)
+				current = std::min(current, distance[pixel - 1] + 1.0f);
+			if(y > 0)
+			{
+				current = std::min(current, distance[pixel - image.width] + 1.0f);
+				if(x > 0)
+				{
+					current = std::min(
+						current,
+						distance[pixel - image.width - 1] + diagonal
+					);
+				}
+				if(x + 1 < image.width)
+				{
+					current = std::min(
+						current,
+						distance[pixel - image.width + 1] + diagonal
+					);
+				}
+			}
+			distance[pixel] = current;
+		}
+	}
+	for(uint32_t y = image.height; y-- > 0;)
+	{
+		for(uint32_t x = image.width; x-- > 0;)
+		{
+			const size_t pixel = static_cast<size_t>(y) * image.width + x;
+			if(distance[pixel] <= 0.0f)
+				continue;
+			float current = distance[pixel];
+			if(x + 1 < image.width)
+				current = std::min(current, distance[pixel + 1] + 1.0f);
+			if(y + 1 < image.height)
+			{
+				current = std::min(current, distance[pixel + image.width] + 1.0f);
+				if(x + 1 < image.width)
+				{
+					current = std::min(
+						current,
+						distance[pixel + image.width + 1] + diagonal
+					);
+				}
+				if(x > 0)
+				{
+					current = std::min(
+						current,
+						distance[pixel + image.width - 1] + diagonal
+					);
+				}
+			}
+			distance[pixel] = current;
+		}
+	}
+	return distance;
+}
+
+RealEsrganBackendStatus restoreCutoutEdgeColors(
+	const DecodedImage & source,
+	DecodedImage & upscaled,
+	uint32_t outputScale,
+	std::string & error,
+	HighResPipeline::CancellationToken & cancellation
+)
+{
+	DecodedImage guide;
+	const RealEsrganBackendStatus status = upscaleXbrz(
+		source,
+		outputScale,
+		guide,
+		error,
+		cancellation
+	);
+	if(status != RealEsrganBackendStatus::COMPLETED)
+		return status;
+	if(guide.width != upscaled.width
+		|| guide.height != upscaled.height
+		|| guide.pixels.size() != upscaled.pixels.size())
+	{
+		error = "Cutout edge guide has an unexpected output extent.";
+		return RealEsrganBackendStatus::FAILED;
+	}
+
+	const size_t pixelCount = static_cast<size_t>(guide.width) * guide.height;
+	std::vector<float> guideLuma(pixelCount);
+	std::vector<float> outputLuma(pixelCount);
+	for(size_t pixel = 0; pixel < pixelCount; ++pixel)
+	{
+		const unsigned char * guidePixel = guide.pixels.data() + pixel * 4;
+		const unsigned char * outputPixel = upscaled.pixels.data() + pixel * 4;
+		guideLuma[pixel] = static_cast<float>(
+			0.299 * guidePixel[0]
+			+ 0.587 * guidePixel[1]
+			+ 0.114 * guidePixel[2]
+		);
+		outputLuma[pixel] = static_cast<float>(
+			0.299 * outputPixel[0]
+			+ 0.587 * outputPixel[1]
+			+ 0.114 * outputPixel[2]
+		);
+	}
+
+	const int radius = static_cast<int>(
+		cutoutEdgeContrastRadiusOriginalPixels * outputScale
+	);
+	for(uint32_t y = 0; y < guide.height; ++y)
+	{
+		if((y & 31U) == 0 && cancellation.isCancelled())
+			return RealEsrganBackendStatus::CANCELLED;
+		for(uint32_t x = 0; x < guide.width; ++x)
+		{
+			const size_t pixel = static_cast<size_t>(y) * guide.width + x;
+			const size_t offset = pixel * 4;
+			if(guide.pixels[offset + 3] < 128)
+				continue;
+			const double sourceLuma = guideLuma[pixel];
+			if(sourceLuma < cutoutEdgeDarkLimit)
+				continue;
+			const double allowedMinimum = sourceLuma - cutoutEdgeLumaMargin;
+			if(outputLuma[pixel] >= allowedMinimum)
+				continue;
+
+			float localBrightest = sourceLuma;
+			for(int dy = -radius; dy <= radius; ++dy)
+			{
+				const int ny = static_cast<int>(y) + dy;
+				if(ny < 0 || ny >= static_cast<int>(guide.height))
+					continue;
+				for(int dx = -radius; dx <= radius; ++dx)
+				{
+					const int nx = static_cast<int>(x) + dx;
+					if(nx < 0 || nx >= static_cast<int>(guide.width))
+						continue;
+					const size_t neighbor =
+						static_cast<size_t>(ny) * guide.width
+						+ static_cast<size_t>(nx);
+					if(guide.pixels[neighbor * 4 + 3] >= 128)
+					{
+						localBrightest = std::max(
+							localBrightest,
+							guideLuma[neighbor]
+						);
+					}
+				}
+			}
+			if(localBrightest < cutoutEdgeMinBright
+				|| localBrightest - outputLuma[pixel] < cutoutEdgeMinContrast)
+			{
+				continue;
+			}
+
+			const double lift = allowedMinimum - outputLuma[pixel];
+			for(size_t channel = 0; channel < 3; ++channel)
+			{
+				upscaled.pixels[offset + channel] = static_cast<unsigned char>(
+					std::clamp(
+						std::lround(
+							static_cast<double>(upscaled.pixels[offset + channel])
+							+ lift
+						),
+						0L,
+						255L
+					)
+				);
+			}
+		}
+	}
+	return !cancellation.isCancelled()
+		? RealEsrganBackendStatus::COMPLETED
+		: RealEsrganBackendStatus::CANCELLED;
+}
 
 RealEsrganBackendStatus preserveOreMineDetail(
 	const DecodedImage & source,
@@ -159,17 +359,44 @@ RealEsrganBackendStatus preserveOreMineDetail(
 		return RealEsrganBackendStatus::FAILED;
 	}
 
-	for(size_t offset = 0; offset < upscaled.pixels.size(); offset += 4)
+	DecodedImage grainedGuide = guide;
+	if(!applySpriteTerrainGrain(
+		   source,
+		   grainedGuide,
+		   outputScale,
+		   cancellation
+	   ))
+		return RealEsrganBackendStatus::CANCELLED;
+
+	const size_t pixelCount = static_cast<size_t>(guide.width) * guide.height;
+	const std::vector<float> distance = inwardDistanceFromTransparent(guide, 128);
+
+	const float bandWidth =
+		static_cast<float>(oreMineEdgeBandOriginalPixels * outputScale);
+	for(size_t pixel = 0; pixel < pixelCount; ++pixel)
 	{
-		const double alphaWeight = guide.pixels[offset + 3] / 255.0;
-		if(alphaWeight <= 0.0)
+		const size_t offset = pixel * 4;
+		if(guide.pixels[offset + 3] < 128)
 			continue;
-		const double weight = oreMineDetailBlend * alphaWeight;
+		const float pixelDistance = distance[pixel];
+		if(pixelDistance >= bandWidth)
+			continue;
+		const float normalized = std::clamp(
+			(pixelDistance - 1.0f) / std::max(bandWidth - 1.0f, 1.0f),
+			0.0f,
+			1.0f
+		);
+		const double weight = 1.0 - static_cast<double>(
+			normalized * normalized * (3.0f - 2.0f * normalized)
+		);
 		for(size_t channel = 0; channel < 3; ++channel)
 		{
+			const double grain =
+				static_cast<int>(grainedGuide.pixels[offset + channel])
+				- static_cast<int>(guide.pixels[offset + channel]);
 			const double value =
-				upscaled.pixels[offset + channel] * (1.0 - weight)
-				+ guide.pixels[offset + channel] * weight;
+				upscaled.pixels[offset + channel]
+				+ grain * weight * oreMineGrainStrength;
 			upscaled.pixels[offset + channel] = static_cast<unsigned char>(
 				std::clamp(std::lround(value), 0L, 255L)
 			);
@@ -361,6 +588,10 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 			const std::string & hash = hashIt->second;
 			const bool preserveMineDetail =
 				config.preserveMineDetail && !config.terrainTile;
+			const bool restoreCutoutEdges =
+				config.restoreCutoutEdgeColors
+				&& !config.terrainTile
+				&& payload.frames.front().mask != nullptr;
 			const int outputScale = config.terrainTile
 				? payload.targetScale
 				: 4;
@@ -373,7 +604,9 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 					+ std::to_string(outputScale) + ":" + hash
 				: "realesrgan:" + wideToUtf8(config.model) + ":" + hash;
 			if(preserveMineDetail)
-				cacheKey += ":ore-mine-edge-v1";
+				cacheKey += ":ore-mine-edge-v2";
+			if(restoreCutoutEdges)
+				cacheKey += ":source-guided-cutout-v1";
 
 			DecodedImage outputImage;
 			std::string error;
@@ -471,6 +704,28 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 						};
 					}
 				}
+				if(restoreCutoutEdges)
+				{
+					const RealEsrganBackendStatus edgeStatus =
+						restoreCutoutEdgeColors(
+							sourceImage,
+							outputImage,
+							static_cast<uint32_t>(outputScale),
+							error,
+							context.cancellation
+						);
+					if(edgeStatus == RealEsrganBackendStatus::CANCELLED)
+						return HighResPipeline::cancelledError(name(), payload.id);
+					if(edgeStatus == RealEsrganBackendStatus::FAILED)
+					{
+						return HighResPipeline::StageError{
+							HighResPipeline::ErrorKind::FATAL,
+							name(),
+							payload.id,
+							std::move(error),
+						};
+					}
+				}
 				if(isCancelled(context, cancelled))
 					return HighResPipeline::cancelledError(name(), payload.id);
 				if(config.cache)
@@ -498,6 +753,8 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 				payload.frames.front().mask.reset();
 			if(preserveMineDetail)
 				payload.attributes["preserveMineEdges"] = "1";
+			if(restoreCutoutEdges)
+				payload.attributes["restoreCutoutEdgeColors"] = "1";
 			payload.attributes["realEsrganBackend"] =
 				config.terrainTile
 				? std::string("xbrz-terrain-adaptive-grain-seam")

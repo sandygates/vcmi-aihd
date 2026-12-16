@@ -53,6 +53,13 @@ RealEsrganBackendStatus upscaleXbrz(
 	HighResPipeline::CancellationToken & cancellation
 );
 
+bool applySpriteTerrainGrain(
+	const DecodedImage & source,
+	DecodedImage & image,
+	uint32_t targetScale,
+	HighResPipeline::CancellationToken & cancellation
+);
+
 RealEsrganBackendStatus upscaleTerrainTile(
 	const DecodedImage & source,
 	uint32_t targetScale,

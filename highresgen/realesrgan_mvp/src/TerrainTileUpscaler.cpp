@@ -486,40 +486,16 @@ uint64_t hashImagePixels(const std::vector<unsigned char> & pixels)
 	return hash;
 }
 
-bool applyAdaptiveTerrainGrain(
+bool applyShapedTerrainGrain(
 	const DecodedImage & source,
 	DecodedImage & image,
 	uint32_t targetScale,
+	double targetHighPass,
+	double grainContribution,
+	bool skipTransparent,
 	HighResPipeline::CancellationToken & cancellation
 )
 {
-	const double sourceHighPass = imageHighPassRms(source);
-	if(sourceHighPass <= 1e-6)
-		return true;
-	const double targetBeforeScale = std::min(
-		grainTargetMax,
-		grainTargetSourceRatio * sourceHighPass
-			+ grainTargetSaturationRatio
-				* std::min(sourceHighPass, grainTargetSaturationHighPass)
-			+ grainTargetRamp
-				* std::max(
-					sourceHighPass - grainTargetSaturationHighPass,
-					0.0
-				)
-	);
-	const double targetHighPass = targetBeforeScale
-		* std::pow(
-			2.0 / static_cast<double>(targetScale),
-			grainScaleExponent
-		);
-	if(targetHighPass <= 1e-6)
-		return true;
-
-	const double baseHighPass = imageHighPassRms(image);
-	const double grainContribution = std::sqrt(std::max(
-		targetHighPass * targetHighPass - baseHighPass * baseHighPass,
-		0.0
-	));
 	if(grainContribution <= 1e-6)
 		return true;
 
@@ -677,6 +653,8 @@ bool applyAdaptiveTerrainGrain(
 	const double gain = grainContribution / noiseHighPass;
 	for(size_t pixel = 0; pixel < pixelCount; ++pixel)
 	{
+		if(skipTransparent && image.pixels[pixel * 4 + 3] == 0)
+			continue;
 		const double grain = shaped[pixel] * gain;
 		for(size_t channel = 0; channel < 3; ++channel)
 		{
@@ -692,6 +670,88 @@ bool applyAdaptiveTerrainGrain(
 	}
 	return !cancellation.isCancelled();
 }
+
+double terrainGrainTargetHighPass(
+	const DecodedImage & source,
+	uint32_t targetScale
+)
+{
+	const double sourceHighPass = imageHighPassRms(source);
+	if(sourceHighPass <= 1e-6)
+		return 0.0;
+	const double targetBeforeScale = std::min(
+		grainTargetMax,
+		grainTargetSourceRatio * sourceHighPass
+			+ grainTargetSaturationRatio
+				* std::min(sourceHighPass, grainTargetSaturationHighPass)
+			+ grainTargetRamp
+				* std::max(
+					sourceHighPass - grainTargetSaturationHighPass,
+					0.0
+				)
+	);
+	return targetBeforeScale
+		* std::pow(
+			2.0 / static_cast<double>(targetScale),
+			grainScaleExponent
+		);
+}
+
+bool applyAdaptiveTerrainGrain(
+	const DecodedImage & source,
+	DecodedImage & image,
+	uint32_t targetScale,
+	HighResPipeline::CancellationToken & cancellation
+)
+{
+	const double targetHighPass = terrainGrainTargetHighPass(
+		source,
+		targetScale
+	);
+	if(targetHighPass <= 1e-6)
+		return true;
+	const double baseHighPass = imageHighPassRms(image);
+	const double grainContribution = std::sqrt(std::max(
+		targetHighPass * targetHighPass - baseHighPass * baseHighPass,
+		0.0
+	));
+	return applyShapedTerrainGrain(
+		source,
+		image,
+		targetScale,
+		targetHighPass,
+		grainContribution,
+		false,
+		cancellation
+	);
+}
+}
+
+bool applySpriteTerrainGrain(
+	const DecodedImage & source,
+	DecodedImage & image,
+	uint32_t targetScale,
+	HighResPipeline::CancellationToken & cancellation
+)
+{
+	if(!validImage(source)
+		|| !validImage(image)
+		|| image.width != source.width * targetScale
+		|| image.height != source.height * targetScale)
+		return false;
+	const double targetHighPass = terrainGrainTargetHighPass(
+		source,
+		targetScale
+	);
+	return applyShapedTerrainGrain(
+		source,
+		image,
+		targetScale,
+		targetHighPass,
+		targetHighPass,
+		true,
+		cancellation
+	);
 }
 
 TerrainTileFamily analyzeTerrainTileFamily(

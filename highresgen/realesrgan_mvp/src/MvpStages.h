@@ -46,6 +46,7 @@ struct MvpConfig
 	uint32_t terrainFrameIndex = 0;
 	bool terrainTile = false;
 	bool preserveMineDetail = false;
+	bool restoreCutoutEdgeColors = false;
 };
 
 class InputDecodeStage final : public HighResPipeline::Stage<

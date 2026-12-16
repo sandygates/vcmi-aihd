@@ -838,6 +838,53 @@ public:
 	int calls = 0;
 };
 
+class CutoutEdgeTestBackend final : public HighResMvp::IRealEsrganBackend
+{
+public:
+	std::string name() const override
+	{
+		return "cutout-edge-test";
+	}
+
+	HighResMvp::RealEsrganBackendStatus upscale(
+		const HighResMvp::DecodedImage & source,
+		HighResMvp::DecodedImage & output,
+		std::string &,
+		HighResPipeline::CancellationToken &
+	) override
+	{
+		output.width = source.width * 4;
+		output.height = source.height * 4;
+		output.quantizationBits = source.quantizationBits;
+		output.pixels.resize(
+			static_cast<size_t>(output.width) * output.height * 4
+		);
+		for(uint32_t y = 0; y < output.height; ++y)
+		{
+			for(uint32_t x = 0; x < output.width; ++x)
+			{
+				const uint32_t sourceX = x / 4;
+				const uint32_t sourceY = y / 4;
+				const size_t sourceOffset =
+					(static_cast<size_t>(sourceY) * source.width + sourceX) * 4;
+				const bool opaque = source.pixels[sourceOffset + 3] >= 128;
+				const uint32_t edgeDistance = (std::min)(
+					(std::min)(sourceX - 4, 19 - sourceX),
+					(std::min)(sourceY - 4, 19 - sourceY)
+				);
+				const bool darkRim =
+					opaque && (edgeDistance == 2 || edgeDistance == 3);
+				const size_t offset =
+					(static_cast<size_t>(y) * output.width + x) * 4;
+				for(size_t channel = 0; channel < 3; ++channel)
+					output.pixels[offset + channel] = darkRim ? 35 : 220;
+				output.pixels[offset + 3] = 255;
+			}
+		}
+		return HighResMvp::RealEsrganBackendStatus::COMPLETED;
+	}
+};
+
 void testRealEsrganMemoryCacheReuse()
 {
 	auto backend = std::make_shared<CountingRealEsrganBackend>();
@@ -1273,15 +1320,15 @@ void testTerrainTileResourceStems()
 void testOreMineEdgePreservation()
 {
 	HighResMvp::DecodedImage sourceImage;
-	sourceImage.width = 8;
-	sourceImage.height = 8;
+	sourceImage.width = 24;
+	sourceImage.height = 24;
 	sourceImage.quantizationBits = 8;
-	sourceImage.pixels.assign(8 * 8 * 4, 0);
-	for(uint32_t y = 2; y < 6; ++y)
+	sourceImage.pixels.assign(24 * 24 * 4, 0);
+	for(uint32_t y = 4; y < 20; ++y)
 	{
-		for(uint32_t x = 2; x < 6; ++x)
+		for(uint32_t x = 4; x < 20; ++x)
 		{
-			const size_t offset = (static_cast<size_t>(y) * 8 + x) * 4;
+			const size_t offset = (static_cast<size_t>(y) * 24 + x) * 4;
 			sourceImage.pixels[offset + 0] = 255;
 			sourceImage.pixels[offset + 1] = 0;
 			sourceImage.pixels[offset + 2] = 0;
@@ -1299,8 +1346,8 @@ void testOreMineEdgePreservation()
 
 	auto sourceOwner = std::make_shared<std::vector<unsigned char>>(sourceImage.pixels);
 	auto source = std::make_shared<HighResPipeline::ImageBuffer>();
-	source->extent = HighResPipeline::Extent{8, 8};
-	source->stride = 8 * 4;
+	source->extent = HighResPipeline::Extent{24, 24};
+	source->stride = 24 * 4;
 	source->format = HighResPipeline::PixelFormat::RGBA8;
 	source->pixels = std::shared_ptr<const void>(sourceOwner, sourceOwner->data());
 
@@ -1308,8 +1355,8 @@ void testOreMineEdgePreservation()
 	payload.id = "mine";
 	HighResPipeline::FrameData frame;
 	frame.image = source;
-	frame.sourceExtent = HighResPipeline::Extent{8, 8};
-	frame.currentExtent = HighResPipeline::Extent{8, 8};
+	frame.sourceExtent = HighResPipeline::Extent{24, 24};
+	frame.currentExtent = HighResPipeline::Extent{24, 24};
 	payload.frames.push_back(std::move(frame));
 	payload.attributes["contentHash"] = "mine-content";
 
@@ -1323,24 +1370,41 @@ void testOreMineEdgePreservation()
 	const auto & upscaledBuffer = *upscaledFrame.image;
 	const auto * upscaledPixels =
 		static_cast<const unsigned char *>(upscaledBuffer.pixels.get());
-	const size_t interior = (static_cast<size_t>(16 * 32 + 16) * 4);
+	CHECK(upscaledBuffer.extent.width == 96);
+	CHECK(upscaledBuffer.extent.height == 96);
+	// The center is outside the 5 * 4 px edge band and stays Real-ESRGAN.
+	const size_t interior = (static_cast<size_t>(48 * 96 + 48) * 4);
 	CHECK(upscaledPixels[interior + 0] == 255);
-	CHECK(upscaledPixels[interior + 1] == 128);
-	CHECK(upscaledPixels[interior + 2] == 128);
+	CHECK(upscaledPixels[interior + 1] == 255);
+	CHECK(upscaledPixels[interior + 2] == 255);
+	bool bandChanged = false;
+	for(uint32_t y = 16; y < 36; ++y)
+	{
+		const size_t offset = (static_cast<size_t>(y) * 96 + 48) * 4;
+		bandChanged =
+			bandChanged
+			|| upscaledPixels[offset + 0] != 255
+			|| upscaledPixels[offset + 1] != 255
+			|| upscaledPixels[offset + 2] != 255;
+		// Grain keeps the white Real-ESRGAN colour instead of replacing it.
+		CHECK(upscaledPixels[offset + 1] >= 200);
+		CHECK(upscaledPixels[offset + 2] >= 200);
+	}
+	CHECK(bandChanged);
 	const size_t transparent = 0;
 	CHECK(upscaledPixels[transparent + 0] == 255);
 	CHECK(upscaledPixels[transparent + 1] == 255);
 	CHECK(upscaledPixels[transparent + 2] == 255);
 
 	HighResMvp::DecodedImage mask;
-	mask.width = 8;
-	mask.height = 8;
+	mask.width = 24;
+	mask.height = 24;
 	mask.pixels = sourceImage.pixels;
 	std::vector<unsigned char> xbrzAlpha;
 	std::string error;
-	CHECK(HighResMvp::resizeAlphaXbrz(mask, 16, 16, xbrzAlpha, error));
+	CHECK(HighResMvp::resizeAlphaXbrz(mask, 48, 48, xbrzAlpha, error));
 	std::vector<unsigned char> bicubicAlpha;
-	CHECK(HighResMvp::resizeAlphaBicubic(mask, 16, 16, bicubicAlpha, error));
+	CHECK(HighResMvp::resizeAlphaBicubic(mask, 48, 48, bicubicAlpha, error));
 	const auto partialAlpha = [](const std::vector<unsigned char> & alpha)
 	{
 		return static_cast<int>(std::count_if(
@@ -1353,7 +1417,7 @@ void testOreMineEdgePreservation()
 		));
 	};
 	CHECK(xbrzAlpha[0] == 0);
-	CHECK(xbrzAlpha[8 * 16 + 8] == 255);
+	CHECK(xbrzAlpha[24 * 48 + 24] == 255);
 	CHECK(partialAlpha(xbrzAlpha) < partialAlpha(bicubicAlpha));
 
 	auto scaledPayload = upscaled.value();
@@ -1363,12 +1427,106 @@ void testOreMineEdgePreservation()
 	const auto scaled = finalize.submit(std::move(scaledPayload), context).get();
 	CHECK(scaled);
 	const auto & scaledBuffer = *scaled.value().frames.front().image;
-	CHECK(scaledBuffer.extent.width == 16);
-	CHECK(scaledBuffer.extent.height == 16);
+	CHECK(scaledBuffer.extent.width == 48);
+	CHECK(scaledBuffer.extent.height == 48);
 	const auto * scaledPixels =
 		static_cast<const unsigned char *>(scaledBuffer.pixels.get());
 	for(size_t index = 0; index < xbrzAlpha.size(); ++index)
 		CHECK(scaledPixels[index * 4 + 3] == xbrzAlpha[index]);
+}
+
+void testSourceGuidedCutoutEdgeColors()
+{
+	const size_t rim = (static_cast<size_t>(24 * 48 + 12) * 4);
+	const size_t interior = (static_cast<size_t>(24 * 48 + 24) * 4);
+	const auto runCase = [&](bool sourceDarkEdge, bool restore) -> std::array<int, 2>
+	{
+		HighResMvp::DecodedImage sourceImage;
+		sourceImage.width = 24;
+		sourceImage.height = 24;
+		sourceImage.quantizationBits = 8;
+		sourceImage.pixels.assign(24 * 24 * 4, 0);
+		for(uint32_t y = 4; y < 20; ++y)
+		{
+			for(uint32_t x = 4; x < 20; ++x)
+			{
+				const uint32_t edgeDistance = (std::min)(
+					(std::min)(x - 4, 19 - x),
+					(std::min)(y - 4, 19 - y)
+				);
+				const bool darkEdge =
+					sourceDarkEdge
+					&& (edgeDistance == 2 || edgeDistance == 3);
+				const size_t offset = (static_cast<size_t>(y) * 24 + x) * 4;
+				for(size_t channel = 0; channel < 3; ++channel)
+					sourceImage.pixels[offset + channel] = darkEdge ? 35 : 220;
+				sourceImage.pixels[offset + 3] = 255;
+			}
+		}
+
+		HighResMvp::MvpConfig config;
+		config.model = L"cutout-edge-test";
+		config.realEsrganBackend = std::make_shared<CutoutEdgeTestBackend>();
+		config.restoreCutoutEdgeColors = restore;
+		HighResMvp::RealEsrganStage stage(config);
+
+		auto sourceOwner =
+			std::make_shared<std::vector<unsigned char>>(sourceImage.pixels);
+		auto source = std::make_shared<HighResPipeline::ImageBuffer>();
+		source->extent = HighResPipeline::Extent{24, 24};
+		source->stride = 24 * 4;
+		source->format = HighResPipeline::PixelFormat::RGBA8;
+		source->pixels = std::shared_ptr<const void>(
+			sourceOwner,
+			sourceOwner->data()
+		);
+
+		HighResPipeline::AssetPayload payload;
+		payload.id = "bright-cutout";
+		HighResPipeline::FrameData frame;
+		frame.image = source;
+		frame.mask = source;
+		frame.sourceExtent = HighResPipeline::Extent{24, 24};
+		frame.currentExtent = HighResPipeline::Extent{24, 24};
+		payload.frames.push_back(std::move(frame));
+		payload.attributes["contentHash"] = "bright-cutout-content";
+
+		HighResPipeline::CancellationToken cancellation;
+		HighResPipeline::NullProgressSink progress;
+		HighResPipeline::StageContext context{cancellation, progress};
+		const auto upscaled = stage.submit(std::move(payload), context).get();
+		CHECK(upscaled);
+		if(restore)
+		{
+			CHECK(upscaled.value().attributes.at(
+				"restoreCutoutEdgeColors"
+			) == "1");
+		}
+		else
+		{
+			CHECK(upscaled.value().attributes.find(
+				"restoreCutoutEdgeColors"
+			) == upscaled.value().attributes.end());
+		}
+
+		auto scaledPayload = upscaled.value();
+		scaledPayload.targetScale = 2;
+		HighResMvp::FinalizeScaleStage finalize;
+		const auto scaled =
+			finalize.submit(std::move(scaledPayload), context).get();
+		CHECK(scaled);
+		const auto * scaledPixels = static_cast<const unsigned char *>(
+			scaled.value().frames.front().image->pixels.get()
+		);
+		return {scaledPixels[rim + 0], scaledPixels[interior + 0]};
+	};
+
+	const auto brightResult = runCase(false, true);
+	CHECK(brightResult[0] > 120);
+	CHECK(brightResult[1] == 220);
+	const auto darkResult = runCase(true, true);
+	CHECK(darkResult[0] == 35);
+	CHECK(runCase(false, false)[0] == 35);
 }
 
 void testTransparentColorBleed()
@@ -4154,6 +4312,7 @@ int main(int argc, char ** argv)
 		testTerrainTileUpscaler();
 		testTerrainTileResourceStems();
 		testOreMineEdgePreservation();
+		testSourceGuidedCutoutEdgeColors();
 		testTransparentColorBleed();
 		testTerrainSeamArbitraryResourceName(directory);
 		testBilateralDenoise();

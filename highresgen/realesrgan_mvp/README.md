@@ -160,9 +160,16 @@ The in-process backend keeps the model and GPU instance resident across images.
 Real-ESRGAN output skips bilateral denoise and cutout edge postprocessing to
 preserve synthesized detail. Non-Real-ESRGAN processing remains available for
 the denoise stage, using radius 2, spatial sigma 1.8, and color sigma 18.
-Ore mine resources (`SPRITES/AVMOR*`) additionally blend xBRZ edge and texture
-detail into the X4 output and use xBRZ alpha resampling, preserving their
-pixel-art outlines against terrain tiles.
+Ore mine resources (`SPRITES/AVMOR*`) use a `5 * N` output-pixel band around
+their opaque contour. Only a scaled Terrain Seam grain delta is transferred
+over the Real-ESRGAN X4 output, fading smoothly to Real-ESRGAN inward without
+replacing its colour or contour; the band uses xBRZ alpha resampling.
+Transparent resources preserve their source-guided edge colors. Where the
+xBRZ source guide is not itself dark, is next to a brighter source area, and
+Real-ESRGAN darkens it by more than 10 luminance levels, the pixel is lifted
+toward the source level. Original dark outlines stay dark, while newly
+introduced black rims on originally bright edges are suppressed. The alpha
+silhouette is unchanged.
 The GUI generation path preserves the source image's RGB quantization depth.
 
 Pipeline utilization logs report each stage independently. The percentage is

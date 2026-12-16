@@ -8272,7 +8272,7 @@
                             "name": "对象"
                         },
                         {
-                            "algorithm": "seedvr2-3b",
+                            "algorithm": "xSRZ",
                             "dirs": [
                             ],
                             "files": [
@@ -8394,7 +8394,7 @@
                             "name": "物品"
                         },
                         {
-                            "algorithm": "seedvr2-3b",
+                            "algorithm": "terrain-seam-hd",
                             "dirs": [
                             ],
                             "files": [
@@ -8428,10 +8428,6 @@
                                 },
                                 {
                                     "name": "SPRITES/DIRTTL",
-                                    "type": 2
-                                },
-                                {
-                                    "name": "SPRITES/EDG",
                                     "type": 2
                                 },
                                 {
@@ -10211,7 +10207,7 @@
                             "name": "面板"
                         },
                         {
-                            "algorithm": "seedvr2-3b",
+                            "algorithm": "xSRZ",
                             "dirs": [
                             ],
                             "files": [
@@ -10428,6 +10424,10 @@
                                     "name": "SPRITES/AGEMUR",
                                     "reference": "config/widgets/adventureMap.json:877",
                                     "type": 2
+                                },
+                                {
+                                    "name": "SPRITES/EDG",
+                                    "type": 2
                                 }
                             ],
                             "marked": true,
@@ -10441,7 +10441,7 @@
                 {
                     "dirs": [
                         {
-                            "algorithm": "seedvr2-3b",
+                            "algorithm": "xSRZ",
                             "dirs": [
                             ],
                             "files": [
@@ -10570,7 +10570,7 @@
                             "name": "船只"
                         },
                         {
-                            "algorithm": "seedvr2-3b",
+                            "algorithm": "xSRZ",
                             "dirs": [
                             ],
                             "files": [
@@ -22521,7 +22521,7 @@
                             "name": "生物巢穴"
                         },
                         {
-                            "algorithm": "seedvr2-3b",
+                            "algorithm": "xSRZ",
                             "dirs": [
                             ],
                             "files": [
@@ -38319,7 +38319,7 @@
                 {
                     "dirs": [
                         {
-                            "algorithm": "seedvr2-3b",
+                            "algorithm": "xSRZ",
                             "dirs": [
                             ],
                             "files": [

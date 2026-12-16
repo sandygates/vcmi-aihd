@@ -2181,6 +2181,8 @@ GenerationRunSummary runGenerationJob(
 			currentConfig->terrainTile = terrainTile;
 			currentConfig->preserveMineDetail =
 				!terrainTile && isOreMineSpriteResource(resourcePath);
+			currentConfig->restoreCutoutEdgeColors =
+				!terrainTile;
 			currentConfig->terrainFamily = std::move(terrainFamily);
 			currentConfig->terrainFrameIndex = terrainFrameIndex;
 			built = registry.build(plan);
