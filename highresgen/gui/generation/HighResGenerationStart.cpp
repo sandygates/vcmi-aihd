@@ -116,7 +116,7 @@ void HighResModDialog::chooseWorkerExecutable()
 }
 
 
-bool HighResModDialog::checkAvailableDiskSpace(qint64 estimatedBytes)
+QString HighResModDialog::availableDiskSpaceError(qint64 estimatedBytes) const
 {
 	HighResModGenerator::EAlgorithm storageAlgorithm = selectedAlgorithm();
 	const auto algorithms = selectedResourceAlgorithms();
@@ -136,7 +136,7 @@ bool HighResModDialog::checkAvailableDiskSpace(qint64 estimatedBytes)
 	if(!storage.isValid() || !storage.isReady())
 	{
 		logGlobal->warn("HD mod generation: unable to query free disk space for %s", storagePath.toStdString());
-		return true;
+		return {};
 	}
 
 	const qint64 reserve = std::max<qint64>(256ll * 1024 * 1024, estimatedBytes / 10);
@@ -144,15 +144,10 @@ bool HighResModDialog::checkAvailableDiskSpace(qint64 estimatedBytes)
 	const qint64 availableBytes = storage.bytesAvailable();
 	if(availableBytes < requiredBytes)
 	{
-		QMessageBox::critical(
-			this,
-			tr("Insufficient disk space"),
-			tr("The generated mod needs about %1 including working space, but only %2 is available on %3.")
-				.arg(formatEstimatedSize(requiredBytes))
-				.arg(formatEstimatedSize(availableBytes))
-				.arg(storage.displayName())
-		);
-		return false;
+		return tr("The generated mod needs about %1 including working space, but only %2 is available on %3.")
+			.arg(formatEstimatedSize(requiredBytes))
+			.arg(formatEstimatedSize(availableBytes))
+			.arg(storage.displayName());
 	}
 
 	logGlobal->info(
@@ -161,7 +156,7 @@ bool HighResModDialog::checkAvailableDiskSpace(qint64 estimatedBytes)
 		static_cast<long long>(requiredBytes),
 		static_cast<long long>(availableBytes)
 	);
-	return true;
+	return {};
 }
 
 
@@ -174,29 +169,50 @@ void HighResModDialog::scalesChanged()
 
 void HighResModDialog::startGeneration()
 {
-	startGenerationInternal(true);
+	startGenerationInternal(true, false);
 }
 
-void HighResModDialog::startGenerationInternal(bool confirmExistingMod)
+QString HighResModDialog::startGenerationInternal(
+	bool confirmExistingMod,
+	bool fromWeb
+)
 {
+	generationStartedFromWeb = fromWeb;
+	generationStatusError.clear();
+	const auto failStart = [this, fromWeb](
+		const QString & title,
+		const QString & message,
+		bool critical = false
+	)
+	{
+		logGlobal->warn(
+			"HD generation start rejected: %s",
+			message.toStdString()
+		);
+		if(!fromWeb)
+		{
+			if(critical)
+				QMessageBox::critical(this, title, message);
+			else
+				QMessageBox::warning(this, title, message);
+		}
+		return message;
+	};
+
 	const std::vector<int> scales = selectedScales();
 	if(scales.empty())
-	{
-		QMessageBox::warning(this, tr("Output scale not selected"), tr("Select at least one output scale."));
-		return;
-	}
+		return failStart(
+			tr("Output scale not selected"),
+			tr("Select at least one output scale.")
+		);
 	const std::vector<ResourcePath> resources = selectedResources();
 	const std::vector<HighResMappingDefinition> mappings =
 		mappingModel->selectedMappingsForResources(resources);
 	if(resources.empty())
-	{
-		QMessageBox::warning(
-			this,
+		return failStart(
 			tr("No generation tasks selected"),
 			tr("Select at least one file before starting generation.")
 		);
-		return;
-	}
 
 	const auto resourceAlgorithms = selectedResourceAlgorithms();
 	QStringList unsupportedAlgorithms;
@@ -224,16 +240,12 @@ void HighResModDialog::startGenerationInternal(bool confirmExistingMod)
 	}
 	unsupportedAlgorithms.removeDuplicates();
 	if(!unsupportedAlgorithms.isEmpty())
-	{
-		QMessageBox::warning(
-			this,
+		return failStart(
 			tr("Unsupported algorithm"),
 			tr("The new generator core does not implement: %1").arg(
 				unsupportedAlgorithms.join(QStringLiteral(", "))
 			)
 		);
-		return;
-	}
 	if(needsRealEsrganModel
 		&& !schemeManager->isReady(
 			HighResModGenerator::EAlgorithm::REALESRGAN
@@ -245,45 +257,40 @@ void HighResModDialog::startGenerationInternal(bool confirmExistingMod)
 	}
 	missingSchemes.removeDuplicates();
 	if(!missingSchemes.isEmpty())
-	{
-		QMessageBox::warning(
-			this,
+		return failStart(
 			tr("Model schemes not installed"),
 			tr("Install the required schemes from Model schemes before generating:\n%1")
 				.arg(missingSchemes.join(QStringLiteral(", ")))
 		);
-		return;
-	}
 
 	const auto algorithm = selectedAlgorithm();
 	const QString targetMod = generatedModPathForSelection(algorithm);
 	const QString outputModId = generatedModIdForSelection(algorithm);
 	if(targetAlgorithms.empty())
-	{
-		QMessageBox::warning(
-			this,
+		return failStart(
 			tr("No generation tasks selected"),
 			tr("Select at least one file before starting generation.")
 		);
-		return;
-	}
 	for(const auto targetAlgorithm : targetAlgorithms)
 	{
 		if(!schemeManager->isReady(targetAlgorithm))
-		{
-			QMessageBox::warning(
-				this,
+			return failStart(
 				tr("Model schemes not installed"),
 				tr("The selected model scheme is not installed: %1")
 					.arg(HighResUi::algorithmDisplayName(targetAlgorithm))
 			);
-			return;
-		}
 	}
 	generationController->state.showLastRunSummary = false;
 	updateEstimate();
-	if(!checkAvailableDiskSpace(generationController->state.currentEstimateBytes))
-		return;
+	const QString diskSpaceError = availableDiskSpaceError(
+		generationController->state.currentEstimateBytes
+	);
+	if(!diskSpaceError.isEmpty())
+		return failStart(
+			tr("Insufficient disk space"),
+			diskSpaceError,
+			true
+		);
 
 	QStringList existingMods;
 	for(const auto targetAlgorithm : targetAlgorithms)
@@ -303,7 +310,7 @@ void HighResModDialog::startGenerationInternal(bool confirmExistingMod)
 			QMessageBox::Yes
 		);
 		if(result != QMessageBox::Yes)
-			return;
+			return {};
 	}
 
 	updateSessionPaths();
@@ -383,9 +390,10 @@ void HighResModDialog::startGenerationInternal(bool confirmExistingMod)
 	   ))
 	{
 		generationFailed(error);
-		return;
+		return error;
 	}
 	setStatusText(tr("Starting high-resolution generator core..."));
+	return {};
 }
 
 
@@ -469,14 +477,18 @@ void HighResModDialog::generationFinished(const QString & modId)
 									  .arg(formatEstimatedDuration(generationController->state.lastRunDurationMs))
 									  .arg(formatEstimatedSize(generationController->state.lastRunSizeBytes));
 	logGlobal->info("HD mod generation: %s; %s", modId.toStdString(), actualSummary.toStdString());
+	generationStatusError.clear();
 	setStatusText(tr("Generated mod installed: %1 | %2").arg(modId, actualSummary));
 	refreshGenerationStatus();
 	refreshDiagnostics();
-	QMessageBox::information(
-		this,
-		tr("HD mod generated"),
-		tr("The generated mod was installed successfully: %1\n%2").arg(modId, actualSummary)
-	);
+	if(!generationStartedFromWeb)
+	{
+		QMessageBox::information(
+			this,
+			tr("HD mod generated"),
+			tr("The generated mod was installed successfully: %1\n%2").arg(modId, actualSummary)
+		);
+	}
 }
 
 
@@ -487,10 +499,13 @@ void HighResModDialog::generationFailed(const QString & message)
 	setBusy(false);
 	progressBar->setRange(0, 100);
 	progressBar->setValue(0);
-	setStatusText(tr("Generation failed."));
+	generationStatusError = message;
+	logGlobal->error("HD mod generation failed: %s", message.toStdString());
+	setStatusText(tr("Generation failed: %1").arg(message));
 	refreshGenerationStatus();
 	refreshDiagnostics();
-	QMessageBox::critical(this, tr("HD mod generation failed"), message);
+	if(!generationStartedFromWeb)
+		QMessageBox::critical(this, tr("HD mod generation failed"), message);
 }
 
 
@@ -501,6 +516,7 @@ void HighResModDialog::generationCanceled()
 	setBusy(false);
 	progressBar->setRange(0, 100);
 	progressBar->setValue(0);
+	generationStatusError.clear();
 	setStatusText(tr("Generation canceled."));
 	refreshGenerationStatus();
 	refreshDiagnostics();

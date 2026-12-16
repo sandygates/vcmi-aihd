@@ -67,6 +67,7 @@
       selectedCount: 0,
       progress: 0,
       status: "",
+      error: "",
       polling: false,
       pollErrorShown: false,
       timer: null,
@@ -313,6 +314,7 @@
     state.generation.selectedCount = Number(generation.selectedCount || 0);
     state.generation.progress = Number(generation.progress || 0);
     state.generation.status = String(generation.status || "");
+    state.generation.error = String(generation.error || "");
     elements.generateButton.disabled =
       state.generation.running || !state.generation.canGenerate;
     elements.generateButton.textContent = state.generation.running
@@ -332,12 +334,23 @@
     }
     state.generation.polling = true;
     const wasRunning = state.generation.running;
+    const previousError = state.generation.error;
     try {
       const result = await apiGet("generation/status");
+      const finished = wasRunning && !result.generation.running;
+      const outcomeError = String(result.generation.error || "");
+      const outcomeStatus = String(result.generation.status || "");
       applyGenerationState(result.generation);
       state.generation.pollErrorShown = false;
-      if (wasRunning && !state.generation.running) {
+      if (finished) {
         await load(true);
+        if (outcomeError) {
+          showNotice(outcomeError);
+        } else if (outcomeStatus) {
+          showNotice(outcomeStatus);
+        }
+      } else if (outcomeError && outcomeError !== previousError) {
+        showNotice(outcomeError);
       }
     } catch (error) {
       if (!state.generation.pollErrorShown) {
@@ -4189,6 +4202,9 @@
       const result = await apiGet("generated-file-deletions/status");
       if (!result.running) {
         await load(true);
+        if (result.error) {
+          throw new Error(result.error);
+        }
         if (targets.every(
           (resource) => !state.resources.get(resource.id)?.hasGeneratedFiles
         )) {

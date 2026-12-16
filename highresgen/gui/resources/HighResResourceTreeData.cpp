@@ -758,7 +758,7 @@ bool HighResModDialog::isReservedResourceTreeName(const QString & name)
 
 
 
-void HighResModDialog::saveResourceTree()
+bool HighResModDialog::writeResourceTree(QString & error)
 {
 	const auto saveFiles = [this](const std::vector<ResourcePath> & nodeFiles)
 	{
@@ -854,14 +854,27 @@ void HighResModDialog::saveResourceTree()
 	   || file.write(serialized) != serialized.size()
 	   || !file.commit())
 	{
-		QMessageBox::critical(
-			this,
-			tr("Failed to save resource tree"),
-			tr("Could not write %1.").arg(path)
-		);
-		return;
+		const QString detail = file.errorString();
+		error = detail.isEmpty()
+			? tr("Could not write %1.").arg(path)
+			: tr("Could not write %1: %2").arg(path, detail);
+		return false;
 	}
 	setStatusText(tr("Resource tree saved to %1").arg(path));
+	return true;
+}
+
+void HighResModDialog::saveResourceTree()
+{
+	QString error;
+	if(writeResourceTree(error))
+		return;
+	logGlobal->error("Failed to save resource tree: %s", error.toStdString());
+	QMessageBox::critical(
+		this,
+		tr("Failed to save resource tree"),
+		error
+	);
 }
 
 

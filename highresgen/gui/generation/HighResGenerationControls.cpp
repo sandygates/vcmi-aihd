@@ -104,7 +104,7 @@ bool HighResModDialog::ensureWebServer(QString & error)
 					int frame
 				)
 				{
-					openManualContourEditor(mappingName, pair, frame);
+					return openManualContourEditor(mappingName, pair, frame);
 				}
 			);
 			syncDefPairingResourceTree();
@@ -400,6 +400,7 @@ QJsonObject HighResModDialog::guiGenerationState() const
 		{"selectedCount", resourceModel->selectedResourceKeys.size()},
 		{"progress", progress},
 		{"status", currentStatus},
+		{"error", generationStatusError},
 	};
 }
 
@@ -707,15 +708,20 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 				{"generation", guiGenerationState()},
 			};
 		}
-		startGenerationInternal(false);
-		if(!generationController->workerProcess->isRunning())
+		const QString error = startGenerationInternal(false, true);
+		if(!error.isEmpty() || !generationController->workerProcess->isRunning())
 		{
+			QString errorMessage = error;
+			if(errorMessage.isEmpty())
+			{
+				errorMessage = currentStatus.isEmpty()
+					? tr("Generation could not be started.")
+					: currentStatus;
+			}
 			status = 409;
 			return {
 				{"ok", false},
-				{"error", currentStatus.isEmpty()
-					? tr("Generation could not be started.")
-					: currentStatus},
+				{"error", errorMessage},
 				{"generation", guiGenerationState()},
 			};
 		}
@@ -744,7 +750,11 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 	if(action == QStringLiteral("deletion-status"))
 	{
 		status = 200;
-		return {{"ok", true}, {"running", deletionRunning.load()}};
+		return {
+			{"ok", true},
+			{"running", deletionRunning.load()},
+			{"error", deletionStatusError},
+		};
 	}
 
 	if(action == QStringLiteral("select"))
@@ -854,7 +864,14 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 				this,
 				[this]()
 				{
-					saveResourceTree();
+					QString error;
+					if(!writeResourceTree(error))
+					{
+						logGlobal->error(
+							"Failed to save resource tree: %s",
+							error.toStdString()
+						);
+					}
 				},
 				Qt::QueuedConnection
 			);
@@ -1170,17 +1187,12 @@ void HighResModDialog::openAnimationMappingEditor()
 
 void HighResModDialog::openDefPairingEditor()
 {
-	QWidget * messageParent = QApplication::activeModalWidget();
-	if(messageParent == nullptr)
-		messageParent = this;
-
 	QString error;
 	if(!ensureWebServer(error))
 	{
-		QMessageBox::critical(
-			messageParent,
-			tr("DEF pairing"),
-			tr("Failed to start the local DEF pairing page: %1").arg(error)
+		logGlobal->error(
+			"Failed to start the local DEF pairing page: %s",
+			error.toStdString()
 		);
 		return;
 	}
@@ -1192,7 +1204,7 @@ void HighResModDialog::openDefPairingEditor()
 			int frame
 		)
 		{
-			openManualContourEditor(mappingName, pair, frame);
+			return openManualContourEditor(mappingName, pair, frame);
 		}
 	);
 	defPairingServer->setActiveModId(
@@ -1208,17 +1220,17 @@ void HighResModDialog::openDefPairingEditor()
 	url.setQuery(query);
 	if(!QDesktopServices::openUrl(url))
 	{
-		QMessageBox::warning(
-			messageParent,
-			tr("DEF pairing"),
-			tr("Failed to open the DEF pairing page in the default browser.")
+		logGlobal->warn(
+			"Failed to open the DEF pairing page in the default browser: %s",
+			url.toString().toStdString()
 		);
 	}
 }
 
-void HighResModDialog::openCutoutBoundaryEditor(
+QString HighResModDialog::openCutoutBoundaryEditor(
 	const ResourcePath & source,
-	int frame
+	int frame,
+	bool showDialogs
 )
 {
 	QWidget * messageParent = QApplication::activeModalWidget();
@@ -1227,12 +1239,11 @@ void HighResModDialog::openCutoutBoundaryEditor(
 	QString error;
 	if(!ensureWebServer(error))
 	{
-		QMessageBox::critical(
-			messageParent,
-			tr("Manual cutout"),
-			tr("Failed to start the local cutout editor: %1").arg(error)
-		);
-		return;
+		const QString message = tr("Failed to start the local cutout editor: %1").arg(error);
+		logGlobal->error("%s", message.toStdString());
+		if(showDialogs)
+			QMessageBox::critical(messageParent, tr("Manual cutout"), message);
+		return message;
 	}
 	const HighResModGenerator::ForegroundCutoutSource extra{
 		source,
@@ -1244,33 +1255,27 @@ void HighResModDialog::openCutoutBoundaryEditor(
 	url.setQuery(QStringLiteral("frame=%1").arg(frame));
 	if(!QDesktopServices::openUrl(url))
 	{
-		QMessageBox::warning(
-			messageParent,
-			tr("Manual cutout"),
-			tr("Failed to open the cutout editor in the default browser.")
-		);
+		const QString message = tr("Failed to open the cutout editor in the default browser.");
+		logGlobal->warn("%s", message.toStdString());
+		if(showDialogs)
+			QMessageBox::warning(messageParent, tr("Manual cutout"), message);
+		return message;
 	}
+	return {};
 }
 
-void HighResModDialog::openManualContourEditor(
+QString HighResModDialog::openManualContourEditor(
 	const QString & mappingName,
 	const QString & pair,
 	int frame
 )
 {
-	QWidget * messageParent = QApplication::activeModalWidget();
-	if(messageParent == nullptr)
-		messageParent = this;
-
 	QString error;
 	if(!ensureWebServer(error))
 	{
-		QMessageBox::critical(
-			messageParent,
-			tr("Manual cutout"),
-			tr("Failed to start the contour editor: %1").arg(error)
-		);
-		return;
+		const QString message = tr("Failed to start the contour editor: %1").arg(error);
+		logGlobal->error("%s", message.toStdString());
+		return message;
 	}
 	QUrl url = webServer->url(QStringLiteral("cutout/contour"));
 	if(!mappingName.isEmpty())
@@ -1295,12 +1300,11 @@ void HighResModDialog::openManualContourEditor(
 	}
 	if(!QDesktopServices::openUrl(url))
 	{
-		QMessageBox::warning(
-			messageParent,
-			tr("Manual cutout"),
-			tr("Failed to open the contour editor in the default browser.")
-		);
+		const QString message = tr("Failed to open the contour editor in the default browser.");
+		logGlobal->warn("%s", message.toStdString());
+		return message;
 	}
+	return {};
 }
 
 void HighResModDialog::openMappingSelection(

@@ -766,6 +766,8 @@ void HighResModDialog::deleteResources(
 	   )
 	   != QMessageBox::Yes)
 		return;
+	deletionStartedFromWeb = !askForConfirmation;
+	deletionStatusError.clear();
 
 	const std::vector<int> scales(
 		HighResModGenerator::supportedScales.begin(),
@@ -871,21 +873,34 @@ void HighResModDialog::deleteResources(
 								result.requestedResources
 							)
 							: tr("Delete failed: %1. See the Log tab for details.").arg(failure);
+						deletionStatusError = message;
 						appendDeletionLog(message);
+						logGlobal->error(
+							"HD images deletion failed: %s",
+							message.toStdString()
+						);
 						setStatusText(tr("Delete HD images failed."));
-						QMessageBox::critical(this, tr("Delete HD images failed"), message);
+						if(!deletionStartedFromWeb)
+							QMessageBox::critical(this, tr("Delete HD images failed"), message);
 					}
 					else if(result.removedResources < result.requestedResources)
 					{
 						const QString message = tr(
 							"Only %1 of %2 resource(s) were removed. Some images may already be absent or locked. See the Log tab for details."
 						).arg(result.removedResources).arg(result.requestedResources);
+						deletionStatusError = message;
 						appendDeletionLog(message);
+						logGlobal->warn(
+							"HD images deletion incomplete: %s",
+							message.toStdString()
+						);
 						setStatusText(tr("Delete HD images partially failed."));
-						QMessageBox::warning(this, tr("Delete HD images incomplete"), message);
+						if(!deletionStartedFromWeb)
+							QMessageBox::warning(this, tr("Delete HD images incomplete"), message);
 					}
 					else
 					{
+						deletionStatusError.clear();
 						setStatusText(
 							tr(
 								"Deleted generated images for %n resource(s) in %1 ms.",

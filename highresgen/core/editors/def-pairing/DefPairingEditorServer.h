@@ -59,7 +59,7 @@ public:
 		const QString & configName = {}
 	);
 	using ManualCutoutHandler =
-		std::function<void(
+		std::function<QString(
 			const ResourcePath &,
 			const QString &,
 			const QString &,

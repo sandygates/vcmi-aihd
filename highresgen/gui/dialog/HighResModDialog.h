@@ -145,6 +145,7 @@ private:
 	QString resourceTreePath() const;
 	bool loadResourceTree();
 	void saveResourceTree();
+	bool writeResourceTree(QString & error);
 	void buildFallbackResourceTree();
 	void regroupMainMenuResources();
 	void refreshUnmappedResources();
@@ -216,7 +217,7 @@ private:
 	void updateResourceRow(int row, const HighResModGenerator::ResourceInfo & info);
 	void scheduleEstimate();
 	void updateEstimate();
-	bool checkAvailableDiskSpace(qint64 estimatedBytes);
+	QString availableDiskSpaceError(qint64 estimatedBytes) const;
 	void refreshGenerationStatus();
 	void refreshDiagnostics();
 	void refreshHttpAccessTable();
@@ -233,15 +234,19 @@ private:
 	void openAnimationMappingEditor();
 	void openDefPairingEditor();
 	void openMappingSelection(std::optional<ResourcePath> initialSource = std::nullopt);
-	void openCutoutBoundaryEditor(const ResourcePath & source, int frame = 0);
-	void openManualContourEditor(
+	QString openCutoutBoundaryEditor(
+		const ResourcePath & source,
+		int frame = 0,
+		bool showDialogs = true
+	);
+	QString openManualContourEditor(
 		const QString & mappingName,
 		const QString & pair,
 		int frame
 	);
 	bool ensureWebServer(QString & error);
 	void openAdvancedGui();
-	void startGenerationInternal(bool confirmExistingMod);
+	QString startGenerationInternal(bool confirmExistingMod, bool fromWeb);
 	QJsonObject guiRequest(
 		const QString & action,
 		const QJsonObject & payload,
@@ -399,6 +404,10 @@ private:
 	QThread * resourceDeletionThread = nullptr;
 	QElapsedTimer vcmiInitializationTimer;
 	QString currentStatus;
+	bool generationStartedFromWeb = false;
+	QString generationStatusError;
+	bool deletionStartedFromWeb = false;
+	QString deletionStatusError;
 	QString guiPreviewResourceId;
 	QVector<QImage> guiPreviewFrames;
 	std::vector<HighResModGenerator::ResourceFrameReference>

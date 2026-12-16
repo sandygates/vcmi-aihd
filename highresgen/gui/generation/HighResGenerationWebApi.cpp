@@ -741,7 +741,19 @@ QJsonObject HighResModDialog::guiTreeRequest(
 
 	if(operation == QStringLiteral("save"))
 	{
-		saveResourceTree();
+		QString error;
+		if(!writeResourceTree(error))
+		{
+			logGlobal->error(
+				"Failed to save resource tree: %s",
+				error.toStdString()
+			);
+			status = 500;
+			return {
+				{"ok", false},
+				{"error", tr("Failed to save resource tree: %1").arg(error)},
+			};
+		}
 		status = 200;
 		return {
 			{"ok", true},
@@ -1276,7 +1288,19 @@ QJsonObject HighResModDialog::guiTreeRequest(
 	rebuildResourceTreeWidget();
 	updateTreeSelectionStates();
 	refreshGenerationStatus();
-	saveResourceTree();
+	QString saveError;
+	if(!writeResourceTree(saveError))
+	{
+		logGlobal->error(
+			"Failed to save resource tree: %s",
+			saveError.toStdString()
+		);
+		status = 500;
+		return {
+			{"ok", false},
+			{"error", tr("Failed to save resource tree: %1").arg(saveError)},
+		};
+	}
 	status = 200;
 	return {
 		{"ok", true},
@@ -1399,7 +1423,12 @@ QJsonObject HighResModDialog::guiResourceActionRequest(
 			status = 404;
 			return {{"ok", false}, {"error", tr("Resource was not found.")}};
 		}
-		openCutoutBoundaryEditor(*current);
+		const QString error = openCutoutBoundaryEditor(*current, 0, false);
+		if(!error.isEmpty())
+		{
+			status = 500;
+			return {{"ok", false}, {"error", error}};
+		}
 		status = 200;
 		return {{"ok", true}};
 	}

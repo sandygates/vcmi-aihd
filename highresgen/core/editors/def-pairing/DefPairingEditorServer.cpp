@@ -2128,14 +2128,19 @@ void DefPairingEditorServer::openManualCutout(
 		mappingParts.push_back(activeMappingName);
 	const QString mappingName = mappingParts.join(QLatin1Char('/'));
 	auto handler = manualCutoutHandler;
-	QMetaObject::invokeMethod(
-		this,
-		[handler = std::move(handler), source, mappingName, pair, frame]()
-		{
-			handler(source, mappingName, pair, frame);
-		},
-		Qt::QueuedConnection
-	);
+	const QString error = handler(source, mappingName, pair, frame);
+	if(!error.isEmpty())
+	{
+		sendJson(
+			response,
+			500,
+			{
+				{"ok", false},
+				{"error", error},
+			}
+		);
+		return;
+	}
 	sendJson(response, 200, {{"ok", true}});
 }
 
