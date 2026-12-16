@@ -23,7 +23,7 @@ class CZipStream : public CBufferedStream
 
 public:
 	/// Takes ownership of an opened archive handle. On destruction the handle is kept for reuse, or closed if archiveId is 0
-	CZipStream(unzFile file, uint64_t archiveId, unz64_file_pos filepos);
+	CZipStream(unzFile file, uint64_t archiveId);
 	~CZipStream();
 
 	si64 getSize() override;

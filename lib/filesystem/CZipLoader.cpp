@@ -60,19 +60,17 @@ bool forEachZipEntry(unzFile archive, const Visitor & visitor)
 }
 }
 
-CZipStream::CZipStream(unzFile file, uint64_t archiveId, unz64_file_pos filepos):
+CZipStream::CZipStream(unzFile file, uint64_t archiveId):
 	file(file),
 	archiveId(archiveId)
 {
-	unzGoToFilePos64(file, &filepos);
-	unzOpenCurrentFile(file);
 }
 
 CZipStream::~CZipStream()
 {
-	unzCloseCurrentFile(file);
+	const int closeResult = unzCloseCurrentFile(file);
 
-	if(archiveId == 0)
+	if(archiveId == 0 || closeResult != UNZ_OK)
 	{
 		unzClose(file);
 		return;
@@ -86,20 +84,27 @@ CZipStream::~CZipStream()
 
 si64 CZipStream::readMore(ui8 * data, si64 size)
 {
-	return unzReadCurrentFile(file, data, static_cast<unsigned int>(size));
+	const int result = unzReadCurrentFile(file, data, static_cast<unsigned int>(size));
+	if(result < 0)
+		throw std::runtime_error("Failed to read current ZIP entry (error " + std::to_string(result) + ")");
+	return result;
 }
 
 si64 CZipStream::getSize()
 {
-	unz_file_info64 info;
-	unzGetCurrentFileInfo64 (file, &info, nullptr, 0, nullptr, 0, nullptr, 0);
+	unz_file_info64 info{};
+	const int result = unzGetCurrentFileInfo64(file, &info, nullptr, 0, nullptr, 0, nullptr, 0);
+	if(result != UNZ_OK)
+		throw std::runtime_error("Failed to read current ZIP entry info (error " + std::to_string(result) + ")");
 	return info.uncompressed_size;
 }
 
 ui32 CZipStream::calculateCRC32()
 {
-	unz_file_info64 info;
-	unzGetCurrentFileInfo64 (file, &info, nullptr, 0, nullptr, 0, nullptr, 0);
+	unz_file_info64 info{};
+	const int result = unzGetCurrentFileInfo64(file, &info, nullptr, 0, nullptr, 0, nullptr, 0);
+	if(result != UNZ_OK)
+		throw std::runtime_error("Failed to read current ZIP entry info (error " + std::to_string(result) + ")");
 	return info.crc;
 }
 
@@ -143,7 +148,8 @@ std::unordered_map<ResourcePath, CZipLoader::ZipEntry> CZipLoader::listFiles(con
 
 std::unique_ptr<CInputStream> CZipLoader::load(const ResourcePath & resourceName) const
 {
-	unz64_file_pos filepos = files.at(resourceName).position;
+	const ZipEntry & entry = files.at(resourceName);
+	unz64_file_pos filepos = entry.position;
 	unzFile handle = nullptr;
 
 	if(archiveId != 0 && idleHandle.archiveId == archiveId)
@@ -155,7 +161,33 @@ std::unique_ptr<CInputStream> CZipLoader::load(const ResourcePath & resourceName
 		handle = unzOpen2_64(archiveName.c_str(), &api);
 	}
 
-	return std::make_unique<CZipStream>(handle, archiveId, filepos);
+	if(handle == nullptr)
+		throw std::runtime_error("Failed to open ZIP archive '" + TextOperations::filesystemPathToUtf8(archiveName) + "'");
+
+	bool handedOff = false;
+	auto closeOnFailure = vstd::makeScopeGuard([&]()
+	{
+		if(!handedOff)
+			unzClose(handle);
+	});
+
+	int result = unzGoToFilePos64(handle, &filepos);
+	if(result != UNZ_OK)
+		throw std::runtime_error(
+			"Failed to locate resource '" + entry.name + "' in ZIP archive '"
+			+ TextOperations::filesystemPathToUtf8(archiveName) + "' (error " + std::to_string(result) + ")"
+		);
+
+	result = unzOpenCurrentFile(handle);
+	if(result != UNZ_OK)
+		throw std::runtime_error(
+			"Failed to open resource '" + entry.name + "' in ZIP archive '"
+			+ TextOperations::filesystemPathToUtf8(archiveName) + "' (error " + std::to_string(result) + ")"
+		);
+
+	auto stream = std::make_unique<CZipStream>(handle, archiveId);
+	handedOff = true;
+	return stream;
 }
 
 bool CZipLoader::existsResource(const ResourcePath & resourceName) const

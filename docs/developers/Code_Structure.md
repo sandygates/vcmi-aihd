@@ -59,6 +59,7 @@ VCMI_Lib is a library that contains code common to server and client, so we avoi
 Lib contains code responsible for:
 
 - handling most of Heroes III files (.lod, .txt setting files)
+- resource loading and ZIP archive access, described in [Resource Filesystem](Filesystem.md)
 - storing information common to server and client like state of the game
 - managing armies, buildings, artifacts, spells, bonuses and other game objects
 - handling general game mechanics and related actions (only adventure map objects; it's an unwanted remnant of past development - all game mechanics should be handled by the server)

@@ -41,6 +41,7 @@ set(test_SRCS
 		events/EventBusTest.cpp
 
 		filesystem/FilesystemTest.cpp
+		filesystem/CZipLoaderTest.cpp
 		filesystem/SavegamePathTest.cpp
 		filesystem/SystemFontsTest.cpp
 

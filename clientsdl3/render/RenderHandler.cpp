@@ -261,13 +261,31 @@ RenderHandler::AnimationLayoutMap & RenderHandler::getAnimationLayout(const Anim
 
 	for(auto & loader : configList)
 	{
-		auto stream = loader->load(jsonResource);
-		auto textData = std::make_unique<ui8[]>(stream->getSize());
-		stream->read(textData.get(), stream->getSize());
+		try
+		{
+			auto stream = loader->load(jsonResource);
+			if(!stream)
+				throw std::runtime_error("resource loader returned an empty stream");
 
-		const JsonNode config(reinterpret_cast<const std::byte*>(textData.get()), stream->getSize(), path.getOriginalName());
+			const si64 streamSize = stream->getSize();
+			if(streamSize < 0 || static_cast<uint64_t>(streamSize) > std::numeric_limits<size_t>::max())
+				throw std::runtime_error("invalid animation layout size " + std::to_string(streamSize));
 
-		initFromJson(result, config, mode);
+			auto textData = std::make_unique<ui8[]>(static_cast<size_t>(streamSize));
+			if(stream->read(textData.get(), streamSize) != streamSize)
+				throw std::runtime_error("failed to read animation layout");
+
+			const JsonNode config(reinterpret_cast<const std::byte*>(textData.get()), streamSize, path.getOriginalName());
+			initFromJson(result, config, mode);
+		}
+		catch(const std::bad_alloc &)
+		{
+			throw;
+		}
+		catch(const std::exception & e)
+		{
+			logGlobal->warn("Skipping invalid animation layout %s: %s", actualPath.getOriginalName().c_str(), e.what());
+		}
 	}
 
 	animationLayouts[actualPath] = result;
