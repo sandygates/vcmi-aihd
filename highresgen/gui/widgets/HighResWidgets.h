@@ -29,6 +29,7 @@ class QResizeEvent;
 class QScrollArea;
 class QSpinBox;
 class QStackedWidget;
+class QTimer;
 class QToolButton;
 
 namespace HighResUi
@@ -94,6 +95,7 @@ private:
 	QVector<PerformanceChartSample> rawSamples;
 	std::array<RangeAccumulator, 3> averagedRanges;
 	QComboBox * rangeSelector = nullptr;
+	QTimer * refreshTimer = nullptr;
 	int rangeIndex = 0;
 };
 

@@ -10,6 +10,7 @@
 #include "StdInc.h"
 
 #include "../common/HighResDialogHelpers.h"
+#include "../generation/HighResPerformanceSampler.h"
 #include "../generation/WorkerProcessController.h"
 #include "../logging/HighResGuiLogTarget.h"
 #include "../mappings/HighResMappingModel.h"
@@ -574,11 +575,27 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	diagnosticTabs->setCurrentWidget(performanceChart);
 	connect(
 		generationController->workerProcess,
-		&WorkerProcessController::performanceUpdated,
+		&WorkerProcessController::resourceProgressUpdated,
+		performanceChart,
+		[performanceChart](int completed, int total)
+		{
+			if(completed == 0 && total > 0)
+				performanceChart->clear();
+		}
+	);
+	auto * performanceSampler = new HighResPerformanceSampler(this);
+	connect(
+		performanceSampler,
+		&HighResPerformanceSampler::sampleReady,
 		performanceChart,
 		[
 			performanceChart
-		](double cpuPercent, double memoryPercent, double gpuPercent, double vramBandwidthPercent)
+		](
+			double cpuPercent,
+			double memoryPercent,
+			double gpuPercent,
+			double vramBandwidthPercent
+		)
 		{
 			performanceChart->addSample(
 				QDateTime::currentMSecsSinceEpoch(),
@@ -587,16 +604,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 				gpuPercent,
 				vramBandwidthPercent
 			);
-		}
-	);
-	connect(
-		generationController->workerProcess,
-		&WorkerProcessController::resourceProgressUpdated,
-		performanceChart,
-		[performanceChart](int completed, int total)
-		{
-			if(completed == 0 && total > 0)
-				performanceChart->clear();
 		}
 	);
 	connect(
@@ -1143,6 +1150,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 		}
 	);
 	setBusy(false);
+	performanceSampler->start();
 	monitorTimer->start();
 	refreshDiagnostics();
 	logGlobal->info(

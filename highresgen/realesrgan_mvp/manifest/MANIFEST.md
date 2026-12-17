@@ -456,9 +456,9 @@ The named-pipe worker sends text logs as `log` events. The standalone
 The `PIPELINE utilization` log reports each stage independently. For a stage,
 `span` is the time from its first observed task start through its last observed
 task completion, and the percentage is `busy time / span`. A value below 100%
-means the stage was waiting on input, downstream work, or scheduling. GPU
-sampling reports `utilization.gpu` separately from `utilization.memory`;
-`gpu_vram_used` is capacity occupancy, not bandwidth.
+means the stage was waiting on input, downstream work, or scheduling. The
+`PERF` summary's GPU wall-time fields are derived from pipeline stage timings;
+live CPU, RAM, and GPU utilization are sampled by the Qt GUI.
 
 ## Required Capabilities
 

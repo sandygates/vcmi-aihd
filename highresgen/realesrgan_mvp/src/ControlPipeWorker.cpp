@@ -61,199 +61,6 @@ private:
 	HANDLE value;
 };
 
-struct GpuStatus
-{
-	int memoryUsedMb = -1;
-	int memoryTotalMb = -1;
-	int utilizationPercent = -1;
-	int memoryUtilizationPercent = -1;
-};
-
-struct SystemMetrics
-{
-	int cpuUtilizationPercent = -1;
-	int memoryUtilizationPercent = -1;
-	int memoryUsedMb = -1;
-	int memoryTotalMb = -1;
-};
-
-struct CpuTimes
-{
-	uint64_t idle = 0;
-	uint64_t kernel = 0;
-	uint64_t user = 0;
-};
-
-struct GpuStatistics
-{
-	GpuStatus latest;
-	size_t samples = 0;
-	size_t utilizationSamples = 0;
-	size_t memoryUtilizationSamples = 0;
-	size_t idleSamples = 0;
-	size_t busySamples = 0;
-	double utilizationSum = 0.0;
-	double memoryUtilizationSum = 0.0;
-	int utilizationMax = -1;
-	int memoryUtilizationMax = -1;
-	int memoryUsedMaxMb = -1;
-};
-
-uint64_t fileTimeValue(const FILETIME & value)
-{
-	ULARGE_INTEGER result{};
-	result.LowPart = value.dwLowDateTime;
-	result.HighPart = value.dwHighDateTime;
-	return result.QuadPart;
-}
-
-bool queryCpuTimes(CpuTimes & result)
-{
-	FILETIME idle{};
-	FILETIME kernel{};
-	FILETIME user{};
-	if(!GetSystemTimes(&idle, &kernel, &user))
-		return false;
-	result.idle = fileTimeValue(idle);
-	result.kernel = fileTimeValue(kernel);
-	result.user = fileTimeValue(user);
-	return true;
-}
-
-SystemMetrics querySystemMetrics(
-	CpuTimes & previousCpuTimes,
-	bool & hasPreviousCpuTimes
-)
-{
-	SystemMetrics result;
-	CpuTimes currentCpuTimes;
-	if(queryCpuTimes(currentCpuTimes))
-	{
-		if(hasPreviousCpuTimes)
-		{
-			const uint64_t idleDelta =
-				currentCpuTimes.idle >= previousCpuTimes.idle
-				? currentCpuTimes.idle - previousCpuTimes.idle
-				: 0;
-			const uint64_t kernelDelta =
-				currentCpuTimes.kernel >= previousCpuTimes.kernel
-				? currentCpuTimes.kernel - previousCpuTimes.kernel
-				: 0;
-			const uint64_t userDelta =
-				currentCpuTimes.user >= previousCpuTimes.user
-				? currentCpuTimes.user - previousCpuTimes.user
-				: 0;
-			const uint64_t totalDelta = kernelDelta + userDelta;
-			if(totalDelta > 0)
-			{
-				const uint64_t busyDelta =
-					totalDelta > idleDelta ? totalDelta - idleDelta : 0;
-				result.cpuUtilizationPercent = static_cast<int>(
-					(busyDelta * 100 + totalDelta / 2) / totalDelta
-				);
-			}
-		}
-		previousCpuTimes = currentCpuTimes;
-		hasPreviousCpuTimes = true;
-	}
-
-	MEMORYSTATUSEX memory{};
-	memory.dwLength = sizeof(memory);
-	if(GlobalMemoryStatusEx(&memory) && memory.ullTotalPhys > 0)
-	{
-		const uint64_t total = memory.ullTotalPhys;
-		const uint64_t available = std::min(memory.ullAvailPhys, total);
-		const uint64_t used = total - available;
-		result.memoryUsedMb = static_cast<int>(used / (1024 * 1024));
-		result.memoryTotalMb = static_cast<int>(total / (1024 * 1024));
-		result.memoryUtilizationPercent = static_cast<int>(
-			(used * 100 + total / 2) / total
-		);
-	}
-	return result;
-}
-
-GpuStatus queryNvidiaGpuStatus()
-{
-	SECURITY_ATTRIBUTES securityAttributes{};
-	securityAttributes.nLength = sizeof(securityAttributes);
-	securityAttributes.bInheritHandle = TRUE;
-
-	HANDLE readPipe = INVALID_HANDLE_VALUE;
-	HANDLE writePipe = INVALID_HANDLE_VALUE;
-	if(!CreatePipe(&readPipe, &writePipe, &securityAttributes, 0))
-		return {};
-	PipeHandle readHandle(readPipe);
-	SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0);
-
-	STARTUPINFOW startupInfo{};
-	startupInfo.cb = sizeof(startupInfo);
-	startupInfo.dwFlags = STARTF_USESTDHANDLES;
-	startupInfo.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-	startupInfo.hStdOutput = writePipe;
-	startupInfo.hStdError = writePipe;
-	PROCESS_INFORMATION processInfo{};
-	std::wstring commandLine =
-		L"nvidia-smi.exe --query-gpu=memory.used,memory.total,utilization.gpu,utilization.memory "
-		L"--format=csv,noheader,nounits";
-	if(!CreateProcessW(
-		nullptr,
-		commandLine.data(),
-		nullptr,
-		nullptr,
-		TRUE,
-		CREATE_NO_WINDOW,
-		nullptr,
-		nullptr,
-		&startupInfo,
-		&processInfo))
-	{
-		CloseHandle(writePipe);
-		return {};
-	}
-	PipeHandle processHandle(processInfo.hProcess);
-	PipeHandle threadHandle(processInfo.hThread);
-	CloseHandle(writePipe);
-
-	std::string output;
-	std::array<char, 4096> buffer{};
-	DWORD bytesRead = 0;
-	while(ReadFile(
-		readPipe,
-		buffer.data(),
-		static_cast<DWORD>(buffer.size()),
-		&bytesRead,
-		nullptr
-	) && bytesRead > 0)
-	{
-		output.append(buffer.data(), bytesRead);
-	}
-	WaitForSingleObject(processInfo.hProcess, INFINITE);
-
-	std::istringstream lines(output);
-	std::string line;
-	while(std::getline(lines, line))
-	{
-		if(line.empty())
-			continue;
-		for(char & character : line)
-		{
-			if(character == ',')
-				character = ' ';
-		}
-		std::istringstream values(line);
-		GpuStatus status;
-		if(values >> status.memoryUsedMb
-			>> status.memoryTotalMb
-			>> status.utilizationPercent
-			>> status.memoryUtilizationPercent)
-		{
-			return status;
-		}
-	}
-	return {};
-}
-
 class PipeEventSink final : public HighResMvp::GenerationEventSink
 {
 public:
@@ -308,12 +115,6 @@ public:
 		);
 		appendLog("  CSV " + HighResMvp::pathToUtf8(this->csvPath));
 		appendCsvHeader();
-		startGpuMonitor();
-	}
-
-	~PipeEventSink()
-	{
-		stopGpuMonitor();
 	}
 
 	void report(const HighResMvp::GenerationEvent & event) override
@@ -341,9 +142,6 @@ public:
 			if(finished.exchange(true, std::memory_order_acq_rel))
 				return;
 		}
-		stopGpuMonitor();
-		if(gpuStatisticsSnapshot().samples == 0)
-			sampleGpuOnce();
 		const int64_t durationMs = std::chrono::duration_cast<std::chrono::milliseconds>(
 			std::chrono::steady_clock::now() - started
 		).count();
@@ -365,128 +163,6 @@ public:
 	}
 
 private:
-	void startGpuMonitor()
-	{
-		gpuMonitor = std::jthread([this](std::stop_token stopToken)
-		{
-			while(!stopToken.stop_requested())
-			{
-				if(finished.load(std::memory_order_acquire))
-					break;
-				sampleMetricsOnce();
-				for(int tick = 0; tick < 5 && !stopToken.stop_requested(); ++tick)
-					std::this_thread::sleep_for(std::chrono::milliseconds(100));
-			}
-		});
-	}
-
-	void stopGpuMonitor()
-	{
-		if(gpuMonitor.joinable())
-		{
-			gpuMonitor.request_stop();
-			gpuMonitor.join();
-		}
-	}
-
-	void sampleGpuOnce()
-	{
-		const GpuStatus status = queryNvidiaGpuStatus();
-		updateGpuStatistics(status);
-	}
-
-	void updateGpuStatistics(const GpuStatus & status)
-	{
-		if(status.memoryUsedMb < 0
-			&& status.utilizationPercent < 0
-			&& status.memoryUtilizationPercent < 0)
-		{
-			return;
-		}
-
-		std::lock_guard lock(gpuMutex);
-		gpuStatistics.latest = status;
-		++gpuStatistics.samples;
-		if(status.memoryUsedMb >= 0)
-		{
-			gpuStatistics.memoryUsedMaxMb = std::max(
-				gpuStatistics.memoryUsedMaxMb,
-				status.memoryUsedMb
-			);
-		}
-		if(status.utilizationPercent >= 0)
-		{
-			gpuStatistics.utilizationSum += status.utilizationPercent;
-			gpuStatistics.utilizationMax = std::max(
-				gpuStatistics.utilizationMax,
-				status.utilizationPercent
-			);
-			if(status.utilizationPercent <= 10)
-				++gpuStatistics.idleSamples;
-			else if(status.utilizationPercent >= 80)
-				++gpuStatistics.busySamples;
-			++gpuStatistics.utilizationSamples;
-		}
-		if(status.memoryUtilizationPercent >= 0)
-		{
-			gpuStatistics.memoryUtilizationSum += status.memoryUtilizationPercent;
-			gpuStatistics.memoryUtilizationMax = std::max(
-				gpuStatistics.memoryUtilizationMax,
-				status.memoryUtilizationPercent
-			);
-			++gpuStatistics.memoryUtilizationSamples;
-		}
-	}
-
-	void sampleMetricsOnce()
-	{
-		const GpuStatus gpu = queryNvidiaGpuStatus();
-		updateGpuStatistics(gpu);
-		const SystemMetrics system = querySystemMetrics(
-			previousSystemCpuTimes,
-			hasPreviousSystemCpuTimes
-		);
-		if(
-			system.cpuUtilizationPercent < 0
-			&& system.memoryUtilizationPercent < 0
-			&& gpu.utilizationPercent < 0
-			&& gpu.memoryUtilizationPercent < 0
-		)
-		{
-			return;
-		}
-		HighResMvp::GenerationEvent event;
-		event.kind = HighResMvp::GenerationEventKind::METRICS;
-		event.cpuUtilizationPercent = system.cpuUtilizationPercent;
-		event.memoryUtilizationPercent = system.memoryUtilizationPercent;
-		event.gpuUtilizationPercent = gpu.utilizationPercent;
-		event.gpuMemoryBandwidthUtilizationPercent =
-			gpu.memoryUtilizationPercent;
-		const auto now = std::chrono::steady_clock::now();
-		if(
-			lastMetricsLog.time_since_epoch().count() == 0
-			|| now - lastMetricsLog >= std::chrono::seconds(30)
-		)
-		{
-			std::ostringstream line;
-			line
-				<< "METRICS cpu=" << system.cpuUtilizationPercent
-				<< "% ram=" << system.memoryUtilizationPercent
-				<< "% gpu=" << gpu.utilizationPercent
-				<< "% vram_bandwidth=" << gpu.memoryUtilizationPercent
-				<< '%';
-			appendLog(line.str());
-			lastMetricsLog = now;
-		}
-		report(event);
-	}
-
-	GpuStatistics gpuStatisticsSnapshot()
-	{
-		std::lock_guard lock(gpuMutex);
-		return gpuStatistics;
-	}
-
 	static std::string timestamp()
 	{
 		const auto now = std::chrono::system_clock::now();
@@ -758,25 +434,6 @@ private:
 			<< " task_sum_ms=" << pipelineTaskTotalUs / 1000;
 		if(final)
 			line << " final=1";
-		const GpuStatistics gpu = gpuStatisticsSnapshot();
-		if(gpu.latest.memoryUsedMb >= 0 && gpu.latest.memoryTotalMb > 0)
-		{
-			line
-				<< " gpu_vram_used_mb=" << gpu.latest.memoryUsedMb
-				<< " gpu_vram_total_mb=" << gpu.latest.memoryTotalMb
-				<< " gpu_vram_used=" << std::fixed << std::setprecision(1)
-				<< 100.0 * static_cast<double>(gpu.latest.memoryUsedMb)
-					/ static_cast<double>(gpu.latest.memoryTotalMb)
-				<< '%'
-				<< " gpu_vram_used_max="
-				<< 100.0 * static_cast<double>(gpu.memoryUsedMaxMb)
-					/ static_cast<double>(gpu.latest.memoryTotalMb)
-				<< '%';
-		}
-		else
-		{
-			line << " gpu_vram_used=unavailable";
-		}
 		const auto append = [&line, this, wallUs](const char * name, size_t index)
 		{
 			const int64_t busyUs = pipelineStageBusyUs[index];
@@ -835,10 +492,6 @@ private:
 				0.0,
 				100.0
 			);
-			const double gpuIdleEstimate = gpu.utilizationSamples > 0
-				? 100.0 * static_cast<double>(gpu.idleSamples)
-					/ static_cast<double>(gpu.utilizationSamples)
-				: gpuNonUpscaleWall;
 			std::ostringstream summary;
 			summary
 				<< "PERF bottleneck=" << stageNames[bottleneck]
@@ -846,7 +499,6 @@ private:
 				<< " wall_ms=" << wallUs / 1000
 				<< " gpu_upscale_wall=" << std::fixed << std::setprecision(1)
 				<< upscaleWallPercent << '%'
-				<< " gpu_idle_estimate=" << gpuIdleEstimate << '%'
 				<< " gpu_non_upscale_wall=" << gpuNonUpscaleWall << '%'
 				<< " cpu_stage_wall=" << cpuWallPercent << '%'
 				<< " asset_workers=4"
@@ -936,12 +588,6 @@ private:
 	int64_t pipelineTaskTotalUs = 0;
 	int64_t outputBytes = 0;
 	std::atomic_bool finished{false};
-	std::mutex gpuMutex;
-	GpuStatistics gpuStatistics;
-	CpuTimes previousSystemCpuTimes;
-	bool hasPreviousSystemCpuTimes = false;
-	std::chrono::steady_clock::time_point lastMetricsLog;
-	std::jthread gpuMonitor;
 };
 
 bool readSubmit(

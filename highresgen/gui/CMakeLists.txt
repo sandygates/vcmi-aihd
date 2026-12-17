@@ -13,6 +13,8 @@ add_executable(vcmihighresgen_gui
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationWebApi.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationStart.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationStatus.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResPerformanceSampler.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResPerformanceSampler.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/WorkerProcessController.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/WorkerProcessController.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/logging/HighResGuiLogTarget.cpp"

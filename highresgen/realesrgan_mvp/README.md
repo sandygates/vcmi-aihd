@@ -177,9 +177,9 @@ The GUI generation path preserves the source image's RGB quantization depth.
 Pipeline utilization logs report each stage independently. The percentage is
 the stage's accumulated busy time divided by the span from its first task start
 to its last task completion. Values below 100% show waiting or scheduling idle.
-GPU monitoring samples `utilization.gpu` and `utilization.memory` in the
-background and reports both average and peak values. `gpu_vram_used` is
-allocated VRAM capacity, not memory bandwidth.
+Live CPU, RAM, GPU utilization, and GPU memory utilization are sampled by the
+Qt GUI; the core reports pipeline stage timing only. `gpu_upscale_wall` and
+`gpu_non_upscale_wall` in the final `PERF` log are derived from pipeline stages.
 
 See `manifest/generic-mapping.example.json` for composition and cutout mappings.
 

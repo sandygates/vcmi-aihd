@@ -104,6 +104,8 @@ add_library(highres_realesrgan_runtime STATIC
 	src/RealEsrganBackend.cpp
 	src/RealEsrganProcess.cpp
 	src/SeedVr2Backend.cpp
+	src/SystemMetrics.cpp
+	src/SystemMetrics.h
 	src/StbImage.cpp
 	src/TerrainTileUpscaler.cpp
 	src/TerrainTileUpscaler.h

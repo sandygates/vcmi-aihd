@@ -18,6 +18,7 @@
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QComboBox>
+#include <QDateTime>
 #include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -35,6 +36,7 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStyle>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -56,6 +58,57 @@ double sampleValue(
 )
 {
 	return sample.*member;
+}
+
+struct TimeTickOption
+{
+	qint64 stepMs = 0;
+	const char * format = "HH:mm";
+};
+
+const std::array<std::array<TimeTickOption, 5>, 4> & timeTickOptions()
+{
+	static const std::array<std::array<TimeTickOption, 5>, 4> options{{
+		{{
+			{5 * 1000LL, "HH:mm:ss"},
+			{10 * 1000LL, "HH:mm:ss"},
+			{15 * 1000LL, "HH:mm:ss"},
+			{20 * 1000LL, "HH:mm:ss"},
+			{30 * 1000LL, "HH:mm:ss"},
+		}},
+		{{
+			{30 * 1000LL, "HH:mm:ss"},
+			{60 * 1000LL, "HH:mm:ss"},
+			{2 * 60 * 1000LL, "HH:mm:ss"},
+			{5 * 60 * 1000LL, "HH:mm:ss"},
+			{10 * 60 * 1000LL, "HH:mm:ss"},
+		}},
+		{{
+			{2 * 60 * 1000LL, "HH:mm"},
+			{5 * 60 * 1000LL, "HH:mm"},
+			{10 * 60 * 1000LL, "HH:mm"},
+			{15 * 60 * 1000LL, "HH:mm"},
+			{30 * 60 * 1000LL, "HH:mm"},
+		}},
+		{{
+			{30 * 60 * 1000LL, "HH:mm"},
+			{60 * 60 * 1000LL, "HH:mm"},
+			{2 * 60 * 60 * 1000LL, "HH:mm"},
+			{4 * 60 * 60 * 1000LL, "HH:mm"},
+			{6 * 60 * 60 * 1000LL, "HH:mm"},
+		}},
+	}};
+	return options;
+}
+
+qint64 nextAlignedTick(qint64 timeMs, qint64 stepMs, qint64 utcOffsetMs)
+{
+	const qint64 localTime = timeMs + utcOffsetMs;
+	const qint64 remainder = localTime % stepMs;
+	const qint64 alignedLocal = remainder == 0
+		? localTime
+		: localTime + stepMs - remainder;
+	return alignedLocal - utcOffsetMs;
 }
 }
 
@@ -90,6 +143,15 @@ PerformanceChartWidget::PerformanceChartWidget(QWidget * parent)
 			update();
 		}
 	);
+
+	refreshTimer = new QTimer(this);
+	refreshTimer->setInterval(250);
+	connect(refreshTimer, &QTimer::timeout, this, [this]()
+	{
+		if(isVisible())
+			update();
+	});
+	refreshTimer->start();
 }
 
 void PerformanceChartWidget::addSample(
@@ -217,14 +279,14 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 		60LL * 60 * 1000,
 		24LL * 60 * 60 * 1000,
 	}};
+	const int clampedRangeIndex = std::clamp(rangeIndex, 0, 3);
 	const QVector<PerformanceChartSample> & visibleSamples =
-		rangeIndex == 0
+		clampedRangeIndex == 0
 		? rawSamples
-		: averagedRanges[std::clamp(rangeIndex - 1, 0, 2)].buckets;
-	const qint64 endTime = rawSamples.isEmpty()
-		? 0
-		: rawSamples.back().timestampMs;
-	const qint64 rangeDuration = rangeDurations[std::clamp(rangeIndex, 0, 3)];
+		: averagedRanges[std::clamp(clampedRangeIndex - 1, 0, 2)].buckets;
+	const qint64 now = QDateTime::currentMSecsSinceEpoch();
+	const qint64 endTime = now;
+	const qint64 rangeDuration = rangeDurations[clampedRangeIndex];
 	const qint64 startTime = endTime - rangeDuration;
 
 	QFont chartFont = font();
@@ -264,6 +326,8 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 		int count = 0;
 		for(const PerformanceChartSample & sample : visibleSamples)
 		{
+			if(sample.timestampMs < startTime)
+				continue;
 			const double value = sampleValue(sample, item.value);
 			if(value < 0.0)
 				continue;
@@ -320,7 +384,8 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 			}
 		}
 
-		const QRectF plot = panel.adjusted(34, 27, -8, -10);
+		const double axisHeight = metrics.height() + 4.0;
+		const QRectF plot = panel.adjusted(34, 27, -8, -axisHeight);
 		if(plot.width() <= 1.0 || plot.height() <= 1.0)
 			continue;
 		painter.setPen(QPen(currentPalette.color(QPalette::Mid), 1.0));
@@ -356,7 +421,70 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 			);
 		}
 
-		if(visibleSamples.isEmpty())
+		const auto & options = timeTickOptions()[clampedRangeIndex];
+		const bool withSeconds = clampedRangeIndex <= 1;
+		const double minTickSpacing = metrics.horizontalAdvance(
+			withSeconds ? QStringLiteral("00:00:00") : QStringLiteral("00:00")
+		) + 12.0;
+		TimeTickOption tickOption = options.back();
+		for(const TimeTickOption & option : options)
+		{
+			const double spacing =
+				plot.width() * static_cast<double>(option.stepMs)
+				/ static_cast<double>(rangeDuration);
+			if(spacing >= minTickSpacing)
+			{
+				tickOption = option;
+				break;
+			}
+		}
+
+		const qint64 utcOffsetMs =
+			static_cast<qint64>(
+				QDateTime::fromMSecsSinceEpoch(endTime).offsetFromUtc()
+			) * 1000LL;
+		const qint64 firstTick = nextAlignedTick(
+			startTime,
+			tickOption.stepMs,
+			utcOffsetMs
+		);
+		for(qint64 tick = firstTick; tick <= endTime; tick += tickOption.stepMs)
+		{
+			const double ratio = static_cast<double>(tick - startTime)
+				/ static_cast<double>(rangeDuration);
+			const double x = plot.left() + plot.width() * ratio;
+			painter.setPen(QPen(
+				currentPalette.color(QPalette::Mid),
+				1.0,
+				Qt::DotLine
+			));
+			painter.drawLine(
+				QPointF(x, plot.top()),
+				QPointF(x, plot.bottom())
+			);
+
+			const QString label = QDateTime::fromMSecsSinceEpoch(tick)
+				.toString(QString::fromLatin1(tickOption.format));
+			const double labelWidth = metrics.horizontalAdvance(label);
+			const double labelX = std::clamp(
+				x - labelWidth / 2.0,
+				plot.left(),
+				std::max(plot.left(), plot.right() - labelWidth)
+			);
+			painter.setPen(currentPalette.color(QPalette::Text));
+			painter.drawText(
+				QRectF(
+					labelX,
+					plot.bottom() + 2.0,
+					labelWidth,
+					metrics.height()
+				),
+				Qt::AlignCenter,
+				label
+			);
+		}
+
+		if(count == 0)
 		{
 			painter.setPen(currentPalette.color(QPalette::Text));
 			painter.drawText(plot, Qt::AlignCenter, tr("Waiting for samples"));
@@ -365,8 +493,7 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 
 		QPainterPath path;
 		bool active = false;
-		int drawnPoints = 0;
-		QPointF lastPoint;
+		QPointF lastVisiblePoint;
 		for(const PerformanceChartSample & sample : visibleSamples)
 		{
 			const double value = sampleValue(sample, item.value);
@@ -375,14 +502,10 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 				active = false;
 				continue;
 			}
-			const double ratio = std::clamp(
-				static_cast<double>(sample.timestampMs - startTime)
-					/ static_cast<double>(rangeDuration),
-				0.0,
-				1.0
-			);
-			if(sample.timestampMs < startTime)
-				continue;
+			const qint64 sampleTime = std::min(sample.timestampMs, endTime);
+			const double ratio =
+				static_cast<double>(sampleTime - startTime)
+				/ static_cast<double>(rangeDuration);
 			const double x = plot.left() + plot.width() * ratio;
 			const double clamped = std::clamp(value, 0.0, 100.0);
 			const double y = plot.bottom()
@@ -394,19 +517,16 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 				path.moveTo(x, y);
 				active = true;
 			}
-			lastPoint = QPointF(x, y);
-			++drawnPoints;
+			if(sample.timestampMs >= startTime)
+				lastVisiblePoint = QPointF(x, y);
 		}
+		painter.save();
+		painter.setClipRect(plot);
 		painter.setPen(QPen(item.color, 2.0));
 		painter.drawPath(path);
-		if(drawnPoints == 1)
-			painter.drawEllipse(lastPoint, 2.5, 2.5);
-		painter.setPen(currentPalette.color(QPalette::Text));
-		painter.drawText(
-			QRectF(plot.right() - 42, plot.bottom() + 1, 42, metrics.height()),
-			Qt::AlignRight | Qt::AlignTop,
-			tr("now")
-		);
+		if(count == 1)
+			painter.drawEllipse(lastVisiblePoint, 2.5, 2.5);
+		painter.restore();
 	}
 }
 
