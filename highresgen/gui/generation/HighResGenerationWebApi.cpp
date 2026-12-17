@@ -235,6 +235,53 @@ QJsonArray HighResModDialog::guiSelectedResourceIds() const
 	return result;
 }
 
+QJsonObject HighResModDialog::guiResourceMetadata(
+	const QJsonObject & payload,
+	int & status
+)
+{
+	const QJsonArray ids = payload.value("ids").toArray();
+	if(ids.size() > 256)
+	{
+		status = 400;
+		return {
+			{"ok", false},
+			{"error", tr("Too many resource metadata requests.")},
+		};
+	}
+
+	QJsonArray result;
+	for(const ResourcePath & resource : guiResourcesByIds(ids))
+	{
+		const QString key = resourceCacheKey(resource);
+		auto info = resourceModel->resourceInfoCache.value(key);
+		if(!resourceModel->resourceInfoCache.contains(key))
+		{
+			HighResModGenerator::ResourceInfo inspected;
+			if(HighResModGenerator::inspectResource(resource, inspected))
+			{
+				info = inspected;
+				resourceModel->resourceInfoCache.insert(key, info);
+			}
+		}
+
+		const bool available = info.dimensions.isValid();
+		result.append(QJsonObject{
+			{"id", resourceWebId(resource)},
+			{"available", available},
+			{"width", available ? info.dimensions.width() : 0},
+			{"height", available ? info.dimensions.height() : 0},
+			{"frameCount", available ? std::max(1, info.frameCount) : 0},
+		});
+	}
+
+	status = 200;
+	return {
+		{"ok", true},
+		{"resources", result},
+	};
+}
+
 QJsonObject HighResModDialog::guiResourceDetail(
 	const QJsonObject & payload,
 	int & status
@@ -388,6 +435,7 @@ QJsonObject HighResModDialog::guiResourceDetail(
 		{"height", info.dimensions.height()},
 		{"frameCount", frameCount},
 		{"size", static_cast<double>(info.byteSize)},
+		{"isDef", resource->getType() == EResType::ANIMATION},
 		{"animation", resourceModel->animationForResource(*resource)},
 		{"sourcePath", sourcePath},
 		{"sourceEntry", sourceEntry},
@@ -738,6 +786,7 @@ QJsonObject HighResModDialog::guiTreeRequest(
 	const int groupIndex = payload.value("groupIndex").toInt(-1);
 	QVariantList path = treePath(payload);
 	bool changed = false;
+	std::vector<ResourcePath> animationChangedResources;
 
 	if(operation == QStringLiteral("save"))
 	{
@@ -790,6 +839,7 @@ QJsonObject HighResModDialog::guiTreeRequest(
 					resource,
 					animation
 				);
+			animationChangedResources.push_back(resource);
 		}
 		changed = true;
 	}
@@ -1322,6 +1372,16 @@ QJsonObject HighResModDialog::guiTreeRequest(
 	rebuildResourceTreeWidget();
 	updateTreeSelectionStates();
 	refreshGenerationStatus();
+	for(const ResourcePath & resource : animationChangedResources)
+	{
+		const auto row = resourceModel->listedResourceRows.constFind(
+			resourceCacheKey(resource)
+		);
+		if(row != resourceModel->listedResourceRows.constEnd())
+			updateResourceTypeCell(row.value());
+	}
+	if(!animationChangedResources.empty())
+		resourceTable->resizeColumnToContents(7);
 	QString saveError;
 	if(!writeResourceTree(saveError))
 	{

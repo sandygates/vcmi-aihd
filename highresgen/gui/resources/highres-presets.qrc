@@ -10,4 +10,9 @@
         <file alias="castle-building-x3.png">presets/castle-building-x3.png</file>
         <file alias="castle-building-x4.png">presets/castle-building-x4.png</file>
     </qresource>
+    <qresource prefix="/highres/resource-types">
+        <file alias="image.svg">resource-types/image.svg</file>
+        <file alias="animation.svg">resource-types/animation.svg</file>
+        <file alias="packed-images.svg">resource-types/packed-images.svg</file>
+    </qresource>
 </RCC>

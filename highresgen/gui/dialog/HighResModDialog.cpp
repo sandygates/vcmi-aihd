@@ -54,6 +54,7 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QIcon>
 #include <QImageReader>
 #include <QInputDialog>
 #include <QJsonArray>
@@ -784,6 +785,48 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 			}
 			resourceTable->setCurrentCell(index.row(), 2, QItemSelectionModel::NoUpdate);
 			QMenu menu(this);
+			const std::vector<ResourcePath> tableResources =
+				selectedTableResources();
+			std::vector<ResourcePath> defResources;
+			bool allDefsAnimated = true;
+			bool allDefsStatic = true;
+			for(const ResourcePath & resource : tableResources)
+			{
+				if(resource.getType() != EResType::ANIMATION)
+					continue;
+				defResources.push_back(resource);
+				const bool animation =
+					resourceModel->animationForResource(resource);
+				allDefsAnimated = allDefsAnimated && animation;
+				allDefsStatic = allDefsStatic && !animation;
+			}
+
+			QActionGroup * resourceTypeGroup = new QActionGroup(&menu);
+			resourceTypeGroup->setExclusive(true);
+			QAction * animationTypeAction =
+				menu.addAction(tr("Resource type: animation"));
+			animationTypeAction->setCheckable(true);
+			animationTypeAction->setIcon(
+				QIcon(QStringLiteral(":/highres/resource-types/animation.svg"))
+			);
+			resourceTypeGroup->addAction(animationTypeAction);
+			QAction * staticTypeAction =
+				menu.addAction(tr("Resource type: static image"));
+			staticTypeAction->setCheckable(true);
+			staticTypeAction->setIcon(
+				QIcon(QStringLiteral(":/highres/resource-types/packed-images.svg"))
+			);
+			resourceTypeGroup->addAction(staticTypeAction);
+			const bool canChangeType =
+				!defResources.empty() && !selectionLocked;
+			animationTypeAction->setEnabled(canChangeType);
+			staticTypeAction->setEnabled(canChangeType);
+			if(canChangeType && allDefsAnimated)
+				animationTypeAction->setChecked(true);
+			else if(canChangeType && allDefsStatic)
+				staticTypeAction->setChecked(true);
+			menu.addSeparator();
+
 			QAction * mappingAction = menu.addAction(tr("Mapping generation"));
 			QAction * generateAction = menu.addAction(tr("Generate HD images"));
 			QAction * openGeneratedAction = menu.addAction(tr("Open directory"));
@@ -791,7 +834,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 
 			bool anyUngenerated = false;
 			bool anyGenerated = false;
-			for(const ResourcePath & resource : selectedTableResources())
+			for(const ResourcePath & resource : tableResources)
 			{
 				const QString key = resourceCacheKey(resource);
 				anyUngenerated = anyUngenerated
@@ -830,7 +873,43 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 			menu.addSeparator();
 			QAction * copyAction = menu.addAction(tr("Copy path"));
 			QAction * selected = menu.exec(resourceTable->viewport()->mapToGlobal(position));
-			if(selected == mappingAction)
+			if(selected == animationTypeAction || selected == staticTypeAction)
+			{
+				const bool animation = selected == animationTypeAction;
+				bool changed = false;
+				for(const ResourcePath & resource : defResources)
+				{
+					if(resourceModel->animationForResource(resource) == animation)
+						continue;
+					if(animation == (resource.getType() == EResType::ANIMATION))
+					{
+						resourceModel->resourceAnimationOverrides.erase(resource);
+					}
+					else
+					{
+						resourceModel->resourceAnimationOverrides.insert_or_assign(
+							resource,
+							animation
+						);
+					}
+					changed = true;
+				}
+				if(changed)
+				{
+					for(const ResourcePath & resource : defResources)
+					{
+						const auto row = resourceModel->listedResourceRows.constFind(
+							resourceCacheKey(resource)
+						);
+						if(row != resourceModel->listedResourceRows.constEnd())
+							updateResourceTypeCell(row.value());
+					}
+					resourceTable->resizeColumnToContents(7);
+					refreshGenerationStatus();
+					saveResourceTree();
+				}
+			}
+			else if(selected == mappingAction)
 			{
 				openMappingSelection(
 					resourceModel->listedResources.at(index.row())

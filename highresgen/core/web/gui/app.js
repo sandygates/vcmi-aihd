@@ -84,11 +84,13 @@
     fileStatusFilter: "all",
     fileColumns: {
       weights: {
-        name: 1.3,
-        path: 1.8,
-        type: 0.65,
-        mapping: 1.7,
-        state: 0.75,
+        name: 1.2,
+        path: 1.5,
+        type: 0.8,
+        resolution: 0.85,
+        frames: 0.65,
+        mapping: 1.25,
+        state: 0.65,
       },
       activeResizer: "",
       startX: 0,
@@ -105,6 +107,10 @@
       startWidths: {},
     },
     currentId: "",
+    metadataQueue: [],
+    metadataQueuedIds: new Set(),
+    metadataLoading: false,
+    metadataRevision: 0,
     selectionTimer: null,
     noticeTimer: null,
     previewRequest: 0,
@@ -2369,13 +2375,23 @@
       resizerKey: "fileResizer",
       columnDataKey: "fileColumn",
       selector: ".file-header-cell[data-file-column]",
-      order: ["name", "path", "type", "mapping", "state"],
+      order: [
+        "name",
+        "path",
+        "type",
+        "resolution",
+        "frames",
+        "mapping",
+        "state",
+      ],
       minimums: {
-        name: 90,
-        path: 120,
-        type: 48,
-        mapping: 90,
-        state: 62,
+        name: 70,
+        path: 80,
+        type: 76,
+        resolution: 54,
+        frames: 52,
+        mapping: 65,
+        state: 50,
       },
       cssPrefix: "file",
       bodyClass: "file-column-resizing",
@@ -2629,6 +2645,198 @@
     );
   }
 
+  const resourceTypeDefinitions = {
+    image: {
+      label: "图片",
+      title: "普通图片",
+      icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>',
+    },
+    animation: {
+      label: "动画",
+      title: "DEF 动画，按动画一起处理",
+      icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/><path d="m10 9 5 3-5 3z"/></svg>',
+    },
+    packed: {
+      label: "图集",
+      title: "DEF 图集（不是动画），按静态图片处理",
+      icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 22H4a2 2 0 0 1-2-2V6"/><path d="m22 13-1.296-1.296a2.41 2.41 0 0 0-3.408 0L11 18"/><circle cx="12" cy="8" r="2"/><rect x="6" y="2" width="16" height="16" rx="2"/></svg>',
+    },
+  };
+
+  function resourceTypeKind(resource) {
+    const isDef = typeof resource.isDef === "boolean"
+      ? resource.isDef
+      : Number(resource.type) === 2;
+    if (!isDef) {
+      return "image";
+    }
+    return resource.animation ? "animation" : "packed";
+  }
+
+  function createResourceTypeBadge(resource) {
+    const kind = resourceTypeKind(resource);
+    const definition = resourceTypeDefinitions[kind];
+    const badge = document.createElement("span");
+    badge.className = `resource-type-badge resource-type-${kind}`;
+    badge.title = definition.title;
+
+    const icon = document.createElement("span");
+    icon.className = "resource-type-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.innerHTML = definition.icon;
+
+    const label = document.createElement("span");
+    label.className = "resource-type-label";
+    label.textContent = definition.label;
+    badge.append(icon, label);
+    return badge;
+  }
+
+  function formatResourceResolution(resource) {
+    if (!resource.metadataLoaded) {
+      return "…";
+    }
+    if (!resource.metadataAvailable) {
+      return "-";
+    }
+    return `${resource.width}×${resource.height}`;
+  }
+
+  function formatResourceFrames(resource) {
+    if (!resource.metadataLoaded) {
+      return "…";
+    }
+    if (!resource.metadataAvailable) {
+      return "-";
+    }
+    return String(Math.max(1, Number(resource.frameCount || 1)));
+  }
+
+  function updateResourceMetadataCells(resolutionCell, framesCell, resource) {
+    if (resolutionCell) {
+      resolutionCell.textContent = formatResourceResolution(resource);
+      resolutionCell.title = !resource.metadataLoaded
+        ? "正在读取分辨率"
+        : resource.metadataAvailable
+          ? `分辨率：${resource.width}×${resource.height}`
+          : "分辨率不可用";
+    }
+    if (framesCell) {
+      framesCell.textContent = formatResourceFrames(resource);
+      framesCell.title = !resource.metadataLoaded
+        ? "正在读取帧数"
+        : resource.metadataAvailable
+          ? `帧数：${Math.max(1, Number(resource.frameCount || 1))}`
+          : "帧数不可用";
+    }
+  }
+
+  function updateResourceMetadataRow(row, resource) {
+    updateResourceMetadataCells(
+      row.querySelector(".file-resolution"),
+      row.querySelector(".file-frames"),
+      resource
+    );
+  }
+
+  function applyResourceMetadata(resources) {
+    if (!Array.isArray(resources)) {
+      return;
+    }
+    const rows = new Map();
+    for (const row of elements.fileList.children) {
+      if (row.dataset?.resourceId) {
+        rows.set(row.dataset.resourceId, row);
+      }
+    }
+    for (const item of resources) {
+      const resource = state.resources.get(item.id);
+      if (!resource) {
+        continue;
+      }
+      resource.metadataLoaded = true;
+      resource.metadataAvailable = Boolean(item.available);
+      resource.width = Math.max(0, Number(item.width || 0));
+      resource.height = Math.max(0, Number(item.height || 0));
+      resource.frameCount = Math.max(0, Number(item.frameCount || 0));
+      const row = rows.get(item.id);
+      if (row) {
+        updateResourceMetadataRow(row, resource);
+      }
+    }
+  }
+
+  function markResourceMetadataUnavailable(ids) {
+    const rows = new Map();
+    for (const row of elements.fileList.children) {
+      if (row.dataset?.resourceId) {
+        rows.set(row.dataset.resourceId, row);
+      }
+    }
+    for (const id of ids) {
+      const resource = state.resources.get(id);
+      if (!resource) {
+        continue;
+      }
+      resource.metadataLoaded = true;
+      resource.metadataAvailable = false;
+      resource.width = 0;
+      resource.height = 0;
+      resource.frameCount = 0;
+      const row = rows.get(id);
+      if (row) {
+        updateResourceMetadataRow(row, resource);
+      }
+    }
+  }
+
+  async function pumpResourceMetadata() {
+    if (state.metadataLoading || !state.metadataQueue.length) {
+      return;
+    }
+    state.metadataLoading = true;
+    const revision = state.metadataRevision;
+    const ids = state.metadataQueue.splice(0, 64);
+    try {
+      const payload = await apiJson("POST", "resource-metadata", { ids });
+      if (revision === state.metadataRevision) {
+        applyResourceMetadata(payload.resources);
+      }
+    } catch {
+      if (revision === state.metadataRevision) {
+        markResourceMetadataUnavailable(ids);
+      }
+    } finally {
+      if (revision === state.metadataRevision) {
+        for (const id of ids) {
+          state.metadataQueuedIds.delete(id);
+        }
+        state.metadataLoading = false;
+        if (state.metadataQueue.length) {
+          void pumpResourceMetadata();
+        }
+      }
+    }
+  }
+
+  function queueResourceMetadata(resources) {
+    let queued = false;
+    for (const resource of resources) {
+      if (
+        resource.metadataLoaded
+        || state.metadataQueuedIds.has(resource.id)
+      ) {
+        continue;
+      }
+      state.metadataQueuedIds.add(resource.id);
+      state.metadataQueue.push(resource.id);
+      queued = true;
+    }
+    if (queued) {
+      void pumpResourceMetadata();
+    }
+  }
+
   function renderFiles() {
     const resources = filteredResources();
     const node = state.nodes.get(state.selectedNodeId);
@@ -2740,8 +2948,17 @@
 
       const type = document.createElement("span");
       type.className = "file-type";
-      type.textContent = resource.animation ? "DEF" : "IMG";
+      type.append(createResourceTypeBadge(resource));
       row.append(type);
+
+      const resolution = document.createElement("span");
+      resolution.className = "file-resolution";
+      row.append(resolution);
+
+      const frames = document.createElement("span");
+      frames.className = "file-frames";
+      row.append(frames);
+      updateResourceMetadataCells(resolution, frames, resource);
 
       const mapping = document.createElement("span");
       mapping.className = "file-mapping";
@@ -2789,6 +3006,7 @@
       });
       elements.fileList.append(row);
     }
+    queueResourceMetadata(resources);
     requestAnimationFrame(syncFileTableScrollbar);
   }
 
@@ -4270,6 +4488,10 @@
       applyGenerationState(data.generation);
       state.mod = data.mod || state.mod;
       state.config = data.config || state.config;
+      ++state.metadataRevision;
+      state.metadataQueue = [];
+      state.metadataQueuedIds.clear();
+      state.metadataLoading = false;
       state.resources = new Map(
         (data.resources || []).map((resource) => {
           const path = String(resource.path || resource.name || "");
@@ -4277,6 +4499,11 @@
             ...resource,
             path,
             fileName: String(resource.fileName || path.split("/").pop() || path),
+            metadataLoaded:
+              typeof resource.width === "number"
+              && typeof resource.height === "number"
+              && typeof resource.frameCount === "number",
+            metadataAvailable: Boolean(resource.metadataAvailable),
           }];
         })
       );

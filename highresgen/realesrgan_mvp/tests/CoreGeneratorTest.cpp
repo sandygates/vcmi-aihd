@@ -9,6 +9,7 @@
  */
 #include "ImageCodec.h"
 #include "ControlProtocol.h"
+#include "DefAnimationClassifier.h"
 #include "DefCodec.h"
 #include "GenerationWorkerClient.h"
 #include "ImageMemoryCache.h"
@@ -258,6 +259,143 @@ std::vector<unsigned char> makeDef(size_t frameCount = 1)
 		bytes[currentFrame + 35] = 3;
 	}
 	return bytes;
+}
+
+struct TestDefFrame
+{
+	uint32_t width = 0;
+	uint32_t height = 0;
+	std::vector<unsigned char> pixels;
+};
+
+struct TestDefGroup
+{
+	uint32_t index = 0;
+	std::vector<TestDefFrame> frames;
+};
+
+std::vector<unsigned char> makeDefGroups(const std::vector<TestDefGroup> & groups)
+{
+	const size_t groupOffset = 16 + 256 * 3;
+	size_t totalFrames = 0;
+	for(const TestDefGroup & group : groups)
+		totalFrames += group.frames.size();
+
+	std::vector<size_t> frameOffsets;
+	frameOffsets.reserve(totalFrames);
+	size_t cursor = groupOffset;
+	for(const TestDefGroup & group : groups)
+	{
+		cursor += 16 + group.frames.size() * 17;
+		for(const TestDefFrame & frame : group.frames)
+		{
+			frameOffsets.push_back(cursor);
+			cursor += 32 + frame.pixels.size();
+		}
+	}
+
+	std::vector<unsigned char> bytes(cursor, 0);
+	const auto write32 = [&bytes](size_t offset, uint32_t value)
+	{
+		for(size_t index = 0; index < 4; ++index)
+			bytes[offset + index] =
+				static_cast<unsigned char>(value >> (index * 8));
+	};
+	write32(0, static_cast<uint32_t>(bytes.size()));
+	write32(12, static_cast<uint32_t>(groups.size()));
+
+	const unsigned char palette[8][3] = {
+		{255, 0, 0},
+		{0, 255, 0},
+		{0, 0, 255},
+		{255, 255, 0},
+		{255, 0, 255},
+		{0, 255, 255},
+		{255, 255, 255},
+		{64, 64, 64},
+	};
+	for(size_t index = 0; index < 8; ++index)
+	{
+		std::copy_n(
+			palette[index],
+			3,
+			bytes.begin() + static_cast<ptrdiff_t>(16 + (index + 8) * 3)
+		);
+	}
+
+	size_t groupCursor = groupOffset;
+	size_t frameCursor = 0;
+	for(const TestDefGroup & group : groups)
+	{
+		write32(groupCursor, group.index);
+		write32(
+			groupCursor + 4,
+			static_cast<uint32_t>(group.frames.size())
+		);
+		const size_t offsetsOffset =
+			groupCursor + 16 + group.frames.size() * 13;
+		for(size_t index = 0; index < group.frames.size(); ++index)
+		{
+			write32(
+				offsetsOffset + index * 4,
+				static_cast<uint32_t>(frameOffsets[frameCursor + index])
+			);
+			const TestDefFrame & frame = group.frames[index];
+			const size_t offset = frameOffsets[frameCursor + index];
+			write32(offset + 4, 0);
+			write32(offset + 8, frame.width);
+			write32(offset + 12, frame.height);
+			write32(offset + 16, frame.width);
+			write32(offset + 20, frame.height);
+			std::copy(
+				frame.pixels.begin(),
+				frame.pixels.end(),
+				bytes.begin() + static_cast<ptrdiff_t>(offset + 32)
+			);
+		}
+		frameCursor += group.frames.size();
+		groupCursor = offsetsOffset + group.frames.size() * 4;
+	}
+	return bytes;
+}
+
+TestDefFrame makeSolidTestDefFrame(
+	uint32_t width,
+	uint32_t height,
+	unsigned char colorIndex
+)
+{
+	return {
+		width,
+		height,
+		std::vector<unsigned char>(
+			static_cast<size_t>(width) * height,
+			colorIndex
+		),
+	};
+}
+
+TestDefFrame makeMovingSquareTestDefFrame(
+	unsigned char colorIndex,
+	uint32_t xOffset
+)
+{
+	constexpr uint32_t width = 24;
+	constexpr uint32_t height = 24;
+	TestDefFrame result{
+		width,
+		height,
+		std::vector<unsigned char>(width * height, 0),
+	};
+	for(uint32_t y = 7; y < 15; ++y)
+	{
+		for(uint32_t x = 0; x < 8; ++x)
+		{
+			result.pixels[y * width + 3 + xOffset + x] =
+				colorIndex;
+		}
+	}
+	return result;
 }
 
 std::vector<unsigned char> makeLod(const std::string & name, const std::vector<unsigned char> & payload)
@@ -1641,6 +1779,84 @@ void testDefDecode(const std::filesystem::path & directory)
 	CHECK(memoryAnimation.groups.size() == 1);
 	CHECK(memoryAnimation.groups.at(0).front().pixels
 		== animation.groups.at(0).front().pixels);
+}
+
+void testDefAnimationClassification()
+{
+	std::string error;
+	const auto classify = [&error](const std::vector<TestDefGroup> & groups)
+	{
+		return HighResMvp::classifyDefAnimationFromMemory(
+			makeDefGroups(groups),
+			error
+		);
+	};
+
+	const auto single = classify({
+		{0, {makeSolidTestDefFrame(24, 24, 8)}},
+	});
+	CHECK(single.kind == HighResMvp::DefAnimationKind::SINGLE_FRAME);
+	CHECK(!single.animation);
+
+	std::vector<TestDefFrame> movingFrames;
+	for(uint32_t frame = 0; frame < 8; ++frame)
+		movingFrames.push_back(makeMovingSquareTestDefFrame(9, frame));
+	const auto animation = classify({{0, movingFrames}});
+	CHECK(animation.kind == HighResMvp::DefAnimationKind::RELATED_ANIMATION);
+	CHECK(animation.animation);
+
+	std::vector<TestDefFrame> collectionFrames;
+	for(unsigned char color = 8; color < 16; ++color)
+		collectionFrames.push_back(makeSolidTestDefFrame(24, 24, color));
+	const auto collection = classify({{0, collectionFrames}});
+	CHECK(collection.kind == HighResMvp::DefAnimationKind::PACKED_IMAGES);
+	CHECK(!collection.animation);
+
+	std::vector<TestDefFrame> secondMovingFrames;
+	for(uint32_t frame = 0; frame < 8; ++frame)
+	{
+		secondMovingFrames.push_back(
+			makeMovingSquareTestDefFrame(10, 7 - frame)
+		);
+	}
+	const auto multiGroup = classify({
+		{0, movingFrames},
+		{1, secondMovingFrames},
+	});
+	CHECK(multiGroup.kind == HighResMvp::DefAnimationKind::RELATED_ANIMATION);
+	CHECK(multiGroup.animation);
+	CHECK(multiGroup.groupCount == 2);
+	CHECK(multiGroup.animatedGroupCount == 2);
+
+	std::vector<TestDefGroup> singleFrameGroups;
+	for(uint32_t group = 0; group < 6; ++group)
+	{
+		singleFrameGroups.push_back({
+			group,
+			{makeSolidTestDefFrame(24, 24, static_cast<unsigned char>(8 + group))},
+		});
+	}
+	const auto packedGroups = classify(singleFrameGroups);
+	CHECK(packedGroups.kind == HighResMvp::DefAnimationKind::PACKED_IMAGES);
+	CHECK(!packedGroups.animation);
+
+	std::vector<TestDefGroup> repeatedGroups;
+	for(uint32_t group = 0; group < 2; ++group)
+	{
+		std::vector<TestDefFrame> frames;
+		for(uint32_t frame = 0; frame < 4; ++frame)
+		{
+			frames.push_back(makeSolidTestDefFrame(
+				24,
+				24,
+				static_cast<unsigned char>(8 + group)
+			));
+		}
+		repeatedGroups.push_back({group, std::move(frames)});
+	}
+	const auto repeatedPackedGroups = classify(repeatedGroups);
+	CHECK(repeatedPackedGroups.kind == HighResMvp::DefAnimationKind::PACKED_IMAGES);
+	CHECK(!repeatedPackedGroups.animation);
 }
 
 void testLodEntry(const std::filesystem::path & directory)
@@ -4415,6 +4631,7 @@ int main(int argc, char ** argv)
 		testTerrainSeamArbitraryResourceName(directory);
 		testBilateralDenoise();
 		testDefDecode(directory);
+		testDefAnimationClassification();
 		testLodEntry(directory);
 		testRemovedCacheDirectoryField(directory);
 		testManifestParsing(directory);

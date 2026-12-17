@@ -38,6 +38,7 @@ const QVector<Route> & routes()
 		{"PUT", "{mod}/generation/selections", "select", {}},
 		{"PUT", "{mod}/generation/scales", "scales", {}},
 		{"GET", "{mod}/resources/{id}", "detail", {}},
+		{"POST", "{mod}/resource-metadata", "metadata", {}},
 		{"GET", "{mod}/resource-previews/{mode}/{frame}/{id}", "preview", {}},
 		{"GET", "{mod}/animation-previews/{mode}/{id}", "preview-sequence", {}},
 		{"PUT", "{mod}/resource-tree", "tree", "save"},

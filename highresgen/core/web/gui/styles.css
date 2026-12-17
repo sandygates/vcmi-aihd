@@ -1146,11 +1146,13 @@ input:focus-visible,
   display: grid;
   grid-template-columns:
     24px
-    minmax(0, var(--file-name-weight, 1.3fr))
-    minmax(0, var(--file-path-weight, 1.8fr))
-    minmax(0, var(--file-type-weight, 0.65fr))
-    minmax(0, var(--file-mapping-weight, 1.7fr))
-    minmax(0, var(--file-state-weight, 0.75fr));
+    minmax(0, var(--file-name-weight, 1.2fr))
+    minmax(0, var(--file-path-weight, 1.5fr))
+    minmax(76px, var(--file-type-weight, 0.8fr))
+    minmax(0, var(--file-resolution-weight, 0.85fr))
+    minmax(52px, var(--file-frames-weight, 0.65fr))
+    minmax(0, var(--file-mapping-weight, 1.25fr))
+    minmax(0, var(--file-state-weight, 0.65fr));
   align-items: center;
   column-gap: 0;
 }
@@ -1171,6 +1173,8 @@ input:focus-visible,
 .file-row > .file-name,
 .file-row > .file-path,
 .file-row > .file-type,
+.file-row > .file-resolution,
+.file-row > .file-frames,
 .file-row > .file-mapping,
 .file-row > .file-state {
   min-width: 0;
@@ -1190,6 +1194,8 @@ input:focus-visible,
 .file-row > .file-name,
 .file-row > .file-path,
 .file-row > .file-type,
+.file-row > .file-resolution,
+.file-row > .file-frames,
 .file-row > .file-mapping,
 .file-row > .file-state {
   padding: 0 6px;
@@ -1307,6 +1313,8 @@ body.mapping-panel-resizing {
 .file-path,
 .file-state,
 .file-type,
+.file-resolution,
+.file-frames,
 .file-mapping {
   min-width: 0;
   overflow: hidden;
@@ -1332,9 +1340,64 @@ body.mapping-panel-resizing {
 
 .file-path,
 .file-type,
+.file-resolution,
+.file-frames,
 .file-state {
   color: var(--text-faint);
   font-size: 10px;
+}
+
+.file-row > .file-resolution,
+.file-row > .file-frames {
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+
+.resource-type-badge {
+  min-width: 0;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.resource-type-image {
+  color: #2e6f9e;
+}
+
+.resource-type-animation {
+  color: #9a6213;
+}
+
+.resource-type-packed {
+  color: #6757a0;
+}
+
+.resource-type-icon {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  display: inline-flex;
+}
+
+.resource-type-icon svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.resource-type-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .file-state.generated {

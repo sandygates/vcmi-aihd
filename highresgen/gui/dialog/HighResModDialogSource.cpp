@@ -796,14 +796,22 @@ void HighResModDialog::reloadResourceCatalog()
 	resourceModel->resourceTreeGroups.clear();
 	resourceModel->resourceTreeRootFiles.clear();
 	QString treeSource;
+	const bool treeFileExists = QFileInfo::exists(resourceTreePath());
 	const bool loadedTree = loadResourceTree();
+	bool generatedTree = false;
 	if(!loadedTree)
+	{
 		buildFallbackResourceTree();
+		classifyFallbackDefAnimations();
+		generatedTree = !treeFileExists;
+	}
 	if(isDataSourceSelected())
 		regroupMainMenuResources();
 	treeSource = loadedTree
 		? QStringLiteral("json")
-		: QStringLiteral("default");
+		: generatedTree
+			? QStringLiteral("generated")
+			: QStringLiteral("default");
 	refreshUnmappedResources();
 
 	std::function<void(ResourceTreeFolder &)> sortNodeFiles;
@@ -824,6 +832,17 @@ void HighResModDialog::reloadResourceCatalog()
 	{
 		for(ResourceTreeFolder & folder : group.folders)
 			sortNodeFiles(folder);
+	}
+	if(generatedTree)
+	{
+		QString saveError;
+		if(!writeResourceTree(saveError))
+		{
+			logGlobal->warn(
+				"HD resource tree: failed to save generated configuration: %s",
+				saveError.toStdString()
+			);
+		}
 	}
 	rebuildResourceTreeWidget();
 	primeGenerationStatusCache();

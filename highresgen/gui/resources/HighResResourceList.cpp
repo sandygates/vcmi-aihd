@@ -20,6 +20,8 @@
 #include "../../../lib/VCMIDirs.h"
 #include "../../../vcmiqt/convpathqstring.h"
 
+#include <QIcon>
+
 using namespace HighResUi;
 
 namespace
@@ -567,6 +569,7 @@ void HighResModDialog::showResourceList(const std::vector<ResourcePath> & resour
 			resourceTable->setItem(row, 3, sourceEntryItem);
 			for(int column = 4; column <= 7; ++column)
 				resourceTable->setItem(row, column, new QTableWidgetItem(QStringLiteral("...")));
+			updateResourceTypeCell(row);
 
 			const QString reference = resourceModel->resourceReferences.value(key).trimmed();
 			QString displayReference = reference;
@@ -613,17 +616,10 @@ void HighResModDialog::updateResourceRow(int row, const HighResModGenerator::Res
 	else if(info.byteSize > 0)
 		sizeText = tr("%1 B").arg(info.byteSize);
 
-	QString typeText;
-	if(info.animation)
-		typeText = QStringLiteral("DEF");
-	else
-		typeText = QStringLiteral("IMG");
-
 	auto * dimensionsItem = resourceTable->item(row, 4);
 	auto * framesItem = resourceTable->item(row, 5);
 	auto * sizeItem = resourceTable->item(row, 6);
-	auto * typeItem = resourceTable->item(row, 7);
-	if(!dimensionsItem || !framesItem || !sizeItem || !typeItem)
+	if(!dimensionsItem || !framesItem || !sizeItem)
 		return;
 
 	dimensionsItem->setText(
@@ -631,9 +627,49 @@ void HighResModDialog::updateResourceRow(int row, const HighResModGenerator::Res
 	);
 	framesItem->setText(info.animation ? (valid ? QString::number(info.frameCount) : QStringLiteral("-")) : QStringLiteral("-"));
 	sizeItem->setText(sizeText);
-	typeItem->setText(typeText);
+	updateResourceTypeCell(row);
 	for(int column = 4; column <= 7; ++column)
 		fitColumnToContents(resourceTable, column);
+}
+
+void HighResModDialog::updateResourceTypeCell(int row)
+{
+	if(
+		row < 0
+		|| row >= resourceTable->rowCount()
+		|| row >= resourceModel->listedResources.size()
+	)
+	{
+		return;
+	}
+	auto * typeItem = resourceTable->item(row, 7);
+	if(typeItem == nullptr)
+		return;
+
+	static const QIcon imageIcon(QStringLiteral(":/highres/resource-types/image.svg"));
+	static const QIcon animationIcon(QStringLiteral(":/highres/resource-types/animation.svg"));
+	static const QIcon packedIcon(QStringLiteral(":/highres/resource-types/packed-images.svg"));
+
+	const ResourcePath & resource = resourceModel->listedResources.at(row);
+	const bool animated = resourceModel->animationForResource(resource);
+	if(resource.getType() != EResType::ANIMATION)
+	{
+		typeItem->setText(tr("Image"));
+		typeItem->setIcon(imageIcon);
+		typeItem->setToolTip(tr("Image resource"));
+	}
+	else if(animated)
+	{
+		typeItem->setText(tr("Animation"));
+		typeItem->setIcon(animationIcon);
+		typeItem->setToolTip(tr("DEF animation"));
+	}
+	else
+	{
+		typeItem->setText(tr("Image atlas"));
+		typeItem->setIcon(packedIcon);
+		typeItem->setToolTip(tr("DEF image atlas (not an animation)"));
+	}
 }
 
 

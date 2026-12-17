@@ -148,6 +148,7 @@ private:
 	void saveResourceTree();
 	bool writeResourceTree(QString & error);
 	void buildFallbackResourceTree();
+	void classifyFallbackDefAnimations();
 	void regroupMainMenuResources();
 	void refreshUnmappedResources();
 	void refreshGenerationExcludedResources();
@@ -189,6 +190,7 @@ private:
 	void updateThreeColumnLayout();
 	void updateTreeSelectionStates();
 	void syncResourceRow(int row);
+	void updateResourceTypeCell(int row);
 	void loadNextResourceInfo();
 	void resourceSelectionChanged();
 	std::vector<ResourcePath> selectedTableResources() const;
@@ -294,6 +296,7 @@ private:
 	std::optional<ResourcePath> guiResourceById(const QString & id) const;
 	std::vector<ResourcePath> guiResourcesByIds(const QJsonArray & ids) const;
 	QJsonArray guiSelectedResourceIds() const;
+	QJsonObject guiResourceMetadata(const QJsonObject & payload, int & status);
 	QJsonObject guiResourceDetail(const QJsonObject & payload, int & status);
 	QJsonObject guiPreviewRequest(const QJsonObject & payload, int & status);
 	QJsonObject guiPreviewSequenceRequest(

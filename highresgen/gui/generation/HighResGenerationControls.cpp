@@ -622,6 +622,7 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 				{"path", resourceName},
 				{"fileName", QFileInfo(resourceName).fileName()},
 				{"type", static_cast<int>(resource.getType())},
+				{"isDef", resource.getType() == EResType::ANIMATION},
 				{"animation", resourceModel->animationForResource(resource)},
 				{"selected", resourceModel->selectedResourceKeys.contains(key)},
 				{"generated", generated},
@@ -637,6 +638,21 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 					algorithmTreeKey(resourceModel->algorithmForResource(resource))
 				},
 			};
+			const auto cachedInfo = resourceModel->resourceInfoCache.constFind(key);
+			if(cachedInfo != resourceModel->resourceInfoCache.constEnd())
+			{
+				const bool available = cachedInfo->dimensions.isValid();
+				resourceObject["width"] = available
+					? cachedInfo->dimensions.width()
+					: 0;
+				resourceObject["height"] = available
+					? cachedInfo->dimensions.height()
+					: 0;
+				resourceObject["frameCount"] = available
+					? std::max(1, cachedInfo->frameCount)
+					: 0;
+				resourceObject["metadataAvailable"] = available;
+			}
 			resourceObject["mappingNames"] =
 				QJsonArray::fromStringList(mappingNames);
 			resourceArray.append(resourceObject);
@@ -734,6 +750,9 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 
 	if(action == QStringLiteral("detail"))
 		return guiResourceDetail(payload, status);
+
+	if(action == QStringLiteral("metadata"))
+		return guiResourceMetadata(payload, status);
 
 	if(action == QStringLiteral("preview"))
 		return guiPreviewRequest(payload, status);

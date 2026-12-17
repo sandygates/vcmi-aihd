@@ -87,6 +87,8 @@ file(ARCHIVE_EXTRACT
 add_library(highres_realesrgan_runtime STATIC
 	src/ControlProtocol.cpp
 	src/ControlPipeWorker.cpp
+	src/DefAnimationClassifier.cpp
+	src/DefAnimationClassifier.h
 	src/DefCodec.cpp
 	src/GenerationWorkerClient.cpp
 	src/ImageCodec.cpp
@@ -259,6 +261,18 @@ endfunction()
 if(HIGHRES_REALESRGAN_BUILD_EXECUTABLES)
 	add_highres_realesrgan_app(highres_realesrgan_mvp src/main.cpp)
 	add_highres_realesrgan_app(highres_realesrgan_core src/CoreMain.cpp)
+	add_executable(highres_def_classifier
+		src/DefClassifierMain.cpp
+	)
+	target_compile_definitions(highres_def_classifier
+		PRIVATE
+			NOMINMAX
+			WIN32_LEAN_AND_MEAN
+	)
+	target_link_libraries(highres_def_classifier
+		PRIVATE
+			highres_realesrgan_runtime
+	)
 endif()
 
 if(HIGHRES_REALESRGAN_BUILD_TESTS AND HIGHRES_REALESRGAN_BUILD_EXECUTABLES)
@@ -285,6 +299,7 @@ if(HIGHRES_REALESRGAN_BUILD_TESTS AND HIGHRES_REALESRGAN_BUILD_EXECUTABLES)
 	enable_testing()
 	add_test(NAME highres_realesrgan_mvp_help COMMAND highres_realesrgan_mvp --help)
 	add_test(NAME highres_realesrgan_core_help COMMAND highres_realesrgan_core --help)
+	add_test(NAME highres_def_classifier_self_test COMMAND highres_def_classifier --self-test)
 	add_test(
 		NAME highres_realesrgan_core_tests
 		COMMAND highres_realesrgan_core_tests $<TARGET_FILE:highres_realesrgan_core>

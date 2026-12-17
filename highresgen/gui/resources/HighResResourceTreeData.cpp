@@ -15,6 +15,8 @@
 #include "../schemes/HighResSchemeManager.h"
 #include "../widgets/HighResWidgets.h"
 
+#include "DefAnimationClassifier.h"
+
 #include "../../../lib/VCMIDirs.h"
 #include "../../../lib/filesystem/CArchiveLoader.h"
 #include "../../../lib/filesystem/CZipLoader.h"
@@ -500,6 +502,68 @@ void HighResModDialog::buildFallbackResourceTree()
 	}
 }
 
+void HighResModDialog::classifyFallbackDefAnimations()
+{
+	const ISimpleResourceLoader * loader = CResourceHandler::get();
+	if(loader == nullptr)
+		return;
+
+	int classified = 0;
+	int skipped = 0;
+	for(const auto & [category, resources] : resourceModel->resourceCatalog)
+	{
+		(void)category;
+		for(const ResourcePath & resource : resources)
+		{
+			if(resource.getType() != EResType::ANIMATION)
+				continue;
+
+			const auto resourceStream = loader->load(resource);
+			if(!resourceStream)
+			{
+				++skipped;
+				continue;
+			}
+			const auto rawData = resourceStream->readAll();
+			if(rawData.second <= 0 || rawData.second > std::numeric_limits<int>::max())
+			{
+				++skipped;
+				continue;
+			}
+
+			std::vector<unsigned char> bytes(
+				rawData.first.get(),
+				rawData.first.get() + rawData.second
+			);
+			std::string error;
+			const HighResMvp::DefAnimationClassification classification =
+				HighResMvp::classifyDefAnimationFromMemory(bytes, error);
+			if(classification.kind == HighResMvp::DefAnimationKind::INVALID)
+			{
+				++skipped;
+				logGlobal->debug(
+					"HD resource tree: failed to classify DEF %s: %s",
+					resource.getName().c_str(),
+					error.c_str()
+				);
+				continue;
+			}
+
+			++classified;
+			resourceModel->resourceAnimationOverrides.insert_or_assign(
+				resource,
+				classification.animation
+			);
+		}
+	}
+
+	logGlobal->info(
+		"HD resource tree: automatically classified %d DEF resources (%d skipped)",
+		classified,
+		skipped
+	);
+}
+
 
 
 void HighResModDialog::regroupMainMenuResources()
@@ -631,6 +695,43 @@ void HighResModDialog::refreshUnmappedResources()
 		}
 	);
 
+	const auto configDefaultAlgorithm = [this]()
+	{
+		std::map<HighResModGenerator::EAlgorithm, size_t> counts;
+		std::function<void(const ResourceTreeFolder &, bool)> countFolder;
+		countFolder = [&counts, &countFolder](
+			const ResourceTreeFolder & folder,
+			bool inheritedSkip
+		)
+		{
+			const bool skip = inheritedSkip || folder.skipGeneration;
+			if(!skip && !folder.files.empty())
+				counts[folder.algorithm] += folder.files.size();
+			for(const ResourceTreeFolder & child : folder.children)
+				countFolder(child, skip);
+		};
+		for(const ResourceTreeGroup & group : resourceModel->resourceTreeGroups)
+		{
+			if(!group.skipGeneration && !group.files.empty())
+				counts[group.algorithm] += group.files.size();
+			for(const ResourceTreeFolder & folder : group.folders)
+				countFolder(folder, group.skipGeneration);
+		}
+
+		HighResModGenerator::EAlgorithm result =
+			HighResModGenerator::EAlgorithm::REALESRGAN;
+		size_t resultCount = 0;
+		for(const auto & [algorithm, count] : counts)
+		{
+			if(count > resultCount)
+			{
+				result = algorithm;
+				resultCount = count;
+			}
+		}
+		return result;
+	}();
+
 	QSet<QString> assignedResources;
 	for(const ResourcePath & resource : resourceModel->resourceTreeRootFiles)
 		assignedResources.insert(resourceCacheKey(resource));
@@ -656,6 +757,7 @@ void HighResModDialog::refreshUnmappedResources()
 	ResourceTreeGroup physical;
 	physical.name = QStringLiteral("物理目录结构");
 	physical.virtualGroup = true;
+	physical.algorithm = configDefaultAlgorithm;
 	for(const auto & [category, resources] : resourceModel->resourceCatalog)
 	{
 		Q_UNUSED(category);
@@ -704,6 +806,7 @@ void HighResModDialog::refreshUnmappedResources()
 				{
 					ResourceTreeFolder folder;
 					folder.name = directory;
+					folder.algorithm = configDefaultAlgorithm;
 					siblings->push_back(std::move(folder));
 					found = std::prev(siblings->end());
 				}
