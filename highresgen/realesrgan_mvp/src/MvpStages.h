@@ -37,17 +37,28 @@ struct MvpConfig
 	std::shared_ptr<IRealEsrganBackend> realEsrganBackend;
 	std::shared_ptr<ISeedVr2Backend> seedVr2Backend;
 	std::shared_ptr<ImageMemoryCache> cache;
+	std::shared_ptr<ImageMemoryCache> seedVr2Precomputed;
 	std::shared_ptr<GFPGANFaceRestorer> faceRestorer;
 	std::shared_ptr<const TerrainTileFamily> terrainFamily;
 	std::wstring model;
 	int scale = 4;
 	int gpu = -1;
 	int quantizationBits = 0;
+	int denoiseRadius = 2;
+	float denoiseSpatialSigma = 1.8f;
+	float denoiseColorSigma = 18.0f;
 	uint32_t terrainFrameIndex = 0;
 	bool terrainTile = false;
 	bool preserveMineDetail = false;
 	bool restoreCutoutEdgeColors = false;
+	bool featherFrameEdges = false;
 };
+
+std::string seedVr2CacheKey(
+	const std::wstring & model,
+	int outputScale,
+	const std::string & contentHash
+);
 
 class InputDecodeStage final : public HighResPipeline::Stage<
 	HighResPipeline::AssetRequest,
@@ -140,7 +151,7 @@ class DenoiseStage final : public HighResPipeline::Stage<
 	HighResPipeline::AssetPayload>
 {
 public:
-	DenoiseStage() = default;
+	explicit DenoiseStage(MvpConfig config = {});
 
 	std::string name() const override;
 	std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> submit(
@@ -151,6 +162,7 @@ public:
 	void cancel() override;
 
 private:
+	MvpConfig config;
 	std::atomic_bool cancelled = false;
 };
 

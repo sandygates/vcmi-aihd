@@ -254,8 +254,6 @@ void HighResModDialog::updateHttpAccessColumnWidths()
 {
 	const QHash<QString, int> columnWidths{
 		{QStringLiteral("timestamp"), 210},
-		{QStringLiteral("client"), 110},
-		{QStringLiteral("protocol"), 90},
 		{QStringLiteral("method"), 80},
 		{QStringLiteral("target"), 520},
 		{QStringLiteral("status"), 80},

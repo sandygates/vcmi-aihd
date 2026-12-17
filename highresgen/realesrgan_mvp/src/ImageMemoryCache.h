@@ -26,6 +26,7 @@ public:
 	explicit ImageMemoryCache(size_t maxBytes = 1024ull * 1024ull * 1024ull);
 
 	std::shared_ptr<const DecodedImage> get(const std::string & key);
+	std::shared_ptr<const DecodedImage> take(const std::string & key);
 	void put(const std::string & key, DecodedImage image);
 	void clear();
 

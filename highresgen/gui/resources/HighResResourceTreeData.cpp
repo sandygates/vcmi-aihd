@@ -197,6 +197,7 @@ QString HighResModDialog::resourceTreePath() const
 
 bool HighResModDialog::loadResourceTree()
 {
+	resourceModel->resourceAnimationOverrides.clear();
 	const QString path = resourceTreePath();
 	QFile file(path);
 	QString legacyPath;
@@ -300,6 +301,13 @@ bool HighResModDialog::loadResourceTree()
 			const QString reference = fileObject.value("reference").toString().trimmed();
 			if(!reference.isEmpty())
 				resourceModel->resourceReferences.insert(key, reference);
+			if(fileObject.value("animation").isBool())
+			{
+				resourceModel->resourceAnimationOverrides.insert_or_assign(
+					resource.value(),
+					fileObject.value("animation").toBool()
+				);
+			}
 			files.push_back(resource.value());
 		}
 	};
@@ -799,6 +807,10 @@ bool HighResModDialog::writeResourceTree(QString & error)
 			const QString reference = resourceModel->resourceReferences.value(key).trimmed();
 			if(!reference.isEmpty())
 				fileObject.insert("reference", reference);
+			const auto animation =
+				resourceModel->resourceAnimationOverrides.find(resource);
+			if(animation != resourceModel->resourceAnimationOverrides.end())
+				fileObject.insert("animation", animation->second);
 			files.push_back(fileObject);
 		}
 		return files;

@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
@@ -1712,7 +1713,8 @@ void testManifestParsing(const std::filesystem::path & directory)
 						"source": {
 							"path": "input/ARCHER.PCX"
 						},
-						"type": "image"
+						"type": "image",
+						"animation": false
 					}
 				]
 			}
@@ -1763,6 +1765,7 @@ void testManifestParsing(const std::filesystem::path & directory)
 	CHECK(decoded.categories.front().files.front().id == "archer");
 	CHECK(decoded.categories.front().files.front().source.path == "input/ARCHER.PCX");
 	CHECK(!decoded.categories.front().files.front().source.entry);
+	CHECK(decoded.categories.front().files.front().animation == false);
 	CHECK(decoded.generation.scales == std::vector<int>{4});
 	CHECK(decoded.output.format == HighResMvp::OutputFormat::PNG);
 
@@ -1867,6 +1870,58 @@ void testManifestParsing(const std::filesystem::path & directory)
 		manifestPath
 	);
 	CHECK(legacy.categories.front().files.front().source.path == "legacy.png");
+	CHECK(!legacy.generation.denoise.enabled.has_value());
+
+	const HighResMvp::GenerationJob denoised = HighResMvp::parseManifest(
+		R"({
+			"manifestVersion": 1,
+			"categories": [{
+				"id": "denoise",
+				"files": [{"id": "source", "path": "source.png"}]
+			}],
+			"output": {"directory": "out"},
+			"generation": {
+				"scales": [4],
+				"denoise": {
+					"enabled": true,
+					"radius": 3,
+					"spatialSigma": 2.5,
+					"colorSigma": 24.0
+				}
+			}
+		})",
+		manifestPath
+	);
+	CHECK(denoised.generation.denoise.enabled == true);
+	CHECK(denoised.generation.denoise.radius == 3);
+	CHECK(std::fabs(denoised.generation.denoise.spatialSigma - 2.5f) < 0.0001f);
+	CHECK(std::fabs(denoised.generation.denoise.colorSigma - 24.0f) < 0.0001f);
+	const HighResMvp::GenerationJob decodedDenoised =
+		HighResMvp::decodeGenerationJob(
+			HighResMvp::encodeGenerationJob(denoised),
+			manifestPath
+		);
+	CHECK(decodedDenoised.generation.denoise.enabled == true);
+	CHECK(decodedDenoised.generation.denoise.radius == 3);
+
+	const HighResMvp::GenerationProcessingConfig processing =
+		HighResMvp::parseProcessingConfig(
+			R"({
+				"quantization": {"mode": "source", "bits": 8},
+				"denoise": {
+					"enabled": true,
+					"radius": 2,
+					"spatialSigma": 1.8,
+					"colorSigma": 18.0
+				}
+			})",
+			directory / "processing.json"
+		);
+	CHECK(processing.quantization);
+	CHECK(processing.quantization->mode == HighResMvp::QuantizationMode::SOURCE);
+	CHECK(processing.denoise);
+	CHECK(processing.denoise->enabled == true);
+	CHECK(processing.denoise->radius == 2);
 
 	const HighResMvp::GenerationJob sourceWithEntry = HighResMvp::parseManifest(
 		R"({
@@ -2411,10 +2466,10 @@ void testDenoiseWithoutRealEsrgan(const std::filesystem::path & directory)
 		pixels[pixel * 4 + 2] = 120;
 		pixels[pixel * 4 + 3] = 255;
 	}
-	const size_t center = (4 * 8 + 4) * 4;
-	pixels[center + 0] = 128;
-	pixels[center + 1] = 128;
-	pixels[center + 2] = 128;
+	const size_t sourceCenter = (4 * 8 + 4) * 4;
+	pixels[sourceCenter + 0] = 128;
+	pixels[sourceCenter + 1] = 128;
+	pixels[sourceCenter + 2] = 128;
 	writeRgbaPng(testDirectory / "source.png", 8, 8, pixels);
 
 	HighResMvp::GenerationJob job;
@@ -2447,8 +2502,25 @@ void testDenoiseWithoutRealEsrgan(const std::filesystem::path & directory)
 		output,
 		error
 	));
-	CHECK(output.pixels[center + 0] < 128);
-	CHECK(output.pixels[center + 3] == 255);
+	const size_t targetCenter = (16 * output.width + 16) * 4;
+	CHECK(output.width == 32);
+	CHECK(output.height == 32);
+	CHECK(output.pixels[targetCenter + 0] < 128);
+	CHECK(output.pixels[targetCenter + 3] == 255);
+	const unsigned char denoisedCenter = output.pixels[targetCenter + 0];
+
+	job.output.overwrite = true;
+	job.generation.denoise.enabled = false;
+	const HighResMvp::GenerationRunSummary disabledResult =
+		service.run(job, {}, events, cancellation);
+	CHECK(disabledResult.exitCode == 0);
+	CHECK(HighResMvp::decodeImage(
+		testDirectory / "output/content/DATA4X/GENERIC/source.PNG",
+		output,
+		error
+	));
+	CHECK(output.pixels[targetCenter + 0] > denoisedCenter);
+	CHECK(output.pixels[targetCenter + 0] == 128);
 }
 
 void testTerrainSeamArbitraryResourceName(
@@ -2984,8 +3056,8 @@ void testGenericMappingExecution(const std::filesystem::path & directory)
 	));
 	CHECK(precomposed.pixels.at(3) == 0);
 	const size_t resumedRight = (0 * 4 + 3) * 4;
-	CHECK(precomposed.pixels.at(resumedRight + 1) < 16);
-	CHECK(precomposed.pixels.at(resumedRight + 2) > 240);
+	CHECK(precomposed.pixels.at(resumedRight + 1) > 240);
+	CHECK(precomposed.pixels.at(resumedRight + 2) < 16);
 	CHECK(precomposed.pixels.at(resumedRight + 3) == 255);
 }
 
@@ -3776,6 +3848,7 @@ void testWorkerProtocol()
 	CHECK(hello.find("\"mapping\"") != std::string::npos);
 	CHECK(hello.find("\"progressEta\"") != std::string::npos);
 	CHECK(hello.find("\"resourceMetrics\"") != std::string::npos);
+	CHECK(hello.find("\"performanceMetrics\"") != std::string::npos);
 
 	const std::string helloAck = HighResMvp::generationHelloAckToJson();
 	CHECK(helloAck.find("\"type\":\"helloAck\"") != std::string::npos);
@@ -3873,6 +3946,23 @@ void testWorkerProtocol()
 	CHECK(pack.find("\"type\":\"pack\"") != std::string::npos);
 	CHECK(pack.find("\"category\":\"packed\"") != std::string::npos);
 	CHECK(pack.find("\"resourceType\":\"zip\"") != std::string::npos);
+
+	HighResMvp::GenerationEvent metricsEvent;
+	metricsEvent.kind = HighResMvp::GenerationEventKind::METRICS;
+	metricsEvent.cpuUtilizationPercent = 42.5;
+	metricsEvent.memoryUtilizationPercent = 38.0;
+	metricsEvent.gpuUtilizationPercent = 97.0;
+	metricsEvent.gpuMemoryBandwidthUtilizationPercent = 54.5;
+	const std::string metrics =
+		HighResMvp::generationEventToJson(metricsEvent);
+	CHECK(metrics.find("\"type\":\"metrics\"") != std::string::npos);
+	CHECK(metrics.find("\"cpuPercent\":42.5") != std::string::npos);
+	CHECK(metrics.find("\"memoryPercent\":38") != std::string::npos);
+	CHECK(metrics.find("\"gpuPercent\":97") != std::string::npos);
+	CHECK(
+		metrics.find("\"vramBandwidthPercent\":54.5")
+		!= std::string::npos
+	);
 
 	HighResMvp::GenerationRunSummary result;
 	result.exitCode = 0;
@@ -4300,6 +4390,14 @@ int main(int argc, char ** argv)
 	{
 		std::filesystem::remove_all(directory);
 		std::filesystem::create_directories(directory);
+		if(argc > 1 && std::string(argv[1]) == "--worker-protocol")
+		{
+			testWorkerProtocol();
+			testControlFrame();
+			std::filesystem::remove_all(directory);
+			std::cout << "[PASS] worker protocol tests\n";
+			return 0;
+		}
 		testPcxDecode(directory);
 		testAreaResize();
 		testImageOperations();

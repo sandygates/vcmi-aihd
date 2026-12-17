@@ -139,8 +139,6 @@ bool HighResWebServer::start(QString & error)
 		requestTimer.start();
 		const std::string rawTarget = request.target;
 		const std::string methodName = request.method;
-		const QString client = QString::fromStdString(request.remote_addr);
-		const QString protocol = QString::fromStdString(request.version);
 		const QString methodText = QString::fromStdString(request.method);
 		const QString targetText = QString::fromStdString(rawTarget);
 		const auto recordAccess = [&](const HighResWebResponse & response)
@@ -148,8 +146,6 @@ bool HighResWebServer::start(QString & error)
 			QString accessError;
 			if(!accessLog.write(
 				   requestTime,
-				   client,
-				   protocol,
 				   methodText,
 				   targetText,
 				   response.status,

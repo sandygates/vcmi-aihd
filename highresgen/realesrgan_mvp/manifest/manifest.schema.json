@@ -718,6 +718,28 @@
         }
       }
     },
+    "denoise": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "radius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "spatialSigma": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "colorSigma": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
     "animations": {
       "type": "object",
       "additionalProperties": false,
@@ -773,6 +795,9 @@
         },
         "quantization": {
           "$ref": "#/$defs/quantization"
+        },
+        "denoise": {
+          "$ref": "#/$defs/denoise"
         },
         "animations": {
           "$ref": "#/$defs/animations"

@@ -90,6 +90,7 @@ private slots:
 	void generationFailed(const QString & message);
 	void generationCanceled();
 	void resourceGenerated(const QString & resourceName, int resourceType, int scale);
+	void resourcePackGenerated();
 
 private:
 	using EPreviewMode = HighResPreviewModel::Mode;

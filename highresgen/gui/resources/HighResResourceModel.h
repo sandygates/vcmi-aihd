@@ -55,6 +55,8 @@ public:
 		const ResourcePath & resource,
 		HighResModGenerator::EAlgorithm fallback = HighResModGenerator::EAlgorithm::REALESRGAN
 	) const;
+	bool animationForResource(const ResourcePath & resource) const;
+	std::map<ResourcePath, bool> selectedResourceAnimations() const;
 	/// Clears caches that depend on the current generated mod contents.
 	void clearGeneratedState();
 
@@ -63,6 +65,7 @@ public:
 	/// Maps the stable resource cache key back to the resource path.
 	QHash<QString, ResourcePath> resourceLookup;
 	std::map<ResourcePath, HighResModGenerator::EAlgorithm> resourceAlgorithms;
+	std::map<ResourcePath, bool> resourceAnimationOverrides;
 	/// Source group and output submod directory for each resource in the selected mod.
 	std::map<ResourcePath, QString> resourceSourceGroups;
 	std::map<ResourcePath, QString> resourceOutputDirectories;

@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace HighResMvp
 {
@@ -35,6 +36,13 @@ public:
 	virtual SeedVr2BackendStatus upscale(
 		const DecodedImage & source,
 		DecodedImage & output,
+		int scale,
+		std::string & error,
+		HighResPipeline::CancellationToken & cancellation
+	) = 0;
+	virtual SeedVr2BackendStatus upscaleAnimation(
+		const std::vector<const DecodedImage *> & sources,
+		std::vector<DecodedImage> & outputs,
 		int scale,
 		std::string & error,
 		HighResPipeline::CancellationToken & cancellation

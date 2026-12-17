@@ -102,6 +102,19 @@ int64_t getInteger(const Value & object, const char * key, int64_t defaultValue,
 	return result;
 }
 
+double getNumber(const Value & object, const char * key, double defaultValue)
+{
+	const Value * value = object.get(key);
+	if(value == nullptr)
+		return defaultValue;
+	if(!value->is_number())
+		fail(key, "expected a number.");
+	const double result = value->dbl();
+	if(!std::isfinite(result))
+		fail(key, "must be finite.");
+	return result;
+}
+
 std::vector<std::string> getStringArray(const Value & object, const char * key)
 {
 	std::vector<std::string> result;
@@ -234,7 +247,10 @@ HighResMvp::CategoryAlgorithm parseCategoryAlgorithm(const std::string & value)
 	fail("category.algorithm", "unknown value '" + value + "'.");
 }
 
-HighResMvp::QuantizationMode parseQuantizationMode(const std::string & value)
+HighResMvp::QuantizationMode parseQuantizationMode(
+	const std::string & value,
+	const std::string & context
+)
 {
 	if(value == "source")
 		return HighResMvp::QuantizationMode::SOURCE;
@@ -242,7 +258,57 @@ HighResMvp::QuantizationMode parseQuantizationMode(const std::string & value)
 		return HighResMvp::QuantizationMode::FIXED;
 	if(value == "none")
 		return HighResMvp::QuantizationMode::NONE;
-	fail("generation.quantization.mode", "unknown value '" + value + "'.");
+	fail(context, "unknown value '" + value + "'.");
+}
+
+HighResMvp::ManifestQuantization parseQuantization(
+	const Value & value,
+	const std::string & context
+)
+{
+	ensureAllowedKeys(
+		requireObject(value, context),
+		{"mode", "bits"},
+		context
+	);
+	HighResMvp::ManifestQuantization result;
+	const std::string mode = getString(value, "mode");
+	result.mode = parseQuantizationMode(
+		mode.empty() ? "source" : mode,
+		context + ".mode"
+	);
+	result.bits = static_cast<int>(getInteger(value, "bits", 8, 1));
+	if(result.bits > 8)
+		fail(context + ".bits", "bits must be between 1 and 8.");
+	return result;
+}
+
+HighResMvp::ManifestDenoise parseDenoise(
+	const Value & value,
+	const std::string & context
+)
+{
+	ensureAllowedKeys(
+		requireObject(value, context),
+		{"enabled", "radius", "spatialSigma", "colorSigma"},
+		context
+	);
+	HighResMvp::ManifestDenoise result;
+	result.enabled = getBoolean(value, "enabled", true);
+	result.radius = static_cast<int>(getInteger(value, "radius", 2, 0));
+	if(result.radius > 8)
+		fail(context + ".radius", "radius must be between 0 and 8.");
+	result.spatialSigma = static_cast<float>(
+		getNumber(value, "spatialSigma", 1.8)
+	);
+	if(result.spatialSigma <= 0.0f)
+		fail(context + ".spatialSigma", "spatialSigma must be greater than 0.");
+	result.colorSigma = static_cast<float>(
+		getNumber(value, "colorSigma", 18.0)
+	);
+	if(result.colorSigma <= 0.0f)
+		fail(context + ".colorSigma", "colorSigma must be greater than 0.");
+	return result;
 }
 
 HighResMvp::UnsupportedPolicy parseUnsupportedPolicy(const std::string & value)
@@ -280,6 +346,7 @@ HighResMvp::ManifestInput parseInput(const Value & value, size_t index)
 			"entry",
 			"mode",
 			"type",
+			"animation",
 			"recursive",
 			"include",
 			"exclude",
@@ -343,6 +410,12 @@ HighResMvp::ManifestInput parseInput(const Value & value, size_t index)
 	}
 	result.mode = parseInputMode(getString(value, "mode").empty() ? "auto" : getString(value, "mode"));
 	result.type = parseInputType(getString(value, "type").empty() ? "auto" : getString(value, "type"));
+	if(const Value * animation = value.get("animation"))
+	{
+		if(!animation->is_bool())
+			fail(context + ".animation", "must be a boolean.");
+		result.animation = animation->bval();
+	}
 	result.recursive = getBoolean(value, "recursive", false);
 	result.include = getStringArray(value, "include");
 	result.exclude = getStringArray(value, "exclude");
@@ -795,6 +868,7 @@ GenerationJob parseManifest(std::string_view json, const std::filesystem::path &
 			"realesrgan",
 			"faceRestoration",
 			"quantization",
+			"denoise",
 			"animations",
 			"unsupportedPolicy",
 		},
@@ -859,19 +933,17 @@ GenerationJob parseManifest(std::string_view json, const std::filesystem::path &
 	}
 	if(const Value * quantization = generation->get("quantization"))
 	{
-		ensureAllowedKeys(
-			requireObject(*quantization, "generation.quantization"),
-			{"mode", "bits"},
+		result.generation.quantization = parseQuantization(
+			*quantization,
 			"generation.quantization"
 		);
-		const std::string mode = getString(*quantization, "mode");
-		result.generation.quantization.mode =
-			parseQuantizationMode(mode.empty() ? "source" : mode);
-		result.generation.quantization.bits = static_cast<int>(
-			getInteger(*quantization, "bits", 8, 1)
+	}
+	if(const Value * denoise = generation->get("denoise"))
+	{
+		result.generation.denoise = parseDenoise(
+			*denoise,
+			"generation.denoise"
 		);
-		if(result.generation.quantization.bits > 8)
-			fail("generation.quantization.bits", "bits must be between 1 and 8.");
 	}
 	if(const Value * animations = generation->get("animations"))
 	{
@@ -911,6 +983,73 @@ GenerationJob parseManifest(std::string_view json, const std::filesystem::path &
 
 	validateManifest(result);
 	return result;
+}
+
+GenerationProcessingConfig parseProcessingConfig(
+	std::string_view json,
+	const std::filesystem::path & path
+)
+{
+	Value root;
+	if(!discord::json::parse(json, root))
+	{
+		throw std::invalid_argument(
+			"Invalid processing configuration: " + pathToUtf8(path)
+		);
+	}
+	requireObject(root, "processing");
+	ensureAllowedKeys(
+		root,
+		{"quantization", "denoise"},
+		"processing"
+	);
+
+	GenerationProcessingConfig result;
+	if(const Value * quantization = root.get("quantization"))
+	{
+		result.quantization = parseQuantization(
+			*quantization,
+			"processing.quantization"
+		);
+	}
+	if(const Value * denoise = root.get("denoise"))
+	{
+		result.denoise = parseDenoise(
+			*denoise,
+			"processing.denoise"
+		);
+	}
+	return result;
+}
+
+GenerationProcessingConfig loadProcessingConfig(
+	const std::filesystem::path & path
+)
+{
+	std::ifstream input(path, std::ios::binary);
+	if(!input)
+	{
+		throw std::invalid_argument(
+			"Failed to open processing configuration: " + pathToUtf8(path)
+		);
+	}
+	std::ostringstream contents;
+	contents << input.rdbuf();
+	if(!input.good() && !input.eof())
+	{
+		throw std::invalid_argument(
+			"Failed to read processing configuration: " + pathToUtf8(path)
+		);
+	}
+	std::string json = contents.str();
+	if(json.size() >= 3
+		&& static_cast<unsigned char>(json[0]) == 0xef
+		&& static_cast<unsigned char>(json[1]) == 0xbb
+		&& static_cast<unsigned char>(json[2]) == 0xbf)
+	{
+		json.erase(0, 3);
+	}
+	return parseProcessingConfig(json, path);
 }
 
 GenerationJob loadManifest(const std::filesystem::path & path)

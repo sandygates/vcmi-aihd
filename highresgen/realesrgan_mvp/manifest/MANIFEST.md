@@ -357,6 +357,12 @@ Only PNG output is implemented in this MVP.
     "mode": "source",
     "bits": 8
   },
+  "denoise": {
+    "enabled": true,
+    "radius": 2,
+    "spatialSigma": 1.8,
+    "colorSigma": 18.0
+  },
   "animations": {
     "enabled": true,
     "writeLayouts": true
@@ -368,7 +374,7 @@ Only PNG output is implemented in this MVP.
 Algorithms:
 
 - `realesrgan` is implemented for `pipeline.upscale`.
-- `none` skips inference and still runs denoise and output scaling.
+- `none` skips inference and runs configured postprocessing and output scaling.
 - Category `algorithm` accepts `realesrgan` and `skip`.
   Every file in the category uses the same algorithm.
 - xBRZ is not a manifest algorithm because VCMI uses it as a built-in fallback.
@@ -399,10 +405,12 @@ build reports a clear error instead of silently falling back to generic
 processing.
 
 Real-ESRGAN generation always runs at X4. Smaller output scales are produced by the downscale stage and reuse the X4 cache.
-Real-ESRGAN output skips bilateral denoise and cutout edge postprocessing
-before downscaling so synthesized detail is preserved. Non-Real-ESRGAN
-processing paths retain alpha-aware bilateral denoise.
-The GUI generation path preserves the source image's RGB quantization depth.
+The denoise stage is controlled by `generation.denoise`. When the field is
+absent, existing manifests keep the legacy behavior: non-upscale paths run
+denoise and Real-ESRGAN paths skip it. The GUI reads `processing.json` from the
+selected configuration directory. `Real-ESRGAN` enables source-depth
+quantization and bilateral denoise; SeedVR2 configurations leave this file
+absent and always use full 8-bit output without denoising.
 Known H3 terrain tile DEFs use a terrain-specific Real-ESRGAN path. Each frame
 is mirror-padded before inference, cropped back at X4, and anchored to the
 source low-frequency color to prevent seams and per-frame color drift. Source

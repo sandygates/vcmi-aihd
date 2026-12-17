@@ -350,6 +350,10 @@ QString HighResModDialog::startGenerationInternal(
 
 	HighResModGenerator::Options options;
 	options.algorithm = algorithm;
+	options.configDirectory = sourceConfigDirectory(
+		isDataSourceSelected() ? QStringLiteral("data") : selectedSourceModId(),
+		selectedConfigName()
+	);
 	options.backendPath =
 		schemeManager->isReady(HighResModGenerator::EAlgorithm::REALESRGAN)
 		? schemeManager->modelDirectoryFor(
@@ -370,6 +374,7 @@ QString HighResModDialog::startGenerationInternal(
 	options.resourceCategoryPaths = resourceModel->selectedResourceCategoryPaths();
 	options.resourceOutputModDirectories =
 		resourceModel->selectedResourceOutputDirectories();
+	options.resourceAnimations = resourceModel->selectedResourceAnimations();
 	options.sourceModOutputDirectories = selectedSourceSubmodDirectories();
 	options.resourceAlgorithms = resourceAlgorithms;
 	options.scales = scales;

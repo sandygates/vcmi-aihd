@@ -124,7 +124,7 @@ The batch generator supports:
   would increase the entry size.
 - Persistent in-process Real-ESRGAN inference.
 - Optional GFPGAN face restoration after Real-ESRGAN for selected categories.
-- Alpha-aware bilateral denoise for non-Real-ESRGAN processing paths.
+- Configurable alpha-aware bilateral denoise.
 
 The batch command accepts `--force` to regenerate completed outputs and the same
 `--model`, `--model-dir`, and `--gpu` overrides as the single-image command.
@@ -157,9 +157,11 @@ Options:
 
 The default model is `realesrgan-x4plus`. Real-ESRGAN runs once at X4, then the `Downscale` pipeline stage resizes the in-memory cached X4 image to X2, X3, or X4.
 The in-process backend keeps the model and GPU instance resident across images.
-Real-ESRGAN output skips bilateral denoise and cutout edge postprocessing to
-preserve synthesized detail. Non-Real-ESRGAN processing remains available for
-the denoise stage, using radius 2, spatial sigma 1.8, and color sigma 18.
+The denoise stage uses radius 2, spatial sigma 1.8, and color sigma 18 unless a
+manifest or the selected GUI configuration overrides those values. The
+`Real-ESRGAN` configuration enables this denoise pass and preserves
+source-depth color quantization; SeedVR2 configurations omit both processing
+steps and write full 8-bit output.
 Ore mine resources (`SPRITES/AVMOR*`) use a `5 * N` output-pixel band around
 their opaque contour. Only a scaled Terrain Seam grain delta is transferred
 over the Real-ESRGAN X4 output, fading smoothly to Real-ESRGAN inward without

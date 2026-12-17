@@ -622,7 +622,7 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 				{"path", resourceName},
 				{"fileName", QFileInfo(resourceName).fileName()},
 				{"type", static_cast<int>(resource.getType())},
-				{"animation", resource.getType() == EResType::ANIMATION},
+				{"animation", resourceModel->animationForResource(resource)},
 				{"selected", resourceModel->selectedResourceKeys.contains(key)},
 				{"generated", generated},
 				{"hasGeneratedFiles", hasGeneratedFiles},

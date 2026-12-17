@@ -30,6 +30,19 @@ std::shared_ptr<const DecodedImage> ImageMemoryCache::get(
 	return found->second.image;
 }
 
+std::shared_ptr<const DecodedImage> ImageMemoryCache::take(
+	const std::string & key
+)
+{
+	std::lock_guard lock(mutex);
+	const auto found = entries.find(key);
+	if(found == entries.end())
+		return {};
+	auto image = std::move(found->second.image);
+	erase(found);
+	return image;
+}
+
 void ImageMemoryCache::put(const std::string & key, DecodedImage image)
 {
 	const size_t bytes = image.pixels.size();

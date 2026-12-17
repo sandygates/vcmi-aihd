@@ -223,6 +223,8 @@ Value encodeInput(const HighResMvp::ManifestInput & input)
 	object["source"] = std::move(source);
 	object["mode"] = stringValue(inputModeName(input.mode));
 	object["type"] = stringValue(inputTypeName(input.type));
+	if(input.animation)
+		object["animation"] = booleanValue(*input.animation);
 	object["recursive"] = booleanValue(input.recursive);
 	if(!input.include.empty())
 		object["include"] = stringArray(input.include);
@@ -586,6 +588,26 @@ std::string encodeGenerationJob(const GenerationJob & job)
 	);
 	quantization.obj()["bits"] = integerValue(job.generation.quantization.bits);
 	generation.obj()["quantization"] = std::move(quantization);
+	if(job.generation.denoise.enabled.has_value()
+		|| job.generation.denoise.radius != 2
+		|| job.generation.denoise.spatialSigma != 1.8f
+		|| job.generation.denoise.colorSigma != 18.0f)
+	{
+		Value denoise;
+		denoise.set_object();
+		if(job.generation.denoise.enabled)
+			denoise.obj()["enabled"] = booleanValue(
+				*job.generation.denoise.enabled
+			);
+		denoise.obj()["radius"] = integerValue(job.generation.denoise.radius);
+		denoise.obj()["spatialSigma"] = numberValue(
+			job.generation.denoise.spatialSigma
+		);
+		denoise.obj()["colorSigma"] = numberValue(
+			job.generation.denoise.colorSigma
+		);
+		generation.obj()["denoise"] = std::move(denoise);
+	}
 	Value animations;
 	animations.set_object();
 	animations.obj()["enabled"] = booleanValue(job.generation.animations.enabled);

@@ -197,6 +197,23 @@ void HighResModDialog::resourceGenerated(const QString & resourceName, int resou
 }
 
 
+void HighResModDialog::resourcePackGenerated()
+{
+	QSet<QString> paths;
+	for(const auto algorithm : generationController->state.activeAlgorithms)
+	{
+		const QString path = generatedModPathForSelection(algorithm);
+		if(!paths.contains(path))
+		{
+			paths.insert(path);
+			HighResModGenerator::invalidateGeneratedCache(path);
+		}
+	}
+	resourceModel->generatedScaleCacheComplete = false;
+	treeRefreshTimer->start();
+}
+
+
 void HighResModDialog::refreshGenerationStatus()
 {
 	if(!allResourcesRoot)
@@ -533,6 +550,7 @@ void HighResModDialog::refreshHttpAccessTable()
 		}
 	}
 
+	const bool followTail = viewportAtBottom(httpAccessTable);
 	const ViewportScroll scroll = captureViewportScroll(httpAccessTable);
 	httpAccessTable->setUpdatesEnabled(false);
 	QStringList existingHeader;
@@ -568,6 +586,8 @@ void HighResModDialog::refreshHttpAccessTable()
 	httpAccessTable->setUpdatesEnabled(true);
 	updateHttpAccessColumnWidths();
 	restoreViewportScroll(httpAccessTable, scroll);
+	if(followTail)
+		httpAccessTable->scrollToBottom();
 }
 
 

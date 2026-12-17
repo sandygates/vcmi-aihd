@@ -209,6 +209,12 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	);
 	connect(
 		generationController->workerProcess,
+		&WorkerProcessController::resourcePackGenerated,
+		this,
+		&HighResModDialog::resourcePackGenerated
+	);
+	connect(
+		generationController->workerProcess,
 		&WorkerProcessController::generationFinished,
 		this,
 		&HighResModDialog::generationFinished
@@ -547,6 +553,14 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	logFilterLayout->addStretch();
 	logLayout->addLayout(logFilterLayout);
 	logLayout->addWidget(logView, 1);
+	auto * performanceChart = new PerformanceChartWidget(diagnosticTabs);
+	performanceChart->setAccessibleName(tr("Performance chart"));
+	performanceChart->setToolTip(
+		tr("Independent CPU, GPU, VRAM bandwidth, and RAM utilization charts with "
+		   "1 minute, 10 minute, 1 hour, and 1 day history. "
+		   "Windows does not expose a system-wide DRAM bandwidth counter, so RAM usage is shown.")
+	);
+	diagnosticTabs->addTab(performanceChart, tr("Performance"));
 	diagnosticTabs->addTab(logPanel, tr("GUI Log"));
 	pipelineLogPanel = new QWidget(diagnosticTabs);
 	auto * pipelineLogLayout = new QVBoxLayout(pipelineLogPanel);
@@ -556,6 +570,34 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	diagnosticTabs->addTab(httpAccessTable, tr("HTTP Access"));
 	diagnosticTabs->addTab(csvTable, tr("CSV"));
 	diagnosticTabs->setMinimumHeight(150);
+	diagnosticTabs->setCurrentWidget(performanceChart);
+	connect(
+		generationController->workerProcess,
+		&WorkerProcessController::performanceUpdated,
+		performanceChart,
+		[
+			performanceChart
+		](double cpuPercent, double memoryPercent, double gpuPercent, double vramBandwidthPercent)
+		{
+			performanceChart->addSample(
+				QDateTime::currentMSecsSinceEpoch(),
+				cpuPercent,
+				memoryPercent,
+				gpuPercent,
+				vramBandwidthPercent
+			);
+		}
+	);
+	connect(
+		generationController->workerProcess,
+		&WorkerProcessController::resourceProgressUpdated,
+		performanceChart,
+		[performanceChart](int completed, int total)
+		{
+			if(completed == 0 && total > 0)
+				performanceChart->clear();
+		}
+	);
 	connect(
 		diagnosticTabs,
 		&QTabWidget::currentChanged,

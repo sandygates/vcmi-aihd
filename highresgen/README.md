@@ -76,6 +76,12 @@ The default GUI is the full resource-selection window. Run
 `vcmihighresgen_gui.exe --simple` to open the compact generation window.
 Both windows start and cancel generation through the same new core adapter.
 
+Each selected configuration directory can define output processing in
+`processing.json`. `config/aihd/data/Real-ESRGAN/processing.json` contains the
+default source-depth quantization and bilateral denoise settings. SeedVR2
+configurations intentionally have no processing file and bypass both
+quantization and denoise, writing full 8-bit color directly.
+
 The core still accepts `--manifest` for external JSON input. Generation output
 is written directly by the core; the GUI consumes status events and writes its
 session log. Archive-backed inputs are passed as archive path plus entry, so

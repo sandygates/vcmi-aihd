@@ -46,6 +46,7 @@ const QVector<Route> & routes()
 		{"PUT", "{mod}/resource-tree/root", "tree", "rename-root"},
 		{"PUT", "{mod}/resource-tree/folders/name", "tree", "rename"},
 		{"DELETE", "{mod}/resource-tree/nodes", "tree", "delete"},
+		{"PUT", "{mod}/resource-tree/animations", "tree", "animation"},
 		{"PUT", "{mod}/resource-tree/algorithms", "tree", "algorithm"},
 		{"PUT", "{mod}/resource-tree/marks", "tree", "mark"},
 		{"POST", "{mod}/resource-tree/node-moves", "tree", "move-node"},

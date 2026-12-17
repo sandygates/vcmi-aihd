@@ -12,6 +12,7 @@
 #include "PathUtils.h"
 #include "RealEsrganProcess.h"
 
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
@@ -101,32 +102,72 @@ public:
 		HighResPipeline::CancellationToken & cancellation
 	) override
 	{
+		const std::vector<const DecodedImage *> sources{&source};
+		std::vector<DecodedImage> outputs;
+		const SeedVr2BackendStatus status = upscaleAnimation(
+			sources,
+			outputs,
+			scale,
+			error,
+			cancellation
+		);
+		if(status == SeedVr2BackendStatus::COMPLETED)
+		{
+			if(outputs.size() != 1)
+			{
+				error = "SeedVR2 returned an unexpected number of frames.";
+				return SeedVr2BackendStatus::FAILED;
+			}
+			output = std::move(outputs.front());
+		}
+		return status;
+	}
+
+	SeedVr2BackendStatus upscaleAnimation(
+		const std::vector<const DecodedImage *> & sources,
+		std::vector<DecodedImage> & outputs,
+		int scale,
+		std::string & error,
+		HighResPipeline::CancellationToken & cancellation
+	) override
+	{
+		outputs.clear();
 		if(scale < 1)
 		{
 			error = "SeedVR2 requires a positive scale.";
 			return SeedVr2BackendStatus::FAILED;
 		}
-		if(source.width == 0
-			|| source.height == 0
-			|| source.pixels.size()
-				< static_cast<size_t>(source.width) * source.height * 4)
+		if(sources.empty())
 		{
-			error = "SeedVR2 requires a non-empty RGBA8 image.";
+			error = "SeedVR2 requires at least one image.";
 			return SeedVr2BackendStatus::FAILED;
 		}
 
-		const std::lock_guard lock(workerMutex);
+		uint32_t canvasWidth = 0;
+		uint32_t canvasHeight = 0;
+		for(size_t index = 0; index < sources.size(); ++index)
+		{
+			const DecodedImage * source = sources[index];
+			if(source == nullptr
+				|| source->width == 0
+				|| source->height == 0
+				|| source->pixels.size()
+					< static_cast<size_t>(source->width) * source->height * 4)
+			{
+				error = "SeedVR2 requires a non-empty RGBA8 image";
+				if(sources.size() > 1)
+					error += " for frame " + std::to_string(index);
+				error += ".";
+				return SeedVr2BackendStatus::FAILED;
+			}
+			canvasWidth = std::max(canvasWidth, source->width);
+			canvasHeight = std::max(canvasHeight, source->height);
+		}
+
 		if(cancellation.isCancelled())
 		{
 			error = "SeedVR2 execution was cancelled.";
 			return SeedVr2BackendStatus::CANCELLED;
-		}
-
-		if(!ensureWorkerStarted(error, cancellation))
-		{
-			return cancellation.isCancelled()
-				? SeedVr2BackendStatus::CANCELLED
-				: SeedVr2BackendStatus::FAILED;
 		}
 
 		std::error_code directoryError;
@@ -138,53 +179,117 @@ public:
 			return SeedVr2BackendStatus::FAILED;
 		}
 
-		const uint64_t requestId = ++requestCounter;
-		const std::filesystem::path inputPath = temporaryDirectory
-			/ ("input-" + std::to_string(requestId) + ".png");
-		const std::filesystem::path outputPath = temporaryDirectory
-			/ ("output-" + std::to_string(requestId) + ".png");
+		const uint64_t requestId = requestCounter.fetch_add(
+			1,
+			std::memory_order_relaxed
+		) + 1;
 		const std::filesystem::path responsePath = temporaryDirectory
 			/ ("response-" + std::to_string(requestId) + ".json");
+		std::vector<std::filesystem::path> inputPaths;
+		std::vector<std::filesystem::path> outputPaths;
+		inputPaths.reserve(sources.size());
+		outputPaths.reserve(sources.size());
+		for(size_t index = 0; index < sources.size(); ++index)
+		{
+			const std::string prefix = std::to_string(requestId)
+				+ "-" + std::to_string(index);
+			inputPaths.push_back(
+				temporaryDirectory / ("input-" + prefix + ".png")
+			);
+			outputPaths.push_back(
+				temporaryDirectory / ("output-" + prefix + ".png")
+			);
+		}
 		const auto cleanupFiles = [&]()
 		{
 			std::error_code cleanupError;
-			std::filesystem::remove(inputPath, cleanupError);
-			std::filesystem::remove(outputPath, cleanupError);
+			for(const std::filesystem::path & path : inputPaths)
+				std::filesystem::remove(path, cleanupError);
+			for(const std::filesystem::path & path : outputPaths)
+				std::filesystem::remove(path, cleanupError);
 			std::filesystem::remove(responsePath, cleanupError);
 		};
 
-		DecodedImage workerInput = source;
-		bleedTransparentColors(workerInput);
-		if(!writePngFile(
-			   inputPath,
-			   workerInput.pixels,
-			   workerInput.width,
-			   workerInput.height,
-			   8,
-			   error
-		   ))
+		for(size_t index = 0; index < sources.size(); ++index)
 		{
-			cleanupFiles();
-			return SeedVr2BackendStatus::FAILED;
+			const DecodedImage & source = *sources[index];
+			DecodedImage workerInput;
+			if(source.width == canvasWidth && source.height == canvasHeight)
+				workerInput = source;
+			else if(!placeOnCanvas(
+						source,
+						canvasWidth,
+						canvasHeight,
+						0,
+						0,
+						workerInput,
+						error
+					))
+			{
+				cleanupFiles();
+				return SeedVr2BackendStatus::FAILED;
+			}
+			bleedTransparentColors(workerInput);
+			if(!writePngFile(
+				   inputPaths[index],
+				   workerInput.pixels,
+				   workerInput.width,
+				   workerInput.height,
+				   8,
+				   error
+			   ))
+			{
+				cleanupFiles();
+				return SeedVr2BackendStatus::FAILED;
+			}
 		}
 
 		QJsonObject request;
-		request.insert(QStringLiteral("input"), QString::fromStdWString(inputPath.wstring()));
-		request.insert(QStringLiteral("output"), QString::fromStdWString(outputPath.wstring()));
+		if(sources.size() == 1)
+		{
+			request.insert(
+				QStringLiteral("input"),
+				QString::fromStdWString(inputPaths.front().wstring())
+			);
+			request.insert(
+				QStringLiteral("output"),
+				QString::fromStdWString(outputPaths.front().wstring())
+			);
+		}
+		else
+		{
+			QJsonArray inputArray;
+			QJsonArray outputArray;
+			for(size_t index = 0; index < sources.size(); ++index)
+			{
+				inputArray.append(
+					QString::fromStdWString(inputPaths[index].wstring())
+				);
+				outputArray.append(
+					QString::fromStdWString(outputPaths[index].wstring())
+				);
+			}
+			request.insert(QStringLiteral("inputs"), inputArray);
+			request.insert(QStringLiteral("outputs"), outputArray);
+		}
 		request.insert(QStringLiteral("response"), QString::fromStdWString(responsePath.wstring()));
 		request.insert(QStringLiteral("scale"), scale);
+
+		const auto timeout = workerImageTimeout
+			+ std::chrono::minutes(
+				std::max<size_t>(1, sources.size()) - 1
+			);
 		QJsonObject response;
 		if(!exchangeMessage(
 			   request,
 			   response,
 			   responsePath,
-			   std::chrono::minutes(workerImageTimeout),
+			   timeout,
 			   error,
 			   cancellation
 		   ))
 		{
 			cleanupFiles();
-			stopWorker();
 			return cancellation.isCancelled()
 				? SeedVr2BackendStatus::CANCELLED
 				: SeedVr2BackendStatus::FAILED;
@@ -199,42 +304,74 @@ public:
 			return SeedVr2BackendStatus::FAILED;
 		}
 
-		DecodedImage generated;
-		if(!decodeImage(outputPath, generated, error))
+		std::vector<DecodedImage> prepared;
+		prepared.reserve(sources.size());
+		const uint32_t commonWidth =
+			canvasWidth * static_cast<uint32_t>(scale);
+		const uint32_t commonHeight =
+			canvasHeight * static_cast<uint32_t>(scale);
+		for(size_t index = 0; index < sources.size(); ++index)
 		{
-			cleanupFiles();
-			return SeedVr2BackendStatus::FAILED;
+			const DecodedImage & source = *sources[index];
+			DecodedImage generated;
+			if(!decodeImage(outputPaths[index], generated, error))
+			{
+				cleanupFiles();
+				return SeedVr2BackendStatus::FAILED;
+			}
+			if(generated.width != commonWidth
+				|| generated.height != commonHeight)
+			{
+				error = "SeedVR2 returned "
+					+ std::to_string(generated.width) + "x"
+					+ std::to_string(generated.height) + ", expected "
+					+ std::to_string(commonWidth) + "x"
+					+ std::to_string(commonHeight) + ".";
+				cleanupFiles();
+				return SeedVr2BackendStatus::FAILED;
+			}
+
+			const uint32_t targetWidth =
+				source.width * static_cast<uint32_t>(scale);
+			const uint32_t targetHeight =
+				source.height * static_cast<uint32_t>(scale);
+			DecodedImage cropped;
+			if(targetWidth == commonWidth && targetHeight == commonHeight)
+				cropped = std::move(generated);
+			else if(!cropImage(
+						generated,
+						0,
+						0,
+						targetWidth,
+						targetHeight,
+						cropped,
+						error
+					))
+			{
+				cleanupFiles();
+				return SeedVr2BackendStatus::FAILED;
+			}
+
+			std::vector<unsigned char> alpha;
+			if(!resizeAlphaBicubic(
+				   source,
+				   targetWidth,
+				   targetHeight,
+				   alpha,
+				   error
+			   ))
+			{
+				cleanupFiles();
+				return SeedVr2BackendStatus::FAILED;
+			}
+			for(size_t pixel = 0; pixel < alpha.size(); ++pixel)
+				cropped.pixels[pixel * 4 + 3] = alpha[pixel];
+			cropped.quantizationBits = 8;
+			prepared.push_back(std::move(cropped));
 		}
 		cleanupFiles();
 
-		const uint32_t targetWidth = source.width * static_cast<uint32_t>(scale);
-		const uint32_t targetHeight = source.height * static_cast<uint32_t>(scale);
-		if(generated.width != targetWidth || generated.height != targetHeight)
-		{
-			error = "SeedVR2 returned "
-				+ std::to_string(generated.width) + "x"
-				+ std::to_string(generated.height) + ", expected "
-				+ std::to_string(targetWidth) + "x"
-				+ std::to_string(targetHeight) + ".";
-			return SeedVr2BackendStatus::FAILED;
-		}
-
-		std::vector<unsigned char> alpha;
-		if(!resizeAlphaBicubic(
-			   source,
-			   targetWidth,
-			   targetHeight,
-			   alpha,
-			   error
-		   ))
-		{
-			return SeedVr2BackendStatus::FAILED;
-		}
-		for(size_t index = 0; index < alpha.size(); ++index)
-			generated.pixels[index * 4 + 3] = alpha[index];
-
-		generated.quantizationBits = 8;
-		output = std::move(generated);
+		outputs = std::move(prepared);
 		return SeedVr2BackendStatus::COMPLETED;
 	}
 
@@ -313,6 +450,13 @@ private:
 			stopWorker();
 			return false;
 		}
+		const DWORD processId = static_cast<DWORD>(process->processId());
+		if(processId == 0)
+		{
+			error = "Failed to read the SeedVR2 worker process ID.";
+			stopWorker();
+			return false;
+		}
 
 		QJsonObject ready;
 		if(!waitForMessageFile(
@@ -320,7 +464,8 @@ private:
 			   ready,
 			   std::chrono::minutes(workerStartupTimeout),
 			   error,
-			   cancellation
+			   cancellation,
+			   processId
 		   ))
 		{
 			stopWorker();
@@ -345,28 +490,51 @@ private:
 		HighResPipeline::CancellationToken & cancellation
 	)
 	{
-		if(!process || process->state() == QProcess::NotRunning)
-		{
-			error = "SeedVR2 worker is not running.";
-			return false;
-		}
 		const QByteArray payload =
 			QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n';
-		if(process->write(payload) != payload.size()
-			|| !process->waitForBytesWritten(1000))
+		DWORD processId = 0;
 		{
-			error = "Failed to send an image to the SeedVR2 worker: "
-				+ process->errorString().toStdString();
-			return false;
+			const std::lock_guard lock(workerMutex);
+			if(cancellation.isCancelled())
+			{
+				error = "SeedVR2 execution was cancelled.";
+				return false;
+			}
+			if(!ensureWorkerStarted(error, cancellation))
+				return false;
+			if(!process || process->state() == QProcess::NotRunning)
+			{
+				error = "SeedVR2 worker is not running.";
+				return false;
+			}
+			if(process->write(payload) != payload.size()
+				|| !process->waitForBytesWritten(1000))
+			{
+				error = "Failed to send an image to the SeedVR2 worker: "
+					+ process->errorString().toStdString();
+				stopWorker();
+				return false;
+			}
+			processId = static_cast<DWORD>(process->processId());
+			if(processId == 0)
+			{
+				error = "Failed to read the SeedVR2 worker process ID.";
+				stopWorker();
+				return false;
+			}
 		}
 		if(!waitForMessageFile(
 			   responsePath,
 			   response,
 			   timeout,
 			   error,
-			   cancellation
+			   cancellation,
+			   processId
 		   ))
+		{
+			stopWorkerIfCurrent(processId);
 			return false;
+		}
 		std::error_code removeError;
 		std::filesystem::remove(responsePath, removeError);
 		return true;
@@ -377,7 +545,8 @@ private:
 		QJsonObject & message,
 		std::chrono::minutes timeout,
 		std::string & error,
-		HighResPipeline::CancellationToken & cancellation
+		HighResPipeline::CancellationToken & cancellation,
+		DWORD processId
 	)
 	{
 		const auto deadline = std::chrono::steady_clock::now() + timeout;
@@ -416,7 +585,7 @@ private:
 				return true;
 			}
 
-			if(workerExited())
+			if(workerExited(processId))
 			{
 				error = "SeedVR2 worker exited unexpectedly.";
 				appendWorkerLogTail(error);
@@ -452,19 +621,27 @@ private:
 			error += "\n" + tail;
 	}
 
-	bool workerExited() const
+	bool workerExited(DWORD processId) const
 	{
-		if(!process || process->state() == QProcess::NotRunning)
-			return true;
-		const DWORD processId = static_cast<DWORD>(process->processId());
 		if(processId == 0)
 			return true;
 		HANDLE handle = OpenProcess(SYNCHRONIZE, FALSE, processId);
 		if(handle == nullptr)
-			return process->state() == QProcess::NotRunning;
+			return true;
 		const DWORD waitResult = WaitForSingleObject(handle, 0);
 		CloseHandle(handle);
 		return waitResult == WAIT_OBJECT_0;
+	}
+
+	void stopWorkerIfCurrent(DWORD processId)
+	{
+		const std::lock_guard lock(workerMutex);
+		if(!process)
+			return;
+		const DWORD currentProcessId = static_cast<DWORD>(process->processId());
+		if(currentProcessId != 0 && currentProcessId != processId)
+			return;
+		stopWorker();
 	}
 
 	void stopWorker()
@@ -491,7 +668,7 @@ private:
 	std::wstring model;
 	std::wstring vaeModel;
 	int gpu = -1;
-	uint64_t requestCounter = 0;
+	std::atomic<uint64_t> requestCounter = 0;
 	std::unique_ptr<QProcess> process;
 	std::mutex workerMutex;
 };

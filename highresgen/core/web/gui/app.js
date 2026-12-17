@@ -3980,6 +3980,13 @@
       const command = button.dataset.resourceCommand;
       if (command === "clear-selection") {
         button.disabled = state.selectedIds.size === 0;
+      } else if (command === "set-animation" || command === "set-image") {
+        const animation = command === "set-animation";
+        const active = selectedRows.length > 0
+          && selectedRows.every((candidate) => Boolean(candidate.animation) === animation);
+        button.disabled = selectedRows.length === 0;
+        button.classList.toggle("is-active", active);
+        button.setAttribute("aria-pressed", String(active));
       } else if (command === "open-directory") {
         button.disabled = !resource?.hasGeneratedFiles;
       } else if (command === "delete-generated") {
@@ -4164,6 +4171,30 @@
         textarea.remove();
       }
       showTemporaryNotice(`Copied ${resource.path}`);
+      return;
+    }
+    if (command === "set-animation" || command === "set-image") {
+      const targets = selectedRowResources();
+      if (!targets.length) {
+        targets.push(resource);
+      }
+      const animation = command === "set-animation";
+      const ids = targets.map((candidate) => candidate.id);
+      await apiJson("PUT", "resource-tree/animations", {
+        ids,
+        animation,
+      });
+      for (const id of ids) {
+        const target = state.resources.get(id);
+        if (target) {
+          target.animation = animation;
+        }
+      }
+      renderFiles();
+      showTemporaryNotice(
+        `Marked ${targets.length} ${targets.length === 1 ? "resource" : "resources"} `
+        + `as ${animation ? "animation" : "image"}.`
+      );
       return;
     }
     const routes = {
@@ -4777,6 +4808,9 @@
       nextIndex = Math.min(resources.length - 1, index + pageSize);
     }
     const targetId = resources[nextIndex].id;
+    if (targetId === state.currentId) {
+      return;
+    }
     if (event.shiftKey) {
       selectResourceRow(targetId, { range: true });
     } else if (ctrl) {

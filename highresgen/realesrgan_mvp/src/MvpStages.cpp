@@ -31,7 +31,9 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -40,24 +42,140 @@
 
 namespace HighResMvp
 {
+std::string seedVr2CacheKey(
+	const std::wstring & model,
+	int outputScale,
+	const std::string & contentHash
+)
+{
+	return "seedvr2:" + wideToUtf8(model) + ":"
+		+ std::to_string(outputScale) + ":" + contentHash;
+}
+
 namespace
 {
-constexpr int denoiseRadius = 2;
-constexpr float denoiseSpatialSigma = 1.8f;
-constexpr float denoiseColorSigma = 18.0f;
+constexpr int maxDenoiseRadius = 8;
 constexpr int denoiseColorDistanceMax = 4 * 255 * 255;
 
-const std::vector<float> & denoiseColorWeights()
+void featherClippedFrameEdges(DecodedImage & image, int scale)
 {
-	static const std::vector<float> weights = []
+	if(image.width == 0 || image.height == 0
+		|| image.pixels.size()
+			!= static_cast<size_t>(image.width) * image.height * 4)
 	{
-		std::vector<float> result(denoiseColorDistanceMax + 1);
-		const float scale = 2.0f * denoiseColorSigma * denoiseColorSigma;
-		for(int distance = 0; distance <= denoiseColorDistanceMax; ++distance)
-			result[distance] = std::exp(-static_cast<float>(distance) / scale);
-		return result;
-	}();
-	return weights;
+		return;
+	}
+
+	bool hasTransparent = false;
+	bool hasVisible = false;
+	for(size_t offset = 3; offset < image.pixels.size(); offset += 4)
+	{
+		if(image.pixels[offset] == 0)
+			hasTransparent = true;
+		else
+			hasVisible = true;
+	}
+	if(!hasTransparent || !hasVisible)
+		return;
+
+	const auto alphaAt = [&image](uint32_t x, uint32_t y)
+	{
+		return image.pixels[
+			(static_cast<size_t>(y) * image.width + x) * 4 + 3
+		];
+	};
+	const auto hasAlphaOnEdge = [&image, &alphaAt](bool horizontal, uint32_t fixed)
+	{
+		if(horizontal)
+		{
+			for(uint32_t x = 0; x < image.width; ++x)
+			{
+				if(alphaAt(x, fixed) != 0)
+					return true;
+			}
+			return false;
+		}
+		for(uint32_t y = 0; y < image.height; ++y)
+		{
+			if(alphaAt(fixed, y) != 0)
+				return true;
+		}
+		return false;
+	};
+
+	const bool fadeLeft = hasAlphaOnEdge(false, 0);
+	const bool fadeRight = hasAlphaOnEdge(false, image.width - 1);
+	const bool fadeTop = hasAlphaOnEdge(true, 0);
+	const bool fadeBottom = hasAlphaOnEdge(true, image.height - 1);
+	if(!fadeLeft && !fadeRight && !fadeTop && !fadeBottom)
+		return;
+
+	const uint32_t feather = static_cast<uint32_t>(
+		std::max(4, scale * 2)
+	);
+	const uint32_t featherX = std::min(feather, image.width);
+	const uint32_t featherY = std::min(feather, image.height);
+	for(uint32_t y = 0; y < image.height; ++y)
+	{
+		float factorY = 1.0f;
+		if(fadeTop && y < featherY)
+			factorY = (static_cast<float>(y) + 0.5f) / featherY;
+		if(fadeBottom && y >= image.height - featherY)
+		{
+			factorY = std::min(
+				factorY,
+				(static_cast<float>(image.height - 1 - y) + 0.5f) / featherY
+			);
+		}
+		for(uint32_t x = 0; x < image.width; ++x)
+		{
+			const size_t offset =
+				(static_cast<size_t>(y) * image.width + x) * 4;
+			if(image.pixels[offset + 3] == 0)
+				continue;
+			float factorX = 1.0f;
+			if(fadeLeft && x < featherX)
+				factorX = (static_cast<float>(x) + 0.5f) / featherX;
+			if(fadeRight && x >= image.width - featherX)
+			{
+				factorX = std::min(
+					factorX,
+					(static_cast<float>(image.width - 1 - x) + 0.5f)
+						/ featherX
+				);
+			}
+			const float factor = std::min(factorX, factorY);
+			if(factor < 1.0f)
+			{
+				image.pixels[offset + 3] = static_cast<unsigned char>(std::clamp(
+					std::lround(image.pixels[offset + 3] * factor),
+					0L,
+					255L
+				));
+			}
+		}
+	}
+}
+
+const std::vector<float> & denoiseColorWeights(float colorSigma)
+{
+	static std::mutex weightsMutex;
+	static std::map<float, std::vector<float>> weightsBySigma;
+	const std::lock_guard lock(weightsMutex);
+	auto found = weightsBySigma.find(colorSigma);
+	if(found != weightsBySigma.end())
+		return found->second;
+
+	std::vector<float> weights(denoiseColorDistanceMax + 1);
+	const float scale = 2.0f * colorSigma * colorSigma;
+	for(int distance = 0; distance <= denoiseColorDistanceMax; ++distance)
+	{
+		weights[distance] = std::exp(
+			-static_cast<float>(distance) / scale
+		);
+	}
+	return weightsBySigma.emplace(colorSigma, std::move(weights))
+		.first->second;
 }
 
 int squaredColorDistance(
@@ -836,17 +954,36 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> SeedVr2Stage
 				payload.frames.front().sourceExtent,
 				outputScale
 			);
-			const std::string cacheKey = "seedvr2:"
-				+ wideToUtf8(config.model) + ":"
-				+ std::to_string(outputScale) + ":" + hash;
+			const std::string cacheKey = seedVr2CacheKey(
+				config.model,
+				outputScale,
+				hash
+			);
 
 			DecodedImage outputImage;
 			std::string error;
+			if(config.seedVr2Precomputed)
+			{
+				const auto precomputed =
+					config.seedVr2Precomputed->take(cacheKey);
+				if(precomputed
+					&& precomputed->width == expected.width
+					&& precomputed->height == expected.height)
+				{
+					outputImage = *precomputed;
+					if(config.cache)
+						config.cache->put(cacheKey, outputImage);
+				}
+			}
 			if(config.cache)
 			{
-				const auto cached = config.cache->get(cacheKey);
-				if(cached)
-					outputImage = *cached;
+				if(outputImage.width != expected.width
+					|| outputImage.height != expected.height)
+				{
+					const auto cached = config.cache->get(cacheKey);
+					if(cached)
+						outputImage = *cached;
+				}
 			}
 
 			if(outputImage.width != expected.width
@@ -932,6 +1069,8 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> SeedVr2Stage
 			payload.frames.front().nominalScale = outputScale;
 			payload.attributes["seedVr2Backend"] =
 				config.seedVr2Backend->name();
+			if(config.featherFrameEdges)
+				payload.attributes["featherFrameEdges"] = "1";
 			context.progress.report(HighResPipeline::ProgressEvent{
 				name(),
 				payload.id,
@@ -1142,6 +1281,10 @@ void GfpganStage::cancel()
 }
 #endif
 
+DenoiseStage::DenoiseStage(MvpConfig config)
+	: config(std::move(config))
+{}
+
 std::string DenoiseStage::name() const
 {
 	return "Postprocess";
@@ -1192,15 +1335,36 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> DenoiseStage
 				1,
 			});
 
-			std::array<std::array<float, denoiseRadius * 2 + 1>, denoiseRadius * 2 + 1>
+			const int radius = std::clamp(
+				config.denoiseRadius,
+				0,
+				maxDenoiseRadius
+			);
+			const float spatialSigma =
+				config.denoiseSpatialSigma > 0.0f
+					&& std::isfinite(config.denoiseSpatialSigma)
+				? config.denoiseSpatialSigma
+				: 1.8f;
+			const float colorSigma =
+				config.denoiseColorSigma > 0.0f
+					&& std::isfinite(config.denoiseColorSigma)
+				? config.denoiseColorSigma
+				: 18.0f;
+			std::array<
+				std::array<float, maxDenoiseRadius * 2 + 1>,
+				maxDenoiseRadius * 2 + 1
+			>
 				spatialWeights{};
-			const float spatialScale =
-				2.0f * denoiseSpatialSigma * denoiseSpatialSigma;
-			for(int dy = -denoiseRadius; dy <= denoiseRadius; ++dy)
+			const float spatialScale = 2.0f * spatialSigma * spatialSigma;
+			for(int dy = -radius; dy <= radius; ++dy)
 			{
-				for(int dx = -denoiseRadius; dx <= denoiseRadius; ++dx)
+				for(int dx = -radius; dx <= radius; ++dx)
 				{
-					spatialWeights[dy + denoiseRadius][dx + denoiseRadius] =
+					spatialWeights[
+						dy + maxDenoiseRadius
+					][
+						dx + maxDenoiseRadius
+					] =
 						std::exp(
 							-static_cast<float>(dx * dx + dy * dy)
 							/ spatialScale
@@ -1208,7 +1372,7 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> DenoiseStage
 				}
 			}
 
-			const auto & colorWeights = denoiseColorWeights();
+			const auto & colorWeights = denoiseColorWeights(colorSigma);
 			std::vector<unsigned char> output(
 				static_cast<size_t>(image.extent.width)
 					* image.extent.height
@@ -1219,7 +1383,8 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> DenoiseStage
 				&source,
 				&output,
 				&spatialWeights,
-				&colorWeights
+				&colorWeights,
+				radius
 			](uint32_t y)
 			{
 				const size_t centerRow = static_cast<size_t>(y) * image.extent.width;
@@ -1239,7 +1404,7 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> DenoiseStage
 					float weightedGreen = 0.0f;
 					float weightedBlue = 0.0f;
 					float weightedAlpha = 0.0f;
-					for(int dy = -denoiseRadius; dy <= denoiseRadius; ++dy)
+					for(int dy = -radius; dy <= radius; ++dy)
 					{
 						const uint32_t neighborY = static_cast<uint32_t>(
 							std::clamp(
@@ -1250,7 +1415,7 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> DenoiseStage
 						);
 						const size_t neighborRow =
 							static_cast<size_t>(neighborY) * image.extent.width;
-						for(int dx = -denoiseRadius; dx <= denoiseRadius; ++dx)
+						for(int dx = -radius; dx <= radius; ++dx)
 						{
 							const uint32_t neighborX = static_cast<uint32_t>(
 								std::clamp(
@@ -1264,7 +1429,11 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> DenoiseStage
 							const int neighborAlpha = neighbor[3];
 							const int distance = squaredColorDistance(center, neighbor);
 							const float weight =
-								spatialWeights[dy + denoiseRadius][dx + denoiseRadius]
+								spatialWeights[
+									dy + maxDenoiseRadius
+								][
+									dx + maxDenoiseRadius
+								]
 								* colorWeights[distance];
 
 							weightedRed += neighbor[0] * neighborAlpha * weight;
@@ -1523,6 +1692,18 @@ std::future<HighResPipeline::Result<HighResPipeline::ScaledAsset>> FinalizeScale
 						target.pixels[index * 4 + 3] = alpha[index];
 					}
 				}
+			}
+			const auto featherAttribute =
+				payload.attributes.find("featherFrameEdges");
+			if(
+				featherAttribute != payload.attributes.end()
+				&& featherAttribute->second == "1"
+			)
+			{
+				featherClippedFrameEdges(
+					target,
+					std::max(1, payload.targetScale)
+				);
 			}
 			if(isCancelled(context, cancelled))
 				return HighResPipeline::cancelledError(name(), payload.id);

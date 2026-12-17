@@ -19,24 +19,62 @@ using namespace HighResUi;
 
 std::vector<ResourcePath> HighResResourceModel::selectedResources() const
 {
-	std::vector<ResourcePath> result;
-	result.reserve(selectedResourceKeys.size());
+	std::vector<ResourcePath> selected;
+	selected.reserve(selectedResourceKeys.size());
 	for(const QString & key : selectedResourceKeys)
 	{
 		if(generationExcludedResourceKeys.contains(key) || unavailableResourceKeys.contains(key))
 			continue;
 		const auto resource = resourceLookup.constFind(key);
 		if(resource != resourceLookup.end())
-			result.push_back(resource.value());
+			selected.push_back(resource.value());
 	}
 	std::sort(
-		result.begin(),
-		result.end(),
+		selected.begin(),
+		selected.end(),
 		[](const ResourcePath & lhs, const ResourcePath & rhs)
 		{
 			return resourceNameLess(lhs.getOriginalName(), rhs.getOriginalName());
 		}
 	);
+
+	std::vector<ResourcePath> result;
+	result.reserve(selected.size());
+	QSet<QString> added;
+	const auto append = [this, &result, &added](const ResourcePath & resource)
+	{
+		const QString key = resourceCacheKey(resource);
+		if(
+			selectedResourceKeys.contains(key)
+			&& !generationExcludedResourceKeys.contains(key)
+			&& !unavailableResourceKeys.contains(key)
+			&& !added.contains(key)
+		)
+		{
+			added.insert(key);
+			result.push_back(resource);
+		}
+	};
+	for(const ResourcePath & resource : resourceTreeRootFiles)
+		append(resource);
+
+	std::function<void(const Folder &)> scanFolder;
+	scanFolder = [this, &append, &scanFolder](const Folder & folder)
+	{
+		for(const ResourcePath & resource : folder.files)
+			append(resource);
+		for(const Folder & child : folder.children)
+			scanFolder(child);
+	};
+	for(const Group & group : resourceTreeGroups)
+	{
+		for(const ResourcePath & resource : group.files)
+			append(resource);
+		for(const Folder & folder : group.folders)
+			scanFolder(folder);
+	}
+	for(const ResourcePath & resource : selected)
+		append(resource);
 	return result;
 }
 
@@ -117,6 +155,25 @@ HighResModGenerator::EAlgorithm HighResResourceModel::algorithmForResource(
 {
 	const auto algorithm = resourceAlgorithms.find(resource);
 	return algorithm == resourceAlgorithms.end() ? fallback : algorithm->second;
+}
+
+bool HighResResourceModel::animationForResource(
+	const ResourcePath & resource
+) const
+{
+	const auto animation = resourceAnimationOverrides.find(resource);
+	return animation == resourceAnimationOverrides.end()
+		? resource.getType() == EResType::ANIMATION
+		: animation->second;
+}
+
+std::map<ResourcePath, bool>
+HighResResourceModel::selectedResourceAnimations() const
+{
+	std::map<ResourcePath, bool> result;
+	for(const ResourcePath & resource : selectedResources())
+		result.emplace(resource, animationForResource(resource));
+	return result;
 }
 
 void HighResResourceModel::clearGeneratedState()

@@ -15,6 +15,7 @@
 
 #include "../../core/generation/HighResAlgorithmCatalog.h"
 #include "../../realesrgan_mvp/src/GenerationWorkerClient.h"
+#include "../../realesrgan_mvp/src/Manifest.h"
 #include "../../realesrgan_mvp/src/PathUtils.h"
 #include "../../realesrgan_mvp/src/SpecializedMapping.h"
 
@@ -42,6 +43,7 @@
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -76,7 +78,6 @@ public:
 		else if(
 			event.kind == HighResMvp::GenerationEventKind::RESOURCE_GENERATED
 			|| event.kind == HighResMvp::GenerationEventKind::SKIPPED
-			|| event.kind == HighResMvp::GenerationEventKind::PACK_GENERATED
 		)
 		{
 			// The core already persisted these events to the pipeline log and CSV.
@@ -409,6 +410,27 @@ bool WorkerProcessController::start(
 	completedResourceIds.clear();
 	completedResourceUnits = 0;
 	totalResourceUnits = 0;
+	std::optional<HighResMvp::GenerationProcessingConfig> processingConfig;
+	if(!options.configDirectory.trimmed().isEmpty())
+	{
+		const QString path = QDir(options.configDirectory)
+			.filePath(QStringLiteral("processing.json"));
+		if(QFileInfo(path).isFile())
+		{
+			try
+			{
+				processingConfig = HighResMvp::loadProcessingConfig(
+					std::filesystem::path(path.toStdWString())
+				);
+			}
+			catch(const std::exception & exception)
+			{
+				error = tr("Failed to load processing configuration %1: %2")
+					.arg(path, QString::fromUtf8(exception.what()));
+				return false;
+			}
+		}
+	}
 	const ISimpleResourceLoader * loader =
 		CResourceHandler::get(ModScope::scopeBuiltin());
 	if(loader == nullptr)
@@ -460,6 +482,7 @@ bool WorkerProcessController::start(
 			loader,
 			outputModId,
 			mappings = selectedMappings,
+			processingConfig,
 			cancellation = cancellation
 		]() mutable
 		{
@@ -642,6 +665,7 @@ bool WorkerProcessController::start(
 					&options,
 					&outputDirectory,
 					&outputModId,
+					&processingConfig,
 					&realEsrganModelDirectoryForJob,
 					&gfpganModelDirectoryForJob
 				](HighResModGenerator::EAlgorithm algorithm)
@@ -689,6 +713,27 @@ bool WorkerProcessController::start(
 							: HighResMvp::UpscaleMethod::REALESRGAN;
 					job.generation.pipeline.reconstruct =
 						HighResMvp::ReconstructMethod::NONE;
+					if(seedVr2)
+					{
+						// SeedVR2 output is written directly in full 8-bit color without denoising.
+						job.generation.quantization.mode =
+							HighResMvp::QuantizationMode::NONE;
+						job.generation.quantization.bits = 8;
+						job.generation.denoise.enabled = false;
+					}
+					else if(processingConfig)
+					{
+						if(processingConfig->quantization)
+						{
+							job.generation.quantization =
+								*processingConfig->quantization;
+						}
+						if(processingConfig->denoise)
+						{
+							job.generation.denoise =
+								*processingConfig->denoise;
+						}
+					}
 					job.generation.realesrgan.model =
 						"realesrgan-x4plus";
 					job.generation.animations.enabled = true;
@@ -817,6 +862,36 @@ bool WorkerProcessController::start(
 					if(selectedResourceKeys.contains(resourceCacheKey(mapping.target)))
 						mappingsToRun.push_back(mapping);
 				}
+				QHash<QString, size_t> resourceOrder;
+				for(size_t index = 0; index < options.selectedResources.size(); ++index)
+				{
+					resourceOrder.insert(
+						resourceCacheKey(options.selectedResources[index]),
+						index
+					);
+				}
+				const auto mappingOrder = [
+					&resourceOrder
+				](const HighResMappingDefinition & mapping)
+				{
+					const auto order = resourceOrder.constFind(
+						resourceCacheKey(mapping.target)
+					);
+					return order == resourceOrder.constEnd()
+						? std::numeric_limits<size_t>::max()
+						: order.value();
+				};
+				std::stable_sort(
+					mappingsToRun.begin(),
+					mappingsToRun.end(),
+					[&mappingOrder](
+						const HighResMappingDefinition & left,
+						const HighResMappingDefinition & right
+					)
+					{
+						return mappingOrder(left) < mappingOrder(right);
+					}
+				);
 				const auto addCapability = [](
 					HighResMvp::GenerationJob & job,
 					const std::string & capability
@@ -844,6 +919,12 @@ bool WorkerProcessController::start(
 						resource.getType() == EResType::ANIMATION
 						? HighResMvp::ManifestInputType::ANIMATION
 						: HighResMvp::ManifestInputType::IMAGE;
+					const auto animationIt =
+						options.resourceAnimations.find(resource);
+					const bool animation = animationIt
+						== options.resourceAnimations.end()
+						? resource.getType() == EResType::ANIMATION
+						: animationIt->second;
 					const auto algorithmIt = options.resourceAlgorithms.find(resource);
 					const HighResModGenerator::EAlgorithm algorithm =
 						algorithmIt == options.resourceAlgorithms.end()
@@ -905,6 +986,7 @@ bool WorkerProcessController::start(
 						inputDefinition.source.originPath = sourcePath;
 						inputDefinition.source.originEntry = sourceEntry;
 						inputDefinition.type = type;
+						inputDefinition.animation = animation;
 						inputDefinition.output =
 							outputPathForResource(resource, type)
 								.toUtf8()
@@ -1341,6 +1423,31 @@ bool WorkerProcessController::start(
 						}
 						schemeMismatch = true;
 					}
+					for(const HighResMvp::ManifestCategory & category :
+						run.job.categories)
+					{
+						if(
+							!category.pack
+							|| category.algorithm == HighResMvp::CategoryAlgorithm::SKIP
+						)
+						{
+							continue;
+						}
+						const QString packPath = packPathForCategory(category);
+						if(!writeGeneratedSchemeForPack(packPath, run.algorithm))
+						{
+							const QString message = tr(
+								"Failed to record the generated HD scheme: %1"
+							).arg(packPath);
+							logGlobal->warn("%s", message.toStdString());
+							events.report(HighResMvp::GenerationEvent{
+								HighResMvp::GenerationEventKind::WARNING,
+								"Scheme",
+								{},
+								message.toStdString(),
+							});
+						}
+					}
 					run.runOptions.force = schemeMismatch;
 
 					HighResMvp::GenerationWorkerClient client(workerPath);
@@ -1479,7 +1586,16 @@ void WorkerProcessController::dispatchEvent(const HighResMvp::GenerationEvent & 
 	case HighResMvp::GenerationEventKind::SKIPPED:
 		markResourceProgress(event);
 		break;
+	case HighResMvp::GenerationEventKind::METRICS:
+		emit performanceUpdated(
+			event.cpuUtilizationPercent,
+			event.memoryUtilizationPercent,
+			event.gpuUtilizationPercent,
+			event.gpuMemoryBandwidthUtilizationPercent
+		);
+		break;
 	case HighResMvp::GenerationEventKind::PACK_GENERATED:
+		emit resourcePackGenerated();
 		break;
 	case HighResMvp::GenerationEventKind::WARNING:
 		emit logMessage(tr("Warning: %1").arg(message));

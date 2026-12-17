@@ -148,6 +148,8 @@ HighResMvp::GenerationEvent eventFromJson(const discord::json::Value & value)
 		event.kind = HighResMvp::GenerationEventKind::SKIPPED;
 	else if(type == "pack")
 		event.kind = HighResMvp::GenerationEventKind::PACK_GENERATED;
+	else if(type == "metrics")
+		event.kind = HighResMvp::GenerationEventKind::METRICS;
 	else if(type == "warning")
 		event.kind = HighResMvp::GenerationEventKind::WARNING;
 	else if(type == "error")
@@ -179,6 +181,13 @@ HighResMvp::GenerationEvent eventFromJson(const discord::json::Value & value)
 			? static_cast<int64_t>(field->num())
 			: -1;
 	};
+	const auto readOptionalDouble = [&value](const char * key) -> double
+	{
+		const discord::json::Value * field = value.get(key);
+		return field != nullptr && field->is_number()
+			? field->num()
+			: -1.0;
+	};
 	event.durationMs = readOptionalInteger("durationMs");
 	event.sourceBytes = readOptionalInteger("sourceBytes");
 	event.outputBytes = readOptionalInteger("outputBytes");
@@ -198,6 +207,11 @@ HighResMvp::GenerationEvent eventFromJson(const discord::json::Value & value)
 	event.sourceArchive = readString("sourceArchive");
 	event.sourceEntry = readString("sourceEntry");
 	event.resourceType = readString("resourceType");
+	event.cpuUtilizationPercent = readOptionalDouble("cpuPercent");
+	event.memoryUtilizationPercent = readOptionalDouble("memoryPercent");
+	event.gpuUtilizationPercent = readOptionalDouble("gpuPercent");
+	event.gpuMemoryBandwidthUtilizationPercent =
+		readOptionalDouble("vramBandwidthPercent");
 	event.completed = static_cast<size_t>(
 		std::max<int64_t>(0, readInteger("completed"))
 	);

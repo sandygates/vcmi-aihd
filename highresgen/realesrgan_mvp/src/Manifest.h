@@ -145,6 +145,20 @@ struct ManifestQuantization
 	int bits = 8;
 };
 
+struct ManifestDenoise
+{
+	std::optional<bool> enabled;
+	int radius = 2;
+	float spatialSigma = 1.8f;
+	float colorSigma = 18.0f;
+};
+
+struct GenerationProcessingConfig
+{
+	std::optional<ManifestQuantization> quantization;
+	std::optional<ManifestDenoise> denoise;
+};
+
 struct ManifestAnimations
 {
 	bool enabled = true;
@@ -158,6 +172,7 @@ struct ManifestGeneration
 	ManifestRealEsrgan realesrgan;
 	ManifestFaceRestoration faceRestoration;
 	ManifestQuantization quantization;
+	ManifestDenoise denoise;
 	ManifestAnimations animations;
 	UnsupportedPolicy unsupportedPolicy = UnsupportedPolicy::REJECT;
 };
@@ -183,6 +198,7 @@ struct ManifestInput
 	GenerationSource source;
 	ManifestInputMode mode = ManifestInputMode::AUTO;
 	ManifestInputType type = ManifestInputType::AUTO;
+	std::optional<bool> animation;
 	bool recursive = false;
 	std::vector<std::string> include;
 	std::vector<std::string> exclude;
@@ -328,6 +344,13 @@ using Manifest = GenerationJob;
 GenerationJob loadManifest(const std::filesystem::path & path);
 GenerationJob parseManifest(std::string_view json, const std::filesystem::path & path);
 void validateManifest(const GenerationJob & manifest);
+GenerationProcessingConfig loadProcessingConfig(
+	const std::filesystem::path & path
+);
+GenerationProcessingConfig parseProcessingConfig(
+	std::string_view json,
+	const std::filesystem::path & path
+);
 
 std::filesystem::path resolveManifestPath(
 	const GenerationJob & manifest,

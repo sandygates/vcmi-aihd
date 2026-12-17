@@ -16,13 +16,16 @@
 #include <QStyledItemDelegate>
 #include <QTableWidget>
 #include <QTreeWidget>
+#include <QVector>
 
 #include <array>
 #include <functional>
 
 class QListWidget;
+class QComboBox;
 class QMimeData;
 class QPushButton;
+class QResizeEvent;
 class QScrollArea;
 class QSpinBox;
 class QStackedWidget;
@@ -43,6 +46,56 @@ inline constexpr int UnavailableResourcesRole = Qt::UserRole + 9;
 inline constexpr char ResourceMimeType[] = "application/x-vcmi-highres-resources";
 inline constexpr char TreeNodeMimeType[] = "application/x-vcmi-highres-tree-node";
 }
+
+struct PerformanceChartSample
+{
+	qint64 timestampMs = 0;
+	double cpuPercent = -1.0;
+	double memoryPercent = -1.0;
+	double gpuPercent = -1.0;
+	double vramBandwidthPercent = -1.0;
+};
+
+/// Rolling line chart for live generation resource utilization.
+class PerformanceChartWidget final : public QWidget
+{
+	Q_OBJECT
+
+public:
+	explicit PerformanceChartWidget(QWidget * parent = nullptr);
+
+	void addSample(
+		qint64 timestampMs,
+		double cpuPercent,
+		double memoryPercent,
+		double gpuPercent,
+		double vramBandwidthPercent
+	);
+	void clear();
+
+	QSize sizeHint() const override;
+	QSize minimumSizeHint() const override;
+
+protected:
+	void paintEvent(QPaintEvent * event) override;
+	void resizeEvent(QResizeEvent * event) override;
+
+private:
+	struct RangeAccumulator
+	{
+		qint64 bucketMs = 1;
+		qint64 currentBucketStart = -1;
+		std::array<double, 4> sums{};
+		std::array<int, 4> counts{};
+		QVector<PerformanceChartSample> buckets;
+	};
+
+	static constexpr int maximumSamples = 120;
+	QVector<PerformanceChartSample> rawSamples;
+	std::array<RangeAccumulator, 3> averagedRanges;
+	QComboBox * rangeSelector = nullptr;
+	int rangeIndex = 0;
+};
 
 /// Resource table that exports selected rows through a custom MIME payload.
 class ResourceTableWidget : public QTableWidget

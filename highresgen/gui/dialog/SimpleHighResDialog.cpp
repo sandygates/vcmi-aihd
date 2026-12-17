@@ -665,6 +665,10 @@ void SimpleHighResDialog::startGeneration()
 
 	HighResModGenerator::Options options;
 	options.algorithm = HighResModGenerator::EAlgorithm::REALESRGAN;
+	options.configDirectory = HighResUi::sourceConfigDirectory(
+		QStringLiteral("data"),
+		QStringLiteral("Real-ESRGAN")
+	);
 	options.backendPath = realEsrganModelDirectory;
 	options.selectedResources = resources;
 	options.scales = {selectedScale};

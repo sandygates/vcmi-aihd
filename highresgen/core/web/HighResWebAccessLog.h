@@ -29,8 +29,6 @@ public:
 	void close();
 	bool write(
 		const QDateTime & timestamp,
-		const QString & client,
-		const QString & protocol,
 		const QString & method,
 		const QString & target,
 		int status,

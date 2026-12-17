@@ -42,8 +42,6 @@ QStringList HighResWebAccessLog::headerFields()
 {
 	return {
 		QStringLiteral("timestamp"),
-		QStringLiteral("client"),
-		QStringLiteral("protocol"),
 		QStringLiteral("method"),
 		QStringLiteral("target"),
 		QStringLiteral("status"),
@@ -63,6 +61,29 @@ bool HighResWebAccessLog::open(QString & error)
 {
 	QMutexLocker locker(&mutex);
 	const QString path = defaultPath();
+	const QString expectedHeader =
+		headerFields().join(QLatin1Char(',')) + QStringLiteral("\r\n");
+	if(QFileInfo(path).size() > 0)
+	{
+		QFile existing(path);
+		if(existing.open(QIODevice::ReadOnly))
+		{
+			const QByteArray currentHeader = existing.readLine();
+			existing.close();
+			if(QString::fromUtf8(currentHeader) != expectedHeader)
+			{
+				const QString legacyPath = path + QStringLiteral(".legacy");
+				QFile::remove(legacyPath);
+				if(!QFile::rename(path, legacyPath))
+				{
+					error = QStringLiteral(
+						"Failed to preserve legacy HTTP access CSV %1."
+					).arg(path);
+					return false;
+				}
+			}
+		}
+	}
 	file.setFileName(path);
 	if(!file.open(QIODevice::WriteOnly | QIODevice::Append))
 	{
@@ -71,9 +92,7 @@ bool HighResWebAccessLog::open(QString & error)
 	}
 	if(file.size() == 0)
 	{
-		const QByteArray header = (
-			headerFields().join(QLatin1Char(',')) + QStringLiteral("\r\n")
-		).toUtf8();
+		const QByteArray header = expectedHeader.toUtf8();
 		if(file.write(header) != header.size() || !file.flush())
 		{
 			error = file.errorString();
@@ -93,8 +112,6 @@ void HighResWebAccessLog::close()
 
 bool HighResWebAccessLog::write(
 	const QDateTime & timestamp,
-	const QString & client,
-	const QString & protocol,
 	const QString & method,
 	const QString & target,
 	int status,
@@ -112,8 +129,6 @@ bool HighResWebAccessLog::write(
 
 	const QStringList fields{
 		csvText(timestamp.toString(Qt::ISODateWithMs)),
-		csvText(client),
-		csvText(protocol),
 		csvText(method),
 		csvText(target),
 		QString::number(status),

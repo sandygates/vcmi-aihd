@@ -129,7 +129,8 @@ Categories 内的搜索框只过滤目录名称，不影响右侧资源文件搜
 - 方向键、`Home`、`End`、`PageUp/PageDown`：移动当前行；按住 `Shift` 扩展范围，`Ctrl/Cmd+A` 全选当前可见资源。
 - 行选择与复选框相互独立。行选择控制高亮、预览和批量操作；复选框控制参与生成的资源集合。
 - 选择多行时，预览区域显示所选资源的缩略图列表，并禁用单图模式、缩放和播放控件；双击缩略图返回该资源的单图预览。
-- 右键：映射生成、人工抠图、打开输出目录、复制路径；右键未选中行时折叠为单选，右键已选中行时保留多选。
+- 右键：映射生成、人工抠图、设置资源类型（动画或静态图片）、打开输出目录、复制路径；右键未选中行时折叠为单选，右键已选中行时保留多选。
+- 资源类型默认由资源本身决定，手动设置的覆盖值保存在 `category.json` 的 `animation` 字段中。SeedVR2 处理动画资源时，同一个动画分组的帧作为序列一起输入；设置为静态图片时仍按帧单独处理。
 - 拖放：把当前选中的多行资源拖到其他分类。
 - 删除生成的 HD 文件：对全部已选行执行一次批量删除。
 
@@ -207,6 +208,7 @@ PUT    /main/api/<mod>/resource-tree/folders/name
 DELETE /main/api/<mod>/resource-tree/nodes
 PUT    /main/api/<mod>/resource-tree/algorithms
 PUT    /main/api/<mod>/resource-tree/marks
+PUT    /main/api/<mod>/resource-tree/animations
 POST   /main/api/<mod>/resource-tree/node-moves
 POST   /main/api/<mod>/resource-tree/resource-moves
 

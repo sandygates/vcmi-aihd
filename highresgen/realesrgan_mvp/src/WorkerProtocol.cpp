@@ -54,6 +54,8 @@ std::string eventType(HighResMvp::GenerationEventKind kind)
 		return "skipped";
 	case HighResMvp::GenerationEventKind::PACK_GENERATED:
 		return "pack";
+	case HighResMvp::GenerationEventKind::METRICS:
+		return "metrics";
 	}
 	throw std::logic_error("Invalid generation event kind.");
 }
@@ -80,6 +82,7 @@ const std::vector<std::string> & generationCapabilities()
 			"resourceOutput",
 			"resourceMetrics",
 			"skippedEvents",
+			"performanceMetrics",
 		};
 		if(isInProcessRealEsrganBackendAvailable())
 			result.emplace_back("realesrgan");
@@ -175,6 +178,24 @@ std::string generationEventToJson(const GenerationEvent & event)
 		object["sourceEntry"] = stringValue(event.sourceEntry);
 	if(!event.resourceType.empty())
 		object["resourceType"] = stringValue(event.resourceType);
+	if(event.kind == HighResMvp::GenerationEventKind::METRICS)
+	{
+		const auto writeMetric = [&object](const char * key, double value)
+		{
+			if(value < 0.0)
+				return;
+			Value metric;
+			metric.set_double(value);
+			object[key] = std::move(metric);
+		};
+		writeMetric("cpuPercent", event.cpuUtilizationPercent);
+		writeMetric("memoryPercent", event.memoryUtilizationPercent);
+		writeMetric("gpuPercent", event.gpuUtilizationPercent);
+		writeMetric(
+			"vramBandwidthPercent",
+			event.gpuMemoryBandwidthUtilizationPercent
+		);
+	}
 	return discord::json::stringify(root);
 }
 

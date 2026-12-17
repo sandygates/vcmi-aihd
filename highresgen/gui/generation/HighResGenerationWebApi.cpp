@@ -388,7 +388,7 @@ QJsonObject HighResModDialog::guiResourceDetail(
 		{"height", info.dimensions.height()},
 		{"frameCount", frameCount},
 		{"size", static_cast<double>(info.byteSize)},
-		{"animation", info.animation},
+		{"animation", resourceModel->animationForResource(*resource)},
 		{"sourcePath", sourcePath},
 		{"sourceEntry", sourceEntry},
 		{"reference", resourceModel->resourceReferences.value(key)},
@@ -758,6 +758,40 @@ QJsonObject HighResModDialog::guiTreeRequest(
 		return {
 			{"ok", true},
 		};
+	}
+	if(operation == QStringLiteral("animation"))
+	{
+		if(!payload.value("animation").isBool())
+		{
+			status = 400;
+			return {
+				{"ok", false},
+				{"error", tr("Animation state must be a boolean.")},
+			};
+		}
+		const std::vector<ResourcePath> resources = guiResourcesByIds(
+			payload.value("ids").toArray()
+		);
+		if(resources.empty())
+		{
+			status = 404;
+			return {
+				{"ok", false},
+				{"error", tr("Resources were not found.")},
+			};
+		}
+		const bool animation = payload.value("animation").toBool();
+		for(const ResourcePath & resource : resources)
+		{
+			if(animation == (resource.getType() == EResType::ANIMATION))
+				resourceModel->resourceAnimationOverrides.erase(resource);
+			else
+				resourceModel->resourceAnimationOverrides.insert_or_assign(
+					resource,
+					animation
+				);
+		}
+		changed = true;
 	}
 
 	const auto targetsVirtualGroup = [this](int index)

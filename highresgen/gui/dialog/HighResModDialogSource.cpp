@@ -667,6 +667,7 @@ void HighResModDialog::clearResourceSourceState(bool keepSourceLocations)
 	resourceModel->resourceInfoCache.clear();
 	resourceModel->resourceReferences.clear();
 	resourceModel->resourceAlgorithms.clear();
+	resourceModel->resourceAnimationOverrides.clear();
 	if(!keepSourceLocations)
 	{
 		resourceModel->resourceSourceGroups.clear();

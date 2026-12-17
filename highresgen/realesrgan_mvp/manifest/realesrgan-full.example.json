@@ -128,6 +128,12 @@
       "mode": "source",
       "bits": 8
     },
+    "denoise": {
+      "enabled": true,
+      "radius": 2,
+      "spatialSigma": 1.8,
+      "colorSigma": 18.0
+    },
     "animations": {
       "enabled": true,
       "writeLayouts": true

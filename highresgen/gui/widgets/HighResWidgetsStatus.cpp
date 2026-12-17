@@ -17,6 +17,8 @@
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
+#include <QComboBox>
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -24,7 +26,9 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalBlocker>
@@ -34,6 +38,377 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWheelEvent>
+
+#include <algorithm>
+
+namespace
+{
+struct PerformanceSeries
+{
+	QString label;
+	QColor color;
+	double PerformanceChartSample::* value;
+};
+
+double sampleValue(
+	const PerformanceChartSample & sample,
+	double PerformanceChartSample::* member
+)
+{
+	return sample.*member;
+}
+}
+
+PerformanceChartWidget::PerformanceChartWidget(QWidget * parent)
+	: QWidget(parent)
+{
+	setObjectName(QStringLiteral("performanceChart"));
+	setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+	rawSamples.reserve(maximumSamples);
+	averagedRanges[0].bucketMs = 5 * 1000;
+	averagedRanges[1].bucketMs = 30 * 1000;
+	averagedRanges[2].bucketMs = 12 * 60 * 1000;
+
+	rangeSelector = new QComboBox(this);
+	rangeSelector->setObjectName(QStringLiteral("performanceRangeSelector"));
+	rangeSelector->addItem(tr("1 minute"), 0);
+	rangeSelector->addItem(tr("10 minutes"), 1);
+	rangeSelector->addItem(tr("1 hour"), 2);
+	rangeSelector->addItem(tr("1 day"), 3);
+	rangeSelector->setCurrentIndex(0);
+	rangeSelector->setAccessibleName(tr("Performance history range"));
+	rangeSelector->setToolTip(
+		tr("Each range stores up to 120 points. Longer ranges are averaged into equal buckets.")
+	);
+	connect(
+		rangeSelector,
+		QOverload<int>::of(&QComboBox::currentIndexChanged),
+		this,
+		[this](int index)
+		{
+			rangeIndex = std::clamp(index, 0, 3);
+			update();
+		}
+	);
+}
+
+void PerformanceChartWidget::addSample(
+	qint64 timestampMs,
+	double cpuPercent,
+	double memoryPercent,
+	double gpuPercent,
+	double vramBandwidthPercent
+)
+{
+	const PerformanceChartSample sample{
+		timestampMs,
+		cpuPercent,
+		memoryPercent,
+		gpuPercent,
+		vramBandwidthPercent,
+	};
+	rawSamples.push_back(sample);
+	if(rawSamples.size() > maximumSamples)
+		rawSamples.remove(0, rawSamples.size() - maximumSamples);
+
+	const std::array<double, 4> values{{
+		cpuPercent,
+		memoryPercent,
+		gpuPercent,
+		vramBandwidthPercent,
+	}};
+	for(RangeAccumulator & range : averagedRanges)
+	{
+		const qint64 bucketStart =
+			(timestampMs / range.bucketMs) * range.bucketMs;
+		if(range.currentBucketStart != bucketStart)
+		{
+			range.currentBucketStart = bucketStart;
+			range.sums.fill(0.0);
+			range.counts.fill(0);
+			range.buckets.push_back(PerformanceChartSample{
+				bucketStart + range.bucketMs / 2,
+				-1.0,
+				-1.0,
+				-1.0,
+				-1.0,
+			});
+			if(range.buckets.size() > maximumSamples)
+				range.buckets.remove(0, range.buckets.size() - maximumSamples);
+		}
+		for(size_t index = 0; index < values.size(); ++index)
+		{
+			if(values[index] >= 0.0)
+			{
+				range.sums[index] += values[index];
+				++range.counts[index];
+			}
+		}
+		PerformanceChartSample & bucket = range.buckets.back();
+		bucket.cpuPercent = range.counts[0] > 0
+			? range.sums[0] / range.counts[0]
+			: -1.0;
+		bucket.memoryPercent = range.counts[1] > 0
+			? range.sums[1] / range.counts[1]
+			: -1.0;
+		bucket.gpuPercent = range.counts[2] > 0
+			? range.sums[2] / range.counts[2]
+			: -1.0;
+		bucket.vramBandwidthPercent = range.counts[3] > 0
+			? range.sums[3] / range.counts[3]
+			: -1.0;
+	}
+	update();
+}
+
+void PerformanceChartWidget::clear()
+{
+	rawSamples.clear();
+	for(RangeAccumulator & range : averagedRanges)
+	{
+		range.currentBucketStart = -1;
+		range.sums.fill(0.0);
+		range.counts.fill(0);
+		range.buckets.clear();
+	}
+	update();
+}
+
+QSize PerformanceChartWidget::sizeHint() const
+{
+	return QSize(720, 420);
+}
+
+QSize PerformanceChartWidget::minimumSizeHint() const
+{
+	return QSize(480, 280);
+}
+
+void PerformanceChartWidget::resizeEvent(QResizeEvent * event)
+{
+	QWidget::resizeEvent(event);
+	if(rangeSelector == nullptr)
+		return;
+	const int selectorWidth = std::clamp(width() / 5, 130, 180);
+	rangeSelector->setGeometry(
+		std::max(8, width() - selectorWidth - 10),
+		6,
+		selectorWidth,
+		24
+	);
+}
+
+void PerformanceChartWidget::paintEvent(QPaintEvent *)
+{
+	QPainter painter(this);
+	painter.setRenderHint(QPainter::Antialiasing, true);
+	const QPalette currentPalette = palette();
+	painter.fillRect(rect(), currentPalette.color(QPalette::Base));
+
+	const std::array<PerformanceSeries, 4> series{{
+		{tr("CPU"), QColor(59, 130, 246), &PerformanceChartSample::cpuPercent},
+		{tr("GPU"), QColor(34, 197, 94), &PerformanceChartSample::gpuPercent},
+		{tr("VRAM BW"), QColor(245, 158, 11), &PerformanceChartSample::vramBandwidthPercent},
+		{tr("RAM use"), QColor(168, 85, 247), &PerformanceChartSample::memoryPercent},
+	}};
+	const std::array<qint64, 4> rangeDurations{{
+		60LL * 1000,
+		10LL * 60 * 1000,
+		60LL * 60 * 1000,
+		24LL * 60 * 60 * 1000,
+	}};
+	const QVector<PerformanceChartSample> & visibleSamples =
+		rangeIndex == 0
+		? rawSamples
+		: averagedRanges[std::clamp(rangeIndex - 1, 0, 2)].buckets;
+	const qint64 endTime = rawSamples.isEmpty()
+		? 0
+		: rawSamples.back().timestampMs;
+	const qint64 rangeDuration = rangeDurations[std::clamp(rangeIndex, 0, 3)];
+	const qint64 startTime = endTime - rangeDuration;
+
+	QFont chartFont = font();
+	if(chartFont.pointSizeF() > 0)
+		chartFont.setPointSizeF(std::max(7.5, chartFont.pointSizeF() - 1.0));
+	painter.setFont(chartFont);
+	const QFontMetrics metrics(painter.font());
+
+	const QRectF content = QRectF(rect()).adjusted(8, 36, -8, -8);
+	constexpr int gap = 8;
+	const double panelWidth = (content.width() - gap) / 2.0;
+	const double panelHeight = (content.height() - gap) / 2.0;
+	if(panelWidth <= 80.0 || panelHeight <= 60.0)
+		return;
+
+	for(size_t panelIndex = 0; panelIndex < series.size(); ++panelIndex)
+	{
+		const PerformanceSeries & item = series[panelIndex];
+		const int column = static_cast<int>(panelIndex % 2);
+		const int row = static_cast<int>(panelIndex / 2);
+		const QRectF panel(
+			content.left() + column * (panelWidth + gap),
+			content.top() + row * (panelHeight + gap),
+			panelWidth,
+			panelHeight
+		);
+		painter.fillRect(
+			panel,
+			currentPalette.color(QPalette::AlternateBase)
+		);
+		painter.setPen(QPen(currentPalette.color(QPalette::Mid), 1.0));
+		painter.drawRect(panel.adjusted(0.5, 0.5, -0.5, -0.5));
+
+		double latest = -1.0;
+		double maximum = -1.0;
+		double sum = 0.0;
+		int count = 0;
+		for(const PerformanceChartSample & sample : visibleSamples)
+		{
+			const double value = sampleValue(sample, item.value);
+			if(value < 0.0)
+				continue;
+			latest = value;
+			maximum = std::max(maximum, value);
+			sum += value;
+			++count;
+		}
+
+		const QString currentText = latest >= 0.0
+			? QString::number(latest, 'f', 0) + QLatin1Char('%')
+			: QStringLiteral("--");
+		const QString title = item.label + QLatin1Char(' ') + currentText;
+		QFont headerFont = chartFont;
+		headerFont.setBold(true);
+		painter.setFont(headerFont);
+		painter.setPen(item.color);
+		const QRectF headerRect(
+			panel.left() + 8,
+			panel.top() + 4,
+			panel.width() - 16,
+			std::max(16, metrics.height() + 2)
+		);
+		painter.drawText(
+			headerRect,
+			Qt::AlignLeft | Qt::AlignVCenter,
+			title
+		);
+		painter.setFont(chartFont);
+		if(count > 0)
+		{
+			const int titleWidth = metrics.horizontalAdvance(title) + 10;
+			const QRectF detailRect(
+				headerRect.left() + titleWidth,
+				headerRect.top(),
+				std::max(0.0, headerRect.width() - titleWidth),
+				headerRect.height()
+			);
+			if(detailRect.width() > 30.0)
+			{
+				const QString detail = metrics.elidedText(
+					tr("avg %1%  max %2%")
+						.arg(QString::number(sum / count, 'f', 0))
+						.arg(QString::number(maximum, 'f', 0)),
+					Qt::ElideRight,
+					static_cast<int>(detailRect.width())
+				);
+				painter.setPen(currentPalette.color(QPalette::Text));
+				painter.drawText(
+					detailRect,
+					Qt::AlignRight | Qt::AlignVCenter,
+					detail
+				);
+			}
+		}
+
+		const QRectF plot = panel.adjusted(34, 27, -8, -10);
+		if(plot.width() <= 1.0 || plot.height() <= 1.0)
+			continue;
+		painter.setPen(QPen(currentPalette.color(QPalette::Mid), 1.0));
+		painter.drawLine(
+			QPointF(plot.left(), plot.bottom()),
+			QPointF(plot.right(), plot.bottom())
+		);
+		for(int step = 0; step <= 2; ++step)
+		{
+			const double value = step * 50.0;
+			const double y = plot.bottom()
+				- plot.height() * value / 100.0;
+			painter.setPen(QPen(
+				currentPalette.color(QPalette::Mid),
+				1.0,
+				Qt::DotLine
+			));
+			painter.drawLine(
+				QPointF(plot.left(), y),
+				QPointF(plot.right(), y)
+			);
+			painter.setPen(currentPalette.color(QPalette::Text));
+			const QRectF labelRect(
+				plot.left() - 30,
+				y - metrics.height() / 2.0,
+				26,
+				metrics.height()
+			);
+			painter.drawText(
+				labelRect,
+				Qt::AlignRight | Qt::AlignVCenter,
+				QString::number(static_cast<int>(value))
+			);
+		}
+
+		if(visibleSamples.isEmpty())
+		{
+			painter.setPen(currentPalette.color(QPalette::Text));
+			painter.drawText(plot, Qt::AlignCenter, tr("Waiting for samples"));
+			continue;
+		}
+
+		QPainterPath path;
+		bool active = false;
+		int drawnPoints = 0;
+		QPointF lastPoint;
+		for(const PerformanceChartSample & sample : visibleSamples)
+		{
+			const double value = sampleValue(sample, item.value);
+			if(value < 0.0)
+			{
+				active = false;
+				continue;
+			}
+			const double ratio = std::clamp(
+				static_cast<double>(sample.timestampMs - startTime)
+					/ static_cast<double>(rangeDuration),
+				0.0,
+				1.0
+			);
+			if(sample.timestampMs < startTime)
+				continue;
+			const double x = plot.left() + plot.width() * ratio;
+			const double clamped = std::clamp(value, 0.0, 100.0);
+			const double y = plot.bottom()
+				- plot.height() * clamped / 100.0;
+			if(active)
+				path.lineTo(x, y);
+			else
+			{
+				path.moveTo(x, y);
+				active = true;
+			}
+			lastPoint = QPointF(x, y);
+			++drawnPoints;
+		}
+		painter.setPen(QPen(item.color, 2.0));
+		painter.drawPath(path);
+		if(drawnPoints == 1)
+			painter.drawEllipse(lastPoint, 2.5, 2.5);
+		painter.setPen(currentPalette.color(QPalette::Text));
+		painter.drawText(
+			QRectF(plot.right() - 42, plot.bottom() + 1, 42, metrics.height()),
+			Qt::AlignRight | Qt::AlignTop,
+			tr("now")
+		);
+	}
+}
 
 CheckableHeaderView::CheckableHeaderView(Qt::Orientation orientation, QWidget * parent)
 	: QHeaderView(orientation, parent)

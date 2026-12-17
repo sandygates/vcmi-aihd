@@ -59,7 +59,14 @@ signals:
 	void progressUpdated(int percent, const QString & status);
 	void progressDetailsUpdated(int completed, int total, qint64 remainingMs, double acceleration);
 	void resourceProgressUpdated(int completed, int total);
+	void performanceUpdated(
+		double cpuPercent,
+		double memoryPercent,
+		double gpuPercent,
+		double vramBandwidthPercent
+	);
 	void resourceGenerated(const QString & resourceName, int resourceType, int scale);
+	void resourcePackGenerated();
 	void logMessage(const QString & message);
 	void generationFinished(const QString & modId);
 	void generationFailed(const QString & message);

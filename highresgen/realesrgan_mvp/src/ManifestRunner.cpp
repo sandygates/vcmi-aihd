@@ -44,6 +44,7 @@
 #include <functional>
 #include <future>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -161,6 +162,8 @@ public:
 		case GenerationEventKind::PACK_GENERATED:
 			std::cout << "Packed " << event.outputPath << '\n';
 			break;
+		case GenerationEventKind::METRICS:
+			break;
 		}
 	}
 };
@@ -195,6 +198,26 @@ bool isOreMineSpriteResource(const std::string & resourcePath)
 		const std::string component = lowered.substr(start, end - start);
 		const std::string stem = component.substr(0, component.find('.'));
 		if(stem.rfind("avmor", 0) == 0)
+			return true;
+		if(end == lowered.size())
+			break;
+		start = end + 1;
+	}
+	return false;
+}
+
+bool isTownBuildingResource(const std::string & resourcePath)
+{
+	const std::string lowered = lowerAscii(resourcePath);
+	size_t start = 0;
+	while(start < lowered.size())
+	{
+		size_t end = lowered.find_first_of("/\\", start);
+		if(end == std::string::npos)
+			end = lowered.size();
+		const std::string component = lowered.substr(start, end - start);
+		const std::string stem = component.substr(0, component.find('.'));
+		if(stem.size() >= 4 && stem.rfind("tb", 0) == 0)
 			return true;
 		if(end == lowered.size())
 			break;
@@ -716,7 +739,7 @@ bool stageOutputsDifferFromArchive(
 
 	for(const std::string & expected : expectedOutputs)
 	{
-		const std::filesystem::path output(expected);
+		const std::filesystem::path output = HighResMvp::pathFromUtf8(expected);
 		if(!std::filesystem::is_regular_file(output))
 			continue;
 		std::error_code sizeError;
@@ -955,6 +978,7 @@ struct ResolvedAsset
 	HighResMvp::ManifestInputType type = HighResMvp::ManifestInputType::AUTO;
 	std::shared_ptr<SourceArchiveCache> archiveCache;
 	mutable std::shared_ptr<const std::vector<unsigned char>> sourceBytes;
+	bool animationBatch = false;
 };
 
 struct DiscoveredCategory
@@ -1280,6 +1304,9 @@ std::vector<ResolvedAsset> discoverAssets(
 					resourcePath,
 					type,
 				});
+				result.back().animationBatch = input.animation.value_or(
+					type == HighResMvp::ManifestInputType::ANIMATION
+				);
 				continue;
 			}
 			if(!std::filesystem::is_regular_file(sourcePath))
@@ -1309,6 +1336,9 @@ std::vector<ResolvedAsset> discoverAssets(
 				type,
 				extension == ".zip" ? archiveCache : nullptr,
 			});
+			result.back().animationBatch = input.animation.value_or(
+				type == HighResMvp::ManifestInputType::ANIMATION
+			);
 			continue;
 		}
 
@@ -1337,6 +1367,9 @@ std::vector<ResolvedAsset> discoverAssets(
 				HighResMvp::pathFromUtf8(input.source.path),
 				type,
 			});
+			result.back().animationBatch = input.animation.value_or(
+				type == HighResMvp::ManifestInputType::ANIMATION
+			);
 			continue;
 		}
 
@@ -1380,6 +1413,9 @@ std::vector<ResolvedAsset> discoverAssets(
 				relative,
 				input.type,
 			});
+			result.back().animationBatch = input.animation.value_or(
+				input.type == HighResMvp::ManifestInputType::ANIMATION
+			);
 		}
 	}
 	return result;
@@ -1450,10 +1486,12 @@ const HighResMvp::ManifestMapping * findFrameMapping(
 
 int quantizationBits(
 	const HighResMvp::Manifest & manifest,
-	int sourceBits
+	int sourceBits,
+	bool seedVr2 = false
 )
 {
-	if(manifest.generation.quantization.mode == QuantizationMode::NONE)
+	if(seedVr2
+		|| manifest.generation.quantization.mode == QuantizationMode::NONE)
 		return 8;
 	if(manifest.generation.quantization.mode == QuantizationMode::FIXED)
 		return manifest.generation.quantization.bits;
@@ -1556,6 +1594,12 @@ PipelinePlan makePipelinePlan(
 		categoryAlgorithm == CategoryAlgorithm::GFPGAN
 		|| (manifest.generation.faceRestoration.enabled
 			&& categoryAlgorithm != CategoryAlgorithm::SKIP);
+	const bool seedVr2 =
+		upscale == UpscaleMethod::SEEDVR2
+		|| categoryAlgorithm == CategoryAlgorithm::SEEDVR2_3B;
+	const bool legacyDenoise = !upscaleStage && !faceRestoration;
+	const bool denoise = !seedVr2
+		&& manifest.generation.denoise.enabled.value_or(legacyDenoise);
 
 	return PipelinePlan{
 		.name = "realesrgan-manifest",
@@ -1569,9 +1613,9 @@ PipelinePlan makePipelinePlan(
 		.reconstruct = faceRestoration
 			? "reconstruct.gfpgan"
 			: "reconstruct.identity",
-		.postprocess = upscaleStage || faceRestoration
-			? "postprocess.identity"
-			: "postprocess.denoise",
+		.postprocess = denoise
+			? "postprocess.denoise"
+			: "postprocess.identity",
 		.downscale = "downscale.area",
 		.encode = "encode.png",
 		.commit = "commit.file",
@@ -1748,6 +1792,14 @@ GenerationRunSummary runGenerationJob(
 		manifest.generation.realesrgan.gpuDevice
 	);
 	currentConfig->cache = imageCache;
+	currentConfig->denoiseRadius = manifest.generation.denoise.radius;
+	currentConfig->denoiseSpatialSigma =
+		manifest.generation.denoise.spatialSigma;
+	currentConfig->denoiseColorSigma =
+		manifest.generation.denoise.colorSigma;
+	currentConfig->seedVr2Precomputed = std::make_shared<ImageMemoryCache>(
+		std::numeric_limits<size_t>::max()
+	);
 	if(needsRealEsrgan)
 	{
 		std::string backendError;
@@ -1936,7 +1988,10 @@ GenerationRunSummary runGenerationJob(
 	registry.registerTransform(
 		PipelineSlot::Postprocess,
 		"postprocess.denoise",
-		[]() { return std::make_shared<DenoiseStage>(); }
+		[currentConfig]()
+		{
+			return std::make_shared<DenoiseStage>(*currentConfig);
+		}
 	);
 	registry.registerDownscale(
 		"downscale.area",
@@ -2179,6 +2234,10 @@ GenerationRunSummary runGenerationJob(
 			currentConfig->scale = scale;
 			currentConfig->quantizationBits = bits;
 			currentConfig->terrainTile = terrainTile;
+			currentConfig->featherFrameEdges =
+				!terrainTile
+				&& resourceType == "animation_frame"
+				&& isTownBuildingResource(resourcePath);
 			currentConfig->preserveMineDetail =
 				!terrainTile && isOreMineSpriteResource(resourcePath);
 			currentConfig->restoreCutoutEdgeColors =
@@ -2432,7 +2491,7 @@ GenerationRunSummary runGenerationJob(
 		size_t & failed;
 		std::mutex & counterMutex;
 	};
-	AssetTaskQueue assetTasks(2, events, failed, counterMutex);
+	AssetTaskQueue assetTasks(4, events, failed, counterMutex);
 
 	std::map<
 		std::pair<std::string, std::string>,
@@ -2926,6 +2985,73 @@ GenerationRunSummary runGenerationJob(
 			{
 				if(cancellation.isCancelled())
 					break;
+
+				std::filesystem::path output;
+				if(animationTarget)
+				{
+					output =
+						animationRoot
+						/ animationBase
+						/ animationFrameName(targetFrame.first, targetFrame.second);
+				}
+				else
+				{
+					output =
+						mappingOutputRoot
+						/ imageOutputFile(
+							HighResMvp::pathFromUtf8(
+								mapping.target.resourceId
+							),
+							scale
+						);
+				}
+				if(!fullAnimationTarget)
+					registerOutput(mapping.target.category, output);
+
+				if(manifest.output.resume
+					&& !overrides.force
+					&& !manifest.output.overwrite
+					&& std::filesystem::is_regular_file(output))
+				{
+					++skipped;
+					GenerationEvent event{
+						GenerationEventKind::SKIPPED,
+						"Resume",
+						mapping.id.empty()
+							? mapping.target.resourceId
+							: mapping.id,
+						"outputExists",
+						0,
+						0,
+						scale,
+						std::nullopt,
+						pathToUtf8(output),
+						0,
+						0,
+						fileBytes(output),
+					};
+					event.sourcePath =
+						firstSource.definition->source.originPath;
+					event.resourcePath = mapping.target.resourceId;
+					event.category = mapping.target.category;
+					event.sourceArchive =
+						firstSource.definition->source.originPath;
+					event.sourceEntry =
+						firstSource.definition->source.originEntry;
+					event.resourceType = mapping.target.kind.empty()
+						? "image"
+						: mapping.target.kind;
+					events.report(event);
+					if(animationOutput)
+					{
+						animationOutput->frames[targetFrame.first][targetFrame.second] =
+							output;
+					}
+					reportCompletedUnit(mappingProgressId, scale);
+					++completedTargets;
+					continue;
+				}
+
 				std::vector<HighResMvp::MappingLayer> layers;
 				for(size_t sourceIndex = 0; sourceIndex < sources.size(); ++sourceIndex)
 				{
@@ -3012,76 +3138,21 @@ GenerationRunSummary runGenerationJob(
 				}
 
 				const int mappedQuantizationBits =
-					manifest.generation.quantization.mode == QuantizationMode::NONE
-						? 8
-						: mappedImage.quantizationBits;
+					quantizationBits(
+						manifest,
+						mappedImage.quantizationBits,
+						mappingPlan.upscale == "upscale.seedvr2"
+					);
 				auto mappedSource = std::make_shared<DecodedImage>(
 					std::move(mappedImage)
 				);
 
-				std::filesystem::path output;
-				if(animationTarget)
-				{
-					output =
-						animationRoot
-						/ animationBase
-						/ animationFrameName(targetFrame.first, targetFrame.second);
-				}
-				else
-				{
-					output =
-						mappingOutputRoot
-						/ imageOutputFile(
-							HighResMvp::pathFromUtf8(
-								mapping.target.resourceId
-							),
-							scale
-						);
-				}
-				if(!fullAnimationTarget)
-					registerOutput(mapping.target.category, output);
 				const bool precomposed =
 					mapping.processing.algorithm == "precomposed"
 					|| specialized;
-				// Existing dimensions cannot identify the source and mapping version.
-				const bool canSkip = false;
 				bool mapped = false;
 				bool outputChanged = false;
-				if(canSkip)
-				{
-					++skipped;
-					GenerationEvent event{
-						GenerationEventKind::SKIPPED,
-						"Resume",
-						mapping.id.empty()
-							? mapping.target.resourceId
-							: mapping.id,
-						"outputComplete",
-						0,
-						0,
-						scale,
-						std::nullopt,
-						pathToUtf8(output),
-						0,
-						static_cast<int64_t>(mappedSource->pixels.size()),
-						fileBytes(output),
-					};
-					event.contentHash = hashImage(*mappedSource);
-					event.sourcePath =
-						firstSource.definition->source.originPath;
-					event.resourcePath = mapping.target.resourceId;
-					event.category = mapping.target.category;
-					event.sourceArchive =
-						firstSource.definition->source.originPath;
-					event.sourceEntry =
-						firstSource.definition->source.originEntry;
-					event.resourceType = mapping.target.kind.empty()
-						? "image"
-						: mapping.target.kind;
-					events.report(event);
-					mapped = true;
-				}
-				else if(precomposed)
+				if(precomposed)
 				{
 					const auto copyStarted = std::chrono::steady_clock::now();
 					if(!HighResMvp::writePngFile(
@@ -3149,7 +3220,11 @@ GenerationRunSummary runGenerationJob(
 						mappedSource,
 						output,
 						scale,
-						quantizationBits(manifest, mappedSource->quantizationBits),
+						quantizationBits(
+							manifest,
+							mappedSource->quantizationBits,
+							mappingPlan.upscale == "upscale.seedvr2"
+						),
 						mapping.id.empty()
 							? mapping.target.resourceId
 							: mapping.id,
@@ -3407,10 +3482,13 @@ GenerationRunSummary runGenerationJob(
 							sourceImage,
 							output,
 							scale,
-							bits = quantizationBits(
-								manifest,
-								sourceInfo.quantizationBits
-							),
+							bits = isTownBuildingResource(resourcePath)
+								? 8
+								: quantizationBits(
+									manifest,
+									sourceInfo.quantizationBits,
+									categoryPlan.upscale == "upscale.seedvr2"
+								),
 							assetId,
 							resourcePath,
 							categoryId,
@@ -3492,6 +3570,11 @@ GenerationRunSummary runGenerationJob(
 
 				const bool terrainTile =
 					category.algorithm == CategoryAlgorithm::TERRAIN_SEAM_HD;
+				const bool batchSeedVr2Animation =
+					asset.animationBatch
+					&& asset.type == ManifestInputType::ANIMATION
+					&& categoryPlan.upscale == "upscale.seedvr2"
+					&& currentConfig->seedVr2Backend != nullptr;
 				TerrainTileFamily terrainFamily;
 				std::shared_ptr<const TerrainTileFamily> terrainFamilyPtr;
 				if(terrainTile
@@ -3555,14 +3638,36 @@ GenerationRunSummary runGenerationJob(
 					bool animationChanged = false;
 					for(const auto & [groupIndex, frames] : animation.groups)
 					{
+						if(cancellation.isCancelled())
+							break;
+						struct PlannedAnimationFrame
+						{
+							size_t frameIndex = 0;
+							std::shared_ptr<DecodedImage> image;
+							std::filesystem::path output;
+							std::string progressId;
+							bool generate = false;
+							std::string contentHash;
+						};
+						std::vector<PlannedAnimationFrame> planned;
+						planned.reserve(frames.size());
 						for(size_t frameIndex = 0; frameIndex < frames.size(); ++frameIndex)
 						{
 							const DefFrame & frame = frames[frameIndex];
 							auto frameImage = std::make_shared<DecodedImage>();
 							frameImage->width = frame.width;
 							frameImage->height = frame.height;
-							frameImage->quantizationBits =
-								quantizationBits(manifest, 5);
+							const bool townBuilding =
+								isTownBuildingResource(
+									pathToUtf8(asset.resourcePath)
+								);
+							frameImage->quantizationBits = townBuilding
+								? 8
+								: quantizationBits(
+									manifest,
+									5,
+									categoryPlan.upscale == "upscale.seedvr2"
+								);
 							frameImage->pixels = frame.pixels;
 							if(terrainFamily.valid && groupIndex == 0)
 							{
@@ -3598,7 +3703,7 @@ GenerationRunSummary runGenerationJob(
 								+ " frame " + std::to_string(frameIndex)
 								+ " x" + std::to_string(scale);
 
-							if(overrides.force
+							const bool generate = overrides.force
 								|| manifest.output.overwrite
 								|| !manifest.output.resume
 								|| !outputComplete(
@@ -3608,7 +3713,135 @@ GenerationRunSummary runGenerationJob(
 									scale,
 									frameImage->width,
 									frameImage->height
-								))
+								);
+							planned.push_back(PlannedAnimationFrame{
+								frameIndex,
+								frameImage,
+								frameOutput,
+								frameProgressId,
+								generate,
+								{},
+							});
+						}
+
+						bool batchFailed = false;
+						const size_t pendingCount = static_cast<size_t>(
+							std::count_if(
+								planned.begin(),
+								planned.end(),
+								[](const PlannedAnimationFrame & frame)
+								{
+									return frame.generate;
+								}
+							)
+						);
+						if(batchSeedVr2Animation
+							&& planned.size() > 1
+							&& pendingCount > 0)
+						{
+							bool needsInference = false;
+							for(PlannedAnimationFrame & frame : planned)
+							{
+								frame.contentHash = hashImage(*frame.image);
+								if(!frame.generate)
+									continue;
+								bool cached = false;
+								if(currentConfig->cache)
+								{
+									const std::string key = seedVr2CacheKey(
+										currentConfig->model,
+										4,
+										frame.contentHash
+									);
+									const auto cachedImage =
+										currentConfig->cache->get(key);
+									cached = cachedImage
+										&& cachedImage->width
+											== frame.image->width * 4
+										&& cachedImage->height
+											== frame.image->height * 4;
+								}
+								needsInference = needsInference || !cached;
+							}
+
+							if(needsInference)
+							{
+								if(cancellation.isCancelled())
+								{
+									batchFailed = true;
+									animationFailed = true;
+								}
+								else
+								{
+									// Missing outputs still need every frame in the group as temporal context.
+									std::vector<const DecodedImage *> batchSources;
+									batchSources.reserve(planned.size());
+									for(const PlannedAnimationFrame & frame : planned)
+										batchSources.push_back(frame.image.get());
+									std::vector<DecodedImage> batchOutputs;
+									std::string error;
+									SeedVr2BackendStatus status =
+										currentConfig->seedVr2Backend->upscaleAnimation(batchSources, batchOutputs, 4, error, cancellation);
+									if(status == SeedVr2BackendStatus::COMPLETED && batchOutputs.size() != planned.size())
+									{
+										status = SeedVr2BackendStatus::FAILED;
+										error = "SeedVR2 returned an unexpected number of animation frames.";
+									}
+									if(status == SeedVr2BackendStatus::COMPLETED)
+									{
+										for(size_t frameIndex = 0; frameIndex < planned.size(); ++frameIndex)
+										{
+											PlannedAnimationFrame & frame = planned[frameIndex];
+											DecodedImage & output = batchOutputs[frameIndex];
+											if(output.width != frame.image->width * 4 || output.height != frame.image->height * 4)
+											{
+												error = "SeedVR2 returned an unexpected animation frame extent.";
+												status = SeedVr2BackendStatus::FAILED;
+												break;
+											}
+											const std::string key = seedVr2CacheKey(currentConfig->model, 4, frame.contentHash);
+											if(currentConfig->cache)
+												currentConfig->cache->put(key, output);
+											if(frame.generate)
+											{
+												currentConfig->seedVr2Precomputed->put(key, std::move(output));
+											}
+										}
+									}
+									if(status != SeedVr2BackendStatus::COMPLETED)
+									{
+										batchFailed = true;
+										animationFailed = true;
+										if(status == SeedVr2BackendStatus::CANCELLED)
+											cancellation.cancel();
+										else
+										{
+											{
+												std::lock_guard lock(counterMutex);
+												failed += pendingCount;
+											}
+											events.report(GenerationEvent{
+												GenerationEventKind::ERROR_MESSAGE,
+												"Upscale",
+												asset.runtimeId + " group " + std::to_string(groupIndex),
+												error,
+											});
+										}
+									}
+								}
+							}
+						}
+
+						for(const PlannedAnimationFrame & plannedFrame : planned)
+						{
+							const size_t frameIndex = plannedFrame.frameIndex;
+							const std::shared_ptr<DecodedImage> & frameImage =
+								plannedFrame.image;
+							const std::filesystem::path & frameOutput =
+								plannedFrame.output;
+							const std::string & frameProgressId =
+								plannedFrame.progressId;
+							if(plannedFrame.generate && !batchFailed)
 							{
 								const std::string assetId = frameProgressId;
 								const std::string resourcePath =
@@ -3621,6 +3854,10 @@ GenerationRunSummary runGenerationJob(
 									asset.definition->source.originPath;
 								const std::string originEntry =
 									asset.definition->source.originEntry;
+								const bool townBuilding =
+									isTownBuildingResource(
+										pathToUtf8(asset.resourcePath)
+									);
 								assetTasks.enqueue(
 									assetId,
 									[
@@ -3628,7 +3865,13 @@ GenerationRunSummary runGenerationJob(
 										frameImage,
 										frameOutput,
 										scale,
-										bits = quantizationBits(manifest, 5),
+										bits = townBuilding
+											? 8
+											: quantizationBits(
+												manifest,
+												5,
+												categoryPlan.upscale == "upscale.seedvr2"
+											),
 										assetId,
 										resourcePath,
 										categoryId,
@@ -3686,42 +3929,60 @@ GenerationRunSummary runGenerationJob(
 							}
 							else
 							{
-								++skipped;
-								GenerationEvent event{
-									GenerationEventKind::SKIPPED,
-									"Resume",
-									asset.runtimeId,
-									"outputComplete",
-									0,
-									0,
-									scale,
-									std::nullopt,
-									pathToUtf8(frameOutput),
-									0,
-									static_cast<int64_t>(frameImage->pixels.size()),
-									fileBytes(frameOutput),
-								};
-								event.contentHash = hashImage(*frameImage);
-								event.sourcePath = pathToUtf8(asset.source);
-								event.resourcePath = asset.definition->output.empty()
-									? pathToUtf8(asset.resourcePath)
-									: asset.definition->output;
-								event.category = asset.category->id;
-								event.sourceArchive =
-									asset.definition->source.originPath;
-								event.sourceEntry =
-									asset.definition->source.originEntry;
-								event.resourceType = "animation_frame";
-								events.report(event);
-								reportCompletedUnit(frameProgressId, scale);
+								if(plannedFrame.generate)
+								{
+									reportCompletedUnit(frameProgressId, scale);
+								}
+								else
+								{
+									++skipped;
+									GenerationEvent event{
+										GenerationEventKind::SKIPPED,
+										"Resume",
+										asset.runtimeId,
+										"outputComplete",
+										0,
+										0,
+										scale,
+										std::nullopt,
+										pathToUtf8(frameOutput),
+										0,
+										static_cast<int64_t>(frameImage->pixels.size()),
+										fileBytes(frameOutput),
+									};
+									event.contentHash = plannedFrame.contentHash.empty()
+										? hashImage(*frameImage)
+										: plannedFrame.contentHash;
+									event.sourcePath = pathToUtf8(asset.source);
+									event.resourcePath = asset.definition->output.empty()
+										? pathToUtf8(asset.resourcePath)
+										: asset.definition->output;
+									event.category = asset.category->id;
+									event.sourceArchive =
+										asset.definition->source.originPath;
+									event.sourceEntry =
+										asset.definition->source.originEntry;
+									event.resourceType = "animation_frame";
+									events.report(event);
+									reportCompletedUnit(frameProgressId, scale);
+								}
 							}
 							frameFiles[groupIndex].push_back(frameOutput);
 						}
+						if(batchSeedVr2Animation)
+						{
+							assetTasks.drain();
+							currentConfig->seedVr2Precomputed->clear();
+						}
+						if(cancellation.isCancelled())
+							break;
 						if(animationFailed
 							&& !manifest.execution.continueOnError)
 							break;
 					}
 					assetTasks.drain();
+					if(batchSeedVr2Animation)
+						currentConfig->seedVr2Precomputed->clear();
 					if(!animationFailed && manifest.generation.animations.writeLayouts)
 					{
 						const std::string layout = animationLayoutContent(

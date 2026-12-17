@@ -168,6 +168,7 @@ struct Workload
 struct Options
 {
 	EAlgorithm algorithm = EAlgorithm::REALESRGAN;
+	QString configDirectory;
 	QString backendPath;
 	std::set<EResourceCategory> categories;
 	std::vector<ResourcePath> selectedResources;
@@ -175,6 +176,7 @@ struct Options
 	std::map<ResourcePath, std::vector<ResourceSourceLocation>> resourceSources;
 	std::map<ResourcePath, ResourceCategoryPath> resourceCategoryPaths;
 	std::map<ResourcePath, QString> resourceOutputModDirectories;
+	std::map<ResourcePath, bool> resourceAnimations;
 	std::map<EAlgorithm, QString> algorithmBackendPaths;
 	std::map<EAlgorithm, QString> algorithmOutputModDirectories;
 	std::map<EAlgorithm, QString> algorithmOutputModIds;

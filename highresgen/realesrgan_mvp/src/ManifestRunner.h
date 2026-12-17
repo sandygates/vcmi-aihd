@@ -30,6 +30,7 @@ enum class GenerationEventKind
 	RESOURCE_GENERATED,
 	SKIPPED,
 	PACK_GENERATED,
+	METRICS,
 };
 
 struct GenerationEvent
@@ -62,6 +63,10 @@ struct GenerationEvent
 	std::string sourceArchive;
 	std::string sourceEntry;
 	std::string resourceType;
+	double cpuUtilizationPercent = -1.0;
+	double memoryUtilizationPercent = -1.0;
+	double gpuUtilizationPercent = -1.0;
+	double gpuMemoryBandwidthUtilizationPercent = -1.0;
 };
 
 class GenerationEventSink
