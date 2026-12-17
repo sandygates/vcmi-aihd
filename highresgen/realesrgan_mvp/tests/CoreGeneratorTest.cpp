@@ -1668,7 +1668,7 @@ void testSourceGuidedCutoutEdgeColors()
 	CHECK(runCase(false, false)[0] == 35);
 }
 
-void testTransparentColorBleed()
+void testTransparentColorBleed(const std::filesystem::path & directory)
 {
 	HighResMvp::DecodedImage image;
 	image.width = 8;
@@ -1689,6 +1689,59 @@ void testTransparentColorBleed()
 	CHECK(image.pixels[1] == 100);
 	CHECK(image.pixels[2] == 50);
 	CHECK(image.pixels[3] == 0);
+
+	HighResMvp::bleedTransparentColorsForOpaqueInference(image);
+	CHECK(image.pixels[0] == 200);
+	CHECK(image.pixels[1] == 100);
+	CHECK(image.pixels[2] == 50);
+	CHECK(image.pixels[3] == 255);
+	CHECK(image.pixels[visible + 3] == 255);
+
+	std::string error;
+	const std::filesystem::path path = directory / "opaque-bleed.png";
+	CHECK(HighResMvp::writePngFile(path, image.pixels, 8, 8, 8, error));
+	HighResMvp::DecodedImage decoded;
+	CHECK(HighResMvp::decodeImage(path, decoded, error));
+	CHECK(decoded.pixels[0] == 200);
+	CHECK(decoded.pixels[1] == 100);
+	CHECK(decoded.pixels[2] == 50);
+	CHECK(decoded.pixels[3] == 255);
+
+	HighResMvp::DecodedImage cutout;
+	cutout.width = 7;
+	cutout.height = 7;
+	cutout.pixels.assign(7 * 7 * 4, 0);
+	const auto setPixel = [&cutout](uint32_t x, uint32_t y, unsigned char r, unsigned char g, unsigned char b, unsigned char a)
+	{
+		const size_t offset = (static_cast<size_t>(y) * cutout.width + x) * 4;
+		cutout.pixels[offset + 0] = r;
+		cutout.pixels[offset + 1] = g;
+		cutout.pixels[offset + 2] = b;
+		cutout.pixels[offset + 3] = a;
+	};
+	for(uint32_t y = 2; y <= 4; ++y)
+	{
+		for(uint32_t x = 2; x <= 4; ++x)
+			setPixel(x, y, 200, 180, 60, 255);
+	}
+	setPixel(2, 2, 10, 10, 10, 255);
+	setPixel(3, 2, 220, 200, 80, 255);
+	HighResMvp::bleedTransparentColorsForOpaqueInference(cutout);
+	const auto pixelAt = [&cutout](uint32_t x, uint32_t y)
+	{
+		return cutout.pixels.data()
+			+ (static_cast<size_t>(y) * cutout.width + x) * 4;
+	};
+	const unsigned char * darkenedCorner = pixelAt(2, 2);
+	CHECK(darkenedCorner[0] == 200);
+	CHECK(darkenedCorner[1] == 180);
+	CHECK(darkenedCorner[2] == 60);
+	CHECK(darkenedCorner[3] == 255);
+	const unsigned char * brightEdge = pixelAt(3, 2);
+	CHECK(brightEdge[0] == 220);
+	CHECK(brightEdge[1] == 200);
+	CHECK(brightEdge[2] == 80);
+	CHECK(brightEdge[3] == 255);
 }
 
 void testBilateralDenoise()
@@ -4627,7 +4680,7 @@ int main(int argc, char ** argv)
 		testTerrainTileResourceStems();
 		testOreMineEdgePreservation();
 		testSourceGuidedCutoutEdgeColors();
-		testTransparentColorBleed();
+		testTransparentColorBleed(directory);
 		testTerrainSeamArbitraryResourceName(directory);
 		testBilateralDenoise();
 		testDefDecode(directory);

@@ -140,8 +140,9 @@ def resolve_blocks_to_swap(model_width, model_height, requested, configured):
 
 
 def temporal_batch_size_for_frames(frame_count):
-    frame_count = max(1, int(frame_count))
-    return (((frame_count - 1) + 3) // 4) * 4 + 1
+    # Multi-frame temporal batching exceeds VRAM on town animations and makes
+    # VAE decoding orders of magnitude slower on 8 GB GPUs.
+    return 1
 
 
 def parse_args():

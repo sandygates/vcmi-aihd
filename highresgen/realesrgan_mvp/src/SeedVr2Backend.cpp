@@ -229,7 +229,8 @@ public:
 				cleanupFiles();
 				return SeedVr2BackendStatus::FAILED;
 			}
-			bleedTransparentColors(workerInput);
+			// PNG encoding clears RGB under alpha 0, while SeedVR2 ignores alpha.
+			bleedTransparentColorsForOpaqueInference(workerInput);
 			if(!writePngFile(
 				   inputPaths[index],
 				   workerInput.pixels,

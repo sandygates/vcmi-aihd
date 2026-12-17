@@ -44,6 +44,7 @@ bool decodeImageFromMemory(
 	ImageDecodeTimings * timings = nullptr
 );
 void bleedTransparentColors(DecodedImage & image);
+void bleedTransparentColorsForOpaqueInference(DecodedImage & image);
 bool imageInfo(
 	const std::filesystem::path & path,
 	uint32_t & width,

@@ -384,6 +384,124 @@ void bleedTransparentColors(DecodedImage & image)
 	}
 }
 
+void bleedTransparentColorsForOpaqueInference(DecodedImage & image)
+{
+	if(image.width > 0 && image.height > 0
+		&& image.pixels.size()
+			== static_cast<size_t>(image.width) * image.height * 4)
+	{
+		static constexpr int offsets[8][2] = {
+			{-1, -1}, {0, -1}, {1, -1},
+			{-1,  0},          {1,  0},
+			{-1,  1}, {0,  1}, {1,  1},
+		};
+		const size_t pixelCount = static_cast<size_t>(image.width) * image.height;
+		const auto alphaAt = [&image](uint32_t x, uint32_t y)
+		{
+			return image.pixels[
+				(static_cast<size_t>(y) * image.width + x) * 4 + 3
+			];
+		};
+		std::vector<unsigned char> interior(pixelCount, 0);
+		std::vector<unsigned char> boundary(pixelCount, 0);
+		for(uint32_t y = 0; y < image.height; ++y)
+		{
+			for(uint32_t x = 0; x < image.width; ++x)
+			{
+				if(alphaAt(x, y) == 0)
+					continue;
+				bool touchesTransparent = false;
+				for(const auto & offset : offsets)
+				{
+					const int nx = static_cast<int>(x) + offset[0];
+					const int ny = static_cast<int>(y) + offset[1];
+					if(nx < 0 || nx >= static_cast<int>(image.width)
+						|| ny < 0 || ny >= static_cast<int>(image.height))
+					{
+						continue;
+					}
+					if(alphaAt(static_cast<uint32_t>(nx), static_cast<uint32_t>(ny)) == 0)
+					{
+						touchesTransparent = true;
+						break;
+					}
+				}
+				const size_t index = static_cast<size_t>(y) * image.width + x;
+				if(touchesTransparent)
+					boundary[index] = 1;
+				else
+					interior[index] = 1;
+			}
+		}
+
+		std::vector<std::array<unsigned char, 3>> replacements(pixelCount);
+		std::vector<unsigned char> replace(pixelCount, 0);
+		for(uint32_t y = 0; y < image.height; ++y)
+		{
+			for(uint32_t x = 0; x < image.width; ++x)
+			{
+				const size_t index = static_cast<size_t>(y) * image.width + x;
+				if(boundary[index] == 0)
+					continue;
+				int sums[3] = {0, 0, 0};
+				int count = 0;
+				for(const auto & offset : offsets)
+				{
+					const int nx = static_cast<int>(x) + offset[0];
+					const int ny = static_cast<int>(y) + offset[1];
+					if(nx < 0 || nx >= static_cast<int>(image.width)
+						|| ny < 0 || ny >= static_cast<int>(image.height))
+					{
+						continue;
+					}
+					const size_t neighbor =
+						static_cast<size_t>(ny) * image.width
+						+ static_cast<size_t>(nx);
+					if(interior[neighbor] == 0)
+						continue;
+					const unsigned char * pixel =
+						image.pixels.data() + neighbor * 4;
+					sums[0] += pixel[0];
+					sums[1] += pixel[1];
+					sums[2] += pixel[2];
+					++count;
+				}
+				if(count == 0)
+					continue;
+				const unsigned char * own =
+					image.pixels.data() + index * 4;
+				const int ownLuma =
+					299 * own[0] + 587 * own[1] + 114 * own[2];
+				const int averageLuma = (
+					299 * sums[0] + 587 * sums[1] + 114 * sums[2]
+				) / count;
+				if(averageLuma - ownLuma <= 10000)
+					continue;
+				for(int channel = 0; channel < 3; ++channel)
+				{
+					replacements[index][channel] =
+						static_cast<unsigned char>(
+							(sums[channel] + count / 2) / count
+						);
+				}
+				replace[index] = 1;
+			}
+		}
+		for(size_t index = 0; index < pixelCount; ++index)
+		{
+			if(replace[index] == 0)
+				continue;
+			unsigned char * pixel = image.pixels.data() + index * 4;
+			pixel[0] = replacements[index][0];
+			pixel[1] = replacements[index][1];
+			pixel[2] = replacements[index][2];
+		}
+	}
+	bleedTransparentColors(image);
+	for(size_t offset = 3; offset < image.pixels.size(); offset += 4)
+		image.pixels[offset] = 255;
+}
+
 bool imageInfo(
 	const std::filesystem::path & path,
 	uint32_t & width,
