@@ -324,6 +324,7 @@ set(vcmiclientcommon_HEADERS
 	render/IImageLoader.h
 	render/ImageLocator.h
 	render/ImageSourceOverlay.h
+	render/OptionalImageLoader.h
 	render/IRenderHandler.h
 	render/hdEdition/HdImageLoader.h
 	render/hdEdition/PakLoader.h

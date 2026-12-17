@@ -24,6 +24,7 @@
 #include "render/ColorFilter.h"
 #include "IScreenHandler.h"
 #include "render/hdEdition/HdImageLoader.h"
+#include "render/OptionalImageLoader.h"
 
 #include "lib/AsyncRunner.h"
 #include "lib/CConfigHandler.h"
@@ -433,6 +434,13 @@ std::shared_ptr<SDLImageShared> RenderHandler::loadScaledImage(const ImageLocato
 	if (pathToLoad.empty())
 		return nullptr;
 
+	// A mod archive can be replaced while the client is running, invalidating cached offsets.
+	// Candidate failures must fall through to the 1x image instead of reaching the main loop.
+	const std::string resourceName = locator.defFile
+		? locator.defFile->getName()
+		: locator.image ? locator.image->getName() : std::string();
+	OptionalImageLoader optionalLoader(resourceName, locator.defGroup, locator.defFrame, locator.scalingFactor);
+
 	std::string imagePathString = pathToLoad.getName();
 	auto imagePathOriginal = ImagePath::builtin(imagePathString);
 
@@ -462,23 +470,23 @@ std::shared_ptr<SDLImageShared> RenderHandler::loadScaledImage(const ImageLocato
 	if(!img && !hdFramePath.empty() && settings["video"]["useHdTextures"].Bool() && locator.scalingFactor > 1)
 	{
 		if((!isOverlay || !isShadow) || overlay || shadow)
-			img = hdImageLoader->getImage(hdFramePath, defFullSize, defMargins, shadow, overlay);
+			img = optionalLoader.tryLoad([&]() { return hdImageLoader->getImage(hdFramePath, defFullSize, defMargins, shadow, overlay); });
 	}
 	if(!img && CResourceHandler::get()->existsResource(imagePathSprites) && (settings["video"]["useHdTextures"].Bool() || locator.scalingFactor == 1))
-		img = std::make_shared<SDLImageShared>(imagePathSprites, optimizeImage);
+		img = optionalLoader.tryLoad([&]() { return std::make_shared<SDLImageShared>(imagePathSprites, optimizeImage); });
 	if(!img && CResourceHandler::get()->existsResource(imagePathData) && (settings["video"]["useHdTextures"].Bool() || locator.scalingFactor == 1))
-		img = std::make_shared<SDLImageShared>(imagePathData, optimizeImage);
+		img = optionalLoader.tryLoad([&]() { return std::make_shared<SDLImageShared>(imagePathData, optimizeImage); });
 	if(!img && hdImageLoader->exists(imagePathOriginal) && settings["video"]["useHdTextures"].Bool() && locator.scalingFactor > 1)
 	{
 		if((!isOverlay || !isShadow) || overlay || shadow)
-			img = hdImageLoader->getImage(imagePathOriginal, defFullSize, defMargins, shadow, overlay);
+			img = optionalLoader.tryLoad([&]() { return hdImageLoader->getImage(imagePathOriginal, defFullSize, defMargins, shadow, overlay); });
 	}
 	if(!img && isShadow && settings["video"]["useHdTextures"].Bool() && locator.scalingFactor > 1)
 	{
 		// Generated DEF images already contain the shadow palette, so do not upscale the 1x shadow separately.
 		const auto highResBody = pathToLoad.addPrefix(scaledSpritesPath.at(locator.scalingFactor));
 		if(CResourceHandler::get()->existsResource(highResBody))
-			img = std::make_shared<SDLImageShared>(highResBody, optimizeImage);
+			img = optionalLoader.tryLoad([&]() { return std::make_shared<SDLImageShared>(highResBody, optimizeImage); });
 	}
 	if(!img && locator.playerColored != PlayerColor::CANNOT_DETERMINE && settings["video"]["useHdTextures"].Bool() && locator.scalingFactor > 1)
 	{
@@ -486,12 +494,12 @@ std::shared_ptr<SDLImageShared> RenderHandler::loadScaledImage(const ImageLocato
 		const auto uncoloredData = pathToLoad.addPrefix(scaledDataPath.at(locator.scalingFactor));
 
 		if(CResourceHandler::get()->existsResource(uncoloredSprites))
-			img = std::make_shared<SDLImageShared>(uncoloredSprites, optimizeImage);
+			img = optionalLoader.tryLoad([&]() { return std::make_shared<SDLImageShared>(uncoloredSprites, optimizeImage); });
 		else if(CResourceHandler::get()->existsResource(uncoloredData))
-			img = std::make_shared<SDLImageShared>(uncoloredData, optimizeImage);
+			img = optionalLoader.tryLoad([&]() { return std::make_shared<SDLImageShared>(uncoloredData, optimizeImage); });
 	}
 	if(!img && locator.scalingFactor == 1)
-		img = std::dynamic_pointer_cast<SDLImageShared>(assetGenerator->generateImage(imagePath));
+		img = optionalLoader.tryLoad([&]() { return std::dynamic_pointer_cast<SDLImageShared>(assetGenerator->generateImage(imagePath)); });
 
 	if(img)
 	{
