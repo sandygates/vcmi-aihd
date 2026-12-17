@@ -730,7 +730,85 @@ struct GeneratedOutputSnapshot
 	qint64 generationStart = -1;
 	ArchiveResource::Scheme scheme;
 	std::shared_ptr<const GeneratedArchiveIndex> archiveIndex;
+	QHash<QString, QSet<int>> looseContentAlgorithms;
 };
+
+struct GeneratedLooseContentDirectory
+{
+	QDir modDirectory;
+	QDir contentDirectory;
+	ArchiveResource::Scheme scheme;
+};
+
+std::vector<GeneratedLooseContentDirectory> generatedLooseContentDirectories(
+	const QDir & modRoot
+)
+{
+	std::vector<GeneratedLooseContentDirectory> result;
+	const QString rootPath = QDir::cleanPath(modRoot.absolutePath());
+	QDirIterator iterator(
+		rootPath,
+		{QStringLiteral("content")},
+		QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks,
+		QDirIterator::Subdirectories
+	);
+	while(iterator.hasNext())
+	{
+		const QString contentPath = QDir::cleanPath(iterator.next());
+		const QString lower = contentPath.toLower();
+		if(lower.contains(QStringLiteral("/.work/"))
+			|| lower.contains(QStringLiteral("/.cache/"))
+			|| lower.contains(QStringLiteral("/.preview-cache/")))
+		{
+			continue;
+		}
+		const QDir modDirectory = QFileInfo(contentPath).dir();
+		if(QDir::cleanPath(modDirectory.absolutePath())
+				.compare(rootPath, Qt::CaseInsensitive)
+			== 0)
+		{
+			continue;
+		}
+		const QString schemePath = modDirectory.filePath(
+			QString::fromLatin1(
+				HighResGeneration::generatedSchemeMetadataFileName
+			)
+		);
+		if(!QFileInfo::exists(schemePath))
+			continue;
+		const ArchiveResource::Scheme scheme = readGeneratedScheme(modDirectory);
+		if(!scheme.valid)
+			continue;
+		result.push_back({
+			modDirectory,
+			QDir(contentPath),
+			scheme,
+		});
+	}
+	return result;
+}
+
+const GeneratedLooseContentDirectory * findGeneratedLooseResourceDirectory(
+	const std::vector<GeneratedLooseContentDirectory> & directories,
+	const QString & relativePath,
+	EAlgorithm expectedAlgorithm,
+	qint64 generationStart
+)
+{
+	for(const GeneratedLooseContentDirectory & directory : directories)
+	{
+		if(!generatedSchemeMatches(directory.scheme, expectedAlgorithm))
+			continue;
+		if(generatedFileIsComplete(
+			   QFileInfo(directory.contentDirectory.filePath(relativePath)),
+			   generationStart
+		   ))
+		{
+			return &directory;
+		}
+	}
+	return nullptr;
+}
 
 using GeneratedOutputSnapshotCache =
 	std::map<QString, std::shared_ptr<const GeneratedOutputSnapshot>>;
@@ -752,6 +830,30 @@ std::shared_ptr<const GeneratedOutputSnapshot> generatedOutputSnapshot(
 	snapshot->generationStart = generatedModGenerationStart(root);
 	snapshot->scheme = readGeneratedScheme(root.absolutePath());
 	snapshot->archiveIndex = generatedArchiveIndex(root);
+	for(const GeneratedLooseContentDirectory & loose :
+		generatedLooseContentDirectories(root))
+	{
+		QDirIterator files(
+			loose.contentDirectory.absolutePath(),
+			QDir::Files | QDir::NoSymLinks,
+			QDirIterator::Subdirectories
+		);
+		while(files.hasNext())
+		{
+			const QString absolutePath = QDir::cleanPath(files.next());
+			const QString relativePath =
+				loose.contentDirectory.relativeFilePath(absolutePath);
+			if(relativePath.isEmpty() || relativePath.startsWith(QStringLiteral("..")))
+				continue;
+			const QString suffix = QFileInfo(relativePath).suffix().toLower();
+			if(suffix != QStringLiteral("png") && suffix != QStringLiteral("json"))
+				continue;
+			const ResourcePath resource(relativePath.toStdString());
+			snapshot->looseContentAlgorithms[archiveResourceKey(resource)].insert(
+				static_cast<int>(loose.scheme.algorithm)
+			);
+		}
+	}
 	cache.emplace(key, snapshot);
 	return snapshot;
 }
@@ -767,6 +869,21 @@ bool generatedSnapshotContainsArchiveEntry(
 		path,
 		expectedAlgorithm
 	) != nullptr;
+}
+
+bool generatedSnapshotContainsLooseEntry(
+	const GeneratedOutputSnapshot & snapshot,
+	const QString & path,
+	EAlgorithm expectedAlgorithm
+)
+{
+	const ResourcePath resource = resourcePathFromQString(path);
+	const auto entries = snapshot.looseContentAlgorithms.constFind(
+		archiveResourceKey(resource)
+	);
+	if(entries == snapshot.looseContentAlgorithms.constEnd())
+		return false;
+	return entries.value().contains(static_cast<int>(expectedAlgorithm));
 }
 
 bool generatedResourceInSnapshot(
@@ -794,6 +911,10 @@ bool generatedResourceInSnapshot(
 			snapshot,
 			imageRelativePath + QStringLiteral(".PNG"),
 			expectedAlgorithm
+		) || generatedSnapshotContainsLooseEntry(
+			snapshot,
+			imageRelativePath + QStringLiteral(".PNG"),
+			expectedAlgorithm
 		);
 	}
 
@@ -816,6 +937,10 @@ bool generatedResourceInSnapshot(
 						snapshot.generationStart
 					)
 				) || generatedSnapshotContainsArchiveEntry(
+					snapshot,
+					relativePath,
+					expectedAlgorithm
+				) || generatedSnapshotContainsLooseEntry(
 					snapshot,
 					relativePath,
 					expectedAlgorithm
@@ -1037,6 +1162,7 @@ HighResModGenerator::generatedResourceInfo(
 	const ArchiveResource::Scheme rootScheme = readGeneratedScheme(
 		modRoot.absolutePath()
 	);
+	const auto looseDirectories = generatedLooseContentDirectories(modRoot);
 
 	if(resource.getType() == EResType::IMAGE)
 	{
@@ -1059,25 +1185,41 @@ HighResModGenerator::generatedResourceInfo(
 				continue;
 			}
 
+			const QString imageEntry = relativePath + QStringLiteral(".PNG");
 			const ArchiveResource * archived = generatedArchiveResource(
 				*archiveIndex,
-				relativePath + ".PNG",
+				imageEntry,
 				algorithm
 			);
-			if(archived == nullptr)
-				continue;
-			const QString extracted = extractedArchiveResourcePath(
-				modRoot,
-				*archiveIndex,
-				*archived
-			);
-			if(extracted.isEmpty())
-				continue;
-			++result.completedScales;
-			result.previewPath = extracted;
-			result.targetDirectory = QFileInfo(
-				archived->archivePath
-			).absolutePath();
+			if(archived != nullptr)
+			{
+				const QString extracted = extractedArchiveResourcePath(
+					modRoot,
+					*archiveIndex,
+					*archived
+				);
+				if(!extracted.isEmpty())
+				{
+					++result.completedScales;
+					result.previewPath = extracted;
+					result.targetDirectory = QFileInfo(
+						archived->archivePath
+					).absolutePath();
+					continue;
+				}
+			}
+			if(const GeneratedLooseContentDirectory * loose =
+				   findGeneratedLooseResourceDirectory(
+					   looseDirectories,
+					   imageEntry,
+					   algorithm,
+					   generationStart
+				   ))
+			{
+				++result.completedScales;
+				result.previewPath = loose->contentDirectory.filePath(imageEntry);
+				result.targetDirectory = loose->modDirectory.absolutePath();
+			}
 		}
 	}
 	else if(resource.getType() == EResType::ANIMATION)
@@ -1117,25 +1259,48 @@ HighResModGenerator::generatedResourceInfo(
 						archiveLayoutPath,
 						algorithm
 					);
-				if(archivedLayout == nullptr)
-					continue;
-				const QString framePrefix =
-					QStringLiteral("SPRITES%1X/%2/").arg(scale).arg(baseName);
-				const QStringList files = extractedAnimationPreviewPaths(
-					modRoot,
-					*archiveIndex,
-					archivedLayout->archivePath,
-					framePrefix
-				);
-				if(files.empty())
-					continue;
-				++result.completedScales;
-				result.outputDirectory = QFileInfo(files.front()).absolutePath();
-				result.targetDirectory = QFileInfo(
-					archivedLayout->archivePath
-				).absolutePath();
-				result.previewPath = files.front();
-				break;
+				if(archivedLayout != nullptr)
+				{
+					const QString framePrefix =
+						QStringLiteral("SPRITES%1X/%2/").arg(scale).arg(baseName);
+					const QStringList files = extractedAnimationPreviewPaths(
+						modRoot,
+						*archiveIndex,
+						archivedLayout->archivePath,
+						framePrefix
+					);
+					if(!files.empty())
+					{
+						++result.completedScales;
+						result.outputDirectory = QFileInfo(files.front()).absolutePath();
+						result.targetDirectory = QFileInfo(
+							archivedLayout->archivePath
+						).absolutePath();
+						result.previewPath = files.front();
+						break;
+					}
+				}
+				if(const GeneratedLooseContentDirectory * loose =
+					   findGeneratedLooseResourceDirectory(
+						   looseDirectories,
+						   archiveLayoutPath,
+						   algorithm,
+						   generationStart
+					   ))
+				{
+					const QString outputDirectory = loose->contentDirectory.filePath(
+						QStringLiteral("SPRITES%1X/%2").arg(scale).arg(baseName)
+					);
+					const QFileInfoList files = QDir(outputDirectory)
+						.entryInfoList({"*.PNG"}, QDir::Files, QDir::Name);
+					if(files.empty())
+						continue;
+					++result.completedScales;
+					result.outputDirectory = outputDirectory;
+					result.targetDirectory = loose->modDirectory.absolutePath();
+					result.previewPath = files.front().absoluteFilePath();
+					break;
+				}
 			}
 		}
 	}
@@ -1170,6 +1335,7 @@ bool HighResModGenerator::isResourceGenerated(
 	const ArchiveResource::Scheme rootScheme = readGeneratedScheme(
 		modRoot.absolutePath()
 	);
+	const auto looseDirectories = generatedLooseContentDirectories(modRoot);
 	const auto fileComplete = [
 		generationStart,
 		&rootScheme,
@@ -1187,20 +1353,41 @@ bool HighResModGenerator::isResourceGenerated(
 		return generatedArchiveResource(*archiveIndex, path, algorithm)
 			!= nullptr;
 	};
+	const auto looseComplete = [
+		&looseDirectories,
+		algorithm,
+		generationStart
+	](const QString & path)
+	{
+		return findGeneratedLooseResourceDirectory(
+				   looseDirectories,
+				   path,
+				   algorithm,
+				   generationStart
+			   )
+			!= nullptr;
+	};
 
 	if(resource.getType() == EResType::IMAGE)
 	{
 		return std::all_of(
 			scales.begin(),
 			scales.end(),
-			[&resource, &contentRoot, &fileComplete, &archiveComplete](int scale)
+			[
+				&resource,
+				&contentRoot,
+				&fileComplete,
+				&archiveComplete,
+				&looseComplete
+			](int scale)
 			{
 				const QString relativePath = scaledResourcePath(resource, scale);
 				if(relativePath.isEmpty())
 					return false;
 				const QString path = contentRoot.filePath(relativePath + ".PNG");
 				return fileComplete(path)
-					|| archiveComplete(relativePath + ".PNG");
+					|| archiveComplete(relativePath + ".PNG")
+					|| looseComplete(relativePath + ".PNG");
 			}
 		);
 	}
@@ -1215,7 +1402,8 @@ bool HighResModGenerator::isResourceGenerated(
 				&baseNames,
 				&contentRoot,
 				&fileComplete,
-				&archiveComplete
+				&archiveComplete,
+				&looseComplete
 			](int scale)
 			{
 				return std::any_of(
@@ -1225,7 +1413,8 @@ bool HighResModGenerator::isResourceGenerated(
 						scale,
 						&contentRoot,
 						&fileComplete,
-						&archiveComplete
+						&archiveComplete,
+						&looseComplete
 					](const QString & baseName)
 					{
 						const QString relativePath =
@@ -1233,7 +1422,8 @@ bool HighResModGenerator::isResourceGenerated(
 								.arg(scale)
 								.arg(baseName);
 						return fileComplete(contentRoot.filePath(relativePath))
-							|| archiveComplete(relativePath);
+							|| archiveComplete(relativePath)
+							|| looseComplete(relativePath);
 					}
 				);
 			}
@@ -1351,15 +1541,65 @@ bool HighResModGenerator::isResourceGeneratedInSubmod(
 	);
 	const QDir submodRoot(modRoot.filePath(outputDirectory));
 	const auto packageArchiveIndex = generatedPackageArchiveIndex(submodRoot);
+	const QDir submodContent(submodRoot.filePath(QStringLiteral("content")));
+	const ArchiveResource::Scheme submodScheme = readGeneratedScheme(
+		submodRoot.absolutePath()
+	);
+	const qint64 submodGenerationStart = generatedModGenerationStart(submodRoot);
 	return std::all_of(
 		scales.begin(),
 		scales.end(),
-		[&resource, &packageArchiveIndex, algorithm](int scale)
+		[
+			&resource,
+			&packageArchiveIndex,
+			&submodContent,
+			&submodScheme,
+			submodGenerationStart,
+			algorithm
+		](int scale)
 		{
 			const QString imageRelativePath =
 				resource.getType() == EResType::IMAGE
 					? scaledResourcePath(resource, scale)
 					: QString();
+			if(generatedSchemeMatches(submodScheme, algorithm))
+			{
+				if(resource.getType() == EResType::IMAGE)
+				{
+					if(!imageRelativePath.isEmpty()
+						&& generatedFileIsComplete(
+							QFileInfo(
+								submodContent.filePath(
+									imageRelativePath + QStringLiteral(".PNG")
+								)
+							),
+							submodGenerationStart
+						))
+					{
+						return true;
+					}
+				}
+				else if(resource.getType() == EResType::ANIMATION)
+				{
+					for(const QString & baseName :
+						generatedAnimationBases(resource))
+					{
+						if(generatedFileIsComplete(
+							   QFileInfo(
+								   submodContent.filePath(
+									   QStringLiteral("SPRITES%1X/%2.JSON")
+										   .arg(scale)
+										   .arg(baseName)
+								   )
+							   ),
+							   submodGenerationStart
+						   ))
+						{
+							return true;
+						}
+					}
+				}
+			}
 			return generatedPackagedResourceInArchive(
 				packageArchiveIndex.get(),
 				resource,
@@ -1429,6 +1669,7 @@ HighResModGenerator::removeGeneratedResources(
 				: QDir(outputModPath)
 		);
 		const QDir contentRoot(modRoot.filePath("content"));
+		const auto looseDirectories = generatedLooseContentDirectories(modRoot);
 		const bool localSchemeMatches = generatedSchemeMatches(
 			readGeneratedScheme(modRoot.absolutePath()),
 			request.algorithm
@@ -1459,6 +1700,16 @@ HighResModGenerator::removeGeneratedResources(
 					&& QFile::remove(path)
 				)
 					prepared.localRemoved = true;
+				for(const GeneratedLooseContentDirectory & loose :
+					looseDirectories)
+				{
+					if(!generatedSchemeMatches(loose.scheme, request.algorithm))
+						continue;
+					const QString loosePath =
+						loose.contentDirectory.filePath(relativePath + ".PNG");
+					if(QFileInfo::exists(loosePath) && QFile::remove(loosePath))
+						prepared.localRemoved = true;
+				}
 			}
 			else if(request.resource.getType() == EResType::ANIMATION)
 			{
@@ -1494,6 +1745,30 @@ HighResModGenerator::removeGeneratedResources(
 					&& QDir(outputDirectory).removeRecursively())
 				{
 					prepared.localRemoved = true;
+				}
+				for(const GeneratedLooseContentDirectory & loose :
+					looseDirectories)
+				{
+					if(!generatedSchemeMatches(loose.scheme, request.algorithm))
+						continue;
+					const QString looseLayout = loose.contentDirectory.filePath(
+						QStringLiteral("SPRITES%1X/%2.JSON")
+							.arg(scale)
+							.arg(baseName)
+					);
+					const QString looseOutputDirectory =
+						loose.contentDirectory.filePath(
+							QStringLiteral("SPRITES%1X/%2")
+								.arg(scale)
+								.arg(baseName)
+						);
+					if(QFileInfo::exists(looseLayout) && QFile::remove(looseLayout))
+						prepared.localRemoved = true;
+					if(QFileInfo(looseOutputDirectory).isDir()
+						&& QDir(looseOutputDirectory).removeRecursively())
+					{
+						prepared.localRemoved = true;
+					}
 				}
 			}
 		}
