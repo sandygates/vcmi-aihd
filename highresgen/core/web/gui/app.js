@@ -137,6 +137,9 @@
       generatedAvailable: false,
       generatedFactor: 2,
       playing: false,
+      desiredPlaying: false,
+      loading: false,
+      playbackToken: 0,
       timer: null,
       zoom: 100,
       splitPercent: 50,
@@ -624,11 +627,17 @@
       history.replaceState(null, "", url);
     }
     if (tab === "mapping") {
+      pausePlaybackTimer();
       if (loadMappingList) {
         void loadMappings({ loadCurrent: true });
       }
-    } else if (state.generation.running) {
-      void refreshGenerationState();
+    } else {
+      if (state.preview.desiredPlaying && !state.preview.loading) {
+        startPlayback();
+      }
+      if (state.generation.running) {
+        void refreshGenerationState();
+      }
     }
   }
 
@@ -3208,12 +3217,59 @@
     elements.previewBusy.hidden = !loading;
   }
 
-  function stopPlayback(resetFrame = false) {
+  function playbackIntervalMs() {
+    return Math.max(20, Number(elements.frameInterval.value || 120));
+  }
+
+  function isPlaybackPending() {
+    return (
+      state.preview.desiredPlaying
+      && state.preview.loading
+      && !state.preview.multiple
+      && state.preview.count > 1
+    );
+  }
+
+  function updatePlayButton() {
+    const active = state.preview.playing || isPlaybackPending();
+    elements.playButton.textContent = active ? "||" : "P";
+    elements.playButton.title = active ? "Pause" : "Play";
+    elements.playButton.setAttribute("aria-label", active ? "Pause" : "Play");
+  }
+
+  function pausePlaybackTimer() {
+    state.preview.playbackToken += 1;
     state.preview.playing = false;
     clearTimeout(state.preview.timer);
     state.preview.timer = null;
-    elements.playButton.textContent = "P";
-    elements.playButton.title = "Play";
+    updatePlayButton();
+  }
+
+  function startPlayback() {
+    if (
+      state.preview.multiple
+      || !state.preview.id
+      || state.preview.count <= 1
+      || state.activeTab !== "resources"
+    ) {
+      updatePlayButton();
+      return false;
+    }
+    state.preview.desiredPlaying = true;
+    state.preview.playing = true;
+    const token = ++state.preview.playbackToken;
+    updatePlayButton();
+    clearTimeout(state.preview.timer);
+    state.preview.timer = setTimeout(
+      () => void playbackStep(token),
+      playbackIntervalMs()
+    );
+    return true;
+  }
+
+  function stopPlayback(resetFrame = false) {
+    state.preview.desiredPlaying = false;
+    pausePlaybackTimer();
     if (resetFrame) {
       state.preview.frame = 0;
       elements.frameNumber.value = "1";
@@ -3240,6 +3296,7 @@
       control.disabled = state.preview.multiple
         || (!multiple && control !== elements.frameInterval);
     }
+    updatePlayButton();
   }
 
   function applyPreviewScale() {
@@ -3690,20 +3747,64 @@
     }
   }
 
-  async function playbackStep() {
-    if (!state.preview.playing) {
+  async function playbackStep(token) {
+    if (!state.preview.playing || token !== state.preview.playbackToken) {
       return;
     }
     const count = Math.max(1, state.preview.count);
+    if (count <= 1) {
+      pausePlaybackTimer();
+      return;
+    }
     const next = (state.preview.frame + 1) % count;
-    await loadPreviewFrame(next, { playback: true });
-    if (!state.preview.playing) {
+    const loaded = await loadPreviewFrame(next, { playback: true });
+    if (!state.preview.playing || token !== state.preview.playbackToken) {
+      return;
+    }
+    if (!loaded || state.preview.count <= 1) {
+      pausePlaybackTimer();
       return;
     }
     state.preview.timer = setTimeout(
-      () => void playbackStep(),
-      Math.max(20, Number(elements.frameInterval.value || 120))
+      () => void playbackStep(token),
+      playbackIntervalMs()
     );
+  }
+
+  async function switchPreviewMode(mode) {
+    state.preview.mode = mode;
+    const request = state.previewRequest;
+    const id = state.preview.id;
+    ++state.previewNavigation;
+    ++state.previewRenderToken;
+    const shouldKeepPlaying =
+      state.preview.playing || state.preview.desiredPlaying;
+    const token = ++state.preview.playbackToken;
+    if (state.preview.playing) {
+      clearTimeout(state.preview.timer);
+      state.preview.timer = null;
+    }
+    setPreviewModeButtons();
+    const loaded = await loadPreviewFrame(state.preview.frame);
+    if (
+      request !== state.previewRequest
+      || state.preview.id !== id
+      || token !== state.preview.playbackToken
+    ) {
+      return;
+    }
+    if (
+      loaded
+      && !state.preview.multiple
+      && state.activeTab === "resources"
+      && shouldKeepPlaying
+      && state.preview.desiredPlaying
+      && state.preview.count > 1
+    ) {
+      startPlayback();
+    } else if (state.preview.playing && (!loaded || state.preview.count <= 1)) {
+      pausePlaybackTimer();
+    }
   }
 
   function cancelMultiPreviewLoading() {
@@ -3799,7 +3900,8 @@
 
   function renderMultiResourcePreview(resources) {
     cancelMultiPreviewLoading();
-    stopPlayback();
+    state.preview.loading = false;
+    pausePlaybackTimer();
     ++state.previewRequest;
     ++state.previewNavigation;
     ++state.previewRenderToken;
@@ -3917,7 +4019,8 @@
 
   function clearPreview() {
     cancelMultiPreviewLoading();
-    stopPlayback();
+    state.preview.loading = false;
+    pausePlaybackTimer();
     ++state.previewRequest;
     ++state.previewNavigation;
     ++state.previewRenderToken;
@@ -3950,13 +4053,16 @@
       return;
     }
     cancelMultiPreviewLoading();
-    stopPlayback();
-    ++state.previewRequest;
+    const request = ++state.previewRequest;
     ++state.previewNavigation;
     ++state.previewRenderToken;
+    const resource = state.resources.get(id);
     state.preview.multiple = false;
     state.preview.id = id;
     state.preview.frame = 0;
+    state.preview.count = Math.max(1, Number(resource?.frameCount || 1));
+    state.preview.loading = true;
+    pausePlaybackTimer();
     state.preview.zoom = Number(elements.previewZoom.value || 100);
     elements.previewZoom.disabled = false;
     setPreviewModeButtons();
@@ -3966,7 +4072,6 @@
     loading.className = "empty-state";
     loading.textContent = "Loading preview...";
     replacePreviewContent(loading);
-    const resource = state.resources.get(id);
     if (resource) {
       elements.previewName.textContent = resource.fileName;
       elements.previewPath.textContent = resource.path;
@@ -3978,7 +4083,7 @@
     setPreviewLoading(true);
     try {
       const detail = await apiGet(`resources/${encodeURIComponent(id)}`);
-      if (state.preview.id !== id) {
+      if (request !== state.previewRequest || state.preview.id !== id) {
         return;
       }
       state.preview.count = Math.max(1, Number(detail.frameCount || 1));
@@ -4022,19 +4127,38 @@
           image: detail.preview,
         });
       }
-      await loadPreviewFrame(0);
+      const loaded = await loadPreviewFrame(0);
+      if (request !== state.previewRequest || state.preview.id !== id) {
+        return;
+      }
+      state.preview.loading = false;
+      if (
+        loaded
+        && !state.preview.multiple
+        && state.activeTab === "resources"
+        && state.preview.desiredPlaying
+        && state.preview.count > 1
+      ) {
+        startPlayback();
+      } else {
+        updatePlaybackControls();
+      }
     } catch (error) {
-      if (state.preview.id === id) {
+      if (request === state.previewRequest && state.preview.id === id) {
+        state.preview.loading = false;
         elements.previewDetail.textContent = error.message;
         elements.previewStage.replaceChildren();
         const failure = document.createElement("div");
         failure.className = "empty-state";
         failure.textContent = error.message;
         elements.previewStage.append(failure, elements.previewBusy);
+        updatePlaybackControls();
       }
     } finally {
-      if (state.preview.id === id) {
+      if (request === state.previewRequest && state.preview.id === id) {
+        state.preview.loading = false;
         setPreviewLoading(false);
+        updatePlayButton();
       }
     }
   }
@@ -4791,12 +4915,7 @@
       if (button.disabled) {
         return;
       }
-      state.preview.mode = button.dataset.previewMode;
-      ++state.previewRequest;
-      ++state.previewNavigation;
-      ++state.previewRenderToken;
-      setPreviewModeButtons();
-      void loadPreviewFrame(state.preview.frame);
+      void switchPreviewMode(button.dataset.previewMode);
     });
   }
 
@@ -4810,21 +4929,11 @@
   });
   elements.stopButton.addEventListener("click", () => stopPlayback(true));
   elements.playButton.addEventListener("click", () => {
-    if (state.preview.playing) {
+    if (state.preview.playing || isPlaybackPending()) {
       stopPlayback();
       return;
     }
-    if (state.preview.count <= 1) {
-      return;
-    }
-    state.preview.playing = true;
-    elements.playButton.textContent = "||";
-    elements.playButton.title = "Pause";
-    clearTimeout(state.preview.timer);
-    state.preview.timer = setTimeout(
-      () => void playbackStep(),
-      Math.max(20, Number(elements.frameInterval.value || 120))
-    );
+    startPlayback();
   });
   elements.frameNumber.addEventListener("change", () => {
     stopPlayback();
@@ -4832,8 +4941,7 @@
   });
   elements.frameInterval.addEventListener("change", () => {
     if (state.preview.playing) {
-      elements.playButton.click();
-      elements.playButton.click();
+      startPlayback();
     }
   });
   elements.previewZoom.addEventListener("input", () => {
