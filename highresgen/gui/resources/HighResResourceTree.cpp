@@ -596,7 +596,7 @@ void HighResModDialog::updateTreeSelectionStates()
 				- state.counts.unavailable
 		);
 		const QString algorithmTooltip = node.skipGeneration
-			? tr("Marked xSRZ and excluded from HD generation.")
+			? tr("Excluded from HD generation (None).")
 			: !node.files.empty()
 				? tr("Upscale algorithm: %1").arg(algorithmDisplayName(node.algorithm))
 				: QString();

@@ -1039,8 +1039,8 @@ QJsonObject HighResModDialog::guiTreeRequest(
 		const QString algorithm = payload.value("algorithm").toString(
 			QStringLiteral("realesrgan")
 		);
-		const bool skip = algorithm == QStringLiteral("none")
-			|| algorithm == QStringLiteral("skip")
+		const bool skip = algorithm.compare(QStringLiteral("none"), Qt::CaseInsensitive) == 0
+			|| algorithm.compare(QStringLiteral("skip"), Qt::CaseInsensitive) == 0
 			|| algorithm == QStringLiteral("-1");
 		std::optional<HighResModGenerator::EAlgorithm> selectedAlgorithm;
 		if(!skip)

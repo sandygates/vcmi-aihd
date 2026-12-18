@@ -314,7 +314,7 @@ void HighResModDialog::refreshGenerationStatus()
 			resourceModel->selectedResourceKeys.remove(key);
 		doneItem->setText(
 			generated ? QString::fromUtf8("\xE2\x9C\x93")
-				: excluded ? QStringLiteral("xSRZ")
+				: excluded ? tr("None")
 				: unavailable ? tr("N/A")
 				: partial ? QStringLiteral("~")
 				: QString()

@@ -2065,7 +2065,7 @@
                             "name": "大厅建筑列表"
                         },
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -9531,7 +9531,7 @@
                             "name": "对象"
                         },
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -11768,7 +11768,7 @@
                             "name": "面板"
                         },
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -12028,7 +12028,7 @@
                 {
                     "dirs": [
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -12181,7 +12181,7 @@
                             "name": "船只"
                         },
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -17697,7 +17697,7 @@
                             "name": "效果"
                         },
                         {
-                            "algorithm": "seedvr2-3b",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -17825,7 +17825,7 @@
                             "name": "地图背景"
                         },
                         {
-                            "algorithm": "seedvr2-3b",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -18571,13 +18571,13 @@
                                     "type": 2
                                 },
                                 {
-                                    "animation": true,
+                                    "animation": false,
                                     "name": "SPRITES/SECSK82",
                                     "reference": "client/render/AssetGenerator.cpp:1426",
                                     "type": 2
                                 },
                                 {
-                                    "animation": true,
+                                    "animation": false,
                                     "name": "SPRITES/SECSKILL",
                                     "reference": "client/widgets/CComponent.cpp:135",
                                     "type": 2
@@ -18794,7 +18794,7 @@
                 {
                     "dirs": [
                         {
-                            "algorithm": "seedvr2-3b",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -21064,7 +21064,7 @@
                             "name": "大厅建筑列表"
                         },
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -24548,7 +24548,7 @@
                             "name": "对象"
                         },
                         {
-                            "algorithm": "seedvr2-3b",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -24937,7 +24937,7 @@
                             "name": "生物巢穴"
                         },
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -27702,7 +27702,7 @@
                             "name": "地图背景"
                         },
                         {
-                            "algorithm": "seedvr2-3b",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -40882,7 +40882,7 @@
                 {
                     "dirs": [
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [

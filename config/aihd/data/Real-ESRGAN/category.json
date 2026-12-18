@@ -1750,7 +1750,7 @@
                             "name": "大厅建筑列表"
                         },
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -8272,7 +8272,7 @@
                             "name": "对象"
                         },
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -10207,7 +10207,7 @@
                             "name": "面板"
                         },
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -10441,7 +10441,7 @@
                 {
                     "dirs": [
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -10570,7 +10570,7 @@
                             "name": "船只"
                         },
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -15639,7 +15639,7 @@
                             "name": "效果"
                         },
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -15767,7 +15767,7 @@
                             "name": "地图背景"
                         },
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -18925,7 +18925,7 @@
                             "name": "大厅建筑列表"
                         },
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -25143,7 +25143,7 @@
                             "name": "地图背景"
                         },
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -38319,7 +38319,7 @@
                 {
                     "dirs": [
                         {
-                            "algorithm": "xSRZ",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [

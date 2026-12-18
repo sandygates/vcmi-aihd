@@ -326,6 +326,7 @@ bool HighResModDialog::loadResourceTree()
 			HighResModGenerator::EAlgorithm::REALESRGAN
 		);
 		skipGeneration = object.value("skipGeneration").toBool(false)
+			|| algorithmKey.compare(QStringLiteral("none"), Qt::CaseInsensitive) == 0
 			|| algorithmKey.compare(QStringLiteral("xsrz"), Qt::CaseInsensitive) == 0
 			|| algorithmKey.compare(QStringLiteral("xbrz"), Qt::CaseInsensitive) == 0;
 		if(!skipGeneration
@@ -927,7 +928,7 @@ bool HighResModDialog::writeResourceTree(QString & error)
 	)
 	{
 		if(skipGeneration)
-			object.insert("algorithm", QStringLiteral("xSRZ"));
+			object.insert("algorithm", QStringLiteral("none"));
 		else if(hasFiles)
 			object.insert("algorithm", algorithmTreeKey(algorithm));
 	};

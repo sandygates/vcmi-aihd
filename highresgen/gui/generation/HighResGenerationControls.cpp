@@ -336,7 +336,7 @@ QJsonArray HighResModDialog::guiResourceTreeGroups(
 			{"selectableCount", counts.selectable},
 			{"excludedCount", counts.excluded},
 			{"unavailableCount", counts.unavailable},
-			{"algorithm", algorithmTreeKey(folder.algorithm)},
+			{"algorithm", folder.skipGeneration ? QStringLiteral("none") : algorithmTreeKey(folder.algorithm)},
 			{"skipGeneration", folder.skipGeneration},
 			{"marked", folder.marked},
 			{"children", children},
@@ -378,7 +378,7 @@ QJsonArray HighResModDialog::guiResourceTreeGroups(
 			{"selectableCount", counts.selectable},
 			{"excludedCount", counts.excluded},
 			{"unavailableCount", counts.unavailable},
-			{"algorithm", algorithmTreeKey(group.algorithm)},
+			{"algorithm", group.skipGeneration ? QStringLiteral("none") : algorithmTreeKey(group.algorithm)},
 			{"skipGeneration", group.skipGeneration},
 			{"virtualGroup", group.virtualGroup},
 			{"marked", group.marked},
@@ -635,7 +635,9 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 				{"reference", resourceModel->resourceReferences.value(key)},
 				{
 					"algorithm",
-					algorithmTreeKey(resourceModel->algorithmForResource(resource))
+					excluded
+						? QStringLiteral("none")
+						: algorithmTreeKey(resourceModel->algorithmForResource(resource))
 				},
 			};
 			const auto cachedInfo = resourceModel->resourceInfoCache.constFind(key);
