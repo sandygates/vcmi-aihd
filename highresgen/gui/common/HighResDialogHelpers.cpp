@@ -28,6 +28,8 @@
 #include <QScrollBar>
 
 #include <algorithm>
+#include <thread>
+#include <vector>
 
 namespace HighResUi
 {
@@ -573,14 +575,59 @@ QImage scaleWithXbrz(const QImage & source, int factor)
 	if(input.isNull() || result.isNull())
 		return {};
 
-	xbrz::scale(
-		static_cast<size_t>(factor),
-		reinterpret_cast<const uint32_t *>(input.constBits()),
-		reinterpret_cast<uint32_t *>(result.bits()),
-		input.width(),
-		input.height(),
-		xbrz::ColorFormat::ARGB
+	const auto * srcBits = reinterpret_cast<const uint32_t *>(input.constBits());
+	auto * dstBits = reinterpret_cast<uint32_t *>(result.bits());
+	const int width = input.width();
+	const int height = input.height();
+	const qint64 pixels = static_cast<qint64>(width) * height;
+	const int availableThreads = std::max(
+		1,
+		static_cast<int>(std::thread::hardware_concurrency())
 	);
+	const int sliceCount =
+		(height >= 64 && pixels >= 65536 && availableThreads > 1)
+			? std::min({availableThreads, 4, height / 16})
+			: 1;
+	if(sliceCount <= 1)
+	{
+		xbrz::scale(
+			static_cast<size_t>(factor),
+			srcBits,
+			dstBits,
+			width,
+			height,
+			xbrz::ColorFormat::ARGB
+		);
+		return result;
+	}
+
+	std::vector<std::thread> workers;
+	workers.reserve(static_cast<size_t>(sliceCount - 1));
+	for(int slice = 0; slice < sliceCount; ++slice)
+	{
+		const int yFirst = (height * slice) / sliceCount;
+		const int yLast = (height * (slice + 1)) / sliceCount;
+		auto runSlice = [factor, srcBits, dstBits, width, height, yFirst, yLast]()
+		{
+			xbrz::scale(
+				static_cast<size_t>(factor),
+				srcBits,
+				dstBits,
+				width,
+				height,
+				xbrz::ColorFormat::ARGB,
+				xbrz::ScalerCfg(),
+				yFirst,
+				yLast
+			);
+		};
+		if(slice + 1 < sliceCount)
+			workers.emplace_back(runSlice);
+		else
+			runSlice();
+	}
+	for(std::thread & worker : workers)
+		worker.join();
 	return result;
 }
 

@@ -15,7 +15,9 @@
 #include "../schemes/HighResSchemeManager.h"
 
 #include "../../core/generation/HighResAlgorithmCatalog.h"
+#include "../../core/web/HighResWebTypes.h"
 
+#include "../../../client/filters/xBRZ/xbrz.h"
 #include "../../../lib/VCMIDirs.h"
 #include "../../../lib/filesystem/CArchiveLoader.h"
 #include "../../../lib/filesystem/Filesystem.h"
@@ -23,23 +25,103 @@
 #include "../../../vcmiqt/convpathqstring.h"
 
 #include <QBuffer>
+#include <QFile>
+#include <QFileInfo>
 #include <QImageReader>
+#include <QImageWriter>
+#include <QMetaObject>
 #include <QPainter>
+#include <QThread>
+
+#include <algorithm>
+#include <atomic>
+#include <thread>
 
 using namespace HighResUi;
 
 namespace
 {
-QString imageDataUrl(const QImage & image)
+QByteArray encodeFastPng(const QImage & image)
 {
 	if(image.isNull())
 		return {};
 	QByteArray data;
 	QBuffer buffer(&data);
 	buffer.open(QIODevice::WriteOnly);
-	image.save(&buffer, "PNG");
+	QImageWriter writer(&buffer, "png");
+	writer.setCompression(1);
+	if(!writer.write(image))
+		return {};
+	return data;
+}
+
+QByteArray readFileBytes(const QString & path)
+{
+	if(path.isEmpty())
+		return {};
+	QFile file(path);
+	if(!file.open(QIODevice::ReadOnly))
+		return {};
+	return file.readAll();
+}
+
+QString pngBytesDataUrl(const QByteArray & pngBytes)
+{
+	if(pngBytes.isEmpty())
+		return {};
 	return QStringLiteral("data:image/png;base64,")
-		+ QString::fromLatin1(data.toBase64());
+		+ QString::fromLatin1(pngBytes.toBase64());
+}
+
+QString imageDataUrl(const QImage & image)
+{
+	return pngBytesDataUrl(encodeFastPng(image));
+}
+
+QSize readImageSizeFromPath(const QString & path)
+{
+	if(path.isEmpty())
+		return {};
+	QImageReader reader(path);
+	reader.setDecideFormatFromContent(true);
+	return reader.size();
+}
+
+QString buildPreviewVersion(
+	int generatedFactor,
+	const QStringList & generatedPaths,
+	qsizetype sourceBytes
+)
+{
+	QString version = QStringLiteral("%1:%2:%3")
+		.arg(generatedFactor)
+		.arg(generatedPaths.size())
+		.arg(sourceBytes);
+	const auto appendPathStamp = [&version](const QString & path)
+	{
+		if(path.isEmpty())
+			return;
+		const QFileInfo info(path);
+		if(!info.exists())
+			return;
+		version += QStringLiteral(":%1:%2")
+			.arg(info.size())
+			.arg(info.lastModified().toMSecsSinceEpoch());
+	};
+	QString firstPath;
+	QString lastPath;
+	for(const QString & path : generatedPaths)
+	{
+		if(path.isEmpty())
+			continue;
+		if(firstPath.isEmpty())
+			firstPath = path;
+		lastPath = path;
+	}
+	appendPathStamp(firstPath);
+	if(lastPath != firstPath)
+		appendPathStamp(lastPath);
+	return version;
 }
 
 QVariantList treePath(const QJsonObject & payload)
@@ -377,13 +459,14 @@ QJsonObject HighResModDialog::guiResourceDetail(
 		generated,
 		&guiPreviewFrameReferences
 	);
+	QSize firstGeneratedSize;
 	for(const QString & path : guiPreviewGeneratedPaths)
 	{
 		if(path.isEmpty())
 			continue;
-		QImageReader reader(path);
-		reader.setDecideFormatFromContent(true);
-		const QSize generatedSize = reader.size();
+		const QSize generatedSize = readImageSizeFromPath(path);
+		if(generatedSize.isValid())
+			firstGeneratedSize = generatedSize;
 		if(
 			generatedSize.width() > 0
 			&& info.dimensions.width() > 0
@@ -399,6 +482,12 @@ QJsonObject HighResModDialog::guiResourceDetail(
 		}
 		break;
 	}
+
+	const QString previewVersion = publishCurrentGuiPreviewSnapshot(
+		*resource,
+		info.dimensions,
+		firstGeneratedSize
+	);
 
 	QString sourceEntry;
 	const QString sourcePath = sourcePathForResource(
@@ -443,11 +532,655 @@ QJsonObject HighResModDialog::guiResourceDetail(
 		{"generated", generated.generated},
 		{"generatedScales", generatedScaleArray},
 		{"generatedFactor", guiPreviewGeneratedFactor},
+		{"generatedWidth", firstGeneratedSize.isValid() ? firstGeneratedSize.width() : 0},
+		{"generatedHeight", firstGeneratedSize.isValid() ? firstGeneratedSize.height() : 0},
+		{"previewVersion", previewVersion},
 		{"selected", resourceModel->selectedResourceKeys.contains(key)},
 		{"excluded", resourceModel->generationExcludedResourceKeys.contains(key)},
 		{"unavailable", resourceModel->unavailableResourceKeys.contains(key)},
 		{"preview", imageDataUrl(firstFrame)},
 	};
+}
+
+struct HighResModDialog::GuiPreviewSnapshot
+{
+	static constexpr qint64 maxCachedBytes = 64ll * 1024 * 1024;
+	static constexpr int maxDecodedFrames = 32;
+
+	QString key;
+	QString resourceId;
+	QString version;
+	bool isAnimation = false;
+	int frameCount = 1;
+	QSize originalSize;
+	QSize generatedSize;
+	int generatedFactor = 1;
+	QByteArray sourceData;
+	std::vector<HighResModGenerator::ResourceFrameReference> frameReferences;
+	QImage firstFrame;
+	QStringList generatedPaths;
+
+	mutable std::mutex cacheMutex;
+	mutable QHash<int, QImage> decodedFrames;
+	mutable QHash<int, QByteArray> originalPngs;
+	mutable QHash<quint64, QByteArray> scaledPngs;
+	mutable qint64 cachedBytes = 0;
+
+	int normalizeFrame(int requestedFrame) const
+	{
+		const int count = std::max(1, frameCount);
+		return ((requestedFrame % count) + count) % count;
+	}
+
+	QString generatedPathForFrame(int requestedFrame) const
+	{
+		if(generatedPaths.isEmpty())
+			return {};
+		const int frameIndex = normalizeFrame(requestedFrame);
+		const int generatedIndex =
+			((frameIndex % generatedPaths.size()) + generatedPaths.size())
+			% generatedPaths.size();
+		return generatedPaths.at(generatedIndex);
+	}
+
+	QImage decodeOriginalFrame(int requestedFrame) const
+	{
+		const int frameIndex = normalizeFrame(requestedFrame);
+		if(frameIndex == 0 && !firstFrame.isNull())
+			return firstFrame;
+		{
+			const std::lock_guard lock(cacheMutex);
+			const auto cached = decodedFrames.constFind(frameIndex);
+			if(cached != decodedFrames.constEnd() && !cached->isNull())
+				return *cached;
+		}
+
+		QImage loadedFrame;
+		if(
+			isAnimation
+			&& frameIndex < static_cast<int>(frameReferences.size())
+			&& !sourceData.isEmpty()
+		)
+		{
+			const auto & reference = frameReferences.at(frameIndex);
+			if(HighResModGenerator::decodeResourceFrame(
+				   sourceData,
+				   reference,
+				   loadedFrame
+			   ))
+			{
+				if(
+					!firstFrame.isNull()
+					&& firstFrame.size() != loadedFrame.size()
+				)
+				{
+					loadedFrame = loadedFrame.scaled(
+						firstFrame.size(),
+						Qt::IgnoreAspectRatio,
+						Qt::SmoothTransformation
+					);
+				}
+			}
+		}
+		if(loadedFrame.isNull())
+			return firstFrame;
+
+		{
+			const std::lock_guard lock(cacheMutex);
+			if(
+				decodedFrames.size() < maxDecodedFrames
+				&& !decodedFrames.contains(frameIndex)
+			)
+			{
+				decodedFrames.insert(frameIndex, loadedFrame);
+			}
+		}
+		return loadedFrame;
+	}
+
+	QByteArray encodedOriginalPng(int requestedFrame) const
+	{
+		const int frameIndex = normalizeFrame(requestedFrame);
+		{
+			const std::lock_guard lock(cacheMutex);
+			const auto cached = originalPngs.constFind(frameIndex);
+			if(cached != originalPngs.constEnd())
+				return *cached;
+		}
+
+		const QImage frame = decodeOriginalFrame(frameIndex);
+		if(frame.isNull())
+			return {};
+		const QByteArray png = encodeFastPng(frame);
+		if(png.isEmpty())
+			return {};
+
+		{
+			const std::lock_guard lock(cacheMutex);
+			if(
+				!originalPngs.contains(frameIndex)
+				&& cachedBytes + png.size() <= maxCachedBytes
+			)
+			{
+				originalPngs.insert(frameIndex, png);
+				cachedBytes += png.size();
+			}
+		}
+		return png;
+	}
+
+	QByteArray encodedScaledPng(int requestedFrame, int requestedFactor) const
+	{
+		const int frameIndex = normalizeFrame(requestedFrame);
+		const int factor = std::clamp(
+			requestedFactor > 0 ? requestedFactor : std::max(2, generatedFactor),
+			2,
+			xbrz::SCALE_FACTOR_MAX
+		);
+		const quint64 cacheKey =
+			(static_cast<quint64>(frameIndex) << 8)
+			| static_cast<quint64>(factor);
+		{
+			const std::lock_guard lock(cacheMutex);
+			const auto cached = scaledPngs.constFind(cacheKey);
+			if(cached != scaledPngs.constEnd())
+				return *cached;
+		}
+
+		const QImage original = decodeOriginalFrame(frameIndex);
+		if(original.isNull())
+			return {};
+		QImage scaled = scaleWithXbrz(original, factor);
+		if(scaled.isNull())
+			return {};
+		if(generatedSize.isValid() && scaled.size() != generatedSize)
+		{
+			scaled = scaled.scaled(
+				generatedSize,
+				Qt::KeepAspectRatio,
+				Qt::SmoothTransformation
+			);
+		}
+		const QByteArray png = encodeFastPng(scaled);
+		if(png.isEmpty())
+			return {};
+
+		{
+			const std::lock_guard lock(cacheMutex);
+			if(
+				!scaledPngs.contains(cacheKey)
+				&& cachedBytes + png.size() <= maxCachedBytes
+			)
+			{
+				scaledPngs.insert(cacheKey, png);
+				cachedBytes += png.size();
+			}
+		}
+		return png;
+	}
+
+	QByteArray readGeneratedPng(int requestedFrame) const
+	{
+		return readFileBytes(generatedPathForFrame(requestedFrame));
+	}
+
+	QJsonObject renderLegacyFramePayload(
+		const QString & mode,
+		int requestedFrame,
+		int & status
+	) const
+	{
+		const int frameIndex = normalizeFrame(requestedFrame);
+		const QImage original = decodeOriginalFrame(frameIndex);
+		if(original.isNull())
+		{
+			status = 422;
+			return {
+				{"ok", false},
+				{"error", QStringLiteral("Preview is unavailable.")},
+			};
+		}
+
+		const bool generatedAvailable = !generatedPaths.isEmpty();
+		const QString aiPath = generatedPathForFrame(frameIndex);
+		const int scaleFactor = std::max(2, generatedFactor);
+
+		if(mode == QStringLiteral("original"))
+		{
+			status = 200;
+			return {
+				{"ok", true},
+				{"id", resourceId},
+				{"mode", mode},
+				{"frame", frameIndex},
+				{"frameCount", frameCount},
+				{"width", original.width()},
+				{"height", original.height()},
+				{"generatedFactor", generatedFactor},
+				{"generatedAvailable", generatedAvailable},
+				{"image", pngBytesDataUrl(encodedOriginalPng(frameIndex))},
+			};
+		}
+
+		if(mode == QStringLiteral("scaled"))
+		{
+			const QByteArray scaledPng = encodedScaledPng(frameIndex, scaleFactor);
+			const QSize scaledSize = generatedSize.isValid()
+				? generatedSize
+				: QSize(
+					original.width() * scaleFactor,
+					original.height() * scaleFactor
+				);
+			status = 200;
+			return {
+				{"ok", true},
+				{"id", resourceId},
+				{"mode", mode},
+				{"frame", frameIndex},
+				{"frameCount", frameCount},
+				{"width", scaledSize.width()},
+				{"height", scaledSize.height()},
+				{"generatedFactor", generatedFactor},
+				{"generatedAvailable", generatedAvailable},
+				{"image", pngBytesDataUrl(scaledPng)},
+			};
+		}
+
+		if(mode == QStringLiteral("ai") && !aiPath.isEmpty())
+		{
+			const QByteArray aiBytes = readFileBytes(aiPath);
+			if(!aiBytes.isEmpty())
+			{
+				const QSize aiSize = readImageSizeFromPath(aiPath);
+				status = 200;
+				return {
+					{"ok", true},
+					{"id", resourceId},
+					{"mode", mode},
+					{"frame", frameIndex},
+					{"frameCount", frameCount},
+					{"width", aiSize.isValid() ? aiSize.width() : original.width()},
+					{"height", aiSize.isValid() ? aiSize.height() : original.height()},
+					{"generatedFactor", generatedFactor},
+					{"generatedAvailable", generatedAvailable},
+					{"image", pngBytesDataUrl(aiBytes)},
+				};
+			}
+		}
+
+		if(mode == QStringLiteral("split") && !aiPath.isEmpty())
+		{
+			const QByteArray aiBytes = readFileBytes(aiPath);
+			if(!aiBytes.isEmpty())
+			{
+				const QSize aiSize = readImageSizeFromPath(aiPath);
+				QImage scaled = scaleWithXbrz(original, scaleFactor);
+				if(aiSize.isValid() && !scaled.isNull() && scaled.size() != aiSize)
+				{
+					scaled = scaled.scaled(
+						aiSize,
+						Qt::IgnoreAspectRatio,
+						Qt::FastTransformation
+					);
+				}
+				const QString rightUrl = pngBytesDataUrl(aiBytes);
+				status = 200;
+				return {
+					{"ok", true},
+					{"id", resourceId},
+					{"mode", mode},
+					{"frame", frameIndex},
+					{"frameCount", frameCount},
+					{"width", aiSize.isValid() ? aiSize.width() : scaled.width()},
+					{"height", aiSize.isValid() ? aiSize.height() : scaled.height()},
+					{"generatedFactor", generatedFactor},
+					{"generatedAvailable", generatedAvailable},
+					{"image", rightUrl},
+					{"left", imageDataUrl(scaled)},
+					{"right", rightUrl},
+				};
+			}
+		}
+
+		if(mode == QStringLiteral("side-by-side") && !aiPath.isEmpty())
+		{
+			const QImage ai(aiPath);
+			if(!ai.isNull())
+			{
+				QImage scaled = scaleWithXbrz(original, scaleFactor);
+				const QImage left =
+					(!scaled.isNull() && scaled.size() == ai.size())
+						? scaled
+						: scaled.scaled(
+							ai.size(),
+							Qt::KeepAspectRatio,
+							Qt::SmoothTransformation
+						);
+				QImage composite(
+					ai.width() * 2 + 2,
+					ai.height(),
+					QImage::Format_ARGB32_Premultiplied
+				);
+				composite.fill(Qt::transparent);
+				QPainter painter(&composite);
+				painter.drawImage(
+					0,
+					(ai.height() - left.height()) / 2,
+					left
+				);
+				painter.fillRect(
+					ai.width(),
+					0,
+					2,
+					ai.height(),
+					QColor(110, 120, 130)
+				);
+				painter.drawImage(ai.width() + 2, 0, ai);
+				painter.end();
+				status = 200;
+				return {
+					{"ok", true},
+					{"id", resourceId},
+					{"mode", mode},
+					{"frame", frameIndex},
+					{"frameCount", frameCount},
+					{"width", composite.width()},
+					{"height", composite.height()},
+					{"generatedFactor", generatedFactor},
+					{"generatedAvailable", generatedAvailable},
+					{"image", imageDataUrl(composite)},
+				};
+			}
+		}
+
+		status = 200;
+		return {
+			{"ok", true},
+			{"id", resourceId},
+			{"mode", mode},
+			{"frame", frameIndex},
+			{"frameCount", frameCount},
+			{"width", original.width()},
+			{"height", original.height()},
+			{"generatedFactor", generatedFactor},
+			{"generatedAvailable", generatedAvailable},
+			{"image", pngBytesDataUrl(encodedOriginalPng(frameIndex))},
+		};
+	}
+};
+
+std::shared_ptr<HighResModDialog::GuiPreviewSnapshot>
+HighResModDialog::lookupGuiPreviewSnapshot(const QString & cacheKey) const
+{
+	const std::lock_guard lock(guiPreviewSnapshotMutex);
+	for(const auto & entry : guiPreviewSnapshots)
+	{
+		if(entry && entry->key == cacheKey)
+			return entry;
+	}
+	return {};
+}
+
+QString HighResModDialog::publishCurrentGuiPreviewSnapshot(
+	const ResourcePath & resource,
+	const QSize & originalSize,
+	const QSize & generatedSize
+)
+{
+	const QString id = resourceWebId(resource);
+	const QString cacheKey = webSourceContextKey(
+		selectedSourceModId(),
+		selectedConfigName()
+	) + QLatin1Char('|') + id;
+	const QString version = buildPreviewVersion(
+		guiPreviewGeneratedFactor,
+		guiPreviewGeneratedPaths,
+		guiPreviewSourceData.size()
+	);
+
+	QImage firstFrame;
+	for(const QImage & frame : guiPreviewFrames)
+	{
+		if(!frame.isNull())
+		{
+			firstFrame = frame;
+			break;
+		}
+	}
+
+	const std::lock_guard lock(guiPreviewSnapshotMutex);
+	for(auto it = guiPreviewSnapshots.begin(); it != guiPreviewSnapshots.end(); ++it)
+	{
+		if(
+			*it
+			&& (*it)->key == cacheKey
+			&& (*it)->version == version
+			&& (*it)->generatedPaths == guiPreviewGeneratedPaths
+			&& (*it)->frameCount == std::max<int>(1, static_cast<int>(guiPreviewFrames.size()))
+		)
+		{
+			auto existing = *it;
+			guiPreviewSnapshots.erase(it);
+			guiPreviewSnapshots.push_back(std::move(existing));
+			return version;
+		}
+	}
+
+	auto snapshot = std::make_shared<GuiPreviewSnapshot>();
+	snapshot->key = cacheKey;
+	snapshot->resourceId = id;
+	snapshot->version = version;
+	snapshot->isAnimation = resource.getType() == EResType::ANIMATION;
+	snapshot->frameCount = std::max<int>(
+		1,
+		static_cast<int>(guiPreviewFrames.size())
+	);
+	snapshot->originalSize = originalSize;
+	snapshot->generatedSize = generatedSize;
+	snapshot->generatedFactor = guiPreviewGeneratedFactor;
+	snapshot->sourceData = guiPreviewSourceData;
+	snapshot->frameReferences = guiPreviewFrameReferences;
+	snapshot->firstFrame = firstFrame;
+	snapshot->generatedPaths = guiPreviewGeneratedPaths;
+
+	guiPreviewSnapshots.erase(
+		std::remove_if(
+			guiPreviewSnapshots.begin(),
+			guiPreviewSnapshots.end(),
+			[&cacheKey](const std::shared_ptr<GuiPreviewSnapshot> & entry)
+			{
+				return !entry || entry->key == cacheKey;
+			}
+		),
+		guiPreviewSnapshots.end()
+	);
+	guiPreviewSnapshots.push_back(std::move(snapshot));
+	while(guiPreviewSnapshots.size() > 8)
+		guiPreviewSnapshots.erase(guiPreviewSnapshots.begin());
+	return version;
+}
+
+void HighResModDialog::invalidateGuiPreviewSnapshots()
+{
+	const std::lock_guard lock(guiPreviewSnapshotMutex);
+	guiPreviewSnapshots.clear();
+}
+
+std::shared_ptr<HighResModDialog::GuiPreviewSnapshot>
+HighResModDialog::ensureGuiPreviewSnapshot(
+	const QString & mod,
+	const QString & config,
+	const QString & id,
+	int & status,
+	QString & error
+)
+{
+	const QString trimmedConfig = config.trimmed();
+	if(!trimmedConfig.isEmpty())
+	{
+		const QString fastKey =
+			webSourceContextKey(mod, trimmedConfig) + QLatin1Char('|') + id;
+		if(auto cached = lookupGuiPreviewSnapshot(fastKey))
+		{
+			status = 200;
+			return cached;
+		}
+	}
+
+	std::shared_ptr<GuiPreviewSnapshot> snapshot;
+	int detailStatus = 200;
+	QString detailError;
+	const auto loadOnMainThread = [&]()
+	{
+		const QJsonObject detail = guiRequest(
+			QStringLiteral("detail"),
+			{
+				{"mod", mod},
+				{"config", config},
+				{"id", id},
+			},
+			detailStatus
+		);
+		if(detailStatus != 200)
+		{
+			detailError = detail.value("error").toString();
+			return;
+		}
+		const QString resolvedKey = webSourceContextKey(
+			mod.isEmpty() ? selectedSourceModId() : mod,
+			trimmedConfig.isEmpty() ? selectedConfigName() : trimmedConfig
+		) + QLatin1Char('|') + id;
+		snapshot = lookupGuiPreviewSnapshot(resolvedKey);
+		if(!snapshot)
+		{
+			detailStatus = 422;
+			detailError = tr("Preview is unavailable.");
+		}
+	};
+
+	if(QThread::currentThread() == thread())
+	{
+		loadOnMainThread();
+	}
+	else if(!QMetaObject::invokeMethod(
+				this,
+				loadOnMainThread,
+				Qt::BlockingQueuedConnection
+			))
+	{
+		status = 503;
+		error = QStringLiteral("Server is stopping.");
+		return {};
+	}
+
+	status = detailStatus;
+	error = detailError;
+	return snapshot;
+}
+
+void HighResModDialog::guiBinaryRequest(
+	const QString & action,
+	const QJsonObject & payload,
+	HighResWebResponse & response
+)
+{
+	if(action != QStringLiteral("preview-image"))
+	{
+		setHighResWebJson(
+			response,
+			404,
+			{{"ok", false}, {"error", QStringLiteral("Unknown binary route.")}}
+		);
+		return;
+	}
+
+	const QString variant = payload.value("variant").toString();
+	if(
+		variant != QStringLiteral("original")
+		&& variant != QStringLiteral("scaled")
+		&& variant != QStringLiteral("ai")
+	)
+	{
+		setHighResWebJson(
+			response,
+			400,
+			{{"ok", false}, {"error", QStringLiteral("Invalid preview image variant.")}}
+		);
+		return;
+	}
+
+	int status = 200;
+	QString error;
+	const auto snapshot = ensureGuiPreviewSnapshot(
+		payload.value("mod").toString(),
+		payload.value("config").toString(),
+		payload.value("id").toString(),
+		status,
+		error
+	);
+	if(!snapshot)
+	{
+		setHighResWebJson(
+			response,
+			status == 200 ? 404 : status,
+			{
+				{"ok", false},
+				{
+					"error",
+					error.isEmpty()
+						? QStringLiteral("Preview is unavailable.")
+						: error
+				},
+			}
+		);
+		return;
+	}
+
+	const int frame = payload.value("frame").toInt(0);
+	QByteArray pngBytes;
+	if(variant == QStringLiteral("ai"))
+	{
+		pngBytes = snapshot->readGeneratedPng(frame);
+		if(pngBytes.isEmpty())
+		{
+			setHighResWebJson(
+				response,
+				404,
+				{{"ok", false}, {"error", QStringLiteral("Generated preview image is unavailable.")}}
+			);
+			return;
+		}
+	}
+	else if(variant == QStringLiteral("original"))
+	{
+		pngBytes = snapshot->encodedOriginalPng(frame);
+		if(pngBytes.isEmpty())
+		{
+			setHighResWebJson(
+				response,
+				422,
+				{{"ok", false}, {"error", QStringLiteral("Original preview image is unavailable.")}}
+			);
+			return;
+		}
+	}
+	else
+	{
+		const int requestedScale = payload.value("scale").toInt(0);
+		pngBytes = snapshot->encodedScaledPng(frame, requestedScale);
+		if(pngBytes.isEmpty())
+		{
+			setHighResWebJson(
+				response,
+				422,
+				{{"ok", false}, {"error", QStringLiteral("Scaled preview image is unavailable.")}}
+			);
+			return;
+		}
+	}
+
+	setHighResWebBytes(response, 200, pngBytes, "image/png");
+	response.headers.insert("Cache-Control", "private, max-age=3600");
 }
 
 QJsonObject HighResModDialog::guiPreviewRequest(
@@ -464,11 +1197,12 @@ QJsonObject HighResModDialog::guiPreviewRequest(
 			{"error", tr("Resource was not found.")},
 		};
 	}
-	if(guiPreviewResourceId != resourceWebId(*resource))
+	const QString id = resourceWebId(*resource);
+	if(guiPreviewResourceId != id)
 	{
 		int detailStatus = 200;
 		const QJsonObject detail = guiResourceDetail(
-			{{"id", resourceWebId(*resource)}},
+			{{"id", id}},
 			detailStatus
 		);
 		if(detailStatus != 200)
@@ -495,6 +1229,19 @@ QJsonObject HighResModDialog::guiPreviewRequest(
 	)
 	{
 		mode = QStringLiteral("original");
+	}
+
+	const QString cacheKey = webSourceContextKey(
+		selectedSourceModId(),
+		selectedConfigName()
+	) + QLatin1Char('|') + id;
+	if(const auto snapshot = lookupGuiPreviewSnapshot(cacheKey))
+	{
+		return snapshot->renderLegacyFramePayload(
+			mode,
+			payload.value("frame").toInt(0),
+			status
+		);
 	}
 
 	return guiPreviewFramePayload(
@@ -534,17 +1281,21 @@ QJsonObject HighResModDialog::guiPreviewSequenceRequest(
 		mode = QStringLiteral("original");
 	}
 
+	const QString id = resourceWebId(*resource);
 	int firstStatus = 200;
 	const QJsonObject first = guiPreviewRequest(
 		{
-			{"id", resourceWebId(*resource)},
+			{"id", id},
 			{"mode", mode},
 			{"frame", 0},
 		},
 		firstStatus
 	);
 	if(firstStatus != 200)
+	{
+		status = firstStatus;
 		return first;
+	}
 
 	const int frameCount = std::max(1, first.value("frameCount").toInt(1));
 	QJsonArray frames;
@@ -562,27 +1313,88 @@ QJsonObject HighResModDialog::guiPreviewSequenceRequest(
 		frames.append(frame);
 	};
 	appendFrame(first);
-	for(int frameIndex = 1; frameIndex < frameCount; ++frameIndex)
+
+	const QString cacheKey = webSourceContextKey(
+		selectedSourceModId(),
+		selectedConfigName()
+	) + QLatin1Char('|') + id;
+	const auto snapshot = lookupGuiPreviewSnapshot(cacheKey);
+	if(snapshot && frameCount > 1)
 	{
-		int frameStatus = 200;
-		const QJsonObject rendered = guiPreviewFramePayload(
-			*resource,
-			mode,
-			frameIndex,
-			frameStatus
+		std::vector<QJsonObject> renderedFrames(
+			static_cast<size_t>(frameCount - 1)
 		);
-		if(frameStatus != 200)
+		std::vector<int> frameStatuses(
+			static_cast<size_t>(frameCount - 1),
+			200
+		);
+		std::atomic<int> nextFrame{1};
+		const int workerCount = std::min({
+			frameCount - 1,
+			6,
+			std::max(1, static_cast<int>(std::thread::hardware_concurrency())),
+		});
+		std::vector<std::thread> workers;
+		workers.reserve(static_cast<size_t>(std::max(0, workerCount - 1)));
+		auto processFrames = [&]()
 		{
-			status = frameStatus;
-			return rendered;
+			while(true)
+			{
+				const int frameIndex = nextFrame.fetch_add(1);
+				if(frameIndex >= frameCount)
+					break;
+				int frameStatus = 200;
+				renderedFrames[static_cast<size_t>(frameIndex - 1)] =
+					snapshot->renderLegacyFramePayload(
+						mode,
+						frameIndex,
+						frameStatus
+					);
+				frameStatuses[static_cast<size_t>(frameIndex - 1)] = frameStatus;
+			}
+		};
+		for(int worker = 0; worker + 1 < workerCount; ++worker)
+			workers.emplace_back(processFrames);
+		processFrames();
+		for(std::thread & worker : workers)
+			worker.join();
+
+		for(int frameIndex = 1; frameIndex < frameCount; ++frameIndex)
+		{
+			const int frameStatus =
+				frameStatuses[static_cast<size_t>(frameIndex - 1)];
+			if(frameStatus != 200)
+			{
+				status = frameStatus;
+				return renderedFrames[static_cast<size_t>(frameIndex - 1)];
+			}
+			appendFrame(renderedFrames[static_cast<size_t>(frameIndex - 1)]);
 		}
-		appendFrame(rendered);
+	}
+	else
+	{
+		for(int frameIndex = 1; frameIndex < frameCount; ++frameIndex)
+		{
+			int frameStatus = 200;
+			const QJsonObject rendered = guiPreviewFramePayload(
+				*resource,
+				mode,
+				frameIndex,
+				frameStatus
+			);
+			if(frameStatus != 200)
+			{
+				status = frameStatus;
+				return rendered;
+			}
+			appendFrame(rendered);
+		}
 	}
 
 	status = 200;
 	return {
 		{"ok", true},
-		{"id", resourceWebId(*resource)},
+		{"id", id},
 		{"mode", mode},
 		{"frameCount", frameCount},
 		{"width", first.value("width")},
@@ -1453,6 +2265,7 @@ QJsonObject HighResModDialog::guiResourceActionRequest(
 			};
 		}
 		const int count = static_cast<int>(resources.size());
+		invalidateGuiPreviewSnapshots();
 		deleteResources(resources, false);
 		if(!deletionRunning)
 		{

@@ -1623,6 +1623,30 @@ body.mapping-panel-resizing {
   pointer-events: none;
 }
 
+.side-by-side-view {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  overflow: hidden;
+}
+
+.side-by-side-view canvas {
+  display: block;
+  flex: none;
+  max-width: none;
+  max-height: none;
+  user-select: none;
+  pointer-events: none;
+}
+
+.side-by-side-divider {
+  flex: none;
+  width: 2px;
+  align-self: stretch;
+  background: rgb(110, 120, 130);
+  pointer-events: none;
+}
+
 .split-overlay {
   z-index: 1;
 }

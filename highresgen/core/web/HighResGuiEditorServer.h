@@ -27,6 +27,11 @@ public:
 		const QJsonObject &,
 		int &
 	)>;
+	using BinaryRequestHandler = std::function<void(
+		const QString &,
+		const QJsonObject &,
+		HighResWebResponse &
+	)>;
 
 	explicit HighResGuiEditorServer(QObject * parent = nullptr);
 
@@ -44,9 +49,11 @@ public:
 		HighResWebResponse & response
 	) override;
 	void setRequestHandler(RequestHandler handler);
+	void setBinaryRequestHandler(BinaryRequestHandler handler);
 
 private:
 	QByteArray resourceData(const QString & path) const;
 
 	RequestHandler handler;
+	BinaryRequestHandler binaryHandler;
 };

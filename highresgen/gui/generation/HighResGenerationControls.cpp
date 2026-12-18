@@ -123,6 +123,16 @@ bool HighResModDialog::ensureWebServer(QString & error)
 					return guiRequest(action, payload, status);
 				}
 			);
+			guiEditorServer->setBinaryRequestHandler(
+				[this](
+					const QString & action,
+					const QJsonObject & payload,
+					HighResWebResponse & response
+				)
+				{
+					guiBinaryRequest(action, payload, response);
+				}
+			);
 		}
 		if(contourEditorModule == nullptr)
 		{

@@ -23,6 +23,8 @@
 #include <QJsonObject>
 
 #include <atomic>
+#include <memory>
+#include <mutex>
 #include <optional>
 
 class QCheckBox;
@@ -55,6 +57,7 @@ class DefPairingEditorServer;
 class HighResContourEditorModule;
 class HighResGuiEditorServer;
 class HighResWebServer;
+struct HighResWebResponse;
 class PreviewLabel;
 class PreviewPanel;
 class PreviewPlaybackControls;
@@ -298,6 +301,29 @@ private:
 	QJsonArray guiSelectedResourceIds() const;
 	QJsonObject guiResourceMetadata(const QJsonObject & payload, int & status);
 	QJsonObject guiResourceDetail(const QJsonObject & payload, int & status);
+	struct GuiPreviewSnapshot;
+
+	void guiBinaryRequest(
+		const QString & action,
+		const QJsonObject & payload,
+		HighResWebResponse & response
+	);
+	std::shared_ptr<GuiPreviewSnapshot> lookupGuiPreviewSnapshot(
+		const QString & cacheKey
+	) const;
+	std::shared_ptr<GuiPreviewSnapshot> ensureGuiPreviewSnapshot(
+		const QString & mod,
+		const QString & config,
+		const QString & id,
+		int & status,
+		QString & error
+	);
+	QString publishCurrentGuiPreviewSnapshot(
+		const ResourcePath & resource,
+		const QSize & originalSize,
+		const QSize & generatedSize
+	);
+	void invalidateGuiPreviewSnapshots();
 	QJsonObject guiPreviewRequest(const QJsonObject & payload, int & status);
 	QJsonObject guiPreviewSequenceRequest(
 		const QJsonObject & payload,
@@ -419,4 +445,6 @@ private:
 	QByteArray guiPreviewSourceData;
 	QStringList guiPreviewGeneratedPaths;
 	int guiPreviewGeneratedFactor = 1;
+	mutable std::mutex guiPreviewSnapshotMutex;
+	std::vector<std::shared_ptr<GuiPreviewSnapshot>> guiPreviewSnapshots;
 };

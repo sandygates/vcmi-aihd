@@ -116,10 +116,9 @@
     previewRequest: 0,
     previewNavigation: 0,
     previewRenderToken: 0,
-    previewInflight: new Map(),
-    previewCache: new Map(),
-    previewSequences: new Map(),
-    previewSequenceInflight: new Map(),
+    previewPrefetchToken: 0,
+    previewImageInflight: new Map(),
+    previewImageCache: new Map(),
     multiPreviewRevision: 0,
     thumbnailCache: new Map(),
     thumbnailQueue: [],
@@ -136,6 +135,7 @@
       multiple: false,
       generatedAvailable: false,
       generatedFactor: 2,
+      previewVersion: "",
       playing: false,
       desiredPlaying: false,
       loading: false,
@@ -145,6 +145,8 @@
       splitPercent: 50,
       width: 0,
       height: 0,
+      panelWidth: 0,
+      panelHeight: 0,
     },
     resourceMenuId: "",
     reloading: false,
@@ -3264,6 +3266,12 @@
       () => void playbackStep(token),
       playbackIntervalMs()
     );
+    scheduleAnimationPrefetch(
+      state.preview.id,
+      state.preview.mode,
+      state.preview.frame,
+      state.preview.count
+    );
     return true;
   }
 
@@ -3303,6 +3311,29 @@
     const scale = state.preview.zoom / 100;
     const scaledWidth = Math.max(1, Math.round(state.preview.width * scale));
     const scaledHeight = Math.max(1, Math.round(state.preview.height * scale));
+    const sideBySideView = directSideBySideView();
+    if (sideBySideView) {
+      const panelWidth = Math.max(
+        1,
+        Math.round((state.preview.panelWidth || state.preview.width) * scale)
+      );
+      const panelHeight = Math.max(
+        1,
+        Math.round((state.preview.panelHeight || state.preview.height) * scale)
+      );
+      sideBySideView.style.height = `${panelHeight}px`;
+      for (const surface of sideBySideView.querySelectorAll("canvas")) {
+        surface.style.width = `${panelWidth}px`;
+        surface.style.height = `${panelHeight}px`;
+        surface.style.imageRendering =
+          state.preview.zoom >= 200 ? "pixelated" : "auto";
+      }
+      const divider = sideBySideView.querySelector(".side-by-side-divider");
+      if (divider) {
+        divider.style.height = `${panelHeight}px`;
+      }
+      return;
+    }
     const splitView = elements.previewStage.querySelector(".split-view");
     if (splitView) {
       splitView.style.width = `${scaledWidth}px`;
@@ -3372,6 +3403,12 @@
     ) || null;
   }
 
+  function directSideBySideView() {
+    return [...elements.previewStage.children].find(
+      (child) => child.classList.contains("side-by-side-view")
+    ) || null;
+  }
+
   function replacePreviewContent(node) {
     if (elements.previewBusy.parentElement !== elements.previewStage) {
       elements.previewStage.append(elements.previewBusy);
@@ -3391,6 +3428,11 @@
     const oldSplit = directSplitView();
     if (oldSplit) {
       oldSplit.replaceWith(node);
+      return;
+    }
+    const oldSideBySide = directSideBySideView();
+    if (oldSideBySide) {
+      oldSideBySide.replaceWith(node);
       return;
     }
     elements.previewStage.insertBefore(node, elements.previewBusy);
@@ -3512,31 +3554,51 @@
     return view;
   }
 
-  async function preparePreviewFrame(payload) {
-    if (payload.left && payload.right) {
-      const [left, right] = await Promise.all([
-        decodePreviewImage(payload.left, "Original preview"),
-        decodePreviewImage(payload.right, "AI preview"),
-      ]);
-      return {
-        left,
-        right,
-        width: Number(payload.width || left.naturalWidth || 1),
-        height: Number(payload.height || left.naturalHeight || 1),
-      };
+  function ensureSideBySideView() {
+    let view = directSideBySideView();
+    if (view) {
+      return view;
     }
-    if (!payload.image) {
-      throw new Error("Preview is unavailable.");
+    view = document.createElement("div");
+    view.className = "side-by-side-view";
+    const left = document.createElement("canvas");
+    left.className = "side-by-side-left";
+    const divider = document.createElement("span");
+    divider.className = "side-by-side-divider";
+    divider.setAttribute("aria-hidden", "true");
+    const right = document.createElement("canvas");
+    right.className = "side-by-side-right";
+    view.append(left, divider, right);
+    replacePreviewContent(view);
+    return view;
+  }
+
+  function drawCanvasContainedFrame(canvas, image, width, height) {
+    if (canvas.width !== width) {
+      canvas.width = width;
     }
-    const image = await decodePreviewImage(
-      payload.image,
-      "Resource preview"
-    );
-    return {
-      image,
-      width: Number(payload.width || image.naturalWidth || 1),
-      height: Number(payload.height || image.naturalHeight || 1),
-    };
+    if (canvas.height !== height) {
+      canvas.height = height;
+    }
+    const context = canvas.getContext("2d");
+    if (!context) {
+      return;
+    }
+    context.clearRect(0, 0, width, height);
+    const srcWidth = Math.max(1, Number(image.naturalWidth || width));
+    const srcHeight = Math.max(1, Number(image.naturalHeight || height));
+    if (srcWidth === width && srcHeight === height) {
+      context.imageSmoothingEnabled = false;
+      context.drawImage(image, 0, 0, width, height);
+      return;
+    }
+    const scale = Math.min(width / srcWidth, height / srcHeight);
+    const drawWidth = Math.max(1, Math.round(srcWidth * scale));
+    const drawHeight = Math.max(1, Math.round(srcHeight * scale));
+    const drawX = Math.floor((width - drawWidth) / 2);
+    const drawY = Math.floor((height - drawHeight) / 2);
+    context.imageSmoothingEnabled = true;
+    context.drawImage(image, drawX, drawY, drawWidth, drawHeight);
   }
 
   function applyPreparedPreview(frame, renderToken) {
@@ -3548,7 +3610,22 @@
     state.preview.width = width;
     state.preview.height = height;
     elements.previewStage.classList.remove("multi-selection");
-    if (frame.left && frame.right) {
+    if (frame.kind === "side-by-side" && frame.left && frame.right) {
+      const panelWidth = Math.max(1, Math.round(Number(frame.panelWidth || 1)));
+      const panelHeight = Math.max(1, Math.round(Number(frame.panelHeight || 1)));
+      state.preview.panelWidth = panelWidth;
+      state.preview.panelHeight = panelHeight;
+      const view = ensureSideBySideView();
+      const canvases = view.querySelectorAll("canvas");
+      drawCanvasContainedFrame(canvases[0], frame.left, panelWidth, panelHeight);
+      drawCanvasFrame(canvases[1], frame.right, panelWidth, panelHeight);
+      elements.splitControl.hidden = true;
+      applyPreviewScale();
+      return;
+    }
+    state.preview.panelWidth = 0;
+    state.preview.panelHeight = 0;
+    if (frame.kind === "split" && frame.left && frame.right) {
       const view = ensureSplitView();
       const canvases = view.querySelectorAll("canvas");
       drawCanvasFrame(canvases[0], frame.left, width, height);
@@ -3569,82 +3646,194 @@
     applyPreviewScale();
   }
 
-  function cachePreviewPayload(key, payload) {
-    state.previewCache.set(key, payload);
-    while (state.previewCache.size > 320) {
-      state.previewCache.delete(state.previewCache.keys().next().value);
+  function previewImageCacheKey(id, variant, frame, scale = 0, version = "") {
+    const effectiveScale = variant === "scaled" ? Math.max(2, scale || 2) : 0;
+    return [
+      state.mod || "data",
+      state.config || "Real-ESRGAN",
+      id,
+      version || "",
+      variant,
+      effectiveScale,
+      frame,
+    ].join("|");
+  }
+
+  function previewImageUrl(id, variant, frame, scale = 0, version = "") {
+    const params = new URLSearchParams();
+    if (variant === "scaled" && scale > 0) {
+      params.set("scale", String(scale));
+    }
+    if (version) {
+      params.set("v", version);
+    }
+    const suffix = params.toString();
+    return mainApiPath(
+      `resource-preview-images/${encodeURIComponent(variant)}/${frame}`
+      + `/${encodeURIComponent(id)}${suffix ? `?${suffix}` : ""}`
+    );
+  }
+
+  function cachePreviewImage(key, image) {
+    if (state.previewImageCache.has(key)) {
+      state.previewImageCache.delete(key);
+    }
+    state.previewImageCache.set(key, image);
+    while (state.previewImageCache.size > 360) {
+      state.previewImageCache.delete(state.previewImageCache.keys().next().value);
     }
   }
 
-  function fetchPreviewPayload(id, mode, frame) {
-    const key = `${id}|${mode}|${frame}`;
-    if (state.previewCache.has(key)) {
-      return Promise.resolve(state.previewCache.get(key));
+  function fetchPreviewVariantImage(id, variant, frame, { scale = 0, version = "" } = {}) {
+    const key = previewImageCacheKey(id, variant, frame, scale, version);
+    if (state.previewImageCache.has(key)) {
+      const cached = state.previewImageCache.get(key);
+      state.previewImageCache.delete(key);
+      state.previewImageCache.set(key, cached);
+      return Promise.resolve(cached);
     }
-    if (state.previewInflight.has(key)) {
-      return state.previewInflight.get(key);
+    if (state.previewImageInflight.has(key)) {
+      return state.previewImageInflight.get(key);
     }
-    const promise = apiGet(
-      `resource-previews/${encodeURIComponent(mode)}/${frame}`
-      + `/${encodeURIComponent(id)}`
-    )
-      .then((payload) => {
-        cachePreviewPayload(key, payload);
-        return payload;
+    const alt = variant === "ai"
+      ? "AI preview"
+      : variant === "scaled"
+        ? "Scaled preview"
+        : "Original preview";
+    const url = previewImageUrl(id, variant, frame, scale, version);
+    const promise = decodePreviewImage(url, alt)
+      .then((image) => {
+        cachePreviewImage(key, image);
+        return image;
       })
       .finally(() => {
-        state.previewInflight.delete(key);
+        state.previewImageInflight.delete(key);
       });
-    state.previewInflight.set(key, promise);
+    state.previewImageInflight.set(key, promise);
     return promise;
   }
 
-  function cachePreviewSequence(key, sequence) {
-    state.previewSequences.set(key, sequence);
-    while (state.previewSequences.size > 8) {
-      state.previewSequences.delete(
-        state.previewSequences.keys().next().value
-      );
-    }
-  }
+  async function fetchPreparedPreviewFrame(id, mode, frame) {
+    const scale = Math.max(2, Number(state.preview.generatedFactor || 2));
+    const version = state.preview.previewVersion || "";
+    const hasGenerated = Boolean(state.preview.generatedAvailable);
+    const effectiveMode =
+      !hasGenerated && ["ai", "split", "side-by-side"].includes(mode)
+        ? "original"
+        : mode;
 
-  function fetchPreviewSequence(id, mode) {
-    const key = `${id}|${mode}`;
-    if (state.previewSequences.has(key)) {
-      return Promise.resolve(state.previewSequences.get(key));
-    }
-    if (state.previewSequenceInflight.has(key)) {
-      return state.previewSequenceInflight.get(key);
-    }
-    const promise = apiGet(
-      `animation-previews/${encodeURIComponent(mode)}/${encodeURIComponent(id)}`
-    )
-      .then(async (payload) => {
-        const rawFrames = Array.isArray(payload.frames) ? payload.frames : [];
-        if (!rawFrames.length) {
-          throw new Error("Animation preview is unavailable.");
-        }
-        const frames = await Promise.all(
-          rawFrames.map((frame) => preparePreviewFrame(frame))
-        );
-        const sequence = {
-          id: payload.id || id,
-          mode: payload.mode || mode,
-          frameCount: Math.max(1, Number(payload.frameCount || frames.length)),
-          width: Number(payload.width || frames[0].width || 1),
-          height: Number(payload.height || frames[0].height || 1),
-          generatedAvailable: Boolean(payload.generatedAvailable),
-          generatedFactor: Number(payload.generatedFactor || 2),
-          frames,
+    if (effectiveMode === "split" || effectiveMode === "side-by-side") {
+      const [left, right] = await Promise.all([
+        fetchPreviewVariantImage(id, "scaled", frame, { scale, version }),
+        fetchPreviewVariantImage(id, "ai", frame, { version }),
+      ]);
+      const panelWidth = Math.max(1, right.naturalWidth || left.naturalWidth || 1);
+      const panelHeight = Math.max(1, right.naturalHeight || left.naturalHeight || 1);
+      if (effectiveMode === "side-by-side") {
+        return {
+          kind: "side-by-side",
+          left,
+          right,
+          panelWidth,
+          panelHeight,
+          width: panelWidth * 2 + 2,
+          height: panelHeight,
         };
-        cachePreviewSequence(key, sequence);
-        return sequence;
-      })
-      .finally(() => {
-        state.previewSequenceInflight.delete(key);
-      });
-    state.previewSequenceInflight.set(key, promise);
-    return promise;
+      }
+      return {
+        kind: "split",
+        left,
+        right,
+        width: panelWidth,
+        height: panelHeight,
+      };
+    }
+
+    const variant =
+      effectiveMode === "ai"
+        ? "ai"
+        : effectiveMode === "scaled"
+          ? "scaled"
+          : "original";
+    const image = await fetchPreviewVariantImage(id, variant, frame, {
+      scale,
+      version,
+    });
+    return {
+      kind: "single",
+      image,
+      width: Math.max(1, image.naturalWidth || 1),
+      height: Math.max(1, image.naturalHeight || 1),
+    };
+  }
+
+  function scheduleAnimationPrefetch(id, mode, startFrame, count) {
+    if (count <= 1) {
+      return;
+    }
+    const token = ++state.previewPrefetchToken;
+    const scale = Math.max(2, Number(state.preview.generatedFactor || 2));
+    const version = state.preview.previewVersion || "";
+    const hasGenerated = Boolean(state.preview.generatedAvailable);
+    const effectiveMode =
+      !hasGenerated && ["ai", "split", "side-by-side"].includes(mode)
+        ? "original"
+        : mode;
+    const variants =
+      effectiveMode === "split" || effectiveMode === "side-by-side"
+        ? ["ai", "scaled"]
+        : effectiveMode === "ai"
+          ? ["ai"]
+          : effectiveMode === "scaled"
+            ? ["scaled"]
+            : ["original"];
+
+    const maxAhead = Math.min(count - 1, state.preview.playing ? count - 1 : 24);
+    const queue = [];
+    for (let offset = 1; offset <= maxAhead; offset += 1) {
+      const targetFrame = (startFrame + offset) % count;
+      for (const variant of variants) {
+        const key = previewImageCacheKey(id, variant, targetFrame, scale, version);
+        if (
+          !state.previewImageCache.has(key)
+          && !state.previewImageInflight.has(key)
+        ) {
+          queue.push({ frame: targetFrame, variant });
+        }
+      }
+    }
+    if (!queue.length) {
+      return;
+    }
+
+    const concurrency = 4;
+    let index = 0;
+    const pump = async () => {
+      while (index < queue.length) {
+        if (
+          token !== state.previewPrefetchToken
+          || id !== state.preview.id
+          || mode !== state.preview.mode
+          || state.preview.multiple
+          || state.activeTab !== "resources"
+        ) {
+          return;
+        }
+        const task = queue[index++];
+        try {
+          await fetchPreviewVariantImage(id, task.variant, task.frame, {
+            scale,
+            version,
+          });
+        } catch {
+          return;
+        }
+      }
+    };
+    const workerCount = Math.min(concurrency, queue.length);
+    for (let worker = 0; worker < workerCount; worker += 1) {
+      void pump();
+    }
   }
 
   async function loadPreviewFrame(frame, { playback = false } = {}) {
@@ -3659,62 +3848,16 @@
     state.preview.frame = normalized;
     updatePlaybackControls();
     const hasVisiblePreview = Boolean(
-      directPreviewCanvas() || directPreviewImage() || directSplitView()
+      directPreviewCanvas()
+      || directPreviewImage()
+      || directSplitView()
+      || directSideBySideView()
     );
     if (!playback && !hasVisiblePreview) {
       setPreviewLoading(true);
     }
     try {
-      if (count > 1) {
-        const sequence = await fetchPreviewSequence(id, mode);
-        if (
-          navigation !== state.previewNavigation
-          || id !== state.preview.id
-          || mode !== state.preview.mode
-        ) {
-          return false;
-        }
-        const sequenceCount = Math.max(
-          1,
-          Number(sequence.frameCount || count)
-        );
-        const sequenceFrame = ((normalized % sequenceCount) + sequenceCount)
-          % sequenceCount;
-        state.preview.frame = sequenceFrame;
-        state.preview.count = sequenceCount;
-        state.preview.generatedAvailable = sequence.generatedAvailable;
-        state.preview.generatedFactor = sequence.generatedFactor;
-        const prepared = sequence.frames[sequenceFrame] || sequence.frames[0];
-        if (!prepared) {
-          throw new Error("Animation preview is unavailable.");
-        }
-        const renderToken = ++state.previewRenderToken;
-        applyPreparedPreview(prepared, renderToken);
-      } else {
-        const payload = await fetchPreviewPayload(id, mode, normalized);
-        if (
-          navigation !== state.previewNavigation
-          || id !== state.preview.id
-          || mode !== state.preview.mode
-        ) {
-          return false;
-        }
-        state.preview.count = Number(payload.frameCount || 1);
-        state.preview.generatedAvailable = Boolean(
-          payload.generatedAvailable
-        );
-        state.preview.generatedFactor = Number(payload.generatedFactor || 2);
-        const prepared = await preparePreviewFrame(payload);
-        if (
-          navigation !== state.previewNavigation
-          || id !== state.preview.id
-          || mode !== state.preview.mode
-        ) {
-          return false;
-        }
-        const renderToken = ++state.previewRenderToken;
-        applyPreparedPreview(prepared, renderToken);
-      }
+      const prepared = await fetchPreparedPreviewFrame(id, mode, normalized);
       if (
         navigation !== state.previewNavigation
         || id !== state.preview.id
@@ -3722,8 +3865,13 @@
       ) {
         return false;
       }
+      const renderToken = ++state.previewRenderToken;
+      applyPreparedPreview(prepared, renderToken);
       setPreviewModeButtons();
       updatePlaybackControls();
+      if (count > 1 && (!playback || normalized % 8 === 0)) {
+        scheduleAnimationPrefetch(id, mode, normalized, count);
+      }
       return true;
     } catch (error) {
       if (
@@ -3732,7 +3880,12 @@
       ) {
         return false;
       }
-      if (!directPreviewCanvas() && !directPreviewImage() && !directSplitView()) {
+      if (
+        !directPreviewCanvas()
+        && !directPreviewImage()
+        && !directSplitView()
+        && !directSideBySideView()
+      ) {
         elements.previewStage.replaceChildren();
         const failure = document.createElement("div");
         failure.className = "empty-state";
@@ -3777,6 +3930,7 @@
     const id = state.preview.id;
     ++state.previewNavigation;
     ++state.previewRenderToken;
+    ++state.previewPrefetchToken;
     const shouldKeepPlaying =
       state.preview.playing || state.preview.desiredPlaying;
     const token = ++state.preview.playbackToken;
@@ -3905,7 +4059,8 @@
     ++state.previewRequest;
     ++state.previewNavigation;
     ++state.previewRenderToken;
-    state.previewInflight.clear();
+    ++state.previewPrefetchToken;
+    state.previewImageInflight.clear();
     state.preview.multiple = true;
     state.preview.id = "";
     state.preview.frame = 0;
@@ -4024,13 +4179,15 @@
     ++state.previewRequest;
     ++state.previewNavigation;
     ++state.previewRenderToken;
-    state.previewInflight.clear();
-    state.previewCache.clear();
+    ++state.previewPrefetchToken;
+    state.previewImageInflight.clear();
+    state.previewImageCache.clear();
     state.preview.multiple = false;
     state.preview.id = "";
     state.preview.frame = 0;
     state.preview.count = 1;
     state.preview.generatedAvailable = false;
+    state.preview.previewVersion = "";
     elements.previewZoom.disabled = false;
     elements.splitControl.hidden = true;
     elements.previewStage.classList.remove("multi-selection");
@@ -4056,6 +4213,7 @@
     const request = ++state.previewRequest;
     ++state.previewNavigation;
     ++state.previewRenderToken;
+    ++state.previewPrefetchToken;
     const resource = state.resources.get(id);
     state.preview.multiple = false;
     state.preview.id = id;
@@ -4089,6 +4247,7 @@
       state.preview.count = Math.max(1, Number(detail.frameCount || 1));
       state.preview.generatedAvailable = Boolean(detail.generated);
       state.preview.generatedFactor = Number(detail.generatedFactor || 2);
+      state.preview.previewVersion = String(detail.previewVersion || "");
       if (!state.preview.generatedAvailable
         && ["ai", "split", "side-by-side"].includes(state.preview.mode)) {
         state.preview.mode = "original";
@@ -4113,19 +4272,25 @@
         : detail.reference || "";
       setPreviewModeButtons();
       updatePlaybackControls();
-      if (detail.preview && state.preview.mode === "original") {
-        cachePreviewPayload(`${id}|original|0`, {
-          ok: true,
+      if (detail.preview) {
+        const originalKey = previewImageCacheKey(
           id,
-          mode: "original",
-          frame: 0,
-          frameCount: state.preview.count,
-          width: detail.width,
-          height: detail.height,
-          generatedAvailable: state.preview.generatedAvailable,
-          generatedFactor: state.preview.generatedFactor,
-          image: detail.preview,
-        });
+          "original",
+          0,
+          0,
+          state.preview.previewVersion
+        );
+        if (!state.previewImageCache.has(originalKey)) {
+          try {
+            const firstImage = await decodePreviewImage(
+              detail.preview,
+              "Original preview"
+            );
+            cachePreviewImage(originalKey, firstImage);
+          } catch {
+            // Fall back to fetching frame 0 from the binary endpoint.
+          }
+        }
       }
       const loaded = await loadPreviewFrame(0);
       if (request !== state.previewRequest || state.preview.id !== id) {
@@ -4974,10 +5139,41 @@
     ) {
       return;
     }
-    const surface = directPreviewCanvas()
-      || directPreviewImage()
-      || elements.previewStage.querySelector(".split-view canvas, .split-view img");
-    if (!surface) {
+    const sideBySide = directSideBySideView();
+    let popupDataUrl = "";
+    let popupAlt = "Resource preview";
+    if (sideBySide) {
+      const canvases = sideBySide.querySelectorAll("canvas");
+      if (canvases.length >= 2) {
+        const leftCanvas = canvases[0];
+        const rightCanvas = canvases[1];
+        const composite = document.createElement("canvas");
+        composite.width = leftCanvas.width + 2 + rightCanvas.width;
+        composite.height = Math.max(leftCanvas.height, rightCanvas.height);
+        const context = composite.getContext("2d");
+        if (context) {
+          context.drawImage(leftCanvas, 0, 0);
+          context.fillStyle = "rgb(110, 120, 130)";
+          context.fillRect(leftCanvas.width, 0, 2, composite.height);
+          context.drawImage(rightCanvas, leftCanvas.width + 2, 0);
+          popupDataUrl = composite.toDataURL("image/png");
+        }
+      }
+    } else {
+      const surface = directPreviewCanvas()
+        || directPreviewImage()
+        || elements.previewStage.querySelector(".split-view canvas, .split-view img");
+      if (!surface) {
+        return;
+      }
+      popupDataUrl = surface instanceof HTMLCanvasElement
+        ? surface.toDataURL("image/png")
+        : surface.src;
+      popupAlt = surface instanceof HTMLCanvasElement
+        ? "Resource preview"
+        : surface.alt;
+    }
+    if (!popupDataUrl) {
       return;
     }
     const previewWindow = window.open("", "_blank");
@@ -4990,12 +5186,8 @@
       "html,body{margin:0;min-height:100%;background:#20262d}body{display:grid;place-items:center;overflow:auto}img{max-width:none;image-rendering:auto}";
     previewWindow.document.head.append(style);
     const popupImage = previewWindow.document.createElement("img");
-    popupImage.src = surface instanceof HTMLCanvasElement
-      ? surface.toDataURL("image/png")
-      : surface.src;
-    popupImage.alt = surface instanceof HTMLCanvasElement
-      ? "Resource preview"
-      : surface.alt;
+    popupImage.src = popupDataUrl;
+    popupImage.alt = popupAlt;
     previewWindow.document.body.append(popupImage);
   });
   let previewDrag = null;
@@ -5003,7 +5195,7 @@
     if (
       state.preview.multiple
       || event.button !== 0
-      || !event.target.closest("canvas, img, .split-view")
+      || !event.target.closest("canvas, img, .split-view, .side-by-side-view")
       || event.target.closest(".multi-preview-card")
     ) {
       return;

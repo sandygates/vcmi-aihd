@@ -27,6 +27,7 @@ struct Route
 	QString pattern;
 	QString action;
 	QString operation;
+	bool binary = false;
 };
 
 const QVector<Route> & routes()
@@ -40,6 +41,7 @@ const QVector<Route> & routes()
 		{"GET", "{mod}/resources/{id}", "detail", {}},
 		{"POST", "{mod}/resource-metadata", "metadata", {}},
 		{"GET", "{mod}/resource-previews/{mode}/{frame}/{id}", "preview", {}},
+		{"GET", "{mod}/resource-preview-images/{variant}/{frame}/{id}", "preview-image", {}, true},
 		{"GET", "{mod}/animation-previews/{mode}/{id}", "preview-sequence", {}},
 		{"PUT", "{mod}/resource-tree", "tree", "save"},
 		{"POST", "{mod}/resource-tree/groups", "tree", "add-group"},
@@ -137,7 +139,27 @@ bool HighResGuiEditorServer::canHandleRequestDirectly(
 	const QByteArray & method
 ) const
 {
-	return method == "GET" && !path.startsWith(QStringLiteral("api/"));
+	if(method != "GET")
+		return false;
+	if(!path.startsWith(QStringLiteral("api/")))
+		return true;
+	if(!binaryHandler)
+		return false;
+	const QString apiPath = path.mid(QStringLiteral("api/").size());
+	const QStringList segments = pathSegments(apiPath);
+	QHash<QString, QString> params;
+	for(const Route & candidate : routes())
+	{
+		if(
+			candidate.binary
+			&& candidate.method == method
+			&& matchRoute(candidate.pattern, segments, params)
+		)
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 void HighResGuiEditorServer::handleRequest(
@@ -248,12 +270,36 @@ void HighResGuiEditorServer::handleRequest(
 				QStringLiteral("config")
 			);
 		}
+		if(queryItems.hasQueryItem(QStringLiteral("scale")))
+		{
+			bool scaleOk = false;
+			const int scale = queryItems
+				.queryItemValue(QStringLiteral("scale"))
+				.toInt(&scaleOk);
+			if(scaleOk && scale > 0)
+				payload["scale"] = scale;
+		}
 		if(!matched->operation.isEmpty())
 		{
 			if(matched->action == QStringLiteral("resource-action"))
 				payload["command"] = matched->operation;
 			else
 				payload["operation"] = matched->operation;
+		}
+
+		if(matched->binary)
+		{
+			if(!binaryHandler)
+			{
+				setJsonError(
+					response,
+					503,
+					QStringLiteral("GUI binary preview service is unavailable.")
+				);
+				return;
+			}
+			binaryHandler(matched->action, payload, response);
+			return;
 		}
 
 		int status = 200;
@@ -301,6 +347,11 @@ void HighResGuiEditorServer::handleRequest(
 void HighResGuiEditorServer::setRequestHandler(RequestHandler value)
 {
 	handler = std::move(value);
+}
+
+void HighResGuiEditorServer::setBinaryRequestHandler(BinaryRequestHandler value)
+{
+	binaryHandler = std::move(value);
 }
 
 QByteArray HighResGuiEditorServer::resourceData(const QString & path) const
