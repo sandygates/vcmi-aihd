@@ -154,7 +154,6 @@ private:
 
 	QString buildRoot;
 	QString modelDirectory;
-	QByteArray cachedEditorPage;
 	mutable QByteArray cachedOriginalSourceAtlas;
 	mutable QHash<QString, QImage> cachedSourceFrames;
 	QHash<QString, QString> aiBatchJobs;

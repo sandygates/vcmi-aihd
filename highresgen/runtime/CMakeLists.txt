@@ -119,6 +119,49 @@ function(highresgen_attach_worker_runtime target)
 	endif()
 endfunction()
 
+function(highresgen_attach_gui_runtime target)
+	add_custom_command(
+		TARGET ${target} POST_BUILD
+		COMMAND "${CMAKE_COMMAND}" -E make_directory
+			"$<TARGET_FILE_DIR:${target}>/highres/web"
+			"$<TARGET_FILE_DIR:${target}>/highres/web/main"
+			"$<TARGET_FILE_DIR:${target}>/highres/web/animation-mapping"
+			"$<TARGET_FILE_DIR:${target}>/highres/web/cutout-boundary"
+			"$<TARGET_FILE_DIR:${target}>/highres/web/contour"
+			"$<TARGET_FILE_DIR:${target}>/highres/web/def-pairing"
+		COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+			"${HIGH_RES_GENERATOR_CORE_DIR}/web/index.html"
+			"${HIGH_RES_GENERATOR_CORE_DIR}/web/gui-placeholder.html"
+			"${HIGH_RES_GENERATOR_CORE_DIR}/web/contour-workbench.js"
+			"${HIGH_RES_GENERATOR_CORE_DIR}/web/contour-workbench.css"
+			"$<TARGET_FILE_DIR:${target}>/highres/web"
+		COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/def-pairing/src/shared/MappingPanel.js"
+			"$<TARGET_FILE_DIR:${target}>/highres/web/mapping-panel.js"
+		COMMAND "${CMAKE_COMMAND}" -E copy_directory
+			"${HIGH_RES_GENERATOR_CORE_DIR}/web/gui"
+			"$<TARGET_FILE_DIR:${target}>/highres/web/main"
+		COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/animation-mapping/index.html"
+			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/animation-mapping/app.js"
+			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/animation-mapping/styles.css"
+			"$<TARGET_FILE_DIR:${target}>/highres/web/animation-mapping"
+		COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/cutout-boundary/index.html"
+			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/cutout-boundary/app.js"
+			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/cutout-boundary/styles.css"
+			"$<TARGET_FILE_DIR:${target}>/highres/web/cutout-boundary"
+		COMMAND "${CMAKE_COMMAND}" -E copy_directory
+			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/contour/web"
+			"$<TARGET_FILE_DIR:${target}>/highres/web/contour"
+		COMMAND "${CMAKE_COMMAND}" -E copy_directory
+			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/def-pairing/web"
+			"$<TARGET_FILE_DIR:${target}>/highres/web/def-pairing"
+		COMMENT "Copying high-resolution web assets"
+		VERBATIM
+	)
+endfunction()
+
 function(highresgen_install_runtime)
 	install(
 		TARGETS
@@ -142,6 +185,46 @@ function(highresgen_install_runtime)
 		FILES
 			"${CMAKE_SOURCE_DIR}/highresgen/realesrgan_mvp/special-data/cprsmall-mask-atlas.png"
 		DESTINATION "${BIN_DIR}/special-data"
+	)
+	install(
+		FILES
+			"${HIGH_RES_GENERATOR_CORE_DIR}/web/index.html"
+			"${HIGH_RES_GENERATOR_CORE_DIR}/web/gui-placeholder.html"
+			"${HIGH_RES_GENERATOR_CORE_DIR}/web/contour-workbench.js"
+			"${HIGH_RES_GENERATOR_CORE_DIR}/web/contour-workbench.css"
+		DESTINATION "${BIN_DIR}/highres/web"
+	)
+	install(
+		FILES
+			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/def-pairing/src/shared/MappingPanel.js"
+		RENAME "mapping-panel.js"
+		DESTINATION "${BIN_DIR}/highres/web"
+	)
+	install(
+		DIRECTORY "${HIGH_RES_GENERATOR_CORE_DIR}/web/gui/"
+		DESTINATION "${BIN_DIR}/highres/web/main"
+	)
+	install(
+		FILES
+			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/animation-mapping/index.html"
+			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/animation-mapping/app.js"
+			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/animation-mapping/styles.css"
+		DESTINATION "${BIN_DIR}/highres/web/animation-mapping"
+	)
+	install(
+		FILES
+			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/cutout-boundary/index.html"
+			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/cutout-boundary/app.js"
+			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/cutout-boundary/styles.css"
+		DESTINATION "${BIN_DIR}/highres/web/cutout-boundary"
+	)
+	install(
+		DIRECTORY "${HIGH_RES_GENERATOR_CORE_DIR}/editors/contour/web/"
+		DESTINATION "${BIN_DIR}/highres/web/contour"
+	)
+	install(
+		DIRECTORY "${HIGH_RES_GENERATOR_CORE_DIR}/editors/def-pairing/web/"
+		DESTINATION "${BIN_DIR}/highres/web/def-pairing"
 	)
 	if(VCMI_HIGH_RES_DIRECTML_RUNTIME_AVAILABLE)
 		install(

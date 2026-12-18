@@ -11,5 +11,6 @@ npm install
 npm run build
 ```
 
-The generated `web/app.js` is embedded in Qt resources by
-`highresgen-resources.qrc` and served under `/cutout/contour/app.js`.
+The generated `web/app.js` is copied to `highres/web/contour/app.js` on build
+and install (or read directly from `editors/contour/web/app.js` during local
+development) and served under `/cutout/contour/app.js`.

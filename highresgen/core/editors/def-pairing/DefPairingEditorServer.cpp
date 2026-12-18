@@ -23,6 +23,7 @@
 #include "../../generation/animation/HighResDefAnimationDecoder.h"
 #include "../../third-party/cpp-httplib/httplib.h"
 #include "../../web/HighResMappingRevision.h"
+#include "../../web/HighResWebAssets.h"
 
 #include <QBuffer>
 #include <QCollator>
@@ -4177,13 +4178,10 @@ void DefPairingEditorServer::sendNotFound(httplib::Response & response)
 
 QByteArray DefPairingEditorServer::resourceData(const QString & path) const
 {
-	const QString resourcePath = path.isEmpty()
-		? QStringLiteral(":/highres/def-pairing/index.html")
-		: QStringLiteral(":/highres/def-pairing/") + path;
-	QFile file(resourcePath);
-	if(!file.open(QIODevice::ReadOnly))
-		return {};
-	return file.readAll();
+	return HighResWebAssets::read(
+		HighResWebAssetGroup::DefPairing,
+		path.isEmpty() ? QStringLiteral("index.html") : path
+	);
 }
 
 QString DefPairingEditorServer::configRootPath() const

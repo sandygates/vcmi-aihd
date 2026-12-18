@@ -13,6 +13,7 @@
 #include "AnimationMappingEditorServer.h"
 
 #include "../../../../lib/VCMIDirs.h"
+#include "../../web/HighResWebAssets.h"
 
 #include <QBuffer>
 #include <QDateTime>
@@ -463,13 +464,10 @@ void AnimationMappingEditorServer::saveMappings(
 
 QByteArray AnimationMappingEditorServer::resourceData(const QString & path) const
 {
-	const QString resourcePath = path.isEmpty()
-		? QStringLiteral(":/highres/animation-mapping/index.html")
-		: QStringLiteral(":/highres/animation-mapping/") + path;
-	QFile file(resourcePath);
-	if(!file.open(QIODevice::ReadOnly))
-		return {};
-	return file.readAll();
+	return HighResWebAssets::read(
+		HighResWebAssetGroup::AnimationMapping,
+		path.isEmpty() ? QStringLiteral("index.html") : path
+	);
 }
 
 QString AnimationMappingEditorServer::configPath() const

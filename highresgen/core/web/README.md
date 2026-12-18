@@ -24,6 +24,16 @@ are documented in [`MAIN_PAGE_DESIGN.md`](MAIN_PAGE_DESIGN.md).
 business code stays in its owning editor or web module; the server only handles
 transport, routing, static assets, and common response types.
 
+## External static web assets
+
+HTML, CSS, and JS files are served from disk through `HighResWebAssets` instead
+of Qt `.qrc` resources (with `Cache-Control: no-store` by default so edits take
+effect on page reload):
+
+1. `VCMI_HIGHRES_WEB_DIR` environment variable override (strict when set);
+2. Development source tree under `highresgen/core/` when present;
+3. Deployed `<exe-dir>/highres/web/` populated by CMake build and install rules.
+
 ## HTTP logging
 
 Server startup, shutdown, listener failures, request exceptions, and HTTP 5xx

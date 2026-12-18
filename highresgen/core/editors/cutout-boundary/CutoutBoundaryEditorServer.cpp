@@ -12,6 +12,7 @@
 
 #include "CutoutBoundaryEditorServer.h"
 #include "../../composition/CutoutBoundaryConfig.h"
+#include "../../web/HighResWebAssets.h"
 
 #include <QBuffer>
 #include <QDateTime>
@@ -364,11 +365,8 @@ bool CutoutBoundaryEditorServer::ensureUpscaler(QString & error)
 
 QByteArray CutoutBoundaryEditorServer::resourceData(const QString & path) const
 {
-	const QString resourcePath = path.isEmpty()
-		? QStringLiteral(":/highres/cutout-boundary/index.html")
-		: QStringLiteral(":/highres/cutout-boundary/") + path;
-	QFile file(resourcePath);
-	if(!file.open(QIODevice::ReadOnly))
-		return {};
-	return file.readAll();
+	return HighResWebAssets::read(
+		HighResWebAssetGroup::CutoutBoundary,
+		path.isEmpty() ? QStringLiteral("index.html") : path
+	);
 }

@@ -67,3 +67,5 @@ if(USING_CONAN)
 	vcmi_copy_conan_runtime_deps(vcmihighresgen_gui)
 	vcmi_deploy_qt_runtime(vcmihighresgen_gui)
 endif()
+
+highresgen_attach_gui_runtime(vcmihighresgen_gui)

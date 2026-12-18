@@ -12,6 +12,7 @@
 
 #include "HighResContourEditorModule.h"
 #include "HighResMappingRevision.h"
+#include "HighResWebAssets.h"
 #include "../generation/HighResModGenerator.h"
 #include "../generation/upscale/HighResUpscaleService.h"
 #include "../../../lib/VCMIDirs.h"
@@ -802,8 +803,9 @@ void HighResContourEditorModule::handleRequest(
 		}
 		if(path == QStringLiteral("app.js"))
 		{
-			const QByteArray data = readFile(
-				QStringLiteral(":/highres/contour/app.js")
+			const QByteArray data = HighResWebAssets::read(
+				HighResWebAssetGroup::Contour,
+				QStringLiteral("app.js")
 			);
 			if(data.isEmpty())
 			{
@@ -1038,21 +1040,18 @@ void HighResContourEditorModule::handleRequest(
 
 QByteArray HighResContourEditorModule::editorPage()
 {
-	if(!cachedEditorPage.isEmpty())
-		return cachedEditorPage;
-
 	const QString path = QDir(buildRoot).filePath(
 		QStringLiteral("cprsmall-contour-snap-editor.html")
 	);
-	cachedEditorPage = readFile(path);
-	if(cachedEditorPage.isEmpty())
+	QByteArray page = readFile(path);
+	if(page.isEmpty())
 		return {};
 	QString error;
-	cachedEditorPage = contourPageWithRuntimeSource(
-		std::move(cachedEditorPage),
+	page = contourPageWithRuntimeSource(
+		std::move(page),
 		error
 	);
-	if(cachedEditorPage.isEmpty())
+	if(page.isEmpty())
 		return {};
 
 	const QList<QPair<QByteArray, QByteArray>> replacements{
@@ -1074,18 +1073,21 @@ QByteArray HighResContourEditorModule::editorPage()
 		},
 	};
 	for(const auto & [from, to] : replacements)
-		cachedEditorPage.replace(from, to);
+		page.replace(from, to);
 
-	const QByteArray workbenchStyle = readFile(
-		QStringLiteral(":/highres/web/contour-workbench.css")
+	const QByteArray workbenchStyle = HighResWebAssets::read(
+		HighResWebAssetGroup::Root,
+		QStringLiteral("contour-workbench.css")
 	);
-	const QByteArray workbenchScript = readFile(
-		QStringLiteral(":/highres/web/contour-workbench.js")
+	const QByteArray workbenchScript = HighResWebAssets::read(
+		HighResWebAssetGroup::Root,
+		QStringLiteral("contour-workbench.js")
 	);
-	const QByteArray mappingPanelScript = readFile(
-		QStringLiteral(":/highres/web/mapping-panel.js")
+	const QByteArray mappingPanelScript = HighResWebAssets::read(
+		HighResWebAssetGroup::Root,
+		QStringLiteral("mapping-panel.js")
 	);
-	const int bodyEnd = cachedEditorPage.lastIndexOf("</body>");
+	const int bodyEnd = page.lastIndexOf("</body>");
 	if(
 		bodyEnd >= 0
 		&& !workbenchStyle.isEmpty()
@@ -1101,9 +1103,9 @@ QByteArray HighResContourEditorModule::editorPage()
 		injection += "\n</script>\n<script id=\"contour-workbench-script\">\n";
 		injection += workbenchScript;
 		injection += "\n</script>\n";
-		cachedEditorPage.insert(bodyEnd, injection);
+		page.insert(bodyEnd, injection);
 	}
-	return cachedEditorPage;
+	return page;
 }
 
 QByteArray HighResContourEditorModule::originalSourceAtlas(

@@ -12,6 +12,7 @@
 
 #include "HighResWebServer.h"
 
+#include "HighResWebAssets.h"
 #include "HighResWebModule.h"
 #include "third-party/cpp-httplib/httplib.h"
 #include "../../../lib/logging/CLogger.h"
@@ -20,7 +21,7 @@
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QEventLoop>
-#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QThread>
@@ -106,12 +107,25 @@ bool HighResWebServer::start(QString & error)
 		logGlobal->debug("Local HTTP server start ignored: already running");
 		return true;
 	}
-	if(!QFile::exists(QStringLiteral(":/highres/web/index.html")))
+	const QString indexPath = HighResWebAssets::resolvePath(
+		HighResWebAssetGroup::Root,
+		QStringLiteral("index.html")
+	);
+	if(indexPath.isEmpty())
 	{
-		error = QStringLiteral("Web resources are not available.");
-		logGlobal->error("Local HTTP server failed to start: web resources are unavailable");
+		const QString roots = HighResWebAssets::describeSearchRoots();
+		error = QStringLiteral("Web resources are not available (searched: %1).")
+			.arg(roots);
+		logGlobal->error(
+			"Local HTTP server failed to start: web resources are unavailable (searched: %s)",
+			roots.toStdString()
+		);
 		return false;
 	}
+	logGlobal->info(
+		"Local HTTP server serving web assets from %s",
+		QFileInfo(indexPath).absolutePath().toStdString()
+	);
 
 	logGlobal->info(
 		"Starting local HTTP server on http://127.0.0.1:%d",
@@ -567,10 +581,10 @@ void HighResWebServer::handleRequest(
 
 QByteArray HighResWebServer::homePage() const
 {
-	QFile file(QStringLiteral(":/highres/web/index.html"));
-	if(!file.open(QIODevice::ReadOnly))
-		return {};
-	return file.readAll();
+	return HighResWebAssets::read(
+		HighResWebAssetGroup::Root,
+		QStringLiteral("index.html")
+	);
 }
 
 QJsonObject HighResWebServer::systemStatus() const

@@ -193,6 +193,8 @@ target_compile_definitions(vcmiHighResGeneration PUBLIC VCMI_INPROCESS_REALESRGA
 # Browser-based editors depend on generation but are not part of image-only tests.
 add_library(vcmiHighResEditors STATIC
 	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResWebModule.h"
+	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResWebAssets.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResWebAssets.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResWebAccessLog.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResWebAccessLog.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/web/HighResWebServer.cpp"
@@ -219,7 +221,12 @@ target_link_libraries(vcmiHighResEditors
 		Qt${QT_VERSION_MAJOR}::Network
 		ZLIB::ZLIB
 )
-target_compile_definitions(vcmiHighResEditors PUBLIC CPPHTTPLIB_ZLIB_SUPPORT)
+target_compile_definitions(vcmiHighResEditors
+	PUBLIC
+		CPPHTTPLIB_ZLIB_SUPPORT
+	PRIVATE
+		VCMI_HIGHRES_CORE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+)
 
 # Preserve the original aggregate target for existing consumers.
 add_library(vcmiHighResGeneratorCore INTERFACE)

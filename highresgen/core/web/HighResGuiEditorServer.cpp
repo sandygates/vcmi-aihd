@@ -11,8 +11,8 @@
 #include "StdInc.h"
 
 #include "HighResGuiEditorServer.h"
+#include "HighResWebAssets.h"
 
-#include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonParseError>
@@ -356,10 +356,5 @@ void HighResGuiEditorServer::setBinaryRequestHandler(BinaryRequestHandler value)
 
 QByteArray HighResGuiEditorServer::resourceData(const QString & path) const
 {
-	if(path.contains(QStringLiteral("..")))
-		return {};
-	QFile file(QStringLiteral(":/highres/main/") + path);
-	if(!file.open(QIODevice::ReadOnly))
-		return {};
-	return file.readAll();
+	return HighResWebAssets::read(HighResWebAssetGroup::Main, path);
 }
