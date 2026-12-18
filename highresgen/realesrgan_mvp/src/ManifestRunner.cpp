@@ -978,7 +978,6 @@ struct ResolvedAsset
 	HighResMvp::ManifestInputType type = HighResMvp::ManifestInputType::AUTO;
 	std::shared_ptr<SourceArchiveCache> archiveCache;
 	mutable std::shared_ptr<const std::vector<unsigned char>> sourceBytes;
-	bool animationBatch = false;
 };
 
 struct DiscoveredCategory
@@ -1304,9 +1303,6 @@ std::vector<ResolvedAsset> discoverAssets(
 					resourcePath,
 					type,
 				});
-				result.back().animationBatch = input.animation.value_or(
-					type == HighResMvp::ManifestInputType::ANIMATION
-				);
 				continue;
 			}
 			if(!std::filesystem::is_regular_file(sourcePath))
@@ -1336,9 +1332,6 @@ std::vector<ResolvedAsset> discoverAssets(
 				type,
 				extension == ".zip" ? archiveCache : nullptr,
 			});
-			result.back().animationBatch = input.animation.value_or(
-				type == HighResMvp::ManifestInputType::ANIMATION
-			);
 			continue;
 		}
 
@@ -1367,9 +1360,6 @@ std::vector<ResolvedAsset> discoverAssets(
 				HighResMvp::pathFromUtf8(input.source.path),
 				type,
 			});
-			result.back().animationBatch = input.animation.value_or(
-				type == HighResMvp::ManifestInputType::ANIMATION
-			);
 			continue;
 		}
 
@@ -1413,9 +1403,6 @@ std::vector<ResolvedAsset> discoverAssets(
 				relative,
 				input.type,
 			});
-			result.back().animationBatch = input.animation.value_or(
-				input.type == HighResMvp::ManifestInputType::ANIMATION
-			);
 		}
 	}
 	return result;
@@ -2450,8 +2437,27 @@ GenerationRunSummary runGenerationJob(
 		{
 			if(pending.empty())
 				return;
-			Pending current = std::move(pending.front());
-			pending.pop_front();
+			auto ready = pending.end();
+			while(ready == pending.end())
+			{
+				ready = std::find_if(
+					pending.begin(),
+					pending.end(),
+					[](Pending & item)
+					{
+						return item.future.wait_for(std::chrono::milliseconds(0))
+							== std::future_status::ready;
+					}
+				);
+				if(ready == pending.end())
+				{
+					pending.front().future.wait_for(
+						std::chrono::milliseconds(5)
+					);
+				}
+			}
+			Pending current = std::move(*ready);
+			pending.erase(ready);
 			bool result = false;
 			try
 			{
@@ -2491,7 +2497,7 @@ GenerationRunSummary runGenerationJob(
 		size_t & failed;
 		std::mutex & counterMutex;
 	};
-	AssetTaskQueue assetTasks(4, events, failed, counterMutex);
+	AssetTaskQueue assetTasks(8, events, failed, counterMutex);
 
 	std::map<
 		std::pair<std::string, std::string>,
@@ -3331,6 +3337,17 @@ GenerationRunSummary runGenerationJob(
 		}
 	}
 
+	struct PendingAnimationLayout
+	{
+		std::filesystem::path layoutPath;
+		std::filesystem::path basePath;
+		std::filesystem::path resourcePath;
+		std::map<size_t, std::vector<std::filesystem::path>> frameFiles;
+		std::shared_ptr<std::atomic_bool> changed;
+		std::shared_ptr<std::atomic_bool> failed;
+		const CategoryOutputContext * outputContext = nullptr;
+	};
+
 	for(const DiscoveredCategory & discoveredCategory : discoveredCategories)
 	{
 		if(cancellation.isCancelled())
@@ -3350,6 +3367,7 @@ GenerationRunSummary runGenerationJob(
 			category.algorithm
 		);
 		const size_t categoryFailureBaseline = failed;
+		std::vector<PendingAnimationLayout> pendingAnimationLayouts;
 
 		for(const ResolvedAsset & asset : discoveredCategory.assets)
 		{
@@ -3570,11 +3588,6 @@ GenerationRunSummary runGenerationJob(
 
 				const bool terrainTile =
 					category.algorithm == CategoryAlgorithm::TERRAIN_SEAM_HD;
-				const bool batchSeedVr2Animation =
-					asset.animationBatch
-					&& asset.type == ManifestInputType::ANIMATION
-					&& categoryPlan.upscale == "upscale.seedvr2"
-					&& currentConfig->seedVr2Backend != nullptr;
 				TerrainTileFamily terrainFamily;
 				std::shared_ptr<const TerrainTileFamily> terrainFamilyPtr;
 				if(terrainTile
@@ -3634,8 +3647,10 @@ GenerationRunSummary runGenerationJob(
 					registerOutput(category.id, layoutPath);
 
 					std::map<size_t, std::vector<std::filesystem::path>> frameFiles;
-					bool animationFailed = false;
-					bool animationChanged = false;
+					auto animationFailed =
+						std::make_shared<std::atomic_bool>(false);
+					auto animationChanged =
+						std::make_shared<std::atomic_bool>(false);
 					for(const auto & [groupIndex, frames] : animation.groups)
 					{
 						if(cancellation.isCancelled())
@@ -3647,7 +3662,6 @@ GenerationRunSummary runGenerationJob(
 							std::filesystem::path output;
 							std::string progressId;
 							bool generate = false;
-							std::string contentHash;
 						};
 						std::vector<PlannedAnimationFrame> planned;
 						planned.reserve(frames.size());
@@ -3720,116 +3734,7 @@ GenerationRunSummary runGenerationJob(
 								frameOutput,
 								frameProgressId,
 								generate,
-								{},
 							});
-						}
-
-						bool batchFailed = false;
-						const size_t pendingCount = static_cast<size_t>(
-							std::count_if(
-								planned.begin(),
-								planned.end(),
-								[](const PlannedAnimationFrame & frame)
-								{
-									return frame.generate;
-								}
-							)
-						);
-						if(batchSeedVr2Animation
-							&& planned.size() > 1
-							&& pendingCount > 0)
-						{
-							bool needsInference = false;
-							for(PlannedAnimationFrame & frame : planned)
-							{
-								frame.contentHash = hashImage(*frame.image);
-								if(!frame.generate)
-									continue;
-								bool cached = false;
-								if(currentConfig->cache)
-								{
-									const std::string key = seedVr2CacheKey(
-										currentConfig->model,
-										4,
-										frame.contentHash
-									);
-									const auto cachedImage =
-										currentConfig->cache->get(key);
-									cached = cachedImage
-										&& cachedImage->width
-											== frame.image->width * 4
-										&& cachedImage->height
-											== frame.image->height * 4;
-								}
-								needsInference = needsInference || !cached;
-							}
-
-							if(needsInference)
-							{
-								if(cancellation.isCancelled())
-								{
-									batchFailed = true;
-									animationFailed = true;
-								}
-								else
-								{
-									// Missing outputs still need every frame in the group as temporal context.
-									std::vector<const DecodedImage *> batchSources;
-									batchSources.reserve(planned.size());
-									for(const PlannedAnimationFrame & frame : planned)
-										batchSources.push_back(frame.image.get());
-									std::vector<DecodedImage> batchOutputs;
-									std::string error;
-									SeedVr2BackendStatus status =
-										currentConfig->seedVr2Backend->upscaleAnimation(batchSources, batchOutputs, 4, error, cancellation);
-									if(status == SeedVr2BackendStatus::COMPLETED && batchOutputs.size() != planned.size())
-									{
-										status = SeedVr2BackendStatus::FAILED;
-										error = "SeedVR2 returned an unexpected number of animation frames.";
-									}
-									if(status == SeedVr2BackendStatus::COMPLETED)
-									{
-										for(size_t frameIndex = 0; frameIndex < planned.size(); ++frameIndex)
-										{
-											PlannedAnimationFrame & frame = planned[frameIndex];
-											DecodedImage & output = batchOutputs[frameIndex];
-											if(output.width != frame.image->width * 4 || output.height != frame.image->height * 4)
-											{
-												error = "SeedVR2 returned an unexpected animation frame extent.";
-												status = SeedVr2BackendStatus::FAILED;
-												break;
-											}
-											const std::string key = seedVr2CacheKey(currentConfig->model, 4, frame.contentHash);
-											if(currentConfig->cache)
-												currentConfig->cache->put(key, output);
-											if(frame.generate)
-											{
-												currentConfig->seedVr2Precomputed->put(key, std::move(output));
-											}
-										}
-									}
-									if(status != SeedVr2BackendStatus::COMPLETED)
-									{
-										batchFailed = true;
-										animationFailed = true;
-										if(status == SeedVr2BackendStatus::CANCELLED)
-											cancellation.cancel();
-										else
-										{
-											{
-												std::lock_guard lock(counterMutex);
-												failed += pendingCount;
-											}
-											events.report(GenerationEvent{
-												GenerationEventKind::ERROR_MESSAGE,
-												"Upscale",
-												asset.runtimeId + " group " + std::to_string(groupIndex),
-												error,
-											});
-										}
-									}
-								}
-							}
 						}
 
 						for(const PlannedAnimationFrame & plannedFrame : planned)
@@ -3841,7 +3746,7 @@ GenerationRunSummary runGenerationJob(
 								plannedFrame.output;
 							const std::string & frameProgressId =
 								plannedFrame.progressId;
-							if(plannedFrame.generate && !batchFailed)
+							if(plannedFrame.generate)
 							{
 								const std::string assetId = frameProgressId;
 								const std::string resourcePath =
@@ -3903,8 +3808,8 @@ GenerationRunSummary runGenerationJob(
 										);
 									},
 									[
-										&animationChanged,
-										&animationFailed,
+										animationChanged,
+										animationFailed,
 										&cancellation,
 										&manifest,
 										&reportCompletedUnit,
@@ -3917,10 +3822,16 @@ GenerationRunSummary runGenerationJob(
 											scale
 										);
 										if(generatedFrame)
-											animationChanged = true;
+											animationChanged->store(
+												true,
+												std::memory_order_release
+											);
 										else
 										{
-											animationFailed = true;
+											animationFailed->store(
+												true,
+												std::memory_order_release
+											);
 											if(!manifest.execution.continueOnError)
 												cancellation.cancel();
 										}
@@ -3929,88 +3840,59 @@ GenerationRunSummary runGenerationJob(
 							}
 							else
 							{
-								if(plannedFrame.generate)
-								{
-									reportCompletedUnit(frameProgressId, scale);
-								}
-								else
-								{
-									++skipped;
-									GenerationEvent event{
-										GenerationEventKind::SKIPPED,
-										"Resume",
-										asset.runtimeId,
-										"outputComplete",
-										0,
-										0,
-										scale,
-										std::nullopt,
-										pathToUtf8(frameOutput),
-										0,
-										static_cast<int64_t>(frameImage->pixels.size()),
-										fileBytes(frameOutput),
-									};
-									event.contentHash = plannedFrame.contentHash.empty()
-										? hashImage(*frameImage)
-										: plannedFrame.contentHash;
-									event.sourcePath = pathToUtf8(asset.source);
-									event.resourcePath = asset.definition->output.empty()
-										? pathToUtf8(asset.resourcePath)
-										: asset.definition->output;
-									event.category = asset.category->id;
-									event.sourceArchive =
-										asset.definition->source.originPath;
-									event.sourceEntry =
-										asset.definition->source.originEntry;
-									event.resourceType = "animation_frame";
-									events.report(event);
-									reportCompletedUnit(frameProgressId, scale);
-								}
+								++skipped;
+								GenerationEvent event{
+									GenerationEventKind::SKIPPED,
+									"Resume",
+									asset.runtimeId,
+									"outputComplete",
+									0,
+									0,
+									scale,
+									std::nullopt,
+									pathToUtf8(frameOutput),
+									0,
+									static_cast<int64_t>(frameImage->pixels.size()),
+									fileBytes(frameOutput),
+								};
+								event.contentHash = hashImage(*frameImage);
+								event.sourcePath = pathToUtf8(asset.source);
+								event.resourcePath = asset.definition->output.empty()
+									? pathToUtf8(asset.resourcePath)
+									: asset.definition->output;
+								event.category = asset.category->id;
+								event.sourceArchive =
+									asset.definition->source.originPath;
+								event.sourceEntry =
+									asset.definition->source.originEntry;
+								event.resourceType = "animation_frame";
+								events.report(event);
+								reportCompletedUnit(frameProgressId, scale);
 							}
 							frameFiles[groupIndex].push_back(frameOutput);
 						}
-						if(batchSeedVr2Animation)
-						{
-							assetTasks.drain();
-							currentConfig->seedVr2Precomputed->clear();
-						}
 						if(cancellation.isCancelled())
 							break;
-						if(animationFailed
+						if(animationFailed->load(std::memory_order_acquire)
 							&& !manifest.execution.continueOnError)
 							break;
 					}
-					assetTasks.drain();
-					if(batchSeedVr2Animation)
-						currentConfig->seedVr2Precomputed->clear();
-					if(!animationFailed && manifest.generation.animations.writeLayouts)
+					if(!cancellation.isCancelled()
+						&& manifest.generation.animations.writeLayouts)
 					{
-						const std::string layout = animationLayoutContent(
-							layoutPath,
-							base.parent_path(),
-							HighResMvp::pathFromUtf8(
-								pathToUtf8(asset.resourcePath)
-							),
-							frameFiles
-						);
-						if(overrides.force
-							|| manifest.output.overwrite
-							|| !manifest.output.resume
-							|| animationChanged
-							|| !packagedFileMatches(
+						pendingAnimationLayouts.push_back(
+							PendingAnimationLayout{
 								layoutPath,
-								layout,
-								stageDirectory,
-								outputContext->second.archiveEntries
-							))
-						{
-							writeTextFile(layoutPath, layout);
-							animationChanged = true;
-						}
-						if(animationChanged)
-							categoryDirty[category.id] = true;
+								base.parent_path(),
+								asset.resourcePath,
+								std::move(frameFiles),
+								animationChanged,
+								animationFailed,
+								&outputContext->second,
+							}
+						);
 					}
-					if(animationFailed
+					if(animationFailed->load(std::memory_order_acquire)
 						&& !manifest.execution.continueOnError)
 						break;
 				}
@@ -4018,6 +3900,41 @@ GenerationRunSummary runGenerationJob(
 		}
 
 		assetTasks.drain();
+		for(PendingAnimationLayout & pending : pendingAnimationLayouts)
+		{
+			if(pending.failed->load(std::memory_order_acquire))
+			{
+				continue;
+			}
+			const std::string layout = animationLayoutContent(
+				pending.layoutPath,
+				pending.basePath,
+				HighResMvp::pathFromUtf8(
+					pathToUtf8(pending.resourcePath)
+				),
+				pending.frameFiles
+			);
+			bool changed = pending.changed->load(
+				std::memory_order_acquire
+			);
+			if(overrides.force
+				|| manifest.output.overwrite
+				|| !manifest.output.resume
+				|| changed
+				|| !packagedFileMatches(
+					pending.layoutPath,
+					layout,
+					pending.outputContext->stageDirectory,
+					pending.outputContext->archiveEntries
+				))
+			{
+				writeTextFile(pending.layoutPath, layout);
+				changed = true;
+			}
+			if(changed)
+				categoryDirty[category.id] = true;
+		}
+		pendingAnimationLayouts.clear();
 		if(failed > categoryFailureBaseline)
 			failedCategories.insert(category.id);
 

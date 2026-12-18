@@ -1099,9 +1099,9 @@ def main():
             os.fsync(output.fileno())
         os.replace(temporary_ready, cli.ready_file)
 
-    raw_requests = queue.Queue(maxsize=8)
-    gpu_requests = queue.Queue(maxsize=4)
-    completed_requests = queue.Queue(maxsize=4)
+    raw_requests = queue.Queue(maxsize=16)
+    gpu_requests = queue.Queue(maxsize=8)
+    completed_requests = queue.Queue(maxsize=8)
     stop = object()
     last_blocks_to_swap = None
     batch_enabled = (
@@ -1160,19 +1160,42 @@ def main():
             if scale < 1:
                 raise ValueError("Scale must be positive.")
 
+            input_format = str(request.get("inputFormat", "png")).lower()
+            raw_input_width = 0
+            raw_input_height = 0
+            if input_format == "raw-rgba8":
+                raw_input_width = int(request["inputWidth"])
+                raw_input_height = int(request["inputHeight"])
+                if raw_input_width <= 0 or raw_input_height <= 0:
+                    raise ValueError("Raw input dimensions must be positive.")
+
             rgb_frames = []
             for input_path in input_paths:
-                source = cv2.imread(input_path, cv2.IMREAD_UNCHANGED)
-                if source is None:
-                    raise RuntimeError(
-                        f"Cannot read input image: {input_path}"
+                if input_format == "raw-rgba8":
+                    raw = np.fromfile(input_path, dtype=np.uint8)
+                    expected = raw_input_width * raw_input_height * 4
+                    if raw.size != expected:
+                        raise RuntimeError(
+                            f"Invalid raw input size: {input_path}"
+                        )
+                    rgba = raw.reshape(
+                        raw_input_height,
+                        raw_input_width,
+                        4,
                     )
-                if source.ndim == 2:
-                    rgb = cv2.cvtColor(source, cv2.COLOR_GRAY2RGB)
-                elif source.shape[2] == 4:
-                    rgb = cv2.cvtColor(source, cv2.COLOR_BGRA2RGB)
+                    rgb = np.ascontiguousarray(rgba[:, :, :3])
                 else:
-                    rgb = cv2.cvtColor(source, cv2.COLOR_BGR2RGB)
+                    source = cv2.imread(input_path, cv2.IMREAD_UNCHANGED)
+                    if source is None:
+                        raise RuntimeError(
+                            f"Cannot read input image: {input_path}"
+                        )
+                    if source.ndim == 2:
+                        rgb = cv2.cvtColor(source, cv2.COLOR_GRAY2RGB)
+                    elif source.shape[2] == 4:
+                        rgb = cv2.cvtColor(source, cv2.COLOR_BGRA2RGB)
+                    else:
+                        rgb = cv2.cvtColor(source, cv2.COLOR_BGR2RGB)
                 rgb_frames.append(rgb)
 
             source_height, source_width = rgb_frames[0].shape[:2]
@@ -1185,6 +1208,18 @@ def main():
                     )
             target_width = source_width * scale
             target_height = source_height * scale
+            request_output_width = request.get("outputWidth")
+            request_output_height = request.get("outputHeight")
+            if (
+                request_output_width is not None
+                and int(request_output_width) != target_width
+            ) or (
+                request_output_height is not None
+                and int(request_output_height) != target_height
+            ):
+                raise ValueError(
+                    "SeedVR2 output dimensions do not match the input and scale."
+                )
             frame_count = len(rgb_frames)
             rgb_frames = np.stack(rgb_frames, axis=0)
             rgb_frames, crop = pad_extreme_aspect(rgb_frames)
@@ -1289,7 +1324,6 @@ def main():
                 )
             job.pop("frames", None)
             job["_result"] = result
-            job["output"] = result_to_frame_batch(result)
             return job
         except Exception as exc:
             traceback.print_exc(file=sys.stderr)
@@ -1466,7 +1500,6 @@ def main():
                 for job, result in zip(jobs, prepared_results):
                     job.pop("frames", None)
                     job["_result"] = result
-                    job["output"] = result_to_frame_batch(result)
         except Exception:
             traceback.print_exc(file=sys.stderr)
             sys.stderr.flush()
@@ -1494,6 +1527,10 @@ def main():
             padded_width = job["padded_width"]
             padded_height = job["padded_height"]
             scale = job["scale"]
+            if "_result" in job and "output" not in job:
+                job["output"] = result_to_frame_batch(
+                    job.pop("_result")
+                )
             output = np.asarray(job["output"])
             if output.ndim == 3:
                 output = output[None, ...]
@@ -1539,14 +1576,31 @@ def main():
                             else cv2.INTER_LANCZOS4
                         ),
                     )
-                output_bgr = cv2.cvtColor(
-                    (frame * 255.0 + 0.5).astype(np.uint8),
-                    cv2.COLOR_RGB2BGR,
+                output_rgb = np.ascontiguousarray(
+                    (frame * 255.0 + 0.5).astype(np.uint8)
                 )
-                if not cv2.imwrite(output_path, output_bgr):
-                    raise RuntimeError(
-                        f"Failed to write output image: {output_path}"
+                output_format = str(
+                    request.get("outputFormat", "png")
+                ).lower()
+                if output_format == "raw-rgb8":
+                    if (
+                        output_rgb.shape[1] != target_width
+                        or output_rgb.shape[0] != target_height
+                    ):
+                        raise RuntimeError(
+                            "SeedVR2 returned an unexpected raw output extent."
+                        )
+                    with open(output_path, "wb") as raw_output:
+                        output_rgb.tofile(raw_output)
+                else:
+                    output_bgr = cv2.cvtColor(
+                        output_rgb,
+                        cv2.COLOR_RGB2BGR,
                     )
+                    if not cv2.imwrite(output_path, output_bgr):
+                        raise RuntimeError(
+                            f"Failed to write output image: {output_path}"
+                        )
 
             emit_response(protocol_output, {"ok": True}, response_path)
         except Exception as exc:

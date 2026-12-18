@@ -106,7 +106,8 @@ public:
 		);
 		appendLog("  SETTINGS scales=" + scales);
 		appendLog(
-			"  PIPELINE-MODEL scheduler=asset-overlap postprocess_threads="
+			"  PIPELINE-MODEL scheduler=asset-overlap asset_workers=8 "
+			"postprocess_threads="
 			+ std::to_string(std::clamp(
 				std::thread::hardware_concurrency(),
 				1u,
@@ -501,7 +502,7 @@ private:
 				<< upscaleWallPercent << '%'
 				<< " gpu_non_upscale_wall=" << gpuNonUpscaleWall << '%'
 				<< " cpu_stage_wall=" << cpuWallPercent << '%'
-				<< " asset_workers=4"
+				<< " asset_workers=8"
 				<< " postprocess_threads=" << std::clamp(
 					std::thread::hardware_concurrency(),
 					1u,

@@ -28,6 +28,7 @@
 #include <chrono>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <mutex>
 #include <system_error>
 #include <utility>
@@ -40,6 +41,114 @@ namespace
 constexpr int workerPollIntervalMs = 25;
 constexpr std::chrono::minutes workerStartupTimeout{15};
 constexpr std::chrono::minutes workerImageTimeout{20};
+
+bool writeRawRgbaFile(
+	const std::filesystem::path & path,
+	const std::vector<unsigned char> & rgbaPixels,
+	uint32_t width,
+	uint32_t height,
+	std::string & error
+)
+{
+	const uint64_t expected =
+		static_cast<uint64_t>(width) * height * 4;
+	if(width == 0 || height == 0 || rgbaPixels.size() != expected)
+	{
+		error = "Invalid RGBA data for the SeedVR2 input file.";
+		return false;
+	}
+
+	std::error_code directoryError;
+	std::filesystem::create_directories(path.parent_path(), directoryError);
+	if(directoryError)
+	{
+		error = "Failed to create the SeedVR2 temporary directory: "
+			+ directoryError.message();
+		return false;
+	}
+
+	std::ofstream output(path, std::ios::binary | std::ios::trunc);
+	if(!output)
+	{
+		error = "Failed to open a SeedVR2 input file.";
+		return false;
+	}
+	output.write(
+		reinterpret_cast<const char *>(rgbaPixels.data()),
+		static_cast<std::streamsize>(expected)
+	);
+	output.close();
+	if(!output)
+	{
+		error = "Failed to write a SeedVR2 input file.";
+		return false;
+	}
+	return true;
+}
+
+bool readRawRgbImage(
+	const std::filesystem::path & path,
+	uint32_t width,
+	uint32_t height,
+	DecodedImage & image,
+	std::string & error
+)
+{
+	if(width == 0 || height == 0)
+	{
+		error = "Invalid dimensions for a SeedVR2 output file.";
+		return false;
+	}
+
+	const uint64_t pixelCount = static_cast<uint64_t>(width) * height;
+	const uint64_t rgbBytes = pixelCount * 3;
+	const uint64_t rgbaBytes = pixelCount * 4;
+	if(rgbBytes > std::numeric_limits<size_t>::max()
+		|| rgbaBytes > std::numeric_limits<size_t>::max())
+	{
+		error = "The SeedVR2 output image is too large.";
+		return false;
+	}
+
+	std::ifstream input(path, std::ios::binary);
+	if(!input)
+	{
+		error = "Failed to open a SeedVR2 output file.";
+		return false;
+	}
+	input.seekg(0, std::ios::end);
+	const std::streamoff size = input.tellg();
+	input.seekg(0, std::ios::beg);
+	if(size != static_cast<std::streamoff>(rgbBytes))
+	{
+		error = "SeedVR2 returned an output file with an unexpected size.";
+		return false;
+	}
+
+	std::vector<unsigned char> rgb(static_cast<size_t>(rgbBytes));
+	input.read(
+		reinterpret_cast<char *>(rgb.data()),
+		static_cast<std::streamsize>(rgb.size())
+	);
+	if(!input)
+	{
+		error = "Failed to read a SeedVR2 output file.";
+		return false;
+	}
+
+	image.width = width;
+	image.height = height;
+	image.quantizationBits = 8;
+	image.pixels.resize(static_cast<size_t>(rgbaBytes));
+	for(size_t pixel = 0; pixel < static_cast<size_t>(pixelCount); ++pixel)
+	{
+		image.pixels[pixel * 4 + 0] = rgb[pixel * 3 + 0];
+		image.pixels[pixel * 4 + 1] = rgb[pixel * 3 + 1];
+		image.pixels[pixel * 4 + 2] = rgb[pixel * 3 + 2];
+		image.pixels[pixel * 4 + 3] = 255;
+	}
+	return true;
+}
 
 std::filesystem::path normalizeSafetensorsName(
 	const std::filesystem::path & directory,
@@ -194,10 +303,10 @@ public:
 			const std::string prefix = std::to_string(requestId)
 				+ "-" + std::to_string(index);
 			inputPaths.push_back(
-				temporaryDirectory / ("input-" + prefix + ".png")
+				temporaryDirectory / ("input-" + prefix + ".rgba")
 			);
 			outputPaths.push_back(
-				temporaryDirectory / ("output-" + prefix + ".png")
+				temporaryDirectory / ("output-" + prefix + ".rgb")
 			);
 		}
 		const auto cleanupFiles = [&]()
@@ -229,14 +338,13 @@ public:
 				cleanupFiles();
 				return SeedVr2BackendStatus::FAILED;
 			}
-			// PNG encoding clears RGB under alpha 0, while SeedVR2 ignores alpha.
+			// SeedVR2 ignores alpha; preserve opaque colors across transparent areas.
 			bleedTransparentColorsForOpaqueInference(workerInput);
-			if(!writePngFile(
+			if(!writeRawRgbaFile(
 				   inputPaths[index],
 				   workerInput.pixels,
 				   workerInput.width,
 				   workerInput.height,
-				   8,
 				   error
 			   ))
 			{
@@ -275,6 +383,18 @@ public:
 		}
 		request.insert(QStringLiteral("response"), QString::fromStdWString(responsePath.wstring()));
 		request.insert(QStringLiteral("scale"), scale);
+		request.insert(QStringLiteral("inputFormat"), QStringLiteral("raw-rgba8"));
+		request.insert(QStringLiteral("outputFormat"), QStringLiteral("raw-rgb8"));
+		request.insert(QStringLiteral("inputWidth"), static_cast<int>(canvasWidth));
+		request.insert(QStringLiteral("inputHeight"), static_cast<int>(canvasHeight));
+		request.insert(
+			QStringLiteral("outputWidth"),
+			static_cast<int>(canvasWidth * static_cast<uint32_t>(scale))
+		);
+		request.insert(
+			QStringLiteral("outputHeight"),
+			static_cast<int>(canvasHeight * static_cast<uint32_t>(scale))
+		);
 
 		const auto timeout = workerImageTimeout
 			+ std::chrono::minutes(
@@ -315,7 +435,13 @@ public:
 		{
 			const DecodedImage & source = *sources[index];
 			DecodedImage generated;
-			if(!decodeImage(outputPaths[index], generated, error))
+			if(!readRawRgbImage(
+				   outputPaths[index],
+				   commonWidth,
+				   commonHeight,
+				   generated,
+				   error
+			   ))
 			{
 				cleanupFiles();
 				return SeedVr2BackendStatus::FAILED;
