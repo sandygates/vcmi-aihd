@@ -34,6 +34,8 @@
     selectedPairKey: "",
     mappingPreviewMode: "original",
     mappingPreviewZoom: 100,
+    mappingPreviewZoomManual: false,
+    mappingPreviewPairKey: "",
     mappingPreviewFit: null,
     mappingPreviewBounds: { width: 0, height: 0 },
     mappingPreviewProcessUrl: "",
@@ -1917,6 +1919,54 @@
     }
   }
 
+  const MAPPING_PREVIEW_ZOOM_LEVELS = [50, 75, 100, 200, 400];
+
+  function normalizeMappingPreviewZoom(zoom) {
+    const numeric = Number(zoom);
+    if (!Number.isFinite(numeric)) {
+      return 100;
+    }
+    let closest = MAPPING_PREVIEW_ZOOM_LEVELS[0];
+    let bestDistance = Math.abs(numeric - closest);
+    for (const level of MAPPING_PREVIEW_ZOOM_LEVELS) {
+      const distance = Math.abs(numeric - level);
+      if (distance < bestDistance) {
+        closest = level;
+        bestDistance = distance;
+      }
+    }
+    return closest;
+  }
+
+  function setMappingPreviewZoom(zoom) {
+    const normalized = normalizeMappingPreviewZoom(zoom);
+    const index = MAPPING_PREVIEW_ZOOM_LEVELS.indexOf(normalized);
+    state.mappingPreviewZoom = normalized;
+    elements.mappingPreviewZoom.value = String(index >= 0 ? index : 2);
+    elements.mappingPreviewZoomValue.value = `${normalized}%`;
+    elements.mappingPreviewZoomValue.textContent = `${normalized}%`;
+    return normalized;
+  }
+
+  function autoMappingPreviewZoom(
+    imageWidth,
+    imageHeight,
+    availableWidth,
+    availableHeight
+  ) {
+    let chosen = MAPPING_PREVIEW_ZOOM_LEVELS[0];
+    for (const zoom of MAPPING_PREVIEW_ZOOM_LEVELS) {
+      const scale = zoom / 100;
+      if (
+        imageWidth * scale * 2 <= availableWidth
+        && imageHeight * scale <= availableHeight
+      ) {
+        chosen = zoom;
+      }
+    }
+    return chosen;
+  }
+
   function mappingPreviewFigure(
     source,
     caption,
@@ -1932,15 +1982,18 @@
     image.alt = caption;
     image.dataset.fit = fit;
     canvas.append(image);
-    const label = document.createElement("figcaption");
+    figure.append(canvas);
+    const captionItem = document.createElement("div");
+    captionItem.className = `mapping-comparison-caption-item ${className}-caption`.trim();
     const captionText = document.createElement("span");
     captionText.className = "mapping-preview-caption";
     captionText.textContent = caption;
     captionText.title = caption;
     const resolution = document.createElement("span");
     resolution.className = "mapping-preview-resolution";
-    label.append(captionText, resolution);
-    figure.append(canvas, label);
+    captionItem.append(captionText, resolution);
+    figure._captionElement = captionItem;
+    figure._resolutionElement = resolution;
     return figure;
   }
 
@@ -1993,7 +2046,8 @@
     }
     figure.dataset.resolutionWidth = String(resolutionWidth);
     figure.dataset.resolutionHeight = String(resolutionHeight);
-    const resolution = figure.querySelector(".mapping-preview-resolution");
+    const resolution = figure._resolutionElement
+      || figure.querySelector(".mapping-preview-resolution");
     if (!resolution) {
       return;
     }
@@ -2014,47 +2068,43 @@
     comparison,
     leftFigure,
     rightFigure,
-    divider,
     displayWidth,
     displayHeight
   ) {
-    comparison.style.width = `${displayWidth * 2}px`;
     comparison.style.gridTemplateColumns =
-      `${displayWidth}px ${displayWidth}px`;
+      `minmax(${displayWidth}px, 1fr) minmax(${displayWidth}px, 1fr)`;
     for (const figure of [leftFigure, rightFigure]) {
       const canvas = figure.querySelector(".mapping-preview-canvas");
       canvas.style.width = `${displayWidth}px`;
       canvas.style.height = `${displayHeight}px`;
     }
-    divider.style.left = `${displayWidth}px`;
   }
 
   function fitMappingSideBySidePreview(
+    viewport,
     comparison,
+    note,
     leftFigure,
     rightFigure,
-    sourceFitLabel
+    sourceFitLabel,
+    reuseCachedBounds = false
   ) {
     const leftImage = leftFigure.querySelector("img");
     const rightImage = rightFigure.querySelector("img");
-    const note = comparison.querySelector(".mapping-scale-note");
-    const divider = comparison.querySelector(
-      ".mapping-comparison-divider"
-    );
-    if (!leftImage || !rightImage || !note || !divider) {
+    if (!leftImage || !rightImage || !note) {
       return;
     }
     const cachedBounds = state.mappingPreviewBounds;
-    if (cachedBounds.width > 0 && cachedBounds.height > 0) {
+    if (reuseCachedBounds && cachedBounds.width > 0 && cachedBounds.height > 0) {
       applyMappingPreviewSize(
         comparison,
         leftFigure,
         rightFigure,
-        divider,
         cachedBounds.width,
         cachedBounds.height
       );
     }
+    let centeredInitialOverflow = false;
     const update = () => {
       const leftWidth = leftImage.naturalWidth;
       const leftHeight = leftImage.naturalHeight;
@@ -2081,32 +2131,35 @@
           }
           : null
       );
-      const stageStyle = getComputedStyle(elements.mappingPreviewStage);
+      const comparisonStyle = getComputedStyle(comparison);
       const horizontalPadding =
-        Number.parseFloat(stageStyle.paddingLeft)
-        + Number.parseFloat(stageStyle.paddingRight);
+        Number.parseFloat(comparisonStyle.paddingLeft)
+        + Number.parseFloat(comparisonStyle.paddingRight);
       const verticalPadding =
-        Number.parseFloat(stageStyle.paddingTop)
-        + Number.parseFloat(stageStyle.paddingBottom);
+        Number.parseFloat(comparisonStyle.paddingTop)
+        + Number.parseFloat(comparisonStyle.paddingBottom);
       const availableWidth = Math.max(
-        160,
-        elements.mappingPreviewStage.clientWidth - horizontalPadding - 2
+        100,
+        viewport.clientWidth - horizontalPadding - 2
       );
       const availableHeight = Math.max(
-        100,
-        elements.mappingPreviewStage.clientHeight - verticalPadding - 48
+        80,
+        viewport.clientHeight - verticalPadding - 2
       );
+      if (!state.mappingPreviewZoomManual) {
+        setMappingPreviewZoom(
+          autoMappingPreviewZoom(
+            leftWidth,
+            leftHeight,
+            availableWidth,
+            availableHeight
+          )
+        );
+      }
       const leftAspect = leftWidth / leftHeight;
-      const fitHeight = Math.min(
-        leftHeight,
-        availableWidth / (leftAspect * 2),
-        availableHeight
-      );
-      const displayHeight = Math.max(
-        1,
-        fitHeight * (state.mappingPreviewZoom / 100)
-      );
-      const displayWidth = Math.max(1, displayHeight * leftAspect);
+      const scale = state.mappingPreviewZoom / 100;
+      const displayWidth = Math.max(1, Math.round(leftWidth * scale));
+      const displayHeight = Math.max(1, Math.round(leftHeight * scale));
       state.mappingPreviewBounds = {
         width: displayWidth,
         height: displayHeight,
@@ -2115,7 +2168,6 @@
         comparison,
         leftFigure,
         rightFigure,
-        divider,
         displayWidth,
         displayHeight
       );
@@ -2137,17 +2189,24 @@
       } else {
         note.hidden = true;
       }
-      elements.mappingPreviewStage.classList.toggle(
-        "is-zoomed",
-        displayWidth * 2 > availableWidth + 1
-          || displayHeight > availableHeight + 1
-      );
+      const isZoomed = displayWidth * 2 > availableWidth + 1
+        || displayHeight > availableHeight + 1;
+      elements.mappingPreviewStage.classList.toggle("is-zoomed", isZoomed);
+      if (!centeredInitialOverflow && isZoomed) {
+        centeredInitialOverflow = true;
+        viewport.scrollLeft = Math.max(
+          0,
+          Math.round((viewport.scrollWidth - viewport.clientWidth) / 2)
+        );
+        viewport.scrollTop = Math.max(
+          0,
+          Math.round((viewport.scrollHeight - viewport.clientHeight) / 2)
+        );
+      }
     };
     state.mappingPreviewFit = update;
     state.mappingPreviewResizeObserver = new ResizeObserver(update);
-    state.mappingPreviewResizeObserver.observe(
-      elements.mappingPreviewStage
-    );
+    state.mappingPreviewResizeObserver.observe(viewport);
     mappingImageDimensions(leftImage).then(update);
     mappingImageDimensions(rightImage).then(update);
   }
@@ -2168,6 +2227,9 @@
     }
     if (!pair || !left || !right) {
       disconnectMappingPreviewObserver();
+      state.mappingPreviewPairKey = "";
+      state.mappingPreviewZoomManual = false;
+      state.mappingPreviewBounds = { width: 0, height: 0 };
       elements.mappingPreviewStage.replaceChildren();
       elements.mappingPreviewTitle.textContent = "No mapped frame selected";
       elements.mappingPreviewDetail.textContent = "";
@@ -2221,24 +2283,50 @@
       "is-processing",
       mappingProcessHasGeometry(pair.process)
     );
+    const isSamePair = pair.key === state.mappingPreviewPairKey;
+    if (!isSamePair) {
+      state.mappingPreviewPairKey = pair.key;
+      state.mappingPreviewZoomManual = false;
+      state.mappingPreviewBounds = { width: 0, height: 0 };
+    }
     const items = [leftFigure, rightFigure];
+    const viewport = document.createElement("div");
+    viewport.className = "mapping-comparison-viewport";
     const comparison = document.createElement("div");
     comparison.className = "mapping-comparison side-by-side";
     comparison.append(...items);
-    const note = document.createElement("div");
-    note.className = "mapping-scale-note";
-    note.hidden = true;
-    comparison.append(note);
     const divider = document.createElement("span");
     divider.className = "mapping-comparison-divider";
     divider.setAttribute("aria-hidden", "true");
     comparison.append(divider);
-    elements.mappingPreviewStage.append(comparison);
+    viewport.append(comparison);
+
+    const footer = document.createElement("div");
+    footer.className = "mapping-comparison-footer";
+    const captions = document.createElement("div");
+    captions.className = "mapping-comparison-captions";
+    const footerDivider = document.createElement("span");
+    footerDivider.className = "mapping-comparison-divider";
+    footerDivider.setAttribute("aria-hidden", "true");
+    captions.append(
+      leftFigure._captionElement,
+      rightFigure._captionElement,
+      footerDivider
+    );
+    const note = document.createElement("div");
+    note.className = "mapping-scale-note";
+    note.hidden = true;
+    footer.append(captions, note);
+
+    elements.mappingPreviewStage.append(viewport, footer);
     fitMappingSideBySidePreview(
+      viewport,
       comparison,
+      note,
       leftFigure,
       rightFigure,
-      sourceFit.label
+      sourceFit.label,
+      isSamePair
     );
     void applyMappingProcessPreview(
       pair,
@@ -4805,7 +4893,24 @@
     updateSelectionSummary();
   }
 
-  async function treeOperation(payload, { rethrow = false } = {}) {
+  function isDescendantNode(nodeId, ancestorId) {
+    if (!nodeId || !ancestorId) {
+      return false;
+    }
+    let current = state.parents.get(nodeId);
+    while (current) {
+      if (current === ancestorId) {
+        return true;
+      }
+      current = state.parents.get(current);
+    }
+    return false;
+  }
+
+  async function treeOperation(
+    payload,
+    { rethrow = false, nextSelectedNodeId = "" } = {}
+  ) {
     try {
       const routes = {
         save: ["PUT", "resource-tree"],
@@ -4829,6 +4934,9 @@
         applySelectionIds(result.selectedIds);
       }
       if (operation !== "save") {
+        if (nextSelectedNodeId) {
+          state.selectedNodeId = nextSelectedNodeId;
+        }
         await load(true);
       }
     } catch (error) {
@@ -4904,24 +5012,33 @@
   }
 
   async function showTreeDeleteDialog(node) {
+    const parentId = state.parents.get(node.id);
+    const parentNode = parentId ? state.nodes.get(parentId) : null;
+    const parentName = parentNode?.name || "父类别";
     await dialogs.confirm({
       title: "Delete directory",
       message:
-        "Only the category-tree entry is removed. Resource files are not " +
-        "deleted; resources without a category will appear under 物理目录结构.",
+        `Only the category-tree entry is removed. Resource files are not ` +
+        `deleted; files in this category will be moved to "${parentName}".`,
       summaryLabel: "Directory",
       summary: node.name,
       confirmText: "Delete",
       busyText: "Deleting...",
       danger: true,
       onConfirm: async () => {
+        const selectedInsideDeleted =
+          state.selectedNodeId === node.id
+          || isDescendantNode(state.selectedNodeId, node.id);
         await treeOperation(
           {
             operation: "delete",
             groupIndex: node.groupIndex,
             path: node.path || [],
           },
-          { rethrow: true }
+          {
+            rethrow: true,
+            nextSelectedNodeId: selectedInsideDeleted ? parentId || "" : "",
+          }
         );
       },
     });
@@ -5443,10 +5560,10 @@
     });
   }
   elements.mappingPreviewZoom.addEventListener("input", () => {
-    state.mappingPreviewZoom = Number(elements.mappingPreviewZoom.value || 100);
-    elements.mappingPreviewZoomValue.value = `${state.mappingPreviewZoom}%`;
-    elements.mappingPreviewZoomValue.textContent =
-      `${state.mappingPreviewZoom}%`;
+    const index = Math.trunc(Number(elements.mappingPreviewZoom.value));
+    const level = MAPPING_PREVIEW_ZOOM_LEVELS[index] ?? 100;
+    state.mappingPreviewZoomManual = true;
+    setMappingPreviewZoom(level);
     state.mappingPreviewFit?.();
   });
 
@@ -5811,7 +5928,7 @@
     previewWindow.document.title = elements.previewName.textContent || "Preview";
     const style = previewWindow.document.createElement("style");
     style.textContent =
-      "html,body{margin:0;min-height:100%;background:#20262d}body{display:grid;place-items:center;overflow:auto}img{max-width:none;image-rendering:auto}";
+      "html,body{margin:0;min-height:100%;background:#20262d}body{display:grid;place-items:center;overflow:auto}img{max-width:none;image-rendering:auto;outline:1px solid rgba(255,255,255,0.35)}";
     previewWindow.document.head.append(style);
     const popupImage = previewWindow.document.createElement("img");
     popupImage.src = popupDataUrl;

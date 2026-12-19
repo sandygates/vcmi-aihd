@@ -1837,21 +1837,87 @@ QJsonObject HighResModDialog::guiTreeRequest(
 			status = 404;
 			return {{"ok", false}, {"error", tr("Group was not found.")}};
 		}
-		std::function<void(const ResourceTreeFolder &)> removeSelections;
-		removeSelections = [this, &removeSelections](const ResourceTreeFolder & node)
+		std::function<void(
+			const ResourceTreeFolder &,
+			bool,
+			std::vector<ResourcePath> &,
+			std::optional<HighResModGenerator::EAlgorithm> &,
+			bool &
+		)> collectSubtree;
+		collectSubtree = [&collectSubtree](
+			const ResourceTreeFolder & node,
+			bool inheritedSkip,
+			std::vector<ResourcePath> & outFiles,
+			std::optional<HighResModGenerator::EAlgorithm> & uniformAlgorithm,
+			bool & mixedAlgorithms
+		)
 		{
-			for(const ResourcePath & resource : node.files)
-				resourceModel->selectedResourceKeys.remove(resourceCacheKey(resource));
+			const bool skipped = inheritedSkip || node.skipGeneration;
+			if(!node.files.empty())
+			{
+				outFiles.insert(outFiles.end(), node.files.begin(), node.files.end());
+				if(!skipped)
+				{
+					if(!uniformAlgorithm)
+						uniformAlgorithm = node.algorithm;
+					else if(*uniformAlgorithm != node.algorithm)
+						mixedAlgorithms = true;
+				}
+			}
 			for(const ResourceTreeFolder & child : node.children)
-				removeSelections(child);
+				collectSubtree(child, skipped, outFiles, uniformAlgorithm, mixedAlgorithms);
+		};
+		const auto appendMovedFiles = [](
+			std::vector<ResourcePath> & destination,
+			std::vector<ResourcePath> && movedFiles
+		)
+		{
+			if(movedFiles.empty())
+				return;
+			QSet<QString> existingKeys;
+			existingKeys.reserve(static_cast<int>(destination.size()));
+			for(const ResourcePath & resource : destination)
+				existingKeys.insert(resourceCacheKey(resource));
+			for(ResourcePath & resource : movedFiles)
+			{
+				const QString key = resourceCacheKey(resource);
+				if(existingKeys.contains(key))
+					continue;
+				existingKeys.insert(key);
+				destination.push_back(std::move(resource));
+			}
+			std::sort(
+				destination.begin(),
+				destination.end(),
+				[](const ResourcePath & left, const ResourcePath & right)
+				{
+					return resourceNameLess(
+						left.getOriginalName(),
+						right.getOriginalName()
+					);
+				}
+			);
 		};
 		if(path.isEmpty())
 		{
 			ResourceTreeGroup & group = resourceModel->resourceTreeGroups[groupIndex];
-			for(const ResourcePath & resource : group.files)
-				resourceModel->selectedResourceKeys.remove(resourceCacheKey(resource));
+			std::vector<ResourcePath> movedFiles = group.files;
+			std::optional<HighResModGenerator::EAlgorithm> uniformAlgorithm;
+			bool mixedAlgorithms = false;
 			for(const ResourceTreeFolder & folder : group.folders)
-				removeSelections(folder);
+			{
+				collectSubtree(
+					folder,
+					group.skipGeneration,
+					movedFiles,
+					uniformAlgorithm,
+					mixedAlgorithms
+				);
+			}
+			appendMovedFiles(
+				resourceModel->resourceTreeRootFiles,
+				std::move(movedFiles)
+			);
 			resourceModel->resourceTreeGroups.erase(
 				resourceModel->resourceTreeGroups.begin() + groupIndex
 			);
@@ -1860,17 +1926,31 @@ QJsonObject HighResModDialog::guiTreeRequest(
 		else
 		{
 			QVariantList parentPath = path.mid(0, path.size() - 1);
-			std::vector<ResourceTreeFolder> * siblings = parentPath.isEmpty()
-				? &resourceModel->resourceTreeGroups[groupIndex].folders
-				: nullptr;
-			if(!parentPath.isEmpty())
+			std::vector<ResourceTreeFolder> * siblings = nullptr;
+			std::vector<ResourcePath> * parentFiles = nullptr;
+			HighResModGenerator::EAlgorithm * parentAlgorithm = nullptr;
+			bool parentSkipGeneration = false;
+			if(parentPath.isEmpty())
 			{
-				if(ResourceTreeFolder * parent = nodeForPath(groupIndex, parentPath))
-					siblings = &parent->children;
+				ResourceTreeGroup & parentGroup =
+					resourceModel->resourceTreeGroups[groupIndex];
+				siblings = &parentGroup.folders;
+				parentFiles = &parentGroup.files;
+				parentAlgorithm = &parentGroup.algorithm;
+				parentSkipGeneration = parentGroup.skipGeneration;
+			}
+			else if(ResourceTreeFolder * parent = nodeForPath(groupIndex, parentPath))
+			{
+				siblings = &parent->children;
+				parentFiles = &parent->files;
+				parentAlgorithm = &parent->algorithm;
+				parentSkipGeneration = parent->skipGeneration;
 			}
 			const int nodeIndex = path.back().toInt();
 			if(
 				!siblings
+				|| !parentFiles
+				|| !parentAlgorithm
 				|| nodeIndex < 0
 				|| nodeIndex >= static_cast<int>(siblings->size())
 			)
@@ -1878,8 +1958,27 @@ QJsonObject HighResModDialog::guiTreeRequest(
 				status = 404;
 				return {{"ok", false}, {"error", tr("Folder was not found.")}};
 			}
-			removeSelections(siblings->at(nodeIndex));
+			std::vector<ResourcePath> movedFiles;
+			std::optional<HighResModGenerator::EAlgorithm> uniformAlgorithm;
+			bool mixedAlgorithms = false;
+			collectSubtree(
+				siblings->at(nodeIndex),
+				false,
+				movedFiles,
+				uniformAlgorithm,
+				mixedAlgorithms
+			);
+			if(
+				parentFiles->empty()
+				&& !parentSkipGeneration
+				&& uniformAlgorithm
+				&& !mixedAlgorithms
+			)
+			{
+				*parentAlgorithm = *uniformAlgorithm;
+			}
 			siblings->erase(siblings->begin() + nodeIndex);
+			appendMovedFiles(*parentFiles, std::move(movedFiles));
 			changed = true;
 		}
 	}

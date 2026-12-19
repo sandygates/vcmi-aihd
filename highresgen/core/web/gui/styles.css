@@ -9,6 +9,7 @@
   --surface-active: #e3f1ef;
   --line: #d5dbe2;
   --line-strong: #b7c1cc;
+  --preview-frame: #6e7882;
   --primary: #1f6f68;
   --primary-strong: #185e58;
   --primary-soft: #e5f2f0;
@@ -899,10 +900,10 @@ input:focus-visible,
 .mapping-preview-stage {
   min-height: 200px;
   flex: 1;
-  display: grid;
-  place-items: center;
-  overflow: auto;
-  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
   background-color: #edf0f3;
   background-image:
     linear-gradient(45deg, #dfe4e9 25%, transparent 25%),
@@ -913,12 +914,18 @@ input:focus-visible,
   background-size: 16px 16px;
 }
 
-.mapping-preview-stage.is-zoomed {
-  place-items: start;
+.mapping-preview-stage > .empty-state {
+  margin: auto;
+  padding: 16px;
 }
 
-.mapping-preview-stage.is-zoomed .mapping-comparison {
-  margin: 0 auto;
+.mapping-comparison-viewport {
+  min-height: 0;
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(100%, max-content);
+  grid-template-rows: minmax(100%, max-content);
+  overflow: auto;
 }
 
 .mapping-comparison {
@@ -931,19 +938,30 @@ input:focus-visible,
 }
 
 .mapping-comparison.side-by-side {
-  min-height: 0;
-  align-items: start;
+  min-width: 100%;
+  min-height: 100%;
+  width: auto;
+  align-items: center;
   gap: 0;
+  padding: 12px;
   position: relative;
 }
 
 .mapping-comparison.side-by-side .mapping-preview-item {
   min-height: 0;
-  gap: 4px;
+  gap: 0;
   padding: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
+}
+
+.mapping-comparison.side-by-side .mapping-preview-low {
+  justify-self: end;
+}
+
+.mapping-comparison.side-by-side .mapping-preview-high {
+  justify-self: start;
 }
 
 .mapping-comparison.side-by-side .mapping-preview-canvas {
@@ -951,6 +969,7 @@ input:focus-visible,
   overflow: hidden;
   position: relative;
   background: rgba(255, 255, 255, 0.72);
+  outline: 1px solid var(--preview-frame);
 }
 
 .mapping-comparison.side-by-side .mapping-preview-canvas img {
@@ -980,23 +999,58 @@ input:focus-visible,
 .mapping-comparison-divider {
   position: absolute;
   top: 0;
-  bottom: 34px;
-  left: 0;
+  bottom: 0;
+  left: 50%;
   width: 2px;
-  background: var(--line-strong);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.78);
+  background: var(--preview-frame);
   transform: translateX(-50%);
   pointer-events: none;
   z-index: 2;
 }
 
+.mapping-comparison-footer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid rgba(31, 42, 54, 0.12);
+  background: rgba(255, 255, 255, 0.86);
+}
+
+.mapping-comparison-captions {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+}
+
+.mapping-comparison-captions .mapping-comparison-divider {
+  top: -1px;
+}
+
+.mapping-comparison-caption-item {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 6px 10px;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 10px;
+  text-align: center;
+  white-space: nowrap;
+}
+
 .mapping-scale-note {
-  grid-column: 1 / -1;
-  padding-top: 5px;
+  padding: 3px 10px 5px;
+  border-top: 1px solid rgba(31, 42, 54, 0.08);
   color: var(--text-faint);
   font-size: 10px;
   text-align: center;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mapping-scale-note[hidden] {
@@ -1532,6 +1586,8 @@ body.mapping-panel-resizing {
   object-fit: contain;
   image-rendering: auto;
   transform-origin: top left;
+  outline: 1px solid var(--preview-frame);
+  box-shadow: 0 1px 4px rgba(31, 42, 54, 0.14);
 }
 
 .preview-stage.dragging {
@@ -1617,6 +1673,8 @@ body.mapping-panel-resizing {
   position: relative;
   flex: none;
   overflow: hidden;
+  outline: 1px solid var(--preview-frame);
+  box-shadow: 0 1px 4px rgba(31, 42, 54, 0.14);
 }
 
 .split-view canvas,
@@ -1635,6 +1693,8 @@ body.mapping-panel-resizing {
   align-items: center;
   flex: none;
   overflow: hidden;
+  outline: 1px solid var(--preview-frame);
+  box-shadow: 0 1px 4px rgba(31, 42, 54, 0.14);
 }
 
 .side-by-side-view canvas {
@@ -1650,7 +1710,7 @@ body.mapping-panel-resizing {
   flex: none;
   width: 2px;
   align-self: stretch;
-  background: rgb(110, 120, 130);
+  background: var(--preview-frame);
   pointer-events: none;
 }
 
