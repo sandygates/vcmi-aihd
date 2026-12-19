@@ -59,6 +59,54 @@ target_link_libraries(vcmihighresgen_gui
 		Qt${QT_VERSION_MAJOR}::Network
 		Qt${QT_VERSION_MAJOR}::Widgets
 )
+if(ENABLE_PCH)
+	target_precompile_headers(vcmihighresgen_gui PRIVATE
+		<algorithm>
+		<chrono>
+		<cstdint>
+		<functional>
+		<memory>
+		<optional>
+		<string>
+		<vector>
+		<QApplication>
+		<QCheckBox>
+		<QComboBox>
+		<QDialog>
+		<QDir>
+		<QFile>
+		<QFileInfo>
+		<QGroupBox>
+		<QHBoxLayout>
+		<QHeaderView>
+		<QImage>
+		<QJsonArray>
+		<QJsonDocument>
+		<QJsonObject>
+		<QLabel>
+		<QLineEdit>
+		<QList>
+		<QMainWindow>
+		<QMap>
+		<QMessageBox>
+		<QObject>
+		<QPainter>
+		<QPixmap>
+		<QPlainTextEdit>
+		<QProgressBar>
+		<QPushButton>
+		<QSet>
+		<QSettings>
+		<QSplitter>
+		<QString>
+		<QStringList>
+		<QTimer>
+		<QTreeWidget>
+		<QVBoxLayout>
+		<QVector>
+		<QWidget>
+	)
+endif()
 add_dependencies(vcmihighresgen_gui highres_realesrgan_core)
 
 vcmi_set_output_dir(vcmihighresgen_gui "")

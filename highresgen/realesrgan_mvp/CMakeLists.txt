@@ -20,7 +20,16 @@ set(PIPELINE_NEXT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../pipeline_next")
 add_subdirectory("${PIPELINE_NEXT_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/pipeline_next")
 
 set(REALESRGAN_ARCHIVE "${CMAKE_CURRENT_SOURCE_DIR}/../core/realesrgan-ncnn-vulkan-20220424-windows.zip")
-set(REALESRGAN_RUNTIME_DIR "${CMAKE_CURRENT_BINARY_DIR}/realesrgan-runtime")
+if(TARGET highresgen-runtime AND DEFINED REALESRGAN_RUNTIME_DIR AND DEFINED REALESRGAN_MARKER)
+	set(_mvp_realesrgan_runtime_dir "${REALESRGAN_RUNTIME_DIR}")
+	set(_mvp_realesrgan_marker "${REALESRGAN_MARKER}")
+	set(_mvp_use_shared_runtime ON)
+else()
+	set(_mvp_realesrgan_runtime_dir "${CMAKE_CURRENT_BINARY_DIR}/realesrgan-runtime")
+	set(_mvp_realesrgan_marker "${_mvp_realesrgan_runtime_dir}/.models-extracted")
+	set(_mvp_use_shared_runtime OFF)
+endif()
+get_filename_component(_mvp_copy_stale_script "${CMAKE_CURRENT_SOURCE_DIR}/../runtime/CopyDirIfStale.cmake" ABSOLUTE)
 set(CPRSMALL_MASK_ATLAS "${CMAKE_CURRENT_SOURCE_DIR}/special-data/cprsmall-mask-atlas.png")
 set(STB_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../core/ncnn/src")
 set(SHARED_JSON_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../client/lib/discord-presence/src")
@@ -39,6 +48,23 @@ else()
 			set(NCNN_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 			set(NCNN_INSTALL_SDK OFF CACHE BOOL "" FORCE)
 			set(NCNN_SHARED_LIB OFF CACHE BOOL "" FORCE)
+			set(NCNN_C_API OFF CACHE BOOL "" FORCE)
+			set(NCNN_PIXEL_ROTATE OFF CACHE BOOL "" FORCE)
+			set(NCNN_PIXEL_AFFINE OFF CACHE BOOL "" FORCE)
+			set(NCNN_PIXEL_DRAWING OFF CACHE BOOL "" FORCE)
+			set(NCNN_INT8 OFF CACHE BOOL "" FORCE)
+			set(NCNN_WEIGHT_QUANT OFF CACHE BOOL "" FORCE)
+			set(NCNN_BF16 OFF CACHE BOOL "" FORCE)
+			set(NCNN_AVX512 OFF CACHE BOOL "" FORCE)
+			set(NCNN_AVX512VNNI OFF CACHE BOOL "" FORCE)
+			set(NCNN_AVX512BF16 OFF CACHE BOOL "" FORCE)
+			set(NCNN_AVX512FP16 OFF CACHE BOOL "" FORCE)
+			set(NCNN_AVXVNNI OFF CACHE BOOL "" FORCE)
+			set(NCNN_AVXVNNIINT8 OFF CACHE BOOL "" FORCE)
+			set(NCNN_AVXVNNIINT16 OFF CACHE BOOL "" FORCE)
+			set(NCNN_AVXNECONVERT OFF CACHE BOOL "" FORCE)
+			set(NCNN_XOP OFF CACHE BOOL "" FORCE)
+			set(NCNN_FMA4 OFF CACHE BOOL "" FORCE)
 			find_package(Vulkan REQUIRED)
 			add_subdirectory(
 				"${CMAKE_CURRENT_SOURCE_DIR}/../core/ncnn"
@@ -75,14 +101,19 @@ if(NOT EXISTS "${REALESRGAN_ARCHIVE}")
 	message(FATAL_ERROR "Real-ESRGAN runtime archive is missing: ${REALESRGAN_ARCHIVE}")
 endif()
 
-file(REMOVE_RECURSE "${REALESRGAN_RUNTIME_DIR}")
-file(MAKE_DIRECTORY "${REALESRGAN_RUNTIME_DIR}")
-file(ARCHIVE_EXTRACT
-	INPUT "${REALESRGAN_ARCHIVE}"
-	DESTINATION "${REALESRGAN_RUNTIME_DIR}"
-	PATTERNS
-		"models/*"
-)
+if(NOT _mvp_use_shared_runtime)
+	if(NOT EXISTS "${_mvp_realesrgan_marker}" OR "${REALESRGAN_ARCHIVE}" IS_NEWER_THAN "${_mvp_realesrgan_marker}")
+		file(REMOVE_RECURSE "${_mvp_realesrgan_runtime_dir}")
+		file(MAKE_DIRECTORY "${_mvp_realesrgan_runtime_dir}")
+		file(ARCHIVE_EXTRACT
+			INPUT "${REALESRGAN_ARCHIVE}"
+			DESTINATION "${_mvp_realesrgan_runtime_dir}"
+			PATTERNS
+				"models/*"
+		)
+		file(TOUCH "${_mvp_realesrgan_marker}")
+	endif()
+endif()
 
 add_library(highres_realesrgan_runtime STATIC
 	src/ControlProtocol.cpp
@@ -123,7 +154,19 @@ if(NOT TARGET highres_xbrz)
 	)
 endif()
 
-if(Qt5_FOUND)
+if(TARGET vcmiHighResImageCore)
+	target_sources(highres_realesrgan_runtime PRIVATE
+		src/SpecializedMapping.cpp
+	)
+	target_link_libraries(highres_realesrgan_runtime
+		PRIVATE
+			vcmiHighResImageCore
+	)
+	target_compile_definitions(highres_realesrgan_runtime
+		PRIVATE
+			HIGHRES_HAS_QT_COMPOSITION=1
+	)
+elseif(Qt5_FOUND)
 	target_sources(highres_realesrgan_runtime PRIVATE
 		src/SpecializedMapping.cpp
 	)
@@ -161,6 +204,28 @@ if(Qt5_FOUND)
 else()
 	target_sources(highres_realesrgan_runtime PRIVATE
 		src/SpecializedMappingStub.cpp
+	)
+endif()
+
+if(ENABLE_PCH)
+	set_source_files_properties(src/StbImage.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+	target_precompile_headers(highres_realesrgan_runtime PRIVATE
+		<algorithm>
+		<atomic>
+		<chrono>
+		<cstdint>
+		<filesystem>
+		<fstream>
+		<functional>
+		<map>
+		<memory>
+		<mutex>
+		<optional>
+		<sstream>
+		<string>
+		<thread>
+		<unordered_map>
+		<vector>
 	)
 endif()
 
@@ -237,6 +302,9 @@ function(add_highres_realesrgan_app target source)
 		PRIVATE
 			highres_realesrgan_runtime
 	)
+	if(_mvp_use_shared_runtime)
+		add_dependencies(${target} highresgen-runtime)
+	endif()
 	add_custom_command(
 		TARGET ${target}
 		POST_BUILD
@@ -245,9 +313,12 @@ function(add_highres_realesrgan_app target source)
 			"$<TARGET_FILE_DIR:${target}>/realesrgan/realesrgan-ncnn-vulkan.exe"
 			"$<TARGET_FILE_DIR:${target}>/realesrgan/vcomp140.dll"
 			"$<TARGET_FILE_DIR:${target}>/realesrgan/README_windows.md"
-		COMMAND "${CMAKE_COMMAND}" -E copy_directory
-			"${REALESRGAN_RUNTIME_DIR}"
-			"$<TARGET_FILE_DIR:${target}>/realesrgan"
+		COMMAND "${CMAKE_COMMAND}"
+			"-DSRC_DIR=${_mvp_realesrgan_runtime_dir}/models"
+			"-DDST_DIR=$<TARGET_FILE_DIR:${target}>/realesrgan/models"
+			"-DSOURCE_STAMP=${_mvp_realesrgan_marker}"
+			"-DSTAMP_FILE=$<TARGET_FILE_DIR:${target}>/realesrgan/.models-copied"
+			-P "${_mvp_copy_stale_script}"
 		COMMAND "${CMAKE_COMMAND}" -E make_directory
 			"$<TARGET_FILE_DIR:${target}>/special-data"
 		COMMAND "${CMAKE_COMMAND}" -E copy_if_different

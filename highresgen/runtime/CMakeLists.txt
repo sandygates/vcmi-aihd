@@ -1,18 +1,25 @@
 set(REALESRGAN_ARCHIVE "${HIGH_RES_GENERATOR_CORE_DIR}/realesrgan-ncnn-vulkan-20220424-windows.zip")
 set(REALESRGAN_SHA256 "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d")
 set(REALESRGAN_RUNTIME_DIR "${HIGH_RES_GENERATOR_BINARY_DIR}/realesrgan-runtime" CACHE INTERNAL "")
-set(REALESRGAN_MARKER "${REALESRGAN_RUNTIME_DIR}/.models-extracted")
+set(REALESRGAN_MARKER "${REALESRGAN_RUNTIME_DIR}/.models-extracted" CACHE INTERNAL "")
 set(REALESRGAN_LICENSE "${HIGH_RES_GENERATOR_CORE_DIR}/Real-ESRGAN-LICENSE.txt" CACHE INTERNAL "")
 set(REALESRGAN_NCNN_LICENSE "${HIGH_RES_GENERATOR_CORE_DIR}/ncnn-LICENSE.txt" CACHE INTERNAL "")
 set(REALESRGAN_REALSR_LICENSE "${HIGH_RES_GENERATOR_CORE_DIR}/realsr-ncnn-vulkan-LICENSE.txt" CACHE INTERNAL "")
+set(HIGHRESGEN_COPY_STALE_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/CopyDirIfStale.cmake" CACHE INTERNAL "")
 
 if(NOT EXISTS "${REALESRGAN_ARCHIVE}")
 	message(FATAL_ERROR "Bundled Real-ESRGAN archive is missing: ${REALESRGAN_ARCHIVE}")
 endif()
 
-file(SHA256 "${REALESRGAN_ARCHIVE}" REALESRGAN_ACTUAL_SHA256)
-if(NOT REALESRGAN_ACTUAL_SHA256 STREQUAL REALESRGAN_SHA256)
-	message(FATAL_ERROR "Bundled Real-ESRGAN archive checksum mismatch")
+file(SIZE "${REALESRGAN_ARCHIVE}" _realesrgan_archive_size)
+file(TIMESTAMP "${REALESRGAN_ARCHIVE}" _realesrgan_archive_mtime UTC)
+set(_realesrgan_archive_sig "${_realesrgan_archive_size}:${_realesrgan_archive_mtime}")
+if(NOT _realesrgan_archive_sig STREQUAL "${VCMI_REALESRGAN_VERIFIED_SIG}")
+	file(SHA256 "${REALESRGAN_ARCHIVE}" REALESRGAN_ACTUAL_SHA256)
+	if(NOT REALESRGAN_ACTUAL_SHA256 STREQUAL REALESRGAN_SHA256)
+		message(FATAL_ERROR "Bundled Real-ESRGAN archive checksum mismatch")
+	endif()
+	set(VCMI_REALESRGAN_VERIFIED_SIG "${_realesrgan_archive_sig}" CACHE INTERNAL "")
 endif()
 
 add_custom_command(
@@ -76,9 +83,12 @@ function(highresgen_attach_worker_runtime target)
 			"$<TARGET_FILE_DIR:${target}>/highres/realesrgan/realesrgan-ncnn-vulkan.exe"
 			"$<TARGET_FILE_DIR:${target}>/highres/realesrgan/vcomp140.dll"
 			"$<TARGET_FILE_DIR:${target}>/highres/realesrgan/README_windows.md"
-		COMMAND "${CMAKE_COMMAND}" -E copy_directory
-			"${REALESRGAN_RUNTIME_DIR}/models"
-			"$<TARGET_FILE_DIR:${target}>/highres/realesrgan/models"
+		COMMAND "${CMAKE_COMMAND}"
+			"-DSRC_DIR=${REALESRGAN_RUNTIME_DIR}/models"
+			"-DDST_DIR=$<TARGET_FILE_DIR:${target}>/highres/realesrgan/models"
+			"-DSOURCE_STAMP=${REALESRGAN_MARKER}"
+			"-DSTAMP_FILE=$<TARGET_FILE_DIR:${target}>/highres/realesrgan/.models-copied"
+			-P "${HIGHRESGEN_COPY_STALE_SCRIPT}"
 		COMMAND "${CMAKE_COMMAND}" -E copy_if_different
 			"${REALESRGAN_LICENSE}"
 			"${REALESRGAN_NCNN_LICENSE}"

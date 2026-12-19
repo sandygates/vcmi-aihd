@@ -40,6 +40,26 @@ target_link_libraries(vcmiHighResImageCore
 		Qt${QT_VERSION_MAJOR}::Core
 		Qt${QT_VERSION_MAJOR}::Gui
 )
+if(ENABLE_PCH)
+	target_precompile_headers(vcmiHighResImageCore PRIVATE
+		<algorithm>
+		<array>
+		<cmath>
+		<cstdint>
+		<vector>
+		<QColor>
+		<QDir>
+		<QFile>
+		<QFileInfo>
+		<QImage>
+		<QJsonArray>
+		<QJsonDocument>
+		<QJsonObject>
+		<QPainter>
+		<QString>
+		<QVector>
+	)
+endif()
 
 add_library(vcmiHighResRealEsrganInference STATIC
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/inference/RealESRGANUpscaler.cpp"
@@ -189,6 +209,39 @@ target_link_libraries(vcmiHighResGeneration
 		ncnn
 )
 target_compile_definitions(vcmiHighResGeneration PUBLIC VCMI_INPROCESS_REALESRGAN)
+if(ENABLE_PCH)
+	target_precompile_headers(vcmiHighResGeneration PRIVATE
+		<algorithm>
+		<atomic>
+		<chrono>
+		<cstdint>
+		<filesystem>
+		<functional>
+		<memory>
+		<mutex>
+		<optional>
+		<string>
+		<thread>
+		<unordered_map>
+		<vector>
+		<QDir>
+		<QFile>
+		<QFileInfo>
+		<QHash>
+		<QImage>
+		<QJsonArray>
+		<QJsonDocument>
+		<QJsonObject>
+		<QList>
+		<QMap>
+		<QObject>
+		<QSet>
+		<QString>
+		<QStringList>
+		<QVariant>
+		<QVector>
+	)
+endif()
 
 # Browser-based editors depend on generation but are not part of image-only tests.
 add_library(vcmiHighResEditors STATIC
@@ -227,6 +280,28 @@ target_compile_definitions(vcmiHighResEditors
 	PRIVATE
 		VCMI_HIGHRES_CORE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
 )
+if(ENABLE_PCH)
+	target_precompile_headers(vcmiHighResEditors PRIVATE
+		<algorithm>
+		<cstdint>
+		<functional>
+		<memory>
+		<mutex>
+		<string>
+		<vector>
+		<QByteArray>
+		<QDir>
+		<QFile>
+		<QFileInfo>
+		<QJsonArray>
+		<QJsonDocument>
+		<QJsonObject>
+		<QObject>
+		<QString>
+		<QStringList>
+		<QUrl>
+	)
+endif()
 
 # Preserve the original aggregate target for existing consumers.
 add_library(vcmiHighResGeneratorCore INTERFACE)
