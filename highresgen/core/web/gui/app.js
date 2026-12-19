@@ -3366,8 +3366,12 @@
 
   function updateSplitPosition() {
     const percent = Math.min(100, Math.max(0, state.preview.splitPercent));
+    const base = elements.previewStage.querySelector(".split-base");
     const overlay = elements.previewStage.querySelector(".split-overlay");
     const divider = elements.previewStage.querySelector(".split-divider");
+    if (base) {
+      base.style.clipPath = `inset(0 ${100 - percent}% 0 0)`;
+    }
     if (overlay) {
       overlay.style.clipPath = `inset(0 0 0 ${percent}%)`;
     }

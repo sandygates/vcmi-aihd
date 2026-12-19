@@ -92,6 +92,7 @@ public:
 	std::shared_ptr<IImage> loadImage(const AnimationPath & path, int frame, int group, EImageBlitMode mode) override;
 
 	std::shared_ptr<SDLImageShared> loadScaledImage(const ImageLocator & locator) override;
+	bool hasBakedHighResShadow(const ImageLocator & locator);
 
 	std::shared_ptr<CAnimation> loadAnimation(const AnimationPath & path, EImageBlitMode mode) override;
 

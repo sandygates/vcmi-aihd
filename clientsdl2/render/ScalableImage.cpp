@@ -571,6 +571,9 @@ std::shared_ptr<const ISharedImage> ScalableImageShared::loadOrGenerateImage(EIm
 		}
 	}
 
+	if(static_cast<RenderHandler &>(ENGINE->renderHandler()).hasBakedHighResShadow(loadingLocator))
+		return nullptr;
+
 	ScalableImageParameters parameters(getPalette(), mode);
 	// if all else fails - use base (presumably, indexed) image and convert it to desired form
 	if (color != PlayerColor::CANNOT_DETERMINE && parameters.palette)

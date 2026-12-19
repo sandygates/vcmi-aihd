@@ -481,13 +481,6 @@ std::shared_ptr<SDLImageShared> RenderHandler::loadScaledImage(const ImageLocato
 		if((!isOverlay || !isShadow) || overlay || shadow)
 			img = optionalLoader.tryLoad([&]() { return hdImageLoader->getImage(imagePathOriginal, defFullSize, defMargins, shadow, overlay); });
 	}
-	if(!img && isShadow && settings["video"]["useHdTextures"].Bool() && locator.scalingFactor > 1)
-	{
-		// Generated DEF images already contain the shadow palette, so do not upscale the 1x shadow separately.
-		const auto highResBody = pathToLoad.addPrefix(scaledSpritesPath.at(locator.scalingFactor));
-		if(CResourceHandler::get()->existsResource(highResBody))
-			img = optionalLoader.tryLoad([&]() { return std::make_shared<SDLImageShared>(highResBody, optimizeImage); });
-	}
 	if(!img && locator.playerColored != PlayerColor::CANNOT_DETERMINE && settings["video"]["useHdTextures"].Bool() && locator.scalingFactor > 1)
 	{
 		const auto uncoloredSprites = pathToLoad.addPrefix(scaledSpritesPath.at(locator.scalingFactor));
@@ -513,6 +506,49 @@ std::shared_ptr<SDLImageShared> RenderHandler::loadScaledImage(const ImageLocato
 	}
 
 	return img;
+}
+
+bool RenderHandler::hasBakedHighResShadow(const ImageLocator & locator)
+{
+	if(!settings["video"]["useHdTextures"].Bool())
+		return false;
+
+	const bool isShadow = locator.layer == EImageBlitMode::ONLY_SHADOW_HIDE_SELECTION
+		|| locator.layer == EImageBlitMode::ONLY_SHADOW_HIDE_FLAG_COLOR;
+	const bool generateShadow = locator.generateShadow && (*locator.generateShadow) != SharedImageLocator::ShadowMode::SHADOW_NONE;
+	if(!isShadow || generateShadow)
+		return false;
+
+	static constexpr std::array scaledSpritesPath = {
+		"", // 0x
+		"SPRITES/",
+		"SPRITES2X/",
+		"SPRITES3X/",
+		"SPRITES4X/",
+	};
+
+	for(int8_t scaling = 4; scaling > 1; --scaling)
+	{
+		ImagePath pathToLoad;
+		if(locator.defFile)
+		{
+			auto remappedLocator = getLocatorForAnimationFrame(*locator.defFile, locator.defFrame, locator.defGroup, scaling, locator.layer);
+			if(remappedLocator.image)
+				pathToLoad = *remappedLocator.image;
+		}
+		else if(locator.image)
+		{
+			pathToLoad = *locator.image;
+		}
+
+		if(pathToLoad.empty())
+			continue;
+
+		const auto highResBody = pathToLoad.addPrefix(scaledSpritesPath.at(scaling));
+		if(CResourceHandler::get()->existsResource(highResBody))
+			return true;
+	}
+	return false;
 }
 
 std::shared_ptr<IImage> RenderHandler::loadImage(const ImageLocator & locator)
