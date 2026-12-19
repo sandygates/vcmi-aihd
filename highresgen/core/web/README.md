@@ -1,10 +1,8 @@
-# High-resolution web tools
+# 高分辨率 Web 工具
 
-`HighResWebServer` serves every browser editor from one process on
-`127.0.0.1:8777`. It dispatches requests by longest mount point and marshals
-HTTP worker calls to the Qt main thread.
+`HighResWebServer` 在单一进程中通过 `127.0.0.1:8777` 为所有浏览器编辑器提供服务。它按最长挂载点（longest mount point）分发请求，并将 HTTP 工作线程的调用编组（marshal）到 Qt 主线程执行。
 
-Current mount points:
+当前挂载点：
 
 - `/mapping/def-pairing/`
 - `/mapping/animation/`
@@ -12,122 +10,64 @@ Current mount points:
 - `/cutout/contour/`
 - `/main/`
 
-The main workspace is served at `/main/<source-id>/` (for example,
-`/main/data/`). Main-page static assets use absolute `/main/...` paths, while
-business endpoints use explicit method-and-path routes under
-`/main/api/<source-id>/...`.
+主工作区挂载在 `/main/<source-id>/`（例如 `/main/data/`）。主页面的静态资源使用绝对路径 `/main/...`，业务接口则使用位于 `/main/api/<source-id>/...` 下的显式 HTTP 方法与路径路由。
 
-The main page information architecture, data flow, and extension boundaries
-are documented in [`MAIN_PAGE_DESIGN.md`](MAIN_PAGE_DESIGN.md).
+主页面的信息架构、数据流与扩展边界详见 [`MAIN_PAGE_DESIGN.md`](MAIN_PAGE_DESIGN.md)。
 
-`/api/system/status` reports the running server and mounted modules. Module
-business code stays in its owning editor or web module; the server only handles
-transport, routing, static assets, and common response types.
+`/api/system/status` 用于返回当前运行的服务状态与已挂载模块。各模块的业务逻辑仍保留在对应的编辑器或 Web 模块内部；服务器本身只负责传输层、路由分发、静态资源服务以及通用响应类型。
 
-## External static web assets
+## 静态前端资源目录
 
-HTML, CSS, and JS files are served from disk through `HighResWebAssets` instead
-of Qt `.qrc` resources (with `Cache-Control: no-store` by default so edits take
-effect on page reload):
+Web 前端的 HTML、CSS、JS 文件不再通过 Qt `.qrc` 打包进可执行文件，而是作为外部文件由 `HighResWebAssets` 实时从磁盘读取（HTTP 默认响应 `Cache-Control: no-store`，修改后刷新页面即可生效）：
 
-1. `VCMI_HIGHRES_WEB_DIR` environment variable override (strict when set);
-2. Development source tree under `highresgen/core/` when present;
-3. Deployed `<exe-dir>/highres/web/` populated by CMake build and install rules.
+1. 环境变量 `VCMI_HIGHRES_WEB_DIR`（若已设置，则仅从该目录读取）；
+2. 本地开发源码目录（当编译期 `highresgen/core/` 目录存在时，直接读取仓库内源文件）；
+3. 部署目录 `<exe目录>/highres/web/`（由 CMake `POST_BUILD` 与 `install()` 自动同步）。
 
-## HTTP logging
+## HTTP 日志
 
-Server startup, shutdown, listener failures, request exceptions, and HTTP 5xx
-responses are written through `logGlobal`, so they appear in the Qt GUI log
-panel and the GUI log file.
+服务器启动、关闭、监听失败、请求异常以及 HTTP 5xx 响应都会通过 `logGlobal` 记录，因此会显示在 Qt GUI 的日志面板并写入 GUI 日志文件。
 
-Successful and client-error HTTP requests are not written to the GUI log. They
-are appended to a dedicated CSV access log:
+成功响应与客户端错误（4xx）HTTP 请求不会写入 GUI 日志，而是追加写入专用的 CSV 访问日志文件：
 
 ```text
 <user-logs>/AIHD_HttpAccess.csv
 ```
 
-The CSV has a fixed header and one row per request:
+该 CSV 文件具有固定表头，每行对应一次请求：
 
 ```csv
 timestamp,client,protocol,method,target,status,bytes,duration_ms
 ```
 
-`timestamp` is ISO 8601 with milliseconds, `bytes` is the serialized response
-body size, and `duration_ms` is the server-side request duration. The Qt
-diagnostic area exposes this file in the `HTTP Access` tab. Log and table views
-preserve their current scroll position when refreshed.
+其中 `timestamp` 为精确到毫秒的 ISO 8601 时间戳，`bytes` 为序列化后的响应体字节数，`duration_ms` 为服务端处理耗时。Qt 诊断区域的 `HTTP Access` 标签页会展示该文件内容；日志与表格视图在刷新时会保持当前滚动位置。
 
-High-resolution editor configuration is stored under
-`config/aihd/<mod-id>/<config-name>/`. The direct subdirectory name is the
-configuration name; `data` ships `Real-ESRGAN` and `SeedVR2`. Each
-configuration owns a `category.json`, and each mapping below it contains
-`MAPPING.JSON` and an optional lowercase `mask/` directory. Built-in resources
-use `data` as the mod ID and generate into `Mods/AIHD-<config-name>`; mod
-sources generate into `Mods/<source-directory>-AIHD-<config-name>`. Legacy
-`config/mappings` and
-`config/highres-resource-tree.json` files are compatibility fallbacks only.
-`category.json` uses a recursive `name / dirs / files` root and does not impose
-a directory depth limit.
+高分辨率编辑器的配置存放在 `config/aihd/<mod-id>/<config-name>/` 下。直接子目录名即为配置名称；`data` 自带 `Real-ESRGAN` 与 `SeedVR2` 两套配置。每套配置包含一个 `category.json`，其下每个映射目录包含 `MAPPING.JSON` 以及可选的小写 `mask/` 目录。游戏内置资源使用 `data` 作为 mod ID，输出到 `Mods/AIHD-<config-name>`；Mod 来源资源则输出到 `Mods/<source-directory>-AIHD-<config-name>`。旧版 `config/mappings` 与 `config/highres-resource-tree.json` 仅作为兼容回退保留。`category.json` 使用递归的 `name / dirs / files` 根结构，不限制目录嵌套深度。
 
-Mapping entries use physical references such as
-`DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:2`. In URL path segments the same resource
-descriptor replaces `/`, `|`, and `:` with `*`, for example
-`DATA*H3SPRITE.LOD*TWCRPORT.DEF*0_2` or
-`DATA*H3SPRITE.LOD*TWCRPORT.DEF*T8`.
+映射条目使用物理引用格式，例如 `DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:2`。在 URL 路径段中，同一资源描述符会将 `/`、`|` 与 `:` 替换为 `*`，例如 `DATA*H3SPRITE.LOD*TWCRPORT.DEF*0_2` 或 `DATA*H3SPRITE.LOD*TWCRPORT.DEF*T8`。
 
-Each mapping entry may override the inherited `process` object. Alongside
-existing `operations`, the configured mapping loader supports `trim` (integer
-alpha threshold), `crop` (`x`, `y`, `width`, `height` in source pixels), `fit`
-(`ASPECT_FIT`, `STRETCH`, `COVER`), and `flipX`. Explicit `crop` overrides an
-inherited `trim`. The HTML mapping preview applies the same transforms before
-displaying the mapped source frame.
+每个映射条目均可覆盖继承自上层的 `process` 对象。除已有的 `operations` 外，配置映射加载器还支持 `trim`（整数 alpha 阈值）、`crop`（源像素坐标系下的 `x`、`y`、`width`、`height`）、`fit`（`ASPECT_FIT`、`STRETCH`、`COVER`）以及 `flipX`。显式声明的 `crop` 会覆盖继承的 `trim`。HTML 映射预览在显示映射源帧前也会应用完全相同的变换。
 
-The contour editor reads the generated
-`build/cprsmall-contour-snap-editor.html` file and rewrites its old `8775` API
-URLs to same-origin paths. Its contour, mask, and selection APIs are handled by
-`HighResContourEditorModule`; the editor no longer starts Python.
-The embedded hybrid source atlas is replaced with `api/source-atlas`. Mappings
-with a physical archive path read that exact LOD, PAC, or ZIP entry through the
-core resource reader. Other mappings resolve their source resource and frame
-through the core resource loader. Mounted mod overrides and prepared HD Edition
-source trees are not used. Contour editing therefore never uses Real-ESRGAN
-output as its input image.
+轮廓编辑器会读取生成的 `build/cprsmall-contour-snap-editor.html` 文件，并将其原有的 `8775` API URL 改写为同源路径。其轮廓、遮罩与选择相关 API 均由 `HighResContourEditorModule` 处理，编辑器不再启动 Python 进程。原先内嵌的混合源图集已替换为 `api/source-atlas`。带有物理归档路径的映射会通过核心资源读取器直接读取对应的 LOD、PAC 或 ZIP 条目；其他映射则通过核心资源加载器解析源资源与帧，不会使用已挂载的 Mod 覆盖或预先准备的 HD Edition 资源树。因此，轮廓编辑绝不会将 Real-ESRGAN 的输出结果当作输入图像。
 
-## Shared Real-ESRGAN cache
+## 共享 Real-ESRGAN 缓存
 
-`HighResUpscaleCache` owns persistent upscale results for editor previews and
-the generation pipeline. Entries are keyed by source pixels, model files,
-scale, and cache format version, and are stored under:
+`HighResUpscaleCache` 负责管理供编辑器预览与生成流水线共享的持久化超分结果。缓存条目按源图像素、模型文件、缩放倍率与缓存格式版本作为键值，存放在：
 
 ```text
 build/bin/<config>/out/highres-upscale-cache/<cache-key>/
 ```
 
-Each entry contains `source.png`, `native.png`, the coordinate-aligned
-`aligned.png`, and `manifest.json`. The contour API exposes paths through the
-status/job responses and serves the native Real-ESRGAN output through
-`api/highres-image`.
-The cutout server and direct generation pipeline use the same cache before
-invoking Real-ESRGAN, so previously generated frames are reused without a
-second inference.
+每个条目包含 `source.png`、`native.png`、经过坐标对齐的 `aligned.png` 以及 `manifest.json`。轮廓 API 会在状态/任务响应中暴露这些路径，并通过 `api/highres-image` 提供原始 Real-ESRGAN 输出图像。
+抠图服务与直连生成流水线在调用 Real-ESRGAN 之前都会查询同一份缓存，从而直接复用已生成的帧，避免重复推理。
 
-## Contour rendering
+## 轮廓渲染
 
-The contour editor uses a layered canvas for the bitmap previews and transient
-pointer feedback, with an SVG overlay for stable contour paths and node handles.
-Each closed contour is one SVG path using the same compact relative commands as
-the sidecar; an SVG drop-shadow filter supplies the contrast halo. The SVG
-overlay has `pointer-events: none`; the interaction canvas remains the single
-input surface. Guide previews, the active stroke, and the eraser cursor stay on
-the canvas because they change on every pointer event. SVG display coordinates
-are rounded to two decimal places; contour sidecars are still quantized to
-integer coordinates when saved.
+轮廓编辑器采用分层 Canvas 显示位图预览与瞬态指针反馈，并叠加一层 SVG 覆盖层用于渲染稳定的轮廓路径与节点手柄。每条闭合轮廓对应一个 SVG `path`，使用与边车文件（sidecar）相同的紧凑相对路径命令；对比度光晕由 SVG 阴影滤镜提供。SVG 覆盖层设置了 `pointer-events: none`，交互 Canvas 仍是唯一的输入平面。辅助引导预览、当前绘制笔迹和橡皮擦光标保留在 Canvas 上，因为它们会在每次指针事件时更新。SVG 显示坐标四舍五入保留两位小数，而保存轮廓边车文件时仍会量化为整数坐标。
 
-## Mapping contour sidecars
+## 映射轮廓边车文件（Sidecars）
 
-Manual mapping contours use an SVG file next to the PNG mask. Each complete
-closed contour is stored as one path with integer coordinates:
+手工绘制的映射轮廓会在 PNG 遮罩同级目录下保存一份 SVG 文件。每条完整的闭合轮廓以整数坐标存储为单个 `path`：
 
 ```svg
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 234 258">
@@ -135,7 +75,4 @@ closed contour is stored as one path with integer coordinates:
 </svg>
 ```
 
-The PNG remains the generator input. If any drawn contour is not closed, the
-editor saves the rasterized PNG only and removes an obsolete SVG or legacy
-JSON sidecar. Existing JSON sidecars are still accepted when loading. The
-editor reads compact `M`, `l`, `h`, `v`, and `z` path commands.
+生成器仍以 PNG 作为实际输入。如果绘制的任意轮廓未闭合，编辑器只会保存栅格化后的 PNG，并移除过期的 SVG 或旧版 JSON 边车文件。加载时仍兼容已有的 JSON 边车文件。编辑器支持读取紧凑的 `M`、`l`、`h`、`v` 与 `z` 路径命令。

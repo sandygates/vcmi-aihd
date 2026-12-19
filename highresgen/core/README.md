@@ -1,510 +1,141 @@
-# Bundled Real-ESRGAN
+# 内置 Real-ESRGAN
 
-The standalone Windows generator runs Real-ESRGAN directly through the bundled
-ncnn/Vulkan runtime. Model files are loaded once per generation run; no external
-upscaler process is started for normal generation.
+独立 Windows 高清生成器通过内置的 ncnn/Vulkan 运行时直接执行 Real-ESRGAN。每次生成任务只加载一次模型文件，正常生成过程中不会启动外部超分进程。
 
-- Upstream: https://github.com/xinntao/Real-ESRGAN
-- Release: `v0.2.5.0`
-- Archive: `realesrgan-ncnn-vulkan-20220424-windows.zip`
-- SHA-256: `ABC02804E17982A3BE33675E4D471E91EA374E65B70167ABC09E31ACB412802D`
+- 上游仓库：https://github.com/xinntao/Real-ESRGAN
+- 版本：`v0.2.5.0`
+- 压缩包：`realesrgan-ncnn-vulkan-20220424-windows.zip`
+- SHA-256：`ABC02804E17982A3BE33675E4D471E91EA374E65B70167ABC09E31ACB412802D`
 
-CMake verifies the archive checksum, extracts only the model files into the
-build directory, and copies them to:
+CMake 会校验压缩包的哈希值，仅提取模型文件到构建目录，并将其复制到：
 
 `<Generator directory>/highres/realesrgan/models`
 
-The installed layout includes the models plus Real-ESRGAN, ncnn, and
-realsr-ncnn-vulkan license files. No external Real-ESRGAN executable is used
-or distributed.
+安装目录中仅包含模型文件以及 Real-ESRGAN、ncnn 和 realsr-ncnn-vulkan 的许可证文件，不使用也不分发外部 Real-ESRGAN 可执行文件。
 
-The generator can produce x2, x3, and x4 assets, with x2 selected by default.
-For each source resource it reads and decodes the source once, prepares the
-alpha mask, runs `realesrgan-x4plus` once in memory, derives x3 and x2 from that
-X4 image, encodes the selected outputs, and commits each file atomically. The
-X4 image passes through an edge-aware bilateral denoise filter before x3 and x2
-are derived. The filter reduces noise introduced by Real-ESRGAN while preserving
-strong color and alpha boundaries; generated output therefore changes when the
-generation format version changes.
-The alpha mask is resampled with xBRZ so generated sprite silhouettes keep
-sharp pixel-art edges with antialiased curves at every selected output scale.
-Duplicate content within the current run can reuse the X4 image from a bounded
-memory cache. Existing output files are reused after size validation. Missing
-or incorrectly sized files are overwritten individually; the content directory
-is not cleared wholesale.
+生成器支持输出 x2、x3 和 x4 资源，默认选择 x2。对于每个源资源，生成器只读取和解码源图一次，准备 alpha 遮罩，在内存中执行一次 `realesrgan-x4plus` 推理，再由该 X4 图像派生出 x3 和 x2 结果，最后对选定的输出倍率进行编码并以原子方式落盘。在派生 x3 和 x2 之前，X4 图像会先经过保边双边降噪滤镜（edge-aware bilateral denoise filter），该滤镜可在保留强色彩与 alpha 边界的前提下抑制 Real-ESRGAN 引入的噪点；因此当生成格式版本变更时，输出结果也会相应变化。
+alpha 遮罩使用 xBRZ 重采样，确保生成的精灵轮廓在各个选定输出倍率下都保持锐利的像素风边缘与抗锯齿曲线。
+当前运行中的重复内容可以从有界内存缓存中复用 X4 图像。已存在的输出文件在通过尺寸校验后会被直接复用；缺失或尺寸不符的文件会逐个覆盖，不会整目录清空内容目录。
 
-The skill atlases `SECSK32` and `SECSKILL` are generated from `SECSK82`, and
-the specialty atlas `UN32` is generated from `UN44`. The target atlas is read
-only for frame layout and fallback; image content comes from the larger source.
-Generated animation layouts retain the original DEF frame reference so an
-available Heroes III HD Edition frame takes precedence; generated frames only
-fill the frames without an HD Edition counterpart.
-`SPELLINT` uses the central spell artwork from `SPELLSCR`. Target frame `n+1`
-uses source frame `n`; the static scroll is excluded with a median background
-  template and the artwork is blended into the target spell tile. Only
-  `SPELLSCR` supplies spell artwork. Its scroll texture is replaced with a flat
-  color and the result is upscaled with Real-ESRGAN. The artwork is cut out with
-  its native-resolution foreground mask and placed over a deterministically
-  scaled native `SPELLINT` background. `SPELLINT` itself is not sent through
-  inference. Frames without a matching scroll image use a deterministic
-  `SPELLINT` fallback.
-A `SECSK82` frame is 82x93. It is upscaled first, then cropped to the target
-aspect ratio and resized to 44x44 or 32x32. The vertical excess is removed
-centered, so both targets preserve the source width. `SECSK82` is authoritative
-for image content. Native 32px and 44px composition differences are ignored;
-their atlases are read only for frame layout and decode fallback.
+技能图集 `SECSK32` 和 `SECSKILL` 基于 `SECSK82` 生成，特长图集 `UN32` 基于 `UN44` 生成。目标图集仅用于读取帧布局与兜底回退，实际图像内容来自更大尺寸的源图集。生成的动画布局保留原始 DEF 帧引用，以便 Heroes III HD Edition 的可用帧保持更高优先级；生成帧仅用于补齐没有 HD Edition 对应项的帧。
+`SPELLINT` 使用来自 `SPELLSCR` 的中央法术插画。目标帧 `n+1` 对应源帧 `n`：通过中值背景模板剔除静态卷轴背景，并将插画融合到目标法术图标块中。法术插画仅来源于 `SPELLSCR`——其卷轴纹理会被替换为纯色后再送入 Real-ESRGAN 超分，随后使用原生分辨率前景遮罩抠出插画，并叠加在确定性缩放后的原生 `SPELLINT` 背景之上。`SPELLINT` 本身不参与模型推理；没有对应卷轴图像的帧使用确定性的 `SPELLINT` 回退逻辑。
+`SECSK82` 的单帧尺寸为 82x93。它先经过超分，再按目标宽高比裁剪并缩放到 44x44 或 32x32；纵向多余部分居中裁去，因此两个目标均完整保留了源图宽度。`SECSK82` 是图像内容的权威来源，原版 32px 和 44px 图集的构图差异会被忽略，它们仅用于读取帧布局与解码失败时的回退。
 
-The primary skill atlases `PSKIL32` and `PSKIL42` use `PSKILL` for most image
-content. `PSKIL32` keeps the native experience and spell-point frames because
-their badge and value-area composition differs from `PSKILL`; the remaining
-frames still derive from the larger atlas. `PSKIL42` uses frame 3 for spell
-points and frame 5 for knowledge, opposite to `PSKILL`, so those source frames
-are swapped during generation. `ADSTATHR` uses frames 0, 1, 2, 3, and 5 from
-`PSKILL` for its primary-skill and spell-point icons. Frame 4 is the experience
-banner and is not used. Each source-to-target transform is fitted from the
-foreground masks, with independent width, height, and center checks against the
-native icon bounds. The final icon silhouette comes from the PSKILL matte.
-After Real-ESRGAN, the original icon pixels are replaced with locally sampled
-background, then ADSTATHR is
-recomposited from the generated `SPRITES{scale}X/PSKILL` frames when available,
-falling back to `SPRITES2X`. This avoids downscaling the icons to native size
-and then upscaling the whole panel again. The resource atlases
-`RESOURCE` and `SMALRES` use the first seven frames of the opaque `RESOUR82`
-atlas. The transparent
-exterior of the corresponding small target frame is mapped onto the large
-frame to estimate its background colors. Background removal then expands from
-the large frame border until it reaches the icon edge. The foreground mask is
-closed, expanded by one pixel and smoothed before the alpha edge is applied, so
-the boundary stays outside the icon and avoids a jagged contour. Regions that
-become enclosed while smoothing are restored to foreground, so only background
-connected to the large frame border is removed. The cutout is upscaled, cropped
-and resized to the target frame dimensions. The alpha mask is upscaled, cropped
-and resized through the same transform as the image, so independent mask
-stretching cannot shrink or shift the visible icon. The final cutout boundary is
-compared with the small target's transparent boundary. Scale and translation
-are fitted first so the two boundaries share the best overlap. Alignment ignores
-foreground that touches the image border, so upscaler frame artifacts cannot
-pull the fitted guide onto the border. Guide segments that remain too far from
-the cutout are discarded before measuring the remaining boundary. The aligned
-guide silhouette is smoothed, slightly expanded and used as an outer limit,
-which removes frame-connected artifacts and unreasonable boundary spikes while
-preserving enclosed foreground regions. Alignment scores below `0.65` are
-rejected. Frames whose boundary deviation exceeds one quarter of the smaller
-source dimension fall back to the small target. The eighth `RESOUR82` frame has
-no base-game target and is ignored. The reusable foreground composer takes a
-rule containing a source resource, target resources, keying parameters, and a
-foreground margin. It keys the source border palette, reconstructs each
-target's own background colors, and preserves the complete foreground within
-the target using uniform contain scaling. The current in-code rule uses
-`ILCK82` as the source for `ILCK22`, `ILCK30`, `ILCK42`, `ILCKB`, and `ILCKS`.
-ILCK uses a dedicated projection cutout. A brightness pre-segmentation is
-limited by the manually reviewed boundary, refined by GrabCut, and cleaned
-before three normalized elliptical regions estimate the projected shadow. The
-foreground and projected alpha are combined, and RGB values are cleared where
-alpha is zero. The projected alpha follows the output scale and frame layout as
-the source image.
-Morale icons keep their native source because their larger and smaller images
-use different compositions. Foreground source frames are upscaled before
-composition. Their masks are estimated from a downscaled copy to keep keying
-stable, while the composed foreground keeps the upscaled source detail. These
-frames are emitted directly at X4 and bypass the normal second upscale and
-denoise pass. Nearby mask components are closed into one object before the
-mask is upscaled, and the upscaled mask is expanded before feathering so the
-outer silhouette is not cut away. Small enclosed holes are filled to preserve
-details such as eye sockets, while larger openings such as the horseshoe center
-remain transparent. A foreground/background color model refines the
-high-resolution boundary. It grows the coarse mask through connected
-foreground-colored pixels within a limited radius, recovering thin rims that
-the low-resolution mask cannot resolve without joining disconnected background.
-Nearby pixels are also compared with the closest background color. Strongly
-different or saturated connected regions are retained, which recovers dark
-foreground details that a global border palette cannot distinguish from the
-backdrop. Only solid mask pixels seed this recovery, so antialiased fringes
-cannot pull neighboring background highlights into the foreground.
-`IMRL30`, `IMRL42`, and `IMRLB` instead use transparent cutouts from `IMRL82`.
-The source background is fitted from the image border, the largest closed outer
-contour is retained, and enclosed holes are filled. Frames 1 and 2 also remove
-the exterior-connected background above each wing. The cutout fills the target
-width; its vertical scale is limited to the horizontal scale so it may be
-squashed but is never stretched.
+主属性图集 `PSKIL32` 和 `PSKIL42` 的大部分图像内容来自 `PSKILL`。`PSKIL32` 保留原生的经验值与魔法值帧，因为它们的徽章和数值区域构图与 `PSKILL` 不同；其余帧仍从大尺寸图集派生。`PSKIL42` 使用第 3 帧作为魔法值、第 5 帧作为知识，与 `PSKILL` 顺序相反，因此在生成时会交换这两个源帧。`ADSTATHR` 使用 `PSKILL` 的第 0、1、2、3 和 5 帧作为主属性和魔法值图标，第 4 帧是经验横幅而不予使用。每个源到目标的变换均通过前景遮罩拟合得出，并对照原生图标边界独立校验宽度、高度与中心点，最终图标轮廓取自 `PSKILL` 遮罩。
+在 Real-ESRGAN 推理后，原始图标像素会被局部采样的背景替换，再优先从已生成的 `SPRITES{scale}X/PSKILL` 帧重新合成 `ADSTATHR`（若不可用则回退至 `SPRITES2X`）。这避免了先把图标缩回原生尺寸再把整个面板重新超分。资源图集 `RESOURCE` 和 `SMALRES` 使用不透明图集 `RESOUR82` 的前 7 帧：先将对应小尺寸目标帧的外部透明区域映射到大图帧上以估算背景色，再从大图帧边界向内扩展抠除背景直至触及图标边缘。应用 alpha 边缘前，会对前景遮罩做闭运算、向外膨胀 1 像素并平滑处理，使边界保持在图标外侧且避免锯齿轮廓；平滑过程中被封闭的内部区域会恢复为前景，因此仅移除与大图边界连通的背景。抠图结果经过超分、裁剪并缩放到目标帧尺寸；alpha 遮罩与图像走完全相同的超分、裁剪和缩放变换，避免独立拉伸遮罩导致可见图标缩小或偏移。最终抠图边界会与小目标的透明边界进行对比：先拟合缩放与平移以获得最大重叠度（对齐时会忽略触及图像边缘的前景，防止超分边缘伪影把引导轮廓拉向边框），在测量剩余边界偏差前会丢弃距抠图过远的引导片段；对齐后的引导轮廓经平滑与轻微膨胀后作为外边界约束，可消除与边框相连的伪影和异常毛刺，同时保留封闭的前景区域。对齐得分低于 `0.65` 会被拒绝；边界偏差超过源图较短边四分之一的帧将回退至小目标原图。`RESOUR82` 的第 8 帧在原版游戏中没有对应目标，直接忽略。
 
-Creature icons in `CPRSMALL` can use `TWCRPORT` for image content, but not every
-same-index pair shows the same artwork. The high-resolution frame is first
-aligned to the small icon by translation using luminance and edge correlation.
-Frames with insufficient correspondence fall back to `CPRSMALL`. For each
-faction, known background pixels are reconstructed from the colors outside the
-small-icon outlines across the `TWCRPORT` frames. Missing background colors are
-filled from nearby known samples. The projected small-icon alpha is a soft prior:
-background is removed from the image exterior by combining its RGB distance to
-the completed background with high-resolution edge strength. The low-resolution
-alpha protects ambiguous high-edge foreground without forcing the final
-silhouette to its pixels. Flooding starts at the image border and stops at the
-exterior foreground boundary. Transparent regions enclosed by that boundary are
-restored as foreground, so the complete closed-contour interior and painted
-border remain opaque. The final exterior contour is smoothed as a closed curve
-and antialiased with supersampling.
+可复用的前景合成器（foreground composer）接收包含源资源、目标资源、抠像参数和前景留白的规则。它对源图边框调色板执行抠像，重建各目标自身的背景色，并通过等比包含缩放（uniform contain scaling）在目标画布内完整保留前景。当前代码内置规则以 `ILCK82` 作为 `ILCK22`、`ILCK30`、`ILCK42`、`ILCKB` 和 `ILCKS` 的图像来源。
+`ILCK` 使用专用的投影抠图流程：先在人工审核边界的约束下做亮度预分割，再用 GrabCut 细化并清理，随后通过三个归一化椭圆区域估算投影阴影。前景 alpha 与投影 alpha 合并后，所有 alpha 为零的位置都会清零 RGB 值。投影 alpha 与源图像同步遵循输出倍率与帧布局。
 
-Creature specialty icons in `UN32` and `UN44` use explicit per-frame mappings
-from `config/highres-un-specialty-frame-mappings.json`. Each mapped frame
-replaces the original icon with a battle animation frame composed over
-`TWCRPORT` frame `0`; battle group `2`, source frame `0` is currently used for
-all 45 mapped icons. The composed source fills the icon square before
-Real-ESRGAN processing. Unmapped frames keep the existing fallback.
+士气图标由于大小图构图不同，保留各自原生来源。前景源帧在合成前先进行超分；为了保证抠像稳定，遮罩基于缩小副本估算，而合成前景保留超分后的源图细节。这些帧直接以 X4 输出，绕过常规的二次超分与降噪流程。在遮罩超分前，相邻的遮罩连通域会被闭合为单个整体，超分后的遮罩在羽化前会先适当膨胀，以免裁切掉外轮廓。较小的封闭孔洞会被填充以保留眼窝等细节，而马蹄铁中心这类较大开口则保持透明。高分辨率边界通过前景/背景颜色模型进一步细化：在有限半径内沿连通的前景色像素扩展粗遮罩，恢复低分辨率遮罩无法解析的细窄边缘，同时避免误连不连通的背景。附近像素还会与最接近的背景色进行比较，差异显著或高饱和度的连通区域会被保留，从而找回全局边框调色板难以与背景区分的深色前景细节。只有实心遮罩像素能作为该恢复过程的种子，避免抗锯齿边缘把邻近背景高光拉入前景。
+作为特例，`IMRL30`、`IMRL42` 和 `IMRLB` 改为使用来自 `IMRL82` 的透明抠图：从图像边框拟合源背景，保留最大的闭合外轮廓并填充封闭孔洞；第 1 帧和第 2 帧还会移除翅膀上方与外部连通的背景。抠图填满目标宽度，且纵向缩放倍率不超过横向缩放倍率，因此允许纵向压扁但绝不纵向拉伸。
 
-FlagPort frames for the common creature generators use the corresponding
-adventure-map dwelling animation as their image source. The mapping comes from
-`Data/Objects.txt`: generator subtype numbers are the target frame indices.
-Built-in frames 7, 13, 16 and 72 use `AVG2ELA`, `AVG2ELE`, `AVG2ELF` and
-`AVGWATR0`; frames 14 and 40, and 19 and 39, use each other's source
-animations.
-Each larger dwelling sprite is aligned to the 50x50 FlagPort guide, then written
-with the target frame layout. Missing or rejected source frames fall back to the
-original FlagPort image. Player-colored flag fills and their outline are removed
-from the dwelling source with a two-pixel boundary, as are semi-transparent
-source shadows. The mask builder searches for the recorded 14x7 A/B black
-boundary templates and the 20x2 pole template, then falls back to the largest
-red flag component. It keeps the fixed 20-row pole length, pole end caps, and
-small leftovers connected to the pole. After the nominal pole length, the same
-two-pixel stripe is extended only while its color remains distinct from the
-neighbors and the aligned guide is transparent at that position. The sprite is scaled uniformly
-into the guide's main alpha bounds on a native source-resolution canvas. The
-nearest-neighbor guide is the base layer, and the cleaned high-resolution sprite
-covers it where opaque.
-The aligned guide fills the removed flag and pole pixels at source resolution
-before composition, so transparent holes reveal low-resolution building detail
-instead of remaining empty. Low-resolution guide pixels mapped to the removal mask are
-cleared only where the high-resolution layer is transparent. This removes flag
-fragments outside the high-resolution silhouette without eroding the covered
-building. Both guide and source resizing use premultiplied Alpha bilinear
-interpolation with the same pixel-center mapping as the reference implementation.
-The scaled source keeps its edge alpha instead of forcing
-partial edge pixels opaque, which would produce a bright one-pixel outline. The
-guide's alignment bounds come from its original alpha bounds rather than from the
-smoothly scaled image, because interpolation fringes would otherwise enlarge the
-target. When a small number of removed pixels fall outside the guide's opaque
-pixels, their color is filled from the nearest guide pixel inside the same
-removal region. If that fill differs strongly from nearby source pixels, its
-channels are scaled toward the surrounding color. Large uncovered regions are
-left unfilled instead of spreading one edge color across the hole. Guide alignment searches uniform scales around
-the alpha-bound ratio and uses the translation with the highest silhouette IoU.
-The native-resolution composition is the Real-ESRGAN input. Its X4 result is
-downscaled afterward to four times the guide size. The final alpha channel is
-built directly from the nearest-neighbor guide outline, so inference and
-resampling cannot move or erode the original silhouette.
-The FlagPort implementation is shared by generation and
-`test/highres/FlagPortComposerTest.cpp`. Six committed fixtures always run, and
-setting `FLAGPORT_FULL_FIXTURES` enables the full 88-frame mask and guide
-silhouette regression.
+`CPRSMALL` 中的生物图标可以复用 `TWCRPORT` 的图像内容，但并非每对同索引帧都展示相同的图案。系统先利用亮度与边缘相关性通过平移将高分辨率帧对齐到小图标；对应度不足的帧则回退使用 `CPRSMALL`。按阵营汇总 `TWCRPORT` 各帧中小图标轮廓之外的颜色来重建已知背景像素，缺失的背景色由邻近已知样本补齐。投影后的小图标 alpha 作为软先验：结合像素与完整背景的 RGB 距离以及高分辨率边缘强度，从图像外部开始去除背景。低分辨率 alpha 会在高边缘歧义区域保护前景，而不会把最终轮廓强行锁死在低清像素上。漫水填充从图像边缘出发并在前景外边界停止；被该边界封闭的透明区域会恢复为前景，从而保持闭合轮廓内部和手绘边框完全不透明。最终外轮廓会按闭合曲线平滑处理，并通过超采样实现抗锯齿。
 
-### Optional portrait face restoration
+`UN32` 和 `UN44` 中的生物特长图标使用 `config/highres-un-specialty-frame-mappings.json` 中的逐帧显式映射。每个映射帧都会将对应战斗动画帧合成在 `TWCRPORT` 第 `0` 帧之上以替换原图标；目前全部 45 个映射图标均使用战斗动画第 `2` 组第 `0` 帧。合成后的源图先填满图标方框，再送入 Real-ESRGAN 处理；未映射的帧保持原有回退逻辑。
 
-Large hero portraits can optionally pass through GFPGAN after Real-ESRGAN.
-The portrait is detected with the bundled `libfacedetection` model, aligned to
-the GFPGAN input layout, restored by an ONNX Runtime model, and blended back with
-a feathered mask. Small portraits and other image categories are not changed.
-The option is disabled by default and remains disabled when no model is
-installed. The vendored detector source is `libfacedetection` commit
-`acf7b254121927e7dced30e233a2e03119f28ea2` under BSD-3-Clause.
+常见生物巢穴的 `FlagPort` 帧使用对应的冒险地图巢穴动画作为图像源。映射关系来自 `Data/Objects.txt`：巢穴子类型编号即为目标帧索引。内置第 7、13、16、72 帧分别使用 `AVG2ELA`、`AVG2ELE`、`AVG2ELF` 和 `AVGWATR0`；第 14 与 40 帧、第 19 与 39 帧互换使用对方的源动画。
+每个较大的巢穴精灵都会对齐到 50x50 的 FlagPort 引导图，然后按目标帧布局写出；缺失或被拒绝的源帧回退至原始 FlagPort 图像。巢穴源图中的玩家颜色旗帜填充及其轮廓（带 2 像素边界）以及半透明源阴影均会被移除。遮罩构建器会优先匹配记录好的 14x7 A/B 黑色边界模板与 20x2 旗杆模板，未命中时回退至最大的红色旗帜连通域；它会保留固定 20 行的旗杆长度、旗杆端帽以及与旗杆相连的小块残留。超出标称旗杆长度后，只有在颜色与邻域差异明显且对齐后的引导图在该位置透明时，才会继续延伸相同的 2 像素条带。精灵在源分辨率画布上等比缩放到引导图的主 alpha 边界内，以最近邻放大的引导图作为底层，清理后的高清精灵在不透明区域覆盖其上。
+合成前，对齐后的引导图会在源分辨率下填补被移除的旗帜与旗杆像素，使透明空洞露出低清建筑细节而非留空。映射到移除遮罩的低清引导图像素仅在高清层透明的位置才会被清除，从而去除高清轮廓外的旗帜残片，且不侵蚀被高清覆盖的建筑部分。引导图与源图的缩放均采用与参考实现一致的像素中心映射与预乘 Alpha 双线性插值。缩放后的源图保留边缘半透明 alpha，不强制将边缘像素置为完全不透明，避免产生 1 像素亮边。引导图的对齐边界取自其原始 alpha 边界而非平滑缩放后的图像，以免插值边缘扩大目标范围。当少量被移除像素落在引导图不透明区域之外时，从同一移除区域内最近的引导像素填充其颜色；若该填充色与邻近源像素差异过大，则将其通道向周围颜色缩放过渡。大面积未覆盖区域保持留空，避免将单一边缘色涂抹过整个空洞。引导对齐会在 alpha 边界比例附近搜索均匀缩放倍率，并选取轮廓 IoU 最高的平移位置。
+原生分辨率的合成结果作为 Real-ESRGAN 输入，其 X4 输出再缩放到引导图尺寸的四倍。最终 alpha 通道直接由最近邻引导轮廓构建，因此推理与重采样不会偏移或侵蚀原始轮廓。
+FlagPort 实现由生成器与 `test/highres/FlagPortComposerTest.cpp` 共享：6 组已提交的测试样本默认始终运行，设置 `FLAGPORT_FULL_FIXTURES` 可启用全部 88 帧的遮罩与引导轮廓回归测试。
 
-Place a model at `highres/gfpgan/models/GFPGANv1.4.onnx`, or set one of:
+### 可选英雄肖像人脸修复
+
+英雄大头像在经过 Real-ESRGAN 超分后，可选继续通过 GFPGAN 处理。流程为：使用内置的 `libfacedetection` 模型检测人脸，对齐到 GFPGAN 输入布局，由 ONNX Runtime 模型完成修复，再通过羽化遮罩融合回原图。小头像和其他图像类别不受影响。
+该选项默认关闭，且未安装模型时保持禁用。内置检测器源码来自 `libfacedetection` 提交 `acf7b254121927e7dced30e233a2e03119f28ea2`（BSD-3-Clause 协议）。
+
+可将模型放置于 `highres/gfpgan/models/GFPGANv1.4.onnx`，或配置以下 CMake 选项之一：
 
 ```text
 -DGFPGAN_MODEL_PATH=<path-to-model.onnx>
 -DVCMI_DOWNLOAD_GFPGAN_MODEL=ON
 ```
 
-The download option uses the pinned `GFPGANv1.4.onnx` release artifact and
-verifies its SHA-256 checksum. The model is not stored in the source checkout.
-At runtime, `VCMI_HD_FACE_RESTORATION_MODEL` can override the installed model
-path. Windows packages use the official DirectML ONNX Runtime 1.18.1 build by default,
-including `onnxruntime.dll` and `DirectML.dll`. This supports DX12 GPUs from
-NVIDIA, AMD, and Intel without CUDA or cuDNN. The generation dialog exposes
-`Auto`, `GPU`, and `CPU`. `Auto` prefers DirectML and falls back to the CPU
-provider if DirectML cannot initialize. `GPU` requires DirectML, while `CPU`
-always uses the CPU provider. When the dialog uses `Auto`,
-`VCMI_FACE_RESTORATION_DEVICE=cpu` can force CPU and `gpu`, `dml`, or `directml`
-can force DirectML.
-`-DVCMI_USE_ONNXRUNTIME_DIRECTML=OFF` selects the existing CPU ONNX Runtime.
-Offline builds can set `VCMI_ONNXRUNTIME_DIRECTML_ROOT` to a normalized directory
-containing `include/`, `lib/onnxruntime.lib`, `bin/onnxruntime.dll`, and
-`bin/DirectML.dll`, or disable the default NuGet download with
-`-DVCMI_FETCH_ONNXRUNTIME_DIRECTML=OFF`.
+下载选项会获取固定版本的 `GFPGANv1.4.onnx` 发布包并校验其 SHA-256，源码仓库本身不存放模型文件。
+运行时可通过 `VCMI_HD_FACE_RESTORATION_MODEL` 覆盖已安装的模型路径。Windows 打包默认使用官方 DirectML ONNX Runtime 1.18.1（包含 `onnxruntime.dll` 和 `DirectML.dll`），无需 CUDA 或 cuDNN 即可支持 NVIDIA、AMD 和 Intel 的 DX12 GPU。生成对话框提供 `Auto`、`GPU` 和 `CPU` 选项：`Auto` 优先使用 DirectML，初始化失败时回退至 CPU；`GPU` 强制要求 DirectML；`CPU` 始终使用 CPU。当对话框选择 `Auto` 时，可通过 `VCMI_FACE_RESTORATION_DEVICE=cpu` 强制 CPU，或设为 `gpu`、`dml`、`directml` 强制 DirectML。
+`-DVCMI_USE_ONNXRUNTIME_DIRECTML=OFF` 可切换为纯 CPU 版 ONNX Runtime。离线构建时可将 `VCMI_ONNXRUNTIME_DIRECTML_ROOT` 指向包含 `include/`、`lib/onnxruntime.lib`、`bin/onnxruntime.dll` 和 `bin/DirectML.dll` 的规范目录，或通过 `-DVCMI_FETCH_ONNXRUNTIME_DIRECTML=OFF` 禁用默认 NuGet 下载。
 
-The launcher uses GFPGAN only. Check the model and training-data licenses before
-redistributing a converted model.
+启动器仅使用 GFPGAN。若需再分发转换后的模型，请自行确认模型与训练数据的许可协议。
 
-Real-ESRGAN resources pass through the generation pipeline, so CPU preparation
-and output work can overlap with inference. Component timings are recorded
-separately. Generated files are committed atomically, so interruption preserves
-the files that already finished.
+Real-ESRGAN 资源通过生成流水线处理，使 CPU 预处理和输出阶段可与推理重叠执行，各组件耗时单独记录。生成的文件以原子方式提交落盘，中断时已完成的产物会被安全保留。
 
-Resource estimates use the current session's `generation-<timestamp>.csv`. For
-each scale and output path, the latest output size and the latest non-zero
-timing sample are retained. A resource is an exact sample only after rows exist
-for every selected output scale. Exact samples use their recorded output bytes
-and duration directly.
+资源估算使用当前会话的 `generation-<timestamp>.csv`。针对每个倍率与输出路径，仅保留最新的输出体积与最新的非零耗时样本。只有当某个资源在所有已选输出倍率下均已有记录行时，才被视为精确样本；精确样本直接使用其记录的输出字节数和耗时。
 
-For partial samples, per-pixel size and timing coefficients are loaded from
-`config/estimation-model-<algorithm>.json`. The launcher checks the `config`
-directory next to the executable first and then the VCMI data directories.
-`config/estimation-model-realesrgan.json` is checked into the repository; CSV
-data is used as a fallback when no external model exists. After the resource
-browser is ready, the launcher loads Real-ESRGAN once, performs one warm-up and
-ten measured GPU inferences, ten temporary-file read/write passes, and ten CPU
-PNG encode/decode/resize passes. Each timing result uses the median of its ten
-samples. The loaded model is reused when generation starts. The current session
-log records total benchmark time together with speed ratios and sample counts.
+对于不完整样本，每像素体积与耗时系数从 `config/estimation-model-<algorithm>.json` 加载。启动器优先检查可执行文件同级的 `config` 目录，再检查 VCMI 数据目录。`config/estimation-model-realesrgan.json` 已提交到代码库；当不存在外部估算模型时回退使用 CSV 数据。资源浏览器就绪后，启动器加载一次 Real-ESRGAN，执行 1 次预热与 10 次带计时的 GPU 推理、10 次临时文件读写以及 10 次 CPU PNG 编解码/缩放测试，每项取 10 次样本的中位数。开始生成时会直接复用已加载的模型。当前会话日志会记录基准测试总耗时、速度倍率与样本数。
 
-Displayed CPU, GPU, and I/O values are speed ratios calculated as reference
-time divided by actual time. A value above `1.0` means faster than the estimate;
-a value below `1.0` means slower. The generator keeps the inverse time
-multipliers internally for workload and ETA calculation.
+界面显示的 CPU、GPU 和 I/O 数值均为“参考耗时 / 实际耗时”的速度倍率：大于 `1.0` 表示快于基准估算，小于 `1.0` 表示慢于基准。生成器内部保存其倒数（时间乘子）用于工作量与 ETA 计算。
 
-The external model uses shared source-read, decode, and X4 inference
-coefficients within each source-pixel bucket. Output bytes, scale masking, PNG
-encoding, and file commit coefficients are stored separately for X2, X3, and
-X4. Version 1 models remain readable and apply their scalar coefficients to all
-three scales.
-Version 4 resource profiles also store the observed X4 backend time for each
-profiled resource. Estimated wall time uses the GPU work and the parallel
-CPU/I/O pipeline as a critical path instead of adding all three stage totals.
-The current model also splits source-read, decode, output-size, encoding, and
-commit rates into four compressed-source-density buckets. Static images use
-`source_bytes / source_pixels`; animations use
-`source_bytes / (source_pixels * frame_count)`. The model stores source
-dimensions, animation frame counts, and source sizes for every resource in the
-reference generation. Estimates use those profiles before attempting to load
-resource contents, which keeps selection estimates responsive and applies the
-selected output scales even before the current session CSV has any rows.
+外部估算模型在每个源像素分桶内共用源读取、解码与 X4 推理系数；输出字节数、缩放遮罩、PNG 编码和文件提交系数则分别按 X2、X3、X4 存储。版本 1 的模型依然可读，其标量系数会统一应用于三个倍率。
+版本 4 的资源画像还记录了每个画像资源的实测 X4 后端耗时。估算总挂钟时间（wall time）将 GPU 工作与并行的 CPU/I/O 流水线作为关键路径计算，而非简单把三个阶段耗时相加。当前模型还将源读取、解码、输出体积、编码与提交速率划分为四个压缩源密度分桶：静态图按 `source_bytes / source_pixels`，动画按 `source_bytes / (source_pixels * frame_count)` 计算。模型保存了参考全量生成中每个资源的源尺寸、动画帧数和源大小，因此在尝试加载资源内容之前就能直接基于画像完成估算，保证勾选资源时响应流畅，即使当前会话 CSV 尚未产生任何数据行也能按所选输出倍率准确估算。
 
-Before generation, each selected resource is converted into separate CPU, GPU,
-and I/O workloads in microseconds. Static images subtract their complete
-workload when finished. Animation workloads are divided across frames, with the
-decode and layout remainder subtracted when the animation completes. Actual
-component timings from finished work items are accumulated per output item.
-Every 100 completed output items, the three correction factors are updated from
-the latest window of at most 300 measured samples. The update uses an
-exponentially weighted blend so a temporary fast or slow resource batch cannot
-replace the correction factor outright. The remaining corrected workload is
-normalized to the startup duration, drives weighted progress, and is blended
-with the measured weighted-progress rate as execution continues.
-The displayed task count includes one task per static image, animation decode,
-animation frame, and selected-scale animation layout JSON.
+开始生成前，每个已选资源都会换算为独立的 CPU、GPU 和 I/O 微秒级工作量。静态图完成后扣减全部工作量；动画工作量分摊到各帧，解码与布局余量在动画整体完成时扣减。已完成工作项的实际各阶段耗时按输出项累积；每完成 100 个输出项，就用最近最多 300 个实测样本窗口更新一次三个修正系数。更新采用指数加权融合，防止临时的快/慢资源批次直接覆盖修正系数。剩余修正工作量归一化到启动基准时长后驱动加权进度，并在运行过程中与实测加权进度速率融合。界面显示的任务总数包含每张静态图、每次动画解码、每个动画帧以及每个已选倍率对应的动画布局 JSON。
 
-Direct generation uses one session-wide three-stage task pipeline: preprocessing,
-Real-ESRGAN inference, and postprocessing. The resource producer continuously
-fills the pipeline until every selected resource and animation frame has been
-submitted; there is no per-batch barrier. Preprocessing prepares decoded sources
-into backend input, alpha masks, and deduplication keys. The inference stage pins
-tasks to independent Real-ESRGAN instances so each ncnn/Vulkan network
-serializes its own inference. Preprocessing, face restoration, denoise, scale
-derivation, PNG encoding, and file commit share one CPU task executor.
-Postprocessing submits selected-scale child tasks to the same executor.
-Session-wide memory reservations bound the complete source, prepared, mask, and
-X4 working set; the task-count queue limits remain a secondary scheduling guard.
+直连生成使用单套会话级三阶段任务流水线：预处理（preprocessing）、Real-ESRGAN 推理（inference）与后处理（postprocessing）。资源生产者持续向流水线投喂任务，直到所有已选资源和动画帧全部提交，不存在按批次阻塞的同步屏障（barrier）。预处理负责将解码后的源图整理为后端输入、alpha 遮罩与去重键。推理阶段将任务绑定到独立的 Real-ESRGAN 实例，使每个 ncnn/Vulkan 网络串行执行自身推理。预处理、人脸修复、降噪、倍率派生、PNG 编码和文件提交共用一个 CPU 任务执行器；后处理也会向同一执行器提交各选定倍率的子任务。会话级内存预留机制统一限制源图、预处理图、遮罩和 X4 结果的总工作集内存，任务队列数量上限作为二级调度保护。
 
-Postprocessing first creates one shared X4 base image. A resource then submits
-one child task for each selected output scale to the shared CPU executor. The
-child tasks share the base image and alpha mask as read-only data and apply
-their own resize and encode work. A resource-level counter is decremented as
-each scale finishes; when it reaches zero, the X4, X3, and X2 CSV rows are
-written together in descending scale order.
+后处理首先生成一份共享的 X4 基础图，随后为每个选定输出倍率向共享 CPU 执行器提交一个子任务。子任务以只读方式共享基础图和 alpha 遮罩，各自完成缩放与编码。每个倍率完成后递减资源级计数器；归零时按倍率从高到低（X4、X3、X2）一并写入 CSV 记录行。
 
-X4 inference is deduplicated in two layers. An in-flight hash registry makes
-later tasks wait for the first inference of the same content and then continue
-to their own postprocessing and output. If the X4 inference fails, the owner
-retries once while waiters remain blocked, then the final result is published
-to every waiter. A 10 GiB LRU cache serves later
-sequential repeats. `non-cacheable-content-hashes.json` lists hashes that
-appeared only once in the reference full generation; those hashes skip the
-completed-result cache while still participating in in-flight deduplication.
-Regenerate this list by treating each static image or animation frame as one
-task, ignoring its X4/X3/X2 output rows, and retaining hashes with one task.
+X4 推理采用两层去重机制。第一层是在途哈希注册表（in-flight hash registry），使相同内容的后续任务等待首次推理完成，随后继续各自的后处理与输出；若首次 X4 推理失败，持有者会在等待者保持阻塞的情况下重试一次，再将最终结果广播给所有等待者。第二层是 10 GiB 的 LRU 缓存，用于命中后续顺序重复的资源。`non-cacheable-content-hashes.json` 列出了参考全量生成中仅出现一次的哈希值，这些哈希跳过已完成结果缓存，但仍参与在途去重。重新生成该列表时，只需将每张静态图或每个动画帧视为一个任务（忽略其 X4/X3/X2 输出行），保留仅对应 1 个任务的哈希即可。
 
-The multithreading checkbox enables up to four shared CPU workers with two
-independent Real-ESRGAN instances; without it generation uses one CPU worker and
-one inference instance. Static images and animation frames share the same
-pipeline, and the workers stay alive for the entire generation session.
-Each task has a monotonic sequence number. Completed resources are recorded as
-soon as their selected-scale group finishes; there is no global commit barrier.
-Every file's X4, X3, and X2 rows are emitted together by the generator thread.
-Each additional instance loads its own model weights and Vulkan backend state,
-and stores its own intermediate buffers.
-The inference queue is ordered by sequence among tasks that are already
-prepared. If an earlier task is still in preprocessing, the scheduler does not
-wait for it; it runs the lowest-sequence task currently ready. This preserves
-GPU utilization while keeping inference startup as close to input order as the
-available work allows.
+勾选多线程选项后，系统最多启用 4 个共享 CPU 工作线程与 2 个独立的 Real-ESRGAN 实例；未勾选时使用 1 个 CPU 工作线程与 1 个推理实例。静态图和动画帧共用同一条流水线，工作线程在整个生成会话期间常驻。每个任务分配单调递增的序号；资源在所选倍率组全部完成后立即记录，没有全局提交屏障，每个文件的 X4、X3 和 X2 记录由生成器线程统一输出。每个额外实例均独立加载模型权重、维护独立的 Vulkan 后端状态及中间缓冲区。
+推理队列在已就绪（完成预处理）的任务中按序号排序：若较早任务仍在预处理中，调度器不会空等，而是立即运行当前就绪的最小序号任务，既保持 GPU 利用率，又尽可能贴近输入顺序启动推理。
 
-DEF layouts use dependency counting instead of global ordering. Every decoded
-frame decrements the animation's remaining-frame count. When it reaches zero,
-one layout task per selected scale is queued for a dedicated layout worker.
-The layout worker writes the JSON file without modifying Qt UI or logging state;
-layout completion is then recorded by the generator thread.
-`VCMI_HD_GENERATION_THREADS` and `VCMI_HD_REALESRGAN_INSTANCES` can override
-those counts for diagnostics while multithreading is selected.
-When Vulkan is unavailable, Real-ESRGAN falls back to ncnn CPU inference using
-up to four threads per instance. Selecting multithreading loads two CPU
-instances while the four shared CPU workers continue to serve every CPU stage.
-`VCMI_HD_REALESRGAN_DEVICE=auto|cpu|gpu` can override backend selection for
-diagnostics; `gpu` requires Vulkan and does not fall back.
-Set `VCMI_HD_BENCHMARK_INSTANCES=1,2,4` to compare independent model instances
-during the startup benchmark. Each batch is distributed across the requested
-number of workers, and every output is compared with the single-instance
-baseline using a per-channel tolerance of one. `VCMI_HD_BENCHMARK_IMAGES`
-controls the number of images per sample. `VCMI_HD_BENCHMARK_THREADS` remains
-available for comparing worker counts against one shared instance.
+DEF 布局输出采用依赖计数而非全局顺序。每解码完成一帧即递减该动画的剩余帧数；归零时为每个选定倍率向专用布局工作线程投递一个布局任务。布局工作线程仅写 JSON 文件，不接触 Qt UI 或日志状态；布局完成后由生成器线程统一登记。
+勾选多线程时，可通过环境变量 `VCMI_HD_GENERATION_THREADS` 和 `VCMI_HD_REALESRGAN_INSTANCES` 覆盖线程与实例数量以便诊断。
+当 Vulkan 不可用时，Real-ESRGAN 回退到 ncnn CPU 推理（每实例最多 4 线程）；勾选多线程时会加载 2 个 CPU 实例，同时 4 个共享 CPU 工作线程继续服务所有 CPU 阶段。
+可通过 `VCMI_HD_REALESRGAN_DEVICE=auto|cpu|gpu` 覆盖诊断用的推理设备选择，其中 `gpu` 强制要求 Vulkan 且不会回退。
+设置 `VCMI_HD_BENCHMARK_INSTANCES=1,2,4` 可在启动基准测试中对比不同数量的独立模型实例：每批图像会分发到指定数量的工作者，且所有输出均与单实例基线按每通道误差容限 1 进行校验。`VCMI_HD_BENCHMARK_IMAGES` 控制每次采样的图像数，`VCMI_HD_BENCHMARK_THREADS` 仍可用于在单个共享实例下对比不同线程数。
 
-Inference uses Vulkan when available. If Vulkan initialization or model upload
-fails, the launcher reloads the network with ncnn CPU inference using up to four
-threads per instance. CPU mode can use two instances with four workers in each
-CPU stage when multithreading is selected. ETA calibration uses one inference
-sample in that mode.
+推理默认优先使用 Vulkan。若 Vulkan 初始化或模型上传失败，启动器会自动重新加载为 ncnn CPU 推理（每实例最多 4 线程）；在多线程勾选时 CPU 模式同样支持 2 个实例配合每 CPU 阶段 4 个工作线程，此模式下 ETA 校准仅执行 1 次推理采样。
 
-The resource preview advances animation frames in all comparison modes. It can
-play, pause, stop, step one frame in either direction, jump to a frame, and set
-a playback interval from 10 to 5000 milliseconds. The current frame rate is
-shown next to the interval. The enlarged preview window provides the same
-controls.
+资源预览在所有对比模式下均支持动画逐帧播放，提供播放、暂停、停止、前后单步切帧、跳转到指定帧以及 10~5000 毫秒播放间隔设置，并在间隔旁显示当前帧率。放大预览窗口提供相同的控制功能。
 
-Startup calibration always uses one Real-ESRGAN instance. Selecting the
-multithreading checkbox queues loading of a second instance immediately. If the
-Start button is pressed before it is ready, the dialog waits for preparation to
-finish and then starts generation automatically.
-Loaded instances remain in memory until the dialog closes. Clearing the
-multithreading checkbox changes execution back to one worker per CPU stage and
-one instance but does not unload the second model.
+启动校准始终只使用 1 个 Real-ESRGAN 实例。勾选多线程复选框会立即排队加载第二个实例；若在加载就绪前点击 Start，对话框会等待准备完成后自动开始生成。已加载的实例会常驻内存直至对话框关闭；取消勾选多线程会将执行切回每 CPU 阶段 1 个工作线程和 1 个实例，但不会卸载第二个模型。
 
-Generation does not run a synthetic inference speed test. After 100 completed
-work items have actual timings, the generator calculates an overall acceleration
-from those samples and the current workload corrections. Acceleration is the
-single-instance startup estimate divided by the projected total generation
-time, where projected time is generation elapsed time plus the current end-to-end
-ETA. The ratio is smoothed and clamped to a practical diagnostic range, so decode,
-preparation, encoding, layout writes, and file commits all affect the displayed
-value. The ratio is shown in both single-instance and multithreaded runs. During
-generation the progress bar shows elapsed time on the left, completed work and
-acceleration in the center, and estimated remaining time on the right. The run
-summary shows the start time and projected finish time. The pre-start estimate
-is labeled as a single-instance baseline when multithreading is selected.
+正式生成阶段不会插入合成推理测速。在累计 100 个完成项拥有真实耗时后，生成器基于这些样本及当前工作量修正计算整体加速比。加速比定义为“单实例启动估算总耗时 / 预计总生成耗时”，其中预计总耗时等于已用生成时间加上当前端到端 ETA。该比值经过平滑并限幅到合理的诊断区间，因此解码、预处理、编码、布局写入和文件提交都会反映在显示值中，无论单实例还是多线程运行均会展示。生成过程中，进度条左侧显示已用时间、中间显示已完成工作量与加速比、右侧显示预计剩余时间；运行摘要显示开始时间与预计结束时间；开启多线程时，启动前估算会标注为单实例基线。
 
-Measured component timings are also accumulated without changing the active
-benchmark scales. Every 1000 samples, one aggregate calibration updates the
-three scales and writes a single `CALIBRATION` log row. If the startup benchmark
-has not succeeded, the UI reports only the estimated output size and marks
-timing calibration as pending or failed.
+各阶段实测耗时也会持续累积而不立刻扰动当前生效的基准倍率：每满 1000 个样本，执行一次聚合校准更新三个倍率并写入一条 `CALIBRATION` 日志。如果启动基准测试未成功，UI 仅报告预计输出体积，并将耗时校准标记为等待中或失败。
 
-The Qt GUI writes to `AIHD_HighResGenerator.log` in the VCMI user log directory.
-The generation core, worker stderr, and core pipeline output write to
-`AIHD_HighResGenerator_Core.log`. Each generation session writes its CSV to
-a separate `generation-<timestamp>.csv` file under the `highres-generation`
-subdirectory. The CSV is created when the first data row is logged, so a
-session that produces no data does not leave a header-only file. No older
-session logs are read by the launcher or estimation code. The CSV is a single
-unified table for static images and DEF animations. Its `kind`
-column distinguishes `image`,
-`animation_decode`, `animation_frame`, and `animation_layout`. Every row has a
-monotonic `no` and a
-millisecond-resolution `timestamp`; the session timestamp is already encoded
-in the file name. `frame_group` and `frame_index` are populated only for
-animation frames; other row kinds leave them empty. `status` is either
-`generated` or `reused`. For a resource, X4 is recorded first, followed by X3
-and X2. Stages reused from the preceding X4 record use `-1`; stages that do not
-apply use `0`. All timing columns use integer microseconds and the `_us` suffix.
-Existing `_ns` session files remain readable.
-`source_bytes` is the size of the input file. It is recorded on the
-`animation_decode` row and set to `0` on rows derived from that shared decode.
+Qt GUI 日志写入 VCMI 用户日志目录下的 `AIHD_HighResGenerator.log`；生成核心、worker stderr 及核心流水线输出写入 `AIHD_HighResGenerator_Core.log`。每次生成会话的 CSV 单独写入 `highres-generation` 子目录下的 `generation-<timestamp>.csv`。CSV 仅在写入第一条数据行时才创建，避免无产出的会话留下只有表头的空文件。启动器与估算代码均不读取旧会话日志。CSV 是静态图与 DEF 动画的统一表结构，通过 `kind` 列区分 `image`、`animation_decode`、`animation_frame` 和 `animation_layout`。每行拥有单调递增的 `no` 和毫秒级 `timestamp`（会话时间戳已编码在文件名中）。`frame_group` 和 `frame_index` 仅在动画帧行填写，其余类型留空。`status` 取值为 `generated` 或 `reused`。同一资源按 X4、X3、X2 顺序记录：复用前序 X4 记录的阶段填 `-1`，不适用的阶段填 `0`。所有耗时列均为整型微秒并使用 `_us` 后缀，旧版 `_ns` 会话文件仍保持兼容可读。`source_bytes` 表示输入文件大小，仅记录在 `animation_decode` 行中，由该共享解码派生的后续行设为 `0`。
 
-For static images, the first X4 row contains source reading, decode and mask
-preparation, and Real-ESRGAN inference. X3 and X2 rows set those shared stages
-to `-1` and record only scale, encode, and commit work. If X4 output is not
-selected, no intermediate X4 row is written; those shared stages are recorded
-on the highest selected output scale instead.
+对于静态图，第一条 X4 行包含源读取、解码与遮罩准备及 Real-ESRGAN 推理耗时；X3 和 X2 行将这些共享阶段记为 `-1`，仅记录缩放、编码和提交耗时。若未勾选 X4 输出，则不写入中间 X4 行，共享阶段改记在所选的最高输出倍率行中。
 
-For DEF animations, one `animation_decode` row records the shared DEF read and
-decode. Each frame then has contiguous X4, X3, and X2 rows. Each selected scale
-also writes an `animation_layout` row for its JSON file.
+对于 DEF 动画，先由一条 `animation_decode` 行记录共享的 DEF 读取与解码，随后每帧连续输出 X4、X3、X2 行，每个所选倍率还会为对应的 JSON 文件写一条 `animation_layout` 行。
 
-Run-level GPU, CPU, memory, disk, and hardware benchmark information remains in
-the current session's `.log` file and `timing-stats.json`; it is not repeated in
-every CSV row.
+运行级的 GPU、CPU、内存、磁盘及硬件基准信息保留在当次会话的 `.log` 文件和 `timing-stats.json` 中，不会在每条 CSV 记录中重复写入。
 
-Unseen resources use the average bytes per complete resource in the same
-category. Duration uses the average among timed complete resources in that
-category. If a category has no samples, estimates use 512 KiB and 150 ms for
-an image, or 4 MiB and 1500 ms for an animation. DiffBIR does not estimate
-animations because it does not process them.
+未见过的资源采用同分类完整资源的平均字节数估算体积，耗时采用同分类已计时完整资源的平均值。若某分类暂无样本，默认估算为：静态图 512 KiB / 150 ms，动画 4 MiB / 1500 ms。DiffBIR 不处理动画，因此不对动画做估算。
 
-Output size includes only selected scales. Native x4 inference remains part of
-the time model for x2 and x3 outputs, but intermediate x4 bytes are not counted
-unless x4 is selected.
+输出体积仅统计所选倍率。虽然生成 x2 和 x3 时时间模型仍包含原生 x4 推理，但除非勾选了 x4，否则不计入中间 x4 的字节数。
 
-`predictionCorrections.outputSize` and `predictionCorrections.wallTime` adjust
-the final size and duration estimates without changing the recorded workload
-breakdown. They compensate for archive compression, mixed resource batches,
-and scheduler overhead that are not represented by the per-pixel model.
+`predictionCorrections.outputSize` 和 `predictionCorrections.wallTime` 用于在不改变已记录工作量拆解的前提下修正最终的体积和耗时估算，用来补偿单像素模型未能体现的归档压缩、混合资源批次与调度开销。
 
-The live remaining-time estimate used to calculate acceleration uses a
-regression over up to five minutes of weighted progress samples. The workload
-model remains the primary estimate and the observed rate contributes at most
-half of the blend. Large ETA corrections are rate-limited and smoothed so mixed
-fast and slow resource batches do not make the acceleration ratio jump.
+用于计算加速比的实时剩余时间估算，基于最多 5 分钟窗口内的加权进度样本做回归计算。工作量模型仍作为主估算基准，实测速率在融合中的权重不超过一半；大幅 ETA 修正会被限速和平滑，防止快慢资源交替导致加速比剧烈跳动。
 
-The `Expansion` category selects visual resources used only by Armageddon's
-Blade and Shadow of Death content. Resources are identified from the RoE entity
-index boundaries, AB and SoD campaign definitions, expansion map-object IDs,
-and campaign-region prefixes. Files also referenced by RoE configuration stay
-in their normal semantic category.
+`Expansion` 分类用于筛选仅在《末日之刃》（AB）和《死亡阴影》（SoD）资料片中使用的视觉资源，判定依据包括《埃拉西亚的光复》（RoE）实体索引边界、AB/SoD 战役定义、资料片地图物件 ID 以及战役区域前缀。若文件同时被 RoE 配置引用，则保留在其常规语义分类中。
 
-Hard-coded resource families use dedicated categories:
+硬编码资源族归入各自专用分类：
 
-- `HPL` contains large hero portraits; `HPS` contains small hero portraits.
-- `PUZ` contains the 48 obelisk puzzle-map pieces for each faction.
-- `SP01_` through `SP13_` contain spell-effect DEF animations. `SFZERK` is the
-  hard-coded Berserk spell-effect overlay.
-- Campaign `_BG` images are map backgrounds. Campaign scenario prefixes with
-  `Co`, `En`, or `Se` suffixes, and older `ArC_` names, are map-region overlays.
-- `SG*Back` contains siege battlefield backgrounds. Other `SG` assets contain
-  siege objects such as walls, towers, gates, and moats.
-- `TB*Back` contains town-screen backgrounds. `DATA/TPMAGE*` contains magic
-  school images, and `SPRITES/HALL*` contains magic school building images.
-- `BO` contains campaign bonus building icons; `CBON` contains campaign
-  selection icons.
-- `TO` borders and `TZ` area overlays share the building border/area category,
-  while `TOWN` contains the town interface background.
-- `AvArtif` is the generic artifact map image. Numeric `AVA` files are
-  adventure-map object animations.
-- `AVLAUTR` contains autumn-tree map obstacles.
-- `AF` contains hero player-color flags; `ABF` contains boat player-color
-  flags. They use separate flag categories.
-- Map-object legacy assets cover legacy `OB` animations that have no entity
-  reference in the current configuration.
-- Interface legacy assets cover hard-coded window, menu, spellbook, status-bar,
-  and dialog resources that are not listed in JSON configuration.
-- The terrain-tile category covers the terrain, river, road, river-delta, and
-  map-edge tile animations, plus HoTA's numbered Highlands and Wasteland tile
-  images (`HGLNT###` and `WSTLT###`). Whether they are selected is controlled
-  by the resource tree; the default tree assigns them Terrain Seam HD.
-- Battle-effect groups cover projectile and explosion DEFs that do not have a
-  stable entity reference. Spell effects use their own category.
-- Unknown images use the current `Magic` folder, while unknown animations stay
-  in their separate fallback folder.
+- `HPL` 为英雄大头像；`HPS` 为英雄小头像。
+- `PUZ` 为每个阵营的 48 块方尖碑藏宝图碎片。
+- `SP01_` 至 `SP13_` 为法术特效 DEF 动画；`SFZERK` 为硬编码的狂暴法术覆盖特效。
+- 战役 `_BG` 图像为地图背景；带 `Co`、`En`、`Se` 后缀的战役场景前缀及旧版 `ArC_` 名称为地图区域叠加层。
+- `SG*Back` 为攻城战场背景；其他 `SG` 资源为城墙、箭塔、城门、护城河等攻城物件。
+- `TB*Back` 为城镇界面背景；`DATA/TPMAGE*` 为魔法行会相关图像；`SPRITES/HALL*` 为魔法学院/建筑列表图像。
+- `BO` 为战役奖励建筑图标；`CBON` 为战役奖励选择图标。
+- `TO` 边框与 `TZ` 区域叠加层归入建筑边框/区域分类；`TOWN` 为城镇界面底图。
+- `AvArtif` 为通用宝物地图图标；数字编号的 `AVA` 文件为冒险地图物件动画。
+- `AVLAUTR` 为秋季树木地图障碍物。
+- `AF` 为英雄玩家色旗帜，`ABF` 为船只玩家色旗帜，分别归入独立旗帜分类。
+- 地图物件遗留资源涵盖当前配置中无实体引用的旧版 `OB` 动画。
+- 界面遗留资源涵盖未在 JSON 配置中列出的硬编码窗口、菜单、魔法书、状态栏与对话框资源。
+- 地形图块分类涵盖地形、河流、道路、河口三角洲与地图边缘图块动画，以及 HoTA 的高地和荒原编号图块图像（`HGLNT###` 与 `WSTLT###`）。是否勾选由资源树控制，默认资源树为其分配 Terrain Seam HD 算法。
+- 战斗特效分组涵盖无稳定实体引用的投射物与爆炸 DEF；法术特效使用独立分类。
+- 未知静态图归入当前的 `Magic` 文件夹，未知动画保留在单独的回退文件夹中。
 
-Classification applies explicit filename-family rules to hard-coded legacy
-assets before using configuration references for the remaining resources.
-Adventure-map prefixes are split by content: `AVG`/`AVW` creatures, `AVC`
-towns, boat resources, and the remaining adventure-map animations.
-The terrain-tile category is an explicit asset list; suffix matching must not
-add unrelated resources to it.
+分类逻辑会先对硬编码遗留资源应用显式文件名族规则，再对剩余资源使用配置引用进行分类。冒险地图前缀按内容细分：`AVG`/`AVW` 生物、`AVC` 城镇、船只资源以及其余冒险地图动画。地形图块分类采用显式资产清单，严禁通过后缀匹配将无关资源划入其中。
 
-The resource tree is stored in
-`config/aihd/<mod-id>/<config-name>/category.json`. Built-in game resources use
-`data` as the mod ID, with `Real-ESRGAN` and `SeedVR2` configurations. The Qt
-GUI Config selector chooses the direct subdirectory under the source root.
-The built-in game data writes to `Mods/AIHD-<config-name>`, such as
-`Mods/AIHD-Real-ESRGAN` and `Mods/AIHD-SeedVR2`; mod sources write to
-`Mods/<source-directory>-AIHD-<config-name>`. The format is recursive: every
-directory can contain both `dirs` and `files`, with no fixed depth:
+资源树保存在 `config/aihd/<mod-id>/<config-name>/category.json`。游戏内置资源以 `data` 作为 mod ID，自带 `Real-ESRGAN` 和 `SeedVR2` 两套配置。Qt GUI 的 Config 下拉框选择源根目录下的直接子目录。游戏内置数据输出到 `Mods/AIHD-<config-name>`（如 `Mods/AIHD-Real-ESRGAN`、`Mods/AIHD-SeedVR2`）；Mod 来源输出到 `Mods/<source-directory>-AIHD-<config-name>`。该文件为递归格式，每个目录均可同时包含 `dirs` 和 `files`，不限制嵌套深度：
 
 ```json
 {
@@ -534,60 +165,21 @@ directory can contain both `dirs` and `files`, with no fixed depth:
 }
 ```
 
-The launcher loads this file when the tree is initialized. Missing or invalid
-files fall back to a category-keyed three-level tree. Folder names, hierarchy,
-and file mappings come from JSON; the launcher does not hard-code the catalog
-folders. Sibling order is read directly from each JSON `dirs` array. Any
-directory can contain files, including the root. Directories can be moved or
-nested without a depth limit. Dragging browser rows onto any directory moves the
-file mapping; the Save tree button writes the current structure atomically to
-the selected mod's config directory. Legacy `groups`, `folders`, and `children`
-files are still readable and are converted to the recursive format on the next
-save. Resources found in mounted LOD archives but missing from every JSON node
-are appended to the top-level `未分类` node in their base or expansion group.
+启动器在初始化资源树时加载此文件；缺失或无效时回退至按分类键组织的三级树。目录名、层级结构和文件映射均由 JSON 驱动，启动器不硬编码目录列表。同级顺序直接按 JSON 中 `dirs` 数组顺序读取。包括根目录在内的任意目录都可以直接包含文件，目录可无深度限制地移动或嵌套。将浏览器行拖拽到任意目录即可移动文件映射；点击 Save tree 按钮会将当前结构以原子方式写回所选 Mod 的配置目录。旧版 `groups`、`folders`、`children` 格式仍可读取，并在下次保存时自动转换为递归格式。已挂载 LOD 归档中存在但未出现在任何 JSON 节点中的资源，会被追加到对应本体或资料片分组下的顶层 `未分类` 节点中。
 
-Generation packs selected resources by the complete directory path. Files placed
-directly in the resource tree root are written to the generated mod's root
-`content.zip`. Each child directory with files produces its own `content.zip`
-submod, nested in the same way as regular VCMI mods. For example, the category
-path `本体 / 城镇 / 生物背景` produces
-`mods/本体/mods/城镇/mods/生物背景/content.zip`, with a `mod.json` at every
-intermediate mod level. Category names are kept as directory names; only
-characters invalid in Windows paths are replaced.
+生成过程按完整目录路径打包已选资源。直接位于资源树根目录的文件写入生成 Mod 的根目录 `content.zip`；每个包含文件的子目录都会产出独立的 `content.zip` 子 Mod，嵌套方式与标准 VCMI Mod 一致。例如，分类路径 `本体 / 城镇 / 生物背景` 会生成 `mods/本体/mods/城镇/mods/生物背景/content.zip`，且每一层中间 Mod 目录都会附带 `mod.json`。分类名称直接作为目录名保留，仅替换 Windows 路径非法字符。
 
-File entries may contain an optional `reference` field. Source references use
-`path:line`; references found only in maps use `map: ` followed by map file
-names. References found in embedded maps of campaign files use
-`campaign: <campaign file> / <map file>`. Runtime-assembled names are resolved
-to the source line that constructs them. In particular, campaign background and
-region overlays point to `lib/campaign/CampaignRegions.cpp:74` and
-`lib/campaign/CampaignRegions.cpp:103`. The resource browser displays this
-value in the `Reference` column and preserves it when the tree is saved.
+文件条目可包含可选的 `reference` 字段：源码引用记为 `path:line`；仅在地图中出现的引用记为 `map: ` 加地图文件名；战役文件内嵌地图中的引用记为 `campaign: <campaign file> / <map file>`。运行时动态拼接的名称会解析到构造它的源码行，尤其是战役背景与区域叠加层分别指向 `lib/campaign/CampaignRegions.cpp:74` 和 `lib/campaign/CampaignRegions.cpp:103`。资源浏览器在 `Reference` 列展示该字段，并在保存资源树时原样保留。
 
-The context menu of any directory can toggle `marked`. Marked directories retain
-the optional `marked` JSON field and append `Marked` to their visible label.
+任意目录的右键菜单均可切换 `marked` 状态。被标记的目录会在 JSON 中保留可选的 `marked` 字段，并在显示标签后附加 `Marked`。
 
-The tree toolbar can select all resources, select only resources assigned a
-non-xBRZ algorithm, or clear the current selection. Resources assigned xBRZ are
-treated as not recommended. Use xBRZ for resources where AI upscaling can
-introduce seams, layout shifts, or color-mask problems.
+资源树工具栏支持全选、仅勾选非 xBRZ 算法资源或清空当前选择。分配为 xBRZ 的资源会被视为不推荐 AI 超分；对于 AI 超分可能引入接缝、布局偏移或色键问题的资源，应使用 xBRZ。
 
-The DEF animation categories decode animations frame by frame and write
-high-resolution frame images together with VCMI JSON animation layouts under
-`SPRITES2X`, `SPRITES3X`, and/or `SPRITES4X`. Generated resource names use
-uppercase stems and uppercase `.PNG` or `.JSON` extensions. `mod.json` keeps
-its conventional lowercase name because VCMI requires it.
+DEF 动画分类会逐帧解码动画，并在 `SPRITES2X`、`SPRITES3X` 和/或 `SPRITES4X` 下写出高清帧图像及 VCMI JSON 动画布局。生成的资源名统一使用大写主文件名与大写 `.PNG` 或 `.JSON` 扩展名；`mod.json` 则因 VCMI 规范要求保持小写。
 
-Adventure-map creature animations reuse the corresponding battle animation as
-their high-resolution source. The reviewed battle-to-map frame mappings are
-stored as a regular configured mapping in
-`config/aihd/data/Real-ESRGAN/ADVENTURE_FRAME_MAPPINGS/MAPPING.JSON`. Each target frame is
-one `mapping` entry using physical archive references such as
-`DATA/H3SPRITE.LOD|AVWPIKE.DEF:0:0`. The shared `process` block sets
-`"trim": 16` and `"fit": "ASPECT_FIT"`; mirrored entries add
-`"flipX": true`.
+冒险地图生物动画复用对应的战斗动画作为高清来源。经人工审核的“战斗帧 → 地图帧”映射作为常规配置映射保存在 `config/aihd/data/Real-ESRGAN/ADVENTURE_FRAME_MAPPINGS/MAPPING.JSON`。每个目标帧对应一条 `mapping` 记录，使用如 `DATA/H3SPRITE.LOD|AVWPIKE.DEF:0:0` 的物理归档引用。共享 `process` 块设置 `"trim": 16` 与 `"fit": "ASPECT_FIT"`；镜像条目额外增加 `"flipX": true`。
 
-Configured mapping `process` also accepts an optional integer `crop` rectangle:
+配置映射的 `process` 还支持可选的整型 `crop` 裁剪矩形：
 
 ```json
 {
@@ -599,94 +191,43 @@ Configured mapping `process` also accepts an optional integer `crop` rectangle:
 }
 ```
 
-The fixed order is `crop` or `trim`, the configured fit/cutout/mask pipeline
-(or explicit `operations`), then `flipX`. An explicit `crop` overrides an
-inherited `trim`. `HighResMappingModel` no longer loads
-`config/highres-adventure-frame-mappings.json`; that legacy file remains only
-for the direct-animation catalog fallback.
+固定执行顺序为：`crop` 或 `trim` → 已配置的 fit/cutout/mask 流水线（或显式 `operations`）→ `flipX`。显式声明的 `crop` 会覆盖继承的 `trim`。`HighResMappingModel` 不再加载 `config/highres-adventure-frame-mappings.json`，该旧文件仅作为直连动画目录的回退保留。
 
-The generator resolves monster object type `54` in `DATA/Objects.txt` to a
-creature ID, then resolves that ID through the creature configuration and its
-`graphics.animation` path. Resources without a configured mapping keep the
-automatic behavior: repeated map frames share one mapping, and the remaining
-unique action frames are aligned cyclically to the best of battle groups `0`,
-`1` or `2` (`MOVING`, `MOUSEON` or `HOLDING`).
-`MOVING` has the lowest selection penalty, and the other groups are used only
-when their positioned silhouette and colors match better. All built-in
-adventure monster animations have an explicit direction entry in
-`AdventureDirectionOverrides.inc`. Additional or modded resources fall back to
-the positioned silhouette and RGBA cost, with the same 10% relative confidence
-margin for automatic mirroring. Silhouette normalization preserves the aspect
-ratio, so a narrow source frame is not stretched to match a wide target.
-Lower-confidence fallback resources keep their original orientation and log a
-warning. All selected source frames for one animation share a fixed scale and
-offset derived from the first mapped frame, with the scale reduced only if a
-later pose would leave the common 2x canvas. The transform preserves source-frame
-coordinates and bottom-center alignment before Real-ESRGAN processing. This
-keeps creature proportions and position stable across the animation while
-keeping identical source frames deduplicated. Animations without a battle
-movement group continue to use their original frames.
+生成器会将 `DATA/Objects.txt` 中物件类型 `54`（怪物）解析为生物 ID，再通过生物配置解析其 `graphics.animation` 路径。未配置显式映射的资源维持自动匹配行为：重复地图帧共享同一映射，其余唯一动作帧循环对齐到战斗动画组 `0`、`1` 或 `2`（`MOVING`、`MOUSEON` 或 `HOLDING`）中的最佳匹配。`MOVING` 的选择惩罚最低，仅当其他分组的位置轮廓与颜色匹配显著更优时才选用。所有内置冒险地图怪物动画在 `AdventureDirectionOverrides.inc` 中都有显式朝向覆盖；新增或 Mod 资源回退至基于位置轮廓和 RGBA 代价的自动判断，并沿用相同的 10% 相对置信度裕量决定是否自动镜像。轮廓归一化会保持宽高比，避免把窄源帧拉伸成宽目标。低置信度回退资源保持原始朝向并输出警告日志。同一动画的所有选定源帧共享由首帧映射确定的固定缩放与偏移，仅当后续姿态会超出通用 2x 画布时才缩小倍率。该变换在 Real-ESRGAN 处理前保留源帧坐标与底部居中对齐，既确保动画播放时生物比例和位置稳定，又保持相同源帧可被去重。没有战斗移动组的动画继续使用其原始帧。
 
-Menu buttons and images placed by `config/mainmenu.json` are composited with
-their declared screen background before inference. Fully opaque image plates
-key every source pixel that matches the background. Images with a transparent
-silhouette derive their boundary from foreground pixels that differ from the
-declared background. A closing pass bridges internal gaps, a small dilation
-includes edge shadows, and a wider blur rounds the contour. Only pixels outside
-that contour become transparent. This removes the cloud-shaped backing while
-keeping detailed foreground pixels opaque.
+由 `config/mainmenu.json` 摆放的菜单按钮和图片在推理前会先与声明的屏幕背景合成。完全不透明的图板会抠除所有与背景色匹配的源像素；带透明轮廓的图像则由与声明背景不同的前景像素推导边界：先经闭运算弥合内部缝隙，再小幅膨胀以包含边缘阴影，最后经较宽模糊使轮廓圆滑，仅轮廓外部像素变为透明，从而去除云朵状底色同时保留精细前景像素完全不透明。
 
-The legacy `MAINMENU` image is an exact crop of the right side of `GAMSELBK`.
-Generation therefore runs the full `GAMSELBK` context once and crops
-`MAINMENU` from that shared X4 result instead of upscaling the same pixels
-independently. This keeps the crop pixel-identical at every output scale.
+旧版 `MAINMENU` 图像是 `GAMSELBK` 右侧的精确裁剪区域。因此生成器只对完整的 `GAMSELBK` 上下文推理一次，再从共享的 X4 结果中裁剪出 `MAINMENU`，而不是独立超分相同像素，从而保证各输出倍率下的裁剪区域逐像素完全一致。
 
-### H3 special palette entries
+### H3 特殊调色板索引
 
-The first eight DEF palette entries have engine-defined meanings. They are not
-ordinary colors and must be converted before the image is passed to
-Real-ESRGAN, because a 32-bit PNG has no palette for VCMI to interpret.
+DEF 调色板的前 8 个索引具有引擎预定义语义，并非普通颜色。由于 32 位 PNG 不存在可供 VCMI 解释的调色板，因此在送入 Real-ESRGAN 前必须先完成转换：
 
-| Index | Require canonical color | Output in generated RGBA |
+| 索引 | 是否要求匹配标准色 | 生成 RGBA 中的输出 |
 | --- | --- | --- |
-| 0 | No | Fully transparent |
-| 1 | No | 25% black shadow |
-| 2 | Yes | 25% black shadow |
-| 3 | Yes | 50% black shadow |
-| 4 | No | 50% black shadow |
-| 5 | Yes | Fully transparent selection/flag mask |
-| 6 | Yes | 50% black shadow |
-| 7 | Yes | 25% black shadow |
+| 0 | 否 | 完全透明 |
+| 1 | 否 | 25% 黑色阴影 |
+| 2 | 是 | 25% 黑色阴影 |
+| 3 | 是 | 50% 黑色阴影 |
+| 4 | 否 | 50% 黑色阴影 |
+| 5 | 是 | 完全透明（选中/旗帜遮罩） |
+| 6 | 是 | 50% 黑色阴影 |
+| 7 | 是 | 25% 黑色阴影 |
 
-Indexes `2`, `3`, `5`, `6`, and `7` are converted only when their RGB values
-match the canonical H3 color within the engine tolerance of 8. This preserves
-custom palettes that use those positions for ordinary artwork. The conversion
-logic lives in `highresgen/core/composition/H3Palette.h` and has direct unit tests in
-`test/highres/H3PaletteTest.cpp`.
+索引 `2`、`3`、`5`、`6`、`7` 仅在其 RGB 值与 H3 标准色偏差在引擎容差 `8` 以内时才转换，以兼容将上述位置用作普通绘制颜色的自定义调色板。转换逻辑位于 `highresgen/core/composition/H3Palette.h`，单元测试位于 `test/highres/H3PaletteTest.cpp`。
 
-Successful runs store timing samples in
-`<VCMI cache>/hd-mod-generation/timing-stats.json`. Samples are grouped by
-algorithm, scale, resource category, and image-size bucket for later analysis
-and estimation models. Version 2 files also retain the per-phase timings added
-to `generation-log.csv`.
+成功运行后的耗时样本保存在 `<VCMI cache>/hd-mod-generation/timing-stats.json`，按算法、倍率、资源分类和图像尺寸分桶归类，供后续分析与估算模型使用。版本 2 文件还会保留新增到 `generation-log.csv` 中的分阶段耗时。
 
-## Sampling generation data
+## 生成数据采样
 
-`generation_sampler.py` analyzes an existing session CSV without changing the
-generated mod. It accepts the microsecond schema, the previous nanosecond
-schema, and legacy CSV files. It removes zero-duration cache records, keeps the latest
-timed sample for each output, samples by category, scale, resource type, size
-bucket, and animation length, then writes:
+`generation_sampler.py` 用于分析现有会话 CSV，不会修改已生成的 Mod。它兼容微秒格式、旧版纳秒格式以及遗留 CSV 文件：自动剔除零耗时缓存记录，为每个输出保留最新一条带计时样本，按分类、倍率、资源类型、尺寸分桶和动画长度进行分层采样，并输出：
 
-- `samples.csv`: sampled resources with stage timings, output sizes, and
-  optional image metrics.
-- `groups.csv`: P50 and P90 size and timing values for each size group.
-- `hardware.json`: CPU, GPU, memory, disk capacity, optional disk throughput,
-  and an analysis-host profile identifier.
-- `summary.json`: input counts, phase totals, sampling details, and optional
-  backend benchmark results.
+- `samples.csv`：采样资源及其分阶段耗时、输出体积与可选图像指标。
+- `groups.csv`：各尺寸分组的 P50 与 P90 体积和耗时统计。
+- `hardware.json`：CPU、GPU、内存、磁盘容量、可选磁盘吞吐量及分析主机硬件画像标识。
+- `summary.json`：输入计数、各阶段总计、采样详情以及可选后端基准测试结果。
 
-Example:
+示例：
 
 ```powershell
 python highresgen/core/tools/generation_sampler.py `
@@ -695,10 +236,6 @@ python highresgen/core/tools/generation_sampler.py `
   --samples 2000
 ```
 
-Image metrics require Pillow. The disk benchmark creates a temporary file in
-the output directory and measures sequential write plus cached read speed.
-The sampler does not launch an external Real-ESRGAN process.
+计算图像指标需要安装 Pillow。磁盘基准测试会在输出目录创建临时文件并测量顺序写入与缓存读取速度。采样脚本不会启动外部 Real-ESRGAN 进程。
 
-The unified CSV does not duplicate hardware fields. The sampler uses the
-current analysis-host hardware profile and reads run-level information from
-`generation.log` when it is available.
+统一 CSV 中不重复记录硬件字段；采样脚本会采集当前分析主机的硬件画像，并在可用时从 `generation.log` 读取运行级信息。

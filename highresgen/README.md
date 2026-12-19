@@ -1,109 +1,75 @@
-# Standalone high-resolution generator
+# 独立高分辨率资源生成器
 
-This directory owns the high-resolution graphics generator application.
+本目录负责独立的高分辨率图形生成应用程序。
 
-Targets:
+构建目标（Targets）：
 
-- `vcmihighresgen_gui` is the Qt Widgets front end.
-- `highres_realesrgan_core` performs generation in a separate process.
-- `vcmihighresgen_worker` is the legacy worker retained for compatibility.
-- `vcmiHighResImageCore` contains image processing, composition, and segmentation.
-- `vcmiHighResGeneration` contains generator orchestration and inference.
-- `vcmiHighResEditors` contains the browser editor backends.
-- `vcmiHighResGeneratorCore` is the aggregate target used by both executables.
+- `vcmihighresgen_gui`：Qt Widgets 前端界面。
+- `highres_realesrgan_core`：在独立进程中执行生成的核心程序。
+- `vcmihighresgen_worker`：为保持兼容性而保留的旧版 worker 进程。
+- `vcmiHighResImageCore`：图像处理、合成与分割模块。
+- `vcmiHighResGeneration`：生成编排与模型推理模块。
+- `vcmiHighResEditors`：浏览器编辑器后端模块。
+- `vcmiHighResGeneratorCore`：供上述可执行文件共同链接的聚合目标。
 
-Layout:
+目录结构：
 
-- `core/generation/` owns the public generator API and its private shared dependencies.
-- `core/generation/animation/` owns animation catalogs and mapping review data.
-- `core/generation/backend/` owns external backend process orchestration.
-- `core/generation/catalog/` owns resource discovery and category classification.
-- `core/generation/estimation/` owns resource workload and output-size estimation.
-- `core/generation/inference/` owns the Real-ESRGAN and GFPGAN backends.
-- `core/generation/internal/` owns helpers shared by generation pipelines.
-- `core/generation/legacy/` owns the native DEF decoder.
-- `core/generation/lifecycle/` owns generator startup, cancellation, completion, and cleanup.
-- `core/generation/output/` owns output paths, mod state, finalization, and manifest writing.
-- `core/generation/pipeline/` owns direct-pipeline runtime queues, execution, animation-source preparation, image stages, and backend benchmarks.
-- `core/generation/preparation/` owns source decoding and inference preparation.
-- `core/generation/reporting/` owns progress, ETA, timing statistics, logs, and run summaries.
-- `core/composition/` owns asset-specific composition and palette logic.
-- `core/imaging/` owns shared image processing helpers.
-- `core/segmentation/` owns mask refinement and cutout algorithms.
-- `core/resources/` owns resource metadata and frame-mapping tables.
-- `core/editors/animation-mapping/` owns the animation mapping editor.
-- `core/editors/cutout-boundary/` owns the cutout boundary editor.
-- `core/tools/` owns offline analysis scripts.
-- `core/ncnn/`, `core/facedetection/`, and `core/gfpgan/` contain third-party code.
-- `dependencies/` owns ncnn and ONNX Runtime discovery.
+- `core/generation/`：公共生成器 API 及其内部共享依赖。
+- `core/generation/animation/`：动画目录与映射审核数据。
+- `core/generation/backend/`：外部推理后端进程编排。
+- `core/generation/catalog/`：资源发现与分类归属。
+- `core/generation/estimation/`：资源工作量与输出体积估算。
+- `core/generation/inference/`：Real-ESRGAN 与 GFPGAN 推理后端。
+- `core/generation/internal/`：各生成流水线共享的内部辅助工具。
+- `core/generation/legacy/`：原生 DEF 解码器。
+- `core/generation/lifecycle/`：生成器启动、取消、完成与清理流程。
+- `core/generation/output/`：输出路径、Mod 状态、收尾处理与 manifest 写入。
+- `core/generation/pipeline/`：直连流水线的运行时队列、执行器、动画源准备、图像阶段与后端基准测试。
+- `core/generation/preparation/`：源图解码与推理前准备。
+- `core/generation/reporting/`：进度、预计剩余时间（ETA）、耗时统计、日志与运行摘要。
+- `core/composition/`：特定资源类型的合成与调色板逻辑。
+- `core/imaging/`：共享图像处理辅助模块。
+- `core/segmentation/`：遮罩细化与抠图算法。
+- `core/resources/`：资源元数据与帧映射表。
+- `core/editors/animation-mapping/`：动画映射编辑器。
+- `core/editors/cutout-boundary/`：抠图边界编辑器。
+- `core/tools/`：离线分析脚本。
+- `core/ncnn/`、`core/facedetection/` 与 `core/gfpgan/`：第三方依赖源码。
+- `dependencies/`：ncnn 与 ONNX Runtime 的依赖查找配置。
 
-Public generation options and result types live in
-`core/generation/HighResGenerationTypes.h`; the generator class API lives in
-`HighResModGenerator.h`. Its implementation is divided by responsibility rather
-than kept in one translation unit. Shared private dependencies are in
-`internal/HighResGenerationCommon.h`.
-- `gui/dialog/` owns the main window and its lifecycle.
-- `gui/generation/` owns generation state and worker process control.
-- `gui/resources/` owns resource discovery, tree persistence, tree interaction, and list presentation.
-- `gui/preview/` owns preview state and rendering.
-- `gui/widgets/` owns reusable Qt widgets.
-- `gui/common/` owns shared formatting, resource keys, and application helpers.
-- `gui/mappings/` converts legacy mapping JSON and owns the mapping selector.
-- `realesrgan_mvp/` owns the current low-dependency generation core.
-- `worker/` owns the legacy command-line generation process.
-- `runtime/` owns Real-ESRGAN and GFPGAN packaging.
+公共生成选项与结果类型定义在 `core/generation/HighResGenerationTypes.h`；生成器类 API 定义在 `HighResModGenerator.h`。其实现按职责拆分为多个模块，而非堆叠在单个编译单元中。内部共享私有依赖位于 `internal/HighResGenerationCommon.h`。
 
-Application and library directories define their own `CMakeLists.txt`. Internal
-source groups are listed by the target that owns them.
+- `gui/dialog/`：主窗口及其生命周期管理。
+- `gui/generation/`：生成状态管理与 worker 进程控制。
+- `gui/resources/`：资源发现、资源树持久化、树交互与列表展示。
+- `gui/preview/`：预览状态与渲染。
+- `gui/widgets/`：可复用的 Qt 控件。
+- `gui/common/`：通用格式化、资源键与应用程序辅助工具。
+- `gui/mappings/`：旧版映射 JSON 转换与映射选择器。
+- `realesrgan_mvp/`：当前的低依赖生成核心。
+- `worker/`：旧版命令行生成进程。
+- `runtime/`：Real-ESRGAN 与 GFPGAN 运行时打包配置。
 
-The ncnn submodule is pinned to release `20261020`
-(`7e36d25cb153092ba87a60530455c7376fedf452`). The nested `glslang`
-submodule follows the commit recorded by that ncnn release.
+各应用与库目录均包含独立的 `CMakeLists.txt`，内部源码分组由对应的目标自行维护。
 
-The GUI locates `highres_realesrgan_core.exe` beside itself. The core path can
-be overridden with `VCMI_HIGH_RES_REALESRGAN_CORE` or the
-`VCMI/HighResGenerator/coreExecutable` setting. The launcher locates
-`vcmihighresgen_gui.exe` beside itself and can use
-`VCMI_HIGH_RES_GENERATOR_GUI` as an override.
+ncnn 子模块固定在 `20261020` 版本（`7e36d25cb153092ba87a60530455c7376fedf452`），嵌套的 `glslang` 子模块跟随该 ncnn 版本所记录的提交。
 
-The GUI sends a typed `GenerationJob` through `GenerationWorkerClient`. The
-client starts `highres_realesrgan_core.exe` with `--control-pipe` and exchanges
-framed JSON messages over one duplex named pipe. The protocol includes a
-versioned capability handshake, submission, progress with remaining time,
-resource events, cancellation, and terminal events.
+GUI 默认会在自身同级目录下查找 `highres_realesrgan_core.exe`，也可通过环境变量 `VCMI_HIGH_RES_REALESRGAN_CORE` 或配置项 `VCMI/HighResGenerator/coreExecutable` 覆盖该路径。启动器（launcher）会在自身同级目录下查找 `vcmihighresgen_gui.exe`，并支持通过 `VCMI_HIGH_RES_GENERATOR_GUI` 覆盖。
 
-The default GUI is the full resource-selection window. Run
-`vcmihighresgen_gui.exe --simple` to open the compact generation window.
-Both windows start and cancel generation through the same new core adapter.
+GUI 通过 `GenerationWorkerClient` 发送强类型的 `GenerationJob`。客户端会以 `--control-pipe` 参数启动 `highres_realesrgan_core.exe`，并在单条全双工命名管道上交换带帧边界的 JSON 消息。通信协议涵盖带版本号的能力握手、任务提交、含剩余时间的进度上报、资源级事件、任务取消与终止事件。
 
-Each selected configuration directory can define output processing in
-`processing.json`. `config/aihd/data/Real-ESRGAN/processing.json` contains the
-default source-depth quantization and bilateral denoise settings. SeedVR2
-configurations intentionally have no processing file and bypass both
-quantization and denoise, writing full 8-bit color directly.
+默认启动的 GUI 是完整的资源选择窗口；运行 `vcmihighresgen_gui.exe --simple` 可打开精简版生成窗口。两个窗口均通过同一套新核心适配器来启动和取消生成任务。
 
-The core still accepts `--manifest` for external JSON input. Generation output
-is written directly by the core; the GUI consumes status events and writes its
-session log. Archive-backed inputs are passed as archive path plus entry, so
-the core reads them directly without creating a GUI input staging directory.
-Generated-image caches live in memory for the current job.
+每个选中的配置目录均可通过 `processing.json` 定义输出后处理参数。`config/aihd/data/Real-ESRGAN/processing.json` 包含默认的源色深量化与双边降噪设置。SeedVR2 配置刻意不提供处理配置文件，从而跳过量化和降噪，直接输出完整的 8 位色彩。
 
-The advanced GUI lists configured mappings, including
-`ADVENTURE_FRAME_MAPPINGS`, with per-group checkboxes. Checked groups are
-converted to generic manifest mappings, and their source animations are passed
-as `skip` category inputs. Configured `process` entries support `fit`,
-`cutout`, `flipX`, `trim`, and `crop` without a separate animation mapping
-format. Cutout polygons are listed as foreground cutout mappings. Each
-configured foreground source is expanded to its concrete targets, with the
-reviewed contours converted to generic mask operations. The mapping window
-previews both the target original and the generic mapping result.
+核心进程仍然支持通过 `--manifest` 接收外部 JSON 输入。生成产物由核心进程直接写出，GUI 负责消费状态事件并记录会话日志。归档内的输入资源以“归档路径 + 条目名”的形式传递，核心进程直接读取而无需在 GUI 侧建立临时输入暂存目录。已生成的图像缓存仅保存在当前任务的内存中。
 
-Build with:
+高级 GUI 会列出已配置的映射（包括 `ADVENTURE_FRAME_MAPPINGS`），并按分组提供复选框。勾选的分组会被转换为通用 manifest 映射，其源动画则作为 `skip` 分类输入传入。配置中的 `process` 条目支持 `fit`、`cutout`、`flipX`、`trim` 与 `crop`，无需单独的动画映射格式。抠图多边形会被列为前景抠图映射：每个配置的前景源会展开到具体目标，审核后的轮廓会被转换为通用遮罩操作。映射窗口可同时预览目标原图与通用映射后的结果。
+
+构建命令：
 
 ```powershell
 cmake --build build --config Debug --target vcmihighresgen_gui
 ```
 
-The GUI target depends on `highres_realesrgan_core`. Use Debug for the
-standalone GUI build when the Qt dependency package only provides Debug
-artifacts.
+GUI 目标依赖于 `highres_realesrgan_core`。当 Qt 依赖包仅提供 Debug 产物时，请使用 Debug 配置构建独立 GUI。

@@ -1,19 +1,19 @@
-# High-Resolution Pipeline Design
+# 高分辨率流水线设计文档
 
-## 1. Purpose
+## 1. 设计目标
 
-This document describes the independent pipeline in `highresgen/pipeline_next`.
+本文档描述位于 `highresgen/pipeline_next` 的独立高清生成流水线。
 
-The design has four goals:
+设计包含四个核心目标：
 
-1. Make the full generation flow explicit and deterministic.
-2. Keep the pipeline core independent of Qt, VCMI, image libraries, inference runtimes, remote services, and the file system.
-3. Allow each concrete implementation to be assembled later.
-4. Allow stage implementations to use grouped remote inference without making batching a special mode of the pipeline core.
+1. 让完整的生成流程显式且确定。
+2. 保持流水线核心与 Qt、VCMI、图像库、推理运行时、远程服务及文件系统完全解耦。
+3. 允许后续按需装配各个阶段的具体实现。
+4. 支持阶段实现采用分组远程推理，而无需在流水线核心引入特殊的“批处理模式”。
 
-The existing generator, worker, GUI, and image-processing code are not part of this design and are not modified by it.
+现有的生成器、worker、GUI 与图像处理代码不属于本设计范围，也不受本设计修改。
 
-## 2. Stage Flow
+## 2. 阶段流程
 
 ```text
 AssetRequest
@@ -28,29 +28,29 @@ AssetRequest
     -> CommittedAsset
 ```
 
-The stage order is fixed by `PipelineRecipe`. Each position holds a replaceable `Stage` instance.
+阶段顺序由 `PipelineRecipe` 固定，每个槽位持有一个可替换的 `Stage` 实例。
 
-The fixed order provides a stable contract for implementations and tests. Optional work is represented by no-op stages instead of conditional branching inside the runner.
+固定顺序为具体实现和测试提供稳定契约；可选步骤通过空操作（no-op）阶段表达，而不在运行器内部编写条件分支。
 
-## 3. Architecture
+## 3. 架构划分
 
-The implementation is split into two libraries:
+实现拆分为两个库：
 
 ```text
 highres_pipeline_next
-    Pipeline contract
-    Pipeline recipe
-    Result and error types
-    Asset data model
-    Runner
+    流水线契约（Pipeline contract）
+    流水线配方（Pipeline recipe）
+    结果与错误类型（Result / StageError）
+    资产数据模型（Asset data model）
+    运行器（Runner）
 
 highres_pipeline_next_batching
-    Generic asynchronous group collection
-    Batch scheduling and backpressure
-    Calls a caller-provided BatchProcessor
+    通用异步分组收集
+    批处理调度与背压控制
+    调用调用方提供的 BatchProcessor
 ```
 
-The physical layout follows the library boundary:
+物理目录结构严格对应库边界：
 
 ```text
 pipeline_next/
@@ -61,20 +61,20 @@ pipeline_next/
     DESIGN.md
 ```
 
-The core library does not include the batching adapter. It has no dependency on the batching implementation, remote APIs, Qt, VCMI, Real-ESRGAN, CUDA, or networking.
+核心库不包含批处理适配器，也不依赖批处理实现、远程 API、Qt、VCMI、Real-ESRGAN、CUDA 或网络库。
 
-This separation is intentional:
+这一分层是有意为之：
 
-- The pipeline core owns data flow and stage ordering.
-- A stage implementation owns execution strategy.
-- Batching belongs to a stage implementation because only the concrete stage knows whether one call can process several images.
-- The remote API adapter owns request construction, response mapping, retries, and service-specific error handling.
+- 流水线核心负责数据流转与阶段顺序。
+- 阶段实现负责自身执行策略。
+- 批处理归属于阶段实现，因为只有具体阶段才知道单次调用能否处理多张图像。
+- 远程 API 适配器负责请求构造、响应映射、重试及服务专属错误处理。
 
-## 4. Data Model
+## 4. 数据模型
 
 ### 4.1 AssetRequest
 
-`AssetRequest` describes an input job:
+`AssetRequest` 描述单个输入任务：
 
 ```cpp
 struct AssetRequest
@@ -85,11 +85,11 @@ struct AssetRequest
 };
 ```
 
-`targetScale` is the requested final output multiplier, such as 2, 3, or 4.
+`targetScale` 表示请求的最终输出倍率，例如 2、3 或 4。
 
 ### 4.2 AssetPayload
 
-`AssetPayload` is the shared working representation for all intermediate stages:
+`AssetPayload` 是所有中间阶段共享的工作数据载体：
 
 ```cpp
 struct AssetPayload
@@ -103,51 +103,51 @@ struct AssetPayload
 };
 ```
 
-Keeping one payload type through the middle stages makes stage assembly simple. A stage can be replaced without changing the runner or the neighboring stage signatures.
+中间阶段统一使用同一种载荷类型可大幅简化装配：替换任意中间阶段都无需改动运行器或相邻阶段的接口签名。
 
-### 4.3 Frame Geometry
+### 4.3 帧几何信息（Frame Geometry）
 
-Each frame records two independent dimensions:
+每一帧独立记录两组尺寸：
 
-- `sourceExtent`: the original source image size.
-- `currentExtent`: the current working image size.
+- `sourceExtent`：原始源图尺寸。
+- `currentExtent`：当前工作图尺寸。
 
-`currentExtent` can change when `Upscale` or `Reconstruct` changes resolution. `sourceExtent` remains the authoritative source geometry for the final scale calculation.
+当 `Upscale` 或 `Reconstruct` 改变分辨率时，`currentExtent` 会随之更新；而 `sourceExtent` 始终作为最终倍率计算的权威基准。
 
-The final expected output extent is:
+最终预期输出尺寸为：
 
 ```cpp
 scaledExtent(frame.sourceExtent, payload.targetScale)
 ```
 
-This means an implementation may produce an arbitrary intermediate size. `Downscale` is responsible for producing the requested final size.
+这意味着中间实现可以使用任意工作尺寸，最终由 `Downscale` 负责生成请求的目标尺寸。
 
-`nominalScale` records the current working scale relative to the source for statistics and diagnostics. It does not determine the final output size.
+`nominalScale` 记录当前工作图相对源图的名义倍率，仅用于统计与诊断，不决定最终输出尺寸。
 
-### 4.4 Image Ownership
+### 4.4 图像所有权（Image Ownership）
 
-`ImageBuffer` contains:
+`ImageBuffer` 包含：
 
-- Pixel extent.
-- Row stride.
-- Pixel format.
-- A `shared_ptr<const void>` pixel owner.
+- 像素尺寸（Pixel extent）。
+- 行步长（Row stride）。
+- 像素格式（Pixel format）。
+- `shared_ptr<const void>` 像素所有权句柄。
 
-The shared owner keeps image memory alive while it is passed between stages. The pipeline core never inspects pixel data.
+共享所有权句柄保证图像内存在阶段传递期间保持有效，流水线核心自身从不检视像素内容。
 
-### 4.5 Output Types
+### 4.5 输出类型
 
-The output flow is separated into three types:
+输出流清晰划分为三种类型：
 
-- `ScaledAsset`: final-scale image data and masks.
-- `EncodedAsset`: encoded artifacts and their relative paths.
-- `CommittedAsset`: the final paths that were successfully committed.
+- `ScaledAsset`：最终倍率的图像数据与遮罩。
+- `EncodedAsset`：已编码产物及其相对路径。
+- `CommittedAsset`：已成功提交落盘的最终路径。
 
-`Downscale` does not encode. `Encode` does not write to persistent storage. `Commit` owns atomic output and manifest updates.
+`Downscale` 不做编码，`Encode` 不写持久化存储，`Commit` 专责原子落盘与 manifest 更新。
 
-## 5. Stage Contract
+## 5. 阶段契约（Stage Contract）
 
-All stages use the same interface:
+所有阶段遵循统一接口：
 
 ```cpp
 template<typename Input, typename Output>
@@ -163,44 +163,44 @@ public:
 
 ### 5.1 submit
 
-`submit()` accepts one input and returns a future result.
+`submit()` 接收单个输入并返回异步结果 `future`。
 
-An implementation may:
+具体实现可以：
 
-- Execute immediately.
-- Queue the task.
-- Group the task with other tasks.
-- Call a local process.
-- Call a remote inference service.
+- 立即同步执行。
+- 放入任务队列。
+- 与其他任务合并成批。
+- 调用本地进程。
+- 调用远程推理服务。
 
 ### 5.2 closeInput
 
-`closeInput()` tells the stage that no more inputs will be submitted for this run.
+`closeInput()` 通知该阶段本次运行不会再有新的输入提交。
 
-For a batching stage, this seals the current partial group and guarantees that the final group is processed.
+对于批处理阶段，该信号用于立即封口当前未满分组，确保尾组一定会被执行。
 
 ### 5.3 cancel
 
-`cancel()` prevents new work from being accepted or dispatched.
+`cancel()` 阻止阶段继续接收或派发新任务。
 
-The cancellation token in `StageContext` is the cooperative cancellation mechanism for work already submitted. A blocking remote call must observe that token itself.
+`StageContext` 中的取消令牌是对已提交任务的协作式取消机制；阻塞式远程调用必须自行监听该令牌。
 
-### 5.4 Result and Errors
+### 5.4 Result 与错误
 
-`Result<T>` contains either a value or a `StageError`.
+`Result<T>` 要么持有成功值，要么持有 `StageError`。
 
-`StageError` records:
+`StageError` 记录：
 
-- Error kind.
-- Stage name.
-- Asset ID.
-- Human-readable diagnostic message.
+- 错误类型（Error kind）。
+- 阶段名称（Stage name）。
+- 资产 ID（Asset ID）。
+- 可读的诊断信息。
 
-Exceptions from a stage are caught by the runner and converted into failures. They are not silently ignored.
+阶段抛出的异常会被运行器捕获并转换为失败记录，绝不静默吞掉。
 
 ### 5.5 CallbackStage
 
-`CallbackStage` provides a low-dependency way to attach a function:
+`CallbackStage` 提供低依赖的函数挂载方式：
 
 ```cpp
 recipe.upscale = std::make_shared<CallbackStage<AssetPayload, AssetPayload>>(
@@ -212,33 +212,31 @@ recipe.upscale = std::make_shared<CallbackStage<AssetPayload, AssetPayload>>(
 );
 ```
 
-`CallbackStage` executes lazily when its future is consumed. It does not create one thread per asset.
+`CallbackStage` 在消费其 `future` 时惰性求值，不会为每个资产单独创建线程。
 
-Use a batching stage or a custom `Stage` when the implementation needs worker threads, concurrent local jobs, or grouped remote calls.
+若实现需要工作线程、并发本地任务或分组远程调用，应使用批处理阶段或自定义 `Stage`。
 
 ### 5.6 IdentityTransformStage
 
-`IdentityTransformStage` returns the payload unchanged.
+`IdentityTransformStage` 原样返回输入载荷，适用于：
 
-It is used for:
+- 跳过本地超分时的 `Upscale`。
+- 跳过模型重建时的 `Reconstruct`。
+- 无需处理时的 `Prepare` 或 `Postprocess`。
 
-- `Upscale` when local upscaling is skipped.
-- `Reconstruct` when model reconstruction is skipped.
-- `Prepare` or `Postprocess` when no work is required.
+## 6. 注册表与装配（Registry and Composition）
 
-## 6. Registry and Composition
+`PipelineRegistry` 提供进程内的阶段实现注册机制，不加载共享库，也不依赖插件框架。
 
-`PipelineRegistry` provides a process-local registration mechanism for stage implementations. It does not load shared libraries and does not depend on any plugin framework.
+注册表维护强类型的工厂映射表：
 
-The registry has typed factory maps:
+- `Decode` 映射表。
+- `Prepare`、`Upscale`、`Reconstruct` 与 `Postprocess` 各自的变换映射表。
+- `Downscale` 映射表。
+- `Encode` 映射表。
+- `Commit` 映射表。
 
-- One map for `Decode`.
-- Separate transform maps for `Prepare`, `Upscale`, `Reconstruct`, and `Postprocess`.
-- One map for `Downscale`.
-- One map for `Encode`.
-- One map for `Commit`.
-
-Factories are registered by string name:
+按字符串名称注册工厂：
 
 ```cpp
 registry.registerDecode("decode.pcx", []()
@@ -256,9 +254,9 @@ registry.registerTransform(
 );
 ```
 
-`registerTransform()` only accepts the four `AssetPayload` transform slots. Decode, Downscale, Encode, and Commit use their own registration methods, preventing incompatible stage types from being registered in the wrong slot.
+`registerTransform()` 仅接受四个 `AssetPayload` 变换槽位；`Decode`、`Downscale`、`Encode` 和 `Commit` 各有独立注册方法，从类型层面防止把不兼容的阶段注册到错误槽位。
 
-`PipelinePlan` selects one registered implementation for every slot:
+`PipelinePlan` 为每个槽位选定一个已注册实现：
 
 ```cpp
 const PipelinePlan plan{
@@ -274,113 +272,113 @@ const PipelinePlan plan{
 };
 ```
 
-`PipelineRegistry::build()` resolves the plan in fixed pipeline order and returns `Result<PipelineRecipe>`.
+`PipelineRegistry::build()` 按固定流水线顺序解析方案并返回 `Result<PipelineRecipe>`：
 
-- An unknown implementation returns `ErrorKind::INVALID_INPUT`.
-- A factory exception returns `ErrorKind::FATAL`.
-- A null factory result returns `ErrorKind::FATAL`.
-- Duplicate registration throws `std::invalid_argument`.
-- Empty implementation names and empty factories throw `std::invalid_argument`.
+- 未知实现返回 `ErrorKind::INVALID_INPUT`。
+- 工厂抛出异常返回 `ErrorKind::FATAL`。
+- 工厂返回空指针返回 `ErrorKind::FATAL`。
+- 重复注册抛出 `std::invalid_argument`。
+- 空实现名或空工厂抛出 `std::invalid_argument`。
 
-Factories are invoked on every `build()` call. This is required because stages have a one-run lifecycle. The same selection plan can therefore create independent recipes for separate generation jobs.
+每次调用 `build()` 都会重新调用工厂函数。这是必要的，因为阶段对象仅面向单次运行生命周期，从而同一份方案可为不同生成任务构建相互独立的配方实例。
 
-Factory captures must outlive the stages and pipeline runs they create. Registration should be completed before concurrent use; concurrent `build()` calls are safe after registration maps are no longer modified.
+工厂捕获的对象必须长于所创建阶段及流水线运行的生命周期。注册应在并发使用前完成；注册表不再修改后，并发调用 `build()` 是线程安全的。
 
-## 7. Pipeline Runner
+## 7. 流水线运行器（Pipeline Runner）
 
-`PipelineRunner` drains one stage before starting the next:
+`PipelineRunner` 在进入下一阶段前会先排空当前阶段：
 
 ```text
-submit all current-stage inputs
+提交当前阶段的全部输入
 closeInput()
-wait for all current-stage futures
-collect successful outputs
-submit successful outputs to the next stage
+等待当前阶段的所有 future 完成
+收集成功输出
+将成功输出提交至下一阶段
 ```
 
-This is a barrier-style runner.
+这是一种屏障式（barrier-style）运行器。
 
-Advantages:
+优点：
 
-- Deterministic stage order.
-- Simple failure isolation.
-- Batching sees all assets belonging to a stage.
-- No simultaneous residency of images in every stage.
+- 阶段顺序完全确定。
+- 失败隔离逻辑清晰简单。
+- 批处理能够看到同一阶段的全部资产。
+- 避免所有阶段同时在内存中驻留大量图像。
 
-Tradeoff:
+权衡：
 
-- Different stages do not stream concurrently.
-- While some assets are in `Reconstruct`, no remaining assets are still in `Upscale`.
+- 不同阶段之间不并发流式执行。
+- 当部分资产处于 `Reconstruct` 时，不会有剩余资产仍在 `Upscale`。
 
-Batch groups may run concurrently inside a batching stage. Cross-stage streaming would require a separate task-driven runner.
+批处理阶段内部允许多个批次组并发执行；若未来需要跨阶段流式执行，可另行实现任务驱动型运行器。
 
-### 7.1 Ordering
+### 7.1 顺序保证
 
-The runner stores futures in submission order and consumes them in that order. Successful outputs therefore retain deterministic asset order even if individual jobs finish out of order.
+运行器按提交顺序存储并消费 `future`。即便各任务乱序完成，成功输出仍保持确定性的资产顺序。
 
-### 7.2 Failure Isolation
+### 7.2 失败隔离
 
-Failures are recorded in `RunReport::failures`.
+失败记录在 `RunReport::failures` 中。
 
-Successful assets continue to later stages. An asset that fails in one stage is not submitted to the next stage.
+成功的资产继续进入后续阶段，在某一阶段失败的资产不会被提交到下一阶段。
 
-### 7.3 Missing Stages
+### 7.3 缺失阶段处理
 
-If a stage is required for pending input but is not configured, the runner records a configuration failure for that stage.
+若某阶段有待处理输入但未配置实例，运行器会为该阶段记录一条配置错误。
 
-### 7.4 Postprocess Geometry Invariant
+### 7.4 Postprocess 几何不变式
 
-`Reconstruct` may change `currentExtent`.
+`Reconstruct` 允许改变 `currentExtent`。
 
-`Postprocess` may not change:
+`Postprocess` 严禁改变以下属性：
 
-- Frame count.
-- `sourceExtent`.
-- `currentExtent`.
+- 帧数（Frame count）。
+- `sourceExtent`。
+- `currentExtent`。
 
-The runner captures frame geometry before `Postprocess` and compares it afterward. A changed asset is rejected before `Downscale`.
+运行器在 `Postprocess` 执行前后分别捕获并比对帧几何信息；若发现改动，会在进入 `Downscale` 前拒绝该资产。
 
-This keeps repair and compositing separate from output scaling.
+该约束将图像修补/合成与最终倍率缩放彻底解耦。
 
-## 8. Stage Responsibilities
+## 8. 各阶段职责一览
 
-| Stage | Input to output | Responsibility |
+| 阶段 | 输入与输出 | 职责说明 |
 | --- | --- | --- |
-| `Decode` | `AssetRequest` to `AssetPayload` | Decode PCX, DEF frames, PNG, or other input and initialize frame geometry. |
-| `Prepare` | `AssetPayload` to `AssetPayload` | Palette conversion, alpha and mask preparation, orientation, tiling, or cache lookup. |
-| `Upscale` | `AssetPayload` to `AssetPayload` | Real-ESRGAN, xSRZ, or another local upscaler. It may be a no-op. |
-| `Reconstruct` | `AssetPayload` to `AssetPayload` | SEEDVR2 or another reconstruction model. It may change resolution. It may be a no-op. |
-| `Postprocess` | `AssetPayload` to `AssetPayload` | Face repair, masks, compositing, denoising, and detail repair. Geometry must not change. |
-| `Downscale` | `AssetPayload` to `ScaledAsset` | Resolve the requested final output scale from `sourceExtent` and `targetScale`. |
-| `Encode` | `ScaledAsset` to `EncodedAsset` | Encode PNG or another game-ready format. |
-| `Commit` | `EncodedAsset` to `CommittedAsset` | Write artifacts atomically and update output metadata. |
+| `Decode` | `AssetRequest` → `AssetPayload` | 解码 PCX、DEF 帧、PNG 或其他输入并初始化帧几何信息。 |
+| `Prepare` | `AssetPayload` → `AssetPayload` | 调色板转换、alpha 与遮罩准备、方向校正、分块或缓存查询。 |
+| `Upscale` | `AssetPayload` → `AssetPayload` | Real-ESRGAN、xSRZ 或其他本地超分实现，可为空操作。 |
+| `Reconstruct` | `AssetPayload` → `AssetPayload` | SEEDVR2 或其他重建模型，允许改变分辨率，可为空操作。 |
+| `Postprocess` | `AssetPayload` → `AssetPayload` | 人脸修复、遮罩、合成、降噪与细节修补，不得改变几何尺寸。 |
+| `Downscale` | `AssetPayload` → `ScaledAsset` | 基于 `sourceExtent` 与 `targetScale` 生成请求的最终输出倍率。 |
+| `Encode` | `ScaledAsset` → `EncodedAsset` | 编码为 PNG 或其他游戏可用格式。 |
+| `Commit` | `EncodedAsset` → `CommittedAsset` | 原子写入产物并更新输出元数据。 |
 
-## 9. Batching Extension
+## 9. 批处理扩展
 
-Batching is deliberately outside the core library.
+批处理有意放在核心库之外。
 
-The core only defines the `Stage` contract, including `closeInput()` as the signal that no more input will arrive. A batching stage may use that signal to flush a partial group, but `PipelineRunner` has no batch state and no batch configuration.
+核心库仅在 `Stage` 契约中提供 `closeInput()` 作为“无更多输入”的信号。批处理阶段可借此刷新未满尾组，而 `PipelineRunner` 本身不感知任何批处理状态或配置。
 
-See [`batching/DESIGN.md`](batching/DESIGN.md) for group scheduling, concurrency, backpressure, processor contracts, cancellation, and remote service integration.
+关于分组调度、并发、背压、处理器契约、取消与远程服务集成，详见 [`batching/DESIGN.md`](batching/DESIGN.md)。
 
-## 10. Runtime Lifecycle
+## 10. 运行时生命周期
 
-A stage object is intended for one pipeline run.
+阶段对象仅用于单次流水线运行。
 
-For each generation job:
+每次生成任务的完整生命周期：
 
-1. Create fresh stage instances.
-2. Assemble a `PipelineRecipe`.
-3. Create a `CancellationToken`, `ProgressSink`, and `StageContext`.
-4. Run the pipeline.
-5. Drain all returned futures.
-6. Destroy stages after all in-flight work has completed.
+1. 创建全新的阶段实例。
+2. 装配 `PipelineRecipe`。
+3. 创建 `CancellationToken`、`ProgressSink` 与 `StageContext`。
+4. 执行流水线。
+5. 排空所有返回的 `future`。
+6. 待所有在途工作结束后销毁阶段实例。
 
-`closeInput()` is part of stage lifecycle. Reusing a closed stage for a second run is not supported.
+`closeInput()` 属于阶段生命周期的一部分，不支持复用已关闭的阶段执行第二次运行。
 
-## 11. Assembly Examples
+## 11. 装配示例
 
-### 11.1 Current Real-ESRGAN Pipeline
+### 11.1 当前 Real-ESRGAN 流水线
 
 ```text
 Decode
@@ -393,14 +391,14 @@ Encode
 Commit
 ```
 
-Assembly:
+装配代码：
 
 ```cpp
 recipe.upscale = realEsrganStage;
 recipe.reconstruct = std::make_shared<IdentityTransformStage>("Reconstruct");
 ```
 
-### 11.2 Optional Reconstruction Model
+### 11.2 可选重建模型流水线
 
 ```text
 Decode
@@ -413,62 +411,62 @@ Encode
 Commit
 ```
 
-Assembly:
+装配代码：
 
 ```cpp
 recipe.upscale = std::make_shared<IdentityTransformStage>("Upscale");
 recipe.reconstruct = seedVr2Stage;
 ```
 
-### 11.3 Batched Remote Reconstruction
+### 11.3 批处理远程重建
 
-Use the optional adapter in [`batching/DESIGN.md`](batching/DESIGN.md). The assembled object still implements `Stage<AssetPayload, AssetPayload>`, so the core recipe does not change.
+使用 [`batching/DESIGN.md`](batching/DESIGN.md) 中的可选适配器。装配出的对象依然实现 `Stage<AssetPayload, AssetPayload>`，核心配方无需任何改动。
 
-## 12. Extension Points
+## 12. 扩展点
 
-The following implementations can be added without changing the runner:
+以下实现均可在不修改运行器的情况下直接接入：
 
-- Source decoders.
-- Palette and alpha preparation.
-- Real-ESRGAN process or library adapter.
-- xSRZ adapter.
-- SEEDVR2 local or remote adapter.
-- Mask and compositing operations.
-- High-quality image resizers.
-- PNG encoders.
-- Atomic output and manifest writers.
+- 源解码器（Source decoders）。
+- 调色板与 alpha 预处理。
+- Real-ESRGAN 进程或库适配器。
+- xSRZ 适配器。
+- SEEDVR2 本地或远程适配器。
+- 遮罩与合成操作。
+- 高质量图像缩放器。
+- PNG 编码器。
+- 原子落盘与 manifest 写入器。
 
-Remote batching, byte limits, authentication, retries, and rate limiting belong in a stage adapter rather than the core pipeline.
+远程分批、字节数上限、鉴权、重试和限流均应归属阶段适配器，而非核心流水线。
 
-## 13. Tradeoffs
+## 13. 设计权衡
 
-- The fixed stage order is explicit but less flexible than a general graph. The expected generation workflow fits this linear model.
-- The barrier runner is simple and batch-friendly, but it does not overlap different stages.
-- In-memory `ImageBuffer` ownership avoids copies, but large jobs may still require memory-aware stage implementations.
-- Cancellation is cooperative. A blocking stage implementation must observe the token itself.
+- 固定阶段顺序明确清晰，虽然不如通用 DAG 灵活，但高度契合当前生成工作流的线性模型。
+- 屏障式运行器简单且对批处理友好，代价是不同阶段无法重叠并发。
+- 内存 `ImageBuffer` 共享所有权避免了数据拷贝，但大规模任务仍需阶段实现具备内存感知能力。
+- 取消机制为协作式，阻塞式阶段实现必须自行检查取消令牌。
 
-## 14. Testing
+## 14. 测试
 
-The core test suite covers:
+核心测试套件覆盖：
 
-- X2, X3, and X4 target extent calculation.
-- Full stage ordering.
-- No-op upscale and reconstruction.
-- Resolution change in `Reconstruct`.
-- Postprocess geometry enforcement.
-- Stage failure and cancellation.
-- Registry composition, duplicate registration, unknown implementations, and fresh factories per build.
+- X2、X3 与 X4 目标尺寸计算。
+- 完整阶段执行顺序。
+- 空操作超分与重建。
+- `Reconstruct` 阶段分辨率变更。
+- `Postprocess` 几何不变式强制校验。
+- 阶段失败与取消。
+- 注册表装配、重复注册、未知实现以及每次构建创建新工厂实例。
 
-The batching test suite covers:
+批处理测试套件覆盖：
 
-- Full-batch execution.
-- Partial-group flush through `closeInput()`.
-- Collection of a second group while the first is blocked.
-- Sequential execution with `maxConcurrentGroups = 1`.
-- Batch cancellation.
-- Invalid batch options.
+- 满批执行。
+- 通过 `closeInput()` 刷新尾组。
+- 首组阻塞时继续收集第二组。
+- `maxConcurrentGroups = 1` 时的顺序执行。
+- 批处理取消。
+- 非法批处理选项校验。
 
-Build and test:
+构建与测试命令：
 
 ```powershell
 cmake -S highresgen/pipeline_next -B build-pipeline-next -G "Visual Studio 17 2022" -A x64
@@ -476,7 +474,7 @@ cmake --build build-pipeline-next --config Debug
 ctest --test-dir build-pipeline-next -C Debug --output-on-failure
 ```
 
-## 15. File Map
+## 15. 文件地图
 
 ```text
 highresgen/pipeline_next/

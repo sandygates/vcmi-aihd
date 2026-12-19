@@ -1,45 +1,45 @@
-# Batching Adapter Design
+# 批处理适配器设计文档（Batching Adapter Design）
 
-## 1. Purpose
+## 1. 目的
 
-`BatchingTransformStage` groups `AssetPayload` inputs so that a pipeline stage can process several assets in one local or remote call.
+`BatchingTransformStage` 将多个 `AssetPayload` 输入聚合成组，使流水线阶段能够在单次本地或远程调用中批量处理多个资产。
 
-The adapter is independent of the pipeline core. It implements the normal `Stage<AssetPayload, AssetPayload>` contract and does not add batching concepts to `PipelineRunner`.
+该适配器独立于流水线核心：它直接实现标准的 `Stage<AssetPayload, AssetPayload>` 契约，不向 `PipelineRunner` 引入任何批处理概念。
 
-This design supports the following requirement:
+本设计满足如下时序需求：
 
 ```text
-Group 1 is full and executing
-Group 2 continues collecting items
-Group 2 becomes full and waits for a slot
-Group 1 finishes
-Group 2 starts immediately
+第 1 组集满并开始执行
+第 2 组继续收集新任务
+第 2 组集满并等待执行槽位
+第 1 组执行完成
+第 2 组立即启动执行
 ```
 
-## 2. Dependency Direction
+## 2. 依赖方向
 
 ```text
 highres_pipeline_next_batching -> highres_pipeline_next
-highres_pipeline_next          -> no batching dependency
+highres_pipeline_next          -> 无批处理依赖
 ```
 
-The public header is:
+公共头文件：
 
 ```cpp
 #include "highresgen/pipeline/batching/BatchingTransformStage.h"
 ```
 
-The batching target has its own include directory, source directory, tests, CMake file, and design document.
+批处理目标拥有独立的头文件目录、源码目录、测试、CMake 文件及设计文档。
 
-## 3. Components
+## 3. 核心组件
 
-The adapter has three primary components:
+适配器由三个核心部分组成：
 
-1. `BatchOptions`: collection and concurrency policy.
-2. `BatchProcessor`: caller-provided business operation.
-3. `BatchingTransformStage`: group scheduling and future completion.
+1. `BatchOptions`：分组收集与并发策略配置。
+2. `BatchProcessor`：调用方提供的业务处理回调。
+3. `BatchingTransformStage`：分组调度器与 `future` 完成驱动器。
 
-## 4. Batch Options
+## 4. 批处理选项（BatchOptions）
 
 ```cpp
 struct BatchOptions
@@ -53,77 +53,73 @@ struct BatchOptions
 
 ### 4.1 maxItems
 
-`maxItems` is the maximum number of assets in one processor call.
-
-Reaching the limit seals the current group.
+单次处理器调用允许包含的最大资产数。达到该上限时立即封口当前分组。
 
 ### 4.2 maxWait
 
-`maxWait` limits how long the first item in an open group waits for more items.
+开放分组内首个元素等待后续元素的最长时间。
 
-The deadline starts when the first item enters an empty group. Additional items do not extend the deadline.
+截止时间在首个元素进入空分组时开始计时，后续元素的加入不会顺延该截止时间。
 
-A value of zero disables the time-based seal. A group then executes only when it becomes full or when input closes.
+设为 `0` 表示关闭超时封口，此时仅在分组集满或输入关闭时才触发执行。
 
 ### 4.3 maxConcurrentGroups
 
-`maxConcurrentGroups` limits how many sealed groups can execute simultaneously.
-
-The value must be greater than zero.
+允许同时执行的已封口分组数量上限，必须大于 `0`。
 
 ### 4.4 maxPendingItems
 
-`maxPendingItems` limits the combined number of items in open, sealed, and in-flight groups.
+开放分组、已封口分组与在途分组中的元素总数上限。
 
-This provides backpressure when submission runs faster than the processor.
+当上游提交速度高于处理器消费速度时提供背压保护。
 
-`maxPendingItems` must be at least `maxItems`. Otherwise, a group could not become full before the pending limit rejects another item.
+`maxPendingItems` 必须大于等于 `maxItems`，否则分组尚未凑满就会触发上限而拒绝新元素。
 
-## 5. Internal State
+## 5. 内部状态
 
-The stage maintains:
+该阶段维护以下核心状态：
 
 ```text
-openGroup        Accepting new items.
-sealedGroups     Closed groups waiting for an execution slot.
-inFlightGroups   The number of groups currently executing.
-pendingItems     Total items in open, sealed, and in-flight groups.
+openGroup        当前接收新元素的开放分组。
+sealedGroups     已封口、等待执行槽位的分组队列。
+inFlightGroups   当前正在执行的分组数量。
+pendingItems     开放、已封口与在途分组中的元素总数。
 ```
 
-The state is protected by a mutex. A condition variable wakes the coordinator when state changes or a timeout expires.
+所有状态由互斥锁保护；状态变化或超时到达时通过条件变量唤醒协调线程。
 
-## 6. Group Lifecycle
+## 6. 分组生命周期
 
-1. `submit()` places an item in `openGroup`.
-2. The group is sealed when `maxItems` is reached.
-3. The coordinator seals the group when `maxWait` expires.
-4. `closeInput()` seals the current partial group.
-5. A sealed group is dispatched when an execution slot is available.
-6. The processor receives the complete group as one vector.
-7. The processor returns one result per item.
-8. Each item's promise is completed.
-9. The execution slot is released and the next sealed group is dispatched.
+1. `submit()` 将元素放入 `openGroup`。
+2. 达到 `maxItems` 时封口该分组。
+3. `maxWait` 到期时由协调器封口该分组。
+4. `closeInput()` 封口当前未满分组。
+5. 存在空闲执行槽位时派发下一个已封口分组。
+6. 处理器以单个向量的形式接收整组输入。
+7. 处理器为每个元素返回对应结果。
+8. 逐个完成每个元素的 `promise`。
+9. 释放执行槽位并派发下一个已封口分组。
 
-All of these events are coordinated through the same mutex and condition variable, so a producer can continue adding items to the next open group while an earlier group is executing.
+上述全部事件通过同一把互斥锁与条件变量协同，因此在前序分组执行期间，生产者可以无缝向下一个开放分组持续投递任务。
 
-## 7. Partial Group Flush
+## 7. 未满尾组刷新（Partial Group Flush）
 
-`closeInput()` guarantees that the final partial group is not lost.
+`closeInput()` 保证最后的未满分组不会丢失。
 
-Example:
+示例：
 
 ```text
 maxItems = 8
-submitted items = 3
+已提交元素数 = 3
 closeInput()
-processor receives = 3 items
+处理器收到 = 3 个元素
 ```
 
-`PipelineRunner` calls `closeInput()` after submitting all assets for the current stage, so the last group is always flushed.
+`PipelineRunner` 在提交完当前阶段的全部资产后会调用 `closeInput()`，因此尾组总能被刷新执行。
 
-## 8. Processor Contract
+## 8. 处理器契约（Processor Contract）
 
-The caller supplies:
+调用方提供如下回调：
 
 ```cpp
 using BatchProcessor = std::function<
@@ -134,41 +130,41 @@ using BatchProcessor = std::function<
 >;
 ```
 
-The processor must return exactly one result per input, in the same order.
+处理器必须按输入顺序为每个输入返回恰好一个结果。
 
-Failure behavior:
+失败处理规则：
 
-- A batch-level `StageError` is copied to every item in the group.
-- A result-count mismatch produces a fatal error for every item.
-- An exception is caught and converted into a fatal error for every item.
+- 批次级 `StageError` 会复制到该组的每个元素。
+- 返回结果数量与输入数量不匹配时，该组每个元素都收到致命错误（fatal error）。
+- 处理器抛出的异常会被捕获并转换为该组每个元素的致命错误。
 
-This keeps per-asset completion deterministic even when the whole batch fails.
+即使整批失败，每个资产的完成状态也完全确定。
 
-## 9. Business Boundary
+## 9. 业务边界
 
-The batching adapter owns generic scheduling concerns:
+批处理适配器负责通用调度职责：
 
-- Group collection.
-- Timeout handling.
-- Execution slots.
-- Backpressure.
-- Promise completion.
-- Partial-group flushing.
-- Cancellation of queued work.
+- 分组收集。
+- 超时管理。
+- 执行槽位控制。
+- 背压限制。
+- `promise` 完成回调。
+- 尾组刷新。
+- 排队任务的取消。
 
-The business processor owns:
+业务处理器负责具体领域逻辑：
 
-- Request payload construction.
-- Endpoint and model selection.
-- Authentication.
-- Retry and rate-limit policy.
-- The local or remote call itself.
-- Response parsing and result mapping.
-- Remote cancellation support.
+- 请求载荷构造。
+- 接口地址与模型选择。
+- 鉴权认证。
+- 重试与限流策略。
+- 本地或远程调用本身。
+- 响应解析与结果映射。
+- 远程请求取消支持。
 
-This is why batching is a stage implementation rather than a pipeline mode.
+这也是批处理被设计为阶段实现而非流水线模式的原因。
 
-## 10. Remote API Example
+## 10. 远程 API 接入示例
 
 ```cpp
 auto reconstruct = std::make_shared<BatchingTransformStage>(
@@ -188,9 +184,9 @@ auto reconstruct = std::make_shared<BatchingTransformStage>(
 recipe.reconstruct = reconstruct;
 ```
 
-The pipeline core only sees an `AssetPayload -> AssetPayload` stage.
+对流水线核心而言，它只是一个普通的 `AssetPayload -> AssetPayload` 阶段。
 
-For registry-based composition, place the same construction inside a transform factory:
+若采用注册表装配，可将相同构造逻辑放入变换工厂中：
 
 ```cpp
 registry.registerTransform(
@@ -210,105 +206,103 @@ registry.registerTransform(
 );
 ```
 
-The registry creates a fresh batcher for each `PipelineRecipe`.
+注册表会在每次构建 `PipelineRecipe` 时创建全新的批处理器实例。
 
-## 11. Cancellation
+## 11. 取消机制
 
-There are two cancellation paths.
+取消包含两条路径：
 
-### 11.1 Stage Cancellation
+### 11.1 阶段取消
 
-`cancel()` sets the stage to canceled, closes input, and completes open and sealed groups with a cancellation error.
+`cancel()` 将阶段标记为已取消、关闭输入，并以取消错误结束所有开放分组和已封口分组。
 
-### 11.2 Cooperative Cancellation
+### 11.2 协作式取消
 
-The cancellation token in `StageContext` is checked:
+`StageContext` 中的取消令牌会在以下时机检查：
 
-- Before accepting new input.
-- Before starting a processor call.
-- By the business processor during a blocking local or remote operation.
+- 接收新输入之前。
+- 启动处理器调用之前。
+- 业务处理器执行阻塞式本地或远程操作期间。
 
-The batcher cannot forcibly interrupt a blocking processor call. The remote adapter must observe the token and terminate its request or wait.
+批处理器无法强行中止阻塞中的处理器调用，远程适配器必须监听该令牌并主动终止请求或等待。
 
-If the processor ignores cancellation, stage destruction can wait until that call returns.
+若处理器忽略取消信号，阶段析构将等待该调用返回。
 
-## 12. Context and Lifetime
+## 12. 上下文与生命周期
 
-A batcher uses the first `StageContext` passed to `submit()` for all groups.
+批处理器对所有分组统一使用首次传入 `submit()` 的 `StageContext`。
 
-All submissions to one batcher instance should use the same context.
+提交到同一个批处理器实例的所有调用应使用同一个上下文。
 
-The following objects must outlive all futures and in-flight groups:
+以下对象必须长于所有 `future` 及在途分组的生命周期：
 
-- `StageContext`.
-- `CancellationToken`.
-- `ProgressSink`.
+- `StageContext`
+- `CancellationToken`
+- `ProgressSink`
 
-Concurrent groups may report progress at the same time, so the progress sink must be thread-safe.
+由于并发分组可能同时上报进度，`ProgressSink` 必须保证线程安全。
 
-A `BatchingTransformStage` is intended for one pipeline run. Create a fresh instance for each generation job.
+`BatchingTransformStage` 仅面向单次流水线运行，每次生成任务应创建新的实例。
 
-## 13. Group Execution
+## 13. 分组执行
 
-Each dispatched group is processed by a worker thread. The coordinator limits the number of active group threads through `maxConcurrentGroups`.
+每个已派发分组由独立工作线程执行，协调器通过 `maxConcurrentGroups` 限制活跃分组线程数量。
 
-When a group completes:
+分组完成后的处理顺序：
 
-1. Item promises are completed.
-2. The in-flight count is reduced.
-3. Pending item accounting is updated.
-4. Waiting coordinators and submitters are notified.
-5. Another sealed group can be dispatched.
+1. 完成组内各元素的 `promise`。
+2. 递减在途分组计数。
+3. 更新待处理元素计数。
+4. 唤醒等待中的协调器与提交者。
+5. 派发下一个已封口分组。
 
-The processor may run local work or one remote API call. The adapter does not prescribe how the call is made.
+处理器既可执行本地计算，也可发起单次远程 API 调用，适配器不对调用方式做任何假设。
 
-## 14. Ordering
+## 14. 顺序保证
 
-Items within a group preserve submission order.
+- 分组内部元素保持提交顺序。
+- 分组按封口顺序派发。
+- 不同分组可以并发执行，但每个元素始终绑定其原始提交载荷与 `promise`。
 
-Groups are dispatched in sealing order.
+## 15. 背压示例
 
-Group execution may be concurrent, but each item remains associated with its original submitted payload and promise.
-
-## 15. Backpressure Example
-
-With:
+假设配置为：
 
 ```text
 maxItems = 4
 maxPendingItems = 16
 ```
 
-The batcher can hold at most sixteen items across open, sealed, and in-flight groups. Once the limit is reached, additional submissions receive a fatal error until pending work drains.
+批处理器在开放、已封口和在途分组中最多同时持有 16 个元素。达到上限后，后续提交会直接返回致命错误，直至待处理任务排空。
 
-A future extension can add a byte-based limit to `BatchOptions` without changing the pipeline core.
+未来可以在 `BatchOptions` 中扩展基于字节数的上限，而无需改动流水线核心。
 
-## 16. Validation
+## 16. 参数校验
 
-The constructor rejects:
+构造函数会拒绝以下非法配置：
 
-- `maxItems == 0`.
-- `maxConcurrentGroups == 0`.
-- `maxPendingItems < maxItems`.
-- Negative `maxWait`.
+- `maxItems == 0`
+- `maxConcurrentGroups == 0`
+- `maxPendingItems < maxItems`
+- 负的 `maxWait`
 
-This prevents deadlocks and configurations that cannot form or dispatch a full group.
+以此避免死锁或无法凑满/派发分组的无效配置。
 
-## 17. Tests
+## 17. 测试
 
-The batching test suite covers:
+批处理测试套件覆盖：
 
-- A full group executes without `closeInput()`.
-- A partial group is flushed by `closeInput()`.
-- Group 2 collects items while Group 1 is blocked.
-- Group 2 starts after Group 1 releases the execution slot.
-- `maxConcurrentGroups` limits active processors.
-- Cancellation prevents the processor from being called.
-- Invalid options are rejected.
+- 满组无需 `closeInput()` 即可触发执行。
+- `closeInput()` 正确刷新未满尾组。
+- 第 1 组阻塞期间，第 2 组正常收集元素。
+- 第 1 组释放执行槽位后，第 2 组立即启动。
+- `maxConcurrentGroups` 有效限制并发处理器数量。
+- 取消后不再调用处理器。
+- 拒绝非法参数配置。
 
-The tests are in `batching/tests/BatchingTransformStageTest.cpp`.
+测试代码位于 `batching/tests/BatchingTransformStageTest.cpp`。
 
-## 18. File Map
+## 18. 文件地图
 
 ```text
 highresgen/pipeline_next/batching/

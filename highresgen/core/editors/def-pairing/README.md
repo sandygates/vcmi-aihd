@@ -1,49 +1,37 @@
-# DEF pairing editor
+# DEF 配对编辑器（DEF pairing editor）
 
-The editor is a Vue 3 application served by `DefPairingEditorServer`.
+该编辑器是一个由 `DefPairingEditorServer` 提供服务的 Vue 3 应用。
 
-The generated browser assets in `web/` are committed and embedded into the Qt
-resource file. Normal C++ builds and runtime execution do not use Node.js.
+构建生成的浏览器静态资源位于 `web/` 目录，已提交到代码库并嵌入 Qt 资源文件中。正常的 C++ 构建与运行时执行均不依赖 Node.js。
 
-Node.js and npm are only needed when changing the Vue sources. Rebuild the
-assets in `web/` before building the Qt target:
+仅在修改 Vue 源码时才需要 Node.js 和 npm。在重新构建 Qt 目标之前，请先重新生成 `web/` 下的资源：
 
 ```powershell
 npm install
 npm run build
 ```
 
-The Qt resource file embeds the generated files from `web/`, so the editor
-runs offline and does not require a Node.js process at runtime.
+Qt 资源文件内嵌了 `web/` 中生成的全部文件，因此编辑器支持离线运行，运行时无需启动 Node.js 进程。
 
-The editor is mounted at `/mapping/def-pairing/` by the shared
-`HighResWebServer`. Requests are marshalled to the Qt thread before they reach
-this module; `QMutex` serializes access to its editor state. The page and every
-API request use `mod=<mod-id>` so mappings stay inside the selected mod.
+该编辑器由共享的 `HighResWebServer` 挂载在 `/mapping/def-pairing/`。HTTP 请求在到达本模块前会先编组到 Qt 主线程，并由 `QMutex` 串行化对编辑器状态的访问。页面及所有 API 请求都会携带 `mod=<mod-id>` 参数，确保映射数据限定在当前选中的 Mod 范围内。
 
-Images use a separate `/api/images/` mount:
+图像接口使用独立的 `/api/images/` 挂载点：
 
 ```text
 /api/images/{mod-id}/{resource}?variant=original
 ```
 
-The resource is a single URL-encoded path segment with a readable identity:
+其中的 `resource` 是经过 URL 编码的单个路径段，具有可读的资源标识：
 
 ```text
 DATA*H3SPRITE.LOD*TWCRPORT.DEF*0_1
 ```
 
-The last `group_frame` component is omitted for standalone images. Mapping
-names and numeric pairing IDs are not part of image URLs. Supported variants
-are `original`, `preview`, `thumbnail`, `atlas`, `cutout`, `edge`, and `mask`.
-`atlas` additionally accepts `tile` and `columns`; mask-based variants locate
-the existing PNG mask by resource identity under the selected mod.
+对于独立图像（非动画帧），会省略末尾的 `group_frame` 部分。图像 URL 中不包含映射名称或数字配对 ID。支持的 `variant` 变体包括 `original`、`preview`、`thumbnail`、`atlas`、`cutout`、`edge` 和 `mask`。`atlas` 额外接受 `tile` 和 `columns` 参数；基于遮罩的变体会按资源标识在当前选中的 Mod 下定位对应的 PNG 遮罩。
 
-## Configuration layout
+## 配置目录结构
 
-The configuration root is `config/aihd`. Built-in game resources use `data`
-as the mod directory name. Each direct subdirectory under the mod directory is
-one named configuration:
+配置根目录为 `config/aihd`。游戏内置资源使用 `data` 作为 Mod 目录名。Mod 目录下的每个直接子目录代表一套命名配置：
 
 ```text
 config/
@@ -62,20 +50,12 @@ config/
             └── ...
 ```
 
-`category.json` stores the resource tree for that mod and configuration. Its root contains
-`name`, recursive `dirs`, and `files`; every directory can contain both child
-directories and files. Each mapping directory contains one `MAPPING.JSON` and
-optional PNG masks and SVG contour sidecars under `mask`. `config/mappings` and
-`config/highres-resource-tree.json` are read only as legacy fallbacks for
-`data/Real-ESRGAN`. API requests carry both `mod` and `config` query parameters.
+`category.json` 保存对应 Mod 与配置下的资源树。根节点包含 `name`、递归的 `dirs` 和 `files`；每个目录都可以同时包含子目录和文件。每个映射目录包含一个 `MAPPING.JSON`，以及可选的位于 `mask` 下的 PNG 遮罩与 SVG 轮廓边车文件。`config/mappings` 与 `config/highres-resource-tree.json` 仅作为 `data/Real-ESRGAN` 的旧版兼容回退读取。API 请求需同时携带 `mod` 和 `config` 查询参数。
 
-## Mapping format
+## 映射格式
 
-- Physical paths and container entries use uppercase slash-separated names.
-- `|` separates the physical file from the container entry.
-- The last two colon-separated values are the DEF group and frame.
-- `process` at the document level is the default. A mapping entry can override
-  the complete process object.
-- DEF masks live under
-  `mask/<physical path>/<DEF file>/<group>_<frame>.PNG`. Existing `MASK/`
-  values remain readable and are normalized to `mask/` when saved.
+- 物理路径与容器内条目名统一使用大写、斜杠分隔的格式。
+- 使用 `|` 分隔物理文件路径与容器内条目名。
+- 末尾由冒号分隔的两个值分别表示 DEF 的组号（group）与帧号（frame）。
+- 文档顶层的 `process` 作为默认处理配置；单个映射条目可以覆盖完整的 `process` 对象。
+- DEF 遮罩存放于 `mask/<physical path>/<DEF file>/<group>_<frame>.PNG`。已有的大写 `MASK/` 路径仍可正常读取，并在保存时规范化为小写的 `mask/`。
