@@ -1655,6 +1655,46 @@ QJsonObject HighResModDialog::guiTreeRequest(
 		}
 		changed = true;
 	}
+	if(operation == QStringLiteral("auto-detect-animations"))
+	{
+		const DefAnimationAutoDetectResult detected =
+			autoDetectDefAnimations(false, false);
+		int toAnimationCount = 0;
+		int toPackedCount = 0;
+		QJsonArray changesArray;
+		for(const DefAnimationAutoDetectChange & change : detected.changes)
+		{
+			if(change.animation)
+				++toAnimationCount;
+			else
+				++toPackedCount;
+			const QString resourceName =
+				QString::fromStdString(change.resource.getOriginalName());
+			changesArray.append(QJsonObject{
+				{"id", resourceWebId(change.resource)},
+				{"name", resourceName},
+				{"fileName", QFileInfo(resourceName).fileName()},
+				{"path", resourceName},
+				{"previousAnimation", change.previousAnimation},
+				{"animation", change.animation},
+				{"kind", change.kind},
+				{"frameCount", change.frameCount},
+				{"groupCount", change.groupCount},
+				{"reason", change.reason},
+			});
+		}
+		status = 200;
+		return {
+			{"ok", true},
+			{"totalDefCount", detected.totalDefCount},
+			{"classifiedCount", detected.classifiedCount},
+			{"skippedCount", detected.skippedCount},
+			{"changedCount", static_cast<int>(detected.changes.size())},
+			{"toAnimationCount", toAnimationCount},
+			{"toPackedCount", toPackedCount},
+			{"changes", changesArray},
+		};
+	}
 
 	const auto targetsVirtualGroup = [this](int index)
 	{

@@ -150,8 +150,30 @@ private:
 	bool loadResourceTree();
 	void saveResourceTree();
 	bool writeResourceTree(QString & error);
+	struct DefAnimationAutoDetectChange
+	{
+		ResourcePath resource;
+		bool previousAnimation = false;
+		bool animation = false;
+		QString kind;
+		int frameCount = 0;
+		int groupCount = 0;
+		QString reason;
+	};
+	struct DefAnimationAutoDetectResult
+	{
+		int totalDefCount = 0;
+		int classifiedCount = 0;
+		int skippedCount = 0;
+		std::vector<DefAnimationAutoDetectChange> changes;
+	};
+
 	void buildFallbackResourceTree();
 	void classifyFallbackDefAnimations();
+	DefAnimationAutoDetectResult autoDetectDefAnimations(
+		bool applyChanges = true,
+		bool storeDefaultOverrides = false
+	);
 	void regroupMainMenuResources();
 	void refreshUnmappedResources();
 	void refreshGenerationExcludedResources();

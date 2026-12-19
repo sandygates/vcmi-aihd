@@ -40,6 +40,8 @@ struct DefAnimationClassification
 	double edgeCoherence = 0;
 	double shapeCoherence = 0;
 	double longestRunRatio = 0;
+	double interiorSimilarity = 0;
+	double minInteriorSimilarity = 0;
 	std::string reason;
 };
 

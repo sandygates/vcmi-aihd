@@ -163,6 +163,55 @@ int selfTest()
 	if(HighResMvp::classifyDefAnimation(packedGroups).animation)
 		throw std::runtime_error("Repeated multi-group images were not detected.");
 
+	auto makeButtonFrame = [](int shiftX, int shiftY, bool invertBevel, uint8_t shade)
+	{
+		constexpr uint32_t width = 46;
+		constexpr uint32_t height = 24;
+		HighResMvp::DefFrame frame;
+		frame.width = width;
+		frame.height = height;
+		frame.pixels.resize(width * height * 4);
+		for(uint32_t y = 0; y < height; ++y)
+		{
+			for(uint32_t x = 0; x < width; ++x)
+			{
+				const size_t offset = (y * width + x) * 4;
+				uint8_t value = shade;
+				const bool topLeftEdge = y < 2 || x < 2;
+				const bool bottomRightEdge = y + 2 >= height || x + 2 >= width;
+				if(topLeftEdge)
+					value = invertBevel ? 40 : 230;
+				else if(bottomRightEdge)
+					value = invertBevel ? 230 : 40;
+				else
+				{
+					const int ix = static_cast<int>(x) - shiftX;
+					const int iy = static_cast<int>(y) - shiftY;
+					if(ix >= 10 && ix < 36 && iy >= 7 && iy < 17 && ((ix + iy) % 4 < 2))
+						value = static_cast<uint8_t>(std::min(255, int(shade) + 70));
+				}
+				frame.pixels[offset + 0] = value;
+				frame.pixels[offset + 1] = value;
+				frame.pixels[offset + 2] = value;
+				frame.pixels[offset + 3] = 255;
+			}
+		}
+		return frame;
+	};
+	HighResMvp::DefAnimation button;
+	button.defType = 0x47;
+	button.groups[0].push_back(makeButtonFrame(0, 0, false, 110));
+	button.groups[0].push_back(makeButtonFrame(1, 1, true, 100));
+	button.groups[0].push_back(makeButtonFrame(0, 0, false, 130));
+	if(!HighResMvp::classifyDefAnimation(button).animation)
+		throw std::runtime_error("Button state animation was not detected.");
+
+	HighResMvp::DefAnimation terrainAtlas;
+	terrainAtlas.defType = 0x45;
+	terrainAtlas.groups[0] = animation.groups[0];
+	if(HighResMvp::classifyDefAnimation(terrainAtlas).animation)
+		throw std::runtime_error("Terrain tile atlas was misclassified as animation.");
+
 	std::cout << "[PASS] DEF animation classifier self-test\n";
 	return 0;
 }
@@ -234,6 +283,8 @@ int classify(const std::filesystem::path & input, bool json)
 				<< ",\"edgeCoherence\":" << classification.edgeCoherence
 				<< ",\"shapeCoherence\":" << classification.shapeCoherence
 				<< ",\"longestRunRatio\":" << classification.longestRunRatio
+				<< ",\"interiorSimilarity\":" << classification.interiorSimilarity
+				<< ",\"minInteriorSimilarity\":" << classification.minInteriorSimilarity
 				<< ",\"reason\":\"" << classification.reason << "\"}\n";
 		}
 		else

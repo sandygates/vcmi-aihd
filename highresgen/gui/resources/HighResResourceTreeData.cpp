@@ -24,6 +24,9 @@
 #include "../../../lib/modding/ModScope.h"
 #include "../../../vcmiqt/convpathqstring.h"
 
+#include <atomic>
+#include <thread>
+
 using namespace HighResUi;
 
 namespace
@@ -503,14 +506,19 @@ void HighResModDialog::buildFallbackResourceTree()
 	}
 }
 
-void HighResModDialog::classifyFallbackDefAnimations()
+HighResModDialog::DefAnimationAutoDetectResult
+HighResModDialog::autoDetectDefAnimations(
+	bool applyChanges,
+	bool storeDefaultOverrides
+)
 {
+	DefAnimationAutoDetectResult result;
 	const ISimpleResourceLoader * loader = CResourceHandler::get();
 	if(loader == nullptr)
-		return;
+		return result;
 
-	int classified = 0;
-	int skipped = 0;
+	std::vector<ResourcePath> defResources;
+	QSet<QString> seenKeys;
 	for(const auto & [category, resources] : resourceModel->resourceCatalog)
 	{
 		(void)category;
@@ -518,51 +526,171 @@ void HighResModDialog::classifyFallbackDefAnimations()
 		{
 			if(resource.getType() != EResType::ANIMATION)
 				continue;
+			const QString key = resourceCacheKey(resource);
+			if(seenKeys.contains(key))
+				continue;
+			seenKeys.insert(key);
+			defResources.push_back(resource);
+		}
+	}
+	std::sort(
+		defResources.begin(),
+		defResources.end(),
+		[](const ResourcePath & lhs, const ResourcePath & rhs)
+		{
+			return resourceNameLess(lhs.getOriginalName(), rhs.getOriginalName());
+		}
+	);
+	result.totalDefCount = static_cast<int>(defResources.size());
 
+	struct BatchItem
+	{
+		ResourcePath resource;
+		std::vector<unsigned char> bytes;
+		HighResMvp::DefAnimationClassification classification;
+		std::string error;
+	};
+
+	constexpr size_t batchSize = 64;
+	const size_t hardwareThreads = std::max<size_t>(
+		1,
+		std::min<size_t>(std::thread::hardware_concurrency(), 8)
+	);
+
+	for(size_t offset = 0; offset < defResources.size(); offset += batchSize)
+	{
+		const size_t end = std::min(offset + batchSize, defResources.size());
+		std::vector<BatchItem> batch;
+		batch.reserve(end - offset);
+		for(size_t index = offset; index < end; ++index)
+		{
+			const ResourcePath & resource = defResources[index];
 			const auto resourceStream = loader->load(resource);
 			if(!resourceStream)
 			{
-				++skipped;
+				++result.skippedCount;
 				continue;
 			}
 			const auto rawData = resourceStream->readAll();
 			if(rawData.second <= 0 || rawData.second > std::numeric_limits<int>::max())
 			{
-				++skipped;
+				++result.skippedCount;
 				continue;
 			}
-
-			std::vector<unsigned char> bytes(
+			BatchItem item;
+			item.resource = resource;
+			item.bytes.assign(
 				rawData.first.get(),
 				rawData.first.get() + rawData.second
 			);
-			std::string error;
-			const HighResMvp::DefAnimationClassification classification =
-				HighResMvp::classifyDefAnimationFromMemory(bytes, error);
-			if(classification.kind == HighResMvp::DefAnimationKind::INVALID)
+			batch.push_back(std::move(item));
+		}
+
+		const size_t workerCount = std::min(hardwareThreads, batch.size());
+		if(workerCount <= 1)
+		{
+			for(BatchItem & item : batch)
 			{
-				++skipped;
+				item.classification = HighResMvp::classifyDefAnimationFromMemory(
+					item.bytes,
+					item.error
+				);
+			}
+		}
+		else
+		{
+			std::atomic<size_t> nextIndex{0};
+			std::vector<std::thread> workers;
+			workers.reserve(workerCount);
+			for(size_t worker = 0; worker < workerCount; ++worker)
+			{
+				workers.emplace_back([&batch, &nextIndex]()
+				{
+					while(true)
+					{
+						const size_t itemIndex = nextIndex.fetch_add(1);
+						if(itemIndex >= batch.size())
+							break;
+						BatchItem & item = batch[itemIndex];
+						item.classification = HighResMvp::classifyDefAnimationFromMemory(
+							item.bytes,
+							item.error
+						);
+					}
+				});
+			}
+			for(std::thread & worker : workers)
+				worker.join();
+		}
+
+		for(const BatchItem & item : batch)
+		{
+			if(item.classification.kind == HighResMvp::DefAnimationKind::INVALID)
+			{
+				++result.skippedCount;
 				logGlobal->debug(
 					"HD resource tree: failed to classify DEF %s: %s",
-					resource.getName().c_str(),
-					error.c_str()
+					item.resource.getName().c_str(),
+					item.error.c_str()
 				);
 				continue;
 			}
 
-			++classified;
-			resourceModel->resourceAnimationOverrides.insert_or_assign(
-				resource,
-				classification.animation
-			);
+			++result.classifiedCount;
+			const bool previousAnimation =
+				resourceModel->animationForResource(item.resource);
+			const bool detectedAnimation = item.classification.animation;
+			if(applyChanges)
+			{
+				if(storeDefaultOverrides)
+				{
+					resourceModel->resourceAnimationOverrides.insert_or_assign(
+						item.resource,
+						detectedAnimation
+					);
+				}
+				else if(detectedAnimation != previousAnimation)
+				{
+					if(detectedAnimation == (item.resource.getType() == EResType::ANIMATION))
+						resourceModel->resourceAnimationOverrides.erase(item.resource);
+					else
+						resourceModel->resourceAnimationOverrides.insert_or_assign(
+							item.resource,
+							detectedAnimation
+						);
+				}
+			}
+
+			if(detectedAnimation != previousAnimation)
+			{
+				DefAnimationAutoDetectChange change;
+				change.resource = item.resource;
+				change.previousAnimation = previousAnimation;
+				change.animation = detectedAnimation;
+				change.kind = QString::fromLatin1(
+					HighResMvp::defAnimationKindName(item.classification.kind)
+				);
+				change.frameCount = static_cast<int>(item.classification.frameCount);
+				change.groupCount = static_cast<int>(item.classification.groupCount);
+				change.reason = QString::fromStdString(item.classification.reason);
+				result.changes.push_back(std::move(change));
+			}
 		}
 	}
 
 	logGlobal->info(
-		"HD resource tree: automatically classified %d DEF resources (%d skipped)",
-		classified,
-		skipped
+		"HD resource tree: automatically classified %d/%d DEF resources (%d changed, %d skipped)",
+		result.classifiedCount,
+		result.totalDefCount,
+		static_cast<int>(result.changes.size()),
+		result.skippedCount
 	);
+	return result;
+}
+
+void HighResModDialog::classifyFallbackDefAnimations()
+{
+	autoDetectDefAnimations(true, true);
 }
 
 

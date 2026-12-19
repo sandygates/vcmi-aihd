@@ -27,6 +27,7 @@ struct DefFrame
 
 struct DefAnimation
 {
+	uint32_t defType = 0;
 	std::map<size_t, std::vector<DefFrame>> groups;
 };
 

@@ -70,7 +70,18 @@
             <span id="file-count"></span>
             <span id="selection-summary">0 selected</span>
           </div>
-          <span id="resource-node-label" class="subtle"></span>
+          <div class="panel-actions files-heading-actions">
+            <span id="resource-node-label" class="subtle"></span>
+            <button
+              id="auto-detect-animations"
+              class="button secondary compact"
+              type="button"
+              title="自动判断全部 DEF 资源是动画还是图集"
+            >
+              <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/><path d="m10 9 5 3-5 3z"/></svg>
+              <span>自动判断动画</span>
+            </button>
+          </div>
         </div>
         <div class="file-toolbar">
           <label class="search-box">
@@ -297,10 +308,13 @@
 
   <div id="tree-menu" class="context-menu" hidden></div>
 
+  <div id="animation-changes-host"></div>
+
   <div id="dialog-host"></div>
 
   <script src="/main/vue.global.prod.js"></script>
   <script src="/main/dialogs.js"></script>
+  <script src="/main/animation-changes-panel.js"></script>
   <script src="/main/app.js"></script>
 </body>
 </html>

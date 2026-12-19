@@ -30,6 +30,15 @@ constexpr size_t sampleBytes = samplePixels * sampleChannels;
 constexpr double minimumVisibleCoverage = 0.003;
 constexpr double maximumAreaRatio = 0.03;
 
+constexpr uint32_t defTypeSpell = 0x40;
+constexpr uint32_t defTypeCreature = 0x42;
+constexpr uint32_t defTypeMap = 0x43;
+constexpr uint32_t defTypeMapHero = 0x44;
+constexpr uint32_t defTypeTerrain = 0x45;
+constexpr uint32_t defTypeCursor = 0x46;
+constexpr uint32_t defTypeInterface = 0x47;
+constexpr uint32_t defTypeBattleHero = 0x49;
+
 struct SampleFrame
 {
 	std::array<uint8_t, sampleBytes> pixels{};
@@ -48,6 +57,8 @@ struct GroupAnalysis
 	double edgeCoherence = 0;
 	double shapeCoherence = 0;
 	double longestRunRatio = 0;
+	double interiorSimilarity = 0;
+	double minInteriorSimilarity = 0;
 	bool severeCuts = false;
 	bool coherent = false;
 	const char * reason = "single-frame";
@@ -317,7 +328,126 @@ uint64_t frameHash(const SampleFrame & frame)
 	return hash;
 }
 
-GroupAnalysis analyzeGroup(const std::vector<DefFrame> & frames)
+double shiftTolerantInteriorCorrelation(
+	const DefFrame & first,
+	const DefFrame & second
+)
+{
+	if(
+		first.width == 0
+		|| first.height == 0
+		|| first.width != second.width
+		|| first.height != second.height
+	)
+	{
+		return 0;
+	}
+	const size_t expectedBytes =
+		static_cast<size_t>(first.width) * first.height * 4;
+	if(
+		first.pixels.size() < expectedBytes
+		|| second.pixels.size() < expectedBytes
+	)
+	{
+		return 0;
+	}
+
+	const uint32_t width = first.width;
+	const uint32_t height = first.height;
+	const uint32_t borderX = width >= 18 ? 3 : (width >= 8 ? 1 : 0);
+	const uint32_t borderY = height >= 18 ? 3 : (height >= 8 ? 1 : 0);
+	const uint32_t innerWidth = width - 2 * borderX;
+	const uint32_t innerHeight = height - 2 * borderY;
+	if(innerWidth == 0 || innerHeight == 0)
+		return 0;
+
+	const uint32_t stepX = std::max<uint32_t>(1, innerWidth / 24);
+	const uint32_t stepY = std::max<uint32_t>(1, innerHeight / 24);
+	const int maxShiftX = innerWidth >= 10 ? 2 : (innerWidth >= 5 ? 1 : 0);
+	const int maxShiftY = innerHeight >= 10 ? 2 : (innerHeight >= 5 ? 1 : 0);
+
+	double bestNcc = -1.0;
+	for(int dy = -maxShiftY; dy <= maxShiftY; ++dy)
+	{
+		for(int dx = -maxShiftX; dx <= maxShiftX; ++dx)
+		{
+			size_t count = 0;
+			double sum1 = 0;
+			double sum2 = 0;
+			double sum11 = 0;
+			double sum22 = 0;
+			double sum12 = 0;
+			double colorDiff = 0;
+			for(uint32_t y = borderY; y < height - borderY; y += stepY)
+			{
+				const int64_t y2 = static_cast<int64_t>(y) + dy;
+				if(y2 < static_cast<int64_t>(borderY)
+					|| y2 >= static_cast<int64_t>(height - borderY))
+				{
+					continue;
+				}
+				const size_t row1 = static_cast<size_t>(y) * width * 4;
+				const size_t row2 = static_cast<size_t>(y2) * width * 4;
+				for(uint32_t x = borderX; x < width - borderX; x += stepX)
+				{
+					const int64_t x2 = static_cast<int64_t>(x) + dx;
+					if(x2 < static_cast<int64_t>(borderX)
+						|| x2 >= static_cast<int64_t>(width - borderX))
+					{
+						continue;
+					}
+					const size_t o1 = row1 + static_cast<size_t>(x) * 4;
+					const size_t o2 = row2 + static_cast<size_t>(x2) * 4;
+					const int a1 = first.pixels[o1 + 3];
+					const int a2 = second.pixels[o2 + 3];
+					if(a1 <= 8 && a2 <= 8)
+						continue;
+					const double l1 =
+						(77.0 * first.pixels[o1]
+						 + 150.0 * first.pixels[o1 + 1]
+						 + 29.0 * first.pixels[o1 + 2])
+						* (a1 / 255.0) / 65280.0;
+					const double l2 =
+						(77.0 * second.pixels[o2]
+						 + 150.0 * second.pixels[o2 + 1]
+						 + 29.0 * second.pixels[o2 + 2])
+						* (a2 / 255.0) / 65280.0;
+					sum1 += l1;
+					sum2 += l2;
+					sum11 += l1 * l1;
+					sum22 += l2 * l2;
+					sum12 += l1 * l2;
+					const int dr = std::abs(int(first.pixels[o1]) - int(second.pixels[o2]));
+					const int dg = std::abs(int(first.pixels[o1 + 1]) - int(second.pixels[o2 + 1]));
+					const int db = std::abs(int(first.pixels[o1 + 2]) - int(second.pixels[o2 + 2]));
+					const int da = std::abs(a1 - a2);
+					colorDiff += static_cast<double>(dr + dg + db + da) / (4.0 * 255.0);
+					++count;
+				}
+			}
+			if(count < 8)
+				continue;
+			const double invN = 1.0 / static_cast<double>(count);
+			const double mean1 = sum1 * invN;
+			const double mean2 = sum2 * invN;
+			const double var1 = std::max(0.0, sum11 * invN - mean1 * mean1);
+			const double var2 = std::max(0.0, sum22 * invN - mean2 * mean2);
+			const double denom = std::sqrt(var1 * var2);
+			const double avgColorDiff = colorDiff * invN;
+			const double ncc = denom > 1e-6
+				? (sum12 * invN - mean1 * mean2) / denom
+				: (avgColorDiff < 0.05 ? 1.0 : 0.0);
+			if(ncc > bestNcc)
+				bestNcc = ncc;
+		}
+	}
+	return std::clamp(bestNcc, 0.0, 1.0);
+}
+
+GroupAnalysis analyzeGroup(
+	const std::vector<DefFrame> & frames,
+	uint32_t defType
+)
 {
 	GroupAnalysis result;
 	result.frameCount = frames.size();
@@ -329,17 +459,24 @@ GroupAnalysis analyzeGroup(const std::vector<DefFrame> & frames)
 		return result;
 
 	std::vector<SampleFrame> sampled;
+	std::vector<size_t> sampledIndices;
+	std::vector<uint64_t> sampledHashes;
 	sampled.reserve(frames.size());
+	sampledIndices.reserve(frames.size());
+	sampledHashes.reserve(frames.size());
 	std::unordered_set<uint64_t> uniqueHashes;
 	double minimumCoverage = std::numeric_limits<double>::max();
 	double maximumCoverage = 0;
-	for(const DefFrame & frame : frames)
+	for(size_t index = 0; index < frames.size(); ++index)
 	{
-		SampleFrame sample = sampleFrame(frame, bounds);
+		SampleFrame sample = sampleFrame(frames[index], bounds);
 		if(sample.coverage < minimumVisibleCoverage)
 			continue;
+		const uint64_t hash = frameHash(sample);
 		sampled.push_back(std::move(sample));
-		uniqueHashes.insert(frameHash(sampled.back()));
+		sampledIndices.push_back(index);
+		sampledHashes.push_back(hash);
+		uniqueHashes.insert(hash);
 		minimumCoverage = std::min(minimumCoverage, sampled.back().coverage);
 		maximumCoverage = std::max(maximumCoverage, sampled.back().coverage);
 	}
@@ -349,30 +486,40 @@ GroupAnalysis analyzeGroup(const std::vector<DefFrame> & frames)
 		result.reason = "empty-or-sparse";
 		return result;
 	}
-	const double areaRatio =
-		maximumCoverage > 0 ? minimumCoverage / maximumCoverage : 0;
-	if(areaRatio < maximumAreaRatio)
-	{
-		result.reason = "empty-or-sparse";
-		return result;
-	}
 	if(result.uniqueFrameCount <= 1)
 	{
 		result.reason = "identical-frames";
 		return result;
 	}
+	const double areaRatio =
+		maximumCoverage > 0 ? minimumCoverage / maximumCoverage : 0;
+	if(areaRatio < maximumAreaRatio && defType != defTypeSpell)
+	{
+		result.reason = "empty-or-sparse";
+		return result;
+	}
 
 	std::vector<double> adjacentDifferences;
 	adjacentDifferences.reserve(sampled.size() - 1);
+	std::vector<size_t> distinctAdjacentPairs;
+	distinctAdjacentPairs.reserve(sampled.size() - 1);
 	double edgeTotal = 0;
 	double shapeTotal = 0;
+	double distinctAdjacentTotal = 0;
+	double distinctEdgeTotal = 0;
 	for(size_t index = 0; index + 1 < sampled.size(); ++index)
 	{
-		adjacentDifferences.push_back(
-			frameDifference(sampled[index], sampled[index + 1])
-		);
-		edgeTotal += edgeSimilarity(sampled[index], sampled[index + 1]);
+		const double diff = frameDifference(sampled[index], sampled[index + 1]);
+		const double edgeSim = edgeSimilarity(sampled[index], sampled[index + 1]);
+		adjacentDifferences.push_back(diff);
+		edgeTotal += edgeSim;
 		shapeTotal += shapeSimilarity(sampled[index], sampled[index + 1]);
+		if(sampledHashes[index] != sampledHashes[index + 1])
+		{
+			distinctAdjacentPairs.push_back(index);
+			distinctAdjacentTotal += diff;
+			distinctEdgeTotal += edgeSim;
+		}
 	}
 	result.adjacentDifference =
 		std::accumulate(
@@ -393,9 +540,14 @@ GroupAnalysis analyzeGroup(const std::vector<DefFrame> & frames)
 			secondStep += frameDifference(sampled[index], sampled[index + 2]);
 		result.secondStepDifference =
 			secondStep / static_cast<double>(sampled.size() - 2);
+		result.temporalProgression = result.adjacentDifference
+			/ std::max(result.secondStepDifference, 1e-9);
 	}
-	result.temporalProgression = result.adjacentDifference
-		/ std::max(result.secondStepDifference, 1e-9);
+	else
+	{
+		result.secondStepDifference = 0;
+		result.temporalProgression = 1.0;
+	}
 
 	const double cutThreshold = std::max(
 		0.22,
@@ -420,6 +572,90 @@ GroupAnalysis analyzeGroup(const std::vector<DefFrame> & frames)
 		result.severeCuts = true;
 		result.reason = "repeated-images";
 		return result;
+	}
+
+	const double distinctAdjacent = !distinctAdjacentPairs.empty()
+		? distinctAdjacentTotal / static_cast<double>(distinctAdjacentPairs.size())
+		: result.adjacentDifference;
+	const double distinctEdge = !distinctAdjacentPairs.empty()
+		? distinctEdgeTotal / static_cast<double>(distinctAdjacentPairs.size())
+		: result.edgeCoherence;
+
+	// Compute shift-tolerant interior similarity over up to 16 distinct adjacent pairs.
+	double interiorSum = 0;
+	double minInterior = 1.0;
+	size_t interiorPairs = 0;
+	if(!distinctAdjacentPairs.empty())
+	{
+		const size_t pairStep = std::max<size_t>(
+			1,
+			distinctAdjacentPairs.size() / 16
+		);
+		for(size_t idx = 0; idx < distinctAdjacentPairs.size(); idx += pairStep)
+		{
+			const size_t pairIndex = distinctAdjacentPairs[idx];
+			const double sim = shiftTolerantInteriorCorrelation(
+				frames[sampledIndices[pairIndex]],
+				frames[sampledIndices[pairIndex + 1]]
+			);
+			interiorSum += sim;
+			minInterior = std::min(minInterior, sim);
+			++interiorPairs;
+		}
+		if(distinctAdjacentPairs.size() > 1)
+		{
+			const size_t lastPair = distinctAdjacentPairs.back();
+			const size_t lastSampledIdx =
+				((distinctAdjacentPairs.size() - 1) / pairStep) * pairStep;
+			if(lastSampledIdx != distinctAdjacentPairs.size() - 1)
+			{
+				const double sim = shiftTolerantInteriorCorrelation(
+					frames[sampledIndices[lastPair]],
+					frames[sampledIndices[lastPair + 1]]
+				);
+				interiorSum += sim;
+				minInterior = std::min(minInterior, sim);
+				++interiorPairs;
+			}
+		}
+	}
+	result.interiorSimilarity = interiorPairs > 0
+		? interiorSum / static_cast<double>(interiorPairs)
+		: 0;
+	result.minInteriorSimilarity = interiorPairs > 0 ? minInterior : 0;
+
+	double minVsFirstInterior = 1.0;
+	bool measuredVsFirst = false;
+	if(sampled.size() >= 2 && sampled.size() <= 5)
+	{
+		for(size_t index = 1; index < sampled.size(); ++index)
+		{
+			if(sampledHashes[index] == sampledHashes[0])
+				continue;
+			const double sim = shiftTolerantInteriorCorrelation(
+				frames[sampledIndices[0]],
+				frames[sampledIndices[index]]
+			);
+			minVsFirstInterior = std::min(minVsFirstInterior, sim);
+			measuredVsFirst = true;
+		}
+	}
+	if(!measuredVsFirst)
+		minVsFirstInterior = result.minInteriorSimilarity;
+
+	double farInterior = result.interiorSimilarity;
+	double endInterior = result.interiorSimilarity;
+	if(sampled.size() >= 7)
+	{
+		const double midSim = shiftTolerantInteriorCorrelation(
+			frames[sampledIndices.front()],
+			frames[sampledIndices[sampled.size() / 2]]
+		);
+		endInterior = shiftTolerantInteriorCorrelation(
+			frames[sampledIndices.front()],
+			frames[sampledIndices.back()]
+		);
+		farInterior = std::max(midSim, endInterior);
 	}
 
 	const double adjacent = result.adjacentDifference;
@@ -447,22 +683,94 @@ GroupAnalysis analyzeGroup(const std::vector<DefFrame> & frames)
 		const double other = median(otherCoverages);
 		return other > 0 && coverages.front() > other * 2.5;
 	};
-	if(hasLeadingBaseFrame())
+	if(defType != defTypeSpell && hasLeadingBaseFrame())
 	{
 		result.severeCuts = true;
 		result.reason = "base-frame-plus-overlay";
 		return result;
 	}
 
+	// 2-4 frame UI button state cycles (normal/pressed/disabled/hover) share the
+	// same interior icon with small pixel shifts and bevel lighting inversions.
+	const bool buttonStates =
+		sampled.size() >= 2
+		&& sampled.size() <= 4
+		&& (
+			(
+				result.interiorSimilarity >= 0.55
+				&& result.minInteriorSimilarity >= 0.22
+				&& minVsFirstInterior >= 0.38
+			)
+			|| (
+				result.interiorSimilarity >= 0.65
+				&& result.minInteriorSimilarity >= 0.25
+			)
+		);
+	if(buttonStates)
+	{
+		result.coherent = true;
+		result.reason = "button-states";
+		return result;
+	}
+
+	// Player-color recolor sheets (identical silhouette, abrupt palette swaps
+	// across 7+ frames without temporal progression).
+	if(
+		sampled.size() >= 7
+		&& shape >= 0.98
+		&& edge >= 0.60
+		&& progression > 1.05
+		&& adjacent >= 0.05
+	)
+	{
+		result.reason = "color-variants";
+		return result;
+	}
+
+	// Packed multi-icon / multi-skill / multi-panel atlases have sharp drops in
+	// shift-tolerant interior similarity between distinct icons.
+	if(
+		!transparentArtwork
+		&& sampled.size() >= 7
+		&& distinctAdjacent >= 0.025
+		&& (
+			result.minInteriorSimilarity < 0.10
+			|| (result.minInteriorSimilarity < 0.25 && farInterior < 0.45)
+			|| (
+				distinctAdjacentPairs.size() * 2 <= sampled.size()
+				&& result.minInteriorSimilarity < 0.40
+				&& endInterior < 0.45
+			)
+		)
+	)
+	{
+		result.reason = "icon-atlas";
+		return result;
+	}
+
+	// Short/medium transparent flickering or oscillating animations (e.g. fire,
+	// water, breathing sprites) maintain a coherent silhouette and edge structure
+	// even when frame-to-frame motion oscillates in place (progression ~ 1.0).
+	const bool oscillatingAnimation =
+		transparentArtwork
+		&& sampled.size() >= 4
+		&& sampled.size() < 32
+		&& result.cutCount == 0
+		&& shape >= 0.72
+		&& shape < 0.98
+		&& edge >= 0.35
+		&& adjacent <= 0.16;
+
 	const bool subtleAnimation =
 		sampled.size() < 32
 		&& (
-			(adjacent <= 0.045 && edge >= 0.35)
-			|| (adjacent <= 0.08 && edge >= 0.60)
+			(distinctAdjacent <= 0.045 && distinctEdge >= 0.35)
+			|| (distinctAdjacent <= 0.08 && distinctEdge >= 0.60)
 			|| (
 				sampled.size() >= 6
-				&& adjacent <= 0.08
-				&& edge >= 0.40
+				&& distinctAdjacent <= 0.08
+				&& distinctEdge >= 0.40
+				&& result.minInteriorSimilarity >= 0.45
 			)
 		);
 	const bool strongAnimation =
@@ -501,7 +809,30 @@ GroupAnalysis analyzeGroup(const std::vector<DefFrame> & frames)
 		result.reason = "opaque-image-collection";
 		return result;
 	}
-	result.coherent = subtleAnimation || strongAnimation || progressiveAnimation;
+	// Reject 3-6 frame opaque icon sets (e.g. primary skills, multi-button sheets,
+	// tabs) that have hard jumps or lack interior similarity across frames.
+	if(
+		!transparentArtwork
+		&& sampled.size() >= 3
+		&& sampled.size() <= 6
+		&& distinctAdjacent > 0.055
+		&& (
+			result.minInteriorSimilarity < 0.16
+			|| (
+				result.interiorSimilarity < 0.50
+				&& result.minInteriorSimilarity < 0.35
+			)
+		)
+	)
+	{
+		result.reason = "icon-atlas";
+		return result;
+	}
+	result.coherent =
+		oscillatingAnimation
+		|| subtleAnimation
+		|| strongAnimation
+		|| progressiveAnimation;
 	result.reason = result.coherent ? "continuous" : "discontinuous-images";
 	return result;
 }
@@ -523,7 +854,7 @@ DefAnimationClassification classifyDefAnimation(const DefAnimation & animation)
 	for(const auto & [groupIndex, frames] : animation.groups)
 	{
 		(void)groupIndex;
-		groups.push_back(analyzeGroup(frames));
+		groups.push_back(analyzeGroup(frames, animation.defType));
 		if(groups.back().frameCount >= 2)
 			++result.animatedGroupCount;
 	}
@@ -535,6 +866,8 @@ DefAnimationClassification classifyDefAnimation(const DefAnimation & animation)
 	double edge = 0;
 	double shape = 0;
 	double runRatio = 0;
+	double interior = 0;
+	double minInterior = 1.0;
 	for(const GroupAnalysis & group : groups)
 	{
 		result.frameCount += group.frameCount;
@@ -549,6 +882,8 @@ DefAnimationClassification classifyDefAnimation(const DefAnimation & animation)
 		edge += group.edgeCoherence;
 		shape += group.shapeCoherence;
 		runRatio += group.longestRunRatio;
+		interior += group.interiorSimilarity;
+		minInterior = std::min(minInterior, group.minInteriorSimilarity);
 	}
 	if(measuredGroups > 0)
 	{
@@ -558,12 +893,93 @@ DefAnimationClassification classifyDefAnimation(const DefAnimation & animation)
 		result.edgeCoherence = edge / measuredGroups;
 		result.shapeCoherence = shape / measuredGroups;
 		result.longestRunRatio = runRatio / measuredGroups;
+		result.interiorSimilarity = interior / measuredGroups;
+		result.minInteriorSimilarity = minInterior;
 	}
 
 	if(result.frameCount < 2)
 	{
 		result.kind = DefAnimationKind::SINGLE_FRAME;
 		result.reason = "single-frame";
+		return result;
+	}
+
+	if(animation.defType == defTypeTerrain)
+	{
+		result.kind = DefAnimationKind::PACKED_IMAGES;
+		result.animation = false;
+		result.reason = "terrain-atlas";
+		return result;
+	}
+	if(animation.defType == defTypeCursor)
+	{
+		result.kind = DefAnimationKind::PACKED_IMAGES;
+		result.animation = false;
+		result.reason = "cursor-atlas";
+		return result;
+	}
+
+	const bool hasDistinctAnimatedGroup = std::any_of(
+		groups.begin(),
+		groups.end(),
+		[](const GroupAnalysis & group)
+		{
+			return group.frameCount >= 2 && group.uniqueFrameCount > 1;
+		}
+	);
+	if(
+		animation.defType == defTypeCreature
+		|| animation.defType == defTypeMapHero
+		|| animation.defType == defTypeBattleHero
+	)
+	{
+		result.animation = hasDistinctAnimatedGroup;
+		result.kind = hasDistinctAnimatedGroup
+			? DefAnimationKind::RELATED_ANIMATION
+			: DefAnimationKind::PACKED_IMAGES;
+		result.reason = hasDistinctAnimatedGroup
+			? "sprite-animation"
+			: "identical-frames";
+		return result;
+	}
+	if(animation.defType == defTypeSpell)
+	{
+		result.animation = hasDistinctAnimatedGroup;
+		result.kind = hasDistinctAnimatedGroup
+			? DefAnimationKind::RELATED_ANIMATION
+			: DefAnimationKind::PACKED_IMAGES;
+		result.reason = hasDistinctAnimatedGroup
+			? "spell-animation"
+			: "identical-frames";
+		return result;
+	}
+	if(animation.defType == defTypeMap && result.groupCount == 1)
+	{
+		const GroupAnalysis & group = groups.front();
+		if(group.uniqueFrameCount <= 1)
+		{
+			result.kind = DefAnimationKind::PACKED_IMAGES;
+			result.animation = false;
+			result.reason = "identical-frames";
+			return result;
+		}
+		if(group.uniqueFrameCount <= 2 && group.frameCount >= 6)
+		{
+			result.kind = DefAnimationKind::PACKED_IMAGES;
+			result.animation = false;
+			result.reason = "repeated-images";
+			return result;
+		}
+		if(group.frameCount > 64 && !group.coherent)
+		{
+			result.kind = DefAnimationKind::PACKED_IMAGES;
+			result.animation = false;
+			result.reason = group.reason;
+			return result;
+		}
+		result.kind = DefAnimationKind::RELATED_ANIMATION;
+		result.animation = true;
+		result.reason = "map-animation";
 		return result;
 	}
 

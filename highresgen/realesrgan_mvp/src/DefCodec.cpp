@@ -370,6 +370,7 @@ bool decodeDefFromMemory(
 		error = "DEF header is truncated.";
 		return false;
 	}
+	animation.defType = readUInt32LE(data.data());
 	const uint32_t totalBlocks = readUInt32LE(data.data() + 12);
 	const std::vector<unsigned char> palette(
 		data.begin() + 16,

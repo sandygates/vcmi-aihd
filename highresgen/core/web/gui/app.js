@@ -151,6 +151,7 @@
     },
     resourceMenuId: "",
     reloading: false,
+    autoDetectingAnimations: false,
   };
 
   const elements = {
@@ -206,6 +207,7 @@
     fileList: document.querySelector("#file-list"),
     fileCount: document.querySelector("#file-count"),
     resourceNodeLabel: document.querySelector("#resource-node-label"),
+    autoDetectAnimationsButton: document.querySelector("#auto-detect-animations"),
     generateButton: document.querySelector("#generate-selected"),
     search: document.querySelector("#search"),
     fileStatusButtons: [
@@ -243,6 +245,7 @@
   };
 
   const dialogs = window.AihdDialogs;
+  const animationChangesPanel = window.AihdAnimationChangesPanel;
 
   function showNotice(message, reloadMod = "") {
     clearTimeout(state.noticeTimer);
@@ -337,6 +340,7 @@
       : state.generation.canGenerate
         ? `Generate ${state.generation.selectedCount} selected resources`
         : "Select categories with ungenerated resources";
+    updateAutoDetectButtonState();
     syncGenerationPolling();
   }
 
@@ -5223,6 +5227,7 @@
       return;
     }
     state.reloading = true;
+    updateAutoDetectButtonState();
     const previousNodeId = state.selectedNodeId;
     const previousCurrentId = state.currentId;
     const previousSelectedRowIds = new Set(state.selectedRowIds);
@@ -5369,6 +5374,7 @@
       }
     } finally {
       state.reloading = false;
+      updateAutoDetectButtonState();
     }
   }
 
@@ -5486,6 +5492,166 @@
     }
   });
 
+  function updateAutoDetectButtonState() {
+    if (!elements.autoDetectAnimationsButton) {
+      return;
+    }
+    const disabled =
+      state.autoDetectingAnimations
+      || state.generation.running
+      || state.reloading
+      || !state.tree;
+    elements.autoDetectAnimationsButton.disabled = disabled;
+    const label = elements.autoDetectAnimationsButton.querySelector("span");
+    if (label) {
+      label.textContent = state.autoDetectingAnimations
+        ? "判断中..."
+        : "自动判断动画";
+    }
+  }
+
+  function findTreeNodeForResource(node, resourceId) {
+    if (!node) {
+      return null;
+    }
+    if ((node.fileIds || []).includes(resourceId)) {
+      return node;
+    }
+    for (const child of node.children || []) {
+      const found = findTreeNodeForResource(child, resourceId);
+      if (found) {
+        return found;
+      }
+    }
+    return null;
+  }
+
+  function locateResourceInMainList(resourceId) {
+    if (!resourceId || !state.tree) {
+      return;
+    }
+    activateTab("resources");
+    const node = findTreeNodeForResource(state.tree, resourceId);
+    if (node) {
+      if (state.treeSearch) {
+        state.treeSearch = "";
+        elements.treeSearch.value = "";
+      }
+      expandParents(node.id);
+      state.selectedNodeId = node.id;
+    }
+    if (state.search) {
+      state.search = "";
+      elements.search.value = "";
+    }
+    if (state.fileStatusFilter !== "all") {
+      state.fileStatusFilter = "all";
+      for (const button of elements.fileStatusButtons) {
+        button.classList.toggle(
+          "active",
+          button.dataset.fileStatus === "all"
+        );
+      }
+    }
+    renderTree();
+    renderFiles();
+    updateSelectionSummary();
+    selectResourceRow(resourceId);
+    scrollResourceRowIntoView(resourceId);
+  }
+
+  async function applyAutoDetectedAnimationChanges(items) {
+    const toTrueIds = [];
+    const toFalseIds = [];
+    for (const item of items || []) {
+      if (item.animation) {
+        toTrueIds.push(item.id);
+      } else {
+        toFalseIds.push(item.id);
+      }
+    }
+    if (toTrueIds.length) {
+      await apiJson("PUT", "resource-tree/animations", {
+        ids: toTrueIds,
+        animation: true,
+      });
+      for (const id of toTrueIds) {
+        const target = state.resources.get(id);
+        if (target) {
+          target.animation = true;
+        }
+      }
+    }
+    if (toFalseIds.length) {
+      await apiJson("PUT", "resource-tree/animations", {
+        ids: toFalseIds,
+        animation: false,
+      });
+      for (const id of toFalseIds) {
+        const target = state.resources.get(id);
+        if (target) {
+          target.animation = false;
+        }
+      }
+    }
+    renderFiles();
+    const updatedTotal = toTrueIds.length + toFalseIds.length;
+    if (updatedTotal > 0) {
+      showNotice(
+        `已更新 ${updatedTotal} 项动画类型并保存（→动画 ${toTrueIds.length}，→图集 ${toFalseIds.length}）。`
+      );
+      state.noticeTimer = setTimeout(hideNotice, 3500);
+    }
+  }
+
+  async function runAutoDetectAnimations() {
+    if (state.autoDetectingAnimations || state.generation.running || !state.tree) {
+      return;
+    }
+    state.autoDetectingAnimations = true;
+    updateAutoDetectButtonState();
+    showNotice("正在检查全部 DEF 资源的动画类型...");
+    try {
+      const result = await apiJson(
+        "POST",
+        "resource-tree/animations/auto-detect",
+        {}
+      );
+      const changes = Array.isArray(result.changes) ? result.changes : [];
+      if (changes.length) {
+        hideNotice();
+        animationChangesPanel?.open({
+          sourceLabel: state.data?.source || state.mod || "",
+          totalDefCount: Number(result.totalDefCount || 0),
+          classifiedCount: Number(result.classifiedCount || 0),
+          skippedCount: Number(result.skippedCount || 0),
+          changes,
+          treeRoot: state.tree,
+          loadDetail: (id) => apiGet(`resources/${encodeURIComponent(id)}`),
+          frameImageUrl: (id, frame, version) => previewImageUrl(
+            id,
+            "original",
+            frame,
+            0,
+            version
+          ),
+          onConfirm: applyAutoDetectedAnimationChanges,
+          onLocate: locateResourceInMainList,
+        });
+      } else {
+        showNotice(
+          `自动判断动画完成：共检测 ${Number(result.totalDefCount || 0)} 个 DEF 资源，未发现需要变更的资源。`
+        );
+        state.noticeTimer = setTimeout(hideNotice, 3500);
+      }
+    } catch (error) {
+      handleError(error);
+    } finally {
+      state.autoDetectingAnimations = false;
+      updateAutoDetectButtonState();
+    }
+  }
+
   elements.addGroupButton.addEventListener("click", async () => {
     await promptAddGroup();
   });
@@ -5493,6 +5659,9 @@
   elements.collapseTreeButton.addEventListener("click", collapseAllTreeNodes);
   elements.saveTreeButton.addEventListener("click", () => {
     void treeOperation({ operation: "save" });
+  });
+  elements.autoDetectAnimationsButton?.addEventListener("click", () => {
+    void runAutoDetectAnimations();
   });
   elements.mappingAddButton.addEventListener("click", () => {
     void showMappingDialog();
@@ -5819,6 +5988,9 @@
       closeMenus();
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+      if (animationChangesPanel?.isOpen()) {
+        return;
+      }
       event.preventDefault();
       const input = state.activeTab === "mapping"
         ? elements.mappingSearch
