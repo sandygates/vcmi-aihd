@@ -1754,6 +1754,99 @@ void testTransparentColorBleed(const std::filesystem::path & directory)
 	CHECK(exterior[3] == 255);
 }
 
+void testTransparentOpaqueInferencePrep()
+{
+	// Sparse transparent sprite with a bright body and a black semi-transparent shadow.
+	HighResMvp::DecodedImage sprite;
+	sprite.width = 64;
+	sprite.height = 64;
+	sprite.pixels.assign(64 * 64 * 4, 0);
+	const auto setSpritePixel = [&sprite](
+		uint32_t x,
+		uint32_t y,
+		unsigned char r,
+		unsigned char g,
+		unsigned char b,
+		unsigned char a
+	)
+	{
+		const size_t offset = (static_cast<size_t>(y) * sprite.width + x) * 4;
+		sprite.pixels[offset + 0] = r;
+		sprite.pixels[offset + 1] = g;
+		sprite.pixels[offset + 2] = b;
+		sprite.pixels[offset + 3] = a;
+	};
+	for(uint32_t y = 24; y < 32; ++y)
+	{
+		for(uint32_t x = 28; x < 34; ++x)
+			setSpritePixel(x, y, 220, 220, 220, 255);
+	}
+	setSpritePixel(30, 33, 0, 0, 0, 128);
+
+	HighResMvp::DecodedImage prepared;
+	unsigned char fillLuma = 0;
+	const auto bounds = HighResMvp::prepareTransparentImageForOpaqueInference(
+		sprite,
+		8,
+		prepared,
+		fillLuma
+	);
+	CHECK(bounds.hasTransparent);
+	CHECK(bounds.hasVisible);
+	CHECK(bounds.x == 20);
+	CHECK(bounds.y == 16);
+	CHECK(bounds.width == 22);
+	CHECK(bounds.height == 26);
+	CHECK(prepared.width == 22);
+	CHECK(prepared.height == 26);
+	// Bright boundary luma (220) clamps to the 192 neutral ceiling.
+	CHECK(fillLuma == 192);
+	// Background pixel gets neutral gray with alpha 255.
+	CHECK(prepared.pixels[0] == 192);
+	CHECK(prepared.pixels[1] == 192);
+	CHECK(prepared.pixels[2] == 192);
+	CHECK(prepared.pixels[3] == 255);
+	// Semi-transparent shadow keeps its pure black RGB untouched.
+	const size_t shadowOffset =
+		(static_cast<size_t>(33 - bounds.y) * prepared.width + (30 - bounds.x)) * 4;
+	CHECK(prepared.pixels[shadowOffset + 0] == 0);
+	CHECK(prepared.pixels[shadowOffset + 1] == 0);
+	CHECK(prepared.pixels[shadowOffset + 2] == 0);
+	CHECK(prepared.pixels[shadowOffset + 3] == 255);
+
+	// Fully opaque image passes through unchanged.
+	HighResMvp::DecodedImage opaque;
+	opaque.width = 4;
+	opaque.height = 4;
+	opaque.pixels.assign(4 * 4 * 4, 255);
+	const auto opaqueBounds = HighResMvp::prepareTransparentImageForOpaqueInference(
+		opaque,
+		16,
+		prepared,
+		fillLuma
+	);
+	CHECK(!opaqueBounds.hasTransparent);
+	CHECK(opaqueBounds.hasVisible);
+	CHECK(opaqueBounds.width == 4);
+	CHECK(opaqueBounds.height == 4);
+	CHECK(prepared.pixels == opaque.pixels);
+
+	// Fully transparent frame reports no visible pixels.
+	HighResMvp::DecodedImage empty;
+	empty.width = 16;
+	empty.height = 16;
+	empty.pixels.assign(16 * 16 * 4, 0);
+	const auto emptyBounds = HighResMvp::prepareTransparentImageForOpaqueInference(
+		empty,
+		16,
+		prepared,
+		fillLuma
+	);
+	CHECK(emptyBounds.hasTransparent);
+	CHECK(!emptyBounds.hasVisible);
+	CHECK(prepared.pixels.empty());
+}
+
 void testBilateralDenoise()
 {
 	auto sourceOwner = std::make_shared<std::vector<unsigned char>>();
@@ -4804,6 +4897,7 @@ int main(int argc, char ** argv)
 		testOreMineEdgePreservation();
 		testSourceGuidedCutoutEdgeColors();
 		testTransparentColorBleed(directory);
+		testTransparentOpaqueInferencePrep();
 		testTerrainSeamArbitraryResourceName(directory);
 		testBilateralDenoise();
 		testDefDecode(directory);

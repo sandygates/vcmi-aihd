@@ -223,6 +223,59 @@
             "animation"
           ]
         },
+        "animation": {
+          "type": "boolean"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "frameSeeds": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "refine": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "prompt"
+          ],
+          "properties": {
+            "prompt": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "seed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "steps": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "cfg": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "resolution": {
+              "type": "integer",
+              "minimum": 128,
+              "maximum": 4096
+            }
+          }
+        },
+        "frameRefines": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object"
+          }
+        },
         "recursive": {
           "type": "boolean"
         },

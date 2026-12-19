@@ -329,6 +329,9 @@ function(add_highres_realesrgan_app target source)
 		COMMAND "${CMAKE_COMMAND}" -E copy_if_different
 			"${CMAKE_CURRENT_SOURCE_DIR}/src/seedvr2/vcmi_seedvr2_worker.py"
 			"$<TARGET_FILE_DIR:${target}>/seedvr2/vcmi_seedvr2_worker.py"
+		COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+			"${CMAKE_CURRENT_SOURCE_DIR}/src/seedvr2/vcmi_flux2_refine_worker.py"
+			"$<TARGET_FILE_DIR:${target}>/seedvr2/vcmi_flux2_refine_worker.py"
 	)
 endfunction()
 

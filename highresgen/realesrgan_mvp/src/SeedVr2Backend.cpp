@@ -8,6 +8,7 @@
  *
  */
 #include "SeedVr2Backend.h"
+#include "ImageRefineBackend.h"
 
 #include "PathUtils.h"
 #include "RealEsrganProcess.h"
@@ -176,7 +177,8 @@ public:
 		std::filesystem::path workerScript,
 		std::wstring model,
 		std::wstring vaeModel,
-		int gpu
+		int gpu,
+		int seed
 	)
 		: modelDirectory(std::move(modelDirectory))
 		, backendDirectory(std::move(backendDirectory))
@@ -185,6 +187,7 @@ public:
 		, model(std::move(model))
 		, vaeModel(std::move(vaeModel))
 		, gpu(gpu)
+		, seed(seed)
 		, temporaryDirectory(
 			std::filesystem::temp_directory_path()
 				/ ("vcmi-seedvr2-" + std::to_string(GetCurrentProcessId()))
@@ -203,12 +206,18 @@ public:
 		return "seedvr2-python";
 	}
 
+	int defaultSeed() const override
+	{
+		return seed;
+	}
+
 	SeedVr2BackendStatus upscale(
 		const DecodedImage & source,
 		DecodedImage & output,
 		int scale,
 		std::string & error,
-		HighResPipeline::CancellationToken & cancellation
+		HighResPipeline::CancellationToken & cancellation,
+		std::optional<int> seedOverride = std::nullopt
 	) override
 	{
 		const std::vector<const DecodedImage *> sources{&source};
@@ -218,7 +227,8 @@ public:
 			outputs,
 			scale,
 			error,
-			cancellation
+			cancellation,
+			seedOverride
 		);
 		if(status == SeedVr2BackendStatus::COMPLETED)
 		{
@@ -237,7 +247,8 @@ public:
 		std::vector<DecodedImage> & outputs,
 		int scale,
 		std::string & error,
-		HighResPipeline::CancellationToken & cancellation
+		HighResPipeline::CancellationToken & cancellation,
+		std::optional<int> seedOverride = std::nullopt
 	) override
 	{
 		outputs.clear();
@@ -252,6 +263,17 @@ public:
 			return SeedVr2BackendStatus::FAILED;
 		}
 
+		constexpr uint32_t transparentCropPadding = 16;
+		struct FramePrep
+		{
+			TransparentInferenceBounds bounds;
+			DecodedImage prepared;
+			unsigned char fillLuma = 0;
+			size_t workerSlot = std::numeric_limits<size_t>::max();
+		};
+		std::vector<FramePrep> framePreps(sources.size());
+		std::vector<size_t> activeFrames;
+		activeFrames.reserve(sources.size());
 		uint32_t canvasWidth = 0;
 		uint32_t canvasHeight = 0;
 		for(size_t index = 0; index < sources.size(); ++index)
@@ -269,14 +291,44 @@ public:
 				error += ".";
 				return SeedVr2BackendStatus::FAILED;
 			}
-			canvasWidth = std::max(canvasWidth, source->width);
-			canvasHeight = std::max(canvasHeight, source->height);
+			FramePrep & prep = framePreps[index];
+			prep.bounds = prepareTransparentImageForOpaqueInference(
+				*source,
+				transparentCropPadding,
+				prep.prepared,
+				prep.fillLuma
+			);
+			if(prep.bounds.hasVisible)
+			{
+				prep.workerSlot = activeFrames.size();
+				activeFrames.push_back(index);
+				canvasWidth = std::max(canvasWidth, prep.prepared.width);
+				canvasHeight = std::max(canvasHeight, prep.prepared.height);
+			}
 		}
 
 		if(cancellation.isCancelled())
 		{
 			error = "SeedVR2 execution was cancelled.";
 			return SeedVr2BackendStatus::CANCELLED;
+		}
+
+		if(activeFrames.empty())
+		{
+			outputs.reserve(sources.size());
+			for(const DecodedImage * source : sources)
+			{
+				DecodedImage empty;
+				empty.width = source->width * static_cast<uint32_t>(scale);
+				empty.height = source->height * static_cast<uint32_t>(scale);
+				empty.quantizationBits = 8;
+				empty.pixels.assign(
+					static_cast<size_t>(empty.width) * empty.height * 4,
+					0
+				);
+				outputs.push_back(std::move(empty));
+			}
+			return SeedVr2BackendStatus::COMPLETED;
 		}
 
 		std::error_code directoryError;
@@ -296,12 +348,12 @@ public:
 			/ ("response-" + std::to_string(requestId) + ".json");
 		std::vector<std::filesystem::path> inputPaths;
 		std::vector<std::filesystem::path> outputPaths;
-		inputPaths.reserve(sources.size());
-		outputPaths.reserve(sources.size());
-		for(size_t index = 0; index < sources.size(); ++index)
+		inputPaths.reserve(activeFrames.size());
+		outputPaths.reserve(activeFrames.size());
+		for(size_t slot = 0; slot < activeFrames.size(); ++slot)
 		{
 			const std::string prefix = std::to_string(requestId)
-				+ "-" + std::to_string(index);
+				+ "-" + std::to_string(slot);
 			inputPaths.push_back(
 				temporaryDirectory / ("input-" + prefix + ".rgba")
 			);
@@ -319,29 +371,61 @@ public:
 			std::filesystem::remove(responsePath, cleanupError);
 		};
 
-		for(size_t index = 0; index < sources.size(); ++index)
+		for(size_t slot = 0; slot < activeFrames.size(); ++slot)
 		{
-			const DecodedImage & source = *sources[index];
+			const FramePrep & prep = framePreps[activeFrames[slot]];
 			DecodedImage workerInput;
-			if(source.width == canvasWidth && source.height == canvasHeight)
-				workerInput = source;
-			else if(!placeOnCanvas(
-						source,
-						canvasWidth,
-						canvasHeight,
-						0,
-						0,
-						workerInput,
-						error
-					))
+			if(prep.prepared.width == canvasWidth
+				&& prep.prepared.height == canvasHeight)
 			{
-				cleanupFiles();
-				return SeedVr2BackendStatus::FAILED;
+				workerInput = prep.prepared;
 			}
-			// SeedVR2 ignores alpha; preserve opaque colors across transparent areas.
-			bleedTransparentColorsForOpaqueInference(workerInput);
+			else if(prep.bounds.hasTransparent)
+			{
+				workerInput.width = canvasWidth;
+				workerInput.height = canvasHeight;
+				workerInput.quantizationBits = prep.prepared.quantizationBits;
+				workerInput.pixels.resize(
+					static_cast<size_t>(canvasWidth) * canvasHeight * 4
+				);
+				for(size_t offset = 0; offset < workerInput.pixels.size(); offset += 4)
+				{
+					workerInput.pixels[offset + 0] = prep.fillLuma;
+					workerInput.pixels[offset + 1] = prep.fillLuma;
+					workerInput.pixels[offset + 2] = prep.fillLuma;
+					workerInput.pixels[offset + 3] = 255;
+				}
+				const size_t rowBytes =
+					static_cast<size_t>(prep.prepared.width) * 4;
+				for(uint32_t y = 0; y < prep.prepared.height; ++y)
+				{
+					std::copy_n(
+						prep.prepared.pixels.data() + static_cast<size_t>(y) * rowBytes,
+						rowBytes,
+						workerInput.pixels.data()
+							+ static_cast<size_t>(y) * canvasWidth * 4
+					);
+				}
+			}
+			else
+			{
+				if(!placeOnCanvas(
+					   prep.prepared,
+					   canvasWidth,
+					   canvasHeight,
+					   0,
+					   0,
+					   workerInput,
+					   error
+				   ))
+				{
+					cleanupFiles();
+					return SeedVr2BackendStatus::FAILED;
+				}
+				bleedTransparentColorsForOpaqueInference(workerInput);
+			}
 			if(!writeRawRgbaFile(
-				   inputPaths[index],
+				   inputPaths[slot],
 				   workerInput.pixels,
 				   workerInput.width,
 				   workerInput.height,
@@ -354,7 +438,7 @@ public:
 		}
 
 		QJsonObject request;
-		if(sources.size() == 1)
+		if(activeFrames.size() == 1)
 		{
 			request.insert(
 				QStringLiteral("input"),
@@ -369,13 +453,13 @@ public:
 		{
 			QJsonArray inputArray;
 			QJsonArray outputArray;
-			for(size_t index = 0; index < sources.size(); ++index)
+			for(size_t slot = 0; slot < activeFrames.size(); ++slot)
 			{
 				inputArray.append(
-					QString::fromStdWString(inputPaths[index].wstring())
+					QString::fromStdWString(inputPaths[slot].wstring())
 				);
 				outputArray.append(
-					QString::fromStdWString(outputPaths[index].wstring())
+					QString::fromStdWString(outputPaths[slot].wstring())
 				);
 			}
 			request.insert(QStringLiteral("inputs"), inputArray);
@@ -383,6 +467,8 @@ public:
 		}
 		request.insert(QStringLiteral("response"), QString::fromStdWString(responsePath.wstring()));
 		request.insert(QStringLiteral("scale"), scale);
+		if(seedOverride.has_value())
+			request.insert(QStringLiteral("seed"), *seedOverride);
 		request.insert(QStringLiteral("inputFormat"), QStringLiteral("raw-rgba8"));
 		request.insert(QStringLiteral("outputFormat"), QStringLiteral("raw-rgb8"));
 		request.insert(QStringLiteral("inputWidth"), static_cast<int>(canvasWidth));
@@ -398,7 +484,7 @@ public:
 
 		const auto timeout = workerImageTimeout
 			+ std::chrono::minutes(
-				std::max<size_t>(1, sources.size()) - 1
+				std::max<size_t>(1, activeFrames.size()) - 1
 			);
 		QJsonObject response;
 		if(!exchangeMessage(
@@ -434,9 +520,28 @@ public:
 		for(size_t index = 0; index < sources.size(); ++index)
 		{
 			const DecodedImage & source = *sources[index];
+			const FramePrep & prep = framePreps[index];
+			const uint32_t targetWidth =
+				source.width * static_cast<uint32_t>(scale);
+			const uint32_t targetHeight =
+				source.height * static_cast<uint32_t>(scale);
+			if(!prep.bounds.hasVisible)
+			{
+				DecodedImage empty;
+				empty.width = targetWidth;
+				empty.height = targetHeight;
+				empty.quantizationBits = 8;
+				empty.pixels.assign(
+					static_cast<size_t>(targetWidth) * targetHeight * 4,
+					0
+				);
+				prepared.push_back(std::move(empty));
+				continue;
+			}
+
 			DecodedImage generated;
 			if(!readRawRgbImage(
-				   outputPaths[index],
+				   outputPaths[prep.workerSlot],
 				   commonWidth,
 				   commonHeight,
 				   generated,
@@ -458,19 +563,19 @@ public:
 				return SeedVr2BackendStatus::FAILED;
 			}
 
-			const uint32_t targetWidth =
-				source.width * static_cast<uint32_t>(scale);
-			const uint32_t targetHeight =
-				source.height * static_cast<uint32_t>(scale);
+			const uint32_t cropOutWidth =
+				prep.bounds.width * static_cast<uint32_t>(scale);
+			const uint32_t cropOutHeight =
+				prep.bounds.height * static_cast<uint32_t>(scale);
 			DecodedImage cropped;
-			if(targetWidth == commonWidth && targetHeight == commonHeight)
+			if(cropOutWidth == commonWidth && cropOutHeight == commonHeight)
 				cropped = std::move(generated);
 			else if(!cropImage(
 						generated,
 						0,
 						0,
-						targetWidth,
-						targetHeight,
+						cropOutWidth,
+						cropOutHeight,
 						cropped,
 						error
 					))
@@ -479,11 +584,36 @@ public:
 				return SeedVr2BackendStatus::FAILED;
 			}
 
+			const bool isSubregion =
+				prep.bounds.x != 0
+				|| prep.bounds.y != 0
+				|| prep.bounds.width != source.width
+				|| prep.bounds.height != source.height;
+			DecodedImage alphaSourceCropped;
+			const DecodedImage * alphaSource = &source;
+			if(isSubregion)
+			{
+				if(!cropImage(
+					   source,
+					   static_cast<int>(prep.bounds.x),
+					   static_cast<int>(prep.bounds.y),
+					   prep.bounds.width,
+					   prep.bounds.height,
+					   alphaSourceCropped,
+					   error
+				   ))
+				{
+					cleanupFiles();
+					return SeedVr2BackendStatus::FAILED;
+				}
+				alphaSource = &alphaSourceCropped;
+			}
+
 			std::vector<unsigned char> alpha;
 			if(!resizeAlphaXbrz(
-				   source,
-				   targetWidth,
-				   targetHeight,
+				   *alphaSource,
+				   cropOutWidth,
+				   cropOutHeight,
 				   alpha,
 				   error
 			   ))
@@ -492,9 +622,49 @@ public:
 				return SeedVr2BackendStatus::FAILED;
 			}
 			for(size_t pixel = 0; pixel < alpha.size(); ++pixel)
-				cropped.pixels[pixel * 4 + 3] = alpha[pixel];
+			{
+				const unsigned char a = alpha[pixel];
+				cropped.pixels[pixel * 4 + 3] = a;
+				if(a == 0)
+				{
+					cropped.pixels[pixel * 4 + 0] = 0;
+					cropped.pixels[pixel * 4 + 1] = 0;
+					cropped.pixels[pixel * 4 + 2] = 0;
+				}
+			}
 			cropped.quantizationBits = 8;
-			prepared.push_back(std::move(cropped));
+
+			if(!isSubregion)
+			{
+				prepared.push_back(std::move(cropped));
+			}
+			else
+			{
+				DecodedImage full;
+				full.width = targetWidth;
+				full.height = targetHeight;
+				full.quantizationBits = 8;
+				full.pixels.assign(
+					static_cast<size_t>(targetWidth) * targetHeight * 4,
+					0
+				);
+				const uint32_t dstX =
+					prep.bounds.x * static_cast<uint32_t>(scale);
+				const uint32_t dstY =
+					prep.bounds.y * static_cast<uint32_t>(scale);
+				const size_t rowBytes = static_cast<size_t>(cropOutWidth) * 4;
+				for(uint32_t y = 0; y < cropOutHeight; ++y)
+				{
+					std::copy_n(
+						cropped.pixels.data() + static_cast<size_t>(y) * rowBytes,
+						rowBytes,
+						full.pixels.data()
+							+ (static_cast<size_t>(dstY + y) * targetWidth + dstX)
+								* 4
+					);
+				}
+				prepared.push_back(std::move(full));
+			}
 		}
 		cleanupFiles();
 
@@ -795,6 +965,7 @@ private:
 	std::wstring model;
 	std::wstring vaeModel;
 	int gpu = -1;
+	int seed = defaultSeedVr2Seed;
 	std::atomic<uint64_t> requestCounter = 0;
 	std::unique_ptr<QProcess> process;
 	std::mutex workerMutex;
@@ -888,11 +1059,568 @@ std::shared_ptr<ISeedVr2Backend> makeSeedVr2Backend(
 		workerScript,
 		modelFile.wstring(),
 		vaeFile.wstring(),
-		configuration.gpu
+		configuration.gpu,
+		configuration.seed
 	);
 #else
 	(void)configuration;
 	error = "SeedVR2 is unavailable in this build.";
+	return {};
+#endif
+}
+
+namespace
+{
+#if defined(HIGHRES_HAS_QT_COMPOSITION)
+std::filesystem::path findRefineWorkerScript()
+{
+	const std::vector<std::filesystem::path> candidates{
+		executableDirectory() / L"seedvr2" / L"vcmi_flux2_refine_worker.py",
+		executableDirectory() / L"highresgen" / L"seedvr2" / L"vcmi_flux2_refine_worker.py",
+	};
+	for(const std::filesystem::path & candidate : candidates)
+	{
+		if(std::filesystem::is_regular_file(candidate))
+			return candidate;
+	}
+	return {};
+}
+
+std::filesystem::path findRefineConfigFile(const std::filesystem::path & requested)
+{
+	if(!requested.empty())
+		return requested;
+
+	const std::filesystem::path exeDir = executableDirectory();
+	const std::vector<std::filesystem::path> candidates{
+		exeDir / L"config" / L"aihd" / L"refine.json",
+		exeDir.parent_path() / L"config" / L"aihd" / L"refine.json",
+		exeDir.parent_path().parent_path().parent_path() / L"config" / L"aihd" / L"refine.json",
+	};
+	for(const std::filesystem::path & candidate : candidates)
+	{
+		if(!candidate.empty() && std::filesystem::is_regular_file(candidate))
+			return candidate;
+	}
+	return {};
+}
+
+bool loadRefineRuntimeFromJson(
+	const std::filesystem::path & configPath,
+	ImageRefineBackendConfiguration & resolved,
+	std::string & error
+)
+{
+	std::ifstream input(configPath, std::ios::binary);
+	if(!input)
+	{
+		error = "Failed to open image refine config: " + pathToUtf8(configPath);
+		return false;
+	}
+	const std::string contents(
+		(std::istreambuf_iterator<char>(input)),
+		std::istreambuf_iterator<char>()
+	);
+	QJsonParseError parseError{};
+	const QJsonDocument document = QJsonDocument::fromJson(
+		QByteArray::fromStdString(contents),
+		&parseError
+	);
+	if(parseError.error != QJsonParseError::NoError || !document.isObject())
+	{
+		error = "Invalid JSON in image refine config " + pathToUtf8(configPath)
+			+ ": " + parseError.errorString().toStdString();
+		return false;
+	}
+
+	const QJsonObject root = document.object();
+	const QJsonObject runtime = root.value(QStringLiteral("flux2")).isObject()
+		? root.value(QStringLiteral("flux2")).toObject()
+		: root;
+
+	const auto readString = [&](const char * key) -> QString
+	{
+		return runtime.value(QString::fromLatin1(key)).toString().trimmed();
+	};
+	if(resolved.comfyDirectory.empty())
+	{
+		const QString comfyDir = readString("comfyDirectory");
+		if(!comfyDir.isEmpty())
+			resolved.comfyDirectory = std::filesystem::path(comfyDir.toStdWString());
+	}
+	if(resolved.pythonExecutable.empty())
+	{
+		const QString pythonExe = readString("pythonExecutable");
+		if(!pythonExe.isEmpty())
+			resolved.pythonExecutable = std::filesystem::path(pythonExe.toStdWString());
+	}
+	if(const QString unet = readString("unetModel"); !unet.isEmpty())
+		resolved.unetModel = unet.toStdWString();
+	if(const QString clip = readString("clipModel"); !clip.isEmpty())
+		resolved.clipModel = clip.toStdWString();
+	if(const QString vae = readString("vaeModel"); !vae.isEmpty())
+		resolved.vaeModel = vae.toStdWString();
+	if(resolved.gpu < 0 && runtime.contains(QStringLiteral("gpu"))
+		&& runtime.value(QStringLiteral("gpu")).isDouble())
+	{
+		resolved.gpu = runtime.value(QStringLiteral("gpu")).toInt(-1);
+	}
+	return true;
+}
+
+class Flux2ImageRefineBackend final : public IImageRefineBackend
+{
+public:
+	Flux2ImageRefineBackend(
+		std::filesystem::path comfyDirectory,
+		std::filesystem::path pythonExecutable,
+		std::filesystem::path workerScript,
+		std::wstring unetModel,
+		std::wstring clipModel,
+		std::wstring vaeModel,
+		int gpu
+	)
+		: comfyDirectory(std::move(comfyDirectory))
+		, pythonExecutable(std::move(pythonExecutable))
+		, workerScript(std::move(workerScript))
+		, unetModel(std::move(unetModel))
+		, clipModel(std::move(clipModel))
+		, vaeModel(std::move(vaeModel))
+		, gpu(gpu)
+		, temporaryDirectory(
+			std::filesystem::temp_directory_path()
+				/ ("vcmi-flux2-refine-" + std::to_string(GetCurrentProcessId()))
+		)
+	{}
+
+	~Flux2ImageRefineBackend() override
+	{
+		stopWorker();
+		std::error_code removeError;
+		std::filesystem::remove_all(temporaryDirectory, removeError);
+	}
+
+	std::string name() const override
+	{
+		return "flux2-klein-python";
+	}
+
+	ImageRefineStatus refineImage(
+		const ImageRefineRequest & request,
+		std::string & error,
+		HighResPipeline::CancellationToken & cancellation
+	) override
+	{
+		if(request.inputPath.empty() || !std::filesystem::is_regular_file(request.inputPath))
+		{
+			error = "Image refine input file does not exist: " + pathToUtf8(request.inputPath);
+			return ImageRefineStatus::FAILED;
+		}
+		if(request.prompt.empty())
+		{
+			error = "Image refine prompt is empty.";
+			return ImageRefineStatus::FAILED;
+		}
+		if(cancellation.isCancelled())
+		{
+			error = "Image refine was cancelled.";
+			return ImageRefineStatus::CANCELLED;
+		}
+
+		std::error_code directoryError;
+		std::filesystem::create_directories(temporaryDirectory, directoryError);
+		if(directoryError)
+		{
+			error = "Failed to create image refine temporary directory: " + directoryError.message();
+			return ImageRefineStatus::FAILED;
+		}
+
+		const uint64_t requestId = requestCounter.fetch_add(1, std::memory_order_relaxed) + 1;
+		const std::filesystem::path responsePath =
+			temporaryDirectory / ("response-" + std::to_string(requestId) + ".json");
+		const std::filesystem::path outputPath =
+			request.outputPath.empty() ? request.inputPath : request.outputPath;
+
+		QJsonObject payload;
+		payload.insert(QStringLiteral("input"), QString::fromStdWString(request.inputPath.wstring()));
+		payload.insert(QStringLiteral("output"), QString::fromStdWString(outputPath.wstring()));
+		payload.insert(QStringLiteral("response"), QString::fromStdWString(responsePath.wstring()));
+		payload.insert(QStringLiteral("prompt"), QString::fromStdString(request.prompt));
+		payload.insert(QStringLiteral("model"), QString::fromStdString(request.model));
+		payload.insert(QStringLiteral("seed"), request.seed);
+		payload.insert(QStringLiteral("steps"), request.steps);
+		payload.insert(QStringLiteral("cfg"), request.cfg);
+		payload.insert(QStringLiteral("resolution"), request.resolution);
+
+		QJsonObject response;
+		if(!exchangeMessage(payload, response, responsePath, workerImageTimeout, error, cancellation))
+		{
+			std::error_code cleanupError;
+			std::filesystem::remove(responsePath, cleanupError);
+			return cancellation.isCancelled()
+				? ImageRefineStatus::CANCELLED
+				: ImageRefineStatus::FAILED;
+		}
+		if(!response.value(QStringLiteral("ok")).toBool(false))
+		{
+			error = response.value(QStringLiteral("error")).toString().toStdString();
+			if(error.empty())
+				error = "FLUX.2 refine worker returned an error.";
+			return ImageRefineStatus::FAILED;
+		}
+		return ImageRefineStatus::COMPLETED;
+	}
+
+private:
+	bool ensureWorkerStarted(
+		std::string & error,
+		HighResPipeline::CancellationToken & cancellation
+	)
+	{
+		if(process && process->state() != QProcess::NotRunning)
+			return true;
+		stopWorker();
+
+		std::error_code directoryError;
+		std::filesystem::create_directories(temporaryDirectory, directoryError);
+		if(directoryError)
+		{
+			error = "Failed to create image refine temporary directory: " + directoryError.message();
+			return false;
+		}
+
+		process = std::make_unique<QProcess>();
+		QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+		environment.insert(QStringLiteral("PYTHONUNBUFFERED"), QStringLiteral("1"));
+		environment.insert(QStringLiteral("PYTHONUTF8"), QStringLiteral("1"));
+		environment.insert(QStringLiteral("PYTHONIOENCODING"), QStringLiteral("utf-8"));
+		process->setProcessEnvironment(environment);
+		process->setWorkingDirectory(QString::fromStdWString(comfyDirectory.wstring()));
+		process->setProcessChannelMode(QProcess::SeparateChannels);
+
+		const std::filesystem::path readyPath = temporaryDirectory / L"worker-ready.json";
+		const std::filesystem::path stdoutLogPath = temporaryDirectory / L"worker-stdout.log";
+		const std::filesystem::path stderrLogPath = temporaryDirectory / L"worker-stderr.log";
+		std::error_code removeError;
+		std::filesystem::remove(readyPath, removeError);
+		process->setStandardOutputFile(
+			QString::fromStdWString(stdoutLogPath.wstring()),
+			QProcess::Append
+		);
+		process->setStandardErrorFile(
+			QString::fromStdWString(stderrLogPath.wstring()),
+			QProcess::Append
+		);
+
+		QStringList arguments{
+			QStringLiteral("-u"),
+			QString::fromStdWString(workerScript.wstring()),
+			QStringLiteral("--comfy-dir"),
+			QString::fromStdWString(comfyDirectory.wstring()),
+			QStringLiteral("--unet"),
+			QString::fromStdWString(unetModel),
+			QStringLiteral("--clip"),
+			QString::fromStdWString(clipModel),
+			QStringLiteral("--vae"),
+			QString::fromStdWString(vaeModel),
+			QStringLiteral("--ready-file"),
+			QString::fromStdWString(readyPath.wstring()),
+		};
+		if(gpu >= 0)
+		{
+			arguments.push_back(QStringLiteral("--gpu"));
+			arguments.push_back(QString::number(gpu));
+		}
+
+		process->setProgram(QString::fromStdWString(pythonExecutable.wstring()));
+		process->setArguments(arguments);
+		process->start();
+		if(!process->waitForStarted(5000))
+		{
+			error = "Failed to start FLUX.2 refine Python worker: "
+				+ process->errorString().toStdString();
+			stopWorker();
+			return false;
+		}
+		const DWORD processId = static_cast<DWORD>(process->processId());
+		if(processId == 0)
+		{
+			error = "Failed to read FLUX.2 refine worker process ID.";
+			stopWorker();
+			return false;
+		}
+
+		QJsonObject ready;
+		if(!waitForMessageFile(
+			   readyPath,
+			   ready,
+			   workerStartupTimeout,
+			   error,
+			   cancellation,
+			   processId
+		   ))
+		{
+			stopWorker();
+			return false;
+		}
+		std::filesystem::remove(readyPath, removeError);
+		if(!ready.value(QStringLiteral("ready")).toBool(false))
+		{
+			error = "FLUX.2 refine worker sent an invalid startup message.";
+			stopWorker();
+			return false;
+		}
+		return true;
+	}
+
+	bool exchangeMessage(
+		const QJsonObject & request,
+		QJsonObject & response,
+		const std::filesystem::path & responsePath,
+		std::chrono::minutes timeout,
+		std::string & error,
+		HighResPipeline::CancellationToken & cancellation
+	)
+	{
+		const QByteArray payload =
+			QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n';
+		DWORD processId = 0;
+		{
+			const std::lock_guard lock(workerMutex);
+			if(cancellation.isCancelled())
+			{
+				error = "Image refine was cancelled.";
+				return false;
+			}
+			if(!ensureWorkerStarted(error, cancellation))
+				return false;
+			if(!process || process->state() == QProcess::NotRunning)
+			{
+				error = "FLUX.2 refine worker is not running.";
+				return false;
+			}
+			if(process->write(payload) != payload.size()
+				|| !process->waitForBytesWritten(1000))
+			{
+				error = "Failed to send request to FLUX.2 refine worker: "
+					+ process->errorString().toStdString();
+				stopWorker();
+				return false;
+			}
+			processId = static_cast<DWORD>(process->processId());
+			if(processId == 0)
+			{
+				error = "Failed to read FLUX.2 refine worker process ID.";
+				stopWorker();
+				return false;
+			}
+		}
+
+		if(!waitForMessageFile(
+			   responsePath,
+			   response,
+			   timeout,
+			   error,
+			   cancellation,
+			   processId
+		   ))
+		{
+			stopWorkerIfCurrent(processId);
+			return false;
+		}
+		std::error_code removeError;
+		std::filesystem::remove(responsePath, removeError);
+		return true;
+	}
+
+	bool waitForMessageFile(
+		const std::filesystem::path & messagePath,
+		QJsonObject & message,
+		std::chrono::minutes timeout,
+		std::string & error,
+		HighResPipeline::CancellationToken & cancellation,
+		DWORD processId
+	)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		while(true)
+		{
+			if(cancellation.isCancelled())
+			{
+				error = "Image refine was cancelled.";
+				return false;
+			}
+			if(std::filesystem::is_regular_file(messagePath))
+			{
+				std::ifstream input(messagePath, std::ios::binary);
+				const std::string contents(
+					(std::istreambuf_iterator<char>(input)),
+					std::istreambuf_iterator<char>()
+				);
+				if(contents.empty())
+				{
+					QThread::msleep(workerPollIntervalMs);
+					continue;
+				}
+				QJsonParseError parseError{};
+				const QJsonDocument document = QJsonDocument::fromJson(
+					QByteArray::fromStdString(contents),
+					&parseError
+				);
+				if(parseError.error != QJsonParseError::NoError || !document.isObject())
+				{
+					error = "FLUX.2 refine worker returned invalid protocol JSON: "
+						+ parseError.errorString().toStdString();
+					return false;
+				}
+				message = document.object();
+				return true;
+			}
+			if(workerExited(processId))
+			{
+				error = "FLUX.2 refine worker exited unexpectedly.";
+				appendWorkerLogTail(error);
+				return false;
+			}
+			if(std::chrono::steady_clock::now() >= deadline)
+			{
+				error = "FLUX.2 refine worker timed out.";
+				appendWorkerLogTail(error);
+				return false;
+			}
+			QThread::msleep(workerPollIntervalMs);
+		}
+	}
+
+	void appendWorkerLogTail(std::string & error) const
+	{
+		const std::filesystem::path stderrLogPath = temporaryDirectory / L"worker-stderr.log";
+		std::ifstream input(stderrLogPath, std::ios::binary);
+		if(!input)
+			return;
+		input.seekg(0, std::ios::end);
+		const std::streamoff size = input.tellg();
+		const std::streamoff start = std::max<std::streamoff>(0, size - 4000);
+		input.seekg(start, std::ios::beg);
+		std::string tail(
+			(std::istreambuf_iterator<char>(input)),
+			std::istreambuf_iterator<char>()
+		);
+		while(!tail.empty() && (tail.back() == '\n' || tail.back() == '\r'))
+			tail.pop_back();
+		if(!tail.empty())
+			error += "\n" + tail;
+	}
+
+	bool workerExited(DWORD processId) const
+	{
+		if(processId == 0)
+			return true;
+		HANDLE handle = OpenProcess(SYNCHRONIZE, FALSE, processId);
+		if(handle == nullptr)
+			return true;
+		const DWORD waitResult = WaitForSingleObject(handle, 0);
+		CloseHandle(handle);
+		return waitResult == WAIT_OBJECT_0;
+	}
+
+	void stopWorkerIfCurrent(DWORD processId)
+	{
+		const std::lock_guard lock(workerMutex);
+		if(!process)
+			return;
+		const DWORD currentProcessId = static_cast<DWORD>(process->processId());
+		if(currentProcessId != 0 && currentProcessId != processId)
+			return;
+		stopWorker();
+	}
+
+	void stopWorker()
+	{
+		if(!process)
+			return;
+		if(process->state() != QProcess::NotRunning)
+		{
+			process->terminate();
+			if(!process->waitForFinished(3000))
+			{
+				process->kill();
+				process->waitForFinished(3000);
+			}
+		}
+		process.reset();
+	}
+
+	std::filesystem::path comfyDirectory;
+	std::filesystem::path pythonExecutable;
+	std::filesystem::path workerScript;
+	std::filesystem::path temporaryDirectory;
+	std::wstring unetModel;
+	std::wstring clipModel;
+	std::wstring vaeModel;
+	int gpu = -1;
+	std::atomic<uint64_t> requestCounter = 0;
+	std::unique_ptr<QProcess> process;
+	std::mutex workerMutex;
+};
+#endif
+}
+
+std::shared_ptr<IImageRefineBackend> makeImageRefineBackend(
+	const ImageRefineBackendConfiguration & configuration,
+	std::string & error
+)
+{
+#if defined(HIGHRES_HAS_QT_COMPOSITION)
+	ImageRefineBackendConfiguration resolved = configuration;
+	const std::filesystem::path configPath = findRefineConfigFile(configuration.configPath);
+	if(!configPath.empty() && std::filesystem::is_regular_file(configPath))
+	{
+		if(!loadRefineRuntimeFromJson(configPath, resolved, error))
+			return {};
+	}
+	else if(!configuration.configPath.empty())
+	{
+		error = "Image refine config file is missing: " + pathToUtf8(configuration.configPath);
+		return {};
+	}
+
+	if(resolved.comfyDirectory.empty() || !std::filesystem::is_directory(resolved.comfyDirectory))
+	{
+		error = "FLUX.2 refine ComfyUI directory is not configured or missing (expected config/aihd/refine.json).";
+		return {};
+	}
+	if(resolved.pythonExecutable.empty())
+	{
+		const std::filesystem::path defaultVenvPython =
+			resolved.comfyDirectory / L".venv313" / L"Scripts" / L"python.exe";
+		if(std::filesystem::is_regular_file(defaultVenvPython))
+			resolved.pythonExecutable = defaultVenvPython;
+	}
+	if(resolved.pythonExecutable.empty() || !std::filesystem::is_regular_file(resolved.pythonExecutable))
+	{
+		error = "FLUX.2 refine Python executable is missing: " + pathToUtf8(resolved.pythonExecutable);
+		return {};
+	}
+	const std::filesystem::path workerScript = findRefineWorkerScript();
+	if(workerScript.empty())
+	{
+		error = "FLUX.2 refine worker script (seedvr2/vcmi_flux2_refine_worker.py) is missing.";
+		return {};
+	}
+
+	return std::make_shared<Flux2ImageRefineBackend>(
+		resolved.comfyDirectory,
+		resolved.pythonExecutable,
+		workerScript,
+		resolved.unetModel,
+		resolved.clipModel,
+		resolved.vaeModel,
+		resolved.gpu
+	);
+#else
+	(void)configuration;
+	error = "Image refine backend is unavailable in this build.";
 	return {};
 #endif
 }

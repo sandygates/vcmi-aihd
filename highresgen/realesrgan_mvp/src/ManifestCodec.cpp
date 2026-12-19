@@ -205,6 +205,25 @@ Value scaleArray(const std::vector<int> & scales)
 	return result;
 }
 
+Value encodeRefine(const HighResMvp::ManifestRefine & refine)
+{
+	Value result;
+	result.set_object();
+	auto & object = result.obj();
+	object["prompt"] = stringValue(refine.prompt);
+	if(!refine.model.empty())
+		object["model"] = stringValue(refine.model);
+	if(refine.seed)
+		object["seed"] = integerValue(*refine.seed);
+	if(refine.steps)
+		object["steps"] = integerValue(*refine.steps);
+	if(refine.cfg)
+		object["cfg"] = numberValue(*refine.cfg);
+	if(refine.resolution)
+		object["resolution"] = integerValue(*refine.resolution);
+	return result;
+}
+
 Value encodeInput(const HighResMvp::ManifestInput & input)
 {
 	Value result;
@@ -225,6 +244,30 @@ Value encodeInput(const HighResMvp::ManifestInput & input)
 	object["type"] = stringValue(inputTypeName(input.type));
 	if(input.animation)
 		object["animation"] = booleanValue(*input.animation);
+	if(input.seed)
+		object["seed"] = integerValue(*input.seed);
+	if(!input.frameSeeds.empty())
+	{
+		Value frameSeeds;
+		frameSeeds.set_object();
+		for(const auto & [frameNumber, frameSeed] : input.frameSeeds)
+			frameSeeds.obj()[std::to_string(frameNumber)] = integerValue(frameSeed);
+		object["frameSeeds"] = std::move(frameSeeds);
+	}
+	if(input.refine && !input.refine->empty())
+		object["refine"] = encodeRefine(*input.refine);
+	if(!input.frameRefines.empty())
+	{
+		Value frameRefines;
+		frameRefines.set_object();
+		for(const auto & [frameNumber, frameRefine] : input.frameRefines)
+		{
+			if(!frameRefine.empty())
+				frameRefines.obj()[std::to_string(frameNumber)] = encodeRefine(frameRefine);
+		}
+		if(!frameRefines.obj().empty())
+			object["frameRefines"] = std::move(frameRefines);
+	}
 	object["recursive"] = booleanValue(input.recursive);
 	if(!input.include.empty())
 		object["include"] = stringArray(input.include);
@@ -615,6 +658,22 @@ std::string encodeGenerationJob(const GenerationJob & job)
 		job.generation.animations.writeLayouts
 	);
 	generation.obj()["animations"] = std::move(animations);
+	if(!job.generation.imageRefine.configPath.empty()
+		|| !job.generation.imageRefine.comfyDir.empty()
+		|| !job.generation.imageRefine.pythonExecutable.empty())
+	{
+		Value imageRefine;
+		imageRefine.set_object();
+		if(!job.generation.imageRefine.configPath.empty())
+			imageRefine.obj()["configPath"] = stringValue(job.generation.imageRefine.configPath);
+		if(!job.generation.imageRefine.comfyDir.empty())
+			imageRefine.obj()["comfyDir"] = stringValue(job.generation.imageRefine.comfyDir);
+		if(!job.generation.imageRefine.pythonExecutable.empty())
+			imageRefine.obj()["pythonExecutable"] = stringValue(job.generation.imageRefine.pythonExecutable);
+		if(!job.generation.imageRefine.defaultModel.empty())
+			imageRefine.obj()["defaultModel"] = stringValue(job.generation.imageRefine.defaultModel);
+		generation.obj()["imageRefine"] = std::move(imageRefine);
+	}
 	generation.obj()["unsupportedPolicy"] = stringValue(
 		unsupportedPolicyName(job.generation.unsupportedPolicy)
 	);

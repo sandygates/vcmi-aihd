@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -31,6 +32,46 @@ namespace HighResGeneration
 {
 inline constexpr std::array<int, 3> supportedScales = {2, 3, 4};
 inline constexpr const char * generatedSchemeMetadataFileName = "hd-scheme.json";
+inline constexpr int defaultSeedVr2Seed = 0;
+
+struct ResourceRefineConfig
+{
+	QString prompt;
+	QString model;
+	std::optional<int> seed;
+	std::optional<int> steps;
+	std::optional<double> cfg;
+	std::optional<int> resolution;
+
+	bool empty() const
+	{
+		return prompt.trimmed().isEmpty();
+	}
+};
+
+struct ResourceSeedConfig
+{
+	std::optional<int> seed;
+	/// 1-based frame index -> fixed seed.
+	std::map<int, int> frameSeeds;
+
+	bool empty() const
+	{
+		return !seed.has_value() && frameSeeds.empty();
+	}
+};
+
+struct ResourcePostRefineConfig
+{
+	std::optional<ResourceRefineConfig> refine;
+	/// 1-based frame index -> per-frame refine configuration.
+	std::map<int, ResourceRefineConfig> frameRefines;
+
+	bool empty() const
+	{
+		return (!refine.has_value() || refine->empty()) && frameRefines.empty();
+	}
+};
 
 using ResourceCategoryPath = std::vector<QString>;
 
@@ -177,6 +218,8 @@ struct Options
 	std::map<ResourcePath, ResourceCategoryPath> resourceCategoryPaths;
 	std::map<ResourcePath, QString> resourceOutputModDirectories;
 	std::map<ResourcePath, bool> resourceAnimations;
+	std::map<ResourcePath, ResourceSeedConfig> resourceSeeds;
+	std::map<ResourcePath, ResourcePostRefineConfig> resourceRefines;
 	std::map<EAlgorithm, QString> algorithmBackendPaths;
 	std::map<EAlgorithm, QString> algorithmOutputModDirectories;
 	std::map<EAlgorithm, QString> algorithmOutputModIds;

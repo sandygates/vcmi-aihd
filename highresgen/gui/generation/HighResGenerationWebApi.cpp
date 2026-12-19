@@ -35,6 +35,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
+#include <limits>
 #include <thread>
 
 using namespace HighResUi;
@@ -249,6 +251,97 @@ QString sourcePathForResource(
 	if(entry)
 		*entry = found->second.back().entry;
 	return found->second.back().path;
+}
+
+bool parseNonNegativeSeedJsonValue(const QJsonValue & value, int & seedOut)
+{
+	if(!value.isDouble())
+		return false;
+	const double raw = value.toDouble(-1.0);
+	if(
+		!std::isfinite(raw)
+		|| raw < 0.0
+		|| raw > static_cast<double>(std::numeric_limits<int>::max())
+		|| std::floor(raw) != raw
+	)
+	{
+		return false;
+	}
+	seedOut = static_cast<int>(raw);
+	return true;
+}
+
+QJsonObject serializeResourceSeedConfig(
+	const HighResGeneration::ResourceSeedConfig * config
+)
+{
+	QJsonObject frameSeedsObject;
+	if(config != nullptr)
+	{
+		for(const auto & [frameNumber, frameSeed] : config->frameSeeds)
+		{
+			if(frameNumber >= 1 && frameSeed >= 0)
+				frameSeedsObject.insert(QString::number(frameNumber), frameSeed);
+		}
+	}
+	return {
+		{
+			"seed",
+			config != nullptr && config->seed.has_value()
+				? QJsonValue(*config->seed)
+				: QJsonValue(QJsonValue::Null)
+		},
+		{"frameSeeds", frameSeedsObject},
+	};
+}
+
+constexpr int defaultRefineSeedValue = 42;
+constexpr int defaultRefineStepsValue = 4;
+constexpr double defaultRefineCfgValue = 1.0;
+constexpr int defaultRefineResolutionValue = 640;
+
+QJsonObject serializeSingleRefineConfig(
+	const HighResGeneration::ResourceRefineConfig & refine
+)
+{
+	QJsonObject obj{
+		{"prompt", refine.prompt},
+		{"seed", refine.seed.value_or(defaultRefineSeedValue)},
+		{"model", refine.model.isEmpty() ? QStringLiteral("flux2-klein-4b") : refine.model},
+		{"steps", refine.steps.value_or(defaultRefineStepsValue)},
+		{"cfg", refine.cfg.value_or(defaultRefineCfgValue)},
+		{"resolution", refine.resolution.value_or(defaultRefineResolutionValue)},
+	};
+	return obj;
+}
+
+QJsonObject serializeResourceRefineConfig(
+	const HighResGeneration::ResourcePostRefineConfig * config
+)
+{
+	QJsonObject frameRefinesObject;
+	if(config != nullptr)
+	{
+		for(const auto & [frameNumber, frameRefine] : config->frameRefines)
+		{
+			if(frameNumber >= 1 && !frameRefine.empty())
+			{
+				frameRefinesObject.insert(
+					QString::number(frameNumber),
+					serializeSingleRefineConfig(frameRefine)
+				);
+			}
+		}
+	}
+	return {
+		{
+			"refine",
+			config != nullptr && config->refine.has_value() && !config->refine->empty()
+				? QJsonValue(serializeSingleRefineConfig(*config->refine))
+				: QJsonValue(QJsonValue::Null)
+		},
+		{"frameRefines", frameRefinesObject},
+	};
 }
 }
 
@@ -512,6 +605,11 @@ QJsonObject HighResModDialog::guiResourceDetail(
 		}
 	}
 
+	const auto * seedConfig = resourceModel->seedConfigForResource(*resource);
+	const QJsonObject seedState = serializeResourceSeedConfig(seedConfig);
+	const auto * refineConfig = resourceModel->refineConfigForResource(*resource);
+	const QJsonObject refineState = serializeResourceRefineConfig(refineConfig);
+
 	status = 200;
 	return {
 		{"ok", true},
@@ -526,6 +624,12 @@ QJsonObject HighResModDialog::guiResourceDetail(
 		{"size", static_cast<double>(info.byteSize)},
 		{"isDef", resource->getType() == EResType::ANIMATION},
 		{"animation", resourceModel->animationForResource(*resource)},
+		{"defaultSeed", HighResGeneration::defaultSeedVr2Seed},
+		{"seed", seedState.value("seed")},
+		{"frameSeeds", seedState.value("frameSeeds")},
+		{"defaultRefineSeed", defaultRefineSeedValue},
+		{"refine", refineState.value("refine")},
+		{"frameRefines", refineState.value("frameRefines")},
 		{"sourcePath", sourcePath},
 		{"sourceEntry", sourceEntry},
 		{"reference", resourceModel->resourceReferences.value(key)},
@@ -1654,6 +1758,298 @@ QJsonObject HighResModDialog::guiTreeRequest(
 			animationChangedResources.push_back(resource);
 		}
 		changed = true;
+	}
+	if(operation == QStringLiteral("seed"))
+	{
+		const QJsonValue seedValue = payload.value(QStringLiteral("seed"));
+		std::optional<int> parsedSeed;
+		if(!seedValue.isUndefined() && !seedValue.isNull())
+		{
+			int numericSeed = 0;
+			if(seedValue.isDouble() && seedValue.toDouble() == -1.0)
+			{
+				parsedSeed.reset();
+			}
+			else if(parseNonNegativeSeedJsonValue(seedValue, numericSeed))
+			{
+				parsedSeed = numericSeed;
+			}
+			else
+			{
+				status = 400;
+				return {
+					{"ok", false},
+					{"error", tr("Seed must be a non-negative integer or empty for default.")},
+				};
+			}
+		}
+
+		std::vector<ResourcePath> resources;
+		if(payload.contains(QStringLiteral("ids")))
+			resources = guiResourcesByIds(payload.value(QStringLiteral("ids")).toArray());
+		else if(const auto single = guiResourceById(payload.value(QStringLiteral("id")).toString()))
+			resources.push_back(*single);
+
+		if(resources.empty())
+		{
+			status = 404;
+			return {
+				{"ok", false},
+				{"error", tr("Resources were not found.")},
+			};
+		}
+
+		const bool hasFrameNumber = payload.contains(QStringLiteral("frameNumber"))
+			&& !payload.value(QStringLiteral("frameNumber")).isNull();
+		const bool hasFrameIndex = !hasFrameNumber
+			&& payload.contains(QStringLiteral("frameIndex"))
+			&& !payload.value(QStringLiteral("frameIndex")).isNull();
+		const bool perFrame = hasFrameNumber || hasFrameIndex;
+		int frameNumber = 0;
+		if(hasFrameNumber)
+		{
+			if(!parseNonNegativeSeedJsonValue(payload.value(QStringLiteral("frameNumber")), frameNumber)
+				|| frameNumber < 1)
+			{
+				status = 400;
+				return {
+					{"ok", false},
+					{"error", tr("Invalid 1-based frame number.")},
+				};
+			}
+		}
+		else if(hasFrameIndex)
+		{
+			int frameIndex = -1;
+			if(!parseNonNegativeSeedJsonValue(payload.value(QStringLiteral("frameIndex")), frameIndex))
+			{
+				status = 400;
+				return {
+					{"ok", false},
+					{"error", tr("Invalid frame index.")},
+				};
+			}
+			frameNumber = frameIndex + 1;
+		}
+
+		const bool clearFrameSeeds =
+			payload.value(QStringLiteral("clearFrameSeeds")).toBool(false);
+		const bool updateResourceSeed =
+			!perFrame && payload.contains(QStringLiteral("seed"));
+
+		QJsonObject updatedById;
+		for(const ResourcePath & resource : resources)
+		{
+			auto it = resourceModel->resourceSeedOverrides.find(resource);
+			HighResGeneration::ResourceSeedConfig config =
+				it == resourceModel->resourceSeedOverrides.end()
+					? HighResGeneration::ResourceSeedConfig{}
+					: it->second;
+			if(perFrame)
+			{
+				if(parsedSeed.has_value())
+					config.frameSeeds[frameNumber] = *parsedSeed;
+				else
+					config.frameSeeds.erase(frameNumber);
+			}
+			else
+			{
+				if(updateResourceSeed)
+					config.seed = parsedSeed;
+				if(clearFrameSeeds)
+					config.frameSeeds.clear();
+			}
+
+			if(config.empty())
+				resourceModel->resourceSeedOverrides.erase(resource);
+			else
+				resourceModel->resourceSeedOverrides.insert_or_assign(resource, std::move(config));
+
+			updatedById.insert(
+				resourceWebId(resource),
+				serializeResourceSeedConfig(
+					resourceModel->seedConfigForResource(resource)
+				)
+			);
+		}
+
+		QString saveError;
+		if(!writeResourceTree(saveError))
+		{
+			logGlobal->error(
+				"Failed to save resource tree: %s",
+				saveError.toStdString()
+			);
+			status = 500;
+			return {
+				{"ok", false},
+				{"error", tr("Failed to save resource tree: %1").arg(saveError)},
+			};
+		}
+		status = 200;
+		return {
+			{"ok", true},
+			{"defaultSeed", HighResGeneration::defaultSeedVr2Seed},
+			{"updated", updatedById},
+		};
+	}
+	if(operation == QStringLiteral("refine"))
+	{
+		std::vector<ResourcePath> resources;
+		if(payload.contains(QStringLiteral("ids")))
+			resources = guiResourcesByIds(payload.value(QStringLiteral("ids")).toArray());
+		else if(const auto single = guiResourceById(payload.value(QStringLiteral("id")).toString()))
+			resources.push_back(*single);
+
+		if(resources.empty())
+		{
+			status = 404;
+			return {
+				{"ok", false},
+				{"error", tr("Resources were not found.")},
+			};
+		}
+
+		const bool hasFrameNumber = payload.contains(QStringLiteral("frameNumber"))
+			&& !payload.value(QStringLiteral("frameNumber")).isNull();
+		const bool hasFrameIndex = !hasFrameNumber
+			&& payload.contains(QStringLiteral("frameIndex"))
+			&& !payload.value(QStringLiteral("frameIndex")).isNull();
+		const bool perFrame = hasFrameNumber || hasFrameIndex;
+		int frameNumber = 0;
+		if(hasFrameNumber)
+		{
+			if(!parseNonNegativeSeedJsonValue(payload.value(QStringLiteral("frameNumber")), frameNumber)
+				|| frameNumber < 1)
+			{
+				status = 400;
+				return {
+					{"ok", false},
+					{"error", tr("Invalid 1-based frame number.")},
+				};
+			}
+		}
+		else if(hasFrameIndex)
+		{
+			int frameIndex = -1;
+			if(!parseNonNegativeSeedJsonValue(payload.value(QStringLiteral("frameIndex")), frameIndex))
+			{
+				status = 400;
+				return {
+					{"ok", false},
+					{"error", tr("Invalid frame index.")},
+				};
+			}
+			frameNumber = frameIndex + 1;
+		}
+
+		const bool clearFrameRefines =
+			payload.value(QStringLiteral("clearFrameRefines")).toBool(false);
+		std::optional<HighResGeneration::ResourceRefineConfig> parsedRefine;
+		if(payload.contains(QStringLiteral("refine")))
+		{
+			const QJsonValue refineValue = payload.value(QStringLiteral("refine"));
+			if(!refineValue.isNull() && !refineValue.isUndefined())
+			{
+				if(!refineValue.isObject())
+				{
+					status = 400;
+					return {
+						{"ok", false},
+						{"error", tr("Refine config must be an object or null.")},
+					};
+				}
+				const QJsonObject obj = refineValue.toObject();
+				const QString prompt = obj.value(QStringLiteral("prompt")).toString().trimmed();
+				if(!prompt.isEmpty())
+				{
+					HighResGeneration::ResourceRefineConfig cfg;
+					cfg.prompt = prompt;
+					if(obj.contains(QStringLiteral("seed")) && !obj.value(QStringLiteral("seed")).isNull())
+					{
+						int parsedSeed = defaultRefineSeedValue;
+						if(!parseNonNegativeSeedJsonValue(obj.value(QStringLiteral("seed")), parsedSeed))
+						{
+							status = 400;
+							return {
+								{"ok", false},
+								{"error", tr("Refine seed must be a non-negative integer.")},
+							};
+						}
+						cfg.seed = parsedSeed;
+					}
+					if(obj.contains(QStringLiteral("model")))
+					{
+						const QString model = obj.value(QStringLiteral("model")).toString().trimmed();
+						if(!model.isEmpty())
+							cfg.model = model;
+					}
+					if(obj.contains(QStringLiteral("steps")) && obj.value(QStringLiteral("steps")).isDouble())
+						cfg.steps = std::clamp(obj.value(QStringLiteral("steps")).toInt(defaultRefineStepsValue), 1, 30);
+					if(obj.contains(QStringLiteral("cfg")) && obj.value(QStringLiteral("cfg")).isDouble())
+						cfg.cfg = std::clamp(obj.value(QStringLiteral("cfg")).toDouble(defaultRefineCfgValue), 0.0, 20.0);
+					if(obj.contains(QStringLiteral("resolution")) && obj.value(QStringLiteral("resolution")).isDouble())
+						cfg.resolution = std::clamp(obj.value(QStringLiteral("resolution")).toInt(defaultRefineResolutionValue), 256, 1536);
+					parsedRefine = std::move(cfg);
+				}
+			}
+		}
+
+		QJsonObject updatedById;
+		for(const ResourcePath & resource : resources)
+		{
+			auto it = resourceModel->resourceRefineOverrides.find(resource);
+			HighResGeneration::ResourcePostRefineConfig config =
+				it == resourceModel->resourceRefineOverrides.end()
+					? HighResGeneration::ResourcePostRefineConfig{}
+					: it->second;
+			if(perFrame)
+			{
+				if(parsedRefine.has_value())
+					config.frameRefines[frameNumber] = *parsedRefine;
+				else
+					config.frameRefines.erase(frameNumber);
+			}
+			else
+			{
+				if(payload.contains(QStringLiteral("refine")))
+					config.refine = parsedRefine;
+				if(clearFrameRefines)
+					config.frameRefines.clear();
+			}
+
+			if(config.empty())
+				resourceModel->resourceRefineOverrides.erase(resource);
+			else
+				resourceModel->resourceRefineOverrides.insert_or_assign(resource, std::move(config));
+
+			updatedById.insert(
+				resourceWebId(resource),
+				serializeResourceRefineConfig(
+					resourceModel->refineConfigForResource(resource)
+				)
+			);
+		}
+
+		QString saveError;
+		if(!writeResourceTree(saveError))
+		{
+			logGlobal->error(
+				"Failed to save resource tree: %s",
+				saveError.toStdString()
+			);
+			status = 500;
+			return {
+				{"ok", false},
+				{"error", tr("Failed to save resource tree: %1").arg(saveError)},
+			};
+		}
+		status = 200;
+		return {
+			{"ok", true},
+			{"defaultRefineSeed", defaultRefineSeedValue},
+			{"updated", updatedById},
+		};
 	}
 	if(operation == QStringLiteral("auto-detect-animations"))
 	{

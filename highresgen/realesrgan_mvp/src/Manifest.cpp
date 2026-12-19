@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <set>
 #include <sstream>
@@ -333,6 +334,72 @@ HighResMvp::CacheMode parseCacheMode(const std::string & value)
 	fail("execution.cacheMode", "unknown value '" + value + "'.");
 }
 
+HighResMvp::ManifestRefine parseRefine(
+	const Value & value,
+	const std::string & context
+)
+{
+	ensureAllowedKeys(
+		requireObject(value, context),
+		{"prompt", "model", "seed", "steps", "cfg", "resolution"},
+		context
+	);
+	HighResMvp::ManifestRefine result;
+	result.prompt = getString(value, "prompt");
+	result.model = getString(value, "model");
+	if(const Value * seed = value.get("seed"))
+	{
+		const int64_t parsedSeed = requireInteger(*seed, context + ".seed");
+		if(parsedSeed < 0 || parsedSeed > std::numeric_limits<int>::max())
+			fail(context + ".seed", "must be a non-negative 32-bit integer.");
+		result.seed = static_cast<int>(parsedSeed);
+	}
+	if(const Value * steps = value.get("steps"))
+	{
+		const int64_t parsedSteps = requireInteger(*steps, context + ".steps");
+		if(parsedSteps < 1 || parsedSteps > 200)
+			fail(context + ".steps", "must be between 1 and 200.");
+		result.steps = static_cast<int>(parsedSteps);
+	}
+	if(const Value * cfg = value.get("cfg"))
+	{
+		const double parsedCfg = getNumber(value, "cfg", 1.0);
+		if(parsedCfg <= 0.0 || parsedCfg > 30.0)
+			fail(context + ".cfg", "must be between 0 and 30.");
+		result.cfg = parsedCfg;
+	}
+	if(const Value * resolution = value.get("resolution"))
+	{
+		const int64_t parsedRes = requireInteger(*resolution, context + ".resolution");
+		if(parsedRes < 128 || parsedRes > 4096)
+			fail(context + ".resolution", "must be between 128 and 4096.");
+		result.resolution = static_cast<int>(parsedRes);
+	}
+	return result;
+}
+
+int parseOneBasedFrameKey(const std::string & key, const std::string & context)
+{
+	if(key.empty())
+		fail(context, "frame key must not be empty.");
+	for(char ch : key)
+	{
+		if(ch < '0' || ch > '9')
+			fail(context, "frame key '" + key + "' must be a 1-based positive integer.");
+	}
+	try
+	{
+		const unsigned long long parsed = std::stoull(key);
+		if(parsed < 1 || parsed > static_cast<unsigned long long>(std::numeric_limits<int>::max()))
+			fail(context, "frame key '" + key + "' must be >= 1.");
+		return static_cast<int>(parsed);
+	}
+	catch(const std::exception &)
+	{
+		fail(context, "frame key '" + key + "' is out of range.");
+	}
+}
+
 HighResMvp::ManifestInput parseInput(const Value & value, size_t index)
 {
 	const std::string context = "categories[].files[" + std::to_string(index) + "]";
@@ -347,6 +414,10 @@ HighResMvp::ManifestInput parseInput(const Value & value, size_t index)
 			"mode",
 			"type",
 			"animation",
+			"seed",
+			"frameSeeds",
+			"refine",
+			"frameRefines",
 			"recursive",
 			"include",
 			"exclude",
@@ -415,6 +486,54 @@ HighResMvp::ManifestInput parseInput(const Value & value, size_t index)
 		if(!animation->is_bool())
 			fail(context + ".animation", "must be a boolean.");
 		result.animation = animation->bval();
+	}
+	if(const Value * seed = value.get("seed"))
+	{
+		const int64_t parsedSeed = requireInteger(*seed, context + ".seed");
+		if(parsedSeed < -1 || parsedSeed > std::numeric_limits<int>::max())
+			fail(context + ".seed", "must be -1 or a non-negative 32-bit integer.");
+		if(parsedSeed >= 0)
+			result.seed = static_cast<int>(parsedSeed);
+	}
+	if(const Value * frameSeeds = value.get("frameSeeds"))
+	{
+		const std::string frameSeedsContext = context + ".frameSeeds";
+		for(const auto & [frameKey, frameSeedValue] : requireObject(*frameSeeds, frameSeedsContext).obj())
+		{
+			const int frameNumber = parseOneBasedFrameKey(frameKey, frameSeedsContext);
+			const int64_t parsedSeed = requireInteger(
+				frameSeedValue,
+				frameSeedsContext + "." + frameKey
+			);
+			if(parsedSeed < 0 || parsedSeed > std::numeric_limits<int>::max())
+			{
+				fail(
+					frameSeedsContext + "." + frameKey,
+					"must be a non-negative 32-bit integer."
+				);
+			}
+			result.frameSeeds.insert_or_assign(frameNumber, static_cast<int>(parsedSeed));
+		}
+	}
+	if(const Value * refine = value.get("refine"))
+	{
+		HighResMvp::ManifestRefine parsed = parseRefine(*refine, context + ".refine");
+		if(!parsed.empty())
+			result.refine = std::move(parsed);
+	}
+	if(const Value * frameRefines = value.get("frameRefines"))
+	{
+		const std::string frameRefinesContext = context + ".frameRefines";
+		for(const auto & [frameKey, refineValue] : requireObject(*frameRefines, frameRefinesContext).obj())
+		{
+			const int frameNumber = parseOneBasedFrameKey(frameKey, frameRefinesContext);
+			HighResMvp::ManifestRefine parsed = parseRefine(
+				refineValue,
+				frameRefinesContext + "." + frameKey
+			);
+			if(!parsed.empty())
+				result.frameRefines.insert_or_assign(frameNumber, std::move(parsed));
+		}
 	}
 	result.recursive = getBoolean(value, "recursive", false);
 	result.include = getStringArray(value, "include");
@@ -870,6 +989,7 @@ GenerationJob parseManifest(std::string_view json, const std::filesystem::path &
 			"quantization",
 			"denoise",
 			"animations",
+			"imageRefine",
 			"unsupportedPolicy",
 		},
 		"generation"
@@ -955,6 +1075,23 @@ GenerationJob parseManifest(std::string_view json, const std::filesystem::path &
 		result.generation.animations.enabled = getBoolean(*animations, "enabled", true);
 		result.generation.animations.writeLayouts =
 			getBoolean(*animations, "writeLayouts", true);
+	}
+	if(const Value * imageRefine = generation->get("imageRefine"))
+	{
+		ensureAllowedKeys(
+			requireObject(*imageRefine, "generation.imageRefine"),
+			{"configPath", "comfyDir", "pythonExecutable", "defaultModel"},
+			"generation.imageRefine"
+		);
+		result.generation.imageRefine.configPath =
+			getString(*imageRefine, "configPath");
+		result.generation.imageRefine.comfyDir =
+			getString(*imageRefine, "comfyDir");
+		result.generation.imageRefine.pythonExecutable =
+			getString(*imageRefine, "pythonExecutable");
+		const std::string defaultModel = getString(*imageRefine, "defaultModel");
+		if(!defaultModel.empty())
+			result.generation.imageRefine.defaultModel = defaultModel;
 	}
 	{
 		const std::string policy = getString(*generation, "unsupportedPolicy");

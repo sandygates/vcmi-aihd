@@ -391,6 +391,159 @@ void bleedTransparentColorsForOpaqueInference(DecodedImage & image)
 		image.pixels[offset] = 255;
 }
 
+TransparentInferenceBounds prepareTransparentImageForOpaqueInference(
+	const DecodedImage & source,
+	uint32_t padding,
+	DecodedImage & prepared,
+	unsigned char & fillLuma
+)
+{
+	TransparentInferenceBounds bounds;
+	prepared = {};
+	fillLuma = 0;
+	if(source.width == 0 || source.height == 0
+		|| source.pixels.size()
+			< static_cast<size_t>(source.width) * source.height * 4)
+	{
+		return bounds;
+	}
+
+	uint32_t minX = source.width;
+	uint32_t minY = source.height;
+	uint32_t maxX = 0;
+	uint32_t maxY = 0;
+	for(uint32_t y = 0; y < source.height; ++y)
+	{
+		const size_t rowOffset = static_cast<size_t>(y) * source.width;
+		for(uint32_t x = 0; x < source.width; ++x)
+		{
+			const unsigned char alpha = source.pixels[(rowOffset + x) * 4 + 3];
+			if(alpha == 0)
+			{
+				bounds.hasTransparent = true;
+			}
+			else
+			{
+				bounds.hasVisible = true;
+				minX = std::min(minX, x);
+				minY = std::min(minY, y);
+				maxX = std::max(maxX, x);
+				maxY = std::max(maxY, y);
+			}
+		}
+	}
+
+	if(!bounds.hasVisible)
+		return bounds;
+
+	if(!bounds.hasTransparent)
+	{
+		bounds.x = 0;
+		bounds.y = 0;
+		bounds.width = source.width;
+		bounds.height = source.height;
+		prepared = source;
+		return bounds;
+	}
+
+	const uint32_t cropX = minX > padding ? minX - padding : 0;
+	const uint32_t cropY = minY > padding ? minY - padding : 0;
+	const uint32_t cropRight = std::min(
+		source.width,
+		maxX + 1 + std::min(padding, source.width - (maxX + 1))
+	);
+	const uint32_t cropBottom = std::min(
+		source.height,
+		maxY + 1 + std::min(padding, source.height - (maxY + 1))
+	);
+	bounds.x = cropX;
+	bounds.y = cropY;
+	bounds.width = cropRight - cropX;
+	bounds.height = cropBottom - cropY;
+
+	const auto alphaAt = [&source](uint32_t x, uint32_t y) -> unsigned char
+	{
+		return source.pixels[
+			(static_cast<size_t>(y) * source.width + x) * 4 + 3
+		];
+	};
+	double boundaryLumaSum = 0.0;
+	size_t boundaryCount = 0;
+	double visibleLumaSum = 0.0;
+	size_t visibleCount = 0;
+	for(uint32_t y = minY; y <= maxY; ++y)
+	{
+		const size_t rowOffset = static_cast<size_t>(y) * source.width;
+		for(uint32_t x = minX; x <= maxX; ++x)
+		{
+			const size_t offset = (rowOffset + x) * 4;
+			const unsigned char alpha = source.pixels[offset + 3];
+			if(alpha == 0)
+				continue;
+			const double luma = 0.299 * source.pixels[offset + 0]
+				+ 0.587 * source.pixels[offset + 1]
+				+ 0.114 * source.pixels[offset + 2];
+			visibleLumaSum += luma;
+			++visibleCount;
+			if(alpha != 255)
+				continue;
+			const bool touchesTransparent =
+				(x > 0 && alphaAt(x - 1, y) == 0)
+				|| (x + 1 < source.width && alphaAt(x + 1, y) == 0)
+				|| (y > 0 && alphaAt(x, y - 1) == 0)
+				|| (y + 1 < source.height && alphaAt(x, y + 1) == 0);
+			if(touchesTransparent)
+			{
+				boundaryLumaSum += luma;
+				++boundaryCount;
+			}
+		}
+	}
+
+	const double meanLuma = boundaryCount > 0
+		? boundaryLumaSum / static_cast<double>(boundaryCount)
+		: (visibleCount > 0
+			? visibleLumaSum / static_cast<double>(visibleCount)
+			: 96.0);
+	fillLuma = static_cast<unsigned char>(
+		std::clamp(std::lround(meanLuma), 48L, 192L)
+	);
+
+	prepared.width = bounds.width;
+	prepared.height = bounds.height;
+	prepared.quantizationBits = source.quantizationBits;
+	prepared.pixels.resize(
+		static_cast<size_t>(bounds.width) * bounds.height * 4
+	);
+	for(uint32_t y = 0; y < bounds.height; ++y)
+	{
+		const size_t sourceRow =
+			static_cast<size_t>(cropY + y) * source.width + cropX;
+		const size_t targetRow = static_cast<size_t>(y) * bounds.width;
+		for(uint32_t x = 0; x < bounds.width; ++x)
+		{
+			const unsigned char * src =
+				source.pixels.data() + (sourceRow + x) * 4;
+			unsigned char * dst =
+				prepared.pixels.data() + (targetRow + x) * 4;
+			if(src[3] == 0)
+			{
+				dst[0] = fillLuma;
+				dst[1] = fillLuma;
+				dst[2] = fillLuma;
+			}
+			else
+			{
+				dst[0] = src[0];
+				dst[1] = src[1];
+				dst[2] = src[2];
+			}
+			dst[3] = 255;
+		}
+	}
+	return bounds;
+}
+
 bool imageInfo(
 	const std::filesystem::path & path,
 	uint32_t & width,

@@ -176,6 +176,52 @@ HighResResourceModel::selectedResourceAnimations() const
 	return result;
 }
 
+const HighResGeneration::ResourceSeedConfig *
+HighResResourceModel::seedConfigForResource(
+	const ResourcePath & resource
+) const
+{
+	const auto found = resourceSeedOverrides.find(resource);
+	if(found == resourceSeedOverrides.end() || found->second.empty())
+		return nullptr;
+	return &found->second;
+}
+
+std::map<ResourcePath, HighResGeneration::ResourceSeedConfig>
+HighResResourceModel::selectedResourceSeeds() const
+{
+	std::map<ResourcePath, HighResGeneration::ResourceSeedConfig> result;
+	for(const ResourcePath & resource : selectedResources())
+	{
+		if(const auto * config = seedConfigForResource(resource))
+			result.emplace(resource, *config);
+	}
+	return result;
+}
+
+const HighResGeneration::ResourcePostRefineConfig *
+HighResResourceModel::refineConfigForResource(
+	const ResourcePath & resource
+) const
+{
+	const auto found = resourceRefineOverrides.find(resource);
+	if(found == resourceRefineOverrides.end() || found->second.empty())
+		return nullptr;
+	return &found->second;
+}
+
+std::map<ResourcePath, HighResGeneration::ResourcePostRefineConfig>
+HighResResourceModel::selectedResourceRefines() const
+{
+	std::map<ResourcePath, HighResGeneration::ResourcePostRefineConfig> result;
+	for(const ResourcePath & resource : selectedResources())
+	{
+		if(const auto * config = refineConfigForResource(resource))
+			result.emplace(resource, *config);
+	}
+	return result;
+}
+
 void HighResResourceModel::clearGeneratedState()
 {
 	generatedScaleMasks.clear();

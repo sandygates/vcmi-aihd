@@ -12,6 +12,8 @@
 #include "DefCodec.h"
 #include "ImageCodec.h"
 #include "ImageMemoryCache.h"
+#include "ImageRefineBackend.h"
+#include "json.hpp"
 #include "LodArchive.h"
 #include "Manifest.h"
 #include "ManifestCodec.h"
@@ -580,12 +582,117 @@ std::wstring animationFrameName(size_t group, size_t frame)
 	return buffer;
 }
 
+std::filesystem::path refineMarkerPath(const std::filesystem::path & output)
+{
+	return std::filesystem::path(output.wstring() + L".refine");
+}
+
+bool hasRefineMarker(const std::filesystem::path & output)
+{
+	std::error_code ec;
+	return std::filesystem::is_regular_file(refineMarkerPath(output), ec) && !ec;
+}
+
+bool writeRefineMarker(
+	const std::filesystem::path & output,
+	const HighResMvp::ManifestRefine & refine,
+	std::string & error
+)
+{
+	const std::filesystem::path marker = refineMarkerPath(output);
+	std::error_code ec;
+	if(!marker.parent_path().empty())
+		std::filesystem::create_directories(marker.parent_path(), ec);
+	if(ec)
+	{
+		error = "Failed to create directory for refine marker "
+			+ HighResMvp::pathToUtf8(marker) + ": " + ec.message();
+		return false;
+	}
+
+	discord::json::Value payload;
+	payload.set_object();
+	payload.obj()["prompt"].set_string(refine.prompt);
+	payload.obj()["model"].set_string(
+		refine.model.empty() ? std::string("flux2-klein-4b") : refine.model
+	);
+	payload.obj()["seed"].set_number(
+		static_cast<double>(refine.seed.value_or(42))
+	);
+	payload.obj()["steps"].set_number(
+		static_cast<double>(refine.steps.value_or(4))
+	);
+	payload.obj()["cfg"].set_number(refine.cfg.value_or(1.0));
+	payload.obj()["resolution"].set_number(
+		static_cast<double>(refine.resolution.value_or(640))
+	);
+	const std::filesystem::path tempPath(marker.wstring() + L".tmp");
+	{
+		std::ofstream out(tempPath, std::ios::binary | std::ios::trunc);
+		if(!out)
+		{
+			error = "Failed to open refine marker for writing: "
+				+ HighResMvp::pathToUtf8(marker);
+			return false;
+		}
+		const std::string encoded = discord::json::stringify(payload);
+		out.write(encoded.data(), static_cast<std::streamsize>(encoded.size()));
+		out.flush();
+		if(!out)
+		{
+			error = "Failed to write refine marker: "
+				+ HighResMvp::pathToUtf8(marker);
+			return false;
+		}
+	}
+	std::filesystem::rename(tempPath, marker, ec);
+	if(ec)
+	{
+		std::filesystem::remove(marker, ec);
+		ec.clear();
+		std::filesystem::rename(tempPath, marker, ec);
+		if(ec)
+		{
+			error = "Failed to commit refine marker "
+				+ HighResMvp::pathToUtf8(marker) + ": " + ec.message();
+			std::error_code cleanupError;
+			std::filesystem::remove(tempPath, cleanupError);
+			return false;
+		}
+	}
+	return true;
+}
+
+void removeRefineMarker(const std::filesystem::path & output)
+{
+	std::error_code ec;
+	std::filesystem::remove(refineMarkerPath(output), ec);
+}
+
+bool outputFileMatchesDimensions(
+	const std::filesystem::path & output,
+	uint32_t width,
+	uint32_t height
+)
+{
+	if(!std::filesystem::is_regular_file(output))
+		return false;
+
+	HighResMvp::DecodedImage existing;
+	std::string error;
+	return HighResMvp::decodeImage(output, existing, error)
+		&& existing.width == width
+		&& existing.height == height;
+}
+
 bool outputComplete(
 	const std::filesystem::path & output,
 	int scale,
 	const std::filesystem::path & input
 )
 {
+	if(hasRefineMarker(output))
+		return false;
 	if(!std::filesystem::is_regular_file(output))
 		return false;
 	HighResMvp::DecodedImage source;
@@ -607,14 +714,13 @@ bool outputComplete(
 	uint32_t sourceHeight
 )
 {
-	if(!std::filesystem::is_regular_file(output))
+	if(hasRefineMarker(output))
 		return false;
-	HighResMvp::DecodedImage existing;
-	std::string error;
-	if(!HighResMvp::decodeImage(output, existing, error))
-		return false;
-	return existing.width == sourceWidth * static_cast<uint32_t>(scale)
-		&& existing.height == sourceHeight * static_cast<uint32_t>(scale);
+	return outputFileMatchesDimensions(
+		output,
+		sourceWidth * static_cast<uint32_t>(scale),
+		sourceHeight * static_cast<uint32_t>(scale)
+	);
 }
 
 bool outputCompleteAtSize(
@@ -623,14 +729,9 @@ bool outputCompleteAtSize(
 	uint32_t height
 )
 {
-	if(!std::filesystem::is_regular_file(output))
+	if(hasRefineMarker(output))
 		return false;
-
-	HighResMvp::DecodedImage existing;
-	std::string error;
-	return HighResMvp::decodeImage(output, existing, error)
-		&& existing.width == width
-		&& existing.height == height;
+	return outputFileMatchesDimensions(output, width, height);
 }
 
 const std::vector<unsigned char> * archiveEntryAt(
@@ -648,7 +749,18 @@ const std::vector<unsigned char> * archiveEntryAt(
 	return &entry->second;
 }
 
-bool outputCompleteAtSize(
+bool hasRefineMarker(
+	const std::filesystem::path & output,
+	const std::filesystem::path & stageDirectory,
+	const HighResMvp::ZipArchiveEntries & archive
+)
+{
+	if(hasRefineMarker(output))
+		return true;
+	return archiveEntryAt(archive, stageDirectory, refineMarkerPath(output)) != nullptr;
+}
+
+bool outputFileOrArchiveMatchesDimensions(
 	const std::filesystem::path & output,
 	const std::filesystem::path & stageDirectory,
 	const HighResMvp::ZipArchiveEntries & archive,
@@ -656,7 +768,7 @@ bool outputCompleteAtSize(
 	uint32_t height
 )
 {
-	if(outputCompleteAtSize(output, width, height))
+	if(outputFileMatchesDimensions(output, width, height))
 		return true;
 
 	const auto archived = archiveEntryAt(archive, stageDirectory, output);
@@ -665,13 +777,28 @@ bool outputCompleteAtSize(
 
 	HighResMvp::DecodedImage existing;
 	std::string error;
-	return HighResMvp::decodeImageFromMemory(
-			*archived,
-			existing,
-			error
-		)
+	return HighResMvp::decodeImageFromMemory(*archived, existing, error)
 		&& existing.width == width
 		&& existing.height == height;
+}
+
+bool outputCompleteAtSize(
+	const std::filesystem::path & output,
+	const std::filesystem::path & stageDirectory,
+	const HighResMvp::ZipArchiveEntries & archive,
+	uint32_t width,
+	uint32_t height
+)
+{
+	if(hasRefineMarker(output, stageDirectory, archive))
+		return false;
+	return outputFileOrArchiveMatchesDimensions(
+		output,
+		stageDirectory,
+		archive,
+		width,
+		height
+	);
 }
 
 bool outputComplete(
@@ -2520,7 +2647,8 @@ GenerationRunSummary runGenerationJob(
 		const PipelinePlan & plan,
 		bool terrainTile,
 		std::shared_ptr<const HighResMvp::TerrainTileFamily> terrainFamily,
-		uint32_t terrainFrameIndex
+		uint32_t terrainFrameIndex,
+		std::optional<int> seedVr2Seed = std::nullopt
 	)
 	{
 		const auto assetStarted = std::chrono::steady_clock::now();
@@ -2535,6 +2663,7 @@ GenerationRunSummary runGenerationJob(
 			currentConfig->inputImage = std::move(sourceImage);
 			currentConfig->outputPath = output;
 			currentConfig->scale = scale;
+			currentConfig->seedVr2Seed = seedVr2Seed;
 			currentConfig->quantizationBits = bits;
 			currentConfig->terrainTile = terrainTile;
 			currentConfig->featherFrameEdges =
@@ -3218,7 +3347,12 @@ GenerationRunSummary runGenerationJob(
 			}
 			const std::string hash = hashImage(source);
 			const std::string cacheKey = currentConfig->seedVr2Backend != nullptr
-				? "seedvr2:" + wideToUtf8(currentConfig->model) + ":4:" + hash
+				? seedVr2CacheKey(
+					currentConfig->model,
+					4,
+					currentConfig->seedVr2Backend->defaultSeed(),
+					hash
+				)
 				: "realesrgan:" + wideToUtf8(currentConfig->model) + ":" + hash;
 			if(currentConfig->cache)
 			{
@@ -3701,6 +3835,328 @@ GenerationRunSummary runGenerationJob(
 		const CategoryOutputContext * outputContext = nullptr;
 	};
 
+	struct PendingRefineTask
+	{
+		std::string categoryId;
+		std::filesystem::path outputPath;
+		std::filesystem::path packPath;
+		std::string archiveEntryKey;
+		ManifestRefine refine;
+		std::string assetId;
+		std::string resourcePath;
+	};
+
+	const auto makeArchiveEntryKey = [](
+		const std::filesystem::path & output,
+		const std::filesystem::path & stageDirectory
+	) -> std::string
+	{
+		if(stageDirectory.empty())
+			return {};
+		std::error_code ec;
+		const std::filesystem::path relative =
+			std::filesystem::relative(output, stageDirectory, ec).lexically_normal();
+		if(ec || relative.empty() || relative.native().starts_with(L".."))
+			return {};
+		return pathToUtf8(relative);
+	};
+
+	std::vector<PendingRefineTask> pendingRefineTasks;
+
+	const auto packCategory = [&](const ManifestCategory & category)
+	{
+		const auto outputContext = categoryOutputs.find(category.id);
+		if(outputContext == categoryOutputs.end())
+			return;
+		const std::filesystem::path & stageDirectory =
+			outputContext->second.stageDirectory;
+		const std::filesystem::path & packPath =
+			outputContext->second.packPath;
+
+		const auto expectedOutputs =
+			categoryExpectedOutputs.find(category.id);
+		const bool stagedChanges = expectedOutputs
+				!= categoryExpectedOutputs.end()
+			&& stageOutputsDifferFromArchive(
+				stageDirectory,
+				outputContext->second.archiveEntries,
+				expectedOutputs->second
+			);
+		bool packSafeToCleanStage = false;
+		if(failedCategories.contains(category.id))
+		{
+			events.report(GenerationEvent{
+				GenerationEventKind::WARNING,
+				"Pack",
+				category.id,
+				"Pack was not updated because one or more resources failed.",
+			});
+		}
+		else if(!categoryDirty[category.id]
+			&& !stagedChanges
+			&& std::filesystem::is_regular_file(packPath))
+		{
+			if(isSubmodArchivePath(category.pack->path))
+				writeSubmodModJson(
+					outputDirectory,
+					packPath,
+					category,
+					manifest.output.mod
+				);
+			events.report(GenerationEvent{
+				GenerationEventKind::LOG,
+				"Pack",
+				category.id,
+				"Pack is unchanged.",
+			});
+			packSafeToCleanStage = true;
+		}
+		else
+		{
+			const auto packStarted = std::chrono::steady_clock::now();
+			std::map<std::string, std::vector<unsigned char>> merged;
+			for(const auto & [path, bytes] :
+				outputContext->second.archiveEntries)
+			{
+				merged.emplace(path, bytes);
+			}
+			std::vector<std::string> missing;
+			int64_t sourceBytes = 0;
+			std::set<std::string> stagedKeys;
+			// Merge pre-existing staged files so resuming a partially generated category preserves prior outputs.
+			for(const std::filesystem::path & stagedPath :
+				collectStagedFiles(stageDirectory))
+			{
+				if(cancellation.isCancelled())
+					break;
+				std::error_code relativeError;
+				const std::filesystem::path relative =
+					std::filesystem::relative(
+						stagedPath,
+						stageDirectory,
+						relativeError
+					).lexically_normal();
+				if(relativeError
+					|| relative.empty()
+					|| relative.native().starts_with(L".."))
+				{
+					continue;
+				}
+				std::ifstream input(stagedPath, std::ios::binary);
+				std::vector<unsigned char> bytes{
+					std::istreambuf_iterator<char>(input),
+					std::istreambuf_iterator<char>(),
+				};
+				if(!input.eof() && !input.good())
+				{
+					missing.push_back(pathToUtf8(stagedPath));
+					continue;
+				}
+				const std::string outputKey = pathToUtf8(relative);
+				const std::string normalizedKey = lowerAscii(outputKey);
+				sourceBytes += static_cast<int64_t>(bytes.size());
+				stagedKeys.insert(normalizedKey);
+				for(auto it = merged.begin(); it != merged.end();)
+				{
+					if(lowerAscii(it->first) == normalizedKey)
+						it = merged.erase(it);
+					else
+						++it;
+				}
+				merged[outputKey] = std::move(bytes);
+			}
+			for(const std::string & expected :
+				categoryExpectedOutputs[category.id])
+			{
+				if(cancellation.isCancelled())
+					break;
+				const std::filesystem::path expectedPath =
+					HighResMvp::pathFromUtf8(expected);
+				std::error_code relativeError;
+				const std::filesystem::path relative =
+					std::filesystem::relative(
+						expectedPath,
+						stageDirectory,
+						relativeError
+					).lexically_normal();
+				if(relativeError
+					|| relative.empty()
+					|| relative.native().starts_with(L".."))
+				{
+					missing.push_back(expected);
+					continue;
+				}
+
+				const std::string outputKey = pathToUtf8(relative);
+				const std::string normalizedKey = lowerAscii(outputKey);
+				if(stagedKeys.contains(normalizedKey))
+					continue;
+
+				std::vector<unsigned char> bytes;
+				if(std::filesystem::is_regular_file(expectedPath))
+				{
+					std::ifstream input(expectedPath, std::ios::binary);
+					bytes.assign(
+						std::istreambuf_iterator<char>(input),
+						std::istreambuf_iterator<char>()
+					);
+					if(!input.eof() && !input.good())
+					{
+						missing.push_back(expected);
+						continue;
+					}
+				}
+				else
+				{
+					const auto archived = findArchiveEntry(
+						outputContext->second.archiveEntries,
+						stageDirectory,
+						expectedPath
+					);
+					if(archived == outputContext->second.archiveEntries.end())
+					{
+						missing.push_back(expected);
+						continue;
+					}
+					bytes = archived->second;
+				}
+				sourceBytes += static_cast<int64_t>(bytes.size());
+				for(auto it = merged.begin(); it != merged.end();)
+				{
+					if(lowerAscii(it->first) == normalizedKey)
+						it = merged.erase(it);
+					else
+						++it;
+				}
+				merged[outputKey] = std::move(bytes);
+			}
+			events.report(GenerationEvent{
+				GenerationEventKind::LOG,
+				"Pack",
+				category.id,
+				"Packing "
+					+ std::to_string(merged.size())
+					+ " entries.",
+			});
+			if(cancellation.isCancelled())
+			{
+				outputContext->second.archiveEntries.clear();
+				return;
+			}
+			if(!missing.empty())
+			{
+				++failed;
+				std::string missingMessage =
+					"Pack was not updated because expected output files are missing:";
+				for(size_t index = 0; index < std::min<size_t>(missing.size(), 5); ++index)
+				{
+					missingMessage += " ";
+					missingMessage += missing[index];
+				}
+				if(missing.size() > 5)
+					missingMessage += " ...";
+				events.report(GenerationEvent{
+					GenerationEventKind::ERROR_MESSAGE,
+					"Pack",
+					category.id,
+					std::move(missingMessage),
+				});
+			}
+			else if(merged.empty())
+			{
+				events.report(GenerationEvent{
+					GenerationEventKind::WARNING,
+					"Pack",
+					category.id,
+					"Pack was not updated because it has no generated entries.",
+				});
+			}
+			else
+			{
+				std::vector<ZipEntry> entries;
+				entries.reserve(merged.size());
+				for(auto & [path, bytes] : merged)
+				{
+					entries.push_back(ZipEntry{
+						path,
+						std::move(bytes),
+					});
+				}
+				std::string zipError;
+				if(!writeDeterministicZip(
+					packPath,
+					std::move(entries),
+					zipError,
+					[&cancellation]()
+					{
+						return cancellation.isCancelled();
+					}
+				))
+				{
+					if(cancellation.isCancelled())
+					{
+						outputContext->second.archiveEntries.clear();
+						return;
+					}
+					++failed;
+					events.report(GenerationEvent{
+						GenerationEventKind::ERROR_MESSAGE,
+						"Pack",
+						category.id,
+						"Failed to write pack "
+							+ category.pack->path
+							+ ": "
+							+ zipError,
+					});
+				}
+				else
+				{
+					packSafeToCleanStage = true;
+					if(isSubmodArchivePath(category.pack->path))
+						writeSubmodModJson(
+							outputDirectory,
+							packPath,
+							category,
+							manifest.output.mod
+						);
+
+					const int64_t packDurationUs =
+						std::chrono::duration_cast<std::chrono::microseconds>(
+							std::chrono::steady_clock::now() - packStarted
+						).count();
+					GenerationEvent event{
+						GenerationEventKind::PACK_GENERATED,
+						"Pack",
+						category.id,
+						{},
+						1,
+						1,
+						0,
+						std::nullopt,
+						pathToUtf8(packPath),
+						packDurationUs / 1000,
+						sourceBytes,
+						fileBytes(packPath),
+					};
+					event.category = category.id;
+					event.resourcePath = category.pack->path;
+					event.sourceArchive =
+						pathToUtf8(stageDirectory);
+					event.resourceType = "zip";
+					event.commitUs = packDurationUs;
+					events.report(event);
+				}
+			}
+		}
+		if(!cancellation.isCancelled())
+		{
+			if(packSafeToCleanStage)
+				std::filesystem::remove_all(stageDirectory, removeError);
+			reportCompletedUnit(category.id, 0, "Pack");
+		}
+		outputContext->second.archiveEntries.clear();
+	};
+
 	for(const DiscoveredCategory & discoveredCategory : discoveredCategories)
 	{
 		if(cancellation.isCancelled())
@@ -3800,6 +4256,63 @@ GenerationRunSummary runGenerationJob(
 					registerOutput(category.id, output);
 					if(handledMappedOutputs.contains(normalizedOutputPath(output)))
 						continue;
+					const std::optional<ManifestRefine> assetRefine =
+						(asset.definition != nullptr
+							&& asset.definition->refine.has_value()
+							&& !asset.definition->refine->prompt.empty())
+							? asset.definition->refine
+							: std::nullopt;
+					if(assetRefine.has_value()
+						&& !overrides.force
+						&& !manifest.output.overwrite
+						&& manifest.output.resume
+						&& hasRefineMarker(
+							output,
+							stageDirectory,
+							outputContext->second.archiveEntries
+						)
+						&& outputFileOrArchiveMatchesDimensions(
+							output,
+							stageDirectory,
+							outputContext->second.archiveEntries,
+							sourceInfo.width * static_cast<uint32_t>(scale),
+							sourceInfo.height * static_cast<uint32_t>(scale)
+						))
+					{
+						pendingRefineTasks.push_back(PendingRefineTask{
+							category.id,
+							output,
+							category.pack ? outputContext->second.packPath : std::filesystem::path{},
+							category.pack ? makeArchiveEntryKey(output, stageDirectory) : std::string{},
+							*assetRefine,
+							asset.runtimeId + " x" + std::to_string(scale),
+							pathToUtf8(relativeOutput),
+						});
+						++skipped;
+						GenerationEvent event{
+							GenerationEventKind::SKIPPED,
+							"Resume",
+							asset.runtimeId,
+							"pendingRefine",
+							0,
+							0,
+							scale,
+							std::nullopt,
+							pathToUtf8(output),
+							0,
+							assetBytes(asset),
+							fileBytes(output),
+						};
+						event.sourcePath = pathToUtf8(asset.source);
+						event.resourcePath = pathToUtf8(relativeOutput);
+						event.category = asset.category->id;
+						event.sourceArchive = asset.definition->source.originPath;
+						event.sourceEntry = asset.definition->source.originEntry;
+						event.resourceType = "image";
+						events.report(event);
+						reportCompletedUnit(asset.runtimeId, scale);
+						continue;
+					}
 					if(!overrides.force
 						&& !manifest.output.overwrite
 						&& manifest.output.resume
@@ -3854,6 +4367,9 @@ GenerationRunSummary runGenerationJob(
 						assetId,
 						[
 							&runAsset,
+							&events,
+							&failed,
+							&counterMutex,
 							sourceImage,
 							output,
 							scale,
@@ -3870,10 +4386,31 @@ GenerationRunSummary runGenerationJob(
 							originPath,
 							originEntry,
 							plan = categoryPlan,
-							terrainTile
+							terrainTile,
+							seedVr2Seed = asset.definition->seed,
+							assetRefine
 						]()
 						{
-							return runAsset(
+							if(assetRefine.has_value())
+							{
+								std::string markerError;
+								if(!writeRefineMarker(output, *assetRefine, markerError))
+								{
+									events.report(GenerationEvent{
+										GenerationEventKind::ERROR_MESSAGE,
+										"Refine",
+										assetId,
+										markerError,
+										0,
+										0,
+										scale,
+									});
+									std::lock_guard lock(counterMutex);
+									++failed;
+									return false;
+								}
+							}
+							const bool generatedOk = runAsset(
 								{},
 								sourceImage,
 								output,
@@ -3888,22 +4425,55 @@ GenerationRunSummary runGenerationJob(
 								plan,
 								terrainTile,
 								nullptr,
-								0
+								0,
+								seedVr2Seed
 							);
+							if(!generatedOk
+								&& assetRefine.has_value()
+								&& !std::filesystem::is_regular_file(output))
+							{
+								removeRefineMarker(output);
+							}
+							return generatedOk;
 						},
 						[
 							&reportCompletedUnit,
 							&categoryDirty,
 							&cancellation,
 							&manifest,
+							&pendingRefineTasks,
 							assetId = asset.runtimeId,
+							fullAssetId = assetId,
+							resourcePath,
+							output,
+							packPath = category.pack
+								? outputContext->second.packPath
+								: std::filesystem::path{},
+							archiveEntryKey = category.pack
+								? makeArchiveEntryKey(output, stageDirectory)
+								: std::string{},
 							categoryId,
-							scale
+							scale,
+							assetRefine
 						](bool generatedOutput)
 						{
 							reportCompletedUnit(assetId, scale);
 							if(generatedOutput)
+							{
 								categoryDirty[categoryId] = true;
+								if(assetRefine.has_value())
+								{
+									pendingRefineTasks.push_back(PendingRefineTask{
+										categoryId,
+										output,
+										packPath,
+										archiveEntryKey,
+										*assetRefine,
+										fullAssetId,
+										resourcePath,
+									});
+								}
+							}
 							else if(!manifest.execution.continueOnError)
 								cancellation.cancel();
 						}
@@ -3990,8 +4560,41 @@ GenerationRunSummary runGenerationJob(
 						std::make_shared<std::atomic_bool>(false);
 					auto animationChanged =
 						std::make_shared<std::atomic_bool>(false);
+					const auto resolveFrameSeed = [&](
+						size_t flatIdx
+					) -> std::optional<int>
+					{
+						if(asset.definition != nullptr)
+						{
+							const int frameNumber = static_cast<int>(flatIdx) + 1;
+							const auto & frameSeeds = asset.definition->frameSeeds;
+							const auto it = frameSeeds.find(frameNumber);
+							if(it != frameSeeds.end() && it->second >= 0)
+								return it->second;
+							if(asset.definition->seed.has_value())
+								return asset.definition->seed;
+						}
+						return std::nullopt;
+					};
+					const auto resolveFrameRefine = [&](
+						size_t flatIdx
+					) -> std::optional<ManifestRefine>
+					{
+						if(asset.definition != nullptr)
+						{
+							const int frameNumber = static_cast<int>(flatIdx) + 1;
+							const auto & frameRefines = asset.definition->frameRefines;
+							const auto it = frameRefines.find(frameNumber);
+							if(it != frameRefines.end() && !it->second.prompt.empty())
+								return it->second;
+						}
+						return std::nullopt;
+					};
+					size_t groupFlatOffset = 0;
 					for(const auto & [groupIndex, frames] : animation.groups)
 					{
+						const size_t currentGroupOffset = groupFlatOffset;
+						groupFlatOffset += frames.size();
 						if(cancellation.isCancelled())
 							break;
 						struct PlannedAnimationFrame
@@ -4001,7 +4604,9 @@ GenerationRunSummary runGenerationJob(
 							std::filesystem::path output;
 							std::string progressId;
 							bool generate = false;
+							bool resumePendingRefine = false;
 							bool handledByMapping = false;
+							std::optional<ManifestRefine> refine;
 						};
 						std::vector<PlannedAnimationFrame> planned;
 						planned.reserve(frames.size());
@@ -4041,7 +4646,9 @@ GenerationRunSummary runGenerationJob(
 									frameOutput,
 									{},
 									false,
+									false,
 									true,
+									std::nullopt,
 								});
 								continue;
 							}
@@ -4077,24 +4684,45 @@ GenerationRunSummary runGenerationJob(
 								+ " frame " + std::to_string(frameIndex)
 								+ " x" + std::to_string(scale);
 
-							const bool generate = overrides.force
-								|| manifest.output.overwrite
-								|| !manifest.output.resume
-								|| !outputComplete(
+							const std::optional<ManifestRefine> frameRefine =
+								resolveFrameRefine(currentGroupOffset + frameIndex);
+							const bool resumePendingRefine = frameRefine.has_value()
+								&& !overrides.force
+								&& !manifest.output.overwrite
+								&& manifest.output.resume
+								&& hasRefineMarker(
+									frameOutput,
+									stageDirectory,
+									outputContext->second.archiveEntries
+								)
+								&& outputFileOrArchiveMatchesDimensions(
 									frameOutput,
 									stageDirectory,
 									outputContext->second.archiveEntries,
-									scale,
-									frameImage->width,
-									frameImage->height
+									frameImage->width * static_cast<uint32_t>(scale),
+									frameImage->height * static_cast<uint32_t>(scale)
 								);
+							const bool generate = !resumePendingRefine
+								&& (overrides.force
+									|| manifest.output.overwrite
+									|| !manifest.output.resume
+									|| !outputComplete(
+										frameOutput,
+										stageDirectory,
+										outputContext->second.archiveEntries,
+										scale,
+										frameImage->width,
+										frameImage->height
+									));
 							planned.push_back(PlannedAnimationFrame{
 								frameIndex,
 								frameImage,
 								frameOutput,
 								frameProgressId,
 								generate,
+								resumePendingRefine,
 								false,
+								frameRefine,
 							});
 						}
 
@@ -4112,6 +4740,47 @@ GenerationRunSummary runGenerationJob(
 								plannedFrame.image;
 							const std::string & frameProgressId =
 								plannedFrame.progressId;
+							if(plannedFrame.resumePendingRefine)
+							{
+								const std::string resourcePath =
+									asset.definition->output.empty()
+										? pathToUtf8(asset.resourcePath)
+										: asset.definition->output;
+								pendingRefineTasks.push_back(PendingRefineTask{
+									asset.category->id,
+									frameOutput,
+									category.pack ? outputContext->second.packPath : std::filesystem::path{},
+									category.pack ? makeArchiveEntryKey(frameOutput, stageDirectory) : std::string{},
+									*plannedFrame.refine,
+									frameProgressId,
+									resourcePath,
+								});
+								++skipped;
+								GenerationEvent event{
+									GenerationEventKind::SKIPPED,
+									"Resume",
+									asset.runtimeId,
+									"pendingRefine",
+									0,
+									0,
+									scale,
+									std::nullopt,
+									pathToUtf8(frameOutput),
+									0,
+									static_cast<int64_t>(frameImage->pixels.size()),
+									fileBytes(frameOutput),
+								};
+								event.sourcePath = pathToUtf8(asset.source);
+								event.resourcePath = resourcePath;
+								event.category = asset.category->id;
+								event.sourceArchive = asset.definition->source.originPath;
+								event.sourceEntry = asset.definition->source.originEntry;
+								event.resourceType = "animation_frame";
+								events.report(event);
+								reportCompletedUnit(frameProgressId, scale);
+								frameFiles[groupIndex].push_back(frameOutput);
+								continue;
+							}
 							if(plannedFrame.generate)
 							{
 								const std::string assetId = frameProgressId;
@@ -4129,10 +4798,15 @@ GenerationRunSummary runGenerationJob(
 									isTownBuildingResource(
 										pathToUtf8(asset.resourcePath)
 									);
+								const std::optional<ManifestRefine> frameRefine =
+									plannedFrame.refine;
 								assetTasks.enqueue(
 									assetId,
 									[
 										&runAsset,
+										&events,
+										&failed,
+										&counterMutex,
 										frameImage,
 										frameOutput,
 										scale,
@@ -4152,10 +4826,33 @@ GenerationRunSummary runGenerationJob(
 										terrainTile,
 										terrainFamilyPtr,
 										terrainFrameIndex =
-											static_cast<uint32_t>(frameIndex)
+											static_cast<uint32_t>(frameIndex),
+										seedVr2Seed = resolveFrameSeed(
+											currentGroupOffset + frameIndex
+										),
+										frameRefine
 									]()
 									{
-										return runAsset(
+										if(frameRefine.has_value())
+										{
+											std::string markerError;
+											if(!writeRefineMarker(frameOutput, *frameRefine, markerError))
+											{
+												events.report(GenerationEvent{
+													GenerationEventKind::ERROR_MESSAGE,
+													"Refine",
+													assetId,
+													markerError,
+													0,
+													0,
+													scale,
+												});
+												std::lock_guard lock(counterMutex);
+												++failed;
+												return false;
+											}
+										}
+										const bool generatedOk = runAsset(
 											{},
 											frameImage,
 											frameOutput,
@@ -4170,8 +4867,16 @@ GenerationRunSummary runGenerationJob(
 											plan,
 											terrainTile,
 											terrainFamilyPtr,
-											terrainFrameIndex
+											terrainFrameIndex,
+											seedVr2Seed
 										);
+										if(!generatedOk
+											&& frameRefine.has_value()
+											&& !std::filesystem::is_regular_file(frameOutput))
+										{
+											removeRefineMarker(frameOutput);
+										}
+										return generatedOk;
 									},
 									[
 										animationChanged,
@@ -4179,8 +4884,19 @@ GenerationRunSummary runGenerationJob(
 										&cancellation,
 										&manifest,
 										&reportCompletedUnit,
+										&pendingRefineTasks,
 										frameProgressId,
-										scale
+										resourcePath,
+										frameOutput,
+										packPath = category.pack
+											? outputContext->second.packPath
+											: std::filesystem::path{},
+										archiveEntryKey = category.pack
+											? makeArchiveEntryKey(frameOutput, stageDirectory)
+											: std::string{},
+										categoryId,
+										scale,
+										frameRefine
 									](bool generatedFrame)
 									{
 										reportCompletedUnit(
@@ -4188,10 +4904,24 @@ GenerationRunSummary runGenerationJob(
 											scale
 										);
 										if(generatedFrame)
+										{
 											animationChanged->store(
 												true,
 												std::memory_order_release
 											);
+											if(frameRefine.has_value())
+											{
+												pendingRefineTasks.push_back(PendingRefineTask{
+													categoryId,
+													frameOutput,
+													packPath,
+													archiveEntryKey,
+													*frameRefine,
+													frameProgressId,
+													resourcePath,
+												});
+											}
+										}
 										else
 										{
 											animationFailed->store(
@@ -4306,291 +5036,334 @@ GenerationRunSummary runGenerationJob(
 
 		if(category.pack && !cancellation.isCancelled())
 		{
-			const std::filesystem::path & packPath =
-				outputContext->second.packPath;
-			const auto expectedOutputs =
-				categoryExpectedOutputs.find(category.id);
-			const bool stagedChanges = expectedOutputs
-					!= categoryExpectedOutputs.end()
-				&& stageOutputsDifferFromArchive(
-					stageDirectory,
-					outputContext->second.archiveEntries,
-					expectedOutputs->second
-				);
-			bool packSafeToCleanStage = false;
-			if(failedCategories.contains(category.id))
-			{
-				events.report(GenerationEvent{
-					GenerationEventKind::WARNING,
-					"Pack",
-					category.id,
-					"Pack was not updated because one or more resources failed.",
-				});
-			}
-			else if(!categoryDirty[category.id]
-				&& !stagedChanges
-				&& std::filesystem::is_regular_file(packPath))
-			{
-				if(isSubmodArchivePath(category.pack->path))
-					writeSubmodModJson(
-						outputDirectory,
-						packPath,
-						category,
-						manifest.output.mod
-					);
-				events.report(GenerationEvent{
-					GenerationEventKind::LOG,
-					"Pack",
-					category.id,
-					"Pack is unchanged.",
-				});
-				packSafeToCleanStage = true;
-			}
-			else
-			{
-				const auto packStarted = std::chrono::steady_clock::now();
-				std::map<std::string, std::vector<unsigned char>> merged;
-				for(const auto & [path, bytes] :
-					outputContext->second.archiveEntries)
-				{
-					merged.emplace(path, bytes);
-				}
-				std::vector<std::string> missing;
-				int64_t sourceBytes = 0;
-				std::set<std::string> stagedKeys;
-				// Merge pre-existing staged files so resuming a partially generated category preserves prior outputs.
-				for(const std::filesystem::path & stagedPath :
-					collectStagedFiles(stageDirectory))
-				{
-					if(cancellation.isCancelled())
-						break;
-					std::error_code relativeError;
-					const std::filesystem::path relative =
-						std::filesystem::relative(
-							stagedPath,
-							stageDirectory,
-							relativeError
-						).lexically_normal();
-					if(relativeError
-						|| relative.empty()
-						|| relative.native().starts_with(L".."))
-					{
-						continue;
-					}
-					std::ifstream input(stagedPath, std::ios::binary);
-					std::vector<unsigned char> bytes{
-						std::istreambuf_iterator<char>(input),
-						std::istreambuf_iterator<char>(),
-					};
-					if(!input.eof() && !input.good())
-					{
-						missing.push_back(pathToUtf8(stagedPath));
-						continue;
-					}
-					const std::string outputKey = pathToUtf8(relative);
-					const std::string normalizedKey = lowerAscii(outputKey);
-					sourceBytes += static_cast<int64_t>(bytes.size());
-					stagedKeys.insert(normalizedKey);
-					for(auto it = merged.begin(); it != merged.end();)
-					{
-						if(lowerAscii(it->first) == normalizedKey)
-							it = merged.erase(it);
-						else
-							++it;
-					}
-					merged[outputKey] = std::move(bytes);
-				}
-				for(const std::string & expected :
-					categoryExpectedOutputs[category.id])
-				{
-					if(cancellation.isCancelled())
-						break;
-					const std::filesystem::path expectedPath =
-						HighResMvp::pathFromUtf8(expected);
-					std::error_code relativeError;
-					const std::filesystem::path relative =
-						std::filesystem::relative(
-							expectedPath,
-							stageDirectory,
-							relativeError
-						).lexically_normal();
-					if(relativeError
-						|| relative.empty()
-						|| relative.native().starts_with(L".."))
-					{
-						missing.push_back(expected);
-						continue;
-					}
-
-					const std::string outputKey = pathToUtf8(relative);
-					const std::string normalizedKey = lowerAscii(outputKey);
-					if(stagedKeys.contains(normalizedKey))
-						continue;
-
-					std::vector<unsigned char> bytes;
-					if(std::filesystem::is_regular_file(expectedPath))
-					{
-						std::ifstream input(expectedPath, std::ios::binary);
-						bytes.assign(
-							std::istreambuf_iterator<char>(input),
-							std::istreambuf_iterator<char>()
-						);
-						if(!input.eof() && !input.good())
-						{
-							missing.push_back(expected);
-							continue;
-						}
-					}
-					else
-					{
-						const auto archived = findArchiveEntry(
-							outputContext->second.archiveEntries,
-							stageDirectory,
-							expectedPath
-						);
-						if(archived == outputContext->second.archiveEntries.end())
-						{
-							missing.push_back(expected);
-							continue;
-						}
-						bytes = archived->second;
-					}
-					sourceBytes += static_cast<int64_t>(bytes.size());
-					for(auto it = merged.begin(); it != merged.end();)
-					{
-						if(lowerAscii(it->first) == normalizedKey)
-							it = merged.erase(it);
-						else
-							++it;
-					}
-					merged[outputKey] = std::move(bytes);
-				}
-				events.report(GenerationEvent{
-					GenerationEventKind::LOG,
-					"Pack",
-					category.id,
-					"Packing "
-						+ std::to_string(merged.size())
-						+ " entries.",
-				});
-				if(cancellation.isCancelled())
-				{
-					continue;
-				}
-				if(!missing.empty())
-				{
-					++failed;
-					std::string missingMessage =
-						"Pack was not updated because expected output files are missing:";
-					for(size_t index = 0; index < std::min<size_t>(missing.size(), 5); ++index)
-					{
-						missingMessage += " ";
-						missingMessage += missing[index];
-					}
-					if(missing.size() > 5)
-						missingMessage += " ...";
-					events.report(GenerationEvent{
-						GenerationEventKind::ERROR_MESSAGE,
-						"Pack",
-						category.id,
-						std::move(missingMessage),
-					});
-				}
-				else if(merged.empty())
-				{
-					events.report(GenerationEvent{
-						GenerationEventKind::WARNING,
-						"Pack",
-						category.id,
-						"Pack was not updated because it has no generated entries.",
-					});
-				}
-				else
-				{
-					std::vector<ZipEntry> entries;
-					entries.reserve(merged.size());
-					for(auto & [path, bytes] : merged)
-					{
-						entries.push_back(ZipEntry{
-							path,
-							std::move(bytes),
-						});
-					}
-					std::string zipError;
-					if(!writeDeterministicZip(
-						packPath,
-						std::move(entries),
-						zipError,
-						[&cancellation]()
-						{
-							return cancellation.isCancelled();
-						}
-					))
-					{
-						if(cancellation.isCancelled())
-							continue;
-						++failed;
-						events.report(GenerationEvent{
-							GenerationEventKind::ERROR_MESSAGE,
-							"Pack",
-							category.id,
-							"Failed to write pack "
-								+ category.pack->path
-								+ ": "
-								+ zipError,
-						});
-					}
-					else
-					{
-						packSafeToCleanStage = true;
-						if(isSubmodArchivePath(category.pack->path))
-							writeSubmodModJson(
-								outputDirectory,
-								packPath,
-								category,
-								manifest.output.mod
-							);
-
-						const int64_t packDurationUs =
-							std::chrono::duration_cast<std::chrono::microseconds>(
-								std::chrono::steady_clock::now() - packStarted
-							).count();
-						GenerationEvent event{
-							GenerationEventKind::PACK_GENERATED,
-							"Pack",
-							category.id,
-							{},
-							1,
-							1,
-							0,
-							std::nullopt,
-							pathToUtf8(packPath),
-							packDurationUs / 1000,
-							sourceBytes,
-							fileBytes(packPath),
-						};
-						event.category = category.id;
-						event.resourcePath = category.pack->path;
-						event.sourceArchive =
-							pathToUtf8(stageDirectory);
-						event.resourceType = "zip";
-						event.commitUs = packDurationUs;
-						events.report(event);
-					}
-				}
-			}
-			if(!cancellation.isCancelled())
-			{
-				if(packSafeToCleanStage)
-					std::filesystem::remove_all(stageDirectory, removeError);
-				reportCompletedUnit(category.id, 0, "Pack");
-			}
+			packCategory(category);
+		}
+		else
+		{
+			outputContext->second.archiveEntries.clear();
 		}
 		for(const ResolvedAsset & asset : discoveredCategory.assets)
 			asset.sourceBytes.reset();
-		outputContext->second.archiveEntries.clear();
 		archiveCache->entries.clear();
 		archiveCache->archive.clear();
+	}
+
+	// Run semantic post-processing only after all super-resolution tasks finish
+	// and SeedVR2/Real-ESRGAN VRAM has been released.
+	if(!pendingRefineTasks.empty() && !cancellation.isCancelled())
+	{
+		currentConfig->seedVr2Backend.reset();
+		currentConfig->realEsrganBackend.reset();
+#if defined(HIGHRES_REALESRGAN_HAS_GFPGAN)
+		currentConfig->faceRestorer.reset();
+#endif
+		if(currentConfig->seedVr2Precomputed)
+			currentConfig->seedVr2Precomputed->clear();
+
+		events.report(GenerationEvent{
+			GenerationEventKind::LOG,
+			"Refine",
+			{},
+			"Released super-resolution backends; starting AI post-processing for "
+				+ std::to_string(pendingRefineTasks.size()) + " image(s).",
+		});
+
+		ImageRefineBackendConfiguration refineConfig;
+		if(!manifest.generation.imageRefine.configPath.empty())
+		{
+			refineConfig.configPath = resolveManifestPath(
+				manifest,
+				manifest.generation.imageRefine.configPath
+			);
+		}
+		if(!manifest.generation.imageRefine.pythonExecutable.empty())
+		{
+			refineConfig.pythonExecutable = resolveManifestPath(
+				manifest,
+				manifest.generation.imageRefine.pythonExecutable
+			);
+		}
+		if(!manifest.generation.imageRefine.comfyDir.empty())
+		{
+			refineConfig.comfyDirectory = resolveManifestPath(
+				manifest,
+				manifest.generation.imageRefine.comfyDir
+			);
+		}
+		refineConfig.gpu = currentConfig->gpu;
+
+		std::string refineBackendError;
+		std::shared_ptr<IImageRefineBackend> refineBackend =
+			makeImageRefineBackend(refineConfig, refineBackendError);
+		if(refineBackend == nullptr)
+		{
+			events.report(GenerationEvent{
+				GenerationEventKind::ERROR_MESSAGE,
+				"Refine",
+				{},
+				refineBackendError,
+			});
+			for(const PendingRefineTask & task : pendingRefineTasks)
+			{
+				++failed;
+				failedCategories.insert(task.categoryId);
+			}
+		}
+		else
+		{
+			events.report(GenerationEvent{
+				GenerationEventKind::LOG,
+				"Refine",
+				{},
+				"Image refine backend: " + refineBackend->name(),
+			});
+			size_t refineTempIndex = 0;
+			for(const PendingRefineTask & task : pendingRefineTasks)
+			{
+				if(!manifest.execution.cancelFile.empty()
+					&& std::filesystem::is_regular_file(
+						resolveManifestPath(manifest, manifest.execution.cancelFile)
+					))
+				{
+					cancellation.cancel();
+				}
+				if(cancellation.isCancelled())
+					break;
+
+				const auto refineStarted = std::chrono::steady_clock::now();
+				const bool updateInPack = !std::filesystem::is_regular_file(task.outputPath)
+					&& !task.packPath.empty()
+					&& !task.archiveEntryKey.empty()
+					&& std::filesystem::is_regular_file(task.packPath);
+
+				HighResMvp::ZipArchiveEntries archiveEntries;
+				std::string existingArchiveKey = task.archiveEntryKey;
+				std::filesystem::path workingImagePath = task.outputPath;
+				std::filesystem::path tempWorkingImage;
+				const auto cleanupTempImage = [&]()
+				{
+					if(!tempWorkingImage.empty())
+					{
+						std::error_code ec;
+						std::filesystem::remove(tempWorkingImage, ec);
+					}
+				};
+
+				if(updateInPack)
+				{
+					std::string readError;
+					if(!HighResMvp::readZipArchive(task.packPath, archiveEntries, readError))
+					{
+						++failed;
+						failedCategories.insert(task.categoryId);
+						events.report(GenerationEvent{
+							GenerationEventKind::ERROR_MESSAGE,
+							"Refine",
+							task.assetId,
+							"Failed to read pack '" + pathToUtf8(task.packPath)
+								+ "' for post-processing: " + readError,
+						});
+						if(!manifest.execution.continueOnError)
+						{
+							cancellation.cancel();
+							break;
+						}
+						continue;
+					}
+					const std::string targetLower = lowerAscii(task.archiveEntryKey);
+					auto foundEntry = archiveEntries.end();
+					for(auto it = archiveEntries.begin(); it != archiveEntries.end(); ++it)
+					{
+						if(lowerAscii(it->first) == targetLower)
+						{
+							foundEntry = it;
+							break;
+						}
+					}
+					if(foundEntry == archiveEntries.end())
+					{
+						++failed;
+						failedCategories.insert(task.categoryId);
+						events.report(GenerationEvent{
+							GenerationEventKind::ERROR_MESSAGE,
+							"Refine",
+							task.assetId,
+							"Missing archive entry '" + task.archiveEntryKey
+								+ "' in pack '" + pathToUtf8(task.packPath) + "'.",
+						});
+						if(!manifest.execution.continueOnError)
+						{
+							cancellation.cancel();
+							break;
+						}
+						continue;
+					}
+					existingArchiveKey = foundEntry->first;
+					std::error_code dirError;
+					std::filesystem::create_directories(workDirectory, dirError);
+					tempWorkingImage = workDirectory
+						/ (L"refine-entry-" + std::to_wstring(++refineTempIndex) + L".png");
+					{
+						std::ofstream out(tempWorkingImage, std::ios::binary | std::ios::trunc);
+						out.write(
+							reinterpret_cast<const char *>(foundEntry->second.data()),
+							static_cast<std::streamsize>(foundEntry->second.size())
+						);
+						if(!out)
+						{
+							cleanupTempImage();
+							++failed;
+							failedCategories.insert(task.categoryId);
+							events.report(GenerationEvent{
+								GenerationEventKind::ERROR_MESSAGE,
+								"Refine",
+								task.assetId,
+								"Failed to extract archive entry '" + existingArchiveKey
+									+ "' for post-processing.",
+							});
+							if(!manifest.execution.continueOnError)
+							{
+								cancellation.cancel();
+								break;
+							}
+							continue;
+						}
+					}
+					workingImagePath = tempWorkingImage;
+				}
+
+				ImageRefineRequest request;
+				request.inputPath = workingImagePath;
+				request.outputPath = workingImagePath;
+				request.prompt = task.refine.prompt;
+				request.model = task.refine.model.empty()
+					? manifest.generation.imageRefine.defaultModel
+					: task.refine.model;
+				request.seed = task.refine.seed.value_or(42);
+				request.steps = task.refine.steps.value_or(4);
+				request.cfg = task.refine.cfg.value_or(1.0);
+				request.resolution = task.refine.resolution.value_or(640);
+
+				std::string refineError;
+				const ImageRefineStatus status =
+					refineBackend->refineImage(request, refineError, cancellation);
+				if(status == ImageRefineStatus::COMPLETED)
+				{
+					bool committed = true;
+					if(updateInPack)
+					{
+						std::ifstream refinedInput(workingImagePath, std::ios::binary);
+						std::vector<unsigned char> refinedBytes{
+							std::istreambuf_iterator<char>(refinedInput),
+							std::istreambuf_iterator<char>(),
+						};
+						if((!refinedInput.eof() && !refinedInput.good()) || refinedBytes.empty())
+						{
+							committed = false;
+							refineError = "Failed to read refined image back from "
+								+ pathToUtf8(workingImagePath);
+						}
+						else
+						{
+							archiveEntries[existingArchiveKey] = std::move(refinedBytes);
+							const std::string markerLower =
+								lowerAscii(existingArchiveKey + ".refine");
+							for(auto it = archiveEntries.begin(); it != archiveEntries.end();)
+							{
+								if(lowerAscii(it->first) == markerLower)
+									it = archiveEntries.erase(it);
+								else
+									++it;
+							}
+							std::vector<ZipEntry> updatedZipEntries;
+							updatedZipEntries.reserve(archiveEntries.size());
+							for(auto & [entryPath, entryBytes] : archiveEntries)
+							{
+								updatedZipEntries.push_back(ZipEntry{
+									entryPath,
+									std::move(entryBytes),
+								});
+							}
+							std::string zipError;
+							if(!writeDeterministicZip(
+								task.packPath,
+								std::move(updatedZipEntries),
+								zipError,
+								[&cancellation]()
+								{
+									return cancellation.isCancelled();
+								}
+							))
+							{
+								committed = false;
+								refineError = "Failed to update pack '"
+									+ pathToUtf8(task.packPath) + "': " + zipError;
+							}
+						}
+					}
+					cleanupTempImage();
+
+					if(committed)
+					{
+						removeRefineMarker(task.outputPath);
+						const int64_t elapsedMs =
+							std::chrono::duration_cast<std::chrono::milliseconds>(
+								std::chrono::steady_clock::now() - refineStarted
+							).count();
+						const std::string targetDesc = updateInPack
+							? (existingArchiveKey + " in " + pathToUtf8(task.packPath))
+							: pathToUtf8(task.outputPath);
+						events.report(GenerationEvent{
+							GenerationEventKind::LOG,
+							"Refine",
+							task.assetId,
+							"Refined " + targetDesc
+								+ " (seed=" + std::to_string(request.seed)
+								+ ", " + std::to_string(elapsedMs) + " ms).",
+						});
+					}
+					else if(!cancellation.isCancelled())
+					{
+						++failed;
+						failedCategories.insert(task.categoryId);
+						events.report(GenerationEvent{
+							GenerationEventKind::ERROR_MESSAGE,
+							"Refine",
+							task.assetId,
+							refineError,
+						});
+						if(!manifest.execution.continueOnError)
+						{
+							cancellation.cancel();
+							break;
+						}
+					}
+				}
+				else if(status == ImageRefineStatus::CANCELLED)
+				{
+					cleanupTempImage();
+					break;
+				}
+				else
+				{
+					cleanupTempImage();
+					++failed;
+					failedCategories.insert(task.categoryId);
+					events.report(GenerationEvent{
+						GenerationEventKind::ERROR_MESSAGE,
+						"Refine",
+						task.assetId,
+						refineError,
+					});
+					if(!manifest.execution.continueOnError)
+					{
+						cancellation.cancel();
+						break;
+					}
+				}
+			}
+			refineBackend.reset();
+		}
 	}
 
 	if(cancellation.isCancelled())

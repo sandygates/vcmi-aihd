@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <future>
 #include <memory>
+#include <optional>
 #include <string>
 
 class GFPGANFaceRestorer;
@@ -43,6 +44,7 @@ struct MvpConfig
 	std::wstring model;
 	int scale = 4;
 	int gpu = -1;
+	std::optional<int> seedVr2Seed;
 	int quantizationBits = 0;
 	int denoiseRadius = 2;
 	float denoiseSpatialSigma = 1.8f;
@@ -57,6 +59,7 @@ struct MvpConfig
 std::string seedVr2CacheKey(
 	const std::wstring & model,
 	int outputScale,
+	int seed,
 	const std::string & contentHash
 );
 

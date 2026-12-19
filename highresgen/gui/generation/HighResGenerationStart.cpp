@@ -376,6 +376,8 @@ QString HighResModDialog::startGenerationInternal(
 	options.resourceOutputModDirectories =
 		resourceModel->selectedResourceOutputDirectories();
 	options.resourceAnimations = resourceModel->selectedResourceAnimations();
+	options.resourceSeeds = resourceModel->selectedResourceSeeds();
+	options.resourceRefines = resourceModel->selectedResourceRefines();
 	options.sourceModOutputDirectories = selectedSourceSubmodDirectories();
 	options.resourceAlgorithms = resourceAlgorithms;
 	options.scales = scales;

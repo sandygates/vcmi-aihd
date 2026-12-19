@@ -43,8 +43,27 @@ bool decodeImageFromMemory(
 	std::string & error,
 	ImageDecodeTimings * timings = nullptr
 );
+struct TransparentInferenceBounds
+{
+	uint32_t x = 0;
+	uint32_t y = 0;
+	uint32_t width = 0;
+	uint32_t height = 0;
+	bool hasTransparent = false;
+	bool hasVisible = false;
+};
+
 void bleedTransparentColors(DecodedImage & image);
 void bleedTransparentColorsForOpaqueInference(DecodedImage & image);
+/// Crops transparent sprites to their padded visible bounds and fills alpha==0
+/// pixels with a boundary-luminance-matched neutral gray so opaque inference
+/// models preserve the sprite silhouette without dark or bright edge halos.
+TransparentInferenceBounds prepareTransparentImageForOpaqueInference(
+	const DecodedImage & source,
+	uint32_t padding,
+	DecodedImage & prepared,
+	unsigned char & fillLuma
+);
 bool imageInfo(
 	const std::filesystem::path & path,
 	uint32_t & width,

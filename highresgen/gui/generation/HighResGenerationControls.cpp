@@ -665,6 +665,54 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 					: 0;
 				resourceObject["metadataAvailable"] = available;
 			}
+			if(const auto * seedConfig = resourceModel->seedConfigForResource(resource))
+			{
+				if(seedConfig->seed.has_value())
+					resourceObject["seed"] = *seedConfig->seed;
+				if(!seedConfig->frameSeeds.empty())
+				{
+					QJsonObject frameSeedsObject;
+					for(const auto & [frameNumber, frameSeed] : seedConfig->frameSeeds)
+					{
+						if(frameNumber >= 1 && frameSeed >= 0)
+							frameSeedsObject.insert(QString::number(frameNumber), frameSeed);
+					}
+					if(!frameSeedsObject.isEmpty())
+						resourceObject["frameSeeds"] = frameSeedsObject;
+				}
+			}
+			if(const auto * refineConfig = resourceModel->refineConfigForResource(resource))
+			{
+				const auto encodeRefine = [](const HighResGeneration::ResourceRefineConfig & refine)
+				{
+					QJsonObject obj{
+						{"prompt", refine.prompt},
+						{"seed", refine.seed.value_or(42)},
+					};
+					if(!refine.model.isEmpty() && refine.model != QStringLiteral("flux2-klein-4b"))
+						obj.insert("model", refine.model);
+					if(refine.steps.has_value() && *refine.steps != 4)
+						obj.insert("steps", *refine.steps);
+					if(refine.cfg.has_value() && std::abs(*refine.cfg - 1.0) > 1e-6)
+						obj.insert("cfg", *refine.cfg);
+					if(refine.resolution.has_value() && *refine.resolution != 640)
+						obj.insert("resolution", *refine.resolution);
+					return obj;
+				};
+				if(refineConfig->refine.has_value() && !refineConfig->refine->empty())
+					resourceObject["refine"] = encodeRefine(*refineConfig->refine);
+				if(!refineConfig->frameRefines.empty())
+				{
+					QJsonObject frameRefinesObject;
+					for(const auto & [frameNumber, frameRefine] : refineConfig->frameRefines)
+					{
+						if(frameNumber >= 1 && !frameRefine.empty())
+							frameRefinesObject.insert(QString::number(frameNumber), encodeRefine(frameRefine));
+					}
+					if(!frameRefinesObject.isEmpty())
+						resourceObject["frameRefines"] = frameRefinesObject;
+				}
+			}
 			resourceObject["mappingNames"] =
 				QJsonArray::fromStringList(mappingNames);
 			resourceArray.append(resourceObject);
@@ -690,6 +738,7 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 		};
 		result["resources"] = resourceArray;
 		result["scales"] = scales;
+		result["defaultSeed"] = HighResGeneration::defaultSeedVr2Seed;
 		result["generation"] = guiGenerationState();
 		QJsonArray schemes;
 		for(const auto & status : schemeManager->statuses())

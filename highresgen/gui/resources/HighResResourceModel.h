@@ -57,6 +57,16 @@ public:
 	) const;
 	bool animationForResource(const ResourcePath & resource) const;
 	std::map<ResourcePath, bool> selectedResourceAnimations() const;
+	const HighResGeneration::ResourceSeedConfig * seedConfigForResource(
+		const ResourcePath & resource
+	) const;
+	std::map<ResourcePath, HighResGeneration::ResourceSeedConfig>
+		selectedResourceSeeds() const;
+	const HighResGeneration::ResourcePostRefineConfig * refineConfigForResource(
+		const ResourcePath & resource
+	) const;
+	std::map<ResourcePath, HighResGeneration::ResourcePostRefineConfig>
+		selectedResourceRefines() const;
 	/// Clears caches that depend on the current generated mod contents.
 	void clearGeneratedState();
 
@@ -66,6 +76,8 @@ public:
 	QHash<QString, ResourcePath> resourceLookup;
 	std::map<ResourcePath, HighResModGenerator::EAlgorithm> resourceAlgorithms;
 	std::map<ResourcePath, bool> resourceAnimationOverrides;
+	std::map<ResourcePath, HighResGeneration::ResourceSeedConfig> resourceSeedOverrides;
+	std::map<ResourcePath, HighResGeneration::ResourcePostRefineConfig> resourceRefineOverrides;
 	/// Source group and output submod directory for each resource in the selected mod.
 	std::map<ResourcePath, QString> resourceSourceGroups;
 	std::map<ResourcePath, QString> resourceOutputDirectories;

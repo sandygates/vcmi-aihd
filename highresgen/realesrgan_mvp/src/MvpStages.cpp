@@ -45,11 +45,13 @@ namespace HighResMvp
 std::string seedVr2CacheKey(
 	const std::wstring & model,
 	int outputScale,
+	int seed,
 	const std::string & contentHash
 )
 {
 	return "seedvr2:" + wideToUtf8(model) + ":"
-		+ std::to_string(outputScale) + ":" + contentHash;
+		+ std::to_string(outputScale) + ":s"
+		+ std::to_string(seed) + ":" + contentHash;
 }
 
 namespace
@@ -994,9 +996,15 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> SeedVr2Stage
 				payload.frames.front().sourceExtent,
 				outputScale
 			);
+			const int effectiveSeed = config.seedVr2Seed.value_or(
+				config.seedVr2Backend != nullptr
+					? config.seedVr2Backend->defaultSeed()
+					: defaultSeedVr2Seed
+			);
 			const std::string cacheKey = seedVr2CacheKey(
 				config.model,
 				outputScale,
+				effectiveSeed,
 				hash
 			);
 
@@ -1070,7 +1078,8 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> SeedVr2Stage
 						outputImage,
 						outputScale,
 						error,
-						context.cancellation
+						context.cancellation,
+						config.seedVr2Seed
 					);
 				if(backendStatus == SeedVr2BackendStatus::CANCELLED)
 					return HighResPipeline::cancelledError(name(), payload.id);

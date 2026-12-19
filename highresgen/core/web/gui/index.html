@@ -125,6 +125,10 @@
               <span title="资源帧数">Frames</span>
               <span class="file-column-resizer" data-file-resizer="frames" role="separator" aria-label="Resize Frames column" aria-orientation="vertical" tabindex="0"></span>
             </span>
+            <span class="file-header-cell" data-file-column="seed">
+              <span title="SeedVR2 种子（留空为默认，设置后固定）">Seed</span>
+              <span class="file-column-resizer" data-file-resizer="seed" role="separator" aria-label="Resize Seed column" aria-orientation="vertical" tabindex="0"></span>
+            </span>
             <span class="file-header-cell" data-file-column="mapping">
               <span>Mapping</span>
               <span class="file-column-resizer" data-file-resizer="mapping" role="separator" aria-label="Resize Mapping column" aria-orientation="vertical" tabindex="0"></span>
@@ -179,6 +183,43 @@
             <input id="split-position" type="range" min="0" max="100" step="1" value="50">
             <output id="split-value">50%</output>
           </label>
+        </div>
+        <div id="preview-seed-bar" class="preview-seed-bar" hidden>
+          <div class="seed-bar-header">
+            <strong>Seed 配置</strong>
+            <span id="preview-seed-effective" class="seed-effective-badge is-default"></span>
+          </div>
+          <div class="seed-bar-controls">
+            <div class="seed-field">
+              <span id="resource-seed-label" class="seed-field-label">图片 Seed</span>
+              <input id="resource-seed-input" type="text" inputmode="numeric" placeholder="默认">
+              <button id="resource-seed-save" class="button compact" type="button">应用</button>
+              <button id="resource-seed-clear" class="button secondary compact" type="button" title="恢复默认 Seed">默认</button>
+            </div>
+            <div id="frame-seed-group" class="seed-field" hidden>
+              <span id="frame-seed-label" class="seed-field-label">当前帧 Seed</span>
+              <input id="frame-seed-input" type="text" inputmode="numeric" placeholder="跟随整图/默认">
+              <button id="frame-seed-save" class="button compact" type="button">应用</button>
+              <button id="frame-seed-clear" class="button secondary compact" type="button" title="清除当前帧固定 Seed">清除</button>
+            </div>
+          </div>
+          <div id="frame-seed-chips" class="frame-seed-chips" hidden></div>
+        </div>
+        <div id="preview-refine-bar" class="preview-seed-bar preview-refine-bar" hidden>
+          <div class="seed-bar-header">
+            <strong id="preview-refine-title">AI 后处理精修</strong>
+            <span id="preview-refine-status" class="seed-effective-badge is-default"></span>
+          </div>
+          <div class="refine-bar-controls">
+            <input id="refine-prompt-input" class="refine-prompt-input" type="text" placeholder="输入后处理提示词 (FLUX.2-Klein)，留空不启用">
+            <div class="seed-field">
+              <span class="seed-field-label">Seed</span>
+              <input id="refine-seed-input" type="text" inputmode="numeric" placeholder="42">
+              <button id="refine-save" class="button compact" type="button">保存</button>
+              <button id="refine-clear" class="button secondary compact" type="button" title="清除当前精修配置">清除</button>
+            </div>
+          </div>
+          <div id="frame-refine-chips" class="frame-seed-chips" hidden></div>
         </div>
         <div class="preview-meta">
           <strong id="preview-name">No resource selected</strong>
@@ -299,6 +340,8 @@
     <span class="menu-group-label">资源类型</span>
     <button data-resource-command="set-animation" type="button">动画</button>
     <button data-resource-command="set-image" type="button">静态图片</button>
+    <span class="menu-separator"></span>
+    <button data-resource-command="set-seed" type="button">设置 Seed...</button>
     <span class="menu-separator"></span>
     <button data-resource-command="clear-selection" type="button">Clear selection</button>
     <button data-resource-command="open-directory" type="button">Open generated directory</button>

@@ -1,0 +1,9 @@
+{
+  "flux2": {
+    "comfyDirectory": "D:/AI/QwenImage21/ComfyUI",
+    "pythonExecutable": "D:/AI/QwenImage21/ComfyUI/.venv313/Scripts/python.exe",
+    "unetModel": "flux-2-klein-4b-Q4_K_M.gguf",
+    "clipModel": "qwen_3_4b_fp8_mixed.safetensors",
+    "vaeModel": "flux2-vae.safetensors"
+  }
+}

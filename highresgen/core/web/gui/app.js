@@ -85,6 +85,8 @@
     },
     search: "",
     fileStatusFilter: "all",
+    defaultSeed: 0,
+    defaultRefineSeed: 42,
     fileColumns: {
       weights: {
         name: 1.2,
@@ -92,6 +94,7 @@
         type: 0.8,
         resolution: 0.85,
         frames: 0.65,
+        seed: 0.78,
         mapping: 1.25,
         state: 0.65,
       },
@@ -239,6 +242,26 @@
     frameInterval: document.querySelector("#frame-interval"),
     previewZoom: document.querySelector("#preview-zoom"),
     zoomValue: document.querySelector("#zoom-value"),
+    previewSeedBar: document.querySelector("#preview-seed-bar"),
+    previewSeedEffective: document.querySelector("#preview-seed-effective"),
+    resourceSeedLabel: document.querySelector("#resource-seed-label"),
+    resourceSeedInput: document.querySelector("#resource-seed-input"),
+    resourceSeedSave: document.querySelector("#resource-seed-save"),
+    resourceSeedClear: document.querySelector("#resource-seed-clear"),
+    frameSeedGroup: document.querySelector("#frame-seed-group"),
+    frameSeedLabel: document.querySelector("#frame-seed-label"),
+    frameSeedInput: document.querySelector("#frame-seed-input"),
+    frameSeedSave: document.querySelector("#frame-seed-save"),
+    frameSeedClear: document.querySelector("#frame-seed-clear"),
+    frameSeedChips: document.querySelector("#frame-seed-chips"),
+    previewRefineBar: document.querySelector("#preview-refine-bar"),
+    previewRefineTitle: document.querySelector("#preview-refine-title"),
+    previewRefineStatus: document.querySelector("#preview-refine-status"),
+    refinePromptInput: document.querySelector("#refine-prompt-input"),
+    refineSeedInput: document.querySelector("#refine-seed-input"),
+    refineSave: document.querySelector("#refine-save"),
+    refineClear: document.querySelector("#refine-clear"),
+    frameRefineChips: document.querySelector("#frame-refine-chips"),
     selectionSummary: document.querySelector("#selection-summary"),
     splitControl: document.querySelector("#split-control"),
     splitPosition: document.querySelector("#split-position"),
@@ -3021,6 +3044,7 @@
         "type",
         "resolution",
         "frames",
+        "seed",
         "mapping",
         "state",
       ],
@@ -3030,6 +3054,7 @@
         type: 76,
         resolution: 54,
         frames: 52,
+        seed: 66,
         mapping: 65,
         state: 50,
       },
@@ -3600,6 +3625,21 @@
       row.append(frames);
       updateResourceMetadataCells(resolution, frames, resource);
 
+      const seedCell = document.createElement("span");
+      seedCell.className = "file-seed";
+      const seedDisplay = formatResourceSeedCell(resource);
+      const seedBadge = document.createElement("button");
+      seedBadge.type = "button";
+      seedBadge.className = `file-seed-badge ${seedDisplay.stateClass}`;
+      seedBadge.textContent = seedDisplay.label;
+      seedBadge.title = seedDisplay.title;
+      seedBadge.addEventListener("click", (event) => {
+        event.stopPropagation();
+        void promptResourceSeed([resource]);
+      });
+      seedCell.append(seedBadge);
+      row.append(seedCell);
+
       const mapping = document.createElement("span");
       mapping.className = "file-mapping";
       const mappingNames = Array.isArray(resource.mappingNames)
@@ -3939,6 +3979,406 @@
         || (!multiple && control !== elements.frameInterval);
     }
     updatePlayButton();
+    updatePreviewSeedBar();
+  }
+
+  function normalizedResourceFrameSeeds(resource) {
+    const raw = resource?.frameSeeds;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return {};
+    }
+    const result = {};
+    for (const [key, value] of Object.entries(raw)) {
+      const frameNumber = Number(key);
+      if (Number.isInteger(frameNumber) && frameNumber >= 1 && hasFixedSeedValue(value)) {
+        result[String(frameNumber)] = value;
+      }
+    }
+    return result;
+  }
+
+  function hasFixedSeedValue(value) {
+    return typeof value === "number" && Number.isInteger(value) && value >= 0;
+  }
+
+  function fixedFrameSeedEntries(resource) {
+    const map = normalizedResourceFrameSeeds(resource);
+    return Object.entries(map)
+      .map(([key, value]) => [Number(key), value])
+      .filter(([frameNumber, value]) => Number.isInteger(frameNumber) && frameNumber >= 1 && hasFixedSeedValue(value))
+      .sort((a, b) => a[0] - b[0]);
+  }
+
+  function normalizedSingleRefine(raw) {
+    if (!raw || typeof raw !== "object") {
+      return null;
+    }
+    const prompt = String(raw.prompt ?? "").trim();
+    if (!prompt) {
+      return null;
+    }
+    const seed = hasFixedSeedValue(raw.seed) ? raw.seed : state.defaultRefineSeed;
+    return {
+      prompt,
+      seed,
+      model: String(raw.model || "flux2-klein-4b"),
+      steps: Number.isInteger(raw.steps) ? raw.steps : 4,
+      cfg: typeof raw.cfg === "number" ? raw.cfg : 1.0,
+      resolution: Number.isInteger(raw.resolution) ? raw.resolution : 640,
+    };
+  }
+
+  function normalizedResourceFrameRefines(resource) {
+    const raw = resource?.frameRefines;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return {};
+    }
+    const result = {};
+    for (const [key, value] of Object.entries(raw)) {
+      const frameNumber = Number(key);
+      const parsed = normalizedSingleRefine(value);
+      if (Number.isInteger(frameNumber) && frameNumber >= 1 && parsed) {
+        result[String(frameNumber)] = parsed;
+      }
+    }
+    return result;
+  }
+
+  function fixedFrameRefineEntries(resource) {
+    const map = normalizedResourceFrameRefines(resource);
+    return Object.entries(map)
+      .map(([key, value]) => [Number(key), value])
+      .sort((a, b) => a[0] - b[0]);
+  }
+
+  function parseSeedInputText(raw) {
+    const text = String(raw ?? "").trim();
+    if (!text) {
+      return null;
+    }
+    if (!/^\d+$/.test(text)) {
+      throw new Error("Seed 必须是非负整数，留空表示恢复默认。");
+    }
+    const parsed = Number(text);
+    if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 2147483647) {
+      throw new Error("Seed 必须在 0 到 2147483647 之间。");
+    }
+    return parsed;
+  }
+
+  function resolveEffectiveSeed(resource, frameIndex = -1) {
+    const frameSeeds = normalizedResourceFrameSeeds(resource);
+    if (frameIndex >= 0) {
+      const frameNumber = frameIndex + 1;
+      const value = frameSeeds[String(frameNumber)];
+      if (hasFixedSeedValue(value)) {
+        return { value, source: "frame" };
+      }
+    }
+    if (hasFixedSeedValue(resource?.seed)) {
+      return { value: resource.seed, source: "resource" };
+    }
+    return { value: state.defaultSeed, source: "default" };
+  }
+
+  function formatResourceSeedCell(resource) {
+    const hasResSeed = hasFixedSeedValue(resource?.seed);
+    const frameEntries = fixedFrameSeedEntries(resource);
+    const hasResRefine = Boolean(normalizedSingleRefine(resource?.refine));
+    const refineEntries = fixedFrameRefineEntries(resource);
+    const refineCount = (hasResRefine ? 1 : 0) + refineEntries.length;
+    const refineSuffix = refineCount > 0 ? ` · ${refineCount}精修` : "";
+    const frameDetail = frameEntries.length
+      ? `\n固定帧: ${frameEntries.slice(0, 8).map(([frameNum, value]) => `#${frameNum}=${value}`).join(", ")}${frameEntries.length > 8 ? ` 等共 ${frameEntries.length} 帧` : ""}`
+      : "";
+    const refineDetail = refineCount > 0
+      ? `\n后处理精修: ${hasResRefine ? "整图" : ""}${hasResRefine && refineEntries.length ? ", " : ""}${refineEntries.slice(0, 6).map(([frameNum, cfg]) => `#${frameNum}(s${cfg.seed})`).join(", ")}`
+      : "";
+    if (hasResSeed && frameEntries.length > 0) {
+      return {
+        label: `${resource.seed} · +${frameEntries.length}帧${refineSuffix}`,
+        title: `整图固定 Seed: ${resource.seed}${frameDetail}${refineDetail}\n点击修改`,
+        stateClass: "is-fixed",
+      };
+    }
+    if (hasResSeed) {
+      return {
+        label: `${resource.seed}${refineSuffix}`,
+        title: `固定 Seed: ${resource.seed}${refineDetail}\n点击修改（留空恢复默认 ${state.defaultSeed}）`,
+        stateClass: "is-fixed",
+      };
+    }
+    if (frameEntries.length > 0) {
+      return {
+        label: `默认 · ${frameEntries.length}帧${refineSuffix}`,
+        title: `默认 Seed: ${state.defaultSeed}${frameDetail}${refineDetail}\n点击修改整图 Seed`,
+        stateClass: "is-frame-only",
+      };
+    }
+    if (refineCount > 0) {
+      return {
+        label: `默认${refineSuffix}`,
+        title: `使用软件默认 Seed (${state.defaultSeed})${refineDetail}\n点击设置固定 Seed`,
+        stateClass: "is-frame-only",
+      };
+    }
+    return {
+      label: "默认",
+      title: `使用软件默认 Seed (${state.defaultSeed})\n点击设置固定 Seed`,
+      stateClass: "is-default",
+    };
+  }
+
+  function applySeedUpdateResponse(result) {
+    if (typeof result?.defaultSeed === "number") {
+      state.defaultSeed = result.defaultSeed;
+    }
+    const updated = result?.updated;
+    if (updated && typeof updated === "object") {
+      for (const [id, entry] of Object.entries(updated)) {
+        const resource = state.resources.get(id);
+        if (!resource || !entry || typeof entry !== "object") {
+          continue;
+        }
+        resource.seed = hasFixedSeedValue(entry.seed) ? entry.seed : null;
+        resource.frameSeeds = normalizedResourceFrameSeeds(entry);
+      }
+    }
+    renderFiles();
+    updatePreviewSeedBar();
+  }
+
+  function applyRefineUpdateResponse(result) {
+    if (typeof result?.defaultRefineSeed === "number") {
+      state.defaultRefineSeed = result.defaultRefineSeed;
+    }
+    const updated = result?.updated;
+    if (updated && typeof updated === "object") {
+      for (const [id, entry] of Object.entries(updated)) {
+        const resource = state.resources.get(id);
+        if (!resource || !entry || typeof entry !== "object") {
+          continue;
+        }
+        resource.refine = normalizedSingleRefine(entry.refine);
+        resource.frameRefines = normalizedResourceFrameRefines(entry);
+      }
+    }
+    renderFiles();
+    updatePreviewSeedBar();
+  }
+
+  async function saveResourceSeed(ids, seed) {
+    const result = await apiJson("PUT", "resource-tree/seeds", {
+      ids,
+      seed,
+    });
+    applySeedUpdateResponse(result);
+    showTemporaryNotice(
+      seed === null
+        ? `已恢复 ${ids.length} 个资源为默认 Seed (${state.defaultSeed})。`
+        : `已固定 ${ids.length} 个资源的 Seed 为 ${seed}。`
+    );
+  }
+
+  async function saveFrameSeed(id, frameNumber, seed) {
+    const result = await apiJson("PUT", "resource-tree/seeds", {
+      id,
+      frameNumber,
+      seed,
+    });
+    applySeedUpdateResponse(result);
+    showTemporaryNotice(
+      seed === null
+        ? `已清除第 #${frameNumber} 帧的固定 Seed。`
+        : `已固定第 #${frameNumber} 帧的 Seed 为 ${seed}。`
+    );
+  }
+
+  async function saveRefineConfig(id, frameNumber, refine) {
+    const payload = { id, refine };
+    if (frameNumber !== null && frameNumber >= 1) {
+      payload.frameNumber = frameNumber;
+    }
+    const result = await apiJson("PUT", "resource-tree/refines", payload);
+    applyRefineUpdateResponse(result);
+    const scope = frameNumber !== null ? `第 #${frameNumber} 帧` : "该图片";
+    showTemporaryNotice(
+      refine === null
+        ? `已清除${scope}的 AI 后处理精修配置。`
+        : `已保存${scope}的 AI 后处理精修配置 (seed=${refine.seed})。`
+    );
+  }
+
+  async function promptResourceSeed(targets) {
+    const list = (targets || []).filter(Boolean);
+    if (!list.length) {
+      return;
+    }
+    const single = list.length === 1 ? list[0] : null;
+    const currentValue = single && hasFixedSeedValue(single.seed)
+      ? String(single.seed)
+      : "";
+    await dialogs.prompt({
+      title: single ? `设置 Seed - ${single.fileName}` : `批量设置 Seed (${list.length} 个资源)`,
+      message: `留空表示使用软件默认 Seed (${state.defaultSeed})；填写非负整数则固定该资源的 Seed。`,
+      label: "Seed",
+      value: currentValue,
+      placeholder: `默认 (${state.defaultSeed})`,
+      required: false,
+      confirmText: "保存",
+      busyText: "保存中...",
+      validate: (value) => {
+        try {
+          parseSeedInputText(value);
+          return "";
+        } catch (error) {
+          return error.message;
+        }
+      },
+      onConfirm: async (value) => {
+        const parsed = parseSeedInputText(value);
+        await saveResourceSeed(list.map((item) => item.id), parsed);
+      },
+    });
+  }
+
+  function updatePreviewSeedBar() {
+    if (!elements.previewSeedBar) {
+      return;
+    }
+    const resource = !state.preview.multiple && state.preview.id
+      ? state.resources.get(state.preview.id)
+      : null;
+    if (!resource) {
+      elements.previewSeedBar.hidden = true;
+      if (elements.previewRefineBar) {
+        elements.previewRefineBar.hidden = true;
+      }
+      return;
+    }
+    elements.previewSeedBar.hidden = false;
+    const isMultiFrame = state.preview.count > 1;
+    const frameIndex = isMultiFrame ? state.preview.frame : -1;
+    const frameNumber = isMultiFrame ? frameIndex + 1 : null;
+    const effective = resolveEffectiveSeed(resource, frameIndex);
+
+    elements.previewSeedEffective.className = `seed-effective-badge is-${effective.source}`;
+    elements.previewSeedEffective.textContent = effective.source === "frame"
+      ? `生效: ${effective.value} (帧固定)`
+      : effective.source === "resource"
+        ? `生效: ${effective.value} (整图固定)`
+        : `生效: ${effective.value} (默认)`;
+
+    elements.resourceSeedLabel.textContent = isMultiFrame ? "整图 Seed" : "图片 Seed";
+    elements.resourceSeedInput.placeholder = `默认 (${state.defaultSeed})`;
+    if (document.activeElement !== elements.resourceSeedInput) {
+      elements.resourceSeedInput.value = hasFixedSeedValue(resource.seed)
+        ? String(resource.seed)
+        : "";
+    }
+    elements.resourceSeedClear.disabled = !hasFixedSeedValue(resource.seed);
+
+    elements.frameSeedGroup.hidden = !isMultiFrame;
+    const frameSeeds = normalizedResourceFrameSeeds(resource);
+    if (isMultiFrame) {
+      elements.frameSeedLabel.textContent = `帧 #${frameNumber}`;
+      const inheritedLabel = hasFixedSeedValue(resource.seed)
+        ? `跟随整图 (${resource.seed})`
+        : `默认 (${state.defaultSeed})`;
+      elements.frameSeedInput.placeholder = inheritedLabel;
+      const currentFrameSeed = frameSeeds[String(frameNumber)];
+      if (document.activeElement !== elements.frameSeedInput) {
+        elements.frameSeedInput.value = hasFixedSeedValue(currentFrameSeed)
+          ? String(currentFrameSeed)
+          : "";
+      }
+      elements.frameSeedClear.disabled = !hasFixedSeedValue(currentFrameSeed);
+    }
+
+    const fixedFrames = fixedFrameSeedEntries(resource);
+    elements.frameSeedChips.replaceChildren();
+    elements.frameSeedChips.hidden = !isMultiFrame || fixedFrames.length === 0;
+    if (isMultiFrame && fixedFrames.length > 0) {
+      for (const [fNum, seedValue] of fixedFrames) {
+        const chip = document.createElement("span");
+        chip.className = "frame-seed-chip";
+        chip.classList.toggle("active", fNum === frameNumber);
+        chip.title = `跳转到第 #${fNum} 帧 · 固定 Seed ${seedValue}`;
+        const label = document.createElement("span");
+        label.textContent = `#${fNum}: ${seedValue}`;
+        chip.append(label);
+        chip.addEventListener("click", () => {
+          stopPlayback();
+          void loadPreviewFrame(fNum - 1);
+        });
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "frame-seed-chip-remove";
+        remove.textContent = "×";
+        remove.title = `清除第 #${fNum} 帧的固定 Seed`;
+        remove.addEventListener("click", (event) => {
+          event.stopPropagation();
+          void saveFrameSeed(resource.id, fNum, null).catch(handleError);
+        });
+        chip.append(remove);
+        elements.frameSeedChips.append(chip);
+      }
+    }
+
+    if (elements.previewRefineBar) {
+      elements.previewRefineBar.hidden = false;
+      const frameRefines = normalizedResourceFrameRefines(resource);
+      const activeRefine = isMultiFrame
+        ? frameRefines[String(frameNumber)] || null
+        : normalizedSingleRefine(resource.refine);
+      elements.previewRefineTitle.textContent = isMultiFrame
+        ? `AI 后处理精修 · 帧 #${frameNumber}`
+        : "AI 后处理精修";
+      elements.previewRefineStatus.className = activeRefine
+        ? "seed-effective-badge is-refine"
+        : "seed-effective-badge is-default";
+      elements.previewRefineStatus.textContent = activeRefine
+        ? `已启用 (seed=${activeRefine.seed})`
+        : "未启用";
+      if (document.activeElement !== elements.refinePromptInput) {
+        elements.refinePromptInput.value = activeRefine ? activeRefine.prompt : "";
+      }
+      if (document.activeElement !== elements.refineSeedInput) {
+        elements.refineSeedInput.value = activeRefine ? String(activeRefine.seed) : "";
+      }
+      elements.refineSeedInput.placeholder = String(state.defaultRefineSeed);
+      elements.refineClear.disabled = !activeRefine;
+
+      const refineEntries = fixedFrameRefineEntries(resource);
+      elements.frameRefineChips.replaceChildren();
+      elements.frameRefineChips.hidden = !isMultiFrame || refineEntries.length === 0;
+      if (isMultiFrame && refineEntries.length > 0) {
+        for (const [fNum, cfg] of refineEntries) {
+          const chip = document.createElement("span");
+          chip.className = "frame-seed-chip is-refine";
+          chip.classList.toggle("active", fNum === frameNumber);
+          chip.title = `跳转到第 #${fNum} 帧 · AI 精修 (seed=${cfg.seed})\n${cfg.prompt}`;
+          const label = document.createElement("span");
+          label.textContent = `#${fNum} 精修 (s${cfg.seed})`;
+          chip.append(label);
+          chip.addEventListener("click", () => {
+            stopPlayback();
+            void loadPreviewFrame(fNum - 1);
+          });
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "frame-seed-chip-remove";
+          remove.textContent = "×";
+          remove.title = `清除第 #${fNum} 帧的 AI 精修`;
+          remove.addEventListener("click", (event) => {
+            event.stopPropagation();
+            void saveRefineConfig(resource.id, fNum, null).catch(handleError);
+          });
+          chip.append(remove);
+          elements.frameRefineChips.append(chip);
+        }
+      }
+    }
   }
 
   function applyPreviewScale() {
@@ -4883,6 +5323,18 @@
         return;
       }
       state.preview.count = Math.max(1, Number(detail.frameCount || 1));
+      if (typeof detail.defaultSeed === "number") {
+        state.defaultSeed = detail.defaultSeed;
+      }
+      if (typeof detail.defaultRefineSeed === "number") {
+        state.defaultRefineSeed = detail.defaultRefineSeed;
+      }
+      if (resource) {
+        resource.seed = hasFixedSeedValue(detail.seed) ? detail.seed : null;
+        resource.frameSeeds = normalizedResourceFrameSeeds(detail);
+        resource.refine = normalizedSingleRefine(detail.refine);
+        resource.frameRefines = normalizedResourceFrameRefines(detail);
+      }
       state.preview.generatedAvailable = Boolean(detail.generated);
       state.preview.generatedFactor = Number(detail.generatedFactor || 2);
       state.preview.previewVersion = String(detail.previewVersion || "");
@@ -5161,6 +5613,8 @@
         button.disabled = selectedRows.length === 0;
         button.classList.toggle("is-active", active);
         button.setAttribute("aria-pressed", String(active));
+      } else if (command === "set-seed") {
+        button.disabled = selectedRows.length === 0;
       } else if (command === "open-directory") {
         button.disabled = !resource?.hasGeneratedFiles;
       } else if (command === "delete-generated") {
@@ -5371,6 +5825,14 @@
       );
       return;
     }
+    if (command === "set-seed") {
+      const targets = selectedRowResources();
+      if (!targets.length) {
+        targets.push(resource);
+      }
+      await promptResourceSeed(targets);
+      return;
+    }
     const routes = {
       "open-directory": "generated-directory-opens",
       mapping: "mapping-editor-opens",
@@ -5441,6 +5903,9 @@
     try {
       const data = await apiGet("bootstrap");
       state.data = data;
+      if (typeof data.defaultSeed === "number") {
+        state.defaultSeed = data.defaultSeed;
+      }
       state.schemes = Array.isArray(data.schemes) ? data.schemes : [];
       applyGenerationState(data.generation);
       state.mod = data.mod || state.mod;
@@ -5960,6 +6425,118 @@
   elements.splitPosition.addEventListener("input", () => {
     setPreviewSplitPercent(elements.splitPosition.value || 50);
   });
+  const submitResourceSeed = async () => {
+    const id = state.preview.id;
+    if (!id || state.preview.multiple) {
+      return;
+    }
+    try {
+      const parsed = parseSeedInputText(elements.resourceSeedInput.value);
+      await saveResourceSeed([id], parsed);
+      elements.resourceSeedInput.blur();
+    } catch (error) {
+      handleError(error);
+    }
+  };
+  const submitFrameSeed = async () => {
+    const id = state.preview.id;
+    if (!id || state.preview.multiple || state.preview.count <= 1) {
+      return;
+    }
+    try {
+      const parsed = parseSeedInputText(elements.frameSeedInput.value);
+      await saveFrameSeed(id, state.preview.frame + 1, parsed);
+      elements.frameSeedInput.blur();
+    } catch (error) {
+      handleError(error);
+    }
+  };
+  const submitRefine = async () => {
+    const id = state.preview.id;
+    if (!id || state.preview.multiple) {
+      return;
+    }
+    try {
+      const prompt = String(elements.refinePromptInput.value ?? "").trim();
+      const frameNumber = state.preview.count > 1 ? state.preview.frame + 1 : null;
+      if (!prompt) {
+        await saveRefineConfig(id, frameNumber, null);
+      } else {
+        const parsedSeed = parseSeedInputText(elements.refineSeedInput.value);
+        await saveRefineConfig(id, frameNumber, {
+          prompt,
+          seed: parsedSeed === null ? state.defaultRefineSeed : parsedSeed,
+        });
+      }
+      elements.refinePromptInput.blur();
+      elements.refineSeedInput.blur();
+    } catch (error) {
+      handleError(error);
+    }
+  };
+  elements.resourceSeedSave.addEventListener("click", () => {
+    void submitResourceSeed();
+  });
+  elements.resourceSeedClear.addEventListener("click", () => {
+    const id = state.preview.id;
+    if (!id || state.preview.multiple) {
+      return;
+    }
+    void saveResourceSeed([id], null).catch(handleError);
+  });
+  elements.resourceSeedInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void submitResourceSeed();
+    }
+  });
+  elements.frameSeedSave.addEventListener("click", () => {
+    void submitFrameSeed();
+  });
+  elements.frameSeedClear.addEventListener("click", () => {
+    const id = state.preview.id;
+    if (!id || state.preview.multiple || state.preview.count <= 1) {
+      return;
+    }
+    void saveFrameSeed(id, state.preview.frame + 1, null).catch(handleError);
+  });
+  elements.frameSeedInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void submitFrameSeed();
+    }
+  });
+  if (elements.refineSave) {
+    elements.refineSave.addEventListener("click", () => {
+      void submitRefine();
+    });
+  }
+  if (elements.refineClear) {
+    elements.refineClear.addEventListener("click", () => {
+      const id = state.preview.id;
+      if (!id || state.preview.multiple) {
+        return;
+      }
+      const frameNumber = state.preview.count > 1 ? state.preview.frame + 1 : null;
+      void saveRefineConfig(id, frameNumber, null).catch(handleError);
+    });
+  }
+  if (elements.refinePromptInput) {
+    elements.refinePromptInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        void submitRefine();
+      }
+    });
+  }
+  if (elements.refineSeedInput) {
+    elements.refineSeedInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        void submitRefine();
+      }
+    });
+  }
   elements.previewStage.addEventListener("wheel", (event) => {
     if (
       state.preview.multiple

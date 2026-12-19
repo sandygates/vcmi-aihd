@@ -14579,6 +14579,15 @@
                                 },
                                 {
                                     "animation": false,
+                                    "frameRefines": {
+                                        "9": {
+                                            "prompt": "Keep the exact pose, composition, spiked dark steel helmet, chainmail neckguard, blue and white tabard, raised sword, muscular arms, and castle sky background unchanged. Fix only the knight's face under the helmet: make his head clearly turned to the right in a natural 3/4 right-facing side profile showing mainly his right cheek, one natural right eye and eyebrow, a clean nose profile, and a neat short brown beard. No glasses, no goggles, no awkward front-facing eyes. Classic Heroes of Might and Magic 3 fantasy painted portrait style.",
+                                            "seed": 42
+                                        }
+                                    },
+                                    "frameSeeds": {
+                                        "16": 710700
+                                    },
                                     "name": "SPRITES/TWCRPORT",
                                     "type": 2
                                 }

@@ -664,18 +664,31 @@ def install_convrot_support(model_loader, torch, compute_dtype=None):
                     chunk.reshape(chunk.shape[0], groups, self.group_size),
                     rotation,
                 ).reshape(chunk.shape[0], self.in_features)
-                row_max = rotated.abs().amax(dim=1, keepdim=True).clamp_min(
-                    scale_floor
+                abs_max = rotated.abs().amax(dim=1, keepdim=True)
+                row_scale = (abs_max.float() / 127.0).clamp(min=1e-30)
+                denom = row_scale.to(dtype=rotated.dtype)
+                tiny = torch.finfo(rotated.dtype).tiny
+                denom = torch.where(
+                    denom == 0,
+                    torch.full_like(denom, tiny),
+                    denom,
                 )
-                rotated.mul_(127.0 / row_max)
-                rotated.round_().clamp_(-127, 127)
-                quantized = rotated.to(torch.int8)
+                quantized = (
+                    (rotated / denom)
+                    .round_()
+                    .clamp_(-128.0, 127.0)
+                    .to(torch.int8)
+                )
                 accum = self._int_mm(quantized, weight_t)
-                scaled = accum.to(torch.float32)
-                scaled.mul_(row_max)
-                scaled.mul_(self.weight_scale_quantized.unsqueeze(0))
+                chunk_scales = (
+                    row_scale
+                    * self.weight_scale.reshape(1, -1)
+                )
+                scaled = (accum.to(torch.float32) * chunk_scales).to(x.dtype)
                 if self.bias is not None:
-                    scaled.add_(self.bias)
+                    scaled.add_(
+                        self.bias.to(dtype=scaled.dtype).reshape(1, -1)
+                    )
                 return scaled
 
             if rows <= row_chunk:
@@ -1132,7 +1145,6 @@ def main():
         from PIL import Image
         import inference_cli
         import src.core.generation_phases as seedvr2_generation_phases
-        import src.core.generation_utils as seedvr2_generation_utils
         import src.core.model_loader as seedvr2_model_loader
         import src.optimization.performance as seedvr2_performance
         import src.optimization.memory_manager as seedvr2_memory_manager
@@ -1250,8 +1262,6 @@ def main():
         "batched_jobs": 0,
         "fallback_jobs": 0,
     }
-    transform_cache = {}
-
     def prepare_input(request):
         response_path = request.get("response")
         try:
@@ -1365,7 +1375,7 @@ def main():
                 model_height, model_width = rgb_frames.shape[1:3]
             frames = torch.from_numpy(
                 rgb_frames.astype(np.float32) / 255.0
-            ).to(torch.float16)
+            )
             blocks_to_swap = resolve_blocks_to_swap(
                 model_width,
                 model_height,
@@ -1470,11 +1480,92 @@ def main():
             torch.cuda.empty_cache()
             return job
 
-    def run_gpu_batch(jobs):
+    def ensure_fast_runner():
         runner = runner_cache.get("runner")
         ctx = runner_cache.get("ctx")
-        if runner is None or ctx is None:
-            return None
+        if runner is not None and ctx is not None:
+            return runner, ctx
+        platform_type = inference_cli.get_gpu_backend()
+        inference_device = inference_cli._device_id_to_name(
+            device_id,
+            platform_type,
+        )
+        ctx = inference_cli.setup_generation_context(
+            dit_device=inference_device,
+            vae_device=inference_device,
+            dit_offload_device=None,
+            vae_offload_device=None,
+            tensor_offload_device="cpu",
+            debug=inference_cli.debug,
+        )
+        ctx["compute_dtype"] = cache_policy["compute_dtype"]
+        cache_policy["enabled"] = True
+        runner, cache_context = inference_cli.prepare_runner(
+            dit_model=inference_args.dit_model,
+            vae_model=inference_cli.DEFAULT_VAE,
+            model_dir=inference_args.model_dir,
+            debug=inference_cli.debug,
+            ctx=ctx,
+            dit_cache=True,
+            vae_cache=True,
+            dit_id="cli_dit",
+            vae_id="cli_vae",
+            block_swap_config={
+                "blocks_to_swap": 0,
+                "swap_io_components": False,
+                "offload_device": "none",
+            },
+            encode_tiled=inference_args.vae_encode_tiled,
+            encode_tile_size=(
+                inference_args.vae_encode_tile_size,
+                inference_args.vae_encode_tile_size,
+            ),
+            encode_tile_overlap=(
+                inference_args.vae_encode_tile_overlap,
+                inference_args.vae_encode_tile_overlap,
+            ),
+            decode_tiled=inference_args.vae_decode_tiled,
+            decode_tile_size=(
+                inference_args.vae_decode_tile_size,
+                inference_args.vae_decode_tile_size,
+            ),
+            decode_tile_overlap=(
+                inference_args.vae_decode_tile_overlap,
+                inference_args.vae_decode_tile_overlap,
+            ),
+            tile_debug="false",
+            attention_mode=inference_args.attention_mode,
+        )
+        ctx["cache_context"] = cache_context
+        runner._vcmi_keep_models_resident = True
+        runner.config.vae.use_sample = False
+        runner.config.diffusion.timesteps.transform = False
+        seedvr2_generation_phases.materialize_model(
+            runner,
+            "vae",
+            ctx["vae_device"],
+            runner.config,
+            inference_cli.debug,
+        )
+        seedvr2_generation_phases.materialize_model(
+            runner,
+            "dit",
+            ctx["dit_device"],
+            runner.config,
+            inference_cli.debug,
+        )
+        runner_cache["runner"] = runner
+        runner_cache["ctx"] = ctx
+        ctx["text_embeds"] = inference_cli.load_text_embeddings(
+            inference_cli.script_directory,
+            ctx["dit_device"],
+            ctx["compute_dtype"],
+            inference_cli.debug,
+        )
+        return runner, ctx
+
+    def run_gpu_batch(jobs):
+        runner, ctx = ensure_fast_runner()
         if last_blocks_to_swap not in {None, 0}:
             return None
         if not getattr(runner, "_vcmi_keep_models_resident", False):
@@ -1518,27 +1609,6 @@ def main():
                 ctx["compute_dtype"],
                 inference_cli.debug,
             )
-            transform_key = (
-                first["model_width"],
-                first["model_height"],
-            )
-            transform = transform_cache.get(transform_key)
-            if transform is None:
-                transform = (
-                    seedvr2_generation_utils.prepare_video_transforms(
-                        min(
-                            first["model_width"],
-                            first["model_height"],
-                        ),
-                        max(
-                            first["model_width"],
-                            first["model_height"],
-                        ),
-                        inference_cli.debug,
-                    )
-                )
-                transform_cache[transform_key] = transform
-
             if (
                 not getattr(runner, "_vcmi_diffusion_configured", False)
                 or getattr(runner, "sampler", None) is None
@@ -1558,13 +1628,19 @@ def main():
                 contextlib.redirect_stdout(sys.stderr),
                 torch.inference_mode(),
             ):
+                vae_dtype = cache_policy.get("vae_dtype", torch.float16)
                 transformed = []
+                references = []
                 for job in jobs:
                     video = job["frames"].permute(0, 3, 1, 2).to(
                         device=ctx["vae_device"],
-                        dtype=torch.float16,
+                        dtype=torch.float32,
                     )
-                    transformed.append(transform(video))
+                    video = video.clamp(0.0, 1.0) * 2.0 - 1.0
+                    references.append(video)
+                    transformed.append(
+                        video.to(dtype=vae_dtype).permute(1, 0, 2, 3)
+                    )
 
                 latents = runner.vae_encode(transformed)
                 noises = []
@@ -1600,23 +1676,19 @@ def main():
                     **batch_texts,
                 )
                 decoded = runner.vae_decode(
-                    [item.to(dtype=torch.float16) for item in upscaled]
+                    [item.to(dtype=vae_dtype) for item in upscaled]
                 )
                 samples = seedvr2_performance.optimized_video_rearrange(
                     decoded
                 )
 
                 prepared_results = []
-                for job, transformed_video, sample in zip(
+                for job, reference_video, sample in zip(
                     jobs,
-                    transformed,
+                    references,
                     samples,
                 ):
-                    input_video = (
-                        seedvr2_performance.optimized_single_video_rearrange(
-                            transformed_video
-                        )
-                    )
+                    input_video = reference_video
                     height = job["model_height"]
                     width = job["model_width"]
                     if sample.shape[-2:] != (height, width):
@@ -1624,8 +1696,8 @@ def main():
                     if input_video.shape[-2:] != (height, width):
                         input_video = input_video[..., :height, :width]
                     sample = seedvr2_color_fix.lab_color_transfer(
-                        sample,
-                        input_video,
+                        sample.float(),
+                        input_video.float(),
                         inference_cli.debug,
                         luminance_weight=0.8,
                     )
@@ -1666,12 +1738,8 @@ def main():
                 output_paths = [request["output"]]
             model_width = job["model_width"]
             model_height = job["model_height"]
-            source_width = job["source_width"]
-            source_height = job["source_height"]
             target_width = job["target_width"]
             target_height = job["target_height"]
-            padded_width = job["padded_width"]
-            padded_height = job["padded_height"]
             scale = job["scale"]
             if "_result" in job and "output" not in job:
                 job["output"] = result_to_frame_batch(
@@ -1703,9 +1771,18 @@ def main():
                         ),
                     )
                 left, top, _, _ = job["crop"]
-                if padded_width != source_width or padded_height != source_height:
-                    x = left * scale
-                    y = top * scale
+                x = int(left * scale)
+                y = int(top * scale)
+                if (
+                    frame.shape[1] >= x + target_width
+                    and frame.shape[0] >= y + target_height
+                    and (
+                        frame.shape[1] != target_width
+                        or frame.shape[0] != target_height
+                        or x != 0
+                        or y != 0
+                    )
+                ):
                     frame = frame[
                         y : y + target_height,
                         x : x + target_width,
@@ -1727,7 +1804,7 @@ def main():
                         ),
                     )
                 output_rgb = np.ascontiguousarray(
-                    (frame * 255.0 + 0.5).astype(np.uint8)
+                    (frame * 255.0).astype(np.uint8)
                 )
                 output_format = str(
                     request.get("outputFormat", "png")
@@ -1826,8 +1903,18 @@ def main():
                         break
 
             results = None
-            if len(jobs) > 1:
-                results = run_gpu_batch(jobs)
+            if (
+                "error" not in job
+                and job.get("frame_count", 1) == 1
+                and job.get("blocks_to_swap") == 0
+                and last_blocks_to_swap in {None, 0}
+            ):
+                try:
+                    results = run_gpu_batch(jobs)
+                except Exception:
+                    traceback.print_exc(file=sys.stderr)
+                    sys.stderr.flush()
+                    results = None
             if results is None:
                 results = [run_gpu(item) for item in jobs]
                 if len(jobs) > 1:

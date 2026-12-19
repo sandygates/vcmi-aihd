@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -165,6 +166,14 @@ struct ManifestAnimations
 	bool writeLayouts = true;
 };
 
+struct ManifestImageRefineRuntime
+{
+	std::string configPath;
+	std::string comfyDir;
+	std::string pythonExecutable;
+	std::string defaultModel = "flux2-klein-4b";
+};
+
 struct ManifestGeneration
 {
 	std::vector<int> scales;
@@ -174,6 +183,7 @@ struct ManifestGeneration
 	ManifestQuantization quantization;
 	ManifestDenoise denoise;
 	ManifestAnimations animations;
+	ManifestImageRefineRuntime imageRefine;
 	UnsupportedPolicy unsupportedPolicy = UnsupportedPolicy::REJECT;
 };
 
@@ -192,6 +202,21 @@ struct GenerationSource
 	std::string originEntry;
 };
 
+struct ManifestRefine
+{
+	std::string prompt;
+	std::string model;
+	std::optional<int> seed;
+	std::optional<int> steps;
+	std::optional<double> cfg;
+	std::optional<int> resolution;
+
+	bool empty() const
+	{
+		return prompt.empty();
+	}
+};
+
 struct ManifestInput
 {
 	std::string id;
@@ -199,6 +224,12 @@ struct ManifestInput
 	ManifestInputMode mode = ManifestInputMode::AUTO;
 	ManifestInputType type = ManifestInputType::AUTO;
 	std::optional<bool> animation;
+	std::optional<int> seed;
+	/// 1-based frame index -> fixed seed.
+	std::map<int, int> frameSeeds;
+	std::optional<ManifestRefine> refine;
+	/// 1-based frame index -> per-frame post-processing refine configuration.
+	std::map<int, ManifestRefine> frameRefines;
 	bool recursive = false;
 	std::vector<std::string> include;
 	std::vector<std::string> exclude;

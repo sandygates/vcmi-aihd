@@ -772,6 +772,16 @@ bool WorkerProcessController::start(
 					}
 					job.generation.realesrgan.model =
 						"realesrgan-x4plus";
+					{
+						const QString appRefineConfig =
+							QDir(QCoreApplication::applicationDirPath())
+								.filePath(QStringLiteral("config/aihd/refine.json"));
+						if(QFileInfo::exists(appRefineConfig))
+						{
+							job.generation.imageRefine.configPath =
+								QDir::cleanPath(appRefineConfig).toUtf8().toStdString();
+						}
+					}
 					job.generation.animations.enabled = true;
 					job.generation.animations.writeLayouts = true;
 					job.execution.continueOnError = true;
@@ -1023,6 +1033,46 @@ bool WorkerProcessController::start(
 						inputDefinition.source.originEntry = sourceEntry;
 						inputDefinition.type = type;
 						inputDefinition.animation = animation;
+						if(const auto seedIt = options.resourceSeeds.find(resource);
+							seedIt != options.resourceSeeds.end())
+						{
+							inputDefinition.seed = seedIt->second.seed;
+							inputDefinition.frameSeeds = seedIt->second.frameSeeds;
+						}
+						if(const auto refineIt = options.resourceRefines.find(resource);
+							refineIt != options.resourceRefines.end())
+						{
+							const auto toManifestRefine = [](
+								const HighResGeneration::ResourceRefineConfig & src
+							)
+							{
+								HighResMvp::ManifestRefine dst;
+								dst.prompt = src.prompt.toUtf8().toStdString();
+								dst.model = src.model.isEmpty()
+									? std::string("flux2-klein-4b")
+									: src.model.toUtf8().toStdString();
+								dst.seed = src.seed;
+								dst.steps = src.steps;
+								dst.cfg = src.cfg;
+								dst.resolution = src.resolution;
+								return dst;
+							};
+							if(refineIt->second.refine.has_value()
+								&& !refineIt->second.refine->empty())
+							{
+								inputDefinition.refine =
+									toManifestRefine(*refineIt->second.refine);
+							}
+							for(const auto & [frameNumber, frameRefine] :
+								refineIt->second.frameRefines)
+							{
+								if(frameNumber >= 1 && !frameRefine.empty())
+								{
+									inputDefinition.frameRefines[frameNumber] =
+										toManifestRefine(frameRefine);
+								}
+							}
+						}
 						inputDefinition.output =
 							outputPathForResource(resource, type)
 								.toUtf8()
