@@ -1719,29 +1719,39 @@ void testTransparentColorBleed(const std::filesystem::path & directory)
 		cutout.pixels[offset + 2] = b;
 		cutout.pixels[offset + 3] = a;
 	};
+	for(uint32_t y = 0; y < cutout.height; ++y)
+	{
+		for(uint32_t x = 0; x < cutout.width; ++x)
+			setPixel(x, y, 200, 180, 60, 255);
+	}
+	// Transparent flag cutout surrounded by a 1-pixel opaque black outline.
 	for(uint32_t y = 2; y <= 4; ++y)
 	{
 		for(uint32_t x = 2; x <= 4; ++x)
-			setPixel(x, y, 200, 180, 60, 255);
+			setPixel(x, y, 0, 0, 0, 255);
 	}
-	setPixel(2, 2, 10, 10, 10, 255);
-	setPixel(3, 2, 220, 200, 80, 255);
+	setPixel(3, 3, 0, 0, 0, 0);
 	HighResMvp::bleedTransparentColorsForOpaqueInference(cutout);
 	const auto pixelAt = [&cutout](uint32_t x, uint32_t y)
 	{
 		return cutout.pixels.data()
 			+ (static_cast<size_t>(y) * cutout.width + x) * 4;
 	};
-	const unsigned char * darkenedCorner = pixelAt(2, 2);
-	CHECK(darkenedCorner[0] == 200);
-	CHECK(darkenedCorner[1] == 180);
-	CHECK(darkenedCorner[2] == 60);
-	CHECK(darkenedCorner[3] == 255);
-	const unsigned char * brightEdge = pixelAt(3, 2);
-	CHECK(brightEdge[0] == 220);
-	CHECK(brightEdge[1] == 200);
-	CHECK(brightEdge[2] == 80);
-	CHECK(brightEdge[3] == 255);
+	const unsigned char * outline = pixelAt(2, 2);
+	CHECK(outline[0] == 0);
+	CHECK(outline[1] == 0);
+	CHECK(outline[2] == 0);
+	CHECK(outline[3] == 255);
+	const unsigned char * flagHole = pixelAt(3, 3);
+	CHECK(flagHole[0] == 0);
+	CHECK(flagHole[1] == 0);
+	CHECK(flagHole[2] == 0);
+	CHECK(flagHole[3] == 255);
+	const unsigned char * exterior = pixelAt(0, 0);
+	CHECK(exterior[0] == 200);
+	CHECK(exterior[1] == 180);
+	CHECK(exterior[2] == 60);
+	CHECK(exterior[3] == 255);
 }
 
 void testBilateralDenoise()
