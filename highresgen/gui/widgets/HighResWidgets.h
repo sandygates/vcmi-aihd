@@ -55,6 +55,10 @@ struct PerformanceChartSample
 	double memoryPercent = -1.0;
 	double gpuPercent = -1.0;
 	double vramBandwidthPercent = -1.0;
+	double vramUsedPercent = -1.0;
+	double vramUsedMb = -1.0;
+	double vramTotalMb = -1.0;
+	double generationSpeedPerMin = -1.0;
 };
 
 /// Rolling line chart for live generation resource utilization.
@@ -70,7 +74,11 @@ public:
 		double cpuPercent,
 		double memoryPercent,
 		double gpuPercent,
-		double vramBandwidthPercent
+		double vramBandwidthPercent,
+		double vramUsedPercent = -1.0,
+		int vramUsedMb = -1,
+		int vramTotalMb = -1,
+		double generationSpeedPerMin = -1.0
 	);
 	void clear();
 
@@ -86,8 +94,9 @@ private:
 	{
 		qint64 bucketMs = 1;
 		qint64 currentBucketStart = -1;
-		std::array<double, 4> sums{};
-		std::array<int, 4> counts{};
+		std::array<double, 7> sums{};
+		std::array<int, 7> counts{};
+		double lastVramTotalMb = -1.0;
 		QVector<PerformanceChartSample> buckets;
 	};
 

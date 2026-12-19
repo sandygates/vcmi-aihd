@@ -42,6 +42,7 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <cmath>
 
 namespace
 {
@@ -50,7 +51,44 @@ struct PerformanceSeries
 	QString label;
 	QColor color;
 	double PerformanceChartSample::* value;
+	bool autoScale = false;
+	bool showVramGb = false;
 };
+
+double niceAxisCeiling(double maxValue)
+{
+	if(maxValue <= 0.0)
+		return 10.0;
+	const double exponent = std::floor(std::log10(maxValue));
+	const double base = std::pow(10.0, exponent);
+	const double scaled = maxValue / base;
+	double step = 10.0;
+	if(scaled <= 1.0)
+		step = 1.0;
+	else if(scaled <= 2.0)
+		step = 2.0;
+	else if(scaled <= 5.0)
+		step = 5.0;
+	return std::max(2.0, step * base);
+}
+
+QString formatSpeedRate(double perMin)
+{
+	if(perMin < 0.0)
+		return QStringLiteral("--");
+	if(perMin >= 100.0)
+		return QString::number(perMin, 'f', 0) + QStringLiteral("/m");
+	return QString::number(perMin, 'f', 1) + QStringLiteral("/m");
+}
+
+QString formatAxisValue(double value)
+{
+	if(value >= 1000.0)
+		return QString::number(value / 1000.0, 'f', 1) + QLatin1Char('k');
+	if(value >= 10.0 || std::abs(value - std::round(value)) < 0.05)
+		return QString::number(static_cast<int>(std::round(value)));
+	return QString::number(value, 'f', 1);
+}
 
 double sampleValue(
 	const PerformanceChartSample & sample,
@@ -159,7 +197,11 @@ void PerformanceChartWidget::addSample(
 	double cpuPercent,
 	double memoryPercent,
 	double gpuPercent,
-	double vramBandwidthPercent
+	double vramBandwidthPercent,
+	double vramUsedPercent,
+	int vramUsedMb,
+	int vramTotalMb,
+	double generationSpeedPerMin
 )
 {
 	const PerformanceChartSample sample{
@@ -168,16 +210,23 @@ void PerformanceChartWidget::addSample(
 		memoryPercent,
 		gpuPercent,
 		vramBandwidthPercent,
+		vramUsedPercent,
+		vramUsedMb >= 0 ? static_cast<double>(vramUsedMb) : -1.0,
+		vramTotalMb > 0 ? static_cast<double>(vramTotalMb) : -1.0,
+		generationSpeedPerMin,
 	};
 	rawSamples.push_back(sample);
 	if(rawSamples.size() > maximumSamples)
 		rawSamples.remove(0, rawSamples.size() - maximumSamples);
 
-	const std::array<double, 4> values{{
+	const std::array<double, 7> values{{
 		cpuPercent,
 		memoryPercent,
 		gpuPercent,
 		vramBandwidthPercent,
+		vramUsedPercent,
+		sample.vramUsedMb,
+		generationSpeedPerMin,
 	}};
 	for(RangeAccumulator & range : averagedRanges)
 	{
@@ -194,10 +243,16 @@ void PerformanceChartWidget::addSample(
 				-1.0,
 				-1.0,
 				-1.0,
+				-1.0,
+				-1.0,
+				-1.0,
+				-1.0,
 			});
 			if(range.buckets.size() > maximumSamples)
 				range.buckets.remove(0, range.buckets.size() - maximumSamples);
 		}
+		if(sample.vramTotalMb > 0.0)
+			range.lastVramTotalMb = sample.vramTotalMb;
 		for(size_t index = 0; index < values.size(); ++index)
 		{
 			if(values[index] >= 0.0)
@@ -219,6 +274,16 @@ void PerformanceChartWidget::addSample(
 		bucket.vramBandwidthPercent = range.counts[3] > 0
 			? range.sums[3] / range.counts[3]
 			: -1.0;
+		bucket.vramUsedPercent = range.counts[4] > 0
+			? range.sums[4] / range.counts[4]
+			: -1.0;
+		bucket.vramUsedMb = range.counts[5] > 0
+			? range.sums[5] / range.counts[5]
+			: -1.0;
+		bucket.vramTotalMb = range.lastVramTotalMb;
+		bucket.generationSpeedPerMin = range.counts[6] > 0
+			? range.sums[6] / range.counts[6]
+			: -1.0;
 	}
 	update();
 }
@@ -231,6 +296,7 @@ void PerformanceChartWidget::clear()
 		range.currentBucketStart = -1;
 		range.sums.fill(0.0);
 		range.counts.fill(0);
+		range.lastVramTotalMb = -1.0;
 		range.buckets.clear();
 	}
 	update();
@@ -267,11 +333,13 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 	const QPalette currentPalette = palette();
 	painter.fillRect(rect(), currentPalette.color(QPalette::Base));
 
-	const std::array<PerformanceSeries, 4> series{{
-		{tr("CPU"), QColor(59, 130, 246), &PerformanceChartSample::cpuPercent},
-		{tr("GPU"), QColor(34, 197, 94), &PerformanceChartSample::gpuPercent},
-		{tr("VRAM BW"), QColor(245, 158, 11), &PerformanceChartSample::vramBandwidthPercent},
-		{tr("RAM use"), QColor(168, 85, 247), &PerformanceChartSample::memoryPercent},
+	const std::array<PerformanceSeries, 6> series{{
+		{tr("CPU"), QColor(59, 130, 246), &PerformanceChartSample::cpuPercent, false, false},
+		{tr("GPU"), QColor(34, 197, 94), &PerformanceChartSample::gpuPercent, false, false},
+		{tr("VRAM use"), QColor(6, 182, 212), &PerformanceChartSample::vramUsedPercent, false, true},
+		{tr("RAM use"), QColor(168, 85, 247), &PerformanceChartSample::memoryPercent, false, false},
+		{tr("VRAM BW"), QColor(245, 158, 11), &PerformanceChartSample::vramBandwidthPercent, false, false},
+		{tr("Speed"), QColor(244, 63, 94), &PerformanceChartSample::generationSpeedPerMin, true, false},
 	}};
 	const std::array<qint64, 4> rangeDurations{{
 		60LL * 1000,
@@ -297,16 +365,18 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 
 	const QRectF content = QRectF(rect()).adjusted(8, 36, -8, -8);
 	constexpr int gap = 8;
-	const double panelWidth = (content.width() - gap) / 2.0;
-	const double panelHeight = (content.height() - gap) / 2.0;
-	if(panelWidth <= 80.0 || panelHeight <= 60.0)
+	constexpr int columns = 3;
+	constexpr int rows = 2;
+	const double panelWidth = (content.width() - gap * (columns - 1)) / static_cast<double>(columns);
+	const double panelHeight = (content.height() - gap * (rows - 1)) / static_cast<double>(rows);
+	if(panelWidth <= 60.0 || panelHeight <= 60.0)
 		return;
 
 	for(size_t panelIndex = 0; panelIndex < series.size(); ++panelIndex)
 	{
 		const PerformanceSeries & item = series[panelIndex];
-		const int column = static_cast<int>(panelIndex % 2);
-		const int row = static_cast<int>(panelIndex / 2);
+		const int column = static_cast<int>(panelIndex % columns);
+		const int row = static_cast<int>(panelIndex / columns);
 		const QRectF panel(
 			content.left() + column * (panelWidth + gap),
 			content.top() + row * (panelHeight + gap),
@@ -321,6 +391,8 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 		painter.drawRect(panel.adjusted(0.5, 0.5, -0.5, -0.5));
 
 		double latest = -1.0;
+		double latestVramUsedMb = -1.0;
+		double latestVramTotalMb = -1.0;
 		double maximum = -1.0;
 		double sum = 0.0;
 		int count = 0;
@@ -332,14 +404,35 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 			if(value < 0.0)
 				continue;
 			latest = value;
+			if(item.showVramGb && sample.vramUsedMb >= 0.0 && sample.vramTotalMb > 0.0)
+			{
+				latestVramUsedMb = sample.vramUsedMb;
+				latestVramTotalMb = sample.vramTotalMb;
+			}
 			maximum = std::max(maximum, value);
 			sum += value;
 			++count;
 		}
 
-		const QString currentText = latest >= 0.0
-			? QString::number(latest, 'f', 0) + QLatin1Char('%')
-			: QStringLiteral("--");
+		QString currentText;
+		if(item.autoScale)
+		{
+			currentText = formatSpeedRate(latest);
+		}
+		else if(latest >= 0.0)
+		{
+			currentText = QString::number(latest, 'f', 0) + QLatin1Char('%');
+			if(item.showVramGb && latestVramUsedMb >= 0.0 && latestVramTotalMb > 0.0)
+			{
+				currentText += QStringLiteral(" (%1/%2G)")
+					.arg(QString::number(latestVramUsedMb / 1024.0, 'f', 1))
+					.arg(QString::number(latestVramTotalMb / 1024.0, 'f', 1));
+			}
+		}
+		else
+		{
+			currentText = QStringLiteral("--");
+		}
 		const QString title = item.label + QLatin1Char(' ') + currentText;
 		QFont headerFont = chartFont;
 		headerFont.setBold(true);
@@ -368,10 +461,15 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 			);
 			if(detailRect.width() > 30.0)
 			{
-				const QString detail = metrics.elidedText(
-					tr("avg %1%  max %2%")
+				const QString rawDetail = item.autoScale
+					? tr("avg %1  max %2")
+						.arg(formatSpeedRate(sum / count))
+						.arg(formatSpeedRate(maximum))
+					: tr("avg %1%  max %2%")
 						.arg(QString::number(sum / count, 'f', 0))
-						.arg(QString::number(maximum, 'f', 0)),
+						.arg(QString::number(maximum, 'f', 0));
+				const QString detail = metrics.elidedText(
+					rawDetail,
 					Qt::ElideRight,
 					static_cast<int>(detailRect.width())
 				);
@@ -384,8 +482,9 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 			}
 		}
 
+		const double yMax = item.autoScale ? niceAxisCeiling(maximum) : 100.0;
 		const double axisHeight = metrics.height() + 4.0;
-		const QRectF plot = panel.adjusted(34, 27, -8, -axisHeight);
+		const QRectF plot = panel.adjusted(36, 27, -8, -axisHeight);
 		if(plot.width() <= 1.0 || plot.height() <= 1.0)
 			continue;
 		painter.setPen(QPen(currentPalette.color(QPalette::Mid), 1.0));
@@ -395,9 +494,9 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 		);
 		for(int step = 0; step <= 2; ++step)
 		{
-			const double value = step * 50.0;
+			const double value = yMax * step / 2.0;
 			const double y = plot.bottom()
-				- plot.height() * value / 100.0;
+				- plot.height() * step / 2.0;
 			painter.setPen(QPen(
 				currentPalette.color(QPalette::Mid),
 				1.0,
@@ -409,15 +508,15 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 			);
 			painter.setPen(currentPalette.color(QPalette::Text));
 			const QRectF labelRect(
-				plot.left() - 30,
+				plot.left() - 32,
 				y - metrics.height() / 2.0,
-				26,
+				28,
 				metrics.height()
 			);
 			painter.drawText(
 				labelRect,
 				Qt::AlignRight | Qt::AlignVCenter,
-				QString::number(static_cast<int>(value))
+				formatAxisValue(value)
 			);
 		}
 
@@ -507,9 +606,9 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 				static_cast<double>(sampleTime - startTime)
 				/ static_cast<double>(rangeDuration);
 			const double x = plot.left() + plot.width() * ratio;
-			const double clamped = std::clamp(value, 0.0, 100.0);
+			const double clamped = std::clamp(value, 0.0, yMax);
 			const double y = plot.bottom()
-				- plot.height() * clamped / 100.0;
+				- plot.height() * clamped / yMax;
 			if(active)
 				path.lineTo(x, y);
 			else

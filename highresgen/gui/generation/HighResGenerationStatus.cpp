@@ -405,6 +405,12 @@ void HighResModDialog::refreshDiagnostics()
 		}
 	}
 
+	if(activeDiagnostic == speedStatsTable)
+	{
+		refreshSpeedStatsTable();
+		return;
+	}
+
 	if(activeDiagnostic == httpAccessTable)
 	{
 		refreshHttpAccessTable();
@@ -508,6 +514,370 @@ void HighResModDialog::refreshDiagnostics()
 		csvTable->scrollToBottom();
 }
 
+
+void HighResModDialog::resetGenerationSpeedTracking()
+{
+	speedProgressHistory.clear();
+	speedProgressHistory.push_back(SpeedProgressSample{
+		QDateTime::currentMSecsSinceEpoch(),
+		0,
+	});
+	speedStatsCsvPath.clear();
+	speedStatsCsvOffset = 0;
+	speedStatsCsvHeader.clear();
+	speedStatsByCategory.clear();
+}
+
+double HighResModDialog::sampleGenerationSpeedPerMin(qint64 nowMs)
+{
+	if(!generationController->workerProcess->isRunning())
+		return -1.0;
+
+	const qint64 generated =
+		generationController->workerProcess->generatedOutputCount();
+	if(generated <= 0)
+	{
+		// Keep sliding the zero anchor forward while skipping already-generated outputs.
+		speedProgressHistory.clear();
+		speedProgressHistory.push_back(SpeedProgressSample{nowMs, 0});
+		return -1.0;
+	}
+
+	if(speedProgressHistory.isEmpty())
+		speedProgressHistory.push_back(SpeedProgressSample{nowMs, generated});
+	else if(speedProgressHistory.back().timestampMs == nowMs)
+		speedProgressHistory.back().completedUnits = generated;
+	else
+		speedProgressHistory.push_back(SpeedProgressSample{nowMs, generated});
+
+	constexpr qint64 windowMs = 30 * 1000;
+	constexpr qint64 retainWindowMs = 60 * 1000;
+	while(speedProgressHistory.size() > 2
+		&& speedProgressHistory.at(1).timestampMs < nowMs - retainWindowMs)
+	{
+		speedProgressHistory.removeFirst();
+	}
+
+	const qint64 cutoffMs = nowMs - windowMs;
+	const SpeedProgressSample * anchor = &speedProgressHistory.front();
+	for(const SpeedProgressSample & sample : speedProgressHistory)
+	{
+		if(sample.timestampMs <= cutoffMs)
+			anchor = &sample;
+		else
+			break;
+	}
+	const qint64 deltaMs = nowMs - anchor->timestampMs;
+	if(deltaMs < 500)
+		return -1.0;
+	const qint64 deltaUnits = std::max<qint64>(0, generated - anchor->completedUnits);
+	return static_cast<double>(deltaUnits) * 60000.0 / static_cast<double>(deltaMs);
+}
+
+void HighResModDialog::refreshSpeedStatsTable()
+{
+	const QString csvPath = generationController->state.sessionCsvPath;
+	const QFileInfo csvInfo(csvPath);
+	if(csvPath != speedStatsCsvPath || !csvInfo.isFile() || csvInfo.size() < speedStatsCsvOffset)
+	{
+		speedStatsCsvPath = csvPath;
+		speedStatsCsvOffset = 0;
+		speedStatsCsvHeader.clear();
+		speedStatsByCategory.clear();
+	}
+
+	QFile csvFile(csvInfo.absoluteFilePath());
+	const bool hasCsv = csvInfo.isFile() && csvFile.open(QIODevice::ReadOnly);
+	if(hasCsv && csvInfo.size() > speedStatsCsvOffset)
+	{
+		csvFile.seek(speedStatsCsvOffset);
+		const QByteArray chunk = csvFile.readAll();
+		const qsizetype lastNewline = chunk.lastIndexOf('\n');
+		if(lastNewline >= 0)
+		{
+			const QByteArray complete = chunk.left(lastNewline + 1);
+			speedStatsCsvOffset += complete.size();
+			const QStringList lines = QString::fromUtf8(complete)
+				.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+			int startLine = 0;
+			if(speedStatsCsvHeader.isEmpty() && !lines.isEmpty())
+			{
+				QString headerLine = lines.first();
+				if(headerLine.endsWith(QLatin1Char('\r')))
+					headerLine.chop(1);
+				speedStatsCsvHeader = parseCsvLine(headerLine);
+				startLine = 1;
+			}
+
+			const auto colIndex = [this](const char * name)
+			{
+				return speedStatsCsvHeader.indexOf(QString::fromLatin1(name));
+			};
+			const int tsCol = colIndex("timestamp");
+			const int catCol = colIndex("category");
+			const int typeCol = colIndex("type");
+			const int statusCol = colIndex("status");
+			const int eventCol = colIndex("event");
+			const int effectiveStatusCol = eventCol >= 0 ? eventCol : statusCol;
+			const int outputBytesCol = colIndex("output_bytes");
+			const int upscaleUsCol = colIndex("upscale_us");
+			const int encodeUsCol = colIndex("encode_us");
+			const int commitUsCol = colIndex("commit_us");
+			const int totalUsCol = colIndex("total_us");
+
+			const auto fieldAt = [](const QStringList & fields, int index) -> QString
+			{
+				return index >= 0 && index < fields.size() ? fields[index] : QString();
+			};
+			const auto intFieldAt = [&fieldAt](const QStringList & fields, int index) -> qint64
+			{
+				bool ok = false;
+				const qint64 value = fieldAt(fields, index).toLongLong(&ok);
+				return ok ? value : -1;
+			};
+
+			for(int lineIndex = startLine; lineIndex < lines.size(); ++lineIndex)
+			{
+				QString line = lines[lineIndex];
+				if(line.endsWith(QLatin1Char('\r')))
+					line.chop(1);
+				if(line.isEmpty())
+					continue;
+				const QStringList fields = parseCsvLine(line);
+				const QString type = fieldAt(fields, typeCol);
+				if(type == QStringLiteral("zip"))
+					continue;
+				const QString status = fieldAt(fields, effectiveStatusCol);
+				const bool isGenerated =
+					status == QStringLiteral("generated")
+					|| status == QStringLiteral("file");
+				const bool isSkipped =
+					status == QStringLiteral("reused")
+					|| status == QStringLiteral("skip");
+				if(!isGenerated && !isSkipped)
+					continue;
+
+				QString category = fieldAt(fields, catCol).trimmed();
+				if(category.isEmpty())
+					category = tr("Uncategorized");
+				CategorySpeedStats & stats = speedStatsByCategory[category];
+				if(isSkipped)
+				{
+					++stats.skippedCount;
+					continue;
+				}
+
+				++stats.generatedCount;
+				const qint64 outputBytes = intFieldAt(fields, outputBytesCol);
+				if(outputBytes > 0)
+					stats.outputBytesSum += outputBytes;
+
+				const qint64 totalUs = intFieldAt(fields, totalUsCol);
+				if(totalUs > 0)
+				{
+					++stats.timedGeneratedCount;
+					stats.totalUsSum += totalUs;
+				}
+				const qint64 upscaleUs = intFieldAt(fields, upscaleUsCol);
+				if(upscaleUs > 0)
+				{
+					++stats.upscaleTimedCount;
+					stats.upscaleUsSum += upscaleUs;
+				}
+				const qint64 encodeUs = intFieldAt(fields, encodeUsCol);
+				const qint64 commitUs = intFieldAt(fields, commitUsCol);
+				if(encodeUs >= 0 || commitUs >= 0)
+				{
+					++stats.ioTimedCount;
+					stats.ioUsSum += std::max<qint64>(0, encodeUs)
+						+ std::max<qint64>(0, commitUs);
+				}
+
+				const QString tsText = fieldAt(fields, tsCol);
+				if(!tsText.isEmpty())
+				{
+					const QDateTime dt = QDateTime::fromString(tsText, Qt::ISODateWithMs);
+					if(dt.isValid())
+					{
+						const qint64 ms = dt.toMSecsSinceEpoch();
+						if(stats.firstGeneratedMs < 0 || ms < stats.firstGeneratedMs)
+							stats.firstGeneratedMs = ms;
+						if(stats.lastGeneratedMs < 0 || ms > stats.lastGeneratedMs)
+							stats.lastGeneratedMs = ms;
+					}
+				}
+			}
+		}
+	}
+
+	const QStringList headers{
+		tr("Category"),
+		tr("Generated"),
+		tr("Skipped"),
+		tr("Speed (/min)"),
+		tr("Avg Total"),
+		tr("Avg Upscale"),
+		tr("Avg Encode/IO"),
+		tr("Output Size"),
+		tr("Throughput"),
+	};
+
+	const auto formatMs = [](double ms) -> QString
+	{
+		if(ms < 0.0)
+			return QStringLiteral("-");
+		if(ms >= 1000.0)
+			return QString::number(ms / 1000.0, 'f', 2) + QStringLiteral(" s");
+		return QString::number(ms, 'f', 1) + QStringLiteral(" ms");
+	};
+	const auto computeRatePerMin = [](const CategorySpeedStats & s) -> double
+	{
+		if(s.generatedCount <= 0)
+			return -1.0;
+		const qint64 spanMs =
+			s.firstGeneratedMs >= 0 && s.lastGeneratedMs >= s.firstGeneratedMs
+				? (s.lastGeneratedMs - s.firstGeneratedMs)
+				: 0;
+		if(s.generatedCount >= 2 && spanMs >= 1000)
+			return static_cast<double>(s.generatedCount) * 60000.0 / static_cast<double>(spanMs);
+		if(s.totalUsSum > 0)
+			return static_cast<double>(s.timedGeneratedCount) * 60000000.0 / static_cast<double>(s.totalUsSum);
+		return -1.0;
+	};
+	const auto computeThroughput = [](const CategorySpeedStats & s) -> QString
+	{
+		if(s.outputBytesSum <= 0)
+			return QStringLiteral("-");
+		double durationSec = 0.0;
+		const qint64 spanMs =
+			s.firstGeneratedMs >= 0 && s.lastGeneratedMs >= s.firstGeneratedMs
+				? (s.lastGeneratedMs - s.firstGeneratedMs)
+				: 0;
+		if(s.generatedCount >= 2 && spanMs >= 1000)
+			durationSec = static_cast<double>(spanMs) / 1000.0;
+		else if(s.totalUsSum > 0)
+			durationSec = static_cast<double>(s.totalUsSum) / 1000000.0;
+		if(durationSec <= 0.0)
+			return QStringLiteral("-");
+		const double bytesPerMin = static_cast<double>(s.outputBytesSum) * 60.0 / durationSec;
+		return formatEstimatedSize(static_cast<qint64>(bytesPerMin)) + QStringLiteral("/min");
+	};
+
+	CategorySpeedStats overall;
+	std::vector<std::pair<QString, CategorySpeedStats>> rows;
+	rows.reserve(speedStatsByCategory.size() + 1);
+	for(const auto & [category, stats] : speedStatsByCategory)
+	{
+		overall.generatedCount += stats.generatedCount;
+		overall.skippedCount += stats.skippedCount;
+		overall.timedGeneratedCount += stats.timedGeneratedCount;
+		overall.totalUsSum += stats.totalUsSum;
+		overall.upscaleTimedCount += stats.upscaleTimedCount;
+		overall.upscaleUsSum += stats.upscaleUsSum;
+		overall.ioTimedCount += stats.ioTimedCount;
+		overall.ioUsSum += stats.ioUsSum;
+		overall.outputBytesSum += stats.outputBytesSum;
+		if(stats.firstGeneratedMs >= 0
+			&& (overall.firstGeneratedMs < 0 || stats.firstGeneratedMs < overall.firstGeneratedMs))
+		{
+			overall.firstGeneratedMs = stats.firstGeneratedMs;
+		}
+		if(stats.lastGeneratedMs >= 0
+			&& (overall.lastGeneratedMs < 0 || stats.lastGeneratedMs > overall.lastGeneratedMs))
+		{
+			overall.lastGeneratedMs = stats.lastGeneratedMs;
+		}
+		rows.emplace_back(category, stats);
+	}
+	std::sort(
+		rows.begin(),
+		rows.end(),
+		[](const auto & lhs, const auto & rhs)
+		{
+			if(lhs.second.generatedCount != rhs.second.generatedCount)
+				return lhs.second.generatedCount > rhs.second.generatedCount;
+			if(lhs.second.skippedCount != rhs.second.skippedCount)
+				return lhs.second.skippedCount > rhs.second.skippedCount;
+			return lhs.first.compare(rhs.first, Qt::CaseInsensitive) < 0;
+		}
+	);
+	if(!rows.empty())
+		rows.insert(rows.begin(), {tr("Total"), overall});
+
+	const ViewportScroll scroll = captureViewportScroll(speedStatsTable);
+	speedStatsTable->setUpdatesEnabled(false);
+	if(speedStatsTable->columnCount() != headers.size())
+	{
+		speedStatsTable->clear();
+		speedStatsTable->setColumnCount(headers.size());
+		speedStatsTable->setHorizontalHeaderLabels(headers);
+	}
+	if(rows.empty())
+	{
+		speedStatsTable->setRowCount(1);
+		for(int col = 0; col < headers.size(); ++col)
+		{
+			QTableWidgetItem * item = speedStatsTable->item(0, col);
+			if(!item)
+			{
+				item = new QTableWidgetItem();
+				speedStatsTable->setItem(0, col, item);
+			}
+			item->setText(col == 0 ? tr("No generation speed data yet.") : QString());
+		}
+	}
+	else
+	{
+		speedStatsTable->setRowCount(static_cast<int>(rows.size()));
+		for(size_t r = 0; r < rows.size(); ++r)
+		{
+			const auto & [name, stats] = rows[r];
+			const double rate = computeRatePerMin(stats);
+			const QStringList values{
+				name,
+				QString::number(stats.generatedCount),
+				QString::number(stats.skippedCount),
+				rate >= 0.0
+					? QString::number(rate, 'f', rate >= 100.0 ? 0 : 1)
+					: QStringLiteral("-"),
+				stats.timedGeneratedCount > 0
+					? formatMs(static_cast<double>(stats.totalUsSum) / stats.timedGeneratedCount / 1000.0)
+					: QStringLiteral("-"),
+				stats.upscaleTimedCount > 0
+					? formatMs(static_cast<double>(stats.upscaleUsSum) / stats.upscaleTimedCount / 1000.0)
+					: QStringLiteral("-"),
+				stats.ioTimedCount > 0
+					? formatMs(static_cast<double>(stats.ioUsSum) / stats.ioTimedCount / 1000.0)
+					: QStringLiteral("-"),
+				stats.outputBytesSum > 0
+					? formatEstimatedSize(stats.outputBytesSum)
+					: QStringLiteral("-"),
+				computeThroughput(stats),
+			};
+			for(int col = 0; col < headers.size(); ++col)
+			{
+				QTableWidgetItem * item = speedStatsTable->item(static_cast<int>(r), col);
+				if(!item)
+				{
+					item = new QTableWidgetItem();
+					speedStatsTable->setItem(static_cast<int>(r), col, item);
+				}
+				item->setText(values[col]);
+				item->setTextAlignment(
+					col == 0
+						? (Qt::AlignLeft | Qt::AlignVCenter)
+						: (Qt::AlignRight | Qt::AlignVCenter)
+				);
+				QFont itemFont = speedStatsTable->font();
+				itemFont.setBold(r == 0);
+				item->setFont(itemFont);
+			}
+		}
+	}
+	speedStatsTable->setUpdatesEnabled(true);
+	speedStatsTable->resizeColumnsToContents();
+	restoreViewportScroll(speedStatsTable, scroll);
+}
 
 void HighResModDialog::refreshHttpAccessTable()
 {

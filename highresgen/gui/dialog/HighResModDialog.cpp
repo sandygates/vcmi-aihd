@@ -154,6 +154,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	, logView(new QPlainTextEdit(this))
 	, pipelineLogPanel(nullptr)
 	, pipelineLogView(new QPlainTextEdit(this))
+	, speedStatsTable(new QTableWidget(this))
 	, httpAccessTable(new QTableWidget(this))
 	, csvTable(new QTableWidget(this))
 	, resourceInfoTimer(new QTimer(this))
@@ -529,6 +530,16 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	csvTable->verticalHeader()->setVisible(false);
 	csvTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
 	csvTable->horizontalHeader()->setDefaultSectionSize(140);
+	speedStatsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+	speedStatsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+	speedStatsTable->setAlternatingRowColors(true);
+	speedStatsTable->setTextElideMode(Qt::ElideNone);
+	speedStatsTable->setWordWrap(false);
+	speedStatsTable->verticalHeader()->setVisible(false);
+	speedStatsTable->horizontalHeader()->setSectionResizeMode(
+		QHeaderView::Interactive
+	);
+	speedStatsTable->horizontalHeader()->setDefaultSectionSize(120);
 	httpAccessTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
 	httpAccessTable->setSelectionBehavior(QAbstractItemView::SelectRows);
 	httpAccessTable->setAlternatingRowColors(true);
@@ -542,6 +553,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	logView->installEventFilter(this);
 	pipelineLogView->installEventFilter(this);
 	resourceTable->installEventFilter(this);
+	speedStatsTable->installEventFilter(this);
 	httpAccessTable->installEventFilter(this);
 	csvTable->installEventFilter(this);
 	auto * logPanel = new QWidget(diagnosticTabs);
@@ -558,11 +570,11 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	auto * performanceChart = new PerformanceChartWidget(diagnosticTabs);
 	performanceChart->setAccessibleName(tr("Performance chart"));
 	performanceChart->setToolTip(
-		tr("Independent CPU, GPU, VRAM bandwidth, and RAM utilization charts with "
-		   "1 minute, 10 minute, 1 hour, and 1 day history. "
-		   "Windows does not expose a system-wide DRAM bandwidth counter, so RAM usage is shown.")
+		tr("Independent CPU, GPU, dedicated VRAM usage, RAM usage, VRAM bandwidth, "
+		   "and live generation speed charts with 1 minute, 10 minute, 1 hour, and 1 day history.")
 	);
 	diagnosticTabs->addTab(performanceChart, tr("Performance"));
+	diagnosticTabs->addTab(speedStatsTable, tr("Speed Stats"));
 	diagnosticTabs->addTab(logPanel, tr("GUI Log"));
 	pipelineLogPanel = new QWidget(diagnosticTabs);
 	auto * pipelineLogLayout = new QVBoxLayout(pipelineLogPanel);
@@ -589,20 +601,29 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 		&HighResPerformanceSampler::sampleReady,
 		performanceChart,
 		[
+			this,
 			performanceChart
 		](
 			double cpuPercent,
 			double memoryPercent,
 			double gpuPercent,
-			double vramBandwidthPercent
+			double vramBandwidthPercent,
+			double vramUsedPercent,
+			int vramUsedMb,
+			int vramTotalMb
 		)
 		{
+			const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
 			performanceChart->addSample(
-				QDateTime::currentMSecsSinceEpoch(),
+				nowMs,
 				cpuPercent,
 				memoryPercent,
 				gpuPercent,
-				vramBandwidthPercent
+				vramBandwidthPercent,
+				vramUsedPercent,
+				vramUsedMb,
+				vramTotalMb,
+				sampleGenerationSpeedPerMin(nowMs)
 			);
 		}
 	);

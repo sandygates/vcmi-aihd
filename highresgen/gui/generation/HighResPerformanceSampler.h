@@ -32,7 +32,10 @@ signals:
 		double cpuPercent,
 		double memoryPercent,
 		double gpuPercent,
-		double vramBandwidthPercent
+		double vramBandwidthPercent,
+		double vramUsedPercent,
+		int vramUsedMb,
+		int vramTotalMb
 	);
 
 private:

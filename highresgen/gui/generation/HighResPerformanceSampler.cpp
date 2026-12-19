@@ -24,6 +24,7 @@
 #	include <windows.h>
 #endif
 
+#include <algorithm>
 #include <string>
 
 HighResPerformanceSampler::HighResPerformanceSampler(QObject * parent)
@@ -129,10 +130,22 @@ void HighResPerformanceSampler::finishGpuQuery()
 
 void HighResPerformanceSampler::emitSample(const HighResMvp::GpuStatus & gpu)
 {
+	const double vramUsedPercent =
+		gpu.memoryUsedMb >= 0 && gpu.memoryTotalMb > 0
+			? std::clamp(
+				static_cast<double>(gpu.memoryUsedMb) * 100.0
+					/ static_cast<double>(gpu.memoryTotalMb),
+				0.0,
+				100.0
+			)
+			: -1.0;
 	emit sampleReady(
 		static_cast<double>(pendingSystemMetrics.cpuUtilizationPercent),
 		static_cast<double>(pendingSystemMetrics.memoryUtilizationPercent),
 		static_cast<double>(gpu.utilizationPercent),
-		static_cast<double>(gpu.memoryUtilizationPercent)
+		static_cast<double>(gpu.memoryUtilizationPercent),
+		vramUsedPercent,
+		gpu.memoryUsedMb,
+		gpu.memoryTotalMb
 	);
 }

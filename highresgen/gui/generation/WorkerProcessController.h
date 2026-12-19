@@ -44,6 +44,7 @@ public:
 		QString & error
 	);
 	bool isRunning() const;
+	qint64 generatedOutputCount() const;
 	/// Builds a manifest job and starts the new core. Returns false on local setup failure.
 	bool start(
 		const HighResModGenerator::Options & options,
@@ -96,6 +97,7 @@ private:
 	std::thread workerThread;
 	std::atomic_bool running = false;
 	std::atomic_bool cancellationRequested = false;
+	std::atomic<qint64> generatedOutputs{0};
 	int lastPercent = 0;
 	int selectedScaleCount = 0;
 	qint64 completedResourceUnits = 0;

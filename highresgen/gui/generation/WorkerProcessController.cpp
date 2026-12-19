@@ -57,8 +57,12 @@ class CallbackEventSink final : public HighResMvp::GenerationEventSink
 public:
 	using Callback = std::function<void(const HighResMvp::GenerationEvent &)>;
 
-	explicit CallbackEventSink(Callback callback)
+	explicit CallbackEventSink(
+		Callback callback,
+		std::atomic<qint64> * generatedCounter = nullptr
+	)
 		: callback(std::move(callback))
+		, generatedCounter(generatedCounter)
 	{}
 
 	void report(const HighResMvp::GenerationEvent & event) override
@@ -67,19 +71,44 @@ public:
 		const auto now = Clock::now();
 		if(event.kind == HighResMvp::GenerationEventKind::PROGRESS)
 		{
-			const bool finalProgress =
-				event.total > 0 && event.completed >= event.total;
-			if(!finalProgress
-				&& lastProgress
-				&& now - *lastProgress < std::chrono::milliseconds(100))
-				return;
-			lastProgress = now;
+			// Overall run progress and per-stage progress must not share one throttle timer:
+			// per-stage events report 1/1 right before Run updates and would starve Run updates.
+			const bool overall =
+				event.stage == "Run" || event.stage == "Pack";
+			if(overall)
+			{
+				const bool boundaryProgress =
+					event.stage == "Pack"
+					|| event.completed == 0
+					|| (event.total > 0 && event.completed >= event.total);
+				if(!boundaryProgress
+					&& lastOverallProgress
+					&& now - *lastOverallProgress < std::chrono::milliseconds(100))
+				{
+					return;
+				}
+				lastOverallProgress = now;
+			}
+			else
+			{
+				if(lastStageProgress
+					&& now - *lastStageProgress < std::chrono::milliseconds(100))
+				{
+					return;
+				}
+				lastStageProgress = now;
+			}
 		}
 		else if(
 			event.kind == HighResMvp::GenerationEventKind::RESOURCE_GENERATED
 			|| event.kind == HighResMvp::GenerationEventKind::SKIPPED
 		)
 		{
+			if(event.kind == HighResMvp::GenerationEventKind::RESOURCE_GENERATED
+				&& generatedCounter != nullptr)
+			{
+				generatedCounter->fetch_add(1, std::memory_order_relaxed);
+			}
 			// The core already persisted these events to the pipeline log and CSV.
 			// Forwarding every animation frame would flood the GUI event loop.
 			return;
@@ -89,7 +118,9 @@ public:
 
 private:
 	Callback callback;
-	std::optional<std::chrono::steady_clock::time_point> lastProgress;
+	std::atomic<qint64> * generatedCounter = nullptr;
+	std::optional<std::chrono::steady_clock::time_point> lastOverallProgress;
+	std::optional<std::chrono::steady_clock::time_point> lastStageProgress;
 };
 
 std::string manifestSourcePath(const boost::filesystem::path & path)
@@ -377,6 +408,11 @@ void WorkerProcessController::setMappings(
 bool WorkerProcessController::isRunning() const
 {
 	return running.load(std::memory_order_acquire);
+}
+
+qint64 WorkerProcessController::generatedOutputCount() const
+{
+	return generatedOutputs.load(std::memory_order_relaxed);
 }
 
 bool WorkerProcessController::start(
@@ -1341,17 +1377,20 @@ bool WorkerProcessController::start(
 				});
 			}
 
-			CallbackEventSink events([this](const HighResMvp::GenerationEvent & event)
-			{
-				QMetaObject::invokeMethod(
-					this,
-					[this, event]()
-					{
-						dispatchEvent(event);
-					},
-					Qt::QueuedConnection
-				);
-			});
+			CallbackEventSink events(
+				[this](const HighResMvp::GenerationEvent & event)
+				{
+					QMetaObject::invokeMethod(
+						this,
+						[this, event]()
+						{
+							dispatchEvent(event);
+						},
+						Qt::QueuedConnection
+					);
+				},
+				&generatedOutputs
+			);
 			std::vector<HighResMvp::GenerationRunSummary> summaries;
 			for(auto & run : runs)
 			{
@@ -1687,6 +1726,7 @@ void WorkerProcessController::resetSession()
 	selectedScaleCount = 0;
 	completedResourceUnits = 0;
 	totalResourceUnits = 0;
+	generatedOutputs.store(0, std::memory_order_release);
 }
 
 QString WorkerProcessController::sourceAssetId(const std::string & requestId) const

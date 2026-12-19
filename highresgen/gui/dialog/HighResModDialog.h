@@ -226,7 +226,10 @@ private:
 	QString availableDiskSpaceError(qint64 estimatedBytes) const;
 	void refreshGenerationStatus();
 	void refreshDiagnostics();
+	void refreshSpeedStatsTable();
 	void refreshHttpAccessTable();
+	double sampleGenerationSpeedPerMin(qint64 nowMs);
+	void resetGenerationSpeedTracking();
 	QTreeWidgetItem * categoryItemForResource(const ResourcePath & resource) const;
 	void updateStartButtonState();
 	void setStatusText(const QString & status);
@@ -399,6 +402,7 @@ private:
 	QPlainTextEdit * logView;
 	QWidget * pipelineLogPanel;
 	QPlainTextEdit * pipelineLogView;
+	QTableWidget * speedStatsTable;
 	QTableWidget * httpAccessTable;
 	QTableWidget * csvTable;
 	struct UiLogEntry
@@ -406,9 +410,33 @@ private:
 		int level = ELogLevel::INFO;
 		QString message;
 	};
+	struct SpeedProgressSample
+	{
+		qint64 timestampMs = 0;
+		qint64 completedUnits = 0;
+	};
+	struct CategorySpeedStats
+	{
+		qint64 generatedCount = 0;
+		qint64 skippedCount = 0;
+		qint64 timedGeneratedCount = 0;
+		qint64 totalUsSum = 0;
+		qint64 upscaleTimedCount = 0;
+		qint64 upscaleUsSum = 0;
+		qint64 ioTimedCount = 0;
+		qint64 ioUsSum = 0;
+		qint64 outputBytesSum = 0;
+		qint64 firstGeneratedMs = -1;
+		qint64 lastGeneratedMs = -1;
+	};
 	QVector<UiLogEntry> uiLogEntries;
 	int uiLogLevelThreshold = ELogLevel::INFO;
 	qint64 lastHttpAccessSize = -1;
+	QVector<SpeedProgressSample> speedProgressHistory;
+	QString speedStatsCsvPath;
+	qint64 speedStatsCsvOffset = 0;
+	QStringList speedStatsCsvHeader;
+	std::map<QString, CategorySpeedStats> speedStatsByCategory;
 
 	QTimer * resourceInfoTimer;
 	QTimer * previewTimer;

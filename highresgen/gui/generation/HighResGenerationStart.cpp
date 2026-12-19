@@ -314,6 +314,7 @@ QString HighResModDialog::startGenerationInternal(
 	}
 
 	updateSessionPaths();
+	resetGenerationSpeedTracking();
 	generationController->state.runStartedAt = QDateTime::currentDateTime();
 	generationController->state.runElapsedTimer.start();
 	generationController->state.activeAlgorithms.assign(
