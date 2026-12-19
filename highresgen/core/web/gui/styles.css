@@ -952,6 +952,7 @@ input:focus-visible,
   max-height: none;
   object-fit: fill;
   object-position: center;
+  image-rendering: pixelated;
 }
 
 .mapping-preview-item.is-processing .mapping-preview-canvas img {
@@ -964,10 +965,6 @@ input:focus-visible,
 
 .mapping-comparison.side-by-side .mapping-preview-canvas img[data-fit="cover"] {
   object-fit: cover;
-}
-
-.mapping-comparison.side-by-side .mapping-preview-low img {
-  image-rendering: pixelated;
 }
 
 .mapping-comparison-divider {
