@@ -45,11 +45,11 @@ body
 │   │   ├── Resources
 │   │   └── Mapping
 │   └── .brand
-├── #notice
 ├── #resources-tab
 │   └── .workspace.resource-workspace
 ├── #mapping-tab
 │   └── .mapping-workspace
+├── #notice
 ├── 右键菜单
 └── 新建映射对话框
 ```

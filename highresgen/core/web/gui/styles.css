@@ -237,13 +237,17 @@ input:focus-visible,
 }
 
 .notice {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  flex: none;
   min-height: 34px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 6px 12px;
-  border-bottom: 1px solid #e4c5a1;
+  border-top: 1px solid #e4c5a1;
   background: #fff5e8;
   color: #74470f;
 }
