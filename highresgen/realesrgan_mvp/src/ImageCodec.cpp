@@ -706,6 +706,96 @@ bool resizeAlphaBicubic(
 	return true;
 }
 
+namespace
+{
+constexpr size_t discreteAlphaLevelLimit = 8;
+constexpr uint32_t xbrzAlphaSupersampleFactor = 4;
+
+bool hasDiscreteAlphaLevels(const DecodedImage & source)
+{
+	std::array<bool, 256> seen{};
+	size_t distinctCount = 0;
+	for(size_t offset = 3; offset < source.pixels.size(); offset += 4)
+	{
+		const unsigned char value = source.pixels[offset];
+		if(!seen[value])
+		{
+			seen[value] = true;
+			++distinctCount;
+			if(distinctCount > discreteAlphaLevelLimit)
+				return false;
+		}
+	}
+	return true;
+}
+
+void downscaleAlphaArea(
+	const std::vector<uint32_t> & sourcePixels,
+	uint32_t sourceWidth,
+	uint32_t sourceHeight,
+	uint32_t targetWidth,
+	uint32_t targetHeight,
+	std::vector<unsigned char> & targetAlpha
+)
+{
+	targetAlpha.resize(static_cast<size_t>(targetWidth) * targetHeight);
+	const double scaleX = static_cast<double>(sourceWidth) / targetWidth;
+	const double scaleY = static_cast<double>(sourceHeight) / targetHeight;
+	for(uint32_t y = 0; y < targetHeight; ++y)
+	{
+		const double top = y * scaleY;
+		const double bottom = (y + 1) * scaleY;
+		const uint32_t startY = static_cast<uint32_t>(top);
+		const uint32_t endY = std::min(
+			sourceHeight,
+			static_cast<uint32_t>(std::ceil(bottom))
+		);
+		for(uint32_t x = 0; x < targetWidth; ++x)
+		{
+			const double left = x * scaleX;
+			const double right = (x + 1) * scaleX;
+			const uint32_t startX = static_cast<uint32_t>(left);
+			const uint32_t endX = std::min(
+				sourceWidth,
+				static_cast<uint32_t>(std::ceil(right))
+			);
+			double alphaSum = 0.0;
+			double area = 0.0;
+			for(uint32_t sourceY = startY; sourceY < endY; ++sourceY)
+			{
+				const double overlapY =
+					std::min(bottom, static_cast<double>(sourceY + 1))
+					- std::max(top, static_cast<double>(sourceY));
+				if(overlapY <= 0.0)
+					continue;
+				const size_t rowOffset = static_cast<size_t>(sourceY) * sourceWidth;
+				for(uint32_t sourceX = startX; sourceX < endX; ++sourceX)
+				{
+					const double overlapX =
+						std::min(right, static_cast<double>(sourceX + 1))
+						- std::max(left, static_cast<double>(sourceX));
+					if(overlapX <= 0.0)
+						continue;
+					const double weight = overlapX * overlapY;
+					const unsigned char sourceAlpha = static_cast<unsigned char>(
+						(sourcePixels[rowOffset + sourceX] >> 24) & 0xFFU
+					);
+					alphaSum += sourceAlpha * weight;
+					area += weight;
+				}
+			}
+			const double normalized = area > 0.0 ? alphaSum / area : 0.0;
+			targetAlpha[static_cast<size_t>(y) * targetWidth + x] =
+				static_cast<unsigned char>(std::clamp(
+					std::lround(normalized),
+					0L,
+					255L
+				));
+		}
+	}
+}
+}
+
 bool resizeAlphaXbrz(
 	const DecodedImage & source,
 	uint32_t targetWidth,
@@ -724,13 +814,18 @@ bool resizeAlphaXbrz(
 		return false;
 	}
 
-	const uint32_t factorX = targetWidth / source.width;
-	const uint32_t factorY = targetHeight / source.height;
-	if(targetWidth != source.width * factorX
-		|| targetHeight != source.height * factorY
-		|| factorX != factorY
-		|| factorX < 2
-		|| factorX > static_cast<uint32_t>(xbrz::SCALE_FACTOR_MAX))
+	const size_t sourcePixelCount =
+		static_cast<size_t>(source.width) * source.height;
+	if(targetWidth == source.width && targetHeight == source.height)
+	{
+		alpha.resize(sourcePixelCount);
+		for(size_t pixel = 0; pixel < sourcePixelCount; ++pixel)
+			alpha[pixel] = source.pixels[pixel * 4 + 3];
+		return true;
+	}
+
+	if((targetWidth <= source.width && targetHeight <= source.height)
+		|| !hasDiscreteAlphaLevels(source))
 	{
 		return resizeAlphaBicubic(
 			source,
@@ -741,8 +836,39 @@ bool resizeAlphaXbrz(
 		);
 	}
 
-	const size_t sourcePixelCount =
-		static_cast<size_t>(source.width) * source.height;
+	uint32_t xbrzFactor = 0;
+	const uint32_t factorX = targetWidth / source.width;
+	const uint32_t factorY = targetHeight / source.height;
+	if(targetWidth == source.width * factorX
+		&& targetHeight == source.height * factorY
+		&& factorX == factorY
+		&& factorX >= xbrzAlphaSupersampleFactor
+		&& factorX <= static_cast<uint32_t>(xbrz::SCALE_FACTOR_MAX))
+	{
+		xbrzFactor = factorX;
+	}
+	else if(static_cast<uint64_t>(targetWidth)
+			<= static_cast<uint64_t>(source.width) * xbrzAlphaSupersampleFactor
+		&& static_cast<uint64_t>(targetHeight)
+			<= static_cast<uint64_t>(source.height) * xbrzAlphaSupersampleFactor)
+	{
+		// Supersample discrete masks to 4x before area downscaling so 2x and 3x diagonals get smooth AA.
+		xbrzFactor = xbrzAlphaSupersampleFactor;
+	}
+
+	if(xbrzFactor == 0
+		|| source.width > static_cast<uint32_t>(std::numeric_limits<int>::max()) / xbrzFactor
+		|| source.height > static_cast<uint32_t>(std::numeric_limits<int>::max()) / xbrzFactor)
+	{
+		return resizeAlphaBicubic(
+			source,
+			targetWidth,
+			targetHeight,
+			alpha,
+			error
+		);
+	}
+
 	std::vector<uint32_t> sourcePixels(sourcePixelCount);
 	for(size_t pixel = 0; pixel < sourcePixelCount; ++pixel)
 	{
@@ -751,24 +877,39 @@ bool resizeAlphaXbrz(
 			| 0x00FFFFFFU;
 	}
 
-	const size_t targetPixelCount =
-		static_cast<size_t>(targetWidth) * targetHeight;
-	std::vector<uint32_t> targetPixels(targetPixelCount);
+	const uint32_t upscaledWidth = source.width * xbrzFactor;
+	const uint32_t upscaledHeight = source.height * xbrzFactor;
+	const size_t upscaledPixelCount =
+		static_cast<size_t>(upscaledWidth) * upscaledHeight;
+	std::vector<uint32_t> upscaledPixels(upscaledPixelCount);
 	xbrz::ScalerCfg config;
 	config.equalColorTolerance = 5.0;
 	xbrz::scale(
-		factorX,
+		xbrzFactor,
 		sourcePixels.data(),
-		targetPixels.data(),
+		upscaledPixels.data(),
 		static_cast<int>(source.width),
 		static_cast<int>(source.height),
-		xbrz::ColorFormat::ARGB,
+		xbrz::ColorFormat::ARGB_CLAMPED,
 		config
 	);
 
-	alpha.resize(targetPixelCount);
-	for(size_t pixel = 0; pixel < targetPixelCount; ++pixel)
-		alpha[pixel] = static_cast<unsigned char>((targetPixels[pixel] >> 24) & 0xFFU);
+	if(upscaledWidth == targetWidth && upscaledHeight == targetHeight)
+	{
+		alpha.resize(upscaledPixelCount);
+		for(size_t pixel = 0; pixel < upscaledPixelCount; ++pixel)
+			alpha[pixel] = static_cast<unsigned char>((upscaledPixels[pixel] >> 24) & 0xFFU);
+		return true;
+	}
+
+	downscaleAlphaArea(
+		upscaledPixels,
+		upscaledWidth,
+		upscaledHeight,
+		targetWidth,
+		targetHeight,
+		alpha
+	);
 	return true;
 }
 

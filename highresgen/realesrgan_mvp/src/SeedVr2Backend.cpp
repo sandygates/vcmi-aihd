@@ -480,7 +480,7 @@ public:
 			}
 
 			std::vector<unsigned char> alpha;
-			if(!resizeAlphaBicubic(
+			if(!resizeAlphaXbrz(
 				   source,
 				   targetWidth,
 				   targetHeight,

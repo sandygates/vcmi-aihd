@@ -226,7 +226,7 @@ bool resizeMaskAlpha(
 		return false;
 	}
 
-	if(!resizeAlphaBicubic(mask, width, height, alpha, error))
+	if(!resizeAlphaXbrz(mask, width, height, alpha, error))
 		return false;
 	return true;
 }
@@ -1655,27 +1655,13 @@ std::future<HighResPipeline::Result<HighResPipeline::ScaledAsset>> FinalizeScale
 							* mask.extent.height * 4
 				);
 				std::vector<unsigned char> alpha;
-				const auto preserveAttribute =
-					payload.attributes.find("preserveMineEdges");
-				const bool preserveMineEdges =
-					preserveAttribute != payload.attributes.end()
-					&& preserveAttribute->second == "1";
-				const bool alphaResized = preserveMineEdges
-					? resizeAlphaXbrz(
-						sourceMask,
-						target.width,
-						target.height,
-						alpha,
-						error
-					)
-					: resizeMaskAlpha(
-						sourceMask,
-						target.width,
-						target.height,
-						alpha,
-						error
-					);
-				if(!alphaResized)
+				if(!resizeMaskAlpha(
+					sourceMask,
+					target.width,
+					target.height,
+					alpha,
+					error
+				))
 				{
 					return HighResPipeline::StageError{
 						HighResPipeline::ErrorKind::FATAL,

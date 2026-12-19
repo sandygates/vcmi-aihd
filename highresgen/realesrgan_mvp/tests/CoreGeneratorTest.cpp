@@ -2713,14 +2713,64 @@ void testTransparentUpscaleAlphaMask(const std::filesystem::path & directory)
 	CHECK(output.pixels[transparentPixel + 3] == 0);
 	const size_t opaqueEdgePixel = (1 * output.width + 1) * 4;
 	const size_t transparentEdgePixel = (1 * output.width + 2) * 4;
-	CHECK(output.pixels[opaqueEdgePixel + 3] > 0);
-	CHECK(output.pixels[opaqueEdgePixel + 3] < 255);
-	CHECK(output.pixels[transparentEdgePixel + 3] > 0);
-	CHECK(output.pixels[transparentEdgePixel + 3] < 255);
-	CHECK(
-		output.pixels[opaqueEdgePixel + 3]
-		> output.pixels[transparentEdgePixel + 3]
-	);
+	CHECK(output.pixels[opaqueEdgePixel + 3] == 255);
+	CHECK(output.pixels[transparentEdgePixel + 3] == 0);
+
+	// Diagonal binary edges are supersampled with xBRZ 4x and area-downscaled for 2x/3x.
+	HighResMvp::DecodedImage diagonal;
+	diagonal.width = 6;
+	diagonal.height = 6;
+	diagonal.pixels.assign(6 * 6 * 4, 0);
+	for(uint32_t y = 0; y < diagonal.height; ++y)
+	{
+		for(uint32_t x = 0; x < diagonal.width; ++x)
+		{
+			const size_t offset = (static_cast<size_t>(y) * diagonal.width + x) * 4;
+			const bool opaque = x + y >= 5;
+			diagonal.pixels[offset + 0] = 255;
+			diagonal.pixels[offset + 1] = 255;
+			diagonal.pixels[offset + 2] = 255;
+			diagonal.pixels[offset + 3] = opaque ? 255 : 0;
+		}
+	}
+	for(uint32_t scale : {2u, 3u, 4u})
+	{
+		std::vector<unsigned char> alpha;
+		const uint32_t width = diagonal.width * scale;
+		const uint32_t height = diagonal.height * scale;
+		CHECK(HighResMvp::resizeAlphaXbrz(diagonal, width, height, alpha, error));
+		CHECK(alpha.size() == static_cast<size_t>(width) * height);
+		CHECK(alpha[0] == 0);
+		CHECK(alpha[alpha.size() - 1] == 255);
+		const bool hasAntialiasedDiagonal = std::any_of(
+			alpha.begin(),
+			alpha.end(),
+			[](unsigned char value)
+			{
+				return value > 0 && value < 255;
+			}
+		);
+		CHECK(hasAntialiasedDiagonal);
+	}
+
+	// Continuous alpha gradients fall back to bicubic to avoid xBRZ step banding.
+	HighResMvp::DecodedImage gradient;
+	gradient.width = 16;
+	gradient.height = 2;
+	gradient.pixels.assign(16 * 2 * 4, 255);
+	for(uint32_t y = 0; y < gradient.height; ++y)
+	{
+		for(uint32_t x = 0; x < gradient.width; ++x)
+		{
+			const size_t offset = (static_cast<size_t>(y) * gradient.width + x) * 4;
+			gradient.pixels[offset + 3] = static_cast<unsigned char>(x * 17);
+		}
+	}
+	std::vector<unsigned char> gradientXbrz;
+	std::vector<unsigned char> gradientBicubic;
+	CHECK(HighResMvp::resizeAlphaXbrz(gradient, 32, 4, gradientXbrz, error));
+	CHECK(HighResMvp::resizeAlphaBicubic(gradient, 32, 4, gradientBicubic, error));
+	CHECK(gradientXbrz == gradientBicubic);
 }
 
 void testDenoiseWithoutRealEsrgan(const std::filesystem::path & directory)
