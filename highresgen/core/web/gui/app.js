@@ -127,6 +127,7 @@
     mappingAtlasCache: new Map(),
     mappingAtlasObserver: null,
     mappingPreviewImageCache: new Map(),
+    adventureFrameTransformCache: new Map(),
     preview: {
       id: "",
       frame: 0,
@@ -1251,6 +1252,9 @@
   }
 
   function mappingPreviewFit(pair) {
+    if (pair?.process?.algorithm === "special.adventure-frame") {
+      return { mode: "fill", label: "ADVENTURE FIT" };
+    }
     const configured = String(
       pair?.process?.fit || "ASPECT_FIT"
     ).trim();
@@ -1271,7 +1275,8 @@
     return Boolean(
       process
       && (
-        process.flipX === true
+        process.algorithm === "special.adventure-frame"
+        || process.flipX === true
         || (process.trim !== undefined && process.trim !== null)
         || (process.crop && typeof process.crop === "object")
       )
@@ -1347,6 +1352,316 @@
     return { x: 0, y: 0, width, height };
   }
 
+  function loadPreviewImageElement(source) {
+    return new Promise((resolve) => {
+      if (!source) {
+        resolve(null);
+        return;
+      }
+      const img = new Image();
+      const finish = () => {
+        resolve(img.naturalWidth && img.naturalHeight ? img : null);
+      };
+      img.addEventListener("load", finish, { once: true });
+      img.addEventListener("error", () => resolve(null), { once: true });
+      img.src = source;
+    });
+  }
+
+  function extractPreviewPixels(image, flipX = false) {
+    const width = image.naturalWidth;
+    const height = image.naturalHeight;
+    if (!width || !height) {
+      return null;
+    }
+    const probe = document.createElement("canvas");
+    probe.width = width;
+    probe.height = height;
+    const context = probe.getContext("2d", { willReadFrequently: true });
+    if (flipX) {
+      context.translate(width, 0);
+      context.scale(-1, 1);
+    }
+    context.drawImage(image, 0, 0);
+    return {
+      width,
+      height,
+      data: context.getImageData(0, 0, width, height).data,
+    };
+  }
+
+  function alphaBoundsFromPixels(data, width, height, threshold) {
+    let left = width;
+    let top = height;
+    let right = -1;
+    let bottom = -1;
+    for (let y = 0; y < height; ++y) {
+      for (let x = 0; x < width; ++x) {
+        if (data[(y * width + x) * 4 + 3] <= threshold) {
+          continue;
+        }
+        if (x < left) left = x;
+        if (y < top) top = y;
+        if (x > right) right = x;
+        if (y > bottom) bottom = y;
+      }
+    }
+    if (right < left || bottom < top) {
+      return null;
+    }
+    return {
+      x: left,
+      y: top,
+      width: right - left + 1,
+      height: bottom - top + 1,
+    };
+  }
+
+  function unitePreviewRects(lhs, rhs) {
+    if (!lhs) return rhs;
+    if (!rhs) return lhs;
+    const left = Math.min(lhs.x, rhs.x);
+    const top = Math.min(lhs.y, rhs.y);
+    const right = Math.max(lhs.x + lhs.width, rhs.x + rhs.width);
+    const bottom = Math.max(lhs.y + lhs.height, rhs.y + rhs.height);
+    return { x: left, y: top, width: right - left, height: bottom - top };
+  }
+
+  function creatureBodyBoundsFromPixels(data, width, height) {
+    let threshold = 200;
+    let bounds = alphaBoundsFromPixels(data, width, height, threshold);
+    if (!bounds) {
+      threshold = 16;
+      bounds = alphaBoundsFromPixels(data, width, height, threshold);
+    }
+    if (!bounds) {
+      threshold = 0;
+      bounds = alphaBoundsFromPixels(data, width, height, threshold);
+    }
+    if (!bounds) {
+      return null;
+    }
+    const bw = bounds.width;
+    const bh = bounds.height;
+    const visited = new Uint8Array(bw * bh);
+    const components = [];
+    let largestArea = 0;
+    let largestRect = null;
+    const stack = [];
+    for (let y = 0; y < bh; ++y) {
+      for (let x = 0; x < bw; ++x) {
+        const start = y * bw + x;
+        if (visited[start]) continue;
+        const ix = bounds.x + x;
+        const iy = bounds.y + y;
+        if (data[(iy * width + ix) * 4 + 3] <= threshold) continue;
+        let area = 0;
+        let minX = ix;
+        let minY = iy;
+        let maxX = ix;
+        let maxY = iy;
+        stack.length = 0;
+        stack.push(start);
+        visited[start] = 1;
+        while (stack.length) {
+          const pos = stack.pop();
+          const px = pos % bw;
+          const py = (pos - px) / bw;
+          const cx = bounds.x + px;
+          const cy = bounds.y + py;
+          if (cx < minX) minX = cx;
+          if (cy < minY) minY = cy;
+          if (cx > maxX) maxX = cx;
+          if (cy > maxY) maxY = cy;
+          area += 1;
+          for (let dy = -1; dy <= 1; ++dy) {
+            for (let dx = -1; dx <= 1; ++dx) {
+              if (dx === 0 && dy === 0) continue;
+              const nx = px + dx;
+              const ny = py + dy;
+              if (nx < 0 || nx >= bw || ny < 0 || ny >= bh) continue;
+              const next = ny * bw + nx;
+              if (visited[next]) continue;
+              const ncx = bounds.x + nx;
+              const ncy = bounds.y + ny;
+              if (data[(ncy * width + ncx) * 4 + 3] <= threshold) continue;
+              visited[next] = 1;
+              stack.push(next);
+            }
+          }
+        }
+        const rect = {
+          x: minX,
+          y: minY,
+          width: maxX - minX + 1,
+          height: maxY - minY + 1,
+        };
+        components.push({ area, rect });
+        if (area > largestArea) {
+          largestArea = area;
+          largestRect = rect;
+        }
+      }
+    }
+    const minArea = Math.max(4, Math.floor(largestArea / 20));
+    let combined = null;
+    for (const component of components) {
+      if (component.area >= minArea) {
+        combined = unitePreviewRects(combined, component.rect);
+      }
+    }
+    return combined || largestRect;
+  }
+
+  function adventureFrameTransformForPair(pair, leftImage, rightImage) {
+    const flipX = pair.process?.flipX === true;
+    const cacheKey =
+      `${state.mappingLoadRevision}:${pair.leftId}:${pair.rightId}:${flipX ? 1 : 0}`;
+    const cached = state.adventureFrameTransformCache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+    const promise = (async () => {
+      const leftItem = mappingItem("left", pair.leftId);
+      const rightItem = mappingItem("right", pair.rightId);
+      const groupPairs = (state.mappingData?.pairs || []).filter(
+        (candidate) => (
+          Number(candidate.leftId) === Number(pair.leftId)
+          && Number(candidate.rightId) === Number(pair.rightId)
+        )
+      );
+      const sourceStats = new Map();
+      for (const candidate of groupPairs) {
+        const rf = Number(candidate.rightFrameIndex);
+        const lf = Number(candidate.leftFrameIndex);
+        const entry = sourceStats.get(rf);
+        if (!entry) {
+          sourceStats.set(rf, { count: 1, firstLeft: lf });
+        } else {
+          entry.count += 1;
+          if (lf < entry.firstLeft) {
+            entry.firstLeft = lf;
+          }
+        }
+      }
+      let refRightFrame = Number(pair.rightFrameIndex);
+      let refLeftFrame = Number(pair.leftFrameIndex);
+      let bestCount = -1;
+      for (const [rf, stats] of sourceStats.entries()) {
+        if (
+          stats.count > bestCount
+          || (stats.count === bestCount && stats.firstLeft < refLeftFrame)
+        ) {
+          bestCount = stats.count;
+          refRightFrame = rf;
+          refLeftFrame = stats.firstLeft;
+        }
+      }
+      const loadFrame = async (item, frameIndex, fallback) => {
+        if (!item) return fallback;
+        const url = await cachedMappingPreviewImage(
+          mappingPreviewUrl("original", item, frameIndex)
+        );
+        return (await loadPreviewImageElement(url)) || fallback;
+      };
+      const refLeft = Number(pair.leftFrameIndex) === refLeftFrame
+        ? leftImage
+        : await loadFrame(leftItem, refLeftFrame, leftImage);
+      const refRight = Number(pair.rightFrameIndex) === refRightFrame
+        ? rightImage
+        : await loadFrame(rightItem, refRightFrame, rightImage);
+      const refGuidePixels = extractPreviewPixels(refLeft, false);
+      const refSourcePixels = extractPreviewPixels(refRight, flipX);
+      if (!refGuidePixels || !refSourcePixels) {
+        return null;
+      }
+      const refGuideBody = creatureBodyBoundsFromPixels(
+        refGuidePixels.data,
+        refGuidePixels.width,
+        refGuidePixels.height
+      );
+      const refSourceBody = creatureBodyBoundsFromPixels(
+        refSourcePixels.data,
+        refSourcePixels.width,
+        refSourcePixels.height
+      );
+      if (!refGuideBody || !refSourceBody) {
+        return null;
+      }
+      let baseScale = Math.min(
+        refGuideBody.width / refSourceBody.width,
+        refGuideBody.height / refSourceBody.height
+      );
+      let guideAnchorX = refGuideBody.x + refGuideBody.width / 2;
+      let guideAnchorY = refGuideBody.y + refGuideBody.height;
+      const sourceAnchorX = refSourceBody.x + refSourceBody.width / 2;
+      const sourceAnchorY = refSourceBody.y + refSourceBody.height;
+
+      let unionBody = refSourceBody;
+      for (const rf of sourceStats.keys()) {
+        if (rf === refRightFrame) continue;
+        const frameImg = rf === Number(pair.rightFrameIndex)
+          ? rightImage
+          : await loadFrame(rightItem, rf, null);
+        if (!frameImg) continue;
+        if (
+          frameImg.naturalWidth !== refSourcePixels.width
+          || frameImg.naturalHeight !== refSourcePixels.height
+        ) {
+          continue;
+        }
+        const framePixels = extractPreviewPixels(frameImg, flipX);
+        if (!framePixels) continue;
+        const frameBody = creatureBodyBoundsFromPixels(
+          framePixels.data,
+          framePixels.width,
+          framePixels.height
+        );
+        if (frameBody) {
+          unionBody = unitePreviewRects(unionBody, frameBody);
+        }
+      }
+      const guideWidth = refGuidePixels.width;
+      const guideHeight = refGuidePixels.height;
+      const maxFittingScale = Math.min(
+        guideWidth / unionBody.width,
+        guideHeight / unionBody.height
+      );
+      if (baseScale > maxFittingScale) {
+        baseScale = maxFittingScale;
+      }
+      const mappedLeft =
+        guideAnchorX + (unionBody.x - sourceAnchorX) * baseScale;
+      const mappedRight =
+        guideAnchorX + (unionBody.x + unionBody.width - sourceAnchorX) * baseScale;
+      const mappedTop =
+        guideAnchorY + (unionBody.y - sourceAnchorY) * baseScale;
+      const mappedBottom =
+        guideAnchorY + (unionBody.y + unionBody.height - sourceAnchorY) * baseScale;
+      if (mappedLeft < 0) {
+        guideAnchorX -= mappedLeft;
+      } else if (mappedRight > guideWidth) {
+        guideAnchorX -= mappedRight - guideWidth;
+      }
+      if (mappedTop < 0) {
+        guideAnchorY -= mappedTop;
+      } else if (mappedBottom > guideHeight) {
+        guideAnchorY -= mappedBottom - guideHeight;
+      }
+      return {
+        baseScale,
+        guideAnchorX,
+        guideAnchorY,
+        sourceAnchorX,
+        sourceAnchorY,
+        refSourceWidth: refSourcePixels.width,
+        refSourceHeight: refSourcePixels.height,
+      };
+    })();
+    state.adventureFrameTransformCache.set(cacheKey, promise);
+    return promise;
+  }
+
   async function applyMappingProcessPreview(
     pair,
     leftFigure,
@@ -1375,70 +1690,205 @@
     }
     rightFigure.dataset.originalWidth = String(sourceWidth);
     rightFigure.dataset.originalHeight = String(sourceHeight);
-    const crop = mappingProcessCropRect(rightImage, pair.process);
-    setMappingPreviewResolution(rightFigure, crop.width, crop.height, {
-      originalWidth: sourceWidth,
-      originalHeight: sourceHeight,
-    });
-    state.mappingPreviewFit?.();
-    const cropped = document.createElement("canvas");
-    cropped.width = crop.width;
-    cropped.height = crop.height;
-    const croppedContext = cropped.getContext("2d");
-    croppedContext.imageSmoothingEnabled = true;
-    croppedContext.save();
-    if (pair.process?.flipX === true) {
-      croppedContext.translate(crop.width, 0);
-      croppedContext.scale(-1, 1);
-    }
-    croppedContext.drawImage(
-      rightImage,
-      crop.x,
-      crop.y,
-      crop.width,
-      crop.height,
-      0,
-      0,
-      crop.width,
-      crop.height
-    );
-    croppedContext.restore();
 
     const output = document.createElement("canvas");
-    output.width = targetWidth;
-    output.height = targetHeight;
-    const context = output.getContext("2d");
-    context.imageSmoothingEnabled = true;
-    const fit = mappingPreviewFit(pair).mode;
-    let drawWidth = targetWidth;
-    let drawHeight = targetHeight;
-    if (fit === "contain" || fit === "cover") {
-      const scaleX = targetWidth / crop.width;
-      const scaleY = targetHeight / crop.height;
-      const scale = fit === "cover"
-        ? Math.max(scaleX, scaleY)
-        : Math.min(scaleX, scaleY);
-      drawWidth = crop.width * scale;
-      drawHeight = crop.height * scale;
+
+    if (pair.process?.algorithm === "special.adventure-frame") {
+      const explicitCrop = pair.process?.crop;
+      const cropX = Math.trunc(Number(explicitCrop?.x));
+      const cropY = Math.trunc(Number(explicitCrop?.y));
+      const cropW = Math.trunc(Number(explicitCrop?.width));
+      const cropH = Math.trunc(Number(explicitCrop?.height));
+      if (
+        explicitCrop
+        && typeof explicitCrop === "object"
+        && Number.isFinite(cropX)
+        && Number.isFinite(cropY)
+        && Number.isFinite(cropW)
+        && Number.isFinite(cropH)
+        && cropW > 0
+        && cropH > 0
+      ) {
+        const flipX = pair.process?.flipX === true;
+        const orientedCropX = flipX ? sourceWidth - (cropX + cropW) : cropX;
+        const orientedCropY = cropY;
+        const clipLeft = Math.max(0, orientedCropX);
+        const clipTop = Math.max(0, orientedCropY);
+        const clipRight = Math.min(sourceWidth, orientedCropX + cropW);
+        const clipBottom = Math.min(sourceHeight, orientedCropY + cropH);
+        const baseScale = Math.min(targetWidth / cropW, targetHeight / cropH);
+        const renderScale = baseScale > 0 && baseScale < 1 ? 1 / baseScale : 1;
+        output.width = Math.max(1, Math.round(targetWidth * renderScale));
+        output.height = Math.max(1, Math.round(targetHeight * renderScale));
+        const context = output.getContext("2d");
+        context.imageSmoothingEnabled = true;
+        if (clipRight > clipLeft && clipBottom > clipTop) {
+          const oriented = document.createElement("canvas");
+          oriented.width = sourceWidth;
+          oriented.height = sourceHeight;
+          const orientedContext = oriented.getContext("2d");
+          if (flipX) {
+            orientedContext.translate(sourceWidth, 0);
+            orientedContext.scale(-1, 1);
+          }
+          orientedContext.drawImage(rightImage, 0, 0);
+          const drawScale = baseScale * renderScale;
+          const fittedLeft = (output.width - cropW * drawScale) / 2;
+          const fittedTop = (output.height - cropH * drawScale) / 2;
+          context.drawImage(
+            oriented,
+            clipLeft,
+            clipTop,
+            clipRight - clipLeft,
+            clipBottom - clipTop,
+            fittedLeft + (clipLeft - orientedCropX) * drawScale,
+            fittedTop + (clipTop - orientedCropY) * drawScale,
+            (clipRight - clipLeft) * drawScale,
+            (clipBottom - clipTop) * drawScale
+          );
+        }
+        setMappingPreviewResolution(rightFigure, cropW, cropH, {
+          originalWidth: sourceWidth,
+          originalHeight: sourceHeight,
+        });
+        state.mappingPreviewFit?.();
+      } else {
+        const transform = await adventureFrameTransformForPair(
+          pair,
+          leftImage,
+          rightImage
+        );
+        if (renderToken !== state.mappingPreviewRenderToken) {
+          return;
+        }
+        if (!transform) {
+          rightFigure.classList.remove("is-processing");
+          return;
+        }
+        const oriented = document.createElement("canvas");
+        oriented.width = sourceWidth;
+        oriented.height = sourceHeight;
+        const orientedContext = oriented.getContext("2d");
+        if (pair.process?.flipX === true) {
+          orientedContext.translate(sourceWidth, 0);
+          orientedContext.scale(-1, 1);
+        }
+        orientedContext.drawImage(rightImage, 0, 0);
+
+        const renderScale = transform.baseScale > 0 && transform.baseScale < 1
+          ? 1 / transform.baseScale
+          : 1;
+        output.width = Math.max(1, Math.round(targetWidth * renderScale));
+        output.height = Math.max(1, Math.round(targetHeight * renderScale));
+        const context = output.getContext("2d");
+        context.imageSmoothingEnabled = true;
+
+        const frameSourceAnchorX =
+          transform.sourceAnchorX + (sourceWidth - transform.refSourceWidth) / 2;
+        const frameSourceAnchorY =
+          transform.sourceAnchorY + (sourceHeight - transform.refSourceHeight);
+        const drawScale = transform.baseScale * renderScale;
+        const destLeft =
+          (transform.guideAnchorX - frameSourceAnchorX * transform.baseScale) * renderScale;
+        const destTop =
+          (transform.guideAnchorY - frameSourceAnchorY * transform.baseScale) * renderScale;
+        const drawWidth = sourceWidth * drawScale;
+        const drawHeight = sourceHeight * drawScale;
+        context.drawImage(
+          oriented,
+          0,
+          0,
+          sourceWidth,
+          sourceHeight,
+          destLeft,
+          destTop,
+          drawWidth,
+          drawHeight
+        );
+        const effectiveWidth = transform.baseScale > 0
+          ? Math.max(1, Math.round(targetWidth / transform.baseScale))
+          : sourceWidth;
+        const effectiveHeight = transform.baseScale > 0
+          ? Math.max(1, Math.round(targetHeight / transform.baseScale))
+          : sourceHeight;
+        setMappingPreviewResolution(rightFigure, effectiveWidth, effectiveHeight, {
+          originalWidth: sourceWidth,
+          originalHeight: sourceHeight,
+        });
+        state.mappingPreviewFit?.();
+      }
+    } else {
+      const crop = mappingProcessCropRect(rightImage, pair.process);
+      setMappingPreviewResolution(rightFigure, crop.width, crop.height, {
+        originalWidth: sourceWidth,
+        originalHeight: sourceHeight,
+      });
+      state.mappingPreviewFit?.();
+      const cropped = document.createElement("canvas");
+      cropped.width = crop.width;
+      cropped.height = crop.height;
+      const croppedContext = cropped.getContext("2d");
+      croppedContext.imageSmoothingEnabled = true;
+      croppedContext.save();
+      if (pair.process?.flipX === true) {
+        croppedContext.translate(crop.width, 0);
+        croppedContext.scale(-1, 1);
+      }
+      croppedContext.drawImage(
+        rightImage,
+        crop.x,
+        crop.y,
+        crop.width,
+        crop.height,
+        0,
+        0,
+        crop.width,
+        crop.height
+      );
+      croppedContext.restore();
+
+      const fit = mappingPreviewFit(pair).mode;
+      let drawWidth = targetWidth;
+      let drawHeight = targetHeight;
+      if (fit === "contain" || fit === "cover") {
+        const scaleX = targetWidth / crop.width;
+        const scaleY = targetHeight / crop.height;
+        const scale = fit === "cover"
+          ? Math.max(scaleX, scaleY)
+          : Math.min(scaleX, scaleY);
+        const renderScale = scale > 0 && scale < 1 ? 1 / scale : 1;
+        output.width = Math.max(1, Math.round(targetWidth * renderScale));
+        output.height = Math.max(1, Math.round(targetHeight * renderScale));
+        const drawScale = scale * renderScale;
+        drawWidth = crop.width * drawScale;
+        drawHeight = crop.height * drawScale;
+      } else {
+        output.width = Math.max(targetWidth, crop.width);
+        output.height = Math.max(targetHeight, crop.height);
+        drawWidth = output.width;
+        drawHeight = output.height;
+      }
+      const context = output.getContext("2d");
+      context.imageSmoothingEnabled = true;
+      const drawX = (output.width - drawWidth) / 2;
+      const drawY = (output.height - drawHeight) / 2;
+      context.save();
+      context.beginPath();
+      context.rect(0, 0, output.width, output.height);
+      context.clip();
+      context.drawImage(
+        cropped,
+        0,
+        0,
+        crop.width,
+        crop.height,
+        drawX,
+        drawY,
+        drawWidth,
+        drawHeight
+      );
+      context.restore();
     }
-    const drawX = (targetWidth - drawWidth) / 2;
-    const drawY = (targetHeight - drawHeight) / 2;
-    context.save();
-    context.beginPath();
-    context.rect(0, 0, targetWidth, targetHeight);
-    context.clip();
-    context.drawImage(
-      cropped,
-      0,
-      0,
-      crop.width,
-      crop.height,
-      drawX,
-      drawY,
-      drawWidth,
-      drawHeight
-    );
-    context.restore();
 
     const blob = await new Promise((resolve) => {
       output.toBlob(resolve, "image/png");
@@ -1665,7 +2115,12 @@
         displayWidth,
         displayHeight
       );
-      if (rightDisplayWidth > 0 && rightDisplayHeight > 0) {
+      if (rightFigure.dataset.uniformScale) {
+        note.textContent =
+          `Frame ${leftAspect.toFixed(2)}:1 | `
+          + `${sourceFitLabel} | Scale ${rightFigure.dataset.uniformScale}x`;
+        note.hidden = false;
+      } else if (rightDisplayWidth > 0 && rightDisplayHeight > 0) {
         const xRatio = rightDisplayWidth / leftWidth;
         const yRatio = rightDisplayHeight / leftHeight;
         const ratio = Math.abs(xRatio - yRatio) < 0.005

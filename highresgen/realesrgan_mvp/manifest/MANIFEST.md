@@ -327,7 +327,7 @@ highres_realesrgan_core.exe --manifest path/to/job.json
 
 特化映射算法：
 
-- `special.upscale-crop-fit`：先对源图执行 X4 超分，再裁剪/适配到原生目标画布。用于 `SECSK82 -> SECSK32/SECSKILL` 与 `PSKILL -> PSKIL32/PSKIL42`。
+- `special.upscale-crop-fit`：先对源图执行 X4 超分，再裁剪/适配到原生目标画布。用于 `SECSK82 -> SECSK32/SECSKILL/SSKILBON` 与 `PSKILL -> PSKIL32/PSKIL42/PSKILBON`。
 - `special.foreground`：结合已有引导轮廓合成 X4 源图。用于 `ILCK82 -> ILCK*` 与 `IMRL82 -> IMRL*`。
 - `special.creature-small`：应用预计算的 BiRefNet 轮廓图集执行 `TWCRPORT -> CPRSMALL`；不含该图集的构建回退至旧版引导抠图/拒绝路径。
 - `special.spellint`：为 `SPELLINT` 执行 `SPELLSCR` 帧偏移、背景提取、X4 推理、确定性目标缩放与合成。
@@ -336,6 +336,7 @@ highres_realesrgan_core.exe --manifest path/to/job.json
 - `special.menu-keying`：在 X4 推理前按配置菜单背景对 `config/mainmenu.json` 布局项执行抠像。
 - `special.crop-upscaled`：对共享源图执行 X4 超分并裁剪目标矩形，用于共享背景 `GAMSELBK -> MAINMENU`。
 - `special.un-specialty`：将生物战斗动画帧居中裁切后合成在 `TWCRPORT` 背景方框上，执行 X4 超分并按目标画布缩放到所选倍率，用于 `UN32` 与 `UN44` 生物特长图标。
+- `special.adventure-frame`：以目标冒险地图动画为引导，按同一生物的参考帧主体尺寸与所有映射帧联合边界计算统一缩放比例与底部居中锚点，对战斗帧执行 X4 超分并按固定变换渲染到目标画布（支持 `flipX` 与显式 `crop` 截取框覆盖），用于 `ADVENTURE_FRAME_MAPPINGS`。
 
 特化映射依赖启用 Qt 的运行时。独立的非 Qt 构建会明确报错，而不是静默回退到通用处理。
 

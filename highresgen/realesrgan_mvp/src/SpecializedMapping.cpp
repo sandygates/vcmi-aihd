@@ -1521,6 +1521,875 @@ bool processUnSpecialty(
 		error
 	);
 }
+
+struct PixelRect
+{
+	int x = 0;
+	int y = 0;
+	int width = 0;
+	int height = 0;
+
+	bool empty() const
+	{
+		return width <= 0 || height <= 0;
+	}
+};
+
+PixelRect uniteRects(const PixelRect & lhs, const PixelRect & rhs)
+{
+	if(lhs.empty())
+		return rhs;
+	if(rhs.empty())
+		return lhs;
+	const int left = std::min(lhs.x, rhs.x);
+	const int top = std::min(lhs.y, rhs.y);
+	const int right = std::max(lhs.x + lhs.width, rhs.x + rhs.width);
+	const int bottom = std::max(lhs.y + lhs.height, rhs.y + rhs.height);
+	return {left, top, right - left, bottom - top};
+}
+
+PixelRect alphaBounds(const HighResMvp::DecodedImage & image, int threshold)
+{
+	if(image.width == 0 || image.height == 0
+		|| image.pixels.size()
+			!= static_cast<size_t>(image.width) * image.height * 4)
+		return {};
+
+	int left = static_cast<int>(image.width);
+	int top = static_cast<int>(image.height);
+	int right = -1;
+	int bottom = -1;
+	for(uint32_t y = 0; y < image.height; ++y)
+	{
+		for(uint32_t x = 0; x < image.width; ++x)
+		{
+			const size_t offset =
+				(static_cast<size_t>(y) * image.width + x) * 4;
+			if(image.pixels[offset + 3] <= threshold)
+				continue;
+			left = std::min(left, static_cast<int>(x));
+			top = std::min(top, static_cast<int>(y));
+			right = std::max(right, static_cast<int>(x));
+			bottom = std::max(bottom, static_cast<int>(y));
+		}
+	}
+	if(right < left || bottom < top)
+		return {};
+	return {left, top, right - left + 1, bottom - top + 1};
+}
+
+PixelRect creatureBodyBounds(const HighResMvp::DecodedImage & image)
+{
+	// H3 DEF sprites encode shadows with alpha 64/128 and creature pixels with alpha 255.
+	int threshold = 200;
+	PixelRect bounds = alphaBounds(image, threshold);
+	if(bounds.empty())
+	{
+		threshold = 16;
+		bounds = alphaBounds(image, threshold);
+	}
+	if(bounds.empty())
+	{
+		threshold = 0;
+		bounds = alphaBounds(image, threshold);
+	}
+	if(bounds.empty())
+		return {};
+
+	struct Component
+	{
+		size_t area = 0;
+		PixelRect rect;
+	};
+	std::vector<uint8_t> visited(
+		static_cast<size_t>(bounds.width) * bounds.height,
+		0
+	);
+	std::vector<Component> components;
+	size_t largestArea = 0;
+	PixelRect largestRect;
+	std::vector<size_t> pending;
+	for(int y = 0; y < bounds.height; ++y)
+	{
+		for(int x = 0; x < bounds.width; ++x)
+		{
+			const size_t start = static_cast<size_t>(y) * bounds.width + x;
+			if(visited[start] != 0)
+				continue;
+			const size_t imageOffset =
+				(static_cast<size_t>(bounds.y + y) * image.width
+					+ static_cast<size_t>(bounds.x + x)) * 4;
+			if(image.pixels[imageOffset + 3] <= threshold)
+				continue;
+
+			size_t area = 0;
+			int minX = bounds.x + x;
+			int minY = bounds.y + y;
+			int maxX = minX;
+			int maxY = minY;
+			pending.clear();
+			pending.push_back(start);
+			visited[start] = 1;
+			while(!pending.empty())
+			{
+				const size_t pos = pending.back();
+				pending.pop_back();
+				const int px = static_cast<int>(pos % bounds.width);
+				const int py = static_cast<int>(pos / bounds.width);
+				const int ix = bounds.x + px;
+				const int iy = bounds.y + py;
+				minX = std::min(minX, ix);
+				minY = std::min(minY, iy);
+				maxX = std::max(maxX, ix);
+				maxY = std::max(maxY, iy);
+				++area;
+
+				for(int dy = -1; dy <= 1; ++dy)
+				{
+					for(int dx = -1; dx <= 1; ++dx)
+					{
+						if(dx == 0 && dy == 0)
+							continue;
+						const int nx = px + dx;
+						const int ny = py + dy;
+						if(nx < 0 || nx >= bounds.width
+							|| ny < 0 || ny >= bounds.height)
+							continue;
+						const size_t next =
+							static_cast<size_t>(ny) * bounds.width + nx;
+						if(visited[next] != 0)
+							continue;
+						const size_t nextOffset =
+							(static_cast<size_t>(bounds.y + ny) * image.width
+								+ static_cast<size_t>(bounds.x + nx)) * 4;
+						if(image.pixels[nextOffset + 3] <= threshold)
+							continue;
+						visited[next] = 1;
+						pending.push_back(next);
+					}
+				}
+			}
+
+			const PixelRect rect{
+				minX,
+				minY,
+				maxX - minX + 1,
+				maxY - minY + 1,
+			};
+			components.push_back({area, rect});
+			if(area > largestArea)
+			{
+				largestArea = area;
+				largestRect = rect;
+			}
+		}
+	}
+
+	const size_t minimumArea = std::max<size_t>(4, largestArea / 20);
+	PixelRect combined;
+	for(const Component & component : components)
+	{
+		if(component.area >= minimumArea)
+			combined = uniteRects(combined, component.rect);
+	}
+	return combined.empty() ? largestRect : combined;
+}
+
+bool cropDecodedImage(
+	const HighResMvp::DecodedImage & source,
+	int x,
+	int y,
+	uint32_t width,
+	uint32_t height,
+	HighResMvp::DecodedImage & target,
+	std::string & error
+)
+{
+	if(source.width == 0 || source.height == 0
+		|| source.pixels.size()
+			!= static_cast<size_t>(source.width) * source.height * 4)
+	{
+		error = "Cannot crop an invalid image.";
+		return false;
+	}
+	if(width == 0 || height == 0
+		|| x < 0 || y < 0
+		|| static_cast<uint64_t>(x) + width > source.width
+		|| static_cast<uint64_t>(y) + height > source.height)
+	{
+		error = "Crop rectangle is outside the source image.";
+		return false;
+	}
+	target.width = width;
+	target.height = height;
+	target.quantizationBits = source.quantizationBits;
+	target.pixels.resize(static_cast<size_t>(width) * height * 4);
+	for(uint32_t row = 0; row < height; ++row)
+	{
+		const size_t sourceOffset =
+			(static_cast<size_t>(y + row) * source.width + x) * 4;
+		const size_t targetOffset = static_cast<size_t>(row) * width * 4;
+		std::copy_n(
+			source.pixels.begin() + sourceOffset,
+			static_cast<size_t>(width) * 4,
+			target.pixels.begin() + targetOffset
+		);
+	}
+	return true;
+}
+
+void bleedDecodedTransparentColors(HighResMvp::DecodedImage & image)
+{
+	if(image.width == 0 || image.height == 0
+		|| image.pixels.size()
+			!= static_cast<size_t>(image.width) * image.height * 4)
+		return;
+	const size_t pixelCount = static_cast<size_t>(image.width) * image.height;
+	bool hasTransparent = false;
+	bool hasVisible = false;
+	for(size_t offset = 3; offset < image.pixels.size(); offset += 4)
+	{
+		if(image.pixels[offset] == 0)
+			hasTransparent = true;
+		else
+			hasVisible = true;
+	}
+	if(!hasTransparent || !hasVisible)
+		return;
+
+	static constexpr int offsets[8][2] = {
+		{-1, -1}, {0, -1}, {1, -1},
+		{-1,  0},          {1,  0},
+		{-1,  1}, {0,  1}, {1,  1},
+	};
+	std::vector<unsigned char> filled(pixelCount, 0);
+	std::vector<size_t> queue;
+	queue.reserve(pixelCount);
+	const auto pixelAt = [&image](uint32_t x, uint32_t y) -> unsigned char *
+	{
+		return image.pixels.data()
+			+ (static_cast<size_t>(y) * image.width + x) * 4;
+	};
+	for(uint32_t y = 0; y < image.height; ++y)
+	{
+		for(uint32_t x = 0; x < image.width; ++x)
+		{
+			if(pixelAt(x, y)[3] == 0)
+				continue;
+			bool boundary = false;
+			for(const auto & offset : offsets)
+			{
+				const int nx = static_cast<int>(x) + offset[0];
+				const int ny = static_cast<int>(y) + offset[1];
+				if(nx < 0 || nx >= static_cast<int>(image.width)
+					|| ny < 0 || ny >= static_cast<int>(image.height))
+					continue;
+				if(pixelAt(static_cast<uint32_t>(nx), static_cast<uint32_t>(ny))[3] == 0)
+				{
+					boundary = true;
+					break;
+				}
+			}
+			if(boundary)
+				queue.push_back(static_cast<size_t>(y) * image.width + x);
+		}
+	}
+	for(size_t head = 0; head < queue.size(); ++head)
+	{
+		const size_t index = queue[head];
+		const uint32_t x = static_cast<uint32_t>(index % image.width);
+		const uint32_t y = static_cast<uint32_t>(index / image.width);
+		const unsigned char * parent = pixelAt(x, y);
+		const unsigned char r = parent[0];
+		const unsigned char g = parent[1];
+		const unsigned char b = parent[2];
+		for(const auto & offset : offsets)
+		{
+			const int nx = static_cast<int>(x) + offset[0];
+			const int ny = static_cast<int>(y) + offset[1];
+			if(nx < 0 || nx >= static_cast<int>(image.width)
+				|| ny < 0 || ny >= static_cast<int>(image.height))
+				continue;
+			const size_t neighbor =
+				static_cast<size_t>(ny) * image.width + static_cast<size_t>(nx);
+			if(filled[neighbor] != 0)
+				continue;
+			unsigned char * target =
+				pixelAt(static_cast<uint32_t>(nx), static_cast<uint32_t>(ny));
+			if(target[3] != 0)
+				continue;
+			target[0] = r;
+			target[1] = g;
+			target[2] = b;
+			filled[neighbor] = 1;
+			queue.push_back(neighbor);
+		}
+	}
+}
+
+bool restoreUpscaledAlpha(
+	const HighResMvp::DecodedImage & source,
+	HighResMvp::DecodedImage & upscaled,
+	std::string & error
+)
+{
+	const QImage sourceAlpha = alphaChannelImage(toQImage(source));
+	if(sourceAlpha.isNull())
+	{
+		error = "Failed to extract source alpha channel.";
+		return false;
+	}
+	const QImage scaledAlpha = sourceAlpha.scaled(
+		static_cast<int>(upscaled.width),
+		static_cast<int>(upscaled.height),
+		Qt::IgnoreAspectRatio,
+		Qt::SmoothTransformation
+	).convertToFormat(QImage::Format_Grayscale8);
+	if(scaledAlpha.isNull())
+	{
+		error = "Failed to scale source alpha channel.";
+		return false;
+	}
+	for(uint32_t y = 0; y < upscaled.height; ++y)
+	{
+		const uchar * alphaRow = scaledAlpha.constScanLine(static_cast<int>(y));
+		for(uint32_t x = 0; x < upscaled.width; ++x)
+		{
+			const size_t offset =
+				(static_cast<size_t>(y) * upscaled.width + x) * 4;
+			const uchar a = alphaRow[x];
+			upscaled.pixels[offset + 3] = a;
+			if(a == 0)
+			{
+				upscaled.pixels[offset + 0] = 0;
+				upscaled.pixels[offset + 1] = 0;
+				upscaled.pixels[offset + 2] = 0;
+			}
+		}
+	}
+	return true;
+}
+
+bool orientAdventureSource(
+	const HighResMvp::DecodedImage & source,
+	bool flipX,
+	HighResMvp::DecodedImage & oriented,
+	std::string & error
+)
+{
+	if(source.width == 0 || source.height == 0
+		|| source.pixels.size()
+			!= static_cast<size_t>(source.width) * source.height * 4)
+	{
+		error = "Cannot orient an invalid adventure source image.";
+		return false;
+	}
+	if(!flipX)
+	{
+		oriented = source;
+		return true;
+	}
+	oriented.width = source.width;
+	oriented.height = source.height;
+	oriented.quantizationBits = source.quantizationBits;
+	oriented.pixels.resize(source.pixels.size());
+	for(uint32_t y = 0; y < source.height; ++y)
+	{
+		for(uint32_t x = 0; x < source.width; ++x)
+		{
+			const size_t srcOffset =
+				(static_cast<size_t>(y) * source.width + x) * 4;
+			const size_t dstOffset =
+				(static_cast<size_t>(y) * source.width
+					+ (source.width - 1 - x)) * 4;
+			std::copy_n(
+				source.pixels.begin() + srcOffset,
+				4,
+				oriented.pixels.begin() + dstOffset
+			);
+		}
+	}
+	return true;
+}
+
+void renderPlacedArea(
+	const HighResMvp::DecodedImage & source,
+	double destLeft,
+	double destTop,
+	double sourcePixelsPerOutputPixel,
+	uint32_t outputWidth,
+	uint32_t outputHeight,
+	HighResMvp::DecodedImage & output
+)
+{
+	output.width = outputWidth;
+	output.height = outputHeight;
+	output.quantizationBits = 8;
+	output.pixels.assign(
+		static_cast<size_t>(outputWidth) * outputHeight * 4,
+		0
+	);
+
+	const double destRight =
+		destLeft + static_cast<double>(source.width) / sourcePixelsPerOutputPixel;
+	const double destBottom =
+		destTop + static_cast<double>(source.height) / sourcePixelsPerOutputPixel;
+	const int firstY = std::clamp(
+		static_cast<int>(std::floor(destTop)),
+		0,
+		static_cast<int>(outputHeight)
+	);
+	const int lastY = std::clamp(
+		static_cast<int>(std::ceil(destBottom)),
+		0,
+		static_cast<int>(outputHeight)
+	);
+	const int firstX = std::clamp(
+		static_cast<int>(std::floor(destLeft)),
+		0,
+		static_cast<int>(outputWidth)
+	);
+	const int lastX = std::clamp(
+		static_cast<int>(std::ceil(destRight)),
+		0,
+		static_cast<int>(outputWidth)
+	);
+	const double totalArea =
+		sourcePixelsPerOutputPixel * sourcePixelsPerOutputPixel;
+	if(firstX >= lastX || firstY >= lastY || totalArea <= 0.0)
+		return;
+
+	for(int oy = firstY; oy < lastY; ++oy)
+	{
+		const double top = (oy - destTop) * sourcePixelsPerOutputPixel;
+		const double bottom = (oy + 1 - destTop) * sourcePixelsPerOutputPixel;
+		const int srcStartY = std::max(0, static_cast<int>(std::floor(top)));
+		const int srcEndY = std::min(
+			static_cast<int>(source.height),
+			static_cast<int>(std::ceil(bottom))
+		);
+		if(srcStartY >= srcEndY)
+			continue;
+
+		for(int ox = firstX; ox < lastX; ++ox)
+		{
+			const double left = (ox - destLeft) * sourcePixelsPerOutputPixel;
+			const double right = (ox + 1 - destLeft) * sourcePixelsPerOutputPixel;
+			const int srcStartX = std::max(0, static_cast<int>(std::floor(left)));
+			const int srcEndX = std::min(
+				static_cast<int>(source.width),
+				static_cast<int>(std::ceil(right))
+			);
+			if(srcStartX >= srcEndX)
+				continue;
+
+			double alpha = 0.0;
+			double red = 0.0;
+			double green = 0.0;
+			double blue = 0.0;
+			for(int sy = srcStartY; sy < srcEndY; ++sy)
+			{
+				const double overlapY =
+					std::min(bottom, static_cast<double>(sy + 1))
+					- std::max(top, static_cast<double>(sy));
+				if(overlapY <= 0.0)
+					continue;
+				for(int sx = srcStartX; sx < srcEndX; ++sx)
+				{
+					const double overlapX =
+						std::min(right, static_cast<double>(sx + 1))
+						- std::max(left, static_cast<double>(sx));
+					if(overlapX <= 0.0)
+						continue;
+					const double weight = overlapX * overlapY;
+					const size_t srcOffset =
+						(static_cast<size_t>(sy) * source.width + sx) * 4;
+					const double srcAlpha = source.pixels[srcOffset + 3] / 255.0;
+					if(srcAlpha <= 0.0)
+						continue;
+					alpha += srcAlpha * weight;
+					red += source.pixels[srcOffset + 0] * srcAlpha * weight;
+					green += source.pixels[srcOffset + 1] * srcAlpha * weight;
+					blue += source.pixels[srcOffset + 2] * srcAlpha * weight;
+				}
+			}
+
+			const size_t dstOffset =
+				(static_cast<size_t>(oy) * outputWidth + ox) * 4;
+			const double outputAlpha = alpha / totalArea;
+			const unsigned char finalAlpha = static_cast<unsigned char>(
+				std::clamp(std::lround(outputAlpha * 255.0), 0L, 255L)
+			);
+			if(finalAlpha == 0 || alpha <= 0.0)
+				continue;
+			output.pixels[dstOffset + 0] = static_cast<unsigned char>(
+				std::clamp(std::lround(red / alpha), 0L, 255L)
+			);
+			output.pixels[dstOffset + 1] = static_cast<unsigned char>(
+				std::clamp(std::lround(green / alpha), 0L, 255L)
+			);
+			output.pixels[dstOffset + 2] = static_cast<unsigned char>(
+				std::clamp(std::lround(blue / alpha), 0L, 255L)
+			);
+			output.pixels[dstOffset + 3] = finalAlpha;
+		}
+	}
+}
+
+bool processAdventureFrame(
+	const HighResMvp::ManifestMapping & mapping,
+	const std::vector<HighResMvp::MappingLayer> & layers,
+	const HighResMvp::SpecializedMappingContext & context,
+	HighResMvp::DecodedImage & output,
+	std::string & error
+)
+{
+	if(context.outputScale <= 0)
+	{
+		error = "Adventure frame mapping requires a positive output scale.";
+		return false;
+	}
+	const HighResMvp::MappingLayer & source = requireLayer(layers, "source");
+	const HighResMvp::MappingLayer & guide = requireLayer(layers, "guide");
+	if(guide.image.width == 0 || guide.image.height == 0)
+	{
+		error = "Adventure frame mapping requires a valid guide frame.";
+		return false;
+	}
+
+	QJsonObject data = metadata(context.metadataJson);
+	if(data.isEmpty())
+		data = metadata(mapping.metadataJson);
+	const bool flipX = data.value(QStringLiteral("flipX")).toBool(false);
+
+	const HighResMvp::SpecializedAnimation * sourceAnimation = nullptr;
+	const HighResMvp::SpecializedAnimation * guideAnimation = nullptr;
+	if(context.loadAnimation)
+	{
+		std::string ignoredError;
+		context.loadAnimation("source", sourceAnimation, ignoredError);
+		ignoredError.clear();
+		context.loadAnimation("guide", guideAnimation, ignoredError);
+	}
+
+	const HighResMvp::DecodedImage * rawRefSource = &source.image;
+	const HighResMvp::DecodedImage * rawRefGuide = &guide.image;
+	if(sourceAnimation != nullptr
+		&& data.contains(QStringLiteral("referenceSourceGroup"))
+		&& data.contains(QStringLiteral("referenceSourceFrame")))
+	{
+		const int refGroup =
+			data.value(QStringLiteral("referenceSourceGroup")).toInt(-1);
+		const int refFrame =
+			data.value(QStringLiteral("referenceSourceFrame")).toInt(-1);
+		if(refGroup >= 0 && refFrame >= 0)
+		{
+			const auto found = sourceAnimation->find({
+				static_cast<size_t>(refGroup),
+				static_cast<size_t>(refFrame),
+			});
+			if(found != sourceAnimation->end())
+				rawRefSource = &found->second.image;
+		}
+	}
+	if(guideAnimation != nullptr
+		&& data.contains(QStringLiteral("referenceTargetGroup"))
+		&& data.contains(QStringLiteral("referenceTargetFrame")))
+	{
+		const int refGroup =
+			data.value(QStringLiteral("referenceTargetGroup")).toInt(-1);
+		const int refFrame =
+			data.value(QStringLiteral("referenceTargetFrame")).toInt(-1);
+		if(refGroup >= 0 && refFrame >= 0)
+		{
+			const auto found = guideAnimation->find({
+				static_cast<size_t>(refGroup),
+				static_cast<size_t>(refFrame),
+			});
+			if(found != guideAnimation->end())
+				rawRefGuide = &found->second.image;
+		}
+	}
+
+	HighResMvp::DecodedImage refSource;
+	HighResMvp::DecodedImage currentSource;
+	if(!orientAdventureSource(*rawRefSource, flipX, refSource, error)
+		|| !orientAdventureSource(source.image, flipX, currentSource, error))
+		return false;
+
+	const uint32_t outputWidth =
+		guide.image.width * static_cast<uint32_t>(context.outputScale);
+	const uint32_t outputHeight =
+		guide.image.height * static_cast<uint32_t>(context.outputScale);
+
+	const QJsonValue cropValue = data.value(QStringLiteral("crop"));
+	if(cropValue.isObject())
+	{
+		const QJsonObject cropObject = cropValue.toObject();
+		const QJsonValue xValue = cropObject.value(QStringLiteral("x"));
+		const QJsonValue yValue = cropObject.value(QStringLiteral("y"));
+		const QJsonValue widthValue = cropObject.value(QStringLiteral("width"));
+		const QJsonValue heightValue = cropObject.value(QStringLiteral("height"));
+		const auto isInteger = [](const QJsonValue & field)
+		{
+			return field.isDouble()
+				&& field.toDouble() == static_cast<double>(field.toInt());
+		};
+		if(isInteger(xValue)
+			&& isInteger(yValue)
+			&& isInteger(widthValue)
+			&& isInteger(heightValue)
+			&& widthValue.toInt() > 0
+			&& heightValue.toInt() > 0)
+		{
+			const int rawCropX = xValue.toInt();
+			const int rawCropY = yValue.toInt();
+			const int cropW = widthValue.toInt();
+			const int cropH = heightValue.toInt();
+			const int orientedCropX = flipX
+				? static_cast<int>(currentSource.width) - (rawCropX + cropW)
+				: rawCropX;
+			const int orientedCropY = rawCropY;
+			const int clipLeft = std::max(0, orientedCropX);
+			const int clipTop = std::max(0, orientedCropY);
+			const int clipRight = std::min(
+				static_cast<int>(currentSource.width),
+				orientedCropX + cropW
+			);
+			const int clipBottom = std::min(
+				static_cast<int>(currentSource.height),
+				orientedCropY + cropH
+			);
+			if(clipLeft >= clipRight || clipTop >= clipBottom)
+			{
+				output.width = outputWidth;
+				output.height = outputHeight;
+				output.quantizationBits = 8;
+				output.pixels.assign(
+					static_cast<size_t>(outputWidth) * outputHeight * 4,
+					0
+				);
+				return true;
+			}
+			constexpr int cropPadding = 4;
+			const int padLeft = std::max(0, clipLeft - cropPadding);
+			const int padTop = std::max(0, clipTop - cropPadding);
+			const int padRight = std::min(
+				static_cast<int>(currentSource.width),
+				clipRight + cropPadding
+			);
+			const int padBottom = std::min(
+				static_cast<int>(currentSource.height),
+				clipBottom + cropPadding
+			);
+			HighResMvp::DecodedImage padded;
+			if(!cropDecodedImage(
+				currentSource,
+				padLeft,
+				padTop,
+				static_cast<uint32_t>(padRight - padLeft),
+				static_cast<uint32_t>(padBottom - padTop),
+				padded,
+				error
+			))
+				return false;
+
+			HighResMvp::DecodedImage upscaleInput = padded;
+			bleedDecodedTransparentColors(upscaleInput);
+			HighResMvp::DecodedImage upscaledPadded;
+			if(!upscaleX4(upscaleInput, context, upscaledPadded, error))
+				return false;
+
+			if(!restoreUpscaledAlpha(padded, upscaledPadded, error))
+				return false;
+
+			HighResMvp::DecodedImage upscaledClipped;
+			if(!cropDecodedImage(
+				upscaledPadded,
+				(clipLeft - padLeft) * 4,
+				(clipTop - padTop) * 4,
+				static_cast<uint32_t>((clipRight - clipLeft) * 4),
+				static_cast<uint32_t>((clipBottom - clipTop) * 4),
+				upscaledClipped,
+				error
+			))
+				return false;
+
+			const double guideWidth = static_cast<double>(guide.image.width);
+			const double guideHeight = static_cast<double>(guide.image.height);
+			const double baseScale = std::min(
+				guideWidth / static_cast<double>(cropW),
+				guideHeight / static_cast<double>(cropH)
+			);
+			const double fittedLeft = (guideWidth - cropW * baseScale) / 2.0;
+			const double fittedTop = (guideHeight - cropH * baseScale) / 2.0;
+			const double effectiveScale =
+				baseScale * static_cast<double>(context.outputScale);
+			const double destLeft =
+				(fittedLeft + static_cast<double>(clipLeft - orientedCropX) * baseScale)
+				* static_cast<double>(context.outputScale);
+			const double destTop =
+				(fittedTop + static_cast<double>(clipTop - orientedCropY) * baseScale)
+				* static_cast<double>(context.outputScale);
+			renderPlacedArea(
+				upscaledClipped,
+				destLeft,
+				destTop,
+				4.0 / effectiveScale,
+				outputWidth,
+				outputHeight,
+				output
+			);
+			return true;
+		}
+	}
+
+	const PixelRect visible = alphaBounds(currentSource, 0);
+	if(visible.empty())
+	{
+		output.width = outputWidth;
+		output.height = outputHeight;
+		output.quantizationBits = 8;
+		output.pixels.assign(
+			static_cast<size_t>(outputWidth) * outputHeight * 4,
+			0
+		);
+		return true;
+	}
+
+	const PixelRect refSourceBody = creatureBodyBounds(refSource);
+	const PixelRect refGuideBody = creatureBodyBounds(*rawRefGuide);
+	if(refSourceBody.empty() || refGuideBody.empty())
+	{
+		error = "Adventure frame mapping requires visible source and guide bodies.";
+		return false;
+	}
+
+	double baseScale = std::min(
+		static_cast<double>(refGuideBody.width) / refSourceBody.width,
+		static_cast<double>(refGuideBody.height) / refSourceBody.height
+	);
+	double guideAnchorX = refGuideBody.x + refGuideBody.width / 2.0;
+	double guideAnchorY = refGuideBody.y + refGuideBody.height;
+	const double sourceAnchorX = refSourceBody.x + refSourceBody.width / 2.0;
+	const double sourceAnchorY = refSourceBody.y + refSourceBody.height;
+
+	PixelRect unionBody = refSourceBody;
+	if(sourceAnimation != nullptr)
+	{
+		const QJsonArray mappedFrames =
+			data.value(QStringLiteral("mappedSourceFrames")).toArray();
+		for(const QJsonValue & entry : mappedFrames)
+		{
+			const QJsonArray pair = entry.toArray();
+			if(pair.size() != 2)
+				continue;
+			const int group = pair.at(0).toInt(-1);
+			const int frame = pair.at(1).toInt(-1);
+			if(group < 0 || frame < 0)
+				continue;
+			const auto found = sourceAnimation->find({
+				static_cast<size_t>(group),
+				static_cast<size_t>(frame),
+			});
+			if(found == sourceAnimation->end()
+				|| found->second.image.width != refSource.width
+				|| found->second.image.height != refSource.height)
+				continue;
+			HighResMvp::DecodedImage orientedFrame;
+			std::string frameError;
+			if(!orientAdventureSource(
+				found->second.image,
+				flipX,
+				orientedFrame,
+				frameError
+			))
+				continue;
+			unionBody = uniteRects(unionBody, creatureBodyBounds(orientedFrame));
+		}
+	}
+
+	const double guideWidth = static_cast<double>(rawRefGuide->width);
+	const double guideHeight = static_cast<double>(rawRefGuide->height);
+	const double maxFittingScale = std::min(
+		guideWidth / unionBody.width,
+		guideHeight / unionBody.height
+	);
+	if(baseScale > maxFittingScale)
+		baseScale = maxFittingScale;
+
+	const double mappedLeft =
+		guideAnchorX + (unionBody.x - sourceAnchorX) * baseScale;
+	const double mappedRight =
+		guideAnchorX + (unionBody.x + unionBody.width - sourceAnchorX) * baseScale;
+	const double mappedTop =
+		guideAnchorY + (unionBody.y - sourceAnchorY) * baseScale;
+	const double mappedBottom =
+		guideAnchorY + (unionBody.y + unionBody.height - sourceAnchorY) * baseScale;
+	if(mappedLeft < 0.0)
+		guideAnchorX -= mappedLeft;
+	else if(mappedRight > guideWidth)
+		guideAnchorX -= (mappedRight - guideWidth);
+	if(mappedTop < 0.0)
+		guideAnchorY -= mappedTop;
+	else if(mappedBottom > guideHeight)
+		guideAnchorY -= (mappedBottom - guideHeight);
+
+	constexpr int cropPadding = 4;
+	const int cropLeft = std::max(0, visible.x - cropPadding);
+	const int cropTop = std::max(0, visible.y - cropPadding);
+	const int cropRight = std::min(
+		static_cast<int>(currentSource.width),
+		visible.x + visible.width + cropPadding
+	);
+	const int cropBottom = std::min(
+		static_cast<int>(currentSource.height),
+		visible.y + visible.height + cropPadding
+	);
+	HighResMvp::DecodedImage cropped;
+	if(!cropDecodedImage(
+		currentSource,
+		cropLeft,
+		cropTop,
+		static_cast<uint32_t>(cropRight - cropLeft),
+		static_cast<uint32_t>(cropBottom - cropTop),
+		cropped,
+		error
+	))
+		return false;
+
+	HighResMvp::DecodedImage upscaleInput = cropped;
+	bleedDecodedTransparentColors(upscaleInput);
+	HighResMvp::DecodedImage upscaled;
+	if(!upscaleX4(upscaleInput, context, upscaled, error))
+		return false;
+
+	if(!restoreUpscaledAlpha(cropped, upscaled, error))
+		return false;
+
+	const double frameSourceAnchorX = sourceAnchorX
+		+ (static_cast<double>(currentSource.width) - refSource.width) / 2.0;
+	const double frameSourceAnchorY = sourceAnchorY
+		+ (static_cast<double>(currentSource.height) - refSource.height);
+	const double effectiveScale =
+		baseScale * static_cast<double>(context.outputScale);
+	const double destLeft =
+		(guideAnchorX + (static_cast<double>(cropLeft) - frameSourceAnchorX) * baseScale)
+		* static_cast<double>(context.outputScale);
+	const double destTop =
+		(guideAnchorY + (static_cast<double>(cropTop) - frameSourceAnchorY) * baseScale)
+		* static_cast<double>(context.outputScale);
+	renderPlacedArea(
+		upscaled,
+		destLeft,
+		destTop,
+		4.0 / effectiveScale,
+		outputWidth,
+		outputHeight,
+		output
+	);
+	return true;
+}
 }
 
 namespace HighResMvp
@@ -1535,7 +2404,8 @@ bool isSpecializedMappingAlgorithm(const std::string & algorithm)
 		|| algorithm == "special.hero-info-icons"
 		|| algorithm == "special.menu-keying"
 		|| algorithm == "special.crop-upscaled"
-		|| algorithm == "special.un-specialty";
+		|| algorithm == "special.un-specialty"
+		|| algorithm == "special.adventure-frame";
 }
 
 bool processSpecializedMapping(
@@ -1566,6 +2436,8 @@ bool processSpecializedMapping(
 			return processCropUpscaled(mapping, layers, context, output, error);
 		if(mapping.processing.algorithm == "special.un-specialty")
 			return processUnSpecialty(mapping, layers, context, output, error);
+		if(mapping.processing.algorithm == "special.adventure-frame")
+			return processAdventureFrame(mapping, layers, context, output, error);
 		error = "Unknown specialized mapping algorithm '"
 			+ mapping.processing.algorithm + "'.";
 		return false;

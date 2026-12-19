@@ -393,6 +393,61 @@ async function setCutoutMode(mode) {
   }
 }
 
+function updatePairProcess(patch) {
+  const pair = currentPair.value;
+  if (!pair || selectedLeftId.value === null || !patch) {
+    showToast("请先选择一个已映射的帧", true);
+    return;
+  }
+  const applyProcessPatch = (existing) => {
+    const nextProcess = { ...(existing.process || {}) };
+    if (Object.prototype.hasOwnProperty.call(patch, "crop")) {
+      if (patch.crop && typeof patch.crop === "object") {
+        nextProcess.crop = {
+          x: Math.round(Number(patch.crop.x) || 0),
+          y: Math.round(Number(patch.crop.y) || 0),
+          width: Math.max(1, Math.round(Number(patch.crop.width) || 1)),
+          height: Math.max(1, Math.round(Number(patch.crop.height) || 1)),
+        };
+      } else {
+        delete nextProcess.crop;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, "flipX")) {
+      if (patch.flipX) {
+        nextProcess.flipX = true;
+      } else {
+        delete nextProcess.flipX;
+      }
+    }
+    return {
+      ...existing,
+      process: nextProcess,
+    };
+  };
+
+  const next = new Map(pairs.value);
+  let updatedCount = 0;
+  if (patch.applyToAnimation) {
+    for (const [key, candidate] of pairs.value) {
+      if (candidate.leftId !== pair.leftId) {
+        continue;
+      }
+      next.set(key, applyProcessPatch(candidate));
+      updatedCount += 1;
+    }
+  } else {
+    const key = framePairKey(pair.leftId, pair.leftFrameIndex);
+    next.set(key, applyProcessPatch(pair));
+    updatedCount = 1;
+  }
+  pairs.value = next;
+  markDirty();
+  if (patch.toastMessage) {
+    showToast(patch.toastMessage.replace("{count}", String(updatedCount)));
+  }
+}
+
 function revealRowInScroller(row, scroller) {
   if (!row || !scroller) {
     return;
@@ -1084,10 +1139,12 @@ function onKeyDown(event) {
         :left-item="selectedLeft"
         :right-item="previewRight"
         :pair="currentPair"
+        :all-pairs="pairs"
         :left-frame="selectedLeftFrame"
         :right-frame="selectedRightFrame"
         :cache-key="contentRevision"
         @cutout-mode="setCutoutMode"
+        @update-process="updatePairProcess"
       />
     </aside>
   </main>

@@ -2441,14 +2441,15 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 					return field.isDouble()
 						&& field.toDouble() == static_cast<double>(field.toInt());
 				};
+				const bool allowNegativeOrigin =
+					configuredAlgorithm == QStringLiteral("special.adventure-frame");
 				if(
 					!value.isObject()
 					|| !integerValue(xValue)
 					|| !integerValue(yValue)
 					|| !integerValue(widthValue)
 					|| !integerValue(heightValue)
-					|| xValue.toInt() < 0
-					|| yValue.toInt() < 0
+					|| (!allowNegativeOrigin && (xValue.toInt() < 0 || yValue.toInt() < 0))
 					|| widthValue.toInt() <= 0
 					|| heightValue.toInt() <= 0
 				)
@@ -2854,6 +2855,93 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 
 		for(auto & [targetName, configured] : configuredGroups)
 		{
+			struct AdventureReferenceCandidate
+			{
+				size_t count = 0;
+				std::pair<size_t, size_t> firstTarget{0, 0};
+			};
+			std::map<std::pair<size_t, size_t>, AdventureReferenceCandidate>
+				adventureSourceStats;
+			for(const HighResMappingDefinition & definition : configured.mappings)
+			{
+				if(definition.mapping.processing.algorithm != "special.adventure-frame")
+					continue;
+				const auto sourceIt = std::find_if(
+					definition.sources.begin(),
+					definition.sources.end(),
+					[](const HighResMappingSource & candidate)
+					{
+						return candidate.role == "source";
+					}
+				);
+				if(sourceIt == definition.sources.end())
+					continue;
+				const std::pair<size_t, size_t> sourceKey{
+					sourceIt->groupIndex.value_or(0),
+					sourceIt->frameIndex.value_or(0),
+				};
+				const std::pair<size_t, size_t> targetKey{
+					definition.mapping.target.groupIndex.value_or(0),
+					definition.mapping.target.frameIndex.value_or(0),
+				};
+				auto [it, inserted] = adventureSourceStats.emplace(
+					sourceKey,
+					AdventureReferenceCandidate{1, targetKey}
+				);
+				if(!inserted)
+				{
+					++it->second.count;
+					if(targetKey < it->second.firstTarget)
+						it->second.firstTarget = targetKey;
+				}
+			}
+			if(!adventureSourceStats.empty())
+			{
+				auto bestIt = adventureSourceStats.begin();
+				for(auto it = adventureSourceStats.begin();
+					it != adventureSourceStats.end();
+					++it)
+				{
+					if(it->second.count > bestIt->second.count
+						|| (it->second.count == bestIt->second.count
+							&& it->second.firstTarget < bestIt->second.firstTarget))
+					{
+						bestIt = it;
+					}
+				}
+				QJsonArray mappedSourceFrames;
+				for(const auto & [sourceKey, stats] : adventureSourceStats)
+				{
+					Q_UNUSED(stats);
+					mappedSourceFrames.append(QJsonArray{
+						static_cast<qint64>(sourceKey.first),
+						static_cast<qint64>(sourceKey.second),
+					});
+				}
+				for(HighResMappingDefinition & definition : configured.mappings)
+				{
+					if(definition.mapping.processing.algorithm != "special.adventure-frame")
+						continue;
+					const QJsonDocument parsed = QJsonDocument::fromJson(
+						QByteArray::fromStdString(definition.mapping.metadataJson)
+					);
+					QJsonObject metadata = parsed.isObject()
+						? parsed.object()
+						: QJsonObject{};
+					metadata[QStringLiteral("referenceSourceGroup")] =
+						static_cast<qint64>(bestIt->first.first);
+					metadata[QStringLiteral("referenceSourceFrame")] =
+						static_cast<qint64>(bestIt->first.second);
+					metadata[QStringLiteral("referenceTargetGroup")] =
+						static_cast<qint64>(bestIt->second.firstTarget.first);
+					metadata[QStringLiteral("referenceTargetFrame")] =
+						static_cast<qint64>(bestIt->second.firstTarget.second);
+					metadata[QStringLiteral("mappedSourceFrames")] =
+						mappedSourceFrames;
+					definition.mapping.metadataJson = metadataJson(metadata);
+				}
+			}
+
 			HighResMappingGroup * existing = nullptr;
 			for(HighResMappingGroup & group : mappingGroups)
 			{

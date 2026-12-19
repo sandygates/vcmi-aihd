@@ -7,7 +7,7 @@ import {
   ref,
   watch,
 } from "vue";
-import { LocateFixed } from "@lucide/vue";
+import { FlipHorizontal2, LocateFixed } from "@lucide/vue";
 import { cutoutEdgeUrl, cutoutUrl, frameUrl } from "../lib/api";
 
 const props = defineProps({
@@ -23,6 +23,10 @@ const props = defineProps({
     type: Object,
     default: null,
   },
+  allPairs: {
+    type: Map,
+    default: () => new Map(),
+  },
   leftFrame: {
     type: Number,
     default: 0,
@@ -37,23 +41,32 @@ const props = defineProps({
   },
 });
 
-const emit = defineEmits(["cutout-mode"]);
+const emit = defineEmits(["cutout-mode", "update-process"]);
 
 const mode = ref("side");
 const leftImage = ref(null);
 const rightImage = ref(null);
 const diffCanvas = ref(null);
+const cropOverlayCanvas = ref(null);
 const sourceFit = ref("original");
+const previousSourceFit = ref("original");
+const manualEnteredByUser = ref(false);
 const zoom = ref(100);
 const showCutout = ref(false);
 const showEdges = ref(false);
+const draftCrop = ref(null);
+const draftDirty = ref(false);
+const lockCropAspect = ref(true);
+const overlayCropOnTarget = ref(true);
 const targetNaturalSize = ref({ width: 0, height: 0 });
 const sourceNaturalSize = ref({ width: 0, height: 0 });
 const leftPan = ref({ x: 0, y: 0 });
 const rightPan = ref({ x: 0, y: 0 });
 const overlayPan = ref({ x: 0, y: 0 });
 const panningSide = ref("");
+const draggingCrop = ref(false);
 let panState = null;
+let cropDragState = null;
 
 const sourceFitModes = [
   {
@@ -76,6 +89,11 @@ const sourceFitModes = [
     label: "裁剪适配",
     title: "Cover：等比缩放覆盖目标区域，再居中裁剪至精确尺寸",
   },
+  {
+    value: "manual",
+    label: "手动适配",
+    title: "在源图上手动调整截取框 (process.crop)，编辑后需手动点击保存或取消",
+  },
 ];
 
 const cutoutModes = [
@@ -88,6 +106,157 @@ const hasFixedProcess = computed(() => {
   const algorithm = props.pair?.process?.algorithm;
   return typeof algorithm === "string" && algorithm.startsWith("special.");
 });
+
+const isAdventureFrame = computed(() => {
+  return props.pair?.process?.algorithm === "special.adventure-frame";
+});
+
+const allowsNegativeCrop = computed(() => {
+  return isAdventureFrame.value;
+});
+
+function parseCropObject(crop) {
+  if (!crop || typeof crop !== "object") {
+    return null;
+  }
+  const x = Math.round(Number(crop.x));
+  const y = Math.round(Number(crop.y));
+  const width = Math.round(Number(crop.width));
+  const height = Math.round(Number(crop.height));
+  if (
+    !Number.isFinite(x)
+    || !Number.isFinite(y)
+    || !Number.isFinite(width)
+    || !Number.isFinite(height)
+    || width <= 0
+    || height <= 0
+  ) {
+    return null;
+  }
+  return { x, y, width, height };
+}
+
+const configuredCrop = computed(() => {
+  return parseCropObject(props.pair?.process?.crop);
+});
+
+const hasCrop = computed(() => {
+  return Boolean(configuredCrop.value);
+});
+
+const isManualFit = computed(() => {
+  return sourceFit.value === "manual";
+});
+
+const activeCrop = computed(() => {
+  if (isManualFit.value) {
+    return draftCrop.value;
+  }
+  return configuredCrop.value;
+});
+
+const savedFlipX = computed(() => {
+  return props.pair?.process?.flipX === true;
+});
+
+const cropFlipX = computed(() => {
+  return savedFlipX.value;
+});
+
+function cropsEqual(lhs, rhs) {
+  if (!lhs && !rhs) return true;
+  if (!lhs || !rhs) return false;
+  return (
+    lhs.x === rhs.x
+    && lhs.y === rhs.y
+    && lhs.width === rhs.width
+    && lhs.height === rhs.height
+  );
+}
+
+const hasPendingManualChanges = computed(() => {
+  if (!isManualFit.value || !props.pair) {
+    return false;
+  }
+  return draftDirty.value || !cropsEqual(draftCrop.value, configuredCrop.value);
+});
+
+const animationPairCount = computed(() => {
+  if (!props.pair || !props.allPairs) {
+    return 0;
+  }
+  let count = 0;
+  for (const candidate of props.allPairs.values()) {
+    if (Number(candidate.leftId) === Number(props.pair.leftId)) {
+      count += 1;
+    }
+  }
+  return count;
+});
+
+const cropScale = computed(() => {
+  if (
+    !activeCrop.value
+    || !targetNaturalSize.value.width
+    || !targetNaturalSize.value.height
+  ) {
+    return 0;
+  }
+  return Math.min(
+    targetNaturalSize.value.width / activeCrop.value.width,
+    targetNaturalSize.value.height / activeCrop.value.height
+  );
+});
+
+const showCropToolbar = computed(() => {
+  return Boolean(props.pair && isManualFit.value && mode.value !== "diff");
+});
+
+const showInteractiveCropBox = computed(() => {
+  return Boolean(
+    showCropToolbar.value
+      && activeCrop.value
+      && sourceNaturalSize.value.width > 0
+      && sourceNaturalSize.value.height > 0
+  );
+});
+
+const showCropResultOverlay = computed(() => {
+  return Boolean(
+    showCropToolbar.value
+      && activeCrop.value
+      && overlayCropOnTarget.value
+      && targetNaturalSize.value.width > 0
+      && targetNaturalSize.value.height > 0
+  );
+});
+
+function flipCropX(rect) {
+  const srcW = sourceNaturalSize.value.width;
+  if (!savedFlipX.value || srcW <= 0) {
+    return { ...rect };
+  }
+  return {
+    ...rect,
+    x: srcW - (rect.x + rect.width),
+  };
+}
+
+const interactiveCropBoxStyle = computed(() => {
+  if (!activeCrop.value) {
+    return {};
+  }
+  const scale = previewScale.value;
+  const visual = flipCropX(activeCrop.value);
+  return {
+    left: `${visual.x * scale}px`,
+    top: `${visual.y * scale}px`,
+    width: `${Math.max(2, visual.width * scale)}px`,
+    height: `${Math.max(2, visual.height * scale)}px`,
+  };
+});
+
+const cropHandles = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 
 const previewLeft = computed(() => {
   return props.leftItem
@@ -208,8 +377,16 @@ const showSourceFitControls = computed(() => {
     previewRight.value
       && targetAspect.value
       && sourceAspect.value
-      && !aspectRatiosMatch.value
   );
+});
+
+const visibleSourceFitModes = computed(() => {
+  if (aspectRatiosMatch.value) {
+    return sourceFitModes.filter(
+      (option) => option.value === "original" || option.value === "manual"
+    );
+  }
+  return sourceFitModes;
 });
 
 const previewScale = computed(() => {
@@ -228,7 +405,7 @@ const sourceOriginalDisplaySize = computed(() => ({
 }));
 
 const effectiveSourceFit = computed(() => {
-  if (!showSourceFitControls.value) {
+  if (!showSourceFitControls.value || sourceFit.value === "manual") {
     return "original";
   }
   return sourceFitModes.some((option) => option.value === sourceFit.value)
@@ -387,14 +564,524 @@ function resetPan() {
   overlayPan.value = { x: 0, y: 0 };
 }
 
+function detectLockAspectForCrop(crop) {
+  if (!crop || !targetAspect.value) {
+    return true;
+  }
+  const cropAspect = crop.width / crop.height;
+  if (Math.abs(cropAspect - targetAspect.value) / targetAspect.value < 0.02) {
+    return true;
+  }
+  const expectedWidth = Math.round(crop.height * targetAspect.value);
+  const expectedHeight = Math.round(crop.width / targetAspect.value);
+  return Math.abs(expectedWidth - crop.width) <= 1
+    || Math.abs(expectedHeight - crop.height) <= 1;
+}
+
+function syncManualStateForCurrentPair() {
+  if (configuredCrop.value) {
+    if (sourceFit.value !== "manual") {
+      previousSourceFit.value = sourceFit.value;
+    }
+    sourceFit.value = "manual";
+    draftCrop.value = { ...configuredCrop.value };
+    lockCropAspect.value = detectLockAspectForCrop(configuredCrop.value);
+    draftDirty.value = false;
+    return;
+  }
+  draftDirty.value = false;
+  if (isManualFit.value) {
+    if (manualEnteredByUser.value) {
+      draftCrop.value = computeAutoCropRect();
+      lockCropAspect.value = true;
+    } else {
+      sourceFit.value = previousSourceFit.value === "manual"
+        ? "original"
+        : previousSourceFit.value;
+      draftCrop.value = null;
+      lockCropAspect.value = true;
+    }
+  } else {
+    draftCrop.value = null;
+    lockCropAspect.value = true;
+  }
+}
+
+function ensureManualCropInitialized() {
+  if (configuredCrop.value && !draftDirty.value) {
+    lockCropAspect.value = detectLockAspectForCrop(configuredCrop.value);
+  }
+  if (!isManualFit.value || draftDirty.value || draftCrop.value) {
+    return;
+  }
+  draftCrop.value = configuredCrop.value
+    ? { ...configuredCrop.value }
+    : computeAutoCropRect();
+  lockCropAspect.value = detectLockAspectForCrop(draftCrop.value);
+}
+
 function handleTargetLoad() {
   syncNaturalSizes();
+  ensureManualCropInitialized();
   void updateDiff();
+  void nextTick(updateCropPreviewCanvas);
 }
 
 function handleSourceLoad() {
   syncNaturalSizes();
+  ensureManualCropInitialized();
   void updateDiff();
+  void nextTick(updateCropPreviewCanvas);
+}
+
+function normalizeCropRect(rect) {
+  let x = Math.round(Number(rect.x) || 0);
+  let y = Math.round(Number(rect.y) || 0);
+  let width = Math.max(1, Math.round(Number(rect.width) || 1));
+  let height = Math.max(1, Math.round(Number(rect.height) || 1));
+  const maxW = sourceNaturalSize.value.width;
+  const maxH = sourceNaturalSize.value.height;
+  if (!allowsNegativeCrop.value && maxW > 0 && maxH > 0) {
+    x = clamp(x, 0, Math.max(0, maxW - 1));
+    y = clamp(y, 0, Math.max(0, maxH - 1));
+    width = clamp(width, 1, Math.max(1, maxW - x));
+    height = clamp(height, 1, Math.max(1, maxH - y));
+  }
+  return { x, y, width, height };
+}
+
+function extractCropProbePixels(image, flipX) {
+  const width = image?.naturalWidth || 0;
+  const height = image?.naturalHeight || 0;
+  if (!width || !height) {
+    return null;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (flipX) {
+    context.translate(width, 0);
+    context.scale(-1, 1);
+  }
+  context.drawImage(image, 0, 0);
+  return {
+    width,
+    height,
+    data: context.getImageData(0, 0, width, height).data,
+  };
+}
+
+function alphaBoundsForCrop(data, width, height, threshold) {
+  let left = width;
+  let top = height;
+  let right = -1;
+  let bottom = -1;
+  for (let y = 0; y < height; ++y) {
+    for (let x = 0; x < width; ++x) {
+      if (data[(y * width + x) * 4 + 3] <= threshold) continue;
+      if (x < left) left = x;
+      if (y < top) top = y;
+      if (x > right) right = x;
+      if (y > bottom) bottom = y;
+    }
+  }
+  if (right < left || bottom < top) return null;
+  return { x: left, y: top, width: right - left + 1, height: bottom - top + 1 };
+}
+
+function bodyBoundsForCrop(data, width, height) {
+  let threshold = 200;
+  let bounds = alphaBoundsForCrop(data, width, height, threshold);
+  if (!bounds) {
+    threshold = 16;
+    bounds = alphaBoundsForCrop(data, width, height, threshold);
+  }
+  if (!bounds) {
+    threshold = 0;
+    bounds = alphaBoundsForCrop(data, width, height, threshold);
+  }
+  if (!bounds) return null;
+  const bw = bounds.width;
+  const bh = bounds.height;
+  const visited = new Uint8Array(bw * bh);
+  const components = [];
+  let largestArea = 0;
+  let largestRect = null;
+  const stack = [];
+  for (let y = 0; y < bh; ++y) {
+    for (let x = 0; x < bw; ++x) {
+      const start = y * bw + x;
+      if (visited[start]) continue;
+      const ix = bounds.x + x;
+      const iy = bounds.y + y;
+      if (data[(iy * width + ix) * 4 + 3] <= threshold) continue;
+      let area = 0;
+      let minX = ix;
+      let minY = iy;
+      let maxX = ix;
+      let maxY = iy;
+      stack.length = 0;
+      stack.push(start);
+      visited[start] = 1;
+      while (stack.length) {
+        const pos = stack.pop();
+        const px = pos % bw;
+        const py = (pos - px) / bw;
+        const cx = bounds.x + px;
+        const cy = bounds.y + py;
+        if (cx < minX) minX = cx;
+        if (cy < minY) minY = cy;
+        if (cx > maxX) maxX = cx;
+        if (cy > maxY) maxY = cy;
+        area += 1;
+        for (let dy = -1; dy <= 1; ++dy) {
+          for (let dx = -1; dx <= 1; ++dx) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = px + dx;
+            const ny = py + dy;
+            if (nx < 0 || nx >= bw || ny < 0 || ny >= bh) continue;
+            const next = ny * bw + nx;
+            if (visited[next]) continue;
+            const ncx = bounds.x + nx;
+            const ncy = bounds.y + ny;
+            if (data[(ncy * width + ncx) * 4 + 3] <= threshold) continue;
+            visited[next] = 1;
+            stack.push(next);
+          }
+        }
+      }
+      const rect = {
+        x: minX,
+        y: minY,
+        width: maxX - minX + 1,
+        height: maxY - minY + 1,
+      };
+      components.push({ area, rect });
+      if (area > largestArea) {
+        largestArea = area;
+        largestRect = rect;
+      }
+    }
+  }
+  const minArea = Math.max(4, Math.floor(largestArea / 20));
+  let left = width;
+  let top = height;
+  let right = -1;
+  let bottom = -1;
+  for (const component of components) {
+    if (component.area >= minArea) {
+      left = Math.min(left, component.rect.x);
+      top = Math.min(top, component.rect.y);
+      right = Math.max(right, component.rect.x + component.rect.width - 1);
+      bottom = Math.max(bottom, component.rect.y + component.rect.height - 1);
+    }
+  }
+  if (right >= left && bottom >= top) {
+    return { x: left, y: top, width: right - left + 1, height: bottom - top + 1 };
+  }
+  return largestRect;
+}
+
+function computeAutoCropRect() {
+  const srcW = sourceNaturalSize.value.width;
+  const srcH = sourceNaturalSize.value.height;
+  const tgtW = targetNaturalSize.value.width;
+  const tgtH = targetNaturalSize.value.height;
+  if (!srcW || !srcH) {
+    return null;
+  }
+  if (leftImage.value?.complete && rightImage.value?.complete && tgtW && tgtH) {
+    const flipX = cropFlipX.value;
+    const guidePixels = extractCropProbePixels(leftImage.value, false);
+    const sourcePixels = extractCropProbePixels(rightImage.value, flipX);
+    if (guidePixels && sourcePixels) {
+      const guideBody = bodyBoundsForCrop(
+        guidePixels.data,
+        guidePixels.width,
+        guidePixels.height
+      );
+      const sourceBody = bodyBoundsForCrop(
+        sourcePixels.data,
+        sourcePixels.width,
+        sourcePixels.height
+      );
+      if (guideBody && sourceBody) {
+        const baseScale = Math.min(
+          guideBody.width / sourceBody.width,
+          guideBody.height / sourceBody.height
+        );
+        if (baseScale > 0) {
+          const guideAnchorX = guideBody.x + guideBody.width / 2;
+          const guideAnchorY = guideBody.y + guideBody.height;
+          const sourceAnchorX = sourceBody.x + sourceBody.width / 2;
+          const sourceAnchorY = sourceBody.y + sourceBody.height;
+          const width = Math.max(1, Math.round(tgtW / baseScale));
+          const height = Math.max(1, Math.round(tgtH / baseScale));
+          const orientedX = Math.round(sourceAnchorX - guideAnchorX / baseScale);
+          const orientedY = Math.round(sourceAnchorY - guideAnchorY / baseScale);
+          const rawX = flipX ? srcW - (orientedX + width) : orientedX;
+          return normalizeCropRect({ x: rawX, y: orientedY, width, height });
+        }
+      }
+    }
+  }
+  const aspect = tgtW && tgtH ? tgtW / tgtH : 1;
+  let width = Math.min(srcW, Math.round(srcH * aspect));
+  let height = Math.min(srcH, Math.round(width / aspect));
+  return normalizeCropRect({
+    x: Math.round((srcW - width) / 2),
+    y: Math.round((srcH - height) / 2),
+    width: Math.max(1, width),
+    height: Math.max(1, height),
+  });
+}
+
+function setDraftCrop(rect) {
+  draftCrop.value = normalizeCropRect(rect);
+  draftDirty.value = true;
+  void nextTick(updateCropPreviewCanvas);
+}
+
+function autoFitCrop() {
+  if (!props.pair) {
+    return;
+  }
+  const computedRect = computeAutoCropRect();
+  if (!computedRect) {
+    return;
+  }
+  setDraftCrop(computedRect);
+}
+
+function updateCropField(field, rawValue) {
+  const base = activeCrop.value || computeAutoCropRect();
+  if (!base) {
+    return;
+  }
+  const numeric = Math.round(Number(rawValue));
+  if (!Number.isFinite(numeric)) {
+    return;
+  }
+  const next = { ...base, [field]: numeric };
+  if (
+    lockCropAspect.value
+    && targetAspect.value > 0
+    && (field === "width" || field === "height")
+  ) {
+    if (field === "width") {
+      next.height = Math.max(1, Math.round(Math.max(1, next.width) / targetAspect.value));
+    } else {
+      next.width = Math.max(1, Math.round(Math.max(1, next.height) * targetAspect.value));
+    }
+  }
+  setDraftCrop(next);
+}
+
+function toggleFlipX() {
+  if (!props.pair) {
+    return;
+  }
+  emit("update-process", {
+    flipX: !savedFlipX.value,
+  });
+  void nextTick(updateCropPreviewCanvas);
+}
+
+function clearDraftCrop() {
+  if (!props.pair) {
+    return;
+  }
+  draftCrop.value = null;
+  draftDirty.value = true;
+  void nextTick(updateCropPreviewCanvas);
+}
+
+function saveManualCrop(applyToAnimation = false) {
+  if (!props.pair) {
+    return;
+  }
+  const cropToSave = draftCrop.value ? normalizeCropRect(draftCrop.value) : null;
+  draftCrop.value = cropToSave;
+  draftDirty.value = false;
+  manualEnteredByUser.value = Boolean(cropToSave);
+  emit("update-process", {
+    crop: cropToSave,
+    ...(applyToAnimation ? { flipX: savedFlipX.value } : {}),
+    applyToAnimation,
+    toastMessage: applyToAnimation
+      ? (cropToSave
+        ? "已保存截取框到同动画 {count} 帧"
+        : "已清除同动画 {count} 帧的截取框")
+      : (cropToSave
+        ? "已保存当前帧截取框"
+        : "已清除当前帧截取框"),
+  });
+  void nextTick(updateCropPreviewCanvas);
+}
+
+function cancelManualCrop() {
+  stopCropDrag();
+  manualEnteredByUser.value = false;
+  draftCrop.value = configuredCrop.value ? { ...configuredCrop.value } : null;
+  lockCropAspect.value = detectLockAspectForCrop(draftCrop.value);
+  draftDirty.value = false;
+  if (!configuredCrop.value) {
+    sourceFit.value = previousSourceFit.value === "manual"
+      ? "original"
+      : previousSourceFit.value;
+  }
+  void nextTick(updateCropPreviewCanvas);
+}
+
+function startCropDrag(handle, event) {
+  if (event.pointerType === "mouse" && event.button !== 0) {
+    return;
+  }
+  if (!activeCrop.value) {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  const target = event.currentTarget;
+  cropDragState = {
+    handle,
+    target,
+    pointerId: event.pointerId,
+    startClientX: event.clientX,
+    startClientY: event.clientY,
+    startRect: { ...activeCrop.value },
+  };
+  draggingCrop.value = true;
+  target?.setPointerCapture?.(event.pointerId);
+}
+
+function moveCropDrag(event) {
+  if (!cropDragState || event.pointerId !== cropDragState.pointerId) {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  const scale = Math.max(0.01, previewScale.value);
+  const dx = Math.round((event.clientX - cropDragState.startClientX) / scale);
+  const dy = Math.round((event.clientY - cropDragState.startClientY) / scale);
+  const start = flipCropX(cropDragState.startRect);
+  const handle = cropDragState.handle;
+  let { x, y, width, height } = start;
+
+  if (handle === "move") {
+    x = start.x + dx;
+    y = start.y + dy;
+  } else {
+    const startRight = start.x + start.width;
+    const startBottom = start.y + start.height;
+    let nextLeft = start.x;
+    let nextTop = start.y;
+    let nextRight = startRight;
+    let nextBottom = startBottom;
+    if (handle.includes("w")) nextLeft = Math.min(startRight - 1, start.x + dx);
+    if (handle.includes("e")) nextRight = Math.max(start.x + 1, startRight + dx);
+    if (handle.includes("n")) nextTop = Math.min(startBottom - 1, start.y + dy);
+    if (handle.includes("s")) nextBottom = Math.max(start.y + 1, startBottom + dy);
+
+    width = Math.max(1, nextRight - nextLeft);
+    height = Math.max(1, nextBottom - nextTop);
+    if (lockCropAspect.value && targetAspect.value > 0) {
+      const aspect = targetAspect.value;
+      if (handle === "e" || handle === "w") {
+        const newH = Math.max(1, Math.round(width / aspect));
+        nextTop = Math.round(start.y + (start.height - newH) / 2);
+        height = newH;
+      } else if (handle === "n" || handle === "s") {
+        const newW = Math.max(1, Math.round(height * aspect));
+        nextLeft = Math.round(start.x + (start.width - newW) / 2);
+        width = newW;
+      } else {
+        const widthRatio = Math.abs(width - start.width) / Math.max(1, start.width);
+        const heightRatio = Math.abs(height - start.height) / Math.max(1, start.height);
+        if (widthRatio >= heightRatio) {
+          height = Math.max(1, Math.round(width / aspect));
+        } else {
+          width = Math.max(1, Math.round(height * aspect));
+        }
+        if (handle.includes("w")) nextLeft = startRight - width;
+        if (handle.includes("n")) nextTop = startBottom - height;
+      }
+    }
+    x = nextLeft;
+    y = nextTop;
+  }
+  draftCrop.value = normalizeCropRect(flipCropX({ x, y, width, height }));
+  draftDirty.value = true;
+  void nextTick(updateCropPreviewCanvas);
+}
+
+function stopCropDrag(event) {
+  if (
+    !cropDragState
+    || (event?.pointerId !== undefined && event.pointerId !== cropDragState.pointerId)
+  ) {
+    return;
+  }
+  const { target, pointerId } = cropDragState;
+  cropDragState = null;
+  draggingCrop.value = false;
+  if (target?.hasPointerCapture?.(pointerId)) {
+    target.releasePointerCapture(pointerId);
+  }
+}
+
+function updateCropPreviewCanvas() {
+  const canvas = cropOverlayCanvas.value;
+  const srcImg = rightImage.value;
+  const crop = activeCrop.value;
+  const tgtW = targetNaturalSize.value.width;
+  const tgtH = targetNaturalSize.value.height;
+  const srcW = srcImg?.naturalWidth || 0;
+  const srcH = srcImg?.naturalHeight || 0;
+  if (!canvas || !srcImg?.complete || !crop || !tgtW || !tgtH || !srcW || !srcH) {
+    return;
+  }
+  canvas.width = tgtW;
+  canvas.height = tgtH;
+  const context = canvas.getContext("2d");
+  context.clearRect(0, 0, tgtW, tgtH);
+  context.imageSmoothingEnabled = true;
+
+  const flipX = cropFlipX.value;
+  const orientedCropX = flipX ? srcW - (crop.x + crop.width) : crop.x;
+  const orientedCropY = crop.y;
+  const clipLeft = Math.max(0, orientedCropX);
+  const clipTop = Math.max(0, orientedCropY);
+  const clipRight = Math.min(srcW, orientedCropX + crop.width);
+  const clipBottom = Math.min(srcH, orientedCropY + crop.height);
+  if (clipRight <= clipLeft || clipBottom <= clipTop) {
+    return;
+  }
+  const oriented = document.createElement("canvas");
+  oriented.width = srcW;
+  oriented.height = srcH;
+  const orientedContext = oriented.getContext("2d");
+  if (flipX) {
+    orientedContext.translate(srcW, 0);
+    orientedContext.scale(-1, 1);
+  }
+  orientedContext.drawImage(srcImg, 0, 0);
+
+  const scale = Math.min(tgtW / crop.width, tgtH / crop.height);
+  const fittedLeft = (tgtW - crop.width * scale) / 2;
+  const fittedTop = (tgtH - crop.height * scale) / 2;
+  context.drawImage(
+    oriented,
+    clipLeft,
+    clipTop,
+    clipRight - clipLeft,
+    clipBottom - clipTop,
+    fittedLeft + (clipLeft - orientedCropX) * scale,
+    fittedTop + (clipTop - orientedCropY) * scale,
+    (clipRight - clipLeft) * scale,
+    (clipBottom - clipTop) * scale
+  );
 }
 
 function syncNaturalSizes() {
@@ -413,7 +1100,29 @@ function syncNaturalSizes() {
 }
 
 function selectSourceFit(fit) {
+  if (fit === "manual") {
+    if (!props.pair) {
+      return;
+    }
+    if (sourceFit.value !== "manual") {
+      previousSourceFit.value = sourceFit.value;
+    }
+    manualEnteredByUser.value = true;
+    sourceFit.value = "manual";
+    draftCrop.value = configuredCrop.value
+      ? { ...configuredCrop.value }
+      : computeAutoCropRect();
+    lockCropAspect.value = detectLockAspectForCrop(draftCrop.value);
+    draftDirty.value = false;
+    void nextTick(updateCropPreviewCanvas);
+    return;
+  }
+  stopCropDrag();
+  manualEnteredByUser.value = false;
   sourceFit.value = fit;
+  previousSourceFit.value = fit;
+  draftCrop.value = configuredCrop.value ? { ...configuredCrop.value } : null;
+  draftDirty.value = false;
   try {
     localStorage.setItem("defPairing.sourceFitV2", fit);
   } catch {
@@ -427,7 +1136,7 @@ function selectCutoutMode(mode) {
   }
 }
 
-function drawContained(context, image, size) {
+function drawContained(context, image, size, flipX = false) {
   if (!image?.complete || !image.naturalWidth || !image.naturalHeight) {
     return false;
   }
@@ -437,6 +1146,11 @@ function drawContained(context, image, size) {
   );
   const width = image.naturalWidth * scale;
   const height = image.naturalHeight * scale;
+  context.save();
+  if (flipX) {
+    context.translate(size, 0);
+    context.scale(-1, 1);
+  }
   context.drawImage(
     image,
     (size - width) / 2,
@@ -444,6 +1158,7 @@ function drawContained(context, image, size) {
     width,
     height
   );
+  context.restore();
   return true;
 }
 
@@ -473,7 +1188,7 @@ function updateDiff() {
   });
   if (
     !drawContained(leftContext, leftImage.value, size)
-    || !drawContained(rightContext, rightImage.value, size)
+    || !drawContained(rightContext, rightImage.value, size, savedFlipX.value)
   ) {
     return;
   }
@@ -525,7 +1240,7 @@ watch(
   }
 );
 
-watch([mode, displayLeftFrame, displayRightFrame], () => {
+watch([mode, displayLeftFrame, displayRightFrame, savedFlipX], () => {
   void nextTick(updateDiff);
 });
 
@@ -550,14 +1265,25 @@ watch(
     props.pair?.leftFrameIndex,
     props.pair?.rightId,
     props.pair?.rightFrameIndex,
+    props.pair?.process?.crop?.x,
+    props.pair?.process?.crop?.y,
+    props.pair?.process?.crop?.width,
+    props.pair?.process?.crop?.height,
   ],
   () => {
     if (!hasCutout.value) {
       showCutout.value = false;
       showEdges.value = false;
     }
-  }
+    syncManualStateForCurrentPair();
+    void nextTick(updateCropPreviewCanvas);
+  },
+  { immediate: true }
 );
+
+watch([showCropResultOverlay, activeCrop, cropFlipX], () => {
+  void nextTick(updateCropPreviewCanvas);
+});
 
 watch(hasCutout, (available) => {
   if (!available) {
@@ -569,8 +1295,14 @@ watch(hasCutout, (available) => {
 onMounted(() => {
   try {
     const savedFit = localStorage.getItem("defPairing.sourceFitV2");
-    if (sourceFitModes.some((option) => option.value === savedFit)) {
-      sourceFit.value = savedFit;
+    if (
+      savedFit !== "manual"
+      && sourceFitModes.some((option) => option.value === savedFit)
+    ) {
+      previousSourceFit.value = savedFit;
+      if (!configuredCrop.value) {
+        sourceFit.value = savedFit;
+      }
     }
     const storedZoom = localStorage.getItem("defPairing.previewZoomV2");
     const savedZoom = storedZoom === null ? Number.NaN : Number(storedZoom);
@@ -588,6 +1320,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   stopPan();
+  stopCropDrag();
 });
 </script>
 
@@ -644,9 +1377,10 @@ onBeforeUnmount(() => {
           aria-label="source 图片适配方式"
         >
           <button
-            v-for="option in sourceFitModes"
+            v-for="option in visibleSourceFitModes"
             :key="option.value"
             type="button"
+            :disabled="option.value === 'manual' && !pair"
             :class="{ 'is-active': sourceFit === option.value }"
             :title="option.title"
             @click="selectSourceFit(option.value)"
@@ -654,6 +1388,19 @@ onBeforeUnmount(() => {
             {{ option.label }}
           </button>
         </div>
+        <button
+          v-if="mode !== 'diff'"
+          class="preview-position-reset preview-control-group"
+          :class="{ 'is-active': savedFlipX }"
+          type="button"
+          :disabled="!pair"
+          :aria-pressed="savedFlipX"
+          title="水平翻转源图 (process.flipX)"
+          @click="toggleFlipX"
+        >
+          <FlipHorizontal2 />
+          水平翻转
+        </button>
         <div
           class="segmented preview-control-group"
           role="group"
@@ -670,6 +1417,105 @@ onBeforeUnmount(() => {
             {{ option.label }}
           </button>
         </div>
+      </div>
+    </div>
+
+    <div v-if="showCropToolbar" class="crop-editor-toolbar">
+      <div class="crop-inputs-group">
+        <label class="crop-number-field">
+          <span>X</span>
+          <input
+            type="number"
+            :value="activeCrop?.x ?? 0"
+            @change="updateCropField('x', $event.target.value)"
+          >
+        </label>
+        <label class="crop-number-field">
+          <span>Y</span>
+          <input
+            type="number"
+            :value="activeCrop?.y ?? 0"
+            @change="updateCropField('y', $event.target.value)"
+          >
+        </label>
+        <label class="crop-number-field">
+          <span>W</span>
+          <input
+            type="number"
+            min="1"
+            :value="activeCrop?.width ?? 1"
+            @change="updateCropField('width', $event.target.value)"
+          >
+        </label>
+        <label class="crop-number-field">
+          <span>H</span>
+          <input
+            type="number"
+            min="1"
+            :value="activeCrop?.height ?? 1"
+            @change="updateCropField('height', $event.target.value)"
+          >
+        </label>
+        <label class="crop-check-field" title="拖动或修改宽高时保持目标宽高比（自动识别已有截取框比例）">
+          <input v-model="lockCropAspect" type="checkbox">
+          <span>保持比例</span>
+        </label>
+        <span v-if="cropScale > 0" class="crop-scale-badge">
+          倍率 {{ cropScale.toFixed(2) }}x
+        </span>
+        <span v-if="hasPendingManualChanges" class="crop-dirty-badge">
+          未保存
+        </span>
+      </div>
+      <div class="crop-actions-group">
+        <label class="crop-check-field" title="在目标图上叠加显示截取结果">
+          <input v-model="overlayCropOnTarget" type="checkbox">
+          <span>叠目标</span>
+        </label>
+        <button
+          class="preview-image-toggle"
+          type="button"
+          title="按目标原图生物大小自动计算截取框"
+          @click="autoFitCrop"
+        >
+          自动适配
+        </button>
+        <button
+          v-if="activeCrop"
+          class="preview-image-toggle"
+          type="button"
+          title="清空草稿截取框（点保存后生效）"
+          @click="clearDraftCrop"
+        >
+          清除框
+        </button>
+        <button
+          class="preview-image-toggle is-active"
+          type="button"
+          :disabled="!hasPendingManualChanges"
+          title="保存截取框到当前帧"
+          @click="saveManualCrop(false)"
+        >
+          保存
+        </button>
+        <button
+          v-if="animationPairCount > 1"
+          class="preview-image-toggle"
+          type="button"
+          :disabled="!hasPendingManualChanges && !activeCrop"
+          title="将当前截取框和翻转设置保存到同动画全部映射帧"
+          @click="saveManualCrop(true)"
+        >
+          保存到同动画({{ animationPairCount }})
+        </button>
+        <button
+          class="preview-image-toggle"
+          type="button"
+          title="放弃未保存的修改"
+          @click="cancelManualCrop"
+        >
+          取消
+        </button>
       </div>
     </div>
 
@@ -734,6 +1580,12 @@ onBeforeUnmount(() => {
               draggable="false"
               @load="handleTargetLoad"
             >
+            <canvas
+              v-if="showCropResultOverlay"
+              ref="cropOverlayCanvas"
+              class="crop-target-overlay"
+              aria-hidden="true"
+            />
           </div>
         </div>
       </div>
@@ -766,11 +1618,13 @@ onBeforeUnmount(() => {
           <div
             v-if="rightSource"
             class="target-preview-box source-preview-box"
+            :class="{ 'has-crop-editor': showInteractiveCropBox }"
             :style="sourcePreviewBoxStyle"
           >
             <img
               ref="rightImage"
               class="source-preview-image source-fit-image"
+              :class="{ 'is-flipped-x': savedFlipX }"
               :data-fit="effectiveSourceFit"
               :src="rightSource"
               alt=""
@@ -780,13 +1634,37 @@ onBeforeUnmount(() => {
             <img
               v-if="edgeSource"
               class="cutout-edge-image source-fit-image"
+              :class="{ 'is-flipped-x': savedFlipX }"
               :src="edgeSource"
               :data-fit="effectiveSourceFit"
               alt=""
               draggable="false"
             >
             <div
-              v-if="showCoverCrop"
+              v-if="showInteractiveCropBox"
+              class="interactive-crop-box"
+              :class="{ 'is-dragging': draggingCrop }"
+              :style="interactiveCropBoxStyle"
+              @pointerdown="startCropDrag('move', $event)"
+              @pointermove="moveCropDrag"
+              @pointerup="stopCropDrag"
+              @pointercancel="stopCropDrag"
+              @lostpointercapture="stopCropDrag"
+            >
+              <span
+                v-for="handle in cropHandles"
+                :key="handle"
+                class="crop-handle"
+                :class="`crop-handle-${handle}`"
+                @pointerdown="startCropDrag(handle, $event)"
+                @pointermove="moveCropDrag"
+                @pointerup="stopCropDrag"
+                @pointercancel="stopCropDrag"
+                @lostpointercapture="stopCropDrag"
+              />
+            </div>
+            <div
+              v-if="showCoverCrop && !showInteractiveCropBox"
               class="cover-crop-window"
               :style="cropWindowStyle"
               aria-hidden="true"

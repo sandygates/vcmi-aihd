@@ -4599,6 +4599,19 @@ QJsonObject DefPairingEditorServer::mappingsDocument() const
 				process[QStringLiteral("fit")] = QStringLiteral("ASPECT_FIT");
 			process[QStringLiteral("cutout")] = pairing.cutoutMode.toUpper();
 		}
+		if(
+			process.contains(QStringLiteral("flipX"))
+			&& !process.value(QStringLiteral("flipX")).toBool(false)
+			&& !documentProcess.value(QStringLiteral("flipX")).toBool(false)
+		)
+		{
+			process.remove(QStringLiteral("flipX"));
+		}
+		for(auto it = documentProcess.begin(); it != documentProcess.end(); ++it)
+		{
+			if(process.contains(it.key()) && process.value(it.key()) == it.value())
+				process.remove(it.key());
+		}
 		if(!process.isEmpty())
 			entry["process"] = process;
 		mapping.append(entry);

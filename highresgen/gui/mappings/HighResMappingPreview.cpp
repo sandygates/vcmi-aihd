@@ -17,6 +17,9 @@
 #include "../../realesrgan_mvp/src/SpecializedMapping.h"
 
 #include <QGridLayout>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QVBoxLayout>
 
@@ -308,14 +311,186 @@ void HighResMappingPreview::updateFrame(size_t index)
 		)
 		&& !foregroundOriginal.isNull();
 	const bool useSourceOriginal = useForegroundOriginal;
+	const bool adventureFrame =
+		definition.mapping.processing.algorithm == "special.adventure-frame";
 	HighResMvp::DecodedImage mapped;
 	std::string mappingError;
-	if(!useSourceOriginal && !HighResMvp::processMappingLayers(
-		definition.mapping,
-		std::move(layers),
-		mapped,
-		mappingError
-	))
+	bool mappingOk = true;
+	if(!useSourceOriginal && adventureFrame)
+	{
+		HighResMvp::SpecializedAnimation sourceAnimation;
+		HighResMvp::SpecializedAnimation guideAnimation;
+		const QJsonDocument parsed = QJsonDocument::fromJson(
+			QByteArray::fromStdString(definition.mapping.metadataJson)
+		);
+		const QJsonObject meta = parsed.isObject()
+			? parsed.object()
+			: QJsonObject{};
+		const auto findRole = [&](const std::string & role)
+			-> const HighResUi::HighResMappingSource *
+		{
+			const auto it = std::find_if(
+				definition.sources.begin(),
+				definition.sources.end(),
+				[&role](const HighResUi::HighResMappingSource & candidate)
+				{
+					return candidate.role == role;
+				}
+			);
+			return it == definition.sources.end() ? nullptr : &*it;
+		};
+		const auto * sourceEntry = findRole("source");
+		const auto * guideEntry = findRole("guide");
+		const auto addAnimationFrame = [&](
+			const HighResUi::HighResMappingSource * entry,
+			size_t group,
+			size_t frame,
+			HighResMvp::SpecializedAnimation & targetAnimation
+		)
+		{
+			if(entry == nullptr)
+				return;
+			const HighResMvp::SpecializedFrame key{group, frame};
+			if(targetAnimation.contains(key))
+				return;
+			QString frameError;
+			const QImage loaded = loadFrame(
+				entry->resource,
+				group,
+				frame,
+				frameError
+			);
+			if(loaded.isNull())
+				return;
+			targetAnimation.emplace(
+				key,
+				HighResMvp::MappingLayer{
+					entry->role,
+					toDecodedImage(loaded),
+				}
+			);
+		};
+		if(meta.contains(QStringLiteral("referenceSourceGroup"))
+			&& meta.contains(QStringLiteral("referenceSourceFrame")))
+		{
+			const int refGroup =
+				meta.value(QStringLiteral("referenceSourceGroup")).toInt(-1);
+			const int refFrame =
+				meta.value(QStringLiteral("referenceSourceFrame")).toInt(-1);
+			if(refGroup >= 0 && refFrame >= 0)
+			{
+				addAnimationFrame(
+					sourceEntry,
+					static_cast<size_t>(refGroup),
+					static_cast<size_t>(refFrame),
+					sourceAnimation
+				);
+			}
+		}
+		if(meta.contains(QStringLiteral("referenceTargetGroup"))
+			&& meta.contains(QStringLiteral("referenceTargetFrame")))
+		{
+			const int refGroup =
+				meta.value(QStringLiteral("referenceTargetGroup")).toInt(-1);
+			const int refFrame =
+				meta.value(QStringLiteral("referenceTargetFrame")).toInt(-1);
+			if(refGroup >= 0 && refFrame >= 0)
+			{
+				addAnimationFrame(
+					guideEntry,
+					static_cast<size_t>(refGroup),
+					static_cast<size_t>(refFrame),
+					guideAnimation
+				);
+			}
+		}
+		for(const QJsonValue & value :
+			meta.value(QStringLiteral("mappedSourceFrames")).toArray())
+		{
+			const QJsonArray pair = value.toArray();
+			if(pair.size() != 2)
+				continue;
+			const int group = pair.at(0).toInt(-1);
+			const int frame = pair.at(1).toInt(-1);
+			if(group >= 0 && frame >= 0)
+			{
+				addAnimationFrame(
+					sourceEntry,
+					static_cast<size_t>(group),
+					static_cast<size_t>(frame),
+					sourceAnimation
+				);
+			}
+		}
+
+		HighResMvp::SpecializedMappingContext previewContext;
+		previewContext.outputScale = 1;
+		previewContext.metadataJson = definition.mapping.metadataJson;
+		previewContext.upscaleX4 = [](
+			const HighResMvp::DecodedImage & input,
+			HighResMvp::DecodedImage & output,
+			std::string &
+		)
+		{
+			output.width = input.width * 4;
+			output.height = input.height * 4;
+			output.quantizationBits = input.quantizationBits;
+			output.pixels.resize(
+				static_cast<size_t>(output.width) * output.height * 4
+			);
+			for(uint32_t y = 0; y < output.height; ++y)
+			{
+				for(uint32_t x = 0; x < output.width; ++x)
+				{
+					const size_t src =
+						(static_cast<size_t>(y / 4) * input.width + x / 4) * 4;
+					const size_t dst =
+						(static_cast<size_t>(y) * output.width + x) * 4;
+					std::copy_n(
+						input.pixels.begin() + src,
+						4,
+						output.pixels.begin() + dst
+					);
+				}
+			}
+			return true;
+		};
+		previewContext.loadAnimation = [&](
+			const std::string & role,
+			const HighResMvp::SpecializedAnimation *& animation,
+			std::string &
+		)
+		{
+			if(role == "source" && !sourceAnimation.empty())
+			{
+				animation = &sourceAnimation;
+				return true;
+			}
+			if(role == "guide" && !guideAnimation.empty())
+			{
+				animation = &guideAnimation;
+				return true;
+			}
+			return false;
+		};
+		mappingOk = HighResMvp::processSpecializedMapping(
+			definition.mapping,
+			std::move(layers),
+			previewContext,
+			mapped,
+			mappingError
+		);
+	}
+	else if(!useSourceOriginal)
+	{
+		mappingOk = HighResMvp::processMappingLayers(
+			definition.mapping,
+			std::move(layers),
+			mapped,
+			mappingError
+		);
+	}
+	if(!useSourceOriginal && !mappingOk)
 	{
 		setImage(
 			targetOriginal,

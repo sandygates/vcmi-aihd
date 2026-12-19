@@ -21,7 +21,8 @@ bool isSpecializedMappingAlgorithm(const std::string & algorithm)
 		|| algorithm == "special.hero-info-icons"
 		|| algorithm == "special.menu-keying"
 		|| algorithm == "special.crop-upscaled"
-		|| algorithm == "special.un-specialty";
+		|| algorithm == "special.un-specialty"
+		|| algorithm == "special.adventure-frame";
 }
 
 bool processSpecializedMapping(

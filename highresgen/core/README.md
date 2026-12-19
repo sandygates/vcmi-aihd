@@ -177,7 +177,7 @@ Qt GUI 日志写入 VCMI 用户日志目录下的 `AIHD_HighResGenerator.log`；
 
 DEF 动画分类会逐帧解码动画，并在 `SPRITES2X`、`SPRITES3X` 和/或 `SPRITES4X` 下写出高清帧图像及 VCMI JSON 动画布局。生成的资源名统一使用大写主文件名与大写 `.PNG` 或 `.JSON` 扩展名；`mod.json` 则因 VCMI 规范要求保持小写。
 
-冒险地图生物动画复用对应的战斗动画作为高清来源。经人工审核的“战斗帧 → 地图帧”映射作为常规配置映射保存在 `config/aihd/data/Real-ESRGAN/ADVENTURE_FRAME_MAPPINGS/MAPPING.JSON`。每个目标帧对应一条 `mapping` 记录，使用如 `DATA/H3SPRITE.LOD|AVWPIKE.DEF:0:0` 的物理归档引用。共享 `process` 块设置 `"trim": 16` 与 `"fit": "ASPECT_FIT"`；镜像条目额外增加 `"flipX": true`。
+冒险地图生物动画复用对应的战斗动画作为高清来源。经人工审核的“战斗帧 → 地图帧”映射保存在 `config/aihd/data/Real-ESRGAN/ADVENTURE_FRAME_MAPPINGS/MAPPING.JSON` 与 `config/aihd/data/SeedVR2/ADVENTURE_FRAME_MAPPINGS/MAPPING.JSON`。每个目标帧对应一条 `mapping` 记录，使用如 `DATA/H3SPRITE.LOD|AVWPIKE.DEF:0:0` 的物理归档引用。共享 `process` 块使用 `"algorithm": "special.adventure-frame"`，以 `"sourceRole": "source"` 与 `"targetRole": "guide"` 按参考帧的生物不透明主体统一计算整组动画的固定缩放比例与脚部锚点（保持与原图生物大小一致、避免帧间忽大忽小）；镜像条目额外增加 `"flipX": true`，也支持通过 `process.crop` 在 `/mapping/def-pairing` 中手动微调截取框。
 
 配置映射的 `process` 还支持可选的整型 `crop` 裁剪矩形：
 

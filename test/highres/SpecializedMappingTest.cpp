@@ -71,6 +71,7 @@ TEST(SpecializedMappingTest, CoversConfiguredResourceFamilies)
 			"special.menu-keying",
 			"special.crop-upscaled",
 			"special.un-specialty",
+			"special.adventure-frame",
 		})
 	{
 		EXPECT_TRUE(HighResMvp::isSpecializedMappingAlgorithm(algorithm));
@@ -598,4 +599,217 @@ TEST(SpecializedMappingTest, RejectsNonX4UpscalerOutput)
 		error
 	));
 	EXPECT_NE(error.find("X4"), std::string::npos);
+}
+
+TEST(SpecializedMappingTest, AdventureFrameKeepsUniformScaleAndMatchesGuideBodySize)
+{
+	const auto fillRect = [](
+		HighResMvp::DecodedImage & image,
+		uint32_t x,
+		uint32_t y,
+		uint32_t width,
+		uint32_t height,
+		std::array<unsigned char, 4> color
+	)
+	{
+		for(uint32_t py = y; py < y + height; ++py)
+		{
+			for(uint32_t px = x; px < x + width; ++px)
+			{
+				const size_t offset =
+					(static_cast<size_t>(py) * image.width + px) * 4;
+				std::copy(
+					color.begin(),
+					color.end(),
+					image.pixels.begin() + offset
+				);
+			}
+		}
+	};
+	const auto opaqueBounds = [](const HighResMvp::DecodedImage & image)
+	{
+		uint32_t left = image.width;
+		uint32_t top = image.height;
+		uint32_t right = 0;
+		uint32_t bottom = 0;
+		for(uint32_t y = 0; y < image.height; ++y)
+		{
+			for(uint32_t x = 0; x < image.width; ++x)
+			{
+				if(image.pixels[(static_cast<size_t>(y) * image.width + x) * 4 + 3] < 200)
+					continue;
+				left = std::min(left, x);
+				top = std::min(top, y);
+				right = std::max(right, x);
+				bottom = std::max(bottom, y);
+			}
+		}
+		return std::array<uint32_t, 4>{left, top, right - left + 1, bottom - top + 1};
+	};
+
+	HighResMvp::DecodedImage guide = solidImage(64, 64, {0, 0, 0, 0});
+	fillRect(guide, 10, 48, 12, 10, {0, 0, 0, 64});
+	fillRect(guide, 22, 16, 20, 40, {200, 50, 40, 255});
+
+	HighResMvp::DecodedImage sourceIdle = solidImage(200, 200, {0, 0, 0, 0});
+	fillRect(sourceIdle, 50, 138, 30, 16, {0, 0, 0, 128});
+	fillRect(sourceIdle, 80, 70, 40, 80, {220, 60, 50, 255});
+
+	HighResMvp::DecodedImage sourceAction = sourceIdle;
+	fillRect(sourceAction, 110, 50, 10, 20, {40, 200, 220, 255});
+
+	HighResMvp::SpecializedAnimation sourceAnim;
+	sourceAnim.emplace(
+		HighResMvp::SpecializedFrame{2, 0},
+		HighResMvp::MappingLayer{"source", sourceIdle, {}}
+	);
+	sourceAnim.emplace(
+		HighResMvp::SpecializedFrame{1, 0},
+		HighResMvp::MappingLayer{"source", sourceAction, {}}
+	);
+	HighResMvp::SpecializedAnimation guideAnim;
+	guideAnim.emplace(
+		HighResMvp::SpecializedFrame{0, 0},
+		HighResMvp::MappingLayer{"guide", guide, {}}
+	);
+
+	const auto loadAnim = [&](
+		const std::string & role,
+		const HighResMvp::SpecializedAnimation *& animation,
+		std::string &
+	)
+	{
+		if(role == "source")
+		{
+			animation = &sourceAnim;
+			return true;
+		}
+		if(role == "guide")
+		{
+			animation = &guideAnim;
+			return true;
+		}
+		return false;
+	};
+
+	const std::string metaJson =
+		R"({"referenceSourceGroup":2,"referenceSourceFrame":0,"referenceTargetGroup":0,"referenceTargetFrame":0,"mappedSourceFrames":[[2,0],[1,0]]})";
+
+	HighResMvp::ManifestMapping mapping;
+	mapping.processing.algorithm = "special.adventure-frame";
+	mapping.metadataJson = metaJson;
+
+	HighResMvp::DecodedImage outIdle;
+	HighResMvp::DecodedImage outAction;
+	std::string error;
+	EXPECT_TRUE(HighResMvp::processSpecializedMapping(
+		mapping,
+		{
+			{"source", sourceIdle, {}},
+			{"guide", guide, {}},
+		},
+		HighResMvp::SpecializedMappingContext{2, metaJson, replicateX4, loadAnim},
+		outIdle,
+		error
+	)) << error;
+	EXPECT_TRUE(HighResMvp::processSpecializedMapping(
+		mapping,
+		{
+			{"source", sourceAction, {}},
+			{"guide", guide, {}},
+		},
+		HighResMvp::SpecializedMappingContext{2, metaJson, replicateX4, loadAnim},
+		outAction,
+		error
+	)) << error;
+
+	EXPECT_EQ(outIdle.width, 128u);
+	EXPECT_EQ(outIdle.height, 128u);
+	EXPECT_EQ(outAction.width, 128u);
+	EXPECT_EQ(outAction.height, 128u);
+
+	const auto idleBounds = opaqueBounds(outIdle);
+	const auto actionBounds = opaqueBounds(outAction);
+	// Idle body matches guide's 20x40 body at 2x (40x80) at x=44, y=32 instead of filling 128x128.
+	EXPECT_EQ(idleBounds[0], 44u);
+	EXPECT_EQ(idleBounds[1], 32u);
+	EXPECT_EQ(idleBounds[2], 40u);
+	EXPECT_EQ(idleBounds[3], 80u);
+	// Action frame keeps the exact same scale, width, and foot line (bottom=112) while weapon extends upward to y=12.
+	EXPECT_EQ(actionBounds[0], 44u);
+	EXPECT_EQ(actionBounds[1], 12u);
+	EXPECT_EQ(actionBounds[2], 40u);
+	EXPECT_EQ(actionBounds[3], 100u);
+	// Shadow pixel to the left of the feet is still preserved.
+	const size_t shadowOffset = (static_cast<size_t>(104) * outIdle.width + 30) * 4;
+	EXPECT_GT(outIdle.pixels[shadowOffset + 3], 60);
+	EXPECT_LT(outIdle.pixels[shadowOffset + 3], 200);
+}
+
+TEST(SpecializedMappingTest, AdventureFrameSupportsFlipXAndExplicitCropOverride)
+{
+	const auto fillRect = [](
+		HighResMvp::DecodedImage & image,
+		uint32_t x,
+		uint32_t y,
+		uint32_t width,
+		uint32_t height,
+		std::array<unsigned char, 4> color
+	)
+	{
+		for(uint32_t py = y; py < y + height; ++py)
+		{
+			for(uint32_t px = x; px < x + width; ++px)
+			{
+				const size_t offset =
+					(static_cast<size_t>(py) * image.width + px) * 4;
+				std::copy(
+					color.begin(),
+					color.end(),
+					image.pixels.begin() + offset
+				);
+			}
+		}
+	};
+
+	HighResMvp::DecodedImage guide = solidImage(64, 64, {0, 0, 0, 0});
+	fillRect(guide, 16, 16, 32, 32, {100, 100, 100, 255});
+
+	HighResMvp::DecodedImage source = solidImage(100, 100, {0, 0, 0, 0});
+	// Left half red, right half blue inside [20, 60) x [20, 60), plus green marker outside crop at x=[0, 10).
+	fillRect(source, 0, 20, 10, 40, {40, 220, 40, 255});
+	fillRect(source, 20, 20, 20, 40, {220, 40, 40, 255});
+	fillRect(source, 40, 20, 20, 40, {40, 40, 220, 255});
+
+	HighResMvp::ManifestMapping mapping;
+	mapping.processing.algorithm = "special.adventure-frame";
+	const std::string cropMeta =
+		R"({"flipX":true,"crop":{"x":20,"y":20,"width":40,"height":40}})";
+	mapping.metadataJson = cropMeta;
+
+	HighResMvp::DecodedImage output;
+	std::string error;
+	EXPECT_TRUE(HighResMvp::processSpecializedMapping(
+		mapping,
+		{
+			{"source", source, {}},
+			{"guide", guide, {}},
+		},
+		HighResMvp::SpecializedMappingContext{1, cropMeta, replicateX4, {}},
+		output,
+		error
+	)) << error;
+	EXPECT_EQ(output.width, 64u);
+	EXPECT_EQ(output.height, 64u);
+	// After flipX, blue (originally right) is now on the left, red (originally left) on the right, and green outside crop is excluded.
+	const auto pixel = [&output](uint32_t x, uint32_t y)
+	{
+		return output.pixels.data()
+			+ (static_cast<size_t>(y) * output.width + x) * 4;
+	};
+	EXPECT_GT(pixel(16, 32)[2], 180);
+	EXPECT_LT(pixel(16, 32)[0], 80);
+	EXPECT_GT(pixel(48, 32)[0], 180);
+	EXPECT_LT(pixel(48, 32)[2], 80);
+	EXPECT_LT(pixel(4, 32)[1], 80);
 }
