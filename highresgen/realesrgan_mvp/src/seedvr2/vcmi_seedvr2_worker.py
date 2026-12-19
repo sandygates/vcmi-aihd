@@ -126,6 +126,27 @@ def clamp_blocks_to_swap(value):
     return max(0, min(MAX_BLOCKS_TO_SWAP, int(value)))
 
 
+def generate_comfy_noise(latent, seed, dtype, torch):
+    generator = torch.Generator(device="cpu").manual_seed(int(seed))
+    noise_bcthw = torch.randn(
+        (
+            1,
+            latent.shape[3],
+            latent.shape[0],
+            latent.shape[1],
+            latent.shape[2],
+        ),
+        generator=generator,
+        dtype=torch.float32,
+    )
+    return (
+        noise_bcthw[0]
+        .permute(1, 2, 3, 0)
+        .to(device=latent.device, dtype=dtype)
+        .contiguous()
+    )
+
+
 def resolve_blocks_to_swap(model_width, model_height, requested, configured):
     if requested is not None:
         return clamp_blocks_to_swap(requested)
@@ -154,7 +175,7 @@ def parse_args():
     parser.add_argument("--gpu", type=int, default=-1)
     parser.add_argument("--blocks-to-swap", type=int, default=-1)
     parser.add_argument("--vae-tile-size", type=int, default=1024)
-    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--ready-file", default="")
     parser.add_argument("--debug", action="store_true")
     return parser.parse_args()
@@ -314,11 +335,18 @@ def supports_native_int8_mm(torch):
         return False
 
 
-def dequantize_convrot_state_dict(path, torch, device, debug=None):
+def dequantize_convrot_state_dict(
+    path,
+    torch,
+    device,
+    debug=None,
+    compute_dtype=None,
+):
     from safetensors.torch import load_file
 
     started = time.perf_counter()
     state = load_file(path, device="cpu")
+    output_dtype = compute_dtype if compute_dtype is not None else torch.float16
     quantized_bases = sorted(
         key[: -len(".weight_scale")]
         for key, tensor in state.items()
@@ -342,7 +370,6 @@ def dequantize_convrot_state_dict(path, torch, device, debug=None):
                     f"Unsupported ConvRot weight shape for {base}: "
                     f"{tuple(quantized.shape)} with group size {group_size}"
                 )
-            output_dtype = torch.float16
             cache_key = (group_size, compute_device, output_dtype)
             if cache_key not in hadamard_cache:
                 hadamard_cache[cache_key] = build_hadamard(
@@ -371,14 +398,20 @@ def dequantize_convrot_state_dict(path, torch, device, debug=None):
                 dtype=output_dtype,
             ).contiguous()
 
+    if output_dtype != torch.float16:
+        for key, tensor in list(state.items()):
+            if tensor.is_floating_point() and tensor.dtype == torch.float16:
+                state[key] = tensor.to(dtype=output_dtype)
+
     target_device = torch.device(device)
     if target_device.type != "cpu":
         for key in list(state):
             state[key] = state[key].to(target_device)
     elapsed = time.perf_counter() - started
+    dtype_label = "BF16" if output_dtype == torch.bfloat16 else "FP16"
     print(
         f"[vcmi] Dequantized {len(quantized_bases)} ConvRot INT8 tensors "
-        f"to FP16 in {elapsed:.2f}s",
+        f"to {dtype_label} in {elapsed:.2f}s",
         file=sys.stderr,
         flush=True,
     )
@@ -387,7 +420,7 @@ def dequantize_convrot_state_dict(path, torch, device, debug=None):
     return state
 
 
-def load_convrot_int8_state_dict(path, torch, device):
+def load_convrot_int8_state_dict(path, torch, device, compute_dtype=None):
     from safetensors.torch import load_file
 
     started = time.perf_counter()
@@ -430,10 +463,16 @@ def load_convrot_int8_state_dict(path, torch, device):
         state[base + ".weight_scale"] = scale
         weight_bytes += weight.numel()
 
+    if compute_dtype is not None and compute_dtype != torch.float16:
+        for key, tensor in list(state.items()):
+            if tensor.is_floating_point() and tensor.dtype == torch.float16:
+                state[key] = tensor.to(dtype=compute_dtype)
+
     elapsed = time.perf_counter() - started
+    dtype_label = "BF16" if compute_dtype == torch.bfloat16 else "FP16"
     print(
         f"[vcmi] Loaded {len(quantized_bases)} ConvRot INT8 tensors directly "
-        f"({weight_bytes / (1024 * 1024):.0f} MiB, native GPU _int_mm) "
+        f"({weight_bytes / (1024 * 1024):.0f} MiB, native GPU _int_mm, {dtype_label}) "
         f"in {elapsed:.2f}s",
         file=sys.stderr,
         flush=True,
@@ -441,7 +480,7 @@ def load_convrot_int8_state_dict(path, torch, device):
     return state
 
 
-def install_convrot_support(model_loader, torch):
+def install_convrot_support(model_loader, torch, compute_dtype=None):
     original_loader = model_loader.load_quantized_state_dict
     original_standard_loader = model_loader._load_standard_weights
     native_setting = os.environ.get("VCMI_SEEDVR2_NATIVE_INT8", "1").strip().lower()
@@ -732,9 +771,10 @@ def install_convrot_support(model_loader, torch):
                     checkpoint_path,
                     torch,
                     device,
+                    compute_dtype=compute_dtype,
                 )
             print(
-                "[vcmi] Native INT8 kernel unavailable; falling back to FP16",
+                "[vcmi] Native INT8 kernel unavailable; falling back to dequantized weights",
                 file=sys.stderr,
                 flush=True,
             )
@@ -743,6 +783,7 @@ def install_convrot_support(model_loader, torch):
                 torch,
                 device,
                 debug,
+                compute_dtype=compute_dtype,
             )
         return original_loader(checkpoint_path, device=device, debug=debug)
 
@@ -835,6 +876,7 @@ def install_persistent_cache_support(
     generation_phases,
     memory_manager,
     cache_policy,
+    torch,
 ):
     if getattr(inference_cli.load_text_embeddings, "_vcmi_cached", False):
         return
@@ -844,6 +886,7 @@ def install_persistent_cache_support(
     original_manage_model_device = generation_phases.manage_model_device
     original_cleanup_dit = generation_phases.cleanup_dit
     original_cleanup_vae = generation_phases.cleanup_vae
+    original_upscale_all_batches = generation_phases.upscale_all_batches
     text_embedding_cache = {}
     temp_attrs = (
         "_temp_cache",
@@ -878,10 +921,51 @@ def install_persistent_cache_support(
         if ctx is not None and cache_policy.get("compute_dtype") is not None:
             ctx["compute_dtype"] = cache_policy["compute_dtype"]
         runner, cache_context = original_prepare_runner(*args, **kwargs)
+        # ComfyUI loads the fp16 SeedVR2 VAE as fp16 and runs the DiT in bf16.
+        runner.config.vae.dtype = {
+            torch.bfloat16: "bfloat16",
+            torch.float32: "float32",
+        }.get(cache_policy.get("vae_dtype"), "float16")
+        runner._vae_dtype_override = cache_policy.get("vae_dtype", torch.float16)
+        runner.config.vae.use_sample = False
+        runner.config.diffusion.timesteps.transform = False
         runner._vcmi_keep_models_resident = bool(
             cache_policy.get("enabled", True)
         )
+        if not getattr(runner.inference, "_vcmi_comfy_noise", False):
+            original_inference = runner.inference
+
+            def inference_with_comfy_noise(*inf_args, **inf_kwargs):
+                pending_seed = getattr(runner, "_vcmi_pending_seed", None)
+                if pending_seed is not None and "noises" in inf_kwargs:
+                    inf_kwargs["noises"] = [
+                        generate_comfy_noise(
+                            noise,
+                            pending_seed,
+                            noise.dtype,
+                            torch,
+                        )
+                        for noise in inf_kwargs["noises"]
+                    ]
+                return original_inference(*inf_args, **inf_kwargs)
+
+            inference_with_comfy_noise._vcmi_comfy_noise = True
+            runner.inference = inference_with_comfy_noise
         return runner, cache_context
+
+    def upscale_all_batches_comfy_noise(runner, ctx, debug, *args, **kwargs):
+        seed = kwargs.get("seed", args[1] if len(args) > 1 else 0)
+        runner._vcmi_pending_seed = seed
+        try:
+            return original_upscale_all_batches(
+                runner,
+                ctx,
+                debug,
+                *args,
+                **kwargs,
+            )
+        finally:
+            runner._vcmi_pending_seed = None
 
     def manage_model_device_cached(
         model,
@@ -959,6 +1043,8 @@ def install_persistent_cache_support(
     generation_phases.cleanup_text_embeddings = lambda ctx, debug=None: None
     generation_phases.cleanup_dit = cleanup_dit_cached
     generation_phases.cleanup_vae = cleanup_vae_cached
+    generation_phases.upscale_all_batches = upscale_all_batches_comfy_noise
+    inference_cli.upscale_all_batches = upscale_all_batches_comfy_noise
 
 
 def pad_extreme_aspect(rgb, max_aspect_ratio=4.0):
@@ -1043,6 +1129,7 @@ def main():
     with contextlib.redirect_stdout(sys.stderr):
         import cv2
         import numpy as np
+        from PIL import Image
         import inference_cli
         import src.core.generation_phases as seedvr2_generation_phases
         import src.core.generation_utils as seedvr2_generation_utils
@@ -1061,15 +1148,40 @@ def main():
             .lower()
             not in {"0", "false", "off", "no"}
         )
+        default_compute_dtype = (
+            "bf16" if torch.cuda.is_bf16_supported() else "fp16"
+        )
         cache_policy["compute_dtype"] = (
             torch.bfloat16
-            if os.environ.get("VCMI_SEEDVR2_COMPUTE_DTYPE", "fp16")
+            if os.environ.get(
+                "VCMI_SEEDVR2_COMPUTE_DTYPE",
+                default_compute_dtype,
+            )
             .strip()
             .lower()
             in {"bf16", "bfloat16"}
             else torch.float16
         )
-        install_convrot_support(seedvr2_model_loader, torch)
+        cache_policy["vae_dtype"] = (
+            torch.bfloat16
+            if os.environ.get("VCMI_SEEDVR2_VAE_DTYPE", "fp16")
+            .strip()
+            .lower()
+            in {"bf16", "bfloat16"}
+            else (
+                torch.float32
+                if os.environ.get("VCMI_SEEDVR2_VAE_DTYPE", "fp16")
+                .strip()
+                .lower()
+                in {"fp32", "float32"}
+                else torch.float16
+            )
+        )
+        install_convrot_support(
+            seedvr2_model_loader,
+            torch,
+            compute_dtype=cache_policy["compute_dtype"],
+        )
         install_native_resolution_fast_paths(torch)
         if os.environ.get(
             "VCMI_SEEDVR2_SINGLE_FRAME_VAE",
@@ -1081,6 +1193,7 @@ def main():
             seedvr2_generation_phases,
             seedvr2_memory_manager,
             cache_policy,
+            torch,
         )
         inference_cli.debug.enabled = cli.debug
         inference_args = make_inference_args(cli)
@@ -1226,6 +1339,30 @@ def main():
             padded_height, padded_width = rgb_frames.shape[1:3]
             model_width = padded_width * scale
             model_height = padded_height * scale
+            if scale > 1:
+                rgb_frames = np.stack(
+                    [
+                        np.asarray(
+                            Image.fromarray(frame).resize(
+                                (model_width, model_height),
+                                Image.Resampling.LANCZOS,
+                            )
+                        )
+                        for frame in rgb_frames
+                    ],
+                    axis=0,
+                )
+            # Match ComfyUI's SeedVR2Preprocess input: replicate edges to a
+            # multiple of 16 instead of letting DivisiblePad insert zeros.
+            pad_bottom = (-model_height) % 16
+            pad_right = (-model_width) % 16
+            if pad_bottom or pad_right:
+                rgb_frames = np.pad(
+                    rgb_frames,
+                    ((0, 0), (0, pad_bottom), (0, pad_right), (0, 0)),
+                    mode="edge",
+                )
+                model_height, model_width = rgb_frames.shape[1:3]
             frames = torch.from_numpy(
                 rgb_frames.astype(np.float32) / 255.0
             ).to(torch.float16)
@@ -1406,9 +1543,11 @@ def main():
                 not getattr(runner, "_vcmi_diffusion_configured", False)
                 or getattr(runner, "sampler", None) is None
             ):
+                runner.config.vae.use_sample = False
                 runner.config.diffusion.cfg.scale = 1.0
                 runner.config.diffusion.cfg.rescale = 0.0
                 runner.config.diffusion.timesteps.sampling.steps = 1
+                runner.config.diffusion.timesteps.transform = False
                 runner.configure_diffusion(
                     device=ctx["dit_device"],
                     dtype=ctx["compute_dtype"],
@@ -1423,7 +1562,7 @@ def main():
                 for job in jobs:
                     video = job["frames"].permute(0, 3, 1, 2).to(
                         device=ctx["vae_device"],
-                        dtype=ctx["compute_dtype"],
+                        dtype=torch.float16,
                     )
                     transformed.append(transform(video))
 
@@ -1431,10 +1570,15 @@ def main():
                 noises = []
                 conditions = []
                 for job, latent in zip(jobs, latents):
-                    seedvr2_generation_phases.set_seed(job["seed"])
-                    base_noise = torch.randn_like(
-                        latent,
+                    latent = latent.to(
+                        device=ctx["dit_device"],
                         dtype=ctx["compute_dtype"],
+                    )
+                    base_noise = generate_comfy_noise(
+                        latent,
+                        job["seed"],
+                        ctx["compute_dtype"],
+                        torch,
                     )
                     noises.append(base_noise)
                     conditions.append(
@@ -1455,7 +1599,9 @@ def main():
                     conditions=conditions,
                     **batch_texts,
                 )
-                decoded = runner.vae_decode(upscaled)
+                decoded = runner.vae_decode(
+                    [item.to(dtype=torch.float16) for item in upscaled]
+                )
                 samples = seedvr2_performance.optimized_video_rearrange(
                     decoded
                 )
@@ -1544,6 +1690,8 @@ def main():
                     frame.shape[1] != model_width
                     or frame.shape[0] != model_height
                 ):
+                    if frame.dtype not in (np.uint8, np.float32, np.float64):
+                        frame = frame.astype(np.float32)
                     frame = cv2.resize(
                         frame,
                         (model_width, model_height),
@@ -1566,6 +1714,8 @@ def main():
                     frame.shape[1] != target_width
                     or frame.shape[0] != target_height
                 ):
+                    if frame.dtype not in (np.uint8, np.float32, np.float64):
+                        frame = frame.astype(np.float32)
                     frame = cv2.resize(
                         frame,
                         (target_width, target_height),
