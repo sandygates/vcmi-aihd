@@ -12,8 +12,10 @@
 #include <QImage>
 #include <QString>
 
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <vector>
 
 class RealESRGANUpscaler
 {
@@ -39,6 +41,15 @@ public:
 	QString deviceName() const;
 	QString fallbackReason() const;
 	QImage upscale(const QImage & source, QString & error, const CancellationCheck & isCanceled = {});
+	bool upscaleRgba(
+		const unsigned char * sourcePixels,
+		int width,
+		int height,
+		int sourceStride,
+		std::vector<unsigned char> & outputPixels,
+		QString & error,
+		const CancellationCheck & isCanceled = {}
+	);
 
 private:
 	struct Impl;

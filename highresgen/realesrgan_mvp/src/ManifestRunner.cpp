@@ -37,6 +37,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <condition_variable>
 #include <cwctype>
 #include <deque>
 #include <filesystem>
@@ -2388,6 +2389,7 @@ GenerationRunSummary runGenerationJob(
 	{
 	public:
 		AssetTaskQueue(
+			size_t workerCount,
 			size_t maxPending,
 			GenerationEventSink & events,
 			size_t & failed,
@@ -2397,11 +2399,31 @@ GenerationRunSummary runGenerationJob(
 			, events(events)
 			, failed(failed)
 			, counterMutex(counterMutex)
-		{}
+		{
+			const size_t threads = std::max<size_t>(1, workerCount);
+			workers.reserve(threads);
+			for(size_t index = 0; index < threads; ++index)
+			{
+				workers.emplace_back([this]()
+				{
+					workerLoop();
+				});
+			}
+		}
 
 		~AssetTaskQueue()
 		{
 			drain();
+			{
+				std::lock_guard lock(queueMutex);
+				stopping = true;
+			}
+			workAvailable.notify_all();
+			for(std::thread & worker : workers)
+			{
+				if(worker.joinable())
+					worker.join();
+			}
 		}
 
 		void enqueue(
@@ -2410,94 +2432,160 @@ GenerationRunSummary runGenerationJob(
 			std::function<void(bool)> completed
 		)
 		{
-			while(pending.size() >= maxPending)
+			drainReady();
+			while(inFlight >= maxPending)
 				waitOne();
-			pending.push_back(Pending{
-				std::async(std::launch::async, std::move(task)),
-				std::move(completed),
-				std::move(assetId),
-			});
+
+			{
+				std::lock_guard lock(queueMutex);
+				workQueue.push_back(QueuedTask{
+					std::move(assetId),
+					std::move(task),
+					std::move(completed),
+				});
+			}
+			++inFlight;
+			workAvailable.notify_one();
 		}
 
 		void drain()
 		{
-			while(!pending.empty())
+			while(inFlight > 0)
 				waitOne();
 		}
 
 	private:
-		struct Pending
+		struct QueuedTask
 		{
-			std::future<bool> future;
-			std::function<void(bool)> completed;
 			std::string assetId;
+			std::function<bool()> task;
+			std::function<void(bool)> completed;
 		};
+
+		struct CompletedTask
+		{
+			std::string assetId;
+			std::function<void(bool)> completed;
+			bool result = false;
+			std::string errorMessage;
+		};
+
+		void workerLoop()
+		{
+			for(;;)
+			{
+				QueuedTask current;
+				{
+					std::unique_lock lock(queueMutex);
+					workAvailable.wait(lock, [this]()
+					{
+						return stopping || !workQueue.empty();
+					});
+					if(stopping && workQueue.empty())
+						return;
+					current = std::move(workQueue.front());
+					workQueue.pop_front();
+				}
+
+				CompletedTask finished;
+				finished.assetId = std::move(current.assetId);
+				finished.completed = std::move(current.completed);
+				try
+				{
+					finished.result = current.task();
+				}
+				catch(const std::exception & exception)
+				{
+					finished.errorMessage = exception.what();
+					finished.result = false;
+				}
+				catch(...)
+				{
+					finished.errorMessage = "Unknown exception while running an asset task.";
+					finished.result = false;
+				}
+
+				{
+					std::lock_guard lock(queueMutex);
+					completedQueue.push_back(std::move(finished));
+				}
+				completionAvailable.notify_one();
+			}
+		}
+
+		void dispatchCompleted(CompletedTask & finished)
+		{
+			--inFlight;
+			if(!finished.errorMessage.empty())
+			{
+				events.report(GenerationEvent{
+					GenerationEventKind::ERROR_MESSAGE,
+					"Scheduler",
+					finished.assetId,
+					finished.errorMessage,
+				});
+				std::lock_guard lock(counterMutex);
+				++failed;
+			}
+			if(finished.completed)
+				finished.completed(finished.result);
+		}
+
+		void drainReady()
+		{
+			std::deque<CompletedTask> ready;
+			{
+				std::lock_guard lock(queueMutex);
+				if(completedQueue.empty())
+					return;
+				ready.swap(completedQueue);
+			}
+			for(CompletedTask & finished : ready)
+				dispatchCompleted(finished);
+		}
 
 		void waitOne()
 		{
-			if(pending.empty())
+			if(inFlight == 0)
 				return;
-			auto ready = pending.end();
-			while(ready == pending.end())
+			std::deque<CompletedTask> ready;
 			{
-				ready = std::find_if(
-					pending.begin(),
-					pending.end(),
-					[](Pending & item)
-					{
-						return item.future.wait_for(std::chrono::milliseconds(0))
-							== std::future_status::ready;
-					}
-				);
-				if(ready == pending.end())
+				std::unique_lock lock(queueMutex);
+				completionAvailable.wait(lock, [this]()
 				{
-					pending.front().future.wait_for(
-						std::chrono::milliseconds(5)
-					);
-				}
-			}
-			Pending current = std::move(*ready);
-			pending.erase(ready);
-			bool result = false;
-			try
-			{
-				result = current.future.get();
-			}
-			catch(const std::exception & exception)
-			{
-				events.report(GenerationEvent{
-					GenerationEventKind::ERROR_MESSAGE,
-					"Scheduler",
-					current.assetId,
-					exception.what(),
+					return !completedQueue.empty();
 				});
-				std::lock_guard lock(counterMutex);
-				++failed;
-				result = false;
+				ready.swap(completedQueue);
 			}
-			catch(...)
-			{
-				events.report(GenerationEvent{
-					GenerationEventKind::ERROR_MESSAGE,
-					"Scheduler",
-					current.assetId,
-					"Unknown exception while running an asset task.",
-				});
-				std::lock_guard lock(counterMutex);
-				++failed;
-				result = false;
-			}
-			if(current.completed)
-				current.completed(result);
+			for(CompletedTask & finished : ready)
+				dispatchCompleted(finished);
 		}
 
-		size_t maxPending;
-		std::deque<Pending> pending;
+		size_t maxPending = 1;
+		size_t inFlight = 0;
+		bool stopping = false;
+		std::mutex queueMutex;
+		std::condition_variable workAvailable;
+		std::condition_variable completionAvailable;
+		std::deque<QueuedTask> workQueue;
+		std::deque<CompletedTask> completedQueue;
+		std::vector<std::thread> workers;
 		GenerationEventSink & events;
 		size_t & failed;
 		std::mutex & counterMutex;
 	};
-	AssetTaskQueue assetTasks(8, events, failed, counterMutex);
+	const size_t assetWorkerCount = std::clamp<size_t>(
+		std::thread::hardware_concurrency(),
+		8,
+		12
+	);
+	AssetTaskQueue assetTasks(
+		assetWorkerCount,
+		assetWorkerCount * 2,
+		events,
+		failed,
+		counterMutex
+	);
 
 	std::map<
 		std::pair<std::string, std::string>,

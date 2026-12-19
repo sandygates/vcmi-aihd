@@ -728,11 +728,49 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 
 			DecodedImage outputImage;
 			std::string error;
+			bool cacheClaimed = false;
+			struct CacheClaimGuard
+			{
+				ImageMemoryCache * cache = nullptr;
+				std::string key;
+				bool active = false;
+
+				~CacheClaimGuard()
+				{
+					if(active && cache != nullptr)
+						cache->finishClaim(key, std::nullopt);
+				}
+
+				void commit(DecodedImage image)
+				{
+					if(active && cache != nullptr)
+					{
+						active = false;
+						cache->finishClaim(key, std::move(image));
+					}
+				}
+			};
+			CacheClaimGuard claimGuard;
 			if(config.cache)
 			{
-				const auto cached = config.cache->get(cacheKey);
+				const auto cached = config.cache->getOrClaim(
+					cacheKey,
+					cacheClaimed,
+					[&context, this]()
+					{
+						return isCancelled(context, cancelled);
+					}
+				);
+				if(cacheClaimed)
+				{
+					claimGuard.cache = config.cache.get();
+					claimGuard.key = cacheKey;
+					claimGuard.active = true;
+				}
 				if(cached)
 					outputImage = *cached;
+				else if(!cacheClaimed && isCancelled(context, cancelled))
+					return HighResPipeline::cancelledError(name(), payload.id);
 			}
 
 			if(outputImage.width != expected.width
@@ -846,7 +884,9 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> RealEsrganSt
 				}
 				if(isCancelled(context, cancelled))
 					return HighResPipeline::cancelledError(name(), payload.id);
-				if(config.cache)
+				if(claimGuard.active)
+					claimGuard.commit(outputImage);
+				else if(config.cache)
 					config.cache->put(cacheKey, outputImage);
 			}
 

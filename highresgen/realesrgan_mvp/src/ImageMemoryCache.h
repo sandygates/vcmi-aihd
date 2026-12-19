@@ -12,9 +12,12 @@
 #include "ImageCodec.h"
 
 #include <cstddef>
+#include <functional>
+#include <future>
 #include <list>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -27,6 +30,15 @@ public:
 
 	std::shared_ptr<const DecodedImage> get(const std::string & key);
 	std::shared_ptr<const DecodedImage> take(const std::string & key);
+	std::shared_ptr<const DecodedImage> getOrClaim(
+		const std::string & key,
+		bool & claimed,
+		const std::function<bool()> & isCancelled = {}
+	);
+	void finishClaim(
+		const std::string & key,
+		std::optional<DecodedImage> image
+	);
 	void put(const std::string & key, DecodedImage image);
 	void clear();
 
@@ -38,10 +50,21 @@ private:
 		std::list<std::string>::iterator order;
 	};
 
+	struct InFlight
+	{
+		std::promise<std::shared_ptr<const DecodedImage>> promise;
+		std::shared_future<std::shared_ptr<const DecodedImage>> future;
+	};
+
+	void putLocked(
+		const std::string & key,
+		std::shared_ptr<const DecodedImage> imageOwner
+	);
 	void erase(std::unordered_map<std::string, Entry>::iterator entry);
 
 	std::mutex mutex;
 	std::unordered_map<std::string, Entry> entries;
+	std::unordered_map<std::string, std::shared_ptr<InFlight>> inFlight;
 	std::list<std::string> order;
 	size_t currentBytes = 0;
 	size_t maxBytes = 0;

@@ -14,8 +14,14 @@
 #include <QThread>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <cstring>
+#include <limits>
 #include <mutex>
+#include <shared_mutex>
+#include <utility>
 #include <vector>
 
 #include "gpu.h"
@@ -24,22 +30,41 @@
 namespace
 {
 constexpr int scaleFactor = 4;
-constexpr int tileSize = 256;
+constexpr int defaultTileSize = 256;
+constexpr int mediumTileSize = 384;
+constexpr int largeTileSize = 464;
 constexpr int tilePadding = 10;
+constexpr int64_t smallTilePixelThreshold = 128 * 128;
+constexpr int64_t mediumTilePixelThreshold = 256 * 256;
+constexpr uint32_t largeHeapBudgetMb = 6000;
+constexpr uint32_t mediumHeapBudgetMb = 3500;
 
-QImage bleedTransparentColors(const QImage & source)
+inline unsigned char floatChannelToByte(float value)
 {
-	const int width = source.width();
-	const int height = source.height();
-	if(width <= 0 || height <= 0)
-		return source;
+	const float scaled = value * 255.0f + 0.5f;
+	if(scaled <= 0.0f)
+		return 0;
+	if(scaled >= 255.0f)
+		return 255;
+	return static_cast<unsigned char>(scaled);
+}
 
-	const size_t pixelCount = static_cast<size_t>(width) * height;
+bool bleedTransparentColors(
+	const unsigned char * source,
+	int width,
+	int height,
+	int stride,
+	std::vector<unsigned char> & output
+)
+{
+	if(source == nullptr || width <= 0 || height <= 0 || stride < width * 4)
+		return false;
+
 	bool hasTransparent = false;
 	bool hasVisible = false;
 	for(int y = 0; y < height; ++y)
 	{
-		const uchar * row = source.constScanLine(y);
+		const unsigned char * row = source + static_cast<size_t>(y) * stride;
 		for(int x = 0; x < width; ++x)
 		{
 			if(row[x * 4 + 3] == 0)
@@ -47,12 +72,25 @@ QImage bleedTransparentColors(const QImage & source)
 			else
 				hasVisible = true;
 		}
+		if(hasTransparent && hasVisible)
+			break;
 	}
 	if(!hasTransparent || !hasVisible)
-		return source;
+		return false;
 
-	QImage output = source.copy();
-	std::vector<uchar> filled(pixelCount, 0);
+	const size_t pixelCount = static_cast<size_t>(width) * height;
+	const size_t rowBytes = static_cast<size_t>(width) * 4;
+	output.resize(pixelCount * 4);
+	for(int y = 0; y < height; ++y)
+	{
+		std::memcpy(
+			output.data() + static_cast<size_t>(y) * rowBytes,
+			source + static_cast<size_t>(y) * stride,
+			rowBytes
+		);
+	}
+
+	std::vector<unsigned char> filled(pixelCount, 0);
 	std::vector<int> queue;
 	queue.reserve(pixelCount);
 	static constexpr int offsets[8][2] = {
@@ -60,9 +98,11 @@ QImage bleedTransparentColors(const QImage & source)
 		{-1,  0},          {1,  0},
 		{-1,  1}, {0,  1}, {1,  1},
 	};
+
+	unsigned char * data = output.data();
 	for(int y = 0; y < height; ++y)
 	{
-		const uchar * row = output.constScanLine(y);
+		const unsigned char * row = data + static_cast<size_t>(y) * rowBytes;
 		for(int x = 0; x < width; ++x)
 		{
 			if(row[x * 4 + 3] == 0)
@@ -74,7 +114,7 @@ QImage bleedTransparentColors(const QImage & source)
 				const int ny = y + offset[1];
 				if(nx < 0 || nx >= width || ny < 0 || ny >= height)
 					continue;
-				if(output.constScanLine(ny)[nx * 4 + 3] == 0)
+				if(data[(static_cast<size_t>(ny) * width + nx) * 4 + 3] == 0)
 				{
 					boundary = true;
 					break;
@@ -90,10 +130,10 @@ QImage bleedTransparentColors(const QImage & source)
 		const int index = queue[head];
 		const int x = index % width;
 		const int y = index / width;
-		const uchar * parent = output.constScanLine(y) + x * 4;
-		const uchar red = parent[0];
-		const uchar green = parent[1];
-		const uchar blue = parent[2];
+		const unsigned char * parent = data + static_cast<size_t>(index) * 4;
+		const unsigned char red = parent[0];
+		const unsigned char green = parent[1];
+		const unsigned char blue = parent[2];
 		for(const auto & offset : offsets)
 		{
 			const int nx = x + offset[0];
@@ -103,7 +143,7 @@ QImage bleedTransparentColors(const QImage & source)
 			const int neighbor = ny * width + nx;
 			if(filled[neighbor] != 0)
 				continue;
-			uchar * target = output.scanLine(ny) + nx * 4;
+			unsigned char * target = data + static_cast<size_t>(neighbor) * 4;
 			if(target[3] != 0)
 				continue;
 			target[0] = red;
@@ -113,8 +153,159 @@ QImage bleedTransparentColors(const QImage & source)
 			queue.push_back(neighbor);
 		}
 	}
-	return output;
+	return true;
 }
+
+void writeTileOutput(
+	const ncnn::Mat & tileOutput,
+	unsigned char * destinationBase,
+	size_t destinationStride,
+	int destinationChannels,
+	int destinationX,
+	int destinationY,
+	int sourceOffsetX,
+	int sourceOffsetY,
+	int copyWidth,
+	int copyHeight
+)
+{
+	const float * redPlane = tileOutput.channel(0);
+	const float * greenPlane = tileOutput.channel(1);
+	const float * bluePlane = tileOutput.channel(2);
+	const size_t planeStride = static_cast<size_t>(tileOutput.w);
+
+	for(int y = 0; y < copyHeight; ++y)
+	{
+		const size_t sourceRowOffset =
+			static_cast<size_t>(sourceOffsetY + y) * planeStride + sourceOffsetX;
+		const float * redRow = redPlane + sourceRowOffset;
+		const float * greenRow = greenPlane + sourceRowOffset;
+		const float * blueRow = bluePlane + sourceRowOffset;
+		unsigned char * destination =
+			destinationBase
+			+ static_cast<size_t>(destinationY + y) * destinationStride
+			+ static_cast<size_t>(destinationX) * destinationChannels;
+
+		if(destinationChannels == 4)
+		{
+			for(int x = 0; x < copyWidth; ++x)
+			{
+				destination[0] = floatChannelToByte(redRow[x]);
+				destination[1] = floatChannelToByte(greenRow[x]);
+				destination[2] = floatChannelToByte(blueRow[x]);
+				destination[3] = 255;
+				destination += 4;
+			}
+		}
+		else
+		{
+			for(int x = 0; x < copyWidth; ++x)
+			{
+				destination[0] = floatChannelToByte(redRow[x]);
+				destination[1] = floatChannelToByte(greenRow[x]);
+				destination[2] = floatChannelToByte(blueRow[x]);
+				destination += 3;
+			}
+		}
+	}
+}
+
+class InferenceGate
+{
+public:
+	class Permit
+	{
+	public:
+		Permit() = default;
+		Permit(InferenceGate * owner, int count)
+			: owner(owner)
+			, count(count)
+		{}
+		~Permit()
+		{
+			release();
+		}
+		Permit(const Permit &) = delete;
+		Permit & operator=(const Permit &) = delete;
+		Permit(Permit && other) noexcept
+			: owner(std::exchange(other.owner, nullptr))
+			, count(std::exchange(other.count, 0))
+		{}
+		Permit & operator=(Permit && other) noexcept
+		{
+			if(this != &other)
+			{
+				release();
+				owner = std::exchange(other.owner, nullptr);
+				count = std::exchange(other.count, 0);
+			}
+			return *this;
+		}
+
+		void release()
+		{
+			if(owner != nullptr && count > 0)
+			{
+				owner->release(count);
+				owner = nullptr;
+				count = 0;
+			}
+		}
+
+	private:
+		InferenceGate * owner = nullptr;
+		int count = 0;
+	};
+
+	void reset(int permits)
+	{
+		std::lock_guard lock(mutex);
+		capacity = std::max(1, permits);
+		available = capacity;
+	}
+
+	int maxPermits() const
+	{
+		std::lock_guard lock(mutex);
+		return capacity;
+	}
+
+	bool acquire(
+		int requested,
+		const RealESRGANUpscaler::CancellationCheck & isCanceled,
+		Permit & outPermit
+	)
+	{
+		std::unique_lock lock(mutex);
+		const int cost = std::clamp(requested, 1, capacity);
+		while(available < cost)
+		{
+			if(isCanceled && isCanceled())
+				return false;
+			cv.wait_for(lock, std::chrono::milliseconds(10));
+		}
+		if(isCanceled && isCanceled())
+			return false;
+		available -= cost;
+		outPermit = Permit(this, cost);
+		return true;
+	}
+
+private:
+	void release(int count)
+	{
+		{
+			std::lock_guard lock(mutex);
+			available += count;
+		}
+		cv.notify_all();
+	}
+
+	mutable std::mutex mutex;
+	std::condition_variable cv;
+	int capacity = 1;
+	int available = 1;
+};
 }
 
 struct RealESRGANUpscaler::Impl
@@ -124,13 +315,15 @@ struct RealESRGANUpscaler::Impl
 	bool cpu = false;
 	int threads = 1;
 	int deviceIndex = -1;
+	int tileSize = defaultTileSize;
 	QString loadedModelDirectory;
 	QString loadedModelName;
 	int loadedGpuDevice = -2;
 	QString paramPath;
 	QString modelPath;
 	QString fallbackReason;
-	std::mutex runMutex;
+	mutable std::shared_mutex stateMutex;
+	InferenceGate inferenceGate;
 
 	bool loadNetwork(bool useVulkan, int gpuDeviceIndex, int threadCount, QString & error)
 	{
@@ -165,29 +358,69 @@ struct RealESRGANUpscaler::Impl
 			net.clear();
 			return false;
 		}
+
+		int selectedTileSize = defaultTileSize;
+		int selectedPermits = 1;
+		if(useVulkan)
+		{
+			const ncnn::VulkanDevice * vkdev = net.vulkan_device();
+			const uint32_t heapBudgetMb = vkdev ? vkdev->get_heap_budget() : 0;
+			if(heapBudgetMb >= largeHeapBudgetMb)
+			{
+				selectedTileSize = largeTileSize;
+				selectedPermits = 6;
+			}
+			else if(heapBudgetMb >= mediumHeapBudgetMb)
+			{
+				selectedTileSize = mediumTileSize;
+				selectedPermits = 2;
+			}
+		}
+		tileSize = selectedTileSize;
+		inferenceGate.reset(selectedPermits);
 		return true;
 	}
 
-	bool run(const QImage & source, QImage & output, QString & error, const CancellationCheck & isCanceled)
+	bool run(
+		const unsigned char * sourcePixels,
+		int width,
+		int height,
+		int sourceStride,
+		unsigned char * destinationPixels,
+		size_t destinationStride,
+		int destinationChannels,
+		QString & error,
+		const CancellationCheck & isCanceled
+	)
 	{
-		QImage rgba = source.convertToFormat(QImage::Format_RGBA8888);
-		if(rgba.isNull())
+		if(sourcePixels == nullptr
+			|| destinationPixels == nullptr
+			|| width <= 0
+			|| height <= 0
+			|| sourceStride < width * 4
+			|| (destinationChannels != 3 && destinationChannels != 4))
 		{
-			error = QStringLiteral("Failed to convert input image to RGBA");
-			return false;
-		}
-		rgba = bleedTransparentColors(rgba);
-
-		QImage result(rgba.width() * scaleFactor, rgba.height() * scaleFactor, QImage::Format_RGB888);
-		if(result.isNull())
-		{
-			error = QStringLiteral("Failed to allocate X4 output image");
+			error = QStringLiteral("Invalid input image buffer");
 			return false;
 		}
 
-		for(int tileY = 0; tileY < rgba.height(); tileY += tileSize)
+		std::vector<unsigned char> bledPixels;
+		const bool bled = bleedTransparentColors(
+			sourcePixels,
+			width,
+			height,
+			sourceStride,
+			bledPixels
+		);
+		const unsigned char * inputPixels = bled ? bledPixels.data() : sourcePixels;
+		const int inputStride = bled ? width * 4 : sourceStride;
+
+		const int activeTileSize = std::max(defaultTileSize, tileSize);
+		const float normalization[3] = {1.0f / 255.0f, 1.0f / 255.0f, 1.0f / 255.0f};
+
+		for(int tileY = 0; tileY < height; tileY += activeTileSize)
 		{
-			for(int tileX = 0; tileX < rgba.width(); tileX += tileSize)
+			for(int tileX = 0; tileX < width; tileX += activeTileSize)
 			{
 				if(isCanceled && isCanceled())
 				{
@@ -197,45 +430,59 @@ struct RealESRGANUpscaler::Impl
 
 				const int expandedLeft = std::max(0, tileX - tilePadding);
 				const int expandedTop = std::max(0, tileY - tilePadding);
-				const int expandedRight = std::min(rgba.width(), tileX + tileSize + tilePadding);
-				const int expandedBottom = std::min(rgba.height(), tileY + tileSize + tilePadding);
+				const int expandedRight = std::min(width, tileX + activeTileSize + tilePadding);
+				const int expandedBottom = std::min(height, tileY + activeTileSize + tilePadding);
+				const int tileWidth = expandedRight - expandedLeft;
+				const int tileHeight = expandedBottom - expandedTop;
 
-				const QRect expandedRect(
+				ncnn::Mat input = ncnn::Mat::from_pixels_roi(
+					inputPixels,
+					ncnn::Mat::PIXEL_RGBA2RGB,
+					width,
+					height,
+					inputStride,
 					expandedLeft,
 					expandedTop,
-					expandedRight - expandedLeft,
-					expandedBottom - expandedTop
+					tileWidth,
+					tileHeight
 				);
-				const QImage tile = rgba.copy(expandedRect);
-				if(tile.isNull())
-				{
-					error = QStringLiteral("Failed to crop source tile");
-					return false;
-				}
-
-				ncnn::Mat input = ncnn::Mat::from_pixels(
-					tile.constBits(),
-					ncnn::Mat::PIXEL_RGBA2RGB,
-					tile.width(),
-					tile.height()
-				);
-				const float normalization[3] = {1.0f / 255.0f, 1.0f / 255.0f, 1.0f / 255.0f};
 				input.substract_mean_normalize(nullptr, normalization);
 
-				ncnn::Extractor extractor = net.create_extractor();
-				extractor.input("data", input);
+				const int64_t tilePixels = static_cast<int64_t>(tileWidth) * tileHeight;
+				const int gateCapacity = inferenceGate.maxPermits();
+				// Large tiles hold all permits so only allocator slot 0 grows to large VRAM size.
+				int permitCost = 1;
+				if(tilePixels > mediumTilePixelThreshold)
+					permitCost = gateCapacity;
+				else if(tilePixels > smallTilePixelThreshold)
+					permitCost = std::max(1, gateCapacity / 2);
+
 				ncnn::Mat tileOutput;
-				if(extractor.extract("output", tileOutput) != 0)
 				{
-					error = QStringLiteral("Real-ESRGAN inference failed");
-					return false;
+					InferenceGate::Permit permit;
+					if(!inferenceGate.acquire(permitCost, isCanceled, permit))
+					{
+						error = QStringLiteral("Canceled");
+						return false;
+					}
+
+					// Extractor destruction reclaims Vulkan allocators before releasing the gate permit.
+					ncnn::Extractor extractor = net.create_extractor();
+					extractor.input("data", input);
+					if(extractor.extract("output", tileOutput) != 0)
+					{
+						error = QStringLiteral("Real-ESRGAN inference failed");
+						return false;
+					}
 				}
 				if(isCanceled && isCanceled())
 				{
 					error = QStringLiteral("Canceled");
 					return false;
 				}
-				if(tileOutput.w != tile.width() * scaleFactor || tileOutput.h != tile.height() * scaleFactor)
+				if(tileOutput.w != tileWidth * scaleFactor
+					|| tileOutput.h != tileHeight * scaleFactor
+					|| tileOutput.c < 3)
 				{
 					error = QStringLiteral("Real-ESRGAN returned an unexpected output size");
 					return false;
@@ -243,30 +490,26 @@ struct RealESRGANUpscaler::Impl
 
 				const int destinationX = tileX * scaleFactor;
 				const int destinationY = tileY * scaleFactor;
-				const int copyWidth = std::min(tileSize, rgba.width() - tileX) * scaleFactor;
-				const int copyHeight = std::min(tileSize, rgba.height() - tileY) * scaleFactor;
+				const int copyWidth = std::min(activeTileSize, width - tileX) * scaleFactor;
+				const int copyHeight = std::min(activeTileSize, height - tileY) * scaleFactor;
 				const int sourceOffsetX = (tileX - expandedLeft) * scaleFactor;
 				const int sourceOffsetY = (tileY - expandedTop) * scaleFactor;
 
-				for(int channel = 0; channel < 3; ++channel)
-				{
-					const float * values = tileOutput.channel(channel);
-					for(int y = 0; y < copyHeight; ++y)
-					{
-						uchar * destination = result.scanLine(destinationY + y) + destinationX * 3;
-						const float * sourceRow = values + static_cast<size_t>(sourceOffsetY + y) * tileOutput.w + sourceOffsetX;
-						for(int x = 0; x < copyWidth; ++x)
-						{
-							destination[x * 3 + channel] = static_cast<uchar>(
-								std::clamp(std::lround(sourceRow[x] * 255.0f), 0L, 255L)
-							);
-						}
-					}
-				}
+				writeTileOutput(
+					tileOutput,
+					destinationPixels,
+					destinationStride,
+					destinationChannels,
+					destinationX,
+					destinationY,
+					sourceOffsetX,
+					sourceOffsetY,
+					copyWidth,
+					copyHeight
+				);
 			}
 		}
 
-		output = std::move(result);
 		return true;
 	}
 };
@@ -295,6 +538,7 @@ bool RealESRGANUpscaler::load(
 	QString & error
 )
 {
+	const std::unique_lock lock(impl->stateMutex);
 	const QDir directory(modelDirectory);
 	const QString normalizedDirectory = directory.absolutePath();
 	if(impl->ready
@@ -308,6 +552,7 @@ bool RealESRGANUpscaler::load(
 	impl->ready = false;
 	impl->cpu = false;
 	impl->threads = 1;
+	impl->tileSize = defaultTileSize;
 	impl->loadedModelDirectory.clear();
 	impl->loadedModelName.clear();
 	impl->loadedGpuDevice = -2;
@@ -419,21 +664,25 @@ bool RealESRGANUpscaler::load(
 
 bool RealESRGANUpscaler::isReady() const
 {
+	const std::shared_lock lock(impl->stateMutex);
 	return impl->ready;
 }
 
 bool RealESRGANUpscaler::isCpu() const
 {
+	const std::shared_lock lock(impl->stateMutex);
 	return impl->ready && impl->cpu;
 }
 
 int RealESRGANUpscaler::threadCount() const
 {
+	const std::shared_lock lock(impl->stateMutex);
 	return impl->threads;
 }
 
 QString RealESRGANUpscaler::deviceName() const
 {
+	const std::shared_lock lock(impl->stateMutex);
 	if(!impl->ready)
 		return {};
 	if(impl->cpu)
@@ -445,20 +694,92 @@ QString RealESRGANUpscaler::deviceName() const
 
 QString RealESRGANUpscaler::fallbackReason() const
 {
+	const std::shared_lock lock(impl->stateMutex);
 	return impl->fallbackReason;
 }
 
 QImage RealESRGANUpscaler::upscale(const QImage & source, QString & error, const CancellationCheck & isCanceled)
 {
+	const std::shared_lock lock(impl->stateMutex);
 	if(!impl->ready)
 	{
 		error = QStringLiteral("Real-ESRGAN backend is not initialized");
 		return {};
 	}
 
-	const std::lock_guard<std::mutex> lock(impl->runMutex);
-	QImage result;
-	if(!impl->run(source, result, error, isCanceled))
+	QImage rgba = source.format() == QImage::Format_RGBA8888
+		? source
+		: source.convertToFormat(QImage::Format_RGBA8888);
+	if(rgba.isNull())
+	{
+		error = QStringLiteral("Failed to convert input image to RGBA");
 		return {};
+	}
+
+	QImage result(rgba.width() * scaleFactor, rgba.height() * scaleFactor, QImage::Format_RGB888);
+	if(result.isNull())
+	{
+		error = QStringLiteral("Failed to allocate X4 output image");
+		return {};
+	}
+
+	if(!impl->run(
+		rgba.constBits(),
+		rgba.width(),
+		rgba.height(),
+		rgba.bytesPerLine(),
+		result.bits(),
+		static_cast<size_t>(result.bytesPerLine()),
+		3,
+		error,
+		isCanceled
+	))
+	{
+		return {};
+	}
 	return result;
+}
+
+bool RealESRGANUpscaler::upscaleRgba(
+	const unsigned char * sourcePixels,
+	int width,
+	int height,
+	int sourceStride,
+	std::vector<unsigned char> & outputPixels,
+	QString & error,
+	const CancellationCheck & isCanceled
+)
+{
+	const std::shared_lock lock(impl->stateMutex);
+	if(!impl->ready)
+	{
+		error = QStringLiteral("Real-ESRGAN backend is not initialized");
+		return false;
+	}
+	if(sourcePixels == nullptr
+		|| width <= 0
+		|| height <= 0
+		|| width > std::numeric_limits<int>::max() / scaleFactor
+		|| height > std::numeric_limits<int>::max() / scaleFactor
+		|| sourceStride < width * 4)
+	{
+		error = QStringLiteral("Invalid RGBA8 source image");
+		return false;
+	}
+
+	const size_t outWidth = static_cast<size_t>(width) * scaleFactor;
+	const size_t outHeight = static_cast<size_t>(height) * scaleFactor;
+	outputPixels.resize(outWidth * outHeight * 4);
+
+	return impl->run(
+		sourcePixels,
+		width,
+		height,
+		sourceStride,
+		outputPixels.data(),
+		outWidth * 4,
+		4,
+		error,
+		isCanceled
+	);
 }

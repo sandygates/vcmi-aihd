@@ -9,6 +9,7 @@
  */
 #include "ImageMemoryCache.h"
 
+#include <chrono>
 #include <utility>
 
 namespace HighResMvp
@@ -43,13 +44,97 @@ std::shared_ptr<const DecodedImage> ImageMemoryCache::take(
 	return image;
 }
 
+std::shared_ptr<const DecodedImage> ImageMemoryCache::getOrClaim(
+	const std::string & key,
+	bool & claimed,
+	const std::function<bool()> & isCancelled
+)
+{
+	claimed = false;
+	for(;;)
+	{
+		std::shared_future<std::shared_ptr<const DecodedImage>> waitFuture;
+		{
+			std::lock_guard lock(mutex);
+			const auto found = entries.find(key);
+			if(found != entries.end())
+			{
+				order.splice(order.begin(), order, found->second.order);
+				return found->second.image;
+			}
+			const auto pending = inFlight.find(key);
+			if(pending != inFlight.end())
+			{
+				waitFuture = pending->second->future;
+			}
+			else
+			{
+				auto slot = std::make_shared<InFlight>();
+				slot->future = slot->promise.get_future().share();
+				inFlight.emplace(key, std::move(slot));
+				claimed = true;
+				return {};
+			}
+		}
+
+		while(waitFuture.wait_for(std::chrono::milliseconds(10))
+			!= std::future_status::ready)
+		{
+			if(isCancelled && isCancelled())
+				return {};
+		}
+		if(auto result = waitFuture.get())
+			return result;
+		if(isCancelled && isCancelled())
+			return {};
+	}
+}
+
+void ImageMemoryCache::finishClaim(
+	const std::string & key,
+	std::optional<DecodedImage> image
+)
+{
+	std::shared_ptr<const DecodedImage> imageOwner;
+	if(image && !image->pixels.empty())
+		imageOwner = std::make_shared<const DecodedImage>(std::move(*image));
+
+	std::shared_ptr<InFlight> slot;
+	{
+		std::lock_guard lock(mutex);
+		if(imageOwner)
+			putLocked(key, imageOwner);
+		const auto pending = inFlight.find(key);
+		if(pending != inFlight.end())
+		{
+			slot = std::move(pending->second);
+			inFlight.erase(pending);
+		}
+	}
+	if(slot)
+		slot->promise.set_value(std::move(imageOwner));
+}
+
 void ImageMemoryCache::put(const std::string & key, DecodedImage image)
 {
 	const size_t bytes = image.pixels.size();
 	if(bytes == 0 || bytes > maxBytes)
 		return;
 
+	auto imageOwner = std::make_shared<const DecodedImage>(std::move(image));
 	std::lock_guard lock(mutex);
+	putLocked(key, std::move(imageOwner));
+}
+
+void ImageMemoryCache::putLocked(
+	const std::string & key,
+	std::shared_ptr<const DecodedImage> imageOwner
+)
+{
+	const size_t bytes = imageOwner ? imageOwner->pixels.size() : 0;
+	if(bytes == 0 || bytes > maxBytes)
+		return;
+
 	const auto existing = entries.find(key);
 	if(existing != entries.end())
 		erase(existing);
@@ -62,7 +147,6 @@ void ImageMemoryCache::put(const std::string & key, DecodedImage image)
 		erase(oldest);
 	}
 
-	auto imageOwner = std::make_shared<const DecodedImage>(std::move(image));
 	order.push_front(key);
 	entries.emplace(
 		key,
@@ -77,10 +161,20 @@ void ImageMemoryCache::put(const std::string & key, DecodedImage image)
 
 void ImageMemoryCache::clear()
 {
-	std::lock_guard lock(mutex);
-	entries.clear();
-	order.clear();
-	currentBytes = 0;
+	std::unordered_map<std::string, std::shared_ptr<InFlight>> abandoned;
+	{
+		std::lock_guard lock(mutex);
+		entries.clear();
+		order.clear();
+		currentBytes = 0;
+		abandoned.swap(inFlight);
+	}
+	for(auto & [key, slot] : abandoned)
+	{
+		(void)key;
+		if(slot)
+			slot->promise.set_value({});
+	}
 }
 
 void ImageMemoryCache::erase(

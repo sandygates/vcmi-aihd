@@ -635,72 +635,102 @@ bool resizeAlphaBicubic(
 		return false;
 	}
 
-	constexpr double cubicA = -0.5;
-	const auto cubic = [](double value)
+	constexpr float cubicA = -0.5f;
+	const auto cubic = [](float value) -> float
 	{
 		value = std::abs(value);
-		if(value <= 1.0)
-			return (cubicA + 2.0) * value * value * value
-				- (cubicA + 3.0) * value * value
-				+ 1.0;
-		if(value < 2.0)
+		if(value <= 1.0f)
+			return (cubicA + 2.0f) * value * value * value
+				- (cubicA + 3.0f) * value * value
+				+ 1.0f;
+		if(value < 2.0f)
 			return cubicA * value * value * value
-				- 5.0 * cubicA * value * value
-				+ 8.0 * cubicA * value
-				- 4.0 * cubicA;
-		return 0.0;
+				- 5.0f * cubicA * value * value
+				+ 8.0f * cubicA * value
+				- 4.0f * cubicA;
+		return 0.0f;
 	};
 
-	alpha.resize(static_cast<size_t>(targetWidth) * targetHeight);
-	const double scaleX =
-		static_cast<double>(source.width) / targetWidth;
-	const double scaleY =
-		static_cast<double>(source.height) / targetHeight;
-	for(uint32_t y = 0; y < targetHeight; ++y)
+	struct BicubicTap
 	{
-		const double sourceY = (y + 0.5) * scaleY - 0.5;
-		const int baseY = static_cast<int>(std::floor(sourceY));
+		uint32_t index[4];
+		float weight[4];
+	};
+
+	const auto buildTaps = [&cubic](uint32_t sourceLength, uint32_t targetLength)
+	{
+		std::vector<BicubicTap> taps(targetLength);
+		const float scale = static_cast<float>(sourceLength) / static_cast<float>(targetLength);
+		const int maxIndex = static_cast<int>(sourceLength) - 1;
+		for(uint32_t i = 0; i < targetLength; ++i)
+		{
+			const float sourcePos = (static_cast<float>(i) + 0.5f) * scale - 0.5f;
+			const int base = static_cast<int>(std::floor(sourcePos));
+			float weightSum = 0.0f;
+			BicubicTap tap{};
+			for(int k = 0; k < 4; ++k)
+			{
+				const int sample = base - 1 + k;
+				tap.index[k] = static_cast<uint32_t>(std::clamp(sample, 0, maxIndex));
+				tap.weight[k] = cubic(sourcePos - static_cast<float>(sample));
+				weightSum += tap.weight[k];
+			}
+			if(weightSum != 0.0f)
+			{
+				const float invWeightSum = 1.0f / weightSum;
+				for(int k = 0; k < 4; ++k)
+					tap.weight[k] *= invWeightSum;
+			}
+			taps[i] = tap;
+		}
+		return taps;
+	};
+
+	const std::vector<BicubicTap> xTaps = buildTaps(source.width, targetWidth);
+	const std::vector<BicubicTap> yTaps = buildTaps(source.height, targetHeight);
+
+	std::vector<float> horizontal(static_cast<size_t>(source.height) * targetWidth);
+	const unsigned char * sourcePixels = source.pixels.data();
+	for(uint32_t y = 0; y < source.height; ++y)
+	{
+		const unsigned char * sourceRow =
+			sourcePixels + static_cast<size_t>(y) * source.width * 4;
+		float * dstRow = horizontal.data() + static_cast<size_t>(y) * targetWidth;
 		for(uint32_t x = 0; x < targetWidth; ++x)
 		{
-			const double sourceX = (x + 0.5) * scaleX - 0.5;
-			const int baseX = static_cast<int>(std::floor(sourceX));
-			double value = 0.0;
-			double weightSum = 0.0;
-			for(int sampleY = baseY - 1; sampleY <= baseY + 2; ++sampleY)
-			{
-				const double weightY = cubic(sourceY - sampleY);
-				if(weightY == 0.0)
-					continue;
-				const uint32_t clampedY = static_cast<uint32_t>(std::clamp(
-					sampleY,
-					0,
-					static_cast<int>(source.height) - 1
-				));
-				for(int sampleX = baseX - 1; sampleX <= baseX + 2; ++sampleX)
-				{
-					const double weightX = cubic(sourceX - sampleX);
-					const double weight = weightX * weightY;
-					if(weight == 0.0)
-						continue;
-					const uint32_t clampedX = static_cast<uint32_t>(std::clamp(
-						sampleX,
-						0,
-						static_cast<int>(source.width) - 1
-					));
-					const size_t sourceIndex =
-						(static_cast<size_t>(clampedY) * source.width + clampedX) * 4;
-					value += source.pixels[sourceIndex + 3] * weight;
-					weightSum += weight;
-				}
-			}
-			const double normalized =
-				weightSum != 0.0 ? value / weightSum : 0.0;
-			alpha[static_cast<size_t>(y) * targetWidth + x] =
-				static_cast<unsigned char>(std::clamp(
-					std::lround(normalized),
-					0L,
-					255L
-				));
+			const BicubicTap & tap = xTaps[x];
+			dstRow[x] =
+				sourceRow[tap.index[0] * 4 + 3] * tap.weight[0]
+				+ sourceRow[tap.index[1] * 4 + 3] * tap.weight[1]
+				+ sourceRow[tap.index[2] * 4 + 3] * tap.weight[2]
+				+ sourceRow[tap.index[3] * 4 + 3] * tap.weight[3];
+		}
+	}
+
+	alpha.resize(static_cast<size_t>(targetWidth) * targetHeight);
+	unsigned char * alphaData = alpha.data();
+	for(uint32_t y = 0; y < targetHeight; ++y)
+	{
+		const BicubicTap & tap = yTaps[y];
+		const float * row0 = horizontal.data() + static_cast<size_t>(tap.index[0]) * targetWidth;
+		const float * row1 = horizontal.data() + static_cast<size_t>(tap.index[1]) * targetWidth;
+		const float * row2 = horizontal.data() + static_cast<size_t>(tap.index[2]) * targetWidth;
+		const float * row3 = horizontal.data() + static_cast<size_t>(tap.index[3]) * targetWidth;
+		const float w0 = tap.weight[0];
+		const float w1 = tap.weight[1];
+		const float w2 = tap.weight[2];
+		const float w3 = tap.weight[3];
+		unsigned char * dstRow = alphaData + static_cast<size_t>(y) * targetWidth;
+		for(uint32_t x = 0; x < targetWidth; ++x)
+		{
+			const float value =
+				row0[x] * w0 + row1[x] * w1 + row2[x] * w2 + row3[x] * w3 + 0.5f;
+			if(value <= 0.0f)
+				dstRow[x] = 0;
+			else if(value >= 255.0f)
+				dstRow[x] = 255;
+			else
+				dstRow[x] = static_cast<unsigned char>(value);
 		}
 	}
 	return true;
