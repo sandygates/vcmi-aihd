@@ -1,43 +1,14 @@
 {
     "version": 1,
     "process": {
+        "algorithm": "special.un-specialty",
         "mode": "compose",
         "sourceRole": "foreground",
-        "canvas": {
-            "width": 58,
-            "height": 64
-        },
+        "canvas": "target",
         "inputs": [
             {
                 "role": "background",
                 "source": "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:0"
-            }
-        ],
-        "operations": [
-            {
-                "type": "fit",
-                "input": "background",
-                "fit": "cover",
-                "width": 58,
-                "height": 64
-            },
-            {
-                "type": "trim",
-                "input": "foreground",
-                "threshold": 16
-            },
-            {
-                "type": "fit",
-                "input": "foreground",
-                "fit": "contain",
-                "width": 56,
-                "height": 62
-            },
-            {
-                "type": "composite",
-                "input": "foreground",
-                "guide": "background",
-                "anchor": "bottom-center"
             }
         ],
         "metadata": {

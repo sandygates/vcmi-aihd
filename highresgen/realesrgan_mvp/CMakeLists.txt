@@ -138,6 +138,7 @@ if(Qt5_FOUND)
 		"${CMAKE_CURRENT_SOURCE_DIR}/../core/composition/InterfaceKeyingHelpers.cpp"
 		"${CMAKE_CURRENT_SOURCE_DIR}/../core/composition/InterfaceKeyingInternal.h"
 		"${CMAKE_CURRENT_SOURCE_DIR}/../core/composition/SpellIntComposer.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../core/composition/UnSpecialtyComposer.cpp"
 		"${CMAKE_CURRENT_SOURCE_DIR}/../core/imaging/HighResMask.cpp"
 		"${CMAKE_CURRENT_SOURCE_DIR}/../core/imaging/ImageDenoiser.cpp"
 		"${CMAKE_CURRENT_SOURCE_DIR}/../core/segmentation/GrabCutRefiner.cpp"

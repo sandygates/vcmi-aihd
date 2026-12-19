@@ -327,6 +327,7 @@ if(TARGET Qt6::Gui OR TARGET Qt5::Gui)
 		../../highresgen/core/composition/HeroInfoSkillIcons.cpp
 		../../highresgen/core/composition/InterfaceKeying.cpp
 		../../highresgen/core/composition/SpellIntComposer.cpp
+		../../highresgen/core/composition/UnSpecialtyComposer.cpp
 		../../highresgen/core/composition/CutoutBoundaryConfig.cpp
 		../../highresgen/core/imaging/HighResMask.cpp
 		../../highresgen/core/imaging/ImageDenoiser.cpp

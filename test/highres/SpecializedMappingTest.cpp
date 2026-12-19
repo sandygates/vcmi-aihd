@@ -70,6 +70,7 @@ TEST(SpecializedMappingTest, CoversConfiguredResourceFamilies)
 			"special.hero-info-icons",
 			"special.menu-keying",
 			"special.crop-upscaled",
+			"special.un-specialty",
 		})
 	{
 		EXPECT_TRUE(HighResMvp::isSpecializedMappingAlgorithm(algorithm));
@@ -467,6 +468,99 @@ TEST(SpecializedMappingTest, CropUpscaledCropsInX4Coordinates)
 	)) << error;
 	EXPECT_EQ(output.width, 2);
 	EXPECT_EQ(output.height, 4);
+}
+
+TEST(SpecializedMappingTest, UnSpecialtyComposesUpscalesAndScalesToTargetCanvas)
+{
+	HighResMvp::DecodedImage foreground = solidImage(80, 80, {0, 0, 0, 0});
+	for(uint32_t y = 22; y < 58; ++y)
+	{
+		for(uint32_t x = 28; x < 52; ++x)
+		{
+			const size_t offset =
+				(static_cast<size_t>(y) * foreground.width + x) * 4;
+			foreground.pixels[offset + 0] = 220;
+			foreground.pixels[offset + 1] = 30;
+			foreground.pixels[offset + 2] = 30;
+			foreground.pixels[offset + 3] = 255;
+		}
+	}
+
+	uint32_t upscaledInputWidth = 0;
+	uint32_t upscaledInputHeight = 0;
+	const auto recordingUpscaler = [
+		&upscaledInputWidth,
+		&upscaledInputHeight
+	](
+		const HighResMvp::DecodedImage & source,
+		HighResMvp::DecodedImage & output,
+		std::string & error
+	)
+	{
+		upscaledInputWidth = source.width;
+		upscaledInputHeight = source.height;
+		return replicateX4(source, output, error);
+	};
+
+	HighResMvp::ManifestMapping mapping;
+	mapping.processing.algorithm = "special.un-specialty";
+	mapping.target.canvas = HighResMvp::ManifestCanvas{32, 32, 0, 0};
+
+	HighResMvp::DecodedImage output32;
+	std::string error;
+	EXPECT_TRUE(HighResMvp::processSpecializedMapping(
+		mapping,
+		{
+			{"background", solidImage(58, 64, {20, 40, 180, 255}), {}},
+			{"foreground", foreground, {}},
+		},
+		HighResMvp::SpecializedMappingContext{
+			4,
+			{},
+			recordingUpscaler,
+			{},
+		},
+		output32,
+		error
+	)) << error;
+	EXPECT_EQ(upscaledInputWidth, 58u);
+	EXPECT_EQ(upscaledInputHeight, 58u);
+	EXPECT_EQ(output32.width, 128u);
+	EXPECT_EQ(output32.height, 128u);
+
+	const auto pixel = [&output32](uint32_t x, uint32_t y)
+	{
+		return output32.pixels.data()
+			+ static_cast<size_t>(y) * output32.width * 4 + x * 4;
+	};
+	const uint8_t * corner = pixel(4, 4);
+	const uint8_t * center = pixel(64, 96);
+	EXPECT_EQ(corner[3], 255);
+	EXPECT_GT(corner[2], 140);
+	EXPECT_LT(corner[0], 60);
+	EXPECT_EQ(center[3], 255);
+	EXPECT_GT(center[0], 160);
+	EXPECT_LT(center[2], 80);
+
+	mapping.target.canvas = HighResMvp::ManifestCanvas{44, 44, 0, 0};
+	HighResMvp::DecodedImage output44;
+	EXPECT_TRUE(HighResMvp::processSpecializedMapping(
+		mapping,
+		{
+			{"background", solidImage(58, 64, {20, 40, 180, 255}), {}},
+			{"foreground", std::move(foreground), {}},
+		},
+		HighResMvp::SpecializedMappingContext{
+			4,
+			{},
+			recordingUpscaler,
+			{},
+		},
+		output44,
+		error
+	)) << error;
+	EXPECT_EQ(output44.width, 176u);
+	EXPECT_EQ(output44.height, 176u);
 }
 
 TEST(SpecializedMappingTest, RejectsNonX4UpscalerOutput)

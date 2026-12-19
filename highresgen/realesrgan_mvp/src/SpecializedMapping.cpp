@@ -15,6 +15,7 @@
 #include "../../core/composition/HeroInfoSkillIcons.h"
 #include "../../core/composition/InterfaceKeying.h"
 #include "../../core/composition/SpellIntComposer.h"
+#include "../../core/composition/UnSpecialtyComposer.h"
 #include "../../core/imaging/ImageDenoiser.h"
 
 #include <QCoreApplication>
@@ -1477,6 +1478,49 @@ bool processCropUpscaled(
 		error
 	);
 }
+
+bool processUnSpecialty(
+	const HighResMvp::ManifestMapping & mapping,
+	const std::vector<HighResMvp::MappingLayer> & layers,
+	const HighResMvp::SpecializedMappingContext & context,
+	HighResMvp::DecodedImage & output,
+	std::string & error
+)
+{
+	if(!mapping.target.canvas)
+	{
+		error = "Specialty mappings require a target canvas.";
+		return false;
+	}
+	const HighResMvp::MappingLayer & background =
+		requireLayer(layers, "background");
+	const HighResMvp::MappingLayer & foreground =
+		requireLayer(layers, "foreground");
+	const QImage composed = HighResUnSpecialtyComposer::compose(
+		toQImage(background.image),
+		toQImage(foreground.image)
+	);
+	if(composed.isNull())
+	{
+		error = "Could not compose the specialty icon.";
+		return false;
+	}
+	HighResMvp::DecodedImage native;
+	HighResMvp::DecodedImage upscaled;
+	if(!fromQImage(composed, native, error)
+		|| !upscaleX4(native, context, upscaled, error))
+		return false;
+	return finalizeAtScale(
+		toQImage(upscaled),
+		QSize(
+			static_cast<int>(mapping.target.canvas->width),
+			static_cast<int>(mapping.target.canvas->height)
+		),
+		context,
+		output,
+		error
+	);
+}
 }
 
 namespace HighResMvp
@@ -1490,7 +1534,8 @@ bool isSpecializedMappingAlgorithm(const std::string & algorithm)
 		|| algorithm == "special.flagport"
 		|| algorithm == "special.hero-info-icons"
 		|| algorithm == "special.menu-keying"
-		|| algorithm == "special.crop-upscaled";
+		|| algorithm == "special.crop-upscaled"
+		|| algorithm == "special.un-specialty";
 }
 
 bool processSpecializedMapping(
@@ -1519,6 +1564,8 @@ bool processSpecializedMapping(
 			return processMenuKeying(mapping, layers, context, output, error);
 		if(mapping.processing.algorithm == "special.crop-upscaled")
 			return processCropUpscaled(mapping, layers, context, output, error);
+		if(mapping.processing.algorithm == "special.un-specialty")
+			return processUnSpecialty(mapping, layers, context, output, error);
 		error = "Unknown specialized mapping algorithm '"
 			+ mapping.processing.algorithm + "'.";
 		return false;
