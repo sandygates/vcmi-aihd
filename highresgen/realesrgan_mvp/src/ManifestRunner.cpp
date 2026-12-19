@@ -729,6 +729,35 @@ bool packagedFileMatches(
 	return archived != nullptr && matches(*archived);
 }
 
+std::vector<std::filesystem::path> collectStagedFiles(
+	const std::filesystem::path & stageDirectory
+)
+{
+	std::vector<std::filesystem::path> files;
+	std::error_code ec;
+	if(stageDirectory.empty() || !std::filesystem::is_directory(stageDirectory, ec))
+		return files;
+	for(std::filesystem::recursive_directory_iterator it(
+			stageDirectory,
+			std::filesystem::directory_options::skip_permission_denied,
+			ec
+		),
+		end;
+		!ec && it != end;
+		it.increment(ec))
+	{
+		std::error_code entryError;
+		if(!it->is_regular_file(entryError) || entryError)
+			continue;
+		const std::wstring filename = lowerWide(it->path().filename().wstring());
+		if(filename.ends_with(L".tmp"))
+			continue;
+		files.push_back(it->path());
+	}
+	std::sort(files.begin(), files.end());
+	return files;
+}
+
 bool stageOutputsDifferFromArchive(
 	const std::filesystem::path & stageDirectory,
 	const HighResMvp::ZipArchiveEntries & archive,
@@ -738,9 +767,14 @@ bool stageOutputsDifferFromArchive(
 	if(stageDirectory.empty() || archive.empty())
 		return false;
 
+	std::set<std::filesystem::path> candidateOutputs;
 	for(const std::string & expected : expectedOutputs)
+		candidateOutputs.insert(HighResMvp::pathFromUtf8(expected));
+	for(const std::filesystem::path & staged : collectStagedFiles(stageDirectory))
+		candidateOutputs.insert(staged);
+
+	for(const std::filesystem::path & output : candidateOutputs)
 	{
-		const std::filesystem::path output = HighResMvp::pathFromUtf8(expected);
 		if(!std::filesystem::is_regular_file(output))
 			continue;
 		std::error_code sizeError;
@@ -4283,6 +4317,7 @@ GenerationRunSummary runGenerationJob(
 					outputContext->second.archiveEntries,
 					expectedOutputs->second
 				);
+			bool packSafeToCleanStage = false;
 			if(failedCategories.contains(category.id))
 			{
 				events.report(GenerationEvent{
@@ -4309,20 +4344,11 @@ GenerationRunSummary runGenerationJob(
 					category.id,
 					"Pack is unchanged.",
 				});
+				packSafeToCleanStage = true;
 			}
 			else
 			{
 				const auto packStarted = std::chrono::steady_clock::now();
-				events.report(GenerationEvent{
-					GenerationEventKind::LOG,
-					"Pack",
-					category.id,
-					"Packing "
-						+ std::to_string(
-							categoryExpectedOutputs[category.id].size()
-						)
-						+ " entries.",
-				});
 				std::map<std::string, std::vector<unsigned char>> merged;
 				for(const auto & [path, bytes] :
 					outputContext->second.archiveEntries)
@@ -4331,6 +4357,49 @@ GenerationRunSummary runGenerationJob(
 				}
 				std::vector<std::string> missing;
 				int64_t sourceBytes = 0;
+				std::set<std::string> stagedKeys;
+				// Merge pre-existing staged files so resuming a partially generated category preserves prior outputs.
+				for(const std::filesystem::path & stagedPath :
+					collectStagedFiles(stageDirectory))
+				{
+					if(cancellation.isCancelled())
+						break;
+					std::error_code relativeError;
+					const std::filesystem::path relative =
+						std::filesystem::relative(
+							stagedPath,
+							stageDirectory,
+							relativeError
+						).lexically_normal();
+					if(relativeError
+						|| relative.empty()
+						|| relative.native().starts_with(L".."))
+					{
+						continue;
+					}
+					std::ifstream input(stagedPath, std::ios::binary);
+					std::vector<unsigned char> bytes{
+						std::istreambuf_iterator<char>(input),
+						std::istreambuf_iterator<char>(),
+					};
+					if(!input.eof() && !input.good())
+					{
+						missing.push_back(pathToUtf8(stagedPath));
+						continue;
+					}
+					const std::string outputKey = pathToUtf8(relative);
+					const std::string normalizedKey = lowerAscii(outputKey);
+					sourceBytes += static_cast<int64_t>(bytes.size());
+					stagedKeys.insert(normalizedKey);
+					for(auto it = merged.begin(); it != merged.end();)
+					{
+						if(lowerAscii(it->first) == normalizedKey)
+							it = merged.erase(it);
+						else
+							++it;
+					}
+					merged[outputKey] = std::move(bytes);
+				}
 				for(const std::string & expected :
 					categoryExpectedOutputs[category.id])
 				{
@@ -4352,6 +4421,11 @@ GenerationRunSummary runGenerationJob(
 						missing.push_back(expected);
 						continue;
 					}
+
+					const std::string outputKey = pathToUtf8(relative);
+					const std::string normalizedKey = lowerAscii(outputKey);
+					if(stagedKeys.contains(normalizedKey))
+						continue;
 
 					std::vector<unsigned char> bytes;
 					if(std::filesystem::is_regular_file(expectedPath))
@@ -4382,8 +4456,6 @@ GenerationRunSummary runGenerationJob(
 						bytes = archived->second;
 					}
 					sourceBytes += static_cast<int64_t>(bytes.size());
-					const std::string outputKey = pathToUtf8(relative);
-					const std::string normalizedKey = lowerAscii(outputKey);
 					for(auto it = merged.begin(); it != merged.end();)
 					{
 						if(lowerAscii(it->first) == normalizedKey)
@@ -4393,6 +4465,14 @@ GenerationRunSummary runGenerationJob(
 					}
 					merged[outputKey] = std::move(bytes);
 				}
+				events.report(GenerationEvent{
+					GenerationEventKind::LOG,
+					"Pack",
+					category.id,
+					"Packing "
+						+ std::to_string(merged.size())
+						+ " entries.",
+				});
 				if(cancellation.isCancelled())
 				{
 					continue;
@@ -4462,6 +4542,7 @@ GenerationRunSummary runGenerationJob(
 					}
 					else
 					{
+						packSafeToCleanStage = true;
 						if(isSubmodArchivePath(category.pack->path))
 							writeSubmodModJson(
 								outputDirectory,
@@ -4500,7 +4581,8 @@ GenerationRunSummary runGenerationJob(
 			}
 			if(!cancellation.isCancelled())
 			{
-				std::filesystem::remove_all(stageDirectory, removeError);
+				if(packSafeToCleanStage)
+					std::filesystem::remove_all(stageDirectory, removeError);
 				reportCompletedUnit(category.id, 0, "Pack");
 			}
 		}

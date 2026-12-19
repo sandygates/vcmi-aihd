@@ -30,6 +30,7 @@
 namespace
 {
 constexpr int scaleFactor = 4;
+constexpr int minFallbackTileSize = 128;
 constexpr int defaultTileSize = 256;
 constexpr int mediumTileSize = 384;
 constexpr int largeTileSize = 464;
@@ -38,6 +39,7 @@ constexpr int64_t smallTilePixelThreshold = 128 * 128;
 constexpr int64_t mediumTilePixelThreshold = 256 * 256;
 constexpr uint32_t largeHeapBudgetMb = 6000;
 constexpr uint32_t mediumHeapBudgetMb = 3500;
+constexpr int allocatorClearShapeChangeThreshold = 4;
 
 inline unsigned char floatChannelToByte(float value)
 {
@@ -217,9 +219,10 @@ public:
 	{
 	public:
 		Permit() = default;
-		Permit(InferenceGate * owner, int count)
+		Permit(InferenceGate * owner, int count, int slotIndex)
 			: owner(owner)
 			, count(count)
+			, slotIndex(slotIndex)
 		{}
 		~Permit()
 		{
@@ -230,6 +233,7 @@ public:
 		Permit(Permit && other) noexcept
 			: owner(std::exchange(other.owner, nullptr))
 			, count(std::exchange(other.count, 0))
+			, slotIndex(std::exchange(other.slotIndex, -1))
 		{}
 		Permit & operator=(Permit && other) noexcept
 		{
@@ -238,23 +242,31 @@ public:
 				release();
 				owner = std::exchange(other.owner, nullptr);
 				count = std::exchange(other.count, 0);
+				slotIndex = std::exchange(other.slotIndex, -1);
 			}
 			return *this;
+		}
+
+		int slot() const
+		{
+			return slotIndex;
 		}
 
 		void release()
 		{
 			if(owner != nullptr && count > 0)
 			{
-				owner->release(count);
+				owner->release(count, slotIndex);
 				owner = nullptr;
 				count = 0;
+				slotIndex = -1;
 			}
 		}
 
 	private:
 		InferenceGate * owner = nullptr;
 		int count = 0;
+		int slotIndex = -1;
 	};
 
 	void reset(int permits)
@@ -262,6 +274,7 @@ public:
 		std::lock_guard lock(mutex);
 		capacity = std::max(1, permits);
 		available = capacity;
+		slotBusy.assign(static_cast<size_t>(capacity), false);
 	}
 
 	int maxPermits() const
@@ -278,8 +291,22 @@ public:
 	{
 		std::unique_lock lock(mutex);
 		const int cost = std::clamp(requested, 1, capacity);
-		while(available < cost)
+		int chosenSlot = -1;
+		while(true)
 		{
+			if(available >= cost)
+			{
+				for(int index = 0; index < static_cast<int>(slotBusy.size()); ++index)
+				{
+					if(!slotBusy[static_cast<size_t>(index)])
+					{
+						chosenSlot = index;
+						break;
+					}
+				}
+				if(chosenSlot >= 0)
+					break;
+			}
 			if(isCanceled && isCanceled())
 				return false;
 			cv.wait_for(lock, std::chrono::milliseconds(10));
@@ -287,15 +314,18 @@ public:
 		if(isCanceled && isCanceled())
 			return false;
 		available -= cost;
-		outPermit = Permit(this, cost);
+		slotBusy[static_cast<size_t>(chosenSlot)] = true;
+		outPermit = Permit(this, cost, chosenSlot);
 		return true;
 	}
 
 private:
-	void release(int count)
+	void release(int count, int slotIndex)
 	{
 		{
 			std::lock_guard lock(mutex);
+			if(slotIndex >= 0 && slotIndex < static_cast<int>(slotBusy.size()))
+				slotBusy[static_cast<size_t>(slotIndex)] = false;
 			available += count;
 		}
 		cv.notify_all();
@@ -305,12 +335,37 @@ private:
 	std::condition_variable cv;
 	int capacity = 1;
 	int available = 1;
+	std::vector<bool> slotBusy = {false};
 };
 }
 
 struct RealESRGANUpscaler::Impl
 {
+	struct AllocatorSlot
+	{
+		std::unique_ptr<ncnn::VkBlobAllocator> blobAllocator;
+		std::unique_ptr<ncnn::VkStagingAllocator> stagingAllocator;
+		int lastTileWidth = 0;
+		int lastTileHeight = 0;
+		int shapeChanges = 0;
+		bool hadLargeTile = false;
+
+		void clear()
+		{
+			if(blobAllocator)
+				blobAllocator->clear();
+			if(stagingAllocator)
+				stagingAllocator->clear();
+			lastTileWidth = 0;
+			lastTileHeight = 0;
+			shapeChanges = 0;
+			hadLargeTile = false;
+		}
+	};
+
 	ncnn::Net net;
+	// Destroyed before net so Vulkan allocators release device memory while vkdev is valid.
+	std::vector<AllocatorSlot> allocatorSlots;
 	bool ready = false;
 	bool cpu = false;
 	int threads = 1;
@@ -325,8 +380,15 @@ struct RealESRGANUpscaler::Impl
 	mutable std::shared_mutex stateMutex;
 	InferenceGate inferenceGate;
 
+	~Impl()
+	{
+		allocatorSlots.clear();
+		net.clear();
+	}
+
 	bool loadNetwork(bool useVulkan, int gpuDeviceIndex, int threadCount, QString & error)
 	{
+		allocatorSlots.clear();
 		net.clear();
 		net.opt = ncnn::Option();
 		net.opt.use_vulkan_compute = useVulkan;
@@ -375,47 +437,84 @@ struct RealESRGANUpscaler::Impl
 				selectedTileSize = mediumTileSize;
 				selectedPermits = 2;
 			}
+			if(vkdev != nullptr)
+			{
+				allocatorSlots.reserve(static_cast<size_t>(selectedPermits));
+				for(int index = 0; index < selectedPermits; ++index)
+				{
+					AllocatorSlot slot;
+					slot.blobAllocator = std::make_unique<ncnn::VkBlobAllocator>(vkdev);
+					slot.stagingAllocator = std::make_unique<ncnn::VkStagingAllocator>(vkdev);
+					allocatorSlots.push_back(std::move(slot));
+				}
+			}
 		}
 		tileSize = selectedTileSize;
 		inferenceGate.reset(selectedPermits);
 		return true;
 	}
 
-	bool run(
-		const unsigned char * sourcePixels,
+	bool extractTile(
+		const ncnn::Mat & input,
+		int tileWidth,
+		int tileHeight,
+		int slotIndex,
+		bool largeTile,
+		ncnn::Mat & tileOutput
+	)
+	{
+		AllocatorSlot * slot =
+			(!cpu && slotIndex >= 0 && slotIndex < static_cast<int>(allocatorSlots.size()))
+				? &allocatorSlots[static_cast<size_t>(slotIndex)]
+				: nullptr;
+		if(slot != nullptr)
+		{
+			const bool shapeChanged =
+				slot->lastTileWidth != 0
+				&& (slot->lastTileWidth != tileWidth || slot->lastTileHeight != tileHeight);
+			if(shapeChanged)
+			{
+				// Release cached Vulkan slabs when leaving a large tile or after varied shapes accumulate.
+				++slot->shapeChanges;
+				if(slot->hadLargeTile || slot->shapeChanges >= allocatorClearShapeChangeThreshold)
+					slot->clear();
+			}
+		}
+
+		ncnn::Extractor extractor = net.create_extractor();
+		if(slot != nullptr)
+		{
+			extractor.set_blob_vkallocator(slot->blobAllocator.get());
+			extractor.set_workspace_vkallocator(slot->blobAllocator.get());
+			extractor.set_staging_vkallocator(slot->stagingAllocator.get());
+		}
+		extractor.input("data", input);
+		const int status = extractor.extract("output", tileOutput);
+		if(slot != nullptr)
+		{
+			slot->lastTileWidth = tileWidth;
+			slot->lastTileHeight = tileHeight;
+			if(largeTile)
+				slot->hadLargeTile = true;
+		}
+		return status == 0;
+	}
+
+	bool runTiles(
+		const unsigned char * inputPixels,
 		int width,
 		int height,
-		int sourceStride,
+		int inputStride,
 		unsigned char * destinationPixels,
 		size_t destinationStride,
 		int destinationChannels,
+		int activeTileSize,
 		QString & error,
-		const CancellationCheck & isCanceled
+		const CancellationCheck & isCanceled,
+		bool & extractFailed
 	)
 	{
-		if(sourcePixels == nullptr
-			|| destinationPixels == nullptr
-			|| width <= 0
-			|| height <= 0
-			|| sourceStride < width * 4
-			|| (destinationChannels != 3 && destinationChannels != 4))
-		{
-			error = QStringLiteral("Invalid input image buffer");
-			return false;
-		}
-
-		std::vector<unsigned char> bledPixels;
-		const bool bled = bleedTransparentColors(
-			sourcePixels,
-			width,
-			height,
-			sourceStride,
-			bledPixels
-		);
-		const unsigned char * inputPixels = bled ? bledPixels.data() : sourcePixels;
-		const int inputStride = bled ? width * 4 : sourceStride;
-
-		const int activeTileSize = std::max(defaultTileSize, tileSize);
+		extractFailed = false;
 		const float normalization[3] = {1.0f / 255.0f, 1.0f / 255.0f, 1.0f / 255.0f};
 
 		for(int tileY = 0; tileY < height; tileY += activeTileSize)
@@ -449,15 +548,17 @@ struct RealESRGANUpscaler::Impl
 				input.substract_mean_normalize(nullptr, normalization);
 
 				const int64_t tilePixels = static_cast<int64_t>(tileWidth) * tileHeight;
+				const bool largeTile = tilePixels > mediumTilePixelThreshold;
 				const int gateCapacity = inferenceGate.maxPermits();
 				// Large tiles hold all permits so only allocator slot 0 grows to large VRAM size.
 				int permitCost = 1;
-				if(tilePixels > mediumTilePixelThreshold)
+				if(largeTile)
 					permitCost = gateCapacity;
 				else if(tilePixels > smallTilePixelThreshold)
 					permitCost = std::max(1, gateCapacity / 2);
 
 				ncnn::Mat tileOutput;
+				bool extracted = false;
 				{
 					InferenceGate::Permit permit;
 					if(!inferenceGate.acquire(permitCost, isCanceled, permit))
@@ -465,15 +566,48 @@ struct RealESRGANUpscaler::Impl
 						error = QStringLiteral("Canceled");
 						return false;
 					}
+					extracted = extractTile(
+						input,
+						tileWidth,
+						tileHeight,
+						permit.slot(),
+						largeTile,
+						tileOutput
+					);
+				}
 
-					// Extractor destruction reclaims Vulkan allocators before releasing the gate permit.
-					ncnn::Extractor extractor = net.create_extractor();
-					extractor.input("data", input);
-					if(extractor.extract("output", tileOutput) != 0)
+				if(!extracted && !cpu && !(isCanceled && isCanceled()))
+				{
+					// Drain all concurrent slots, release cached Vulkan slabs, and retry solo.
+					InferenceGate::Permit exclusivePermit;
+					if(!inferenceGate.acquire(gateCapacity, isCanceled, exclusivePermit))
 					{
-						error = QStringLiteral("Real-ESRGAN inference failed");
+						error = QStringLiteral("Canceled");
 						return false;
 					}
+					for(AllocatorSlot & slot : allocatorSlots)
+						slot.clear();
+					tileOutput.release();
+					extracted = extractTile(
+						input,
+						tileWidth,
+						tileHeight,
+						exclusivePermit.slot(),
+						largeTile,
+						tileOutput
+					);
+					if(!extracted)
+					{
+						for(AllocatorSlot & slot : allocatorSlots)
+							slot.clear();
+					}
+				}
+
+				if(!extracted)
+				{
+					extractFailed = true;
+					error = QStringLiteral("Real-ESRGAN inference failed");
+					return false;
 				}
 				if(isCanceled && isCanceled())
 				{
@@ -511,6 +645,66 @@ struct RealESRGANUpscaler::Impl
 		}
 
 		return true;
+	}
+
+	bool run(
+		const unsigned char * sourcePixels,
+		int width,
+		int height,
+		int sourceStride,
+		unsigned char * destinationPixels,
+		size_t destinationStride,
+		int destinationChannels,
+		QString & error,
+		const CancellationCheck & isCanceled
+	)
+	{
+		if(sourcePixels == nullptr
+			|| destinationPixels == nullptr
+			|| width <= 0
+			|| height <= 0
+			|| sourceStride < width * 4
+			|| (destinationChannels != 3 && destinationChannels != 4))
+		{
+			error = QStringLiteral("Invalid input image buffer");
+			return false;
+		}
+
+		std::vector<unsigned char> bledPixels;
+		const bool bled = bleedTransparentColors(
+			sourcePixels,
+			width,
+			height,
+			sourceStride,
+			bledPixels
+		);
+		const unsigned char * inputPixels = bled ? bledPixels.data() : sourcePixels;
+		const int inputStride = bled ? width * 4 : sourceStride;
+
+		int activeTileSize = std::max(defaultTileSize, tileSize);
+		while(true)
+		{
+			bool extractFailed = false;
+			if(runTiles(
+				inputPixels,
+				width,
+				height,
+				inputStride,
+				destinationPixels,
+				destinationStride,
+				destinationChannels,
+				activeTileSize,
+				error,
+				isCanceled,
+				extractFailed
+			))
+			{
+				return true;
+			}
+			if(!extractFailed || cpu || (isCanceled && isCanceled()) || activeTileSize <= minFallbackTileSize)
+				return false;
+			activeTileSize = std::max(minFallbackTileSize, activeTileSize / 2);
+		}
 	}
 };
 
@@ -557,6 +751,7 @@ bool RealESRGANUpscaler::load(
 	impl->loadedModelName.clear();
 	impl->loadedGpuDevice = -2;
 	impl->fallbackReason.clear();
+	impl->allocatorSlots.clear();
 	impl->net.clear();
 
 	impl->paramPath = directory.filePath(modelName + QStringLiteral(".param"));
