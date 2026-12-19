@@ -226,7 +226,7 @@ bool processMappingLayers(
 					))
 					return false;
 				DecodedImage transformed;
-				if(operation.type == "crop")
+				if(operation.type == "crop" || operation.type == "crop-upscaled")
 				{
 					if(!cropImage(
 						requireLayer(images, inputRole),

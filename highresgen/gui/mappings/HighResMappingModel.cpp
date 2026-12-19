@@ -2498,10 +2498,16 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				+ QLatin1Char(':') + QString::fromStdString(
 					target.resource.getName()
 				);
+			const bool targetIsAnimation =
+				target.resource.getType() == EResType::ANIMATION;
+			const bool sourceIsAnimation =
+				source.resource.getType() == EResType::ANIMATION;
 			HighResMappingDefinition definition;
-			definition.id = groupId
-				+ QLatin1Char(':') + QString::number(*target.groupIndex)
-				+ QLatin1Char(':') + QString::number(*target.frameIndex);
+			definition.id = targetIsAnimation
+				? groupId
+					+ QLatin1Char(':') + QString::number(*target.groupIndex)
+					+ QLatin1Char(':') + QString::number(*target.frameIndex)
+				: groupId;
 			definition.groupId = groupId;
 			definition.target = target.resource;
 			QString sourceRole = process
@@ -2509,15 +2515,20 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				.toString()
 				.trimmed();
 			if(sourceRole.isEmpty())
-				sourceRole = QStringLiteral("source");
+			{
+				sourceRole =
+					configuredAlgorithm == QStringLiteral("special.crop-upscaled")
+						? QStringLiteral("base")
+						: QStringLiteral("source");
+			}
 			definition.sources.push_back(HighResMappingSource{
 				source.resource,
-				source.resource.getType() == EResType::ANIMATION
+				sourceIsAnimation
 					? HighResMvp::ManifestInputType::ANIMATION
 					: HighResMvp::ManifestInputType::IMAGE,
 				sourceRole.toStdString(),
-				source.groupIndex,
-				source.frameIndex,
+				sourceIsAnimation ? source.groupIndex : std::nullopt,
+				sourceIsAnimation ? source.frameIndex : std::nullopt,
 				source.physicalPath,
 				source.entry,
 			});
@@ -2529,8 +2540,11 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 					? QStringLiteral("precomposed")
 					: configuredAlgorithm
 			);
-			definition.mapping.target.groupIndex = target.groupIndex;
-			definition.mapping.target.frameIndex = target.frameIndex;
+			if(targetIsAnimation)
+			{
+				definition.mapping.target.groupIndex = target.groupIndex;
+				definition.mapping.target.frameIndex = target.frameIndex;
+			}
 			const QString configuredMode = process
 				.value(QStringLiteral("mode"))
 				.toString()
@@ -2638,7 +2652,23 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				);
 			}
 
-			if(!specializedAlgorithm)
+			if(configuredAlgorithm == QStringLiteral("special.crop-upscaled"))
+			{
+				if(crop.valid)
+				{
+					HighResMvp::ManifestMappingOperation cropOperation;
+					cropOperation.type = "crop-upscaled";
+					cropOperation.input = sourceRole.toStdString();
+					cropOperation.x = crop.x;
+					cropOperation.y = crop.y;
+					cropOperation.width = crop.width;
+					cropOperation.height = crop.height;
+					definition.mapping.operations.push_back(
+						std::move(cropOperation)
+					);
+				}
+			}
+			else if(!specializedAlgorithm)
 			{
 				if(crop.valid)
 				{
@@ -2665,71 +2695,17 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				}
 			}
 
-			if(!specializedAlgorithm && !configuredOperations.isEmpty())
+			if(
+				(!specializedAlgorithm
+					|| configuredAlgorithm == QStringLiteral("special.crop-upscaled")
+					|| configuredAlgorithm == QStringLiteral("special.foreground"))
+				&& !configuredOperations.isEmpty()
+			)
 			{
 				for(const QJsonValue & operationValue : configuredOperations)
 				{
-					const QJsonObject sourceOperation = operationValue.toObject();
-					HighResMvp::ManifestMappingOperation operation;
-					operation.type = sourceOperation
-						.value(QStringLiteral("type"))
-						.toString()
-						.toStdString();
-					operation.input = sourceOperation
-						.value(QStringLiteral("input"))
-						.toString()
-						.toStdString();
-					operation.guide = sourceOperation
-						.value(QStringLiteral("guide"))
-						.toString()
-						.toStdString();
-					operation.fit = sourceOperation
-						.value(QStringLiteral("fit"))
-						.toString(QStringLiteral("contain"))
-						.toStdString();
-					operation.anchor = sourceOperation
-						.value(QStringLiteral("anchor"))
-						.toString()
-						.toStdString();
-					operation.x = sourceOperation
-						.value(QStringLiteral("x"))
-						.toInt();
-					operation.y = sourceOperation
-						.value(QStringLiteral("y"))
-						.toInt();
-					operation.width = sourceOperation
-						.value(QStringLiteral("width"))
-						.toInt();
-					operation.height = sourceOperation
-						.value(QStringLiteral("height"))
-						.toInt();
-					operation.left = sourceOperation
-						.value(QStringLiteral("left"))
-						.toInt();
-					operation.top = sourceOperation
-						.value(QStringLiteral("top"))
-						.toInt();
-					operation.tolerance = sourceOperation
-						.value(QStringLiteral("tolerance"))
-						.toInt();
-					operation.threshold = sourceOperation
-						.value(QStringLiteral("threshold"))
-						.toInt();
-					operation.sourceWidth = sourceOperation
-						.value(QStringLiteral("sourceWidth"))
-						.toInt();
-					operation.sourceHeight = sourceOperation
-						.value(QStringLiteral("sourceHeight"))
-						.toInt();
-					operation.horizontal = sourceOperation
-						.value(QStringLiteral("horizontal"))
-						.toBool();
-					operation.vertical = sourceOperation
-						.value(QStringLiteral("vertical"))
-						.toBool();
-					operation.scaleWithOutput = sourceOperation
-						.value(QStringLiteral("scaleWithOutput"))
-						.toBool();
+					HighResMvp::ManifestMappingOperation operation =
+						mappingOperationFromJson(operationValue.toObject());
 					if(!operation.type.empty())
 						definition.mapping.operations.push_back(std::move(operation));
 				}
@@ -2791,6 +2767,30 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				definition.mapping.operations.push_back(
 					std::move(flipOperation)
 				);
+			}
+
+			if(configuredAlgorithm == QStringLiteral("special.crop-upscaled"))
+			{
+				const bool hasCropOperation = std::any_of(
+					definition.mapping.operations.begin(),
+					definition.mapping.operations.end(),
+					[](const HighResMvp::ManifestMappingOperation & operation)
+					{
+						return operation.type == "crop-upscaled"
+							&& operation.width > 0
+							&& operation.height > 0;
+					}
+				);
+				if(!hasCropOperation)
+				{
+					warnProcessField(
+						QStringLiteral("crop"),
+						QStringLiteral(
+							"special.crop-upscaled requires valid crop coordinates"
+						)
+					);
+					continue;
+				}
 			}
 
 			QJsonObject metadata{
