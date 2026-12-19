@@ -3494,6 +3494,44 @@ void testPartialFrameMappingKeepsWholeAnimation(
 	};
 	CHECK(layout.find("000_00000.PNG") != std::string::npos);
 	CHECK(layout.find("000_00001.PNG") != std::string::npos);
+
+	// The mapped frame replaces frame 0 in place: total units equal the 2 animation frames, not 3.
+	CHECK(result.generated == 2);
+	CHECK(result.skipped == 0);
+	size_t maxCompleted = 0;
+	size_t reportedTotal = 0;
+	for(const HighResMvp::GenerationEvent & event : events.events)
+	{
+		if(event.kind == HighResMvp::GenerationEventKind::PROGRESS
+			&& event.stage == "Run")
+		{
+			reportedTotal = event.total;
+			maxCompleted = (std::max)(maxCompleted, event.completed);
+		}
+	}
+	CHECK(reportedTotal == 2);
+	CHECK(maxCompleted == 2);
+
+	// Re-running with force must keep the mapped frame instead of overwriting it with the raw DEF frame.
+	TestGenerationEvents forcedEvents;
+	HighResMvp::GenerationRunOptions forcedOptions;
+	forcedOptions.force = true;
+	const HighResMvp::GenerationRunSummary forced =
+		service.run(job, forcedOptions, forcedEvents, cancellation);
+	CHECK(forced.exitCode == 0);
+	CHECK(forced.generated == 2);
+	CHECK(forced.skipped == 0);
+	HighResMvp::DecodedImage forcedFrame0;
+	std::string decodeError;
+	CHECK(HighResMvp::decodeImage(
+		output / "SPRITES2X/ANIMATION/000_00000.PNG",
+		forcedFrame0,
+		decodeError
+	));
+	CHECK(forcedFrame0.pixels.size() >= 4);
+	CHECK(forcedFrame0.pixels[0] > 200);
+	CHECK(forcedFrame0.pixels[1] < 50);
+	CHECK(forcedFrame0.pixels[2] < 50);
 }
 
 void testNestedAnimationLayout(const std::filesystem::path & directory)
@@ -3731,9 +3769,9 @@ void testCategoryPackMapping(const std::filesystem::path & directory)
 	const HighResMvp::GenerationRunSummary resumed =
 		service.run(job, {}, resumedEvents, cancellation);
 	CHECK(resumed.exitCode == 0);
-	CHECK(resumed.generated == 1);
-	CHECK(resumed.skipped == 0);
-	CHECK(std::any_of(
+	CHECK(resumed.generated == 0);
+	CHECK(resumed.skipped == 1);
+	CHECK(std::none_of(
 		resumedEvents.events.begin(),
 		resumedEvents.events.end(),
 		[](const HighResMvp::GenerationEvent & event)
@@ -3747,7 +3785,32 @@ void testCategoryPackMapping(const std::filesystem::path & directory)
 		std::istreambuf_iterator<char>(resumedPack),
 		std::istreambuf_iterator<char>()
 	};
+	resumedPack.close();
 	CHECK(resumedBytes == bytes);
+
+	TestGenerationEvents forcedEvents;
+	HighResMvp::GenerationRunOptions forcedOptions;
+	forcedOptions.force = true;
+	const HighResMvp::GenerationRunSummary forced =
+		service.run(job, forcedOptions, forcedEvents, cancellation);
+	CHECK(forced.exitCode == 0);
+	CHECK(forced.generated == 1);
+	CHECK(forced.skipped == 0);
+	CHECK(std::any_of(
+		forcedEvents.events.begin(),
+		forcedEvents.events.end(),
+		[](const HighResMvp::GenerationEvent & event)
+		{
+			return event.kind
+				== HighResMvp::GenerationEventKind::PACK_GENERATED;
+		}
+	));
+	std::ifstream forcedPack(packPath, std::ios::binary);
+	const std::string forcedBytes{
+		std::istreambuf_iterator<char>(forcedPack),
+		std::istreambuf_iterator<char>()
+	};
+	CHECK(forcedBytes == bytes);
 }
 
 void testNestedCategoryPackPaths(const std::filesystem::path & directory)

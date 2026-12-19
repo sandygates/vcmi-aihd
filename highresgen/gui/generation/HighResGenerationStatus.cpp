@@ -691,20 +691,10 @@ void HighResModDialog::updateEstimate()
 	QSet<QString> packedCategories;
 	for(const ResourcePath & resource : resources)
 	{
-		if(mappingTargets.contains(resourceCacheKey(resource)))
-			continue;
 		packedCategories.insert(
 			QStringLiteral("%1|%2")
 				.arg(algorithmKey(resource))
 				.arg(categoryKey(resource))
-		);
-	}
-	for(const HighResMappingDefinition & mapping : mappings)
-	{
-		packedCategories.insert(
-			QStringLiteral("%1|%2")
-				.arg(algorithmKey(mapping.target))
-				.arg(categoryKey(mapping.target))
 		);
 	}
 
@@ -738,8 +728,6 @@ void HighResModDialog::updateEstimate()
 	qint64 outputUnits = static_cast<qint64>(packedCategories.size());
 	for(const ResourcePath & resource : resources)
 	{
-		if(mappingTargets.contains(resourceCacheKey(resource)))
-			continue;
 		const qint64 frames = std::max<qint64>(
 			1,
 			estimate.resourceUnits.contains(resource)
@@ -747,22 +735,6 @@ void HighResModDialog::updateEstimate()
 				: 1
 		);
 		outputUnits += frames * scaleCount;
-	}
-	for(const HighResMappingDefinition & mapping : mappings)
-	{
-		const qint64 targetFrames =
-			mapping.mapping.scope == "frame"
-				? 1
-				: std::max<qint64>(
-					1,
-					estimate.resourceUnits.contains(mapping.target)
-						? estimate.resourceUnits.at(mapping.target)
-						: 1
-				);
-		const qint64 mappingScales = mapping.mapping.scales.empty()
-			? scaleCount
-			: static_cast<qint64>(mapping.mapping.scales.size());
-		outputUnits += targetFrames * mappingScales;
 	}
 	estimate.taskCount = outputUnits;
 	generationController->state.currentEstimateBytes = estimate.estimatedBytes;

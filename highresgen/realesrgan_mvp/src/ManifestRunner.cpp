@@ -2088,74 +2088,355 @@ GenerationRunSummary runGenerationJob(
 			&asset
 		);
 	}
-	const auto animationOutputCount = [](const DefAnimation & animation)
+	std::map<std::string, const ManifestCategory *> categoriesById;
+	for(const ManifestCategory & category : manifest.categories)
+		categoriesById.emplace(category.id, &category);
+	std::map<std::string, CategoryOutputContext> categoryOutputs;
+	std::map<std::string, bool> categoryDirty;
+	std::map<std::string, std::set<std::string>> categoryExpectedOutputs;
+	std::set<std::string> failedCategories;
+	for(const DiscoveredCategory & discoveredCategory : discoveredCategories)
 	{
-		size_t count = 0;
-		for(const auto & [group, frames] : animation.groups)
+		const ManifestCategory & category = *discoveredCategory.category;
+		CategoryOutputContext outputContext;
+		if(category.pack)
 		{
-			(void)group;
-			count += frames.size();
+			outputContext.packPath =
+				outputDirectory / HighResMvp::pathFromUtf8(category.pack->path);
+			if(isSubmodArchivePath(category.pack->path))
+			{
+				outputContext.stageDirectory = outputContext.packPath.parent_path()
+					/ HighResMvp::pathFromUtf8(manifest.output.contentDirectory);
+			}
+			else
+			{
+				outputContext.stageDirectory =
+					workDirectory / (L"category-" + std::to_wstring(jobIndex++));
+			}
+			if(overrides.force
+				|| manifest.output.overwrite
+				|| !manifest.output.resume)
+			{
+				std::filesystem::remove_all(
+					outputContext.stageDirectory,
+					removeError
+				);
+			}
+			std::filesystem::create_directories(outputContext.stageDirectory);
+			if(manifest.output.resume
+				&& std::filesystem::is_regular_file(outputContext.packPath))
+			{
+				std::string readError;
+				if(!HighResMvp::readZipArchive(
+					outputContext.packPath,
+					outputContext.archiveEntries,
+					readError
+				))
+				{
+					throw std::runtime_error(
+						"Failed to read pack '"
+						+ category.pack->path
+						+ "': "
+						+ readError
+					);
+				}
+			}
+			outputContext.contentRoot = category.outputDirectory.empty()
+				? outputContext.stageDirectory
+				: outputContext.stageDirectory
+					/ HighResMvp::pathFromUtf8(category.outputDirectory);
 		}
-		return count;
+		else
+		{
+			outputContext.contentRoot =
+				outputDirectory
+				/ HighResMvp::pathFromUtf8(manifest.output.contentDirectory)
+				/ HighResMvp::pathFromUtf8(category.outputDirectory);
+		}
+		std::filesystem::create_directories(outputContext.contentRoot);
+		if(!categoryOutputs.emplace(category.id, std::move(outputContext)).second)
+		{
+			throw std::invalid_argument(
+				"Duplicate category output id '" + category.id + "'."
+			);
+		}
+		categoryDirty.emplace(category.id, false);
+	}
+	const std::filesystem::path mappingContentRoot =
+		outputDirectory / HighResMvp::pathFromUtf8(manifest.output.contentDirectory);
+	std::filesystem::create_directories(mappingContentRoot);
+
+	const auto categoryImageRelativeOutput = [
+		&manifest
+	](
+		const ResolvedAsset & asset,
+		int scale,
+		size_t scaleCount
+	) -> std::filesystem::path
+	{
+		const ManifestMapping * mapping = findResourceMapping(
+			manifest,
+			asset,
+			scale
+		);
+		if(mapping != nullptr)
+		{
+			return imageOutputFile(
+				HighResMvp::pathFromUtf8(mapping->target.resourceId),
+				scale
+			);
+		}
+		if(!asset.definition->output.empty())
+		{
+			if(scaleCount > 1
+				&& !containsScaleToken(asset.definition->output))
+			{
+				throw std::invalid_argument(
+					"File '" + asset.definition->id
+					+ "' needs a {scale} token in output for multiple scales."
+				);
+			}
+			return checkedRelativeOutput(
+				replaceScaleToken(asset.definition->output, scale)
+			);
+		}
+		return imageOutputFile(asset.resourcePath, scale);
 	};
-	const auto decodedFrameCount = [&animationOutputCount](
-		const ResolvedAsset & asset
-	) -> size_t
+	const auto categoryAnimationBase = [
+		&manifest
+	](
+		const ResolvedAsset & asset,
+		int scale
+	) -> std::filesystem::path
 	{
-		DefAnimation animation;
-		std::string error;
-		if(!decodeAssetAnimation(asset, animation, error))
+		const ManifestMapping * resourceMapping = findResourceMapping(
+			manifest,
+			asset,
+			scale
+		);
+		if(resourceMapping != nullptr)
 		{
-			asset.sourceBytes.reset();
-			return 1;
+			return animationResourceBase(
+				HighResMvp::pathFromUtf8(resourceMapping->target.resourceId)
+			);
 		}
-		const size_t count = std::max<size_t>(1, animationOutputCount(animation));
-		asset.sourceBytes.reset();
-		return count;
+		if(!asset.definition->output.empty())
+		{
+			return animationResourceBase(
+				HighResMvp::pathFromUtf8(
+					replaceScaleToken(asset.definition->output, scale)
+				)
+			);
+		}
+		return animationResourceBase(asset.resourcePath);
+	};
+	const auto categoryAnimationFrameOutput = [
+		&manifest
+	](
+		const ResolvedAsset & asset,
+		const std::filesystem::path & contentRoot,
+		const std::filesystem::path & frameRoot,
+		size_t groupIndex,
+		size_t frameIndex,
+		int scale
+	) -> std::filesystem::path
+	{
+		const ManifestMapping * frameMapping = findFrameMapping(
+			manifest,
+			asset,
+			groupIndex,
+			frameIndex,
+			scale
+		);
+		if(frameMapping != nullptr)
+		{
+			return contentRoot / imageOutputFile(
+				HighResMvp::pathFromUtf8(frameMapping->target.resourceId),
+				scale
+			);
+		}
+		return frameRoot / animationFrameName(groupIndex, frameIndex);
+	};
+	const auto mappingTargetOutputPath = [](
+		const ManifestMapping & mapping,
+		const std::filesystem::path & mappingOutputRoot,
+		bool animationTarget,
+		int scale,
+		const FrameReference & targetFrame
+	) -> std::filesystem::path
+	{
+		if(animationTarget)
+		{
+			const std::filesystem::path animationRoot =
+				mappingOutputRoot / animationScaleRoot(scale);
+			const std::filesystem::path animationBase = animationResourceBase(
+				HighResMvp::pathFromUtf8(mapping.target.resourceId)
+			);
+			return animationRoot
+				/ animationBase
+				/ animationFrameName(targetFrame.first, targetFrame.second);
+		}
+		return mappingOutputRoot
+			/ imageOutputFile(
+				HighResMvp::pathFromUtf8(mapping.target.resourceId),
+				scale
+			);
 	};
 
+	std::set<std::string> categoryOutputPaths;
 	size_t totalUnits = 0;
 	for(const DiscoveredCategory & category : discoveredCategories)
 	{
+		const auto outputContext = categoryOutputs.find(category.category->id);
+		const std::filesystem::path & contentRoot = outputContext->second.contentRoot;
 		for(const ResolvedAsset & asset : category.assets)
 		{
-			const size_t scales =
-				outputScales(manifest, *asset.definition).size();
+			const std::vector<int> & scales =
+				outputScales(manifest, *asset.definition);
 			if(asset.type == ManifestInputType::ANIMATION)
-				totalUnits += decodedFrameCount(asset) * scales;
+			{
+				DefAnimation animation;
+				std::string error;
+				if(!decodeAssetAnimation(asset, animation, error))
+				{
+					asset.sourceBytes.reset();
+					totalUnits += scales.size();
+					continue;
+				}
+				const std::vector<FrameReference> frames =
+					animationFrameOrder(animation);
+				asset.sourceBytes.reset();
+				if(frames.empty())
+				{
+					totalUnits += scales.size();
+					continue;
+				}
+				for(const int scale : scales)
+				{
+					const std::filesystem::path base =
+						categoryAnimationBase(asset, scale);
+					const std::filesystem::path frameRoot =
+						contentRoot / animationScaleRoot(scale) / base;
+					for(const FrameReference & frame : frames)
+					{
+						const std::filesystem::path frameOutput =
+							categoryAnimationFrameOutput(
+								asset,
+								contentRoot,
+								frameRoot,
+								frame.first,
+								frame.second,
+								scale
+							);
+						categoryOutputPaths.insert(
+							normalizedOutputPath(frameOutput)
+						);
+						++totalUnits;
+					}
+				}
+			}
 			else
-				totalUnits += scales;
+			{
+				for(const int scale : scales)
+				{
+					const std::filesystem::path output =
+						contentRoot
+						/ categoryImageRelativeOutput(
+							asset,
+							scale,
+							scales.size()
+						);
+					categoryOutputPaths.insert(normalizedOutputPath(output));
+					++totalUnits;
+				}
+			}
 		}
 		if(category.category->pack)
 			++totalUnits;
 	}
+	// Mappings that override a selected category asset share its unit count instead of double-counting.
+	std::set<std::string> claimedCategoryOutputs;
 	for(const ManifestMapping & mapping : manifest.mappings)
 	{
 		if(!mapping.generic || !mapping.enabled || mapping.sources.empty())
 			continue;
 
-		size_t frameCount = 1;
-		if(mapping.scope != "frame")
+		const std::vector<int> & scales =
+			mapping.scales.empty() ? manifest.generation.scales : mapping.scales;
+		const auto sourceIt = mappingAssetsById.find(
+			std::pair{
+				mapping.sources.front().category,
+				mapping.sources.front().file,
+			}
+		);
+		if(sourceIt == mappingAssetsById.end())
 		{
-			const auto source = mappingAssetsById.find(
-				std::pair{
-					mapping.sources.front().category,
-					mapping.sources.front().file,
-				}
+			totalUnits += scales.size();
+			continue;
+		}
+		const ResolvedAsset & firstSource = *sourceIt->second;
+		const bool animationTarget =
+			mappingTargetIsAnimation(mapping, firstSource);
+		std::filesystem::path mappingOutputRoot = mappingContentRoot;
+		if(!mapping.target.category.empty())
+		{
+			const auto outputContext = categoryOutputs.find(
+				mapping.target.category
 			);
-			if(
-				source != mappingAssetsById.end()
-				&& mappingTargetIsAnimation(mapping, *source->second)
-			)
+			if(outputContext != categoryOutputs.end())
+				mappingOutputRoot = outputContext->second.contentRoot;
+		}
+
+		std::vector<FrameReference> targetFrames;
+		if(mapping.scope == "frame")
+		{
+			targetFrames.emplace_back(
+				*mapping.target.groupIndex,
+				*mapping.target.frameIndex
+			);
+		}
+		else if(animationTarget)
+		{
+			DefAnimation sourceAnimation;
+			std::string error;
+			if(firstSource.type == ManifestInputType::ANIMATION
+				&& decodeAssetAnimation(firstSource, sourceAnimation, error))
 			{
-				frameCount = decodedFrameCount(*source->second);
+				targetFrames = animationFrameOrder(sourceAnimation);
+			}
+			firstSource.sourceBytes.reset();
+			if(targetFrames.empty())
+			{
+				totalUnits += scales.size();
+				continue;
 			}
 		}
-		totalUnits += frameCount * (
-			mapping.scales.empty()
-				? manifest.generation.scales
-				: mapping.scales
-		).size();
+		else
+		{
+			targetFrames.emplace_back(0, 0);
+		}
+
+		for(const int scale : scales)
+		{
+			for(const FrameReference & targetFrame : targetFrames)
+			{
+				const std::string outputKey = normalizedOutputPath(
+					mappingTargetOutputPath(
+						mapping,
+						mappingOutputRoot,
+						animationTarget,
+						scale,
+						targetFrame
+					)
+				);
+				if(categoryOutputPaths.contains(outputKey)
+					&& claimedCategoryOutputs.insert(outputKey).second)
+				{
+					continue;
+				}
+				++totalUnits;
+			}
+		}
 	}
 
 	struct CachedSourceHash
@@ -2591,80 +2872,6 @@ GenerationRunSummary runGenerationJob(
 		std::pair<std::string, std::string>,
 		const ResolvedAsset *
 	> assetsById;
-	std::map<std::string, const ManifestCategory *> categoriesById;
-	for(const ManifestCategory & category : manifest.categories)
-		categoriesById.emplace(category.id, &category);
-	std::map<std::string, CategoryOutputContext> categoryOutputs;
-	std::map<std::string, bool> categoryDirty;
-	std::map<std::string, std::set<std::string>> categoryExpectedOutputs;
-	std::set<std::string> failedCategories;
-	for(const DiscoveredCategory & discoveredCategory : discoveredCategories)
-	{
-		const ManifestCategory & category = *discoveredCategory.category;
-		CategoryOutputContext outputContext;
-		if(category.pack)
-		{
-			outputContext.packPath =
-				outputDirectory / HighResMvp::pathFromUtf8(category.pack->path);
-			if(isSubmodArchivePath(category.pack->path))
-			{
-				outputContext.stageDirectory = outputContext.packPath.parent_path()
-					/ HighResMvp::pathFromUtf8(manifest.output.contentDirectory);
-			}
-			else
-			{
-				outputContext.stageDirectory =
-					workDirectory / (L"category-" + std::to_wstring(jobIndex++));
-			}
-			if(overrides.force
-				|| manifest.output.overwrite
-				|| !manifest.output.resume)
-			{
-				std::filesystem::remove_all(
-					outputContext.stageDirectory,
-					removeError
-				);
-			}
-			std::filesystem::create_directories(outputContext.stageDirectory);
-			if(manifest.output.resume
-				&& std::filesystem::is_regular_file(outputContext.packPath))
-			{
-				std::string readError;
-				if(!HighResMvp::readZipArchive(
-					outputContext.packPath,
-					outputContext.archiveEntries,
-					readError
-				))
-				{
-					throw std::runtime_error(
-						"Failed to read pack '"
-						+ category.pack->path
-						+ "': "
-						+ readError
-					);
-				}
-			}
-			outputContext.contentRoot = category.outputDirectory.empty()
-				? outputContext.stageDirectory
-				: outputContext.stageDirectory
-					/ HighResMvp::pathFromUtf8(category.outputDirectory);
-		}
-		else
-		{
-			outputContext.contentRoot =
-				outputDirectory
-				/ HighResMvp::pathFromUtf8(manifest.output.contentDirectory)
-				/ HighResMvp::pathFromUtf8(category.outputDirectory);
-		}
-		std::filesystem::create_directories(outputContext.contentRoot);
-		if(!categoryOutputs.emplace(category.id, std::move(outputContext)).second)
-		{
-			throw std::invalid_argument(
-				"Duplicate category output id '" + category.id + "'."
-			);
-		}
-		categoryDirty.emplace(category.id, false);
-	}
 	std::set<std::string> fullAnimationLayouts;
 	for(const DiscoveredCategory & discoveredCategory : discoveredCategories)
 	{
@@ -2677,10 +2884,10 @@ GenerationRunSummary runGenerationJob(
 		{
 			if(asset.type != ManifestInputType::ANIMATION)
 				continue;
-			const std::filesystem::path animationBase =
-				animationResourceBase(asset.resourcePath);
 			for(const int scale : outputScales(manifest, *asset.definition))
 			{
+				const std::filesystem::path animationBase =
+					categoryAnimationBase(asset, scale);
 				const std::filesystem::path layout =
 					outputContext->second.contentRoot
 					/ animationScaleRoot(scale)
@@ -2714,9 +2921,9 @@ GenerationRunSummary runGenerationJob(
 			categoryExpectedOutputs[category].insert(key);
 	};
 
-	const std::filesystem::path mappingContentRoot =
-		outputDirectory / HighResMvp::pathFromUtf8(manifest.output.contentDirectory);
-	std::filesystem::create_directories(mappingContentRoot);
+	std::set<std::string> handledMappedOutputs;
+	std::set<std::string> changedMappedOutputs;
+	std::set<std::string> failedMappedOutputs;
 
 	struct MappingAnimationOutput
 	{
@@ -3080,34 +3287,32 @@ GenerationRunSummary runGenerationJob(
 				if(cancellation.isCancelled())
 					break;
 
-				std::filesystem::path output;
-				if(animationTarget)
-				{
-					output =
-						animationRoot
-						/ animationBase
-						/ animationFrameName(targetFrame.first, targetFrame.second);
-				}
-				else
-				{
-					output =
-						mappingOutputRoot
-						/ imageOutputFile(
-							HighResMvp::pathFromUtf8(
-								mapping.target.resourceId
-							),
-							scale
-						);
-				}
+				const std::filesystem::path output = mappingTargetOutputPath(
+					mapping,
+					mappingOutputRoot,
+					animationTarget,
+					scale,
+					targetFrame
+				);
+				const std::string outputKey = normalizedOutputPath(output);
 				if(!fullAnimationTarget)
 					registerOutput(mapping.target.category, output);
 
+				const bool mappingOutputExists =
+					std::filesystem::is_regular_file(output)
+					|| (mappingOutputContext != nullptr
+						&& archiveEntryAt(
+							mappingOutputContext->archiveEntries,
+							mappingOutputContext->stageDirectory,
+							output
+						) != nullptr);
 				if(manifest.output.resume
 					&& !overrides.force
 					&& !manifest.output.overwrite
-					&& std::filesystem::is_regular_file(output))
+					&& mappingOutputExists)
 				{
 					++skipped;
+					handledMappedOutputs.insert(outputKey);
 					GenerationEvent event{
 						GenerationEventKind::SKIPPED,
 						"Resume",
@@ -3336,15 +3541,20 @@ GenerationRunSummary runGenerationJob(
 					);
 					outputChanged = mapped;
 				}
+				handledMappedOutputs.insert(outputKey);
 				if(!mapped)
 				{
+					failedMappedOutputs.insert(outputKey);
 					mappingFailed = true;
 					markMappingFailure();
 					if(!manifest.execution.continueOnError)
 						break;
 				}
 				if(outputChanged)
+				{
+					changedMappedOutputs.insert(outputKey);
 					markMappingDirty();
+				}
 				if(animationOutput)
 				{
 					animationOutput->frames[targetFrame.first][targetFrame.second] =
@@ -3361,6 +3571,17 @@ GenerationRunSummary runGenerationJob(
 				&& completedTargets < targetFrames.size()
 			)
 			{
+				const std::string skippedKey = normalizedOutputPath(
+					mappingTargetOutputPath(
+						mapping,
+						mappingOutputRoot,
+						animationTarget,
+						scale,
+						targetFrames[completedTargets]
+					)
+				);
+				handledMappedOutputs.insert(skippedKey);
+				failedMappedOutputs.insert(skippedKey);
 				reportCompletedUnit(mappingProgressId, scale);
 				++completedTargets;
 			}
@@ -3375,7 +3596,17 @@ GenerationRunSummary runGenerationJob(
 		{
 			for(size_t frame = 0; frame < targetFrames.size(); ++frame)
 			{
-				(void)frame;
+				const std::string skippedKey = normalizedOutputPath(
+					mappingTargetOutputPath(
+						mapping,
+						mappingOutputRoot,
+						animationTarget,
+						scales[processedScales],
+						targetFrames[frame]
+					)
+				);
+				handledMappedOutputs.insert(skippedKey);
+				failedMappedOutputs.insert(skippedKey);
 				reportCompletedUnit(
 					mappingProgressId,
 					scales[processedScales]
@@ -3473,6 +3704,23 @@ GenerationRunSummary runGenerationJob(
 			const std::vector<int> & scales = outputScales(manifest, *asset.definition);
 			if(asset.type == ManifestInputType::IMAGE)
 			{
+				bool hasUnhandledScale = false;
+				for(const int scale : scales)
+				{
+					const std::filesystem::path output =
+						contentRoot
+						/ categoryImageRelativeOutput(
+							asset,
+							scale,
+							scales.size()
+						);
+					registerOutput(category.id, output);
+					if(!handledMappedOutputs.contains(normalizedOutputPath(output)))
+						hasUnhandledScale = true;
+				}
+				if(!hasUnhandledScale)
+					continue;
+
 				DecodedImage sourceInfo;
 				std::string error;
 				if(!decodeAssetImage(asset, sourceInfo, error))
@@ -3485,7 +3733,17 @@ GenerationRunSummary runGenerationJob(
 						error,
 					});
 					for(const int scale : scales)
-						reportCompletedUnit(asset.runtimeId, scale);
+					{
+						const std::filesystem::path output =
+							contentRoot
+							/ categoryImageRelativeOutput(
+								asset,
+								scale,
+								scales.size()
+							);
+						if(!handledMappedOutputs.contains(normalizedOutputPath(output)))
+							reportCompletedUnit(asset.runtimeId, scale);
+					}
 					if(!manifest.execution.continueOnError)
 						break;
 					continue;
@@ -3497,40 +3755,17 @@ GenerationRunSummary runGenerationJob(
 				{
 					if(cancellation.isCancelled())
 						break;
-					const ManifestMapping * mapping = findResourceMapping(
-						manifest,
-						asset,
-						scale
-					);
-					std::filesystem::path relativeOutput;
-					if(mapping != nullptr)
-					{
-						relativeOutput = imageOutputFile(
-							HighResMvp::pathFromUtf8(mapping->target.resourceId),
-							scale
+					const std::filesystem::path relativeOutput =
+						categoryImageRelativeOutput(
+							asset,
+							scale,
+							scales.size()
 						);
-					}
-					else if(!asset.definition->output.empty())
-					{
-						if(scales.size() > 1
-							&& !containsScaleToken(asset.definition->output))
-						{
-							throw std::invalid_argument(
-								"File '" + asset.definition->id
-								+ "' needs a {scale} token in output for multiple scales."
-							);
-						}
-						relativeOutput = checkedRelativeOutput(
-							replaceScaleToken(asset.definition->output, scale)
-						);
-					}
-					else
-					{
-						relativeOutput = imageOutputFile(asset.resourcePath, scale);
-					}
 
 					const std::filesystem::path output = contentRoot / relativeOutput;
 					registerOutput(category.id, output);
+					if(handledMappedOutputs.contains(normalizedOutputPath(output)))
+						continue;
 					if(!overrides.force
 						&& !manifest.output.overwrite
 						&& manifest.output.resume
@@ -3706,26 +3941,8 @@ GenerationRunSummary runGenerationJob(
 				{
 					if(cancellation.isCancelled())
 						break;
-					const ManifestMapping * resourceMapping = findResourceMapping(
-						manifest,
-						asset,
-						scale
-					);
-					std::filesystem::path base;
-					if(resourceMapping != nullptr)
-						base = animationResourceBase(
-							HighResMvp::pathFromUtf8(
-								resourceMapping->target.resourceId
-							)
-						);
-					else if(!asset.definition->output.empty())
-						base = animationResourceBase(
-							HighResMvp::pathFromUtf8(
-								replaceScaleToken(asset.definition->output, scale)
-							)
-						);
-					else
-						base = animationResourceBase(asset.resourcePath);
+					const std::filesystem::path base =
+						categoryAnimationBase(asset, scale);
 
 					const std::filesystem::path scaleRoot =
 						contentRoot / animationScaleRoot(scale);
@@ -3750,11 +3967,51 @@ GenerationRunSummary runGenerationJob(
 							std::filesystem::path output;
 							std::string progressId;
 							bool generate = false;
+							bool handledByMapping = false;
 						};
 						std::vector<PlannedAnimationFrame> planned;
 						planned.reserve(frames.size());
 						for(size_t frameIndex = 0; frameIndex < frames.size(); ++frameIndex)
 						{
+							const std::filesystem::path frameOutput =
+								categoryAnimationFrameOutput(
+									asset,
+									contentRoot,
+									frameRoot,
+									groupIndex,
+									frameIndex,
+									scale
+								);
+							registerOutput(category.id, frameOutput);
+							const std::string frameOutputKey =
+								normalizedOutputPath(frameOutput);
+							if(handledMappedOutputs.contains(frameOutputKey))
+							{
+								if(changedMappedOutputs.contains(frameOutputKey))
+								{
+									animationChanged->store(
+										true,
+										std::memory_order_release
+									);
+								}
+								if(failedMappedOutputs.contains(frameOutputKey))
+								{
+									animationFailed->store(
+										true,
+										std::memory_order_release
+									);
+								}
+								planned.push_back(PlannedAnimationFrame{
+									frameIndex,
+									nullptr,
+									frameOutput,
+									{},
+									false,
+									true,
+								});
+								continue;
+							}
+
 							const DefFrame & frame = frames[frameIndex];
 							auto frameImage = std::make_shared<DecodedImage>();
 							frameImage->width = frame.width;
@@ -3780,25 +4037,6 @@ GenerationRunSummary runGenerationJob(
 								);
 							}
 
-							std::filesystem::path frameOutput =
-								frameRoot / animationFrameName(groupIndex, frameIndex);
-							const ManifestMapping * frameMapping = findFrameMapping(
-								manifest,
-								asset,
-								groupIndex,
-								frameIndex,
-								scale
-							);
-							if(frameMapping != nullptr)
-							{
-								frameOutput = contentRoot / imageOutputFile(
-									HighResMvp::pathFromUtf8(
-										frameMapping->target.resourceId
-									),
-									scale
-								);
-							}
-							registerOutput(category.id, frameOutput);
 							const std::string frameProgressId =
 								asset.runtimeId
 								+ " group " + std::to_string(groupIndex)
@@ -3822,16 +4060,22 @@ GenerationRunSummary runGenerationJob(
 								frameOutput,
 								frameProgressId,
 								generate,
+								false,
 							});
 						}
 
 						for(const PlannedAnimationFrame & plannedFrame : planned)
 						{
 							const size_t frameIndex = plannedFrame.frameIndex;
-							const std::shared_ptr<DecodedImage> & frameImage =
-								plannedFrame.image;
 							const std::filesystem::path & frameOutput =
 								plannedFrame.output;
+							if(plannedFrame.handledByMapping)
+							{
+								frameFiles[groupIndex].push_back(frameOutput);
+								continue;
+							}
+							const std::shared_ptr<DecodedImage> & frameImage =
+								plannedFrame.image;
 							const std::string & frameProgressId =
 								plannedFrame.progressId;
 							if(plannedFrame.generate)
