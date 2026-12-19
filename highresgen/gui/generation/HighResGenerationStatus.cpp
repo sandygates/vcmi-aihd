@@ -91,6 +91,51 @@ void HighResModDialog::primeGenerationStatusCache()
 	);
 }
 
+void HighResModDialog::applyDetectedGeneratedScales()
+{
+	quint8 detectedMask = 0;
+	quint8 fallbackMask = 0;
+	for(auto it = resourceModel->generatedScaleMasks.cbegin();
+		it != resourceModel->generatedScaleMasks.cend();
+		++it)
+	{
+		fallbackMask |= it.value();
+		if(!resourceModel->generationExcludedResourceKeys.contains(it.key()))
+			detectedMask |= it.value();
+	}
+	if(detectedMask == 0)
+		detectedMask = fallbackMask;
+
+	const bool hasX2 = (detectedMask & (1u << 2)) != 0;
+	const bool hasX3 = (detectedMask & (1u << 3)) != 0;
+	const bool hasX4 = (detectedMask & (1u << 4)) != 0;
+	if(!hasX2 && !hasX3 && !hasX4)
+		return;
+
+	{
+		const QSignalBlocker blocker2(scale2CheckBox);
+		const QSignalBlocker blocker3(scale3CheckBox);
+		const QSignalBlocker blocker4(scale4CheckBox);
+		scale2CheckBox->setChecked(hasX2);
+		scale3CheckBox->setChecked(hasX3);
+		scale4CheckBox->setChecked(hasX4);
+	}
+
+	QStringList detectedLabels;
+	if(hasX2)
+		detectedLabels.push_back(QStringLiteral("X2"));
+	if(hasX3)
+		detectedLabels.push_back(QStringLiteral("X3"));
+	if(hasX4)
+		detectedLabels.push_back(QStringLiteral("X4"));
+	logGlobal->info(
+		"Detected generated output scales for %s/%s: %s",
+		isDataSourceSelected() ? "data" : selectedSourceModId().toStdString(),
+		selectedConfigName().toStdString(),
+		detectedLabels.join(QLatin1Char(',')).toStdString()
+	);
+}
+
 quint8 HighResModDialog::generatedScaleMaskForResource(const ResourcePath & resource)
 {
 	const QString key = resourceCacheKey(resource);

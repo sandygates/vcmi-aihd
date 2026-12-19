@@ -846,6 +846,7 @@ void HighResModDialog::reloadResourceCatalog()
 	}
 	rebuildResourceTreeWidget();
 	primeGenerationStatusCache();
+	applyDetectedGeneratedScales();
 	logStartupInfo(
 		QStringLiteral("resource tree source=%1 groups=%2")
 			.arg(treeSource)

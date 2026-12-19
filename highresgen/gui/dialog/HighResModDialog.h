@@ -366,6 +366,7 @@ private:
 	void setBusy(bool busy);
 	void setSelectionLocked(bool locked);
 	void primeGenerationStatusCache();
+	void applyDetectedGeneratedScales();
 	quint8 generatedScaleMaskForResource(const ResourcePath & resource);
 	bool isResourceUnavailableForGeneration(const ResourcePath & resource);
 	QStringList generatedPreviewPaths(
