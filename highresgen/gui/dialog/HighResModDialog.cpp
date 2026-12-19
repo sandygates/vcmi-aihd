@@ -606,6 +606,8 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 		](
 			double cpuPercent,
 			double memoryPercent,
+			int memoryUsedMb,
+			int memoryTotalMb,
 			double gpuPercent,
 			double vramBandwidthPercent,
 			double vramUsedPercent,
@@ -618,6 +620,8 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 				nowMs,
 				cpuPercent,
 				memoryPercent,
+				memoryUsedMb,
+				memoryTotalMb,
 				gpuPercent,
 				vramBandwidthPercent,
 				vramUsedPercent,

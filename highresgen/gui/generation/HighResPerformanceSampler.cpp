@@ -142,6 +142,8 @@ void HighResPerformanceSampler::emitSample(const HighResMvp::GpuStatus & gpu)
 	emit sampleReady(
 		static_cast<double>(pendingSystemMetrics.cpuUtilizationPercent),
 		static_cast<double>(pendingSystemMetrics.memoryUtilizationPercent),
+		pendingSystemMetrics.memoryUsedMb,
+		pendingSystemMetrics.memoryTotalMb,
 		static_cast<double>(gpu.utilizationPercent),
 		static_cast<double>(gpu.memoryUtilizationPercent),
 		vramUsedPercent,

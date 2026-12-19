@@ -53,6 +53,8 @@ struct PerformanceChartSample
 	qint64 timestampMs = 0;
 	double cpuPercent = -1.0;
 	double memoryPercent = -1.0;
+	double memoryUsedMb = -1.0;
+	double memoryTotalMb = -1.0;
 	double gpuPercent = -1.0;
 	double vramBandwidthPercent = -1.0;
 	double vramUsedPercent = -1.0;
@@ -73,6 +75,8 @@ public:
 		qint64 timestampMs,
 		double cpuPercent,
 		double memoryPercent,
+		int memoryUsedMb,
+		int memoryTotalMb,
 		double gpuPercent,
 		double vramBandwidthPercent,
 		double vramUsedPercent = -1.0,
@@ -94,8 +98,9 @@ private:
 	{
 		qint64 bucketMs = 1;
 		qint64 currentBucketStart = -1;
-		std::array<double, 7> sums{};
-		std::array<int, 7> counts{};
+		std::array<double, 8> sums{};
+		std::array<int, 8> counts{};
+		double lastMemoryTotalMb = -1.0;
 		double lastVramTotalMb = -1.0;
 		QVector<PerformanceChartSample> buckets;
 	};

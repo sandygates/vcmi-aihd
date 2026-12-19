@@ -31,6 +31,8 @@ signals:
 	void sampleReady(
 		double cpuPercent,
 		double memoryPercent,
+		int memoryUsedMb,
+		int memoryTotalMb,
 		double gpuPercent,
 		double vramBandwidthPercent,
 		double vramUsedPercent,
