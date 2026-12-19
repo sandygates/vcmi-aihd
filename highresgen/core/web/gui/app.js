@@ -18,6 +18,7 @@
     resources: new Map(),
     nodes: new Map(),
     parents: new Map(),
+    resourceNodeIds: new Map(),
     expanded: new Set(),
     selectedNodeId: "",
     selectedIds: new Set(),
@@ -2406,11 +2407,17 @@
   function indexTree(groups) {
     state.nodes.clear();
     state.parents.clear();
+    state.resourceNodeIds.clear();
     const append = (nodes, depth, parentId, inheritedVirtualGroup = false) => {
       for (const node of nodes || []) {
         node.virtualGroup = inheritedVirtualGroup || Boolean(node.virtualGroup);
         state.nodes.set(node.id, { ...node, depth });
         state.parents.set(node.id, parentId);
+        for (const fileId of node.fileIds || []) {
+          if (!state.resourceNodeIds.has(fileId)) {
+            state.resourceNodeIds.set(fileId, node.id);
+          }
+        }
         append(node.children, depth + 1, node.id, node.virtualGroup);
       }
     };
@@ -2418,10 +2425,85 @@
   }
 
   function expandParents(nodeId) {
+    let changed = false;
     let parentId = state.parents.get(nodeId);
     while (parentId) {
-      state.expanded.add(parentId);
+      if (!state.expanded.has(parentId)) {
+        state.expanded.add(parentId);
+        changed = true;
+      }
       parentId = state.parents.get(parentId);
+    }
+    return changed;
+  }
+
+  function treeContainsNode(node, nodeId) {
+    if (!node || !nodeId) {
+      return false;
+    }
+    if (node.id === nodeId) {
+      return true;
+    }
+    for (const child of node.children || []) {
+      if (treeContainsNode(child, nodeId)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function scrollTreeNodeIntoView(nodeId) {
+    if (!nodeId) {
+      return;
+    }
+    const row = elements.tree.querySelector(
+      `[data-node-id="${CSS.escape(nodeId)}"]`
+    );
+    if (!row) {
+      return;
+    }
+    const containerRect = elements.tree.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    if (containerRect.height <= 0) {
+      row.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    if (rowRect.top < containerRect.top) {
+      elements.tree.scrollTop -= containerRect.top - rowRect.top;
+    } else if (rowRect.bottom > containerRect.bottom) {
+      elements.tree.scrollTop += rowRect.bottom - containerRect.bottom;
+    }
+  }
+
+  function syncTreeToResource(resourceId, { scroll = true } = {}) {
+    if (!resourceId || !state.tree) {
+      return;
+    }
+    const currentNode = state.nodes.get(state.selectedNodeId);
+    const nodeId = (currentNode?.fileIds || []).includes(resourceId)
+      ? currentNode.id
+      : state.resourceNodeIds.get(resourceId);
+    if (!nodeId || !state.nodes.has(nodeId)) {
+      return;
+    }
+    let needsRender = false;
+    if (treeSearchActive() && !treeContainsNode(filteredTree(), nodeId)) {
+      state.treeSearch = "";
+      elements.treeSearch.value = "";
+      needsRender = true;
+    }
+    if (expandParents(nodeId)) {
+      needsRender = true;
+    }
+    if (state.selectedNodeId !== nodeId) {
+      state.selectedNodeId = nodeId;
+      needsRender = true;
+    }
+    if (needsRender) {
+      renderTree();
+    }
+    if (scroll) {
+      scrollTreeNodeIntoView(nodeId);
     }
   }
 
@@ -3553,12 +3635,16 @@
           state.selectedRowIds = new Set([resource.id]);
           state.selectionAnchorId = resource.id;
           state.currentId = resource.id;
+          syncTreeToResource(resource.id, { scroll: false });
           renderFiles();
           updateSelectionSummary();
           showRowSelectionPreview();
         } else if (state.currentId !== resource.id) {
           state.currentId = resource.id;
+          syncTreeToResource(resource.id, { scroll: false });
           renderFiles();
+        } else {
+          syncTreeToResource(resource.id, { scroll: false });
         }
         openResourceMenu(event, resource.id);
       });
@@ -3627,6 +3713,7 @@
       state.currentId = id;
     }
 
+    syncTreeToResource(id);
     renderFiles();
     updateSelectionSummary();
     scrollResourceRowIntoView(id);
@@ -5498,9 +5585,19 @@
   elements.search.addEventListener("input", () => {
     const previousId = state.currentId;
     state.search = elements.search.value;
-    resetRowSelectionForResources(filteredResources(), true);
+    const resources = filteredResources();
+    if (previousId && resources.some((resource) => resource.id === previousId)) {
+      state.selectedRowIds = new Set([previousId]);
+      state.selectionAnchorId = previousId;
+      state.currentId = previousId;
+    } else {
+      resetRowSelectionForResources(resources, true);
+    }
     renderFiles();
     updateSelectionSummary();
+    if (state.currentId) {
+      scrollResourceRowIntoView(state.currentId);
+    }
     if (previousId !== state.currentId || !state.preview.id) {
       showRowSelectionPreview();
     }
@@ -6087,6 +6184,7 @@
       selectResourceRow(targetId, { range: true });
     } else if (ctrl) {
       state.currentId = targetId;
+      syncTreeToResource(targetId);
       renderFiles();
       scrollResourceRowIntoView(targetId);
       showRowSelectionPreview();
