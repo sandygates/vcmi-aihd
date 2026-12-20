@@ -30,6 +30,7 @@ const SAVE_DELAY = 650;
 const PANE_STORAGE_KEY = "defPairing.paneWidths";
 const VIEW_STATE_STORAGE_PREFIX = "defPairing.viewState.v1:";
 const COPIED_CONFIG_STORAGE_KEY = "defPairing.copiedPairConfig.v1";
+const MAIN_WINDOW_NAME = "vcmi-highres-main";
 const VALID_LEFT_FILTERS = new Set(["all", "unpaired", "mapped"]);
 const DEFAULT_LEFT_PANE = 360;
 const DEFAULT_MIDDLE_PANE = 340;
@@ -90,6 +91,8 @@ let toastTimer = null;
 let paneResize = null;
 let viewStateHydrated = false;
 let storedSelectionFallback = null;
+let mainWindowRef = null;
+let mainJumpSequence = 0;
 
 function viewStateStorageKey(mappingName = activeMappingName.value) {
   const scope = mappingName || mappingNameFromLocation() || "default";
@@ -1354,6 +1357,162 @@ function openAnimationMapping(animation) {
   window.open(url.toString(), "_blank", "noopener");
 }
 
+function getLiveMainWindow() {
+  if (mainWindowRef && !mainWindowRef.closed) {
+    return mainWindowRef;
+  }
+  mainWindowRef = null;
+  if (window.opener && !window.opener.closed) {
+    try {
+      if (
+        window.opener.location.origin === location.origin
+        && (
+          window.opener.name === MAIN_WINDOW_NAME
+          || /^\/main(?:\/[^/]+)?\/?$/.test(window.opener.location.pathname)
+        )
+      ) {
+        return window.opener;
+      }
+    } catch {
+      // Ignore cross-origin opener checks.
+    }
+  }
+  return null;
+}
+
+function openInMain(detail) {
+  const leftId = Number(detail?.leftId);
+  const item = leftItems.value.find((candidate) => candidate.id === leftId);
+  if (!item) {
+    return;
+  }
+  const mod = currentModId();
+  const config = currentConfigName();
+  const frameNumber = Number(detail?.frame);
+  const frame =
+    detail?.kind === "frame"
+    && Number.isInteger(frameNumber)
+    && frameNumber >= 0
+      ? frameNumber
+      : null;
+  const nonce = `${Date.now()}-${++mainJumpSequence}`;
+  const target = {
+    resourcePath: item.resourcePath || "",
+    localPath: item.localPath || "",
+    sourcePath: item.sourcePath || "",
+    name: item.name || "",
+    ext: item.extension || "",
+    frame,
+    nonce,
+  };
+
+  const url = new URL(`/main/${encodeURIComponent(mod)}/`, location.origin);
+  url.searchParams.set("config", config);
+
+  const jumpParams = new URLSearchParams();
+  jumpParams.set("jump", "1");
+  if (target.resourcePath) {
+    jumpParams.set("resourcePath", target.resourcePath);
+  }
+  if (target.localPath) {
+    jumpParams.set("localPath", target.localPath);
+  }
+  if (target.sourcePath) {
+    jumpParams.set("sourcePath", target.sourcePath);
+  }
+  if (target.name) {
+    jumpParams.set("name", target.name);
+  }
+  if (target.ext) {
+    jumpParams.set("ext", target.ext);
+  }
+  if (target.frame !== null) {
+    jumpParams.set("frame", String(target.frame));
+  }
+  jumpParams.set("t", nonce);
+  url.hash = jumpParams.toString();
+
+  const existing = getLiveMainWindow();
+  if (existing) {
+    let sameContext = false;
+    try {
+      const existingUrl = new URL(existing.location.href);
+      const pathMatch = existingUrl.pathname.match(/^\/main(?:\/([^/]+))?\/?$/);
+      if (existingUrl.origin === location.origin && pathMatch) {
+        const existingMod = pathMatch[1]
+          ? decodeURIComponent(pathMatch[1])
+          : "data";
+        const existingConfig =
+          existingUrl.searchParams.get("config") || "Real-ESRGAN";
+        if (existingMod === mod && existingConfig === config) {
+          sameContext = true;
+          url.pathname = existingUrl.pathname;
+          url.search = existingUrl.search;
+        }
+      }
+      if (existing.name !== MAIN_WINDOW_NAME) {
+        existing.name = MAIN_WINDOW_NAME;
+      }
+    } catch {
+      sameContext = false;
+    }
+
+    if (sameContext) {
+      try {
+        existing.postMessage(
+          { type: "vcmi-highres-main-jump", target },
+          location.origin
+        );
+      } catch {
+        // Fall back to hash navigation below.
+      }
+      // Calling window.open("", MAIN_WINDOW_NAME) inside a user gesture
+      // switches browser tab focus to the existing named tab without reloading.
+      const focused = window.open("", MAIN_WINDOW_NAME);
+      if (focused) {
+        mainWindowRef = focused;
+      }
+      try {
+        existing.location.hash = url.hash;
+        existing.focus();
+      } catch {
+        // Ignore focus or hash restrictions.
+      }
+      return;
+    }
+
+    const navigated = window.open(url.toString(), MAIN_WINDOW_NAME);
+    if (navigated) {
+      mainWindowRef = navigated;
+      try {
+        navigated.focus();
+      } catch {
+        // Ignore focus restrictions.
+      }
+      return;
+    }
+    try {
+      existing.location.href = url.toString();
+      existing.focus();
+    } catch {
+      // Ignore transient navigation errors.
+    }
+    return;
+  }
+
+  const targetWindow = window.open(url.toString(), MAIN_WINDOW_NAME);
+  if (!targetWindow) {
+    showToast("浏览器拦截了 Main 页面跳转，请允许弹出窗口", true);
+    return;
+  }
+  mainWindowRef = targetWindow;
+  try {
+    targetWindow.focus();
+  } catch {
+    // Ignore focus restrictions.
+  }
+}
+
 async function openConfigEditor() {
   configEditorError.value = "";
   try {
@@ -1385,6 +1544,9 @@ async function saveConfigEditor() {
 }
 
 onMounted(() => {
+  if (window.name === MAIN_WINDOW_NAME) {
+    window.name = "";
+  }
   if (activeMappingName.value) {
     loadViewPreferences(activeMappingName.value);
   }
@@ -1467,6 +1629,7 @@ function onKeyDown(event) {
       @add="addMapping"
       @edit-config="openConfigEditor"
       @open-animation="openAnimationMapping"
+      @open-main="openInMain"
       @clear="clearPair($event.leftId, $event.leftFrame)"
       @select-frame="selectFrame"
     />

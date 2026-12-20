@@ -77,6 +77,7 @@ const emit = defineEmits([
   "add",
   "edit-config",
   "open-animation",
+  "open-main",
   "clear",
   "select-frame",
 ]);
@@ -151,6 +152,7 @@ watch(
     @add="emit('add')"
     @edit-config="emit('edit-config')"
     @open-animation="emit('open-animation', $event.detail)"
+    @row-dblclick="emit('open-main', $event.detail)"
     @clear="emit('clear', $event.detail)"
   />
 </template>

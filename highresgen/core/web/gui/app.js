@@ -1,12 +1,64 @@
 (() => {
   "use strict";
 
+  const MAIN_WINDOW_NAME = "vcmi-highres-main";
+  window.name = MAIN_WINDOW_NAME;
+
   const mainPathMatch = location.pathname.match(/^\/main\/([^/]+)\/?$/);
   const initialMod = mainPathMatch
     ? decodeURIComponent(mainPathMatch[1])
     : "data";
   const initialConfig =
     new URLSearchParams(location.search).get("config") || "Real-ESRGAN";
+
+  function parseJumpTargetFromHash(rawHash) {
+    const cleaned = String(rawHash || "").replace(/^#/, "");
+    if (!cleaned || cleaned === "mapping") {
+      return null;
+    }
+    const params = new URLSearchParams(cleaned);
+    if (params.get("jump") !== "1") {
+      return null;
+    }
+    const resourcePath = params.get("resourcePath") || "";
+    const localPath = params.get("localPath") || "";
+    const sourcePath = params.get("sourcePath") || "";
+    const name = params.get("name") || "";
+    const ext = params.get("ext") || "";
+    if (!resourcePath && !localPath && !sourcePath && !name) {
+      return null;
+    }
+    const rawFrame = params.get("frame");
+    const parsedFrame =
+      rawFrame !== null && rawFrame !== "" ? Number(rawFrame) : null;
+    return {
+      resourcePath,
+      localPath,
+      sourcePath,
+      name,
+      ext,
+      frame:
+        Number.isInteger(parsedFrame) && parsedFrame >= 0
+          ? parsedFrame
+          : null,
+      nonce: params.get("t") || "",
+    };
+  }
+
+  function clearJumpHashFromLocation() {
+    const url = new URL(location.href);
+    if (!url.hash || url.hash === "#mapping") {
+      return;
+    }
+    url.hash = "";
+    history.replaceState(null, "", url);
+  }
+
+  let pendingJumpTarget = parseJumpTargetFromHash(location.hash);
+  let lastHandledJumpNonce = pendingJumpTarget?.nonce || "";
+  if (pendingJumpTarget) {
+    clearJumpHashFromLocation();
+  }
 
   const state = {
     mod: initialMod,
@@ -1170,7 +1222,9 @@
       location.assign(url.href);
       return;
     }
-    editor.opener = null;
+    if (url.origin !== location.origin) {
+      editor.opener = null;
+    }
   }
 
   async function loadMappings({ loadCurrent = false, force = false } = {}) {
@@ -1611,6 +1665,28 @@
     return cell;
   }
 
+  function jumpToMappingItem(item, frameIndex = null) {
+    if (!item) {
+      return;
+    }
+    const parsedFrame =
+      frameIndex !== null && frameIndex !== undefined && frameIndex !== ""
+        ? Number(frameIndex)
+        : null;
+    handleIncomingJumpTarget({
+      resourcePath: item.resourcePath || "",
+      localPath: item.localPath || "",
+      sourcePath: item.sourcePath || "",
+      name: item.name || "",
+      ext: item.extension || "",
+      frame:
+        Number.isInteger(parsedFrame) && parsedFrame >= 0
+          ? parsedFrame
+          : null,
+      nonce: "",
+    });
+  }
+
   function createMappingFrameRow(pair, { image = false } = {}) {
     const left = mappingItem("left", pair.leftId);
     const unmapped = isMappingPairUnmapped(pair);
@@ -1670,6 +1746,17 @@
     );
     row.addEventListener("click", () => {
       selectMappingPair(pair, { focus: true });
+    });
+    row.addEventListener("dblclick", (event) => {
+      const clickedSource = Boolean(
+        event.target instanceof Element
+        && event.target.closest(".source-path, .source-frame, .source-pic")
+      );
+      if (clickedSource && !unmapped && right) {
+        jumpToMappingItem(right, pair.rightFrameIndex);
+        return;
+      }
+      jumpToMappingItem(left, pair.leftFrameIndex);
     });
     return row;
   }
@@ -1801,6 +1888,27 @@
           sourceCell,
           mappingTableCell(countLabel, "mapping-group-count")
         );
+        const groupLeft = mappingItem("left", group.pairs[0]?.leftId);
+        const uniqueSourceIds = new Set();
+        for (const pair of group.pairs) {
+          if (!isMappingPairUnmapped(pair)) {
+            uniqueSourceIds.add(Number(pair.rightId));
+          }
+        }
+        const singleGroupRight = uniqueSourceIds.size === 1
+          ? mappingItem("right", [...uniqueSourceIds][0])
+          : null;
+        heading.addEventListener("dblclick", (event) => {
+          const clickedSource = Boolean(
+            event.target instanceof Element
+            && event.target.closest(".source-path")
+          );
+          if (clickedSource && singleGroupRight) {
+            jumpToMappingItem(singleGroupRight, null);
+            return;
+          }
+          jumpToMappingItem(groupLeft, null);
+        });
         elements.mappingFrameList.append(heading);
       }
 
@@ -5313,11 +5421,190 @@
     state.currentId = firstId;
   }
 
-  function scrollResourceRowIntoView(id) {
+  function scrollResourceRowIntoView(id, { block = "nearest" } = {}) {
     const row = elements.fileList.querySelector(
       `[data-resource-id="${CSS.escape(id)}"]`
     );
-    row?.scrollIntoView({ block: "nearest" });
+    row?.scrollIntoView({ block });
+  }
+
+  function normalizeJumpPath(value) {
+    return String(value || "")
+      .trim()
+      .replaceAll("\\", "/")
+      .replace(/^\/+|\/+$/g, "")
+      .toLowerCase();
+  }
+
+  function jumpBasename(value) {
+    const normalized = normalizeJumpPath(value);
+    const index = normalized.lastIndexOf("/");
+    return index >= 0 ? normalized.slice(index + 1) : normalized;
+  }
+
+  function stripJumpExtension(value) {
+    const normalized = normalizeJumpPath(value);
+    const slash = normalized.lastIndexOf("/");
+    const dot = normalized.lastIndexOf(".");
+    return dot > slash ? normalized.slice(0, dot) : normalized;
+  }
+
+  function findResourceForJump(target) {
+    if (!target || !state.resources.size) {
+      return null;
+    }
+    const resourcePathParts = String(target.resourcePath || "")
+      .split("*")
+      .filter(Boolean);
+    const targetEntry = normalizeJumpPath(
+      resourcePathParts.length
+        ? resourcePathParts[resourcePathParts.length - 1]
+        : target.name
+    );
+    const targetLocalPath = normalizeJumpPath(target.localPath);
+    const targetSourcePath = normalizeJumpPath(target.sourcePath);
+    const targetName = jumpBasename(target.name || targetEntry);
+    const targetStem = stripJumpExtension(targetName);
+    const targetExt = String(target.ext || "").trim().toLowerCase()
+      || (targetName.includes(".") ? targetName.split(".").pop() : "");
+    const targetIsDef = targetExt === "def"
+      ? true
+      : targetExt
+        ? false
+        : null;
+
+    let bestResource = null;
+    let bestScore = 0;
+
+    for (const resource of state.resources.values()) {
+      const resSourcePath = normalizeJumpPath(resource.sourcePath);
+      const resSourceEntry = normalizeJumpPath(resource.sourceEntry);
+      const resPath = normalizeJumpPath(resource.path);
+      const resFileName = jumpBasename(resource.fileName || resource.path);
+      const resFileStem = stripJumpExtension(resFileName);
+
+      const sourceMatches = Boolean(
+        (targetLocalPath && resSourcePath === targetLocalPath)
+        || (
+          targetSourcePath
+          && resSourcePath
+          && (
+            resSourcePath === targetSourcePath
+            || resSourcePath.endsWith(`/${targetSourcePath}`)
+          )
+        )
+      );
+
+      let score = 0;
+      if (!resSourceEntry && sourceMatches) {
+        score = 100;
+      } else if (sourceMatches && resSourceEntry && targetEntry && resSourceEntry === targetEntry) {
+        score = 100;
+      } else if (sourceMatches && resSourceEntry && targetName && jumpBasename(resSourceEntry) === targetName) {
+        score = 95;
+      } else if (resSourceEntry && targetEntry && resSourceEntry === targetEntry) {
+        score = 80;
+      } else if (resSourceEntry && targetName && jumpBasename(resSourceEntry) === targetName) {
+        score = 70;
+      } else if (
+        targetEntry
+        && (resPath === targetEntry || resPath === stripJumpExtension(targetEntry))
+      ) {
+        score = 65;
+      } else if (targetName && resFileName === targetName) {
+        score = 60;
+      } else if (targetStem && resFileStem === targetStem) {
+        score = 45;
+      }
+
+      if (score <= 0) {
+        continue;
+      }
+      if (targetIsDef !== null) {
+        score += Boolean(resource.isDef) === targetIsDef ? 5 : -10;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestResource = resource;
+      }
+    }
+
+    return bestResource;
+  }
+
+  function jumpToResourceTarget(target) {
+    const resource = findResourceForJump(target);
+    if (!resource) {
+      showNotice(`未找到目标资源：${target?.name || target?.resourcePath || ""}`);
+      return false;
+    }
+
+    if (state.activeTab !== "resources") {
+      activateTab("resources", true, false);
+    }
+    persisted.pendingPreview = null;
+    persisted.pendingResourcesScroll = null;
+
+    if (state.search.trim()) {
+      state.search = "";
+      elements.search.value = "";
+    }
+    if (
+      (state.fileStatusFilter === "generated" && !resource.generated)
+      || (state.fileStatusFilter === "ungenerated" && resource.generated)
+    ) {
+      state.fileStatusFilter = "all";
+      for (const button of elements.fileStatusButtons) {
+        button.classList.toggle(
+          "active",
+          button.dataset.fileStatus === "all"
+        );
+      }
+    }
+
+    syncTreeToResource(resource.id, { scroll: true });
+    state.selectedRowIds = new Set([resource.id]);
+    state.selectionAnchorId = resource.id;
+    state.currentId = resource.id;
+    renderFiles();
+    updateSelectionSummary();
+
+    const scrollIntoPlace = () => {
+      if (state.selectedNodeId) {
+        scrollTreeNodeIntoView(state.selectedNodeId);
+      }
+      scrollResourceRowIntoView(resource.id, { block: "center" });
+    };
+    scrollIntoPlace();
+    requestAnimationFrame(scrollIntoPlace);
+
+    const targetFrame =
+      Number.isInteger(target.frame) && target.frame >= 0
+        ? target.frame
+        : null;
+    if (targetFrame !== null) {
+      pausePlaybackTimer();
+      state.preview.desiredPlaying = false;
+    }
+    if (
+      state.preview.id === resource.id
+      && !state.preview.multiple
+      && !state.preview.loading
+    ) {
+      if (targetFrame !== null) {
+        const clamped = Math.min(
+          Math.max(0, targetFrame),
+          Math.max(0, state.preview.count - 1)
+        );
+        void loadPreviewFrame(clamped);
+      }
+    } else {
+      void loadPreview(resource.id, { frame: targetFrame });
+    }
+
+    scheduleViewStateSave();
+    hideNotice();
+    return true;
   }
 
   function selectResourceRow(id, { toggle = false, range = false } = {}) {
@@ -6972,7 +7259,7 @@
     updatePlaybackControls();
   }
 
-  async function loadPreview(id) {
+  async function loadPreview(id, { frame = null } = {}) {
     if (!id) {
       return;
     }
@@ -6981,17 +7268,24 @@
     ++state.previewNavigation;
     ++state.previewRenderToken;
     ++state.previewPrefetchToken;
-    const restoredPreview =
-      persisted.pendingPreview && persisted.pendingPreview.id === id
+    const explicitFrame =
+      Number.isInteger(frame) && frame >= 0 ? frame : null;
+    const restoredPreview = explicitFrame === null
+      && persisted.pendingPreview
+      && persisted.pendingPreview.id === id
         ? persisted.pendingPreview
         : null;
-    if (restoredPreview) {
+    if (explicitFrame !== null || restoredPreview) {
       persisted.pendingPreview = null;
     }
     const resource = state.resources.get(id);
     state.preview.multiple = false;
     state.preview.id = id;
-    state.preview.frame = restoredPreview ? restoredPreview.frame : 0;
+    state.preview.frame = explicitFrame !== null
+      ? explicitFrame
+      : restoredPreview
+        ? restoredPreview.frame
+        : 0;
     state.preview.count = Math.max(1, Number(resource?.frameCount || 1));
     state.preview.loading = true;
     state.preview.panX = restoredPreview?.panX !== null
@@ -7096,12 +7390,15 @@
           }
         }
       }
-      const initialFrame = restoredPreview
-        ? Math.min(
-          Math.max(0, restoredPreview.frame),
-          Math.max(0, state.preview.count - 1)
-        )
-        : 0;
+      const requestedFrame = explicitFrame !== null
+        ? explicitFrame
+        : restoredPreview
+          ? restoredPreview.frame
+          : 0;
+      const initialFrame = Math.min(
+        Math.max(0, requestedFrame),
+        Math.max(0, state.preview.count - 1)
+      );
       const loaded = await loadPreviewFrame(initialFrame);
       if (request !== state.previewRequest || state.preview.id !== id) {
         return;
@@ -7766,34 +8063,43 @@
       renderTree();
       renderFiles();
       updateSelectionSummary();
-      if (restored) {
-        if (!elements.tabViews.resources.hidden) {
-          requestAnimationFrame(() => {
-            if (restored.treeScrollTop !== null && restored.treeScrollTop > 0) {
-              elements.tree.scrollTop = restored.treeScrollTop;
-            } else if (state.selectedNodeId) {
-              scrollTreeNodeIntoView(state.selectedNodeId);
-            }
-            if (restored.fileListScrollTop !== null && restored.fileListScrollTop > 0) {
-              elements.fileList.scrollTop = restored.fileListScrollTop;
-            } else if (state.currentId) {
-              scrollResourceRowIntoView(state.currentId);
-            }
-          });
+      const initialJumpTarget = pendingJumpTarget;
+      pendingJumpTarget = null;
+      const jumped = initialJumpTarget
+        ? jumpToResourceTarget(initialJumpTarget)
+        : false;
+      if (!jumped) {
+        if (restored) {
+          if (!elements.tabViews.resources.hidden) {
+            requestAnimationFrame(() => {
+              if (restored.treeScrollTop !== null && restored.treeScrollTop > 0) {
+                elements.tree.scrollTop = restored.treeScrollTop;
+              } else if (state.selectedNodeId) {
+                scrollTreeNodeIntoView(state.selectedNodeId);
+              }
+              if (restored.fileListScrollTop !== null && restored.fileListScrollTop > 0) {
+                elements.fileList.scrollTop = restored.fileListScrollTop;
+              } else if (state.currentId) {
+                scrollResourceRowIntoView(state.currentId);
+              }
+            });
+          } else {
+            persisted.pendingResourcesScroll = {
+              tree: restored.treeScrollTop,
+              fileList: restored.fileListScrollTop,
+            };
+          }
+        }
+        if (state.currentId) {
+          showRowSelectionPreview();
         } else {
-          persisted.pendingResourcesScroll = {
-            tree: restored.treeScrollTop,
-            fileList: restored.fileListScrollTop,
-          };
+          clearPreview();
+        }
+        scheduleViewStateSave();
+        if (!initialJumpTarget) {
+          hideNotice();
         }
       }
-      if (state.currentId) {
-        showRowSelectionPreview();
-      } else {
-        clearPreview();
-      }
-      scheduleViewStateSave();
-      hideNotice();
     } catch (error) {
       if (error.status === 409) {
         showNotice(error.message, error.payload?.sourceId || "");
@@ -7803,6 +8109,11 @@
     } finally {
       state.reloading = false;
       updateAutoDetectButtonState();
+      if (pendingJumpTarget && state.resources.size > 0) {
+        const queuedTarget = pendingJumpTarget;
+        pendingJumpTarget = null;
+        jumpToResourceTarget(queuedTarget);
+      }
     }
   }
 
@@ -8591,6 +8902,50 @@
         : elements.search;
       input.focus();
       input.select();
+    }
+  });
+  function handleIncomingJumpTarget(target) {
+    if (!target || typeof target !== "object") {
+      return;
+    }
+    const nonce = typeof target.nonce === "string" ? target.nonce : "";
+    if (nonce && nonce === lastHandledJumpNonce) {
+      return;
+    }
+    if (nonce) {
+      lastHandledJumpNonce = nonce;
+    }
+    pendingJumpTarget = target;
+    if (state.resources.size > 0 && !state.reloading) {
+      pendingJumpTarget = null;
+      jumpToResourceTarget(target);
+    }
+  }
+
+  window.addEventListener("message", (event) => {
+    if (event.origin !== location.origin) {
+      return;
+    }
+    const message = event.data;
+    if (
+      message
+      && typeof message === "object"
+      && message.type === "vcmi-highres-main-jump"
+      && message.target
+    ) {
+      handleIncomingJumpTarget(message.target);
+    }
+  });
+
+  window.addEventListener("hashchange", () => {
+    const jumpTarget = parseJumpTargetFromHash(location.hash);
+    if (jumpTarget) {
+      clearJumpHashFromLocation();
+      handleIncomingJumpTarget(jumpTarget);
+      return;
+    }
+    if (location.hash === "#mapping" && state.activeTab !== "mapping") {
+      activateTab("mapping", false);
     }
   });
   window.addEventListener("blur", closeMenus);

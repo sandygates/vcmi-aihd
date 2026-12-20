@@ -252,6 +252,7 @@ const MAPPING_PANEL_STYLE = `
   .pair-row,
   .frame-row {
     height: ${ROW_HEIGHT}px;
+    user-select: none;
   }
 
   .pair-row td,
@@ -492,6 +493,8 @@ class MappingPanel extends HTMLElement {
     this.hasRenderedModel = false;
     this.focusPairKey = "";
     this.pendingScrollKey = "";
+    this.lastRowClick = null;
+    this.lastRowDoubleClick = { key: "", time: 0 };
     this.shadow = this.attachShadow({ mode: "open" });
     this.shadow.innerHTML = `
       <style>${MAPPING_PANEL_STYLE}</style>
@@ -919,6 +922,31 @@ class MappingPanel extends HTMLElement {
     });
   }
 
+  emitRowDoubleClick(key, detail) {
+    const now = Date.now();
+    if (
+      this.lastRowDoubleClick.key === key
+      && now - this.lastRowDoubleClick.time < 250
+    ) {
+      return;
+    }
+    this.lastRowDoubleClick = { key, time: now };
+    this.emit("row-dblclick", detail);
+  }
+
+  // Row selection re-renders tbody via replaceChildren, which detaches the
+  // first-click <tr> before the browser can synthesize a native dblclick on it.
+  recordRowClick(key, detail) {
+    const now = Date.now();
+    const previous = this.lastRowClick;
+    if (previous && previous.key === key && now - previous.time <= 450) {
+      this.lastRowClick = null;
+      this.emitRowDoubleClick(key, detail);
+      return;
+    }
+    this.lastRowClick = { key, time: now };
+  }
+
   rebuildModel() {
     const pairsByLeftId = new Map();
     for (const pair of this.state.pairs.values()) {
@@ -1084,6 +1112,20 @@ class MappingPanel extends HTMLElement {
     }
     group.addEventListener("click", () => {
       this.emit("select", { id: Number(item.id) });
+      this.recordRowClick(`group:${item.id}`, {
+        kind: "group",
+        leftId: Number(item.id),
+        frame: null,
+      });
+    });
+    group.addEventListener("dblclick", (event) => {
+      event.stopPropagation();
+      this.lastRowClick = null;
+      this.emitRowDoubleClick(`group:${item.id}`, {
+        kind: "group",
+        leftId: Number(item.id),
+        frame: null,
+      });
     });
     return group;
   }
@@ -1154,6 +1196,20 @@ class MappingPanel extends HTMLElement {
     row.addEventListener("click", (event) => {
       event.stopPropagation();
       this.emitFrameSelection(item, frameIndex, pair);
+      this.recordRowClick(key, {
+        kind: "frame",
+        leftId: Number(item.id),
+        frame: Number(frameIndex),
+      });
+    });
+    row.addEventListener("dblclick", (event) => {
+      event.stopPropagation();
+      this.lastRowClick = null;
+      this.emitRowDoubleClick(key, {
+        kind: "frame",
+        leftId: Number(item.id),
+        frame: Number(frameIndex),
+      });
     });
     row.addEventListener(
       "keydown",
@@ -1289,6 +1345,8 @@ class MappingPanel extends HTMLElement {
     }
     this.focusPairKey = "";
     this.pendingScrollKey = "";
+    this.lastRowClick = null;
+    this.lastRowDoubleClick = { key: "", time: 0 };
   }
 }
 
