@@ -36,6 +36,8 @@
     mappingPreviewMode: "original",
     mappingPreviewZoom: 100,
     mappingPreviewZoomManual: false,
+    mappingPreviewPanX: 0.5,
+    mappingPreviewPanY: 0.5,
     mappingPreviewPairKey: "",
     mappingPreviewFit: null,
     mappingPreviewBounds: { width: 0, height: 0 },
@@ -149,6 +151,8 @@
       playbackToken: 0,
       timer: null,
       zoom: 100,
+      panX: 0.5,
+      panY: 0.5,
       splitPercent: 50,
       width: 0,
       height: 0,
@@ -1991,6 +1995,324 @@
     return chosen;
   }
 
+  let cachedScrollbarSize = 0;
+
+  function nativeScrollbarSize() {
+    if (cachedScrollbarSize > 0) {
+      return cachedScrollbarSize;
+    }
+    const probe = document.createElement("div");
+    probe.style.cssText =
+      "position:fixed;top:-9999px;left:-9999px;width:100px;height:100px;overflow:scroll;visibility:hidden";
+    document.body.append(probe);
+    const measured = probe.offsetWidth - probe.clientWidth;
+    probe.remove();
+    cachedScrollbarSize = measured > 0 ? measured : 14;
+    return cachedScrollbarSize;
+  }
+
+  function clamp01(value) {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) {
+      return 0.5;
+    }
+    return Math.min(1, Math.max(0, numeric));
+  }
+
+  function computeDualPaneLayout(availW, availH, panelW, panelH, dividerW = 2) {
+    const sb = nativeScrollbarSize();
+    const slot = sb + 2;
+    const safeAvailW = Math.max(40, Math.floor(availW));
+    const safeAvailH = Math.max(40, Math.floor(availH));
+    let needX = panelW * 2 + dividerW > safeAvailW;
+    let needY = panelH > safeAvailH;
+    for (let pass = 0; pass < 2; pass += 1) {
+      const contentW = Math.max(20, safeAvailW - (needY ? slot : 0));
+      const contentH = Math.max(20, safeAvailH - (needX ? slot : 0));
+      const maxPaneW = Math.max(1, Math.floor((contentW - dividerW) / 2));
+      const maxPaneH = Math.max(1, contentH);
+      needX = panelW > maxPaneW;
+      needY = panelH > maxPaneH;
+    }
+    const contentW = Math.max(20, safeAvailW - (needY ? slot : 0));
+    const contentH = Math.max(20, safeAvailH - (needX ? slot : 0));
+    const maxPaneW = Math.max(1, Math.floor((contentW - dividerW) / 2));
+    const maxPaneH = Math.max(1, contentH);
+    const paneW = Math.min(panelW, maxPaneW);
+    const paneH = Math.min(panelH, maxPaneH);
+    return {
+      paneW,
+      paneH,
+      maxOffsetX: Math.max(0, panelW - paneW),
+      maxOffsetY: Math.max(0, panelH - paneH),
+      needX: panelW > paneW,
+      needY: panelH > paneH,
+      scrollbarSize: sb,
+    };
+  }
+
+  function createDualPaneScrollbars() {
+    const scrollY = document.createElement("div");
+    scrollY.className = "side-by-side-scrollbar-y";
+    scrollY.hidden = true;
+    const spacerY = document.createElement("div");
+    spacerY.className = "side-by-side-scrollbar-y-spacer";
+    scrollY.append(spacerY);
+
+    const scrollX = document.createElement("div");
+    scrollX.className = "side-by-side-scrollbar-x";
+    scrollX.hidden = true;
+    const spacerX = document.createElement("div");
+    spacerX.className = "side-by-side-scrollbar-x-spacer";
+    scrollX.append(spacerX);
+
+    return { scrollX, spacerX, scrollY, spacerY };
+  }
+
+  function attachDualPaneSync({
+    stage,
+    leftPane,
+    rightPane,
+    leftSurface,
+    rightSurface,
+    divider,
+    scrollX,
+    spacerX,
+    scrollY,
+    spacerY,
+    getPan,
+    setPan,
+    onCtrlWheel,
+  }) {
+    const syncState = {
+      paneW: 1,
+      paneH: 1,
+      panelW: 1,
+      panelH: 1,
+      maxOffsetX: 0,
+      maxOffsetY: 0,
+      offsetX: 0,
+      offsetY: 0,
+      lastBarScrollX: -1,
+      lastBarScrollY: -1,
+    };
+
+    const applyTransform = () => {
+      const transform = `translate(${-syncState.offsetX}px, ${-syncState.offsetY}px)`;
+      leftSurface.style.transform = transform;
+      rightSurface.style.transform = transform;
+    };
+
+    const syncBarsFromOffset = () => {
+      if (!scrollX.hidden) {
+        const maxBarX = Math.max(0, scrollX.scrollWidth - scrollX.clientWidth);
+        const targetX = syncState.maxOffsetX > 0
+          ? Math.round((syncState.offsetX / syncState.maxOffsetX) * maxBarX)
+          : 0;
+        if (scrollX.scrollLeft !== targetX) {
+          syncState.lastBarScrollX = targetX;
+          scrollX.scrollLeft = targetX;
+        }
+      }
+      if (!scrollY.hidden) {
+        const maxBarY = Math.max(0, scrollY.scrollHeight - scrollY.clientHeight);
+        const targetY = syncState.maxOffsetY > 0
+          ? Math.round((syncState.offsetY / syncState.maxOffsetY) * maxBarY)
+          : 0;
+        if (scrollY.scrollTop !== targetY) {
+          syncState.lastBarScrollY = targetY;
+          scrollY.scrollTop = targetY;
+        }
+      }
+    };
+
+    const setOffset = (nextX, nextY, syncBars = true) => {
+      syncState.offsetX = Math.min(
+        syncState.maxOffsetX,
+        Math.max(0, Math.round(nextX))
+      );
+      syncState.offsetY = Math.min(
+        syncState.maxOffsetY,
+        Math.max(0, Math.round(nextY))
+      );
+      const prevPan = getPan();
+      setPan(
+        syncState.maxOffsetX > 0 ? syncState.offsetX / syncState.maxOffsetX : prevPan.x,
+        syncState.maxOffsetY > 0 ? syncState.offsetY / syncState.maxOffsetY : prevPan.y
+      );
+      applyTransform();
+      if (syncBars) {
+        syncBarsFromOffset();
+      }
+    };
+
+    const layout = (availW, availH, panelW, panelH) => {
+      const dividerW = divider ? 2 : 0;
+      const metrics = computeDualPaneLayout(
+        availW,
+        availH,
+        panelW,
+        panelH,
+        dividerW
+      );
+      syncState.paneW = metrics.paneW;
+      syncState.paneH = metrics.paneH;
+      syncState.panelW = panelW;
+      syncState.panelH = panelH;
+      syncState.maxOffsetX = metrics.maxOffsetX;
+      syncState.maxOffsetY = metrics.maxOffsetY;
+
+      leftPane.style.width = `${metrics.paneW}px`;
+      leftPane.style.height = `${metrics.paneH}px`;
+      rightPane.style.width = `${metrics.paneW}px`;
+      rightPane.style.height = `${metrics.paneH}px`;
+      leftSurface.style.width = `${panelW}px`;
+      leftSurface.style.height = `${panelH}px`;
+      rightSurface.style.width = `${panelW}px`;
+      rightSurface.style.height = `${panelH}px`;
+      if (divider) {
+        divider.style.height = `${metrics.paneH}px`;
+      }
+
+      const pannable = metrics.needX || metrics.needY;
+      stage.classList.toggle("is-pannable", pannable);
+
+      const barW = metrics.paneW * 2 + dividerW;
+      if (metrics.needX) {
+        scrollX.hidden = false;
+        scrollX.style.width = `${barW}px`;
+        scrollX.style.height = `${metrics.scrollbarSize}px`;
+        spacerX.style.width = `${Math.max(
+          barW + 1,
+          Math.round(barW * (panelW / Math.max(1, metrics.paneW)))
+        )}px`;
+      } else {
+        scrollX.hidden = true;
+      }
+
+      if (metrics.needY) {
+        scrollY.hidden = false;
+        scrollY.style.width = `${metrics.scrollbarSize}px`;
+        scrollY.style.height = `${metrics.paneH}px`;
+        spacerY.style.height = `${Math.max(metrics.paneH + 1, panelH)}px`;
+      } else {
+        scrollY.hidden = true;
+      }
+
+      const pan = getPan();
+      syncState.offsetX = Math.round(metrics.maxOffsetX * clamp01(pan.x));
+      syncState.offsetY = Math.round(metrics.maxOffsetY * clamp01(pan.y));
+      applyTransform();
+      syncBarsFromOffset();
+      return metrics;
+    };
+
+    scrollX.addEventListener("scroll", () => {
+      if (
+        syncState.lastBarScrollX >= 0
+        && scrollX.scrollLeft === syncState.lastBarScrollX
+      ) {
+        syncState.lastBarScrollX = -1;
+        return;
+      }
+      syncState.lastBarScrollX = -1;
+      const maxBarX = Math.max(0, scrollX.scrollWidth - scrollX.clientWidth);
+      if (maxBarX <= 0 || syncState.maxOffsetX <= 0) {
+        return;
+      }
+      const ratio = clamp01(scrollX.scrollLeft / maxBarX);
+      syncState.offsetX = Math.round(ratio * syncState.maxOffsetX);
+      setPan(ratio, getPan().y);
+      applyTransform();
+    });
+
+    scrollY.addEventListener("scroll", () => {
+      if (
+        syncState.lastBarScrollY >= 0
+        && scrollY.scrollTop === syncState.lastBarScrollY
+      ) {
+        syncState.lastBarScrollY = -1;
+        return;
+      }
+      syncState.lastBarScrollY = -1;
+      const maxBarY = Math.max(0, scrollY.scrollHeight - scrollY.clientHeight);
+      if (maxBarY <= 0 || syncState.maxOffsetY <= 0) {
+        return;
+      }
+      const ratio = clamp01(scrollY.scrollTop / maxBarY);
+      syncState.offsetY = Math.round(ratio * syncState.maxOffsetY);
+      setPan(getPan().x, ratio);
+      applyTransform();
+    });
+
+    let drag = null;
+    stage.addEventListener("pointerdown", (event) => {
+      if (
+        event.button !== 0
+        || (syncState.maxOffsetX <= 0 && syncState.maxOffsetY <= 0)
+      ) {
+        return;
+      }
+      event.stopPropagation();
+      drag = {
+        x: event.clientX,
+        y: event.clientY,
+        offsetX: syncState.offsetX,
+        offsetY: syncState.offsetY,
+      };
+      stage.classList.add("dragging");
+      stage.setPointerCapture(event.pointerId);
+    });
+    stage.addEventListener("pointermove", (event) => {
+      if (!drag) {
+        return;
+      }
+      event.stopPropagation();
+      setOffset(
+        drag.offsetX - (event.clientX - drag.x),
+        drag.offsetY - (event.clientY - drag.y)
+      );
+    });
+    const finishDrag = (event) => {
+      if (!drag) {
+        return;
+      }
+      drag = null;
+      stage.classList.remove("dragging");
+      if (stage.hasPointerCapture(event.pointerId)) {
+        stage.releasePointerCapture(event.pointerId);
+      }
+    };
+    stage.addEventListener("pointerup", finishDrag);
+    stage.addEventListener("pointercancel", finishDrag);
+
+    stage.addEventListener("wheel", (event) => {
+      if (event.ctrlKey) {
+        if (typeof onCtrlWheel === "function") {
+          onCtrlWheel(event);
+        }
+        return;
+      }
+      if (syncState.maxOffsetX <= 0 && syncState.maxOffsetY <= 0) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      let dx = event.deltaX;
+      let dy = event.deltaY;
+      if (syncState.maxOffsetY <= 0 && syncState.maxOffsetX > 0 && dx === 0) {
+        dx = dy;
+        dy = 0;
+      } else if (event.shiftKey && dx === 0) {
+        dx = dy;
+        dy = 0;
+      }
+      setOffset(syncState.offsetX + dx, syncState.offsetY + dy);
+    }, { passive: false });
+
+    return { layout, setOffset, state: syncState };
+  }
+
   function mappingPreviewFigure(
     source,
     caption,
@@ -2001,11 +2323,14 @@
     figure.className = `mapping-preview-item ${className}`.trim();
     const canvas = document.createElement("div");
     canvas.className = "mapping-preview-canvas";
+    const surface = document.createElement("div");
+    surface.className = "mapping-preview-surface";
     const image = document.createElement("img");
     image.src = source;
     image.alt = caption;
     image.dataset.fit = fit;
-    canvas.append(image);
+    surface.append(image);
+    canvas.append(surface);
     figure.append(canvas);
     const captionItem = document.createElement("div");
     captionItem.className = `mapping-comparison-caption-item ${className}-caption`.trim();
@@ -2088,25 +2413,10 @@
       : `${resolutionWidth} × ${resolutionHeight} pixels`;
   }
 
-  function applyMappingPreviewSize(
-    comparison,
-    leftFigure,
-    rightFigure,
-    displayWidth,
-    displayHeight
-  ) {
-    comparison.style.gridTemplateColumns =
-      `minmax(${displayWidth}px, 1fr) minmax(${displayWidth}px, 1fr)`;
-    for (const figure of [leftFigure, rightFigure]) {
-      const canvas = figure.querySelector(".mapping-preview-canvas");
-      canvas.style.width = `${displayWidth}px`;
-      canvas.style.height = `${displayHeight}px`;
-    }
-  }
-
   function fitMappingSideBySidePreview(
     viewport,
     comparison,
+    dualSync,
     note,
     leftFigure,
     rightFigure,
@@ -2115,20 +2425,38 @@
   ) {
     const leftImage = leftFigure.querySelector("img");
     const rightImage = rightFigure.querySelector("img");
-    if (!leftImage || !rightImage || !note) {
+    if (!leftImage || !rightImage || !note || !dualSync) {
       return;
     }
+    const measureAvailable = () => {
+      const viewportStyle = getComputedStyle(viewport);
+      const horizontalPadding =
+        (Number.parseFloat(viewportStyle.paddingLeft) || 0)
+        + (Number.parseFloat(viewportStyle.paddingRight) || 0);
+      const verticalPadding =
+        (Number.parseFloat(viewportStyle.paddingTop) || 0)
+        + (Number.parseFloat(viewportStyle.paddingBottom) || 0);
+      return {
+        availableWidth: Math.max(
+          100,
+          viewport.clientWidth - horizontalPadding - 2
+        ),
+        availableHeight: Math.max(
+          80,
+          viewport.clientHeight - verticalPadding - 2
+        ),
+      };
+    };
     const cachedBounds = state.mappingPreviewBounds;
     if (reuseCachedBounds && cachedBounds.width > 0 && cachedBounds.height > 0) {
-      applyMappingPreviewSize(
-        comparison,
-        leftFigure,
-        rightFigure,
+      const { availableWidth, availableHeight } = measureAvailable();
+      dualSync.layout(
+        availableWidth,
+        availableHeight,
         cachedBounds.width,
         cachedBounds.height
       );
     }
-    let centeredInitialOverflow = false;
     const update = () => {
       const leftWidth = leftImage.naturalWidth;
       const leftHeight = leftImage.naturalHeight;
@@ -2155,21 +2483,7 @@
           }
           : null
       );
-      const comparisonStyle = getComputedStyle(comparison);
-      const horizontalPadding =
-        Number.parseFloat(comparisonStyle.paddingLeft)
-        + Number.parseFloat(comparisonStyle.paddingRight);
-      const verticalPadding =
-        Number.parseFloat(comparisonStyle.paddingTop)
-        + Number.parseFloat(comparisonStyle.paddingBottom);
-      const availableWidth = Math.max(
-        100,
-        viewport.clientWidth - horizontalPadding - 2
-      );
-      const availableHeight = Math.max(
-        80,
-        viewport.clientHeight - verticalPadding - 2
-      );
+      const { availableWidth, availableHeight } = measureAvailable();
       if (!state.mappingPreviewZoomManual) {
         setMappingPreviewZoom(
           autoMappingPreviewZoom(
@@ -2188,10 +2502,9 @@
         width: displayWidth,
         height: displayHeight,
       };
-      applyMappingPreviewSize(
-        comparison,
-        leftFigure,
-        rightFigure,
+      const metrics = dualSync.layout(
+        availableWidth,
+        availableHeight,
         displayWidth,
         displayHeight
       );
@@ -2213,20 +2526,10 @@
       } else {
         note.hidden = true;
       }
-      const isZoomed = displayWidth * 2 > availableWidth + 1
-        || displayHeight > availableHeight + 1;
-      elements.mappingPreviewStage.classList.toggle("is-zoomed", isZoomed);
-      if (!centeredInitialOverflow && isZoomed) {
-        centeredInitialOverflow = true;
-        viewport.scrollLeft = Math.max(
-          0,
-          Math.round((viewport.scrollWidth - viewport.clientWidth) / 2)
-        );
-        viewport.scrollTop = Math.max(
-          0,
-          Math.round((viewport.scrollHeight - viewport.clientHeight) / 2)
-        );
-      }
+      elements.mappingPreviewStage.classList.toggle(
+        "is-zoomed",
+        metrics.needX || metrics.needY
+      );
     };
     state.mappingPreviewFit = update;
     state.mappingPreviewResizeObserver = new ResizeObserver(update);
@@ -2311,19 +2614,58 @@
     if (!isSamePair) {
       state.mappingPreviewPairKey = pair.key;
       state.mappingPreviewZoomManual = false;
+      state.mappingPreviewPanX = 0.5;
+      state.mappingPreviewPanY = 0.5;
       state.mappingPreviewBounds = { width: 0, height: 0 };
     }
-    const items = [leftFigure, rightFigure];
     const viewport = document.createElement("div");
     viewport.className = "mapping-comparison-viewport";
     const comparison = document.createElement("div");
     comparison.className = "mapping-comparison side-by-side";
-    comparison.append(...items);
+    const stage = document.createElement("div");
+    stage.className = "mapping-comparison-stage";
     const divider = document.createElement("span");
     divider.className = "mapping-comparison-divider";
     divider.setAttribute("aria-hidden", "true");
-    comparison.append(divider);
+    stage.append(leftFigure, divider, rightFigure);
+    const { scrollX, spacerX, scrollY, spacerY } = createDualPaneScrollbars();
+    comparison.append(stage, scrollY, scrollX);
     viewport.append(comparison);
+
+    const dualSync = attachDualPaneSync({
+      stage,
+      leftPane: leftFigure.querySelector(".mapping-preview-canvas"),
+      rightPane: rightFigure.querySelector(".mapping-preview-canvas"),
+      leftSurface: leftFigure.querySelector(".mapping-preview-surface"),
+      rightSurface: rightFigure.querySelector(".mapping-preview-surface"),
+      divider,
+      scrollX,
+      spacerX,
+      scrollY,
+      spacerY,
+      getPan: () => ({
+        x: state.mappingPreviewPanX,
+        y: state.mappingPreviewPanY,
+      }),
+      setPan: (x, y) => {
+        state.mappingPreviewPanX = x;
+        state.mappingPreviewPanY = y;
+      },
+      onCtrlWheel: (event) => {
+        event.preventDefault();
+        const currentIndex = MAPPING_PREVIEW_ZOOM_LEVELS.indexOf(
+          normalizeMappingPreviewZoom(state.mappingPreviewZoom)
+        );
+        const baseIndex = currentIndex >= 0 ? currentIndex : 2;
+        const nextIndex = Math.min(
+          MAPPING_PREVIEW_ZOOM_LEVELS.length - 1,
+          Math.max(0, baseIndex + (event.deltaY < 0 ? 1 : -1))
+        );
+        state.mappingPreviewZoomManual = true;
+        setMappingPreviewZoom(MAPPING_PREVIEW_ZOOM_LEVELS[nextIndex]);
+        state.mappingPreviewFit?.();
+      },
+    });
 
     const footer = document.createElement("div");
     footer.className = "mapping-comparison-footer";
@@ -2346,6 +2688,7 @@
     fitMappingSideBySidePreview(
       viewport,
       comparison,
+      dualSync,
       note,
       leftFigure,
       rightFigure,
@@ -4381,6 +4724,45 @@
     }
   }
 
+  let lastProgrammaticPreviewScrollLeft = -1;
+  let lastProgrammaticPreviewScrollTop = -1;
+
+  function previewStageAvailableSize() {
+    const stageStyle = getComputedStyle(elements.previewStage);
+    const horizontalPadding =
+      (Number.parseFloat(stageStyle.paddingLeft) || 0)
+      + (Number.parseFloat(stageStyle.paddingRight) || 0);
+    const verticalPadding =
+      (Number.parseFloat(stageStyle.paddingTop) || 0)
+      + (Number.parseFloat(stageStyle.paddingBottom) || 0);
+    return {
+      width: Math.max(
+        100,
+        elements.previewStage.clientWidth - horizontalPadding - 2
+      ),
+      height: Math.max(
+        80,
+        elements.previewStage.clientHeight - verticalPadding - 2
+      ),
+    };
+  }
+
+  function syncPreviewStageScroll() {
+    const stage = elements.previewStage;
+    const maxLeft = Math.max(0, stage.scrollWidth - stage.clientWidth);
+    const maxTop = Math.max(0, stage.scrollHeight - stage.clientHeight);
+    const targetLeft = Math.round(maxLeft * clamp01(state.preview.panX));
+    const targetTop = Math.round(maxTop * clamp01(state.preview.panY));
+    if (stage.scrollLeft !== targetLeft) {
+      lastProgrammaticPreviewScrollLeft = targetLeft;
+      stage.scrollLeft = targetLeft;
+    }
+    if (stage.scrollTop !== targetTop) {
+      lastProgrammaticPreviewScrollTop = targetTop;
+      stage.scrollTop = targetTop;
+    }
+  }
+
   function applyPreviewScale() {
     const scale = state.preview.zoom / 100;
     const scaledWidth = Math.max(1, Math.round(state.preview.width * scale));
@@ -4395,17 +4777,17 @@
         1,
         Math.round((state.preview.panelHeight || state.preview.height) * scale)
       );
-      sideBySideView.style.height = `${panelHeight}px`;
       for (const surface of sideBySideView.querySelectorAll("canvas")) {
-        surface.style.width = `${panelWidth}px`;
-        surface.style.height = `${panelHeight}px`;
         surface.style.imageRendering =
           state.preview.zoom >= 200 ? "pixelated" : "auto";
       }
-      const divider = sideBySideView.querySelector(".side-by-side-divider");
-      if (divider) {
-        divider.style.height = `${panelHeight}px`;
-      }
+      const available = previewStageAvailableSize();
+      sideBySideView._dualSync?.layout(
+        available.width,
+        available.height,
+        panelWidth,
+        panelHeight
+      );
       return;
     }
     const splitView = elements.previewStage.querySelector(".split-view");
@@ -4419,6 +4801,7 @@
           state.preview.zoom >= 200 ? "pixelated" : "auto";
       }
       updateSplitPosition();
+      syncPreviewStageScroll();
       return;
     }
     const canvas = directPreviewCanvas();
@@ -4427,6 +4810,7 @@
       canvas.style.height = `${scaledHeight}px`;
       canvas.style.imageRendering =
         state.preview.zoom >= 200 ? "pixelated" : "auto";
+      syncPreviewStageScroll();
       return;
     }
     const image = elements.previewStage.querySelector("img");
@@ -4436,6 +4820,7 @@
     image.style.width = `${scaledWidth}px`;
     image.style.height = `${scaledHeight}px`;
     image.style.imageRendering = state.preview.zoom >= 200 ? "pixelated" : "auto";
+    syncPreviewStageScroll();
   }
 
   function updateSplitPosition() {
@@ -4639,14 +5024,44 @@
     }
     view = document.createElement("div");
     view.className = "side-by-side-view";
+    const stage = document.createElement("div");
+    stage.className = "side-by-side-stage";
+    const leftPane = document.createElement("div");
+    leftPane.className = "side-by-side-pane side-by-side-pane-left";
     const left = document.createElement("canvas");
     left.className = "side-by-side-left";
+    leftPane.append(left);
     const divider = document.createElement("span");
     divider.className = "side-by-side-divider";
     divider.setAttribute("aria-hidden", "true");
+    const rightPane = document.createElement("div");
+    rightPane.className = "side-by-side-pane side-by-side-pane-right";
     const right = document.createElement("canvas");
     right.className = "side-by-side-right";
-    view.append(left, divider, right);
+    rightPane.append(right);
+    stage.append(leftPane, divider, rightPane);
+    const { scrollX, spacerX, scrollY, spacerY } = createDualPaneScrollbars();
+    view.append(stage, scrollY, scrollX);
+    view._dualSync = attachDualPaneSync({
+      stage,
+      leftPane,
+      rightPane,
+      leftSurface: left,
+      rightSurface: right,
+      divider,
+      scrollX,
+      spacerX,
+      scrollY,
+      spacerY,
+      getPan: () => ({
+        x: state.preview.panX,
+        y: state.preview.panY,
+      }),
+      setPan: (x, y) => {
+        state.preview.panX = x;
+        state.preview.panY = y;
+      },
+    });
     replacePreviewContent(view);
     return view;
   }
@@ -4687,8 +5102,10 @@
     const height = Math.max(1, Math.round(Number(frame.height || 1)));
     state.preview.width = width;
     state.preview.height = height;
+    const isSideBySide = frame.kind === "side-by-side" && Boolean(frame.left && frame.right);
     elements.previewStage.classList.remove("multi-selection");
-    if (frame.kind === "side-by-side" && frame.left && frame.right) {
+    elements.previewStage.classList.toggle("is-side-by-side", isSideBySide);
+    if (isSideBySide) {
       const panelWidth = Math.max(1, Math.round(Number(frame.panelWidth || 1)));
       const panelHeight = Math.max(1, Math.round(Number(frame.panelHeight || 1)));
       state.preview.panelWidth = panelWidth;
@@ -5004,6 +5421,8 @@
 
   async function switchPreviewMode(mode) {
     state.preview.mode = mode;
+    state.preview.panX = 0.5;
+    state.preview.panY = 0.5;
     const request = state.previewRequest;
     const id = state.preview.id;
     ++state.previewNavigation;
@@ -5145,6 +5564,7 @@
     state.preview.count = 1;
     elements.previewZoom.disabled = true;
     elements.splitControl.hidden = true;
+    elements.previewStage.classList.remove("is-side-by-side");
     elements.previewStage.classList.add("multi-selection");
     elements.previewStage.replaceChildren();
     setPreviewLoading(false);
@@ -5266,9 +5686,11 @@
     state.preview.count = 1;
     state.preview.generatedAvailable = false;
     state.preview.previewVersion = "";
+    state.preview.panX = 0.5;
+    state.preview.panY = 0.5;
     elements.previewZoom.disabled = false;
     elements.splitControl.hidden = true;
-    elements.previewStage.classList.remove("multi-selection");
+    elements.previewStage.classList.remove("multi-selection", "is-side-by-side");
     elements.previewStage.replaceChildren();
     const empty = document.createElement("div");
     empty.className = "empty-state";
@@ -5298,12 +5720,14 @@
     state.preview.frame = 0;
     state.preview.count = Math.max(1, Number(resource?.frameCount || 1));
     state.preview.loading = true;
+    state.preview.panX = 0.5;
+    state.preview.panY = 0.5;
     pausePlaybackTimer();
     state.preview.zoom = Number(elements.previewZoom.value || 100);
     elements.previewZoom.disabled = false;
     setPreviewModeButtons();
     updatePlaybackControls();
-    elements.previewStage.classList.remove("multi-selection");
+    elements.previewStage.classList.remove("multi-selection", "is-side-by-side");
     const loading = document.createElement("div");
     loading.className = "empty-state";
     loading.textContent = "Loading preview...";
@@ -6602,19 +7026,50 @@
     previewWindow.document.title = elements.previewName.textContent || "Preview";
     const style = previewWindow.document.createElement("style");
     style.textContent =
-      "html,body{margin:0;min-height:100%;background:#20262d}body{display:grid;place-items:center;overflow:auto}img{max-width:none;image-rendering:auto;outline:1px solid rgba(255,255,255,0.35)}";
+      "html,body{margin:0;height:100%;background:#20262d}body{display:flex;overflow:auto}img{display:block;flex:none;margin:auto;max-width:none;image-rendering:auto;outline:1px solid rgba(255,255,255,0.35)}";
     previewWindow.document.head.append(style);
     const popupImage = previewWindow.document.createElement("img");
     popupImage.src = popupDataUrl;
     popupImage.alt = popupAlt;
     previewWindow.document.body.append(popupImage);
   });
+  elements.previewStage.addEventListener("scroll", () => {
+    if (state.preview.multiple || directSideBySideView()) {
+      return;
+    }
+    const stage = elements.previewStage;
+    const maxLeft = Math.max(0, stage.scrollWidth - stage.clientWidth);
+    const maxTop = Math.max(0, stage.scrollHeight - stage.clientHeight);
+    if (
+      lastProgrammaticPreviewScrollLeft >= 0
+      && stage.scrollLeft === lastProgrammaticPreviewScrollLeft
+    ) {
+      lastProgrammaticPreviewScrollLeft = -1;
+    } else {
+      lastProgrammaticPreviewScrollLeft = -1;
+      if (maxLeft > 0) {
+        state.preview.panX = clamp01(stage.scrollLeft / maxLeft);
+      }
+    }
+    if (
+      lastProgrammaticPreviewScrollTop >= 0
+      && stage.scrollTop === lastProgrammaticPreviewScrollTop
+    ) {
+      lastProgrammaticPreviewScrollTop = -1;
+    } else {
+      lastProgrammaticPreviewScrollTop = -1;
+      if (maxTop > 0) {
+        state.preview.panY = clamp01(stage.scrollTop / maxTop);
+      }
+    }
+  });
   let previewDrag = null;
   elements.previewStage.addEventListener("pointerdown", (event) => {
     if (
       state.preview.multiple
       || event.button !== 0
-      || !event.target.closest("canvas, img, .split-view, .side-by-side-view")
+      || event.target.closest(".side-by-side-view")
+      || !event.target.closest("canvas, img, .split-view")
       || event.target.closest(".multi-preview-card")
     ) {
       return;
@@ -6824,6 +7279,18 @@
     }
   });
 
+  if (typeof ResizeObserver === "function") {
+    const previewStageObserver = new ResizeObserver(() => {
+      if (
+        !state.preview.multiple
+        && state.preview.width > 0
+        && state.preview.height > 0
+      ) {
+        applyPreviewScale();
+      }
+    });
+    previewStageObserver.observe(elements.previewStage);
+  }
   setFileColumnWeights();
   setTreeColumnWeights();
   setMappingColumnWeights();
