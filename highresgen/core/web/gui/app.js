@@ -897,6 +897,9 @@
     if (pair?.process?.algorithm === "special.upscale-crop-fit") {
       return "CROP FIT";
     }
+    if (pair?.process?.algorithm === "special.foreground") {
+      return mappingPreviewFit(pair).label;
+    }
     return "No cutout";
   }
 
@@ -1291,6 +1294,7 @@
   function mappingPreviewFit(pair) {
     const process = pair?.process;
     const algorithm = String(process?.algorithm || "").trim();
+    const cutout = String(process?.cutout || "").trim().toUpperCase();
     const explicitFit = String(process?.fit || "").trim();
     if (algorithm === "special.adventure-frame") {
       return { mode: "fill", label: "ADVENTURE FIT" };
@@ -1305,6 +1309,15 @@
     ) {
       return { mode: "contain", label: "CROP" };
     }
+    if (!explicitFit && algorithm === "special.foreground" && cutout !== "MANUAL") {
+      const rule = String(process?.metadata?.rule || "").trim().toLowerCase();
+      if (rule === "imrl" || rule === "ilck") {
+        if (process?.metadata?.preserveAspectRatio === true) {
+          return { mode: "contain", label: "ASPECT FIT" };
+        }
+        return { mode: "width-fit", label: "WIDTH FIT" };
+      }
+    }
     const configured = explicitFit || "ASPECT_FIT";
     const normalized = configured
       .toUpperCase()
@@ -1312,6 +1325,9 @@
       .replaceAll(" ", "_");
     if (normalized === "STRETCH" || normalized === "FILL") {
       return { mode: "fill", label: "STRETCH" };
+    }
+    if (normalized === "WIDTH_FIT" || normalized === "FIT_WIDTH") {
+      return { mode: "width-fit", label: "WIDTH FIT" };
     }
     if (
       normalized === "COVER"
@@ -2006,6 +2022,9 @@
           );
           scaleX = uniform;
           scaleY = uniform;
+        } else if (sourceFit.mode === "width-fit") {
+          scaleX = targetWidth / rect.width;
+          scaleY = Math.min(targetHeight / rect.height, scaleX);
         } else {
           const uniform = Math.min(
             targetWidth / rect.width,

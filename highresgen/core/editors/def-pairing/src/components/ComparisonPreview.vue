@@ -50,6 +50,7 @@ const diffCanvas = ref(null);
 const cropOverlayCanvas = ref(null);
 const sourceFit = ref("original");
 const previousSourceFit = ref("original");
+const unpairedSourceFit = ref("original");
 const manualEnteredByUser = ref(false);
 const zoom = ref(100);
 const showCutout = ref(false);
@@ -79,6 +80,11 @@ const sourceFitModes = [
     value: "contain",
     label: "填充适配",
     title: "Aspect Fit：等比缩放至能放入目标矩形内的最大图片，不裁剪",
+  },
+  {
+    value: "width-fit",
+    label: "宽满适配",
+    title: "Width Fit：填满目标宽度，高度按比例缩放且不超过目标高度（允许纵向压扁，绝不纵向拉伸）",
   },
   {
     value: "fill",
@@ -139,6 +145,59 @@ function parseCropObject(crop) {
 
 const configuredCrop = computed(() => {
   return parseCropObject(props.pair?.process?.crop);
+});
+
+function resolveConfiguredSourceFit(pair) {
+  if (!pair) {
+    return null;
+  }
+  if (parseCropObject(pair.process?.crop)) {
+    return "manual";
+  }
+  const process = pair.process;
+  const algorithm = String(process?.algorithm || "").trim();
+  const cutout = String(process?.cutout || "").trim().toUpperCase();
+  const explicitFit = String(process?.fit || "").trim();
+  if (!explicitFit && algorithm === "special.adventure-frame") {
+    return "fill";
+  }
+  if (!explicitFit && algorithm === "special.upscale-crop-fit") {
+    return "cover";
+  }
+  if (
+    !explicitFit
+    && algorithm === "special.foreground"
+    && cutout !== "MANUAL"
+  ) {
+    const rule = String(process?.metadata?.rule || "").trim().toLowerCase();
+    if (rule === "imrl" || rule === "ilck") {
+      return process?.metadata?.preserveAspectRatio === true
+        ? "contain"
+        : "width-fit";
+    }
+  }
+  const normalized = (explicitFit || "ASPECT_FIT")
+    .toUpperCase()
+    .replaceAll("-", "_")
+    .replaceAll(" ", "_");
+  if (normalized === "STRETCH" || normalized === "FILL") {
+    return "fill";
+  }
+  if (normalized === "WIDTH_FIT" || normalized === "FIT_WIDTH") {
+    return "width-fit";
+  }
+  if (
+    normalized === "COVER"
+    || normalized === "CROP"
+    || normalized === "CROP_FIT"
+  ) {
+    return "cover";
+  }
+  return "contain";
+}
+
+const configuredSourceFit = computed(() => {
+  return resolveConfiguredSourceFit(props.pair);
 });
 
 const hasCrop = computed(() => {
@@ -458,7 +517,12 @@ const showSourceFitControls = computed(() => {
 const visibleSourceFitModes = computed(() => {
   if (aspectRatiosMatch.value) {
     return sourceFitModes.filter(
-      (option) => option.value === "original" || option.value === "manual"
+      (option) => (
+        option.value === "original"
+        || option.value === "manual"
+        || option.value === sourceFit.value
+        || option.value === configuredSourceFit.value
+      )
     );
   }
   return sourceFitModes;
@@ -653,6 +717,15 @@ function detectLockAspectForCrop(crop) {
     || Math.abs(expectedHeight - crop.height) <= 1;
 }
 
+function defaultFitForCurrentPair() {
+  if (configuredSourceFit.value && configuredSourceFit.value !== "manual") {
+    return configuredSourceFit.value;
+  }
+  return unpairedSourceFit.value === "manual"
+    ? "original"
+    : unpairedSourceFit.value;
+}
+
 function syncManualStateForCurrentPair() {
   if (configuredCrop.value) {
     if (sourceFit.value !== "manual") {
@@ -665,21 +738,16 @@ function syncManualStateForCurrentPair() {
     return;
   }
   draftDirty.value = false;
-  if (isManualFit.value) {
-    if (manualEnteredByUser.value) {
-      draftCrop.value = computeAutoCropRect();
-      lockCropAspect.value = true;
-    } else {
-      sourceFit.value = previousSourceFit.value === "manual"
-        ? "original"
-        : previousSourceFit.value;
-      draftCrop.value = null;
-      lockCropAspect.value = true;
-    }
-  } else {
-    draftCrop.value = null;
+  if (isManualFit.value && manualEnteredByUser.value && props.pair) {
+    draftCrop.value = computeAutoCropRect();
     lockCropAspect.value = true;
+    return;
   }
+  const targetFit = defaultFitForCurrentPair();
+  sourceFit.value = targetFit;
+  previousSourceFit.value = targetFit;
+  draftCrop.value = null;
+  lockCropAspect.value = true;
 }
 
 function ensureManualCropInitialized() {
@@ -1164,9 +1232,7 @@ function cancelManualCrop() {
   lockCropAspect.value = detectLockAspectForCrop(draftCrop.value);
   draftDirty.value = false;
   if (!configuredCrop.value) {
-    sourceFit.value = previousSourceFit.value === "manual"
-      ? "original"
-      : previousSourceFit.value;
+    sourceFit.value = defaultFitForCurrentPair();
   }
   void nextTick(updateCropPreviewCanvas);
 }
@@ -1360,10 +1426,13 @@ function selectSourceFit(fit) {
   previousSourceFit.value = fit;
   draftCrop.value = configuredCrop.value ? { ...configuredCrop.value } : null;
   draftDirty.value = false;
-  try {
-    localStorage.setItem("defPairing.sourceFitV2", fit);
-  } catch {
-    // The selected fit remains active when storage is unavailable.
+  if (!props.pair) {
+    unpairedSourceFit.value = fit;
+    try {
+      localStorage.setItem("defPairing.sourceFitV2", fit);
+    } catch {
+      // The selected fit remains active when storage is unavailable.
+    }
   }
 }
 
@@ -1542,6 +1611,11 @@ watch(
     props.pair?.leftFrameIndex,
     props.pair?.rightId,
     props.pair?.rightFrameIndex,
+    props.pair?.process?.algorithm,
+    props.pair?.process?.fit,
+    props.pair?.process?.cutout,
+    props.pair?.process?.metadata?.rule,
+    props.pair?.process?.metadata?.preserveAspectRatio,
     props.pair?.process?.crop?.x,
     props.pair?.process?.crop?.y,
     props.pair?.process?.crop?.width,
@@ -1576,8 +1650,9 @@ onMounted(() => {
       savedFit !== "manual"
       && sourceFitModes.some((option) => option.value === savedFit)
     ) {
-      previousSourceFit.value = savedFit;
-      if (!configuredCrop.value) {
+      unpairedSourceFit.value = savedFit;
+      if (!props.pair) {
+        previousSourceFit.value = savedFit;
         sourceFit.value = savedFit;
       }
     }

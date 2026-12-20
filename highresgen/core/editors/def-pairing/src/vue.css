@@ -822,8 +822,24 @@ body.is-resizing-panes {
   object-fit: fill;
 }
 
+.screenshot-well .source-fit-image[data-fit="width-fit"] {
+  inset: auto 0;
+  top: 50%;
+  min-width: 100%;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  max-height: 100%;
+  object-fit: fill;
+  transform: translateY(-50%);
+}
+
 .screenshot-well .source-fit-image.is-flipped-x {
   transform: scaleX(-1);
+}
+
+.screenshot-well .source-fit-image[data-fit="width-fit"].is-flipped-x {
+  transform: translateY(-50%) scaleX(-1);
 }
 
 .preview-image-toolbar {
