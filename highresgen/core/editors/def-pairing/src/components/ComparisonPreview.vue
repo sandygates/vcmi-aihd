@@ -328,18 +328,23 @@ const animationPairCount = computed(() => {
   return count;
 });
 
-const cropScale = computed(() => {
+const cropScaleInfo = computed(() => {
   if (
     !activeCrop.value
     || !targetNaturalSize.value.width
     || !targetNaturalSize.value.height
   ) {
-    return 0;
+    return null;
   }
-  return Math.min(
-    targetNaturalSize.value.width / activeCrop.value.width,
-    targetNaturalSize.value.height / activeCrop.value.height
-  );
+  const scaleX = targetNaturalSize.value.width / activeCrop.value.width;
+  const scaleY = targetNaturalSize.value.height / activeCrop.value.height;
+  if (isAdventureFrame.value) {
+    const uniform = Math.min(scaleX, scaleY);
+    return { x: uniform, y: uniform, nonUniform: false };
+  }
+  const nonUniform =
+    Math.abs(scaleX - scaleY) / Math.max(scaleX, scaleY) >= 0.005;
+  return { x: scaleX, y: scaleY, nonUniform };
 });
 
 const showCropToolbar = computed(() => {
@@ -1371,19 +1376,32 @@ function updateCropPreviewCanvas() {
   }
   orientedContext.drawImage(srcImg, 0, 0);
 
-  const scale = Math.min(tgtW / crop.width, tgtH / crop.height);
-  const fittedLeft = (tgtW - crop.width * scale) / 2;
-  const fittedTop = (tgtH - crop.height * scale) / 2;
+  let scaleX;
+  let scaleY;
+  let fittedLeft;
+  let fittedTop;
+  if (isAdventureFrame.value) {
+    const scale = Math.min(tgtW / crop.width, tgtH / crop.height);
+    scaleX = scale;
+    scaleY = scale;
+    fittedLeft = (tgtW - crop.width * scale) / 2;
+    fittedTop = (tgtH - crop.height * scale) / 2;
+  } else {
+    scaleX = tgtW / crop.width;
+    scaleY = tgtH / crop.height;
+    fittedLeft = 0;
+    fittedTop = 0;
+  }
   context.drawImage(
     oriented,
     clipLeft,
     clipTop,
     clipRight - clipLeft,
     clipBottom - clipTop,
-    fittedLeft + (clipLeft - orientedCropX) * scale,
-    fittedTop + (clipTop - orientedCropY) * scale,
-    (clipRight - clipLeft) * scale,
-    (clipBottom - clipTop) * scale
+    fittedLeft + (clipLeft - orientedCropX) * scaleX,
+    fittedTop + (clipTop - orientedCropY) * scaleY,
+    (clipRight - clipLeft) * scaleX,
+    (clipBottom - clipTop) * scaleY
   );
 }
 
@@ -1827,8 +1845,16 @@ onBeforeUnmount(() => {
           <input v-model="lockCropAspect" type="checkbox">
           <span>保持比例</span>
         </label>
-        <span v-if="cropScale > 0" class="crop-scale-badge">
-          倍率 {{ cropScale.toFixed(2) }}x
+        <span
+          v-if="cropScaleInfo"
+          class="crop-scale-badge"
+          :title="cropScaleInfo.nonUniform
+            ? `非等比缩放：X ${(cropScaleInfo.x * 100).toFixed(1)}% / Y ${(cropScaleInfo.y * 100).toFixed(1)}%`
+            : `等比缩放：${(cropScaleInfo.x * 100).toFixed(1)}%`"
+        >
+          {{ cropScaleInfo.nonUniform
+            ? `倍率 X ${cropScaleInfo.x.toFixed(2)}x / Y ${cropScaleInfo.y.toFixed(2)}x`
+            : `倍率 ${((cropScaleInfo.x + cropScaleInfo.y) / 2).toFixed(2)}x` }}
         </span>
         <span v-if="hasPendingManualChanges" class="crop-dirty-badge">
           未保存

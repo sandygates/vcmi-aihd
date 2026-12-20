@@ -1307,7 +1307,7 @@
       && process?.crop
       && typeof process.crop === "object"
     ) {
-      return { mode: "contain", label: "CROP" };
+      return { mode: "fill", label: "CROP" };
     }
     if (!explicitFit && algorithm === "special.foreground" && cutout !== "MANUAL") {
       const rule = String(process?.metadata?.rule || "").trim().toLowerCase();
@@ -3049,24 +3049,67 @@
         }
       );
 
-      const scaleRefWidth = overlay?.cropResolution?.width || rightWidth;
-      const scaleRefHeight = overlay?.cropResolution?.height || rightHeight;
+      let appliedScaleX = 0;
+      let appliedScaleY = 0;
+      if (showCropWindow && overlay.sourceScaleX > 0 && overlay.sourceScaleY > 0) {
+        appliedScaleX = overlay.sourceScaleX;
+        appliedScaleY = overlay.sourceScaleY;
+      } else if (rightWidth > 0 && rightHeight > 0) {
+        if (sourceFit.mode === "fill") {
+          appliedScaleX = leftWidth / rightWidth;
+          appliedScaleY = leftHeight / rightHeight;
+        } else if (sourceFit.mode === "width-fit") {
+          appliedScaleX = leftWidth / rightWidth;
+          appliedScaleY = Math.min(leftHeight / rightHeight, appliedScaleX);
+        } else if (sourceFit.mode === "cover") {
+          const uniform = Math.max(
+            leftWidth / rightWidth,
+            leftHeight / rightHeight
+          );
+          appliedScaleX = uniform;
+          appliedScaleY = uniform;
+        } else {
+          const uniform = Math.min(
+            leftWidth / rightWidth,
+            leftHeight / rightHeight
+          );
+          appliedScaleX = uniform;
+          appliedScaleY = uniform;
+        }
+      }
       if (rightFigure.dataset.uniformScale) {
         note.textContent =
           `Frame ${leftAspect.toFixed(2)}:1 | `
           + `${sourceFit.label} | Scale ${rightFigure.dataset.uniformScale}x`;
+        note.title = note.textContent;
         note.hidden = false;
-      } else if (scaleRefWidth > 0 && scaleRefHeight > 0) {
-        const xRatio = scaleRefWidth / leftWidth;
-        const yRatio = scaleRefHeight / leftHeight;
-        const ratio = Math.abs(xRatio - yRatio) < 0.005
-          ? `${((xRatio + yRatio) / 2).toFixed(2)}x`
-          : `X ${xRatio.toFixed(2)}x / Y ${yRatio.toFixed(2)}x`;
-        note.textContent =
-          `Frame ${leftAspect.toFixed(2)}:1 | `
-          + `${sourceFit.label} | Scale ${ratio}`;
+      } else if (appliedScaleX > 0 && appliedScaleY > 0) {
+        const xRatio = 1 / appliedScaleX;
+        const yRatio = 1 / appliedScaleY;
+        const isUniform =
+          Math.abs(appliedScaleX - appliedScaleY)
+          / Math.max(appliedScaleX, appliedScaleY) < 0.005;
+        if (isUniform) {
+          const uniformRatio = (xRatio + yRatio) / 2;
+          const uniformScale = (appliedScaleX + appliedScaleY) / 2;
+          note.textContent =
+            `Frame ${leftAspect.toFixed(2)}:1 | `
+            + `${sourceFit.label} | Scale ${uniformRatio.toFixed(2)}x`;
+          note.title =
+            `${note.textContent} (XY ${uniformScale.toFixed(2)}x)`;
+        } else {
+          note.textContent =
+            `Frame ${leftAspect.toFixed(2)}:1 | `
+            + `${sourceFit.label} | Scale X ${xRatio.toFixed(2)}x / Y ${yRatio.toFixed(2)}x`
+            + ` | XY缩放 X ${appliedScaleX.toFixed(2)}x / Y ${appliedScaleY.toFixed(2)}x`;
+          note.title =
+            `${note.textContent}`
+            + ` (X ${(appliedScaleX * 100).toFixed(1)}% / Y ${(appliedScaleY * 100).toFixed(1)}%)`;
+        }
         note.hidden = false;
       } else {
+        note.textContent = "";
+        note.title = "";
         note.hidden = true;
       }
       elements.mappingPreviewStage.classList.toggle(
