@@ -103,6 +103,13 @@ const sourceFitModes = [
   },
 ];
 
+const PROCESS_FIT_BY_MODE = {
+  contain: "ASPECT_FIT",
+  "width-fit": "WIDTH_FIT",
+  fill: "STRETCH",
+  cover: "COVER",
+};
+
 const cutoutModes = [
   { value: "none", label: "不抠图" },
   { value: "auto", label: "自动抠图" },
@@ -1212,6 +1219,7 @@ function saveManualCrop(applyToAnimation = false) {
   manualEnteredByUser.value = Boolean(cropToSave);
   emit("update-process", {
     crop: cropToSave,
+    ...(cropToSave ? { fit: null } : {}),
     ...(applyToAnimation
       ? {
         flipX: savedFlipX.value,
@@ -1442,15 +1450,30 @@ function selectSourceFit(fit) {
   manualEnteredByUser.value = false;
   sourceFit.value = fit;
   previousSourceFit.value = fit;
-  draftCrop.value = configuredCrop.value ? { ...configuredCrop.value } : null;
   draftDirty.value = false;
   if (!props.pair) {
+    draftCrop.value = null;
     unpairedSourceFit.value = fit;
     try {
       localStorage.setItem("defPairing.sourceFitV2", fit);
     } catch {
       // The selected fit remains active when storage is unavailable.
     }
+    return;
+  }
+  const processFit = PROCESS_FIT_BY_MODE[fit];
+  if (!processFit) {
+    draftCrop.value = configuredCrop.value ? { ...configuredCrop.value } : null;
+    return;
+  }
+  draftCrop.value = null;
+  if (configuredSourceFit.value !== fit || Boolean(configuredCrop.value)) {
+    const option = sourceFitModes.find((item) => item.value === fit);
+    emit("update-process", {
+      fit: processFit,
+      crop: null,
+      toastMessage: option ? `已切换为${option.label}` : "",
+    });
   }
 }
 
