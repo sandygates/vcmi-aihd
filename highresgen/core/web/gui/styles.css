@@ -985,6 +985,42 @@ input:focus-visible,
   pointer-events: none;
 }
 
+.mapping-comparison-stage.has-cover-crop {
+  gap: 2px;
+  align-items: flex-start;
+  overflow: visible;
+  outline: none;
+  box-shadow: none;
+}
+
+.mapping-comparison-stage.has-cover-crop > .mapping-comparison-divider {
+  display: none;
+}
+
+.mapping-comparison-stage.has-cover-crop .mapping-preview-canvas {
+  outline: 1px solid var(--preview-frame);
+  box-shadow: 0 1px 4px rgba(31, 42, 54, 0.14);
+}
+
+.mapping-comparison-stage.has-cover-crop .mapping-preview-high .mapping-preview-canvas {
+  outline-color: rgba(31, 111, 104, 0.82);
+}
+
+.mapping-cover-crop-window {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  box-sizing: border-box;
+  pointer-events: none;
+  border: 1px dashed rgba(214, 118, 13, 0.98);
+  box-shadow: 0 0 0 9999px rgba(58, 63, 70, 0.56);
+}
+
+.mapping-cover-crop-window[hidden] {
+  display: none;
+}
+
 .mapping-comparison.side-by-side .mapping-preview-item {
   min-height: 0;
   gap: 0;
@@ -1032,6 +1068,10 @@ input:focus-visible,
 
 .mapping-comparison.side-by-side .mapping-preview-surface img[data-fit="cover"] {
   object-fit: cover;
+}
+
+.mapping-comparison.side-by-side .mapping-preview-surface img.is-flipped-x {
+  transform: scaleX(-1);
 }
 
 .mapping-comparison-divider {

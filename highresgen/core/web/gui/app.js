@@ -894,6 +894,9 @@
     if (pair?.process?.fit) {
       return String(pair.process.fit).replaceAll("_", " ");
     }
+    if (pair?.process?.algorithm === "special.upscale-crop-fit") {
+      return "CROP FIT";
+    }
     return "No cutout";
   }
 
@@ -1286,12 +1289,23 @@
   }
 
   function mappingPreviewFit(pair) {
-    if (pair?.process?.algorithm === "special.adventure-frame") {
+    const process = pair?.process;
+    const algorithm = String(process?.algorithm || "").trim();
+    const explicitFit = String(process?.fit || "").trim();
+    if (algorithm === "special.adventure-frame") {
       return { mode: "fill", label: "ADVENTURE FIT" };
     }
-    const configured = String(
-      pair?.process?.fit || "ASPECT_FIT"
-    ).trim();
+    if (!explicitFit && algorithm === "special.upscale-crop-fit") {
+      return { mode: "cover", label: "CROP FIT" };
+    }
+    if (
+      !explicitFit
+      && process?.crop
+      && typeof process.crop === "object"
+    ) {
+      return { mode: "contain", label: "CROP" };
+    }
+    const configured = explicitFit || "ASPECT_FIT";
     const normalized = configured
       .toUpperCase()
       .replaceAll("-", "_")
@@ -1299,7 +1313,11 @@
     if (normalized === "STRETCH" || normalized === "FILL") {
       return { mode: "fill", label: "STRETCH" };
     }
-    if (normalized === "COVER" || normalized === "CROP") {
+    if (
+      normalized === "COVER"
+      || normalized === "CROP"
+      || normalized === "CROP_FIT"
+    ) {
       return { mode: "cover", label: "COVER" };
     }
     return { mode: "contain", label: "ASPECT FIT" };
@@ -1696,15 +1714,225 @@
     return promise;
   }
 
+  function mappingExplicitCrop(process, allowOutOfBounds = false) {
+    const crop = process?.crop;
+    if (!crop || typeof crop !== "object") {
+      return null;
+    }
+    const x = Math.trunc(Number(crop.x));
+    const y = Math.trunc(Number(crop.y));
+    const width = Math.trunc(Number(crop.width));
+    const height = Math.trunc(Number(crop.height));
+    if (
+      !Number.isFinite(x)
+      || !Number.isFinite(y)
+      || !Number.isFinite(width)
+      || !Number.isFinite(height)
+      || width <= 0
+      || height <= 0
+    ) {
+      return null;
+    }
+    if (!allowOutOfBounds && (x < 0 || y < 0)) {
+      return null;
+    }
+    return { x, y, width, height };
+  }
+
+  function resolveMappingSourceOverlay(
+    pair,
+    leftImage,
+    rightImage,
+    asyncAdventureTransform = null
+  ) {
+    const targetWidth = leftImage?.naturalWidth || 0;
+    const targetHeight = leftImage?.naturalHeight || 0;
+    const sourceWidth = rightImage?.naturalWidth || 0;
+    const sourceHeight = rightImage?.naturalHeight || 0;
+    if (!targetWidth || !targetHeight || !sourceWidth || !sourceHeight) {
+      return null;
+    }
+    const process = pair?.process;
+    const flipX = process?.flipX === true;
+    const sourceFit = mappingPreviewFit(pair);
+
+    if (process?.algorithm === "special.adventure-frame") {
+      const explicitCrop = mappingExplicitCrop(process, true);
+      if (explicitCrop) {
+        const orientedX = flipX
+          ? sourceWidth - (explicitCrop.x + explicitCrop.width)
+          : explicitCrop.x;
+        const baseScale = Math.min(
+          targetWidth / explicitCrop.width,
+          targetHeight / explicitCrop.height
+        );
+        return {
+          showCropWindow: true,
+          flipX,
+          sourceScaleX: baseScale,
+          sourceScaleY: baseScale,
+          crop: {
+            x: orientedX,
+            y: explicitCrop.y,
+            width: explicitCrop.width,
+            height: explicitCrop.height,
+          },
+          cropResolution: {
+            width: explicitCrop.width,
+            height: explicitCrop.height,
+          },
+        };
+      }
+      if (asyncAdventureTransform && asyncAdventureTransform.baseScale > 0) {
+        const baseScale = asyncAdventureTransform.baseScale;
+        const frameSourceAnchorX =
+          asyncAdventureTransform.sourceAnchorX
+          + (sourceWidth - asyncAdventureTransform.refSourceWidth) / 2;
+        const frameSourceAnchorY =
+          asyncAdventureTransform.sourceAnchorY
+          + (sourceHeight - asyncAdventureTransform.refSourceHeight);
+        const cropW = targetWidth / baseScale;
+        const cropH = targetHeight / baseScale;
+        const orientedX =
+          frameSourceAnchorX - asyncAdventureTransform.guideAnchorX / baseScale;
+        const orientedY =
+          frameSourceAnchorY - asyncAdventureTransform.guideAnchorY / baseScale;
+        return {
+          showCropWindow: true,
+          flipX,
+          sourceScaleX: baseScale,
+          sourceScaleY: baseScale,
+          crop: {
+            x: orientedX,
+            y: orientedY,
+            width: cropW,
+            height: cropH,
+          },
+          cropResolution: {
+            width: Math.max(1, Math.round(cropW)),
+            height: Math.max(1, Math.round(cropH)),
+          },
+        };
+      }
+      return flipX ? { showCropWindow: false, flipX: true } : null;
+    }
+
+    const hasExplicitCrop = Boolean(mappingExplicitCrop(process, false));
+    const hasTrim = process?.trim !== undefined && process.trim !== null;
+    if (hasExplicitCrop || hasTrim) {
+      let rect = null;
+      if (hasExplicitCrop) {
+        const raw = mappingProcessCropRect(rightImage, process);
+        rect = {
+          x: flipX ? sourceWidth - (raw.x + raw.width) : raw.x,
+          y: raw.y,
+          width: raw.width,
+          height: raw.height,
+        };
+      } else {
+        const threshold = Math.max(
+          0,
+          Math.min(255, Math.trunc(Number(process.trim)))
+        );
+        const pixels = Number.isFinite(threshold)
+          ? extractPreviewPixels(rightImage, flipX)
+          : null;
+        rect = pixels
+          ? alphaBoundsFromPixels(
+            pixels.data,
+            pixels.width,
+            pixels.height,
+            threshold
+          )
+          : null;
+      }
+      if (rect && rect.width > 0 && rect.height > 0) {
+        let scaleX;
+        let scaleY;
+        if (sourceFit.mode === "fill") {
+          scaleX = targetWidth / rect.width;
+          scaleY = targetHeight / rect.height;
+        } else if (sourceFit.mode === "cover") {
+          const uniform = Math.max(
+            targetWidth / rect.width,
+            targetHeight / rect.height
+          );
+          scaleX = uniform;
+          scaleY = uniform;
+        } else {
+          const uniform = Math.min(
+            targetWidth / rect.width,
+            targetHeight / rect.height
+          );
+          scaleX = uniform;
+          scaleY = uniform;
+        }
+        const isFullSource =
+          rect.x === 0
+          && rect.y === 0
+          && rect.width === sourceWidth
+          && rect.height === sourceHeight;
+        if (!isFullSource) {
+          return {
+            showCropWindow: true,
+            flipX,
+            sourceScaleX: scaleX,
+            sourceScaleY: scaleY,
+            crop: rect,
+            cropResolution: {
+              width: rect.width,
+              height: rect.height,
+            },
+          };
+        }
+      }
+    }
+
+    if (sourceFit.mode === "cover") {
+      const targetAspect = targetWidth / targetHeight;
+      const sourceAspect = sourceWidth / sourceHeight;
+      if (Math.abs(sourceAspect / targetAspect - 1) >= 0.002) {
+        const uniform = Math.max(
+          targetWidth / sourceWidth,
+          targetHeight / sourceHeight
+        );
+        const cropW = targetWidth / uniform;
+        const cropH = targetHeight / uniform;
+        return {
+          showCropWindow: true,
+          flipX,
+          sourceScaleX: uniform,
+          sourceScaleY: uniform,
+          crop: {
+            x: (sourceWidth - cropW) / 2,
+            y: (sourceHeight - cropH) / 2,
+            width: cropW,
+            height: cropH,
+          },
+          cropResolution: null,
+        };
+      }
+    }
+
+    return flipX ? { showCropWindow: false, flipX: true } : null;
+  }
+
   async function applyMappingProcessPreview(
     pair,
     leftFigure,
     rightFigure,
-    renderToken
+    renderToken,
+    cropOverlay
   ) {
+    if (
+      pair?.process?.algorithm !== "special.adventure-frame"
+      || mappingExplicitCrop(pair.process, true)
+    ) {
+      return;
+    }
     const leftImage = leftFigure.querySelector("img");
     const rightImage = rightFigure.querySelector("img");
-    if (!leftImage || !rightImage || !mappingProcessHasGeometry(pair.process)) {
+    if (!leftImage || !rightImage) {
       return;
     }
     await Promise.all([
@@ -1714,237 +1942,19 @@
     if (renderToken !== state.mappingPreviewRenderToken) {
       return;
     }
-    const targetWidth = leftImage.naturalWidth;
-    const targetHeight = leftImage.naturalHeight;
-    const sourceWidth = rightImage.naturalWidth;
-    const sourceHeight = rightImage.naturalHeight;
-    if (!targetWidth || !targetHeight || !sourceWidth || !sourceHeight) {
-      rightFigure.classList.remove("is-processing");
-      return;
-    }
-    rightFigure.dataset.originalWidth = String(sourceWidth);
-    rightFigure.dataset.originalHeight = String(sourceHeight);
-
-    const output = document.createElement("canvas");
-
-    if (pair.process?.algorithm === "special.adventure-frame") {
-      const explicitCrop = pair.process?.crop;
-      const cropX = Math.trunc(Number(explicitCrop?.x));
-      const cropY = Math.trunc(Number(explicitCrop?.y));
-      const cropW = Math.trunc(Number(explicitCrop?.width));
-      const cropH = Math.trunc(Number(explicitCrop?.height));
-      if (
-        explicitCrop
-        && typeof explicitCrop === "object"
-        && Number.isFinite(cropX)
-        && Number.isFinite(cropY)
-        && Number.isFinite(cropW)
-        && Number.isFinite(cropH)
-        && cropW > 0
-        && cropH > 0
-      ) {
-        const flipX = pair.process?.flipX === true;
-        const orientedCropX = flipX ? sourceWidth - (cropX + cropW) : cropX;
-        const orientedCropY = cropY;
-        const clipLeft = Math.max(0, orientedCropX);
-        const clipTop = Math.max(0, orientedCropY);
-        const clipRight = Math.min(sourceWidth, orientedCropX + cropW);
-        const clipBottom = Math.min(sourceHeight, orientedCropY + cropH);
-        const baseScale = Math.min(targetWidth / cropW, targetHeight / cropH);
-        const renderScale = baseScale > 0 && baseScale < 1 ? 1 / baseScale : 1;
-        output.width = Math.max(1, Math.round(targetWidth * renderScale));
-        output.height = Math.max(1, Math.round(targetHeight * renderScale));
-        const context = output.getContext("2d");
-        context.imageSmoothingEnabled = true;
-        if (clipRight > clipLeft && clipBottom > clipTop) {
-          const oriented = document.createElement("canvas");
-          oriented.width = sourceWidth;
-          oriented.height = sourceHeight;
-          const orientedContext = oriented.getContext("2d");
-          if (flipX) {
-            orientedContext.translate(sourceWidth, 0);
-            orientedContext.scale(-1, 1);
-          }
-          orientedContext.drawImage(rightImage, 0, 0);
-          const drawScale = baseScale * renderScale;
-          const fittedLeft = (output.width - cropW * drawScale) / 2;
-          const fittedTop = (output.height - cropH * drawScale) / 2;
-          context.drawImage(
-            oriented,
-            clipLeft,
-            clipTop,
-            clipRight - clipLeft,
-            clipBottom - clipTop,
-            fittedLeft + (clipLeft - orientedCropX) * drawScale,
-            fittedTop + (clipTop - orientedCropY) * drawScale,
-            (clipRight - clipLeft) * drawScale,
-            (clipBottom - clipTop) * drawScale
-          );
-        }
-        setMappingPreviewResolution(rightFigure, cropW, cropH, {
-          originalWidth: sourceWidth,
-          originalHeight: sourceHeight,
-        });
-        state.mappingPreviewFit?.();
-      } else {
-        const transform = await adventureFrameTransformForPair(
-          pair,
-          leftImage,
-          rightImage
-        );
-        if (renderToken !== state.mappingPreviewRenderToken) {
-          return;
-        }
-        if (!transform) {
-          rightFigure.classList.remove("is-processing");
-          return;
-        }
-        const oriented = document.createElement("canvas");
-        oriented.width = sourceWidth;
-        oriented.height = sourceHeight;
-        const orientedContext = oriented.getContext("2d");
-        if (pair.process?.flipX === true) {
-          orientedContext.translate(sourceWidth, 0);
-          orientedContext.scale(-1, 1);
-        }
-        orientedContext.drawImage(rightImage, 0, 0);
-
-        const renderScale = transform.baseScale > 0 && transform.baseScale < 1
-          ? 1 / transform.baseScale
-          : 1;
-        output.width = Math.max(1, Math.round(targetWidth * renderScale));
-        output.height = Math.max(1, Math.round(targetHeight * renderScale));
-        const context = output.getContext("2d");
-        context.imageSmoothingEnabled = true;
-
-        const frameSourceAnchorX =
-          transform.sourceAnchorX + (sourceWidth - transform.refSourceWidth) / 2;
-        const frameSourceAnchorY =
-          transform.sourceAnchorY + (sourceHeight - transform.refSourceHeight);
-        const drawScale = transform.baseScale * renderScale;
-        const destLeft =
-          (transform.guideAnchorX - frameSourceAnchorX * transform.baseScale) * renderScale;
-        const destTop =
-          (transform.guideAnchorY - frameSourceAnchorY * transform.baseScale) * renderScale;
-        const drawWidth = sourceWidth * drawScale;
-        const drawHeight = sourceHeight * drawScale;
-        context.drawImage(
-          oriented,
-          0,
-          0,
-          sourceWidth,
-          sourceHeight,
-          destLeft,
-          destTop,
-          drawWidth,
-          drawHeight
-        );
-        const effectiveWidth = transform.baseScale > 0
-          ? Math.max(1, Math.round(targetWidth / transform.baseScale))
-          : sourceWidth;
-        const effectiveHeight = transform.baseScale > 0
-          ? Math.max(1, Math.round(targetHeight / transform.baseScale))
-          : sourceHeight;
-        setMappingPreviewResolution(rightFigure, effectiveWidth, effectiveHeight, {
-          originalWidth: sourceWidth,
-          originalHeight: sourceHeight,
-        });
-        state.mappingPreviewFit?.();
-      }
-    } else {
-      const crop = mappingProcessCropRect(rightImage, pair.process);
-      setMappingPreviewResolution(rightFigure, crop.width, crop.height, {
-        originalWidth: sourceWidth,
-        originalHeight: sourceHeight,
-      });
-      state.mappingPreviewFit?.();
-      const cropped = document.createElement("canvas");
-      cropped.width = crop.width;
-      cropped.height = crop.height;
-      const croppedContext = cropped.getContext("2d");
-      croppedContext.imageSmoothingEnabled = true;
-      croppedContext.save();
-      if (pair.process?.flipX === true) {
-        croppedContext.translate(crop.width, 0);
-        croppedContext.scale(-1, 1);
-      }
-      croppedContext.drawImage(
-        rightImage,
-        crop.x,
-        crop.y,
-        crop.width,
-        crop.height,
-        0,
-        0,
-        crop.width,
-        crop.height
-      );
-      croppedContext.restore();
-
-      const fit = mappingPreviewFit(pair).mode;
-      let drawWidth = targetWidth;
-      let drawHeight = targetHeight;
-      if (fit === "contain" || fit === "cover") {
-        const scaleX = targetWidth / crop.width;
-        const scaleY = targetHeight / crop.height;
-        const scale = fit === "cover"
-          ? Math.max(scaleX, scaleY)
-          : Math.min(scaleX, scaleY);
-        const renderScale = scale > 0 && scale < 1 ? 1 / scale : 1;
-        output.width = Math.max(1, Math.round(targetWidth * renderScale));
-        output.height = Math.max(1, Math.round(targetHeight * renderScale));
-        const drawScale = scale * renderScale;
-        drawWidth = crop.width * drawScale;
-        drawHeight = crop.height * drawScale;
-      } else {
-        output.width = Math.max(targetWidth, crop.width);
-        output.height = Math.max(targetHeight, crop.height);
-        drawWidth = output.width;
-        drawHeight = output.height;
-      }
-      const context = output.getContext("2d");
-      context.imageSmoothingEnabled = true;
-      const drawX = (output.width - drawWidth) / 2;
-      const drawY = (output.height - drawHeight) / 2;
-      context.save();
-      context.beginPath();
-      context.rect(0, 0, output.width, output.height);
-      context.clip();
-      context.drawImage(
-        cropped,
-        0,
-        0,
-        crop.width,
-        crop.height,
-        drawX,
-        drawY,
-        drawWidth,
-        drawHeight
-      );
-      context.restore();
-    }
-
-    const blob = await new Promise((resolve) => {
-      output.toBlob(resolve, "image/png");
-    });
+    const transform = await adventureFrameTransformForPair(
+      pair,
+      leftImage,
+      rightImage
+    );
     if (renderToken !== state.mappingPreviewRenderToken) {
       return;
     }
-    if (!blob) {
-      rightFigure.classList.remove("is-processing");
-      return;
+    if (cropOverlay) {
+      cropOverlay.asyncAdventureTransform = transform;
     }
-    if (state.mappingPreviewProcessUrl) {
-      URL.revokeObjectURL(state.mappingPreviewProcessUrl);
-    }
-    state.mappingPreviewProcessUrl = URL.createObjectURL(blob);
-    rightImage.dataset.fit = "fill";
-    rightImage.src = state.mappingPreviewProcessUrl;
-    await mappingImageDimensions(rightImage);
-    if (renderToken === state.mappingPreviewRenderToken) {
-      rightFigure.classList.remove("is-processing");
-      state.mappingPreviewFit?.();
-    }
+    rightFigure.classList.remove("is-processing");
+    state.mappingPreviewFit?.();
   }
 
   const MAPPING_PREVIEW_ZOOM_LEVELS = [50, 75, 100, 200, 400];
@@ -2019,34 +2029,71 @@
     return Math.min(1, Math.max(0, numeric));
   }
 
-  function computeDualPaneLayout(availW, availH, panelW, panelH, dividerW = 2) {
+  function computeDualPaneLayout(
+    availW,
+    availH,
+    leftPanelW,
+    leftPanelH,
+    dividerW = 2,
+    rightPanelW = leftPanelW,
+    rightPanelH = leftPanelH
+  ) {
     const sb = nativeScrollbarSize();
     const slot = sb + 2;
     const safeAvailW = Math.max(40, Math.floor(availW));
     const safeAvailH = Math.max(40, Math.floor(availH));
-    let needX = panelW * 2 + dividerW > safeAvailW;
-    let needY = panelH > safeAvailH;
-    for (let pass = 0; pass < 2; pass += 1) {
+    const maxPanelH = Math.max(leftPanelH, rightPanelH);
+    let needX = leftPanelW + rightPanelW + dividerW > safeAvailW;
+    let needY = maxPanelH > safeAvailH;
+    const computePanes = (contentW, contentH) => {
+      const usableW = Math.max(2, contentW - dividerW);
+      const halfW = Math.max(1, Math.floor(usableW / 2));
+      let leftPaneW;
+      let rightPaneW;
+      if (leftPanelW + rightPanelW <= usableW) {
+        leftPaneW = leftPanelW;
+        rightPaneW = rightPanelW;
+      } else if (leftPanelW <= halfW) {
+        leftPaneW = leftPanelW;
+        rightPaneW = Math.min(rightPanelW, Math.max(1, usableW - leftPaneW));
+      } else if (rightPanelW <= halfW) {
+        rightPaneW = rightPanelW;
+        leftPaneW = Math.min(leftPanelW, Math.max(1, usableW - rightPaneW));
+      } else {
+        leftPaneW = halfW;
+        rightPaneW = Math.max(1, usableW - halfW);
+      }
+      const leftPaneH = Math.min(leftPanelH, Math.max(1, contentH));
+      const rightPaneH = Math.min(rightPanelH, Math.max(1, contentH));
+      return { leftPaneW, leftPaneH, rightPaneW, rightPaneH };
+    };
+    let panes;
+    for (let pass = 0; pass < 3; pass += 1) {
       const contentW = Math.max(20, safeAvailW - (needY ? slot : 0));
       const contentH = Math.max(20, safeAvailH - (needX ? slot : 0));
-      const maxPaneW = Math.max(1, Math.floor((contentW - dividerW) / 2));
-      const maxPaneH = Math.max(1, contentH);
-      needX = panelW > maxPaneW;
-      needY = panelH > maxPaneH;
+      panes = computePanes(contentW, contentH);
+      needX = leftPanelW > panes.leftPaneW || rightPanelW > panes.rightPaneW;
+      needY = leftPanelH > panes.leftPaneH || rightPanelH > panes.rightPaneH;
     }
-    const contentW = Math.max(20, safeAvailW - (needY ? slot : 0));
-    const contentH = Math.max(20, safeAvailH - (needX ? slot : 0));
-    const maxPaneW = Math.max(1, Math.floor((contentW - dividerW) / 2));
-    const maxPaneH = Math.max(1, contentH);
-    const paneW = Math.min(panelW, maxPaneW);
-    const paneH = Math.min(panelH, maxPaneH);
+    const leftMaxOffsetX = Math.max(0, leftPanelW - panes.leftPaneW);
+    const rightMaxOffsetX = Math.max(0, rightPanelW - panes.rightPaneW);
+    const leftMaxOffsetY = Math.max(0, leftPanelH - panes.leftPaneH);
+    const rightMaxOffsetY = Math.max(0, rightPanelH - panes.rightPaneH);
     return {
-      paneW,
-      paneH,
-      maxOffsetX: Math.max(0, panelW - paneW),
-      maxOffsetY: Math.max(0, panelH - paneH),
-      needX: panelW > paneW,
-      needY: panelH > paneH,
+      paneW: Math.max(panes.leftPaneW, panes.rightPaneW),
+      paneH: Math.max(panes.leftPaneH, panes.rightPaneH),
+      leftPaneW: panes.leftPaneW,
+      leftPaneH: panes.leftPaneH,
+      rightPaneW: panes.rightPaneW,
+      rightPaneH: panes.rightPaneH,
+      leftMaxOffsetX,
+      rightMaxOffsetX,
+      leftMaxOffsetY,
+      rightMaxOffsetY,
+      maxOffsetX: Math.max(leftMaxOffsetX, rightMaxOffsetX),
+      maxOffsetY: Math.max(leftMaxOffsetY, rightMaxOffsetY),
+      needX,
+      needY,
       scrollbarSize: sb,
     };
   }
@@ -2069,6 +2116,31 @@
     return { scrollX, spacerX, scrollY, spacerY };
   }
 
+  function offsetFromFocusedPan(pan, maxOffset, focusOffset) {
+    if (maxOffset <= 0) {
+      return 0;
+    }
+    const p = clamp01(pan);
+    const f = Math.min(maxOffset, Math.max(0, focusOffset));
+    if (p <= 0.5) {
+      return Math.round(f * (p * 2));
+    }
+    return Math.round(f + (maxOffset - f) * ((p - 0.5) * 2));
+  }
+
+  function focusedPanFromOffset(offset, maxOffset, focusOffset) {
+    if (maxOffset <= 0) {
+      return 0.5;
+    }
+    const clamped = Math.min(maxOffset, Math.max(0, offset));
+    const f = Math.min(maxOffset, Math.max(0, focusOffset));
+    if (clamped <= f) {
+      return f > 0 ? 0.5 * (clamped / f) : 0.5;
+    }
+    const tail = maxOffset - f;
+    return tail > 0 ? 0.5 + 0.5 * ((clamped - f) / tail) : 1;
+  }
+
   function attachDualPaneSync({
     stage,
     leftPane,
@@ -2087,10 +2159,27 @@
     const syncState = {
       paneW: 1,
       paneH: 1,
+      leftPaneH: 1,
+      rightPaneH: 1,
       panelW: 1,
       panelH: 1,
+      leftMaxOffsetX: 0,
+      rightMaxOffsetX: 0,
+      leftMaxOffsetY: 0,
+      rightMaxOffsetY: 0,
+      leftFocusOffsetX: 0,
+      rightFocusOffsetX: 0,
+      leftFocusOffsetY: 0,
+      rightFocusOffsetY: 0,
+      leftFocusY: 0,
+      rightFocusY: 0,
+      alignFocusY: false,
+      focusOffsetX: 0,
+      focusOffsetY: 0,
       maxOffsetX: 0,
       maxOffsetY: 0,
+      panX: 0.5,
+      panY: 0.5,
       offsetX: 0,
       offsetY: 0,
       lastBarScrollX: -1,
@@ -2098,9 +2187,55 @@
     };
 
     const applyTransform = () => {
-      const transform = `translate(${-syncState.offsetX}px, ${-syncState.offsetY}px)`;
-      leftSurface.style.transform = transform;
-      rightSurface.style.transform = transform;
+      const leftX = offsetFromFocusedPan(
+        syncState.panX,
+        syncState.leftMaxOffsetX,
+        syncState.leftFocusOffsetX
+      );
+      const leftY = offsetFromFocusedPan(
+        syncState.panY,
+        syncState.leftMaxOffsetY,
+        syncState.leftFocusOffsetY
+      );
+      const rightX = offsetFromFocusedPan(
+        syncState.panX,
+        syncState.rightMaxOffsetX,
+        syncState.rightFocusOffsetX
+      );
+      const rightY = offsetFromFocusedPan(
+        syncState.panY,
+        syncState.rightMaxOffsetY,
+        syncState.rightFocusOffsetY
+      );
+      leftSurface.style.transform = `translate(${-leftX}px, ${-leftY}px)`;
+      rightSurface.style.transform = `translate(${-rightX}px, ${-rightY}px)`;
+
+      if (syncState.alignFocusY) {
+        const visibleLeftY = syncState.leftFocusY - leftY;
+        const visibleRightY = syncState.rightFocusY - rightY;
+        let leftMarginTop = 0;
+        let rightMarginTop = 0;
+        if (syncState.leftMaxOffsetY === 0 && syncState.rightMaxOffsetY === 0) {
+          const topReach = Math.max(visibleLeftY, visibleRightY);
+          leftMarginTop = Math.max(0, Math.round(topReach - visibleLeftY));
+          rightMarginTop = Math.max(0, Math.round(topReach - visibleRightY));
+        } else if (syncState.leftPaneH < syncState.rightPaneH) {
+          leftMarginTop = Math.min(
+            syncState.rightPaneH - syncState.leftPaneH,
+            Math.max(0, Math.round(visibleRightY - visibleLeftY))
+          );
+        } else if (syncState.rightPaneH < syncState.leftPaneH) {
+          rightMarginTop = Math.min(
+            syncState.leftPaneH - syncState.rightPaneH,
+            Math.max(0, Math.round(visibleLeftY - visibleRightY))
+          );
+        }
+        leftPane.style.marginTop = leftMarginTop > 0 ? `${leftMarginTop}px` : "";
+        rightPane.style.marginTop = rightMarginTop > 0 ? `${rightMarginTop}px` : "";
+      } else {
+        leftPane.style.marginTop = "";
+        rightPane.style.marginTop = "";
+      }
     };
 
     const syncBarsFromOffset = () => {
@@ -2136,40 +2271,93 @@
         Math.max(0, Math.round(nextY))
       );
       const prevPan = getPan();
-      setPan(
-        syncState.maxOffsetX > 0 ? syncState.offsetX / syncState.maxOffsetX : prevPan.x,
-        syncState.maxOffsetY > 0 ? syncState.offsetY / syncState.maxOffsetY : prevPan.y
-      );
+      syncState.panX = syncState.maxOffsetX > 0
+        ? focusedPanFromOffset(
+          syncState.offsetX,
+          syncState.maxOffsetX,
+          syncState.focusOffsetX
+        )
+        : clamp01(prevPan.x);
+      syncState.panY = syncState.maxOffsetY > 0
+        ? focusedPanFromOffset(
+          syncState.offsetY,
+          syncState.maxOffsetY,
+          syncState.focusOffsetY
+        )
+        : clamp01(prevPan.y);
+      setPan(syncState.panX, syncState.panY);
       applyTransform();
       if (syncBars) {
         syncBarsFromOffset();
       }
     };
 
-    const layout = (availW, availH, panelW, panelH) => {
-      const dividerW = divider ? 2 : 0;
+    const layout = (availW, availH, panelW, panelH, options = {}) => {
+      const rightPanelW = options.rightPanelW || panelW;
+      const rightPanelH = options.rightPanelH || panelH;
+      const dividerW = options.gapW ?? (divider ? 2 : 0);
       const metrics = computeDualPaneLayout(
         availW,
         availH,
         panelW,
         panelH,
-        dividerW
+        dividerW,
+        rightPanelW,
+        rightPanelH
       );
+      const leftFocusX = options.leftFocusX ?? panelW / 2;
+      const leftFocusY = options.leftFocusY ?? panelH / 2;
+      const rightFocusX = options.rightFocusX ?? rightPanelW / 2;
+      const rightFocusY = options.rightFocusY ?? rightPanelH / 2;
+
       syncState.paneW = metrics.paneW;
       syncState.paneH = metrics.paneH;
-      syncState.panelW = panelW;
-      syncState.panelH = panelH;
+      syncState.leftPaneH = metrics.leftPaneH;
+      syncState.rightPaneH = metrics.rightPaneH;
+      syncState.panelW = Math.max(panelW, rightPanelW);
+      syncState.panelH = Math.max(panelH, rightPanelH);
+      syncState.leftMaxOffsetX = metrics.leftMaxOffsetX;
+      syncState.rightMaxOffsetX = metrics.rightMaxOffsetX;
+      syncState.leftMaxOffsetY = metrics.leftMaxOffsetY;
+      syncState.rightMaxOffsetY = metrics.rightMaxOffsetY;
+      syncState.leftFocusOffsetX = Math.min(
+        metrics.leftMaxOffsetX,
+        Math.max(0, Math.round(leftFocusX - metrics.leftPaneW / 2))
+      );
+      syncState.rightFocusOffsetX = Math.min(
+        metrics.rightMaxOffsetX,
+        Math.max(0, Math.round(rightFocusX - metrics.rightPaneW / 2))
+      );
+      syncState.leftFocusOffsetY = Math.min(
+        metrics.leftMaxOffsetY,
+        Math.max(0, Math.round(leftFocusY - metrics.leftPaneH / 2))
+      );
+      syncState.rightFocusOffsetY = Math.min(
+        metrics.rightMaxOffsetY,
+        Math.max(0, Math.round(rightFocusY - metrics.rightPaneH / 2))
+      );
+      syncState.leftFocusY = leftFocusY;
+      syncState.rightFocusY = rightFocusY;
+      syncState.alignFocusY = Boolean(options.alignFocusY);
       syncState.maxOffsetX = metrics.maxOffsetX;
       syncState.maxOffsetY = metrics.maxOffsetY;
+      syncState.focusOffsetX =
+        metrics.rightMaxOffsetX >= metrics.leftMaxOffsetX
+          ? syncState.rightFocusOffsetX
+          : syncState.leftFocusOffsetX;
+      syncState.focusOffsetY =
+        metrics.rightMaxOffsetY >= metrics.leftMaxOffsetY
+          ? syncState.rightFocusOffsetY
+          : syncState.leftFocusOffsetY;
 
-      leftPane.style.width = `${metrics.paneW}px`;
-      leftPane.style.height = `${metrics.paneH}px`;
-      rightPane.style.width = `${metrics.paneW}px`;
-      rightPane.style.height = `${metrics.paneH}px`;
+      leftPane.style.width = `${metrics.leftPaneW}px`;
+      leftPane.style.height = `${metrics.leftPaneH}px`;
+      rightPane.style.width = `${metrics.rightPaneW}px`;
+      rightPane.style.height = `${metrics.rightPaneH}px`;
       leftSurface.style.width = `${panelW}px`;
       leftSurface.style.height = `${panelH}px`;
-      rightSurface.style.width = `${panelW}px`;
-      rightSurface.style.height = `${panelH}px`;
+      rightSurface.style.width = `${rightPanelW}px`;
+      rightSurface.style.height = `${rightPanelH}px`;
       if (divider) {
         divider.style.height = `${metrics.paneH}px`;
       }
@@ -2177,14 +2365,33 @@
       const pannable = metrics.needX || metrics.needY;
       stage.classList.toggle("is-pannable", pannable);
 
-      const barW = metrics.paneW * 2 + dividerW;
+      const pan = getPan();
+      syncState.panX = clamp01(pan.x);
+      syncState.panY = clamp01(pan.y);
+      syncState.offsetX = offsetFromFocusedPan(
+        syncState.panX,
+        syncState.maxOffsetX,
+        syncState.focusOffsetX
+      );
+      syncState.offsetY = offsetFromFocusedPan(
+        syncState.panY,
+        syncState.maxOffsetY,
+        syncState.focusOffsetY
+      );
+      applyTransform();
+
+      const barW = metrics.leftPaneW + metrics.rightPaneW + dividerW;
       if (metrics.needX) {
         scrollX.hidden = false;
         scrollX.style.width = `${barW}px`;
         scrollX.style.height = `${metrics.scrollbarSize}px`;
+        const widthRatio = Math.max(
+          panelW / Math.max(1, metrics.leftPaneW),
+          rightPanelW / Math.max(1, metrics.rightPaneW)
+        );
         spacerX.style.width = `${Math.max(
           barW + 1,
-          Math.round(barW * (panelW / Math.max(1, metrics.paneW)))
+          Math.round(barW * widthRatio)
         )}px`;
       } else {
         scrollX.hidden = true;
@@ -2194,15 +2401,15 @@
         scrollY.hidden = false;
         scrollY.style.width = `${metrics.scrollbarSize}px`;
         scrollY.style.height = `${metrics.paneH}px`;
-        spacerY.style.height = `${Math.max(metrics.paneH + 1, panelH)}px`;
+        spacerY.style.height = `${Math.max(
+          metrics.paneH + 1,
+          panelH,
+          rightPanelH
+        )}px`;
       } else {
         scrollY.hidden = true;
       }
 
-      const pan = getPan();
-      syncState.offsetX = Math.round(metrics.maxOffsetX * clamp01(pan.x));
-      syncState.offsetY = Math.round(metrics.maxOffsetY * clamp01(pan.y));
-      applyTransform();
       syncBarsFromOffset();
       return metrics;
     };
@@ -2222,7 +2429,12 @@
       }
       const ratio = clamp01(scrollX.scrollLeft / maxBarX);
       syncState.offsetX = Math.round(ratio * syncState.maxOffsetX);
-      setPan(ratio, getPan().y);
+      syncState.panX = focusedPanFromOffset(
+        syncState.offsetX,
+        syncState.maxOffsetX,
+        syncState.focusOffsetX
+      );
+      setPan(syncState.panX, getPan().y);
       applyTransform();
     });
 
@@ -2241,7 +2453,12 @@
       }
       const ratio = clamp01(scrollY.scrollTop / maxBarY);
       syncState.offsetY = Math.round(ratio * syncState.maxOffsetY);
-      setPan(getPan().x, ratio);
+      syncState.panY = focusedPanFromOffset(
+        syncState.offsetY,
+        syncState.maxOffsetY,
+        syncState.focusOffsetY
+      );
+      setPan(getPan().x, syncState.panY);
       applyTransform();
     });
 
@@ -2420,8 +2637,9 @@
     note,
     leftFigure,
     rightFigure,
-    sourceFitLabel,
-    reuseCachedBounds = false
+    sourceFit,
+    reuseCachedBounds = false,
+    cropOverlay = null
   ) {
     const leftImage = leftFigure.querySelector("img");
     const rightImage = rightFigure.querySelector("img");
@@ -2447,14 +2665,43 @@
         ),
       };
     };
+    const resetRightImageRect = () => {
+      rightImage.style.left = "";
+      rightImage.style.top = "";
+      rightImage.style.right = "";
+      rightImage.style.bottom = "";
+      rightImage.style.width = "";
+      rightImage.style.height = "";
+    };
     const cachedBounds = state.mappingPreviewBounds;
     if (reuseCachedBounds && cachedBounds.width > 0 && cachedBounds.height > 0) {
       const { availableWidth, availableHeight } = measureAvailable();
+      const cachedCrop = Boolean(cropOverlay && cachedBounds.hasCoverCrop);
+      if (cropOverlay) {
+        cropOverlay.stage.classList.toggle("has-cover-crop", cachedCrop);
+        cropOverlay.window.hidden = !cachedCrop;
+        if (cachedCrop && cachedBounds.cropRect) {
+          cropOverlay.window.style.left = `${cachedBounds.cropRect.left}px`;
+          cropOverlay.window.style.top = `${cachedBounds.cropRect.top}px`;
+          cropOverlay.window.style.width = `${cachedBounds.cropRect.width}px`;
+          cropOverlay.window.style.height = `${cachedBounds.cropRect.height}px`;
+        }
+      }
       dualSync.layout(
         availableWidth,
         availableHeight,
         cachedBounds.width,
-        cachedBounds.height
+        cachedBounds.height,
+        {
+          rightPanelW: cachedBounds.rightWidth || cachedBounds.width,
+          rightPanelH: cachedBounds.rightHeight || cachedBounds.height,
+          leftFocusX: cachedBounds.width / 2,
+          leftFocusY: cachedBounds.height / 2,
+          rightFocusX: cachedBounds.rightFocusX,
+          rightFocusY: cachedBounds.rightFocusY,
+          alignFocusY: cachedCrop,
+          gapW: cachedCrop ? 2 : undefined,
+        }
       );
     }
     const update = () => {
@@ -2466,62 +2713,186 @@
         return;
       }
       setMappingPreviewResolution(leftFigure, leftWidth, leftHeight);
-      const rightDisplayWidth = Number(
-        rightFigure.dataset.resolutionWidth || rightWidth || 0
+
+      const overlay = cropOverlay
+        ? resolveMappingSourceOverlay(
+          cropOverlay.pair,
+          leftImage,
+          rightImage,
+          cropOverlay.asyncAdventureTransform
+        )
+        : null;
+      const showCropWindow = Boolean(
+        cropOverlay && overlay?.showCropWindow && overlay.crop
       );
-      const rightDisplayHeight = Number(
-        rightFigure.dataset.resolutionHeight || rightHeight || 0
-      );
-      setMappingPreviewResolution(
-        rightFigure,
-        rightDisplayWidth,
-        rightDisplayHeight,
-        rightFigure.dataset.originalWidth
-          ? {
-            originalWidth: Number(rightFigure.dataset.originalWidth),
-            originalHeight: Number(rightFigure.dataset.originalHeight),
+      rightImage.classList.toggle("is-flipped-x", Boolean(overlay?.flipX));
+      rightImage.dataset.fit = showCropWindow ? "fill" : sourceFit.mode;
+
+      if (rightWidth > 0 && rightHeight > 0) {
+        setMappingPreviewResolution(rightFigure, rightWidth, rightHeight);
+        if (overlay?.cropResolution) {
+          const resolution = rightFigure._resolutionElement
+            || rightFigure.querySelector(".mapping-preview-resolution");
+          if (resolution) {
+            resolution.title =
+              `Crop ${overlay.cropResolution.width} × ${overlay.cropResolution.height} px`
+              + ` from ${rightWidth} × ${rightHeight} px`;
           }
-          : null
-      );
+        }
+      }
+
+      const leftAspect = leftWidth / leftHeight;
+      let surfaceMinX = 0;
+      let surfaceMinY = 0;
+      let rightBaseWidth = leftWidth;
+      let rightBaseHeight = leftHeight;
+      let imgBaseWidth = leftWidth;
+      let imgBaseHeight = leftHeight;
+      let cropBaseLeft = 0;
+      let cropBaseTop = 0;
+      let cropBaseWidth = leftWidth;
+      let cropBaseHeight = leftHeight;
+      let alignedBaseHeight = leftHeight;
+
+      if (showCropWindow) {
+        imgBaseWidth = rightWidth * overlay.sourceScaleX;
+        imgBaseHeight = rightHeight * overlay.sourceScaleY;
+        const rawCropLeft = overlay.crop.x * overlay.sourceScaleX;
+        const rawCropTop = overlay.crop.y * overlay.sourceScaleY;
+        cropBaseWidth = overlay.crop.width * overlay.sourceScaleX;
+        cropBaseHeight = overlay.crop.height * overlay.sourceScaleY;
+        surfaceMinX = Math.min(0, rawCropLeft);
+        surfaceMinY = Math.min(0, rawCropTop);
+        const surfaceMaxX = Math.max(imgBaseWidth, rawCropLeft + cropBaseWidth);
+        const surfaceMaxY = Math.max(imgBaseHeight, rawCropTop + cropBaseHeight);
+        rightBaseWidth = Math.max(1, surfaceMaxX - surfaceMinX);
+        rightBaseHeight = Math.max(1, surfaceMaxY - surfaceMinY);
+        cropBaseLeft = rawCropLeft - surfaceMinX;
+        cropBaseTop = rawCropTop - surfaceMinY;
+        const rightFocusBaseY = cropBaseTop + cropBaseHeight / 2;
+        alignedBaseHeight =
+          Math.max(leftHeight / 2, rightFocusBaseY)
+          + Math.max(leftHeight / 2, rightBaseHeight - rightFocusBaseY);
+      }
+
       const { availableWidth, availableHeight } = measureAvailable();
       if (!state.mappingPreviewZoomManual) {
         setMappingPreviewZoom(
           autoMappingPreviewZoom(
-            leftWidth,
-            leftHeight,
+            (leftWidth + rightBaseWidth) / 2,
+            Math.max(leftHeight, rightBaseHeight, alignedBaseHeight),
             availableWidth,
             availableHeight
           )
         );
       }
-      const leftAspect = leftWidth / leftHeight;
+
       const scale = state.mappingPreviewZoom / 100;
       const displayWidth = Math.max(1, Math.round(leftWidth * scale));
       const displayHeight = Math.max(1, Math.round(leftHeight * scale));
+      let rightDisplayPanelWidth = displayWidth;
+      let rightDisplayPanelHeight = displayHeight;
+      let rightFocusX = displayWidth / 2;
+      let rightFocusY = displayHeight / 2;
+      let cropRect = null;
+
+      if (showCropWindow) {
+        rightDisplayPanelWidth = Math.max(
+          1,
+          Math.round(rightBaseWidth * scale)
+        );
+        rightDisplayPanelHeight = Math.max(
+          1,
+          Math.round(rightBaseHeight * scale)
+        );
+        const imgOffsetX = Math.round(-surfaceMinX * scale);
+        const imgOffsetY = Math.round(-surfaceMinY * scale);
+        const imgDisplayW = Math.max(1, Math.round(imgBaseWidth * scale));
+        const imgDisplayH = Math.max(1, Math.round(imgBaseHeight * scale));
+        if (
+          imgOffsetX !== 0
+          || imgOffsetY !== 0
+          || imgDisplayW !== rightDisplayPanelWidth
+          || imgDisplayH !== rightDisplayPanelHeight
+        ) {
+          rightImage.style.left = `${imgOffsetX}px`;
+          rightImage.style.top = `${imgOffsetY}px`;
+          rightImage.style.right = "auto";
+          rightImage.style.bottom = "auto";
+          rightImage.style.width = `${imgDisplayW}px`;
+          rightImage.style.height = `${imgDisplayH}px`;
+        } else {
+          resetRightImageRect();
+        }
+        const cropLeft = Math.round(cropBaseLeft * scale);
+        const cropTop = Math.round(cropBaseTop * scale);
+        const cropW = Math.max(1, Math.round(cropBaseWidth * scale));
+        const cropH = Math.max(1, Math.round(cropBaseHeight * scale));
+        cropRect = {
+          left: cropLeft,
+          top: cropTop,
+          width: cropW,
+          height: cropH,
+        };
+        rightFocusX = cropLeft + cropW / 2;
+        rightFocusY = cropTop + cropH / 2;
+        cropOverlay.stage.classList.toggle("has-cover-crop", true);
+        cropOverlay.window.hidden = false;
+        cropOverlay.window.style.left = `${cropLeft}px`;
+        cropOverlay.window.style.top = `${cropTop}px`;
+        cropOverlay.window.style.width = `${cropW}px`;
+        cropOverlay.window.style.height = `${cropH}px`;
+      } else {
+        resetRightImageRect();
+        if (cropOverlay) {
+          cropOverlay.stage.classList.toggle("has-cover-crop", false);
+          cropOverlay.window.hidden = true;
+        }
+      }
+
       state.mappingPreviewBounds = {
         width: displayWidth,
         height: displayHeight,
+        rightWidth: rightDisplayPanelWidth,
+        rightHeight: rightDisplayPanelHeight,
+        rightFocusX,
+        rightFocusY,
+        cropRect,
+        hasCoverCrop: showCropWindow,
       };
       const metrics = dualSync.layout(
         availableWidth,
         availableHeight,
         displayWidth,
-        displayHeight
+        displayHeight,
+        {
+          rightPanelW: rightDisplayPanelWidth,
+          rightPanelH: rightDisplayPanelHeight,
+          leftFocusX: displayWidth / 2,
+          leftFocusY: displayHeight / 2,
+          rightFocusX,
+          rightFocusY,
+          alignFocusY: showCropWindow,
+          gapW: showCropWindow ? 2 : undefined,
+        }
       );
+
+      const scaleRefWidth = overlay?.cropResolution?.width || rightWidth;
+      const scaleRefHeight = overlay?.cropResolution?.height || rightHeight;
       if (rightFigure.dataset.uniformScale) {
         note.textContent =
           `Frame ${leftAspect.toFixed(2)}:1 | `
-          + `${sourceFitLabel} | Scale ${rightFigure.dataset.uniformScale}x`;
+          + `${sourceFit.label} | Scale ${rightFigure.dataset.uniformScale}x`;
         note.hidden = false;
-      } else if (rightDisplayWidth > 0 && rightDisplayHeight > 0) {
-        const xRatio = rightDisplayWidth / leftWidth;
-        const yRatio = rightDisplayHeight / leftHeight;
+      } else if (scaleRefWidth > 0 && scaleRefHeight > 0) {
+        const xRatio = scaleRefWidth / leftWidth;
+        const yRatio = scaleRefHeight / leftHeight;
         const ratio = Math.abs(xRatio - yRatio) < 0.005
           ? `${((xRatio + yRatio) / 2).toFixed(2)}x`
           : `X ${xRatio.toFixed(2)}x / Y ${yRatio.toFixed(2)}x`;
         note.textContent =
           `Frame ${leftAspect.toFixed(2)}:1 | `
-          + `${sourceFitLabel} | Scale ${ratio}`;
+          + `${sourceFit.label} | Scale ${ratio}`;
         note.hidden = false;
       } else {
         note.hidden = true;
@@ -2606,10 +2977,17 @@
       "mapping-preview-high",
       sourceFit.mode
     );
-    rightFigure.classList.toggle(
-      "is-processing",
-      mappingProcessHasGeometry(pair.process)
-    );
+    const cropWindow = document.createElement("div");
+    cropWindow.className = "mapping-cover-crop-window";
+    cropWindow.hidden = true;
+    cropWindow.setAttribute("aria-hidden", "true");
+    rightFigure
+      .querySelector(".mapping-preview-surface")
+      .append(cropWindow);
+    const needsAsyncAdventureFrame =
+      pair?.process?.algorithm === "special.adventure-frame"
+      && !mappingExplicitCrop(pair.process, true);
+    rightFigure.classList.toggle("is-processing", needsAsyncAdventureFrame);
     const isSamePair = pair.key === state.mappingPreviewPairKey;
     if (!isSamePair) {
       state.mappingPreviewPairKey = pair.key;
@@ -2684,6 +3062,12 @@
     note.hidden = true;
     footer.append(captions, note);
 
+    const cropOverlay = {
+      pair,
+      stage,
+      window: cropWindow,
+      asyncAdventureTransform: null,
+    };
     elements.mappingPreviewStage.append(viewport, footer);
     fitMappingSideBySidePreview(
       viewport,
@@ -2692,14 +3076,16 @@
       note,
       leftFigure,
       rightFigure,
-      sourceFit.label,
-      isSamePair
+      sourceFit,
+      isSamePair,
+      cropOverlay
     );
     void applyMappingProcessPreview(
       pair,
       leftFigure,
       rightFigure,
-      renderToken
+      renderToken,
+      cropOverlay
     );
     elements.mappingPreviewTitle.textContent =
       `${leftLabel} -> ${rightDisplayLabel}`;
