@@ -1,6 +1,7 @@
 const STORAGE_KEY = "avw-frame-reviewer-v1";
 const BACKUP_STORAGE_KEY = `${STORAGE_KEY}-backup`;
 const CONFLICT_STORAGE_KEY = `${STORAGE_KEY}-conflict`;
+const UI_STORAGE_PREFIX = `${STORAGE_KEY}-ui:`;
 const API_BASE = window.location.pathname.replace(/\/$/, "");
 const DEF_PAIRING_API = "/mapping/def-pairing";
 const LAUNCH_PARAMS = new URLSearchParams(window.location.search);
@@ -88,6 +89,93 @@ let imageLoadInFlight = false;
 let pointerDragCandidate = null;
 let suppressCandidateClick = false;
 let genericContext = null;
+let uiStateHydrated = false;
+let uiStateSaveTimer = null;
+let pendingRestoredUiState = null;
+
+function uiStorageKey() {
+  const scope = REQUESTED_MAPPING
+    ? `${REQUESTED_MOD}:${REQUESTED_MAPPING}:${Number.isFinite(REQUESTED_LEFT_ID) ? REQUESTED_LEFT_ID : ""}`
+    : `avw:${REQUESTED_MOD}`;
+  return `${UI_STORAGE_PREFIX}${scope}`;
+}
+
+function loadUiState() {
+  try {
+    const raw = localStorage.getItem(uiStorageKey());
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveUiState() {
+  window.clearTimeout(uiStateSaveTimer);
+  uiStateSaveTimer = null;
+  if (!uiStateHydrated) {
+    return;
+  }
+  try {
+    const pinned = {};
+    for (const [creatureId, groupId] of pinnedCandidateGroups.entries()) {
+      pinned[String(creatureId)] = groupId;
+    }
+    localStorage.setItem(uiStorageKey(), JSON.stringify({
+      selectedCreatureId: Number.isInteger(selectedCreatureId)
+        ? selectedCreatureId
+        : null,
+      pinnedGroups: pinned,
+      scrollY: Math.max(0, Math.round(window.scrollY || 0)),
+      mappingStripScrollLeft: Math.max(
+        0,
+        Math.round(elements.mappingStrip?.scrollLeft || 0)
+      ),
+    }));
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function scheduleUiStateSave() {
+  window.clearTimeout(uiStateSaveTimer);
+  uiStateSaveTimer = window.setTimeout(saveUiState, 120);
+}
+
+function hydrateUiStateBeforeRender() {
+  const saved = loadUiState();
+  pendingRestoredUiState = saved;
+  if (saved?.pinnedGroups && typeof saved.pinnedGroups === "object") {
+    pinnedCandidateGroups.clear();
+    for (const [creatureKey, groupId] of Object.entries(saved.pinnedGroups)) {
+      const creatureNum = Number(creatureKey);
+      const groupNum = Number(groupId);
+      if (Number.isInteger(creatureNum) && Number.isInteger(groupNum)) {
+        pinnedCandidateGroups.set(creatureNum, groupNum);
+      }
+    }
+  }
+  uiStateHydrated = true;
+}
+
+function applyRestoredScrollState() {
+  const saved = pendingRestoredUiState;
+  pendingRestoredUiState = null;
+  if (!saved) {
+    return;
+  }
+  window.requestAnimationFrame(() => {
+    if (Number.isFinite(saved.mappingStripScrollLeft) && elements.mappingStrip) {
+      elements.mappingStrip.scrollLeft = Math.max(0, saved.mappingStripScrollLeft);
+    }
+    if (Number.isFinite(saved.scrollY) && saved.scrollY > 0) {
+      window.scrollTo(0, Math.max(0, saved.scrollY));
+    }
+  });
+}
 
 const ANIMATION_INTERVAL_MS = 160;
 
@@ -1283,6 +1371,7 @@ function renderCandidates(creature) {
         pinnedCandidateGroups.set(creature.id, group.group);
         showToast(`已置顶 group ${group.group}`);
       }
+      saveUiState();
       render();
     });
 
@@ -1647,11 +1736,18 @@ elements.select.addEventListener("change", () => {
   markStateChanged();
   pickedCandidate = null;
   persistState();
+  saveUiState();
   render();
 });
 
-elements.previousButton.addEventListener("click", () => navigateCreature(-1));
-elements.nextButton.addEventListener("click", () => navigateCreature(1));
+elements.previousButton.addEventListener("click", () => {
+  navigateCreature(-1);
+  saveUiState();
+});
+elements.nextButton.addEventListener("click", () => {
+  navigateCreature(1);
+  saveUiState();
+});
 
 elements.resetButton.addEventListener("click", () => {
   const creature = currentCreature();
@@ -1667,8 +1763,16 @@ elements.patternButton.addEventListener("click", applyPatternToAll);
 
 elements.exportButton.addEventListener("click", exportMappings);
 
-window.addEventListener("pagehide", flushOnPageHide);
-window.addEventListener("beforeunload", persistState);
+window.addEventListener("scroll", scheduleUiStateSave, { passive: true });
+elements.mappingStrip?.addEventListener("scroll", scheduleUiStateSave, { passive: true });
+window.addEventListener("pagehide", () => {
+  saveUiState();
+  flushOnPageHide();
+});
+window.addEventListener("beforeunload", () => {
+  saveUiState();
+  persistState();
+});
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") {
     persistState();
@@ -1778,8 +1882,10 @@ async function loadGenericReviewer() {
     null,
     genericContext.filePath,
   );
+  hydrateUiStateBeforeRender();
   renderCreatureOptions();
   render();
+  applyRestoredScrollState();
   if (window.lucide) {
     window.lucide.createIcons({ attrs: { width: 16, height: 16 } });
   }
@@ -1824,11 +1930,22 @@ async function loadReviewer() {
     savedState = { overrides: {} };
   }
 
+  hydrateUiStateBeforeRender();
+  if (
+    Number.isInteger(pendingRestoredUiState?.selectedCreatureId)
+    && data.creatures?.some(
+      (creature) => creature.id === pendingRestoredUiState.selectedCreatureId
+    )
+  ) {
+    selectedCreatureId = pendingRestoredUiState.selectedCreatureId;
+  }
+
   if (data.creatures?.length && !data.creatures.some((creature) => creature.id === selectedCreatureId)) {
     selectedCreatureId = data.creatures[0].id;
   }
   renderCreatureOptions();
   render();
+  applyRestoredScrollState();
   if (window.lucide) {
     window.lucide.createIcons({ attrs: { width: 16, height: 16 } });
   }

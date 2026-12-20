@@ -27,6 +27,8 @@ import {
 const LOW_CONFIDENCE = 58;
 const SAVE_DELAY = 650;
 const PANE_STORAGE_KEY = "defPairing.paneWidths";
+const VIEW_STATE_STORAGE_PREFIX = "defPairing.viewState.v1:";
+const VALID_LEFT_FILTERS = new Set(["all", "unpaired", "mapped"]);
 const DEFAULT_LEFT_PANE = 360;
 const DEFAULT_MIDDLE_PANE = 340;
 const MIN_LEFT_PANE = 240;
@@ -54,6 +56,8 @@ const middlePaneWidth = ref(DEFAULT_MIDDLE_PANE);
 const resizingPane = ref(null);
 const filter = ref("mapped");
 const search = ref("");
+const deduplicateFrames = ref(false);
+const activeMappingName = ref(mappingNameFromLocation());
 const scanning = ref(false);
 const saveStatus = ref({
   kind: "",
@@ -81,6 +85,73 @@ let saveTimer = null;
 let scanTimer = null;
 let toastTimer = null;
 let paneResize = null;
+let viewStateHydrated = false;
+let storedSelectionFallback = null;
+
+function viewStateStorageKey(mappingName = activeMappingName.value) {
+  const scope = mappingName || mappingNameFromLocation() || "default";
+  return `${VIEW_STATE_STORAGE_PREFIX}${currentModId()}:${currentConfigName()}:${scope}`;
+}
+
+function saveViewPreferences() {
+  if (!viewStateHydrated) {
+    return;
+  }
+  try {
+    const pair = selectedLeftId.value === null
+      ? null
+      : pairForLeftFrame(selectedLeftId.value, selectedLeftFrame.value);
+    const rightDiffers = !pair
+      || selectedCandidateId.value !== pair.rightId
+      || selectedRightFrame.value !== pair.rightFrameIndex;
+    localStorage.setItem(viewStateStorageKey(), JSON.stringify({
+      filter: filter.value,
+      search: search.value,
+      deduplicateFrames: Boolean(deduplicateFrames.value),
+      selection: selectedLeftId.value === null
+        ? null
+        : {
+          leftId: selectedLeftId.value,
+          leftFrame: selectedLeftFrame.value,
+          rightId: rightDiffers ? selectedCandidateId.value : null,
+          rightFrame: rightDiffers ? selectedRightFrame.value : null,
+          side: selectedSide.value,
+        },
+    }));
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function loadViewPreferences(mappingName = activeMappingName.value) {
+  storedSelectionFallback = null;
+  try {
+    const raw = localStorage.getItem(viewStateStorageKey(mappingName));
+    if (raw) {
+      const saved = JSON.parse(raw);
+      if (VALID_LEFT_FILTERS.has(saved?.filter)) {
+        filter.value = saved.filter;
+      }
+      if (typeof saved?.search === "string") {
+        search.value = saved.search;
+      }
+      if (typeof saved?.deduplicateFrames === "boolean") {
+        deduplicateFrames.value = saved.deduplicateFrames;
+      }
+      if (saved?.selection && typeof saved.selection === "object") {
+        storedSelectionFallback = saved.selection;
+      }
+    }
+  } catch {
+    // Ignore invalid persisted view preferences.
+  }
+  viewStateHydrated = true;
+}
+
+const candidateStorageScope = computed(() => {
+  const scope = activeMappingName.value || mappingNameFromLocation() || "default";
+  return `${currentModId()}:${currentConfigName()}:${scope}`;
+});
 
 const workspaceStyle = computed(() => ({
   "--left-pane-width": `${leftPaneWidth.value}px`,
@@ -198,10 +269,31 @@ function persistSelectionState() {
     rightFrame: rightDiffers ? selectedRightFrame.value : null,
     side: selectedSide.value,
   });
+  saveViewPreferences();
 }
 
 function restoreSelectionState() {
-  const state = viewStateFromLocation();
+  const locationState = viewStateFromLocation();
+  const hasExplicitLocationSelection =
+    locationState.leftId !== null || locationState.rightId !== null;
+  const fallback = !hasExplicitLocationSelection ? storedSelectionFallback : null;
+  const state = fallback
+    ? {
+      leftId: Number.isFinite(Number(fallback.leftId))
+        ? Number(fallback.leftId)
+        : null,
+      leftFrame: Number.isFinite(Number(fallback.leftFrame))
+        ? Number(fallback.leftFrame)
+        : null,
+      rightId: fallback.rightId !== null && Number.isFinite(Number(fallback.rightId))
+        ? Number(fallback.rightId)
+        : null,
+      rightFrame: fallback.rightFrame !== null && Number.isFinite(Number(fallback.rightFrame))
+        ? Number(fallback.rightFrame)
+        : null,
+      side: typeof fallback.side === "string" ? fallback.side : "",
+    }
+    : locationState;
   let item = leftItems.value.find(
     (candidate) => candidate.id === state.leftId
   );
@@ -628,9 +720,20 @@ function selectFrame({ side, frame }) {
 
 function setLeftFilter(nextFilter) {
   filter.value = nextFilter;
+  saveViewPreferences();
   if (selectedLeft.value) {
     selectLeft(selectedLeft.value.id);
   }
+}
+
+function setLeftSearch(nextSearch) {
+  search.value = nextSearch;
+  saveViewPreferences();
+}
+
+function setLeftDeduplicate(nextValue) {
+  deduplicateFrames.value = Boolean(nextValue);
+  saveViewPreferences();
 }
 
 function availablePaneWidth() {
@@ -938,7 +1041,13 @@ function applyData(data) {
   contentRevision.value = Number(data.maskRevision || 0);
   leftItems.value = data.leftItems || [];
   rightItems.value = data.rightItems || [];
+  if (data.mappingName) {
+    activeMappingName.value = data.mappingName;
+  }
   setMappingNameInLocation(data.mappingName);
+  if (!viewStateHydrated) {
+    loadViewPreferences(activeMappingName.value);
+  }
   pairingsPath.value = data.pairingsPath || "";
   documentProcess.value =
     data.documentProcess && typeof data.documentProcess === "object"
@@ -1057,10 +1166,15 @@ async function saveConfigEditor() {
 }
 
 onMounted(() => {
+  if (activeMappingName.value) {
+    loadViewPreferences(activeMappingName.value);
+  }
   void loadData();
   loadPaneWidths();
   window.addEventListener("resize", fitPaneWidths);
   window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("pagehide", saveViewPreferences);
+  window.addEventListener("beforeunload", saveViewPreferences);
 });
 
 onBeforeUnmount(() => {
@@ -1070,6 +1184,8 @@ onBeforeUnmount(() => {
   stopPaneResize();
   window.removeEventListener("resize", fitPaneWidths);
   window.removeEventListener("keydown", onKeyDown);
+  window.removeEventListener("pagehide", saveViewPreferences);
+  window.removeEventListener("beforeunload", saveViewPreferences);
 });
 
 function onKeyDown(event) {
@@ -1116,6 +1232,7 @@ function onKeyDown(event) {
       :selected-id="selectedLeftId"
       :filter="filter"
       :search="search"
+      :deduplicate-frames="deduplicateFrames"
       :low-confidence="LOW_CONFIDENCE"
       :cache-key="dataRevision"
       :selected-frame="selectedLeftFrame"
@@ -1123,7 +1240,8 @@ function onKeyDown(event) {
       :pairings-path="pairingsPath"
       @select="selectLeft"
       @update:filter="setLeftFilter"
-      @update:search="search = $event"
+      @update:search="setLeftSearch"
+      @update:deduplicate-frames="setLeftDeduplicate"
       @add="addMapping"
       @edit-config="openConfigEditor"
       @open-animation="openAnimationMapping"
@@ -1151,6 +1269,7 @@ function onKeyDown(event) {
       :low-confidence="LOW_CONFIDENCE"
       :cache-key="dataRevision"
       :selected-frame="selectedRightFrame"
+      :storage-scope="candidateStorageScope"
       @select-candidate="selectCandidate"
       @bind="assignPair(
         selectedLeftId,

@@ -48,6 +48,10 @@ const props = defineProps({
     type: Number,
     default: 0,
   },
+  storageScope: {
+    type: String,
+    default: "",
+  },
 });
 
 const emit = defineEmits([
@@ -58,6 +62,9 @@ const emit = defineEmits([
   "select-frame",
 ]);
 
+const CANDIDATE_STORAGE_PREFIX = "defPairing.candidateState.v1:";
+const VALID_CANDIDATE_FILTERS = new Set(["all", "unmapped", "mapped"]);
+
 const search = ref("");
 const mappedFilter = ref("all");
 const deduplicateFrames = ref(false);
@@ -66,6 +73,58 @@ const scrollTop = ref(0);
 const viewportHeight = ref(600);
 let resizeObserver = null;
 let scrollFrame = 0;
+let candidateStateHydrated = false;
+
+function candidateStorageKey(scope = props.storageScope) {
+  return `${CANDIDATE_STORAGE_PREFIX}${scope || "default"}`;
+}
+
+function loadCandidateState(scope = props.storageScope) {
+  candidateStateHydrated = false;
+  try {
+    const raw = localStorage.getItem(candidateStorageKey(scope));
+    if (raw) {
+      const saved = JSON.parse(raw);
+      search.value = typeof saved?.search === "string" ? saved.search : "";
+      mappedFilter.value = VALID_CANDIDATE_FILTERS.has(saved?.mappedFilter)
+        ? saved.mappedFilter
+        : "all";
+      deduplicateFrames.value = Boolean(saved?.deduplicateFrames);
+    }
+  } catch {
+    // Ignore invalid persisted candidate panel state.
+  }
+  candidateStateHydrated = true;
+}
+
+function saveCandidateState() {
+  if (!candidateStateHydrated) {
+    return;
+  }
+  try {
+    localStorage.setItem(candidateStorageKey(), JSON.stringify({
+      search: search.value,
+      mappedFilter: mappedFilter.value,
+      deduplicateFrames: Boolean(deduplicateFrames.value),
+    }));
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+watch(
+  () => props.storageScope,
+  (scope) => {
+    if (scope) {
+      loadCandidateState(scope);
+    }
+  },
+  { immediate: true }
+);
+
+watch([search, mappedFilter, deduplicateFrames], () => {
+  saveCandidateState();
+});
 
 const assignedRightFrames = computed(() => {
   return new Set([...props.pairs.values()].map((pair) => {

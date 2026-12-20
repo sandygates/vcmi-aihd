@@ -32,16 +32,89 @@
     return;
   }
 
+  const WORKBENCH_STORAGE_KEY = "contourWorkbench.state.v1";
   let mappingPairs = new Map();
   let mappingLeftById = new Map();
   let mappingRightById = new Map();
   let activePairKey = "";
+  let mappingSearch = "";
+  let mappingDeduplicateFrames = false;
+  let savedWorkbenchState = null;
+  let workbenchHydrated = false;
   let loadGeneration = 0;
   let aiStatusByKey = new Map();
   let aiStatusesLoading = false;
   let aiGenerateAllActive = false;
   let aiGenerateAllTimer = null;
   let aiGenerateAllStartedAt = 0;
+
+  function loadWorkbenchState() {
+    try {
+      const raw = localStorage.getItem(WORKBENCH_STORAGE_KEY);
+      if (!raw) {
+        return null;
+      }
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function workbenchScopeKey() {
+    return requestedMappingName() || "default";
+  }
+
+  function currentActiveImageView() {
+    if (document.querySelector("#viewCutoutButton")?.classList.contains("is-active")) {
+      return "cutout";
+    }
+    if (document.querySelector("#viewMaskButton")?.classList.contains("is-active")) {
+      return "mask";
+    }
+    return "original";
+  }
+
+  function saveWorkbenchState() {
+    if (!workbenchHydrated) {
+      return;
+    }
+    try {
+      const existing = loadWorkbenchState() || {};
+      const lastPairByScope = existing.lastPairByScope && typeof existing.lastPairByScope === "object"
+        ? { ...existing.lastPairByScope }
+        : {};
+      if (activePairKey) {
+        lastPairByScope[workbenchScopeKey()] = activePairKey;
+      }
+      localStorage.setItem(WORKBENCH_STORAGE_KEY, JSON.stringify({
+        toolMode: mode === "eraser" ? "eraser" : "trace",
+        imageView: currentActiveImageView(),
+        aiViewActive: Boolean(aiViewActive),
+        zoom: Number(zoom) || 2,
+        eraserRadius: Number(elements.eraserRadius?.value) || 8,
+        snapRadius: Number(document.querySelector("#snapRadius")?.value) || 7,
+        snapBias: Number(document.querySelector("#snapBias")?.value) || 4,
+        showLowOverlay: Boolean(document.querySelector("#showLowOverlay")?.checked),
+        showFactionOverlay: Boolean(document.querySelector("#showFactionOverlay")?.checked),
+        mappingSearch,
+        mappingDeduplicateFrames: Boolean(mappingDeduplicateFrames),
+        lastPairByScope,
+      }));
+    } catch {
+      // Ignore storage failures.
+    }
+  }
+
+  savedWorkbenchState = loadWorkbenchState();
+  if (savedWorkbenchState) {
+    if (typeof savedWorkbenchState.mappingSearch === "string") {
+      mappingSearch = savedWorkbenchState.mappingSearch;
+    }
+    if (typeof savedWorkbenchState.mappingDeduplicateFrames === "boolean") {
+      mappingDeduplicateFrames = savedWorkbenchState.mappingDeduplicateFrames;
+    }
+  }
 
   function pairKey(pair) {
     return `${pair.leftId}:${pair.leftFrameIndex}`;
@@ -209,7 +282,8 @@
       selectedId: pair ? Number(pair.leftId) : null,
       selectedFrame: pair ? Number(pair.leftFrameIndex) : 0,
       filter: "mapped",
-      search: "",
+      search: mappingSearch,
+      deduplicateFrames: mappingDeduplicateFrames,
       showFilters: false,
       showSearch: true,
       showActions: false,
@@ -233,6 +307,7 @@
       await changeFrame(pair.rightFrameIndex);
     }
     syncMappingPanel();
+    saveWorkbenchState();
   }
 
   mappingPanel.addEventListener("select", (event) => {
@@ -246,6 +321,14 @@
     const leftId = Number(event.detail.leftId);
     const frameIndex = Number(event.detail.frameIndex);
     void selectPair(mappingPairs.get(`${leftId}:${frameIndex}`));
+  });
+  mappingPanel.addEventListener("search-change", (event) => {
+    mappingSearch = String(event.detail?.search || "");
+    saveWorkbenchState();
+  });
+  mappingPanel.addEventListener("dedupe-change", (event) => {
+    mappingDeduplicateFrames = Boolean(event.detail?.deduplicateFrames);
+    saveWorkbenchState();
   });
 
   function createEmptyMapping(message) {
@@ -276,8 +359,11 @@
       mappingPairs.set(pairKey(pair), pair);
     }
     const requestedPair = viewStateParameter("pair");
+    const savedPair = savedWorkbenchState?.lastPairByScope?.[workbenchScopeKey()] || "";
     if (requestedPair && mappingPairs.has(requestedPair)) {
       activePairKey = requestedPair;
+    } else if (savedPair && mappingPairs.has(savedPair)) {
+      activePairKey = savedPair;
     } else {
       const requestedMapping = requestedMappingName();
       const item = Array.from(mappingLeftById.values()).find(
@@ -371,7 +457,7 @@
   const aiImageStatus = sourceImagePanel.querySelector("#aiImageStatus");
   const canvasStage = document.querySelector("#canvasStage");
   let aiPreviewImage = null;
-  let aiViewActive = false;
+  let aiViewActive = Boolean(savedWorkbenchState?.aiViewActive);
   let aiJobId = "";
   let aiPollTimer = null;
   let aiContextKey = "";
@@ -799,12 +885,14 @@
     aiViewActive = false;
     syncAiControls();
     render();
+    saveWorkbenchState();
   });
   aiImageViewButton.addEventListener("click", () => {
     if (aiState === "ready" && aiPreviewImage) {
       aiViewActive = true;
       syncAiControls();
       render();
+      saveWorkbenchState();
       return;
     }
     if (["checking", "loading", "queued", "running"].includes(aiState)) {
@@ -813,6 +901,7 @@
     aiViewActive = true;
     syncAiControls();
     render();
+    saveWorkbenchState();
     void startAiGeneration({ automatic: aiState !== "failed" });
   });
   generateAllAiButton.addEventListener("click", () => {
@@ -1628,7 +1717,80 @@
     if (nextMode !== "eraser") {
       eraserCursor.classList.remove("is-visible");
     }
+    saveWorkbenchState();
   };
+
+  function restoreWorkbenchControls() {
+    if (savedWorkbenchState) {
+      const viewButtonMap = {
+        original: document.querySelector("#viewOriginalButton"),
+        cutout: document.querySelector("#viewCutoutButton"),
+        mask: document.querySelector("#viewMaskButton"),
+      };
+      const targetViewButton = viewButtonMap[savedWorkbenchState.imageView];
+      if (targetViewButton && !targetViewButton.classList.contains("is-active")) {
+        targetViewButton.click();
+      }
+      const savedZoom = Number(savedWorkbenchState.zoom);
+      if (Number.isFinite(savedZoom)) {
+        const zoomButton = document.querySelector(
+          `.zoom-group button[data-zoom="${savedZoom}"]`
+        );
+        if (zoomButton && !zoomButton.classList.contains("is-active")) {
+          zoomButton.click();
+        }
+      }
+      for (const [selector, key] of [
+        ["#eraserRadius", "eraserRadius"],
+        ["#snapRadius", "snapRadius"],
+        ["#snapBias", "snapBias"],
+      ]) {
+        const input = document.querySelector(selector);
+        const value = Number(savedWorkbenchState[key]);
+        if (input && Number.isFinite(value)) {
+          input.value = String(value);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      }
+      for (const [selector, key] of [
+        ["#showLowOverlay", "showLowOverlay"],
+        ["#showFactionOverlay", "showFactionOverlay"],
+      ]) {
+        const checkbox = document.querySelector(selector);
+        if (checkbox && typeof savedWorkbenchState[key] === "boolean") {
+          checkbox.checked = savedWorkbenchState[key];
+          checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      }
+    }
+    const initialMode = savedWorkbenchState?.toolMode === "eraser"
+      ? "eraser"
+      : "trace";
+    setMode(initialMode);
+    workbenchHydrated = true;
+    saveWorkbenchState();
+  }
+
+  for (const selector of [
+    "#viewOriginalButton",
+    "#viewCutoutButton",
+    "#viewMaskButton",
+    ".zoom-group button[data-zoom]",
+  ]) {
+    for (const button of document.querySelectorAll(selector)) {
+      button.addEventListener("click", () => {
+        requestAnimationFrame(saveWorkbenchState);
+      });
+    }
+  }
+  for (const selector of ["#eraserRadius", "#snapRadius", "#snapBias"]) {
+    document.querySelector(selector)?.addEventListener("input", saveWorkbenchState);
+  }
+  for (const selector of ["#showLowOverlay", "#showFactionOverlay"]) {
+    document.querySelector(selector)?.addEventListener("change", saveWorkbenchState);
+  }
+  window.addEventListener("pagehide", saveWorkbenchState);
+  window.addEventListener("beforeunload", saveWorkbenchState);
 
   elements.overlayCanvas.addEventListener("pointermove", positionEraserCursor);
   elements.overlayCanvas.addEventListener("pointerenter", positionEraserCursor);
@@ -1640,7 +1802,7 @@
       updateEraserCursorSize();
     }
   });
-  setMode("trace");
+  restoreWorkbenchControls();
 
   const summary = elements.frameSummary;
   new MutationObserver(() => {

@@ -43,6 +43,10 @@ const props = defineProps({
     type: String,
     default: "",
   },
+  deduplicateFrames: {
+    type: Boolean,
+    default: false,
+  },
   lowConfidence: {
     type: Number,
     required: true,
@@ -69,6 +73,7 @@ const emit = defineEmits([
   "select",
   "update:filter",
   "update:search",
+  "update:deduplicate-frames",
   "add",
   "edit-config",
   "open-animation",
@@ -96,6 +101,7 @@ function syncPanel() {
     selectedFrame: props.selectedFrame,
     filter: props.filter || "mapped",
     search: props.search || "",
+    deduplicateFrames: Boolean(props.deduplicateFrames),
     lowConfidence: props.lowConfidence,
     cacheKey: props.cacheKey,
     showFilters: true,
@@ -123,6 +129,7 @@ watch(
     props.selectedFrame,
     props.filter,
     props.search,
+    props.deduplicateFrames,
     props.lowConfidence,
     props.cacheKey,
     props.saveStatus,
@@ -140,6 +147,7 @@ watch(
     @select-frame="emit('select-frame', $event.detail)"
     @filter-change="emit('update:filter', $event.detail.filter)"
     @search-change="emit('update:search', $event.detail.search)"
+    @dedupe-change="emit('update:deduplicate-frames', Boolean($event.detail.deduplicateFrames))"
     @add="emit('add')"
     @edit-config="emit('edit-config')"
     @open-animation="emit('open-animation', $event.detail)"

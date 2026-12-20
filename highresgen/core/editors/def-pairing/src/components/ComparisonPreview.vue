@@ -43,6 +43,9 @@ const props = defineProps({
 
 const emit = defineEmits(["cutout-mode", "update-process"]);
 
+const PREVIEW_PREFS_STORAGE_KEY = "defPairing.previewPrefs.v1";
+const VALID_COMPARE_MODES = new Set(["side", "overlay", "diff"]);
+
 const mode = ref("side");
 const leftImage = ref(null);
 const rightImage = ref(null);
@@ -55,6 +58,9 @@ const manualEnteredByUser = ref(false);
 const zoom = ref(100);
 const showCutout = ref(false);
 const showEdges = ref(false);
+const preferredShowCutout = ref(false);
+const preferredShowEdges = ref(false);
+let previewPrefsHydrated = false;
 const draftCrop = ref(null);
 const draftDirty = ref(false);
 const lockCropAspect = ref(true);
@@ -1606,8 +1612,37 @@ function updateDiff() {
   context.putImageData(output, 0, 0);
 }
 
+function savePreviewPrefs() {
+  if (!previewPrefsHydrated) {
+    return;
+  }
+  try {
+    localStorage.setItem(PREVIEW_PREFS_STORAGE_KEY, JSON.stringify({
+      mode: mode.value,
+      showCutout: Boolean(preferredShowCutout.value),
+      showEdges: Boolean(preferredShowEdges.value),
+      overlayCropOnTarget: Boolean(overlayCropOnTarget.value),
+    }));
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function toggleShowCutout() {
+  showCutout.value = !showCutout.value;
+  preferredShowCutout.value = showCutout.value;
+  savePreviewPrefs();
+}
+
+function toggleShowEdges() {
+  showEdges.value = !showEdges.value;
+  preferredShowEdges.value = showEdges.value;
+  savePreviewPrefs();
+}
+
 function selectMode(nextMode) {
   mode.value = nextMode;
+  savePreviewPrefs();
   void nextTick(updateDiff);
 }
 
@@ -1666,6 +1701,9 @@ watch(
     if (!hasCutout.value) {
       showCutout.value = false;
       showEdges.value = false;
+    } else {
+      showCutout.value = preferredShowCutout.value;
+      showEdges.value = preferredShowEdges.value;
     }
     syncManualStateForCurrentPair();
     void nextTick(updateCropPreviewCanvas);
@@ -1677,10 +1715,17 @@ watch([showCropResultOverlay, activeCrop, cropFlipX, savedKeepBlackBorder, detec
   void nextTick(updateCropPreviewCanvas);
 });
 
+watch(overlayCropOnTarget, () => {
+  savePreviewPrefs();
+});
+
 watch(hasCutout, (available) => {
   if (!available) {
     showCutout.value = false;
     showEdges.value = false;
+  } else {
+    showCutout.value = preferredShowCutout.value;
+    showEdges.value = preferredShowEdges.value;
   }
 });
 
@@ -1702,9 +1747,32 @@ onMounted(() => {
     if (Number.isFinite(savedZoom)) {
       zoom.value = Math.min(400, Math.max(25, Math.round(savedZoom)));
     }
+    const rawPrefs = localStorage.getItem(PREVIEW_PREFS_STORAGE_KEY);
+    if (rawPrefs) {
+      const savedPrefs = JSON.parse(rawPrefs);
+      if (VALID_COMPARE_MODES.has(savedPrefs?.mode)) {
+        mode.value = savedPrefs.mode;
+      }
+      if (typeof savedPrefs?.showCutout === "boolean") {
+        preferredShowCutout.value = savedPrefs.showCutout;
+        if (hasCutout.value) {
+          showCutout.value = savedPrefs.showCutout;
+        }
+      }
+      if (typeof savedPrefs?.showEdges === "boolean") {
+        preferredShowEdges.value = savedPrefs.showEdges;
+        if (hasCutout.value) {
+          showEdges.value = savedPrefs.showEdges;
+        }
+      }
+      if (typeof savedPrefs?.overlayCropOnTarget === "boolean") {
+        overlayCropOnTarget.value = savedPrefs.overlayCropOnTarget;
+      }
+    }
   } catch {
     // Keep the default fit mode and zoom.
   }
+  previewPrefsHydrated = true;
   void nextTick(() => {
     syncNaturalSizes();
     syncTargetBlackBorder();
@@ -1942,7 +2010,7 @@ onBeforeUnmount(() => {
         :class="{ 'is-active': showCutout }"
         type="button"
         :aria-pressed="showCutout"
-        @click="showCutout = !showCutout"
+        @click="toggleShowCutout"
       >
         抠图结果
       </button>
@@ -1951,7 +2019,7 @@ onBeforeUnmount(() => {
         :class="{ 'is-active': showEdges }"
         type="button"
         :aria-pressed="showEdges"
-        @click="showEdges = !showEdges"
+        @click="toggleShowEdges"
       >
         显示边缘
       </button>

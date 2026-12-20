@@ -277,6 +277,395 @@
   const dialogs = window.AihdDialogs;
   const animationChangesPanel = window.AihdAnimationChangesPanel;
 
+  const LAYOUT_STORAGE_KEY = "aihd.studio.layout.v1";
+  const VIEW_STATE_STORAGE_PREFIX = "aihd.studio.state.v1:";
+  const VALID_PREVIEW_MODES = new Set([
+    "original",
+    "scaled",
+    "ai",
+    "split",
+    "side-by-side",
+  ]);
+  const VALID_MAPPING_PREVIEW_MODES = new Set(["original", "cutout"]);
+  const VALID_FILE_STATUS_FILTERS = new Set([
+    "all",
+    "generated",
+    "ungenerated",
+  ]);
+
+  const persisted = {
+    resourcesHydrated: false,
+    mappingsHydrated: false,
+    mappingDataHydrated: false,
+    preferredPreviewMode: "original",
+    preferredMappingPreviewMode: "original",
+    selectedPairByMapping: {},
+    scroll: {
+      tree: 0,
+      fileList: 0,
+      mappingList: 0,
+      mappingFrameList: 0,
+    },
+    pendingResources: null,
+    pendingPreview: null,
+    pendingMapping: null,
+    pendingResourcesScroll: null,
+    pendingMappingListScroll: null,
+    pendingMappingFrameScroll: null,
+    saveTimer: null,
+    layoutSaveTimer: null,
+  };
+
+  function readStoredJson(key) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) {
+        return null;
+      }
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeStoredJson(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      // Ignore storage errors (private mode / quota).
+    }
+  }
+
+  function viewStateStorageKey(mod = state.mod, config = state.config) {
+    return `${VIEW_STATE_STORAGE_PREFIX}${mod || "data"}:${config || "Real-ESRGAN"}`;
+  }
+
+  function positiveFinite(value) {
+    const num = Number(value);
+    return Number.isFinite(num) && num > 0 ? num : null;
+  }
+
+  function nonNegativeFinite(value) {
+    const num = Number(value);
+    return Number.isFinite(num) && num >= 0 ? num : null;
+  }
+
+  function mergeColumnWeights(target, saved) {
+    if (!saved || typeof saved !== "object") {
+      return;
+    }
+    for (const key of Object.keys(target)) {
+      const value = positiveFinite(saved[key]);
+      if (value !== null) {
+        target[key] = value;
+      }
+    }
+  }
+
+  function applyPreviewZoomControl(zoom) {
+    const clamped = Math.min(400, Math.max(20, Math.round(Number(zoom) || 100)));
+    state.preview.zoom = clamped;
+    elements.previewZoom.value = String(clamped);
+    elements.zoomValue.value = `${clamped}%`;
+    elements.zoomValue.textContent = `${clamped}%`;
+  }
+
+  function savePersistedLayout() {
+    clearTimeout(persisted.layoutSaveTimer);
+    persisted.layoutSaveTimer = null;
+    const interval = Number(elements.frameInterval?.value);
+    writeStoredJson(LAYOUT_STORAGE_KEY, {
+      resourcesTreeWidth: positiveFinite(state.layout.treeWidth),
+      resourcesPreviewWidth: positiveFinite(state.layout.previewWidth),
+      mappingLeftWidth: positiveFinite(state.mappingLayout.leftWidth),
+      mappingRightWidth: positiveFinite(state.mappingLayout.rightWidth),
+      treeColumns: { ...state.treeColumns.weights },
+      fileColumns: { ...state.fileColumns.weights },
+      mappingColumns: { ...state.mappingColumns.weights },
+      previewMode: persisted.preferredPreviewMode,
+      previewSplitPercent: state.preview.splitPercent,
+      frameInterval: Number.isFinite(interval)
+        ? Math.min(2000, Math.max(20, Math.round(interval)))
+        : 120,
+      mappingPreviewMode: persisted.preferredMappingPreviewMode,
+    });
+  }
+
+  function scheduleLayoutSave() {
+    clearTimeout(persisted.layoutSaveTimer);
+    persisted.layoutSaveTimer = setTimeout(savePersistedLayout, 150);
+  }
+
+  function loadPersistedLayout() {
+    const saved = readStoredJson(LAYOUT_STORAGE_KEY);
+    if (!saved) {
+      return;
+    }
+    const treeWidth = positiveFinite(saved.resourcesTreeWidth);
+    const previewWidth = positiveFinite(saved.resourcesPreviewWidth);
+    if (treeWidth !== null && previewWidth !== null) {
+      state.layout.treeWidth = treeWidth;
+      state.layout.previewWidth = previewWidth;
+    }
+    const leftWidth = positiveFinite(saved.mappingLeftWidth);
+    const rightWidth = positiveFinite(saved.mappingRightWidth);
+    if (leftWidth !== null && rightWidth !== null) {
+      state.mappingLayout.leftWidth = leftWidth;
+      state.mappingLayout.rightWidth = rightWidth;
+    }
+    mergeColumnWeights(state.treeColumns.weights, saved.treeColumns);
+    mergeColumnWeights(state.fileColumns.weights, saved.fileColumns);
+    mergeColumnWeights(state.mappingColumns.weights, saved.mappingColumns);
+    if (VALID_PREVIEW_MODES.has(saved.previewMode)) {
+      persisted.preferredPreviewMode = saved.previewMode;
+      state.preview.mode = saved.previewMode;
+    }
+    const split = nonNegativeFinite(saved.previewSplitPercent);
+    if (split !== null) {
+      state.preview.splitPercent = Math.min(100, split);
+    }
+    const interval = positiveFinite(saved.frameInterval);
+    if (interval !== null && elements.frameInterval) {
+      elements.frameInterval.value = String(
+        Math.min(2000, Math.max(20, Math.round(interval)))
+      );
+    }
+    if (VALID_MAPPING_PREVIEW_MODES.has(saved.mappingPreviewMode)) {
+      persisted.preferredMappingPreviewMode = saved.mappingPreviewMode;
+      state.mappingPreviewMode = saved.mappingPreviewMode;
+    }
+  }
+
+  function captureVisibleScrollPositions() {
+    if (!elements.tabViews.resources.hidden) {
+      if (elements.tree) {
+        persisted.scroll.tree = Math.max(0, Math.round(elements.tree.scrollTop));
+      }
+      if (elements.fileList) {
+        persisted.scroll.fileList = Math.max(
+          0,
+          Math.round(elements.fileList.scrollTop)
+        );
+      }
+    }
+    if (!elements.tabViews.mapping.hidden) {
+      if (elements.mappingList && persisted.mappingsHydrated) {
+        persisted.scroll.mappingList = Math.max(
+          0,
+          Math.round(elements.mappingList.scrollTop)
+        );
+      }
+      if (elements.mappingFrameList && persisted.mappingDataHydrated) {
+        persisted.scroll.mappingFrameList = Math.max(
+          0,
+          Math.round(elements.mappingFrameList.scrollTop)
+        );
+      }
+    }
+  }
+
+  function rememberSelectedPairForMapping(mappingName, pairKey) {
+    if (!mappingName || !pairKey) {
+      return;
+    }
+    persisted.selectedPairByMapping[mappingName] = pairKey;
+    const keys = Object.keys(persisted.selectedPairByMapping);
+    if (keys.length > 64) {
+      delete persisted.selectedPairByMapping[keys[0]];
+    }
+  }
+
+  function savePersistedViewState() {
+    clearTimeout(persisted.saveTimer);
+    persisted.saveTimer = null;
+    captureVisibleScrollPositions();
+    const existing = readStoredJson(viewStateStorageKey()) || {};
+    const next = {
+      ...existing,
+      scroll: {
+        ...(existing.scroll && typeof existing.scroll === "object"
+          ? existing.scroll
+          : {}),
+        ...persisted.scroll,
+      },
+    };
+    if (persisted.resourcesHydrated) {
+      next.selectedNodeId = state.selectedNodeId || "";
+      next.hasExpanded = true;
+      next.expanded = [...state.expanded];
+      next.treeSearch = state.treeSearch || "";
+      next.search = state.search || "";
+      next.fileStatusFilter = state.fileStatusFilter || "all";
+      next.currentId = state.currentId || "";
+      next.selectedRowIds = [...state.selectedRowIds];
+      next.selectionAnchorId = state.selectionAnchorId || "";
+      next.preview = {
+        id: state.preview.id || "",
+        frame: Math.max(0, Math.trunc(Number(state.preview.frame) || 0)),
+        zoom: state.preview.zoom,
+        panX: Number.isFinite(state.preview.panX) ? state.preview.panX : 0.5,
+        panY: Number.isFinite(state.preview.panY) ? state.preview.panY : 0.5,
+      };
+    }
+    if (persisted.mappingsHydrated) {
+      next.selectedMappingName = state.selectedMappingName || "";
+      next.mappingSearch = state.mappingSearch || "";
+      next.selectedPairByMapping = { ...persisted.selectedPairByMapping };
+    }
+    if (persisted.mappingDataHydrated) {
+      next.selectedPairKey = state.selectedPairKey || "";
+      if (state.mappingLoadedName && state.selectedPairKey) {
+        rememberSelectedPairForMapping(
+          state.mappingLoadedName,
+          state.selectedPairKey
+        );
+        next.selectedPairByMapping = { ...persisted.selectedPairByMapping };
+      }
+      next.mappingPreview = {
+        mappingName: state.mappingLoadedName || "",
+        pairKey: state.mappingPreviewPairKey || state.selectedPairKey || "",
+        zoom: state.mappingPreviewZoom,
+        zoomManual: Boolean(state.mappingPreviewZoomManual),
+        panX: Number.isFinite(state.mappingPreviewPanX)
+          ? state.mappingPreviewPanX
+          : 0.5,
+        panY: Number.isFinite(state.mappingPreviewPanY)
+          ? state.mappingPreviewPanY
+          : 0.5,
+      };
+    }
+    writeStoredJson(viewStateStorageKey(), next);
+  }
+
+  function scheduleViewStateSave() {
+    clearTimeout(persisted.saveTimer);
+    persisted.saveTimer = setTimeout(savePersistedViewState, 120);
+  }
+
+  function loadPersistedViewState() {
+    const saved = readStoredJson(viewStateStorageKey());
+    if (!saved) {
+      return;
+    }
+    if (saved.scroll && typeof saved.scroll === "object") {
+      for (const key of ["tree", "fileList", "mappingList", "mappingFrameList"]) {
+        const value = nonNegativeFinite(saved.scroll[key]);
+        if (value !== null) {
+          persisted.scroll[key] = value;
+        }
+      }
+    }
+    if (
+      saved.selectedPairByMapping
+      && typeof saved.selectedPairByMapping === "object"
+    ) {
+      persisted.selectedPairByMapping = { ...saved.selectedPairByMapping };
+    }
+
+    const treeSearch = typeof saved.treeSearch === "string"
+      ? saved.treeSearch
+      : "";
+    const search = typeof saved.search === "string" ? saved.search : "";
+    const fileStatusFilter = VALID_FILE_STATUS_FILTERS.has(saved.fileStatusFilter)
+      ? saved.fileStatusFilter
+      : "all";
+    state.treeSearch = treeSearch;
+    elements.treeSearch.value = treeSearch;
+    state.search = search;
+    elements.search.value = search;
+    state.fileStatusFilter = fileStatusFilter;
+    for (const button of elements.fileStatusButtons) {
+      button.classList.toggle(
+        "active",
+        button.dataset.fileStatus === fileStatusFilter
+      );
+    }
+
+    persisted.pendingResources = {
+      selectedNodeId: typeof saved.selectedNodeId === "string"
+        ? saved.selectedNodeId
+        : "",
+      hasExpanded: Boolean(saved.hasExpanded),
+      expanded: Array.isArray(saved.expanded)
+        ? saved.expanded.filter((id) => typeof id === "string")
+        : [],
+      currentId: typeof saved.currentId === "string" ? saved.currentId : "",
+      selectedRowIds: Array.isArray(saved.selectedRowIds)
+        ? saved.selectedRowIds.filter((id) => typeof id === "string")
+        : [],
+      selectionAnchorId: typeof saved.selectionAnchorId === "string"
+        ? saved.selectionAnchorId
+        : "",
+      treeScrollTop: nonNegativeFinite(saved.scroll?.tree),
+      fileListScrollTop: nonNegativeFinite(saved.scroll?.fileList),
+    };
+
+    if (saved.preview && typeof saved.preview === "object" && saved.preview.id) {
+      persisted.pendingPreview = {
+        id: String(saved.preview.id),
+        frame: Math.max(0, Math.trunc(Number(saved.preview.frame) || 0)),
+        zoom: positiveFinite(saved.preview.zoom),
+        panX: nonNegativeFinite(saved.preview.panX),
+        panY: nonNegativeFinite(saved.preview.panY),
+      };
+    }
+
+    const mappingSearch = typeof saved.mappingSearch === "string"
+      ? saved.mappingSearch
+      : "";
+    state.mappingSearch = mappingSearch;
+    elements.mappingSearch.value = mappingSearch;
+    if (typeof saved.selectedMappingName === "string" && saved.selectedMappingName) {
+      state.selectedMappingName = saved.selectedMappingName;
+    }
+    if (typeof saved.selectedPairKey === "string" && saved.selectedPairKey) {
+      state.selectedPairKey = saved.selectedPairKey;
+    }
+    persisted.pendingMappingListScroll = nonNegativeFinite(
+      saved.scroll?.mappingList
+    );
+    persisted.pendingMappingFrameScroll = nonNegativeFinite(
+      saved.scroll?.mappingFrameList
+    );
+    if (saved.mappingPreview && typeof saved.mappingPreview === "object") {
+      persisted.pendingMapping = {
+        mappingName: String(saved.mappingPreview.mappingName || ""),
+        pairKey: String(saved.mappingPreview.pairKey || ""),
+        zoom: positiveFinite(saved.mappingPreview.zoom),
+        zoomManual: Boolean(saved.mappingPreview.zoomManual),
+        panX: nonNegativeFinite(saved.mappingPreview.panX),
+        panY: nonNegativeFinite(saved.mappingPreview.panY),
+      };
+    }
+  }
+
+  function applySavedLayoutForTab(tab = state.activeTab) {
+    if (window.innerWidth <= 1200) {
+      return;
+    }
+    if (tab === "mapping") {
+      if (
+        !elements.tabViews.mapping.hidden
+        && state.mappingLayout.leftWidth > 0
+        && state.mappingLayout.rightWidth > 0
+      ) {
+        setMappingPanelWidths(
+          state.mappingLayout.leftWidth,
+          state.mappingLayout.rightWidth
+        );
+      }
+      return;
+    }
+    if (
+      !elements.tabViews.resources.hidden
+      && state.layout.treeWidth > 0
+      && state.layout.previewWidth > 0
+    ) {
+      setColumnWidths(state.layout.treeWidth, state.layout.previewWidth);
+    }
+  }
+
   function showNotice(message, reloadMod = "") {
     clearTimeout(state.noticeTimer);
     state.noticeTimer = null;
@@ -438,6 +827,9 @@
   }
 
   function setColumnWidths(treeWidth, previewWidth) {
+    if (elements.workspace.clientWidth <= 32) {
+      return;
+    }
     const contentWidth = elements.workspace.clientWidth - 16;
     const resizerWidth = 16;
     const usableWidth = contentWidth - resizerWidth;
@@ -510,9 +902,13 @@
     }
     state.layout.activeResizer = "";
     document.body.classList.remove("column-resizing");
+    savePersistedLayout();
   }
 
   function setMappingPanelWidths(leftWidth, rightWidth) {
+    if (elements.mappingWorkspace.clientWidth <= 32) {
+      return;
+    }
     const usableWidth = elements.mappingWorkspace.clientWidth - 32;
     const minLeft = 220;
     const minMiddle = 400;
@@ -595,6 +991,7 @@
     }
     state.mappingLayout.activeResizer = "";
     document.body.classList.remove("mapping-panel-resizing");
+    savePersistedLayout();
   }
 
   function defPairingApiUrl(path, params = {}) {
@@ -665,10 +1062,39 @@
     }
     if (tab === "mapping") {
       pausePlaybackTimer();
+      requestAnimationFrame(() => {
+        applySavedLayoutForTab("mapping");
+        if (persisted.mappingsHydrated && persisted.pendingMappingListScroll !== null) {
+          const targetScroll = persisted.pendingMappingListScroll;
+          persisted.pendingMappingListScroll = null;
+          elements.mappingList.scrollTop = targetScroll;
+          const active = elements.mappingList.querySelector(".mapping-row.active");
+          if (active && targetScroll === 0) {
+            active.scrollIntoView({ block: "nearest" });
+          }
+        }
+      });
       if (loadMappingList) {
         void loadMappings({ loadCurrent: true });
       }
     } else {
+      requestAnimationFrame(() => {
+        applySavedLayoutForTab("resources");
+        if (persisted.resourcesHydrated && persisted.pendingResourcesScroll) {
+          const scroll = persisted.pendingResourcesScroll;
+          persisted.pendingResourcesScroll = null;
+          if (scroll.tree !== null && scroll.tree > 0) {
+            elements.tree.scrollTop = scroll.tree;
+          } else if (state.selectedNodeId) {
+            scrollTreeNodeIntoView(state.selectedNodeId);
+          }
+          if (scroll.fileList !== null && scroll.fileList > 0) {
+            elements.fileList.scrollTop = scroll.fileList;
+          } else if (state.currentId) {
+            scrollResourceRowIntoView(state.currentId);
+          }
+        }
+      });
       if (state.preview.desiredPlaying && !state.preview.loading) {
         startPlayback();
       }
@@ -707,6 +1133,7 @@
         row.addEventListener("click", () => {
           state.selectedMappingName = mapping.name;
           renderMappings();
+          scheduleViewStateSave();
           void loadMappingData(mapping.name);
         });
         elements.mappingList.append(row);
@@ -757,7 +1184,20 @@
       )) {
         state.selectedMappingName = state.mappings[0]?.name || "";
       }
+      persisted.mappingsHydrated = true;
       renderMappings();
+      if (persisted.pendingMappingListScroll !== null && !elements.tabViews.mapping.hidden) {
+        const targetScroll = persisted.pendingMappingListScroll;
+        persisted.pendingMappingListScroll = null;
+        requestAnimationFrame(() => {
+          elements.mappingList.scrollTop = targetScroll;
+          const active = elements.mappingList.querySelector(".mapping-row.active");
+          if (active && targetScroll === 0) {
+            active.scrollIntoView({ block: "nearest" });
+          }
+        });
+      }
+      scheduleViewStateSave();
       if (
         loadCurrent
         && state.selectedMappingName
@@ -1266,6 +1706,12 @@
       return;
     }
     state.selectedPairKey = mappingPairKey(pair);
+    if (state.mappingLoadedName) {
+      rememberSelectedPairForMapping(
+        state.mappingLoadedName,
+        state.selectedPairKey
+      );
+    }
     for (const row of elements.mappingFrameList.querySelectorAll(
       ".mapping-frame-row"
     )) {
@@ -1275,6 +1721,7 @@
       );
     }
     renderMappingPreview();
+    scheduleViewStateSave();
     if (focus) {
       focusSelectedMappingFrame();
     }
@@ -3259,6 +3706,13 @@
     const left = pair ? mappingItem("left", pair.leftId) : null;
     const right = pair && !unmapped ? mappingItem("right", pair.rightId) : null;
     const hasCutout = !unmapped && Boolean(pair?.hasCutout);
+    if (
+      hasCutout
+      && persisted.preferredMappingPreviewMode === "cutout"
+      && state.mappingPreviewMode !== "cutout"
+    ) {
+      state.mappingPreviewMode = "cutout";
+    }
     if (state.mappingPreviewMode === "cutout" && !hasCutout) {
       state.mappingPreviewMode = "original";
     }
@@ -3339,9 +3793,31 @@
       && pair?.process?.algorithm === "special.adventure-frame"
       && !mappingExplicitCrop(pair.process, true);
     rightFigure.classList.toggle("is-processing", needsAsyncAdventureFrame);
-    const isSamePair = pair.key === state.mappingPreviewPairKey;
-    if (!isSamePair) {
-      state.mappingPreviewPairKey = pair.key;
+    const currentPairKey = mappingPairKey(pair);
+    const pendingPreview = persisted.pendingMapping;
+    let isSamePair = currentPairKey === state.mappingPreviewPairKey;
+    if (
+      pendingPreview
+      && (!pendingPreview.mappingName
+        || pendingPreview.mappingName === state.mappingLoadedName)
+      && pendingPreview.pairKey === currentPairKey
+    ) {
+      persisted.pendingMapping = null;
+      state.mappingPreviewPairKey = currentPairKey;
+      state.mappingPreviewZoomManual = Boolean(pendingPreview.zoomManual);
+      if (state.mappingPreviewZoomManual && pendingPreview.zoom !== null) {
+        setMappingPreviewZoom(pendingPreview.zoom);
+      }
+      state.mappingPreviewPanX = pendingPreview.panX !== null
+        ? clamp01(pendingPreview.panX)
+        : 0.5;
+      state.mappingPreviewPanY = pendingPreview.panY !== null
+        ? clamp01(pendingPreview.panY)
+        : 0.5;
+      state.mappingPreviewBounds = { width: 0, height: 0 };
+      isSamePair = true;
+    } else if (!isSamePair) {
+      state.mappingPreviewPairKey = currentPairKey;
       state.mappingPreviewZoomManual = false;
       state.mappingPreviewPanX = 0.5;
       state.mappingPreviewPanY = 0.5;
@@ -3379,6 +3855,7 @@
       setPan: (x, y) => {
         state.mappingPreviewPanX = x;
         state.mappingPreviewPanY = y;
+        scheduleViewStateSave();
       },
       onCtrlWheel: (event) => {
         event.preventDefault();
@@ -3393,6 +3870,7 @@
         state.mappingPreviewZoomManual = true;
         setMappingPreviewZoom(MAPPING_PREVIEW_ZOOM_LEVELS[nextIndex]);
         state.mappingPreviewFit?.();
+        scheduleViewStateSave();
       },
     });
 
@@ -3475,6 +3953,11 @@
       renderMappingPreview();
       return;
     }
+    const desiredPairKey =
+      (state.mappingLoadedName === name && state.selectedPairKey)
+        ? state.selectedPairKey
+        : persisted.selectedPairByMapping[name]
+          || (state.selectedMappingName === name ? state.selectedPairKey : "");
     state.mappingLoading = true;
     state.selectedMappingName = name;
     state.mappingLoadedName = "";
@@ -3497,7 +3980,16 @@
       state.mappingLoadedName = name;
       state.mappingLoadRevision += 1;
       const pairs = allMappingPairs();
-      state.selectedPairKey = pairs.length ? mappingPairKey(pairs[0]) : "";
+      const restoredPair = desiredPairKey
+        ? pairs.find((pair) => mappingPairKey(pair) === desiredPairKey)
+        : null;
+      state.selectedPairKey = restoredPair
+        ? mappingPairKey(restoredPair)
+        : pairs.length ? mappingPairKey(pairs[0]) : "";
+      if (state.selectedPairKey) {
+        rememberSelectedPairForMapping(name, state.selectedPairKey);
+      }
+      persisted.mappingDataHydrated = true;
     } catch (error) {
       state.mappingData = null;
       state.mappingLoadedName = "";
@@ -3507,6 +3999,21 @@
       state.mappingLoading = false;
       renderMappingFrames();
       renderMappingPreview();
+      if (state.mappingData) {
+        const savedScroll = persisted.pendingMappingFrameScroll;
+        persisted.pendingMappingFrameScroll = null;
+        requestAnimationFrame(() => {
+          if (savedScroll !== null && savedScroll > 0) {
+            elements.mappingFrameList.scrollTop = savedScroll;
+          } else {
+            const active = elements.mappingFrameList.querySelector(
+              ".mapping-frame-row.active"
+            );
+            active?.scrollIntoView({ block: "nearest" });
+          }
+        });
+        scheduleViewStateSave();
+      }
     }
   }
 
@@ -3787,11 +4294,13 @@
         .map((node) => node.id)
     );
     renderTree();
+    scheduleViewStateSave();
   }
 
   function collapseAllTreeNodes() {
     state.expanded.clear();
     renderTree();
+    scheduleViewStateSave();
   }
 
   function renderTree() {
@@ -3887,6 +4396,7 @@
             state.expanded.add(node.id);
           }
           renderTree();
+          scheduleViewStateSave();
         });
         const name = document.createElement("span");
         name.className = "tree-name";
@@ -3925,6 +4435,7 @@
           if (previousId !== state.currentId || !state.preview.id) {
             showRowSelectionPreview();
           }
+          scheduleViewStateSave();
         });
         row.addEventListener("keydown", (event) => {
           if (event.key === "Enter" || event.key === " ") {
@@ -4112,6 +4623,7 @@
     if (previousId !== state.currentId || !state.preview.id) {
       showRowSelectionPreview();
     }
+    scheduleViewStateSave();
   }
 
   function fileColumnConfig() {
@@ -4287,6 +4799,7 @@
     }
     config.columns.activeResizer = "";
     document.body.classList.remove(config.bodyClass);
+    savePersistedLayout();
   }
 
   function resizeTableColumnWithKeyboard(event, config) {
@@ -4315,6 +4828,7 @@
     config.columns.weights[previous] = previousWidth;
     config.columns.weights[next] = combined - previousWidth;
     setTableColumnWeights(config);
+    scheduleLayoutSave();
   }
 
   function bindTableColumnResizers(config) {
@@ -4842,6 +5356,7 @@
     scrollResourceRowIntoView(id);
     elements.fileList.focus({ preventScroll: true });
     showRowSelectionPreview();
+    scheduleViewStateSave();
   }
 
   function selectAllVisibleRows() {
@@ -4862,6 +5377,7 @@
     updateSelectionSummary();
     scrollResourceRowIntoView(state.currentId);
     showRowSelectionPreview();
+    scheduleViewStateSave();
   }
 
   function showRowSelectionPreview() {
@@ -5586,6 +6102,7 @@
   function setPreviewSplitPercent(value) {
     state.preview.splitPercent = Math.min(100, Math.max(0, Number(value)));
     updateSplitPosition();
+    scheduleLayoutSave();
   }
 
   function directPreviewImage() {
@@ -6082,6 +6599,9 @@
     const navigation = ++state.previewNavigation;
     state.preview.frame = normalized;
     updatePlaybackControls();
+    if (!playback) {
+      scheduleViewStateSave();
+    }
     const hasVisiblePreview = Boolean(
       directPreviewCanvas()
       || directPreviewImage()
@@ -6161,8 +6681,11 @@
 
   async function switchPreviewMode(mode) {
     state.preview.mode = mode;
+    persisted.preferredPreviewMode = mode;
     state.preview.panX = 0.5;
     state.preview.panY = 0.5;
+    savePersistedLayout();
+    scheduleViewStateSave();
     const request = state.previewRequest;
     const id = state.preview.id;
     ++state.previewNavigation;
@@ -6454,16 +6977,33 @@
     ++state.previewNavigation;
     ++state.previewRenderToken;
     ++state.previewPrefetchToken;
+    const restoredPreview =
+      persisted.pendingPreview && persisted.pendingPreview.id === id
+        ? persisted.pendingPreview
+        : null;
+    if (restoredPreview) {
+      persisted.pendingPreview = null;
+    }
     const resource = state.resources.get(id);
     state.preview.multiple = false;
     state.preview.id = id;
-    state.preview.frame = 0;
+    state.preview.frame = restoredPreview ? restoredPreview.frame : 0;
     state.preview.count = Math.max(1, Number(resource?.frameCount || 1));
     state.preview.loading = true;
-    state.preview.panX = 0.5;
-    state.preview.panY = 0.5;
+    state.preview.panX = restoredPreview?.panX !== null
+      && restoredPreview?.panX !== undefined
+      ? clamp01(restoredPreview.panX)
+      : 0.5;
+    state.preview.panY = restoredPreview?.panY !== null
+      && restoredPreview?.panY !== undefined
+      ? clamp01(restoredPreview.panY)
+      : 0.5;
     pausePlaybackTimer();
-    state.preview.zoom = Number(elements.previewZoom.value || 100);
+    if (restoredPreview?.zoom !== null && restoredPreview?.zoom !== undefined) {
+      applyPreviewZoomControl(restoredPreview.zoom);
+    } else {
+      state.preview.zoom = Number(elements.previewZoom.value || 100);
+    }
     elements.previewZoom.disabled = false;
     setPreviewModeButtons();
     updatePlaybackControls();
@@ -6502,6 +7042,12 @@
       state.preview.generatedAvailable = Boolean(detail.generated);
       state.preview.generatedFactor = Number(detail.generatedFactor || 2);
       state.preview.previewVersion = String(detail.previewVersion || "");
+      if (
+        state.preview.generatedAvailable
+        && VALID_PREVIEW_MODES.has(persisted.preferredPreviewMode)
+      ) {
+        state.preview.mode = persisted.preferredPreviewMode;
+      }
       if (!state.preview.generatedAvailable
         && ["ai", "split", "side-by-side"].includes(state.preview.mode)) {
         state.preview.mode = "original";
@@ -6546,7 +7092,13 @@
           }
         }
       }
-      const loaded = await loadPreviewFrame(0);
+      const initialFrame = restoredPreview
+        ? Math.min(
+          Math.max(0, restoredPreview.frame),
+          Math.max(0, state.preview.count - 1)
+        )
+        : 0;
+      const loaded = await loadPreviewFrame(initialFrame);
       if (request !== state.previewRequest || state.preview.id !== id) {
         return;
       }
@@ -7129,6 +7681,10 @@
           .filter((node) => node.depth <= 1)
           .map((node) => node.id)
       );
+      const restored = !preserveUi ? persisted.pendingResources : null;
+      if (restored) {
+        persisted.pendingResources = null;
+      }
       if (preserveUi) {
         if (state.nodes.has(previousNodeId)) {
           state.selectedNodeId = previousNodeId;
@@ -7143,6 +7699,18 @@
         state.currentId = state.resources.has(previousCurrentId)
           ? previousCurrentId
           : "";
+      } else if (restored) {
+        if (restored.hasExpanded) {
+          state.expanded = new Set(
+            restored.expanded.filter((id) => state.nodes.has(id))
+          );
+        }
+        if (restored.selectedNodeId && state.nodes.has(restored.selectedNodeId)) {
+          state.selectedNodeId = restored.selectedNodeId;
+        }
+        if (restored.currentId && state.resources.has(restored.currentId)) {
+          state.currentId = restored.currentId;
+        }
       }
       if (!state.selectedNodeId || !state.nodes.has(state.selectedNodeId)) {
         const initial = firstResourceNode([state.tree]);
@@ -7158,46 +7726,69 @@
       const visibleIds = new Set(
         visibleResources.map((resource) => resource.id)
       );
-      const retainedRows = preserveUi
-        ? [...previousSelectedRowIds].filter((id) => visibleIds.has(id))
-        : [];
+      const sourceRowIds = preserveUi
+        ? [...previousSelectedRowIds]
+        : restored
+          ? restored.selectedRowIds
+          : [];
+      const sourceCurrentId = preserveUi
+        ? previousCurrentId
+        : restored
+          ? restored.currentId
+          : state.currentId;
+      const sourceAnchorId = preserveUi
+        ? previousAnchorId
+        : restored
+          ? restored.selectionAnchorId
+          : "";
+      const retainedRows = sourceRowIds.filter((id) => visibleIds.has(id));
       const previousCurrentVisible =
-        preserveUi && visibleIds.has(previousCurrentId);
-      if (
-        !retainedRows.length
-        && preserveUi
-        && !previousCurrentVisible
-        && visibleResources.length
-      ) {
-        retainedRows.push(visibleResources[0].id);
+        Boolean(sourceCurrentId) && visibleIds.has(sourceCurrentId);
+      if (!retainedRows.length && previousCurrentVisible) {
+        retainedRows.push(sourceCurrentId);
       }
-      if (
-        !retainedRows.length
-        && !preserveUi
-        && state.currentId
-        && visibleIds.has(state.currentId)
-      ) {
-        retainedRows.push(state.currentId);
-      }
-      if (!retainedRows.length && !preserveUi && visibleResources.length) {
+      if (!retainedRows.length && visibleResources.length) {
         retainedRows.push(visibleResources[0].id);
       }
       state.selectedRowIds = new Set(retainedRows);
       state.currentId = previousCurrentVisible
-        ? previousCurrentId
+        ? sourceCurrentId
         : retainedRows[0] || visibleResources[0]?.id || "";
-      state.selectionAnchorId = visibleIds.has(previousAnchorId)
-        ? previousAnchorId
+      state.selectionAnchorId = visibleIds.has(sourceAnchorId)
+        ? sourceAnchorId
         : state.currentId;
+      persisted.resourcesHydrated = true;
       updateAllNodeCounts();
       renderTree();
       renderFiles();
       updateSelectionSummary();
+      if (restored) {
+        if (!elements.tabViews.resources.hidden) {
+          requestAnimationFrame(() => {
+            if (restored.treeScrollTop !== null && restored.treeScrollTop > 0) {
+              elements.tree.scrollTop = restored.treeScrollTop;
+            } else if (state.selectedNodeId) {
+              scrollTreeNodeIntoView(state.selectedNodeId);
+            }
+            if (restored.fileListScrollTop !== null && restored.fileListScrollTop > 0) {
+              elements.fileList.scrollTop = restored.fileListScrollTop;
+            } else if (state.currentId) {
+              scrollResourceRowIntoView(state.currentId);
+            }
+          });
+        } else {
+          persisted.pendingResourcesScroll = {
+            tree: restored.treeScrollTop,
+            fileList: restored.fileListScrollTop,
+          };
+        }
+      }
       if (state.currentId) {
         showRowSelectionPreview();
       } else {
         clearPreview();
       }
+      scheduleViewStateSave();
       hideNotice();
     } catch (error) {
       if (error.status === 409) {
@@ -7230,6 +7821,7 @@
     if (previousId !== state.currentId || !state.preview.id) {
       showRowSelectionPreview();
     }
+    scheduleViewStateSave();
   });
   for (const button of elements.fileStatusButtons) {
     button.addEventListener("click", () => {
@@ -7242,10 +7834,12 @@
   elements.treeSearch.addEventListener("input", () => {
     state.treeSearch = elements.treeSearch.value;
     renderTree();
+    scheduleViewStateSave();
   });
   elements.mappingSearch.addEventListener("input", () => {
     state.mappingSearch = elements.mappingSearch.value;
     renderMappingFrames();
+    scheduleViewStateSave();
   });
   elements.mappingFrameList.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") {
@@ -7282,6 +7876,8 @@
         return;
       }
       state.mappingPreviewMode = button.dataset.mappingPreviewMode;
+      persisted.preferredMappingPreviewMode = state.mappingPreviewMode;
+      savePersistedLayout();
       renderMappingPreview();
     });
   }
@@ -7291,6 +7887,7 @@
     state.mappingPreviewZoomManual = true;
     setMappingPreviewZoom(level);
     state.mappingPreviewFit?.();
+    scheduleViewStateSave();
   });
 
   document.querySelector("#select-visible").addEventListener("click", () => {
@@ -7576,6 +8173,7 @@
     void loadPreviewFrame(Number(elements.frameNumber.value || 1) - 1);
   });
   elements.frameInterval.addEventListener("change", () => {
+    savePersistedLayout();
     if (state.preview.playing) {
       startPlayback();
     }
@@ -7585,6 +8183,7 @@
     elements.zoomValue.value = `${state.preview.zoom}%`;
     elements.zoomValue.textContent = `${state.preview.zoom}%`;
     applyPreviewScale();
+    scheduleViewStateSave();
   });
   elements.splitPosition.addEventListener("input", () => {
     setPreviewSplitPercent(elements.splitPosition.value || 50);
@@ -7802,6 +8401,7 @@
         state.preview.panY = clamp01(stage.scrollTop / maxTop);
       }
     }
+    scheduleViewStateSave();
   });
   let previewDrag = null;
   elements.previewStage.addEventListener("pointerdown", (event) => {
@@ -7861,6 +8461,7 @@
       const previewWidth = previewPanel.getBoundingClientRect().width
         - (resizer.dataset.resizer === "preview" ? delta : 0);
       setColumnWidths(treeWidth, previewWidth);
+      scheduleLayoutSave();
     });
   }
 
@@ -7886,6 +8487,7 @@
       const rightWidth = rightPanel.getBoundingClientRect().width
         - (resizer.dataset.mappingPanelResizer === "right" ? delta : 0);
       setMappingPanelWidths(leftWidth, rightWidth);
+      scheduleLayoutSave();
     });
   }
 
@@ -7960,6 +8562,7 @@
       renderFiles();
       scrollResourceRowIntoView(targetId);
       showRowSelectionPreview();
+      scheduleViewStateSave();
     } else {
       selectResourceRow(targetId);
     }
@@ -7992,17 +8595,22 @@
     syncFileTableScrollbar();
     syncTreeTableScrollbar();
     syncMappingTableScrollbar();
-    if (
-      window.innerWidth > 1200
-      && state.mappingLayout.leftWidth
-      && state.mappingLayout.rightWidth
-    ) {
-      setMappingPanelWidths(
-        state.mappingLayout.leftWidth,
-        state.mappingLayout.rightWidth
-      );
-    }
+    applySavedLayoutForTab(state.activeTab);
   });
+  for (const scroller of [
+    elements.tree,
+    elements.fileList,
+    elements.mappingList,
+    elements.mappingFrameList,
+  ]) {
+    scroller?.addEventListener("scroll", scheduleViewStateSave, { passive: true });
+  }
+  const flushPersistedState = () => {
+    savePersistedLayout();
+    savePersistedViewState();
+  };
+  window.addEventListener("pagehide", flushPersistedState);
+  window.addEventListener("beforeunload", flushPersistedState);
   window.addEventListener("scroll", closeMenus, true);
   window.addEventListener("focus", () => {
     void loadMappings();
@@ -8019,6 +8627,10 @@
     }
   });
 
+  loadPersistedLayout();
+  loadPersistedViewState();
+  applyPreviewZoomControl(state.preview.zoom || 100);
+  updateSplitPosition();
   if (typeof ResizeObserver === "function") {
     const previewStageObserver = new ResizeObserver(() => {
       if (

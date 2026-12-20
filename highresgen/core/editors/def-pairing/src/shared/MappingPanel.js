@@ -679,6 +679,9 @@ class MappingPanel extends HTMLElement {
         this.pendingScrollKey = selected;
       this.rebuildModel();
       this.render({ force: true });
+      this.emit("dedupe-change", {
+        deduplicateFrames: this.state.deduplicateFrames,
+      });
     });
     this.editConfigButton.addEventListener(
       "click",

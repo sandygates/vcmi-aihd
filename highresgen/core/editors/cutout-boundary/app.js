@@ -1,9 +1,12 @@
 const API_BASE = window.location.pathname.replace(/\/$/, "");
+const UI_STORAGE_KEY = `cutoutBoundary.state.v1:${API_BASE || "/"}`;
 const AUTOSAVE_DELAY_MS = 250;
 const NODE_HIT_RADIUS = 9;
-const requestedFrame = Number(
-  new URLSearchParams(window.location.search).get("frame")
-);
+const INITIAL_SEARCH_PARAMS = new URLSearchParams(window.location.search);
+const requestedFrameParam = INITIAL_SEARCH_PARAMS.get("frame");
+const requestedFrame = requestedFrameParam === null
+  ? Number.NaN
+  : Number(requestedFrameParam);
 
 const elements = {
   sourceSelect: document.getElementById("source-select"),
@@ -44,6 +47,7 @@ let draftHover = null;
 let mode = "include";
 let viewZoom = 1;
 let fitZoom = 1;
+let zoomManual = false;
 let undoStack = [];
 let dragState = null;
 let suppressClick = false;
@@ -51,6 +55,68 @@ let saveTimer = null;
 let saveInFlight = false;
 let saveQueued = false;
 let toastTimer = null;
+let uiStateHydrated = false;
+let uiSaveTimer = null;
+let pendingRestoredUi = null;
+
+function readUiState() {
+  try {
+    const raw = localStorage.getItem(UI_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function updateLocationHashState() {
+  try {
+    const source = currentSource();
+    if (!source) {
+      return;
+    }
+    const url = new URL(window.location.href);
+    const hash = new URLSearchParams(url.hash.replace(/^#/, ""));
+    hash.set("source", source.resource);
+    hash.set("frame", String(selectedFrameIndex));
+    url.searchParams.delete("frame");
+    url.hash = `#${hash.toString()}`;
+    window.history.replaceState(null, "", url);
+  } catch {
+    // Ignore history API errors.
+  }
+}
+
+function saveUiState() {
+  window.clearTimeout(uiSaveTimer);
+  uiSaveTimer = null;
+  if (!uiStateHydrated) {
+    return;
+  }
+  try {
+    localStorage.setItem(UI_STORAGE_KEY, JSON.stringify({
+      sourceResource: currentSource()?.resource || "",
+      frameIndex: selectedFrameIndex,
+      selectedPathIndex,
+      mode: mode === "exclude" ? "exclude" : "include",
+      overlayVisible: Boolean(elements.overlayToggle.checked),
+      zoomManual: Boolean(zoomManual),
+      viewZoom: Number.isFinite(viewZoom) ? viewZoom : 1,
+      stageScrollLeft: Math.max(0, Math.round(elements.stage.scrollLeft)),
+      stageScrollTop: Math.max(0, Math.round(elements.stage.scrollTop)),
+    }));
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function scheduleUiStateSave() {
+  window.clearTimeout(uiSaveTimer);
+  uiSaveTimer = window.setTimeout(saveUiState, 120);
+}
 
 function refreshIcons() {
   if (window.lucide) {
@@ -303,6 +369,7 @@ function renderPathList() {
       renderPathList();
       updateControls();
       draw();
+      scheduleUiStateSave();
     });
     elements.pathList.append(button);
   });
@@ -329,6 +396,7 @@ function setMode(nextMode) {
   }
   mode = nextMode;
   updateControls();
+  scheduleUiStateSave();
 }
 
 function startDraft(nextMode = mode) {
@@ -342,6 +410,7 @@ function startDraft(nextMode = mode) {
   updateControls();
   renderPathList();
   draw();
+  scheduleUiStateSave();
 }
 
 function finishDraft() {
@@ -560,7 +629,7 @@ function updateCanvasScale() {
   draw();
 }
 
-function fitCanvas() {
+function fitCanvas(markAuto = true) {
   if (!currentImage) {
     return;
   }
@@ -569,12 +638,18 @@ function fitCanvas() {
   fitZoom = Math.min(availableWidth / currentImage.naturalWidth, availableHeight / currentImage.naturalHeight);
   fitZoom = Math.max(0.1, Math.min(fitZoom, 4));
   viewZoom = fitZoom;
+  if (markAuto) {
+    zoomManual = false;
+    scheduleUiStateSave();
+  }
   updateCanvasScale();
 }
 
 function setZoom(nextZoom) {
+  zoomManual = true;
   viewZoom = Math.max(0.1, Math.min(8, nextZoom));
   updateCanvasScale();
+  scheduleUiStateSave();
 }
 
 function loadImage(url) {
@@ -601,9 +676,41 @@ async function selectSourceFrame() {
     elements.imageMeta.textContent =
       `${source.resource} · 帧 ${selectedFrameIndex} · ${currentImage.naturalWidth}×${currentImage.naturalHeight}`;
     loadCurrentBoundary();
+    const restored = pendingRestoredUi;
+    pendingRestoredUi = null;
+    if (
+      restored
+      && restored.sourceResource === source.resource
+      && restored.frameIndex === selectedFrameIndex
+      && Number.isInteger(restored.selectedPathIndex)
+      && restored.selectedPathIndex >= 0
+      && restored.selectedPathIndex < currentPaths.length
+    ) {
+      selectedPathIndex = restored.selectedPathIndex;
+    }
     renderPathList();
     updateControls();
-    fitCanvas();
+    if (restored?.zoomManual && Number.isFinite(restored.viewZoom) && restored.viewZoom > 0) {
+      zoomManual = true;
+      viewZoom = Math.max(0.1, Math.min(8, restored.viewZoom));
+      updateCanvasScale();
+    } else if (zoomManual && Number.isFinite(viewZoom) && viewZoom > 0) {
+      updateCanvasScale();
+    } else {
+      fitCanvas(false);
+    }
+    if (restored) {
+      window.requestAnimationFrame(() => {
+        if (Number.isFinite(restored.stageScrollLeft)) {
+          elements.stage.scrollLeft = Math.max(0, restored.stageScrollLeft);
+        }
+        if (Number.isFinite(restored.stageScrollTop)) {
+          elements.stage.scrollTop = Math.max(0, restored.stageScrollTop);
+        }
+      });
+    }
+    updateLocationHashState();
+    saveUiState();
   } catch (error) {
     currentImage = null;
     elements.canvasEmpty.hidden = false;
@@ -624,12 +731,37 @@ async function initialize() {
     reviewData.sources = (result.sources || []).map((source, index) => ({ ...source, id: index }));
     elements.savePath.textContent = `配置：${result.path}`;
     hydrateBoundaries(result.boundaries);
-    const firstSourceFrames = reviewData.sources[0]?.frames || [];
-    selectedFrameIndex = Number.isInteger(requestedFrame)
-      && requestedFrame >= 0
-      && requestedFrame < firstSourceFrames.length
-      ? requestedFrame
+    const saved = readUiState();
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const hashSource = hashParams.get("source") || "";
+    const hashFrameParam = hashParams.get("frame");
+    const hashFrame = hashFrameParam === null ? Number.NaN : Number(hashFrameParam);
+    const desiredSourceResource = hashSource || saved?.sourceResource || "";
+    const matchedSourceIndex = desiredSourceResource
+      ? reviewData.sources.findIndex((source) => source.resource === desiredSourceResource)
+      : -1;
+    selectedSourceIndex = matchedSourceIndex >= 0 ? matchedSourceIndex : 0;
+    const selectedSourceFrames = reviewData.sources[selectedSourceIndex]?.frames || [];
+    const candidateFrame = Number.isInteger(hashFrame)
+      ? hashFrame
+      : Number.isInteger(requestedFrame)
+        ? requestedFrame
+        : Number.isInteger(saved?.frameIndex)
+          ? saved.frameIndex
+          : 0;
+    selectedFrameIndex = candidateFrame >= 0 && candidateFrame < selectedSourceFrames.length
+      ? candidateFrame
       : 0;
+    if (saved) {
+      if (saved.mode === "exclude" || saved.mode === "include") {
+        mode = saved.mode;
+      }
+      if (typeof saved.overlayVisible === "boolean") {
+        elements.overlayToggle.checked = saved.overlayVisible;
+      }
+      pendingRestoredUi = saved;
+    }
+    uiStateHydrated = true;
     renderSourceOptions();
     renderFrameOptions();
     await selectSourceFrame();
@@ -675,8 +807,14 @@ elements.deleteButton.addEventListener("click", deleteSelected);
 elements.clearButton.addEventListener("click", clearPaths);
 elements.zoomOut.addEventListener("click", () => setZoom(viewZoom / 1.25));
 elements.zoomIn.addEventListener("click", () => setZoom(viewZoom * 1.25));
-elements.zoomFit.addEventListener("click", fitCanvas);
-elements.overlayToggle.addEventListener("change", draw);
+elements.zoomFit.addEventListener("click", () => fitCanvas(true));
+elements.overlayToggle.addEventListener("change", () => {
+  draw();
+  scheduleUiStateSave();
+});
+elements.stage.addEventListener("scroll", scheduleUiStateSave, { passive: true });
+window.addEventListener("pagehide", saveUiState);
+window.addEventListener("beforeunload", saveUiState);
 
 elements.canvas.addEventListener("pointerdown", (event) => {
   if (!currentImage || event.button !== 0) {
