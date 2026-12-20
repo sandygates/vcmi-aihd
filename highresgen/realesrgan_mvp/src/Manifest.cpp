@@ -1387,6 +1387,7 @@ void validateManifest(const GenerationJob & manifest)
 		"canvas",
 		"menu-keying",
 		"crop-upscaled",
+		"keep-black-border",
 	};
 	for(const ManifestMapping & mapping : manifest.mappings)
 	{
@@ -1504,6 +1505,11 @@ void validateManifest(const GenerationJob & manifest)
 				}
 				if(operation.type == "mask" && operation.guide.empty())
 					fail("mapping.operations.guide", "mask requires a guide layer.");
+				if(operation.type == "keep-black-border" && operation.guide.empty())
+					fail(
+						"mapping.operations.guide",
+						"keep-black-border requires a guide layer."
+					);
 				if(operation.type == "contour")
 				{
 					if(operation.sourceWidth <= 0 || operation.sourceHeight <= 0)

@@ -339,6 +339,22 @@ bool processMappingLayers(
 						return false;
 					requireLayer(images, inputRole) = std::move(transformed);
 				}
+				else if(operation.type == "keep-black-border")
+				{
+					if(operation.guide.empty())
+					{
+						error = "Keep-black-border operation requires a guide layer.";
+						return false;
+					}
+					if(!applyDetectedBlackBorder(
+						requireLayer(images, inputRole),
+						requireLayer(images, operation.guide),
+						transformed,
+						error
+					))
+						return false;
+					requireLayer(images, inputRole) = std::move(transformed);
+				}
 				else if(operation.type == "composite")
 				{
 					const std::string foregroundRole =

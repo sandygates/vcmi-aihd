@@ -2394,6 +2394,19 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 						QStringLiteral("expected a boolean")
 					);
 			}
+			bool keepBlackBorder = false;
+			if(process.contains(QStringLiteral("keepBlackBorder")))
+			{
+				const QJsonValue value =
+					process.value(QStringLiteral("keepBlackBorder"));
+				if(value.isBool())
+					keepBlackBorder = value.toBool();
+				else
+					warnProcessField(
+						QStringLiteral("keepBlackBorder"),
+						QStringLiteral("expected a boolean")
+					);
+			}
 			std::optional<int> trimThreshold;
 			if(process.contains(QStringLiteral("trim")))
 			{
@@ -2616,9 +2629,10 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 			const bool targetCanvas = canvasValue
 				.toString()
 				.compare(QStringLiteral("target"), Qt::CaseInsensitive) == 0;
+			QString targetRole;
 			if(specializedAlgorithm)
 			{
-				const QString targetRole = process
+				targetRole = process
 					.value(QStringLiteral("targetRole"))
 					.toString()
 					.trimmed();
@@ -2635,6 +2649,40 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 						{},
 						{},
 					});
+				}
+			}
+			QString blackBorderTargetRole;
+			if(keepBlackBorder)
+			{
+				blackBorderTargetRole = targetRole;
+				if(blackBorderTargetRole.isEmpty())
+				{
+					blackBorderTargetRole = QStringLiteral("black-border-target");
+					const std::string roleStd = blackBorderTargetRole.toStdString();
+					const bool roleExists = std::any_of(
+						definition.sources.begin(),
+						definition.sources.end(),
+						[&roleStd](const HighResMappingSource & existing)
+						{
+							return existing.role == roleStd;
+						}
+					);
+					if(!roleExists)
+					{
+						definition.sources.push_back(HighResMappingSource{
+							target.resource,
+							targetIsAnimation
+								? HighResMvp::ManifestInputType::ANIMATION
+								: HighResMvp::ManifestInputType::IMAGE,
+							roleStd,
+							targetIsAnimation ? target.groupIndex : std::nullopt,
+							targetIsAnimation ? target.frameIndex : std::nullopt,
+							{},
+							{},
+						});
+					}
+					if(!specializedAlgorithm)
+						definition.mapping.mode = "compose";
 				}
 			}
 			if(
@@ -2769,6 +2817,18 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 					std::move(flipOperation)
 				);
 			}
+			if(!specializedAlgorithm && keepBlackBorder)
+			{
+				HighResMvp::ManifestMappingOperation borderOperation;
+				borderOperation.type = "keep-black-border";
+				borderOperation.input = configuredOperations.isEmpty()
+					? sourceRole.toStdString()
+					: std::string{};
+				borderOperation.guide = blackBorderTargetRole.toStdString();
+				definition.mapping.operations.push_back(
+					std::move(borderOperation)
+				);
+			}
 
 			if(configuredAlgorithm == QStringLiteral("special.crop-upscaled"))
 			{
@@ -2811,6 +2871,11 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 			};
 			if(flipX)
 				metadata["flipX"] = true;
+			if(keepBlackBorder)
+			{
+				metadata["keepBlackBorder"] = true;
+				metadata["blackBorderTargetRole"] = blackBorderTargetRole;
+			}
 			if(trimThreshold && !crop.valid)
 				metadata["trim"] = *trimThreshold;
 			if(crop.valid)

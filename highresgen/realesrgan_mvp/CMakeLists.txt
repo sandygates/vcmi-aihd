@@ -128,6 +128,7 @@ add_library(highres_realesrgan_runtime STATIC
 	src/Manifest.cpp
 	src/ManifestCodec.cpp
 	src/ManifestRunner.cpp
+	src/BlackBorder.h
 	src/MappingProcessor.cpp
 	src/MappingProcessor.h
 	src/MvpStages.cpp

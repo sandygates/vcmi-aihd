@@ -482,7 +482,8 @@
                   "composite",
                   "canvas",
                   "menu-keying",
-                  "crop-upscaled"
+                  "crop-upscaled",
+                  "keep-black-border"
                 ]
               },
               "input": {

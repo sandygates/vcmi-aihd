@@ -1019,8 +1019,22 @@ body.is-resizing-panes {
   border-color: #fbbf24;
 }
 
+.black-border-preview-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.black-border-preview-strip {
+  position: absolute;
+  background: #000000;
+  pointer-events: none;
+}
+
 .crop-handle {
   position: absolute;
+  z-index: 4;
   width: 9px;
   height: 9px;
   border: 1px solid #1e293b;

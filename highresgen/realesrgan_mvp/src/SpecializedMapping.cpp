@@ -2499,29 +2499,85 @@ bool processSpecializedMapping(
 {
 	try
 	{
+		bool ok = false;
 		if(mapping.processing.algorithm == "special.upscale-crop-fit")
-			return processUpscaleCropFit(mapping, layers, context, output, error);
-		if(mapping.processing.algorithm == "special.foreground")
-			return processForeground(mapping, layers, context, output, error);
-		if(mapping.processing.algorithm == "special.creature-small")
-			return processCreatureSmall(mapping, layers, context, output, error);
-		if(mapping.processing.algorithm == "special.spellint")
-			return processSpellInt(mapping, layers, context, output, error);
-		if(mapping.processing.algorithm == "special.flagport")
-			return processFlagPort(mapping, layers, context, output, error);
-		if(mapping.processing.algorithm == "special.hero-info-icons")
-			return processHeroInfo(layers, context, output, error);
-		if(mapping.processing.algorithm == "special.menu-keying")
-			return processMenuKeying(mapping, layers, context, output, error);
-		if(mapping.processing.algorithm == "special.crop-upscaled")
-			return processCropUpscaled(mapping, layers, context, output, error);
-		if(mapping.processing.algorithm == "special.un-specialty")
-			return processUnSpecialty(mapping, layers, context, output, error);
-		if(mapping.processing.algorithm == "special.adventure-frame")
-			return processAdventureFrame(mapping, layers, context, output, error);
-		error = "Unknown specialized mapping algorithm '"
-			+ mapping.processing.algorithm + "'.";
-		return false;
+			ok = processUpscaleCropFit(mapping, layers, context, output, error);
+		else if(mapping.processing.algorithm == "special.foreground")
+			ok = processForeground(mapping, layers, context, output, error);
+		else if(mapping.processing.algorithm == "special.creature-small")
+			ok = processCreatureSmall(mapping, layers, context, output, error);
+		else if(mapping.processing.algorithm == "special.spellint")
+			ok = processSpellInt(mapping, layers, context, output, error);
+		else if(mapping.processing.algorithm == "special.flagport")
+			ok = processFlagPort(mapping, layers, context, output, error);
+		else if(mapping.processing.algorithm == "special.hero-info-icons")
+			ok = processHeroInfo(layers, context, output, error);
+		else if(mapping.processing.algorithm == "special.menu-keying")
+			ok = processMenuKeying(mapping, layers, context, output, error);
+		else if(mapping.processing.algorithm == "special.crop-upscaled")
+			ok = processCropUpscaled(mapping, layers, context, output, error);
+		else if(mapping.processing.algorithm == "special.un-specialty")
+			ok = processUnSpecialty(mapping, layers, context, output, error);
+		else if(mapping.processing.algorithm == "special.adventure-frame")
+			ok = processAdventureFrame(mapping, layers, context, output, error);
+		else
+		{
+			error = "Unknown specialized mapping algorithm '"
+				+ mapping.processing.algorithm + "'.";
+			return false;
+		}
+		if(!ok)
+			return false;
+
+		QJsonObject meta = metadata(context.metadataJson);
+		if(meta.isEmpty())
+			meta = metadata(mapping.metadataJson);
+		if(meta.value(QStringLiteral("keepBlackBorder")).toBool(false))
+		{
+			const auto findTargetLayer = [&](const std::string & role)
+				-> const MappingLayer *
+			{
+				const auto layer = std::find_if(
+					layers.begin(),
+					layers.end(),
+					[&role](const MappingLayer & candidate)
+					{
+						return candidate.role == role;
+					}
+				);
+				return layer == layers.end() ? nullptr : &*layer;
+			};
+			const QByteArray targetRoleUtf8 = meta
+				.value(QStringLiteral("blackBorderTargetRole"))
+				.toString(QStringLiteral("black-border-target"))
+				.toUtf8();
+			const std::string targetRole(
+				targetRoleUtf8.constData(),
+				static_cast<size_t>(targetRoleUtf8.size())
+			);
+			const MappingLayer * targetLayer = findTargetLayer(targetRole);
+			if(targetLayer == nullptr)
+				targetLayer = findTargetLayer("black-border-target");
+			if(targetLayer == nullptr)
+				targetLayer = findTargetLayer("guide");
+			if(targetLayer == nullptr)
+				targetLayer = findTargetLayer("target");
+			if(targetLayer != nullptr)
+			{
+				DecodedImage bordered;
+				if(!applyDetectedBlackBorder(
+					output,
+					targetLayer->image,
+					bordered,
+					error
+				))
+				{
+					return false;
+				}
+				output = std::move(bordered);
+			}
+		}
+		return true;
 	}
 	catch(const std::exception & exception)
 	{

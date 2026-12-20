@@ -18,6 +18,7 @@
 #include "ManifestCodec.h"
 #include "ManifestRunner.h"
 #include "MappingProcessor.h"
+#include "SpecializedMapping.h"
 #include "MvpStages.h"
 #include "PathUtils.h"
 #include "RealEsrganBackend.h"
@@ -825,6 +826,94 @@ void testImageOperations()
 	CHECK(canvas.width == 3);
 	CHECK(canvas.height == 3);
 	CHECK(canvas.pixels.at((1 * 3 + 1) * 4 + 0) == 255);
+	// Straight black border detection and compositing via keep-black-border operation.
+	HighResMvp::DecodedImage borderGuide;
+	borderGuide.width = 12;
+	borderGuide.height = 8;
+	borderGuide.quantizationBits = 8;
+	borderGuide.pixels.resize(12 * 8 * 4);
+	for(uint32_t y = 0; y < borderGuide.height; ++y)
+	{
+		for(uint32_t x = 0; x < borderGuide.width; ++x)
+		{
+			const size_t offset = (static_cast<size_t>(y) * borderGuide.width + x) * 4;
+			const bool isBorder =
+				y == 0 || y == borderGuide.height - 1 || x == 0 || x >= borderGuide.width - 2;
+			borderGuide.pixels[offset + 0] = isBorder ? 4 : 200;
+			borderGuide.pixels[offset + 1] = isBorder ? 4 : 150;
+			borderGuide.pixels[offset + 2] = isBorder ? 4 : 100;
+			borderGuide.pixels[offset + 3] = 255;
+		}
+	}
+	const HighResMvp::DetectedBlackBorder detected =
+		HighResMvp::detectStraightBlackBorder(borderGuide);
+	CHECK(detected.hasBorder());
+	CHECK(detected.top == 1);
+	CHECK(detected.bottom == 1);
+	CHECK(detected.left == 1);
+	CHECK(detected.right == 2);
+
+	HighResMvp::DecodedImage borderSource;
+	borderSource.width = 48;
+	borderSource.height = 32;
+	borderSource.quantizationBits = 8;
+	borderSource.pixels.resize(48 * 32 * 4);
+	for(size_t offset = 0; offset < borderSource.pixels.size(); offset += 4)
+	{
+		borderSource.pixels[offset + 0] = 210;
+		borderSource.pixels[offset + 1] = 130;
+		borderSource.pixels[offset + 2] = 60;
+		borderSource.pixels[offset + 3] = 255;
+	}
+	HighResMvp::ManifestMapping borderMapping;
+	borderMapping.mode = "compose";
+	borderMapping.scope = "resource";
+	HighResMvp::ManifestMappingOperation borderOp;
+	borderOp.type = "keep-black-border";
+	borderOp.input = "source";
+	borderOp.guide = "black-border-target";
+	borderMapping.operations.push_back(borderOp);
+	HighResMvp::DecodedImage bordered;
+	CHECK(HighResMvp::processMappingLayers(
+		borderMapping,
+		{
+			{"source", borderSource},
+			{"black-border-target", borderGuide},
+		},
+		bordered,
+		error,
+		4
+	));
+	const auto borderedPixel = [&bordered](uint32_t x, uint32_t y)
+	{
+		return bordered.pixels.data() + (static_cast<size_t>(y) * bordered.width + x) * 4;
+	};
+	CHECK(borderedPixel(0, 0)[0] == 0);
+	CHECK(borderedPixel(3, 3)[0] == 0);
+	CHECK(borderedPixel(4, 4)[0] == 210);
+	CHECK(borderedPixel(39, 16)[0] == 210);
+	CHECK(borderedPixel(40, 16)[0] == 0);
+	CHECK(borderedPixel(47, 31)[0] == 0);
+
+	// Guide without black borders leaves output unchanged.
+	HighResMvp::DecodedImage borderlessGuide = borderGuide;
+	for(size_t offset = 0; offset < borderlessGuide.pixels.size(); offset += 4)
+	{
+		borderlessGuide.pixels[offset + 0] = 180;
+		borderlessGuide.pixels[offset + 1] = 120;
+		borderlessGuide.pixels[offset + 2] = 80;
+		borderlessGuide.pixels[offset + 3] = 255;
+	}
+	CHECK(!HighResMvp::detectStraightBlackBorder(borderlessGuide).hasBorder());
+	HighResMvp::DecodedImage unchanged;
+	CHECK(HighResMvp::applyDetectedBlackBorder(
+		borderSource,
+		borderlessGuide,
+		unchanged,
+		error
+	));
+	CHECK(unchanged.pixels.at(0) == 210);
+	CHECK(unchanged.pixels.at((31 * 48 + 47) * 4) == 210);
 }
 
 void testPngRoundTrip(const std::filesystem::path & directory)
@@ -4867,6 +4956,102 @@ void testUtf8Paths()
 }
 }
 
+void testSpecializedCropUpscaledKeepBlackBorder()
+{
+	auto makeSolid = [](uint32_t w, uint32_t h, unsigned char r, unsigned char g, unsigned char b)
+	{
+		HighResMvp::DecodedImage image;
+		image.width = w;
+		image.height = h;
+		image.quantizationBits = 8;
+		image.pixels.resize(static_cast<size_t>(w) * h * 4);
+		for(size_t offset = 0; offset < image.pixels.size(); offset += 4)
+		{
+			image.pixels[offset + 0] = r;
+			image.pixels[offset + 1] = g;
+			image.pixels[offset + 2] = b;
+			image.pixels[offset + 3] = 255;
+		}
+		return image;
+	};
+
+	HighResMvp::DecodedImage nativeSource = makeSolid(58, 64, 210, 140, 80);
+	HighResMvp::DecodedImage targetOriginal = makeSolid(48, 32, 180, 160, 140);
+	for(uint32_t x = 0; x < targetOriginal.width; ++x)
+	{
+		for(uint32_t y : {0u, targetOriginal.height - 1u})
+		{
+			const size_t offset = (static_cast<size_t>(y) * targetOriginal.width + x) * 4;
+			targetOriginal.pixels[offset + 0] = 0;
+			targetOriginal.pixels[offset + 1] = 0;
+			targetOriginal.pixels[offset + 2] = 0;
+		}
+	}
+	for(uint32_t y = 0; y < targetOriginal.height; ++y)
+	{
+		for(uint32_t x : {0u, targetOriginal.width - 1u})
+		{
+			const size_t offset = (static_cast<size_t>(y) * targetOriginal.width + x) * 4;
+			targetOriginal.pixels[offset + 0] = 0;
+			targetOriginal.pixels[offset + 1] = 0;
+			targetOriginal.pixels[offset + 2] = 0;
+		}
+	}
+
+	HighResMvp::ManifestMapping mapping;
+	mapping.processing.algorithm = "special.crop-upscaled";
+	mapping.target.canvas = HighResMvp::ManifestCanvas{48, 32, 0, 0};
+	mapping.metadataJson =
+		R"({"keepBlackBorder":true,"blackBorderTargetRole":"black-border-target"})";
+	HighResMvp::ManifestMappingOperation crop;
+	crop.type = "crop-upscaled";
+	crop.input = "base";
+	crop.x = 4;
+	crop.y = 16;
+	crop.width = 48;
+	crop.height = 32;
+	mapping.operations.push_back(crop);
+
+	HighResMvp::SpecializedMappingContext context;
+	context.outputScale = 4;
+	context.metadataJson = mapping.metadataJson;
+	context.upscaleX4 = [&makeSolid](
+		const HighResMvp::DecodedImage & input,
+		HighResMvp::DecodedImage & out,
+		std::string &
+	)
+	{
+		out = makeSolid(input.width * 4, input.height * 4, 210, 140, 80);
+		return true;
+	};
+
+	HighResMvp::DecodedImage output;
+	std::string error;
+	CHECK(HighResMvp::processSpecializedMapping(
+		mapping,
+		{
+			{"base", nativeSource},
+			{"black-border-target", targetOriginal},
+		},
+		context,
+		output,
+		error
+	));
+	CHECK(output.width == 192);
+	CHECK(output.height == 128);
+	const auto pixel = [&output](uint32_t x, uint32_t y)
+	{
+		return output.pixels.data() + (static_cast<size_t>(y) * output.width + x) * 4;
+	};
+	CHECK(pixel(0, 0)[0] == 0);
+	CHECK(pixel(3, 3)[0] == 0);
+	CHECK(pixel(191, 127)[0] == 0);
+	CHECK(pixel(188, 124)[0] == 0);
+	CHECK(pixel(4, 4)[0] > 190);
+	CHECK(pixel(96, 64)[0] > 190);
+	CHECK(pixel(187, 123)[0] > 190);
+}
+
 int main(int argc, char ** argv)
 {
 	const std::filesystem::path directory =
@@ -4932,6 +5117,7 @@ int main(int argc, char ** argv)
 		}
 		testZipWriter(directory);
 		testUtf8Paths();
+		testSpecializedCropUpscaledKeepBlackBorder();
 		std::filesystem::remove_all(directory);
 		std::cout << "[PASS] core generator tests\n";
 		return 0;

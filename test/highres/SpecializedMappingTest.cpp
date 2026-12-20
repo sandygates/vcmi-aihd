@@ -886,3 +886,98 @@ TEST(SpecializedMappingTest, AdventureFrameSupportsFlipXAndExplicitCropOverride)
 	EXPECT_LT(pixel(48, 32)[2], 80);
 	EXPECT_LT(pixel(4, 32)[1], 80);
 }
+
+TEST(SpecializedMappingTest, CropUpscaledAppliesDetectedTargetBlackBorder)
+{
+	HighResMvp::DecodedImage nativeSource = solidImage(58, 64, {210, 140, 80, 255});
+	HighResMvp::DecodedImage targetOriginal = solidImage(48, 32, {180, 160, 140, 255});
+	for(uint32_t x = 0; x < targetOriginal.width; ++x)
+	{
+		for(uint32_t y : {0u, targetOriginal.height - 1u})
+		{
+			const size_t offset = (static_cast<size_t>(y) * targetOriginal.width + x) * 4;
+			targetOriginal.pixels[offset + 0] = 0;
+			targetOriginal.pixels[offset + 1] = 0;
+			targetOriginal.pixels[offset + 2] = 0;
+			targetOriginal.pixels[offset + 3] = 255;
+		}
+	}
+	for(uint32_t y = 0; y < targetOriginal.height; ++y)
+	{
+		for(uint32_t x : {0u, targetOriginal.width - 1u})
+		{
+			const size_t offset = (static_cast<size_t>(y) * targetOriginal.width + x) * 4;
+			targetOriginal.pixels[offset + 0] = 0;
+			targetOriginal.pixels[offset + 1] = 0;
+			targetOriginal.pixels[offset + 2] = 0;
+			targetOriginal.pixels[offset + 3] = 255;
+		}
+	}
+
+	HighResMvp::ManifestMapping mapping;
+	mapping.processing.algorithm = "special.crop-upscaled";
+	mapping.target.canvas = HighResMvp::ManifestCanvas{48, 32, 0, 0};
+	mapping.metadataJson =
+		R"({"keepBlackBorder":true,"blackBorderTargetRole":"black-border-target"})";
+	HighResMvp::ManifestMappingOperation crop;
+	crop.type = "crop-upscaled";
+	crop.input = "base";
+	crop.x = 4;
+	crop.y = 16;
+	crop.width = 48;
+	crop.height = 32;
+	mapping.operations.push_back(crop);
+
+	HighResMvp::SpecializedMappingContext context;
+	context.outputScale = 2;
+	context.metadataJson = mapping.metadataJson;
+	context.upscaleX4 = [](
+		const HighResMvp::DecodedImage & input,
+		HighResMvp::DecodedImage & out,
+		std::string &
+	)
+	{
+		out = solidImage(input.width * 4, input.height * 4, {210, 140, 80, 255});
+		return true;
+	};
+
+	HighResMvp::DecodedImage output;
+	std::string error;
+	ASSERT_TRUE(HighResMvp::processSpecializedMapping(
+		mapping,
+		{
+			{"base", nativeSource, {}},
+			{"black-border-target", targetOriginal, {}},
+		},
+		context,
+		output,
+		error
+	)) << error;
+
+	ASSERT_EQ(output.width, 96u);
+	ASSERT_EQ(output.height, 64u);
+	const auto pixel = [&output](uint32_t x, uint32_t y)
+	{
+		return output.pixels.data()
+			+ (static_cast<size_t>(y) * output.width + x) * 4;
+	};
+	// 1px target black border scales to 2px at 2x output.
+	for(uint32_t x = 0; x < output.width; ++x)
+	{
+		EXPECT_EQ(pixel(x, 0)[0], 0);
+		EXPECT_EQ(pixel(x, 1)[0], 0);
+		EXPECT_EQ(pixel(x, 62)[0], 0);
+		EXPECT_EQ(pixel(x, 63)[0], 0);
+	}
+	for(uint32_t y = 0; y < output.height; ++y)
+	{
+		EXPECT_EQ(pixel(0, y)[0], 0);
+		EXPECT_EQ(pixel(1, y)[0], 0);
+		EXPECT_EQ(pixel(94, y)[0], 0);
+		EXPECT_EQ(pixel(95, y)[0], 0);
+	}
+	// Interior pixels stay intact.
+	EXPECT_GT(pixel(2, 2)[0], 190);
+	EXPECT_GT(pixel(48, 32)[0], 190);
+	EXPECT_GT(pixel(93, 61)[0], 190);
+}

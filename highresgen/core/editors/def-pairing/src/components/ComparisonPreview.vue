@@ -7,7 +7,7 @@ import {
   ref,
   watch,
 } from "vue";
-import { FlipHorizontal2, LocateFixed } from "@lucide/vue";
+import { FlipHorizontal2, Frame, LocateFixed } from "@lucide/vue";
 import { cutoutEdgeUrl, cutoutUrl, frameUrl } from "../lib/api";
 
 const props = defineProps({
@@ -57,9 +57,10 @@ const showEdges = ref(false);
 const draftCrop = ref(null);
 const draftDirty = ref(false);
 const lockCropAspect = ref(true);
-const overlayCropOnTarget = ref(true);
+const overlayCropOnTarget = ref(false);
 const targetNaturalSize = ref({ width: 0, height: 0 });
 const sourceNaturalSize = ref({ width: 0, height: 0 });
+const detectedTargetBlackBorder = ref(null);
 const leftPan = ref({ x: 0, y: 0 });
 const rightPan = ref({ x: 0, y: 0 });
 const overlayPan = ref({ x: 0, y: 0 });
@@ -157,6 +158,80 @@ const activeCrop = computed(() => {
 
 const savedFlipX = computed(() => {
   return props.pair?.process?.flipX === true;
+});
+
+const savedKeepBlackBorder = computed(() => {
+  return props.pair?.process?.keepBlackBorder === true;
+});
+
+const keepBlackBorderButtonTitle = computed(() => {
+  const border = detectedTargetBlackBorder.value;
+  if (border?.hasBorder) {
+    return `自动识别左图原图直线黑边并合成到右图生成结果 (process.keepBlackBorder，当前检测：上${border.top} 下${border.bottom} 左${border.left} 右${border.right})`;
+  }
+  return "自动识别左图原图直线黑边并合成到右图生成结果 (process.keepBlackBorder)";
+});
+
+const blackBorderPreviewStrips = computed(() => {
+  if (!savedKeepBlackBorder.value) {
+    return [];
+  }
+  const border = detectedTargetBlackBorder.value;
+  const tgtW = targetNaturalSize.value.width;
+  const tgtH = targetNaturalSize.value.height;
+  if (!border?.hasBorder || !tgtW || !tgtH) {
+    return [];
+  }
+  const bx0 = (border.boundsLeft / tgtW) * 100;
+  const by0 = (border.boundsTop / tgtH) * 100;
+  const bw = ((border.boundsRight - border.boundsLeft) / tgtW) * 100;
+  const bh = ((border.boundsBottom - border.boundsTop) / tgtH) * 100;
+  const strips = [];
+  if (border.top > 0) {
+    strips.push({
+      key: "top",
+      style: {
+        left: `${bx0}%`,
+        top: `${by0}%`,
+        width: `${bw}%`,
+        height: `${(border.top / tgtH) * 100}%`,
+      },
+    });
+  }
+  if (border.bottom > 0) {
+    strips.push({
+      key: "bottom",
+      style: {
+        left: `${bx0}%`,
+        top: `${((border.boundsBottom - border.bottom) / tgtH) * 100}%`,
+        width: `${bw}%`,
+        height: `${(border.bottom / tgtH) * 100}%`,
+      },
+    });
+  }
+  if (border.left > 0) {
+    strips.push({
+      key: "left",
+      style: {
+        left: `${bx0}%`,
+        top: `${by0}%`,
+        width: `${(border.left / tgtW) * 100}%`,
+        height: `${bh}%`,
+      },
+    });
+  }
+  if (border.right > 0) {
+    strips.push({
+      key: "right",
+      style: {
+        left: `${((border.boundsRight - border.right) / tgtW) * 100}%`,
+        top: `${by0}%`,
+        width: `${(border.right / tgtW) * 100}%`,
+        height: `${bh}%`,
+      },
+    });
+  }
+  return strips;
 });
 
 const cropFlipX = computed(() => {
@@ -622,6 +697,7 @@ function ensureManualCropInitialized() {
 
 function handleTargetLoad() {
   syncNaturalSizes();
+  syncTargetBlackBorder();
   ensureManualCropInitialized();
   void updateDiff();
   void nextTick(updateCropPreviewCanvas);
@@ -878,12 +954,168 @@ function updateCropField(field, rawValue) {
   setDraftCrop(next);
 }
 
+const BLACK_BORDER_ALPHA_THRESHOLD = 128;
+const BLACK_BORDER_COLOR_THRESHOLD = 24;
+
+function detectStraightBlackBorderFromImage(image) {
+  const probe = extractCropProbePixels(image, false);
+  if (!probe) {
+    return null;
+  }
+  const { width, height, data } = probe;
+  let bx0 = width;
+  let by0 = height;
+  let bx1 = 0;
+  let by1 = 0;
+  for (let y = 0; y < height; ++y) {
+    for (let x = 0; x < width; ++x) {
+      const alpha = data[(y * width + x) * 4 + 3];
+      if (alpha < BLACK_BORDER_ALPHA_THRESHOLD) {
+        continue;
+      }
+      if (x < bx0) bx0 = x;
+      if (y < by0) by0 = y;
+      if (x + 1 > bx1) bx1 = x + 1;
+      if (y + 1 > by1) by1 = y + 1;
+    }
+  }
+  if (bx1 <= bx0 || by1 <= by0) {
+    return {
+      boundsLeft: 0,
+      boundsTop: 0,
+      boundsRight: 0,
+      boundsBottom: 0,
+      left: 0,
+      right: 0,
+      top: 0,
+      bottom: 0,
+      hasBorder: false,
+    };
+  }
+
+  const boxWidth = bx1 - bx0;
+  const boxHeight = by1 - by0;
+  if (boxWidth < 3 || boxHeight < 3) {
+    return {
+      boundsLeft: bx0,
+      boundsTop: by0,
+      boundsRight: bx1,
+      boundsBottom: by1,
+      left: 0,
+      right: 0,
+      top: 0,
+      bottom: 0,
+      hasBorder: false,
+    };
+  }
+
+  const isBlackPixel = (x, y) => {
+    const offset = (y * width + x) * 4;
+    return data[offset + 3] >= BLACK_BORDER_ALPHA_THRESHOLD
+      && data[offset] <= BLACK_BORDER_COLOR_THRESHOLD
+      && data[offset + 1] <= BLACK_BORDER_COLOR_THRESHOLD
+      && data[offset + 2] <= BLACK_BORDER_COLOR_THRESHOLD;
+  };
+  const isBlackRow = (y) => {
+    for (let x = bx0; x < bx1; ++x) {
+      if (!isBlackPixel(x, y)) {
+        return false;
+      }
+    }
+    return true;
+  };
+  const isBlackColumn = (x) => {
+    for (let y = by0; y < by1; ++y) {
+      if (!isBlackPixel(x, y)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const maxHorizontal = Math.floor(boxWidth / 3);
+  const maxVertical = Math.floor(boxHeight / 3);
+
+  let top = 0;
+  while (top < maxVertical && isBlackRow(by0 + top)) {
+    top += 1;
+  }
+  let bottom = 0;
+  while (bottom < maxVertical && top + bottom < boxHeight && isBlackRow(by1 - 1 - bottom)) {
+    bottom += 1;
+  }
+  let left = 0;
+  while (left < maxHorizontal && isBlackColumn(bx0 + left)) {
+    left += 1;
+  }
+  let right = 0;
+  while (right < maxHorizontal && left + right < boxWidth && isBlackColumn(bx1 - 1 - right)) {
+    right += 1;
+  }
+
+  if (left + right >= boxWidth || top + bottom >= boxHeight) {
+    return {
+      boundsLeft: bx0,
+      boundsTop: by0,
+      boundsRight: bx1,
+      boundsBottom: by1,
+      left: 0,
+      right: 0,
+      top: 0,
+      bottom: 0,
+      hasBorder: false,
+    };
+  }
+
+  return {
+    boundsLeft: bx0,
+    boundsTop: by0,
+    boundsRight: bx1,
+    boundsBottom: by1,
+    left,
+    right,
+    top,
+    bottom,
+    hasBorder: left > 0 || right > 0 || top > 0 || bottom > 0,
+  };
+}
+
+function syncTargetBlackBorder() {
+  if (!leftImage.value?.complete || !leftImage.value.naturalWidth || !leftImage.value.naturalHeight) {
+    detectedTargetBlackBorder.value = null;
+    return;
+  }
+  detectedTargetBlackBorder.value = detectStraightBlackBorderFromImage(leftImage.value);
+}
+
 function toggleFlipX() {
   if (!props.pair) {
     return;
   }
   emit("update-process", {
     flipX: !savedFlipX.value,
+  });
+  void nextTick(updateCropPreviewCanvas);
+}
+
+function toggleKeepBlackBorder() {
+  if (!props.pair) {
+    return;
+  }
+  syncTargetBlackBorder();
+  const nextValue = !savedKeepBlackBorder.value;
+  const border = detectedTargetBlackBorder.value;
+  let toastMessage = "已关闭保留黑边";
+  if (nextValue) {
+    if (border?.hasBorder) {
+      toastMessage = `已开启保留黑边（上${border.top} 下${border.bottom} 左${border.left} 右${border.right}）`;
+    } else {
+      toastMessage = "已开启保留黑边（当前目标图未检测到直线黑边）";
+    }
+  }
+  emit("update-process", {
+    keepBlackBorder: nextValue,
+    toastMessage,
   });
   void nextTick(updateCropPreviewCanvas);
 }
@@ -907,7 +1139,12 @@ function saveManualCrop(applyToAnimation = false) {
   manualEnteredByUser.value = Boolean(cropToSave);
   emit("update-process", {
     crop: cropToSave,
-    ...(applyToAnimation ? { flipX: savedFlipX.value } : {}),
+    ...(applyToAnimation
+      ? {
+        flipX: savedFlipX.value,
+        keepBlackBorder: savedKeepBlackBorder.value,
+      }
+      : {}),
     applyToAnimation,
     toastMessage: applyToAnimation
       ? (cropToSave
@@ -1159,7 +1396,12 @@ function drawContained(context, image, size, flipX = false) {
     height
   );
   context.restore();
-  return true;
+  return {
+    left: (size - width) / 2,
+    top: (size - height) / 2,
+    width,
+    height,
+  };
 }
 
 function updateDiff() {
@@ -1186,11 +1428,42 @@ function updateDiff() {
   const rightContext = rightCanvas.getContext("2d", {
     willReadFrequently: true,
   });
-  if (
-    !drawContained(leftContext, leftImage.value, size)
-    || !drawContained(rightContext, rightImage.value, size, savedFlipX.value)
-  ) {
+  const leftRect = drawContained(leftContext, leftImage.value, size);
+  const rightRect = drawContained(
+    rightContext,
+    rightImage.value,
+    size,
+    savedFlipX.value
+  );
+  if (!leftRect || !rightRect) {
     return;
+  }
+  if (savedKeepBlackBorder.value) {
+    const border = detectedTargetBlackBorder.value
+      || detectStraightBlackBorderFromImage(leftImage.value);
+    const tgtW = leftImage.value?.naturalWidth || 0;
+    const tgtH = leftImage.value?.naturalHeight || 0;
+    if (border?.hasBorder && tgtW > 0 && tgtH > 0) {
+      const rx = rightRect.left + (border.boundsLeft / tgtW) * rightRect.width;
+      const ry = rightRect.top + (border.boundsTop / tgtH) * rightRect.height;
+      const rw = ((border.boundsRight - border.boundsLeft) / tgtW) * rightRect.width;
+      const rh = ((border.boundsBottom - border.boundsTop) / tgtH) * rightRect.height;
+      rightContext.fillStyle = "#000000";
+      if (border.top > 0) {
+        rightContext.fillRect(rx, ry, rw, (border.top / tgtH) * rightRect.height);
+      }
+      if (border.bottom > 0) {
+        const bh = (border.bottom / tgtH) * rightRect.height;
+        rightContext.fillRect(rx, ry + rh - bh, rw, bh);
+      }
+      if (border.left > 0) {
+        rightContext.fillRect(rx, ry, (border.left / tgtW) * rightRect.width, rh);
+      }
+      if (border.right > 0) {
+        const bw = (border.right / tgtW) * rightRect.width;
+        rightContext.fillRect(rx + rw - bw, ry, bw, rh);
+      }
+    }
   }
 
   const leftPixels = leftContext.getImageData(0, 0, size, size);
@@ -1233,21 +1506,25 @@ watch(
   () => {
     targetNaturalSize.value = { width: 0, height: 0 };
     sourceNaturalSize.value = { width: 0, height: 0 };
+    detectedTargetBlackBorder.value = null;
     void nextTick(() => {
       syncNaturalSizes();
+      syncTargetBlackBorder();
       updateDiff();
     });
   }
 );
 
-watch([mode, displayLeftFrame, displayRightFrame, savedFlipX], () => {
+watch([mode, displayLeftFrame, displayRightFrame, savedFlipX, savedKeepBlackBorder, detectedTargetBlackBorder], () => {
   void nextTick(updateDiff);
 });
 
 watch([leftSource, rightSource], () => {
   void nextTick(() => {
     syncNaturalSizes();
+    syncTargetBlackBorder();
     updateDiff();
+    updateCropPreviewCanvas();
   });
 });
 
@@ -1281,7 +1558,7 @@ watch(
   { immediate: true }
 );
 
-watch([showCropResultOverlay, activeCrop, cropFlipX], () => {
+watch([showCropResultOverlay, activeCrop, cropFlipX, savedKeepBlackBorder, detectedTargetBlackBorder], () => {
   void nextTick(updateCropPreviewCanvas);
 });
 
@@ -1314,7 +1591,9 @@ onMounted(() => {
   }
   void nextTick(() => {
     syncNaturalSizes();
+    syncTargetBlackBorder();
     updateDiff();
+    updateCropPreviewCanvas();
   });
 });
 
@@ -1400,6 +1679,19 @@ onBeforeUnmount(() => {
         >
           <FlipHorizontal2 />
           水平翻转
+        </button>
+        <button
+          v-if="mode !== 'diff'"
+          class="preview-position-reset preview-control-group"
+          :class="{ 'is-active': savedKeepBlackBorder }"
+          type="button"
+          :disabled="!pair"
+          :aria-pressed="savedKeepBlackBorder"
+          :title="keepBlackBorderButtonTitle"
+          @click="toggleKeepBlackBorder"
+        >
+          <Frame />
+          保留黑边
         </button>
         <div
           class="segmented preview-control-group"
@@ -1651,6 +1943,18 @@ onBeforeUnmount(() => {
               @pointercancel="stopCropDrag"
               @lostpointercapture="stopCropDrag"
             >
+              <div
+                v-if="blackBorderPreviewStrips.length"
+                class="black-border-preview-overlay"
+                aria-hidden="true"
+              >
+                <span
+                  v-for="strip in blackBorderPreviewStrips"
+                  :key="strip.key"
+                  class="black-border-preview-strip"
+                  :style="strip.style"
+                />
+              </div>
               <span
                 v-for="handle in cropHandles"
                 :key="handle"
@@ -1668,7 +1972,32 @@ onBeforeUnmount(() => {
               class="cover-crop-window"
               :style="cropWindowStyle"
               aria-hidden="true"
-            />
+            >
+              <div
+                v-if="blackBorderPreviewStrips.length"
+                class="black-border-preview-overlay"
+                aria-hidden="true"
+              >
+                <span
+                  v-for="strip in blackBorderPreviewStrips"
+                  :key="strip.key"
+                  class="black-border-preview-strip"
+                  :style="strip.style"
+                />
+              </div>
+            </div>
+            <div
+              v-if="!showInteractiveCropBox && !showCoverCrop && blackBorderPreviewStrips.length"
+              class="black-border-preview-overlay"
+              aria-hidden="true"
+            >
+              <span
+                v-for="strip in blackBorderPreviewStrips"
+                :key="strip.key"
+                class="black-border-preview-strip"
+                :style="strip.style"
+              />
+            </div>
           </div>
         </div>
       </div>

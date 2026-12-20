@@ -476,6 +476,7 @@ bool processAllowsSourceReuse(const QJsonObject & process)
 			.compare(QStringLiteral("compose"), Qt::CaseInsensitive) == 0
 		|| !process.value(QStringLiteral("inputs")).toArray().isEmpty()
 		|| process.value(QStringLiteral("flipX")).toBool(false)
+		|| process.value(QStringLiteral("keepBlackBorder")).toBool(false)
 		|| process.contains(QStringLiteral("trim"))
 		|| process.contains(QStringLiteral("crop"));
 }
@@ -2459,6 +2460,31 @@ void DefPairingEditorServer::savePairs(
 		return;
 	}
 
+	const QString requestedMapping = validatedMappingName(
+		document.object().value("mapping").toString()
+	);
+	if(
+		!requestedMapping.isEmpty()
+		&& !activeMappingName.isEmpty()
+		&& requestedMapping.compare(activeMappingName, Qt::CaseInsensitive) != 0
+	)
+	{
+		sendJson(
+			response,
+			409,
+			{
+				{"ok", false},
+				{
+					"error",
+					QStringLiteral(
+						"当前服务端已切换到其他映射 (%1)，已阻止覆盖保存；请刷新当前页面后重试。"
+					).arg(activeMappingName),
+				},
+			}
+		);
+		return;
+	}
+
 	QHash<QString, int> leftByName;
 	QHash<QString, int> rightByName;
 	for(const PairingItem & item : leftItems)
@@ -2474,7 +2500,8 @@ void DefPairingEditorServer::savePairs(
 	QSet<QString> usedLeft;
 	QSet<QString> usedRight;
 	QVector<Pairing> updated;
-	for(const QJsonValue & value : document.object().value("pairs").toArray())
+	const QJsonArray incomingPairs = document.object().value("pairs").toArray();
+	for(const QJsonValue & value : incomingPairs)
 	{
 		const QJsonObject object = value.toObject();
 		const QString leftName = object.value("left").toString();
@@ -2559,6 +2586,24 @@ void DefPairingEditorServer::savePairs(
 			cutoutMode,
 			process
 		});
+	}
+
+	if(!incomingPairs.isEmpty() && updated.isEmpty())
+	{
+		sendJson(
+			response,
+			409,
+			{
+				{"ok", false},
+				{
+					"error",
+					QStringLiteral(
+						"提交的配对项与当前载入的映射 (%1) 不匹配，已阻止清空保存。"
+					).arg(activeMappingName),
+				},
+			}
+		);
+		return;
 	}
 
 	pairs = std::move(updated);
@@ -4607,6 +4652,14 @@ QJsonObject DefPairingEditorServer::mappingsDocument() const
 		{
 			process.remove(QStringLiteral("flipX"));
 		}
+		if(
+			process.contains(QStringLiteral("keepBlackBorder"))
+			&& !process.value(QStringLiteral("keepBlackBorder")).toBool(false)
+			&& !documentProcess.value(QStringLiteral("keepBlackBorder")).toBool(false)
+		)
+		{
+			process.remove(QStringLiteral("keepBlackBorder"));
+		}
 		for(auto it = documentProcess.begin(); it != documentProcess.end(); ++it)
 		{
 			if(process.contains(it.key()) && process.value(it.key()) == it.value())
@@ -4854,6 +4907,7 @@ QJsonObject DefPairingEditorServer::buildData() const
 	QJsonObject result{
 		{"ok", true},
 		{"dataRevision", pairingDataRevision},
+		{"documentProcess", documentProcess},
 		{"scanning", scanning},
 		{"progress", scanProgress.load()},
 		{"error", scanError},
@@ -5140,6 +5194,8 @@ bool DefPairingEditorServer::applyMappingsDocument(const QJsonObject & object)
 			QJsonObject process;
 			if(pairing.process.value(QStringLiteral("flipX")).toBool(false))
 				process[QStringLiteral("flipX")] = true;
+			if(pairing.process.value(QStringLiteral("keepBlackBorder")).toBool(false))
+				process[QStringLiteral("keepBlackBorder")] = true;
 			animationPairs.push_back({
 				left.id,
 				right.id,

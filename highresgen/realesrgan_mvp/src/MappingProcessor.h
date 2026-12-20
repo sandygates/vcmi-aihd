@@ -9,6 +9,7 @@
  */
 #pragma once
 
+#include "BlackBorder.h"
 #include "ImageCodec.h"
 #include "Manifest.h"
 

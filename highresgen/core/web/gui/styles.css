@@ -1021,6 +1021,19 @@ input:focus-visible,
   display: none;
 }
 
+.mapping-black-border-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.mapping-black-border-strip {
+  position: absolute;
+  background: #000000;
+  pointer-events: none;
+}
+
 .mapping-comparison.side-by-side .mapping-preview-item {
   min-height: 0;
   gap: 0;

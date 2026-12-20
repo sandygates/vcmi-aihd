@@ -489,6 +489,30 @@ void HighResMappingPreview::updateFrame(size_t index)
 			mapped,
 			mappingError
 		);
+		if(mappingOk
+			&& HighResMvp::isSpecializedMappingAlgorithm(
+				definition.mapping.processing.algorithm
+			))
+		{
+			const QJsonDocument parsed = QJsonDocument::fromJson(
+				QByteArray::fromStdString(definition.mapping.metadataJson)
+			);
+			if(parsed.isObject()
+				&& parsed.object()
+					.value(QStringLiteral("keepBlackBorder"))
+					.toBool(false))
+			{
+				HighResMvp::DecodedImage bordered;
+				mappingOk = HighResMvp::applyDetectedBlackBorder(
+					mapped,
+					toDecodedImage(originalTarget),
+					bordered,
+					mappingError
+				);
+				if(mappingOk)
+					mapped = std::move(bordered);
+			}
+		}
 	}
 	if(!useSourceOriginal && !mappingOk)
 	{

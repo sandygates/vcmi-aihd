@@ -1442,6 +1442,153 @@
     };
   }
 
+  function detectStraightBlackBorderFromImage(image) {
+    const probe = extractPreviewPixels(image, false);
+    if (!probe) {
+      return null;
+    }
+    const { width, height, data } = probe;
+    const alphaThreshold = 128;
+    const colorThreshold = 24;
+    let bx0 = width;
+    let by0 = height;
+    let bx1 = 0;
+    let by1 = 0;
+    for (let y = 0; y < height; ++y) {
+      for (let x = 0; x < width; ++x) {
+        if (data[(y * width + x) * 4 + 3] < alphaThreshold) {
+          continue;
+        }
+        if (x < bx0) bx0 = x;
+        if (y < by0) by0 = y;
+        if (x + 1 > bx1) bx1 = x + 1;
+        if (y + 1 > by1) by1 = y + 1;
+      }
+    }
+    if (bx1 <= bx0 || by1 <= by0) {
+      return null;
+    }
+    const boxWidth = bx1 - bx0;
+    const boxHeight = by1 - by0;
+    if (boxWidth < 3 || boxHeight < 3) {
+      return null;
+    }
+    const isBlackPixel = (x, y) => {
+      const offset = (y * width + x) * 4;
+      return data[offset + 3] >= alphaThreshold
+        && data[offset] <= colorThreshold
+        && data[offset + 1] <= colorThreshold
+        && data[offset + 2] <= colorThreshold;
+    };
+    const isBlackRow = (y) => {
+      for (let x = bx0; x < bx1; ++x) {
+        if (!isBlackPixel(x, y)) return false;
+      }
+      return true;
+    };
+    const isBlackColumn = (x) => {
+      for (let y = by0; y < by1; ++y) {
+        if (!isBlackPixel(x, y)) return false;
+      }
+      return true;
+    };
+    const maxHorizontal = Math.floor(boxWidth / 3);
+    const maxVertical = Math.floor(boxHeight / 3);
+    let top = 0;
+    while (top < maxVertical && isBlackRow(by0 + top)) top += 1;
+    let bottom = 0;
+    while (bottom < maxVertical && top + bottom < boxHeight && isBlackRow(by1 - 1 - bottom)) bottom += 1;
+    let left = 0;
+    while (left < maxHorizontal && isBlackColumn(bx0 + left)) left += 1;
+    let right = 0;
+    while (right < maxHorizontal && left + right < boxWidth && isBlackColumn(bx1 - 1 - right)) right += 1;
+    if (left + right >= boxWidth || top + bottom >= boxHeight) {
+      return null;
+    }
+    const hasBorder = left > 0 || right > 0 || top > 0 || bottom > 0;
+    return hasBorder
+      ? {
+        width,
+        height,
+        boundsLeft: bx0,
+        boundsTop: by0,
+        boundsRight: bx1,
+        boundsBottom: by1,
+        left,
+        right,
+        top,
+        bottom,
+      }
+      : null;
+  }
+
+  function updateMappingBlackBorderOverlay(
+    rightSurface,
+    cropOverlay,
+    showCropWindow,
+    leftImage
+  ) {
+    if (!rightSurface) {
+      return;
+    }
+    const existing = rightSurface.querySelectorAll(".mapping-black-border-overlay");
+    for (const node of existing) {
+      node.remove();
+    }
+    if (!cropOverlay?.pair?.process?.keepBlackBorder || !leftImage?.complete) {
+      return;
+    }
+    if (cropOverlay.cachedBlackBorder === undefined) {
+      cropOverlay.cachedBlackBorder = detectStraightBlackBorderFromImage(leftImage);
+    }
+    const border = cropOverlay.cachedBlackBorder;
+    if (!border) {
+      return;
+    }
+    const host = showCropWindow && cropOverlay.window
+      ? cropOverlay.window
+      : rightSurface;
+    const overlay = document.createElement("div");
+    overlay.className = "mapping-black-border-overlay";
+    overlay.setAttribute("aria-hidden", "true");
+    const bx0 = (border.boundsLeft / border.width) * 100;
+    const by0 = (border.boundsTop / border.height) * 100;
+    const bw = ((border.boundsRight - border.boundsLeft) / border.width) * 100;
+    const bh = ((border.boundsBottom - border.boundsTop) / border.height) * 100;
+    const addStrip = (left, top, width, height) => {
+      const strip = document.createElement("span");
+      strip.className = "mapping-black-border-strip";
+      strip.style.left = `${left}%`;
+      strip.style.top = `${top}%`;
+      strip.style.width = `${width}%`;
+      strip.style.height = `${height}%`;
+      overlay.append(strip);
+    };
+    if (border.top > 0) {
+      addStrip(bx0, by0, bw, (border.top / border.height) * 100);
+    }
+    if (border.bottom > 0) {
+      addStrip(
+        bx0,
+        ((border.boundsBottom - border.bottom) / border.height) * 100,
+        bw,
+        (border.bottom / border.height) * 100
+      );
+    }
+    if (border.left > 0) {
+      addStrip(bx0, by0, (border.left / border.width) * 100, bh);
+    }
+    if (border.right > 0) {
+      addStrip(
+        ((border.boundsRight - border.right) / border.width) * 100,
+        by0,
+        (border.right / border.width) * 100,
+        bh
+      );
+    }
+    host.append(overlay);
+  }
+
   function alphaBoundsFromPixels(data, width, height, threshold) {
     let left = width;
     let top = height;
@@ -2849,6 +2996,12 @@
           cropOverlay.window.hidden = true;
         }
       }
+      updateMappingBlackBorderOverlay(
+        rightFigure.querySelector(".mapping-preview-surface"),
+        cropOverlay,
+        showCropWindow,
+        leftImage
+      );
 
       state.mappingPreviewBounds = {
         width: displayWidth,

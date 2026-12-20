@@ -37,6 +37,7 @@ const leftItems = ref([]);
 const rightItems = ref([]);
 const pairs = ref(new Map());
 const animationPairs = ref(new Map());
+const documentProcess = ref({});
 const selectedLeftId = ref(null);
 const selectedCandidateId = ref(null);
 const selectedLeftFrame = ref(0);
@@ -401,6 +402,14 @@ function updatePairProcess(patch) {
   }
   const applyProcessPatch = (existing) => {
     const nextProcess = { ...(existing.process || {}) };
+    if (Object.prototype.hasOwnProperty.call(patch, "fit")) {
+      const fitValue = typeof patch.fit === "string" ? patch.fit.trim() : "";
+      if (fitValue) {
+        nextProcess.fit = fitValue;
+      } else {
+        delete nextProcess.fit;
+      }
+    }
     if (Object.prototype.hasOwnProperty.call(patch, "crop")) {
       if (patch.crop && typeof patch.crop === "object") {
         nextProcess.crop = {
@@ -418,6 +427,15 @@ function updatePairProcess(patch) {
         nextProcess.flipX = true;
       } else {
         delete nextProcess.flipX;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, "keepBlackBorder")) {
+      if (patch.keepBlackBorder) {
+        nextProcess.keepBlackBorder = true;
+      } else if (documentProcess.value?.keepBlackBorder === true) {
+        nextProcess.keepBlackBorder = false;
+      } else {
+        delete nextProcess.keepBlackBorder;
       }
     }
     return {
@@ -836,7 +854,10 @@ async function savePairs(silent = true) {
   try {
     const payload = await request("api/pairs", {
       method: "POST",
-      body: JSON.stringify({ pairs: pairPayload() }),
+      body: JSON.stringify({
+        mapping: mappingNameFromLocation(),
+        pairs: pairPayload(),
+      }),
     });
     pairingsPath.value = payload.path || pairingsPath.value;
     setSaveStatus("saved", "已自动保存");
@@ -903,6 +924,10 @@ function applyData(data) {
   rightItems.value = data.rightItems || [];
   setMappingNameInLocation(data.mappingName);
   pairingsPath.value = data.pairingsPath || "";
+  documentProcess.value =
+    data.documentProcess && typeof data.documentProcess === "object"
+      ? data.documentProcess
+      : {};
   const next = new Map();
   for (const pair of data.pairs || []) {
     const leftId = Number(pair.leftId);
