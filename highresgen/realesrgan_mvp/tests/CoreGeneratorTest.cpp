@@ -5052,6 +5052,175 @@ void testSpecializedCropUpscaledKeepBlackBorder()
 	CHECK(pixel(187, 123)[0] > 190);
 }
 
+void testGenericUpscaledForegroundComposition()
+{
+	auto solidImage = [](uint32_t width, uint32_t height, unsigned char r, unsigned char g, unsigned char b)
+	{
+		HighResMvp::DecodedImage img;
+		img.width = width;
+		img.height = height;
+		img.quantizationBits = 8;
+		img.pixels.resize(static_cast<size_t>(width) * height * 4);
+		for(size_t i = 0; i < img.pixels.size(); i += 4)
+		{
+			img.pixels[i + 0] = r;
+			img.pixels[i + 1] = g;
+			img.pixels[i + 2] = b;
+			img.pixels[i + 3] = 255;
+		}
+		return img;
+	};
+
+	auto setRect = [](HighResMvp::DecodedImage & img, uint32_t x0, uint32_t y0, uint32_t w, uint32_t h, unsigned char r, unsigned char g, unsigned char b)
+	{
+		for(uint32_t y = y0; y < y0 + h; ++y)
+		{
+			for(uint32_t x = x0; x < x0 + w; ++x)
+			{
+				const size_t offset = (static_cast<size_t>(y) * img.width + x) * 4;
+				img.pixels[offset + 0] = r;
+				img.pixels[offset + 1] = g;
+				img.pixels[offset + 2] = b;
+				img.pixels[offset + 3] = 255;
+			}
+		}
+	};
+
+	// Build a 16x16 neutral background card with a red icon in the center and two sibling frames
+	// with icons at different positions so clean-background can reconstruct the card cleanly.
+	HighResMvp::DecodedImage bg0 = solidImage(16, 16, 80, 80, 80);
+	setRect(bg0, 6, 6, 4, 4, 240, 20, 20);
+	HighResMvp::DecodedImage bg1 = solidImage(16, 16, 80, 80, 80);
+	setRect(bg1, 2, 2, 3, 3, 20, 240, 20);
+	HighResMvp::DecodedImage bg2 = solidImage(16, 16, 80, 80, 80);
+	setRect(bg2, 11, 11, 3, 3, 20, 20, 240);
+
+	HighResMvp::MappingAnimation bgAnim;
+	bgAnim[{0, 0}] = HighResMvp::MappingLayer{"background", bg0};
+	bgAnim[{0, 1}] = HighResMvp::MappingLayer{"background", bg1};
+	bgAnim[{0, 2}] = HighResMvp::MappingLayer{"background", bg2};
+
+	// 8x8 foreground with green center (2..5) on black background, and a 4x4 mask (different size!)
+	// to verify mask auto-resize after X4 upscaling.
+	HighResMvp::DecodedImage fg = solidImage(8, 8, 10, 10, 10);
+	setRect(fg, 2, 2, 4, 4, 20, 220, 40);
+	HighResMvp::DecodedImage fgMask = solidImage(4, 4, 0, 0, 0);
+	setRect(fgMask, 1, 1, 2, 2, 255, 255, 255);
+
+	HighResMvp::ManifestMapping mapping;
+	mapping.generic = true;
+	mapping.mode = "compose";
+	mapping.scope = "frame";
+	mapping.processing.algorithm = "precomposed";
+
+	HighResMvp::ManifestMappingOperation cleanBg;
+	cleanBg.type = "clean-background";
+	cleanBg.input = "background";
+	mapping.operations.push_back(cleanBg);
+
+	HighResMvp::ManifestMappingOperation upBg;
+	upBg.type = "upscale";
+	upBg.input = "background";
+	mapping.operations.push_back(upBg);
+
+	HighResMvp::ManifestMappingOperation resizeBg;
+	resizeBg.type = "resize";
+	resizeBg.input = "background";
+	resizeBg.width = 16;
+	resizeBg.height = 16;
+	resizeBg.scaleWithOutput = true;
+	mapping.operations.push_back(resizeBg);
+
+	HighResMvp::ManifestMappingOperation upFg;
+	upFg.type = "upscale";
+	upFg.input = "source";
+	mapping.operations.push_back(upFg);
+
+	HighResMvp::ManifestMappingOperation applyMask;
+	applyMask.type = "mask";
+	applyMask.input = "source";
+	applyMask.guide = "mask";
+	mapping.operations.push_back(applyMask);
+
+	HighResMvp::ManifestMappingOperation trimFg;
+	trimFg.type = "trim";
+	trimFg.input = "source";
+	trimFg.threshold = 16;
+	mapping.operations.push_back(trimFg);
+
+	HighResMvp::ManifestMappingOperation fitFg;
+	fitFg.type = "fit";
+	fitFg.input = "source";
+	fitFg.fit = "contain";
+	fitFg.width = 4;
+	fitFg.height = 4;
+	fitFg.scaleWithOutput = true;
+	mapping.operations.push_back(fitFg);
+
+	HighResMvp::ManifestMappingOperation comp;
+	comp.type = "composite";
+	comp.input = "source";
+	comp.guide = "background";
+	comp.left = 2;
+	comp.top = 2;
+	comp.scaleWithOutput = true;
+	mapping.operations.push_back(comp);
+
+	int upscaleCalls = 0;
+	HighResMvp::MappingExecutionContext ctx;
+	ctx.outputScale = 2;
+	ctx.upscaleX4 = [&upscaleCalls](
+		const HighResMvp::DecodedImage & in,
+		HighResMvp::DecodedImage & out,
+		std::string & err
+	)
+	{
+		++upscaleCalls;
+		return HighResMvp::resizeArea(in, in.width * 4, in.height * 4, out, err);
+	};
+	ctx.loadAnimation = [&bgAnim](
+		const std::string & role,
+		const HighResMvp::MappingAnimation *& anim,
+		std::string &
+	)
+	{
+		if(role != "background")
+			return false;
+		anim = &bgAnim;
+		return true;
+	};
+
+	HighResMvp::DecodedImage output;
+	std::string error;
+	CHECK(HighResMvp::processMappingLayers(
+		mapping,
+		{
+			{"source", fg},
+			{"mask", fgMask},
+			{"background", bg0},
+		},
+		output,
+		error,
+		2,
+		&ctx
+	));
+	CHECK(upscaleCalls == 2);
+	CHECK(output.width == 32);
+	CHECK(output.height == 32);
+
+	// Center of card (where old red icon used to be: 12..20 in 2x space) must be clean neutral gray.
+	const size_t centerOffset = (static_cast<size_t>(16) * output.width + 16) * 4;
+	CHECK(output.pixels.at(centerOffset + 0) < 120);
+	CHECK(output.pixels.at(centerOffset + 1) > 60);
+	CHECK(output.pixels.at(centerOffset + 2) > 60);
+
+	// Placement box (left=2*2=4, top=2*2=4, size=8x8) center at (8,8) must show green foreground.
+	const size_t fgOffset = (static_cast<size_t>(8) * output.width + 8) * 4;
+	CHECK(output.pixels.at(fgOffset + 1) > 180);
+	CHECK(output.pixels.at(fgOffset + 0) < 60);
+}
+
+
 int main(int argc, char ** argv)
 {
 	const std::filesystem::path directory =
@@ -5117,6 +5286,7 @@ int main(int argc, char ** argv)
 		}
 		testZipWriter(directory);
 		testUtf8Paths();
+		testGenericUpscaledForegroundComposition();
 		testSpecializedCropUpscaledKeepBlackBorder();
 		std::filesystem::remove_all(directory);
 		std::cout << "[PASS] core generator tests\n";

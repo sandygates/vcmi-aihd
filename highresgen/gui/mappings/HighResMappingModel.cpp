@@ -2412,7 +2412,15 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 			{
 				const QJsonValue value =
 					process.value(QStringLiteral("trim"));
-				if(
+				if(value.isBool() && !value.toBool())
+				{
+					trimThreshold.reset();
+				}
+				else if(value.isNull())
+				{
+					trimThreshold.reset();
+				}
+				else if(
 					value.isDouble()
 					&& value.toDouble() == static_cast<double>(value.toInt())
 					&& value.toInt() >= 0
@@ -2487,10 +2495,11 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				}
 			}
 			QString maskPath;
-			if(
-				!specializedAlgorithm
-				&& configuredCutout == QStringLiteral("MANUAL")
-			)
+			const bool usesManualMask =
+				(!specializedAlgorithm
+					|| configuredAlgorithm == QStringLiteral("special.foreground"))
+				&& configuredCutout == QStringLiteral("MANUAL");
+			if(usesManualMask)
 			{
 				const QString maskValue =
 					masks.value(sourceText).toString();
@@ -2566,6 +2575,39 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 			if(!configuredMode.isEmpty())
 				definition.mapping.mode = configuredMode.toStdString();
 
+			const QJsonObject processMetadata =
+				process.value(QStringLiteral("metadata")).toObject();
+			QString backgroundMode = process
+				.value(QStringLiteral("background"))
+				.toString()
+				.trimmed()
+				.toLower();
+			if(backgroundMode.isEmpty())
+			{
+				backgroundMode = processMetadata
+					.value(QStringLiteral("backgroundMode"))
+					.toString()
+					.trimmed()
+					.toLower();
+			}
+			const bool usesCleanTargetBackground =
+				!specializedAlgorithm
+				&& (backgroundMode == QStringLiteral("clean-target")
+					|| backgroundMode == QStringLiteral("target"));
+			QJsonArray configuredPlacements =
+				process.value(QStringLiteral("placements")).toArray();
+			if(configuredPlacements.isEmpty())
+			{
+				configuredPlacements = processMetadata
+					.value(QStringLiteral("placements"))
+					.toArray();
+			}
+			struct ExtraForegroundLayer
+			{
+				std::string role;
+				std::string maskRole;
+			};
+			std::vector<ExtraForegroundLayer> extraForegrounds;
 			bool inputsAvailable = true;
 			for(const QJsonValue & inputValue : configuredInputs)
 			{
@@ -2604,6 +2646,51 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 					extraSource.physicalPath,
 					extraSource.entry,
 				});
+				std::string extraMaskRole;
+				if(
+					(!specializedAlgorithm
+						|| configuredAlgorithm == QStringLiteral("special.foreground"))
+					&& configuredCutout == QStringLiteral("MANUAL")
+					&& role.startsWith(QStringLiteral("foreground"))
+				)
+				{
+					const QString extraMaskValue =
+						masks.value(inputText).toString();
+					const QString extraMaskPath =
+						QDir(mappingDirectory).absoluteFilePath(extraMaskValue);
+					if(extraMaskValue.isEmpty() || !QFileInfo(extraMaskPath).isFile())
+					{
+						logGlobal->warn(
+							"HD manual mask is missing for %s in %s; "
+							"the configuration entry was skipped",
+							inputText.toStdString(),
+							mappingFile.toStdString()
+						);
+						inputsAvailable = false;
+						break;
+					}
+					extraMaskRole = (
+						QStringLiteral("mask")
+						+ role.mid(QStringLiteral("foreground").size())
+					).toStdString();
+					HighResMappingSource extraMask;
+					extraMask.resource = ResourcePath(
+						QFileInfo(extraMaskPath).fileName().toStdString(),
+						EResType::IMAGE
+					);
+					extraMask.type = HighResMvp::ManifestInputType::IMAGE;
+					extraMask.role = extraMaskRole;
+					extraMask.path = extraMaskPath;
+					definition.sources.push_back(std::move(extraMask));
+					++configuredMaskCount;
+				}
+				if(!specializedAlgorithm && role.startsWith(QStringLiteral("foreground")))
+				{
+					extraForegrounds.push_back({
+						role.toStdString(),
+						extraMaskRole,
+					});
+				}
 			}
 			if(!inputsAvailable)
 				continue;
@@ -2629,27 +2716,25 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 			const bool targetCanvas = canvasValue
 				.toString()
 				.compare(QStringLiteral("target"), Qt::CaseInsensitive) == 0;
-			QString targetRole;
-			if(specializedAlgorithm)
+			QString targetRole = process
+				.value(QStringLiteral("targetRole"))
+				.toString()
+				.trimmed();
+			if(usesCleanTargetBackground && targetRole.isEmpty())
+				targetRole = QStringLiteral("background");
+			if((specializedAlgorithm || usesCleanTargetBackground) && !targetRole.isEmpty())
 			{
-				targetRole = process
-					.value(QStringLiteral("targetRole"))
-					.toString()
-					.trimmed();
-				if(!targetRole.isEmpty())
-				{
-					definition.sources.push_back(HighResMappingSource{
-						target.resource,
-						target.resource.getType() == EResType::ANIMATION
-							? HighResMvp::ManifestInputType::ANIMATION
-							: HighResMvp::ManifestInputType::IMAGE,
-						targetRole.toStdString(),
-						target.groupIndex,
-						target.frameIndex,
-						{},
-						{},
-					});
-				}
+				definition.sources.push_back(HighResMappingSource{
+					target.resource,
+					target.resource.getType() == EResType::ANIMATION
+						? HighResMvp::ManifestInputType::ANIMATION
+						: HighResMvp::ManifestInputType::IMAGE,
+					targetRole.toStdString(),
+					target.groupIndex,
+					target.frameIndex,
+					{},
+					{},
+				});
 			}
 			QString blackBorderTargetRole;
 			if(keepBlackBorder)
@@ -2681,14 +2766,17 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 							{},
 						});
 					}
-					if(!specializedAlgorithm)
-						definition.mapping.mode = "compose";
 				}
 			}
+			const bool isPrecomposedGeneric =
+				!specializedAlgorithm
+				&& (configuredAlgorithm.isEmpty()
+					|| configuredAlgorithm == QStringLiteral("precomposed"));
 			if(
 				specializedAlgorithm
-				|| targetCanvas
-				|| !configuredOperations.isEmpty()
+				|| configuredCanvas.has_value()
+				|| (!isPrecomposedGeneric
+					&& (targetCanvas || !configuredOperations.isEmpty()))
 			)
 			{
 				definition.mapping.target.canvas = configuredCanvas.value_or(
@@ -2717,32 +2805,6 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 					);
 				}
 			}
-			else if(!specializedAlgorithm)
-			{
-				if(crop.valid)
-				{
-					HighResMvp::ManifestMappingOperation cropOperation;
-					cropOperation.type = "crop";
-					cropOperation.input = sourceRole.toStdString();
-					cropOperation.x = crop.x;
-					cropOperation.y = crop.y;
-					cropOperation.width = crop.width;
-					cropOperation.height = crop.height;
-					definition.mapping.operations.push_back(
-						std::move(cropOperation)
-					);
-				}
-				else if(trimThreshold)
-				{
-					HighResMvp::ManifestMappingOperation trimOperation;
-					trimOperation.type = "trim";
-					trimOperation.input = sourceRole.toStdString();
-					trimOperation.threshold = *trimThreshold;
-					definition.mapping.operations.push_back(
-						std::move(trimOperation)
-					);
-				}
-			}
 
 			if(
 				(!specializedAlgorithm
@@ -2751,6 +2813,32 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				&& !configuredOperations.isEmpty()
 			)
 			{
+				if(!specializedAlgorithm)
+				{
+					if(crop.valid)
+					{
+						HighResMvp::ManifestMappingOperation cropOperation;
+						cropOperation.type = "crop";
+						cropOperation.input = sourceRole.toStdString();
+						cropOperation.x = crop.x;
+						cropOperation.y = crop.y;
+						cropOperation.width = crop.width;
+						cropOperation.height = crop.height;
+						definition.mapping.operations.push_back(
+							std::move(cropOperation)
+						);
+					}
+					else if(trimThreshold)
+					{
+						HighResMvp::ManifestMappingOperation trimOperation;
+						trimOperation.type = "trim";
+						trimOperation.input = sourceRole.toStdString();
+						trimOperation.threshold = *trimThreshold;
+						definition.mapping.operations.push_back(
+							std::move(trimOperation)
+						);
+					}
+				}
 				for(const QJsonValue & operationValue : configuredOperations)
 				{
 					HighResMvp::ManifestMappingOperation operation =
@@ -2761,23 +2849,7 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 			}
 			else if(!specializedAlgorithm)
 			{
-				HighResMvp::ManifestMappingOperation fitOperation;
-				fitOperation.type = "fit";
-				fitOperation.input = sourceRole.toStdString();
-				fitOperation.fit = fit;
-				fitOperation.width = targetSize.width();
-				fitOperation.height = targetSize.height();
-				fitOperation.scaleWithOutput = true;
-				definition.mapping.operations.push_back(fitOperation);
-
-				if(configuredCutout == QStringLiteral("AUTO"))
-				{
-					HighResMvp::ManifestMappingOperation cutout;
-					cutout.type = "cutout";
-					cutout.input = sourceRole.toStdString();
-					definition.mapping.operations.push_back(std::move(cutout));
-				}
-				else if(configuredCutout == QStringLiteral("MANUAL"))
+				if(configuredCutout == QStringLiteral("MANUAL"))
 				{
 					HighResMappingSource mask;
 					mask.resource = ResourcePath(
@@ -2788,26 +2860,198 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 					mask.role = "mask";
 					mask.path = maskPath;
 					definition.sources.push_back(std::move(mask));
-					definition.mapping.mode = "compose";
 					++configuredMaskCount;
+				}
 
-					HighResMvp::ManifestMappingOperation maskFit;
-					maskFit.type = "fit";
-					maskFit.input = "mask";
-					maskFit.fit = fit;
-					maskFit.width = targetSize.width();
-					maskFit.height = targetSize.height();
-					maskFit.scaleWithOutput = true;
-					definition.mapping.operations.push_back(std::move(maskFit));
+				const auto appendForegroundOps = [&](
+					const std::string & fgRole,
+					const std::string & fgMaskRole,
+					bool primaryLayer,
+					int boxX,
+					int boxY,
+					int boxW,
+					int boxH,
+					const std::string & backgroundRole
+				)
+				{
+					if(isPrecomposedGeneric)
+					{
+						HighResMvp::ManifestMappingOperation upscaleOp;
+						upscaleOp.type = "upscale";
+						upscaleOp.input = fgRole;
+						definition.mapping.operations.push_back(std::move(upscaleOp));
+					}
+					if(configuredCutout == QStringLiteral("AUTO"))
+					{
+						HighResMvp::ManifestMappingOperation cutoutOp;
+						cutoutOp.type = "cutout";
+						cutoutOp.input = fgRole;
+						definition.mapping.operations.push_back(std::move(cutoutOp));
+					}
+					else if(configuredCutout == QStringLiteral("MANUAL")
+						&& !fgMaskRole.empty())
+					{
+						HighResMvp::ManifestMappingOperation applyMask;
+						applyMask.type = "mask";
+						applyMask.input = fgRole;
+						applyMask.guide = fgMaskRole;
+						definition.mapping.operations.push_back(std::move(applyMask));
+					}
+					if(primaryLayer && crop.valid)
+					{
+						HighResMvp::ManifestMappingOperation cropOperation;
+						cropOperation.type = "crop";
+						cropOperation.input = fgRole;
+						cropOperation.x = crop.x;
+						cropOperation.y = crop.y;
+						cropOperation.width = crop.width;
+						cropOperation.height = crop.height;
+						definition.mapping.operations.push_back(
+							std::move(cropOperation)
+						);
+					}
+					else if(trimThreshold)
+					{
+						HighResMvp::ManifestMappingOperation trimOperation;
+						trimOperation.type = "trim";
+						trimOperation.input = fgRole;
+						trimOperation.threshold = *trimThreshold;
+						definition.mapping.operations.push_back(
+							std::move(trimOperation)
+						);
+					}
+					HighResMvp::ManifestMappingOperation fitOperation;
+					fitOperation.type = "fit";
+					fitOperation.input = fgRole;
+					fitOperation.fit = fit;
+					fitOperation.width = boxW;
+					fitOperation.height = boxH;
+					fitOperation.scaleWithOutput = isPrecomposedGeneric;
+					definition.mapping.operations.push_back(std::move(fitOperation));
+					if(primaryLayer && flipX)
+					{
+						HighResMvp::ManifestMappingOperation flipOperation;
+						flipOperation.type = "flip";
+						flipOperation.input = fgRole;
+						flipOperation.horizontal = true;
+						definition.mapping.operations.push_back(
+							std::move(flipOperation)
+						);
+					}
+					if(!backgroundRole.empty())
+					{
+						HighResMvp::ManifestMappingOperation compositeOp;
+						compositeOp.type = "composite";
+						compositeOp.input = fgRole;
+						compositeOp.guide = backgroundRole;
+						compositeOp.left = boxX;
+						compositeOp.top = boxY;
+						compositeOp.scaleWithOutput = isPrecomposedGeneric;
+						definition.mapping.operations.push_back(
+							std::move(compositeOp)
+						);
+					}
+				};
 
-					HighResMvp::ManifestMappingOperation applyMask;
-					applyMask.type = "mask";
-					applyMask.input = sourceRole.toStdString();
-					applyMask.guide = "mask";
-					definition.mapping.operations.push_back(std::move(applyMask));
+				if(usesCleanTargetBackground)
+				{
+					const std::string bgRole = targetRole.toStdString();
+					HighResMvp::ManifestMappingOperation cleanOp;
+					cleanOp.type = "clean-background";
+					cleanOp.input = bgRole;
+					definition.mapping.operations.push_back(std::move(cleanOp));
+					if(isPrecomposedGeneric)
+					{
+						HighResMvp::ManifestMappingOperation upscaleBg;
+						upscaleBg.type = "upscale";
+						upscaleBg.input = bgRole;
+						definition.mapping.operations.push_back(
+							std::move(upscaleBg)
+						);
+					}
+					HighResMvp::ManifestMappingOperation resizeBg;
+					resizeBg.type = "resize";
+					resizeBg.input = bgRole;
+					resizeBg.width = targetSize.width();
+					resizeBg.height = targetSize.height();
+					resizeBg.scaleWithOutput = isPrecomposedGeneric;
+					definition.mapping.operations.push_back(std::move(resizeBg));
+
+					std::vector<ExtraForegroundLayer> fgLayers;
+					fgLayers.push_back({
+						sourceRole.toStdString(),
+						configuredCutout == QStringLiteral("MANUAL")
+							? std::string("mask")
+							: std::string{},
+					});
+					for(const ExtraForegroundLayer & extra : extraForegrounds)
+						fgLayers.push_back(extra);
+
+					for(size_t fgIndex = 0; fgIndex < fgLayers.size(); ++fgIndex)
+					{
+						int boxX = 0;
+						int boxY = 0;
+						int boxW = targetSize.width();
+						int boxH = targetSize.height();
+						if(static_cast<int>(fgIndex) < configuredPlacements.size())
+						{
+							const QJsonObject box =
+								configuredPlacements.at(static_cast<int>(fgIndex)).toObject();
+							const int pw = box.value(QStringLiteral("width")).toInt();
+							const int ph = box.value(QStringLiteral("height")).toInt();
+							if(pw > 0 && ph > 0)
+							{
+								boxX = box.value(QStringLiteral("x")).toInt();
+								boxY = box.value(QStringLiteral("y")).toInt();
+								boxW = pw;
+								boxH = ph;
+							}
+						}
+						appendForegroundOps(
+							fgLayers[fgIndex].role,
+							fgLayers[fgIndex].maskRole,
+							fgIndex == 0,
+							boxX,
+							boxY,
+							boxW,
+							boxH,
+							bgRole
+						);
+					}
+				}
+				else
+				{
+					appendForegroundOps(
+						sourceRole.toStdString(),
+						configuredCutout == QStringLiteral("MANUAL")
+							? std::string("mask")
+							: std::string{},
+						true,
+						0,
+						0,
+						targetSize.width(),
+						targetSize.height(),
+						{}
+					);
 				}
 			}
-			if(!specializedAlgorithm && flipX)
+			if(
+				configuredAlgorithm == QStringLiteral("special.foreground")
+				&& configuredCutout == QStringLiteral("MANUAL")
+			)
+			{
+				HighResMappingSource mask;
+				mask.resource = ResourcePath(
+					QFileInfo(maskPath).fileName().toStdString(),
+					EResType::IMAGE
+				);
+				mask.type = HighResMvp::ManifestInputType::IMAGE;
+				mask.role = "mask";
+				mask.path = maskPath;
+				definition.sources.push_back(std::move(mask));
+				++configuredMaskCount;
+			}
+			if(!specializedAlgorithm && !configuredOperations.isEmpty() && flipX)
 			{
 				HighResMvp::ManifestMappingOperation flipOperation;
 				flipOperation.type = "flip";
@@ -2822,13 +3066,17 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				HighResMvp::ManifestMappingOperation borderOperation;
 				borderOperation.type = "keep-black-border";
 				borderOperation.input = configuredOperations.isEmpty()
-					? sourceRole.toStdString()
+					? (usesCleanTargetBackground
+						? targetRole.toStdString()
+						: sourceRole.toStdString())
 					: std::string{};
 				borderOperation.guide = blackBorderTargetRole.toStdString();
 				definition.mapping.operations.push_back(
 					std::move(borderOperation)
 				);
 			}
+			if(!specializedAlgorithm && definition.sources.size() > 1)
+				definition.mapping.mode = "compose";
 
 			if(configuredAlgorithm == QStringLiteral("special.crop-upscaled"))
 			{

@@ -476,9 +476,11 @@ async function setCutoutMode(mode) {
   }
   if (pair.cutoutMode !== mode) {
     const next = new Map(pairs.value);
+    const nextProcess = { ...(pair.process || {}) };
+    nextProcess.cutout = mode.toUpperCase();
     next.set(
       framePairKey(selectedLeftId.value, selectedLeftFrame.value),
-      { ...pair, cutoutMode: mode }
+      { ...pair, cutoutMode: mode, process: nextProcess }
     );
     pairs.value = next;
     markDirty();

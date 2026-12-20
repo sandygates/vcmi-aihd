@@ -483,7 +483,9 @@
                   "canvas",
                   "menu-keying",
                   "crop-upscaled",
-                  "keep-black-border"
+                  "keep-black-border",
+                  "upscale",
+                  "clean-background"
                 ]
               },
               "input": {

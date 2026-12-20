@@ -1685,10 +1685,20 @@ bool usesRealEsrgan(const HighResMvp::Manifest & manifest)
 			manifest.mappings.end(),
 			[](const HighResMvp::ManifestMapping & mapping)
 			{
-				return mapping.enabled
-					&& HighResMvp::isSpecializedMappingAlgorithm(
-						mapping.processing.algorithm
-					);
+				if(!mapping.enabled)
+					return false;
+				if(HighResMvp::isSpecializedMappingAlgorithm(
+					mapping.processing.algorithm
+				))
+					return true;
+				return std::any_of(
+					mapping.operations.begin(),
+					mapping.operations.end(),
+					[](const HighResMvp::ManifestMappingOperation & op)
+					{
+						return op.type == "upscale";
+					}
+				);
 			}
 		))
 	{
@@ -3570,6 +3580,13 @@ GenerationRunSummary runGenerationJob(
 				const bool specialized = HighResMvp::isSpecializedMappingAlgorithm(
 					mapping.processing.algorithm
 				);
+				const HighResMvp::MappingExecutionContext genericContext{
+					scale,
+					mappingPlan.upscale == "upscale.none"
+						? HighResMvp::MappingUpscaler{}
+						: HighResMvp::MappingUpscaler{upscaleSpecialized},
+					loadSpecializedAnimation,
+				};
 				const bool mappingProcessed = specialized
 					? HighResMvp::processSpecializedMapping(
 						mapping,
@@ -3588,7 +3605,8 @@ GenerationRunSummary runGenerationJob(
 						std::move(layers),
 						mappedImage,
 						error,
-						scale
+						scale,
+						&genericContext
 					);
 				if(!mappingProcessed)
 				{

@@ -1388,6 +1388,8 @@ void validateManifest(const GenerationJob & manifest)
 		"menu-keying",
 		"crop-upscaled",
 		"keep-black-border",
+		"upscale",
+		"clean-background",
 	};
 	for(const ManifestMapping & mapping : manifest.mappings)
 	{

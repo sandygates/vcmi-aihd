@@ -20,19 +20,11 @@
 
 namespace HighResMvp
 {
-using SpecializedFrame = std::pair<size_t, size_t>;
-using SpecializedAnimation = std::map<SpecializedFrame, MappingLayer>;
+using SpecializedFrame = MappingAnimationFrame;
+using SpecializedAnimation = MappingAnimation;
 
-using SpecializedAnimationLoader = std::function<bool(
-	const std::string &,
-	const SpecializedAnimation *&,
-	std::string &
-)>;
-using SpecializedUpscaler = std::function<bool(
-	const DecodedImage &,
-	DecodedImage &,
-	std::string &
-)>;
+using SpecializedAnimationLoader = MappingAnimationLoader;
+using SpecializedUpscaler = MappingUpscaler;
 
 struct SpecializedMappingContext
 {

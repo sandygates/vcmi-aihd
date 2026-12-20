@@ -2596,13 +2596,20 @@ void DefPairingEditorServer::savePairs(
 		QString cutoutMode = object.value("cutoutMode").toString("none");
 		if(cutoutMode != "auto" && cutoutMode != "manual")
 			cutoutMode = "none";
-		if(allowsSourceReuse)
+		const bool fixedSpecialAlgorithm =
+			process.value(QStringLiteral("algorithm"))
+				.toString()
+				.startsWith(QStringLiteral("special."));
+		if(fixedSpecialAlgorithm)
 		{
 			cutoutMode = cutoutModeFromProcess(process);
 		}
 		else if(cutoutMode == "none")
 		{
-			process.remove(QStringLiteral("cutout"));
+			if(cutoutModeFromProcess(documentProcess) != QStringLiteral("none"))
+				process[QStringLiteral("cutout")] = QStringLiteral("NONE");
+			else
+				process.remove(QStringLiteral("cutout"));
 		}
 		else
 		{
@@ -4682,6 +4689,10 @@ QJsonObject DefPairingEditorServer::mappingsDocument() const
 				process[QStringLiteral("fit")] = QStringLiteral("ASPECT_FIT");
 			process[QStringLiteral("cutout")] = pairing.cutoutMode.toUpper();
 		}
+		else if(cutoutModeFromProcess(documentProcess) != QStringLiteral("none"))
+		{
+			process[QStringLiteral("cutout")] = QStringLiteral("NONE");
+		}
 		if(
 			process.contains(QStringLiteral("flipX"))
 			&& !process.value(QStringLiteral("flipX")).toBool(false)
@@ -4714,6 +4725,22 @@ QJsonObject DefPairingEditorServer::mappingsDocument() const
 					defaultMaskPath(source)
 				)
 			);
+			const QJsonArray extraInputs =
+				pairing.process.value(QStringLiteral("inputs")).toArray();
+			for(const QJsonValue & inputValue : extraInputs)
+			{
+				const QString inputRef = normalizedMappingReference(
+					inputValue.toObject().value(QStringLiteral("source")).toString()
+				);
+				if(inputRef.isEmpty())
+					continue;
+				masks[inputRef] = normalizedMaskPath(
+					maskPaths.value(
+						inputRef,
+						defaultMaskPath(inputRef)
+					)
+				);
+			}
 		}
 	}
 

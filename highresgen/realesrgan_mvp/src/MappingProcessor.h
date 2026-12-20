@@ -13,7 +13,10 @@
 #include "ImageCodec.h"
 #include "Manifest.h"
 
+#include <functional>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace HighResMvp
@@ -25,11 +28,40 @@ struct MappingLayer
 	std::vector<unsigned char> paletteIndices;
 };
 
+using MappingAnimationFrame = std::pair<size_t, size_t>;
+using MappingAnimation = std::map<MappingAnimationFrame, MappingLayer>;
+using MappingAnimationLoader = std::function<bool(
+	const std::string &,
+	const MappingAnimation *&,
+	std::string &
+)>;
+using MappingUpscaler = std::function<bool(
+	const DecodedImage &,
+	DecodedImage &,
+	std::string &
+)>;
+
+struct MappingExecutionContext
+{
+	int outputScale = 1;
+	MappingUpscaler upscaleX4;
+	MappingAnimationLoader loadAnimation;
+};
+
 bool processMappingLayers(
 	const ManifestMapping & mapping,
 	std::vector<MappingLayer> layers,
 	DecodedImage & output,
 	std::string & error,
 	int outputScale = 1
+);
+
+bool processMappingLayers(
+	const ManifestMapping & mapping,
+	std::vector<MappingLayer> layers,
+	DecodedImage & output,
+	std::string & error,
+	int outputScale,
+	const MappingExecutionContext * executionContext
 );
 }
