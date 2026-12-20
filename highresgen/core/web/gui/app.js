@@ -2535,12 +2535,16 @@
       return flipX ? { showCropWindow: false, flipX: true } : null;
     }
 
-    const hasExplicitCrop = Boolean(mappingExplicitCrop(process, false));
+    const allowOutOfBounds = process?.algorithm !== "special.crop-upscaled";
+    const explicitCrop = mappingExplicitCrop(process, allowOutOfBounds);
+    const hasExplicitCrop = Boolean(explicitCrop);
     const hasTrim = process?.trim !== undefined && process.trim !== null;
     if (hasExplicitCrop || hasTrim) {
       let rect = null;
       if (hasExplicitCrop) {
-        const raw = mappingProcessCropRect(rightImage, process);
+        const raw = allowOutOfBounds
+          ? explicitCrop
+          : mappingProcessCropRect(rightImage, process);
         rect = {
           x: flipX ? sourceWidth - (raw.x + raw.width) : raw.x,
           y: raw.y,
