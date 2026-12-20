@@ -388,11 +388,27 @@
     void refreshAllAiStatuses();
   }
 
+  function mappingDataUrl() {
+    const url = new URL(MAPPING_DATA_URL, location.origin);
+    const requested = requestedMappingName().trim();
+    if (requested) {
+      const parts = requested.split("/").filter(Boolean);
+      if (parts.length >= 3) {
+        url.searchParams.set("mod", parts[0]);
+        url.searchParams.set("config", parts[1]);
+        url.searchParams.set("mapping", parts.slice(2).join("/"));
+      } else {
+        url.searchParams.set("mapping", requested);
+      }
+    }
+    return url.toString();
+  }
+
   function pollingMappingData() {
     const generation = ++loadGeneration;
     const load = async () => {
       try {
-        const response = await fetch(MAPPING_DATA_URL, { cache: "no-store" });
+        const response = await fetch(mappingDataUrl(), { cache: "no-store" });
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}`);
         }
