@@ -7,7 +7,13 @@ import {
   ref,
   watch,
 } from "vue";
-import { FlipHorizontal2, Frame, LocateFixed } from "@lucide/vue";
+import {
+  ClipboardPaste,
+  Copy,
+  FlipHorizontal2,
+  Frame,
+  LocateFixed,
+} from "@lucide/vue";
 import { cutoutEdgeUrl, cutoutUrl, frameUrl } from "../lib/api";
 
 const props = defineProps({
@@ -27,6 +33,10 @@ const props = defineProps({
     type: Map,
     default: () => new Map(),
   },
+  documentProcess: {
+    type: Object,
+    default: () => ({}),
+  },
   leftFrame: {
     type: Number,
     default: 0,
@@ -39,9 +49,18 @@ const props = defineProps({
     type: Number,
     default: 0,
   },
+  copiedConfig: {
+    type: Object,
+    default: null,
+  },
 });
 
-const emit = defineEmits(["cutout-mode", "update-process"]);
+const emit = defineEmits([
+  "cutout-mode",
+  "update-process",
+  "copy-config",
+  "paste-config",
+]);
 
 const PREVIEW_PREFS_STORAGE_KEY = "defPairing.previewPrefs.v1";
 const VALID_COMPARE_MODES = new Set(["side", "overlay", "diff"]);
@@ -117,14 +136,45 @@ const PROCESS_FIT_BY_MODE = {
 };
 
 const cutoutModes = [
-  { value: "none", label: "不抠图" },
-  { value: "auto", label: "自动抠图" },
-  { value: "manual", label: "手工抠图" },
+  { value: "none", label: "不抠图", title: "不执行抠图" },
+  { value: "auto", label: "自动抠图", title: "使用自动背景抠图" },
+  { value: "manual", label: "手工抠图", title: "使用手工遮罩抠图并打开轮廓编辑器" },
 ];
 
-const hasFixedProcess = computed(() => {
-  const algorithm = props.pair?.process?.algorithm;
-  return typeof algorithm === "string" && algorithm.startsWith("special.");
+const builtinAlgorithm = computed(() => {
+  const documentAlgorithm = String(props.documentProcess?.algorithm || "").trim();
+  if (documentAlgorithm.startsWith("special.")) {
+    return documentAlgorithm;
+  }
+  const pairAlgorithm = String(props.pair?.process?.algorithm || "").trim();
+  if (pairAlgorithm.startsWith("special.")) {
+    return pairAlgorithm;
+  }
+  return "";
+});
+
+const visibleCutoutModes = computed(() => {
+  const modes = [...cutoutModes];
+  if (builtinAlgorithm.value) {
+    modes.push({
+      value: "builtin",
+      label: "内置抠图",
+      title: `使用内置处理模式 (${builtinAlgorithm.value})`,
+    });
+  }
+  return modes;
+});
+
+const activeCutoutMode = computed(() => {
+  if (!props.pair) {
+    return "none";
+  }
+  const mode = String(props.pair.cutoutMode || "").toLowerCase();
+  if (mode === "builtin" || mode === "manual" || mode === "auto" || mode === "none") {
+    return mode;
+  }
+  const algorithm = String(props.pair.process?.algorithm || "").trim();
+  return algorithm.startsWith("special.") ? "builtin" : "none";
 });
 
 const isAdventureFrame = computed(() => {
@@ -132,7 +182,7 @@ const isAdventureFrame = computed(() => {
 });
 
 const allowsNegativeCrop = computed(() => {
-  return isAdventureFrame.value;
+  return props.pair?.process?.algorithm !== "special.crop-upscaled";
 });
 
 function parseCropObject(crop) {
@@ -242,6 +292,15 @@ const keepBlackBorderButtonTitle = computed(() => {
     return `自动识别左图原图直线黑边并合成到右图生成结果 (process.keepBlackBorder，当前检测：上${border.top} 下${border.bottom} 左${border.left} 右${border.right})`;
   }
   return "自动识别左图原图直线黑边并合成到右图生成结果 (process.keepBlackBorder)";
+});
+
+const pasteConfigButtonTitle = computed(() => {
+  if (!props.copiedConfig) {
+    return "请先复制一个映射的处理配置";
+  }
+  const source = props.copiedConfig.sourceLabel || "已复制项";
+  const summary = props.copiedConfig.summary || "默认配置";
+  return `将 ${source} 的配置（${summary}）粘贴到当前帧`;
 });
 
 const blackBorderPreviewStrips = computed(() => {
@@ -1489,6 +1548,13 @@ function selectCutoutMode(mode) {
   }
 }
 
+function handlePasteConfig() {
+  stopCropDrag();
+  manualEnteredByUser.value = false;
+  draftDirty.value = false;
+  emit("paste-config");
+}
+
 function drawContained(context, image, size, flipX = false) {
   if (!image?.complete || !image.naturalWidth || !image.naturalHeight) {
     return false;
@@ -1687,6 +1753,7 @@ watch(
     props.pair?.leftFrameIndex,
     props.pair?.rightId,
     props.pair?.rightFrameIndex,
+    props.pair?.cutoutMode,
     props.pair?.process?.algorithm,
     props.pair?.process?.fit,
     props.pair?.process?.cutout,
@@ -1883,16 +1950,37 @@ onBeforeUnmount(() => {
           aria-label="抠图方式"
         >
           <button
-            v-for="option in cutoutModes"
+            v-for="option in visibleCutoutModes"
             :key="option.value"
             type="button"
-            :disabled="!pair || hasFixedProcess"
-            :class="{ 'is-active': (pair?.cutoutMode || 'none') === option.value }"
+            :disabled="!pair"
+            :class="{ 'is-active': activeCutoutMode === option.value }"
+            :title="option.title || option.label"
             @click="selectCutoutMode(option.value)"
           >
             {{ option.label }}
           </button>
         </div>
+        <button
+          class="preview-position-reset preview-control-group"
+          type="button"
+          :disabled="!pair"
+          title="复制当前映射的处理配置（适配方式、裁剪框、翻转、黑边、抠图等）"
+          @click="emit('copy-config')"
+        >
+          <Copy />
+          复制配置
+        </button>
+        <button
+          class="preview-position-reset preview-control-group"
+          type="button"
+          :disabled="!pair || !copiedConfig"
+          :title="pasteConfigButtonTitle"
+          @click="handlePasteConfig"
+        >
+          <ClipboardPaste />
+          粘贴配置
+        </button>
       </div>
     </div>
 

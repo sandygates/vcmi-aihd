@@ -140,6 +140,11 @@ private:
 		const QString & query
 	);
 	void startScan(httplib::Response & response, const QByteArray & body);
+	bool activateMapping(
+		const QString & requestedName,
+		QString & error,
+		int & errorStatus
+	);
 	void selectMapping(
 		httplib::Response & response,
 		const QByteArray & body

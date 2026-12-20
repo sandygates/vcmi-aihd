@@ -456,9 +456,17 @@ QString normalizedMaskPath(QString value)
 	return value;
 }
 
-QString cutoutModeFromProcess(const QJsonObject & process)
+bool isBuiltinAlgorithm(const QString & algorithm)
 {
-	const QString cutout = process.value("cutout").toString().toLower();
+	return algorithm.trimmed().startsWith(QStringLiteral("special."));
+}
+
+QString explicitCutoutFromProcess(const QJsonObject & process)
+{
+	const QString cutout = process.value(QStringLiteral("cutout"))
+		.toString()
+		.trimmed()
+		.toLower();
 	if(cutout == QStringLiteral("manual"))
 		return QStringLiteral("manual");
 	if(cutout == QStringLiteral("auto"))
@@ -466,19 +474,22 @@ QString cutoutModeFromProcess(const QJsonObject & process)
 	return QStringLiteral("none");
 }
 
-bool processAllowsSourceReuse(const QJsonObject & process)
+QString cutoutModeFromProcess(const QJsonObject & process)
 {
-	return process.value(QStringLiteral("algorithm"))
-			.toString()
-			.startsWith(QStringLiteral("special."))
-		|| process.value(QStringLiteral("mode"))
-			.toString()
-			.compare(QStringLiteral("compose"), Qt::CaseInsensitive) == 0
-		|| !process.value(QStringLiteral("inputs")).toArray().isEmpty()
-		|| process.value(QStringLiteral("flipX")).toBool(false)
-		|| process.value(QStringLiteral("keepBlackBorder")).toBool(false)
-		|| process.contains(QStringLiteral("trim"))
-		|| process.contains(QStringLiteral("crop"));
+	const QString algorithm = process.value(QStringLiteral("algorithm"))
+		.toString()
+		.trimmed();
+	const QString explicitCutout = explicitCutoutFromProcess(process);
+	if(isBuiltinAlgorithm(algorithm))
+	{
+		if(
+			algorithm == QStringLiteral("special.foreground")
+			&& explicitCutout == QStringLiteral("manual")
+		)
+			return QStringLiteral("manual");
+		return QStringLiteral("builtin");
+	}
+	return explicitCutout;
 }
 
 bool loadStandardImage(const QString & path, LoadedVisual & visual)
@@ -505,7 +516,8 @@ bool loadedVisualFromGroups(
 	const std::map<size_t, std::vector<QImage>> & groups,
 	LoadedVisual & visual,
 	QString & error,
-	bool includeFrameThumbnails = false
+	bool includeFrameThumbnails = false,
+	bool isAnimation = true
 );
 
 bool loadDefAnimation(const QString & path, LoadedVisual & visual, QString & error)
@@ -532,7 +544,8 @@ bool loadedVisualFromGroups(
 	const std::map<size_t, std::vector<QImage>> & groups,
 	LoadedVisual & visual,
 	QString & error,
-	bool includeFrameThumbnails
+	bool includeFrameThumbnails,
+	bool isAnimation
 )
 {
 	QVector<QImage> frames;
@@ -570,7 +583,7 @@ bool loadedVisualFromGroups(
 	visual.sourceSize = largestSize;
 	visual.sourceFrameCount = frames.size();
 	visual.frameReferences = std::move(frameReferences);
-	visual.animation = true;
+	visual.animation = isAnimation;
 	visual.frameHashes.reserve(frames.size());
 	for(const QImage & frame : frames)
 		visual.frameHashes.push_back(imageContentHash(frame));
@@ -684,7 +697,8 @@ bool loadArchiveVisual(
 		groups,
 		visual,
 		error,
-		includeFrameThumbnails
+		includeFrameThumbnails,
+		info.animation
 	);
 }
 
@@ -1193,7 +1207,45 @@ void DefPairingEditorServer::handleRequest(
 					: requestedConfigName
 			);
 		}
-		handleEditorRequest(editorResponse, method, path, body);
+		const QString requestedMapping =
+			queryItems.queryItemValue(QStringLiteral("mapping")).trimmed();
+		const bool isMappingScopedApi =
+			path.startsWith(QStringLiteral("api/"))
+			&& path != QStringLiteral("api/mappings")
+			&& path != QStringLiteral("api/select-mapping")
+			&& path != QStringLiteral("api/create-mapping")
+			&& path != QStringLiteral("api/delete-mapping")
+			&& path != QStringLiteral("api/resource-tree")
+			&& path != QStringLiteral("api/resource-files")
+			&& !path.startsWith(QStringLiteral("api/resource-detail/"));
+		if(
+			isMappingScopedApi
+			&& !requestedMapping.isEmpty()
+			&& requestedMapping.compare(
+				activeMappingName,
+				Qt::CaseInsensitive
+			) != 0
+		)
+		{
+			QString error;
+			int errorStatus = 404;
+			if(!activateMapping(requestedMapping, error, errorStatus))
+			{
+				sendJson(
+					editorResponse,
+					errorStatus,
+					{{"ok", false}, {"error", error}}
+				);
+			}
+			else
+			{
+				handleEditorRequest(editorResponse, method, path, body);
+			}
+		}
+		else
+		{
+			handleEditorRequest(editorResponse, method, path, body);
+		}
 	}
 	response.status = editorResponse.status;
 	response.contentType = QByteArray::fromStdString(
@@ -1675,34 +1727,18 @@ void DefPairingEditorServer::deleteMapping(
 	sendJson(response, 200, {{"ok", true}});
 }
 
-void DefPairingEditorServer::selectMapping(
-	httplib::Response & response,
-	const QByteArray & body
+bool DefPairingEditorServer::activateMapping(
+	const QString & requestedName,
+	QString & error,
+	int & errorStatus
 )
 {
-	const QJsonDocument document = QJsonDocument::fromJson(body);
-	if(!document.isObject())
-	{
-		sendJson(
-			response,
-			400,
-			{{"ok", false}, {"error", QStringLiteral("Invalid mapping selection JSON.")}}
-		);
-		return;
-	}
-	const QString requestedName = document.object()
-		.value("name")
-		.toString()
-		.trimmed();
 	const QString mappingPath = mappingPathForName(requestedName);
 	if(requestedName.isEmpty() || mappingPath.isEmpty())
 	{
-		sendJson(
-			response,
-			404,
-			{{"ok", false}, {"error", QStringLiteral("Mapping configuration was not found.")}}
-		);
-		return;
+		errorStatus = 404;
+		error = QStringLiteral("Mapping configuration was not found.");
+		return false;
 	}
 	if(
 		requestedName.compare(activeMappingName, Qt::CaseInsensitive) == 0
@@ -1712,16 +1748,7 @@ void DefPairingEditorServer::selectMapping(
 		&& !rightItems.isEmpty()
 	)
 	{
-		sendJson(
-			response,
-			200,
-			{
-				{"ok", true},
-				{"mapping", activeMappingName},
-				{"data", buildData()},
-			}
-		);
-		return;
+		return true;
 	}
 
 	invalidatePairingData();
@@ -2052,6 +2079,56 @@ void DefPairingEditorServer::selectMapping(
 			addCandidate(leftCandidates, pair.leftId, pair.rightId);
 			addCandidate(rightCandidates, pair.rightId, pair.leftId);
 		}
+		for(const AnimationPairing & animation : animationPairs)
+		{
+			if(
+				animation.leftId < 0
+				|| animation.leftId >= leftItems.size()
+				|| animation.rightId < 0
+				|| animation.rightId >= rightItems.size()
+				|| isSamePairingItem(
+					leftItems.at(animation.leftId),
+					rightItems.at(animation.rightId)
+				)
+			)
+				continue;
+			addCandidate(leftCandidates, animation.leftId, animation.rightId);
+			addCandidate(rightCandidates, animation.rightId, animation.leftId);
+		}
+	}
+
+	return true;
+}
+
+void DefPairingEditorServer::selectMapping(
+	httplib::Response & response,
+	const QByteArray & body
+)
+{
+	const QJsonDocument document = QJsonDocument::fromJson(body);
+	if(!document.isObject())
+	{
+		sendJson(
+			response,
+			400,
+			{{"ok", false}, {"error", QStringLiteral("Invalid mapping selection JSON.")}}
+		);
+		return;
+	}
+	const QString requestedName = document.object()
+		.value("name")
+		.toString()
+		.trimmed();
+	QString error;
+	int errorStatus = 404;
+	if(!activateMapping(requestedName, error, errorStatus))
+	{
+		sendJson(
+			response,
+			errorStatus,
+			{{"ok", false}, {"error", error}}
+		);
+		return;
 	}
 
 	sendJson(
@@ -2100,6 +2177,27 @@ void DefPairingEditorServer::openManualCutout(
 			{{"ok", false}, {"error", QStringLiteral("Invalid cutout JSON.")}}
 		);
 		return;
+	}
+	const QString requestedMapping = document.object()
+		.value("mapping")
+		.toString()
+		.trimmed();
+	if(
+		!requestedMapping.isEmpty()
+		&& requestedMapping.compare(activeMappingName, Qt::CaseInsensitive) != 0
+	)
+	{
+		QString activateError;
+		int errorStatus = 404;
+		if(!activateMapping(requestedMapping, activateError, errorStatus))
+		{
+			sendJson(
+				response,
+				errorStatus,
+				{{"ok", false}, {"error", activateError}}
+			);
+			return;
+		}
 	}
 	const QString pair = document.object()
 		.value("pair")
@@ -2530,7 +2628,6 @@ void DefPairingEditorServer::savePairs(
 			+ QLatin1Char(':') + QString::number(frame);
 	};
 	QSet<QString> usedLeft;
-	QSet<QString> usedRight;
 	QVector<Pairing> updated;
 	const QJsonArray incomingPairs = document.object().value("pairs").toArray();
 	for(const QJsonValue & value : incomingPairs)
@@ -2576,46 +2673,135 @@ void DefPairingEditorServer::savePairs(
 			left.value(),
 			leftFrame
 		);
-		const QString rightKey = frameKey(
-			QStringLiteral("right"),
-			right.value(),
-			rightFrame
-		);
 		QJsonObject process = object.value("process").toObject();
-		const bool allowsSourceReuse =
-			processAllowsSourceReuse(process)
-			|| leftItem.animation
-			|| rightItem.animation;
-		if(
-			usedLeft.contains(leftKey)
-			|| (!allowsSourceReuse && usedRight.contains(rightKey))
-		)
+		if(usedLeft.contains(leftKey))
 			continue;
 		usedLeft.insert(leftKey);
-		usedRight.insert(rightKey);
-		QString cutoutMode = object.value("cutoutMode").toString("none");
-		if(cutoutMode != "auto" && cutoutMode != "manual")
-			cutoutMode = "none";
-		const bool fixedSpecialAlgorithm =
-			process.value(QStringLiteral("algorithm"))
-				.toString()
-				.startsWith(QStringLiteral("special."));
-		if(fixedSpecialAlgorithm)
+		const QString documentAlgorithm = documentProcess
+			.value(QStringLiteral("algorithm"))
+			.toString()
+			.trimmed();
+		const bool documentHasBuiltin = isBuiltinAlgorithm(documentAlgorithm);
+		QString cutoutMode = object.value(QStringLiteral("cutoutMode"))
+			.toString(QStringLiteral("none"))
+			.trimmed()
+			.toLower();
+		if(
+			cutoutMode != QStringLiteral("auto")
+			&& cutoutMode != QStringLiteral("manual")
+			&& cutoutMode != QStringLiteral("builtin")
+		)
+			cutoutMode = QStringLiteral("none");
+		const QString processAlgorithm = process
+			.value(QStringLiteral("algorithm"))
+			.toString()
+			.trimmed();
+		const bool hasExplicitAlgorithm =
+			process.contains(QStringLiteral("algorithm"));
+		if(
+			cutoutMode == QStringLiteral("none")
+			&& !hasExplicitAlgorithm
+			&& documentHasBuiltin
+		)
 		{
-			cutoutMode = cutoutModeFromProcess(process);
+			cutoutMode = QStringLiteral("builtin");
 		}
-		else if(cutoutMode == "none")
+		if(cutoutMode == QStringLiteral("builtin"))
 		{
-			if(cutoutModeFromProcess(documentProcess) != QStringLiteral("none"))
-				process[QStringLiteral("cutout")] = QStringLiteral("NONE");
+			if(isBuiltinAlgorithm(processAlgorithm))
+				process[QStringLiteral("algorithm")] = processAlgorithm;
+			else if(documentHasBuiltin)
+				process[QStringLiteral("algorithm")] = documentAlgorithm;
 			else
+				cutoutMode = explicitCutoutFromProcess(process);
+		}
+		if(cutoutMode == QStringLiteral("builtin"))
+		{
+			if(documentProcess.contains(QStringLiteral("cutout")))
+			{
+				process[QStringLiteral("cutout")] =
+					documentProcess.value(QStringLiteral("cutout"));
+			}
+			else
+			{
 				process.remove(QStringLiteral("cutout"));
+			}
+			if(documentProcess.contains(QStringLiteral("operations")))
+			{
+				process[QStringLiteral("operations")] =
+					documentProcess.value(QStringLiteral("operations"));
+			}
+			if(documentProcess.contains(QStringLiteral("inputs")))
+			{
+				process[QStringLiteral("inputs")] =
+					documentProcess.value(QStringLiteral("inputs"));
+			}
+			if(documentProcess.contains(QStringLiteral("mode")))
+			{
+				process[QStringLiteral("mode")] =
+					documentProcess.value(QStringLiteral("mode"));
+			}
 		}
 		else
 		{
-			if(!process.contains(QStringLiteral("fit")))
-				process[QStringLiteral("fit")] = QStringLiteral("ASPECT_FIT");
-			process[QStringLiteral("cutout")] = cutoutMode.toUpper();
+			const bool keepSpecialForegroundManual =
+				processAlgorithm == QStringLiteral("special.foreground")
+				&& cutoutMode == QStringLiteral("manual");
+			if(
+				!keepSpecialForegroundManual
+				&& (isBuiltinAlgorithm(processAlgorithm)
+					|| (documentHasBuiltin && !hasExplicitAlgorithm))
+			)
+			{
+				process[QStringLiteral("algorithm")] =
+					QStringLiteral("precomposed");
+			}
+			if(documentHasBuiltin && !keepSpecialForegroundManual)
+			{
+				if(
+					!documentProcess.value(QStringLiteral("operations"))
+						.toArray()
+						.isEmpty()
+					&& !process.contains(QStringLiteral("operations"))
+				)
+				{
+					process[QStringLiteral("operations")] = QJsonArray{};
+				}
+				if(
+					!documentProcess.value(QStringLiteral("inputs"))
+						.toArray()
+						.isEmpty()
+					&& !process.contains(QStringLiteral("inputs"))
+				)
+				{
+					process[QStringLiteral("inputs")] = QJsonArray{};
+				}
+				if(
+					documentProcess.value(QStringLiteral("mode"))
+						.toString()
+						.compare(QStringLiteral("compose"), Qt::CaseInsensitive) == 0
+					&& !process.contains(QStringLiteral("mode"))
+				)
+				{
+					process[QStringLiteral("mode")] = QStringLiteral("replace");
+				}
+			}
+			if(cutoutMode == QStringLiteral("none"))
+			{
+				if(
+					explicitCutoutFromProcess(documentProcess)
+					!= QStringLiteral("none")
+				)
+					process[QStringLiteral("cutout")] = QStringLiteral("NONE");
+				else
+					process.remove(QStringLiteral("cutout"));
+			}
+			else
+			{
+				if(!process.contains(QStringLiteral("fit")))
+					process[QStringLiteral("fit")] = QStringLiteral("ASPECT_FIT");
+				process[QStringLiteral("cutout")] = cutoutMode.toUpper();
+			}
 		}
 		updated.push_back({
 			left.value(),
@@ -4683,15 +4869,46 @@ QJsonObject DefPairingEditorServer::mappingsDocument() const
 			{"source", source},
 		};
 		QJsonObject process = pairing.process;
-		if(pairing.cutoutMode != QStringLiteral("none"))
+		if(pairing.cutoutMode == QStringLiteral("builtin"))
+		{
+			if(
+				!isBuiltinAlgorithm(
+					process.value(QStringLiteral("algorithm")).toString()
+				)
+				&& isBuiltinAlgorithm(
+					documentProcess.value(QStringLiteral("algorithm")).toString()
+				)
+			)
+			{
+				process[QStringLiteral("algorithm")] =
+					documentProcess.value(QStringLiteral("algorithm"));
+			}
+			if(documentProcess.contains(QStringLiteral("cutout")))
+			{
+				process[QStringLiteral("cutout")] =
+					documentProcess.value(QStringLiteral("cutout"));
+			}
+			else
+			{
+				process.remove(QStringLiteral("cutout"));
+			}
+		}
+		else if(pairing.cutoutMode != QStringLiteral("none"))
 		{
 			if(!process.contains(QStringLiteral("fit")))
 				process[QStringLiteral("fit")] = QStringLiteral("ASPECT_FIT");
 			process[QStringLiteral("cutout")] = pairing.cutoutMode.toUpper();
 		}
-		else if(cutoutModeFromProcess(documentProcess) != QStringLiteral("none"))
+		else if(
+			explicitCutoutFromProcess(documentProcess)
+			!= QStringLiteral("none")
+		)
 		{
 			process[QStringLiteral("cutout")] = QStringLiteral("NONE");
+		}
+		else
+		{
+			process.remove(QStringLiteral("cutout"));
 		}
 		if(
 			process.contains(QStringLiteral("flipX"))
@@ -5114,7 +5331,6 @@ bool DefPairingEditorServer::applyMappingsDocument(const QJsonObject & object)
 
 	QVector<Pairing> loadedPairs;
 	QSet<QString> usedLeft;
-	QSet<QString> usedRight;
 	for(const QJsonValue & value : mappingValue.toArray())
 	{
 		const QJsonObject mapping = value.toObject();
@@ -5160,23 +5376,13 @@ bool DefPairingEditorServer::applyMappingsDocument(const QJsonObject & object)
 			continue;
 		const QString leftKey =
 			QString::number(left->id) + QLatin1Char(':') + QString::number(leftFrame);
-		const QString rightKey =
-			QString::number(right->id) + QLatin1Char(':') + QString::number(rightFrame);
 		QJsonObject process = defaultProcess;
 		const QJsonObject override = mapping.value("process").toObject();
 		for(auto it = override.begin(); it != override.end(); ++it)
 			process[it.key()] = it.value();
-		const bool allowsSourceReuse =
-			processAllowsSourceReuse(process)
-			|| targetEntry.endsWith(QStringLiteral(".DEF"), Qt::CaseInsensitive)
-			|| sourceEntry.endsWith(QStringLiteral(".DEF"), Qt::CaseInsensitive);
-		if(
-			usedLeft.contains(leftKey)
-			|| (!allowsSourceReuse && usedRight.contains(rightKey))
-		)
+		if(usedLeft.contains(leftKey))
 			continue;
 		usedLeft.insert(leftKey);
-		usedRight.insert(rightKey);
 
 		loadedPairs.push_back({
 			left->id,
@@ -5341,7 +5547,6 @@ bool DefPairingEditorServer::applyLegacyPairingsDocument(const QJsonObject & obj
 			+ QLatin1Char(':') + QString::number(frame);
 	};
 	QSet<QString> usedLeft;
-	QSet<QString> usedRight;
 	QVector<Pairing> saved;
 	const int version = object.value("version").toInt(1);
 	for(const QJsonValue & value : object.value("pairs").toArray())
@@ -5356,7 +5561,7 @@ bool DefPairingEditorServer::applyLegacyPairingsDocument(const QJsonObject & obj
 		if(isSamePairingItem(leftItem, rightItem))
 			continue;
 		QString cutoutMode = pairing.value("cutoutMode").toString("none");
-		if(cutoutMode != "auto" && cutoutMode != "manual")
+		if(cutoutMode != "auto" && cutoutMode != "manual" && cutoutMode != "builtin")
 			cutoutMode = "none";
 		const QJsonObject process = pairing.value("process").toObject();
 		const auto appendFrame = [&](int leftFrame, int rightFrame)
@@ -5373,15 +5578,9 @@ bool DefPairingEditorServer::applyLegacyPairingsDocument(const QJsonObject & obj
 				left.value(),
 				leftFrame
 			);
-			const QString rightKey = frameKey(
-				QStringLiteral("right"),
-				right.value(),
-				rightFrame
-			);
-			if(usedLeft.contains(leftKey) || usedRight.contains(rightKey))
+			if(usedLeft.contains(leftKey))
 				return;
 			usedLeft.insert(leftKey);
-			usedRight.insert(rightKey);
 			saved.push_back({
 				left.value(),
 				leftFrame,

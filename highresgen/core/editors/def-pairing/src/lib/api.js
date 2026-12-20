@@ -14,6 +14,10 @@ function contextualApiUrl(path) {
   const url = new URL(path, location.href);
   url.searchParams.set("mod", currentModId());
   url.searchParams.set("config", currentConfigName());
+  const mapping = mappingNameFromLocation();
+  if (mapping && !url.searchParams.has("mapping")) {
+    url.searchParams.set("mapping", mapping);
+  }
   return url;
 }
 

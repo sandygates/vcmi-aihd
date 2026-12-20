@@ -126,10 +126,13 @@ watch([search, mappedFilter, deduplicateFrames], () => {
   saveCandidateState();
 });
 
-const assignedRightFrames = computed(() => {
-  return new Set([...props.pairs.values()].map((pair) => {
-    return framePairKey(pair.rightId, pair.rightFrameIndex);
-  }));
+const rightFrameBindingCounts = computed(() => {
+  const counts = new Map();
+  for (const pair of props.pairs.values()) {
+    const key = framePairKey(pair.rightId, pair.rightFrameIndex);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return counts;
 });
 
 const mappedRightIds = computed(() => {
@@ -139,7 +142,7 @@ const mappedRightIds = computed(() => {
 function hasUnmappedFrames(item) {
   const frameCount = Math.max(1, Number(item?.sourceFrameCount || 1));
   for (let frame = 0; frame < frameCount; ++frame) {
-    if (!assignedRightFrames.value.has(framePairKey(item.id, frame))) {
+    if (!rightFrameBindingCounts.value.has(framePairKey(item.id, frame))) {
       return true;
     }
   }
@@ -150,8 +153,12 @@ function frameCountFor(item) {
   return Math.max(1, Number(item?.sourceFrameCount || 1));
 }
 
+function frameBindingCount(item, frame) {
+  return rightFrameBindingCounts.value.get(framePairKey(item.id, frame)) || 0;
+}
+
 function isFrameMapped(item, frame) {
-  return assignedRightFrames.value.has(framePairKey(item.id, frame));
+  return frameBindingCount(item, frame) > 0;
 }
 
 function mappedFrameCount(item) {
@@ -290,14 +297,14 @@ const flatRows = computed(() => {
       mappedCount: mappedFrameCount(candidate.item),
     });
     for (const frameIndex of frames) {
+      const boundCount = frameBindingCount(candidate.item, frameIndex);
       rows.push({
         kind: "frame",
         key: `frame:${candidate.id}:${frameIndex}`,
         candidate,
         frameIndex,
-        mapped: assignedRightFrames.value.has(
-          framePairKey(candidate.id, frameIndex)
-        ),
+        boundCount,
+        mapped: boundCount > 0,
       });
     }
   }
@@ -467,7 +474,7 @@ function selectCandidate(candidate) {
         <button
           class="button button-secondary compact-button"
           type="button"
-          :disabled="selectedCandidateId === null"
+          :disabled="!leftItem || selectedCandidateId === null"
           @click="emit('bind', selectedCandidateId)"
         >
           <Link2 />
@@ -587,7 +594,15 @@ function selectCandidate(candidate) {
               }"
               @click.stop="selectFrame(row.candidate, row.frameIndex)"
             >
-              <td class="path-cell" />
+              <td class="path-cell">
+                <span
+                  v-if="row.boundCount > 1"
+                  class="frame-bind-count"
+                  :title="`已绑定 ${row.boundCount} 个目标帧`"
+                >
+                  ×{{ row.boundCount }}
+                </span>
+              </td>
               <td class="frame-cell">
                 {{ frameLabel(row.candidate.item, row.frameIndex) }}
               </td>

@@ -14,6 +14,7 @@ import ResourcePickerDialog from "./components/ResourcePickerDialog.vue";
 import {
   currentConfigName,
   currentModId,
+  frameLabel,
   framePairKey,
   frameReference,
   isSameResource,
@@ -28,6 +29,7 @@ const LOW_CONFIDENCE = 58;
 const SAVE_DELAY = 650;
 const PANE_STORAGE_KEY = "defPairing.paneWidths";
 const VIEW_STATE_STORAGE_PREFIX = "defPairing.viewState.v1:";
+const COPIED_CONFIG_STORAGE_KEY = "defPairing.copiedPairConfig.v1";
 const VALID_LEFT_FILTERS = new Set(["all", "unpaired", "mapped"]);
 const DEFAULT_LEFT_PANE = 360;
 const DEFAULT_MIDDLE_PANE = 340;
@@ -64,6 +66,7 @@ const saveStatus = ref({
   text: "等待扫描",
 });
 const pairingsPath = ref("");
+const copiedPairConfig = ref(null);
 const toast = ref({
   visible: false,
   error: false,
@@ -405,26 +408,25 @@ function assignPair(
   }
   const leftKey = framePairKey(leftId, leftFrame);
   const current = pairs.value.get(leftKey);
-  const occupied = pairForRightFrame(rightId, rightFrame);
+  const existingSourcePair = pairForRightFrame(rightId, rightFrame);
 
-  const next = new Map();
-  for (const [key, pair] of pairs.value) {
-    if (
-      pair.leftId === leftId && pair.leftFrameIndex === leftFrame
-    ) {
-      continue;
-    }
-    if (
-      pair.rightId === rightId && pair.rightFrameIndex === rightFrame
-    ) {
-      continue;
-    }
-    next.set(key, pair);
-  }
+  const next = new Map(pairs.value);
   const candidate = left.candidates?.find((item) => item.id === rightId);
   const keepsCutout = current
     && current.rightId === rightId
     && current.rightFrameIndex === rightFrame;
+  const effectiveProcess = current?.process
+    ? { ...current.process }
+    : { ...(documentProcess.value || {}) };
+  const effectiveAlgorithm = String(effectiveProcess.algorithm || "").trim();
+  const defaultCutout = String(effectiveProcess.cutout || "").toLowerCase();
+  const effectiveCutoutMode = current?.cutoutMode
+    || (
+      effectiveAlgorithm.startsWith("special.")
+      && !(effectiveAlgorithm === "special.foreground" && defaultCutout === "manual")
+        ? "builtin"
+        : (defaultCutout === "auto" || defaultCutout === "manual" ? defaultCutout : "none")
+    );
   next.set(leftKey, {
     leftId,
     leftFrameIndex: leftFrame,
@@ -432,9 +434,12 @@ function assignPair(
     rightFrameIndex: rightFrame,
     score: suppliedScore ?? candidate?.score ?? current?.score ?? 0,
     locked: false,
-    cutoutMode: current?.cutoutMode || "none",
-    process: current?.process || {},
-    hasCutout: Boolean(keepsCutout && current?.hasCutout),
+    cutoutMode: effectiveCutoutMode,
+    process: effectiveProcess,
+    hasCutout: Boolean(
+      (keepsCutout && current?.hasCutout)
+      || existingSourcePair?.hasCutout
+    ),
   });
   pairs.value = next;
   selectedLeftId.value = leftId;
@@ -471,33 +476,89 @@ async function setCutoutMode(mode) {
     showToast("请先选择一个已映射的帧", true);
     return;
   }
-  if (String(pair.process?.algorithm || "").startsWith("special.")) {
+  const docProcess = documentProcess.value || {};
+  const docAlgorithm = String(docProcess.algorithm || "").trim();
+  const docHasBuiltin = docAlgorithm.startsWith("special.");
+  const currentAlgorithm = String(pair.process?.algorithm || "").trim();
+  const builtinAlgorithm = docHasBuiltin
+    ? docAlgorithm
+    : (currentAlgorithm.startsWith("special.") ? currentAlgorithm : "");
+
+  if (mode === "builtin" && !builtinAlgorithm) {
     return;
   }
+
+  let changed = false;
   if (pair.cutoutMode !== mode) {
     const next = new Map(pairs.value);
     const nextProcess = { ...(pair.process || {}) };
-    nextProcess.cutout = mode.toUpperCase();
+    if (mode === "builtin") {
+      nextProcess.algorithm = builtinAlgorithm;
+      if (Object.prototype.hasOwnProperty.call(docProcess, "cutout")) {
+        nextProcess.cutout = docProcess.cutout;
+      } else {
+        delete nextProcess.cutout;
+      }
+      if (Object.prototype.hasOwnProperty.call(docProcess, "operations")) {
+        nextProcess.operations = docProcess.operations;
+      } else if (Array.isArray(nextProcess.operations) && nextProcess.operations.length === 0) {
+        delete nextProcess.operations;
+      }
+      if (Object.prototype.hasOwnProperty.call(docProcess, "inputs")) {
+        nextProcess.inputs = docProcess.inputs;
+      } else if (Array.isArray(nextProcess.inputs) && nextProcess.inputs.length === 0) {
+        delete nextProcess.inputs;
+      }
+      if (Object.prototype.hasOwnProperty.call(docProcess, "mode")) {
+        nextProcess.mode = docProcess.mode;
+      } else if (nextProcess.mode === "replace") {
+        delete nextProcess.mode;
+      }
+    } else {
+      if (currentAlgorithm.startsWith("special.") || docHasBuiltin) {
+        nextProcess.algorithm = "precomposed";
+      }
+      if (docHasBuiltin) {
+        if (Array.isArray(docProcess.operations) && docProcess.operations.length > 0) {
+          nextProcess.operations = [];
+        }
+        if (Array.isArray(docProcess.inputs) && docProcess.inputs.length > 0) {
+          nextProcess.inputs = [];
+        }
+        if (String(docProcess.mode || "").toLowerCase() === "compose") {
+          nextProcess.mode = "replace";
+        }
+      }
+      nextProcess.cutout = mode.toUpperCase();
+    }
     next.set(
       framePairKey(selectedLeftId.value, selectedLeftFrame.value),
       { ...pair, cutoutMode: mode, process: nextProcess }
     );
     pairs.value = next;
+    changed = true;
     markDirty();
   }
   if (mode !== "manual") {
     return;
   }
+  if (changed || saveTimer !== null) {
+    const saved = await savePairs(true);
+    if (!saved) {
+      return;
+    }
+  }
   try {
     await request("api/manual-cutout", {
       method: "POST",
-        body: JSON.stringify({
-          frame: pair.rightFrameIndex,
-          pair: framePairKey(
-            pair.leftId,
-            pair.leftFrameIndex
-          ),
-        }),
+      body: JSON.stringify({
+        mapping: activeMappingName.value || mappingNameFromLocation(),
+        frame: pair.rightFrameIndex,
+        pair: framePairKey(
+          pair.leftId,
+          pair.leftFrameIndex
+        ),
+      }),
     });
   } catch (error) {
     showToast(error.message, true);
@@ -574,6 +635,171 @@ function updatePairProcess(patch) {
   if (patch.toastMessage) {
     showToast(patch.toastMessage.replace("{count}", String(updatedCount)));
   }
+}
+
+function cloneJson(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function describePairConfig(process, cutoutMode) {
+  const parts = [];
+  const crop = process?.crop;
+  if (
+    crop
+    && typeof crop === "object"
+    && Number.isFinite(Number(crop.width))
+    && Number.isFinite(Number(crop.height))
+  ) {
+    parts.push(
+      `裁剪 ${Math.round(Number(crop.x) || 0)},${Math.round(Number(crop.y) || 0)} `
+      + `${Math.round(Number(crop.width))}×${Math.round(Number(crop.height))}`
+    );
+  } else if (typeof process?.fit === "string" && process.fit.trim()) {
+    const normalizedFit = process.fit
+      .trim()
+      .toUpperCase()
+      .replaceAll("-", "_")
+      .replaceAll(" ", "_");
+    const fitLabels = {
+      ASPECT_FIT: "填充适配",
+      WIDTH_FIT: "宽满适配",
+      FIT_WIDTH: "宽满适配",
+      STRETCH: "拉伸",
+      FILL: "拉伸",
+      COVER: "裁剪适配",
+      CROP: "裁剪适配",
+      CROP_FIT: "裁剪适配",
+    };
+    parts.push(fitLabels[normalizedFit] || process.fit.trim());
+  }
+  if (process?.flipX === true) {
+    parts.push("水平翻转");
+  }
+  if (process?.keepBlackBorder === true) {
+    parts.push("保留黑边");
+  } else if (process?.keepBlackBorder === false) {
+    parts.push("不保留黑边");
+  }
+  if (process?.metadata?.preserveAspectRatio === true) {
+    parts.push("保持比例");
+  }
+  if (cutoutMode === "builtin") {
+    parts.push("内置算法");
+  } else if (cutoutMode === "auto") {
+    parts.push("自动抠图");
+  } else if (cutoutMode === "manual") {
+    parts.push("手工抠图");
+  } else if (cutoutMode === "none" && String(process?.algorithm || "") === "precomposed") {
+    parts.push("不抠图");
+  }
+  return parts.length ? parts.join(" / ") : "默认配置";
+}
+
+function loadCopiedPairConfig() {
+  try {
+    const raw = localStorage.getItem(COPIED_CONFIG_STORAGE_KEY);
+    if (!raw) {
+      copiedPairConfig.value = null;
+      return;
+    }
+    const parsed = JSON.parse(raw);
+    if (
+      parsed
+      && typeof parsed === "object"
+      && parsed.process
+      && typeof parsed.process === "object"
+    ) {
+      copiedPairConfig.value = parsed;
+      return;
+    }
+  } catch {
+    // Ignore invalid clipboard payload in storage.
+  }
+  copiedPairConfig.value = null;
+}
+
+function handleStorageEvent(event) {
+  if (event.key === COPIED_CONFIG_STORAGE_KEY) {
+    loadCopiedPairConfig();
+  }
+}
+
+function copyPairConfig() {
+  const pair = currentPair.value;
+  const left = selectedLeft.value;
+  if (!pair || !left) {
+    showToast("请先选择一个已映射的帧", true);
+    return;
+  }
+  const process = cloneJson(pair.process || {});
+  const cutoutMode = pair.cutoutMode || "none";
+  const label = `${left.name} ${frameLabel(left, pair.leftFrameIndex)}`;
+  const summary = describePairConfig(process, cutoutMode);
+  const payload = {
+    sourceLabel: label,
+    summary,
+    mappingScope: candidateStorageScope.value,
+    cutoutMode,
+    process,
+  };
+  copiedPairConfig.value = payload;
+  try {
+    localStorage.setItem(COPIED_CONFIG_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage failures.
+  }
+  showToast(`已复制 ${label} 的配置（${summary}）`);
+}
+
+function pastePairConfig() {
+  const pair = currentPair.value;
+  const left = selectedLeft.value;
+  const copied = copiedPairConfig.value;
+  if (!pair || !left) {
+    showToast("请先选择一个已映射的帧", true);
+    return;
+  }
+  if (!copied || !copied.process || typeof copied.process !== "object") {
+    showToast("请先复制一个映射的配置", true);
+    return;
+  }
+  let nextProcess;
+  let nextCutoutMode = pair.cutoutMode || "none";
+  const sameScope = copied.mappingScope === candidateStorageScope.value;
+  if (sameScope) {
+    nextProcess = cloneJson(copied.process);
+    nextCutoutMode = copied.cutoutMode || "none";
+  } else {
+    nextProcess = cloneJson(documentProcess.value || {});
+    const targetFixedSpecial = String(nextProcess.algorithm || "").startsWith("special.");
+    const sourceProcess = copied.process;
+    for (const key of ["fit", "crop", "trim", "flipX", "keepBlackBorder"]) {
+      if (Object.prototype.hasOwnProperty.call(sourceProcess, key)) {
+        nextProcess[key] = cloneJson(sourceProcess[key]);
+      } else {
+        delete nextProcess[key];
+      }
+    }
+    if (!targetFixedSpecial && copied.cutoutMode !== "builtin") {
+      if (Object.prototype.hasOwnProperty.call(sourceProcess, "cutout")) {
+        nextProcess.cutout = sourceProcess.cutout;
+      } else {
+        delete nextProcess.cutout;
+      }
+      nextCutoutMode = copied.cutoutMode || "none";
+    }
+  }
+  const next = new Map(pairs.value);
+  next.set(framePairKey(pair.leftId, pair.leftFrameIndex), {
+    ...pair,
+    cutoutMode: nextCutoutMode,
+    process: nextProcess,
+  });
+  pairs.value = next;
+  markDirty();
+  const targetLabel = `${left.name} ${frameLabel(left, pair.leftFrameIndex)}`;
+  const summary = describePairConfig(nextProcess, nextCutoutMode);
+  showToast(`已粘贴配置到 ${targetLabel}（${summary}）`);
 }
 
 function revealRowInScroller(row, scroller) {
@@ -669,20 +895,14 @@ function alignSelectedRows() {
 }
 
 function selectCandidate(rightId) {
+  const changed = selectedCandidateId.value !== rightId;
   selectedCandidateId.value = rightId;
   selectedSide.value = "right";
-  const pair =
-    pairForRightFrame(rightId, selectedRightFrame.value)
-    || firstPairForRight(rightId);
-  if (pair) {
-    selectedLeftId.value = pair.leftId;
-    selectedLeftFrame.value = pair.leftFrameIndex;
-    selectedRightFrame.value = pair.rightFrameIndex;
-    alignSelectedRows();
-    persistSelectionState();
-    return;
+  const rightItem = rightById.value.get(rightId);
+  const frameCount = frameCountFor(rightItem);
+  if (changed || selectedRightFrame.value >= frameCount) {
+    selectedRightFrame.value = 0;
   }
-  selectedRightFrame.value = 0;
   scrollSelectedRowIntoView("right");
   persistSelectionState();
 }
@@ -691,17 +911,7 @@ function selectFrame({ side, frame }) {
   selectedSide.value = side === "right" ? "right" : "left";
   if (selectedSide.value === "right") {
     selectedRightFrame.value = Number(frame);
-    const pair = pairForRightFrame(
-      selectedCandidateId.value,
-      selectedRightFrame.value
-    );
-    if (pair) {
-      selectedLeftId.value = pair.leftId;
-      selectedLeftFrame.value = pair.leftFrameIndex;
-      alignSelectedRows();
-    } else {
-      scrollSelectedRowIntoView("right");
-    }
+    scrollSelectedRowIntoView("right");
     persistSelectionState();
   } else {
     selectedLeftFrame.value = Number(frame);
@@ -969,7 +1179,7 @@ async function savePairs(silent = true) {
   clearTimeout(saveTimer);
   saveTimer = null;
   if (!leftItems.value.length) {
-    return;
+    return true;
   }
   setSaveStatus("saving", "保存中");
   try {
@@ -985,9 +1195,11 @@ async function savePairs(silent = true) {
     if (!silent) {
       showToast(`已保存 ${payload.count} 组配对`);
     }
+    return true;
   } catch (error) {
     setSaveStatus("error", "保存失败");
     showToast(error.message, true);
+    return false;
   }
 }
 
@@ -1061,6 +1273,11 @@ function applyData(data) {
     const leftFrameIndex = Number(pair.leftFrameIndex || 0);
     const rightId = Number(pair.rightId);
     const rightFrameIndex = Number(pair.rightFrameIndex || 0);
+    const process = pair.process || {};
+    const algorithm = String(process.algorithm || "").trim();
+    const fallbackCutoutMode = algorithm.startsWith("special.")
+      ? "builtin"
+      : "none";
     next.set(framePairKey(leftId, leftFrameIndex), {
       leftId,
       leftFrameIndex,
@@ -1068,8 +1285,8 @@ function applyData(data) {
       rightFrameIndex,
       score: Number(pair.score || 0),
       locked: false,
-      cutoutMode: pair.cutoutMode || "none",
-      process: pair.process || {},
+      cutoutMode: pair.cutoutMode || fallbackCutoutMode,
+      process,
       hasCutout: Boolean(pair.hasCutout),
     });
   }
@@ -1173,8 +1390,10 @@ onMounted(() => {
   }
   void loadData();
   loadPaneWidths();
+  loadCopiedPairConfig();
   window.addEventListener("resize", fitPaneWidths);
   window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("storage", handleStorageEvent);
   window.addEventListener("pagehide", saveViewPreferences);
   window.addEventListener("beforeunload", saveViewPreferences);
 });
@@ -1186,6 +1405,7 @@ onBeforeUnmount(() => {
   stopPaneResize();
   window.removeEventListener("resize", fitPaneWidths);
   window.removeEventListener("keydown", onKeyDown);
+  window.removeEventListener("storage", handleStorageEvent);
   window.removeEventListener("pagehide", saveViewPreferences);
   window.removeEventListener("beforeunload", saveViewPreferences);
 });
@@ -1302,11 +1522,15 @@ function onKeyDown(event) {
         :right-item="previewRight"
         :pair="currentPair"
         :all-pairs="pairs"
+        :document-process="documentProcess"
         :left-frame="selectedLeftFrame"
         :right-frame="selectedRightFrame"
         :cache-key="contentRevision"
+        :copied-config="copiedPairConfig"
         @cutout-mode="setCutoutMode"
         @update-process="updatePairProcess"
+        @copy-config="copyPairConfig"
+        @paste-config="pastePairConfig"
       />
     </aside>
   </main>

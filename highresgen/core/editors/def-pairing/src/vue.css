@@ -1204,6 +1204,14 @@ body.is-resizing-panes {
   font-weight: 600;
 }
 
+.frame-bind-count {
+  display: inline-block;
+  color: var(--primary);
+  font-size: 9px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
 .frame-count-badge {
   color: var(--text-faint);
   font-size: 10px;

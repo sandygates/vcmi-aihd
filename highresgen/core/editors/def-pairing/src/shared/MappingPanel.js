@@ -1,7 +1,5 @@
-import {
-  thumbnailAtlasColumns,
-  thumbnailAtlasTileSize,
-} from "../lib/api";
+const THUMBNAIL_ATLAS_COLUMNS = 16;
+const THUMBNAIL_ATLAS_TILE_SIZE = 24;
 
 const ROW_HEIGHT = 30;
 const HEADER_HEIGHT = 27;
@@ -898,8 +896,8 @@ class MappingPanel extends HTMLElement {
       image.className = "atlas-frame";
       image.style.backgroundImage = `url("${resolved}")`;
       image.style.backgroundPosition = (
-        `-${(frameIndex % thumbnailAtlasColumns) * thumbnailAtlasTileSize}px `
-        + `-${Math.floor(frameIndex / thumbnailAtlasColumns) * thumbnailAtlasTileSize}px`
+        `-${(frameIndex % THUMBNAIL_ATLAS_COLUMNS) * THUMBNAIL_ATLAS_TILE_SIZE}px `
+        + `-${Math.floor(frameIndex / THUMBNAIL_ATLAS_COLUMNS) * THUMBNAIL_ATLAS_TILE_SIZE}px`
       );
       wrapper.append(image);
     } else if (resolved instanceof Node) {
