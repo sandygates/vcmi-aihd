@@ -262,6 +262,10 @@ private:
 	) const;
 	const PairingItem * itemForSide(const QString & side, int id) const;
 	PairingItem * mutableItemForSide(const QString & side, int id);
+	static bool isSamePairingItem(
+		const PairingItem & left,
+		const PairingItem & right
+	);
 	int frameIndexForReference(
 		const PairingItem & item,
 		int group,

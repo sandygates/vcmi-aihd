@@ -16,6 +16,7 @@ import {
   currentModId,
   framePairKey,
   frameReference,
+  isSameResource,
   mappingNameFromLocation,
   request,
   setMappingNameInLocation,
@@ -229,12 +230,21 @@ function restoreSelectionState() {
       ? state.leftFrame
       : firstFrameForFilter(item);
   const pair = pairForLeftFrame(item.id, selectedLeftFrame.value);
+  const hasLocationSelection =
+    state.leftId !== null || state.rightId !== null;
+  if (hasLocationSelection && !pair && filter.value === "mapped") {
+    filter.value = "all";
+  }
+  const firstCandidate = (item.candidates || []).find(
+    (candidate) => !isSameResource(item, rightById.value.get(candidate.id))
+  );
   if (pair) {
     selectedCandidateId.value = pair.rightId;
     selectedRightFrame.value = pair.rightFrameIndex;
   } else if (
     state.rightId !== null
     && rightById.value.has(state.rightId)
+    && !isSameResource(item, rightById.value.get(state.rightId))
   ) {
     selectedCandidateId.value = state.rightId;
     const right = rightById.value.get(state.rightId);
@@ -244,7 +254,7 @@ function restoreSelectionState() {
         ? state.rightFrame
         : 0;
   } else {
-    selectedCandidateId.value = item.candidates?.[0]?.id ?? null;
+    selectedCandidateId.value = firstCandidate?.id ?? null;
     selectedRightFrame.value = 0;
   }
   selectedSide.value = state.side === "right" ? "right" : "left";
@@ -261,8 +271,10 @@ function selectLeft(leftId) {
     selectedCandidateId.value = pair.rightId;
     selectedRightFrame.value = pair.rightFrameIndex;
   } else {
-    const item = leftItems.value.find((candidate) => candidate.id === leftId);
-    selectedCandidateId.value = item?.candidates?.[0]?.id ?? null;
+    const firstCandidate = (item?.candidates || []).find(
+      (candidate) => !isSameResource(item, rightById.value.get(candidate.id))
+    );
+    selectedCandidateId.value = firstCandidate?.id ?? null;
     selectedRightFrame.value = 0;
   }
   if (pair) {
@@ -283,6 +295,10 @@ function assignPair(
   const left = leftItems.value.find((item) => item.id === leftId);
   const right = rightById.value.get(rightId);
   if (!left || !right) {
+    return;
+  }
+  if (isSameResource(left, right)) {
+    showToast("不能将资源映射到自身", true);
     return;
   }
   leftFrame = Number(leftFrame);

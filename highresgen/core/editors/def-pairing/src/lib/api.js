@@ -126,6 +126,25 @@ export function framePairKey(leftId, leftFrame) {
   return `${leftId}:${leftFrame}`;
 }
 
+export function isSameResource(leftItem, rightItem) {
+  if (!leftItem || !rightItem) {
+    return false;
+  }
+  const leftResource = String(leftItem.resourcePath || "").trim().toLowerCase();
+  const rightResource = String(rightItem.resourcePath || "").trim().toLowerCase();
+  if (leftResource && rightResource) {
+    return leftResource === rightResource;
+  }
+  const leftLocal = String(leftItem.localPath || "").trim().toLowerCase();
+  const rightLocal = String(rightItem.localPath || "").trim().toLowerCase();
+  if (leftLocal && rightLocal) {
+    return leftLocal === rightLocal;
+  }
+  const leftName = String(leftItem.name || "").trim().toLowerCase();
+  const rightName = String(rightItem.name || "").trim().toLowerCase();
+  return Boolean(leftName) && leftName === rightName;
+}
+
 function numberOrNull(value) {
   if (value === null || value === undefined || value === "") {
     return null;

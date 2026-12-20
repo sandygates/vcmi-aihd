@@ -12,6 +12,7 @@ import {
   frameLabel,
   framePairKey,
   frameThumbnailAtlasStyle,
+  isSameResource,
 } from "../lib/api";
 
 const ROW_HEIGHT = 32;
@@ -173,7 +174,7 @@ const candidates = computed(() => {
   const result = new Map();
   for (const candidate of props.leftItem?.candidates || []) {
     const item = props.rightById.get(candidate.id);
-    if (item) {
+    if (item && !isSameResource(props.leftItem, item)) {
       result.set(candidate.id, {
         ...candidate,
         item,
@@ -182,7 +183,11 @@ const candidates = computed(() => {
   }
   for (const pair of props.pairs.values()) {
     const item = props.rightById.get(pair.rightId);
-    if (item && !result.has(pair.rightId)) {
+    if (
+      item
+      && !result.has(pair.rightId)
+      && !isSameResource(props.leftItem, item)
+    ) {
       result.set(pair.rightId, {
         id: pair.rightId,
         score: pair.score,

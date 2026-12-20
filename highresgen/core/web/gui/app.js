@@ -868,7 +868,19 @@
     return `${reference.group}:${reference.frame}`;
   }
 
+  function isMappingPairUnmapped(pair) {
+    return !pair
+      || Boolean(pair.unmapped)
+      || pair.rightId === null
+      || pair.rightId === undefined
+      || pair.rightFrameIndex === null
+      || pair.rightFrameIndex === undefined;
+  }
+
   function mappingPairKey(pair) {
+    if (isMappingPairUnmapped(pair)) {
+      return `${pair.leftId}:${pair.leftFrameIndex}:unmapped`;
+    }
     return [
       pair.leftId,
       pair.leftFrameIndex,
@@ -877,13 +889,90 @@
     ].join(":");
   }
 
+  function allMappingPairs() {
+    const data = state.mappingData;
+    if (!data) {
+      return [];
+    }
+    const leftItems = Array.isArray(data.leftItems) ? data.leftItems : [];
+    const pairs = Array.isArray(data.pairs) ? data.pairs : [];
+    const leftOrder = new Map(
+      leftItems.map((item, index) => [Number(item.id), index])
+    );
+    const rightOrder = new Map(
+      (data.rightItems || []).map((item, index) => [Number(item.id), index])
+    );
+    const pairsByLeftFrame = new Map();
+    for (const pair of pairs) {
+      const key = `${Number(pair.leftId)}:${Number(pair.leftFrameIndex)}`;
+      let bucket = pairsByLeftFrame.get(key);
+      if (!bucket) {
+        bucket = [];
+        pairsByLeftFrame.set(key, bucket);
+      }
+      bucket.push(pair);
+    }
+    for (const bucket of pairsByLeftFrame.values()) {
+      bucket.sort((left, right) => {
+        return (rightOrder.get(Number(left.rightId)) ?? Number.MAX_SAFE_INTEGER)
+          - (rightOrder.get(Number(right.rightId)) ?? Number.MAX_SAFE_INTEGER)
+          || Number(left.rightFrameIndex) - Number(right.rightFrameIndex);
+      });
+    }
+
+    const result = [];
+    const emittedKeys = new Set();
+    for (const item of leftItems) {
+      const leftId = Number(item.id);
+      const frameCount = Math.max(
+        1,
+        Number(item.sourceFrameCount || item.frames?.length || 1)
+      );
+      for (let frameIndex = 0; frameIndex < frameCount; ++frameIndex) {
+        const key = `${leftId}:${frameIndex}`;
+        const mapped = pairsByLeftFrame.get(key);
+        if (mapped && mapped.length) {
+          emittedKeys.add(key);
+          result.push(...mapped);
+        } else {
+          result.push({
+            leftId,
+            leftFrameIndex: frameIndex,
+            rightId: null,
+            rightFrameIndex: null,
+            unmapped: true,
+          });
+        }
+      }
+    }
+    const extraPairs = pairs
+      .filter(
+        (pair) => !emittedKeys.has(
+          `${Number(pair.leftId)}:${Number(pair.leftFrameIndex)}`
+        )
+      )
+      .sort((left, right) => {
+        return (leftOrder.get(Number(left.leftId)) ?? Number.MAX_SAFE_INTEGER)
+          - (leftOrder.get(Number(right.leftId)) ?? Number.MAX_SAFE_INTEGER)
+          || Number(left.leftFrameIndex) - Number(right.leftFrameIndex)
+          || (rightOrder.get(Number(left.rightId)) ?? Number.MAX_SAFE_INTEGER)
+          - (rightOrder.get(Number(right.rightId)) ?? Number.MAX_SAFE_INTEGER)
+          || Number(left.rightFrameIndex) - Number(right.rightFrameIndex);
+      });
+    result.push(...extraPairs);
+    return result;
+  }
+
   function selectedMappingPair() {
-    return (state.mappingData?.pairs || []).find(
+    return allMappingPairs().find(
       (pair) => mappingPairKey(pair) === state.selectedPairKey
     ) || null;
   }
 
   function mappingModeLabel(pair) {
+    if (isMappingPairUnmapped(pair)) {
+      return "未映射";
+    }
     const mode = String(pair?.cutoutMode || "none").toLowerCase();
     if (mode === "manual") {
       return "Manual mask";
@@ -1002,39 +1091,20 @@
     }
   }
 
-  function filteredMappingPairs() {
+  function filteredMappingPairs(allPairs = allMappingPairs()) {
     const query = state.mappingSearch.trim().toLowerCase();
-    const leftOrder = new Map(
-      (state.mappingData?.leftItems || []).map((item, index) => [
-        Number(item.id),
-        index,
-      ])
-    );
-    const rightOrder = new Map(
-      (state.mappingData?.rightItems || []).map((item, index) => [
-        Number(item.id),
-        index,
-      ])
-    );
-    const pairs = [...(state.mappingData?.pairs || [])].sort((left, right) => {
-      return (leftOrder.get(Number(left.leftId)) ?? Number.MAX_SAFE_INTEGER)
-        - (leftOrder.get(Number(right.leftId)) ?? Number.MAX_SAFE_INTEGER)
-        || Number(left.leftFrameIndex) - Number(right.leftFrameIndex)
-        || (rightOrder.get(Number(left.rightId)) ?? Number.MAX_SAFE_INTEGER)
-        - (rightOrder.get(Number(right.rightId)) ?? Number.MAX_SAFE_INTEGER)
-        || Number(left.rightFrameIndex) - Number(right.rightFrameIndex);
-    });
     if (!query) {
-      return pairs;
+      return allPairs;
     }
-    return pairs.filter((pair) => {
+    return allPairs.filter((pair) => {
       const left = mappingItem("left", pair.leftId);
-      const right = mappingItem("right", pair.rightId);
+      const unmapped = isMappingPairUnmapped(pair);
+      const right = unmapped ? null : mappingItem("right", pair.rightId);
       return [
         left?.name,
         right?.name,
         mappingFrameLabel(left, pair.leftFrameIndex),
-        mappingFrameLabel(right, pair.rightFrameIndex),
+        right ? mappingFrameLabel(right, pair.rightFrameIndex) : "未映射 unmapped",
         mappingModeLabel(pair),
       ].some((value) => String(value || "").toLowerCase().includes(query));
     });
@@ -1042,7 +1112,9 @@
 
   function mappingPairGroup(pair) {
     const left = mappingItem("left", pair.leftId);
-    const right = mappingItem("right", pair.rightId);
+    const right = isMappingPairUnmapped(pair)
+      ? null
+      : mappingItem("right", pair.rightId);
     const isDef = Boolean(
       left?.animation
       || String(left?.extension || "").toLowerCase() === "def"
@@ -1071,7 +1143,9 @@
         groups.set(info.key, group);
       }
       group.pairs.push(pair);
-      const right = mappingItem("right", pair.rightId);
+      const right = isMappingPairUnmapped(pair)
+        ? null
+        : mappingItem("right", pair.rightId);
       if (group.kind === "def" && right?.name) {
         group.sourceNames.add(right.name);
       }
@@ -1099,21 +1173,31 @@
 
   function createMappingFrameRow(pair, { image = false } = {}) {
     const left = mappingItem("left", pair.leftId);
-    const right = mappingItem("right", pair.rightId);
+    const unmapped = isMappingPairUnmapped(pair);
+    const right = unmapped ? null : mappingItem("right", pair.rightId);
     const pairKey = mappingPairKey(pair);
     const row = document.createElement("button");
     row.type = "button";
     row.className = "mapping-frame-row";
     row.dataset.pairKey = pairKey;
     row.classList.toggle("image-pair", image);
+    row.classList.toggle("unmapped", unmapped);
     row.classList.toggle("active", pairKey === state.selectedPairKey);
     if (image) {
       row.append(
         mappingTableCell(left?.name || "", "path-frame-span target-path"),
-        mappingThumbnailCell("left", left, pair.leftFrameIndex, "target-pic"),
-        mappingTableCell(right?.name || "", "path-frame-span source-path"),
-        mappingThumbnailCell("right", right, pair.rightFrameIndex, "source-pic")
+        mappingThumbnailCell("left", left, pair.leftFrameIndex, "target-pic")
       );
+      if (unmapped) {
+        row.append(
+          mappingTableCell("未映射", "path-span source-path mapping-unmapped-cell")
+        );
+      } else {
+        row.append(
+          mappingTableCell(right?.name || "", "path-frame-span source-path"),
+          mappingThumbnailCell("right", right, pair.rightFrameIndex, "source-pic")
+        );
+      }
     } else {
       row.append(
         mappingTableCell("", "target-path"),
@@ -1121,17 +1205,28 @@
           mappingFrameLabel(left, pair.leftFrameIndex),
           "target-frame"
         ),
-        mappingThumbnailCell("left", left, pair.leftFrameIndex, "target-pic"),
-        mappingTableCell("", "source-path"),
-        mappingTableCell(
-          mappingFrameLabel(right, pair.rightFrameIndex),
-          "source-frame"
-        ),
-        mappingThumbnailCell("right", right, pair.rightFrameIndex, "source-pic")
+        mappingThumbnailCell("left", left, pair.leftFrameIndex, "target-pic")
       );
+      if (unmapped) {
+        row.append(
+          mappingTableCell("未映射", "path-span source-path mapping-unmapped-cell")
+        );
+      } else {
+        row.append(
+          mappingTableCell("", "source-path"),
+          mappingTableCell(
+            mappingFrameLabel(right, pair.rightFrameIndex),
+            "source-frame"
+          ),
+          mappingThumbnailCell("right", right, pair.rightFrameIndex, "source-pic")
+        );
+      }
     }
     row.append(
-      mappingTableCell(mappingModeLabel(pair), "mode mapping-mode-cell")
+      mappingTableCell(
+        unmapped ? "—" : mappingModeLabel(pair),
+        `mode mapping-mode-cell${unmapped ? " mapping-unmapped-cell" : ""}`
+      )
     );
     row.addEventListener("click", () => {
       selectMappingPair(pair, { focus: true });
@@ -1210,9 +1305,15 @@
       elements.mappingFrameList.append(empty);
       return;
     }
-    const pairs = filteredMappingPairs();
+    const allPairs = allMappingPairs();
+    const pairs = filteredMappingPairs(allPairs);
+    const mappedTotal = allPairs.filter(
+      (pair) => !isMappingPairUnmapped(pair)
+    ).length;
     elements.mappingPairCount.textContent =
-      `${pairs.length} / ${state.mappingData.pairs?.length || 0} frames`;
+      mappedTotal === allPairs.length
+        ? `${pairs.length} / ${allPairs.length} frames`
+        : `${pairs.length} / ${allPairs.length} frames (${mappedTotal} mapped)`;
     if (!pairs.length) {
       const empty = document.createElement("div");
       empty.className = "empty-state";
@@ -1226,25 +1327,32 @@
       if (group.kind === "def") {
         const heading = document.createElement("div");
         heading.className = "mapping-frame-group def";
-        const sourceLabel = group.sourceNames.length === 1
-          ? group.sourceNames[0]
-          : `${group.sourceNames.length} source files`;
+        const sourceLabel = group.sourceNames.length === 0
+          ? "未映射"
+          : group.sourceNames.length === 1
+            ? group.sourceNames[0]
+            : `${group.sourceNames.length} source files`;
         const sourceCell = mappingTableCell(
           sourceLabel,
           "path-span source-path mapping-group-path"
         );
-        sourceCell.title = group.sourceNames.join(", ");
+        sourceCell.title = group.sourceNames.length
+          ? group.sourceNames.join(", ")
+          : "未映射";
+        const mappedInGroup = group.pairs.filter(
+          (pair) => !isMappingPairUnmapped(pair)
+        ).length;
+        const countLabel = mappedInGroup === group.pairs.length
+          ? `${group.pairs.length} `
+            + `${group.pairs.length === 1 ? "frame" : "frames"}`
+          : `${mappedInGroup} / ${group.pairs.length} mapped`;
         heading.append(
           mappingTableCell(
             group.targetPath,
             "path-span target-path mapping-group-path"
           ),
           sourceCell,
-          mappingTableCell(
-            `${group.pairs.length} `
-            + `${group.pairs.length === 1 ? "frame" : "frames"}`,
-            "mapping-group-count"
-          )
+          mappingTableCell(countLabel, "mapping-group-count")
         );
         elements.mappingFrameList.append(heading);
       }
@@ -2700,19 +2808,28 @@
     source,
     caption,
     className = "",
-    fit = "fill"
+    fit = "fill",
+    { unmapped = false } = {}
   ) {
     const figure = document.createElement("figure");
     figure.className = `mapping-preview-item ${className}`.trim();
+    figure.classList.toggle("is-unmapped", unmapped);
     const canvas = document.createElement("div");
     canvas.className = "mapping-preview-canvas";
     const surface = document.createElement("div");
     surface.className = "mapping-preview-surface";
-    const image = document.createElement("img");
-    image.src = source;
-    image.alt = caption;
-    image.dataset.fit = fit;
-    surface.append(image);
+    if (unmapped) {
+      const placeholder = document.createElement("div");
+      placeholder.className = "mapping-preview-unmapped";
+      placeholder.textContent = "未映射";
+      surface.append(placeholder);
+    } else {
+      const image = document.createElement("img");
+      image.src = source;
+      image.alt = caption;
+      image.dataset.fit = fit;
+      surface.append(image);
+    }
     canvas.append(surface);
     figure.append(canvas);
     const captionItem = document.createElement("div");
@@ -2809,7 +2926,7 @@
   ) {
     const leftImage = leftFigure.querySelector("img");
     const rightImage = rightFigure.querySelector("img");
-    if (!leftImage || !rightImage || !note || !dualSync) {
+    if (!leftImage || !note || !dualSync) {
       return;
     }
     const measureAvailable = () => {
@@ -2832,6 +2949,9 @@
       };
     };
     const resetRightImageRect = () => {
+      if (!rightImage) {
+        return;
+      }
       rightImage.style.left = "";
       rightImage.style.top = "";
       rightImage.style.right = "";
@@ -2873,14 +2993,14 @@
     const update = () => {
       const leftWidth = leftImage.naturalWidth;
       const leftHeight = leftImage.naturalHeight;
-      const rightWidth = rightImage.naturalWidth;
-      const rightHeight = rightImage.naturalHeight;
+      const rightWidth = rightImage?.naturalWidth || 0;
+      const rightHeight = rightImage?.naturalHeight || 0;
       if (!leftWidth || !leftHeight) {
         return;
       }
       setMappingPreviewResolution(leftFigure, leftWidth, leftHeight);
 
-      const overlay = cropOverlay
+      const overlay = cropOverlay && rightImage
         ? resolveMappingSourceOverlay(
           cropOverlay.pair,
           leftImage,
@@ -2889,10 +3009,12 @@
         )
         : null;
       const showCropWindow = Boolean(
-        cropOverlay && overlay?.showCropWindow && overlay.crop
+        cropOverlay && rightImage && overlay?.showCropWindow && overlay.crop
       );
-      rightImage.classList.toggle("is-flipped-x", Boolean(overlay?.flipX));
-      rightImage.dataset.fit = showCropWindow ? "fill" : sourceFit.mode;
+      if (rightImage) {
+        rightImage.classList.toggle("is-flipped-x", Boolean(overlay?.flipX));
+        rightImage.dataset.fit = showCropWindow ? "fill" : sourceFit.mode;
+      }
 
       if (rightWidth > 0 && rightHeight > 0) {
         setMappingPreviewResolution(rightFigure, rightWidth, rightHeight);
@@ -3077,7 +3199,11 @@
           appliedScaleY = uniform;
         }
       }
-      if (rightFigure.dataset.uniformScale) {
+      if (!rightImage) {
+        note.textContent = `Frame ${leftAspect.toFixed(2)}:1 | 未映射`;
+        note.title = note.textContent;
+        note.hidden = false;
+      } else if (rightFigure.dataset.uniformScale) {
         note.textContent =
           `Frame ${leftAspect.toFixed(2)}:1 | `
           + `${sourceFit.label} | Scale ${rightFigure.dataset.uniformScale}x`;
@@ -3121,15 +3247,18 @@
     state.mappingPreviewResizeObserver = new ResizeObserver(update);
     state.mappingPreviewResizeObserver.observe(viewport);
     mappingImageDimensions(leftImage).then(update);
-    mappingImageDimensions(rightImage).then(update);
+    if (rightImage) {
+      mappingImageDimensions(rightImage).then(update);
+    }
   }
 
   async function renderMappingPreview() {
     const renderToken = ++state.mappingPreviewRenderToken;
     const pair = selectedMappingPair();
+    const unmapped = isMappingPairUnmapped(pair);
     const left = pair ? mappingItem("left", pair.leftId) : null;
-    const right = pair ? mappingItem("right", pair.rightId) : null;
-    const hasCutout = Boolean(pair?.hasCutout);
+    const right = pair && !unmapped ? mappingItem("right", pair.rightId) : null;
+    const hasCutout = !unmapped && Boolean(pair?.hasCutout);
     if (state.mappingPreviewMode === "cutout" && !hasCutout) {
       state.mappingPreviewMode = "original";
     }
@@ -3138,7 +3267,7 @@
       button.classList.toggle("active", mode === state.mappingPreviewMode);
       button.disabled = mode === "cutout" && !hasCutout;
     }
-    if (!pair || !left || !right) {
+    if (!pair || !left || (!unmapped && !right)) {
       disconnectMappingPreviewObserver();
       state.mappingPreviewPairKey = "";
       state.mappingPreviewZoomManual = false;
@@ -3158,22 +3287,28 @@
 
     const previewMode = state.mappingPreviewMode;
     const leftLabel = `${left.name} ${mappingFrameLabel(left, pair.leftFrameIndex)}`;
-    const rightLabel = `${right.name} ${mappingFrameLabel(right, pair.rightFrameIndex)}`;
-    const rightDisplayLabel = previewMode === "cutout"
+    const rightLabel = unmapped
+      ? "未映射"
+      : `${right.name} ${mappingFrameLabel(right, pair.rightFrameIndex)}`;
+    const rightDisplayLabel = !unmapped && previewMode === "cutout"
       ? `${rightLabel} | cutout`
       : rightLabel;
-    const sourceFit = mappingPreviewFit(pair);
+    const sourceFit = unmapped
+      ? { mode: "fill", label: "未映射" }
+      : mappingPreviewFit(pair);
     const [leftSource, rightSource] = await Promise.all([
       cachedMappingPreviewImage(
         mappingPreviewUrl("original", left, pair.leftFrameIndex)
       ),
-      cachedMappingPreviewImage(
-        mappingPreviewUrl(
-          previewMode === "cutout" ? "cutout" : "original",
-          right,
-          pair.rightFrameIndex
-        )
-      ),
+      unmapped
+        ? Promise.resolve("")
+        : cachedMappingPreviewImage(
+          mappingPreviewUrl(
+            previewMode === "cutout" ? "cutout" : "original",
+            right,
+            pair.rightFrameIndex
+          )
+        ),
     ]);
     if (renderToken !== state.mappingPreviewRenderToken) {
       return;
@@ -3190,7 +3325,8 @@
       rightSource,
       rightDisplayLabel,
       "mapping-preview-high",
-      sourceFit.mode
+      sourceFit.mode,
+      { unmapped }
     );
     const cropWindow = document.createElement("div");
     cropWindow.className = "mapping-cover-crop-window";
@@ -3199,8 +3335,8 @@
     rightFigure
       .querySelector(".mapping-preview-surface")
       .append(cropWindow);
-    const needsAsyncAdventureFrame =
-      pair?.process?.algorithm === "special.adventure-frame"
+    const needsAsyncAdventureFrame = !unmapped
+      && pair?.process?.algorithm === "special.adventure-frame"
       && !mappingExplicitCrop(pair.process, true);
     rightFigure.classList.toggle("is-processing", needsAsyncAdventureFrame);
     const isSamePair = pair.key === state.mappingPreviewPairKey;
@@ -3293,30 +3429,35 @@
       rightFigure,
       sourceFit,
       isSamePair,
-      cropOverlay
+      unmapped ? null : cropOverlay
     );
-    void applyMappingProcessPreview(
-      pair,
-      leftFigure,
-      rightFigure,
-      renderToken,
-      cropOverlay
-    );
+    if (!unmapped) {
+      void applyMappingProcessPreview(
+        pair,
+        leftFigure,
+        rightFigure,
+        renderToken,
+        cropOverlay
+      );
+    }
     elements.mappingPreviewTitle.textContent =
       `${leftLabel} -> ${rightDisplayLabel}`;
-    elements.mappingPreviewDetail.textContent =
-      `${mappingModeLabel(pair)} | ${state.mappingData.mappingName || ""}`
-      + ` | mask revision ${state.mappingData.maskRevision || 0}`;
-    const process = pair.process && Object.keys(pair.process).length
-      ? Object.entries(pair.process)
-        .map(([key, value]) => (
-          `${key}=`
-          + (value && typeof value === "object"
-            ? JSON.stringify(value)
-            : value)
-        ))
-        .join(", ")
-      : "No fixed process override";
+    elements.mappingPreviewDetail.textContent = unmapped
+      ? `未映射 | ${state.mappingData.mappingName || ""}`
+      : `${mappingModeLabel(pair)} | ${state.mappingData.mappingName || ""}`
+        + ` | mask revision ${state.mappingData.maskRevision || 0}`;
+    const process = unmapped
+      ? "未映射"
+      : pair.process && Object.keys(pair.process).length
+        ? Object.entries(pair.process)
+          .map(([key, value]) => (
+            `${key}=`
+            + (value && typeof value === "object"
+              ? JSON.stringify(value)
+              : value)
+          ))
+          .join(", ")
+        : "No fixed process override";
     elements.mappingPreviewProcess.textContent = process;
   }
 
@@ -3355,9 +3496,7 @@
       state.mappingData = data;
       state.mappingLoadedName = name;
       state.mappingLoadRevision += 1;
-      const pairs = [...(data.pairs || [])].sort((left, right) => {
-        return Number(left.leftFrameIndex) - Number(right.leftFrameIndex);
-      });
+      const pairs = allMappingPairs();
       state.selectedPairKey = pairs.length ? mappingPairKey(pairs[0]) : "";
     } catch (error) {
       state.mappingData = null;

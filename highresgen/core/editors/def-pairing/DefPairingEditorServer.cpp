@@ -1108,14 +1108,20 @@ QVector<QPair<int, double>> rankedCandidates(
 		if(item < 0 || item >= scores.size())
 			return result;
 		for(int index = 0; index < scores[item].size(); ++index)
-			result.push_back({index, scores[item][index]});
+		{
+			if(scores[item][index] >= 0.0)
+				result.push_back({index, scores[item][index]});
+		}
 	}
 	else
 	{
 		if(scores.empty() || item < 0 || item >= scores.front().size())
 			return result;
 		for(int index = 0; index < scores.size(); ++index)
-			result.push_back({index, scores[index][item]});
+		{
+			if(scores[index][item] >= 0.0)
+				result.push_back({index, scores[index][item]});
+		}
 	}
 	std::sort(
 		result.begin(),
@@ -1939,12 +1945,20 @@ void DefPairingEditorServer::selectMapping(
 					targetPhysical,
 					targetEntry
 				);
-				addReference(
-					rightReferences,
-					loadedRightReferences,
-					sourcePhysical,
-					sourceEntry
-				);
+				if(
+					imageResourceBase(targetPhysical, targetEntry).compare(
+						imageResourceBase(sourcePhysical, sourceEntry),
+						Qt::CaseInsensitive
+					) != 0
+				)
+				{
+					addReference(
+						rightReferences,
+						loadedRightReferences,
+						sourcePhysical,
+						sourceEntry
+					);
+				}
 			}
 		}
 		const auto addAnimationReference = [
@@ -2024,6 +2038,17 @@ void DefPairingEditorServer::selectMapping(
 		};
 		for(const Pairing & pair : pairs)
 		{
+			if(
+				pair.leftId < 0
+				|| pair.leftId >= leftItems.size()
+				|| pair.rightId < 0
+				|| pair.rightId >= rightItems.size()
+				|| isSamePairingItem(
+					leftItems.at(pair.leftId),
+					rightItems.at(pair.rightId)
+				)
+			)
+				continue;
 			addCandidate(leftCandidates, pair.leftId, pair.rightId);
 			addCandidate(rightCandidates, pair.rightId, pair.leftId);
 		}
@@ -2363,6 +2388,11 @@ bool DefPairingEditorServer::beginScan(
 				for(int rightIndex = 0; rightIndex < result.rightItems.size(); ++rightIndex)
 				{
 					const PairingItem & rightItem = result.rightItems.at(rightIndex);
+					if(isSamePairingItem(leftItem, rightItem))
+					{
+						scores[leftIndex][rightIndex] = -1.0;
+						continue;
+					}
 					LoadedVisual rightVisual;
 					rightVisual.sourceSize = rightItem.sourceSize;
 					rightVisual.fingerprints = rightItem.fingerprints;
@@ -2389,6 +2419,8 @@ bool DefPairingEditorServer::beginScan(
 					result.leftItems.at(leftIndex);
 				const PairingItem & rightItem =
 					result.rightItems.at(rightIndex);
+				if(isSamePairingItem(leftItem, rightItem))
+					continue;
 				const int frameCount = std::min(
 					std::max(1, leftItem.sourceFrameCount),
 					std::max(1, rightItem.sourceFrameCount)
@@ -2512,6 +2544,8 @@ void DefPairingEditorServer::savePairs(
 			continue;
 		const PairingItem & leftItem = leftItems.at(left.value());
 		const PairingItem & rightItem = rightItems.at(right.value());
+		if(isSamePairingItem(leftItem, rightItem))
+			continue;
 		int leftFrame = object.value("leftFrameIndex").toInt(-1);
 		int rightFrame = object.value("rightFrameIndex").toInt(-1);
 		if(leftFrame < 0 && object.contains("leftGroup"))
@@ -3648,6 +3682,8 @@ void DefPairingEditorServer::addResources(
 			for(int rightId = 0; rightId < rightItems.size(); ++rightId)
 			{
 				const PairingItem & rightItem = rightItems.at(rightId);
+				if(isSamePairingItem(leftItem, rightItem))
+					continue;
 				LoadedVisual rightVisual;
 				rightVisual.sourceSize = rightItem.sourceSize;
 				rightVisual.fingerprints = rightItem.fingerprints;
@@ -3675,6 +3711,8 @@ void DefPairingEditorServer::addResources(
 			for(int leftId = 0; leftId < leftItems.size(); ++leftId)
 			{
 				const PairingItem & leftItem = leftItems.at(leftId);
+				if(isSamePairingItem(leftItem, rightItem))
+					continue;
 				LoadedVisual leftVisual;
 				leftVisual.sourceSize = leftItem.sourceSize;
 				leftVisual.fingerprints = leftItem.fingerprints;
@@ -4821,11 +4859,23 @@ QJsonObject DefPairingEditorServer::buildData() const
 		};
 	};
 
-	auto candidateArray = [](const QVector<QPair<int, double>> & candidates)
+	auto candidateArray = [](
+		const PairingItem & owner,
+		const QVector<PairingItem> & counterpartItems,
+		const QVector<QPair<int, double>> & candidates
+	)
 	{
 		QJsonArray array;
 		for(const auto & [id, score] : candidates)
+		{
+			if(
+				id < 0
+				|| id >= counterpartItems.size()
+				|| isSamePairingItem(owner, counterpartItems.at(id))
+			)
+				continue;
 			array.append(QJsonObject{{"id", id}, {"score", score}});
+		}
 		return array;
 	};
 
@@ -4833,7 +4883,11 @@ QJsonObject DefPairingEditorServer::buildData() const
 	for(int index = 0; index < leftItems.size(); ++index)
 	{
 		QJsonObject object = itemJson(leftItems.at(index));
-		object["candidates"] = candidateArray(leftCandidates.value(index));
+		object["candidates"] = candidateArray(
+			leftItems.at(index),
+			rightItems,
+			leftCandidates.value(index)
+		);
 		leftArray.append(object);
 	}
 
@@ -4841,7 +4895,11 @@ QJsonObject DefPairingEditorServer::buildData() const
 	for(int index = 0; index < rightItems.size(); ++index)
 	{
 		QJsonObject object = itemJson(rightItems.at(index));
-		object["candidates"] = candidateArray(rightCandidates.value(index));
+		object["candidates"] = candidateArray(
+			rightItems.at(index),
+			leftItems,
+			rightCandidates.value(index)
+		);
 		rightArray.append(object);
 	}
 
@@ -5059,6 +5117,8 @@ bool DefPairingEditorServer::applyMappingsDocument(const QJsonObject & object)
 		const auto right = findItem(rightItems, sourceEntry);
 		if(left == leftItems.end() || right == rightItems.end())
 			continue;
+		if(isSamePairingItem(*left, *right))
+			continue;
 		const int leftFrame = frameIndexForReference(
 			*left,
 			targetGroup,
@@ -5266,6 +5326,8 @@ bool DefPairingEditorServer::applyLegacyPairingsDocument(const QJsonObject & obj
 			continue;
 		const PairingItem & leftItem = leftItems.at(left.value());
 		const PairingItem & rightItem = rightItems.at(right.value());
+		if(isSamePairingItem(leftItem, rightItem))
+			continue;
 		QString cutoutMode = pairing.value("cutoutMode").toString("none");
 		if(cutoutMode != "auto" && cutoutMode != "manual")
 			cutoutMode = "none";
@@ -5439,6 +5501,10 @@ void DefPairingEditorServer::fillAnimationPairsAutomatically()
 			|| row >= pendingLeft.size()
 			|| column < 0
 			|| column >= pendingRight.size()
+			|| isSamePairingItem(
+				leftItems.at(pendingLeft.at(row)),
+				rightItems.at(pendingRight.at(column))
+			)
 		)
 			continue;
 		animationPairs.push_back({
@@ -5520,7 +5586,8 @@ void DefPairingEditorServer::fillUnpairedAutomatically()
 			for(const auto & [rightId, score] : leftCandidates.value(leftId))
 			{
 				if(
-					!rightItems.at(rightId).animation
+					!isSamePairingItem(leftItem, rightItems.at(rightId))
+					&& !rightItems.at(rightId).animation
 					&& leftFrame < rightItems.at(rightId).sourceFrameCount
 					&& !usedRight.contains(frameKey(
 						QStringLiteral("right"),
@@ -5540,7 +5607,7 @@ void DefPairingEditorServer::fillUnpairedAutomatically()
 			for(const auto & [rightId, score] : leftCandidates.value(leftId))
 			{
 				const PairingItem & rightItem = rightItems.at(rightId);
-				if(rightItem.animation)
+				if(rightItem.animation || isSamePairingItem(leftItem, rightItem))
 					continue;
 				for(int rightFrame = 0; rightFrame < rightItem.sourceFrameCount; ++rightFrame)
 				{
@@ -5563,7 +5630,7 @@ void DefPairingEditorServer::fillUnpairedAutomatically()
 			for(int rightId = 0; rightId < rightItems.size() && !paired; ++rightId)
 			{
 				const PairingItem & rightItem = rightItems.at(rightId);
-				if(rightItem.animation)
+				if(rightItem.animation || isSamePairingItem(leftItem, rightItem))
 					continue;
 				for(int rightFrame = 0; rightFrame < rightItem.sourceFrameCount; ++rightFrame)
 				{
@@ -5789,6 +5856,36 @@ DefPairingEditorServer::mutableItemForSide(const QString & side, int id)
 	if(id < 0 || id >= items.size())
 		return nullptr;
 	return &items[id];
+}
+
+bool DefPairingEditorServer::isSamePairingItem(
+	const PairingItem & left,
+	const PairingItem & right
+)
+{
+	if(
+		!left.sourcePath.isEmpty()
+		&& !left.sourceEntry.isEmpty()
+		&& !right.sourcePath.isEmpty()
+		&& !right.sourceEntry.isEmpty()
+	)
+	{
+		return imageResourceBase(left.sourcePath, left.sourceEntry).compare(
+			imageResourceBase(right.sourcePath, right.sourceEntry),
+			Qt::CaseInsensitive
+		) == 0;
+	}
+	if(left.resource && right.resource)
+		return *left.resource == *right.resource;
+	if(!left.localPath.isEmpty() && !right.localPath.isEmpty())
+	{
+		return QDir::cleanPath(left.localPath).compare(
+			QDir::cleanPath(right.localPath),
+			Qt::CaseInsensitive
+		) == 0;
+	}
+	return !left.fileName.isEmpty()
+		&& left.fileName.compare(right.fileName, Qt::CaseInsensitive) == 0;
 }
 
 int DefPairingEditorServer::frameIndexForReference(

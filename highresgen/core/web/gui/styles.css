@@ -805,6 +805,15 @@ input:focus-visible,
   background: var(--primary-soft);
 }
 
+.mapping-frame-row.unmapped {
+  color: var(--text-muted);
+}
+
+.mapping-table-cell.mapping-unmapped-cell {
+  justify-content: center;
+  color: var(--text-faint);
+}
+
 .mapping-table-cell {
   min-width: 0;
   display: flex;
@@ -1101,6 +1110,19 @@ input:focus-visible,
 
 .mapping-comparison.side-by-side .mapping-preview-surface img[data-fit="width-fit"].is-flipped-x {
   transform: translateY(-50%) scaleX(-1);
+}
+
+.mapping-comparison.side-by-side .mapping-preview-unmapped {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  color: var(--text-faint);
+  font-size: 12px;
+  text-align: center;
+  user-select: none;
 }
 
 .mapping-comparison-divider {
