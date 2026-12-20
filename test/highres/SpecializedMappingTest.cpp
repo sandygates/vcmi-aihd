@@ -564,6 +564,79 @@ TEST(SpecializedMappingTest, UnSpecialtyComposesUpscalesAndScalesToTargetCanvas)
 	EXPECT_EQ(output44.height, 176u);
 }
 
+TEST(SpecializedMappingTest, UnSpecialtySupportsExplicitCropAndFlipX)
+{
+	HighResMvp::DecodedImage foreground = solidImage(100, 100, {0, 0, 0, 0});
+	const auto fillRect = [&](
+		uint32_t x,
+		uint32_t y,
+		uint32_t width,
+		uint32_t height,
+		std::array<unsigned char, 4> color
+	)
+	{
+		for(uint32_t py = y; py < y + height; ++py)
+		{
+			for(uint32_t px = x; px < x + width; ++px)
+			{
+				const size_t offset =
+					(static_cast<size_t>(py) * foreground.width + px) * 4;
+				std::copy(
+					color.begin(),
+					color.end(),
+					foreground.pixels.begin() + offset
+				);
+			}
+		}
+	};
+	// Green marker outside crop; red on left half and yellow on right half inside [20, 60) x [20, 60).
+	fillRect(0, 20, 10, 40, {30, 220, 30, 255});
+	fillRect(20, 20, 20, 40, {220, 30, 30, 255});
+	fillRect(40, 20, 20, 40, {220, 220, 30, 255});
+
+	HighResMvp::ManifestMapping mapping;
+	mapping.processing.algorithm = "special.un-specialty";
+	mapping.target.canvas = HighResMvp::ManifestCanvas{32, 32, 0, 0};
+	const std::string cropMeta =
+		R"({"flipX":true,"crop":{"x":20,"y":20,"width":40,"height":40}})";
+	mapping.metadataJson = cropMeta;
+
+	HighResMvp::DecodedImage output;
+	std::string error;
+	EXPECT_TRUE(HighResMvp::processSpecializedMapping(
+		mapping,
+		{
+			{"background", solidImage(58, 64, {20, 40, 180, 255}), {}},
+			{"foreground", std::move(foreground), {}},
+		},
+		HighResMvp::SpecializedMappingContext{
+			2,
+			cropMeta,
+			replicateX4,
+			{},
+		},
+		output,
+		error
+	)) << error;
+	ASSERT_EQ(output.width, 64u);
+	ASSERT_EQ(output.height, 64u);
+
+	const auto pixel = [&output](uint32_t x, uint32_t y)
+	{
+		return output.pixels.data()
+			+ static_cast<size_t>(y) * output.width * 4 + x * 4;
+	};
+	// After flipX, yellow (originally right) is on the left, red (originally left) is on the right.
+	const uint8_t * leftSample = pixel(16, 32);
+	const uint8_t * rightSample = pixel(48, 32);
+	EXPECT_GT(leftSample[0], 180);
+	EXPECT_GT(leftSample[1], 180);
+	EXPECT_LT(leftSample[2], 80);
+	EXPECT_GT(rightSample[0], 180);
+	EXPECT_LT(rightSample[1], 80);
+	EXPECT_LT(rightSample[2], 80);
+}
+
 TEST(SpecializedMappingTest, RejectsNonX4UpscalerOutput)
 {
 	HighResMvp::ManifestMapping mapping;

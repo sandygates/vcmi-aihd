@@ -1496,10 +1496,91 @@ bool processUnSpecialty(
 		requireLayer(layers, "background");
 	const HighResMvp::MappingLayer & foreground =
 		requireLayer(layers, "foreground");
-	const QImage composed = HighResUnSpecialtyComposer::compose(
-		toQImage(background.image),
-		toQImage(foreground.image)
-	);
+
+	QJsonObject data = metadata(context.metadataJson);
+	if(data.isEmpty())
+		data = metadata(mapping.metadataJson);
+	const bool flipX = data.value(QStringLiteral("flipX")).toBool(false);
+
+	QImage composed;
+	const QJsonValue cropValue = data.value(QStringLiteral("crop"));
+	const auto isInteger = [](const QJsonValue & field)
+	{
+		return field.isDouble()
+			&& field.toDouble() == static_cast<double>(field.toInt());
+	};
+	if(cropValue.isObject())
+	{
+		const QJsonObject cropObject = cropValue.toObject();
+		const QJsonValue xValue = cropObject.value(QStringLiteral("x"));
+		const QJsonValue yValue = cropObject.value(QStringLiteral("y"));
+		const QJsonValue widthValue = cropObject.value(QStringLiteral("width"));
+		const QJsonValue heightValue = cropObject.value(QStringLiteral("height"));
+		if(isInteger(xValue)
+			&& isInteger(yValue)
+			&& isInteger(widthValue)
+			&& isInteger(heightValue)
+			&& widthValue.toInt() > 0
+			&& heightValue.toInt() > 0)
+		{
+			const QImage backgroundRgba =
+				toQImage(background.image).convertToFormat(QImage::Format_RGBA8888);
+			const QImage foregroundRgba =
+				toQImage(foreground.image).convertToFormat(QImage::Format_RGBA8888);
+			if(!backgroundRgba.isNull() && !foregroundRgba.isNull())
+			{
+				const int side = std::min(backgroundRgba.width(), backgroundRgba.height());
+				composed = backgroundRgba.copy(
+					(backgroundRgba.width() - side) / 2,
+					(backgroundRgba.height() - side) / 2,
+					side,
+					side
+				);
+				const int cropX = xValue.toInt();
+				const int cropY = yValue.toInt();
+				const int cropW = widthValue.toInt();
+				const int cropH = heightValue.toInt();
+				QImage cropped(cropW, cropH, QImage::Format_RGBA8888);
+				cropped.fill(Qt::transparent);
+				const QRect clipped =
+					QRect(cropX, cropY, cropW, cropH).intersected(foregroundRgba.rect());
+				if(!clipped.isEmpty())
+				{
+					QPainter cropPainter(&cropped);
+					cropPainter.drawImage(
+						clipped.topLeft() - QPoint(cropX, cropY),
+						foregroundRgba.copy(clipped)
+					);
+				}
+				if(flipX)
+					cropped = cropped.mirrored(true, false);
+				const QImage scaled = cropped.scaled(
+					composed.size(),
+					Qt::KeepAspectRatio,
+					Qt::SmoothTransformation
+				);
+				QPainter painter(&composed);
+				painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+				painter.drawImage(
+					QPoint(
+						(composed.width() - scaled.width()) / 2,
+						(composed.height() - scaled.height()) / 2
+					),
+					scaled
+				);
+			}
+		}
+	}
+	if(composed.isNull())
+	{
+		QImage foregroundImage = toQImage(foreground.image);
+		if(flipX)
+			foregroundImage = foregroundImage.mirrored(true, false);
+		composed = HighResUnSpecialtyComposer::compose(
+			toQImage(background.image),
+			foregroundImage
+		);
+	}
 	if(composed.isNull())
 	{
 		error = "Could not compose the specialty icon.";
