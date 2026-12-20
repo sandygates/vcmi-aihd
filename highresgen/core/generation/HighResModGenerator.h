@@ -148,12 +148,29 @@ public:
 		std::map<size_t, std::vector<QImage>> & frames,
 		ResourceInfo & info
 	);
+	struct GeneratedFrameLookup
+	{
+		bool found = false;
+		int scale = 0;
+		std::vector<int> availableScales;
+		QString filePath;
+		qint64 updatedAtMs = 0;
+	};
+
 	static GeneratedResourceInfo generatedResourceInfo(
 		const ResourcePath & resource,
 		EAlgorithm algorithm,
 		const std::vector<int> & scales,
 		bool ignoreGenerationVersion = false,
 		const QString & outputModPath = {}
+	);
+	static GeneratedFrameLookup findGeneratedResourceFrame(
+		const QString & outputModPath,
+		const QString & entryName,
+		int group,
+		int frame,
+		int preferredScale = 0,
+		bool extractFile = true
 	);
 	static bool isResourceGenerated(
 		const ResourcePath & resource,

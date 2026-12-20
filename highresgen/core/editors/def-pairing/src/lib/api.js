@@ -109,6 +109,38 @@ export function cutoutEdgeUrl(item, frameIndex) {
   return imageUrl(item, frameIndex, { variant: "edge" });
 }
 
+export function hdImageUrl(item, frameIndex, parameters = {}) {
+  return imageUrl(item, frameIndex, {
+    variant: "hd",
+    ...parameters,
+  });
+}
+
+export async function fetchHdInfo(item, frameIndex) {
+  const url = imageUrl(item, frameIndex, { variant: "hd-info" });
+  if (!url) {
+    return { available: false, scale: 0, scales: [], updatedAt: 0 };
+  }
+  try {
+    const response = await fetch(url);
+    if (!response.ok) {
+      return { available: false, scale: 0, scales: [], updatedAt: 0 };
+    }
+    const payload = await response.json().catch(() => null);
+    if (!payload || payload.ok === false || !payload.available) {
+      return { available: false, scale: 0, scales: [], updatedAt: 0 };
+    }
+    return {
+      available: true,
+      scale: Number(payload.scale || 0),
+      scales: Array.isArray(payload.scales) ? payload.scales : [],
+      updatedAt: Number(payload.updatedAt || 0),
+    };
+  } catch {
+    return { available: false, scale: 0, scales: [], updatedAt: 0 };
+  }
+}
+
 export function frameReference(item, frameIndex) {
   const reference = item?.frames?.[frameIndex];
   return {

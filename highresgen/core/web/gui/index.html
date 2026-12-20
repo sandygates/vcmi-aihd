@@ -305,6 +305,11 @@
         <div class="panel-heading mapping-preview-heading">
           <strong>Preview</strong>
           <div class="mapping-preview-actions">
+            <div id="mapping-preview-hd-modes" class="segmented mapping-preview-hd-modes" role="group" aria-label="Target HD display mode" hidden>
+              <button class="segment" data-mapping-hd-mode="original" type="button" title="仅显示 Target 原图">原图</button>
+              <button class="segment active" data-mapping-hd-mode="split" type="button" title="Target 原图与高清图卷帘对比">卷帘</button>
+              <button class="segment" data-mapping-hd-mode="hd" type="button" title="仅显示 Target 最终高清图">高清</button>
+            </div>
             <div class="mapping-preview-source-mode">
               <span>Source image:</span>
               <div id="mapping-preview-modes" class="segmented" role="group" aria-label="Source image processing">

@@ -1189,6 +1189,68 @@ input:focus-visible,
   display: none;
 }
 
+.mapping-preview-hd-modes[hidden] {
+  display: none;
+}
+
+.mapping-comparison.side-by-side .mapping-preview-surface img.mapping-preview-hd-image {
+  z-index: 1;
+  image-rendering: auto;
+}
+
+.mapping-target-split-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 16px;
+  margin-left: -8px;
+  z-index: 6;
+  cursor: ew-resize;
+  touch-action: none;
+  pointer-events: auto;
+  background: transparent;
+}
+
+.mapping-target-split-divider::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 0 0 1px rgba(15, 23, 34, 0.65);
+}
+
+.mapping-target-split-divider::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 8px;
+  height: 24px;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  background: var(--primary);
+  border: 1.5px solid #fff;
+  box-shadow: 0 1px 4px rgba(15, 23, 34, 0.45);
+}
+
+.mapping-target-split-divider:hover::before,
+.mapping-target-split-divider:focus-visible::before,
+.mapping-target-split-divider.dragging::before {
+  width: 3px;
+}
+
+.mapping-target-split-divider:hover::after,
+.mapping-target-split-divider:focus-visible::after,
+.mapping-target-split-divider.dragging::after {
+  width: 10px;
+  height: 28px;
+}
+
 .mapping-preview-item {
   min-width: 0;
   min-height: 240px;

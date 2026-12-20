@@ -47,6 +47,8 @@ struct GeneratedArchiveIndex
 QMutex generatedArchiveCacheMutex;
 std::map<QString, std::shared_ptr<const GeneratedArchiveIndex>> generatedArchiveCache;
 std::map<QString, qint64> generatedArchiveLastCheckedAt;
+std::map<QString, QStringList> generatedLooseContentDirCache;
+std::map<QString, qint64> generatedLooseContentDirLastCheckedAt;
 
 void invalidateGeneratedArchiveIndex(const QDir & modRoot)
 {
@@ -59,6 +61,8 @@ void invalidateGeneratedArchiveIndex(const QDir & modRoot)
 	generatedArchiveLastCheckedAt.erase(key);
 	generatedArchiveCache.erase(packageKey);
 	generatedArchiveLastCheckedAt.erase(packageKey);
+	generatedLooseContentDirCache.erase(key);
+	generatedLooseContentDirLastCheckedAt.erase(key);
 }
 QString archiveResourceKey(const ResourcePath & resource)
 {
@@ -1092,6 +1096,35 @@ QStringList extractedAnimationPreviewPaths(
 	std::sort(paths.begin(), paths.end());
 	return paths;
 }
+
+QStringList cachedLooseContentDirectories(const QDir & modRoot)
+{
+	const QString key = modRoot.absolutePath();
+	const qint64 now = QDateTime::currentMSecsSinceEpoch();
+	{
+		QMutexLocker locker(&generatedArchiveCacheMutex);
+		const auto existing = generatedLooseContentDirCache.find(key);
+		const auto lastChecked = generatedLooseContentDirLastCheckedAt.find(key);
+		if(existing != generatedLooseContentDirCache.end()
+			&& lastChecked != generatedLooseContentDirLastCheckedAt.end()
+			&& now - lastChecked->second < 1000)
+		{
+			return existing->second;
+		}
+	}
+
+	QStringList result;
+	for(const GeneratedLooseContentDirectory & loose :
+		generatedLooseContentDirectories(modRoot))
+	{
+		result.push_back(loose.contentDirectory.absolutePath());
+	}
+
+	QMutexLocker locker(&generatedArchiveCacheMutex);
+	generatedLooseContentDirCache[key] = result;
+	generatedLooseContentDirLastCheckedAt[key] = now;
+	return result;
+}
 }
 
 QString HighResModGenerator::modId(EAlgorithm algorithm)
@@ -1312,6 +1345,187 @@ HighResModGenerator::generatedResourceInfo(
 		QImageReader reader(result.previewPath);
 		reader.setDecideFormatFromContent(true);
 		result.resolution = reader.size();
+	}
+	return result;
+}
+
+HighResModGenerator::GeneratedFrameLookup
+HighResModGenerator::findGeneratedResourceFrame(
+	const QString & outputModPath,
+	const QString & entryName,
+	int group,
+	int frame,
+	int preferredScale,
+	bool extractFile
+)
+{
+	GeneratedFrameLookup result;
+	if(outputModPath.isEmpty() || entryName.trimmed().isEmpty())
+		return result;
+
+	const QDir modRoot(outputModPath);
+	if(!modRoot.exists())
+		return result;
+
+	const ResourcePath resource(entryName.trimmed().toStdString());
+	const QDir contentRoot(modRoot.filePath(QStringLiteral("content")));
+	const auto archiveIndex = generatedArchiveIndex(modRoot);
+	const QStringList looseContentDirs = cachedLooseContentDirectories(modRoot);
+
+	struct ScaleCandidate
+	{
+		bool found = false;
+		int scale = 0;
+		qint64 updatedAtMs = 0;
+		QString directPath;
+		const ArchiveResource * archived = nullptr;
+	};
+
+	auto candidatePathsForScale = [&](int scale)
+	{
+		QStringList paths;
+		if(resource.getType() == EResType::ANIMATION)
+		{
+			if(group >= 0 && frame >= 0)
+			{
+				const QString frameFile = animationFrameFileName(
+					static_cast<size_t>(group),
+					static_cast<size_t>(frame)
+				);
+				for(const QString & baseName : generatedAnimationBases(resource))
+				{
+					paths.push_back(
+						QStringLiteral("SPRITES%1X/%2/%3")
+							.arg(scale)
+							.arg(baseName, frameFile)
+					);
+				}
+			}
+		}
+		else if(resource.getType() == EResType::IMAGE)
+		{
+			const QString scaled = scaledResourcePath(resource, scale);
+			if(!scaled.isEmpty())
+			{
+				paths.push_back(scaled + QStringLiteral(".PNG"));
+			}
+			else
+			{
+				const QString name = QString::fromStdString(resource.getName());
+				if(!name.isEmpty())
+				{
+					paths.push_back(
+						QStringLiteral("DATA%1X/%2.PNG").arg(scale).arg(name)
+					);
+					paths.push_back(
+						QStringLiteral("SPRITES%1X/%2.PNG").arg(scale).arg(name)
+					);
+				}
+			}
+		}
+		paths.removeDuplicates();
+		return paths;
+	};
+
+	std::map<int, ScaleCandidate> byScale;
+	for(const int scale : supportedScales)
+	{
+		ScaleCandidate best;
+		best.scale = scale;
+		const QStringList relativePaths = candidatePathsForScale(scale);
+		for(const QString & relativePath : relativePaths)
+		{
+			const QString directCandidate = contentRoot.filePath(relativePath);
+			const QFileInfo directInfo(directCandidate);
+			if(directInfo.isFile() && directInfo.size() > 0)
+			{
+				const qint64 modified = directInfo.lastModified().toMSecsSinceEpoch();
+				if(!best.found || modified >= best.updatedAtMs)
+				{
+					best.found = true;
+					best.updatedAtMs = modified;
+					best.directPath = directInfo.absoluteFilePath();
+					best.archived = nullptr;
+				}
+			}
+
+			if(archiveIndex)
+			{
+				const auto entries = archiveIndex->resources.constFind(
+					archiveResourceKey(resourcePathFromQString(relativePath))
+				);
+				if(entries != archiveIndex->resources.constEnd())
+				{
+					for(const ArchiveResource & candidate : entries.value())
+					{
+						const qint64 modified = QFileInfo(candidate.archivePath)
+							.lastModified()
+							.toMSecsSinceEpoch();
+						if(!best.found || modified >= best.updatedAtMs)
+						{
+							best.found = true;
+							best.updatedAtMs = modified;
+							best.directPath.clear();
+							best.archived = &candidate;
+						}
+					}
+				}
+			}
+
+			for(const QString & looseDir : looseContentDirs)
+			{
+				const QFileInfo looseInfo(QDir(looseDir).filePath(relativePath));
+				if(looseInfo.isFile() && looseInfo.size() > 0)
+				{
+					const qint64 modified = looseInfo.lastModified().toMSecsSinceEpoch();
+					if(!best.found || modified >= best.updatedAtMs)
+					{
+						best.found = true;
+						best.updatedAtMs = modified;
+						best.directPath = looseInfo.absoluteFilePath();
+						best.archived = nullptr;
+					}
+				}
+			}
+		}
+		if(best.found)
+		{
+			result.availableScales.push_back(scale);
+			byScale.emplace(scale, std::move(best));
+		}
+	}
+
+	if(byScale.empty())
+		return result;
+
+	int selectedScale = result.availableScales.back();
+	if(preferredScale > 0 && byScale.contains(preferredScale))
+		selectedScale = preferredScale;
+
+	const ScaleCandidate & chosen = byScale.at(selectedScale);
+	result.scale = chosen.scale;
+	result.updatedAtMs = chosen.updatedAtMs;
+	if(!extractFile)
+	{
+		result.found = true;
+		return result;
+	}
+
+	if(!chosen.directPath.isEmpty())
+	{
+		result.filePath = chosen.directPath;
+		result.found = true;
+		return result;
+	}
+
+	if(chosen.archived != nullptr && archiveIndex)
+	{
+		result.filePath = extractedArchiveResourcePath(
+			modRoot,
+			*archiveIndex,
+			*chosen.archived
+		);
+		result.found = !result.filePath.isEmpty();
 	}
 	return result;
 }

@@ -111,6 +111,117 @@ QString safeConfigDirectoryName(const QString & value)
 	return normalized;
 }
 
+QStringList generatedModPathsForRequest(
+	const QString & modId,
+	const QString & rawConfigName
+)
+{
+	QString config = rawConfigName.trimmed().isEmpty()
+		? QStringLiteral("Real-ESRGAN")
+		: safeConfigDirectoryName(rawConfigName);
+	if(config.isEmpty())
+		config = QStringLiteral("Real-ESRGAN");
+
+	const QDir modsRoot(pathToQString(VCMIDirs::get().userDataPath() / "Mods"));
+	QStringList paths;
+	if(modId.compare(QStringLiteral("data"), Qt::CaseInsensitive) == 0)
+	{
+		const QString overridePath =
+			qEnvironmentVariable("VCMI_HD_MOD_OUTPUT_DIR").trimmed();
+		if(!overridePath.isEmpty())
+		{
+			const QString cleaned =
+				QDir::cleanPath(QDir(overridePath).absolutePath());
+			if(QDir(cleaned).exists())
+				paths.push_back(cleaned);
+			return paths;
+		}
+		const QString expected = QStringLiteral("AIHD-") + config;
+		const QString direct = modsRoot.filePath(expected);
+		if(QDir(direct).exists())
+		{
+			paths.push_back(QDir::cleanPath(QDir(direct).absolutePath()));
+		}
+		else if(modsRoot.exists())
+		{
+			for(const QFileInfo & entry :
+				modsRoot.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
+			{
+				if(entry.fileName().compare(expected, Qt::CaseInsensitive) == 0)
+				{
+					paths.push_back(QDir::cleanPath(entry.absoluteFilePath()));
+					break;
+				}
+			}
+		}
+		return paths;
+	}
+
+	if(!modsRoot.exists())
+		return paths;
+	const QString exact = modId + QStringLiteral("-AIHD-") + config;
+	const QString prefix = exact + QLatin1Char('-');
+	const QString legacy = modId + QStringLiteral("-aihd");
+	for(const QFileInfo & entry :
+		modsRoot.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
+	{
+		const QString name = entry.fileName();
+		if(
+			name.compare(exact, Qt::CaseInsensitive) == 0
+			|| name.startsWith(prefix, Qt::CaseInsensitive)
+			|| (config.compare(QStringLiteral("Real-ESRGAN"), Qt::CaseInsensitive) == 0
+				&& name.compare(legacy, Qt::CaseInsensitive) == 0)
+		)
+		{
+			paths.push_back(QDir::cleanPath(entry.absoluteFilePath()));
+		}
+	}
+	return paths;
+}
+
+HighResModGenerator::GeneratedFrameLookup lookupGeneratedImageFrame(
+	const QString & modId,
+	const QString & rawConfigName,
+	const QString & entry,
+	int group,
+	int frame,
+	int preferredScale,
+	bool extractFile
+)
+{
+	HighResModGenerator::GeneratedFrameLookup best;
+	std::set<int> mergedScales;
+	for(const QString & outputModPath :
+		generatedModPathsForRequest(modId, rawConfigName))
+	{
+		const auto candidate = HighResModGenerator::findGeneratedResourceFrame(
+			outputModPath,
+			entry,
+			group,
+			frame,
+			preferredScale,
+			extractFile
+		);
+		for(const int scale : candidate.availableScales)
+			mergedScales.insert(scale);
+		if(!candidate.found)
+			continue;
+		const bool betterScale =
+			!best.found
+			|| (preferredScale > 0
+				&& candidate.scale == preferredScale
+				&& best.scale != preferredScale)
+			|| (candidate.scale > best.scale
+				&& (preferredScale <= 0 || best.scale != preferredScale))
+			|| (candidate.scale == best.scale
+				&& candidate.updatedAtMs >= best.updatedAtMs);
+		if(betterScale)
+			best = candidate;
+	}
+	best.availableScales.assign(mergedScales.begin(), mergedScales.end());
+	return best;
+}
+
 void copyMissingDirectoryContents(
 	const QString & sourcePath,
 	const QString & targetPath
@@ -4235,6 +4346,68 @@ void DefPairingEditorServer::handleImageRequest(
 		.queryItemValue(QStringLiteral("variant"))
 		.trimmed()
 		.toLower();
+
+	if(
+		variant == QStringLiteral("hd-info")
+		|| variant == QStringLiteral("hd")
+		|| variant == QStringLiteral("generated")
+	)
+	{
+		bool scaleOk = false;
+		const int requestedScale = parameters
+			.queryItemValue(QStringLiteral("scale"))
+			.toInt(&scaleOk);
+		const int preferredScale = scaleOk && requestedScale > 0 ? requestedScale : 0;
+		const bool extractFile = variant != QStringLiteral("hd-info");
+		const auto lookup = lookupGeneratedImageFrame(
+			modId,
+			parameters.queryItemValue(QStringLiteral("config")),
+			imageResource.entry,
+			imageResource.group,
+			imageResource.frame,
+			preferredScale,
+			extractFile
+		);
+		if(variant == QStringLiteral("hd-info"))
+		{
+			QJsonArray scales;
+			for(const int scale : lookup.availableScales)
+				scales.append(scale);
+			sendJson(
+				response,
+				200,
+				{
+					{"ok", true},
+					{"available", lookup.found},
+					{"scale", lookup.found ? lookup.scale : 0},
+					{"scales", scales},
+					{"updatedAt", lookup.found ? static_cast<double>(lookup.updatedAtMs) : 0.0},
+				}
+			);
+			return;
+		}
+		if(!lookup.found || lookup.filePath.isEmpty())
+		{
+			sendNotFound(response);
+			return;
+		}
+		QFile hdFile(lookup.filePath);
+		if(!hdFile.open(QIODevice::ReadOnly))
+		{
+			sendNotFound(response);
+			return;
+		}
+		const QByteArray bytes = hdFile.readAll();
+		if(bytes.isEmpty())
+		{
+			sendNotFound(response);
+			return;
+		}
+		if(lookup.scale > 0)
+			response.set_header("X-VCMI-HD-Scale", std::to_string(lookup.scale));
+		sendBytes(response, 200, bytes, "image/png");
+		return;
+	}
 
 	std::map<size_t, std::vector<QImage>> groups;
 	HighResModGenerator::ResourceInfo info;

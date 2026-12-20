@@ -257,6 +257,10 @@
     mappingPreviewModeButtons: [
       ...document.querySelectorAll("[data-mapping-preview-mode]"),
     ],
+    mappingPreviewHdModes: document.querySelector("#mapping-preview-hd-modes"),
+    mappingPreviewHdButtons: [
+      ...document.querySelectorAll("[data-mapping-hd-mode]"),
+    ],
     mappingPreviewStage: document.querySelector("#mapping-preview-stage"),
     mappingPreviewZoom: document.querySelector("#mapping-preview-zoom"),
     mappingPreviewZoomValue: document.querySelector(
@@ -351,6 +355,8 @@
     mappingDataHydrated: false,
     preferredPreviewMode: "original",
     preferredMappingPreviewMode: "original",
+    preferredMappingPreviewHdMode: "split",
+    mappingPreviewSplitPercent: 50,
     selectedPairByMapping: {},
     scroll: {
       tree: 0,
@@ -441,6 +447,8 @@
         ? Math.min(2000, Math.max(20, Math.round(interval)))
         : 120,
       mappingPreviewMode: persisted.preferredMappingPreviewMode,
+      mappingPreviewHdMode: persisted.preferredMappingPreviewHdMode,
+      mappingPreviewSplitPercent: persisted.mappingPreviewSplitPercent,
     });
   }
 
@@ -486,6 +494,20 @@
     if (VALID_MAPPING_PREVIEW_MODES.has(saved.mappingPreviewMode)) {
       persisted.preferredMappingPreviewMode = saved.mappingPreviewMode;
       state.mappingPreviewMode = saved.mappingPreviewMode;
+    }
+    if (
+      saved.mappingPreviewHdMode === "original"
+      || saved.mappingPreviewHdMode === "split"
+      || saved.mappingPreviewHdMode === "hd"
+    ) {
+      persisted.preferredMappingPreviewHdMode = saved.mappingPreviewHdMode;
+    }
+    const savedMappingSplit = Number(saved.mappingPreviewSplitPercent);
+    if (Number.isFinite(savedMappingSplit)) {
+      persisted.mappingPreviewSplitPercent = Math.min(
+        100,
+        Math.max(0, Math.round(savedMappingSplit))
+      );
     }
   }
 
@@ -1924,6 +1946,205 @@
 
   function mappingPreviewUrl(variant, item, frameIndex) {
     return imageApiUrl(item, frameIndex, { variant });
+  }
+
+  async function fetchMappingHdInfo(item, frameIndex) {
+    const url = imageApiUrl(item, frameIndex, { variant: "hd-info" });
+    if (!url) {
+      return { available: false, scale: 0, scales: [], updatedAt: 0 };
+    }
+    try {
+      const response = await fetch(url);
+      if (!response.ok) {
+        return { available: false, scale: 0, scales: [], updatedAt: 0 };
+      }
+      const payload = await response.json().catch(() => null);
+      if (!payload || payload.ok === false || !payload.available) {
+        return { available: false, scale: 0, scales: [], updatedAt: 0 };
+      }
+      return {
+        available: true,
+        scale: Number(payload.scale || 0),
+        scales: Array.isArray(payload.scales) ? payload.scales : [],
+        updatedAt: Number(payload.updatedAt || 0),
+      };
+    } catch {
+      return { available: false, scale: 0, scales: [], updatedAt: 0 };
+    }
+  }
+
+  function openStandaloneImagePopup(src, title) {
+    if (!src) {
+      return;
+    }
+    const previewWindow = window.open("", "_blank");
+    if (!previewWindow) {
+      return;
+    }
+    previewWindow.document.title = title || "HD Preview";
+    const style = previewWindow.document.createElement("style");
+    style.textContent =
+      "html,body{margin:0;height:100%;background:#20262d}body{display:flex;overflow:auto}img{display:block;flex:none;margin:auto;max-width:none;image-rendering:auto;outline:1px solid rgba(255,255,255,0.35)}";
+    previewWindow.document.head.append(style);
+    const popupImage = previewWindow.document.createElement("img");
+    popupImage.src = src;
+    popupImage.alt = title || "HD Preview";
+    previewWindow.document.body.append(popupImage);
+  }
+
+  function attachMappingTargetHdOverlay({
+    leftFigure,
+    leftLabel,
+    targetHdInfo,
+    targetHdSource,
+    hdMode,
+  }) {
+    if (!targetHdInfo.available || !targetHdSource || hdMode === "original") {
+      return;
+    }
+    const surface = leftFigure.querySelector(".mapping-preview-surface");
+    const baseImage = surface?.querySelector("img");
+    if (!surface || !baseImage) {
+      return;
+    }
+
+    const hdImage = document.createElement("img");
+    hdImage.className = "mapping-preview-hd-image";
+    hdImage.src = targetHdSource;
+    hdImage.alt = `${leftLabel} HD`;
+    hdImage.draggable = false;
+    surface.append(hdImage);
+
+    const updateCaptionWithHd = () => {
+      if (!hdImage.naturalWidth || !hdImage.naturalHeight) {
+        return;
+      }
+      leftFigure.dataset.hdResolutionLabel =
+        `HD ${hdImage.naturalWidth} × ${hdImage.naturalHeight}`;
+      const resEl = leftFigure._resolutionElement;
+      if (resEl) {
+        const w = Number(leftFigure.dataset.resolutionWidth || 0);
+        const h = Number(leftFigure.dataset.resolutionHeight || 0);
+        if (w && h) {
+          setMappingPreviewResolution(leftFigure, w, h);
+        } else {
+          resEl.textContent = leftFigure.dataset.hdResolutionLabel;
+        }
+      }
+    };
+    if (hdImage.complete) {
+      updateCaptionWithHd();
+    } else {
+      hdImage.addEventListener("load", updateCaptionWithHd, { once: true });
+    }
+
+    const canvas = leftFigure.querySelector(".mapping-preview-canvas");
+    if (canvas) {
+      canvas.addEventListener("dblclick", (event) => {
+        if (event.target.closest(".mapping-target-split-divider")) {
+          return;
+        }
+        openStandaloneImagePopup(targetHdSource, `${leftLabel} HD`);
+      });
+    }
+
+    if (hdMode === "hd") {
+      baseImage.style.opacity = "0";
+      hdImage.style.clipPath = "none";
+      return;
+    }
+
+    const divider = document.createElement("div");
+    divider.className = "mapping-target-split-divider";
+    divider.setAttribute("role", "slider");
+    divider.setAttribute("aria-label", "Target 原图与高清图卷帘分割位置");
+    divider.setAttribute("aria-valuemin", "0");
+    divider.setAttribute("aria-valuemax", "100");
+    divider.tabIndex = 0;
+    divider.title = "左右拖动对比原图(左)与高清图(右)，双击重置到 50%";
+
+    const applyPercent = (rawPercent) => {
+      const percent = Math.min(100, Math.max(0, Number(rawPercent)));
+      persisted.mappingPreviewSplitPercent = percent;
+      baseImage.style.clipPath = `inset(0 ${100 - percent}% 0 0)`;
+      hdImage.style.clipPath = `inset(0 0 0 ${percent}%)`;
+      divider.style.left = `${percent}%`;
+      divider.setAttribute("aria-valuenow", percent.toFixed(0));
+    };
+
+    applyPercent(persisted.mappingPreviewSplitPercent ?? 50);
+
+    let dragPointerId = null;
+    const updateFromClientX = (clientX) => {
+      const rect = surface.getBoundingClientRect();
+      if (rect.width <= 0) {
+        return;
+      }
+      const nextPercent = ((clientX - rect.left) / rect.width) * 100;
+      applyPercent(nextPercent);
+    };
+    divider.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      dragPointerId = event.pointerId;
+      divider.classList.add("dragging");
+      divider.setPointerCapture?.(event.pointerId);
+      updateFromClientX(event.clientX);
+    });
+    divider.addEventListener("pointermove", (event) => {
+      if (dragPointerId !== event.pointerId) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      updateFromClientX(event.clientX);
+    });
+    const finishSplitDrag = (event) => {
+      if (dragPointerId !== event.pointerId) {
+        return;
+      }
+      event.stopPropagation();
+      dragPointerId = null;
+      divider.classList.remove("dragging");
+      if (divider.hasPointerCapture?.(event.pointerId)) {
+        divider.releasePointerCapture(event.pointerId);
+      }
+      scheduleLayoutSave();
+    };
+    divider.addEventListener("pointerup", finishSplitDrag);
+    divider.addEventListener("pointercancel", finishSplitDrag);
+    divider.addEventListener("dblclick", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      applyPercent(50);
+      scheduleLayoutSave();
+    });
+    divider.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
+        return;
+      }
+      event.preventDefault();
+      const step = event.shiftKey ? 10 : 2;
+      const current = Number(persisted.mappingPreviewSplitPercent ?? 50);
+      applyPercent(current + (event.key === "ArrowRight" ? step : -step));
+      scheduleLayoutSave();
+    });
+
+    surface.append(divider);
+  }
+
+  function syncMappingHdModeButtons(hasTargetHd, activeMode) {
+    if (elements.mappingPreviewHdModes) {
+      elements.mappingPreviewHdModes.hidden = !hasTargetHd;
+    }
+    for (const button of elements.mappingPreviewHdButtons || []) {
+      const mode = button.dataset.mappingHdMode;
+      button.disabled = !hasTargetHd;
+      button.classList.toggle("active", hasTargetHd && mode === activeMode);
+    }
   }
 
   function cachedMappingPreviewImage(source) {
@@ -3459,7 +3680,10 @@
     if (!resolution) {
       return;
     }
-    resolution.textContent = `${resolutionWidth} × ${resolutionHeight} px`;
+    const hdLabel = figure.dataset.hdResolutionLabel || "";
+    resolution.textContent = hdLabel
+      ? `${resolutionWidth} × ${resolutionHeight} px · ${hdLabel}`
+      : `${resolutionWidth} × ${resolutionHeight} px`;
     const wasCropped = Boolean(
       original
       && (
@@ -3467,9 +3691,10 @@
         || original.originalHeight !== resolutionHeight
       )
     );
-    resolution.title = wasCropped
+    const baseTitle = wasCropped
       ? `Cropped from ${original.originalWidth} × ${original.originalHeight} px`
       : `${resolutionWidth} × ${resolutionHeight} pixels`;
+    resolution.title = hdLabel ? `${baseTitle} | ${hdLabel}` : baseTitle;
   }
 
   function fitMappingSideBySidePreview(
@@ -3838,6 +4063,9 @@
       state.mappingPreviewPairKey = "";
       state.mappingPreviewZoomManual = false;
       state.mappingPreviewBounds = { width: 0, height: 0 };
+      if (elements.mappingPreviewHdModes) {
+        elements.mappingPreviewHdModes.hidden = true;
+      }
       elements.mappingPreviewStage.replaceChildren();
       elements.mappingPreviewTitle.textContent = "No mapped frame selected";
       elements.mappingPreviewDetail.textContent = "";
@@ -3862,7 +4090,7 @@
     const sourceFit = unmapped
       ? { mode: "fill", label: "未映射" }
       : mappingPreviewFit(pair);
-    const [leftSource, rightSource] = await Promise.all([
+    const [leftSource, rightSource, targetHdInfo] = await Promise.all([
       cachedMappingPreviewImage(
         mappingPreviewUrl("original", left, pair.leftFrameIndex)
       ),
@@ -3875,18 +4103,46 @@
             pair.rightFrameIndex
           )
         ),
+      fetchMappingHdInfo(left, pair.leftFrameIndex),
     ]);
+    if (renderToken !== state.mappingPreviewRenderToken) {
+      return;
+    }
+    const hasTargetHd = Boolean(targetHdInfo.available);
+    const activeHdMode = hasTargetHd
+      ? (persisted.preferredMappingPreviewHdMode || "split")
+      : "original";
+    syncMappingHdModeButtons(hasTargetHd, activeHdMode);
+    const targetHdSource = hasTargetHd && activeHdMode !== "original"
+      ? await cachedMappingPreviewImage(
+        imageApiUrl(left, pair.leftFrameIndex, {
+          variant: "hd",
+          scale: targetHdInfo.scale || undefined,
+          v: targetHdInfo.updatedAt || undefined,
+        })
+      )
+      : "";
     if (renderToken !== state.mappingPreviewRenderToken) {
       return;
     }
     disconnectMappingPreviewObserver();
     elements.mappingPreviewStage.replaceChildren();
+    const leftDisplayLabel = hasTargetHd && activeHdMode !== "original"
+      ? `${leftLabel} | ${activeHdMode === "split" ? "原图⇄高清" : "高清"}${targetHdInfo.scale ? ` ${targetHdInfo.scale}x` : ""}`
+      : leftLabel;
     const leftFigure = mappingPreviewFigure(
       leftSource,
-      leftLabel,
+      leftDisplayLabel,
       "mapping-preview-low",
       "fill"
     );
+    attachMappingTargetHdOverlay({
+      leftFigure,
+      leftLabel,
+      targetHdInfo,
+      targetHdSource,
+      hdMode: activeHdMode,
+    });
     const rightFigure = mappingPreviewFigure(
       rightSource,
       rightDisplayLabel,
@@ -8192,6 +8448,20 @@
       }
       state.mappingPreviewMode = button.dataset.mappingPreviewMode;
       persisted.preferredMappingPreviewMode = state.mappingPreviewMode;
+      savePersistedLayout();
+      renderMappingPreview();
+    });
+  }
+  for (const button of elements.mappingPreviewHdButtons || []) {
+    button.addEventListener("click", () => {
+      if (button.disabled) {
+        return;
+      }
+      const mode = button.dataset.mappingHdMode;
+      if (mode !== "original" && mode !== "split" && mode !== "hd") {
+        return;
+      }
+      persisted.preferredMappingPreviewHdMode = mode;
       savePersistedLayout();
       renderMappingPreview();
     });

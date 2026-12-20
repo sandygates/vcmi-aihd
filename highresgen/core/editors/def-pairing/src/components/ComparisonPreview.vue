@@ -14,7 +14,13 @@ import {
   Frame,
   LocateFixed,
 } from "@lucide/vue";
-import { cutoutEdgeUrl, cutoutUrl, frameUrl } from "../lib/api";
+import {
+  cutoutEdgeUrl,
+  cutoutUrl,
+  fetchHdInfo,
+  frameUrl,
+  hdImageUrl,
+} from "../lib/api";
 
 const props = defineProps({
   leftItem: {
@@ -64,10 +70,13 @@ const emit = defineEmits([
 
 const PREVIEW_PREFS_STORAGE_KEY = "defPairing.previewPrefs.v1";
 const VALID_COMPARE_MODES = new Set(["side", "overlay", "diff"]);
+const VALID_TARGET_HD_MODES = new Set(["original", "split", "hd"]);
 
 const mode = ref("side");
 const leftImage = ref(null);
 const rightImage = ref(null);
+const leftHdImage = ref(null);
+const targetPreviewBox = ref(null);
 const diffCanvas = ref(null);
 const cropOverlayCanvas = ref(null);
 const sourceFit = ref("original");
@@ -77,8 +86,15 @@ const manualEnteredByUser = ref(false);
 const zoom = ref(100);
 const showCutout = ref(false);
 const showEdges = ref(false);
+const targetHdMode = ref("split");
+const targetSplitPercent = ref(50);
+const draggingTargetSplit = ref(false);
 const preferredShowCutout = ref(false);
 const preferredShowEdges = ref(false);
+const leftHdInfo = ref({ available: false, scale: 0, scales: [], updatedAt: 0 });
+const leftHdNaturalSize = ref({ width: 0, height: 0 });
+let hdFetchToken = 0;
+let targetSplitDragState = null;
 let previewPrefsHydrated = false;
 const draftCrop = ref(null);
 const draftDirty = ref(false);
@@ -563,6 +579,193 @@ const edgeSource = computed(() => {
     displayRightFrame.value,
   );
 });
+
+const hasTargetHd = computed(() => {
+  return Boolean(leftHdInfo.value.available);
+});
+
+const effectiveTargetHdMode = computed(() => {
+  if (!hasTargetHd.value) {
+    return "original";
+  }
+  return VALID_TARGET_HD_MODES.has(targetHdMode.value)
+    ? targetHdMode.value
+    : "split";
+});
+
+const showTargetHdImage = computed(() => {
+  return Boolean(
+    hasTargetHd.value
+      && leftHdSource.value
+      && effectiveTargetHdMode.value !== "original"
+  );
+});
+
+const showTargetSplitDivider = computed(() => {
+  return Boolean(
+    showTargetHdImage.value && effectiveTargetHdMode.value === "split"
+  );
+});
+
+const targetOriginalImageStyle = computed(() => {
+  if (!showTargetHdImage.value) {
+    return {};
+  }
+  if (effectiveTargetHdMode.value === "hd") {
+    return { opacity: 0 };
+  }
+  const percent = clamp(targetSplitPercent.value, 0, 100);
+  return {
+    clipPath: `inset(0 ${100 - percent}% 0 0)`,
+  };
+});
+
+const targetHdImageStyle = computed(() => {
+  if (effectiveTargetHdMode.value !== "split") {
+    return {};
+  }
+  const percent = clamp(targetSplitPercent.value, 0, 100);
+  return {
+    clipPath: `inset(0 0 0 ${percent}%)`,
+  };
+});
+
+const targetSplitDividerStyle = computed(() => ({
+  left: `${clamp(targetSplitPercent.value, 0, 100)}%`,
+}));
+
+function updateTargetSplitFromClientX(clientX) {
+  const box = targetPreviewBox.value;
+  if (!box) {
+    return;
+  }
+  const rect = box.getBoundingClientRect();
+  if (rect.width <= 0) {
+    return;
+  }
+  targetSplitPercent.value = clamp(
+    ((clientX - rect.left) / rect.width) * 100,
+    0,
+    100
+  );
+}
+
+function startTargetSplitDrag(event) {
+  if (event.pointerType === "mouse" && event.button !== 0) {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  const target = event.currentTarget;
+  targetSplitDragState = {
+    target,
+    pointerId: event.pointerId,
+  };
+  draggingTargetSplit.value = true;
+  target?.setPointerCapture?.(event.pointerId);
+  updateTargetSplitFromClientX(event.clientX);
+}
+
+function moveTargetSplitDrag(event) {
+  if (
+    !targetSplitDragState
+    || event.pointerId !== targetSplitDragState.pointerId
+  ) {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  updateTargetSplitFromClientX(event.clientX);
+}
+
+function stopTargetSplitDrag(event) {
+  if (
+    !targetSplitDragState
+    || (event?.pointerId !== undefined
+      && event.pointerId !== targetSplitDragState.pointerId)
+  ) {
+    return;
+  }
+  const { target, pointerId } = targetSplitDragState;
+  targetSplitDragState = null;
+  draggingTargetSplit.value = false;
+  if (target?.hasPointerCapture?.(pointerId)) {
+    target.releasePointerCapture(pointerId);
+  }
+  savePreviewPrefs();
+}
+
+function resetTargetSplit() {
+  targetSplitPercent.value = 50;
+  savePreviewPrefs();
+}
+
+function onTargetSplitKeyDown(event) {
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
+    return;
+  }
+  event.preventDefault();
+  const step = event.shiftKey ? 10 : 2;
+  targetSplitPercent.value = clamp(
+    targetSplitPercent.value + (event.key === "ArrowRight" ? step : -step),
+    0,
+    100
+  );
+  savePreviewPrefs();
+}
+
+const leftHdSource = computed(() => {
+  if (!previewLeft.value || !leftHdInfo.value.available) {
+    return "";
+  }
+  return hdImageUrl(previewLeft.value, displayLeftFrame.value, {
+    scale: leftHdInfo.value.scale || undefined,
+    v: leftHdInfo.value.updatedAt || undefined,
+  });
+});
+
+async function refreshHdInfo() {
+  const token = ++hdFetchToken;
+  const left = previewLeft.value;
+  const leftFrame = displayLeftFrame.value;
+  const empty = { available: false, scale: 0, scales: [], updatedAt: 0 };
+  const nextLeft = left ? await fetchHdInfo(left, leftFrame) : empty;
+  if (token !== hdFetchToken) {
+    return;
+  }
+  leftHdInfo.value = nextLeft;
+  if (!nextLeft.available) {
+    leftHdNaturalSize.value = { width: 0, height: 0 };
+  }
+}
+
+function handleLeftHdLoad() {
+  if (leftHdImage.value?.naturalWidth && leftHdImage.value?.naturalHeight) {
+    leftHdNaturalSize.value = {
+      width: leftHdImage.value.naturalWidth,
+      height: leftHdImage.value.naturalHeight,
+    };
+  }
+}
+
+function openHdPopup(src, title) {
+  if (!src) {
+    return;
+  }
+  const previewWindow = window.open("", "_blank");
+  if (!previewWindow) {
+    return;
+  }
+  previewWindow.document.title = title || "HD Preview";
+  const style = previewWindow.document.createElement("style");
+  style.textContent =
+    "html,body{margin:0;height:100%;background:#20262d}body{display:flex;overflow:auto}img{display:block;flex:none;margin:auto;max-width:none;image-rendering:auto;outline:1px solid rgba(255,255,255,0.35)}";
+  previewWindow.document.head.append(style);
+  const popupImage = previewWindow.document.createElement("img");
+  popupImage.src = src;
+  popupImage.alt = title || "HD Preview";
+  previewWindow.document.body.append(popupImage);
+}
 
 const targetAspect = computed(() => {
   return targetNaturalSize.value.width && targetNaturalSize.value.height
@@ -1687,6 +1890,8 @@ function savePreviewPrefs() {
       mode: mode.value,
       showCutout: Boolean(preferredShowCutout.value),
       showEdges: Boolean(preferredShowEdges.value),
+      targetHdMode: targetHdMode.value,
+      targetSplitPercent: Math.round(targetSplitPercent.value),
       overlayCropOnTarget: Boolean(overlayCropOnTarget.value),
     }));
   } catch {
@@ -1703,6 +1908,14 @@ function toggleShowCutout() {
 function toggleShowEdges() {
   showEdges.value = !showEdges.value;
   preferredShowEdges.value = showEdges.value;
+  savePreviewPrefs();
+}
+
+function selectTargetHdMode(nextMode) {
+  if (!VALID_TARGET_HD_MODES.has(nextMode)) {
+    return;
+  }
+  targetHdMode.value = nextMode;
   savePreviewPrefs();
 }
 
@@ -1738,6 +1951,20 @@ watch([leftSource, rightSource], () => {
     updateCropPreviewCanvas();
   });
 });
+
+watch(
+  () => [
+    previewLeft.value?.id,
+    previewLeft.value?.resourcePath,
+    displayLeftFrame.value,
+    props.cacheKey,
+  ],
+  () => {
+    leftHdNaturalSize.value = { width: 0, height: 0 };
+    void refreshHdInfo();
+  },
+  { immediate: true }
+);
 
 watch(zoom, (value) => {
   try {
@@ -1835,6 +2062,13 @@ onMounted(() => {
       if (typeof savedPrefs?.overlayCropOnTarget === "boolean") {
         overlayCropOnTarget.value = savedPrefs.overlayCropOnTarget;
       }
+      if (VALID_TARGET_HD_MODES.has(savedPrefs?.targetHdMode)) {
+        targetHdMode.value = savedPrefs.targetHdMode;
+      }
+      const savedSplit = Number(savedPrefs?.targetSplitPercent);
+      if (Number.isFinite(savedSplit)) {
+        targetSplitPercent.value = clamp(savedSplit, 0, 100);
+      }
     }
   } catch {
     // Keep the default fit mode and zoom.
@@ -1851,6 +2085,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   stopPan();
   stopCropDrag();
+  stopTargetSplitDrag();
 });
 </script>
 
@@ -2091,26 +2326,62 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div v-if="hasCutout" class="preview-image-toolbar">
-      <span class="preview-image-status">抠图文件可用</span>
-      <button
-        class="preview-image-toggle"
-        :class="{ 'is-active': showCutout }"
-        type="button"
-        :aria-pressed="showCutout"
-        @click="toggleShowCutout"
-      >
-        抠图结果
-      </button>
-      <button
-        class="preview-image-toggle"
-        :class="{ 'is-active': showEdges }"
-        type="button"
-        :aria-pressed="showEdges"
-        @click="toggleShowEdges"
-      >
-        显示边缘
-      </button>
+    <div v-if="hasCutout || hasTargetHd" class="preview-image-toolbar">
+      <template v-if="hasCutout">
+        <span class="preview-image-status">抠图文件可用</span>
+        <button
+          class="preview-image-toggle"
+          :class="{ 'is-active': showCutout }"
+          type="button"
+          :aria-pressed="showCutout"
+          @click="toggleShowCutout"
+        >
+          抠图结果
+        </button>
+        <button
+          class="preview-image-toggle"
+          :class="{ 'is-active': showEdges }"
+          type="button"
+          :aria-pressed="showEdges"
+          @click="toggleShowEdges"
+        >
+          显示边缘
+        </button>
+      </template>
+      <template v-if="hasTargetHd">
+        <span v-if="!hasCutout" class="preview-image-status">Target 高清图可用</span>
+        <span v-if="leftHdInfo.scale" class="hd-toolbar-badge">
+          {{ leftHdInfo.scale }}x
+        </span>
+        <div
+          class="segmented preview-control-group"
+          role="group"
+          aria-label="Target 高清显示方式"
+        >
+          <button
+            v-for="option in [
+              ['original', '原图', '仅显示 Target 原图'],
+              ['split', '卷帘', 'Target 原图(左)与高清图(右)卷帘对比'],
+              ['hd', '高清', '仅显示 Target 最终高清图'],
+            ]"
+            :key="option[0]"
+            type="button"
+            :class="{ 'is-active': effectiveTargetHdMode === option[0] }"
+            :title="option[2]"
+            @click="selectTargetHdMode(option[0])"
+          >
+            {{ option[1] }}
+          </button>
+        </div>
+        <button
+          class="preview-image-toggle"
+          type="button"
+          title="在新窗口打开原尺寸 Target 高清图"
+          @click="openHdPopup(leftHdSource, `${previewLeft?.name || 'target'} HD`)"
+        >
+          大图
+        </button>
+      </template>
     </div>
 
     <div class="comparison-stage screenshot-stage" :data-mode="mode">
@@ -2127,6 +2398,18 @@ onBeforeUnmount(() => {
           >
             {{ targetNaturalSize.width }} x {{ targetNaturalSize.height }}
           </span>
+          <span
+            v-if="showTargetHdImage && leftHdInfo.scale"
+            class="caption-meta hd-scale-pill"
+          >
+            {{ effectiveTargetHdMode === "split" ? "卷帘" : "高清" }} {{ leftHdInfo.scale }}x
+          </span>
+          <span
+            v-if="showTargetHdImage && leftHdNaturalSize.width && leftHdNaturalSize.height"
+            class="caption-meta"
+          >
+            HD {{ leftHdNaturalSize.width }} x {{ leftHdNaturalSize.height }}
+          </span>
         </div>
         <div
           class="image-well screenshot-well"
@@ -2141,22 +2424,54 @@ onBeforeUnmount(() => {
         >
           <div
             v-if="leftSource"
+            ref="targetPreviewBox"
             class="target-preview-box"
             :style="targetBoxStyle"
           >
             <img
               ref="leftImage"
               class="target-preview-image"
+              :style="targetOriginalImageStyle"
               :src="leftSource"
               alt=""
               draggable="false"
               @load="handleTargetLoad"
+            >
+            <img
+              v-if="showTargetHdImage"
+              ref="leftHdImage"
+              class="target-hd-overlay-image"
+              :style="targetHdImageStyle"
+              :src="leftHdSource"
+              alt=""
+              draggable="false"
+              @load="handleLeftHdLoad"
             >
             <canvas
               v-if="showCropResultOverlay"
               ref="cropOverlayCanvas"
               class="crop-target-overlay"
               aria-hidden="true"
+            />
+            <div
+              v-if="showTargetSplitDivider"
+              class="target-split-divider"
+              :class="{ 'is-dragging': draggingTargetSplit }"
+              :style="targetSplitDividerStyle"
+              role="slider"
+              tabindex="0"
+              aria-label="Target 原图与高清图卷帘分割位置"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              :aria-valuenow="Math.round(targetSplitPercent)"
+              title="左右拖动对比原图(左)与高清图(右)，双击重置到 50%"
+              @pointerdown="startTargetSplitDrag"
+              @pointermove="moveTargetSplitDrag"
+              @pointerup="stopTargetSplitDrag"
+              @pointercancel="stopTargetSplitDrag"
+              @lostpointercapture="stopTargetSplitDrag"
+              @dblclick.stop.prevent="resetTargetSplit"
+              @keydown="onTargetSplitKeyDown"
             />
           </div>
         </div>
