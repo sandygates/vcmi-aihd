@@ -626,6 +626,45 @@ bool writeRefineMarker(
 	payload.obj()["resolution"].set_number(
 		static_cast<double>(refine.resolution.value_or(640))
 	);
+	if(refine.tiled.value_or(false))
+		payload.obj()["tiled"].set_bool(true);
+	if(refine.tileOverlap.has_value())
+		payload.obj()["tileOverlap"].set_number(static_cast<double>(*refine.tileOverlap));
+	if(refine.contextPadding.has_value())
+		payload.obj()["contextPadding"].set_number(static_cast<double>(*refine.contextPadding));
+	if(refine.feather.has_value())
+		payload.obj()["feather"].set_number(static_cast<double>(*refine.feather));
+	if(!refine.contours.empty())
+	{
+		discord::json::Value contours;
+		contours.set_array();
+		for(const HighResMvp::ManifestRefineContour & contour : refine.contours)
+		{
+			if(contour.points.size() < 3)
+				continue;
+			discord::json::Value item;
+			item.set_object();
+			item.obj()["include"].set_bool(contour.include);
+			discord::json::Value pts;
+			pts.set_array();
+			for(const HighResMvp::ManifestRefineContourPoint & pt : contour.points)
+			{
+				discord::json::Value pair;
+				pair.set_array();
+				discord::json::Value xv;
+				xv.set_number(pt.x);
+				discord::json::Value yv;
+				yv.set_number(pt.y);
+				pair.arr().push_back(std::move(xv));
+				pair.arr().push_back(std::move(yv));
+				pts.arr().push_back(std::move(pair));
+			}
+			item.obj()["points"] = std::move(pts);
+			contours.arr().push_back(std::move(item));
+		}
+		if(!contours.arr().empty())
+			payload.obj()["contours"] = std::move(contours);
+	}
 	const std::filesystem::path tempPath(marker.wstring() + L".tmp");
 	{
 		std::ofstream out(tempPath, std::ios::binary | std::ios::trunc);
@@ -3862,6 +3901,7 @@ GenerationRunSummary runGenerationJob(
 		ManifestRefine refine;
 		std::string assetId;
 		std::string resourcePath;
+		int scale = 1;
 	};
 
 	const auto makeArchiveEntryKey = [](
@@ -4305,6 +4345,7 @@ GenerationRunSummary runGenerationJob(
 							*assetRefine,
 							asset.runtimeId + " x" + std::to_string(scale),
 							pathToUtf8(relativeOutput),
+							scale,
 						});
 						++skipped;
 						GenerationEvent event{
@@ -4489,6 +4530,7 @@ GenerationRunSummary runGenerationJob(
 										*assetRefine,
 										fullAssetId,
 										resourcePath,
+										scale,
 									});
 								}
 							}
@@ -4772,6 +4814,7 @@ GenerationRunSummary runGenerationJob(
 									*plannedFrame.refine,
 									frameProgressId,
 									resourcePath,
+									scale,
 								});
 								++skipped;
 								GenerationEvent event{
@@ -4937,6 +4980,7 @@ GenerationRunSummary runGenerationJob(
 													*frameRefine,
 													frameProgressId,
 													resourcePath,
+													scale,
 												});
 											}
 										}
@@ -5261,6 +5305,26 @@ GenerationRunSummary runGenerationJob(
 				request.steps = task.refine.steps.value_or(4);
 				request.cfg = task.refine.cfg.value_or(1.0);
 				request.resolution = task.refine.resolution.value_or(640);
+				request.scale = std::max(1, task.scale);
+				request.tiled = task.refine.tiled.value_or(false);
+				request.tileOverlap = task.refine.tileOverlap.value_or(256);
+				request.contextPadding = task.refine.contextPadding.value_or(160);
+				request.feather = task.refine.feather.value_or(16);
+				request.contours.reserve(task.refine.contours.size());
+				for(const ManifestRefineContour & contour : task.refine.contours)
+				{
+					ImageRefineContour targetContour;
+					targetContour.include = contour.include;
+					targetContour.points.reserve(contour.points.size());
+					for(const ManifestRefineContourPoint & point : contour.points)
+					{
+						targetContour.points.push_back(ImageRefineContourPoint{
+							point.x,
+							point.y,
+						});
+					}
+					request.contours.push_back(std::move(targetContour));
+				}
 
 				std::string refineError;
 				const ImageRefineStatus status =

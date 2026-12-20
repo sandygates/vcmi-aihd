@@ -222,6 +222,10 @@ constexpr int defaultRefineSeedValue = 42;
 constexpr int defaultRefineStepsValue = 4;
 constexpr double defaultRefineCfgValue = 1.0;
 constexpr int defaultRefineResolutionValue = 640;
+constexpr bool defaultRefineTiledValue = false;
+constexpr int defaultRefineTileOverlapValue = 256;
+constexpr int defaultRefineContextPaddingValue = 160;
+constexpr int defaultRefineFeatherValue = 16;
 
 bool parseRefineObject(
 	const QJsonObject & object,
@@ -264,6 +268,53 @@ bool parseRefineObject(
 		if(resolution >= 256 && resolution <= 1536)
 			refineOut.resolution = resolution;
 	}
+	if(object.contains(QStringLiteral("tiled")) && object.value(QStringLiteral("tiled")).isBool())
+		refineOut.tiled = object.value(QStringLiteral("tiled")).toBool(defaultRefineTiledValue);
+	if(object.contains(QStringLiteral("tileOverlap")) && object.value(QStringLiteral("tileOverlap")).isDouble())
+	{
+		const int overlap = object.value(QStringLiteral("tileOverlap")).toInt(defaultRefineTileOverlapValue);
+		if(overlap >= 0 && overlap <= 1024)
+			refineOut.tileOverlap = overlap;
+	}
+	if(object.contains(QStringLiteral("contextPadding")) && object.value(QStringLiteral("contextPadding")).isDouble())
+	{
+		const int padding = object.value(QStringLiteral("contextPadding")).toInt(defaultRefineContextPaddingValue);
+		if(padding >= 0 && padding <= 2048)
+			refineOut.contextPadding = padding;
+	}
+	if(object.contains(QStringLiteral("feather")) && object.value(QStringLiteral("feather")).isDouble())
+	{
+		const int feather = object.value(QStringLiteral("feather")).toInt(defaultRefineFeatherValue);
+		if(feather >= 0 && feather <= 256)
+			refineOut.feather = feather;
+	}
+	if(object.contains(QStringLiteral("contours")) && object.value(QStringLiteral("contours")).isArray())
+	{
+		for(const QJsonValue & contourValue : object.value(QStringLiteral("contours")).toArray())
+		{
+			if(!contourValue.isObject())
+				continue;
+			const QJsonObject contourObj = contourValue.toObject();
+			const QJsonArray pointsArray = contourObj.value(QStringLiteral("points")).toArray();
+			HighResGeneration::RefineContour contour;
+			contour.include = contourObj.value(QStringLiteral("include")).toBool(true);
+			contour.points.reserve(static_cast<size_t>(pointsArray.size()));
+			for(const QJsonValue & pointValue : pointsArray)
+			{
+				if(!pointValue.isArray())
+					continue;
+				const QJsonArray pair = pointValue.toArray();
+				if(pair.size() != 2 || !pair.at(0).isDouble() || !pair.at(1).isDouble())
+					continue;
+				const double x = pair.at(0).toDouble();
+				const double y = pair.at(1).toDouble();
+				if(std::isfinite(x) && std::isfinite(y))
+					contour.points.push_back(HighResGeneration::RefineContourPoint{x, y});
+			}
+			if(contour.points.size() >= 3)
+				refineOut.contours.push_back(std::move(contour));
+		}
+	}
 	return true;
 }
 
@@ -280,6 +331,32 @@ QJsonObject serializeRefineObject(const HighResGeneration::ResourceRefineConfig 
 		object.insert(QStringLiteral("cfg"), *refine.cfg);
 	if(refine.resolution.has_value() && *refine.resolution != defaultRefineResolutionValue)
 		object.insert(QStringLiteral("resolution"), *refine.resolution);
+	if(refine.tiled.has_value() && *refine.tiled != defaultRefineTiledValue)
+		object.insert(QStringLiteral("tiled"), *refine.tiled);
+	if(refine.tileOverlap.has_value() && *refine.tileOverlap != defaultRefineTileOverlapValue)
+		object.insert(QStringLiteral("tileOverlap"), *refine.tileOverlap);
+	if(refine.contextPadding.has_value() && *refine.contextPadding != defaultRefineContextPaddingValue)
+		object.insert(QStringLiteral("contextPadding"), *refine.contextPadding);
+	if(refine.feather.has_value() && *refine.feather != defaultRefineFeatherValue)
+		object.insert(QStringLiteral("feather"), *refine.feather);
+	if(!refine.contours.empty())
+	{
+		QJsonArray contoursArray;
+		for(const HighResGeneration::RefineContour & contour : refine.contours)
+		{
+			if(contour.points.size() < 3)
+				continue;
+			QJsonArray pointsArray;
+			for(const HighResGeneration::RefineContourPoint & point : contour.points)
+				pointsArray.append(QJsonArray{point.x, point.y});
+			contoursArray.append(QJsonObject{
+				{QStringLiteral("include"), contour.include},
+				{QStringLiteral("points"), pointsArray},
+			});
+		}
+		if(!contoursArray.isEmpty())
+			object.insert(QStringLiteral("contours"), contoursArray);
+	}
 	return object;
 }
 }

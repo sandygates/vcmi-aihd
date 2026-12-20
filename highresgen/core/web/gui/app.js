@@ -203,13 +203,26 @@
       playbackToken: 0,
       timer: null,
       zoom: 100,
+      zoomManual: false,
       panX: 0.5,
       panY: 0.5,
       splitPercent: 50,
       width: 0,
       height: 0,
+      sourceWidth: 0,
+      sourceHeight: 0,
       panelWidth: 0,
       panelHeight: 0,
+    },
+    refineEditor: {
+      editing: false,
+      visible: true,
+      mode: "include",
+      contours: [],
+      draftPoints: [],
+      selectedIndex: -1,
+      contextKey: "",
+      dragging: null,
     },
     resourceMenuId: "",
     reloading: false,
@@ -319,6 +332,21 @@
     previewRefineStatus: document.querySelector("#preview-refine-status"),
     refinePromptInput: document.querySelector("#refine-prompt-input"),
     refineSeedInput: document.querySelector("#refine-seed-input"),
+    refineResolutionInput: document.querySelector("#refine-resolution-input"),
+    refineStepsInput: document.querySelector("#refine-steps-input"),
+    refineTiledInput: document.querySelector("#refine-tiled-input"),
+    refineOverlapInput: document.querySelector("#refine-overlap-input"),
+    refineFeatherInput: document.querySelector("#refine-feather-input"),
+    refinePaddingInput: document.querySelector("#refine-padding-input"),
+    refineContourEdit: document.querySelector("#refine-contour-edit"),
+    refineContourModeInclude: document.querySelector("#refine-contour-mode-include"),
+    refineContourModeExclude: document.querySelector("#refine-contour-mode-exclude"),
+    refineContourVisible: document.querySelector("#refine-contour-visible"),
+    refineContourFinish: document.querySelector("#refine-contour-finish"),
+    refineContourUndo: document.querySelector("#refine-contour-undo"),
+    refineContourDelete: document.querySelector("#refine-contour-delete"),
+    refineContourClear: document.querySelector("#refine-contour-clear"),
+    refineContourSummary: document.querySelector("#refine-contour-summary"),
     refineSave: document.querySelector("#refine-save"),
     refineClear: document.querySelector("#refine-clear"),
     frameRefineChips: document.querySelector("#frame-refine-chips"),
@@ -6155,6 +6183,43 @@
       .sort((a, b) => a[0] - b[0]);
   }
 
+  function normalizeRefineContours(rawContours) {
+    if (!Array.isArray(rawContours)) {
+      return [];
+    }
+    const result = [];
+    for (const entry of rawContours) {
+      if (!entry || typeof entry !== "object" || !Array.isArray(entry.points)) {
+        continue;
+      }
+      const points = [];
+      for (const pair of entry.points) {
+        if (!Array.isArray(pair) || pair.length !== 2) {
+          continue;
+        }
+        const x = Number(pair[0]);
+        const y = Number(pair[1]);
+        if (Number.isFinite(x) && Number.isFinite(y)) {
+          points.push([Math.round(x * 100) / 100, Math.round(y * 100) / 100]);
+        }
+      }
+      if (points.length >= 3) {
+        result.push({
+          include: entry.include !== false,
+          points,
+        });
+      }
+    }
+    return result;
+  }
+
+  function cloneRefineContours(contours) {
+    return (contours || []).map((contour) => ({
+      include: contour.include !== false,
+      points: (contour.points || []).map(([x, y]) => [x, y]),
+    }));
+  }
+
   function normalizedSingleRefine(raw) {
     if (!raw || typeof raw !== "object") {
       return null;
@@ -6171,6 +6236,11 @@
       steps: Number.isInteger(raw.steps) ? raw.steps : 4,
       cfg: typeof raw.cfg === "number" ? raw.cfg : 1.0,
       resolution: Number.isInteger(raw.resolution) ? raw.resolution : 640,
+      tiled: Boolean(raw.tiled),
+      tileOverlap: Number.isInteger(raw.tileOverlap) ? raw.tileOverlap : 256,
+      contextPadding: Number.isInteger(raw.contextPadding) ? raw.contextPadding : 160,
+      feather: Number.isInteger(raw.feather) ? raw.feather : 16,
+      contours: normalizeRefineContours(raw.contours),
     };
   }
 
@@ -6307,6 +6377,9 @@
         }
         resource.refine = normalizedSingleRefine(entry.refine);
         resource.frameRefines = normalizedResourceFrameRefines(entry);
+        if (id === state.preview.id) {
+          state.refineEditor.contextKey = "";
+        }
       }
     }
     renderFiles();
@@ -6477,23 +6550,60 @@
       const activeRefine = isMultiFrame
         ? frameRefines[String(frameNumber)] || null
         : normalizedSingleRefine(resource.refine);
+      const nextContextKey = `${resource.id}|${isMultiFrame ? frameNumber : 0}`;
+      if (state.refineEditor.contextKey !== nextContextKey) {
+        state.refineEditor.contextKey = nextContextKey;
+        state.refineEditor.contours = cloneRefineContours(activeRefine?.contours || []);
+        state.refineEditor.draftPoints = [];
+        state.refineEditor.selectedIndex = -1;
+        state.refineEditor.dragging = null;
+      }
       elements.previewRefineTitle.textContent = isMultiFrame
         ? `AI 后处理精修 · 帧 #${frameNumber}`
         : "AI 后处理精修";
       elements.previewRefineStatus.className = activeRefine
         ? "seed-effective-badge is-refine"
         : "seed-effective-badge is-default";
-      elements.previewRefineStatus.textContent = activeRefine
-        ? `已启用 (seed=${activeRefine.seed})`
-        : "未启用";
+      if (activeRefine) {
+        const parts = [`s${activeRefine.seed}`, `${activeRefine.resolution}px`];
+        if (activeRefine.tiled) {
+          parts.push("分块");
+        }
+        if (activeRefine.contours.length > 0) {
+          parts.push(`${activeRefine.contours.length}区`);
+        }
+        elements.previewRefineStatus.textContent = `已启用 (${parts.join(" · ")})`;
+      } else {
+        elements.previewRefineStatus.textContent = "未启用";
+      }
       if (document.activeElement !== elements.refinePromptInput) {
         elements.refinePromptInput.value = activeRefine ? activeRefine.prompt : "";
       }
       if (document.activeElement !== elements.refineSeedInput) {
         elements.refineSeedInput.value = activeRefine ? String(activeRefine.seed) : "";
       }
+      if (elements.refineResolutionInput && document.activeElement !== elements.refineResolutionInput) {
+        elements.refineResolutionInput.value = activeRefine ? String(activeRefine.resolution) : "";
+      }
+      if (elements.refineStepsInput && document.activeElement !== elements.refineStepsInput) {
+        elements.refineStepsInput.value = activeRefine ? String(activeRefine.steps) : "";
+      }
+      if (elements.refineTiledInput && document.activeElement !== elements.refineTiledInput) {
+        elements.refineTiledInput.checked = Boolean(activeRefine?.tiled);
+      }
+      if (elements.refineOverlapInput && document.activeElement !== elements.refineOverlapInput) {
+        elements.refineOverlapInput.value = activeRefine ? String(activeRefine.tileOverlap) : "";
+      }
+      if (elements.refineFeatherInput && document.activeElement !== elements.refineFeatherInput) {
+        elements.refineFeatherInput.value = activeRefine ? String(activeRefine.feather) : "";
+      }
+      if (elements.refinePaddingInput && document.activeElement !== elements.refinePaddingInput) {
+        elements.refinePaddingInput.value = activeRefine ? String(activeRefine.contextPadding) : "";
+      }
       elements.refineSeedInput.placeholder = String(state.defaultRefineSeed);
       elements.refineClear.disabled = !activeRefine;
+      updateRefineContourToolbar();
+      renderRefineContourOverlay();
 
       const refineEntries = fixedFrameRefineEntries(resource);
       elements.frameRefineChips.replaceChildren();
@@ -6605,6 +6715,7 @@
       }
       updateSplitPosition();
       syncPreviewStageScroll();
+      renderRefineContourOverlay();
       return;
     }
     const canvas = directPreviewCanvas();
@@ -6614,16 +6725,19 @@
       canvas.style.imageRendering =
         state.preview.zoom >= 200 ? "pixelated" : "auto";
       syncPreviewStageScroll();
+      renderRefineContourOverlay();
       return;
     }
     const image = elements.previewStage.querySelector("img");
     if (!image) {
+      renderRefineContourOverlay();
       return;
     }
     image.style.width = `${scaledWidth}px`;
     image.style.height = `${scaledHeight}px`;
     image.style.imageRendering = state.preview.zoom >= 200 ? "pixelated" : "auto";
     syncPreviewStageScroll();
+    renderRefineContourOverlay();
   }
 
   function updateSplitPosition() {
@@ -7595,6 +7709,8 @@
       }
       state.preview.generatedAvailable = Boolean(detail.generated);
       state.preview.generatedFactor = Number(detail.generatedFactor || 2);
+      state.preview.sourceWidth = Math.max(0, Number(detail.width || 0));
+      state.preview.sourceHeight = Math.max(0, Number(detail.height || 0));
       state.preview.previewVersion = String(detail.previewVersion || "");
       if (
         state.preview.generatedAvailable
@@ -8799,22 +8915,428 @@
       handleError(error);
     }
   };
+  function parseIntInRange(rawValue, fallback, minVal, maxVal) {
+    const text = String(rawValue ?? "").trim();
+    if (!text) {
+      return fallback;
+    }
+    const numeric = Number(text);
+    if (!Number.isFinite(numeric)) {
+      return fallback;
+    }
+    return Math.max(minVal, Math.min(maxVal, Math.round(numeric)));
+  }
+
+  function computeRefineAxisSpans(start, length, resolution, overlap) {
+    const maxTile = Math.max(64, Math.round(resolution * 1.15));
+    if (length <= maxTile) {
+      return [[start, start + length]];
+    }
+    const effOverlap = Math.min(Math.max(0, overlap), Math.floor(maxTile / 2));
+    const stride = Math.max(1, maxTile - effOverlap);
+    const count = Math.max(2, Math.ceil((length - effOverlap) / stride));
+    const tileLen = Math.min(
+      length,
+      Math.max(64, Math.ceil((length + (count - 1) * effOverlap) / count))
+    );
+    const step = (length - tileLen) / (count - 1);
+    const spans = [];
+    for (let idx = 0; idx < count; idx += 1) {
+      let a = start + Math.round(idx * step);
+      const b = Math.min(start + length, a + tileLen);
+      a = Math.max(start, b - tileLen);
+      spans.push([a, b]);
+    }
+    return spans;
+  }
+
+  function computeRefinePreviewTiles() {
+    const srcW = state.preview.sourceWidth;
+    const srcH = state.preview.sourceHeight;
+    if (!srcW || !srcH) {
+      return { tiles: [], cols: 0, rows: 0 };
+    }
+    const outScale = Math.max(2, Number(state.preview.generatedFactor || 4));
+    const origW = srcW * outScale;
+    const origH = srcH * outScale;
+    const resolution = parseIntInRange(elements.refineResolutionInput?.value, 640, 256, 1536);
+    const tiled = Boolean(elements.refineTiledInput?.checked);
+    const tileOverlap = parseIntInRange(elements.refineOverlapInput?.value, 256, 0, 1024);
+    const contextPadding = parseIntInRange(elements.refinePaddingInput?.value, 160, 0, 2048);
+
+    const includePts = [];
+    for (const c of state.refineEditor.contours) {
+      if (c.include) {
+        for (const [x, y] of c.points) {
+          includePts.push([x * outScale, y * outScale]);
+        }
+      }
+    }
+    let rx0 = 0;
+    let ry0 = 0;
+    let rx1 = origW;
+    let ry1 = origH;
+    if (includePts.length > 0) {
+      const minX = Math.min(...includePts.map((p) => p[0]));
+      const maxX = Math.max(...includePts.map((p) => p[0]));
+      const minY = Math.min(...includePts.map((p) => p[1]));
+      const maxY = Math.max(...includePts.map((p) => p[1]));
+      rx0 = Math.max(0, Math.floor(minX) - contextPadding);
+      ry0 = Math.max(0, Math.floor(minY) - contextPadding);
+      rx1 = Math.min(origW, Math.ceil(maxX) + contextPadding);
+      ry1 = Math.min(origH, Math.ceil(maxY) + contextPadding);
+    }
+    if (!tiled) {
+      return {
+        tiles: [[rx0 / outScale, ry0 / outScale, rx1 / outScale, ry1 / outScale]],
+        cols: 1,
+        rows: 1,
+      };
+    }
+    const xs = computeRefineAxisSpans(rx0, Math.max(1, rx1 - rx0), resolution, tileOverlap);
+    const ys = computeRefineAxisSpans(ry0, Math.max(1, ry1 - ry0), resolution, tileOverlap);
+    const tiles = [];
+    for (const [y0, y1] of ys) {
+      for (const [x0, x1] of xs) {
+        tiles.push([x0 / outScale, y0 / outScale, x1 / outScale, y1 / outScale]);
+      }
+    }
+    return { tiles, cols: xs.length, rows: ys.length };
+  }
+
+  function updateRefineContourToolbar() {
+    const ed = state.refineEditor;
+    if (elements.refineContourEdit) {
+      elements.refineContourEdit.classList.toggle("is-editing", ed.editing);
+      elements.refineContourEdit.textContent = ed.editing ? "完成框选" : "框选区域";
+    }
+    if (elements.refineContourModeInclude) {
+      elements.refineContourModeInclude.classList.toggle("active", ed.mode === "include");
+      elements.refineContourModeInclude.classList.toggle("secondary", ed.mode !== "include");
+    }
+    if (elements.refineContourModeExclude) {
+      elements.refineContourModeExclude.classList.toggle("active", ed.mode === "exclude");
+      elements.refineContourModeExclude.classList.toggle("secondary", ed.mode !== "exclude");
+    }
+    if (elements.refineContourVisible) {
+      elements.refineContourVisible.checked = ed.visible;
+    }
+    if (elements.refineContourFinish) {
+      elements.refineContourFinish.disabled = ed.draftPoints.length < 3;
+    }
+    if (elements.refineContourUndo) {
+      elements.refineContourUndo.disabled = ed.draftPoints.length === 0;
+    }
+    if (elements.refineContourDelete) {
+      elements.refineContourDelete.disabled =
+        ed.selectedIndex < 0 || ed.selectedIndex >= ed.contours.length;
+    }
+    if (elements.refineContourClear) {
+      elements.refineContourClear.disabled =
+        ed.contours.length === 0 && ed.draftPoints.length === 0;
+    }
+    if (elements.refineContourSummary) {
+      const parts = [];
+      if (ed.contours.length > 0) {
+        parts.push(`${ed.contours.length} 区域`);
+      }
+      if (ed.draftPoints.length > 0) {
+        parts.push(`绘制中 ${ed.draftPoints.length} 点`);
+      }
+      if (elements.refineTiledInput?.checked) {
+        const preview = computeRefinePreviewTiles();
+        if (preview.tiles.length > 0) {
+          parts.push(`${preview.cols}×${preview.rows} 分块`);
+        }
+      }
+      elements.refineContourSummary.textContent = parts.join(" · ");
+    }
+  }
+
+  function finishRefineDraftContour() {
+    const ed = state.refineEditor;
+    if (ed.draftPoints.length < 3) {
+      return false;
+    }
+    ed.contours.push({
+      include: ed.mode !== "exclude",
+      points: ed.draftPoints.map(([x, y]) => [x, y]),
+    });
+    ed.selectedIndex = ed.contours.length - 1;
+    ed.draftPoints = [];
+    updateRefineContourToolbar();
+    renderRefineContourOverlay();
+    return true;
+  }
+
+  function refinePreviewSurfaceTarget() {
+    if (state.preview.multiple || directSideBySideView()) {
+      return null;
+    }
+    const splitView = elements.previewStage.querySelector(".split-view");
+    if (splitView) {
+      return { host: splitView, surface: splitView, relativeToHost: true };
+    }
+    const canvas = directPreviewCanvas();
+    if (canvas) {
+      return { host: elements.previewStage, surface: canvas, relativeToHost: false };
+    }
+    const img = directPreviewImage();
+    if (img) {
+      return { host: elements.previewStage, surface: img, relativeToHost: false };
+    }
+    return null;
+  }
+
+  function clientPointToSource1x(svg, clientX, clientY) {
+    const rect = svg.getBoundingClientRect();
+    const srcW = state.preview.sourceWidth;
+    const srcH = state.preview.sourceHeight;
+    if (!rect.width || !rect.height || !srcW || !srcH) {
+      return null;
+    }
+    const x = Math.max(0, Math.min(srcW, ((clientX - rect.left) / rect.width) * srcW));
+    const y = Math.max(0, Math.min(srcH, ((clientY - rect.top) / rect.height) * srcH));
+    return [Math.round(x * 4) / 4, Math.round(y * 4) / 4];
+  }
+
+  function renderRefineContourOverlay() {
+    const existing = elements.previewStage.querySelector(".refine-contour-overlay");
+    const ed = state.refineEditor;
+    const srcW = state.preview.sourceWidth;
+    const srcH = state.preview.sourceHeight;
+    const showTiles = Boolean(elements.refineTiledInput?.checked);
+    const shouldShow =
+      !state.preview.multiple
+      && srcW > 0
+      && srcH > 0
+      && (ed.editing || (ed.visible && (ed.contours.length > 0 || showTiles)));
+    const target = shouldShow ? refinePreviewSurfaceTarget() : null;
+    if (!target) {
+      if (existing) {
+        existing.remove();
+      }
+      return;
+    }
+
+    const SVG_NS = "http://www.w3.org/2000/svg";
+    let svg = existing;
+    if (!svg || svg.parentElement !== target.host) {
+      if (svg) {
+        svg.remove();
+      }
+      svg = document.createElementNS(SVG_NS, "svg");
+      svg.classList.add("refine-contour-overlay");
+      target.host.append(svg);
+
+      svg.addEventListener("contextmenu", (event) => {
+        if (!state.refineEditor.editing) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        if (state.refineEditor.draftPoints.length > 0) {
+          state.refineEditor.draftPoints.pop();
+          updateRefineContourToolbar();
+          renderRefineContourOverlay();
+        }
+      });
+
+      svg.addEventListener("dblclick", (event) => {
+        if (!state.refineEditor.editing) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        finishRefineDraftContour();
+      });
+
+      svg.addEventListener("pointerdown", (event) => {
+        if (!state.refineEditor.editing || event.button !== 0) {
+          return;
+        }
+        event.stopPropagation();
+        const targetEl = event.target;
+        if (targetEl?.dataset?.vertexContour !== undefined) {
+          const ci = Number(targetEl.dataset.vertexContour);
+          const pi = Number(targetEl.dataset.vertexPoint);
+          state.refineEditor.selectedIndex = ci;
+          state.refineEditor.dragging = {
+            contourIndex: ci,
+            pointIndex: pi,
+            pointerId: event.pointerId,
+          };
+          svg.setPointerCapture(event.pointerId);
+          updateRefineContourToolbar();
+          renderRefineContourOverlay();
+          return;
+        }
+        if (targetEl?.dataset?.draftStart === "1" && state.refineEditor.draftPoints.length >= 3) {
+          finishRefineDraftContour();
+          return;
+        }
+        if (
+          targetEl?.dataset?.contourIndex !== undefined
+          && state.refineEditor.draftPoints.length === 0
+        ) {
+          const ci = Number(targetEl.dataset.contourIndex);
+          if (state.refineEditor.selectedIndex !== ci) {
+            state.refineEditor.selectedIndex = ci;
+            updateRefineContourToolbar();
+            renderRefineContourOverlay();
+            return;
+          }
+        }
+        const pt = clientPointToSource1x(svg, event.clientX, event.clientY);
+        if (!pt) {
+          return;
+        }
+        state.refineEditor.draftPoints.push(pt);
+        updateRefineContourToolbar();
+        renderRefineContourOverlay();
+      });
+
+      svg.addEventListener("pointermove", (event) => {
+        const drag = state.refineEditor.dragging;
+        if (!drag || drag.pointerId !== event.pointerId) {
+          return;
+        }
+        event.stopPropagation();
+        const pt = clientPointToSource1x(svg, event.clientX, event.clientY);
+        const contour = state.refineEditor.contours[drag.contourIndex];
+        if (pt && contour && contour.points[drag.pointIndex]) {
+          contour.points[drag.pointIndex] = pt;
+          renderRefineContourOverlay();
+          updateRefineContourToolbar();
+        }
+      });
+
+      const endDrag = (event) => {
+        if (state.refineEditor.dragging?.pointerId === event.pointerId) {
+          state.refineEditor.dragging = null;
+        }
+      };
+      svg.addEventListener("pointerup", endDrag);
+      svg.addEventListener("pointercancel", endDrag);
+    }
+
+    svg.classList.toggle("is-editing", ed.editing);
+    svg.setAttribute("viewBox", `0 0 ${srcW} ${srcH}`);
+    svg.setAttribute("preserveAspectRatio", "none");
+    if (target.relativeToHost) {
+      svg.style.left = "0px";
+      svg.style.top = "0px";
+      svg.style.width = "100%";
+      svg.style.height = "100%";
+    } else {
+      svg.style.left = `${target.surface.offsetLeft}px`;
+      svg.style.top = `${target.surface.offsetTop}px`;
+      svg.style.width = `${target.surface.offsetWidth}px`;
+      svg.style.height = `${target.surface.offsetHeight}px`;
+    }
+
+    svg.replaceChildren();
+    const displayScaleX = (target.surface.offsetWidth || srcW) / srcW;
+    const vertexR = Math.max(1.5, 4.5 / Math.max(0.15, displayScaleX));
+
+    if (showTiles) {
+      const { tiles } = computeRefinePreviewTiles();
+      for (const [x0, y0, x1, y1] of tiles) {
+        const rect = document.createElementNS(SVG_NS, "rect");
+        rect.setAttribute("x", String(x0));
+        rect.setAttribute("y", String(y0));
+        rect.setAttribute("width", String(Math.max(0, x1 - x0)));
+        rect.setAttribute("height", String(Math.max(0, y1 - y0)));
+        rect.setAttribute("class", "refine-tile-preview");
+        svg.append(rect);
+      }
+    }
+
+    ed.contours.forEach((contour, ci) => {
+      const poly = document.createElementNS(SVG_NS, "polygon");
+      poly.setAttribute(
+        "points",
+        contour.points.map(([x, y]) => `${x},${y}`).join(" ")
+      );
+      poly.setAttribute(
+        "class",
+        `${contour.include ? "refine-contour-poly-include" : "refine-contour-poly-exclude"}${
+          ci === ed.selectedIndex ? " is-selected" : ""
+        }`
+      );
+      poly.dataset.contourIndex = String(ci);
+      svg.append(poly);
+
+      if (ed.editing) {
+        contour.points.forEach(([x, y], pi) => {
+          const handle = document.createElementNS(SVG_NS, "circle");
+          handle.setAttribute("cx", String(x));
+          handle.setAttribute("cy", String(y));
+          handle.setAttribute("r", String(vertexR));
+          handle.setAttribute("class", "refine-contour-vertex");
+          handle.dataset.vertexContour = String(ci);
+          handle.dataset.vertexPoint = String(pi);
+          svg.append(handle);
+        });
+      }
+    });
+
+    if (ed.draftPoints.length > 0) {
+      const draft = document.createElementNS(
+        SVG_NS,
+        ed.draftPoints.length >= 3 ? "polygon" : "polyline"
+      );
+      draft.setAttribute(
+        "points",
+        ed.draftPoints.map(([x, y]) => `${x},${y}`).join(" ")
+      );
+      draft.setAttribute("class", "refine-contour-draft");
+      svg.append(draft);
+
+      ed.draftPoints.forEach(([x, y], idx) => {
+        const dot = document.createElementNS(SVG_NS, "circle");
+        dot.setAttribute("cx", String(x));
+        dot.setAttribute("cy", String(y));
+        dot.setAttribute("r", String(idx === 0 ? vertexR * 1.25 : vertexR));
+        dot.setAttribute(
+          "class",
+          `refine-contour-vertex${idx === 0 ? " is-start" : ""}`
+        );
+        if (idx === 0) {
+          dot.dataset.draftStart = "1";
+        }
+        svg.append(dot);
+      });
+    }
+  }
+
   const submitRefine = async () => {
     const id = state.preview.id;
     if (!id || state.preview.multiple) {
       return;
     }
     try {
+      if (state.refineEditor.draftPoints.length >= 3) {
+        finishRefineDraftContour();
+      }
       const prompt = String(elements.refinePromptInput.value ?? "").trim();
       const frameNumber = state.preview.count > 1 ? state.preview.frame + 1 : null;
       if (!prompt) {
         await saveRefineConfig(id, frameNumber, null);
       } else {
         const parsedSeed = parseSeedInputText(elements.refineSeedInput.value);
-        await saveRefineConfig(id, frameNumber, {
+        const refinePayload = {
           prompt,
           seed: parsedSeed === null ? state.defaultRefineSeed : parsedSeed,
-        });
+          resolution: parseIntInRange(elements.refineResolutionInput?.value, 640, 256, 1536),
+          steps: parseIntInRange(elements.refineStepsInput?.value, 4, 1, 30),
+          tiled: Boolean(elements.refineTiledInput?.checked),
+          tileOverlap: parseIntInRange(elements.refineOverlapInput?.value, 256, 0, 1024),
+          feather: parseIntInRange(elements.refineFeatherInput?.value, 16, 0, 256),
+          contextPadding: parseIntInRange(elements.refinePaddingInput?.value, 160, 0, 2048),
+          contours: cloneRefineContours(state.refineEditor.contours),
+        };
+        await saveRefineConfig(id, frameNumber, refinePayload);
       }
       elements.refinePromptInput.blur();
       elements.refineSeedInput.blur();
@@ -8866,9 +9388,139 @@
         return;
       }
       const frameNumber = state.preview.count > 1 ? state.preview.frame + 1 : null;
+      state.refineEditor.contours = [];
+      state.refineEditor.draftPoints = [];
+      state.refineEditor.selectedIndex = -1;
+      state.refineEditor.editing = false;
+      updateRefineContourToolbar();
+      renderRefineContourOverlay();
       void saveRefineConfig(id, frameNumber, null).catch(handleError);
     });
   }
+  for (const input of [
+    elements.refineResolutionInput,
+    elements.refineTiledInput,
+    elements.refineOverlapInput,
+    elements.refineFeatherInput,
+    elements.refinePaddingInput,
+  ]) {
+    if (input) {
+      input.addEventListener("input", () => {
+        updateRefineContourToolbar();
+        renderRefineContourOverlay();
+      });
+      input.addEventListener("change", () => {
+        updateRefineContourToolbar();
+        renderRefineContourOverlay();
+      });
+    }
+  }
+  if (elements.refineContourEdit) {
+    elements.refineContourEdit.addEventListener("click", () => {
+      const next = !state.refineEditor.editing;
+      if (!next && state.refineEditor.draftPoints.length >= 3) {
+        finishRefineDraftContour();
+      }
+      state.refineEditor.editing = next;
+      if (next) {
+        state.refineEditor.visible = true;
+        if (directSideBySideView()) {
+          void switchPreviewMode(state.preview.generatedAvailable ? "ai" : "original");
+        }
+      }
+      updateRefineContourToolbar();
+      renderRefineContourOverlay();
+    });
+  }
+  if (elements.refineContourModeInclude) {
+    elements.refineContourModeInclude.addEventListener("click", () => {
+      state.refineEditor.mode = "include";
+      updateRefineContourToolbar();
+    });
+  }
+  if (elements.refineContourModeExclude) {
+    elements.refineContourModeExclude.addEventListener("click", () => {
+      state.refineEditor.mode = "exclude";
+      updateRefineContourToolbar();
+    });
+  }
+  if (elements.refineContourVisible) {
+    elements.refineContourVisible.addEventListener("change", () => {
+      state.refineEditor.visible = elements.refineContourVisible.checked;
+      renderRefineContourOverlay();
+    });
+  }
+  if (elements.refineContourFinish) {
+    elements.refineContourFinish.addEventListener("click", () => {
+      finishRefineDraftContour();
+    });
+  }
+  if (elements.refineContourUndo) {
+    elements.refineContourUndo.addEventListener("click", () => {
+      if (state.refineEditor.draftPoints.length > 0) {
+        state.refineEditor.draftPoints.pop();
+        updateRefineContourToolbar();
+        renderRefineContourOverlay();
+      }
+    });
+  }
+  if (elements.refineContourDelete) {
+    elements.refineContourDelete.addEventListener("click", () => {
+      const idx = state.refineEditor.selectedIndex;
+      if (idx >= 0 && idx < state.refineEditor.contours.length) {
+        state.refineEditor.contours.splice(idx, 1);
+        state.refineEditor.selectedIndex = -1;
+        updateRefineContourToolbar();
+        renderRefineContourOverlay();
+      }
+    });
+  }
+  if (elements.refineContourClear) {
+    elements.refineContourClear.addEventListener("click", () => {
+      state.refineEditor.contours = [];
+      state.refineEditor.draftPoints = [];
+      state.refineEditor.selectedIndex = -1;
+      updateRefineContourToolbar();
+      renderRefineContourOverlay();
+    });
+  }
+  document.addEventListener("keydown", (event) => {
+    if (!state.refineEditor.editing) {
+      return;
+    }
+    const tag = event.target?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+      return;
+    }
+    if (event.key === "Enter" && state.refineEditor.draftPoints.length >= 3) {
+      event.preventDefault();
+      finishRefineDraftContour();
+    } else if (event.key === "Backspace" && state.refineEditor.draftPoints.length > 0) {
+      event.preventDefault();
+      state.refineEditor.draftPoints.pop();
+      updateRefineContourToolbar();
+      renderRefineContourOverlay();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      if (state.refineEditor.draftPoints.length > 0) {
+        state.refineEditor.draftPoints = [];
+      } else {
+        state.refineEditor.editing = false;
+      }
+      updateRefineContourToolbar();
+      renderRefineContourOverlay();
+    } else if (
+      event.key === "Delete"
+      && state.refineEditor.selectedIndex >= 0
+      && state.refineEditor.selectedIndex < state.refineEditor.contours.length
+    ) {
+      event.preventDefault();
+      state.refineEditor.contours.splice(state.refineEditor.selectedIndex, 1);
+      state.refineEditor.selectedIndex = -1;
+      updateRefineContourToolbar();
+      renderRefineContourOverlay();
+    }
+  });
   if (elements.refinePromptInput) {
     elements.refinePromptInput.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {

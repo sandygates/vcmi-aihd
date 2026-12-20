@@ -5221,6 +5221,89 @@ void testGenericUpscaledForegroundComposition()
 }
 
 
+void testRefineTiledAndContoursRoundTrip(const std::filesystem::path & directory)
+{
+	const std::string json = R"({
+		"manifestVersion": 1,
+		"categories": [
+			{
+				"id": "town",
+				"algorithm": "seedvr2-3b",
+				"outputDirectory": "town",
+				"files": [
+					{
+						"id": "tbcsback",
+						"source": {
+							"path": "input/TBCSBACK.PCX"
+						},
+						"type": "image",
+						"refine": {
+							"prompt": "Fix rocky mountain vegetation",
+							"model": "flux2-klein-4b",
+							"seed": 42,
+							"steps": 4,
+							"cfg": 1.0,
+							"resolution": 1536,
+							"tiled": true,
+							"tileOverlap": 320,
+							"contextPadding": 160,
+							"feather": 14,
+							"contours": [
+								{
+									"include": true,
+									"points": [[0, 126.25], [400, 100], [800, 133.75], [800, 222], [0, 222]]
+								},
+								{
+									"include": false,
+									"points": [[487.5, 178.75], [577.5, 180], [557.5, 215], [498.75, 211.25]]
+								}
+							]
+						}
+					}
+				]
+			}
+		],
+		"output": {
+			"directory": "out"
+		},
+		"generation": {
+			"scales": [4],
+			"pipeline": {
+				"upscale": "seedvr2"
+			}
+		}
+	})";
+
+	const HighResMvp::GenerationJob parsed =
+		HighResMvp::parseManifest(json, directory / "refine-manifest.json");
+	CHECK(parsed.categories.size() == 1);
+	CHECK(parsed.categories[0].files.size() == 1);
+	const auto & refine = parsed.categories[0].files[0].refine;
+	CHECK(refine.has_value());
+	CHECK(refine->tiled.value_or(false));
+	CHECK(refine->tileOverlap.value_or(0) == 320);
+	CHECK(refine->contextPadding.value_or(0) == 160);
+	CHECK(refine->feather.value_or(0) == 14);
+	CHECK(refine->contours.size() == 2);
+	CHECK(refine->contours[0].include);
+	CHECK(!refine->contours[1].include);
+	CHECK(refine->contours[0].points.size() == 5);
+
+	const std::string encoded = HighResMvp::encodeGenerationJob(parsed);
+	const HighResMvp::GenerationJob reparsed =
+		HighResMvp::decodeGenerationJob(encoded, directory / "refine-manifest-roundtrip.json");
+	const auto & roundTripped = reparsed.categories[0].files[0].refine;
+	CHECK(roundTripped.has_value());
+	CHECK(roundTripped->tiled.value_or(false));
+	CHECK(roundTripped->tileOverlap.value_or(0) == 320);
+	CHECK(roundTripped->contextPadding.value_or(0) == 160);
+	CHECK(roundTripped->feather.value_or(0) == 14);
+	CHECK(roundTripped->contours.size() == 2);
+	CHECK(roundTripped->contours[0].points[0].y == 126.25);
+	CHECK(!roundTripped->contours[1].include);
+}
+
+
 int main(int argc, char ** argv)
 {
 	const std::filesystem::path directory =
@@ -5259,6 +5342,7 @@ int main(int argc, char ** argv)
 		testLodEntry(directory);
 		testRemovedCacheDirectoryField(directory);
 		testManifestParsing(directory);
+		testRefineTiledAndContoursRoundTrip(directory);
 		testGenericMappingParsing(directory);
 		testTypedGenerationService(directory);
 		testArchiveInputWithoutDiskCache(directory);

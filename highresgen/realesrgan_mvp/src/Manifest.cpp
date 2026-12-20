@@ -341,7 +341,19 @@ HighResMvp::ManifestRefine parseRefine(
 {
 	ensureAllowedKeys(
 		requireObject(value, context),
-		{"prompt", "model", "seed", "steps", "cfg", "resolution"},
+		{
+			"prompt",
+			"model",
+			"seed",
+			"steps",
+			"cfg",
+			"resolution",
+			"tiled",
+			"tileOverlap",
+			"contextPadding",
+			"feather",
+			"contours",
+		},
 		context
 	);
 	HighResMvp::ManifestRefine result;
@@ -374,6 +386,66 @@ HighResMvp::ManifestRefine parseRefine(
 		if(parsedRes < 128 || parsedRes > 4096)
 			fail(context + ".resolution", "must be between 128 and 4096.");
 		result.resolution = static_cast<int>(parsedRes);
+	}
+	if(const Value * tiled = value.get("tiled"))
+		result.tiled = requireBoolean(*tiled, context + ".tiled").bval();
+	if(const Value * tileOverlap = value.get("tileOverlap"))
+	{
+		const int64_t parsedOverlap = requireInteger(*tileOverlap, context + ".tileOverlap");
+		if(parsedOverlap < 0 || parsedOverlap > 1024)
+			fail(context + ".tileOverlap", "must be between 0 and 1024.");
+		result.tileOverlap = static_cast<int>(parsedOverlap);
+	}
+	if(const Value * contextPadding = value.get("contextPadding"))
+	{
+		const int64_t parsedPadding = requireInteger(*contextPadding, context + ".contextPadding");
+		if(parsedPadding < 0 || parsedPadding > 2048)
+			fail(context + ".contextPadding", "must be between 0 and 2048.");
+		result.contextPadding = static_cast<int>(parsedPadding);
+	}
+	if(const Value * feather = value.get("feather"))
+	{
+		const int64_t parsedFeather = requireInteger(*feather, context + ".feather");
+		if(parsedFeather < 0 || parsedFeather > 256)
+			fail(context + ".feather", "must be between 0 and 256.");
+		result.feather = static_cast<int>(parsedFeather);
+	}
+	if(const Value * contours = value.get("contours"))
+	{
+		const std::string contoursContext = context + ".contours";
+		for(const Value & contourValue : requireArray(*contours, contoursContext).arr())
+		{
+			ensureAllowedKeys(
+				requireObject(contourValue, contoursContext),
+				{"include", "points"},
+				contoursContext
+			);
+			HighResMvp::ManifestRefineContour contour;
+			contour.include = getBoolean(contourValue, "include", true);
+			const Value * points = contourValue.get("points");
+			if(points == nullptr)
+				fail(contoursContext, "missing required field 'points'.");
+			const auto & pointValues = requireArray(*points, contoursContext + ".points").arr();
+			if(pointValues.size() < 3)
+				fail(contoursContext + ".points", "must contain at least 3 points.");
+			contour.points.reserve(pointValues.size());
+			for(const Value & pointValue : pointValues)
+			{
+				const Value & point = requireArray(pointValue, contoursContext + ".points");
+				if(point.arr().size() != 2
+					|| !point.arr().at(0).is_number()
+					|| !point.arr().at(1).is_number())
+				{
+					fail(contoursContext + ".points", "each point must be a [x, y] numeric pair.");
+				}
+				const double x = point.arr().at(0).dbl();
+				const double y = point.arr().at(1).dbl();
+				if(!std::isfinite(x) || !std::isfinite(y))
+					fail(contoursContext + ".points", "point coordinates must be finite.");
+				contour.points.push_back(HighResMvp::ManifestRefineContourPoint{x, y});
+			}
+			result.contours.push_back(std::move(contour));
+		}
 	}
 	return result;
 }

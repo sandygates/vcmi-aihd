@@ -299,11 +299,28 @@ constexpr int defaultRefineSeedValue = 42;
 constexpr int defaultRefineStepsValue = 4;
 constexpr double defaultRefineCfgValue = 1.0;
 constexpr int defaultRefineResolutionValue = 640;
+constexpr bool defaultRefineTiledValue = false;
+constexpr int defaultRefineTileOverlapValue = 256;
+constexpr int defaultRefineContextPaddingValue = 160;
+constexpr int defaultRefineFeatherValue = 16;
 
 QJsonObject serializeSingleRefineConfig(
 	const HighResGeneration::ResourceRefineConfig & refine
 )
 {
+	QJsonArray contoursArray;
+	for(const HighResGeneration::RefineContour & contour : refine.contours)
+	{
+		if(contour.points.size() < 3)
+			continue;
+		QJsonArray pointsArray;
+		for(const HighResGeneration::RefineContourPoint & point : contour.points)
+			pointsArray.append(QJsonArray{point.x, point.y});
+		contoursArray.append(QJsonObject{
+			{"include", contour.include},
+			{"points", pointsArray},
+		});
+	}
 	QJsonObject obj{
 		{"prompt", refine.prompt},
 		{"seed", refine.seed.value_or(defaultRefineSeedValue)},
@@ -311,6 +328,11 @@ QJsonObject serializeSingleRefineConfig(
 		{"steps", refine.steps.value_or(defaultRefineStepsValue)},
 		{"cfg", refine.cfg.value_or(defaultRefineCfgValue)},
 		{"resolution", refine.resolution.value_or(defaultRefineResolutionValue)},
+		{"tiled", refine.tiled.value_or(defaultRefineTiledValue)},
+		{"tileOverlap", refine.tileOverlap.value_or(defaultRefineTileOverlapValue)},
+		{"contextPadding", refine.contextPadding.value_or(defaultRefineContextPaddingValue)},
+		{"feather", refine.feather.value_or(defaultRefineFeatherValue)},
+		{"contours", contoursArray},
 	};
 	return obj;
 }
@@ -1990,6 +2012,41 @@ QJsonObject HighResModDialog::guiTreeRequest(
 						cfg.cfg = std::clamp(obj.value(QStringLiteral("cfg")).toDouble(defaultRefineCfgValue), 0.0, 20.0);
 					if(obj.contains(QStringLiteral("resolution")) && obj.value(QStringLiteral("resolution")).isDouble())
 						cfg.resolution = std::clamp(obj.value(QStringLiteral("resolution")).toInt(defaultRefineResolutionValue), 256, 1536);
+					if(obj.contains(QStringLiteral("tiled")) && obj.value(QStringLiteral("tiled")).isBool())
+						cfg.tiled = obj.value(QStringLiteral("tiled")).toBool(defaultRefineTiledValue);
+					if(obj.contains(QStringLiteral("tileOverlap")) && obj.value(QStringLiteral("tileOverlap")).isDouble())
+						cfg.tileOverlap = std::clamp(obj.value(QStringLiteral("tileOverlap")).toInt(defaultRefineTileOverlapValue), 0, 1024);
+					if(obj.contains(QStringLiteral("contextPadding")) && obj.value(QStringLiteral("contextPadding")).isDouble())
+						cfg.contextPadding = std::clamp(obj.value(QStringLiteral("contextPadding")).toInt(defaultRefineContextPaddingValue), 0, 2048);
+					if(obj.contains(QStringLiteral("feather")) && obj.value(QStringLiteral("feather")).isDouble())
+						cfg.feather = std::clamp(obj.value(QStringLiteral("feather")).toInt(defaultRefineFeatherValue), 0, 256);
+					if(obj.contains(QStringLiteral("contours")) && obj.value(QStringLiteral("contours")).isArray())
+					{
+						for(const QJsonValue & contourValue : obj.value(QStringLiteral("contours")).toArray())
+						{
+							if(!contourValue.isObject())
+								continue;
+							const QJsonObject contourObj = contourValue.toObject();
+							const QJsonArray pointsArray = contourObj.value(QStringLiteral("points")).toArray();
+							HighResGeneration::RefineContour contour;
+							contour.include = contourObj.value(QStringLiteral("include")).toBool(true);
+							contour.points.reserve(static_cast<size_t>(pointsArray.size()));
+							for(const QJsonValue & pointValue : pointsArray)
+							{
+								if(!pointValue.isArray())
+									continue;
+								const QJsonArray pair = pointValue.toArray();
+								if(pair.size() != 2 || !pair.at(0).isDouble() || !pair.at(1).isDouble())
+									continue;
+								const double x = pair.at(0).toDouble();
+								const double y = pair.at(1).toDouble();
+								if(std::isfinite(x) && std::isfinite(y))
+									contour.points.push_back(HighResGeneration::RefineContourPoint{x, y});
+							}
+							if(contour.points.size() >= 3)
+								cfg.contours.push_back(std::move(contour));
+						}
+					}
 					parsedRefine = std::move(cfg);
 				}
 			}

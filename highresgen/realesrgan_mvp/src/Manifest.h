@@ -202,6 +202,19 @@ struct GenerationSource
 	std::string originEntry;
 };
 
+struct ManifestRefineContourPoint
+{
+	double x = 0.0;
+	double y = 0.0;
+};
+
+struct ManifestRefineContour
+{
+	bool include = true;
+	/// Polygon vertices in 1x source pixel coordinates.
+	std::vector<ManifestRefineContourPoint> points;
+};
+
 struct ManifestRefine
 {
 	std::string prompt;
@@ -210,6 +223,11 @@ struct ManifestRefine
 	std::optional<int> steps;
 	std::optional<double> cfg;
 	std::optional<int> resolution;
+	std::optional<bool> tiled;
+	std::optional<int> tileOverlap;
+	std::optional<int> contextPadding;
+	std::optional<int> feather;
+	std::vector<ManifestRefineContour> contours;
 
 	bool empty() const
 	{

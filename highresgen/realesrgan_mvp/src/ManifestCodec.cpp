@@ -221,6 +221,41 @@ Value encodeRefine(const HighResMvp::ManifestRefine & refine)
 		object["cfg"] = numberValue(*refine.cfg);
 	if(refine.resolution)
 		object["resolution"] = integerValue(*refine.resolution);
+	if(refine.tiled)
+		object["tiled"] = booleanValue(*refine.tiled);
+	if(refine.tileOverlap)
+		object["tileOverlap"] = integerValue(*refine.tileOverlap);
+	if(refine.contextPadding)
+		object["contextPadding"] = integerValue(*refine.contextPadding);
+	if(refine.feather)
+		object["feather"] = integerValue(*refine.feather);
+	if(!refine.contours.empty())
+	{
+		Value contours;
+		contours.set_array();
+		for(const HighResMvp::ManifestRefineContour & contour : refine.contours)
+		{
+			if(contour.points.size() < 3)
+				continue;
+			Value contourValue;
+			contourValue.set_object();
+			contourValue.obj()["include"] = booleanValue(contour.include);
+			Value points;
+			points.set_array();
+			for(const HighResMvp::ManifestRefineContourPoint & point : contour.points)
+			{
+				Value pair;
+				pair.set_array();
+				pair.arr().push_back(numberValue(point.x));
+				pair.arr().push_back(numberValue(point.y));
+				points.arr().push_back(std::move(pair));
+			}
+			contourValue.obj()["points"] = std::move(points);
+			contours.arr().push_back(std::move(contourValue));
+		}
+		if(!contours.arr().empty())
+			object["contours"] = std::move(contours);
+	}
 	return result;
 }
 

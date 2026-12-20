@@ -1251,6 +1251,29 @@ public:
 		payload.insert(QStringLiteral("steps"), request.steps);
 		payload.insert(QStringLiteral("cfg"), request.cfg);
 		payload.insert(QStringLiteral("resolution"), request.resolution);
+		payload.insert(QStringLiteral("scale"), std::max(1, request.scale));
+		payload.insert(QStringLiteral("tiled"), request.tiled);
+		payload.insert(QStringLiteral("tileOverlap"), request.tileOverlap);
+		payload.insert(QStringLiteral("contextPadding"), request.contextPadding);
+		payload.insert(QStringLiteral("feather"), request.feather);
+		if(!request.contours.empty())
+		{
+			QJsonArray contoursArray;
+			for(const ImageRefineContour & contour : request.contours)
+			{
+				if(contour.points.size() < 3)
+					continue;
+				QJsonArray pointsArray;
+				for(const ImageRefineContourPoint & point : contour.points)
+					pointsArray.append(QJsonArray{point.x, point.y});
+				contoursArray.append(QJsonObject{
+					{QStringLiteral("include"), contour.include},
+					{QStringLiteral("points"), pointsArray},
+				});
+			}
+			if(!contoursArray.isEmpty())
+				payload.insert(QStringLiteral("contours"), contoursArray);
+		}
 
 		QJsonObject response;
 		if(!exchangeMessage(payload, response, responsePath, workerImageTimeout, error, cancellation))

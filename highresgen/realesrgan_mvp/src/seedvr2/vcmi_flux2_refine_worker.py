@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import math
 import os
 import sys
 import time
@@ -36,13 +37,137 @@ def parse_args():
     return parser.parse_args()
 
 
-def compute_work_size(orig_w, orig_h, target_resolution):
+def compute_work_size(orig_w, orig_h, target_resolution, allow_upscale=True):
     resolution = max(256, min(1536, int(target_resolution or 640)))
     long_side = max(orig_w, orig_h, 1)
     scale = float(resolution) / float(long_side)
+    if not allow_upscale:
+        scale = min(1.0, scale)
     work_w = max(64, int(round((orig_w * scale) / 32.0)) * 32)
     work_h = max(64, int(round((orig_h * scale) / 32.0)) * 32)
     return work_w, work_h
+
+
+def parse_contours(raw_contours, scale, orig_w, orig_h):
+    if not isinstance(raw_contours, list):
+        return []
+    factor = max(1.0, float(scale or 1))
+    parsed = []
+    for entry in raw_contours:
+        if not isinstance(entry, dict):
+            continue
+        raw_points = entry.get("points")
+        if not isinstance(raw_points, list):
+            continue
+        points = []
+        for pt in raw_points:
+            if not isinstance(pt, (list, tuple)) or len(pt) != 2:
+                continue
+            try:
+                x = float(pt[0]) * factor
+                y = float(pt[1]) * factor
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(x) and math.isfinite(y):
+                points.append((x, y))
+        if len(points) >= 3:
+            parsed.append({
+                "include": bool(entry.get("include", True)),
+                "points": points,
+            })
+    return parsed
+
+
+def compute_roi_box(contours, orig_w, orig_h, context_padding):
+    include_points = [
+        pt
+        for contour in contours
+        if contour["include"]
+        for pt in contour["points"]
+    ]
+    if not include_points:
+        return (0, 0, orig_w, orig_h)
+    min_x = min(pt[0] for pt in include_points)
+    max_x = max(pt[0] for pt in include_points)
+    min_y = min(pt[1] for pt in include_points)
+    max_y = max(pt[1] for pt in include_points)
+    pad = max(0, int(context_padding or 0))
+    x0 = max(0, int(math.floor(min_x)) - pad)
+    y0 = max(0, int(math.floor(min_y)) - pad)
+    x1 = min(orig_w, int(math.ceil(max_x)) + pad)
+    y1 = min(orig_h, int(math.ceil(max_y)) + pad)
+    if x1 <= x0 or y1 <= y0:
+        return (0, 0, orig_w, orig_h)
+    return (x0, y0, x1, y1)
+
+
+def compute_axis_spans(start, length, resolution, overlap):
+    max_tile = max(64, int(round(resolution * 1.15)))
+    if length <= max_tile:
+        return [(start, start + length)]
+    eff_overlap = min(max(0, int(overlap or 0)), max_tile // 2)
+    stride = max(1, max_tile - eff_overlap)
+    count = max(2, int(math.ceil((length - eff_overlap) / float(stride))))
+    tile_len = int(math.ceil((length + (count - 1) * eff_overlap) / float(count)))
+    tile_len = min(length, max(64, tile_len))
+    step = (length - tile_len) / float(count - 1)
+    spans = []
+    for idx in range(count):
+        a = start + int(round(idx * step))
+        b = min(start + length, a + tile_len)
+        a = max(start, b - tile_len)
+        spans.append((a, b))
+    return spans
+
+
+def compute_tile_boxes(roi_box, resolution, tile_overlap, tiled):
+    rx0, ry0, rx1, ry1 = roi_box
+    rw = rx1 - rx0
+    rh = ry1 - ry0
+    if not tiled:
+        return [roi_box]
+    xs = compute_axis_spans(rx0, rw, resolution, tile_overlap)
+    ys = compute_axis_spans(ry0, rh, resolution, tile_overlap)
+    return [(x0, y0, x1, y1) for y0, y1 in ys for x0, x1 in xs]
+
+
+def build_tile_weight(tile_box, roi_box, tile_overlap, np):
+    tx0, ty0, tx1, ty1 = tile_box
+    rx0, ry0, rx1, ry1 = roi_box
+    tw = tx1 - tx0
+    th = ty1 - ty0
+    wx = np.ones((tw,), dtype=np.float32)
+    wy = np.ones((th,), dtype=np.float32)
+    overlap = max(0, int(tile_overlap or 0))
+    if overlap > 0:
+        fx = min(overlap, tw // 2)
+        if fx > 0:
+            ramp_x = 0.5 - 0.5 * np.cos(np.pi * np.linspace(0.0, 1.0, fx, dtype=np.float32))
+            if tx0 > rx0:
+                wx[:fx] *= np.maximum(ramp_x, 1e-4)
+            if tx1 < rx1:
+                wx[-fx:] *= np.maximum(ramp_x[::-1], 1e-4)
+        fy = min(overlap, th // 2)
+        if fy > 0:
+            ramp_y = 0.5 - 0.5 * np.cos(np.pi * np.linspace(0.0, 1.0, fy, dtype=np.float32))
+            if ty0 > ry0:
+                wy[:fy] *= np.maximum(ramp_y, 1e-4)
+            if ty1 < ry1:
+                wy[-fy:] *= np.maximum(ramp_y[::-1], 1e-4)
+    return wy[:, None] * wx[None, :]
+
+
+def build_contour_mask(contours, orig_w, orig_h, feather, Image, ImageDraw, ImageFilter, np):
+    has_include = any(c["include"] for c in contours)
+    mask_im = Image.new("L", (orig_w, orig_h), 0 if has_include else 255)
+    draw = ImageDraw.Draw(mask_im)
+    for contour in contours:
+        fill = 255 if contour["include"] else 0
+        draw.polygon(contour["points"], fill=fill)
+    radius = max(0, int(feather or 0))
+    if radius > 0:
+        mask_im = mask_im.filter(ImageFilter.GaussianBlur(radius=radius))
+    return np.asarray(mask_im, dtype=np.float32) / 255.0
 
 
 def main():
@@ -72,7 +197,7 @@ def main():
     comfy_kitchen.int8_attention_is_available = lambda device=None: False
 
     import numpy as np
-    from PIL import Image
+    from PIL import Image, ImageDraw, ImageFilter
     import torch
     import nodes
     from comfy_extras.nodes_flux import EmptyFlux2LatentImage, Flux2Scheduler
@@ -119,7 +244,12 @@ def main():
         seed = int(request.get("seed", 42))
         steps = max(1, min(30, int(request.get("steps", 4))))
         cfg = float(request.get("cfg", 1.0))
-        resolution = int(request.get("resolution", 640))
+        resolution = max(256, min(1536, int(request.get("resolution", 640))))
+        scale = max(1.0, float(request.get("scale", 1)))
+        tiled = bool(request.get("tiled", False))
+        tile_overlap = max(0, min(1024, int(request.get("tileOverlap", 256))))
+        context_padding = max(0, min(2048, int(request.get("contextPadding", 160))))
+        feather = max(0, min(256, int(request.get("feather", 16))))
 
         if not input_path or not os.path.isfile(input_path):
             raise RuntimeError(f"Refine input file does not exist: {input_path}")
@@ -132,40 +262,99 @@ def main():
         orig_w, orig_h = rgba.size
         alpha = rgba.getchannel("A")
         rgb_im = rgba.convert("RGB")
-
-        work_w, work_h = compute_work_size(orig_w, orig_h, resolution)
-        resized = np.array(
-            rgb_im.resize((work_w, work_h), Image.Resampling.LANCZOS)
+        contours = parse_contours(request.get("contours"), scale, orig_w, orig_h)
+        has_include_contours = any(c["include"] for c in contours)
+        roi_box = (
+            compute_roi_box(contours, orig_w, orig_h, context_padding)
+            if has_include_contours
+            else (0, 0, orig_w, orig_h)
         )
-        img_t = np_to_comfy(resized)
+        tile_boxes = compute_tile_boxes(roi_box, resolution, tile_overlap, tiled)
+        allow_upscale = not tiled and not has_include_contours
 
         with torch.inference_mode():
-            ref_latent = nodes.VAEEncode().encode(vae, img_t)[0]
-            pos = nodes.CLIPTextEncode().encode(clip, prompt)[0]
-            neg = nodes.CLIPTextEncode().encode(clip, "")[0]
-            pos = ReferenceLatent.execute(pos, ref_latent)[0]
-            neg = ReferenceLatent.execute(neg, ref_latent)[0]
+            pos_base = nodes.CLIPTextEncode().encode(clip, prompt)[0]
+            neg_base = nodes.CLIPTextEncode().encode(clip, "")[0]
 
-            guider = CFGGuider.execute(model, pos, neg, cfg)[0]
-            sampler = KSamplerSelect.execute("euler")[0]
-            sigmas = Flux2Scheduler.execute(steps, work_w, work_h)[0]
-            noise = RandomNoise.execute(seed)[0]
-            latent = EmptyFlux2LatentImage.execute(work_w, work_h, 1)[0]
+            def run_tile(tile_rgb_im):
+                tw, th = tile_rgb_im.size
+                work_w, work_h = compute_work_size(
+                    tw,
+                    th,
+                    resolution,
+                    allow_upscale=allow_upscale,
+                )
+                resized = np.array(
+                    tile_rgb_im.resize((work_w, work_h), Image.Resampling.LANCZOS)
+                )
+                img_t = np_to_comfy(resized)
+                ref_latent = nodes.VAEEncode().encode(vae, img_t)[0]
+                pos = ReferenceLatent.execute(pos_base, ref_latent)[0]
+                neg = ReferenceLatent.execute(neg_base, ref_latent)[0]
 
-            sampled = SamplerCustomAdvanced.execute(
-                noise,
-                guider,
-                sampler,
-                sigmas,
-                latent,
-            )[0]
-            decoded = nodes.VAEDecode().decode(vae, sampled)[0]
-            refined_work_rgb = comfy_to_np(decoded)
+                guider = CFGGuider.execute(model, pos, neg, cfg)[0]
+                sampler = KSamplerSelect.execute("euler")[0]
+                sigmas = Flux2Scheduler.execute(steps, work_w, work_h)[0]
+                noise = RandomNoise.execute(seed)[0]
+                latent = EmptyFlux2LatentImage.execute(work_w, work_h, 1)[0]
 
-        refined_rgb = Image.fromarray(refined_work_rgb, mode="RGB").resize(
-            (orig_w, orig_h),
-            Image.Resampling.LANCZOS,
-        )
+                sampled = SamplerCustomAdvanced.execute(
+                    noise,
+                    guider,
+                    sampler,
+                    sigmas,
+                    latent,
+                )[0]
+                decoded = nodes.VAEDecode().decode(vae, sampled)[0]
+                refined_work_rgb = comfy_to_np(decoded)
+                if (work_w, work_h) == (tw, th):
+                    return refined_work_rgb
+                return np.asarray(
+                    Image.fromarray(refined_work_rgb, mode="RGB").resize(
+                        (tw, th),
+                        Image.Resampling.LANCZOS,
+                    )
+                )
+
+            rx0, ry0, rx1, ry1 = roi_box
+            rw = rx1 - rx0
+            rh = ry1 - ry0
+            if len(tile_boxes) == 1:
+                tx0, ty0, tx1, ty1 = tile_boxes[0]
+                roi_refined = run_tile(rgb_im.crop((tx0, ty0, tx1, ty1))).astype(np.float32)
+            else:
+                acc = np.zeros((rh, rw, 3), dtype=np.float32)
+                wsum = np.zeros((rh, rw, 1), dtype=np.float32)
+                for tile_box in tile_boxes:
+                    tx0, ty0, tx1, ty1 = tile_box
+                    tile_out = run_tile(rgb_im.crop(tile_box)).astype(np.float32)
+                    weight = build_tile_weight(tile_box, roi_box, tile_overlap, np)[..., None]
+                    lx0, ly0 = tx0 - rx0, ty0 - ry0
+                    lx1, ly1 = tx1 - rx0, ty1 - ry0
+                    acc[ly0:ly1, lx0:lx1] += tile_out * weight
+                    wsum[ly0:ly1, lx0:lx1] += weight
+                roi_refined = acc / np.maximum(wsum, 1e-6)
+
+        orig_rgb_arr = np.asarray(rgb_im, dtype=np.float32)
+        if contours:
+            refined_full = orig_rgb_arr.copy()
+            refined_full[ry0:ry1, rx0:rx1] = roi_refined
+            mask = build_contour_mask(
+                contours,
+                orig_w,
+                orig_h,
+                feather,
+                Image,
+                ImageDraw,
+                ImageFilter,
+                np,
+            )
+            blended = orig_rgb_arr * (1.0 - mask[..., None]) + refined_full * mask[..., None]
+            final_rgb_u8 = np.clip(blended + 0.5, 0, 255).astype(np.uint8)
+        else:
+            final_rgb_u8 = np.clip(roi_refined + 0.5, 0, 255).astype(np.uint8)
+
+        refined_rgb = Image.fromarray(final_rgb_u8, mode="RGB")
         refined_rgba = Image.merge("RGBA", (*refined_rgb.split(), alpha))
 
         parent_dir = os.path.dirname(os.path.abspath(output_path))
@@ -181,7 +370,9 @@ def main():
         elapsed = time.perf_counter() - ts
         print(
             f"[flux2-refine] Refined {os.path.basename(output_path)} "
-            f"({orig_w}x{orig_h} via {work_w}x{work_h}, seed={seed}, steps={steps}) "
+            f"({orig_w}x{orig_h}, roi={rx0},{ry0}..{rx1},{ry1}, "
+            f"tiles={len(tile_boxes)}, contours={len(contours)}, "
+            f"res={resolution}, seed={seed}, steps={steps}) "
             f"in {elapsed:.1f}s",
             file=sys.stderr,
             flush=True,

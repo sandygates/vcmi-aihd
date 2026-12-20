@@ -697,6 +697,32 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 						obj.insert("cfg", *refine.cfg);
 					if(refine.resolution.has_value() && *refine.resolution != 640)
 						obj.insert("resolution", *refine.resolution);
+					if(refine.tiled.has_value() && *refine.tiled)
+						obj.insert("tiled", *refine.tiled);
+					if(refine.tileOverlap.has_value() && *refine.tileOverlap != 256)
+						obj.insert("tileOverlap", *refine.tileOverlap);
+					if(refine.contextPadding.has_value() && *refine.contextPadding != 160)
+						obj.insert("contextPadding", *refine.contextPadding);
+					if(refine.feather.has_value() && *refine.feather != 16)
+						obj.insert("feather", *refine.feather);
+					if(!refine.contours.empty())
+					{
+						QJsonArray contoursArray;
+						for(const HighResGeneration::RefineContour & contour : refine.contours)
+						{
+							if(contour.points.size() < 3)
+								continue;
+							QJsonArray pointsArray;
+							for(const HighResGeneration::RefineContourPoint & pt : contour.points)
+								pointsArray.append(QJsonArray{pt.x, pt.y});
+							contoursArray.append(QJsonObject{
+								{"include", contour.include},
+								{"points", pointsArray},
+							});
+						}
+						if(!contoursArray.isEmpty())
+							obj.insert("contours", contoursArray);
+					}
 					return obj;
 				};
 				if(refineConfig->refine.has_value() && !refineConfig->refine->empty())

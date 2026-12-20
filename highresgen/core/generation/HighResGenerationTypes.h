@@ -34,6 +34,19 @@ inline constexpr std::array<int, 3> supportedScales = {2, 3, 4};
 inline constexpr const char * generatedSchemeMetadataFileName = "hd-scheme.json";
 inline constexpr int defaultSeedVr2Seed = 0;
 
+struct RefineContourPoint
+{
+	double x = 0.0;
+	double y = 0.0;
+};
+
+struct RefineContour
+{
+	bool include = true;
+	/// Polygon vertices in 1x source pixel coordinates.
+	std::vector<RefineContourPoint> points;
+};
+
 struct ResourceRefineConfig
 {
 	QString prompt;
@@ -42,6 +55,11 @@ struct ResourceRefineConfig
 	std::optional<int> steps;
 	std::optional<double> cfg;
 	std::optional<int> resolution;
+	std::optional<bool> tiled;
+	std::optional<int> tileOverlap;
+	std::optional<int> contextPadding;
+	std::optional<int> feather;
+	std::vector<RefineContour> contours;
 
 	bool empty() const
 	{

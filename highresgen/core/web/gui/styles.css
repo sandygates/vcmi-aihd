@@ -2269,6 +2269,131 @@ body.split-resizing {
   font-size: 11px;
 }
 
+.refine-params-row,
+.refine-contour-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+.refine-mini-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.refine-mini-field input {
+  width: 56px;
+  height: 23px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+}
+
+.refine-check-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.refine-contour-mode-group {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.refine-contour-row button.is-editing {
+  background: #723ea8;
+  border-color: #5c2d91;
+  color: #fff;
+}
+
+.refine-contour-summary {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.refine-contour-overlay {
+  position: absolute;
+  z-index: 6;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.refine-contour-overlay.is-editing {
+  pointer-events: auto;
+  cursor: crosshair;
+}
+
+.refine-contour-poly-include {
+  fill: rgba(76, 175, 80, 0.22);
+  stroke: #34d058;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.refine-contour-poly-include.is-selected {
+  fill: rgba(76, 175, 80, 0.34);
+  stroke: #ffeb3b;
+  stroke-width: 2.5;
+}
+
+.refine-contour-poly-exclude {
+  fill: rgba(244, 67, 54, 0.24);
+  stroke: #ff5252;
+  stroke-width: 2;
+  stroke-dasharray: 5 3;
+  vector-effect: non-scaling-stroke;
+}
+
+.refine-contour-poly-exclude.is-selected {
+  fill: rgba(244, 67, 54, 0.36);
+  stroke: #ffeb3b;
+  stroke-width: 2.5;
+}
+
+.refine-contour-draft {
+  fill: rgba(76, 141, 255, 0.16);
+  stroke: #4c8dff;
+  stroke-width: 2;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
+}
+
+.refine-contour-vertex {
+  fill: #fff;
+  stroke: #24292e;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  cursor: move;
+}
+
+.refine-contour-vertex.is-start {
+  fill: #ffeb3b;
+  stroke: #24292e;
+}
+
+.refine-tile-preview {
+  fill: none;
+  stroke: rgba(255, 193, 7, 0.85);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
 .frame-seed-chip.is-refine {
   border-color: rgba(114, 62, 168, 0.35);
   background: rgba(114, 62, 168, 0.1);

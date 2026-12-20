@@ -267,6 +267,52 @@
               "type": "integer",
               "minimum": 128,
               "maximum": 4096
+            },
+            "tiled": {
+              "type": "boolean"
+            },
+            "tileOverlap": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1024
+            },
+            "contextPadding": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2048
+            },
+            "feather": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 256
+            },
+            "contours": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "points"
+                ],
+                "properties": {
+                  "include": {
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "points": {
+                    "type": "array",
+                    "minItems": 3,
+                    "items": {
+                      "type": "array",
+                      "minItems": 2,
+                      "maxItems": 2,
+                      "items": {
+                        "type": "number"
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         },

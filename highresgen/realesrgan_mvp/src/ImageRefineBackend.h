@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace HighResMvp
 {
@@ -22,6 +23,19 @@ enum class ImageRefineStatus
 	COMPLETED,
 	CANCELLED,
 	FAILED,
+};
+
+struct ImageRefineContourPoint
+{
+	double x = 0.0;
+	double y = 0.0;
+};
+
+struct ImageRefineContour
+{
+	bool include = true;
+	/// Polygon vertices in 1x source pixel coordinates.
+	std::vector<ImageRefineContourPoint> points;
 };
 
 struct ImageRefineRequest
@@ -34,6 +48,12 @@ struct ImageRefineRequest
 	int steps = 4;
 	double cfg = 1.0;
 	int resolution = 640;
+	int scale = 1;
+	bool tiled = false;
+	int tileOverlap = 256;
+	int contextPadding = 160;
+	int feather = 16;
+	std::vector<ImageRefineContour> contours;
 };
 
 struct ImageRefineBackendConfiguration
