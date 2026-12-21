@@ -15,12 +15,10 @@ import {
   LocateFixed,
 } from "@lucide/vue";
 import {
-  cutoutEdgeUrl,
-  cutoutUrl,
-  fetchHdInfo,
-  frameUrl,
-  hdImageUrl,
+  useDefPairingApi,
 } from "../lib/api";
+
+const api = useDefPairingApi();
 
 const props = defineProps({
   leftItem: {
@@ -32,6 +30,10 @@ const props = defineProps({
     default: null,
   },
   pair: {
+    type: Object,
+    default: null,
+  },
+  externalPair: {
     type: Object,
     default: null,
   },
@@ -66,6 +68,7 @@ const emit = defineEmits([
   "update-process",
   "copy-config",
   "paste-config",
+  "open-external-mapping",
 ]);
 
 const PREVIEW_PREFS_STORAGE_KEY = "defPairing.previewPrefs.v1";
@@ -108,6 +111,7 @@ const rightPan = ref({ x: 0, y: 0 });
 const overlayPan = ref({ x: 0, y: 0 });
 const panningSide = ref("");
 const draggingCrop = ref(false);
+const cropDragViewLock = ref(null);
 let panState = null;
 let cropDragState = null;
 
@@ -156,6 +160,16 @@ const cutoutModes = [
   { value: "auto", label: "自动抠图", title: "使用自动背景抠图" },
   { value: "manual", label: "手工抠图", title: "使用手工遮罩抠图并打开轮廓编辑器" },
 ];
+
+const externalMappingNames = computed(() => {
+  if (!props.externalPair) {
+    return "";
+  }
+  if (Array.isArray(props.externalPair.mappingNames) && props.externalPair.mappingNames.length) {
+    return props.externalPair.mappingNames.join(", ");
+  }
+  return String(props.externalPair.mappingName || "其他映射");
+});
 
 const builtinAlgorithm = computed(() => {
   const documentAlgorithm = String(props.documentProcess?.algorithm || "").trim();
@@ -469,11 +483,51 @@ function flipCropX(rect) {
   };
 }
 
+const manualSourceScale = computed(() => {
+  if (cropDragViewLock.value) {
+    return cropDragViewLock.value.scale;
+  }
+  const crop = activeCrop.value;
+  if (
+    !showInteractiveCropBox.value
+    || !crop
+    || !targetDisplaySize.value.width
+    || !targetDisplaySize.value.height
+  ) {
+    return previewScale.value;
+  }
+  return Math.min(
+    targetDisplaySize.value.width / Math.max(1, crop.width),
+    targetDisplaySize.value.height / Math.max(1, crop.height),
+  );
+});
+
+const manualCropCenterOffset = computed(() => {
+  if (cropDragViewLock.value) {
+    return {
+      x: cropDragViewLock.value.offsetX,
+      y: cropDragViewLock.value.offsetY,
+    };
+  }
+  const crop = activeCrop.value;
+  const srcW = sourceNaturalSize.value.width;
+  const srcH = sourceNaturalSize.value.height;
+  if (!showInteractiveCropBox.value || !crop || !srcW || !srcH) {
+    return { x: 0, y: 0 };
+  }
+  const scale = manualSourceScale.value;
+  const visual = flipCropX(crop);
+  return {
+    x: (srcW / 2 - (visual.x + visual.width / 2)) * scale,
+    y: (srcH / 2 - (visual.y + visual.height / 2)) * scale,
+  };
+});
+
 const interactiveCropBoxStyle = computed(() => {
   if (!activeCrop.value) {
     return {};
   }
-  const scale = previewScale.value;
+  const scale = manualSourceScale.value;
   const visual = flipCropX(activeCrop.value);
   return {
     left: `${visual.x * scale}px`,
@@ -537,7 +591,7 @@ const leftSource = computed(() => {
   if (!previewLeft.value) {
     return "";
   }
-  return frameUrl(
+  return api.frameUrl(
     "left",
     previewLeft.value,
     displayLeftFrame.value,
@@ -549,12 +603,12 @@ const rightSource = computed(() => {
     return "";
   }
   if (showCutout.value && hasCutout.value) {
-    return cutoutUrl(
+    return api.cutoutUrl(
       previewRight.value,
       displayRightFrame.value,
     );
   }
-  return frameUrl(
+  return api.frameUrl(
     "right",
     previewRight.value,
     displayRightFrame.value,
@@ -574,7 +628,7 @@ const edgeSource = computed(() => {
   if (!showEdges.value || !hasCutout.value || !previewRight.value) {
     return "";
   }
-  return cutoutEdgeUrl(
+  return api.cutoutEdgeUrl(
     previewRight.value,
     displayRightFrame.value,
   );
@@ -718,7 +772,7 @@ const leftHdSource = computed(() => {
   if (!previewLeft.value || !leftHdInfo.value.available) {
     return "";
   }
-  return hdImageUrl(previewLeft.value, displayLeftFrame.value, {
+  return api.hdImageUrl(previewLeft.value, displayLeftFrame.value, {
     scale: leftHdInfo.value.scale || undefined,
     v: leftHdInfo.value.updatedAt || undefined,
   });
@@ -729,7 +783,7 @@ async function refreshHdInfo() {
   const left = previewLeft.value;
   const leftFrame = displayLeftFrame.value;
   const empty = { available: false, scale: 0, scales: [], updatedAt: 0 };
-  const nextLeft = left ? await fetchHdInfo(left, leftFrame) : empty;
+  const nextLeft = left ? await api.fetchHdInfo(left, leftFrame) : empty;
   if (token !== hdFetchToken) {
     return;
   }
@@ -869,6 +923,13 @@ const targetBoxStyle = computed(() => {
 });
 
 const sourceDisplaySize = computed(() => {
+  if (showInteractiveCropBox.value) {
+    const scale = manualSourceScale.value;
+    return {
+      width: sourceNaturalSize.value.width * scale,
+      height: sourceNaturalSize.value.height * scale,
+    };
+  }
   const fit = effectiveSourceFit.value;
   if (fit === "original") {
     return sourceOriginalDisplaySize.value;
@@ -894,7 +955,14 @@ const sourceDisplaySize = computed(() => {
 });
 
 const sourcePreviewBoxStyle = computed(() => {
-  return positionedBoxStyle(sourceDisplaySize.value, "right");
+  const style = positionedBoxStyle(sourceDisplaySize.value, "right");
+  if (showInteractiveCropBox.value) {
+    const pan = activePan("right");
+    const offset = manualCropCenterOffset.value;
+    style["--pan-x"] = `${pan.x + offset.x}px`;
+    style["--pan-y"] = `${pan.y + offset.y}px`;
+  }
+  return style;
 });
 
 const cropWindowStyle = computed(() => {
@@ -1528,6 +1596,13 @@ function startCropDrag(handle, event) {
   event.preventDefault();
   event.stopPropagation();
   const target = event.currentTarget;
+  const currentScale = Math.max(0.01, manualSourceScale.value);
+  const currentOffset = manualCropCenterOffset.value;
+  cropDragViewLock.value = {
+    scale: currentScale,
+    offsetX: currentOffset.x,
+    offsetY: currentOffset.y,
+  };
   cropDragState = {
     handle,
     target,
@@ -1535,6 +1610,7 @@ function startCropDrag(handle, event) {
     startClientX: event.clientX,
     startClientY: event.clientY,
     startRect: { ...activeCrop.value },
+    scale: currentScale,
   };
   draggingCrop.value = true;
   target?.setPointerCapture?.(event.pointerId);
@@ -1546,7 +1622,7 @@ function moveCropDrag(event) {
   }
   event.preventDefault();
   event.stopPropagation();
-  const scale = Math.max(0.01, previewScale.value);
+  const scale = Math.max(0.01, cropDragState.scale || manualSourceScale.value);
   const dx = Math.round((event.clientX - cropDragState.startClientX) / scale);
   const dy = Math.round((event.clientY - cropDragState.startClientY) / scale);
   const start = flipCropX(cropDragState.startRect);
@@ -1610,6 +1686,7 @@ function stopCropDrag(event) {
   const { target, pointerId } = cropDragState;
   cropDragState = null;
   draggingCrop.value = false;
+  cropDragViewLock.value = null;
   if (target?.hasPointerCapture?.(pointerId)) {
     target.releasePointerCapture(pointerId);
   }
@@ -2217,6 +2294,36 @@ onBeforeUnmount(() => {
           粘贴配置
         </button>
       </div>
+    </div>
+
+    <div
+      v-if="externalPair"
+      class="external-mapping-banner"
+      :class="{ 'is-conflict': Boolean(pair) }"
+      role="status"
+    >
+      <span class="external-mapping-banner-text">
+        <template v-if="pair">
+          重复映射冲突：当前目标帧同时在本映射和
+          <strong>{{ externalMappingNames }}</strong>
+          中存在映射（{{ externalPair.sourceName || externalPair.source || "已映射" }}），请解绑其中之一以保证唯一映射。
+        </template>
+        <template v-else>
+          当前目标帧已在其他映射
+          <strong>{{ externalMappingNames }}</strong>
+          中映射到
+          <code>{{ externalPair.sourceName || externalPair.source || "-" }}</code>
+          ，为保证唯一映射当前不可重复绑定。
+        </template>
+      </span>
+      <button
+        v-if="externalPair.mappingName"
+        class="preview-image-toggle"
+        type="button"
+        @click="emit('open-external-mapping', externalPair)"
+      >
+        打开 {{ externalPair.mappingName }}
+      </button>
     </div>
 
     <div v-if="showCropToolbar" class="crop-editor-toolbar">

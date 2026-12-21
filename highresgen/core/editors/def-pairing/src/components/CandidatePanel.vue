@@ -11,9 +11,11 @@ import { Link2, Plus, Search, WandSparkles } from "@lucide/vue";
 import {
   frameLabel,
   framePairKey,
-  frameThumbnailAtlasStyle,
   isSameResource,
+  useDefPairingApi,
 } from "../lib/api";
+
+const api = useDefPairingApi();
 
 const ROW_HEIGHT = 32;
 const HEADER_HEIGHT = 27;
@@ -31,6 +33,10 @@ const props = defineProps({
   pairs: {
     type: Map,
     required: true,
+  },
+  externalPair: {
+    type: Object,
+    default: null,
   },
   selectedCandidateId: {
     type: Number,
@@ -218,7 +224,7 @@ function deduplicatedFrameIndices(item, frames) {
 }
 
 function thumbnailStyle(item, frameIndex) {
-  return frameThumbnailAtlasStyle(
+  return api.frameThumbnailAtlasStyle(
     "right",
     item,
     frameIndex,
@@ -474,7 +480,10 @@ function selectCandidate(candidate) {
         <button
           class="button button-secondary compact-button"
           type="button"
-          :disabled="!leftItem || selectedCandidateId === null"
+          :disabled="!leftItem || selectedCandidateId === null || Boolean(externalPair)"
+          :title="externalPair
+            ? `当前目标帧已在其他映射 (${(externalPair.mappingNames || [externalPair.mappingName]).filter(Boolean).join(', ')}) 中映射，无法重复绑定`
+            : '将当前选中的目标帧绑定到所选源帧'"
           @click="emit('bind', selectedCandidateId)"
         >
           <Link2 />

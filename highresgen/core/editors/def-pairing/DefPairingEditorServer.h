@@ -114,6 +114,13 @@ private:
 		QJsonObject process;
 	};
 
+	struct ExternalMappingEntry
+	{
+		QString mappingName;
+		QString source;
+		QString sourceName;
+	};
+
 	struct ScanResult
 	{
 		QVector<PairingItem> leftItems;
@@ -232,6 +239,12 @@ private:
 	QString mappingsRootPath() const;
 	QString validatedMappingName(const QString & name) const;
 	QString mappingPathForName(const QString & name) const;
+	QString effectiveActiveMappingName() const;
+	QString externalMappingsStamp(const QString & excludeMappingName) const;
+	QHash<QString, QVector<ExternalMappingEntry>> collectExternalTargetMappings(
+		const QString & excludeMappingName
+	) const;
+	QJsonArray buildExternalPairsArray(const QString & excludeMappingName) const;
 	QJsonObject pairingsDocument() const;
 	QJsonObject mappingsDocument() const;
 	QJsonObject buildData() const;
@@ -316,6 +329,9 @@ private:
 	QString resourcePickerError;
 	mutable QJsonObject pairingDataCache;
 	mutable bool pairingDataCacheValid = false;
+	mutable QString pairingDataExternalStamp;
+	qint64 activeMappingFileMtimeMs = 0;
+	qint64 activeMappingFileSize = -1;
 	int pairingDataRevision = 0;
 	std::thread scanThread;
 	std::atomic<int> scanProgress {0};

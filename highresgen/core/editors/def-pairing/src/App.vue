@@ -4,6 +4,7 @@ import {
   nextTick,
   onBeforeUnmount,
   onMounted,
+  provide,
   ref,
 } from "vue";
 import { Save, X } from "@lucide/vue";
@@ -12,18 +13,32 @@ import ComparisonPreview from "./components/ComparisonPreview.vue";
 import PairingTable from "./components/PairingTable.vue";
 import ResourcePickerDialog from "./components/ResourcePickerDialog.vue";
 import {
-  currentConfigName,
-  currentModId,
+  DEF_PAIRING_API_KEY,
+  createDefPairingApi,
   frameLabel,
   framePairKey,
   frameReference,
   isSameResource,
+} from "./lib/api";
+
+const props = defineProps({
+  shellContext: {
+    type: Object,
+    default: null,
+  },
+});
+
+const api = createDefPairingApi(props.shellContext);
+provide(DEF_PAIRING_API_KEY, api);
+const {
+  currentConfigName,
+  currentModId,
   mappingNameFromLocation,
   request,
   setMappingNameInLocation,
   updateViewState,
   viewStateFromLocation,
-} from "./lib/api";
+} = api;
 
 const LOW_CONFIDENCE = 58;
 const SAVE_DELAY = 650;
@@ -42,6 +57,7 @@ const PANE_RESIZER_WIDTH = 8;
 const leftItems = ref([]);
 const rightItems = ref([]);
 const pairs = ref(new Map());
+const externalPairs = ref(new Map());
 const animationPairs = ref(new Map());
 const documentProcess = ref({});
 const selectedLeftId = ref(null);
@@ -186,6 +202,14 @@ const currentPair = computed(() => {
   return selectedLeftId.value === null
     ? null
     : pairForLeftFrame(selectedLeftId.value, selectedLeftFrame.value);
+});
+
+const currentExternalPair = computed(() => {
+  return selectedLeftId.value === null
+    ? null
+    : externalPairs.value.get(
+      framePairKey(selectedLeftId.value, selectedLeftFrame.value)
+    ) || null;
 });
 
 const previewRight = computed(() => {
@@ -410,6 +434,17 @@ function assignPair(
     return;
   }
   const leftKey = framePairKey(leftId, leftFrame);
+  const external = externalPairs.value.get(leftKey);
+  if (external) {
+    const names = Array.isArray(external.mappingNames) && external.mappingNames.length
+      ? external.mappingNames.join(", ")
+      : (external.mappingName || "其他映射");
+    showToast(
+      `该目标帧已在其他映射 (${names}) 中映射，不能重复绑定；请先在 ${names} 中解绑`,
+      true
+    );
+    return;
+  }
   const current = pairs.value.get(leftKey);
   const existingSourcePair = pairForRightFrame(rightId, rightFrame);
 
@@ -552,7 +587,8 @@ async function setCutoutMode(mode) {
     }
   }
   try {
-    await request("api/manual-cutout", {
+    const embedded = Boolean(props.shellContext?.embedded);
+    const result = await request("api/manual-cutout", {
       method: "POST",
       body: JSON.stringify({
         mapping: activeMappingName.value || mappingNameFromLocation(),
@@ -561,8 +597,31 @@ async function setCutoutMode(mode) {
           pair.leftId,
           pair.leftFrameIndex
         ),
+        openInBrowser: !embedded,
       }),
     });
+    if (embedded && props.shellContext?.onOpenTab) {
+      const fullMapping = result.mapping || activeMappingName.value || mappingNameFromLocation();
+      const shortName = result.mappingShort || activeMappingName.value || fullMapping.split("/").pop() || "Contour";
+      const targetPair = result.pair || framePairKey(pair.leftId, pair.leftFrameIndex);
+      const targetFrame = Number.isInteger(Number(result.frame))
+        ? Number(result.frame)
+        : pair.leftFrameIndex;
+      props.shellContext.onOpenTab({
+        kind: "contour",
+        key: `contour:${currentModId()}:${currentConfigName()}:${shortName}`,
+        title: shortName,
+        subtitle: `#${pair.leftFrameIndex}`,
+        params: {
+          mod: currentModId(),
+          config: currentConfigName(),
+          mapping: fullMapping,
+          mappingShort: shortName,
+          pair: targetPair,
+          frame: targetFrame,
+        },
+      });
+    }
   } catch (error) {
     showToast(error.message, true);
   }
@@ -1195,6 +1254,11 @@ async function savePairs(silent = true) {
     });
     pairingsPath.value = payload.path || pairingsPath.value;
     setSaveStatus("saved", "已自动保存");
+    props.shellContext?.onMetaChange?.({ dirty: false });
+    props.shellContext?.onDataChanged?.({
+      scope: "mapping",
+      mapping: activeMappingName.value || mappingNameFromLocation(),
+    });
     if (!silent) {
       showToast(`已保存 ${payload.count} 组配对`);
     }
@@ -1208,6 +1272,7 @@ async function savePairs(silent = true) {
 
 function markDirty() {
   setSaveStatus("saving", "待保存");
+  props.shellContext?.onMetaChange?.({ dirty: true });
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     void savePairs(true);
@@ -1294,6 +1359,26 @@ function applyData(data) {
     });
   }
   pairs.value = next;
+  const nextExternal = new Map();
+  for (const external of data.externalPairs || []) {
+    const leftId = Number(external.leftId);
+    const leftFrameIndex = Number(external.leftFrameIndex || 0);
+    if (Number.isFinite(leftId) && Number.isFinite(leftFrameIndex)) {
+      nextExternal.set(framePairKey(leftId, leftFrameIndex), {
+        leftId,
+        leftFrameIndex,
+        target: String(external.target || ""),
+        mappingName: String(external.mappingName || ""),
+        mappingNames: Array.isArray(external.mappingNames)
+          ? external.mappingNames.map((value) => String(value))
+          : (external.mappingName ? [String(external.mappingName)] : []),
+        source: String(external.source || ""),
+        sourceName: String(external.sourceName || ""),
+        entries: Array.isArray(external.entries) ? external.entries : [],
+      });
+    }
+  }
+  externalPairs.value = nextExternal;
   const animations = new Map();
   for (const animation of data.animations || []) {
     const leftId = Number(animation.leftId);
@@ -1341,14 +1426,62 @@ async function loadData() {
   }
 }
 
+function openExternalMapping(externalPair) {
+  const targetMapping = String(externalPair?.mappingName || "").trim();
+  if (!targetMapping) {
+    return;
+  }
+  const mod = currentModId();
+  const config = currentConfigName();
+  if (props.shellContext?.embedded && props.shellContext?.onOpenTab) {
+    props.shellContext.onOpenTab({
+      kind: "def-pairing",
+      key: `def-pairing:${mod}:${config}:${targetMapping}`,
+      title: targetMapping,
+      subtitle: "",
+      params: {
+        mod,
+        config,
+        mapping: targetMapping,
+      },
+    });
+    return;
+  }
+  const url = new URL("/mapping/def-pairing/", location.origin);
+  url.searchParams.set("mod", mod);
+  url.searchParams.set("config", config);
+  url.searchParams.set("mapping", targetMapping);
+  window.open(url.toString(), "_blank", "noopener");
+}
+
 function openAnimationMapping(animation) {
   if (!animation) {
     return;
   }
+  const mod = currentModId();
+  const config = currentConfigName();
+  const mapping = activeMappingName.value || mappingNameFromLocation();
+  if (props.shellContext?.embedded && props.shellContext?.onOpenTab) {
+    const leftItem = leftItems.value.find((item) => item.id === Number(animation.leftId));
+    const title = (leftItem?.name || mapping || "Animation").replace(/\.\w+$/, "");
+    props.shellContext.onOpenTab({
+      kind: "animation-mapping",
+      key: `animation:${mod}:${config}:${mapping}:${animation.leftId}:${animation.rightId}`,
+      title,
+      subtitle: "",
+      params: {
+        mod,
+        config,
+        mapping,
+        leftId: Number(animation.leftId),
+        rightId: Number(animation.rightId),
+      },
+    });
+    return;
+  }
   const url = new URL("/mapping/animation/", location.origin);
-  url.searchParams.set("mod", currentModId());
-  url.searchParams.set("config", currentConfigName());
-  const mapping = mappingNameFromLocation();
+  url.searchParams.set("mod", mod);
+  url.searchParams.set("config", config);
   if (mapping) {
     url.searchParams.set("mapping", mapping);
   }
@@ -1405,6 +1538,11 @@ function openInMain(detail) {
     frame,
     nonce,
   };
+
+  if (props.shellContext?.embedded && props.shellContext?.onJumpResource) {
+    props.shellContext.onJumpResource(target);
+    return;
+  }
 
   const url = new URL(`/main/${encodeURIComponent(mod)}/`, location.origin);
   url.searchParams.set("config", config);
@@ -1535,6 +1673,10 @@ async function saveConfigEditor() {
     });
     applyData(payload.data);
     configEditorOpen.value = false;
+    props.shellContext?.onDataChanged?.({
+      scope: "mapping",
+      mapping: activeMappingName.value || mappingNameFromLocation(),
+    });
     showToast("映射 JSON 已保存并应用");
   } catch (error) {
     configEditorError.value = error.message;
@@ -1544,7 +1686,7 @@ async function saveConfigEditor() {
 }
 
 onMounted(() => {
-  if (window.name === MAIN_WINDOW_NAME) {
+  if (!props.shellContext?.embedded && window.name === MAIN_WINDOW_NAME) {
     window.name = "";
   }
   if (activeMappingName.value) {
@@ -1573,6 +1715,9 @@ onBeforeUnmount(() => {
 });
 
 function onKeyDown(event) {
+  if (props.shellContext && !props.shellContext.isActive?.()) {
+    return;
+  }
   if (
     event.target instanceof HTMLInputElement
     || event.target instanceof HTMLTextAreaElement
@@ -1603,6 +1748,52 @@ function onKeyDown(event) {
   });
 }
 
+function updateParams(nextParams = {}) {
+  if (!nextParams || typeof nextParams !== "object") {
+    return;
+  }
+  if (typeof nextParams.pair === "string" && nextParams.pair.includes(":")) {
+    const [rawLeftId, rawLeftFrame] = nextParams.pair.split(":");
+    const leftId = Number(rawLeftId);
+    const leftFrame = Number(rawLeftFrame);
+    if (
+      Number.isInteger(leftId)
+      && leftItems.value.some((item) => item.id === leftId)
+    ) {
+      selectLeft(leftId, Number.isInteger(leftFrame) ? leftFrame : 0);
+    }
+  }
+}
+
+function activate(info = {}) {
+  void nextTick(() => {
+    fitPaneWidths();
+  });
+  if (info?.stale) {
+    contentRevision.value += 1;
+    if (Array.isArray(info.scopes) && info.scopes.includes("mapping")) {
+      void loadData();
+    } else {
+      dataRevision.value += 1;
+    }
+  }
+}
+
+function deactivate() {
+  saveViewPreferences();
+}
+
+async function save() {
+  return savePairs(true);
+}
+
+defineExpose({
+  updateParams,
+  activate,
+  deactivate,
+  save,
+});
+
 </script>
 
 <template>
@@ -1612,6 +1803,7 @@ function onKeyDown(event) {
       :all-count="leftItems.length"
       :right-by-id="rightById"
       :pairs="pairs"
+      :external-pairs="externalPairs"
       :animations="animationPairs"
       :selected-id="selectedLeftId"
       :filter="filter"
@@ -1650,6 +1842,7 @@ function onKeyDown(event) {
       :left-item="selectedLeft"
       :right-by-id="rightById"
       :pairs="pairs"
+      :external-pair="currentExternalPair"
       :selected-candidate-id="selectedCandidateId"
       :low-confidence="LOW_CONFIDENCE"
       :cache-key="dataRevision"
@@ -1684,6 +1877,7 @@ function onKeyDown(event) {
         :left-item="selectedLeft"
         :right-item="previewRight"
         :pair="currentPair"
+        :external-pair="currentExternalPair"
         :all-pairs="pairs"
         :document-process="documentProcess"
         :left-frame="selectedLeftFrame"
@@ -1694,6 +1888,7 @@ function onKeyDown(event) {
         @update-process="updatePairProcess"
         @copy-config="copyPairConfig"
         @paste-config="pastePairConfig"
+        @open-external-mapping="openExternalMapping"
       />
     </aside>
   </main>

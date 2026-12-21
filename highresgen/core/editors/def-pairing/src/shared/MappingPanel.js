@@ -309,6 +309,60 @@ const MAPPING_PANEL_STYLE = `
     color: #a15a24;
   }
 
+  .frame-row.is-external-mapped td {
+    background: #f5f7fa;
+    color: #5b6870;
+  }
+
+  .frame-row.is-external-mapped:hover td {
+    background: #eaf0f7;
+  }
+
+  .frame-row.is-external-mapped.is-active td {
+    background: #dce7f5;
+  }
+
+  .frame-row.is-external-mapped.is-active td:first-child {
+    box-shadow: inset 3px 0 0 #2b6d9d;
+  }
+
+  .frame-row.is-conflict td {
+    background: #fdf2f0;
+  }
+
+  .frame-row.is-conflict.is-active td:first-child {
+    box-shadow: inset 3px 0 0 #b42d20;
+  }
+
+  .external-mapping-badge {
+    display: inline-block;
+    max-width: 100%;
+    overflow: hidden;
+    padding: 1px 5px;
+    border: 1px solid #c3d6ec;
+    border-radius: 3px;
+    color: #24578a;
+    background: #e9f2fc;
+    font-size: 9px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    vertical-align: middle;
+    white-space: nowrap;
+  }
+
+  .conflict-mapping-badge {
+    display: inline-block;
+    flex: 0 0 auto;
+    padding: 1px 4px;
+    border: 1px solid #e4a9a2;
+    border-radius: 3px;
+    color: #a52a1f;
+    background: #fde2de;
+    font-size: 9px;
+    font-weight: 650;
+    white-space: nowrap;
+  }
+
   .frame-row:focus-visible {
     outline: 2px solid var(--focus, #2b6d9d);
     outline-offset: -2px;
@@ -465,6 +519,7 @@ class MappingPanel extends HTMLElement {
       items: [],
       rightById: new Map(),
       pairs: new Map(),
+      externalPairs: new Map(),
       selectedId: null,
       selectedFrame: 0,
       filter: "mapped",
@@ -487,6 +542,7 @@ class MappingPanel extends HTMLElement {
     this.modelRows = [];
     this.rowIndexByKey = new Map();
     this.pairsByLeftId = new Map();
+    this.externalPairsByLeftId = new Map();
     this.renderedStart = -1;
     this.renderedEnd = -1;
     this.renderScheduled = false;
@@ -589,6 +645,7 @@ class MappingPanel extends HTMLElement {
       "items",
       "rightById",
       "pairs",
+      "externalPairs",
       "animations",
       "filter",
       "search",
@@ -710,6 +767,25 @@ class MappingPanel extends HTMLElement {
     return this.state.pairs.get(pairKey(leftId, leftFrame)) || null;
   }
 
+  externalPairFor(leftId, leftFrame) {
+    const map = this.state.externalPairs;
+    const key = pairKey(leftId, leftFrame);
+    if (map instanceof Map) {
+      return map.get(key) || null;
+    }
+    return map?.[key] || null;
+  }
+
+  externalMappingNames(externalPair) {
+    if (!externalPair) {
+      return "";
+    }
+    if (Array.isArray(externalPair.mappingNames) && externalPair.mappingNames.length) {
+      return externalPair.mappingNames.join(", ");
+    }
+    return String(externalPair.mappingName || "其他映射");
+  }
+
   aiStatusFor(leftId, leftFrame, pair) {
     if (!pair) {
       return "missing";
@@ -790,6 +866,10 @@ class MappingPanel extends HTMLElement {
     return this.pairsByLeftId.get(Number(itemId)) || [];
   }
 
+  externalPairsForItem(itemId) {
+    return this.externalPairsByLeftId.get(Number(itemId)) || [];
+  }
+
   frameCountFor(item) {
     return Math.max(1, Number(item?.sourceFrameCount || 1));
   }
@@ -813,9 +893,11 @@ class MappingPanel extends HTMLElement {
     const frames = [];
     if (this.state.filter === "mapped") {
       for (const pair of this.pairsForItem(item.id)) {
+        const frameIndex = Number(pair.leftFrameIndex);
         frames.push({
-          frameIndex: Number(pair.leftFrameIndex),
+          frameIndex,
           pair,
+          externalPair: this.externalPairFor(item.id, frameIndex),
         });
       }
       frames.sort((a, b) => a.frameIndex - b.frameIndex);
@@ -825,7 +907,11 @@ class MappingPanel extends HTMLElement {
     for (let frameIndex = 0; frameIndex < frameCount; ++frameIndex) {
       const pair = this.pairFor(item.id, frameIndex);
       if (this.frameMatchesFilter(pair)) {
-        frames.push({ frameIndex, pair });
+        frames.push({
+          frameIndex,
+          pair,
+          externalPair: this.externalPairFor(item.id, frameIndex),
+        });
       }
     }
     return this.deduplicatedFrames(item, frames);
@@ -874,15 +960,32 @@ class MappingPanel extends HTMLElement {
     if (item.name.toLocaleLowerCase().includes(query)) {
       return true;
     }
-    return frames.some(({ pair }) => {
+    return frames.some(({ pair, externalPair }) => {
       const right = pair
         ? this.state.rightById.get(Number(pair.rightId))
         : null;
-      return right
-        ? sourceLabel(right, Number(pair.rightFrameIndex))
+      if (
+        right
+        && sourceLabel(right, Number(pair.rightFrameIndex))
           .toLocaleLowerCase()
           .includes(query)
-        : false;
+      ) {
+        return true;
+      }
+      if (externalPair) {
+        const externalText = [
+          this.externalMappingNames(externalPair),
+          externalPair.sourceName || "",
+          externalPair.source || "",
+          "其他映射",
+        ]
+          .join(" ")
+          .toLocaleLowerCase();
+        if (externalText.includes(query)) {
+          return true;
+        }
+      }
+      return false;
     });
   }
 
@@ -960,6 +1063,21 @@ class MappingPanel extends HTMLElement {
     }
     this.pairsByLeftId = pairsByLeftId;
 
+    const externalPairsByLeftId = new Map();
+    const externalValues = this.state.externalPairs instanceof Map
+      ? this.state.externalPairs.values()
+      : Object.values(this.state.externalPairs || {});
+    for (const externalPair of externalValues) {
+      const itemId = Number(externalPair.leftId);
+      let list = externalPairsByLeftId.get(itemId);
+      if (!list) {
+        list = [];
+        externalPairsByLeftId.set(itemId, list);
+      }
+      list.push(externalPair);
+    }
+    this.externalPairsByLeftId = externalPairsByLeftId;
+
     const modelRows = [];
     const visibleRows = [];
     const rowIndexByKey = new Map();
@@ -977,8 +1095,9 @@ class MappingPanel extends HTMLElement {
         item,
         frames,
         mappedCount: this.pairsForItem(item.id).length,
+        externalCount: this.externalPairsForItem(item.id).length,
       });
-      for (const { frameIndex, pair } of frames) {
+      for (const { frameIndex, pair, externalPair } of frames) {
         const key = pairKey(item.id, frameIndex);
         const descriptor = {
           kind: "frame",
@@ -986,6 +1105,7 @@ class MappingPanel extends HTMLElement {
           item,
           frameIndex,
           pair,
+          externalPair,
         };
         rowIndexByKey.set(key, modelRows.length);
         modelRows.push(descriptor);
@@ -1077,7 +1197,7 @@ class MappingPanel extends HTMLElement {
   }
 
   createGroupRow(descriptor, index) {
-    const { item, frames, mappedCount } = descriptor;
+    const { item, frames, mappedCount, externalCount = 0 } = descriptor;
     const group = document.createElement("tr");
     group.className = "pair-row";
     group.dataset.rowIndex = String(index);
@@ -1096,7 +1216,13 @@ class MappingPanel extends HTMLElement {
     count.colSpan = 2;
     const badge = document.createElement("span");
     badge.className = "frame-count-badge";
-    badge.textContent = `${mappedCount} / ${this.frameCountFor(item)}`;
+    const totalFrames = this.frameCountFor(item);
+    badge.textContent = externalCount > 0
+      ? `${mappedCount} (+${externalCount}) / ${totalFrames}`
+      : `${mappedCount} / ${totalFrames}`;
+    if (externalCount > 0) {
+      badge.title = `当前映射 ${mappedCount} 帧，其他映射 ${externalCount} 帧，共 ${totalFrames} 帧`;
+    }
     count.append(badge);
     group.append(path, count);
     if (this.state.showAiStatus) {
@@ -1136,6 +1262,7 @@ class MappingPanel extends HTMLElement {
       item,
       frameIndex,
       pair,
+      externalPair = null,
     } = descriptor;
     const row = document.createElement("tr");
     row.className = "frame-row";
@@ -1152,6 +1279,8 @@ class MappingPanel extends HTMLElement {
         pair && Number(pair.score) < Number(this.state.lowConfidence)
       )
     );
+    row.classList.toggle("is-external-mapped", !pair && Boolean(externalPair));
+    row.classList.toggle("is-conflict", Boolean(pair && externalPair));
     row.tabIndex = 0;
 
     const pathCell = document.createElement("td");
@@ -1178,7 +1307,24 @@ class MappingPanel extends HTMLElement {
       label.textContent = sourceLabel(right, sourceFrame);
       copy.append(label);
       summary.append(copy);
+      if (externalPair) {
+        const externalNames = this.externalMappingNames(externalPair);
+        const conflictBadge = document.createElement("span");
+        conflictBadge.className = "conflict-mapping-badge";
+        conflictBadge.textContent = `重复: ${externalNames}`;
+        conflictBadge.title = `重复映射冲突：该目标帧同时在 ${externalNames} 中存在映射`;
+        summary.append(conflictBadge);
+      }
       sourceCell.append(summary);
+    } else if (externalPair) {
+      const externalNames = this.externalMappingNames(externalPair);
+      const badge = document.createElement("span");
+      badge.className = "external-mapping-badge";
+      badge.textContent = `已被 ${externalNames} 映射`;
+      badge.title = externalPair.sourceName
+        ? `已在其他映射 ${externalNames} 中映射到 ${externalPair.sourceName}`
+        : `已在其他映射 ${externalNames} 中映射`;
+      sourceCell.append(badge);
     } else {
       sourceCell.textContent = "-";
     }

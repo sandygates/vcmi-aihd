@@ -7,6 +7,7 @@ const DEF_PAIRING_API = "/mapping/def-pairing";
 const LAUNCH_PARAMS = new URLSearchParams(window.location.search);
 const REQUESTED_MAPPING = LAUNCH_PARAMS.get("mapping") || "";
 const REQUESTED_MOD = LAUNCH_PARAMS.get("mod") || "data";
+const REQUESTED_CONFIG = LAUNCH_PARAMS.get("config") || "";
 const REQUESTED_LEFT_ID = Number.parseInt(
   LAUNCH_PARAMS.get("leftId") || "",
   10,
@@ -15,6 +16,25 @@ const REQUESTED_RIGHT_ID = Number.parseInt(
   LAUNCH_PARAMS.get("rightId") || "",
   10,
 );
+const REQUESTED_LEFT_NAME = (LAUNCH_PARAMS.get("leftName") || "").trim();
+const REQUESTED_RIGHT_NAME = (LAUNCH_PARAMS.get("rightName") || "").trim();
+
+function defPairingUrl(
+  endpoint,
+  mod = REQUESTED_MOD,
+  config = REQUESTED_CONFIG,
+  mapping = REQUESTED_MAPPING,
+) {
+  const params = new URLSearchParams();
+  params.set("mod", mod || "data");
+  if (config) {
+    params.set("config", config);
+  }
+  if (mapping) {
+    params.set("mapping", mapping);
+  }
+  return `${DEF_PAIRING_API}/${endpoint}?${params.toString()}`;
+}
 const CANDIDATE_GROUP_NAMES = [
   "MOVING",
   "MOUSEON",
@@ -45,9 +65,13 @@ const MAPPING_RULE = {
 };
 const DISPLAY_MAX_WIDTH = 140;
 const DISPLAY_MAX_HEIGHT = 126;
+const CANDIDATE_MAX_WIDTH = 132;
+const CANDIDATE_MAX_HEIGHT = 108;
+const FOREGROUND_CROP_CONCURRENCY = 12;
 const displayScaleCache = new Map();
 const mapDisplayScaleCache = new Map();
 const pinnedCandidateGroups = new Map();
+const loadedImageCache = new Map();
 
 const elements = {
   select: document.getElementById("creature-select"),
@@ -82,9 +106,12 @@ let groupAnimationViews = [];
 let groupAnimationTimer = null;
 let pendingAutosavePayload = null;
 let autosaveInFlight = false;
+let autosavePromise = null;
 let autosaveRetryTimer = null;
+let explicitSaveNoticePending = false;
 let fileStateLoaded = false;
 let fileDirty = false;
+let reloadGenericInFlight = false;
 let imageLoadInFlight = false;
 let pointerDragCandidate = null;
 let suppressCandidateClick = false;
@@ -267,10 +294,18 @@ function mirrorStateToLocal(savedAt) {
   localStorage.setItem(BACKUP_STORAGE_KEY, serialized);
 }
 
-function updateSaveStatus(savedAt = null, error = null, filePath = null) {
+function updateSaveStatus(savedAt = null, error = null, filePath = null, saving = false) {
   elements.saveStatus.classList.toggle("is-error", Boolean(error));
+  elements.saveStatus.classList.toggle("is-dirty", Boolean(saving));
   if (error) {
     elements.saveStatus.textContent = "文件保存失败";
+    return;
+  }
+  if (saving) {
+    elements.saveStatus.textContent = "正在保存…";
+    if (filePath) {
+      elements.savePath.textContent = `文件：${filePath}`;
+    }
     return;
   }
 
@@ -322,83 +357,142 @@ function buildExportPayload() {
   };
 }
 
+async function fetchGenericSelection(mod, config, mapping) {
+  const selectUrl = defPairingUrl("api/select-mapping", mod, config, mapping);
+  const response = await fetch(selectUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: mapping }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload.ok === false) {
+    throw new Error(payload.error || `HTTP ${response.status}`);
+  }
+  return payload.data || {};
+}
+
 async function flushFileSave() {
   if (autosaveInFlight) {
-    return;
+    return autosavePromise || true;
   }
 
   autosaveInFlight = true;
-  while (pendingAutosavePayload) {
-    const payload = pendingAutosavePayload;
-    pendingAutosavePayload = null;
-    try {
-      const saveUrl = genericContext
-        ? `${DEF_PAIRING_API}/api/pairs?mod=${encodeURIComponent(genericContext.mod)}`
-        : `${API_BASE}/api/mappings`;
-      const response = await fetch(saveUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok || !result.ok) {
-        if (response.status === 409) {
-          localStorage.setItem(CONFLICT_STORAGE_KEY, JSON.stringify(payload));
-          updateSaveStatus(null, new Error(result.error || "revision conflict"));
-          autosaveInFlight = false;
-          return;
+  let lastSaveOk = true;
+  autosavePromise = (async () => {
+    while (pendingAutosavePayload) {
+      let payload = pendingAutosavePayload;
+      pendingAutosavePayload = null;
+      const notifyExplicit = explicitSaveNoticePending;
+      explicitSaveNoticePending = false;
+      try {
+        let freshSelection = null;
+        if (genericContext) {
+          try {
+            freshSelection = await fetchGenericSelection(
+              genericContext.mod,
+              genericContext.config,
+              genericContext.mapping,
+            );
+          } catch {
+            freshSelection = null;
+          }
+          payload = buildGenericPairsPayload(freshSelection);
         }
-        throw new Error(result.error || `HTTP ${response.status}`);
-      }
-      if (autosaveRetryTimer !== null) {
-        window.clearTimeout(autosaveRetryTimer);
-        autosaveRetryTimer = null;
-      }
-      if (genericContext) {
+        const saveUrl = genericContext
+          ? defPairingUrl(
+            "api/pairs",
+            genericContext.mod,
+            genericContext.config,
+            genericContext.mapping,
+          )
+          : `${API_BASE}/api/mappings`;
+        const response = await fetch(saveUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.ok) {
+          if (response.status === 409) {
+            localStorage.setItem(CONFLICT_STORAGE_KEY, JSON.stringify(payload));
+            const conflictError = new Error(result.error || "revision conflict");
+            updateSaveStatus(null, conflictError);
+            showToast(`保存失败：${conflictError.message}`);
+            lastSaveOk = false;
+            return false;
+          }
+          throw new Error(result.error || `HTTP ${response.status}`);
+        }
+        if (autosaveRetryTimer !== null) {
+          window.clearTimeout(autosaveRetryTimer);
+          autosaveRetryTimer = null;
+        }
+        if (genericContext) {
+          if (freshSelection) {
+            syncGenericContextSelection(freshSelection, payload.pairs);
+          }
+          if (!pendingAutosavePayload) {
+            fileDirty = false;
+          }
+          genericContext.savedAt = result.savedAt || new Date().toISOString();
+          updateSaveStatus(
+            genericContext.savedAt,
+            null,
+            result.path || genericContext.filePath,
+          );
+          if (notifyExplicit) {
+            showToast("已保存到配置");
+          }
+          continue;
+        }
+        if (Number(result.revision) > stateRevision) {
+          stateRevision = Number(result.revision);
+        }
         if (!pendingAutosavePayload) {
           fileDirty = false;
         }
-        genericContext.savedAt = result.savedAt || new Date().toISOString();
-        updateSaveStatus(
-          genericContext.savedAt,
-          null,
-          result.path || genericContext.filePath,
-        );
-        continue;
+        mirrorStateToLocal(result.savedAt);
+        updateSaveStatus(result.savedAt, null, result.relativePath || result.path);
+        if (notifyExplicit) {
+          showToast("已保存到配置");
+        }
+      } catch (error) {
+        lastSaveOk = false;
+        if (!pendingAutosavePayload) {
+          pendingAutosavePayload = payload;
+        }
+        updateSaveStatus(null, error);
+        if (notifyExplicit) {
+          showToast(`保存失败：${error.message}`);
+        }
+        autosaveRetryTimer = window.setTimeout(() => {
+          autosaveRetryTimer = null;
+          void flushFileSave();
+        }, 2000);
+        break;
       }
-      if (Number(result.revision) > stateRevision) {
-        stateRevision = Number(result.revision);
-      }
-      if (!pendingAutosavePayload) {
-        fileDirty = false;
-      }
-      mirrorStateToLocal(result.savedAt);
-      updateSaveStatus(result.savedAt, null, result.relativePath || result.path);
-    } catch (error) {
-      if (!pendingAutosavePayload) {
-        pendingAutosavePayload = payload;
-      }
-      updateSaveStatus(null, error);
-      autosaveRetryTimer = window.setTimeout(() => {
-        autosaveRetryTimer = null;
-        flushFileSave();
-      }, 2000);
-      break;
     }
+    return lastSaveOk;
+  })();
+
+  try {
+    return await autosavePromise;
+  } finally {
+    autosaveInFlight = false;
+    autosavePromise = null;
   }
-  autosaveInFlight = false;
 }
 
 function queueFileSave() {
   if (!data || !fileDirty) {
-    return;
+    return Promise.resolve(true);
   }
   pendingAutosavePayload = buildExportPayload();
   if (autosaveRetryTimer !== null) {
     window.clearTimeout(autosaveRetryTimer);
     autosaveRetryTimer = null;
   }
-  flushFileSave();
+  return flushFileSave();
 }
 
 function flushOnPageHide() {
@@ -409,7 +503,12 @@ function flushOnPageHide() {
       { type: "application/json" },
     );
     const saveUrl = genericContext
-      ? `${DEF_PAIRING_API}/api/pairs?mod=${encodeURIComponent(genericContext.mod)}`
+      ? defPairingUrl(
+        "api/pairs",
+        genericContext.mod,
+        genericContext.config,
+        genericContext.mapping,
+      )
       : `${API_BASE}/api/mappings`;
     navigator.sendBeacon(saveUrl, payload);
   }
@@ -418,12 +517,13 @@ function flushOnPageHide() {
 function persistState() {
   const savedAt = new Date().toISOString();
   if (genericContext) {
+    if (fileStateLoaded && fileDirty) {
+      updateSaveStatus(null, null, genericContext.filePath, true);
+      return queueFileSave();
+    }
     genericContext.savedAt = savedAt;
     updateSaveStatus(savedAt, null, genericContext.filePath);
-    if (fileStateLoaded && fileDirty) {
-      queueFileSave();
-    }
-    return;
+    return Promise.resolve(true);
   }
 
   try {
@@ -436,8 +536,9 @@ function persistState() {
     updateSaveStatus(null, error);
   }
   if (fileStateLoaded && fileDirty) {
-    queueFileSave();
+    return queueFileSave();
   }
+  return Promise.resolve(true);
 }
 
 function currentCreature() {
@@ -587,6 +688,7 @@ function buildGenericCreature(context) {
     }
     framesByGroup.get(reference.group).push({
       frame: reference.frame,
+      hash,
       width: Math.max(1, Number(rightItem.width) || 1),
       height: Math.max(1, Number(rightItem.height) || 1),
       asset: genericImageUrl(rightItem, index),
@@ -622,19 +724,137 @@ function buildGenericCreature(context) {
   };
 }
 
-function buildGenericPairsPayload() {
+function normalizeDefBaseName(name) {
+  return String(name || "").trim().replace(/\.def$/i, "").toUpperCase();
+}
+
+function findGenericAnimation(
+  selection,
+  { leftName = "", rightName = "", leftId = NaN, rightId = NaN } = {},
+) {
+  const leftItems = selection.leftItems || [];
+  const rightItems = selection.rightItems || [];
+  const leftById = new Map(leftItems.map((item) => [Number(item.id), item]));
+  const rightById = new Map(rightItems.map((item) => [Number(item.id), item]));
+  const animations = selection.animations || [];
+
+  const targetLeftName = normalizeDefBaseName(leftName);
+  const targetRightName = normalizeDefBaseName(rightName);
+  let animation = null;
+  if (targetLeftName) {
+    if (targetRightName) {
+      animation = animations.find((entry) => {
+        const left = leftById.get(Number(entry.leftId));
+        const right = rightById.get(Number(entry.rightId));
+        return normalizeDefBaseName(left?.name) === targetLeftName
+          && normalizeDefBaseName(right?.name) === targetRightName;
+      }) || null;
+    }
+    if (!animation) {
+      animation = animations.find((entry) => {
+        const left = leftById.get(Number(entry.leftId));
+        return normalizeDefBaseName(left?.name) === targetLeftName;
+      }) || null;
+    }
+  }
+  if (!animation && Number.isFinite(leftId)) {
+    animation = animations.find((entry) => {
+      return Number(entry.leftId) === leftId
+        && (!Number.isFinite(rightId) || Number(entry.rightId) === rightId);
+    }) || null;
+  }
+  if (!animation && Number.isFinite(leftId)) {
+    animation = animations.find((entry) => Number(entry.leftId) === leftId) || null;
+  }
+  if (!animation && animations.length) {
+    animation = animations[0];
+  }
+  return {
+    animation,
+    leftItems,
+    rightItems,
+    leftItem: animation ? leftById.get(Number(animation.leftId)) || null : null,
+    rightItem: animation ? rightById.get(Number(animation.rightId)) || null : null,
+  };
+}
+
+function syncGenericContextSelection(selection, savedPairEntries) {
+  if (!genericContext || !selection) {
+    return;
+  }
+  const matched = findGenericAnimation(selection, {
+    leftName: genericContext.leftItem?.name || "",
+    rightName: genericContext.rightItem?.name || "",
+    leftId: Number(genericContext.leftItem?.id),
+    rightId: Number(genericContext.rightItem?.id),
+  });
+  const leftItems = matched.leftItems;
+  const rightItems = matched.rightItems;
+  const leftByName = new Map(
+    leftItems.map((item) => [String(item.name || "").toUpperCase(), item]),
+  );
+  const rightByName = new Map(
+    rightItems.map((item) => [String(item.name || "").toUpperCase(), item]),
+  );
+  const nextPairs = [];
+  for (const entry of savedPairEntries || []) {
+    const left = leftByName.get(String(entry.left || "").toUpperCase());
+    const right = rightByName.get(String(entry.right || "").toUpperCase());
+    if (!left || !right) {
+      continue;
+    }
+    nextPairs.push({
+      leftId: Number(left.id),
+      leftFrameIndex: Number(entry.leftFrameIndex),
+      rightId: Number(right.id),
+      rightFrameIndex: Number(entry.rightFrameIndex),
+      score: Number(entry.score || 0),
+      locked: Boolean(entry.locked),
+      cutoutMode: entry.cutoutMode || "none",
+      process: entry.process || {},
+    });
+  }
+  genericContext.data = { ...selection, pairs: nextPairs };
+  genericContext.pairs = nextPairs;
+  genericContext.leftItems = leftItems;
+  genericContext.rightItems = rightItems;
+  if (matched.leftItem) {
+    genericContext.leftItem = matched.leftItem;
+  }
+  if (matched.rightItem) {
+    genericContext.rightItem = matched.rightItem;
+  }
+  if (matched.animation) {
+    genericContext.animation = matched.animation;
+  }
+}
+
+function buildGenericPairsPayload(selectionOverride = null) {
   const context = genericContext;
   if (!context) {
     return { pairs: [] };
   }
+  const sourceData = selectionOverride || context.data;
+  const leftItems = sourceData?.leftItems || context.leftItems || [];
+  const rightItems = sourceData?.rightItems || context.rightItems || [];
   const leftById = new Map(
-    context.leftItems.map((item) => [Number(item.id), item]),
+    leftItems.map((item) => [Number(item.id), item]),
   );
   const rightById = new Map(
-    context.rightItems.map((item) => [Number(item.id), item]),
+    rightItems.map((item) => [Number(item.id), item]),
   );
-  const payload = [];
-  const appendPair = ({
+  const activeLeftName = normalizeDefBaseName(context.leftItem?.name);
+  const activeRightName = normalizeDefBaseName(context.rightItem?.name);
+  const activeLeftItem = leftItems.find(
+    (item) => normalizeDefBaseName(item.name) === activeLeftName,
+  ) || leftById.get(Number(context.leftItem?.id)) || context.leftItem;
+  const activeRightItem = rightItems.find(
+    (item) => normalizeDefBaseName(item.name) === activeRightName,
+  ) || rightById.get(Number(context.rightItem?.id)) || context.rightItem;
+  const activeLeftId = Number(activeLeftItem.id);
+  const activeRightId = Number(activeRightItem.id);
+
+  const makePairEntry = ({
     left,
     leftFrameIndex,
     right,
@@ -644,11 +864,11 @@ function buildGenericPairsPayload() {
     process,
   }) => {
     if (!left || !right || leftFrameIndex < 0 || rightFrameIndex < 0) {
-      return;
+      return null;
     }
     const leftReference = genericFrameReference(left, leftFrameIndex);
     const rightReference = genericFrameReference(right, rightFrameIndex);
-    payload.push({
+    return {
       left: left.name,
       leftFrameIndex,
       leftGroup: leftReference.group,
@@ -661,15 +881,76 @@ function buildGenericPairsPayload() {
       locked: false,
       cutoutMode: cutoutMode || "none",
       process: process || {},
-    });
+    };
   };
 
-  const activeLeftId = Number(context.leftItem.id);
-  for (const pair of context.data.pairs || []) {
+  const sourcePairs = sourceData?.pairs || [];
+  const activePairs = [];
+  const creature = currentCreature();
+  if (creature) {
+    const existingForActive = sourcePairs.filter((pair) => {
+      return Number(pair.leftId) === activeLeftId
+        && Number(pair.rightId) === activeRightId;
+    });
+    const existingByFrame = new Map(
+      existingForActive.map((pair) => [Number(pair.leftFrameIndex), pair]),
+    );
+    const templatePair = existingForActive[0] || null;
+    const defaultAlgorithm = String(
+      sourceData?.documentProcess?.algorithm || "",
+    ).trim();
+    const defaultCutoutMode = defaultAlgorithm.startsWith("special.")
+      ? "builtin"
+      : "none";
+
+    for (const mapFrame of creature.mapFrames) {
+      const mapping = effectiveMapping(creature, mapFrame);
+      if (!mapping) {
+        continue;
+      }
+      for (const entry of mapFrame.entries || []) {
+        const rightFrameIndex = (activeRightItem.frames || []).findIndex(
+          (reference) => {
+            return Number(reference.group ?? 0) === Number(mapping.group)
+              && Number(reference.frame ?? 0) === Number(mapping.frame);
+          },
+        );
+        if (rightFrameIndex < 0) {
+          continue;
+        }
+        const existing = existingByFrame.get(Number(entry.frameIndex));
+        const process = { ...(existing?.process || templatePair?.process || {}) };
+        if (creature.horizontalFlip) {
+          process.flipX = true;
+        }
+        const pairEntry = makePairEntry({
+          left: activeLeftItem,
+          leftFrameIndex: Number(entry.frameIndex),
+          right: activeRightItem,
+          rightFrameIndex,
+          score: existing?.score ?? templatePair?.score ?? context.animation.score,
+          cutoutMode: existing?.cutoutMode || templatePair?.cutoutMode || defaultCutoutMode,
+          process,
+        });
+        if (pairEntry) {
+          activePairs.push(pairEntry);
+        }
+      }
+    }
+  }
+
+  // Insert updated entries at the active creature's original position so item IDs do not shift on reload.
+  const payload = [];
+  let insertedActive = false;
+  for (const pair of sourcePairs) {
     if (Number(pair.leftId) === activeLeftId) {
+      if (!insertedActive) {
+        payload.push(...activePairs);
+        insertedActive = true;
+      }
       continue;
     }
-    appendPair({
+    const pairEntry = makePairEntry({
       left: leftById.get(Number(pair.leftId)),
       leftFrameIndex: Number(pair.leftFrameIndex),
       right: rightById.get(Number(pair.rightId)),
@@ -678,52 +959,17 @@ function buildGenericPairsPayload() {
       cutoutMode: pair.cutoutMode,
       process: pair.process,
     });
-  }
-
-  const creature = currentCreature();
-  if (!creature) {
-    return { pairs: payload };
-  }
-  const existingByFrame = new Map(
-    (context.data.pairs || [])
-      .filter((pair) => {
-        return Number(pair.leftId) === activeLeftId
-          && Number(pair.rightId) === Number(context.rightItem.id);
-      })
-      .map((pair) => [Number(pair.leftFrameIndex), pair]),
-  );
-  for (const mapFrame of creature.mapFrames) {
-    const mapping = effectiveMapping(creature, mapFrame);
-    if (!mapping) {
-      continue;
-    }
-    for (const entry of mapFrame.entries || []) {
-      const rightFrameIndex = (context.rightItem.frames || []).findIndex(
-        (reference) => {
-          return Number(reference.group ?? 0) === Number(mapping.group)
-            && Number(reference.frame ?? 0) === Number(mapping.frame);
-        },
-      );
-      if (rightFrameIndex < 0) {
-        continue;
-      }
-      const existing = existingByFrame.get(Number(entry.frameIndex));
-      const process = { ...(existing?.process || {}) };
-      if (creature.horizontalFlip) {
-        process.flipX = true;
-      }
-      appendPair({
-        left: context.leftItem,
-        leftFrameIndex: Number(entry.frameIndex),
-        right: context.rightItem,
-        rightFrameIndex,
-        score: existing?.score ?? context.animation.score,
-        cutoutMode: existing?.cutoutMode || "none",
-        process,
-      });
+    if (pairEntry) {
+      payload.push(pairEntry);
     }
   }
-  return { pairs: payload };
+  if (!insertedActive) {
+    payload.push(...activePairs);
+  }
+  return {
+    mapping: context.mapping || "",
+    pairs: payload,
+  };
 }
 
 function candidateLookup(creature) {
@@ -802,6 +1048,290 @@ function renderSummary(creature) {
   elements.summary.replaceChildren(fragment);
 }
 
+function loadImageElement(url) {
+  if (!url) {
+    return Promise.resolve(null);
+  }
+  if (loadedImageCache.has(url)) {
+    return loadedImageCache.get(url);
+  }
+  const promise = new Promise((resolve) => {
+    const image = new Image();
+    image.decoding = "async";
+    image.onload = () => {
+      if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+        resolve(image);
+      } else {
+        loadedImageCache.delete(url);
+        resolve(null);
+      }
+    };
+    image.onerror = () => {
+      loadedImageCache.delete(url);
+      resolve(null);
+    };
+    image.src = url;
+  });
+  loadedImageCache.set(url, promise);
+  return promise;
+}
+
+async function runWithConcurrency(items, concurrency, worker) {
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  let cursor = 0;
+  const tasks = Array.from({ length: limit }, async () => {
+    while (cursor < items.length) {
+      const currentIndex = cursor++;
+      await worker(items[currentIndex], currentIndex);
+    }
+  });
+  await Promise.all(tasks);
+}
+
+function computeAlphaBounds(image, canvas, ctx) {
+  const width = image.naturalWidth || image.width;
+  const height = image.naturalHeight || image.height;
+  if (width <= 0 || height <= 0) {
+    return null;
+  }
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  } else {
+    ctx.clearRect(0, 0, width, height);
+  }
+  ctx.drawImage(image, 0, 0);
+  let pixels;
+  try {
+    pixels = ctx.getImageData(0, 0, width, height).data;
+  } catch {
+    return null;
+  }
+
+  let left = width;
+  let top = height;
+  let right = -1;
+  let bottom = -1;
+  for (let y = 0; y < height; ++y) {
+    const rowOffset = y * width * 4;
+    for (let x = 0; x < width; ++x) {
+      if (pixels[rowOffset + x * 4 + 3] === 0) {
+        continue;
+      }
+      if (x < left) left = x;
+      if (x > right) right = x;
+      if (y < top) top = y;
+      if (y > bottom) bottom = y;
+    }
+  }
+  if (right < left || bottom < top) {
+    return null;
+  }
+  return {
+    left,
+    top,
+    right,
+    bottom,
+    imageWidth: width,
+    imageHeight: height,
+  };
+}
+
+function computePaddedUnionCrop(boundsList) {
+  let left = Infinity;
+  let top = Infinity;
+  let right = -1;
+  let bottom = -1;
+  let imageWidth = 0;
+  let imageHeight = 0;
+  for (const bounds of boundsList) {
+    if (!bounds) {
+      continue;
+    }
+    if (bounds.left < left) left = bounds.left;
+    if (bounds.top < top) top = bounds.top;
+    if (bounds.right > right) right = bounds.right;
+    if (bounds.bottom > bottom) bottom = bounds.bottom;
+    imageWidth = Math.max(imageWidth, bounds.imageWidth);
+    imageHeight = Math.max(imageHeight, bounds.imageHeight);
+  }
+  if (right < left || bottom < top || imageWidth <= 0 || imageHeight <= 0) {
+    return null;
+  }
+
+  const contentWidth = right - left + 1;
+  const contentHeight = bottom - top + 1;
+  const padding = Math.max(2, Math.round(Math.max(contentWidth, contentHeight) * 0.04));
+  const cropLeft = Math.max(0, left - padding);
+  const cropTop = Math.max(0, top - padding);
+  const cropRight = Math.min(imageWidth - 1, right + padding);
+  const cropBottom = Math.min(imageHeight - 1, bottom + padding);
+  return {
+    x: cropLeft,
+    y: cropTop,
+    width: cropRight - cropLeft + 1,
+    height: cropBottom - cropTop + 1,
+  };
+}
+
+function cropFrameCollection(
+  frames,
+  keyPrefix,
+  getAsset,
+  setAsset,
+  imageByKey,
+  boundsByKey,
+  cropCanvas,
+  cropCtx,
+) {
+  const boundsList = [];
+  for (const frame of frames) {
+    const key = `${keyPrefix}:${frame.hash || getAsset(frame)}`;
+    const bounds = boundsByKey.get(key);
+    if (bounds) {
+      boundsList.push(bounds);
+    }
+  }
+  const crop = computePaddedUnionCrop(boundsList);
+  if (!crop) {
+    return;
+  }
+
+  const croppedAssetByKey = new Map();
+  for (const frame of frames) {
+    const key = `${keyPrefix}:${frame.hash || getAsset(frame)}`;
+    const image = imageByKey.get(key);
+    if (!image) {
+      continue;
+    }
+    const naturalWidth = image.naturalWidth || image.width;
+    const naturalHeight = image.naturalHeight || image.height;
+    const isFullImage = crop.x === 0
+      && crop.y === 0
+      && crop.width === naturalWidth
+      && crop.height === naturalHeight;
+    if (isFullImage) {
+      frame.width = naturalWidth;
+      frame.height = naturalHeight;
+      continue;
+    }
+
+    let croppedAsset = croppedAssetByKey.get(key);
+    if (croppedAsset === undefined) {
+      if (cropCanvas.width !== crop.width || cropCanvas.height !== crop.height) {
+        cropCanvas.width = crop.width;
+        cropCanvas.height = crop.height;
+      } else {
+        cropCtx.clearRect(0, 0, crop.width, crop.height);
+      }
+      cropCtx.drawImage(
+        image,
+        crop.x,
+        crop.y,
+        crop.width,
+        crop.height,
+        0,
+        0,
+        crop.width,
+        crop.height,
+      );
+      try {
+        croppedAsset = cropCanvas.toDataURL("image/png");
+      } catch {
+        croppedAsset = null;
+      }
+      croppedAssetByKey.set(key, croppedAsset);
+    }
+    if (croppedAsset) {
+      setAsset(frame, croppedAsset);
+      frame.width = crop.width;
+      frame.height = crop.height;
+    }
+  }
+}
+
+async function cropGenericCreatureFrames(creature) {
+  if (!creature) {
+    return;
+  }
+  const scratchCanvas = document.createElement("canvas");
+  const scratchCtx = scratchCanvas.getContext("2d", { willReadFrequently: true });
+  const cropCanvas = document.createElement("canvas");
+  const cropCtx = cropCanvas.getContext("2d");
+  if (!scratchCtx || !cropCtx) {
+    return;
+  }
+
+  const urlByKey = new Map();
+  for (const mapFrame of creature.mapFrames || []) {
+    if (!mapFrame.mapAsset) {
+      continue;
+    }
+    const key = `map:${mapFrame.hash || mapFrame.mapAsset}`;
+    if (!urlByKey.has(key)) {
+      urlByKey.set(key, mapFrame.mapAsset);
+    }
+  }
+  for (const group of creature.candidateGroups || []) {
+    for (const frame of group.frames || []) {
+      if (!frame.asset) {
+        continue;
+      }
+      const key = `combat:${frame.hash || frame.asset}`;
+      if (!urlByKey.has(key)) {
+        urlByKey.set(key, frame.asset);
+      }
+    }
+  }
+
+  const entries = [...urlByKey.entries()];
+  const imageByKey = new Map();
+  await runWithConcurrency(entries, FOREGROUND_CROP_CONCURRENCY, async ([key, url]) => {
+    const image = await loadImageElement(url);
+    if (image) {
+      imageByKey.set(key, image);
+    }
+  });
+
+  const boundsByKey = new Map();
+  for (const [key, image] of imageByKey.entries()) {
+    const bounds = computeAlphaBounds(image, scratchCanvas, scratchCtx);
+    if (bounds) {
+      boundsByKey.set(key, bounds);
+    }
+  }
+
+  cropFrameCollection(
+    creature.mapFrames || [],
+    "map",
+    (frame) => frame.mapAsset,
+    (frame, asset) => {
+      frame.mapAsset = asset;
+    },
+    imageByKey,
+    boundsByKey,
+    cropCanvas,
+    cropCtx,
+  );
+  for (const group of creature.candidateGroups || []) {
+    cropFrameCollection(
+      group.frames || [],
+      "combat",
+      (frame) => frame.asset,
+      (frame, asset) => {
+        frame.asset = asset;
+      },
+      imageByKey,
+      boundsByKey,
+      cropCanvas,
+      cropCtx,
+    );
+  }
+
+  displayScaleCache.delete(creature.id);
+  mapDisplayScaleCache.delete(creature.id);
+}
+
 function displayScale(creature) {
   if (displayScaleCache.has(creature.id)) {
     return displayScaleCache.get(creature.id);
@@ -809,9 +1339,12 @@ function displayScale(creature) {
 
   let maxWidth = 1;
   let maxHeight = 1;
-  const frames = [...creature.mapFrames];
+  const frames = [];
   for (const group of creature.candidateGroups) {
     frames.push(...group.frames);
+  }
+  if (frames.length === 0) {
+    frames.push(...creature.mapFrames);
   }
   for (const frame of frames) {
     maxWidth = Math.max(maxWidth, Number(frame.width) || 1);
@@ -821,6 +1354,37 @@ function displayScale(creature) {
   const scale = Math.min(DISPLAY_MAX_WIDTH / maxWidth, DISPLAY_MAX_HEIGHT / maxHeight);
   displayScaleCache.set(creature.id, scale);
   return scale;
+}
+
+function mappedCombatDisplayScale(creature, lookup) {
+  let maxWidth = 0;
+  let maxHeight = 0;
+  for (const mapFrame of creature.mapFrames || []) {
+    const mapping = effectiveMapping(creature, mapFrame);
+    if (!mapping) {
+      continue;
+    }
+    const source = lookup.get(`${mapping.group}:${mapping.frame}`);
+    if (!source) {
+      continue;
+    }
+    maxWidth = Math.max(maxWidth, Number(source.width) || 1);
+    maxHeight = Math.max(maxHeight, Number(source.height) || 1);
+  }
+  if (maxWidth <= 0 || maxHeight <= 0) {
+    return displayScale(creature);
+  }
+  return Math.min(DISPLAY_MAX_WIDTH / maxWidth, DISPLAY_MAX_HEIGHT / maxHeight);
+}
+
+function candidateGroupDisplayScale(group) {
+  let maxWidth = 1;
+  let maxHeight = 1;
+  for (const frame of group.frames || []) {
+    maxWidth = Math.max(maxWidth, Number(frame.width) || 1);
+    maxHeight = Math.max(maxHeight, Number(frame.height) || 1);
+  }
+  return Math.min(CANDIDATE_MAX_WIDTH / maxWidth, CANDIDATE_MAX_HEIGHT / maxHeight);
 }
 
 function mapDisplayScale(creature) {
@@ -937,7 +1501,7 @@ function renderMapping(creature) {
   animationViews = [];
   const lookup = candidateLookup(creature);
   const mapScale = mapDisplayScale(creature);
-  const combatScale = displayScale(creature);
+  const combatScale = mappedCombatDisplayScale(creature, lookup);
   const fragment = document.createDocumentFragment();
   const overrides = creatureOverrides(creature);
   fragment.append(createAnimationColumn(creature, mapScale, combatScale));
@@ -1328,7 +1892,6 @@ function applyCandidateGroupToMappings(creature, group) {
 
 function renderCandidates(creature) {
   const fragment = document.createDocumentFragment();
-  const scale = displayScale(creature);
   const groups = candidateGroupsForDisplay(creature);
   groupAnimationViews = [];
   const used = new Set();
@@ -1392,6 +1955,7 @@ function renderCandidates(creature) {
     });
     heading.append(titleButton, toMappingButton);
 
+    const groupScale = candidateGroupDisplayScale(group);
     const grid = document.createElement("div");
     grid.className = "candidate-grid";
     const body = document.createElement("div");
@@ -1419,7 +1983,7 @@ function renderCandidates(creature) {
         frame.asset,
         `候选帧组 ${group.group} 帧 ${frame.frame}`,
         frame,
-        scale,
+        groupScale,
         "candidate",
         creature.horizontalFlip,
       ));
@@ -1468,7 +2032,7 @@ function renderCandidates(creature) {
       grid.append(button);
     }
 
-    body.append(createGroupAnimationColumn(creature, group, scale), grid);
+    body.append(createGroupAnimationColumn(creature, group, groupScale), grid);
     section.append(heading, body);
     fragment.append(section);
   }
@@ -1727,8 +2291,9 @@ function render() {
 
 function exportMappings() {
   fileDirty = true;
-  persistState();
+  explicitSaveNoticePending = true;
   showToast(`正在保存 ${data.creatures.length} 个生物映射`);
+  return persistState();
 }
 
 elements.select.addEventListener("change", () => {
@@ -1807,50 +2372,56 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-async function loadGenericReviewer() {
-  const selectUrl = `${DEF_PAIRING_API}/api/select-mapping?mod=${encodeURIComponent(REQUESTED_MOD)}`;
-  const response = await fetch(selectUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name: REQUESTED_MAPPING }),
+async function loadGenericReviewer(overrides = null) {
+  const mod = overrides?.mod || genericContext?.mod || REQUESTED_MOD;
+  const config = overrides?.config ?? genericContext?.config ?? REQUESTED_CONFIG;
+  const mapping = overrides?.mapping || genericContext?.mapping || REQUESTED_MAPPING;
+  const selection = await fetchGenericSelection(mod, config, mapping);
+  const preferredLeftName = overrides?.leftName
+    || genericContext?.leftItem?.name
+    || REQUESTED_LEFT_NAME;
+  const preferredRightName = overrides?.rightName
+    || genericContext?.rightItem?.name
+    || REQUESTED_RIGHT_NAME;
+  const hasOverrideLeftId = overrides?.leftId !== undefined
+    && overrides?.leftId !== null
+    && overrides?.leftId !== ""
+    && Number.isFinite(Number(overrides.leftId));
+  const hasOverrideRightId = overrides?.rightId !== undefined
+    && overrides?.rightId !== null
+    && overrides?.rightId !== ""
+    && Number.isFinite(Number(overrides.rightId));
+  const preferredLeftId = hasOverrideLeftId
+    ? Number(overrides.leftId)
+    : (genericContext ? Number(genericContext.leftItem?.id) : REQUESTED_LEFT_ID);
+  const preferredRightId = hasOverrideRightId
+    ? Number(overrides.rightId)
+    : (genericContext ? Number(genericContext.rightItem?.id) : REQUESTED_RIGHT_ID);
+
+  const {
+    animation,
+    leftItems,
+    rightItems,
+    leftItem,
+    rightItem,
+  } = findGenericAnimation(selection, {
+    leftName: preferredLeftName,
+    rightName: preferredRightName,
+    leftId: preferredLeftId,
+    rightId: preferredRightId,
   });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok || payload.ok === false) {
-    throw new Error(payload.error || `HTTP ${response.status}`);
-  }
-  const selection = payload.data || {};
-  const leftItems = selection.leftItems || [];
-  const rightItems = selection.rightItems || [];
-  const leftById = new Map(leftItems.map((item) => [Number(item.id), item]));
-  const rightById = new Map(rightItems.map((item) => [Number(item.id), item]));
-  const animations = selection.animations || [];
-  let animation = animations.find((entry) => {
-    return Number(entry.leftId) === REQUESTED_LEFT_ID
-      && (
-        !Number.isFinite(REQUESTED_RIGHT_ID)
-        || Number(entry.rightId) === REQUESTED_RIGHT_ID
-      );
-  });
-  if (!animation && Number.isFinite(REQUESTED_LEFT_ID)) {
-    animation = animations.find((entry) => {
-      return Number(entry.leftId) === REQUESTED_LEFT_ID;
-    });
-  }
-  if (!animation && animations.length) {
-    animation = animations[0];
-  }
   if (!animation) {
     throw new Error("该动画没有完成了初步 DEF 配对的映射。");
   }
-  const leftItem = leftById.get(Number(animation.leftId));
-  const rightItem = rightById.get(Number(animation.rightId));
   if (!leftItem || !rightItem) {
     throw new Error("找不到 1:1 DEF 配对对应的动画文件。");
   }
 
+  const isReload = Boolean(genericContext);
   genericContext = {
-    mod: REQUESTED_MOD,
-    mapping: REQUESTED_MAPPING,
+    mod,
+    config,
+    mapping,
     data: selection,
     pairs: selection.pairs || [],
     leftItems,
@@ -1882,14 +2453,44 @@ async function loadGenericReviewer() {
     null,
     genericContext.filePath,
   );
-  hydrateUiStateBeforeRender();
+  if (!isReload) {
+    elements.summary.textContent = "正在加载帧图片…";
+  }
+  await cropGenericCreatureFrames(creature);
+  if (!isReload) {
+    hydrateUiStateBeforeRender();
+  }
   renderCreatureOptions();
   render();
-  applyRestoredScrollState();
+  if (!isReload) {
+    applyRestoredScrollState();
+  }
   if (window.lucide) {
     window.lucide.createIcons({ attrs: { width: 16, height: 16 } });
   }
 }
+
+window.__vcmiReloadAnimationMapping = async (params = {}) => {
+  if (!genericContext || reloadGenericInFlight || autosaveInFlight || fileDirty) {
+    return;
+  }
+  reloadGenericInFlight = true;
+  try {
+    await loadGenericReviewer(params);
+  } catch (error) {
+    showToast(`刷新映射失败：${error.message}`);
+  } finally {
+    reloadGenericInFlight = false;
+  }
+};
+
+window.__vcmiSaveAnimationMapping = async () => {
+  if (!data) {
+    return true;
+  }
+  fileDirty = true;
+  return persistState();
+};
 
 async function loadReviewer() {
   if (REQUESTED_MAPPING) {

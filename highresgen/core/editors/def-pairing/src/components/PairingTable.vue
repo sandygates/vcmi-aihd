@@ -6,9 +6,11 @@ import {
   watch,
 } from "vue";
 import {
-  frameThumbnailAtlasUrl,
+  useDefPairingApi,
 } from "../lib/api";
 import "../shared/MappingPanel.js";
+
+const api = useDefPairingApi();
 
 const props = defineProps({
   items: {
@@ -26,6 +28,10 @@ const props = defineProps({
   pairs: {
     type: Map,
     required: true,
+  },
+  externalPairs: {
+    type: Map,
+    default: () => new Map(),
   },
   animations: {
     type: Map,
@@ -85,7 +91,7 @@ const emit = defineEmits([
 const panel = ref(null);
 
 function createFrameImageResolver() {
-  return (kind, item) => frameThumbnailAtlasUrl(item);
+  return (kind, item) => api.frameThumbnailAtlasUrl(item);
 }
 
 function syncPanel() {
@@ -97,6 +103,7 @@ function syncPanel() {
     items: props.items,
     rightById: props.rightById,
     pairs: props.pairs,
+    externalPairs: props.externalPairs,
     animations: props.animations,
     selectedId: props.selectedId,
     selectedFrame: props.selectedFrame,
@@ -125,6 +132,7 @@ watch(
     props.items,
     props.rightById,
     props.pairs,
+    props.externalPairs,
     props.animations,
     props.selectedId,
     props.selectedFrame,

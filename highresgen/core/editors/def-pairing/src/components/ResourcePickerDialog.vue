@@ -17,7 +17,9 @@ import {
   Search,
   X,
 } from "@lucide/vue";
-import { formatBytes, request } from "../lib/api";
+import { formatBytes, useDefPairingApi } from "../lib/api";
+
+const api = useDefPairingApi();
 
 const props = defineProps({
   side: {
@@ -152,7 +154,7 @@ async function loadTree() {
   loadingTree.value = true;
   loadError.value = "";
   try {
-    const payload = await request("api/resource-tree");
+    const payload = await api.request("api/resource-tree");
     groups.value = payload.groups || [];
     sourceLabel.value = payload.source || "";
     const expanded = new Set();
@@ -177,7 +179,7 @@ async function loadFiles() {
   loadingFiles.value = true;
   loadError.value = "";
   try {
-    const payload = await request("api/resource-files", {
+    const payload = await api.request("api/resource-files", {
       method: "POST",
       body: JSON.stringify({
         node: selectedNodeId.value,
@@ -268,7 +270,7 @@ watch(currentFileId, async (id) => {
   loadingPreview.value = true;
   loadError.value = "";
   try {
-    const detail = await request(
+    const detail = await api.request(
       `api/resource-detail/${encodeURIComponent(id)}`
     );
     if (requestId === previewRequest) {

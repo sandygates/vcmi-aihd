@@ -528,6 +528,39 @@ QString normalizedMappingReference(const QString & value)
 	);
 }
 
+QString shortMappingReferenceName(const QString & reference)
+{
+	const int separator = reference.lastIndexOf(QLatin1Char('|'));
+	if(separator >= 0 && separator + 1 < reference.size())
+		return reference.mid(separator + 1);
+	return reference;
+}
+
+QString formatTargetConflictSummary(
+	const QVector<QPair<QString, QStringList>> & conflicts
+)
+{
+	QStringList items;
+	const int previewLimit = 5;
+	for(int index = 0; index < conflicts.size() && index < previewLimit; ++index)
+	{
+		const auto & [targetRef, mappingNames] = conflicts.at(index);
+		items.push_back(
+			QStringLiteral("%1 (%2)")
+				.arg(
+					shortMappingReferenceName(targetRef),
+					mappingNames.join(QStringLiteral(", "))
+				)
+		);
+	}
+	QString summary = items.join(QStringLiteral("、"));
+	if(conflicts.size() > previewLimit)
+	{
+		summary += QStringLiteral(" 等共 %1 项").arg(conflicts.size());
+	}
+	return summary;
+}
+
 QString defaultMaskPath(const QString & sourceReference)
 {
 	const int frameSeparator = sourceReference.lastIndexOf(QLatin1Char(':'));
@@ -1839,10 +1872,8 @@ void DefPairingEditorServer::deleteMapping(
 		return;
 	}
 	if(activeMappingName.compare(name, Qt::CaseInsensitive) == 0)
-	{
 		activeMappingName.clear();
-		invalidatePairingData();
-	}
+	invalidatePairingData();
 	sendJson(response, 200, {{"ok", true}});
 }
 
@@ -1859,12 +1890,17 @@ bool DefPairingEditorServer::activateMapping(
 		error = QStringLiteral("Mapping configuration was not found.");
 		return false;
 	}
+	const QFileInfo mappingFileInfo(mappingPath);
+	const qint64 mappingMtimeMs = mappingFileInfo.lastModified().toMSecsSinceEpoch();
+	const qint64 mappingSize = mappingFileInfo.size();
 	if(
 		requestedName.compare(activeMappingName, Qt::CaseInsensitive) == 0
 		&& pairingDataCacheValid
 		&& !scanning
 		&& !leftItems.isEmpty()
 		&& !rightItems.isEmpty()
+		&& mappingMtimeMs == activeMappingFileMtimeMs
+		&& mappingSize == activeMappingFileSize
 	)
 	{
 		return true;
@@ -1872,6 +1908,8 @@ bool DefPairingEditorServer::activateMapping(
 
 	invalidatePairingData();
 	activeMappingName = requestedName;
+	activeMappingFileMtimeMs = mappingMtimeMs;
+	activeMappingFileSize = mappingSize;
 	QVector<PairingItem> directLeftItems;
 	QVector<PairingItem> directRightItems;
 	QSet<QString> loadedLeftReferences;
@@ -2976,6 +3014,43 @@ void DefPairingEditorServer::savePairs(
 		return;
 	}
 
+	const auto externalTargets = collectExternalTargetMappings(
+		effectiveActiveMappingName()
+	);
+	QVector<QPair<QString, QStringList>> externalConflicts;
+	for(const Pairing & pairing : updated)
+	{
+		const QString targetRef = normalizedMappingReference(
+			referenceForItem(leftItems.at(pairing.leftId), pairing.leftFrame)
+		);
+		if(targetRef.isEmpty())
+			continue;
+		const auto it = externalTargets.constFind(targetRef);
+		if(it == externalTargets.constEnd() || it.value().isEmpty())
+			continue;
+		QStringList owners;
+		for(const ExternalMappingEntry & entry : it.value())
+			owners.push_back(entry.mappingName);
+		externalConflicts.push_back({targetRef, owners});
+	}
+	if(!externalConflicts.isEmpty())
+	{
+		sendJson(
+			response,
+			409,
+			{
+				{"ok", false},
+				{
+					"error",
+					QStringLiteral(
+						"目标帧已在其他映射中配置，已阻止重复保存：%1（请先在对应映射中解绑后再绑定）。"
+					).arg(formatTargetConflictSummary(externalConflicts)),
+				},
+			}
+		);
+		return;
+	}
+
 	pairs = std::move(updated);
 	invalidatePairingData();
 	QString saveError;
@@ -3092,6 +3167,83 @@ void DefPairingEditorServer::saveConfig(
 					QStringLiteral("Invalid mapping JSON: %1")
 						.arg(configError.errorString())
 				}
+			}
+		);
+		return;
+	}
+
+	const QJsonArray mappingEntries = config.object().value("mapping").toArray();
+	QSet<QString> seenTargets;
+	QStringList duplicateTargets;
+	const auto externalTargets = collectExternalTargetMappings(
+		effectiveActiveMappingName()
+	);
+	QVector<QPair<QString, QStringList>> externalConflicts;
+	QSet<QString> reportedConflicts;
+	for(const QJsonValue & entryValue : mappingEntries)
+	{
+		const QString targetRef = normalizedMappingReference(
+			entryValue.toObject().value("target").toString()
+		);
+		if(targetRef.isEmpty())
+			continue;
+		if(seenTargets.contains(targetRef))
+		{
+			const QString shortName = shortMappingReferenceName(targetRef);
+			if(!duplicateTargets.contains(shortName))
+				duplicateTargets.push_back(shortName);
+			continue;
+		}
+		seenTargets.insert(targetRef);
+		const auto it = externalTargets.constFind(targetRef);
+		if(
+			it != externalTargets.constEnd()
+			&& !it.value().isEmpty()
+			&& !reportedConflicts.contains(targetRef)
+		)
+		{
+			reportedConflicts.insert(targetRef);
+			QStringList owners;
+			for(const ExternalMappingEntry & entry : it.value())
+				owners.push_back(entry.mappingName);
+			externalConflicts.push_back({targetRef, owners});
+		}
+	}
+	if(!duplicateTargets.isEmpty())
+	{
+		const int previewLimit = 5;
+		QString summary = duplicateTargets.mid(0, previewLimit)
+			.join(QStringLiteral("、"));
+		if(duplicateTargets.size() > previewLimit)
+			summary += QStringLiteral(" 等共 %1 项").arg(duplicateTargets.size());
+		sendJson(
+			response,
+			409,
+			{
+				{"ok", false},
+				{
+					"error",
+					QStringLiteral(
+						"当前 JSON 存在重复的目标帧映射：%1（每个目标帧只能有一个唯一映射）。"
+					).arg(summary),
+				},
+			}
+		);
+		return;
+	}
+	if(!externalConflicts.isEmpty())
+	{
+		sendJson(
+			response,
+			409,
+			{
+				{"ok", false},
+				{
+					"error",
+					QStringLiteral(
+						"目标帧已在其他映射中配置，已阻止重复保存：%1（请先在对应映射中解绑后再保存）。"
+					).arg(formatTargetConflictSummary(externalConflicts)),
+				},
 			}
 		);
 		return;
@@ -4916,6 +5068,175 @@ QString DefPairingEditorServer::mappingPathForName(const QString & name) const
 	return file.absoluteFilePath();
 }
 
+QString DefPairingEditorServer::effectiveActiveMappingName() const
+{
+	if(!activeMappingName.isEmpty())
+		return activeMappingName;
+	const QFileInfo mappingFile(mappingsPath());
+	return mappingFile.isFile() ? mappingFile.dir().dirName() : QString();
+}
+
+QString DefPairingEditorServer::externalMappingsStamp(
+	const QString & excludeMappingName
+) const
+{
+	const QDir root(mappingsRootPath());
+	const QFileInfoList directories = root.entryInfoList(
+		QStringList(),
+		QDir::Dirs | QDir::NoDotAndDotDot,
+		QDir::Name | QDir::IgnoreCase
+	);
+	QStringList parts;
+	parts.reserve(directories.size());
+	for(const QFileInfo & directory : directories)
+	{
+		const QString name = directory.fileName();
+		if(
+			!excludeMappingName.isEmpty()
+			&& name.compare(excludeMappingName, Qt::CaseInsensitive) == 0
+		)
+			continue;
+		const QFileInfo mappingFile(
+			QDir(directory.absoluteFilePath())
+				.filePath(QStringLiteral("MAPPING.JSON"))
+		);
+		if(!mappingFile.isFile())
+			continue;
+		parts.push_back(
+			QStringLiteral("%1|%2|%3")
+				.arg(name)
+				.arg(mappingFile.size())
+				.arg(mappingFile.lastModified().toMSecsSinceEpoch())
+		);
+	}
+	return parts.join(QLatin1Char(';'));
+}
+
+QHash<QString, QVector<DefPairingEditorServer::ExternalMappingEntry>>
+DefPairingEditorServer::collectExternalTargetMappings(
+	const QString & excludeMappingName
+) const
+{
+	QHash<QString, QVector<ExternalMappingEntry>> result;
+	const QDir root(mappingsRootPath());
+	const QFileInfoList directories = root.entryInfoList(
+		QStringList(),
+		QDir::Dirs | QDir::NoDotAndDotDot,
+		QDir::Name | QDir::IgnoreCase
+	);
+	for(const QFileInfo & directory : directories)
+	{
+		const QString mappingName = directory.fileName();
+		if(
+			!excludeMappingName.isEmpty()
+			&& mappingName.compare(excludeMappingName, Qt::CaseInsensitive) == 0
+		)
+			continue;
+		const QFileInfo mappingFile(
+			QDir(directory.absoluteFilePath())
+				.filePath(QStringLiteral("MAPPING.JSON"))
+		);
+		if(!mappingFile.isFile())
+			continue;
+		QFile file(mappingFile.absoluteFilePath());
+		if(!file.open(QIODevice::ReadOnly))
+			continue;
+		const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
+		if(!document.isObject())
+			continue;
+		const QJsonArray entries = document.object()
+			.value(QStringLiteral("mapping"))
+			.toArray();
+		for(const QJsonValue & entryValue : entries)
+		{
+			const QJsonObject entry = entryValue.toObject();
+			const QString targetRef = normalizedMappingReference(
+				entry.value(QStringLiteral("target")).toString()
+			);
+			if(targetRef.isEmpty())
+				continue;
+			const QString rawSource = entry.value(QStringLiteral("source")).toString();
+			const QString normalizedSource = normalizedMappingReference(rawSource);
+			const QString sourceRef = normalizedSource.isEmpty()
+				? rawSource.trimmed()
+				: normalizedSource;
+			auto & owners = result[targetRef];
+			const bool alreadyRecorded = std::any_of(
+				owners.begin(),
+				owners.end(),
+				[&mappingName](const ExternalMappingEntry & existing)
+				{
+					return existing.mappingName.compare(
+						mappingName,
+						Qt::CaseInsensitive
+					) == 0;
+				}
+			);
+			if(!alreadyRecorded)
+			{
+				owners.push_back({
+					mappingName,
+					sourceRef,
+					shortMappingReferenceName(sourceRef),
+				});
+			}
+		}
+	}
+	return result;
+}
+
+QJsonArray DefPairingEditorServer::buildExternalPairsArray(
+	const QString & excludeMappingName
+) const
+{
+	QJsonArray externalPairArray;
+	if(leftItems.isEmpty())
+		return externalPairArray;
+
+	const auto externalTargets = collectExternalTargetMappings(excludeMappingName);
+	if(externalTargets.isEmpty())
+		return externalPairArray;
+
+	for(int leftId = 0; leftId < leftItems.size(); ++leftId)
+	{
+		const PairingItem & leftItem = leftItems.at(leftId);
+		for(int frameIndex = 0; frameIndex < leftItem.sourceFrameCount; ++frameIndex)
+		{
+			const QString targetRef = normalizedMappingReference(
+				referenceForItem(leftItem, frameIndex)
+			);
+			if(targetRef.isEmpty())
+				continue;
+			const auto it = externalTargets.constFind(targetRef);
+			if(it == externalTargets.constEnd() || it.value().isEmpty())
+				continue;
+			QJsonArray mappingNames;
+			QJsonArray entries;
+			for(const ExternalMappingEntry & entry : it.value())
+			{
+				mappingNames.append(entry.mappingName);
+				entries.append(QJsonObject{
+					{"mappingName", entry.mappingName},
+					{"source", entry.source},
+					{"sourceName", entry.sourceName},
+				});
+			}
+			const ExternalMappingEntry & primary = it.value().front();
+			externalPairArray.append(QJsonObject{
+				{"leftId", leftId},
+				{"leftFrameIndex", frameIndex},
+				{"target", targetRef},
+				{"mappingName", primary.mappingName},
+				{"mappingNames", mappingNames},
+				{"source", primary.source},
+				{"sourceName", primary.sourceName},
+				{"entries", entries},
+			});
+		}
+	}
+	return externalPairArray;
+}
+
 QString DefPairingEditorServer::referenceForItem(
 	const PairingItem & item,
 	int frameIndex
@@ -5282,12 +5603,24 @@ void DefPairingEditorServer::invalidatePairingData()
 	++pairingDataRevision;
 	pairingDataCacheValid = false;
 	pairingDataCache = {};
+	pairingDataExternalStamp.clear();
 }
 
 QJsonObject DefPairingEditorServer::buildData() const
 {
+	const QString mappingName = effectiveActiveMappingName();
+	const QString externalStamp = externalMappingsStamp(mappingName);
 	if(pairingDataCacheValid && !scanning)
+	{
+		if(pairingDataExternalStamp != externalStamp)
+		{
+			pairingDataCache["externalPairs"] = buildExternalPairsArray(
+				mappingName
+			);
+			pairingDataExternalStamp = externalStamp;
+		}
 		return pairingDataCache;
+	}
 
 	auto itemJson = [](const PairingItem & item)
 	{
@@ -5420,13 +5753,6 @@ QJsonObject DefPairingEditorServer::buildData() const
 	}
 
 	QSettings settings;
-	const QFileInfo mappingFile(mappingsPath());
-	const QString mappingName = activeMappingName.isEmpty()
-		&& !mappingFile.isFile()
-			? QString()
-			: activeMappingName.isEmpty()
-				? mappingFile.dir().dirName()
-				: activeMappingName;
 	QJsonObject result{
 		{"ok", true},
 		{"dataRevision", pairingDataRevision},
@@ -5443,6 +5769,7 @@ QJsonObject DefPairingEditorServer::buildData() const
 		{"leftItems", leftArray},
 		{"rightItems", rightArray},
 		{"pairs", pairArray},
+		{"externalPairs", buildExternalPairsArray(mappingName)},
 		{"animations", animationArray},
 		{"mappingName", mappingName},
 		{"pairingsPath", QDir::toNativeSeparators(mappingsPath())},
@@ -5454,6 +5781,7 @@ QJsonObject DefPairingEditorServer::buildData() const
 	if(!scanning)
 	{
 		pairingDataCache = result;
+		pairingDataExternalStamp = externalStamp;
 		pairingDataCacheValid = true;
 	}
 	return result;
@@ -6014,6 +6342,10 @@ void DefPairingEditorServer::fillUnpairedAutomatically()
 		});
 	};
 
+	const auto externalTargets = collectExternalTargetMappings(
+		effectiveActiveMappingName()
+	);
+
 	for(int leftId = 0; leftId < leftItems.size(); ++leftId)
 	{
 		const PairingItem & leftItem = leftItems.at(leftId);
@@ -6027,6 +6359,11 @@ void DefPairingEditorServer::fillUnpairedAutomatically()
 				leftFrame
 			);
 			if(usedLeft.contains(leftKey))
+				continue;
+			const QString targetRef = normalizedMappingReference(
+				referenceForItem(leftItem, leftFrame)
+			);
+			if(!targetRef.isEmpty() && externalTargets.contains(targetRef))
 				continue;
 
 			bool paired = false;

@@ -1868,3 +1868,35 @@ body.is-resizing-panes {
     flex: none;
   }
 }
+
+.external-mapping-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid #c3d6ec;
+  background: #edf4fc;
+  color: #214e7c;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.external-mapping-banner.is-conflict {
+  border-bottom-color: #e4a9a2;
+  background: #fdeae7;
+  color: #9b261b;
+}
+
+.external-mapping-banner-text {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.external-mapping-banner-text code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(36, 87, 138, 0.1);
+  font-size: 10px;
+}
