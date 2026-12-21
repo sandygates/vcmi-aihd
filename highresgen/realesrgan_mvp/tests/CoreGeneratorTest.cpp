@@ -1528,6 +1528,86 @@ void testTerrainTileUpscaler()
 	HighResMvp::DecodedImage decoratedFrame = familyFrames[19];
 	HighResMvp::normalizeTerrainTileFrame(family, 19, decoratedFrame);
 	CHECK(decoratedFrame.pixels == familyFrames[19].pixels);
+
+	// Sparse uniform base family (e.g. underground rock void) plus high-contrast
+	// cliff transition tiles: transitions must not pull the base color or get darkened.
+	std::vector<HighResMvp::DecodedImage> rockFrames(48);
+	for(size_t frameIndex = 0; frameIndex < rockFrames.size(); ++frameIndex)
+	{
+		HighResMvp::DecodedImage & frame = rockFrames[frameIndex];
+		frame.width = 32;
+		frame.height = 32;
+		frame.quantizationBits = 5;
+		frame.pixels.assign(32 * 32 * 4, 0);
+		for(size_t offset = 3; offset < frame.pixels.size(); offset += 4)
+			frame.pixels[offset] = 255;
+		if(frameIndex < 8)
+			continue;
+		const bool mostlyLight = frameIndex >= 32 && frameIndex < 40;
+		for(uint32_t y = 0; y < frame.height; ++y)
+		{
+			for(uint32_t x = 0; x < frame.width; ++x)
+			{
+				const bool voidPixel = mostlyLight
+					? (x < 8 && y < 8)
+					: (x < 20 && y < 20);
+				if(voidPixel)
+					continue;
+				const int texture =
+					static_cast<int>((x * 23 + y * 41) & 15U) - 8;
+				const size_t offset =
+					(static_cast<size_t>(y) * frame.width + x) * 4;
+				frame.pixels[offset + 0] = static_cast<unsigned char>(
+					std::clamp(175 + texture, 0, 255)
+				);
+				frame.pixels[offset + 1] = static_cast<unsigned char>(
+					std::clamp(135 + texture, 0, 255)
+				);
+				frame.pixels[offset + 2] = static_cast<unsigned char>(
+					std::clamp(100 + texture, 0, 255)
+				);
+			}
+		}
+	}
+	std::vector<HighResMvp::TerrainFrameView> rockViews;
+	rockViews.reserve(rockFrames.size());
+	for(const HighResMvp::DecodedImage & frame : rockFrames)
+	{
+		rockViews.push_back(HighResMvp::TerrainFrameView{
+			frame.width,
+			frame.height,
+			&frame.pixels,
+		});
+	}
+	const HighResMvp::TerrainTileFamily rockFamily =
+		HighResMvp::analyzeTerrainTileFamily(rockViews);
+	CHECK(rockFamily.valid);
+	CHECK(rockFamily.normalizeFrames.size() == 8);
+	for(size_t channel = 0; channel < 3; ++channel)
+		CHECK(rockFamily.borderMean[channel] == 0.0);
+
+	HighResMvp::DecodedImage rockVoidFrame = rockFrames[0];
+	HighResMvp::normalizeTerrainTileFrame(rockFamily, 0, rockVoidFrame);
+	CHECK(rockVoidFrame.pixels == rockFrames[0].pixels);
+
+	HighResMvp::DecodedImage rockCornerFrame = rockFrames[34];
+	HighResMvp::normalizeTerrainTileFrame(rockFamily, 34, rockCornerFrame);
+	CHECK(rockCornerFrame.pixels == rockFrames[34].pixels);
+
+	HighResMvp::DecodedImage rockTransitionUpscaled;
+	CHECK(HighResMvp::upscaleTerrainTile(
+		rockFrames[24],
+		4,
+		rockTransitionUpscaled,
+		error,
+		cancellation,
+		&rockFamily,
+		24
+	) == HighResMvp::RealEsrganBackendStatus::COMPLETED);
+	const size_t rockVoidCornerOffset = 0;
+	CHECK(rockTransitionUpscaled.pixels[rockVoidCornerOffset + 0] == 0);
+	CHECK(rockTransitionUpscaled.pixels[rockVoidCornerOffset + 1] == 0);
+	CHECK(rockTransitionUpscaled.pixels[rockVoidCornerOffset + 2] == 0);
 }
 
 void testTerrainTileResourceStems()

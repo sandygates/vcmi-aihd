@@ -31,11 +31,13 @@ constexpr double luminanceBlue = 0.114;
 constexpr uint32_t blockSize = 8;
 constexpr double normalizeRangeFactor = 2.2;
 constexpr double normalizeMeanDistance = 14.5;
+constexpr double seedRangeMargin = 35.0;
 constexpr double normalizePower = 0.85;
 constexpr double normalizeMinGain = 0.88;
 constexpr double normalizeMaxGain = 1.14;
 constexpr double normalizeMinStd = 0.5;
 constexpr double xbrzEqualColorTolerance = 5.0;
+constexpr double grainBlackFadeLuma = 8.0;
 constexpr double grainHighPassSigma = 1.0;
 constexpr double grainLumaSoftenSigmaPerScale = 0.22;
 constexpr double grainChromaSoftenSigmaPerScale = 0.36;
@@ -119,6 +121,25 @@ double pixelLuma(const unsigned char * pixel)
 	return luminanceRed * pixel[0]
 		+ luminanceGreen * pixel[1]
 		+ luminanceBlue * pixel[2];
+}
+
+bool isPureBlack(const unsigned char * pixel)
+{
+	return pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0;
+}
+
+double borderMeanDistance(
+	const std::array<double, 3> & left,
+	const std::array<double, 3> & right
+)
+{
+	double squaredDistance = 0.0;
+	for(size_t channel = 0; channel < 3; ++channel)
+	{
+		const double difference = left[channel] - right[channel];
+		squaredDistance += difference * difference;
+	}
+	return std::sqrt(squaredDistance);
 }
 
 FrameStatistics measureFrame(
@@ -653,19 +674,25 @@ bool applyShapedTerrainGrain(
 	const double gain = grainContribution / noiseHighPass;
 	for(size_t pixel = 0; pixel < pixelCount; ++pixel)
 	{
-		if(skipTransparent && image.pixels[pixel * 4 + 3] == 0)
+		unsigned char * current = image.pixels.data() + pixel * 4;
+		if(skipTransparent && current[3] == 0)
 			continue;
-		const double grain = shaped[pixel] * gain;
+		const double luma = pixelLuma(current);
+		if(luma <= 0.0)
+			continue;
+		const double blackFade = std::clamp(
+			luma / grainBlackFadeLuma,
+			0.0,
+			1.0
+		);
+		const double grain = shaped[pixel] * gain * blackFade;
 		for(size_t channel = 0; channel < 3; ++channel)
 		{
-			image.pixels[pixel * 4 + channel] =
-				static_cast<unsigned char>(std::clamp(
-					std::lround(
-						image.pixels[pixel * 4 + channel] + grain
-					),
-					0L,
-					255L
-				));
+			current[channel] = static_cast<unsigned char>(std::clamp(
+				std::lround(current[channel] + grain),
+				0L,
+				255L
+			));
 		}
 	}
 	return !cancellation.isCancelled();
@@ -805,15 +832,59 @@ TerrainTileFamily analyzeTerrainTileFamily(
 		}
 	);
 
+	// Keep the seed pool near the lowest low-frequency range so sparse base
+	// families (e.g. ROCKTL's 8 solid void tiles plus 40 high-contrast cliff
+	// transitions) do not blend unrelated transition colors into the seed mean.
+	const double minRange = seeds.front()->statistics.lowFrequencyRange;
+	const double seedRangeLimit = std::max(
+		normalizeRangeFactor * minRange,
+		minRange + seedRangeMargin
+	);
+	std::vector<const Candidate *> seedPool;
+	seedPool.reserve(seedCount);
+	for(size_t index = 0; index < seedCount; ++index)
+	{
+		if(seeds[index]->statistics.lowFrequencyRange <= seedRangeLimit)
+			seedPool.push_back(seeds[index]);
+	}
+
+	std::vector<const Candidate *> bestCluster;
+	double bestClusterMedianRange = std::numeric_limits<double>::max();
+	for(const Candidate * anchor : seedPool)
+	{
+		std::vector<const Candidate *> cluster;
+		std::vector<double> clusterRanges;
+		for(const Candidate * candidate : seedPool)
+		{
+			if(borderMeanDistance(
+				   candidate->statistics.borderMean,
+				   anchor->statistics.borderMean
+			   ) <= normalizeMeanDistance)
+			{
+				cluster.push_back(candidate);
+				clusterRanges.push_back(candidate->statistics.lowFrequencyRange);
+			}
+		}
+		const double clusterMedianRange = median(std::move(clusterRanges));
+		if(cluster.size() > bestCluster.size()
+			|| (cluster.size() == bestCluster.size()
+				&& clusterMedianRange < bestClusterMedianRange))
+		{
+			bestCluster = std::move(cluster);
+			bestClusterMedianRange = clusterMedianRange;
+		}
+	}
+	if(bestCluster.empty())
+		return family;
+
 	std::vector<double> seedRanges;
-	seedRanges.reserve(seedCount);
+	seedRanges.reserve(bestCluster.size());
 	for(size_t channel = 0; channel < 3; ++channel)
 	{
 		std::vector<double> channelMeans;
-		channelMeans.reserve(seedCount);
-		for(size_t index = 0; index < seedCount; ++index)
+		channelMeans.reserve(bestCluster.size());
+		for(const Candidate * candidate : bestCluster)
 		{
-			const Candidate * candidate = seeds[index];
 			channelMeans.push_back(candidate->statistics.borderMean[channel]);
 			if(channel == 0)
 				seedRanges.push_back(
@@ -828,22 +899,17 @@ TerrainTileFamily analyzeTerrainTileFamily(
 	std::vector<const Candidate *> selected;
 	for(const Candidate & candidate : candidates)
 	{
-		double squaredDistance = 0.0;
-		for(size_t channel = 0; channel < 3; ++channel)
-		{
-			const double difference =
-				candidate.statistics.borderMean[channel]
-				- family.borderMean[channel];
-			squaredDistance += difference * difference;
-		}
 		if(candidate.statistics.lowFrequencyRange <= normalizeThreshold
-			&& std::sqrt(squaredDistance) <= normalizeMeanDistance)
+			&& borderMeanDistance(
+				   candidate.statistics.borderMean,
+				   family.borderMean
+			   ) <= normalizeMeanDistance)
 		{
 			selected.push_back(&candidate);
 		}
 	}
 	if(selected.empty())
-		selected.assign(seeds.begin(), seeds.begin() + seedCount);
+		return family;
 
 	for(size_t channel = 0; channel < 3; ++channel)
 	{
@@ -1095,15 +1161,16 @@ RealEsrganBackendStatus upscaleTerrainTile(
 		{
 			for(size_t pixel = 0; pixel < targetPixelCount; ++pixel)
 			{
+				unsigned char * current = output.pixels.data() + pixel * 4;
+				if(isPureBlack(current))
+					continue;
 				for(size_t channel = 0; channel < 3; ++channel)
 				{
-					output.pixels[pixel * 4 + channel] =
-						static_cast<unsigned char>(std::clamp(
-							static_cast<int>(output.pixels[pixel * 4 + channel])
-								+ offset[channel],
-							0,
-							255
-						));
+					current[channel] = static_cast<unsigned char>(std::clamp(
+						static_cast<int>(current[channel]) + offset[channel],
+						0,
+						255
+					));
 				}
 			}
 		}
