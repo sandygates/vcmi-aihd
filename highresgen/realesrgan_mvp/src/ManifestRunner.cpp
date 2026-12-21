@@ -1198,6 +1198,7 @@ struct CategoryOutputContext
 	std::filesystem::path contentRoot;
 	std::filesystem::path packPath;
 	HighResMvp::ZipArchiveEntries archiveEntries;
+	HighResMvp::ZipArchiveTimestamps archiveTimestamps;
 };
 
 using FrameReference = std::pair<size_t, size_t>;
@@ -2357,7 +2358,8 @@ GenerationRunSummary runGenerationJob(
 				if(!HighResMvp::readZipArchive(
 					outputContext.packPath,
 					outputContext.archiveEntries,
-					readError
+					readError,
+					&outputContext.archiveTimestamps
 				))
 				{
 					throw std::runtime_error(
@@ -3990,11 +3992,28 @@ GenerationRunSummary runGenerationJob(
 		{
 			const auto packStarted = std::chrono::steady_clock::now();
 			std::map<std::string, std::vector<unsigned char>> merged;
+			HighResMvp::ZipArchiveTimestamps mergedTimestamps =
+				outputContext->second.archiveTimestamps;
 			for(const auto & [path, bytes] :
 				outputContext->second.archiveEntries)
 			{
 				merged.emplace(path, bytes);
 			}
+			const auto eraseMergedKey = [&](const std::string & normalizedKey)
+			{
+				for(auto it = merged.begin(); it != merged.end();)
+				{
+					if(lowerAscii(it->first) == normalizedKey)
+					{
+						mergedTimestamps.erase(it->first);
+						it = merged.erase(it);
+					}
+					else
+					{
+						++it;
+					}
+				}
+			};
 			std::vector<std::string> missing;
 			int64_t sourceBytes = 0;
 			std::set<std::string> stagedKeys;
@@ -4031,14 +4050,9 @@ GenerationRunSummary runGenerationJob(
 				const std::string normalizedKey = lowerAscii(outputKey);
 				sourceBytes += static_cast<int64_t>(bytes.size());
 				stagedKeys.insert(normalizedKey);
-				for(auto it = merged.begin(); it != merged.end();)
-				{
-					if(lowerAscii(it->first) == normalizedKey)
-						it = merged.erase(it);
-					else
-						++it;
-				}
+				eraseMergedKey(normalizedKey);
 				merged[outputKey] = std::move(bytes);
+				mergedTimestamps[outputKey] = zipDosTimestampFromFile(stagedPath);
 			}
 			for(const std::string & expected :
 				categoryExpectedOutputs[category.id])
@@ -4068,6 +4082,7 @@ GenerationRunSummary runGenerationJob(
 					continue;
 
 				std::vector<unsigned char> bytes;
+				ZipDosTimestamp entryTimestamp;
 				if(std::filesystem::is_regular_file(expectedPath))
 				{
 					std::ifstream input(expectedPath, std::ios::binary);
@@ -4080,6 +4095,7 @@ GenerationRunSummary runGenerationJob(
 						missing.push_back(expected);
 						continue;
 					}
+					entryTimestamp = zipDosTimestampFromFile(expectedPath);
 				}
 				else
 				{
@@ -4094,16 +4110,17 @@ GenerationRunSummary runGenerationJob(
 						continue;
 					}
 					bytes = archived->second;
+					const auto archivedTimestamp =
+						outputContext->second.archiveTimestamps.find(archived->first);
+					entryTimestamp =
+						archivedTimestamp != outputContext->second.archiveTimestamps.end()
+							? archivedTimestamp->second
+							: currentZipDosTimestamp();
 				}
 				sourceBytes += static_cast<int64_t>(bytes.size());
-				for(auto it = merged.begin(); it != merged.end();)
-				{
-					if(lowerAscii(it->first) == normalizedKey)
-						it = merged.erase(it);
-					else
-						++it;
-				}
+				eraseMergedKey(normalizedKey);
 				merged[outputKey] = std::move(bytes);
+				mergedTimestamps[outputKey] = entryTimestamp;
 			}
 			events.report(GenerationEvent{
 				GenerationEventKind::LOG,
@@ -4148,13 +4165,21 @@ GenerationRunSummary runGenerationJob(
 			}
 			else
 			{
+				const ZipDosTimestamp fallbackTimestamp = currentZipDosTimestamp();
 				std::vector<ZipEntry> entries;
 				entries.reserve(merged.size());
 				for(auto & [path, bytes] : merged)
 				{
+					const auto foundTimestamp = mergedTimestamps.find(path);
+					const ZipDosTimestamp timestamp =
+						foundTimestamp != mergedTimestamps.end()
+							? foundTimestamp->second
+							: fallbackTimestamp;
 					entries.push_back(ZipEntry{
 						path,
 						std::move(bytes),
+						timestamp.dosTime,
+						timestamp.dosDate,
 					});
 				}
 				std::string zipError;
@@ -5508,6 +5533,7 @@ GenerationRunSummary runGenerationJob(
 					&& std::filesystem::is_regular_file(task.packPath);
 
 				HighResMvp::ZipArchiveEntries archiveEntries;
+				HighResMvp::ZipArchiveTimestamps archiveTimestamps;
 				std::string existingArchiveKey = task.archiveEntryKey;
 				std::filesystem::path workingImagePath = task.outputPath;
 				std::filesystem::path tempWorkingImage;
@@ -5523,7 +5549,12 @@ GenerationRunSummary runGenerationJob(
 				if(updateInPack)
 				{
 					std::string readError;
-					if(!HighResMvp::readZipArchive(task.packPath, archiveEntries, readError))
+					if(!HighResMvp::readZipArchive(
+						task.packPath,
+						archiveEntries,
+						readError,
+						&archiveTimestamps
+					))
 					{
 						++failed;
 						failedCategories.insert(task.categoryId);
@@ -5667,22 +5698,39 @@ GenerationRunSummary runGenerationJob(
 						else
 						{
 							archiveEntries[existingArchiveKey] = std::move(refinedBytes);
+							archiveTimestamps[existingArchiveKey] =
+								zipDosTimestampFromFile(workingImagePath);
 							const std::string markerLower =
 								lowerAscii(existingArchiveKey + ".refine");
 							for(auto it = archiveEntries.begin(); it != archiveEntries.end();)
 							{
 								if(lowerAscii(it->first) == markerLower)
+								{
+									archiveTimestamps.erase(it->first);
 									it = archiveEntries.erase(it);
+								}
 								else
+								{
 									++it;
+								}
 							}
+							const ZipDosTimestamp fallbackTimestamp =
+								currentZipDosTimestamp();
 							std::vector<ZipEntry> updatedZipEntries;
 							updatedZipEntries.reserve(archiveEntries.size());
 							for(auto & [entryPath, entryBytes] : archiveEntries)
 							{
+								const auto foundTimestamp =
+									archiveTimestamps.find(entryPath);
+								const ZipDosTimestamp timestamp =
+									foundTimestamp != archiveTimestamps.end()
+										? foundTimestamp->second
+										: fallbackTimestamp;
 								updatedZipEntries.push_back(ZipEntry{
 									entryPath,
 									std::move(entryBytes),
+									timestamp.dosTime,
+									timestamp.dosDate,
 								});
 							}
 							std::string zipError;

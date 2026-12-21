@@ -210,11 +210,37 @@ struct WrittenEntry
 {
 	std::string path;
 	uint16_t method = 0;
+	uint16_t dosTime = 0;
+	uint16_t dosDate = 0x0021;
 	uint32_t crc = 0;
 	uint32_t compressedSize = 0;
 	uint32_t uncompressedSize = 0;
 	uint32_t localHeaderOffset = 0;
 };
+
+HighResMvp::ZipDosTimestamp dosTimestampFromSystemTime(
+	const SYSTEMTIME & time
+)
+{
+	if(time.wYear < 1980 || time.wYear > 2107
+		|| time.wMonth < 1 || time.wMonth > 12
+		|| time.wDay < 1 || time.wDay > 31)
+	{
+		return {};
+	}
+	HighResMvp::ZipDosTimestamp result;
+	result.dosDate = static_cast<uint16_t>(
+		((time.wYear - 1980) << 9)
+		| (time.wMonth << 5)
+		| time.wDay
+	);
+	result.dosTime = static_cast<uint16_t>(
+		(time.wHour << 11)
+		| (time.wMinute << 5)
+		| (time.wSecond / 2)
+	);
+	return result;
+}
 
 size_t findEndOfCentralDirectory(
 	const std::vector<unsigned char> & data
@@ -278,6 +304,35 @@ void replaceFileAtomically(
 
 namespace HighResMvp
 {
+ZipDosTimestamp currentZipDosTimestamp()
+{
+	SYSTEMTIME localTime{};
+	GetLocalTime(&localTime);
+	return dosTimestampFromSystemTime(localTime);
+}
+
+ZipDosTimestamp zipDosTimestampFromFile(const std::filesystem::path & path)
+{
+	WIN32_FILE_ATTRIBUTE_DATA attributes{};
+	if(!GetFileAttributesExW(
+		path.c_str(),
+		GetFileExInfoStandard,
+		&attributes
+	))
+	{
+		return currentZipDosTimestamp();
+	}
+	FILETIME localFileTime{};
+	SYSTEMTIME localTime{};
+	if(!FileTimeToLocalFileTime(&attributes.ftLastWriteTime, &localFileTime)
+		|| !FileTimeToSystemTime(&localFileTime, &localTime))
+	{
+		return currentZipDosTimestamp();
+	}
+	const ZipDosTimestamp converted = dosTimestampFromSystemTime(localTime);
+	return converted.isDefault() ? currentZipDosTimestamp() : converted;
+}
+
 bool writeDeterministicZip(
 	const std::filesystem::path & output,
 	std::vector<ZipEntry> entries,
@@ -330,6 +385,8 @@ bool writeDeterministicZip(
 			WrittenEntry item;
 			item.path = path;
 			item.method = useDeflate ? 8 : 0;
+			item.dosTime = entry.dosTime;
+			item.dosDate = entry.dosDate;
 			item.crc = crc32(entry.bytes);
 			item.compressedSize = static_cast<uint32_t>(stored.size());
 			item.uncompressedSize = static_cast<uint32_t>(entry.bytes.size());
@@ -339,8 +396,8 @@ bool writeDeterministicZip(
 			appendUInt16(zip, 20);
 			appendUInt16(zip, 0x0800);
 			appendUInt16(zip, item.method);
-			appendUInt16(zip, 0);
-			appendUInt16(zip, 0x0021);
+			appendUInt16(zip, item.dosTime);
+			appendUInt16(zip, item.dosDate);
 			appendUInt32(zip, item.crc);
 			appendUInt32(zip, item.compressedSize);
 			appendUInt32(zip, item.uncompressedSize);
@@ -365,8 +422,8 @@ bool writeDeterministicZip(
 			appendUInt16(zip, 20);
 			appendUInt16(zip, 0x0800);
 			appendUInt16(zip, item.method);
-			appendUInt16(zip, 0);
-			appendUInt16(zip, 0x0021);
+			appendUInt16(zip, item.dosTime);
+			appendUInt16(zip, item.dosDate);
 			appendUInt32(zip, item.crc);
 			appendUInt32(zip, item.compressedSize);
 			appendUInt32(zip, item.uncompressedSize);
@@ -427,12 +484,19 @@ bool writeDeterministicZip(
 bool readZipArchive(
 	const std::filesystem::path & archive,
 	ZipArchiveEntries & entries,
-	std::string & error
+	std::string & error,
+	ZipArchiveTimestamps * timestamps
 )
 {
 	try
 	{
 		entries.clear();
+		if(timestamps != nullptr)
+			timestamps->clear();
+		const ZipDosTimestamp archiveFallback =
+			timestamps != nullptr
+				? zipDosTimestampFromFile(archive)
+				: ZipDosTimestamp{};
 		std::ifstream input(archive, std::ios::binary);
 		if(!input)
 			throw std::runtime_error("Failed to open ZIP archive.");
@@ -462,6 +526,8 @@ bool readZipArchive(
 
 			const uint16_t flags = readUInt16(data, position + 8);
 			const uint16_t method = readUInt16(data, position + 10);
+			const uint16_t dosTime = readUInt16(data, position + 12);
+			const uint16_t dosDate = readUInt16(data, position + 14);
 			const uint32_t expectedCrc = readUInt32(data, position + 16);
 			const uint32_t compressedSize = readUInt32(data, position + 20);
 			const uint32_t uncompressedSize = readUInt32(data, position + 24);
@@ -547,12 +613,109 @@ bool readZipArchive(
 				throw std::runtime_error("ZIP entry checksum is invalid.");
 
 			entries.emplace(path, std::move(bytes));
+			if(timestamps != nullptr)
+			{
+				ZipDosTimestamp timestamp{dosTime, dosDate};
+				if(timestamp.isDefault())
+					timestamp = archiveFallback;
+				(*timestamps)[path] = timestamp;
+			}
 		}
 		return true;
 	}
 	catch(const std::exception & exception)
 	{
 		entries.clear();
+		if(timestamps != nullptr)
+			timestamps->clear();
+		error = exception.what();
+		return false;
+	}
+}
+
+bool listZipArchiveEntries(
+	const std::filesystem::path & archive,
+	std::vector<std::string> & entryPaths,
+	std::string & error
+)
+{
+	try
+	{
+		entryPaths.clear();
+		std::ifstream input(archive, std::ios::binary | std::ios::ate);
+		if(!input)
+			throw std::runtime_error("Failed to open ZIP archive.");
+		const std::streamoff fileSize = input.tellg();
+		if(fileSize < 22)
+			throw std::runtime_error("ZIP archive is too small.");
+
+		constexpr size_t maxTailSize = 22 + 65535;
+		const size_t tailSize = static_cast<size_t>(
+			std::min<std::streamoff>(fileSize, static_cast<std::streamoff>(maxTailSize))
+		);
+		const std::streamoff tailOffset = fileSize - static_cast<std::streamoff>(tailSize);
+		input.seekg(tailOffset, std::ios::beg);
+		std::vector<unsigned char> tail(tailSize);
+		input.read(
+			reinterpret_cast<char *>(tail.data()),
+			static_cast<std::streamsize>(tailSize)
+		);
+		if(!input)
+			throw std::runtime_error("Failed to read ZIP tail.");
+
+		const size_t eocd = findEndOfCentralDirectory(tail);
+		const uint16_t entryCount = readUInt16(tail, eocd + 10);
+		const uint32_t centralSize = readUInt32(tail, eocd + 12);
+		const uint32_t centralOffset = readUInt32(tail, eocd + 16);
+		if(static_cast<std::streamoff>(centralOffset) > fileSize
+			|| static_cast<std::streamoff>(centralSize) > fileSize - static_cast<std::streamoff>(centralOffset))
+		{
+			throw std::runtime_error("ZIP central directory is invalid.");
+		}
+
+		input.seekg(static_cast<std::streamoff>(centralOffset), std::ios::beg);
+		std::vector<unsigned char> central(centralSize);
+		if(centralSize > 0)
+		{
+			input.read(
+				reinterpret_cast<char *>(central.data()),
+				static_cast<std::streamsize>(centralSize)
+			);
+			if(!input)
+				throw std::runtime_error("Failed to read ZIP central directory.");
+		}
+
+		entryPaths.reserve(entryCount);
+		size_t position = 0;
+		for(uint16_t index = 0; index < entryCount; ++index)
+		{
+			if(readUInt32(central, position) != 0x02014b50U)
+				throw std::runtime_error("ZIP central directory entry is invalid.");
+			const uint16_t nameSize = readUInt16(central, position + 28);
+			const uint16_t extraSize = readUInt16(central, position + 30);
+			const uint16_t commentSize = readUInt16(central, position + 32);
+			const size_t variableSize =
+				static_cast<size_t>(nameSize) + extraSize + commentSize;
+			if(position > central.size()
+				|| central.size() - position < 46
+				|| variableSize > central.size() - position - 46)
+			{
+				throw std::runtime_error("ZIP central directory entry is truncated.");
+			}
+			const std::string rawPath(
+				reinterpret_cast<const char *>(central.data() + position + 46),
+				nameSize
+			);
+			position += 46 + variableSize;
+			if(!rawPath.empty() && rawPath.back() == '/')
+				continue;
+			entryPaths.push_back(normalizeEntryPath(rawPath));
+		}
+		return true;
+	}
+	catch(const std::exception & exception)
+	{
+		entryPaths.clear();
 		error = exception.what();
 		return false;
 	}

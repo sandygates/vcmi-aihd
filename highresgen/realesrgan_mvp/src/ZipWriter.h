@@ -9,6 +9,7 @@
  */
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -17,10 +18,26 @@
 
 namespace HighResMvp
 {
+struct ZipDosTimestamp
+{
+	uint16_t dosTime = 0;
+	uint16_t dosDate = 0x0021;
+
+	bool isDefault() const
+	{
+		return dosTime == 0 && (dosDate == 0 || dosDate == 0x0021);
+	}
+};
+
+ZipDosTimestamp currentZipDosTimestamp();
+ZipDosTimestamp zipDosTimestampFromFile(const std::filesystem::path & path);
+
 struct ZipEntry
 {
 	std::string path;
 	std::vector<unsigned char> bytes;
+	uint16_t dosTime = 0;
+	uint16_t dosDate = 0x0021;
 };
 
 bool writeDeterministicZip(
@@ -31,10 +48,18 @@ bool writeDeterministicZip(
 );
 
 using ZipArchiveEntries = std::map<std::string, std::vector<unsigned char>>;
+using ZipArchiveTimestamps = std::map<std::string, ZipDosTimestamp>;
 
 bool readZipArchive(
 	const std::filesystem::path & archive,
 	ZipArchiveEntries & entries,
+	std::string & error,
+	ZipArchiveTimestamps * timestamps = nullptr
+);
+
+bool listZipArchiveEntries(
+	const std::filesystem::path & archive,
+	std::vector<std::string> & entryPaths,
 	std::string & error
 );
 }

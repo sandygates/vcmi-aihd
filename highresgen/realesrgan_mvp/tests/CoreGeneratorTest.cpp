@@ -5110,6 +5110,30 @@ void testZipWriter(const std::filesystem::path & directory)
 	));
 	CHECK(cancellationError.find("cancelled") != std::string::npos);
 	CHECK(!std::filesystem::exists(canceledPath));
+
+	const std::filesystem::path stampedPath = directory / "stamped.zip";
+	const uint16_t customDate = static_cast<uint16_t>(((2026 - 1980) << 9) | (12 << 5) | 20);
+	const uint16_t customTime = static_cast<uint16_t>((10 << 11) | (31 << 5) | (28 / 2));
+	std::string stampedError;
+	CHECK(HighResMvp::writeDeterministicZip(
+		stampedPath,
+		{
+			{"DATA4X/STAMPED.PNG", {1, 2, 3}, customTime, customDate},
+			{"DATA4X/LEGACY.PNG", {4, 5, 6}},
+		},
+		stampedError
+	));
+	HighResMvp::ZipArchiveEntries stampedEntries;
+	HighResMvp::ZipArchiveTimestamps stampedTimes;
+	CHECK(HighResMvp::readZipArchive(
+		stampedPath,
+		stampedEntries,
+		stampedError,
+		&stampedTimes
+	));
+	CHECK(stampedTimes.at("DATA4X/STAMPED.PNG").dosDate == customDate);
+	CHECK(stampedTimes.at("DATA4X/STAMPED.PNG").dosTime == customTime);
+	CHECK(!stampedTimes.at("DATA4X/LEGACY.PNG").isDefault());
 }
 
 void testUtf8Paths()
