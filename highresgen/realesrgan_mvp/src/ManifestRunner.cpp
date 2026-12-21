@@ -1179,6 +1179,7 @@ struct ResolvedAsset
 	HighResMvp::ManifestInputType type = HighResMvp::ManifestInputType::AUTO;
 	std::shared_ptr<SourceArchiveCache> archiveCache;
 	mutable std::shared_ptr<const std::vector<unsigned char>> sourceBytes;
+	bool animationBatch = false;
 };
 
 struct DiscoveredCategory
@@ -1504,6 +1505,9 @@ std::vector<ResolvedAsset> discoverAssets(
 					resourcePath,
 					type,
 				});
+				result.back().animationBatch = input.animation.value_or(
+					type == HighResMvp::ManifestInputType::ANIMATION
+				);
 				continue;
 			}
 			if(!std::filesystem::is_regular_file(sourcePath))
@@ -1533,6 +1537,9 @@ std::vector<ResolvedAsset> discoverAssets(
 				type,
 				extension == ".zip" ? archiveCache : nullptr,
 			});
+			result.back().animationBatch = input.animation.value_or(
+				type == HighResMvp::ManifestInputType::ANIMATION
+			);
 			continue;
 		}
 
@@ -1561,6 +1568,9 @@ std::vector<ResolvedAsset> discoverAssets(
 				HighResMvp::pathFromUtf8(input.source.path),
 				type,
 			});
+			result.back().animationBatch = input.animation.value_or(
+				type == HighResMvp::ManifestInputType::ANIMATION
+			);
 			continue;
 		}
 
@@ -1604,6 +1614,9 @@ std::vector<ResolvedAsset> discoverAssets(
 				relative,
 				input.type,
 			});
+			result.back().animationBatch = input.animation.value_or(
+				input.type == HighResMvp::ManifestInputType::ANIMATION
+			);
 		}
 	}
 	return result;
@@ -4575,6 +4588,11 @@ GenerationRunSummary runGenerationJob(
 
 				const bool terrainTile =
 					category.algorithm == CategoryAlgorithm::TERRAIN_SEAM_HD;
+				const bool batchSeedVr2Animation =
+					asset.animationBatch
+					&& asset.type == ManifestInputType::ANIMATION
+					&& categoryPlan.upscale == "upscale.seedvr2"
+					&& currentConfig->seedVr2Backend != nullptr;
 				TerrainTileFamily terrainFamily;
 				std::shared_ptr<const TerrainTileFamily> terrainFamilyPtr;
 				if(terrainTile
@@ -4663,6 +4681,7 @@ GenerationRunSummary runGenerationJob(
 							std::shared_ptr<DecodedImage> image;
 							std::filesystem::path output;
 							std::string progressId;
+							std::string contentHash;
 							bool generate = false;
 							bool resumePendingRefine = false;
 							bool handledByMapping = false;
@@ -4704,6 +4723,7 @@ GenerationRunSummary runGenerationJob(
 									frameIndex,
 									nullptr,
 									frameOutput,
+									{},
 									{},
 									false,
 									false,
@@ -4779,11 +4799,268 @@ GenerationRunSummary runGenerationJob(
 								frameImage,
 								frameOutput,
 								frameProgressId,
+								{},
 								generate,
 								resumePendingRefine,
 								false,
 								frameRefine,
 							});
+						}
+
+						bool batchFailed = false;
+						const size_t pendingCount = static_cast<size_t>(
+							std::count_if(
+								planned.begin(),
+								planned.end(),
+								[](const PlannedAnimationFrame & frame)
+								{
+									return frame.generate;
+								}
+							)
+						);
+						if(batchSeedVr2Animation
+							&& planned.size() > 1
+							&& pendingCount > 0)
+						{
+							const bool allHaveImages = std::all_of(
+								planned.begin(),
+								planned.end(),
+								[](const PlannedAnimationFrame & frame)
+								{
+									return !frame.handledByMapping
+										&& frame.image != nullptr;
+								}
+							);
+							const int defaultSeed =
+								currentConfig->seedVr2Backend->defaultSeed();
+							int groupEffectiveSeed = defaultSeed;
+							std::optional<int> groupSeedOverride;
+							bool uniformSeed = allHaveImages;
+							if(uniformSeed)
+							{
+								for(size_t i = 0; i < planned.size(); ++i)
+								{
+									const std::optional<int> frameSeed =
+										resolveFrameSeed(currentGroupOffset + i);
+									const int effective =
+										frameSeed.value_or(defaultSeed);
+									if(i == 0)
+									{
+										groupEffectiveSeed = effective;
+										groupSeedOverride = frameSeed;
+									}
+									else if(effective != groupEffectiveSeed)
+									{
+										uniformSeed = false;
+										break;
+									}
+								}
+							}
+
+							if(uniformSeed)
+							{
+								bool needsInference = false;
+								for(PlannedAnimationFrame & frame : planned)
+								{
+									frame.contentHash = hashImage(*frame.image);
+									if(!frame.generate)
+										continue;
+									bool cached = false;
+									if(currentConfig->cache)
+									{
+										const std::string key = seedVr2CacheKey(
+											currentConfig->model,
+											4,
+											groupEffectiveSeed,
+											frame.contentHash
+										);
+										const auto cachedImage =
+											currentConfig->cache->get(key);
+										cached = cachedImage
+											&& cachedImage->width
+												== frame.image->width * 4
+											&& cachedImage->height
+												== frame.image->height * 4;
+									}
+									if(!cached)
+										needsInference = true;
+								}
+
+								if(needsInference)
+								{
+									if(cancellation.isCancelled())
+									{
+										batchFailed = true;
+										animationFailed->store(
+											true,
+											std::memory_order_release
+										);
+									}
+									else
+									{
+										// Deduplicate identical frames within the group in first-appearance order.
+										std::vector<const DecodedImage *> batchSources;
+										std::vector<size_t> uniqueBatchSlot(planned.size(), 0);
+										std::vector<size_t> uniqueGenerateConsumers;
+										std::unordered_map<std::string, size_t> seenUniqueFrames;
+										batchSources.reserve(planned.size());
+										uniqueGenerateConsumers.reserve(planned.size());
+										seenUniqueFrames.reserve(planned.size());
+										for(size_t frameIndex = 0;
+											frameIndex < planned.size();
+											++frameIndex)
+										{
+											const PlannedAnimationFrame & frame =
+												planned[frameIndex];
+											const std::string dedupKey =
+												frame.contentHash
+												+ "#" + std::to_string(frame.image->width)
+												+ "x" + std::to_string(frame.image->height);
+											const auto [it, inserted] =
+												seenUniqueFrames.emplace(
+													dedupKey,
+													batchSources.size()
+												);
+											if(inserted)
+											{
+												batchSources.push_back(frame.image.get());
+												uniqueGenerateConsumers.push_back(0);
+											}
+											uniqueBatchSlot[frameIndex] = it->second;
+											if(frame.generate)
+												++uniqueGenerateConsumers[it->second];
+										}
+										std::vector<DecodedImage> batchOutputs;
+										std::string batchError;
+										SeedVr2BackendStatus status =
+											currentConfig->seedVr2Backend->upscaleAnimation(
+												batchSources,
+												batchOutputs,
+												4,
+												batchError,
+												cancellation,
+												groupSeedOverride
+											);
+										if(status == SeedVr2BackendStatus::COMPLETED
+											&& batchOutputs.size() != batchSources.size())
+										{
+											status = SeedVr2BackendStatus::FAILED;
+											batchError =
+												"SeedVR2 returned an unexpected number of animation frames.";
+										}
+										if(status == SeedVr2BackendStatus::COMPLETED)
+										{
+											for(size_t slot = 0;
+												slot < batchSources.size();
+												++slot)
+											{
+												if(batchOutputs[slot].width
+														!= batchSources[slot]->width * 4
+													|| batchOutputs[slot].height
+														!= batchSources[slot]->height * 4)
+												{
+													batchError =
+														"SeedVR2 returned an unexpected animation frame extent.";
+													status = SeedVr2BackendStatus::FAILED;
+													break;
+												}
+											}
+										}
+										if(status == SeedVr2BackendStatus::COMPLETED)
+										{
+											std::vector<bool> cachedUnique(
+												batchSources.size(),
+												false
+											);
+											for(size_t frameIndex = 0;
+												frameIndex < planned.size();
+												++frameIndex)
+											{
+												PlannedAnimationFrame & frame =
+													planned[frameIndex];
+												const size_t slot =
+													uniqueBatchSlot[frameIndex];
+												const std::string key = seedVr2CacheKey(
+													currentConfig->model,
+													4,
+													groupEffectiveSeed,
+													frame.contentHash
+												);
+												if(currentConfig->cache && !cachedUnique[slot])
+												{
+													currentConfig->cache->put(
+														key,
+														batchOutputs[slot]
+													);
+													cachedUnique[slot] = true;
+												}
+												if(frame.generate
+													&& currentConfig->seedVr2Precomputed)
+												{
+													const size_t remaining =
+														--uniqueGenerateConsumers[slot];
+													if(remaining == 0)
+													{
+														currentConfig->seedVr2Precomputed->put(
+															key + "#" + frame.progressId,
+															std::move(batchOutputs[slot])
+														);
+													}
+													else
+													{
+														currentConfig->seedVr2Precomputed->put(
+															key + "#" + frame.progressId,
+															batchOutputs[slot]
+														);
+													}
+												}
+											}
+										}
+										if(status != SeedVr2BackendStatus::COMPLETED)
+										{
+											batchFailed = true;
+											animationFailed->store(
+												true,
+												std::memory_order_release
+											);
+											if(status == SeedVr2BackendStatus::CANCELLED)
+											{
+												cancellation.cancel();
+											}
+											else
+											{
+												{
+													std::lock_guard lock(counterMutex);
+													failed += pendingCount;
+												}
+												events.report(GenerationEvent{
+													GenerationEventKind::ERROR_MESSAGE,
+													"Upscale",
+													asset.runtimeId
+														+ " group "
+														+ std::to_string(groupIndex),
+													batchError,
+													0,
+													0,
+													scale,
+												});
+												for(const PlannedAnimationFrame & frame : planned)
+												{
+													if(frame.generate)
+													{
+														reportCompletedUnit(
+															frame.progressId,
+															scale
+														);
+													}
+												}
+												if(!manifest.execution.continueOnError)
+													cancellation.cancel();
+											}
+										}
+									}
+								}
+							}
 						}
 
 						for(const PlannedAnimationFrame & plannedFrame : planned)
@@ -4844,6 +5121,11 @@ GenerationRunSummary runGenerationJob(
 							}
 							if(plannedFrame.generate)
 							{
+								if(batchFailed)
+								{
+									frameFiles[groupIndex].push_back(frameOutput);
+									continue;
+								}
 								const std::string assetId = frameProgressId;
 								const std::string resourcePath =
 									asset.definition->output.empty()
