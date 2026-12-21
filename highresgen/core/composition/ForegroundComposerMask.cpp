@@ -1461,10 +1461,15 @@ QImage composeTransparent(
 		horizontalScale
 	);
 	const QSize foregroundSize(
-		intermediateSize.width(),
+		rule.preserveAspectRatio
+			? std::clamp(static_cast<int>(std::lround(bounds.width() * verticalScale)), 1, intermediateSize.width())
+			: intermediateSize.width(),
 		std::clamp(static_cast<int>(std::lround(bounds.height() * verticalScale)), 1, intermediateSize.height())
 	);
-	const QPoint destination(0, (intermediateSize.height() - foregroundSize.height()) / 2);
+	const QPoint destination(
+		(intermediateSize.width() - foregroundSize.width()) / 2,
+		(intermediateSize.height() - foregroundSize.height()) / 2
+	);
 
 	const QImage foreground = source.copy(bounds)
 								  .scaled(foregroundSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)

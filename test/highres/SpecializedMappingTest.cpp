@@ -887,6 +887,131 @@ TEST(SpecializedMappingTest, AdventureFrameSupportsFlipXAndExplicitCropOverride)
 	EXPECT_LT(pixel(4, 32)[1], 80);
 }
 
+TEST(SpecializedMappingTest, CropUpscaledReusesGeneratedSourceAndScalesToTargetCanvas)
+{
+	HighResMvp::DecodedImage nativeSource = solidImage(58, 64, {10, 10, 10, 255});
+	HighResMvp::DecodedImage generatedX4 = solidImage(58 * 4, 64 * 4, {20, 20, 20, 255});
+	const auto fillRect = [](
+		HighResMvp::DecodedImage & image,
+		uint32_t x,
+		uint32_t y,
+		uint32_t width,
+		uint32_t height,
+		std::array<unsigned char, 4> color
+	)
+	{
+		for(uint32_t py = y; py < y + height; ++py)
+		{
+			for(uint32_t px = x; px < x + width; ++px)
+			{
+				const size_t offset =
+					(static_cast<size_t>(py) * image.width + px) * 4;
+				std::copy(
+					color.begin(),
+					color.end(),
+					image.pixels.begin() + offset
+				);
+			}
+		}
+	};
+	// Crop is [4, 58) x [16, 52) => 54x36 native, 216x144 at x4.
+	// Paint left half red and right half blue inside the x4 crop region.
+	fillRect(generatedX4, 4 * 4, 16 * 4, 27 * 4, 36 * 4, {220, 30, 30, 255});
+	fillRect(generatedX4, 31 * 4, 16 * 4, 27 * 4, 36 * 4, {30, 40, 220, 255});
+
+	HighResMvp::ManifestMapping mapping;
+	mapping.processing.algorithm = "special.crop-upscaled";
+	mapping.target.canvas = HighResMvp::ManifestCanvas{48, 32, 0, 0};
+	HighResMvp::ManifestMappingOperation crop;
+	crop.type = "crop-upscaled";
+	crop.input = "base";
+	crop.x = 4;
+	crop.y = 16;
+	crop.width = 54;
+	crop.height = 36;
+	mapping.operations.push_back(crop);
+
+	bool upscaleCalled = false;
+	const auto failUpscaler = [&upscaleCalled](
+		const HighResMvp::DecodedImage &,
+		HighResMvp::DecodedImage &,
+		std::string & error
+	)
+	{
+		upscaleCalled = true;
+		error = "Upscaler must not be invoked when generated HD source is reused.";
+		return false;
+	};
+	const auto loadGenerated = [&generatedX4](
+		const std::string & role,
+		int & sourceScale,
+		HighResMvp::DecodedImage & out,
+		std::string &
+	)
+	{
+		if(role != "base")
+			return false;
+		sourceScale = 4;
+		out = generatedX4;
+		return true;
+	};
+
+	HighResMvp::DecodedImage output;
+	std::string error;
+	EXPECT_TRUE(HighResMvp::processSpecializedMapping(
+		mapping,
+		{{"base", nativeSource, {}}},
+		HighResMvp::SpecializedMappingContext{
+			2,
+			{},
+			failUpscaler,
+			{},
+			loadGenerated,
+		},
+		output,
+		error
+	)) << error;
+	EXPECT_FALSE(upscaleCalled);
+	ASSERT_EQ(output.width, 96u);
+	ASSERT_EQ(output.height, 64u);
+
+	const auto pixel = [&output](uint32_t x, uint32_t y)
+	{
+		return output.pixels.data()
+			+ (static_cast<size_t>(y) * output.width + x) * 4;
+	};
+	EXPECT_GT(pixel(20, 32)[0], 200);
+	EXPECT_LT(pixel(20, 32)[2], 60);
+	EXPECT_GT(pixel(76, 32)[2], 200);
+	EXPECT_LT(pixel(76, 32)[0], 60);
+
+	// Verify flipX mirrors the cropped output horizontally.
+	mapping.metadataJson = R"({"flipX":true})";
+	HighResMvp::DecodedImage flipped;
+	EXPECT_TRUE(HighResMvp::processSpecializedMapping(
+		mapping,
+		{{"base", std::move(nativeSource), {}}},
+		HighResMvp::SpecializedMappingContext{
+			2,
+			mapping.metadataJson,
+			failUpscaler,
+			{},
+			loadGenerated,
+		},
+		flipped,
+		error
+	)) << error;
+	EXPECT_FALSE(upscaleCalled);
+	ASSERT_EQ(flipped.width, 96u);
+	ASSERT_EQ(flipped.height, 64u);
+	const size_t leftIdx = (32u * flipped.width + 20u) * 4u;
+	const size_t rightIdx = (32u * flipped.width + 76u) * 4u;
+	EXPECT_GT(flipped.pixels[leftIdx + 2], 200);
+	EXPECT_LT(flipped.pixels[leftIdx + 0], 60);
+	EXPECT_GT(flipped.pixels[rightIdx + 0], 200);
+	EXPECT_LT(flipped.pixels[rightIdx + 2], 60);
+}
+
 TEST(SpecializedMappingTest, CropUpscaledAppliesDetectedTargetBlackBorder)
 {
 	HighResMvp::DecodedImage nativeSource = solidImage(58, 64, {210, 140, 80, 255});

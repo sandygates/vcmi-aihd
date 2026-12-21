@@ -584,6 +584,28 @@ TEST(ForegroundComposerTest, TransparentCutoutFillsWidthAndSquashesTallForegroun
 	EXPECT_GT(static_cast<double>(bounds.width()) / bounds.height(), 1.0);
 }
 
+TEST(ForegroundComposerTest, TransparentCutoutPreservesAspectRatioWhenConfigured)
+{
+	QImage source = solidImage(82, 93, qRgba(80, 50, 30, 255));
+	for(int y = 6; y <= 81; ++y)
+		for(int x = 21; x <= 60; ++x)
+			source.setPixel(x, y, qRgba(230, 180, 60, 255));
+	const QImage target = solidImage(22, 12, qRgba(20, 45, 120, 255));
+
+	HighResForegroundComposer::Rule rule = transparentTestRule();
+	rule.preserveAspectRatio = true;
+	const QImage result = HighResForegroundComposer::compose(source, target, rule);
+	const QRect bounds = alphaBounds(result);
+
+	ASSERT_FALSE(result.isNull());
+	ASSERT_FALSE(bounds.isEmpty());
+	EXPECT_GT(bounds.left(), 0);
+	EXPECT_LT(bounds.right(), result.width() - 1);
+	EXPECT_NEAR(bounds.left() + bounds.right(), result.width() - 1, 2);
+	EXPECT_GE(bounds.height(), result.height() - 2);
+	EXPECT_LT(static_cast<double>(bounds.width()) / bounds.height(), 0.75);
+}
+
 TEST(ForegroundComposerTest, TransparentCutoutDoesNotStretchShortForegroundVertically)
 {
 	QImage source = solidImage(82, 93, qRgba(80, 50, 30, 255));

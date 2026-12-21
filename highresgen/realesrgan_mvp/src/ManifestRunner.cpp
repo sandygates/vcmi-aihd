@@ -3156,6 +3156,208 @@ GenerationRunSummary runGenerationJob(
 	std::set<std::string> changedMappedOutputs;
 	std::set<std::string> failedMappedOutputs;
 
+	const auto normalizedDirectoryKey = [](const std::filesystem::path & path)
+	{
+		std::string key = normalizedOutputPath(path);
+		while(key.size() > 1 && (key.back() == '/' || key.back() == '\\'))
+			key.pop_back();
+		return key;
+	};
+	std::set<std::string> mappingTargetCategories;
+	std::set<std::string> mappingTargetOutputRoots;
+	for(const ManifestMapping & mapping : manifest.mappings)
+	{
+		if(!mapping.generic || !mapping.enabled)
+			continue;
+		if(mapping.target.category.empty())
+		{
+			mappingTargetOutputRoots.insert(
+				normalizedDirectoryKey(mappingContentRoot)
+			);
+		}
+		else
+		{
+			mappingTargetCategories.insert(mapping.target.category);
+			const auto outputContext = categoryOutputs.find(
+				mapping.target.category
+			);
+			if(outputContext != categoryOutputs.end())
+			{
+				mappingTargetOutputRoots.insert(
+					normalizedDirectoryKey(outputContext->second.contentRoot)
+				);
+			}
+		}
+	}
+	for(const DiscoveredCategory & discovered : discoveredCategories)
+	{
+		const auto outputContext = categoryOutputs.find(discovered.category->id);
+		if(outputContext != categoryOutputs.end()
+			&& mappingTargetOutputRoots.contains(
+				normalizedDirectoryKey(outputContext->second.contentRoot)
+			))
+		{
+			mappingTargetCategories.insert(discovered.category->id);
+		}
+	}
+
+	std::set<std::string> pendingOverwriteRelativePaths;
+	if(overrides.force || manifest.output.overwrite || !manifest.output.resume)
+	{
+		for(const DiscoveredCategory & discovered : discoveredCategories)
+		{
+			if(!mappingTargetCategories.contains(discovered.category->id))
+				continue;
+			for(const ResolvedAsset & asset : discovered.assets)
+			{
+				if(asset.type != ManifestInputType::IMAGE)
+					continue;
+				const std::vector<int> & assetScales =
+					outputScales(manifest, *asset.definition);
+				for(const int assetScale : assetScales)
+				{
+					const std::filesystem::path rel =
+						categoryImageRelativeOutput(
+							asset,
+							assetScale,
+							assetScales.size()
+						);
+					pendingOverwriteRelativePaths.insert(
+						lowerAscii(pathToUtf8(rel.lexically_normal()))
+					);
+				}
+			}
+		}
+	}
+
+	struct GeneratedImageLocation
+	{
+		std::filesystem::path path;
+		std::string zipEntry;
+	};
+	bool generatedSourcesIndexed = false;
+	std::map<std::string, GeneratedImageLocation> generatedSourcesByRelativePath;
+	std::map<std::string, HighResMvp::ZipArchiveEntries> loadedGeneratedPacks;
+	size_t reusedGeneratedSourceCount = 0;
+
+	const auto indexLooseGeneratedDirectory = [
+		&generatedSourcesByRelativePath
+	](const std::filesystem::path & root, bool overwriteExisting)
+	{
+		std::error_code ec;
+		if(root.empty() || !std::filesystem::is_directory(root, ec))
+			return;
+		for(std::filesystem::recursive_directory_iterator it(
+				root,
+				std::filesystem::directory_options::skip_permission_denied,
+				ec
+			),
+			end;
+			it != end;
+			it.increment(ec))
+		{
+			if(ec)
+			{
+				ec.clear();
+				continue;
+			}
+			if(!it->is_regular_file(ec))
+				continue;
+			const std::filesystem::path filePath = it->path();
+			if(lowerAscii(pathToUtf8(filePath.extension())) != ".png")
+				continue;
+			const std::filesystem::path rel =
+				std::filesystem::relative(filePath, root, ec).lexically_normal();
+			if(ec || rel.empty() || rel.native().starts_with(L".."))
+				continue;
+			const std::string key = lowerAscii(pathToUtf8(rel));
+			if(overwriteExisting)
+				generatedSourcesByRelativePath[key] = GeneratedImageLocation{filePath, {}};
+			else
+				generatedSourcesByRelativePath.try_emplace(
+					key,
+					GeneratedImageLocation{filePath, {}}
+				);
+		}
+	};
+	const auto indexGeneratedZipPack = [
+		&generatedSourcesByRelativePath
+	](const std::filesystem::path & packPath, bool overwriteExisting)
+	{
+		std::error_code ec;
+		if(packPath.empty() || !std::filesystem::is_regular_file(packPath, ec))
+			return;
+		std::vector<std::string> entryPaths;
+		std::string listError;
+		if(!HighResMvp::listZipArchiveEntries(packPath, entryPaths, listError))
+			return;
+		for(const std::string & entryPath : entryPaths)
+		{
+			const std::string key = lowerAscii(entryPath);
+			if(key.size() < 4 || key.compare(key.size() - 4, 4, ".png") != 0)
+				continue;
+			if(overwriteExisting)
+				generatedSourcesByRelativePath[key] =
+					GeneratedImageLocation{packPath, entryPath};
+			else
+				generatedSourcesByRelativePath.try_emplace(
+					key,
+					GeneratedImageLocation{packPath, entryPath}
+				);
+		}
+	};
+	const auto ensureGeneratedSourcesIndexed = [&]()
+	{
+		if(generatedSourcesIndexed)
+			return;
+		generatedSourcesIndexed = true;
+
+		std::error_code ec;
+		const std::filesystem::path modsRoot = outputDirectory / L"mods";
+		if(std::filesystem::is_directory(modsRoot, ec))
+		{
+			for(std::filesystem::recursive_directory_iterator it(
+					modsRoot,
+					std::filesystem::directory_options::skip_permission_denied,
+					ec
+				),
+				end;
+				it != end;
+				it.increment(ec))
+			{
+				if(ec)
+				{
+					ec.clear();
+					continue;
+				}
+				if(it->is_regular_file(ec)
+					&& lowerAscii(pathToUtf8(it->path().filename())) == "content.zip")
+				{
+					indexGeneratedZipPack(it->path(), false);
+				}
+				else if(it->is_directory(ec)
+					&& lowerAscii(pathToUtf8(it->path().filename())) == "content")
+				{
+					indexLooseGeneratedDirectory(it->path(), true);
+				}
+			}
+		}
+		indexLooseGeneratedDirectory(mappingContentRoot, true);
+		for(const auto & [categoryId, outputContext] : categoryOutputs)
+		{
+			const bool generatedInPassOne =
+				!mappingTargetCategories.contains(categoryId);
+			if(!outputContext.packPath.empty())
+				indexGeneratedZipPack(outputContext.packPath, generatedInPassOne);
+			indexLooseGeneratedDirectory(
+				outputContext.contentRoot,
+				generatedInPassOne
+			);
+		}
+	};
+
+	const auto runMappings = [&]()
+	{
 	struct MappingAnimationOutput
 	{
 		std::filesystem::path layout;
@@ -3400,7 +3602,8 @@ GenerationRunSummary runGenerationJob(
 		};
 		const auto upscaleSpecialized = [
 			&currentConfig,
-			&context
+			&context,
+			&mappingPlan
 		](
 			const DecodedImage & source,
 			DecodedImage & output,
@@ -3413,6 +3616,8 @@ GenerationRunSummary runGenerationJob(
 				error = "Specialized mapping requires an upscaling backend.";
 				return false;
 			}
+			const bool useFaceRestoration =
+				mappingPlan.reconstruct == "reconstruct.gfpgan";
 			const std::string hash = hashImage(source);
 			const std::string cacheKey = currentConfig->seedVr2Backend != nullptr
 				? seedVr2CacheKey(
@@ -3421,7 +3626,9 @@ GenerationRunSummary runGenerationJob(
 					currentConfig->seedVr2Backend->defaultSeed(),
 					hash
 				)
-				: "realesrgan:" + wideToUtf8(currentConfig->model) + ":" + hash;
+				: "realesrgan:" + wideToUtf8(currentConfig->model)
+					+ (useFaceRestoration ? ":gfpgan:" : ":")
+					+ hash;
 			if(currentConfig->cache)
 			{
 				const auto cached = currentConfig->cache->get(cacheKey);
@@ -3473,6 +3680,62 @@ GenerationRunSummary runGenerationJob(
 				error = "The selected upscaler returned invalid X4 dimensions.";
 				return false;
 			}
+#if defined(HIGHRES_REALESRGAN_HAS_GFPGAN)
+			if(useFaceRestoration
+				&& currentConfig->faceRestorer != nullptr
+				&& currentConfig->faceRestorer->isReady())
+			{
+				QImage sourceImage(
+					output.pixels.data(),
+					static_cast<int>(output.width),
+					static_cast<int>(output.height),
+					static_cast<int>(output.width * 4),
+					QImage::Format_RGBA8888
+				);
+				sourceImage = sourceImage.copy();
+				if(!sourceImage.isNull())
+				{
+					QString restoreError;
+					const GFPGANFaceRestorer::RestoreResult result =
+						currentConfig->faceRestorer->restore(
+							sourceImage,
+							restoreError,
+							[&context]()
+							{
+								return context.cancellation.isCancelled();
+							}
+						);
+					if(context.cancellation.isCancelled())
+					{
+						error = "Specialized mapping was cancelled.";
+						return false;
+					}
+					if(result.applied && !result.image.isNull())
+					{
+						const QImage restored =
+							result.image.convertToFormat(QImage::Format_RGBA8888);
+						if(!restored.isNull()
+							&& restored.width() == static_cast<int>(output.width)
+							&& restored.height() == static_cast<int>(output.height))
+						{
+							for(uint32_t y = 0; y < output.height; ++y)
+							{
+								const unsigned char * restoredRow =
+									restored.constScanLine(static_cast<int>(y));
+								unsigned char * targetRow = output.pixels.data()
+									+ static_cast<size_t>(y) * output.width * 4;
+								for(uint32_t x = 0; x < output.width; ++x)
+								{
+									targetRow[x * 4 + 0] = restoredRow[x * 4 + 0];
+									targetRow[x * 4 + 1] = restoredRow[x * 4 + 1];
+									targetRow[x * 4 + 2] = restoredRow[x * 4 + 2];
+								}
+							}
+						}
+					}
+				}
+			}
+#endif
 			if(currentConfig->cache)
 				currentConfig->cache->put(cacheKey, output);
 			return true;
@@ -3633,6 +3896,180 @@ GenerationRunSummary runGenerationJob(
 				if(mappingFailed)
 					break;
 
+				const auto loadGeneratedSource = [
+					&sourcesByRole,
+					&mapping,
+					scale,
+					&ensureGeneratedSourcesIndexed,
+					&generatedSourcesByRelativePath,
+					&pendingOverwriteRelativePaths,
+					&loadedGeneratedPacks,
+					&reusedGeneratedSourceCount
+				](
+					const std::string & role,
+					int & loadedScale,
+					DecodedImage & loadedOutput,
+					std::string & loadError
+				) -> bool
+				{
+					const auto sourceIt = sourcesByRole.find(role);
+					if(sourceIt == sourcesByRole.end()
+						|| sourceIt->second == nullptr
+						|| sourceIt->second->type != ManifestInputType::IMAGE)
+					{
+						return false;
+					}
+					const ResolvedAsset & sourceAsset = *sourceIt->second;
+					ensureGeneratedSourcesIndexed();
+					if(generatedSourcesByRelativePath.empty())
+						return false;
+
+					std::string metadataSourceResource;
+					if(!mapping.metadataJson.empty())
+					{
+						discord::json::Parser parser;
+						discord::json::Value meta;
+						if(parser.parse(mapping.metadataJson, meta)
+							&& meta.is_object())
+						{
+							if(const discord::json::Value * res =
+								meta.get("sourceResource");
+								res != nullptr && res->is_string())
+							{
+								metadataSourceResource = res->str();
+							}
+						}
+					}
+
+					const std::array<int, 4> scaleOrder{4, 3, 2, 1};
+					for(const int candidateScale : scaleOrder)
+					{
+						if(candidateScale < scale)
+							continue;
+
+						std::vector<std::string> candidates;
+						const auto addCandidate = [&candidates](std::string path)
+						{
+							std::replace(path.begin(), path.end(), '\\', '/');
+							while(!path.empty() && path.front() == '/')
+								path.erase(path.begin());
+							path = lowerAscii(path);
+							if(path.empty())
+								return;
+							if(std::find(candidates.begin(), candidates.end(), path)
+								== candidates.end())
+							{
+								candidates.push_back(std::move(path));
+							}
+						};
+						if(sourceAsset.definition != nullptr
+							&& !sourceAsset.definition->output.empty())
+						{
+							try
+							{
+								addCandidate(pathToUtf8(checkedRelativeOutput(
+									replaceScaleToken(
+										sourceAsset.definition->output,
+										candidateScale
+									)
+								)));
+							}
+							catch(const std::invalid_argument &)
+							{
+								// Ignore non-relative custom outputs when scanning generated packs.
+							}
+						}
+						if(!metadataSourceResource.empty())
+						{
+							addCandidate(pathToUtf8(imageOutputFile(
+								HighResMvp::pathFromUtf8(metadataSourceResource),
+								candidateScale
+							)));
+						}
+						addCandidate(pathToUtf8(imageOutputFile(
+							sourceAsset.resourcePath,
+							candidateScale
+						)));
+						const std::string stem =
+							lowerAscii(pathToUtf8(sourceAsset.resourcePath.stem()));
+						if(!stem.empty())
+						{
+							const std::string scalePrefix =
+								std::to_string(candidateScale) + "x/";
+							addCandidate("data" + scalePrefix + stem + ".png");
+							addCandidate("sprites" + scalePrefix + stem + ".png");
+						}
+
+						for(const std::string & candidateKey : candidates)
+						{
+							if(pendingOverwriteRelativePaths.contains(candidateKey))
+								continue;
+							const auto found =
+								generatedSourcesByRelativePath.find(candidateKey);
+							if(found == generatedSourcesByRelativePath.end())
+								continue;
+
+							const GeneratedImageLocation & location = found->second;
+							DecodedImage decoded;
+							std::string decodeError;
+							bool decodedOk = false;
+							if(location.zipEntry.empty())
+							{
+								decodedOk = HighResMvp::decodeImage(
+									location.path,
+									decoded,
+									decodeError
+								);
+							}
+							else
+							{
+								const std::string packKey =
+									normalizedOutputPath(location.path);
+								auto packIt = loadedGeneratedPacks.find(packKey);
+								if(packIt == loadedGeneratedPacks.end())
+								{
+									HighResMvp::ZipArchiveEntries entries;
+									std::string zipError;
+									if(HighResMvp::readZipArchive(
+										location.path,
+										entries,
+										zipError
+									))
+									{
+										packIt = loadedGeneratedPacks.emplace(
+											packKey,
+											std::move(entries)
+										).first;
+									}
+								}
+								if(packIt != loadedGeneratedPacks.end())
+								{
+									const auto entryIt =
+										packIt->second.find(location.zipEntry);
+									if(entryIt != packIt->second.end())
+									{
+										decodedOk = HighResMvp::decodeImageFromMemory(
+											entryIt->second,
+											decoded,
+											decodeError
+										);
+									}
+								}
+							}
+							if(decodedOk)
+							{
+								loadedScale = candidateScale;
+								loadedOutput = std::move(decoded);
+								++reusedGeneratedSourceCount;
+								return true;
+							}
+							if(!decodeError.empty())
+								loadError = decodeError;
+						}
+					}
+					return false;
+				};
+
 				HighResMvp::DecodedImage mappedImage;
 				std::string error;
 				const bool specialized = HighResMvp::isSpecializedMappingAlgorithm(
@@ -3654,6 +4091,7 @@ GenerationRunSummary runGenerationJob(
 							mapping.metadataJson,
 							upscaleSpecialized,
 							loadSpecializedAnimation,
+							loadGeneratedSource,
 						},
 						mappedImage,
 						error
@@ -3865,6 +4303,19 @@ GenerationRunSummary runGenerationJob(
 	specializedAnimations.clear();
 	mappingAssets.clear();
 	assetsById.clear();
+	loadedGeneratedPacks.clear();
+	generatedSourcesByRelativePath.clear();
+	if(reusedGeneratedSourceCount > 0)
+	{
+		events.report(GenerationEvent{
+			GenerationEventKind::LOG,
+			"Mapping",
+			{},
+			"Reused generated HD source for "
+				+ std::to_string(reusedGeneratedSourceCount)
+				+ " mapping output(s).",
+		});
+	}
 
 	if(manifest.generation.animations.writeLayouts)
 	{
@@ -3899,6 +4350,7 @@ GenerationRunSummary runGenerationJob(
 				categoryDirty[output.category] = true;
 		}
 	}
+	};
 
 	struct PendingAnimationLayout
 	{
@@ -4257,10 +4709,8 @@ GenerationRunSummary runGenerationJob(
 		outputContext->second.archiveEntries.clear();
 	};
 
-	for(const DiscoveredCategory & discoveredCategory : discoveredCategories)
+	const auto runCategory = [&](const DiscoveredCategory & discoveredCategory)
 	{
-		if(cancellation.isCancelled())
-			break;
 		const ManifestCategory & category = *discoveredCategory.category;
 		const auto outputContext = categoryOutputs.find(category.id);
 		if(outputContext == categoryOutputs.end())
@@ -5419,6 +5869,25 @@ GenerationRunSummary runGenerationJob(
 			asset.sourceBytes.reset();
 		archiveCache->entries.clear();
 		archiveCache->archive.clear();
+	};
+
+	for(const DiscoveredCategory & discoveredCategory : discoveredCategories)
+	{
+		if(cancellation.isCancelled())
+			break;
+		if(mappingTargetCategories.contains(discoveredCategory.category->id))
+			continue;
+		runCategory(discoveredCategory);
+	}
+	if(!cancellation.isCancelled())
+		runMappings();
+	for(const DiscoveredCategory & discoveredCategory : discoveredCategories)
+	{
+		if(cancellation.isCancelled())
+			break;
+		if(!mappingTargetCategories.contains(discoveredCategory.category->id))
+			continue;
+		runCategory(discoveredCategory);
 	}
 
 	// Run semantic post-processing only after all super-resolution tasks finish

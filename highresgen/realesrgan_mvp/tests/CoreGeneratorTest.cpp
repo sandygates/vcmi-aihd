@@ -18,10 +18,11 @@
 #include "ManifestCodec.h"
 #include "ManifestRunner.h"
 #include "MappingProcessor.h"
-#include "SpecializedMapping.h"
 #include "MvpStages.h"
 #include "PathUtils.h"
 #include "RealEsrganBackend.h"
+#include "SpecializedMapping.h"
+#include "SystemMetrics.h"
 #include "TerrainTileUpscaler.h"
 #include "WorkerProtocol.h"
 #include "ZipWriter.h"
@@ -826,6 +827,7 @@ void testImageOperations()
 	CHECK(canvas.width == 3);
 	CHECK(canvas.height == 3);
 	CHECK(canvas.pixels.at((1 * 3 + 1) * 4 + 0) == 255);
+
 	// Straight black border detection and compositing via keep-black-border operation.
 	HighResMvp::DecodedImage borderGuide;
 	borderGuide.width = 12;
@@ -5144,6 +5146,374 @@ void testUtf8Paths()
 }
 }
 
+void testMaskedForegroundMapping()
+{
+	const auto makeSolid = [](uint32_t width, uint32_t height, uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255)
+	{
+		HighResMvp::DecodedImage image;
+		image.width = width;
+		image.height = height;
+		image.quantizationBits = 8;
+		image.pixels.resize(static_cast<size_t>(width) * height * 4);
+		for(size_t i = 0; i < static_cast<size_t>(width) * height; ++i)
+		{
+			image.pixels[i * 4 + 0] = r;
+			image.pixels[i * 4 + 1] = g;
+			image.pixels[i * 4 + 2] = b;
+			image.pixels[i * 4 + 3] = a;
+		}
+		return image;
+	};
+	const auto paintRect = [](
+		HighResMvp::DecodedImage & image,
+		uint32_t x0,
+		uint32_t y0,
+		uint32_t w,
+		uint32_t h,
+		uint8_t r,
+		uint8_t g,
+		uint8_t b,
+		uint8_t a = 255
+	)
+	{
+		for(uint32_t y = y0; y < y0 + h && y < image.height; ++y)
+		{
+			for(uint32_t x = x0; x < x0 + w && x < image.width; ++x)
+			{
+				const size_t idx = (static_cast<size_t>(y) * image.width + x) * 4;
+				image.pixels[idx + 0] = r;
+				image.pixels[idx + 1] = g;
+				image.pixels[idx + 2] = b;
+				image.pixels[idx + 3] = a;
+			}
+		}
+	};
+	const auto nearestUpscaleX4 = [](
+		const HighResMvp::DecodedImage & input,
+		HighResMvp::DecodedImage & output,
+		std::string &
+	)
+	{
+		output.width = input.width * 4;
+		output.height = input.height * 4;
+		output.quantizationBits = 8;
+		output.pixels.resize(static_cast<size_t>(output.width) * output.height * 4);
+		for(uint32_t y = 0; y < output.height; ++y)
+		{
+			for(uint32_t x = 0; x < output.width; ++x)
+			{
+				const size_t src = (static_cast<size_t>(y / 4) * input.width + x / 4) * 4;
+				const size_t dst = (static_cast<size_t>(y) * output.width + x) * 4;
+				std::copy_n(input.pixels.begin() + src, 4, output.pixels.begin() + dst);
+			}
+		}
+		return true;
+	};
+
+	// 1. Transparent target (e.g. RESOURCE / SMALRES)
+	HighResMvp::DecodedImage fg0 = makeSolid(16, 16, 80, 50, 20);
+	paintRect(fg0, 4, 4, 8, 8, 240, 200, 30);
+	HighResMvp::DecodedImage mask0 = makeSolid(64, 64, 0, 0, 0);
+	paintRect(mask0, 16, 16, 32, 32, 255, 255, 255);
+	HighResMvp::DecodedImage targetTransparent = makeSolid(16, 16, 0, 0, 0, 0);
+
+	HighResMvp::ManifestMapping transparentMapping;
+	transparentMapping.processing.algorithm = "special.foreground";
+	transparentMapping.metadataJson = R"({"backgroundMode":"transparent"})";
+	HighResMvp::SpecializedMappingContext context;
+	context.outputScale = 2;
+	context.upscaleX4 = nearestUpscaleX4;
+
+	HighResMvp::DecodedImage transparentOut;
+	std::string error;
+	CHECK(HighResMvp::processSpecializedMapping(
+		transparentMapping,
+		{
+			{"foreground", fg0},
+			{"mask", mask0},
+			{"background", targetTransparent},
+		},
+		context,
+		transparentOut,
+		error
+	));
+	CHECK(transparentOut.width == 32);
+	CHECK(transparentOut.height == 32);
+	const size_t centerIdx = (16u * 32u + 16u) * 4u;
+	CHECK(transparentOut.pixels[centerIdx + 0] > 200);
+	CHECK(transparentOut.pixels[centerIdx + 1] > 160);
+	CHECK(transparentOut.pixels[centerIdx + 3] == 255);
+
+	// 2. Opaque multi-foreground card (e.g. BORES / SCNRSTAR / CAMPSTAR)
+	HighResMvp::DecodedImage fg1 = makeSolid(16, 16, 80, 50, 20);
+	paintRect(fg1, 4, 4, 8, 8, 220, 30, 30);
+	HighResMvp::DecodedImage card0 = makeSolid(32, 32, 130, 110, 40);
+	paintRect(card0, 10, 10, 12, 12, 20, 20, 200); // old centered icon
+	HighResMvp::DecodedImage card1 = makeSolid(32, 32, 130, 110, 40);
+	paintRect(card1, 4, 4, 8, 8, 20, 200, 20);
+	HighResMvp::DecodedImage card2 = makeSolid(32, 32, 130, 110, 40);
+	paintRect(card2, 20, 20, 8, 8, 200, 20, 200);
+	// Duplicate frames with a near-background foreground patch (as in CAMPSTAR/SCNRSTAR)
+	// must not outvote distinct frames during background reconstruction.
+	HighResMvp::DecodedImage cardDup = makeSolid(32, 32, 130, 110, 40);
+	paintRect(cardDup, 12, 12, 8, 8, 95, 115, 70);
+	HighResMvp::SpecializedAnimation bgAnim{
+		{{0, 0}, {"background", card0}},
+		{{0, 1}, {"background", card1}},
+		{{0, 2}, {"background", card2}},
+		{{0, 3}, {"background", cardDup}},
+		{{0, 4}, {"background", cardDup}},
+		{{0, 5}, {"background", cardDup}},
+		{{0, 6}, {"background", cardDup}},
+	};
+	context.loadAnimation = [&](
+		const std::string & role,
+		const HighResMvp::SpecializedAnimation *& animation,
+		std::string &
+	)
+	{
+		if(role == "background")
+		{
+			animation = &bgAnim;
+			return true;
+		}
+		return false;
+	};
+
+	HighResMvp::ManifestMapping cardMapping;
+	cardMapping.processing.algorithm = "special.foreground";
+	cardMapping.metadataJson = R"({
+		"backgroundMode": "target",
+		"placements": [
+			{"x": 2, "y": 2, "width": 10, "height": 10},
+			{"x": 20, "y": 20, "width": 10, "height": 10}
+		]
+	})";
+
+	HighResMvp::DecodedImage cardOut;
+	CHECK(HighResMvp::processSpecializedMapping(
+		cardMapping,
+		{
+			{"foreground", fg0},
+			{"mask", mask0},
+			{"foreground1", fg1},
+			{"mask1", mask0},
+			{"background", card0},
+		},
+		context,
+		cardOut,
+		error
+	));
+	CHECK(cardOut.width == 64);
+	CHECK(cardOut.height == 64);
+	// Top-left placement has yellow icon (fg0)
+	const size_t tlIdx = (14u * 64u + 14u) * 4u;
+	const size_t brIdx = (50u * 64u + 50u) * 4u;
+	const size_t midIdx = (32u * 64u + 32u) * 4u;
+	CHECK(cardOut.pixels[tlIdx + 0] > 200);
+	CHECK(cardOut.pixels[tlIdx + 1] > 160);
+	// Bottom-right placement has red icon (fg1)
+	CHECK(cardOut.pixels[brIdx + 0] > 180);
+	CHECK(cardOut.pixels[brIdx + 1] < 80);
+	// Center (where card0 previously had a blue square) is cleanly restored to gold card bg!
+	CHECK(cardOut.pixels[midIdx + 0] > 100);
+	CHECK(cardOut.pixels[midIdx + 1] > 90);
+	CHECK(cardOut.pixels[midIdx + 2] < 80);
+
+	// 3. Projection cutout foreground with preserveAspectRatio=true on wide target (e.g. ILCK22 / ILCK30)
+	HighResMvp::DecodedImage tallFg = makeSolid(82, 93, 35, 24, 16);
+	paintRect(tallFg, 21, 6, 40, 76, 230, 180, 60);
+	HighResMvp::DecodedImage wideTarget = makeSolid(22, 12, 20, 45, 120);
+	HighResMvp::ManifestMapping ilckMapping;
+	ilckMapping.processing.algorithm = "special.foreground";
+	ilckMapping.metadataJson = R"({"rule":"ilck","preserveAspectRatio":true})";
+	HighResMvp::ManifestMappingOperation ilckContour;
+	ilckContour.type = "contour";
+	ilckContour.input = "foreground";
+	ilckContour.sourceWidth = 82 * 4;
+	ilckContour.sourceHeight = 93 * 4;
+	ilckContour.contours.push_back({
+		true,
+		{{80.0, 20.0}, {248.0, 20.0}, {248.0, 332.0}, {80.0, 332.0}},
+	});
+	ilckMapping.operations.push_back(std::move(ilckContour));
+
+	HighResMvp::DecodedImage wideOut;
+	CHECK(HighResMvp::processSpecializedMapping(
+		ilckMapping,
+		{
+			{"foreground", tallFg},
+			{"background", wideTarget},
+		},
+		context,
+		wideOut,
+		error
+	));
+	CHECK(wideOut.width == 44);
+	CHECK(wideOut.height == 24);
+	// Left and right margins stay transparent while the center is opaque
+	CHECK(wideOut.pixels[(12u * 44u + 1u) * 4u + 3] == 0);
+	CHECK(wideOut.pixels[(12u * 44u + 42u) * 4u + 3] == 0);
+	CHECK(wideOut.pixels[(12u * 44u + 22u) * 4u + 3] > 200);
+}
+
+void testCropUpscaledReusesGeneratedPackSource(
+	const std::filesystem::path & directory
+)
+{
+	const std::filesystem::path testDir = directory / "crop-upscaled-reuse";
+	std::filesystem::remove_all(testDir);
+	std::filesystem::create_directories(testDir / "src");
+	std::filesystem::create_directories(testDir / "out/mods/large/content");
+
+	// Native 12x12 source portrait (solid dark gray; never upscaled if reuse works).
+	std::vector<unsigned char> nativePixels(12 * 12 * 4, 255);
+	for(size_t i = 0; i < 12 * 12; ++i)
+	{
+		nativePixels[i * 4 + 0] = 30;
+		nativePixels[i * 4 + 1] = 30;
+		nativePixels[i * 4 + 2] = 30;
+		nativePixels[i * 4 + 3] = 255;
+	}
+	std::string error;
+	CHECK(HighResMvp::writePngFile(
+		testDir / "src/HPL000KN.PNG",
+		nativePixels,
+		12,
+		12,
+		8,
+		error
+	));
+
+	// Pre-generated X4 large portrait (48x48) inside a submod content.zip:
+	// crop [2, 11) x [3, 9) => 9x6 native => 36x24 at x4; fill left green, right magenta.
+	std::vector<unsigned char> hdPixels(48 * 48 * 4, 255);
+	for(uint32_t y = 0; y < 48; ++y)
+	{
+		for(uint32_t x = 0; x < 48; ++x)
+		{
+			const size_t offset = (static_cast<size_t>(y) * 48 + x) * 4;
+			hdPixels[offset + 0] = 10;
+			hdPixels[offset + 1] = 10;
+			hdPixels[offset + 2] = 10;
+			hdPixels[offset + 3] = 255;
+			if(x >= 8 && x < 26 && y >= 12 && y < 36)
+			{
+				hdPixels[offset + 0] = 20;
+				hdPixels[offset + 1] = 220;
+				hdPixels[offset + 2] = 30;
+			}
+			else if(x >= 26 && x < 44 && y >= 12 && y < 36)
+			{
+				hdPixels[offset + 0] = 220;
+				hdPixels[offset + 1] = 20;
+				hdPixels[offset + 2] = 210;
+			}
+		}
+	}
+	const std::filesystem::path tempHdPng = testDir / "tmp_hpl_x4.png";
+	CHECK(HighResMvp::writePngFile(tempHdPng, hdPixels, 48, 48, 8, error));
+	std::ifstream hdFile(tempHdPng, std::ios::binary);
+	std::vector<unsigned char> hdBytes{
+		std::istreambuf_iterator<char>(hdFile),
+		std::istreambuf_iterator<char>(),
+	};
+	const std::filesystem::path largePack = testDir / "out/mods/large/content.zip";
+	CHECK(HighResMvp::writeDeterministicZip(
+		largePack,
+		{HighResMvp::ZipEntry{"DATA4X/HPL000KN.PNG", std::move(hdBytes)}},
+		error
+	));
+	std::vector<std::string> listedEntries;
+	CHECK(HighResMvp::listZipArchiveEntries(largePack, listedEntries, error));
+	CHECK(listedEntries.size() == 1);
+	CHECK(listedEntries.front() == "DATA4X/HPL000KN.PNG");
+
+	const std::filesystem::path manifestPath = testDir / "manifest.json";
+	{
+		std::ofstream out(manifestPath);
+		out << R"({
+  "manifestVersion": 1,
+  "job": {"id": "crop-reuse", "name": "Crop Reuse"},
+  "output": {
+    "directory": "out",
+    "contentDirectory": "content",
+    "resume": true,
+    "overwrite": false,
+    "mod": {"id": "test", "name": "Test"}
+  },
+  "generation": {
+    "scales": [2],
+    "pipeline": {"upscale": "none", "reconstruct": "none"}
+  },
+  "categories": [
+    {
+      "id": "mapping-sources",
+      "algorithm": "skip",
+      "files": [
+        {"id": "hpl", "source": {"path": "src/HPL000KN.PNG"}, "type": "image"}
+      ]
+    },
+    {
+      "id": "small-portraits",
+      "pack": {"path": "mods/small/content.zip", "format": "zip", "deterministic": true},
+      "files": []
+    }
+  ],
+  "mappings": [
+    {
+      "id": "hero-small",
+      "mode": "replace",
+      "scope": "resource",
+      "target": {
+        "resourceId": "DATA/HPS000KN",
+        "kind": "image",
+        "category": "small-portraits",
+        "canvas": {"width": 6, "height": 4, "left": 0, "top": 0}
+      },
+      "sources": [
+        {"category": "mapping-sources", "file": "hpl", "role": "base"}
+      ],
+      "operations": [
+        {"type": "crop-upscaled", "input": "base", "x": 2, "y": 3, "width": 9, "height": 6}
+      ],
+      "processing": {"algorithm": "special.crop-upscaled"},
+      "metadata": {"sourceResource": "DATA/HPL000KN"}
+    }
+  ]
+})";
+	}
+
+	const HighResMvp::Manifest manifest = HighResMvp::loadManifest(manifestPath);
+	HighResPipeline::CancellationToken cancellation;
+	TestGenerationEvents sink;
+	const HighResMvp::GenerationRunSummary summary =
+		HighResMvp::runGenerationJob(manifest, {}, sink, cancellation);
+	CHECK(summary.exitCode == 0);
+	CHECK(summary.failed == 0);
+	CHECK(summary.generated == 1);
+
+	HighResMvp::ZipArchiveEntries smallEntries;
+	CHECK(HighResMvp::readZipArchive(
+		testDir / "out/mods/small/content.zip",
+		smallEntries,
+		error
+	));
+	const auto foundSmall = smallEntries.find("DATA2X/HPS000KN.PNG");
+	CHECK(foundSmall != smallEntries.end());
+	HighResMvp::DecodedImage decodedSmall;
+	CHECK(HighResMvp::decodeImageFromMemory(foundSmall->second, decodedSmall, error));
+	CHECK(decodedSmall.width == 12);
+	CHECK(decodedSmall.height == 8);
+	// Left side green, right side magenta (cropped from the pre-generated HD pack without upscaler!).
+	const size_t leftIdx = (4u * 12u + 2u) * 4u;
+	const size_t rightIdx = (4u * 12u + 9u) * 4u;
+	CHECK(decodedSmall.pixels[leftIdx + 1] > 180);
+	CHECK(decodedSmall.pixels[leftIdx + 0] < 60);
+	CHECK(decodedSmall.pixels[rightIdx + 0] > 180);
+	CHECK(decodedSmall.pixels[rightIdx + 2] > 180);
+}
+
 void testSpecializedCropUpscaledKeepBlackBorder()
 {
 	auto makeSolid = [](uint32_t w, uint32_t h, unsigned char r, unsigned char g, unsigned char b)
@@ -5406,8 +5776,19 @@ void testGenericUpscaledForegroundComposition()
 	const size_t fgOffset = (static_cast<size_t>(8) * output.width + 8) * 4;
 	CHECK(output.pixels.at(fgOffset + 1) > 180);
 	CHECK(output.pixels.at(fgOffset + 0) < 60);
-}
 
+	// Out-of-bounds manual crop pads areas outside the source with transparent pixels.
+	HighResMvp::DecodedImage paddedCrop;
+	CHECK(HighResMvp::cropImage(fg, -2, -1, 12, 10, paddedCrop, error));
+	CHECK(paddedCrop.width == 12);
+	CHECK(paddedCrop.height == 10);
+	CHECK(paddedCrop.pixels.at(3) == 0);
+	const size_t insideOffset = (static_cast<size_t>(3) * paddedCrop.width + 4) * 4;
+	CHECK(paddedCrop.pixels.at(insideOffset + 1) == 220);
+	CHECK(paddedCrop.pixels.at(insideOffset + 3) == 255);
+	const size_t rightPadOffset = (static_cast<size_t>(3) * paddedCrop.width + 11) * 4;
+	CHECK(paddedCrop.pixels.at(rightPadOffset + 3) == 0);
+}
 
 void testRefineTiledAndContoursRoundTrip(const std::filesystem::path & directory)
 {
@@ -5603,7 +5984,9 @@ int main(int argc, char ** argv)
 		}
 		testZipWriter(directory);
 		testUtf8Paths();
+		testMaskedForegroundMapping();
 		testGenericUpscaledForegroundComposition();
+		testCropUpscaledReusesGeneratedPackSource(directory);
 		testSpecializedCropUpscaledKeepBlackBorder();
 		std::filesystem::remove_all(directory);
 		std::cout << "[PASS] core generator tests\n";

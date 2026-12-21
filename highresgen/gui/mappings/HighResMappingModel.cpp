@@ -2327,12 +2327,18 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				continue;
 			}
 
+			const QJsonObject entryProcess =
+				entry.value(QStringLiteral("process")).toObject();
+			const bool entryHasExplicitFit =
+				entryProcess.contains(QStringLiteral("fit"))
+				&& !entryProcess.value(QStringLiteral("fit"))
+					.toString()
+					.trimmed()
+					.isEmpty();
 			QJsonObject process = rootProcess;
-			for(const QString & key : entry.value(QStringLiteral("process"))
-				.toObject().keys())
+			for(const QString & key : entryProcess.keys())
 			{
-				process[key] =
-					entry.value(QStringLiteral("process")).toObject().value(key);
+				process[key] = entryProcess.value(key);
 			}
 			const std::string fit = normalizedFit(
 				process.value(QStringLiteral("fit")).toString()
@@ -2463,7 +2469,7 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 						&& field.toDouble() == static_cast<double>(field.toInt());
 				};
 				const bool allowNegativeOrigin =
-					configuredAlgorithm == QStringLiteral("special.adventure-frame");
+					configuredAlgorithm != QStringLiteral("special.crop-upscaled");
 				if(
 					!value.isObject()
 					|| !integerValue(xValue)
@@ -2923,7 +2929,13 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 					HighResMvp::ManifestMappingOperation fitOperation;
 					fitOperation.type = "fit";
 					fitOperation.input = fgRole;
-					fitOperation.fit = fit;
+					fitOperation.fit =
+						(primaryLayer
+							&& crop.valid
+							&& backgroundRole.empty()
+							&& !entryHasExplicitFit)
+							? std::string("stretch")
+							: fit;
 					fitOperation.width = boxW;
 					fitOperation.height = boxH;
 					fitOperation.scaleWithOutput = isPrecomposedGeneric;

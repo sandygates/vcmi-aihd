@@ -88,6 +88,7 @@ struct Rule
 	double maximumConvexityRatio = 1.3;
 	int compactComponentDilation = 0;
 	bool transparent = false;
+	bool preserveAspectRatio = false;
 	bool projectionCutout = false;
 	bool refineManualBoundary = true;
 	int grabCutBoundaryBandRadius = 2;

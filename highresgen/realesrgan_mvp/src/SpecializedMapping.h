@@ -25,6 +25,12 @@ using SpecializedAnimation = MappingAnimation;
 
 using SpecializedAnimationLoader = MappingAnimationLoader;
 using SpecializedUpscaler = MappingUpscaler;
+using SpecializedGeneratedSourceLoader = std::function<bool(
+	const std::string &,
+	int &,
+	DecodedImage &,
+	std::string &
+)>;
 
 struct SpecializedMappingContext
 {
@@ -32,6 +38,7 @@ struct SpecializedMappingContext
 	std::string metadataJson;
 	SpecializedUpscaler upscaleX4;
 	SpecializedAnimationLoader loadAnimation;
+	SpecializedGeneratedSourceLoader loadGeneratedSource;
 };
 
 bool isSpecializedMappingAlgorithm(const std::string & algorithm);

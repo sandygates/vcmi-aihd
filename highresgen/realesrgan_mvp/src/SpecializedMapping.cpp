@@ -336,7 +336,7 @@ const HighResMvp::ManifestMappingOperation * findOperation(
 QJsonObject metadata(const std::string & json)
 {
 	const QJsonDocument document = QJsonDocument::fromJson(
-		QByteArray::fromStdString(json)
+		QByteArray(json.data(), static_cast<int>(json.size()))
 	);
 	return document.isObject() ? document.object() : QJsonObject{};
 }
@@ -760,13 +760,12 @@ HighResForegroundComposer::Rule foregroundRule(
 	const HighResMvp::ManifestMapping & mapping
 )
 {
-	const std::string ruleName =
-		metadata(mapping.metadataJson)
-			.value(QStringLiteral("rule"))
-			.toString()
-			.toStdString();
+	const QJsonObject meta = metadata(mapping.metadataJson);
+	const QString ruleName = meta.value(QStringLiteral("rule")).toString();
 	HighResForegroundComposer::Rule rule;
-	if(ruleName == "imrl")
+	rule.preserveAspectRatio =
+		meta.value(QStringLiteral("preserveAspectRatio")).toBool(false);
+	if(ruleName == QStringLiteral("imrl"))
 	{
 		rule.transparent = true;
 		rule.sourceUpscaleFactor = 4;
@@ -813,6 +812,465 @@ HighResForegroundComposer::Rule foregroundRule(
 	return rule;
 }
 
+const HighResMvp::MappingLayer * findLayer(
+	const std::vector<HighResMvp::MappingLayer> & layers,
+	const std::string & role
+)
+{
+	const auto layer = std::find_if(
+		layers.begin(),
+		layers.end(),
+		[&role](const HighResMvp::MappingLayer & candidate)
+		{
+			return candidate.role == role;
+		}
+	);
+	return layer == layers.end() ? nullptr : &*layer;
+}
+
+QImage extractMaskedForeground(
+	const QImage & upscaledSource,
+	const QImage & maskImage
+)
+{
+	QImage rgba = upscaledSource.convertToFormat(QImage::Format_RGBA8888);
+	QImage maskRgba = maskImage.convertToFormat(QImage::Format_RGBA8888);
+	if(rgba.isNull() || maskRgba.isNull())
+		return {};
+	if(maskRgba.size() != rgba.size())
+	{
+		maskRgba = maskRgba.scaled(
+			rgba.size(),
+			Qt::IgnoreAspectRatio,
+			Qt::SmoothTransformation
+		).convertToFormat(QImage::Format_RGBA8888);
+	}
+
+	int minX = rgba.width();
+	int minY = rgba.height();
+	int maxX = -1;
+	int maxY = -1;
+	for(int y = 0; y < rgba.height(); ++y)
+	{
+		uchar * dstRow = rgba.scanLine(y);
+		const uchar * maskRow = maskRgba.constScanLine(y);
+		for(int x = 0; x < rgba.width(); ++x)
+		{
+			const int luma = (
+				static_cast<int>(maskRow[x * 4 + 0])
+				+ static_cast<int>(maskRow[x * 4 + 1])
+				+ static_cast<int>(maskRow[x * 4 + 2])
+			) / 3;
+			const int alpha = luma * static_cast<int>(maskRow[x * 4 + 3]) / 255;
+			dstRow[x * 4 + 3] = static_cast<uchar>(
+				static_cast<int>(dstRow[x * 4 + 3]) * alpha / 255
+			);
+			if(dstRow[x * 4 + 3] > 16)
+			{
+				minX = std::min(minX, x);
+				minY = std::min(minY, y);
+				maxX = std::max(maxX, x);
+				maxY = std::max(maxY, y);
+			}
+		}
+	}
+	if(maxX < minX || maxY < minY)
+		return {};
+	return rgba.copy(minX, minY, maxX - minX + 1, maxY - minY + 1);
+}
+
+QImage reconstructCleanBackground(
+	const QImage & targetFrame,
+	const HighResMvp::SpecializedAnimation * animation
+)
+{
+	const QImage base = targetFrame.convertToFormat(QImage::Format_RGBA8888);
+	if(base.isNull())
+		return {};
+
+	const int width = base.width();
+	const int height = base.height();
+	if(width < 8 || height < 8)
+		return base;
+
+	std::vector<QImage> candidateFrames;
+	candidateFrames.push_back(base);
+	if(animation != nullptr)
+	{
+		for(const auto & [frameKey, layer] : *animation)
+		{
+			Q_UNUSED(frameKey);
+			const QImage frame = toQImage(layer.image).convertToFormat(
+				QImage::Format_RGBA8888
+			);
+			if(frame.isNull() || frame.size() != base.size())
+				continue;
+			// Deduplicate identical animation frames so repeated icons cannot outvote background pixels.
+			const bool duplicate = std::any_of(
+				candidateFrames.begin(),
+				candidateFrames.end(),
+				[&frame](const QImage & existing)
+				{
+					return existing == frame;
+				}
+			);
+			if(duplicate)
+				continue;
+
+			// Only combine frames that share the same card perimeter palette as the target.
+			// Use the median perimeter pixel difference so icons touching top/bottom edges on
+			// small tiles (e.g. TSRESOUR 22x15) do not reject sibling frames.
+			std::vector<double> perimeterDiffs;
+			perimeterDiffs.reserve(static_cast<size_t>(width + height) * 2);
+			const auto samplePerimeterDiff = [&base, &frame, &perimeterDiffs](int x, int y)
+			{
+				const uchar * a = base.constScanLine(y) + x * 4;
+				const uchar * b = frame.constScanLine(y) + x * 4;
+				const double diff = (
+					std::abs(static_cast<int>(a[0]) - static_cast<int>(b[0]))
+					+ std::abs(static_cast<int>(a[1]) - static_cast<int>(b[1]))
+					+ std::abs(static_cast<int>(a[2]) - static_cast<int>(b[2]))
+				) / 3.0;
+				perimeterDiffs.push_back(diff);
+			};
+			for(int x = 0; x < width; ++x)
+			{
+				samplePerimeterDiff(x, 0);
+				samplePerimeterDiff(x, height - 1);
+			}
+			for(int y = 1; y < height - 1; ++y)
+			{
+				samplePerimeterDiff(0, y);
+				samplePerimeterDiff(width - 1, y);
+			}
+			if(!perimeterDiffs.empty())
+			{
+				std::sort(perimeterDiffs.begin(), perimeterDiffs.end());
+				if(perimeterDiffs[perimeterDiffs.size() / 2] <= 18.0)
+					candidateFrames.push_back(frame);
+			}
+		}
+	}
+
+	const bool preserveBorder = std::min(width, height) >= 24;
+	const int inset = preserveBorder ? 1 : 0;
+	const int ringDepth = std::clamp(std::min(width, height) / 10, 2, 6);
+	std::array<std::vector<int>, 3> ringSamples;
+	std::vector<int> ringRgSamples;
+	std::vector<int> ringBgSamples;
+	for(const QImage & frame : candidateFrames)
+	{
+		for(int y = inset; y < height - inset; ++y)
+		{
+			const uchar * row = frame.constScanLine(y);
+			for(int x = inset; x < width - inset; ++x)
+			{
+				if(y >= inset + ringDepth
+					&& y < height - inset - ringDepth
+					&& x >= inset + ringDepth
+					&& x < width - inset - ringDepth)
+				{
+					continue;
+				}
+				const int r = row[x * 4 + 0];
+				const int g = row[x * 4 + 1];
+				const int b = row[x * 4 + 2];
+				ringSamples[0].push_back(r);
+				ringSamples[1].push_back(g);
+				ringSamples[2].push_back(b);
+				ringRgSamples.push_back(r - g);
+				ringBgSamples.push_back(b - g);
+			}
+		}
+	}
+	if(ringSamples[0].empty())
+		return base;
+
+	const auto medianAndMad = [](std::vector<int> & samples) -> std::pair<double, double>
+	{
+		std::sort(samples.begin(), samples.end());
+		const int median = samples[samples.size() / 2];
+		std::vector<int> deviations;
+		deviations.reserve(samples.size());
+		for(const int value : samples)
+			deviations.push_back(std::abs(value - median));
+		std::sort(deviations.begin(), deviations.end());
+		return {
+			static_cast<double>(median),
+			static_cast<double>(deviations[deviations.size() / 2]),
+		};
+	};
+
+	std::array<double, 3> bgMedian{};
+	std::array<double, 3> bgStd{};
+	for(int c = 0; c < 3; ++c)
+	{
+		const auto [median, mad] = medianAndMad(ringSamples[c]);
+		bgMedian[c] = median;
+		bgStd[c] = std::max(mad * 1.4826, 7.0);
+	}
+	const auto [rgMedian, rgMad] = medianAndMad(ringRgSamples);
+	const auto [bgDiffMedian, bgDiffMad] = medianAndMad(ringBgSamples);
+	const double rgTolerance = std::max(rgMad * 3.5, 18.0);
+	const double bgDiffTolerance = std::max(bgDiffMad * 3.5, 18.0);
+	const double bgChroma = std::max({
+		std::abs(bgMedian[0] - bgMedian[1]),
+		std::abs(bgMedian[1] - bgMedian[2]),
+		std::abs(bgMedian[0] - bgMedian[2]),
+	});
+	const bool neutralBackground = bgChroma < 14.0;
+
+	QImage clean = base.copy();
+	const size_t pixelCount = static_cast<size_t>(width) * height;
+	std::vector<uchar> known(pixelCount, 0);
+	std::vector<int> queue;
+	queue.reserve(pixelCount);
+
+	const int minimumAgreement = candidateFrames.size() >= 3 ? 2 : 1;
+	for(int y = 0; y < height; ++y)
+	{
+		uchar * dstRow = clean.scanLine(y);
+		for(int x = 0; x < width; ++x)
+		{
+			const size_t idx = static_cast<size_t>(y) * width + x;
+			if(preserveBorder && (y == 0 || y == height - 1 || x == 0 || x == width - 1))
+			{
+				known[idx] = 1;
+				queue.push_back(static_cast<int>(idx));
+				continue;
+			}
+
+			std::vector<std::array<int, 3>> valid;
+			valid.reserve(candidateFrames.size());
+			for(const QImage & frame : candidateFrames)
+			{
+				const uchar * px = frame.constScanLine(y) + x * 4;
+				const int r = px[0];
+				const int g = px[1];
+				const int b = px[2];
+				double z2 = 0.0;
+				for(int c = 0; c < 3; ++c)
+				{
+					const double d = (px[c] - bgMedian[c]) / (bgStd[c] * 1.8);
+					z2 += d * d;
+				}
+				const double chroma = std::max({
+					std::abs(r - g),
+					std::abs(g - b),
+					std::abs(r - b),
+				});
+				const bool hueOk = std::abs((r - g) - rgMedian) <= rgTolerance
+					&& std::abs((b - g) - bgDiffMedian) <= bgDiffTolerance;
+				if(z2 <= 3.6 && hueOk && (!neutralBackground || chroma <= 16.0))
+					valid.push_back({r, g, b});
+			}
+			if(static_cast<int>(valid.size()) >= minimumAgreement)
+			{
+				std::vector<std::array<int, 3>> bestCluster;
+				for(const auto & anchor : valid)
+				{
+					std::vector<std::array<int, 3>> cluster;
+					for(const auto & candidate : valid)
+					{
+						const int maxDiff = std::max({
+							std::abs(anchor[0] - candidate[0]),
+							std::abs(anchor[1] - candidate[1]),
+							std::abs(anchor[2] - candidate[2]),
+						});
+						if(maxDiff <= 12)
+							cluster.push_back(candidate);
+					}
+					if(cluster.size() > bestCluster.size())
+						bestCluster = std::move(cluster);
+				}
+				if(static_cast<int>(bestCluster.size()) >= minimumAgreement)
+				{
+					for(int c = 0; c < 3; ++c)
+					{
+						std::vector<int> values;
+						values.reserve(bestCluster.size());
+						for(const auto & sample : bestCluster)
+							values.push_back(sample[c]);
+						std::sort(values.begin(), values.end());
+						dstRow[x * 4 + c] = static_cast<uchar>(values[values.size() / 2]);
+					}
+					dstRow[x * 4 + 3] = 255;
+					known[idx] = 1;
+					queue.push_back(static_cast<int>(idx));
+				}
+			}
+		}
+	}
+
+	static const std::array<QPoint, 4> offsets{
+		QPoint{-1, 0},
+		QPoint{1, 0},
+		QPoint{0, -1},
+		QPoint{0, 1},
+	};
+	for(size_t head = 0; head < queue.size(); ++head)
+	{
+		const int idx = queue[head];
+		const int x = idx % width;
+		const int y = idx / width;
+		for(const QPoint & offset : offsets)
+		{
+			const int nx = x + offset.x();
+			const int ny = y + offset.y();
+			if(nx < 0 || ny < 0 || nx >= width || ny >= height)
+				continue;
+			const size_t nidx = static_cast<size_t>(ny) * width + nx;
+			if(known[nidx])
+				continue;
+
+			int sum[3]{0, 0, 0};
+			int count = 0;
+			for(const QPoint & back : offsets)
+			{
+				const int kx = nx + back.x();
+				const int ky = ny + back.y();
+				if(kx < 0 || ky < 0 || kx >= width || ky >= height)
+					continue;
+				if(!known[static_cast<size_t>(ky) * width + kx])
+					continue;
+				const uchar * px = clean.constScanLine(ky) + kx * 4;
+				for(int c = 0; c < 3; ++c)
+					sum[c] += px[c];
+				++count;
+			}
+			if(count == 0)
+				continue;
+
+			uchar * dst = clean.scanLine(ny) + nx * 4;
+			for(int c = 0; c < 3; ++c)
+				dst[c] = static_cast<uchar>(sum[c] / count);
+			dst[3] = 255;
+			known[nidx] = 1;
+			queue.push_back(static_cast<int>(nidx));
+		}
+	}
+	return clean;
+}
+
+bool processMaskedForeground(
+	const HighResMvp::ManifestMapping & mapping,
+	const std::vector<HighResMvp::MappingLayer> & layers,
+	const HighResMvp::SpecializedMappingContext & context,
+	HighResMvp::DecodedImage & output,
+	std::string & error
+)
+{
+	const HighResMvp::MappingLayer & guide = requireLayer(layers, "background");
+	const QSize guideSize(
+		static_cast<int>(guide.image.width),
+		static_cast<int>(guide.image.height)
+	);
+	if(guideSize.isEmpty())
+	{
+		error = "Masked foreground mapping requires a valid target canvas.";
+		return false;
+	}
+
+	std::vector<std::pair<const HighResMvp::MappingLayer *, const HighResMvp::MappingLayer *>> fgPairs;
+	fgPairs.emplace_back(
+		&requireLayer(layers, "foreground"),
+		&requireLayer(layers, "mask")
+	);
+	for(size_t index = 1; ; ++index)
+	{
+		const HighResMvp::MappingLayer * extraFg =
+			findLayer(layers, "foreground" + std::to_string(index));
+		if(extraFg == nullptr)
+			break;
+		const HighResMvp::MappingLayer * extraMask =
+			findLayer(layers, "mask" + std::to_string(index));
+		if(extraMask == nullptr)
+		{
+			error = "Missing mask layer for foreground" + std::to_string(index) + ".";
+			return false;
+		}
+		fgPairs.emplace_back(extraFg, extraMask);
+	}
+
+	const QJsonObject meta = metadata(mapping.metadataJson);
+	const QString backgroundMode = meta.value(QStringLiteral("backgroundMode"))
+		.toString(QStringLiteral("transparent"))
+		.trimmed()
+		.toLower();
+
+	const QSize canvasSize(guideSize.width() * 4, guideSize.height() * 4);
+	QImage canvas(canvasSize, QImage::Format_RGBA8888);
+	if(backgroundMode == QStringLiteral("target"))
+	{
+		const HighResMvp::SpecializedAnimation * backgroundAnimation = nullptr;
+		std::string animError;
+		if(context.loadAnimation)
+			context.loadAnimation("background", backgroundAnimation, animError);
+		const QImage cleanBg = reconstructCleanBackground(
+			toQImage(guide.image),
+			backgroundAnimation
+		);
+		if(!upscaleImage(cleanBg, context, canvas, error))
+			return false;
+	}
+	else
+	{
+		canvas.fill(Qt::transparent);
+	}
+
+	const QJsonArray placements = meta.value(QStringLiteral("placements")).toArray();
+	QPainter painter(&canvas);
+	painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+	painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+
+	for(size_t index = 0; index < fgPairs.size(); ++index)
+	{
+		HighResMvp::DecodedImage upscaledFg;
+		if(!upscaleX4(fgPairs[index].first->image, context, upscaledFg, error))
+			return false;
+		const QImage cut = extractMaskedForeground(
+			toQImage(upscaledFg),
+			toQImage(fgPairs[index].second->image)
+		);
+		if(cut.isNull())
+		{
+			error = "Foreground mask produced an empty cutout.";
+			return false;
+		}
+
+		QRect destRect(0, 0, canvasSize.width(), canvasSize.height());
+		if(static_cast<int>(index) < placements.size())
+		{
+			const QJsonObject box = placements.at(static_cast<int>(index)).toObject();
+			const int bx = static_cast<int>(std::lround(box.value(QStringLiteral("x")).toDouble() * 4.0));
+			const int by = static_cast<int>(std::lround(box.value(QStringLiteral("y")).toDouble() * 4.0));
+			const int bw = static_cast<int>(std::lround(box.value(QStringLiteral("width")).toDouble() * 4.0));
+			const int bh = static_cast<int>(std::lround(box.value(QStringLiteral("height")).toDouble() * 4.0));
+			if(bw > 0 && bh > 0)
+				destRect = QRect(bx, by, bw, bh);
+		}
+
+		const double fitScale = std::min(
+			static_cast<double>(destRect.width()) / cut.width(),
+			static_cast<double>(destRect.height()) / cut.height()
+		);
+		const int drawW = std::max(1, static_cast<int>(std::lround(cut.width() * fitScale)));
+		const int drawH = std::max(1, static_cast<int>(std::lround(cut.height() * fitScale)));
+		const QImage scaledCut = cut.scaled(
+			drawW,
+			drawH,
+			Qt::IgnoreAspectRatio,
+			Qt::SmoothTransformation
+		);
+		const int drawX = destRect.x() + (destRect.width() - drawW) / 2;
+		const int drawY = destRect.y() + (destRect.height() - drawH) / 2;
+		painter.drawImage(drawX, drawY, scaledCut);
+	}
+	painter.end();
+
+	return finalizeAtScale(canvas, guideSize, context, output, error);
+}
+
 bool processForeground(
 	const HighResMvp::ManifestMapping & mapping,
 	const std::vector<HighResMvp::MappingLayer> & layers,
@@ -821,6 +1279,9 @@ bool processForeground(
 	std::string & error
 )
 {
+	if(findLayer(layers, "mask") != nullptr)
+		return processMaskedForeground(mapping, layers, context, output, error);
+
 	const HighResMvp::MappingLayer & source = requireLayer(layers, "foreground");
 	const HighResMvp::MappingLayer & guide = requireLayer(layers, "background");
 	HighResMvp::DecodedImage upscaled;
@@ -1455,24 +1916,80 @@ bool processCropUpscaled(
 		error = "Crop-after-upscale requires crop coordinates.";
 		return false;
 	}
+	const QSize targetSize = mapping.target.canvas
+		? QSize(
+			static_cast<int>(mapping.target.canvas->width),
+			static_cast<int>(mapping.target.canvas->height)
+		)
+		: QSize(operation->width, operation->height);
+	QJsonObject data = metadata(context.metadataJson);
+	if(data.isEmpty())
+		data = metadata(mapping.metadataJson);
+	const bool flipX = data.value(QStringLiteral("flipX")).toBool(false);
+
+	int sourceScale = 4;
 	HighResMvp::DecodedImage upscaled;
-	if(!upscaleX4(source.image, context, upscaled, error))
+	bool reusedGeneratedSource = false;
+	if(context.loadGeneratedSource)
+	{
+		std::string ignoredError;
+		int loadedScale = 0;
+		HighResMvp::DecodedImage loaded;
+		if(context.loadGeneratedSource(
+			source.role,
+			loadedScale,
+			loaded,
+			ignoredError
+		)
+			&& loadedScale > 0
+			&& loaded.width
+				== source.image.width * static_cast<uint32_t>(loadedScale)
+			&& loaded.height
+				== source.image.height * static_cast<uint32_t>(loadedScale)
+			&& loaded.pixels.size()
+				== static_cast<size_t>(loaded.width) * loaded.height * 4)
+		{
+			sourceScale = loadedScale;
+			upscaled = std::move(loaded);
+			reusedGeneratedSource = true;
+		}
+	}
+	if(!reusedGeneratedSource
+		&& !upscaleX4(source.image, context, upscaled, error))
+	{
 		return false;
-	const QImage x4 = toQImage(upscaled);
+	}
+	const QImage highRes = toQImage(upscaled);
 	const QRect crop(
-		operation->x * 4,
-		operation->y * 4,
-		operation->width * 4,
-		operation->height * 4
+		operation->x * sourceScale,
+		operation->y * sourceScale,
+		operation->width * sourceScale,
+		operation->height * sourceScale
 	);
-	if(!x4.rect().contains(crop))
+	if(!highRes.rect().contains(crop))
 	{
 		error = "Crop-after-upscale rectangle is outside the image.";
 		return false;
 	}
+	QImage cropped = highRes.copy(crop);
+	if(flipX)
+		cropped = cropped.mirrored(true, false);
+	if(reusedGeneratedSource)
+	{
+		if(targetSize.isEmpty() || context.outputScale <= 0)
+		{
+			error = "Invalid specialized mapping output geometry.";
+			return false;
+		}
+		const QSize outputSize(
+			targetSize.width() * context.outputScale,
+			targetSize.height() * context.outputScale
+		);
+		return fromQImage(resizeCentered(cropped, outputSize), output, error);
+	}
 	return finalizeAtScale(
-		x4.copy(crop),
-		QSize(operation->width, operation->height),
+		cropped,
+		targetSize,
 		context,
 		output,
 		error

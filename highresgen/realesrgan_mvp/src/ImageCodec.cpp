@@ -1264,27 +1264,43 @@ bool cropImage(
 		error = "Cannot crop an invalid image.";
 		return false;
 	}
-	if(width == 0 || height == 0
-		|| x < 0 || y < 0
-		|| static_cast<uint64_t>(x) + width > source.width
-		|| static_cast<uint64_t>(y) + height > source.height)
+	if(width == 0 || height == 0)
 	{
-		error = "Crop rectangle is outside the source image.";
+		error = "Crop dimensions must be positive.";
 		return false;
 	}
 
 	target.width = width;
 	target.height = height;
 	target.quantizationBits = source.quantizationBits;
-	target.pixels.resize(static_cast<size_t>(width) * height * 4);
-	for(uint32_t row = 0; row < height; ++row)
+	target.pixels.assign(static_cast<size_t>(width) * height * 4, 0);
+
+	const int64_t srcW = static_cast<int64_t>(source.width);
+	const int64_t srcH = static_cast<int64_t>(source.height);
+	const int64_t cropLeft = static_cast<int64_t>(x);
+	const int64_t cropTop = static_cast<int64_t>(y);
+	const int64_t cropRight = cropLeft + static_cast<int64_t>(width);
+	const int64_t cropBottom = cropTop + static_cast<int64_t>(height);
+
+	const int64_t clipLeft = std::max<int64_t>(0, cropLeft);
+	const int64_t clipTop = std::max<int64_t>(0, cropTop);
+	const int64_t clipRight = std::min<int64_t>(srcW, cropRight);
+	const int64_t clipBottom = std::min<int64_t>(srcH, cropBottom);
+	if(clipRight <= clipLeft || clipBottom <= clipTop)
+		return true;
+
+	const size_t copyWidth = static_cast<size_t>(clipRight - clipLeft);
+	const size_t dstX = static_cast<size_t>(clipLeft - cropLeft);
+	for(int64_t srcY = clipTop; srcY < clipBottom; ++srcY)
 	{
+		const size_t dstY = static_cast<size_t>(srcY - cropTop);
 		const size_t sourceOffset =
-			(static_cast<size_t>(y + row) * source.width + x) * 4;
-		const size_t targetOffset = static_cast<size_t>(row) * width * 4;
+			(static_cast<size_t>(srcY) * source.width + static_cast<size_t>(clipLeft)) * 4;
+		const size_t targetOffset =
+			(dstY * width + dstX) * 4;
 		std::copy_n(
 			source.pixels.begin() + sourceOffset,
-			static_cast<size_t>(width) * 4,
+			copyWidth * 4,
 			target.pixels.begin() + targetOffset
 		);
 	}
