@@ -5319,6 +5319,34 @@ void testRefineTiledAndContoursRoundTrip(const std::filesystem::path & directory
 	CHECK(reparsed.generation.imageRefine.defaultModel == "flux2-klein-4b");
 }
 
+void testParseNvidiaGpuStatus()
+{
+	const HighResMvp::GpuStatus full = HighResMvp::parseNvidiaGpuStatus(
+		"4120, 8188, 92, 64, 84.50, 125.00, 69\n"
+	);
+	CHECK(full.memoryUsedMb == 4120);
+	CHECK(full.memoryTotalMb == 8188);
+	CHECK(full.utilizationPercent == 92);
+	CHECK(full.memoryUtilizationPercent == 64);
+	CHECK(std::abs(full.powerDrawWatts - 84.5) < 0.01);
+	CHECK(std::abs(full.powerLimitWatts - 125.0) < 0.01);
+	CHECK(full.temperatureC == 69);
+
+	const HighResMvp::GpuStatus partial = HighResMvp::parseNvidiaGpuStatus(
+		"1679, 8188, 32, 34, 7.88, [N/A], 46\n"
+	);
+	CHECK(partial.memoryUsedMb == 1679);
+	CHECK(std::abs(partial.powerDrawWatts - 7.88) < 0.01);
+	CHECK(partial.powerLimitWatts < 0.0);
+	CHECK(partial.temperatureC == 46);
+
+	const HighResMvp::GpuStatus legacy = HighResMvp::parseNvidiaGpuStatus(
+		"2048, 8192, 50, 25\n"
+	);
+	CHECK(legacy.memoryUsedMb == 2048);
+	CHECK(legacy.powerDrawWatts < 0.0);
+	CHECK(legacy.temperatureC < 0);
+}
 
 int main(int argc, char ** argv)
 {
@@ -5371,6 +5399,7 @@ int main(int argc, char ** argv)
 		testCategoryPackCancellationResume(directory);
 		testWorkerProtocol();
 		testControlFrame();
+		testParseNvidiaGpuStatus();
 		if(argc > 1)
 		{
 			testWorkerProcessClient(directory, argv[1]);

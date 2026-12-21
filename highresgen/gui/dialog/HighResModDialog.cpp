@@ -581,8 +581,10 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	auto * performanceChart = new PerformanceChartWidget(diagnosticTabs);
 	performanceChart->setAccessibleName(tr("Performance chart"));
 	performanceChart->setToolTip(
-		tr("Independent CPU, GPU, dedicated VRAM usage, RAM usage, VRAM bandwidth, "
-		   "and live generation speed charts with 1 minute, 10 minute, 1 hour, and 1 day history.")
+		tr("Hardware utilization (CPU, GPU, power, temperature, VRAM, RAM, bandwidth), "
+		   "generation speed, and SeedVR2 scheduling metrics (OOM, resident offload, "
+		   "BlockSwap, CPU RAM decode, batch size, PyTorch VRAM, and step/VAE latency) "
+		   "with 1 minute, 10 minute, 1 hour, and 1 day history.")
 	);
 	diagnosticTabs->addTab(performanceChart, tr("Performance"));
 	diagnosticTabs->addTab(speedStatsTable, tr("Speed Stats"));
@@ -596,17 +598,20 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	diagnosticTabs->addTab(csvTable, tr("CSV"));
 	diagnosticTabs->setMinimumHeight(150);
 	diagnosticTabs->setCurrentWidget(performanceChart);
+	auto * performanceSampler = new HighResPerformanceSampler(this);
 	connect(
 		generationController->workerProcess,
 		&WorkerProcessController::resourceProgressUpdated,
 		performanceChart,
-		[performanceChart](int completed, int total)
+		[performanceChart, performanceSampler](int completed, int total)
 		{
 			if(completed == 0 && total > 0)
+			{
+				performanceSampler->resetWorkerTelemetry();
 				performanceChart->clear();
+			}
 		}
 	);
-	auto * performanceSampler = new HighResPerformanceSampler(this);
 	connect(
 		performanceSampler,
 		&HighResPerformanceSampler::sampleReady,
@@ -614,32 +619,47 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 		[
 			this,
 			performanceChart
-		](
-			double cpuPercent,
-			double memoryPercent,
-			int memoryUsedMb,
-			int memoryTotalMb,
-			double gpuPercent,
-			double vramBandwidthPercent,
-			double vramUsedPercent,
-			int vramUsedMb,
-			int vramTotalMb
-		)
+		](const HighResPerformanceSnapshot & snapshot)
 		{
 			const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
-			performanceChart->addSample(
-				nowMs,
-				cpuPercent,
-				memoryPercent,
-				memoryUsedMb,
-				memoryTotalMb,
-				gpuPercent,
-				vramBandwidthPercent,
-				vramUsedPercent,
-				vramUsedMb,
-				vramTotalMb,
-				sampleGenerationSpeedPerMin(nowMs)
-			);
+			PerformanceChartSample sample;
+			sample.timestampMs = nowMs;
+			sample.cpuPercent = snapshot.cpuPercent;
+			sample.memoryPercent = snapshot.memoryPercent;
+			sample.memoryUsedMb = snapshot.memoryUsedMb >= 0
+				? static_cast<double>(snapshot.memoryUsedMb)
+				: -1.0;
+			sample.memoryTotalMb = snapshot.memoryTotalMb > 0
+				? static_cast<double>(snapshot.memoryTotalMb)
+				: -1.0;
+			sample.gpuPercent = snapshot.gpuPercent;
+			sample.vramBandwidthPercent = snapshot.vramBandwidthPercent;
+			sample.vramUsedPercent = snapshot.vramUsedPercent;
+			sample.vramUsedMb = snapshot.vramUsedMb >= 0
+				? static_cast<double>(snapshot.vramUsedMb)
+				: -1.0;
+			sample.vramTotalMb = snapshot.vramTotalMb > 0
+				? static_cast<double>(snapshot.vramTotalMb)
+				: -1.0;
+			sample.generationSpeedPerMin = sampleGenerationSpeedPerMin(nowMs);
+			sample.gpuPowerWatts = snapshot.gpuPowerWatts;
+			sample.gpuPowerLimitWatts = snapshot.gpuPowerLimitWatts;
+			sample.gpuTempC = snapshot.gpuTempC;
+			sample.oomCount = snapshot.oomCount;
+			sample.residentOffPercent = snapshot.residentOffPercent;
+			sample.blocksToSwap = snapshot.blocksToSwap;
+			sample.cpuDecodePercent = snapshot.cpuDecodePercent;
+			sample.cpuDecodeCount = snapshot.cpuDecodeCount;
+			sample.batchSize = snapshot.batchSize;
+			sample.torchVramAllocatedGb = snapshot.torchVramAllocatedMb >= 0.0
+				? snapshot.torchVramAllocatedMb / 1024.0
+				: -1.0;
+			sample.torchVramReservedGb = snapshot.torchVramReservedMb >= 0.0
+				? snapshot.torchVramReservedMb / 1024.0
+				: -1.0;
+			sample.stepSeconds = snapshot.stepSeconds;
+			sample.vaeDecodeSeconds = snapshot.vaeDecodeSeconds;
+			performanceChart->addSample(sample);
 		}
 	);
 	connect(

@@ -24,14 +24,17 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QListWidget>
+#include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPixmap>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSettings>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStackedWidget>
@@ -40,24 +43,96 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWheelEvent>
+#include <QWidgetAction>
 
 #include <algorithm>
 #include <cmath>
 
 namespace
 {
+enum class SeriesKind
+{
+	Percent,
+	SpeedPerMin,
+	Watts,
+	Celsius,
+	CountCumulative,
+	BlockSwap,
+	PercentWithCount,
+	BatchFrames,
+	GigabytesPair,
+	Seconds,
+};
+
 struct PerformanceSeries
 {
+	const char * key = "";
 	QString label;
 	QColor color;
 	double PerformanceChartSample::* value;
-	bool autoScale = false;
-	double PerformanceChartSample::* usedMb = nullptr;
-	double PerformanceChartSample::* totalMb = nullptr;
+	SeriesKind kind = SeriesKind::Percent;
+	double fixedMax = 100.0;
+	bool fillArea = false;
+	double PerformanceChartSample::* secondary = nullptr;
+	double PerformanceChartSample::* tertiary = nullptr;
 };
+
+constexpr int chartSeriesCount = 16;
+
+std::array<PerformanceSeries, chartSeriesCount> buildPerformanceSeries()
+{
+	return {{
+		{"cpu", PerformanceChartWidget::tr("CPU"), QColor(59, 130, 246), &PerformanceChartSample::cpuPercent, SeriesKind::Percent, 100.0, false},
+		{"gpu", PerformanceChartWidget::tr("GPU"), QColor(34, 197, 94), &PerformanceChartSample::gpuPercent, SeriesKind::Percent, 100.0, false},
+		{"gpu_power", PerformanceChartWidget::tr("GPU Power"), QColor(234, 88, 12), &PerformanceChartSample::gpuPowerWatts, SeriesKind::Watts, 0.0, false, &PerformanceChartSample::gpuPowerLimitWatts},
+		{"gpu_temp", PerformanceChartWidget::tr("GPU Temp"), QColor(239, 68, 68), &PerformanceChartSample::gpuTempC, SeriesKind::Celsius, 100.0, false},
+		{"vram_use", PerformanceChartWidget::tr("VRAM use"), QColor(6, 182, 212), &PerformanceChartSample::vramUsedPercent, SeriesKind::Percent, 100.0, false, &PerformanceChartSample::vramUsedMb, &PerformanceChartSample::vramTotalMb},
+		{"ram_use", PerformanceChartWidget::tr("RAM use"), QColor(168, 85, 247), &PerformanceChartSample::memoryPercent, SeriesKind::Percent, 100.0, false, &PerformanceChartSample::memoryUsedMb, &PerformanceChartSample::memoryTotalMb},
+		{"vram_bw", PerformanceChartWidget::tr("VRAM BW"), QColor(245, 158, 11), &PerformanceChartSample::vramBandwidthPercent, SeriesKind::Percent, 100.0, false},
+		{"speed", PerformanceChartWidget::tr("Speed"), QColor(244, 63, 94), &PerformanceChartSample::generationSpeedPerMin, SeriesKind::SpeedPerMin, 0.0, false},
+		{"oom", PerformanceChartWidget::tr("OOM"), QColor(220, 38, 38), &PerformanceChartSample::oomCount, SeriesKind::CountCumulative, 0.0, true},
+		{"resident_off", PerformanceChartWidget::tr("Resident off"), QColor(249, 115, 22), &PerformanceChartSample::residentOffPercent, SeriesKind::Percent, 100.0, true},
+		{"block_swap", PerformanceChartWidget::tr("BlockSwap"), QColor(99, 102, 241), &PerformanceChartSample::blocksToSwap, SeriesKind::BlockSwap, 32.0, true},
+		{"cpu_decode", PerformanceChartWidget::tr("CPU decode"), QColor(217, 70, 239), &PerformanceChartSample::cpuDecodePercent, SeriesKind::PercentWithCount, 100.0, true, &PerformanceChartSample::cpuDecodeCount},
+		{"batch", PerformanceChartWidget::tr("Batch"), QColor(20, 184, 166), &PerformanceChartSample::batchSize, SeriesKind::BatchFrames, 24.0, true},
+		{"torch_vram", PerformanceChartWidget::tr("Torch VRAM"), QColor(14, 165, 233), &PerformanceChartSample::torchVramAllocatedGb, SeriesKind::GigabytesPair, 0.0, false, &PerformanceChartSample::torchVramReservedGb, &PerformanceChartSample::vramTotalMb},
+		{"step_time", PerformanceChartWidget::tr("Step time"), QColor(132, 204, 22), &PerformanceChartSample::stepSeconds, SeriesKind::Seconds, 0.0, false},
+		{"vae_decode", PerformanceChartWidget::tr("VAE decode"), QColor(202, 138, 4), &PerformanceChartSample::vaeDecodeSeconds, SeriesKind::Seconds, 0.0, false},
+	}};
+}
+
+QIcon makeColorSwatchIcon(const QColor & color)
+{
+	QPixmap pixmap(10, 10);
+	pixmap.fill(Qt::transparent);
+	QPainter painter(&pixmap);
+	painter.setRenderHint(QPainter::Antialiasing, true);
+	painter.setPen(Qt::NoPen);
+	painter.setBrush(color);
+	painter.drawRoundedRect(0, 0, 10, 10, 2, 2);
+	return QIcon(pixmap);
+}
 
 int chooseYAxisIntervals(double yMax, double plotHeight, double minSpacing)
 {
+	if(std::abs(yMax - 32.0) < 0.01)
+	{
+		for(int intervals : std::array<int, 3>{{4, 2, 2}})
+		{
+			if(plotHeight / static_cast<double>(intervals) >= minSpacing)
+				return intervals;
+		}
+		return 2;
+	}
+	if(std::abs(yMax - 24.0) < 0.01)
+	{
+		for(int intervals : std::array<int, 3>{{4, 3, 2}})
+		{
+			if(plotHeight / static_cast<double>(intervals) >= minSpacing)
+				return intervals;
+		}
+		return 2;
+	}
 	const double exponent = yMax > 0.0 ? std::floor(std::log10(yMax)) : 0.0;
 	const double mantissa = yMax > 0.0 ? yMax / std::pow(10.0, exponent) : 1.0;
 	const bool isFiveLeading = std::abs(mantissa - 5.0) < 0.1;
@@ -72,10 +147,10 @@ int chooseYAxisIntervals(double yMax, double plotHeight, double minSpacing)
 	return 2;
 }
 
-double niceAxisCeiling(double maxValue)
+double niceAxisCeiling(double maxValue, double minCeiling = 2.0)
 {
 	if(maxValue <= 0.0)
-		return 10.0;
+		return std::max(minCeiling, 4.0);
 	const double exponent = std::floor(std::log10(maxValue));
 	const double base = std::pow(10.0, exponent);
 	const double scaled = maxValue / base;
@@ -86,7 +161,7 @@ double niceAxisCeiling(double maxValue)
 		step = 2.0;
 	else if(scaled <= 5.0)
 		step = 5.0;
-	return std::max(2.0, step * base);
+	return std::max(minCeiling, step * base);
 }
 
 QString formatSpeedRate(double perMin)
@@ -96,6 +171,17 @@ QString formatSpeedRate(double perMin)
 	if(perMin >= 100.0)
 		return QString::number(perMin, 'f', 0) + QStringLiteral("/m");
 	return QString::number(perMin, 'f', 1) + QStringLiteral("/m");
+}
+
+QString formatSeconds(double seconds)
+{
+	if(seconds < 0.0)
+		return QStringLiteral("--");
+	if(seconds >= 100.0)
+		return QString::number(seconds, 'f', 0) + QLatin1Char('s');
+	if(seconds >= 10.0)
+		return QString::number(seconds, 'f', 1) + QLatin1Char('s');
+	return QString::number(seconds, 'f', 2) + QLatin1Char('s');
 }
 
 QString formatAxisValue(double value)
@@ -114,6 +200,19 @@ double sampleValue(
 {
 	return sample.*member;
 }
+
+int chartColumnCount(int availableWidth)
+{
+	if(availableWidth >= 860)
+		return 4;
+	if(availableWidth >= 560)
+		return 3;
+	return 2;
+}
+
+constexpr int chartGap = 8;
+constexpr int chartPadding = 8;
+constexpr int minPanelHeight = 108;
 
 struct TimeTickOption
 {
@@ -167,15 +266,154 @@ qint64 nextAlignedTick(qint64 timeMs, qint64 stepMs, qint64 utcOffsetMs)
 }
 }
 
+class PerformanceChartWidget::CanvasWidget final : public QWidget
+{
+public:
+	explicit CanvasWidget(PerformanceChartWidget * owner, QWidget * parent = nullptr)
+		: QWidget(parent)
+		, owner(owner)
+	{
+		setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+	}
+
+protected:
+	void paintEvent(QPaintEvent *) override
+	{
+		QPainter painter(this);
+		owner->paintCanvas(painter, rect());
+	}
+
+	void resizeEvent(QResizeEvent * event) override
+	{
+		QWidget::resizeEvent(event);
+		owner->updateCanvasSize();
+	}
+
+private:
+	PerformanceChartWidget * owner = nullptr;
+};
+
 PerformanceChartWidget::PerformanceChartWidget(QWidget * parent)
 	: QWidget(parent)
 {
 	setObjectName(QStringLiteral("performanceChart"));
 	setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 	rawSamples.reserve(maximumSamples);
+	seriesVisible.fill(true);
+	loadSeriesVisibility();
 	averagedRanges[0].bucketMs = 5 * 1000;
 	averagedRanges[1].bucketMs = 30 * 1000;
 	averagedRanges[2].bucketMs = 12 * 60 * 1000;
+
+	seriesSelectorButton = new QToolButton(this);
+	seriesSelectorButton->setObjectName(QStringLiteral("performanceSeriesSelector"));
+	seriesSelectorButton->setPopupMode(QToolButton::InstantPopup);
+	seriesSelectorButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+	seriesSelectorButton->setAccessibleName(tr("Select visible performance charts"));
+	seriesSelectorButton->setToolTip(
+		tr("Choose which performance charts are displayed.")
+	);
+	auto * seriesMenu = new QMenu(seriesSelectorButton);
+	auto * popupContainer = new QWidget(seriesMenu);
+	auto * popupLayout = new QVBoxLayout(popupContainer);
+	popupLayout->setContentsMargins(6, 6, 6, 6);
+	popupLayout->setSpacing(6);
+
+	auto * presetRow = new QHBoxLayout();
+	presetRow->setContentsMargins(0, 0, 0, 0);
+	presetRow->setSpacing(4);
+	auto * allButton = new QPushButton(tr("All"), popupContainer);
+	auto * hardwareButton = new QPushButton(tr("Hardware"), popupContainer);
+	auto * seedvr2Button = new QPushButton(tr("SeedVR2"), popupContainer);
+	auto * noneButton = new QPushButton(tr("None"), popupContainer);
+	for(QPushButton * button : {allButton, hardwareButton, seedvr2Button, noneButton})
+	{
+		button->setAutoDefault(false);
+		button->setDefault(false);
+		presetRow->addWidget(button);
+	}
+	popupLayout->addLayout(presetRow);
+
+	seriesList = new QListWidget(popupContainer);
+	seriesList->setObjectName(QStringLiteral("performanceSeriesList"));
+	seriesList->setSelectionMode(QAbstractItemView::NoSelection);
+	seriesList->setMinimumWidth(210);
+	seriesList->setMinimumHeight(280);
+	const auto seriesDefs = buildPerformanceSeries();
+	for(size_t index = 0; index < seriesDefs.size(); ++index)
+	{
+		auto * listItem = new QListWidgetItem(
+			makeColorSwatchIcon(seriesDefs[index].color),
+			seriesDefs[index].label,
+			seriesList
+		);
+		listItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+		listItem->setCheckState(
+			seriesVisible[index] ? Qt::Checked : Qt::Unchecked
+		);
+		listItem->setData(Qt::UserRole, static_cast<int>(index));
+	}
+	popupLayout->addWidget(seriesList);
+
+	auto * listAction = new QWidgetAction(seriesMenu);
+	listAction->setDefaultWidget(popupContainer);
+	seriesMenu->addAction(listAction);
+	seriesSelectorButton->setMenu(seriesMenu);
+	updateSeriesButtonLabel();
+
+	connect(
+		seriesList,
+		&QListWidget::itemChanged,
+		this,
+		[this](QListWidgetItem * item)
+		{
+			if(item == nullptr)
+				return;
+			const int index = item->data(Qt::UserRole).toInt();
+			if(index < 0 || index >= static_cast<int>(seriesVisible.size()))
+				return;
+			const bool checked = item->checkState() == Qt::Checked;
+			if(seriesVisible[static_cast<size_t>(index)] == checked)
+				return;
+			seriesVisible[static_cast<size_t>(index)] = checked;
+			saveSeriesVisibility();
+			updateSeriesButtonLabel();
+			updateCanvasSize();
+			if(canvas != nullptr)
+				canvas->update();
+		}
+	);
+	connect(allButton, &QPushButton::clicked, this, [this]()
+	{
+		std::array<bool, chartSeriesCount> preset{};
+		preset.fill(true);
+		applySeriesVisibilityPreset(preset);
+	});
+	connect(hardwareButton, &QPushButton::clicked, this, [this]()
+	{
+		std::array<bool, chartSeriesCount> preset{};
+		for(size_t index = 0; index < 8; ++index)
+			preset[index] = true;
+		applySeriesVisibilityPreset(preset);
+	});
+	connect(seedvr2Button, &QPushButton::clicked, this, [this]()
+	{
+		std::array<bool, chartSeriesCount> preset{};
+		// Keep GPU/VRAM/RAM/Speed alongside all SeedVR2 scheduling and latency charts.
+		preset[1] = true;
+		preset[4] = true;
+		preset[5] = true;
+		preset[7] = true;
+		for(size_t index = 8; index < chartSeriesCount; ++index)
+			preset[index] = true;
+		applySeriesVisibilityPreset(preset);
+	});
+	connect(noneButton, &QPushButton::clicked, this, [this]()
+	{
+		std::array<bool, chartSeriesCount> preset{};
+		preset.fill(false);
+		applySeriesVisibilityPreset(preset);
+	});
 
 	rangeSelector = new QComboBox(this);
 	rangeSelector->setObjectName(QStringLiteral("performanceRangeSelector"));
@@ -186,7 +424,7 @@ PerformanceChartWidget::PerformanceChartWidget(QWidget * parent)
 	rangeSelector->setCurrentIndex(0);
 	rangeSelector->setAccessibleName(tr("Performance history range"));
 	rangeSelector->setToolTip(
-		tr("Each range stores up to 120 points. Longer ranges are averaged into equal buckets.")
+		tr("Each range stores up to 120 points. Longer ranges aggregate samples into equal buckets.")
 	);
 	connect(
 		rangeSelector,
@@ -195,70 +433,89 @@ PerformanceChartWidget::PerformanceChartWidget(QWidget * parent)
 		[this](int index)
 		{
 			rangeIndex = std::clamp(index, 0, 3);
-			update();
+			if(canvas != nullptr)
+				canvas->update();
 		}
 	);
+
+	auto * topBar = new QHBoxLayout();
+	topBar->setContentsMargins(8, 4, 8, 2);
+	topBar->setSpacing(6);
+	auto * summaryLabel = new QLabel(
+		tr("Hardware, throughput, and SeedVR2 memory scheduling"),
+		this
+	);
+	topBar->addWidget(summaryLabel, 1);
+	topBar->addWidget(seriesSelectorButton, 0);
+	topBar->addWidget(rangeSelector, 0);
+
+	scrollArea = new QScrollArea(this);
+	scrollArea->setFrameShape(QFrame::NoFrame);
+	scrollArea->setWidgetResizable(true);
+	scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	scrollArea->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+
+	canvas = new CanvasWidget(this, scrollArea);
+	scrollArea->setWidget(canvas);
+
+	auto * layout = new QVBoxLayout(this);
+	layout->setContentsMargins(0, 0, 0, 0);
+	layout->setSpacing(0);
+	layout->addLayout(topBar);
+	layout->addWidget(scrollArea, 1);
 
 	refreshTimer = new QTimer(this);
 	refreshTimer->setInterval(250);
 	connect(refreshTimer, &QTimer::timeout, this, [this]()
 	{
-		if(isVisible())
-			update();
+		if(isVisible() && canvas != nullptr)
+			canvas->update();
 	});
 	refreshTimer->start();
+	updateCanvasSize();
 }
 
-void PerformanceChartWidget::addSample(
-	qint64 timestampMs,
-	double cpuPercent,
-	double memoryPercent,
-	int memoryUsedMb,
-	int memoryTotalMb,
-	double gpuPercent,
-	double vramBandwidthPercent,
-	double vramUsedPercent,
-	int vramUsedMb,
-	int vramTotalMb,
-	double generationSpeedPerMin
-)
+void PerformanceChartWidget::addSample(const PerformanceChartSample & sample)
 {
-	const PerformanceChartSample sample{
-		timestampMs,
-		cpuPercent,
-		memoryPercent,
-		memoryUsedMb >= 0 ? static_cast<double>(memoryUsedMb) : -1.0,
-		memoryTotalMb > 0 ? static_cast<double>(memoryTotalMb) : -1.0,
-		gpuPercent,
-		vramBandwidthPercent,
-		vramUsedPercent,
-		vramUsedMb >= 0 ? static_cast<double>(vramUsedMb) : -1.0,
-		vramTotalMb > 0 ? static_cast<double>(vramTotalMb) : -1.0,
-		generationSpeedPerMin,
-	};
 	rawSamples.push_back(sample);
 	if(rawSamples.size() > maximumSamples)
 		rawSamples.remove(0, rawSamples.size() - maximumSamples);
 
-	const std::array<double, 8> values{{
-		cpuPercent,
-		memoryPercent,
+	const std::array<double, 15> averageValues{{
+		sample.cpuPercent,
+		sample.memoryPercent,
 		sample.memoryUsedMb,
-		gpuPercent,
-		vramBandwidthPercent,
-		vramUsedPercent,
+		sample.gpuPercent,
+		sample.vramBandwidthPercent,
+		sample.vramUsedPercent,
 		sample.vramUsedMb,
-		generationSpeedPerMin,
+		sample.generationSpeedPerMin,
+		sample.gpuPowerWatts,
+		sample.gpuTempC,
+		sample.residentOffPercent,
+		sample.torchVramAllocatedGb,
+		sample.torchVramReservedGb,
+		sample.stepSeconds,
+		sample.vaeDecodeSeconds,
+	}};
+	const std::array<double, 5> peakValues{{
+		sample.oomCount,
+		sample.blocksToSwap,
+		sample.cpuDecodePercent,
+		sample.cpuDecodeCount,
+		sample.batchSize,
 	}};
 	for(RangeAccumulator & range : averagedRanges)
 	{
 		const qint64 bucketStart =
-			(timestampMs / range.bucketMs) * range.bucketMs;
+			(sample.timestampMs / range.bucketMs) * range.bucketMs;
 		if(range.currentBucketStart != bucketStart)
 		{
 			range.currentBucketStart = bucketStart;
 			range.sums.fill(0.0);
 			range.counts.fill(0);
+			range.maxValues.fill(-1.0);
+			range.hasMaxValues.fill(false);
 			range.buckets.push_back(PerformanceChartSample{
 				bucketStart + range.bucketMs / 2,
 			});
@@ -269,43 +526,63 @@ void PerformanceChartWidget::addSample(
 			range.lastMemoryTotalMb = sample.memoryTotalMb;
 		if(sample.vramTotalMb > 0.0)
 			range.lastVramTotalMb = sample.vramTotalMb;
-		for(size_t index = 0; index < values.size(); ++index)
+		if(sample.gpuPowerLimitWatts > 0.0)
+			range.lastGpuPowerLimitWatts = sample.gpuPowerLimitWatts;
+		for(size_t index = 0; index < averageValues.size(); ++index)
 		{
-			if(values[index] >= 0.0)
+			if(averageValues[index] >= 0.0)
 			{
-				range.sums[index] += values[index];
+				range.sums[index] += averageValues[index];
 				++range.counts[index];
 			}
 		}
+		for(size_t index = 0; index < peakValues.size(); ++index)
+		{
+			if(peakValues[index] >= 0.0)
+			{
+				range.maxValues[index] = range.hasMaxValues[index]
+					? std::max(range.maxValues[index], peakValues[index])
+					: peakValues[index];
+				range.hasMaxValues[index] = true;
+			}
+		}
+		const auto avgAt = [&range](size_t idx) -> double
+		{
+			return range.counts[idx] > 0
+				? range.sums[idx] / static_cast<double>(range.counts[idx])
+				: -1.0;
+		};
+		const auto maxAt = [&range](size_t idx) -> double
+		{
+			return range.hasMaxValues[idx] ? range.maxValues[idx] : -1.0;
+		};
 		PerformanceChartSample & bucket = range.buckets.back();
-		bucket.cpuPercent = range.counts[0] > 0
-			? range.sums[0] / range.counts[0]
-			: -1.0;
-		bucket.memoryPercent = range.counts[1] > 0
-			? range.sums[1] / range.counts[1]
-			: -1.0;
-		bucket.memoryUsedMb = range.counts[2] > 0
-			? range.sums[2] / range.counts[2]
-			: -1.0;
+		bucket.cpuPercent = avgAt(0);
+		bucket.memoryPercent = avgAt(1);
+		bucket.memoryUsedMb = avgAt(2);
 		bucket.memoryTotalMb = range.lastMemoryTotalMb;
-		bucket.gpuPercent = range.counts[3] > 0
-			? range.sums[3] / range.counts[3]
-			: -1.0;
-		bucket.vramBandwidthPercent = range.counts[4] > 0
-			? range.sums[4] / range.counts[4]
-			: -1.0;
-		bucket.vramUsedPercent = range.counts[5] > 0
-			? range.sums[5] / range.counts[5]
-			: -1.0;
-		bucket.vramUsedMb = range.counts[6] > 0
-			? range.sums[6] / range.counts[6]
-			: -1.0;
+		bucket.gpuPercent = avgAt(3);
+		bucket.vramBandwidthPercent = avgAt(4);
+		bucket.vramUsedPercent = avgAt(5);
+		bucket.vramUsedMb = avgAt(6);
 		bucket.vramTotalMb = range.lastVramTotalMb;
-		bucket.generationSpeedPerMin = range.counts[7] > 0
-			? range.sums[7] / range.counts[7]
-			: -1.0;
+		bucket.generationSpeedPerMin = avgAt(7);
+		bucket.gpuPowerWatts = avgAt(8);
+		bucket.gpuPowerLimitWatts = range.lastGpuPowerLimitWatts;
+		bucket.gpuTempC = avgAt(9);
+		bucket.residentOffPercent = avgAt(10);
+		bucket.torchVramAllocatedGb = avgAt(11);
+		bucket.torchVramReservedGb = avgAt(12);
+		bucket.stepSeconds = avgAt(13);
+		bucket.vaeDecodeSeconds = avgAt(14);
+		bucket.oomCount = maxAt(0);
+		bucket.blocksToSwap = maxAt(1);
+		bucket.cpuDecodePercent = maxAt(2);
+		bucket.cpuDecodeCount = maxAt(3);
+		bucket.batchSize = maxAt(4);
 	}
-	update();
+	if(canvas != nullptr)
+		canvas->update();
 }
 
 void PerformanceChartWidget::clear()
@@ -316,52 +593,158 @@ void PerformanceChartWidget::clear()
 		range.currentBucketStart = -1;
 		range.sums.fill(0.0);
 		range.counts.fill(0);
+		range.maxValues.fill(-1.0);
+		range.hasMaxValues.fill(false);
 		range.lastMemoryTotalMb = -1.0;
 		range.lastVramTotalMb = -1.0;
+		range.lastGpuPowerLimitWatts = -1.0;
 		range.buckets.clear();
 	}
-	update();
+	if(canvas != nullptr)
+		canvas->update();
 }
 
 QSize PerformanceChartWidget::sizeHint() const
 {
-	return QSize(720, 420);
+	return QSize(920, 480);
 }
 
 QSize PerformanceChartWidget::minimumSizeHint() const
 {
-	return QSize(480, 280);
+	return QSize(480, 220);
 }
 
 void PerformanceChartWidget::resizeEvent(QResizeEvent * event)
 {
 	QWidget::resizeEvent(event);
-	if(rangeSelector == nullptr)
+	updateCanvasSize();
+}
+
+void PerformanceChartWidget::applySeriesVisibilityPreset(
+	const std::array<bool, 16> & visibility
+)
+{
+	seriesVisible = visibility;
+	if(seriesList != nullptr)
+	{
+		const QSignalBlocker blocker(seriesList);
+		for(int row = 0; row < seriesList->count() && row < chartSeriesCount; ++row)
+		{
+			if(QListWidgetItem * item = seriesList->item(row))
+			{
+				item->setCheckState(
+					seriesVisible[static_cast<size_t>(row)]
+						? Qt::Checked
+						: Qt::Unchecked
+				);
+			}
+		}
+	}
+	saveSeriesVisibility();
+	updateSeriesButtonLabel();
+	updateCanvasSize();
+	if(canvas != nullptr)
+		canvas->update();
+}
+
+void PerformanceChartWidget::updateSeriesButtonLabel()
+{
+	if(seriesSelectorButton == nullptr)
 		return;
-	const int selectorWidth = std::clamp(width() / 5, 130, 180);
-	rangeSelector->setGeometry(
-		std::max(8, width() - selectorWidth - 10),
-		6,
-		selectorWidth,
-		24
+	seriesSelectorButton->setText(
+		tr("Charts (%1/%2)").arg(visibleSeriesCount()).arg(chartSeriesCount)
 	);
 }
 
-void PerformanceChartWidget::paintEvent(QPaintEvent *)
+void PerformanceChartWidget::saveSeriesVisibility() const
 {
-	QPainter painter(this);
+	const auto seriesDefs = buildPerformanceSeries();
+	QStringList hiddenKeys;
+	for(size_t index = 0; index < seriesDefs.size(); ++index)
+	{
+		if(!seriesVisible[index])
+			hiddenKeys.push_back(QString::fromLatin1(seriesDefs[index].key));
+	}
+	QSettings settings(
+		QStringLiteral("VCMI"),
+		QStringLiteral("HighResGenerator")
+	);
+	settings.setValue(QStringLiteral("performanceChart/hiddenSeries"), hiddenKeys);
+}
+
+void PerformanceChartWidget::loadSeriesVisibility()
+{
+	const auto seriesDefs = buildPerformanceSeries();
+	QSettings settings(
+		QStringLiteral("VCMI"),
+		QStringLiteral("HighResGenerator")
+	);
+	const QStringList hiddenKeys = settings.value(
+		QStringLiteral("performanceChart/hiddenSeries")
+	).toStringList();
+	for(size_t index = 0; index < seriesDefs.size(); ++index)
+	{
+		seriesVisible[index] = !hiddenKeys.contains(
+			QString::fromLatin1(seriesDefs[index].key)
+		);
+	}
+}
+
+int PerformanceChartWidget::visibleSeriesCount() const
+{
+	return static_cast<int>(std::count(
+		seriesVisible.begin(),
+		seriesVisible.end(),
+		true
+	));
+}
+
+void PerformanceChartWidget::updateCanvasSize()
+{
+	if(scrollArea == nullptr || canvas == nullptr)
+		return;
+	const int viewportWidth = std::max(
+		240,
+		scrollArea->viewport()->width()
+	);
+	const int viewportHeight = scrollArea->viewport()->height();
+	const int visibleCount = visibleSeriesCount();
+	if(visibleCount <= 0)
+	{
+		canvas->setMinimumHeight(viewportHeight);
+		return;
+	}
+	const int columns = std::min(chartColumnCount(viewportWidth), visibleCount);
+	const int rows = (visibleCount + columns - 1) / columns;
+	const int requiredHeight =
+		chartPadding * 2 + rows * minPanelHeight + (rows - 1) * chartGap;
+	canvas->setMinimumHeight(std::max(requiredHeight, viewportHeight));
+}
+
+void PerformanceChartWidget::paintCanvas(QPainter & painter, const QRect & bounds) const
+{
 	painter.setRenderHint(QPainter::Antialiasing, true);
 	const QPalette currentPalette = palette();
-	painter.fillRect(rect(), currentPalette.color(QPalette::Base));
+	painter.fillRect(bounds, currentPalette.color(QPalette::Base));
 
-	const std::array<PerformanceSeries, 6> series{{
-		{tr("CPU"), QColor(59, 130, 246), &PerformanceChartSample::cpuPercent, false},
-		{tr("GPU"), QColor(34, 197, 94), &PerformanceChartSample::gpuPercent, false},
-		{tr("VRAM use"), QColor(6, 182, 212), &PerformanceChartSample::vramUsedPercent, false, &PerformanceChartSample::vramUsedMb, &PerformanceChartSample::vramTotalMb},
-		{tr("RAM use"), QColor(168, 85, 247), &PerformanceChartSample::memoryPercent, false, &PerformanceChartSample::memoryUsedMb, &PerformanceChartSample::memoryTotalMb},
-		{tr("VRAM BW"), QColor(245, 158, 11), &PerformanceChartSample::vramBandwidthPercent, false},
-		{tr("Speed"), QColor(244, 63, 94), &PerformanceChartSample::generationSpeedPerMin, true},
-	}};
+	const auto allSeries = buildPerformanceSeries();
+	QVector<PerformanceSeries> series;
+	series.reserve(chartSeriesCount);
+	for(size_t index = 0; index < allSeries.size(); ++index)
+	{
+		if(seriesVisible[index])
+			series.push_back(allSeries[index]);
+	}
+	if(series.isEmpty())
+	{
+		painter.setPen(currentPalette.color(QPalette::Text));
+		painter.drawText(
+			bounds,
+			Qt::AlignCenter,
+			tr("No charts selected. Use Charts to choose metrics to display.")
+		);
+		return;
+	}
 	const std::array<qint64, 4> rangeDurations{{
 		60LL * 1000,
 		10LL * 60 * 1000,
@@ -384,23 +767,32 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 	painter.setFont(chartFont);
 	const QFontMetrics metrics(painter.font());
 
-	const QRectF content = QRectF(rect()).adjusted(8, 36, -8, -8);
-	constexpr int gap = 8;
-	constexpr int columns = 3;
-	constexpr int rows = 2;
-	const double panelWidth = (content.width() - gap * (columns - 1)) / static_cast<double>(columns);
-	const double panelHeight = (content.height() - gap * (rows - 1)) / static_cast<double>(rows);
+	const QRectF content = QRectF(bounds).adjusted(
+		chartPadding,
+		chartPadding,
+		-chartPadding,
+		-chartPadding
+	);
+	const int columns = std::min(
+		chartColumnCount(static_cast<int>(content.width())),
+		static_cast<int>(series.size())
+	);
+	const int rows = (static_cast<int>(series.size()) + columns - 1) / columns;
+	const double panelWidth =
+		(content.width() - chartGap * (columns - 1)) / static_cast<double>(columns);
+	const double panelHeight =
+		(content.height() - chartGap * (rows - 1)) / static_cast<double>(rows);
 	if(panelWidth <= 60.0 || panelHeight <= 60.0)
 		return;
 
-	for(size_t panelIndex = 0; panelIndex < series.size(); ++panelIndex)
+	for(int panelIndex = 0; panelIndex < series.size(); ++panelIndex)
 	{
 		const PerformanceSeries & item = series[panelIndex];
-		const int column = static_cast<int>(panelIndex % columns);
-		const int row = static_cast<int>(panelIndex / columns);
+		const int column = panelIndex % columns;
+		const int row = panelIndex / columns;
 		const QRectF panel(
-			content.left() + column * (panelWidth + gap),
-			content.top() + row * (panelHeight + gap),
+			content.left() + column * (panelWidth + chartGap),
+			content.top() + row * (panelHeight + chartGap),
 			panelWidth,
 			panelHeight
 		);
@@ -411,9 +803,10 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 		painter.setPen(QPen(currentPalette.color(QPalette::Mid), 1.0));
 		painter.drawRect(panel.adjusted(0.5, 0.5, -0.5, -0.5));
 
+		double firstVisible = -1.0;
 		double latest = -1.0;
-		double latestUsedMb = -1.0;
-		double latestTotalMb = -1.0;
+		double latestSecondary = -1.0;
+		double latestTertiary = -1.0;
 		double maximum = -1.0;
 		double sum = 0.0;
 		int count = 0;
@@ -424,41 +817,104 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 			const double value = sampleValue(sample, item.value);
 			if(value < 0.0)
 				continue;
+			if(firstVisible < 0.0)
+				firstVisible = value;
 			latest = value;
-			if(item.usedMb != nullptr && item.totalMb != nullptr)
+			if(item.secondary != nullptr)
 			{
-				const double usedMb = sampleValue(sample, item.usedMb);
-				const double totalMb = sampleValue(sample, item.totalMb);
-				if(usedMb >= 0.0 && totalMb > 0.0)
-				{
-					latestUsedMb = usedMb;
-					latestTotalMb = totalMb;
-				}
+				const double sec = sampleValue(sample, item.secondary);
+				if(sec >= 0.0)
+					latestSecondary = sec;
+			}
+			if(item.tertiary != nullptr)
+			{
+				const double tert = sampleValue(sample, item.tertiary);
+				if(tert > 0.0)
+					latestTertiary = tert;
 			}
 			maximum = std::max(maximum, value);
 			sum += value;
 			++count;
 		}
 
-		QString currentText;
-		if(item.autoScale)
+		QString currentText = QStringLiteral("--");
+		switch(item.kind)
 		{
-			currentText = formatSpeedRate(latest);
-		}
-		else if(latest >= 0.0)
-		{
-			currentText = QString::number(latest, 'f', 0) + QLatin1Char('%');
-			if(latestUsedMb >= 0.0 && latestTotalMb > 0.0)
+		case SeriesKind::Percent:
+			if(latest >= 0.0)
 			{
-				currentText += QStringLiteral(" (%1/%2G)")
-					.arg(QString::number(latestUsedMb / 1024.0, 'f', 1))
-					.arg(QString::number(latestTotalMb / 1024.0, 'f', 1));
+				currentText = QString::number(latest, 'f', 0) + QLatin1Char('%');
+				if(latestSecondary >= 0.0 && latestTertiary > 0.0)
+				{
+					currentText += QStringLiteral(" (%1/%2G)")
+						.arg(QString::number(latestSecondary / 1024.0, 'f', 1))
+						.arg(QString::number(latestTertiary / 1024.0, 'f', 1));
+				}
 			}
+			break;
+		case SeriesKind::SpeedPerMin:
+			currentText = formatSpeedRate(latest);
+			break;
+		case SeriesKind::Watts:
+			if(latest >= 0.0)
+			{
+				currentText = QString::number(latest, 'f', 0) + QLatin1Char('W');
+				if(latestSecondary > 0.0)
+				{
+					currentText += QStringLiteral("/%1W")
+						.arg(QString::number(latestSecondary, 'f', 0));
+				}
+			}
+			break;
+		case SeriesKind::Celsius:
+			if(latest >= 0.0)
+				currentText = QString::number(latest, 'f', 0) + QStringLiteral("\u00B0C");
+			break;
+		case SeriesKind::CountCumulative:
+			if(latest >= 0.0)
+				currentText = QString::number(static_cast<int>(std::llround(latest)));
+			break;
+		case SeriesKind::BlockSwap:
+			if(latest >= 0.0)
+			{
+				currentText = QStringLiteral("%1/32")
+					.arg(static_cast<int>(std::llround(latest)));
+			}
+			break;
+		case SeriesKind::PercentWithCount:
+			if(latest >= 0.0)
+			{
+				currentText = QString::number(latest, 'f', 0) + QLatin1Char('%');
+				if(latestSecondary >= 0.0)
+				{
+					currentText += QStringLiteral(" (%1)")
+						.arg(static_cast<int>(std::llround(latestSecondary)));
+				}
+			}
+			break;
+		case SeriesKind::BatchFrames:
+			if(latest >= 0.0)
+			{
+				currentText = QStringLiteral("%1f")
+					.arg(static_cast<int>(std::llround(latest)));
+			}
+			break;
+		case SeriesKind::GigabytesPair:
+			if(latest >= 0.0)
+			{
+				currentText = QString::number(latest, 'f', 1) + QLatin1Char('G');
+				if(latestSecondary >= 0.0)
+				{
+					currentText += QStringLiteral(" (%1G)")
+						.arg(QString::number(latestSecondary, 'f', 1));
+				}
+			}
+			break;
+		case SeriesKind::Seconds:
+			currentText = formatSeconds(latest);
+			break;
 		}
-		else
-		{
-			currentText = QStringLiteral("--");
-		}
+
 		const QString title = item.label + QLatin1Char(' ') + currentText;
 		QFont headerFont = chartFont;
 		headerFont.setBold(true);
@@ -478,7 +934,7 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 		painter.setFont(chartFont);
 		if(count > 0)
 		{
-			const int titleWidth = QFontMetrics(headerFont).horizontalAdvance(title) + 10;
+			const int titleWidth = QFontMetrics(headerFont).horizontalAdvance(title) + 8;
 			const QRectF detailRect(
 				headerRect.left() + titleWidth,
 				headerRect.top(),
@@ -487,13 +943,59 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 			);
 			if(detailRect.width() > 30.0)
 			{
-				const QString rawDetail = item.autoScale
-					? tr("avg %1  max %2")
-						.arg(formatSpeedRate(sum / count))
-						.arg(formatSpeedRate(maximum))
-					: tr("avg %1%  max %2%")
-						.arg(QString::number(sum / count, 'f', 0))
+				QString rawDetail;
+				const double avg = sum / static_cast<double>(count);
+				switch(item.kind)
+				{
+				case SeriesKind::Percent:
+				case SeriesKind::PercentWithCount:
+					rawDetail = tr("avg %1%  max %2%")
+						.arg(QString::number(avg, 'f', 0))
 						.arg(QString::number(maximum, 'f', 0));
+					break;
+				case SeriesKind::SpeedPerMin:
+					rawDetail = tr("avg %1  max %2")
+						.arg(formatSpeedRate(avg))
+						.arg(formatSpeedRate(maximum));
+					break;
+				case SeriesKind::Watts:
+					rawDetail = tr("avg %1W  max %2W")
+						.arg(QString::number(avg, 'f', 0))
+						.arg(QString::number(maximum, 'f', 0));
+					break;
+				case SeriesKind::Celsius:
+					rawDetail = tr("avg %1  max %2\u00B0C")
+						.arg(QString::number(avg, 'f', 0))
+						.arg(QString::number(maximum, 'f', 0));
+					break;
+				case SeriesKind::CountCumulative:
+				{
+					const int windowDelta = std::max(
+						0,
+						static_cast<int>(std::llround(latest - firstVisible))
+					);
+					rawDetail = tr("+%1  max %2")
+						.arg(windowDelta)
+						.arg(static_cast<int>(std::llround(maximum)));
+					break;
+				}
+				case SeriesKind::BlockSwap:
+				case SeriesKind::BatchFrames:
+					rawDetail = tr("avg %1  max %2")
+						.arg(QString::number(avg, 'f', 1))
+						.arg(static_cast<int>(std::llround(maximum)));
+					break;
+				case SeriesKind::GigabytesPair:
+					rawDetail = tr("avg %1G  max %2G")
+						.arg(QString::number(avg, 'f', 1))
+						.arg(QString::number(maximum, 'f', 1));
+					break;
+				case SeriesKind::Seconds:
+					rawDetail = tr("avg %1  max %2")
+						.arg(formatSeconds(avg))
+						.arg(formatSeconds(maximum));
+					break;
+				}
 				const QString detail = metrics.elidedText(
 					rawDetail,
 					Qt::ElideRight,
@@ -508,9 +1010,40 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 			}
 		}
 
-		const double yMax = item.autoScale ? niceAxisCeiling(maximum) : 100.0;
+		double yMax = item.fixedMax;
+		if(yMax <= 0.0)
+		{
+			switch(item.kind)
+			{
+			case SeriesKind::Watts:
+				yMax = niceAxisCeiling(
+					std::max(maximum, latestSecondary > 0.0 ? latestSecondary : 0.0),
+					50.0
+				);
+				break;
+			case SeriesKind::CountCumulative:
+				yMax = niceAxisCeiling(maximum, 4.0);
+				break;
+			case SeriesKind::GigabytesPair:
+				yMax = niceAxisCeiling(
+					std::max(
+						maximum,
+						latestTertiary > 0.0 ? latestTertiary / 1024.0 : 0.0
+					),
+					4.0
+				);
+				break;
+			case SeriesKind::Seconds:
+				yMax = niceAxisCeiling(maximum, 1.0);
+				break;
+			default:
+				yMax = niceAxisCeiling(maximum, 2.0);
+				break;
+			}
+		}
+
 		const double axisHeight = metrics.height() + 4.0;
-		const QRectF plot = panel.adjusted(36, 27, -8, -axisHeight);
+		const QRectF plot = panel.adjusted(36, 25, -8, -axisHeight);
 		if(plot.width() <= 1.0 || plot.height() <= 1.0)
 			continue;
 		painter.setPen(QPen(currentPalette.color(QPalette::Mid), 1.0));
@@ -518,7 +1051,7 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 			QPointF(plot.left(), plot.bottom()),
 			QPointF(plot.right(), plot.bottom())
 		);
-		const double minYTickSpacing = std::max(18.0, metrics.height() + 4.0);
+		const double minYTickSpacing = std::max(16.0, metrics.height() + 3.0);
 		const int yIntervals = chooseYAxisIntervals(yMax, plot.height(), minYTickSpacing);
 		for(int step = 0; step <= yIntervals; ++step)
 		{
@@ -622,13 +1155,26 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 		}
 
 		QPainterPath path;
+		QPainterPath fillPath;
 		bool active = false;
+		double segmentStartX = 0.0;
+		double segmentLastX = 0.0;
 		QPointF lastVisiblePoint;
+		const auto closeFillSegment = [&]()
+		{
+			if(active && item.fillArea)
+			{
+				fillPath.lineTo(segmentLastX, plot.bottom());
+				fillPath.lineTo(segmentStartX, plot.bottom());
+				fillPath.closeSubpath();
+			}
+		};
 		for(const PerformanceChartSample & sample : visibleSamples)
 		{
 			const double value = sampleValue(sample, item.value);
 			if(value < 0.0)
 			{
+				closeFillSegment();
 				active = false;
 				continue;
 			}
@@ -641,17 +1187,33 @@ void PerformanceChartWidget::paintEvent(QPaintEvent *)
 			const double y = plot.bottom()
 				- plot.height() * clamped / yMax;
 			if(active)
+			{
 				path.lineTo(x, y);
+				if(item.fillArea)
+					fillPath.lineTo(x, y);
+				segmentLastX = x;
+			}
 			else
 			{
 				path.moveTo(x, y);
+				if(item.fillArea)
+					fillPath.moveTo(x, y);
+				segmentStartX = x;
+				segmentLastX = x;
 				active = true;
 			}
 			if(sample.timestampMs >= startTime)
 				lastVisiblePoint = QPointF(x, y);
 		}
+		closeFillSegment();
 		painter.save();
 		painter.setClipRect(plot);
+		if(item.fillArea && !fillPath.isEmpty())
+		{
+			QColor fillColor = item.color;
+			fillColor.setAlpha(40);
+			painter.fillPath(fillPath, fillColor);
+		}
 		painter.setPen(QPen(item.color, 2.0));
 		painter.drawPath(path);
 		if(count == 1)

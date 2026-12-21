@@ -61,9 +61,22 @@ struct PerformanceChartSample
 	double vramUsedMb = -1.0;
 	double vramTotalMb = -1.0;
 	double generationSpeedPerMin = -1.0;
+	double gpuPowerWatts = -1.0;
+	double gpuPowerLimitWatts = -1.0;
+	double gpuTempC = -1.0;
+	double oomCount = -1.0;
+	double residentOffPercent = -1.0;
+	double blocksToSwap = -1.0;
+	double cpuDecodePercent = -1.0;
+	double cpuDecodeCount = -1.0;
+	double batchSize = -1.0;
+	double torchVramAllocatedGb = -1.0;
+	double torchVramReservedGb = -1.0;
+	double stepSeconds = -1.0;
+	double vaeDecodeSeconds = -1.0;
 };
 
-/// Rolling line chart for live generation resource utilization.
+/// Rolling line chart for live generation resource utilization and SeedVR2 telemetry.
 class PerformanceChartWidget final : public QWidget
 {
 	Q_OBJECT
@@ -71,26 +84,13 @@ class PerformanceChartWidget final : public QWidget
 public:
 	explicit PerformanceChartWidget(QWidget * parent = nullptr);
 
-	void addSample(
-		qint64 timestampMs,
-		double cpuPercent,
-		double memoryPercent,
-		int memoryUsedMb,
-		int memoryTotalMb,
-		double gpuPercent,
-		double vramBandwidthPercent,
-		double vramUsedPercent = -1.0,
-		int vramUsedMb = -1,
-		int vramTotalMb = -1,
-		double generationSpeedPerMin = -1.0
-	);
+	void addSample(const PerformanceChartSample & sample);
 	void clear();
 
 	QSize sizeHint() const override;
 	QSize minimumSizeHint() const override;
 
 protected:
-	void paintEvent(QPaintEvent * event) override;
 	void resizeEvent(QResizeEvent * event) override;
 
 private:
@@ -98,17 +98,35 @@ private:
 	{
 		qint64 bucketMs = 1;
 		qint64 currentBucketStart = -1;
-		std::array<double, 8> sums{};
-		std::array<int, 8> counts{};
+		std::array<double, 15> sums{};
+		std::array<int, 15> counts{};
+		std::array<double, 5> maxValues{};
+		std::array<bool, 5> hasMaxValues{};
 		double lastMemoryTotalMb = -1.0;
 		double lastVramTotalMb = -1.0;
+		double lastGpuPowerLimitWatts = -1.0;
 		QVector<PerformanceChartSample> buckets;
 	};
+
+	class CanvasWidget;
+
+	void paintCanvas(QPainter & painter, const QRect & bounds) const;
+	void updateCanvasSize();
+	void applySeriesVisibilityPreset(const std::array<bool, 16> & visibility);
+	void updateSeriesButtonLabel();
+	void saveSeriesVisibility() const;
+	void loadSeriesVisibility();
+	int visibleSeriesCount() const;
 
 	static constexpr int maximumSamples = 120;
 	QVector<PerformanceChartSample> rawSamples;
 	std::array<RangeAccumulator, 3> averagedRanges;
+	std::array<bool, 16> seriesVisible{};
+	QToolButton * seriesSelectorButton = nullptr;
+	QListWidget * seriesList = nullptr;
 	QComboBox * rangeSelector = nullptr;
+	QScrollArea * scrollArea = nullptr;
+	CanvasWidget * canvas = nullptr;
 	QTimer * refreshTimer = nullptr;
 	int rangeIndex = 0;
 };

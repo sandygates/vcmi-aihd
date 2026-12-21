@@ -319,8 +319,116 @@ def parse_args():
     parser.add_argument("--vae-tile-size", type=int, default=1024)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--ready-file", default="")
+    parser.add_argument("--telemetry-file", default="")
     parser.add_argument("--debug", action="store_true")
     return parser.parse_args()
+
+
+class TelemetryTracker:
+    """Writes live SeedVR2 runtime metrics atomically for GUI sampling."""
+
+    def __init__(self, path="", torch_module=None):
+        self._path = str(path or "")
+        self._torch = torch_module
+        self._lock = threading.Lock()
+        self._state = {
+            "pid": os.getpid(),
+            "active": True,
+            "timestampMs": int(time.time() * 1000),
+            "oomCount": 0,
+            "residentOff": 0,
+            "blocksToSwap": 0,
+            "cpuDecodeActive": 0,
+            "cpuDecodeCount": 0,
+            "batchSize": 0,
+            "lastStepMs": -1.0,
+            "lastVaeDecodeMs": -1.0,
+            "torchVramAllocatedMb": -1.0,
+            "torchVramReservedMb": -1.0,
+        }
+
+    def set_torch(self, torch_module):
+        with self._lock:
+            self._torch = torch_module
+
+    def snapshot(self):
+        with self._lock:
+            return dict(self._state)
+
+    def _sample_vram_locked(self):
+        torch_mod = self._torch
+        if torch_mod is None:
+            return
+        try:
+            if torch_mod.cuda.is_available():
+                mib = 1024.0 * 1024.0
+                self._state["torchVramAllocatedMb"] = round(
+                    float(torch_mod.cuda.memory_allocated()) / mib,
+                    1,
+                )
+                self._state["torchVramReservedMb"] = round(
+                    float(torch_mod.cuda.memory_reserved()) / mib,
+                    1,
+                )
+        except Exception:
+            pass
+
+    def _flush_locked(self):
+        if not self._path:
+            return
+        self._state["timestampMs"] = int(time.time() * 1000)
+        payload = json.dumps(self._state, ensure_ascii=False)
+        temporary_path = f"{self._path}.{os.getpid()}.tmp"
+        for attempt in range(3):
+            try:
+                directory = os.path.dirname(self._path)
+                if directory:
+                    os.makedirs(directory, exist_ok=True)
+                with open(temporary_path, "w", encoding="utf-8") as output:
+                    output.write(payload)
+                    output.flush()
+                os.replace(temporary_path, self._path)
+                return
+            except OSError:
+                if attempt < 2:
+                    time.sleep(0.01)
+
+    def update(self, sample_vram=True, **fields):
+        with self._lock:
+            self._state.update(fields)
+            if sample_vram:
+                self._sample_vram_locked()
+            self._flush_locked()
+
+    def record_oom(self, **fields):
+        with self._lock:
+            self._state["oomCount"] = int(self._state["oomCount"]) + 1
+            if fields:
+                self._state.update(fields)
+            self._sample_vram_locked()
+            self._flush_locked()
+
+    def begin_cpu_decode(self):
+        with self._lock:
+            self._state["cpuDecodeActive"] = 1
+            self._state["cpuDecodeCount"] = (
+                int(self._state["cpuDecodeCount"]) + 1
+            )
+            self._sample_vram_locked()
+            self._flush_locked()
+
+    def end_cpu_decode(self, decode_ms):
+        with self._lock:
+            self._state["cpuDecodeActive"] = 0
+            self._state["lastVaeDecodeMs"] = round(float(decode_ms), 1)
+            self._sample_vram_locked()
+            self._flush_locked()
+
+    def mark_inactive(self):
+        with self._lock:
+            self._state["active"] = False
+            self._state["cpuDecodeActive"] = 0
+            self._flush_locked()
 
 
 def make_inference_args(cli):
@@ -1029,6 +1137,7 @@ def install_persistent_cache_support(
     memory_manager,
     cache_policy,
     torch,
+    telemetry=None,
 ):
     if getattr(inference_cli.load_text_embeddings, "_vcmi_cached", False):
         return
@@ -1103,6 +1212,106 @@ def install_persistent_cache_support(
 
             inference_with_comfy_noise._vcmi_comfy_noise = True
             runner.inference = inference_with_comfy_noise
+        if not getattr(runner.vae_decode, "_vcmi_cpu_fallback", False):
+            original_vae_decode = runner.vae_decode
+
+            def decode_on_cpu(input_latents, started_at):
+                original_dtype = cache_policy.get("vae_dtype", torch.float16)
+                print(
+                    "[vcmi] Falling back to CPU RAM for VAE decoding",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                if telemetry is not None:
+                    telemetry.begin_cpu_decode()
+                try:
+                    torch.cuda.empty_cache()
+                    runner.vae.to(
+                        device=torch.device("cpu"),
+                        dtype=torch.float32,
+                    )
+                    cpu_latents = [
+                        item.detach().to(
+                            device=torch.device("cpu"),
+                            dtype=torch.float32,
+                        )
+                        for item in input_latents
+                    ]
+                    decoded = original_vae_decode(cpu_latents)
+                    return decoded
+                finally:
+                    try:
+                        runner.vae.to(dtype=original_dtype)
+                    except Exception:
+                        pass
+                    elapsed_ms = (time.perf_counter() - started_at) * 1000.0
+                    if telemetry is not None:
+                        telemetry.end_cpu_decode(elapsed_ms)
+
+            def vae_decode_with_fallback(latents):
+                started_at = time.perf_counter()
+                if cache_policy.get("cpu_vae_decode", False):
+                    return decode_on_cpu(latents, started_at)
+                try:
+                    decoded = original_vae_decode(latents)
+                    if telemetry is not None:
+                        telemetry.update(
+                            lastVaeDecodeMs=round(
+                                (time.perf_counter() - started_at) * 1000.0,
+                                1,
+                            ),
+                        )
+                    return decoded
+                except Exception as exc:
+                    if not is_cuda_oom_error(exc, torch):
+                        raise
+                    torch.cuda.empty_cache()
+                    if telemetry is not None:
+                        telemetry.record_oom()
+                    if (
+                        getattr(runner, "_vcmi_keep_models_resident", False)
+                        and getattr(runner, "dit", None) is not None
+                    ):
+                        print(
+                            "[vcmi] CUDA OOM during VAE decode with resident DiT; "
+                            "offloading DiT to RAM and retrying GPU VAE decode",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        runner._vcmi_keep_models_resident = False
+                        cache_policy["enabled"] = False
+                        generation_phases.manage_model_device(
+                            model=runner.dit,
+                            target_device=torch.device("cpu"),
+                            model_name="DiT",
+                            debug=inference_cli.debug,
+                            reason="VAE decode OOM DiT offload",
+                            runner=runner,
+                        )
+                        torch.cuda.empty_cache()
+                        if telemetry is not None:
+                            telemetry.update(residentOff=1)
+                        try:
+                            decoded = original_vae_decode(latents)
+                            if telemetry is not None:
+                                telemetry.update(
+                                    lastVaeDecodeMs=round(
+                                        (time.perf_counter() - started_at)
+                                        * 1000.0,
+                                        1,
+                                    ),
+                                )
+                            return decoded
+                        except Exception as retry_exc:
+                            if not is_cuda_oom_error(retry_exc, torch):
+                                raise
+                            torch.cuda.empty_cache()
+                            if telemetry is not None:
+                                telemetry.record_oom()
+                    return decode_on_cpu(latents, started_at)
+
+            vae_decode_with_fallback._vcmi_cpu_fallback = True
+            runner.vae_decode = vae_decode_with_fallback
         return runner, cache_context
 
     def upscale_all_batches_comfy_noise(runner, ctx, debug, *args, **kwargs):
@@ -1277,7 +1486,8 @@ def main():
     if backend not in sys.path:
         sys.path.insert(0, backend)
 
-    cache_policy = {"enabled": True}
+    cache_policy = {"enabled": True, "cpu_vae_decode": False}
+    telemetry = TelemetryTracker(cli.telemetry_file)
     with contextlib.redirect_stdout(sys.stderr):
         import cv2
         import numpy as np
@@ -1383,16 +1593,25 @@ def main():
             "1",
         ).strip().lower() not in {"0", "false", "off", "no"}:
             install_single_frame_vae_support(torch)
+        telemetry.set_torch(torch)
         install_persistent_cache_support(
             inference_cli,
             seedvr2_generation_phases,
             seedvr2_memory_manager,
             cache_policy,
             torch,
+            telemetry=telemetry,
         )
         inference_cli.debug.enabled = cli.debug
         inference_args = make_inference_args(cli)
         runner_cache = {}
+        telemetry.update(
+            active=True,
+            residentOff=0,
+            blocksToSwap=0,
+            cpuDecodeActive=0,
+            batchSize=0,
+        )
 
     emit_protocol(protocol_output, {"ready": True, "backend": "seedvr2-python"})
     if cli.ready_file:
@@ -1627,6 +1846,8 @@ def main():
         blocks_to_swap = job["blocks_to_swap"]
         frame_count = job.get("frame_count", 1)
         force_offload_dit = False
+        force_cpu_vae_decode = False
+        step_started = time.perf_counter()
         while True:
             keep_resident = (
                 not force_offload_dit
@@ -1652,6 +1873,7 @@ def main():
                 inference_args.seed = job["seed"]
                 inference_args.blocks_to_swap = blocks_to_swap
                 cache_policy["enabled"] = keep_resident
+                cache_policy["cpu_vae_decode"] = force_cpu_vae_decode
                 inference_args.swap_io_components = blocks_to_swap > 0
                 vae_tile = resolve_vae_tile_size(
                     temporal_batch,
@@ -1688,6 +1910,12 @@ def main():
                             runner=cached_runner,
                         )
                         torch.cuda.empty_cache()
+                telemetry.update(
+                    residentOff=0 if keep_resident else 1,
+                    blocksToSwap=blocks_to_swap,
+                    cpuDecodeActive=0,
+                    batchSize=temporal_batch,
+                )
                 if blocks_to_swap != last_blocks_to_swap:
                     megapixels = (
                         job["model_width"] * job["model_height"] / 1_000_000.0
@@ -1710,6 +1938,17 @@ def main():
                         debug=inference_cli.debug,
                         runner_cache=runner_cache,
                     )
+                cache_policy["cpu_vae_decode"] = False
+                telemetry.update(
+                    lastStepMs=round(
+                        (time.perf_counter() - step_started) * 1000.0,
+                        1,
+                    ),
+                    residentOff=0 if cache_policy["enabled"] else 1,
+                    blocksToSwap=blocks_to_swap,
+                    cpuDecodeActive=0,
+                    batchSize=temporal_batch,
+                )
                 job.pop("frames", None)
                 job["_result"] = result
                 return job
@@ -1728,6 +1967,11 @@ def main():
                             flush=True,
                         )
                         force_offload_dit = True
+                        telemetry.record_oom(
+                            residentOff=1,
+                            blocksToSwap=blocks_to_swap,
+                            batchSize=temporal_batch,
+                        )
                         continue
                     if blocks_to_swap < MAX_BLOCKS_TO_SWAP:
                         upgraded_blocks = next_blocks_to_swap(blocks_to_swap)
@@ -1740,7 +1984,34 @@ def main():
                             flush=True,
                         )
                         blocks_to_swap = upgraded_blocks
+                        telemetry.record_oom(
+                            residentOff=1,
+                            blocksToSwap=blocks_to_swap,
+                            batchSize=temporal_batch,
+                        )
                         continue
+                    if not force_cpu_vae_decode:
+                        print(
+                            f"[vcmi] CUDA OOM at max BlockSwap {blocks_to_swap}/{MAX_BLOCKS_TO_SWAP} "
+                            f"(temporal batch {temporal_batch}, "
+                            f"{job['model_width']}x{job['model_height']}), "
+                            "retrying with CPU RAM VAE decoding",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        force_cpu_vae_decode = True
+                        telemetry.record_oom(
+                            residentOff=1,
+                            blocksToSwap=blocks_to_swap,
+                            batchSize=temporal_batch,
+                        )
+                        continue
+                    telemetry.record_oom(
+                        residentOff=1,
+                        blocksToSwap=blocks_to_swap,
+                        batchSize=temporal_batch,
+                    )
+                cache_policy["cpu_vae_decode"] = False
                 traceback.print_exc(file=sys.stderr)
                 sys.stderr.flush()
                 job.pop("frames", None)
@@ -1852,6 +2123,14 @@ def main():
         inference_args.blocks_to_swap = 0
         inference_args.swap_io_components = False
         cache_policy["enabled"] = True
+        cache_policy["cpu_vae_decode"] = False
+        batch_started = time.perf_counter()
+        telemetry.update(
+            residentOff=0,
+            blocksToSwap=0,
+            cpuDecodeActive=0,
+            batchSize=len(jobs),
+        )
         single_tile = max(64, int(cli.vae_tile_size))
         single_overlap = resolve_vae_tile_overlap(single_tile)
         runner.encode_tile_size = (single_tile, single_tile)
@@ -1992,7 +2271,23 @@ def main():
                 for job, result in zip(jobs, prepared_results):
                     job.pop("frames", None)
                     job["_result"] = result
-        except Exception:
+                telemetry.update(
+                    lastStepMs=round(
+                        (time.perf_counter() - batch_started) * 1000.0,
+                        1,
+                    ),
+                    residentOff=0,
+                    blocksToSwap=0,
+                    cpuDecodeActive=0,
+                    batchSize=len(jobs),
+                )
+        except Exception as exc:
+            if is_cuda_oom_error(exc, torch):
+                telemetry.record_oom(
+                    residentOff=0,
+                    blocksToSwap=0,
+                    batchSize=len(jobs),
+                )
             traceback.print_exc(file=sys.stderr)
             sys.stderr.flush()
             torch.cuda.empty_cache()
@@ -2263,6 +2558,7 @@ def main():
         raw_requests.put(stop)
         for thread in threads:
             thread.join()
+        telemetry.mark_inactive()
 
 
 if __name__ == "__main__":

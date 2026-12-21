@@ -20,6 +20,9 @@ struct GpuStatus
 	int memoryTotalMb = -1;
 	int utilizationPercent = -1;
 	int memoryUtilizationPercent = -1;
+	double powerDrawWatts = -1.0;
+	double powerLimitWatts = -1.0;
+	int temperatureC = -1;
 };
 
 struct SystemMetrics

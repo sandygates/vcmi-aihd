@@ -709,6 +709,13 @@ private:
 		const std::filesystem::path readyPath = temporaryDirectory / L"worker-ready.json";
 		const std::filesystem::path stdoutLogPath = temporaryDirectory / L"worker-stdout.log";
 		const std::filesystem::path stderrLogPath = temporaryDirectory / L"worker-stderr.log";
+		const QString envTelemetryPath =
+			environment.value(QStringLiteral("VCMI_SEEDVR2_TELEMETRY_FILE")).trimmed();
+		const QString telemetryPath = envTelemetryPath.isEmpty()
+			? QString::fromStdWString(
+				(temporaryDirectory / L"worker-telemetry.json").wstring()
+			)
+			: envTelemetryPath;
 		std::error_code removeError;
 		std::filesystem::remove(readyPath, removeError);
 		process->setStandardOutputFile(
@@ -733,6 +740,8 @@ private:
 			QString::fromStdWString(vaeModel),
 			QStringLiteral("--ready-file"),
 			QString::fromStdWString(readyPath.wstring()),
+			QStringLiteral("--telemetry-file"),
+			telemetryPath,
 		};
 		if(gpu >= 0)
 		{
