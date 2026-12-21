@@ -5434,6 +5434,18 @@ GenerationRunSummary runGenerationJob(
 				manifest.generation.imageRefine.comfyDir
 			);
 		}
+		if(!manifest.generation.imageRefine.modelsDir.empty())
+		{
+			refineConfig.modelsDirectory = resolveManifestPath(
+				manifest,
+				manifest.generation.imageRefine.modelsDir
+			);
+		}
+		else if(!currentConfig->modelDirectory.empty()
+			&& std::filesystem::is_directory(currentConfig->modelDirectory / L"flux2-runtime"))
+		{
+			refineConfig.modelsDirectory = currentConfig->modelDirectory / L"flux2";
+		}
 		refineConfig.gpu = currentConfig->gpu;
 
 		std::string refineBackendError;

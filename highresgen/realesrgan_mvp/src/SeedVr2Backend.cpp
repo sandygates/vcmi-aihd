@@ -18,6 +18,8 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QSettings>
+#include <QStorageInfo>
 #include <QString>
 #include <QStringList>
 #include <QThread>
@@ -1086,21 +1088,63 @@ std::filesystem::path findRefineWorkerScript()
 	return {};
 }
 
-std::filesystem::path findRefineConfigFile(const std::filesystem::path & requested)
+void applyFlux2ModelRoot(
+	const std::filesystem::path & root,
+	ImageRefineBackendConfiguration & resolved
+)
 {
-	if(!requested.empty())
-		return requested;
+	if(root.empty())
+		return;
+	std::filesystem::path baseRoot = root;
+	if(baseRoot.filename() == L"flux2" && baseRoot.has_parent_path())
+		baseRoot = baseRoot.parent_path();
 
-	const std::filesystem::path exeDir = executableDirectory();
-	const std::vector<std::filesystem::path> candidates{
-		exeDir / L"config" / L"aihd" / L"refine.json",
-		exeDir.parent_path() / L"config" / L"aihd" / L"refine.json",
-		exeDir.parent_path().parent_path().parent_path() / L"config" / L"aihd" / L"refine.json",
-	};
-	for(const std::filesystem::path & candidate : candidates)
+	const std::filesystem::path runtimeDir = baseRoot / L"flux2-runtime";
+	const std::filesystem::path comfyCandidate = runtimeDir / L"comfyui";
+	const std::filesystem::path pythonCandidate =
+		runtimeDir / L"venv" / L"Scripts" / L"python.exe";
+	const std::filesystem::path modelsCandidate = baseRoot / L"flux2";
+
+	if(resolved.comfyDirectory.empty()
+		&& std::filesystem::is_regular_file(comfyCandidate / L"nodes.py"))
 	{
-		if(!candidate.empty() && std::filesystem::is_regular_file(candidate))
+		resolved.comfyDirectory = comfyCandidate;
+	}
+	if(resolved.pythonExecutable.empty()
+		&& std::filesystem::is_regular_file(pythonCandidate))
+	{
+		resolved.pythonExecutable = pythonCandidate;
+	}
+	if(resolved.modelsDirectory.empty()
+		&& std::filesystem::is_directory(modelsCandidate))
+	{
+		resolved.modelsDirectory = modelsCandidate;
+	}
+}
+
+std::filesystem::path qtConfiguredModelDirectory()
+{
+	const QString environment = qEnvironmentVariable("VCMI_HIGH_RES_MODEL_DIR").trimmed();
+	if(!environment.isEmpty())
+		return std::filesystem::path(environment.toStdWString());
+	const QSettings settings(QStringLiteral("VCMI"), QStringLiteral("HighResGenerator"));
+	const QString configured =
+		settings.value(QStringLiteral("schemes/modelDirectory")).toString().trimmed();
+	if(!configured.isEmpty())
+		return std::filesystem::path(configured.toStdWString());
+	for(const QStorageInfo & storage : QStorageInfo::mountedVolumes())
+	{
+		if(!storage.isValid() || !storage.isReady())
+			continue;
+		const std::filesystem::path candidate =
+			std::filesystem::path(storage.rootPath().toStdWString())
+			/ L"VCMI" / L"highresgen" / L"models";
+		if(std::filesystem::is_regular_file(
+			candidate / L"flux2-runtime" / L"comfyui" / L"nodes.py"
+		))
+		{
 			return candidate;
+		}
 	}
 	return {};
 }
@@ -1154,6 +1198,12 @@ bool loadRefineRuntimeFromJson(
 		if(!pythonExe.isEmpty())
 			resolved.pythonExecutable = std::filesystem::path(pythonExe.toStdWString());
 	}
+	if(resolved.modelsDirectory.empty())
+	{
+		const QString modelsDir = readString("modelsDirectory");
+		if(!modelsDir.isEmpty())
+			resolved.modelsDirectory = std::filesystem::path(modelsDir.toStdWString());
+	}
 	if(const QString unet = readString("unetModel"); !unet.isEmpty())
 		resolved.unetModel = unet.toStdWString();
 	if(const QString clip = readString("clipModel"); !clip.isEmpty())
@@ -1174,6 +1224,7 @@ public:
 	Flux2ImageRefineBackend(
 		std::filesystem::path comfyDirectory,
 		std::filesystem::path pythonExecutable,
+		std::filesystem::path modelsDirectory,
 		std::filesystem::path workerScript,
 		std::wstring unetModel,
 		std::wstring clipModel,
@@ -1182,6 +1233,7 @@ public:
 	)
 		: comfyDirectory(std::move(comfyDirectory))
 		, pythonExecutable(std::move(pythonExecutable))
+		, modelsDirectory(std::move(modelsDirectory))
 		, workerScript(std::move(workerScript))
 		, unetModel(std::move(unetModel))
 		, clipModel(std::move(clipModel))
@@ -1349,6 +1401,11 @@ private:
 			QStringLiteral("--ready-file"),
 			QString::fromStdWString(readyPath.wstring()),
 		};
+		if(!modelsDirectory.empty())
+		{
+			arguments.push_back(QStringLiteral("--models-dir"));
+			arguments.push_back(QString::fromStdWString(modelsDirectory.wstring()));
+		}
 		if(gpu >= 0)
 		{
 			arguments.push_back(QStringLiteral("--gpu"));
@@ -1576,6 +1633,7 @@ private:
 
 	std::filesystem::path comfyDirectory;
 	std::filesystem::path pythonExecutable;
+	std::filesystem::path modelsDirectory;
 	std::filesystem::path workerScript;
 	std::filesystem::path temporaryDirectory;
 	std::wstring unetModel;
@@ -1596,34 +1654,59 @@ std::shared_ptr<IImageRefineBackend> makeImageRefineBackend(
 {
 #if defined(HIGHRES_HAS_QT_COMPOSITION)
 	ImageRefineBackendConfiguration resolved = configuration;
-	const std::filesystem::path configPath = findRefineConfigFile(configuration.configPath);
-	if(!configPath.empty() && std::filesystem::is_regular_file(configPath))
+	if(!configuration.configPath.empty())
 	{
-		if(!loadRefineRuntimeFromJson(configPath, resolved, error))
+		if(!std::filesystem::is_regular_file(configuration.configPath))
+		{
+			error = "Image refine config file is missing: " + pathToUtf8(configuration.configPath);
+			return {};
+		}
+		if(!loadRefineRuntimeFromJson(configuration.configPath, resolved, error))
 			return {};
 	}
-	else if(!configuration.configPath.empty())
+
+	if(!resolved.modelsDirectory.empty())
+		applyFlux2ModelRoot(resolved.modelsDirectory, resolved);
+	if(resolved.comfyDirectory.empty()
+		|| resolved.pythonExecutable.empty()
+		|| resolved.modelsDirectory.empty())
 	{
-		error = "Image refine config file is missing: " + pathToUtf8(configuration.configPath);
-		return {};
+		applyFlux2ModelRoot(qtConfiguredModelDirectory(), resolved);
 	}
 
 	if(resolved.comfyDirectory.empty() || !std::filesystem::is_directory(resolved.comfyDirectory))
 	{
-		error = "FLUX.2 refine ComfyUI directory is not configured or missing (expected config/aihd/refine.json).";
+		error = "FLUX.2-Klein 4B (AI Refine) is not installed. Install it from Model schemes in the Qt High-Res Generator window.";
 		return {};
 	}
 	if(resolved.pythonExecutable.empty())
 	{
-		const std::filesystem::path defaultVenvPython =
-			resolved.comfyDirectory / L".venv313" / L"Scripts" / L"python.exe";
-		if(std::filesystem::is_regular_file(defaultVenvPython))
-			resolved.pythonExecutable = defaultVenvPython;
+		const std::filesystem::path runtimeVenvPython =
+			resolved.comfyDirectory.parent_path() / L"venv" / L"Scripts" / L"python.exe";
+		if(std::filesystem::is_regular_file(runtimeVenvPython))
+			resolved.pythonExecutable = runtimeVenvPython;
 	}
 	if(resolved.pythonExecutable.empty() || !std::filesystem::is_regular_file(resolved.pythonExecutable))
 	{
-		error = "FLUX.2 refine Python executable is missing: " + pathToUtf8(resolved.pythonExecutable);
+		error = "FLUX.2-Klein 4B Python runtime is missing. Reinstall FLUX.2-Klein 4B (AI Refine) from Model schemes in the Qt window.";
 		return {};
+	}
+	if(!resolved.modelsDirectory.empty())
+	{
+		const std::vector<std::filesystem::path> requiredWeights{
+			resolved.modelsDirectory / L"diffusion_models" / resolved.unetModel,
+			resolved.modelsDirectory / L"text_encoders" / resolved.clipModel,
+			resolved.modelsDirectory / L"vae" / resolved.vaeModel,
+		};
+		for(const std::filesystem::path & weight : requiredWeights)
+		{
+			if(!std::filesystem::is_regular_file(weight))
+			{
+				error = "FLUX.2-Klein 4B model file is missing: " + pathToUtf8(weight)
+					+ ". Reinstall FLUX.2-Klein 4B (AI Refine) from Model schemes in the Qt window.";
+				return {};
+			}
+		}
 	}
 	const std::filesystem::path workerScript = findRefineWorkerScript();
 	if(workerScript.empty())
@@ -1635,6 +1718,7 @@ std::shared_ptr<IImageRefineBackend> makeImageRefineBackend(
 	return std::make_shared<Flux2ImageRefineBackend>(
 		resolved.comfyDirectory,
 		resolved.pythonExecutable,
+		resolved.modelsDirectory,
 		workerScript,
 		resolved.unetModel,
 		resolved.clipModel,

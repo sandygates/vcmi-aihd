@@ -92,7 +92,7 @@ HighResSchemeDialog::HighResSchemeDialog(
 	storageLayout->addWidget(openDirectoryButton);
 
 	auto * summaryLabel = new QLabel(
-		tr("Real-ESRGAN x4plus is built in. Additional schemes are SHA-256 verified; SeedVR2 also installs its local Python CUDA runtime."),
+		tr("Real-ESRGAN x4plus is built in. Additional schemes are SHA-256 verified; SeedVR2 and FLUX.2-Klein 4B also install their local Python CUDA runtimes."),
 		this
 	);
 	summaryLabel->setWordWrap(true);
@@ -364,7 +364,7 @@ void HighResSchemeDialog::updateDetails()
 	}
 	const auto status = manager->statusById(scheme->id);
 	const QString location = QDir::toNativeSeparators(
-		manager->modelDirectoryFor(scheme->algorithm)
+		manager->modelDirectoryForScheme(scheme->id)
 	);
 	QStringList lines;
 	lines.push_back(QStringLiteral("%1").arg(scheme->name));
@@ -426,8 +426,11 @@ void HighResSchemeDialog::removeScheme(const QString & id)
 	const auto answer = QMessageBox::question(
 		this,
 		tr("Remove scheme"),
-		tr("Remove %1? Categories assigned to it will block generation until it is installed again.")
-			.arg(scheme->name),
+		scheme->isRefineAddon
+			? tr("Remove %1? Resources with AI refine rules will block generation until it is installed again.")
+				.arg(scheme->name)
+			: tr("Remove %1? Categories assigned to it will block generation until it is installed again.")
+				.arg(scheme->name),
 		QMessageBox::Yes | QMessageBox::No,
 		QMessageBox::No
 	);

@@ -854,6 +854,27 @@
         }
       }
     },
+    "imageRefine": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "configPath": {
+          "type": "string"
+        },
+        "comfyDir": {
+          "type": "string"
+        },
+        "pythonExecutable": {
+          "type": "string"
+        },
+        "modelsDir": {
+          "type": "string"
+        },
+        "defaultModel": {
+          "type": "string"
+        }
+      }
+    },
     "pipeline": {
       "type": "object",
       "additionalProperties": false,
@@ -903,6 +924,9 @@
         },
         "animations": {
           "$ref": "#/$defs/animations"
+        },
+        "imageRefine": {
+          "$ref": "#/$defs/imageRefine"
         },
         "unsupportedPolicy": {
           "enum": [

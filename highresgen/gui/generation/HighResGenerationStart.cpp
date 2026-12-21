@@ -219,9 +219,10 @@ QString HighResModDialog::startGenerationInternal(
 	QStringList missingSchemes;
 	std::set<HighResModGenerator::EAlgorithm> targetAlgorithms;
 	bool needsRealEsrganModel = false;
+	bool needsFlux2Refine = false;
+	const auto selectedRefines = resourceModel->selectedResourceRefines();
 	for(const auto & [resource, algorithm] : resourceAlgorithms)
 	{
-		Q_UNUSED(resource);
 		if(!HighResGeneration::isGeneratorCoreAlgorithm(algorithm))
 		{
 			unsupportedAlgorithms.push_back(HighResUi::algorithmDisplayName(algorithm));
@@ -237,6 +238,9 @@ QString HighResModDialog::startGenerationInternal(
 			needsRealEsrganModel = true;
 		if(!schemeManager->isReady(algorithm))
 			missingSchemes.push_back(HighResUi::algorithmDisplayName(algorithm));
+		const auto refineIt = selectedRefines.find(resource);
+		if(refineIt != selectedRefines.end() && !refineIt->second.empty())
+			needsFlux2Refine = true;
 	}
 	unsupportedAlgorithms.removeDuplicates();
 	if(!unsupportedAlgorithms.isEmpty())
@@ -253,6 +257,17 @@ QString HighResModDialog::startGenerationInternal(
 	{
 		missingSchemes.push_back(
 			tr("Real-ESRGAN x4plus (required by GFPGAN)")
+		);
+	}
+	if(needsFlux2Refine
+		&& !schemeManager->isSchemeReady(HighResSchemeManager::flux2SchemeId()))
+	{
+		const auto * flux2Scheme =
+			schemeManager->schemeById(HighResSchemeManager::flux2SchemeId());
+		missingSchemes.push_back(
+			flux2Scheme != nullptr
+				? flux2Scheme->name
+				: tr("FLUX.2-Klein 4B (AI Refine)")
 		);
 	}
 	missingSchemes.removeDuplicates();
@@ -378,7 +393,13 @@ QString HighResModDialog::startGenerationInternal(
 		resourceModel->selectedResourceOutputDirectories();
 	options.resourceAnimations = resourceModel->selectedResourceAnimations();
 	options.resourceSeeds = resourceModel->selectedResourceSeeds();
-	options.resourceRefines = resourceModel->selectedResourceRefines();
+	options.resourceRefines = selectedRefines;
+	if(schemeManager->isSchemeReady(HighResSchemeManager::flux2SchemeId()))
+	{
+		options.imageRefineComfyDirectory = schemeManager->flux2ComfyDirectory();
+		options.imageRefinePythonExecutable = schemeManager->flux2PythonExecutable();
+		options.imageRefineModelsDirectory = schemeManager->flux2ModelsDirectory();
+	}
 	options.sourceModOutputDirectories = selectedSourceSubmodDirectories();
 	options.resourceAlgorithms = resourceAlgorithms;
 	options.scales = scales;

@@ -772,15 +772,26 @@ bool WorkerProcessController::start(
 					}
 					job.generation.realesrgan.model =
 						"realesrgan-x4plus";
+					if(!options.imageRefineComfyDirectory.isEmpty())
 					{
-						const QString appRefineConfig =
-							QDir(QCoreApplication::applicationDirPath())
-								.filePath(QStringLiteral("config/aihd/refine.json"));
-						if(QFileInfo::exists(appRefineConfig))
-						{
-							job.generation.imageRefine.configPath =
-								QDir::cleanPath(appRefineConfig).toUtf8().toStdString();
-						}
+						job.generation.imageRefine.comfyDir =
+							QDir::cleanPath(options.imageRefineComfyDirectory)
+								.toUtf8()
+								.toStdString();
+					}
+					if(!options.imageRefinePythonExecutable.isEmpty())
+					{
+						job.generation.imageRefine.pythonExecutable =
+							QDir::cleanPath(options.imageRefinePythonExecutable)
+								.toUtf8()
+								.toStdString();
+					}
+					if(!options.imageRefineModelsDirectory.isEmpty())
+					{
+						job.generation.imageRefine.modelsDir =
+							QDir::cleanPath(options.imageRefineModelsDirectory)
+								.toUtf8()
+								.toStdString();
 					}
 					job.generation.animations.enabled = true;
 					job.generation.animations.writeLayouts = true;

@@ -29,6 +29,7 @@ def emit_response(stream, payload, response_path):
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--comfy-dir", required=True)
+    parser.add_argument("--models-dir", default="")
     parser.add_argument("--unet", default="flux-2-klein-4b-Q4_K_M.gguf")
     parser.add_argument("--clip", default="qwen_3_4b_fp8_mixed.safetensors")
     parser.add_argument("--vae", default="flux2-vae.safetensors")
@@ -199,6 +200,22 @@ def main():
     import numpy as np
     from PIL import Image, ImageDraw, ImageFilter
     import torch
+    import folder_paths
+    if cli.models_dir:
+        models_dir = os.path.abspath(cli.models_dir)
+        for folder_key, subdirs in (
+            ("diffusion_models", ("diffusion_models", "unet")),
+            ("text_encoders", ("text_encoders", "clip")),
+            ("vae", ("vae",)),
+        ):
+            for subdir in subdirs:
+                candidate = os.path.join(models_dir, subdir)
+                if os.path.isdir(candidate):
+                    folder_paths.add_model_folder_path(
+                        folder_key,
+                        candidate,
+                        is_default=True,
+                    )
     import nodes
     from comfy_extras.nodes_flux import EmptyFlux2LatentImage, Flux2Scheduler
     from comfy_extras.nodes_custom_sampler import (

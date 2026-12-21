@@ -244,6 +244,9 @@ struct Options
 	std::map<ResourcePath, bool> resourceAnimations;
 	std::map<ResourcePath, ResourceSeedConfig> resourceSeeds;
 	std::map<ResourcePath, ResourcePostRefineConfig> resourceRefines;
+	QString imageRefineComfyDirectory;
+	QString imageRefinePythonExecutable;
+	QString imageRefineModelsDirectory;
 	std::map<EAlgorithm, QString> algorithmBackendPaths;
 	std::map<EAlgorithm, QString> algorithmOutputModDirectories;
 	std::map<EAlgorithm, QString> algorithmOutputModIds;

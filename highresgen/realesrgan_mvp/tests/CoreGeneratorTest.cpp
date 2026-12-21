@@ -5270,6 +5270,12 @@ void testRefineTiledAndContoursRoundTrip(const std::filesystem::path & directory
 			"scales": [4],
 			"pipeline": {
 				"upscale": "seedvr2"
+			},
+			"imageRefine": {
+				"comfyDir": "flux2-runtime/comfyui",
+				"pythonExecutable": "flux2-runtime/venv/Scripts/python.exe",
+				"modelsDir": "flux2",
+				"defaultModel": "flux2-klein-4b"
 			}
 		}
 	})";
@@ -5301,6 +5307,10 @@ void testRefineTiledAndContoursRoundTrip(const std::filesystem::path & directory
 	CHECK(roundTripped->contours.size() == 2);
 	CHECK(roundTripped->contours[0].points[0].y == 126.25);
 	CHECK(!roundTripped->contours[1].include);
+	CHECK(reparsed.generation.imageRefine.comfyDir == "flux2-runtime/comfyui");
+	CHECK(reparsed.generation.imageRefine.pythonExecutable == "flux2-runtime/venv/Scripts/python.exe");
+	CHECK(reparsed.generation.imageRefine.modelsDir == "flux2");
+	CHECK(reparsed.generation.imageRefine.defaultModel == "flux2-klein-4b");
 }
 
 

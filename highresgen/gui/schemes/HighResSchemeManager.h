@@ -61,6 +61,7 @@ public:
 		QString sourceUrl;
 		QString licenseNote;
 		bool builtIn = false;
+		bool isRefineAddon = false;
 		QVector<SchemeFile> files;
 
 		qint64 downloadBytes() const;
@@ -88,8 +89,15 @@ public:
 	Status statusById(const QString & id) const;
 	QVector<Status> statuses() const;
 	bool isReady(HighResModGenerator::EAlgorithm algorithm) const;
+	bool isSchemeReady(const QString & schemeId) const;
+
+	static QString flux2SchemeId();
 
 	QString modelDirectoryFor(HighResModGenerator::EAlgorithm algorithm) const;
+	QString modelDirectoryForScheme(const QString & schemeId) const;
+	QString flux2ModelsDirectory() const;
+	QString flux2ComfyDirectory() const;
+	QString flux2PythonExecutable() const;
 	QString modelDirectory() const;
 	bool setModelDirectory(const QString & path, QString & error);
 	bool install(const QString & schemeId, QString & error);
@@ -116,9 +124,9 @@ private:
 	void finishProcess(QProcess * process, int exitCode, bool normalExit);
 	void completeFile();
 	void finishSchemeInstall();
-	bool startSeedVr2RuntimeSetup();
-	void appendSeedVr2RuntimeOutput();
-	void finishSeedVr2RuntimeSetup(
+	bool startPythonRuntimeSetup(const Scheme & scheme);
+	void appendPythonRuntimeOutput();
+	void finishPythonRuntimeSetup(
 		int exitCode,
 		bool normalExit,
 		const QString & errorOutput
@@ -127,6 +135,10 @@ private:
 	void abortActiveDownload();
 	void updateActiveProgress();
 	bool seedVr2RuntimeReady() const;
+	bool flux2RuntimeReady() const;
+	bool runtimeReadyFor(const Scheme & scheme) const;
+	static bool requiresPythonRuntime(const Scheme & scheme);
+	static QString runtimeDirectoryName(const Scheme & scheme);
 	QString partPath(const SchemeFile & file) const;
 	QString partPathForActive() const;
 	static QString hashFile(const QString & path);

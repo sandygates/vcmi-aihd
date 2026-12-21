@@ -1152,7 +1152,7 @@ GenerationJob parseManifest(std::string_view json, const std::filesystem::path &
 	{
 		ensureAllowedKeys(
 			requireObject(*imageRefine, "generation.imageRefine"),
-			{"configPath", "comfyDir", "pythonExecutable", "defaultModel"},
+			{"configPath", "comfyDir", "pythonExecutable", "modelsDir", "defaultModel"},
 			"generation.imageRefine"
 		);
 		result.generation.imageRefine.configPath =
@@ -1161,6 +1161,8 @@ GenerationJob parseManifest(std::string_view json, const std::filesystem::path &
 			getString(*imageRefine, "comfyDir");
 		result.generation.imageRefine.pythonExecutable =
 			getString(*imageRefine, "pythonExecutable");
+		result.generation.imageRefine.modelsDir =
+			getString(*imageRefine, "modelsDir");
 		const std::string defaultModel = getString(*imageRefine, "defaultModel");
 		if(!defaultModel.empty())
 			result.generation.imageRefine.defaultModel = defaultModel;
@@ -1551,8 +1553,7 @@ void validateManifest(const GenerationJob & manifest)
 						operation.type + " requires positive width and height."
 					);
 				}
-				if((operation.type == "crop"
-						|| operation.type == "crop-upscaled")
+				if(operation.type == "crop-upscaled"
 					&& (operation.x < 0 || operation.y < 0))
 				{
 					fail(

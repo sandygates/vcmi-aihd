@@ -695,7 +695,8 @@ std::string encodeGenerationJob(const GenerationJob & job)
 	generation.obj()["animations"] = std::move(animations);
 	if(!job.generation.imageRefine.configPath.empty()
 		|| !job.generation.imageRefine.comfyDir.empty()
-		|| !job.generation.imageRefine.pythonExecutable.empty())
+		|| !job.generation.imageRefine.pythonExecutable.empty()
+		|| !job.generation.imageRefine.modelsDir.empty())
 	{
 		Value imageRefine;
 		imageRefine.set_object();
@@ -705,6 +706,8 @@ std::string encodeGenerationJob(const GenerationJob & job)
 			imageRefine.obj()["comfyDir"] = stringValue(job.generation.imageRefine.comfyDir);
 		if(!job.generation.imageRefine.pythonExecutable.empty())
 			imageRefine.obj()["pythonExecutable"] = stringValue(job.generation.imageRefine.pythonExecutable);
+		if(!job.generation.imageRefine.modelsDir.empty())
+			imageRefine.obj()["modelsDir"] = stringValue(job.generation.imageRefine.modelsDir);
 		if(!job.generation.imageRefine.defaultModel.empty())
 			imageRefine.obj()["defaultModel"] = stringValue(job.generation.imageRefine.defaultModel);
 		generation.obj()["imageRefine"] = std::move(imageRefine);

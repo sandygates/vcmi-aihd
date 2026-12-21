@@ -61,6 +61,7 @@ struct ImageRefineBackendConfiguration
 	std::filesystem::path configPath;
 	std::filesystem::path pythonExecutable;
 	std::filesystem::path comfyDirectory;
+	std::filesystem::path modelsDirectory;
 	std::wstring unetModel = L"flux-2-klein-4b-Q4_K_M.gguf";
 	std::wstring clipModel = L"qwen_3_4b_fp8_mixed.safetensors";
 	std::wstring vaeModel = L"flux2-vae.safetensors";

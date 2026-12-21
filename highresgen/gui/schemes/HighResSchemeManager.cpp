@@ -31,8 +31,9 @@ namespace
 {
 constexpr qint64 storageReserveBytes = 64ll * 1024 * 1024;
 
-HighResSchemeManager::SchemeFile seedVr2File(
+HighResSchemeManager::SchemeFile modelMirrorFile(
 	const QString & fileName,
+	const QString & repositoryId,
 	const QString & repositoryPath,
 	qint64 bytes,
 	const QString & sha256
@@ -44,14 +45,30 @@ HighResSchemeManager::SchemeFile seedVr2File(
 	return {
 		fileName,
 		QUrl(QStringLiteral(
-			"https://modelscope.cn/models/Comfy-Org/SeedVR2/resolve/master/%1"
-		).arg(encodedPath)),
+			"https://modelscope.cn/models/%1/resolve/master/%2"
+		).arg(repositoryId, encodedPath)),
 		QUrl(QStringLiteral(
-			"https://hf-mirror.com/Comfy-Org/SeedVR2/resolve/main/%1"
-		).arg(encodedPath)),
+			"https://hf-mirror.com/%1/resolve/main/%2"
+		).arg(repositoryId, encodedPath)),
 		sha256,
 		bytes,
 	};
+}
+
+HighResSchemeManager::SchemeFile seedVr2File(
+	const QString & fileName,
+	const QString & repositoryPath,
+	qint64 bytes,
+	const QString & sha256
+)
+{
+	return modelMirrorFile(
+		fileName,
+		QStringLiteral("Comfy-Org/SeedVR2"),
+		repositoryPath,
+		bytes,
+		sha256
+	);
 }
 
 HighResSchemeManager::SchemeFile bundledFile(const QString & fileName)
@@ -153,6 +170,19 @@ bool seedVr2RuntimeDirectoryReady(const QString & modelsDirectory)
 	return QFileInfo(runtimeDirectory.filePath(QStringLiteral("ready.json"))).isFile()
 		&& QFileInfo(runtimeDirectory.filePath(QStringLiteral("venv/Scripts/python.exe"))).isFile()
 		&& QFileInfo(runtimeDirectory.filePath(QStringLiteral("backend/inference_cli.py"))).isFile();
+}
+
+bool flux2RuntimeDirectoryReady(const QString & modelsDirectory)
+{
+	const QDir runtimeDirectory(QDir(modelsDirectory).filePath(QStringLiteral("flux2-runtime")));
+	return QFileInfo(runtimeDirectory.filePath(QStringLiteral("ready.json"))).isFile()
+		&& QFileInfo(runtimeDirectory.filePath(QStringLiteral("venv/Scripts/python.exe"))).isFile()
+		&& QFileInfo(runtimeDirectory.filePath(QStringLiteral("comfyui/nodes.py"))).isFile()
+		&& QFileInfo(
+			runtimeDirectory.filePath(
+				QStringLiteral("comfyui/custom_nodes/ComfyUI-GGUF/__init__.py")
+			)
+		).isFile();
 }
 
 QString seedVr2BootstrapScript()
@@ -349,6 +379,249 @@ if __name__ == "__main__":
         sys.exit(1)
 )PY");
 }
+
+QString flux2BootstrapScript()
+{
+	return QStringLiteral(R"PY(
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+import zipfile
+from pathlib import Path
+
+COMFY_COMMIT = "8b0f107157b58f9ec79a19fb3182e78cb30f0a23"
+COMFY_URL = f"https://github.com/comfyanonymous/ComfyUI/archive/{COMFY_COMMIT}.zip"
+GGUF_COMMIT = "ff8d48666758866bcc9e93b22e1e07cb636e084f"
+GGUF_URL = f"https://github.com/city96/ComfyUI-GGUF/archive/{GGUF_COMMIT}.zip"
+
+SKIP_PACKAGES = {
+    "torch",
+    "torchvision",
+    "torchaudio",
+    "comfyui-frontend-package",
+    "comfyui-workflow-templates",
+    "comfyui-embedded-docs",
+    "pyopengl",
+    "comfy-angle",
+}
+
+
+def emit(stage, message):
+    print(f"VCMI_STAGE|{stage}|{message}", flush=True)
+
+
+def write_log(log_path, text):
+    with log_path.open("a", encoding="utf-8") as stream:
+        stream.write(text.rstrip() + "\n")
+
+
+def run_command(log_path, command, cwd=None):
+    command = [str(part) for part in command]
+    write_log(log_path, "+ " + subprocess.list2cmdline(command))
+    environment = os.environ.copy()
+    environment["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+    environment["PYTHONUTF8"] = "1"
+    environment["PYTHONIOENCODING"] = "utf-8"
+    with log_path.open("ab") as log_stream:
+        completed = subprocess.run(
+            command,
+            cwd=str(cwd) if cwd is not None else None,
+            env=environment,
+            stdout=log_stream,
+            stderr=subprocess.STDOUT,
+        )
+    if completed.returncode != 0:
+        raise RuntimeError(
+            f"Command failed with exit code {completed.returncode}: "
+            + subprocess.list2cmdline(command)
+        )
+
+
+def download_file(log_path, url, target):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    last_error = None
+    for attempt in range(3):
+        partial = target.with_name(target.name + ".part")
+        try:
+            write_log(log_path, f"Downloading {url} (attempt {attempt + 1}/3)")
+            request = urllib.request.Request(
+                url,
+                headers={"User-Agent": "VCMI-HighResGenerator/1.0"},
+            )
+            with urllib.request.urlopen(request, timeout=120) as response, partial.open("wb") as output:
+                shutil.copyfileobj(response, output, 1024 * 1024)
+            os.replace(partial, target)
+            return
+        except Exception as exc:
+            last_error = exc
+            if partial.exists():
+                partial.unlink()
+            time.sleep(2 * (attempt + 1))
+    raise RuntimeError(f"Failed to download {url}: {last_error}")
+
+
+def extract_github_archive(log_path, url, archive_path, extract_dir, target_dir, marker_name, commit, stage_label):
+    marker_path = target_dir / marker_name
+    if marker_path.is_file() and marker_path.read_text(encoding="utf-8").strip() == commit:
+        return
+    emit("backend", stage_label)
+    if not archive_path.is_file() or not zipfile.is_zipfile(archive_path):
+        download_file(log_path, url, archive_path)
+    if extract_dir.exists():
+        shutil.rmtree(extract_dir)
+    with zipfile.ZipFile(archive_path) as archive:
+        archive.extractall(extract_dir)
+    roots = [entry for entry in extract_dir.iterdir() if entry.is_dir()]
+    if len(roots) != 1:
+        raise RuntimeError(f"Archive {archive_path.name} has an unexpected layout.")
+    if target_dir.exists():
+        shutil.rmtree(target_dir)
+    target_dir.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(roots[0]), str(target_dir))
+    shutil.rmtree(extract_dir, ignore_errors=True)
+    marker_path.write_text(commit + "\n", encoding="utf-8")
+
+
+def collect_comfy_requirements(requirements_path):
+    packages = []
+    for raw_line in requirements_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if not line or line.startswith("-"):
+            continue
+        name = re.split(r"[<>=!~;\[\s]", line, maxsplit=1)[0].strip().lower()
+        if name in SKIP_PACKAGES:
+            continue
+        packages.append(line)
+    for extra in ("gguf>=0.13.0", "sentencepiece", "protobuf"):
+        extra_name = re.split(r"[<>=!~;\[\s]", extra, maxsplit=1)[0].strip().lower()
+        if not any(
+            re.split(r"[<>=!~;\[\s]", item, maxsplit=1)[0].strip().lower() == extra_name
+            for item in packages
+        ):
+            packages.append(extra)
+    return packages
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--models-dir", required=True)
+    cli = parser.parse_args()
+
+    models_dir = Path(cli.models_dir).resolve()
+    runtime_dir = models_dir / "flux2-runtime"
+    comfy_dir = runtime_dir / "comfyui"
+    gguf_dir = comfy_dir / "custom_nodes" / "ComfyUI-GGUF"
+    venv_dir = runtime_dir / "venv"
+    log_path = runtime_dir / "install.log"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    write_log(log_path, "\n=== VCMI FLUX.2-Klein environment setup ===")
+
+    extract_github_archive(
+        log_path,
+        COMFY_URL,
+        runtime_dir / "comfyui.zip",
+        runtime_dir / "comfyui-extract",
+        comfy_dir,
+        ".vcmi_comfy_commit",
+        COMFY_COMMIT,
+        "Downloading ComfyUI backend source...",
+    )
+    extract_github_archive(
+        log_path,
+        GGUF_URL,
+        runtime_dir / "comfyui-gguf.zip",
+        runtime_dir / "gguf-extract",
+        gguf_dir,
+        ".vcmi_gguf_commit",
+        GGUF_COMMIT,
+        "Downloading ComfyUI-GGUF loader...",
+    )
+
+    venv_python = venv_dir / "Scripts" / "python.exe"
+    if not venv_python.is_file():
+        emit("venv", "Creating the FLUX.2 Python environment...")
+        run_command(log_path, [sys.executable, "-m", "venv", venv_dir])
+
+    emit("torch", "Installing CUDA PyTorch (this can take several minutes)...")
+    run_command(
+        log_path,
+        [
+            venv_python,
+            "-m",
+            "pip",
+            "install",
+            "--retries",
+            "10",
+            "--timeout",
+            "300",
+            "torch==2.9.1",
+            "torchvision==0.24.1",
+            "--index-url",
+            "https://download.pytorch.org/whl/cu126",
+        ],
+    )
+
+    emit("dependencies", "Installing FLUX.2 and ComfyUI Python dependencies...")
+    packages = collect_comfy_requirements(comfy_dir / "requirements.txt")
+    run_command(
+        log_path,
+        [
+            venv_python,
+            "-m",
+            "pip",
+            "install",
+            "--retries",
+            "10",
+            "--timeout",
+            "300",
+            *packages,
+        ],
+    )
+
+    emit("verify", "Verifying the FLUX.2 CUDA runtime...")
+    verify_code = (
+        "import sys, torch, folder_paths, comfy.options; "
+        "assert torch.cuda.is_available(), 'CUDA is not available'; "
+        "sys.argv = ['main.py', '--lowvram']; "
+        "comfy.options.enable_args_parsing(); "
+        "import comfy_kitchen, nodes; "
+        "from comfy_extras.nodes_flux import EmptyFlux2LatentImage, Flux2Scheduler; "
+        "from comfy_extras.nodes_custom_sampler import CFGGuider, KSamplerSelect, RandomNoise, SamplerCustomAdvanced; "
+        "from comfy_extras.nodes_edit_model import ReferenceLatent; "
+        "sys.path.insert(0, 'custom_nodes'); "
+        "gguf_pkg = __import__('ComfyUI-GGUF'); "
+        "assert 'UnetLoaderGGUF' in gguf_pkg.NODE_CLASS_MAPPINGS; "
+        "print(torch.__version__)"
+    )
+    run_command(log_path, [venv_python, "-c", verify_code], cwd=comfy_dir)
+
+    ready = {
+        "comfyCommit": COMFY_COMMIT,
+        "ggufCommit": GGUF_COMMIT,
+        "torch": "2.9.1+cu126",
+        "torchvision": "0.24.1+cu126",
+    }
+    (runtime_dir / "ready.json").write_text(
+        json.dumps(ready, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    emit("done", "FLUX.2 environment ready.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        print(f"FLUX.2 environment setup failed: {error}", file=sys.stderr, flush=True)
+        sys.exit(1)
+)PY");
+}
 }
 
 qint64 HighResSchemeManager::Scheme::downloadBytes() const
@@ -497,6 +770,46 @@ void HighResSchemeManager::buildCatalog()
 	seedVr2.features = tr("One-step diffusion reconstruction that generates natural texture and structure instead of only sharpening edges.");
 	seedVr2.speed = tr("Slowest available scheme; best for small, high-value batches.");
 	seedVr2.quality = tr("Highest detail and texture recovery; strongest for buildings, maps, and portraits.");
+
+	Scheme & flux2 = addScheme(
+		HighResModGenerator::EAlgorithm::SEEDVR2_3B,
+		flux2SchemeId(),
+		tr("FLUX.2-Klein 4B (AI Refine)"),
+		tr("Post-upscale semantic refinement for full images or polygon-masked regions with automatic tiling."),
+		tr("Download | AI Refine | Python worker"),
+		QStringLiteral("https://huggingface.co/black-forest-labs/FLUX.2-klein-4B"),
+		tr("Apache-2.0 (FLUX.2-Klein 4B, Qwen3-4B); GGUF by Unsloth; ComfyUI GPL-3.0"),
+		false,
+		{
+			modelMirrorFile(
+				QStringLiteral("flux2/diffusion_models/flux-2-klein-4b-Q4_K_M.gguf"),
+				QStringLiteral("unsloth/FLUX.2-klein-4B-GGUF"),
+				QStringLiteral("flux-2-klein-4b-Q4_K_M.gguf"),
+				2604311104ll,
+				QStringLiteral("0b25d143c8469b342bc5af3bce92b783bf6b0636d285f7b2f75e38af63af9a15")
+			),
+			modelMirrorFile(
+				QStringLiteral("flux2/text_encoders/qwen_3_4b_fp8_mixed.safetensors"),
+				QStringLiteral("Comfy-Org/Z-Image-Turbo"),
+				QStringLiteral("split_files/text_encoders/qwen_3_4b_fp8_mixed.safetensors"),
+				5631994051ll,
+				QStringLiteral("72450b19758172c5a7273cf7de729d1c17e7f434a104a00167624cba94f68f15")
+			),
+			modelMirrorFile(
+				QStringLiteral("flux2/vae/flux2-vae.safetensors"),
+				QStringLiteral("Comfy-Org/flux2-dev"),
+				QStringLiteral("split_files/vae/flux2-vae.safetensors"),
+				336213556ll,
+				QStringLiteral("d64f3a68e1cc4f9f4e29b6e0da38a0204fe9a49f2d4053f0ec1fa1ca02f9c4b5")
+			),
+		}
+	);
+	flux2.isRefineAddon = true;
+	flux2.modelName = QStringLiteral("flux-2-klein-4b-Q4_K_M");
+	flux2.requirements = tr("Installs a local Python CUDA runtime with ComfyUI + ComfyUI-GGUF and about 7.98 GiB of model weights (FLUX.2-Klein 4B Q4_K_M, Qwen3-4B FP8 text encoder, FLUX.2 VAE). Requires a compatible NVIDIA GPU.");
+	flux2.features = tr("Semantic post-processing pass on full images or polygon-masked contours with automatic tiling and feathered blending.");
+	flux2.speed = tr("Runs after upscaling only for resources with refine rules; typically 4-15s per tile on a compatible NVIDIA GPU.");
+	flux2.quality = tr("Repairs localized upscaling artifacts such as distorted vegetation or dithering patterns while preserving surrounding pixels.");
 }
 
 const QVector<HighResSchemeManager::Scheme> & HighResSchemeManager::schemes() const
@@ -510,7 +823,7 @@ const HighResSchemeManager::Scheme * HighResSchemeManager::schemeForAlgorithm(
 {
 	for(const Scheme & scheme : catalog)
 	{
-		if(scheme.algorithm == algorithm)
+		if(!scheme.isRefineAddon && scheme.algorithm == algorithm)
 			return &scheme;
 	}
 	return nullptr;
@@ -668,9 +981,9 @@ HighResSchemeManager::Status HighResSchemeManager::computeStatus(
 		return status;
 	}
 
-	if(scheme.algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B
+	if(requiresPythonRuntime(scheme)
 		&& status.installedFiles == status.totalFiles
-		&& !seedVr2RuntimeReady())
+		&& !runtimeReadyFor(scheme))
 	{
 		status.state = EState::NOT_INSTALLED;
 		status.message = tr("Model files installed; Python environment missing");
@@ -693,6 +1006,37 @@ HighResSchemeManager::Status HighResSchemeManager::computeStatus(
 bool HighResSchemeManager::seedVr2RuntimeReady() const
 {
 	return seedVr2RuntimeDirectoryReady(modelsDirectory);
+}
+
+bool HighResSchemeManager::flux2RuntimeReady() const
+{
+	return flux2RuntimeDirectoryReady(modelsDirectory);
+}
+
+bool HighResSchemeManager::requiresPythonRuntime(const Scheme & scheme)
+{
+	return scheme.id == flux2SchemeId()
+		|| (!scheme.isRefineAddon
+			&& scheme.algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B);
+}
+
+QString HighResSchemeManager::runtimeDirectoryName(const Scheme & scheme)
+{
+	if(scheme.id == flux2SchemeId())
+		return QStringLiteral("flux2-runtime");
+	return QStringLiteral("seedvr2-runtime");
+}
+
+bool HighResSchemeManager::runtimeReadyFor(const Scheme & scheme) const
+{
+	if(scheme.id == flux2SchemeId())
+		return flux2RuntimeReady();
+	if(!scheme.isRefineAddon
+		&& scheme.algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B)
+	{
+		return seedVr2RuntimeReady();
+	}
+	return true;
 }
 
 HighResSchemeManager::Status HighResSchemeManager::statusForAlgorithm(
@@ -740,6 +1084,17 @@ bool HighResSchemeManager::isReady(
 	return status.state == EState::BUILT_IN || status.state == EState::READY;
 }
 
+bool HighResSchemeManager::isSchemeReady(const QString & schemeId) const
+{
+	const Status status = statusById(schemeId);
+	return status.state == EState::BUILT_IN || status.state == EState::READY;
+}
+
+QString HighResSchemeManager::flux2SchemeId()
+{
+	return QStringLiteral("flux2-klein-4b");
+}
+
 QString HighResSchemeManager::modelDirectoryFor(
 	HighResModGenerator::EAlgorithm algorithm
 ) const
@@ -750,6 +1105,41 @@ QString HighResSchemeManager::modelDirectoryFor(
 			QDir(builtInModelDirectory(algorithm)).absolutePath()
 		);
 	return modelsDirectory;
+}
+
+QString HighResSchemeManager::modelDirectoryForScheme(
+	const QString & schemeId
+) const
+{
+	const Scheme * scheme = schemeById(schemeId);
+	if(scheme != nullptr && scheme->builtIn)
+		return QDir::cleanPath(
+			QDir(builtInModelDirectory(scheme->algorithm)).absolutePath()
+		);
+	return modelsDirectory;
+}
+
+QString HighResSchemeManager::flux2ModelsDirectory() const
+{
+	return QDir::cleanPath(
+		QDir(modelsDirectory).filePath(QStringLiteral("flux2"))
+	);
+}
+
+QString HighResSchemeManager::flux2ComfyDirectory() const
+{
+	return QDir::cleanPath(
+		QDir(modelsDirectory).filePath(QStringLiteral("flux2-runtime/comfyui"))
+	);
+}
+
+QString HighResSchemeManager::flux2PythonExecutable() const
+{
+	return QDir::cleanPath(
+		QDir(modelsDirectory).filePath(
+			QStringLiteral("flux2-runtime/venv/Scripts/python.exe")
+		)
+	);
 }
 
 QString HighResSchemeManager::modelDirectory() const
@@ -794,8 +1184,7 @@ bool HighResSchemeManager::checkDiskSpace(
 		return true;
 
 	qint64 required = scheme.downloadBytes() + storageReserveBytes;
-	if(scheme.algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B
-		&& !seedVr2RuntimeReady())
+	if(requiresPythonRuntime(scheme) && !runtimeReadyFor(scheme))
 	{
 		required += 8ll * 1024 * 1024 * 1024;
 	}
@@ -870,8 +1259,7 @@ bool HighResSchemeManager::install(const QString & schemeId, QString & error)
 		}
 	);
 	if(modelsInstalled
-		&& (scheme->algorithm != HighResModGenerator::EAlgorithm::SEEDVR2_3B
-			|| seedVr2RuntimeReady()))
+		&& (!requiresPythonRuntime(*scheme) || runtimeReadyFor(*scheme)))
 	{
 		error = tr("This scheme is already installed.");
 		return false;
@@ -904,9 +1292,9 @@ bool HighResSchemeManager::install(const QString & schemeId, QString & error)
 	emit schemesChanged();
 	if(activeFileIndex >= scheme->files.size())
 	{
-		if(scheme->algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B
-			&& !seedVr2RuntimeReady()
-			&& startSeedVr2RuntimeSetup())
+		if(requiresPythonRuntime(*scheme)
+			&& !runtimeReadyFor(*scheme)
+			&& startPythonRuntimeSetup(*scheme))
 		{
 			return true;
 		}
@@ -937,6 +1325,13 @@ void HighResSchemeManager::startFileRequest()
 	}
 
 	const QString partialPath = partPath(file);
+	if(!QDir().mkpath(QFileInfo(partialPath).absolutePath()))
+	{
+		failActiveDownload(
+			tr("Failed to create folder for %1.").arg(file.fileName)
+		);
+		return;
+	}
 	QFile::remove(partialPath);
 
 	QString curlExecutable = QStandardPaths::findExecutable(QStringLiteral("curl.exe"));
@@ -1048,13 +1443,13 @@ void HighResSchemeManager::finishProcess(
 	progressTimer->stop();
 	if(installingRuntime)
 	{
-		appendSeedVr2RuntimeOutput();
+		appendPythonRuntimeOutput();
 		const QString errorOutput = QString::fromLocal8Bit(
 			process->readAllStandardError()
 		).trimmed();
 		activeProcess = nullptr;
 		process->deleteLater();
-		finishSeedVr2RuntimeSetup(exitCode, normalExit, errorOutput);
+		finishPythonRuntimeSetup(exitCode, normalExit, errorOutput);
 		return;
 	}
 
@@ -1131,6 +1526,7 @@ void HighResSchemeManager::finishProcess(
 	}
 
 	const QString targetPath = QDir(modelsDirectory).filePath(file.fileName);
+	QDir().mkpath(QFileInfo(targetPath).absolutePath());
 	QFile::remove(targetPath);
 	if(!QFile::rename(partialPath, targetPath))
 	{
@@ -1153,11 +1549,10 @@ void HighResSchemeManager::completeFile()
 	++activeFileIndex;
 	if(activeFileIndex >= scheme->files.size())
 	{
-		if(scheme->algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B
-			&& !seedVr2RuntimeReady())
+		if(requiresPythonRuntime(*scheme) && !runtimeReadyFor(*scheme))
 		{
 			emit downloadProgress(activeId, activeCompletedBytes, activeTotalBytes);
-			if(!startSeedVr2RuntimeSetup() && activeId == scheme->id)
+			if(!startPythonRuntimeSetup(*scheme) && activeId == scheme->id)
 				finishSchemeInstall();
 			return;
 		}
@@ -1185,7 +1580,7 @@ void HighResSchemeManager::finishSchemeInstall()
 		emit downloadFinished(completedId);
 }
 
-bool HighResSchemeManager::startSeedVr2RuntimeSetup()
+bool HighResSchemeManager::startPythonRuntimeSetup(const Scheme & scheme)
 {
 	const QString pythonExecutable = findPythonExecutable();
 	if(pythonExecutable.isEmpty())
@@ -1196,20 +1591,22 @@ bool HighResSchemeManager::startSeedVr2RuntimeSetup()
 		return false;
 	}
 
-	const QDir runtimeDirectory(
-		QDir(modelsDirectory).filePath(QStringLiteral("seedvr2-runtime"))
-	);
+	const bool isFlux2 = scheme.id == flux2SchemeId();
+	const QString runtimeName = runtimeDirectoryName(scheme);
+	const QDir runtimeDirectory(QDir(modelsDirectory).filePath(runtimeName));
 	if(!QDir().mkpath(runtimeDirectory.absolutePath()))
 	{
 		failActiveDownload(
-			tr("Failed to create the SeedVR2 runtime directory: %1")
-				.arg(runtimeDirectory.absolutePath())
+			tr("Failed to create the %1 runtime directory: %2")
+				.arg(scheme.name, runtimeDirectory.absolutePath())
 		);
 		return false;
 	}
 
 	installingRuntime = true;
-	runtimeStatusMessage = tr("Preparing SeedVR2 Python environment...");
+	runtimeStatusMessage = isFlux2
+		? tr("Preparing FLUX.2 Python environment...")
+		: tr("Preparing SeedVR2 Python environment...");
 	runtimeStdoutBuffer.clear();
 	activeCompletedBytes = 0;
 	activeCurrentBytes = 0;
@@ -1219,15 +1616,18 @@ bool HighResSchemeManager::startSeedVr2RuntimeSetup()
 	QStringList arguments{
 		QStringLiteral("-u"),
 		QStringLiteral("-c"),
-		seedVr2BootstrapScript(),
+		isFlux2 ? flux2BootstrapScript() : seedVr2BootstrapScript(),
 		QStringLiteral("--models-dir"),
 		modelsDirectory,
 	};
-	const QString workerScript = findSeedVr2WorkerScript();
-	if(!workerScript.isEmpty())
+	if(!isFlux2)
 	{
-		arguments.push_back(QStringLiteral("--worker-script"));
-		arguments.push_back(workerScript);
+		const QString workerScript = findSeedVr2WorkerScript();
+		if(!workerScript.isEmpty())
+		{
+			arguments.push_back(QStringLiteral("--worker-script"));
+			arguments.push_back(workerScript);
+		}
 	}
 
 	auto * process = new QProcess(this);
@@ -1238,7 +1638,7 @@ bool HighResSchemeManager::startSeedVr2RuntimeSetup()
 		process,
 		&QProcess::readyReadStandardOutput,
 		this,
-		&HighResSchemeManager::appendSeedVr2RuntimeOutput
+		&HighResSchemeManager::appendPythonRuntimeOutput
 	);
 	connect(
 		process,
@@ -1273,7 +1673,7 @@ bool HighResSchemeManager::startSeedVr2RuntimeSetup()
 	return true;
 }
 
-void HighResSchemeManager::appendSeedVr2RuntimeOutput()
+void HighResSchemeManager::appendPythonRuntimeOutput()
 {
 	if(activeProcess == nullptr)
 		return;
@@ -1300,12 +1700,17 @@ void HighResSchemeManager::appendSeedVr2RuntimeOutput()
 	}
 }
 
-void HighResSchemeManager::finishSeedVr2RuntimeSetup(
+void HighResSchemeManager::finishPythonRuntimeSetup(
 	int exitCode,
 	bool normalExit,
 	const QString & errorOutput
 )
 {
+	const Scheme * scheme = schemeById(activeId);
+	const QString label = scheme != nullptr ? scheme->name : activeId;
+	const QString runtimeName = scheme != nullptr
+		? runtimeDirectoryName(*scheme)
+		: QStringLiteral("seedvr2-runtime");
 	if(!normalExit || exitCode != 0)
 	{
 		QString details = errorOutput.trimmed();
@@ -1313,7 +1718,7 @@ void HighResSchemeManager::finishSeedVr2RuntimeSetup(
 		{
 			const QFileInfo logFile(
 				QDir(modelsDirectory)
-					.filePath(QStringLiteral("seedvr2-runtime/install.log"))
+					.filePath(runtimeName + QStringLiteral("/install.log"))
 			);
 			if(logFile.isFile())
 			{
@@ -1326,16 +1731,18 @@ void HighResSchemeManager::finishSeedVr2RuntimeSetup(
 			details = details.right(4000);
 		failActiveDownload(
 			details.isEmpty()
-				? tr("SeedVR2 environment setup failed with exit code %1.")
+				? tr("%1 environment setup failed with exit code %2.")
+					.arg(label)
 					.arg(exitCode)
-				: tr("SeedVR2 environment setup failed:\n%1").arg(details)
+				: tr("%1 environment setup failed:\n%2").arg(label, details)
 		);
 		return;
 	}
-	if(!seedVr2RuntimeReady())
+	if(scheme == nullptr || !runtimeReadyFor(*scheme))
 	{
 		failActiveDownload(
-			tr("SeedVR2 environment setup finished, but the runtime is incomplete.")
+			tr("%1 environment setup finished, but the runtime is incomplete.")
+				.arg(label)
 		);
 		return;
 	}
@@ -1409,16 +1816,22 @@ bool HighResSchemeManager::remove(const QString & schemeId, QString & error)
 	}
 	for(const SchemeFile & file : scheme->files)
 		QFile::remove(QDir(modelsDirectory).filePath(file.fileName));
-	if(scheme->algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B)
+	if(scheme->id == flux2SchemeId())
+	{
+		QDir flux2Directory(flux2ModelsDirectory());
+		if(flux2Directory.exists())
+			flux2Directory.removeRecursively();
+	}
+	if(requiresPythonRuntime(*scheme))
 	{
 		QDir runtimeDirectory(
-			QDir(modelsDirectory).filePath(QStringLiteral("seedvr2-runtime"))
+			QDir(modelsDirectory).filePath(runtimeDirectoryName(*scheme))
 		);
 		if(runtimeDirectory.exists()
 			&& !runtimeDirectory.removeRecursively())
 		{
-			error = tr("Failed to remove the SeedVR2 runtime: %1")
-				.arg(runtimeDirectory.absolutePath());
+			error = tr("Failed to remove the %1 runtime: %2")
+				.arg(scheme->name, runtimeDirectory.absolutePath());
 			return false;
 		}
 	}

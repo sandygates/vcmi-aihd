@@ -2970,6 +2970,8 @@ QJsonObject HighResModDialog::guiBootstrapOffThread(
 	QJsonArray schemesArray;
 	for(const auto & schemeStatus : snap.schemeStatuses)
 	{
+		if(schemeStatus.scheme.isRefineAddon)
+			continue;
 		const bool ready =
 			schemeStatus.state == HighResSchemeManager::EState::BUILT_IN
 			|| schemeStatus.state == HighResSchemeManager::EState::READY;

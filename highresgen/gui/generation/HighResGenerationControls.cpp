@@ -831,6 +831,8 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 		QJsonArray schemes;
 		for(const auto & status : schemeManager->statuses())
 		{
+			if(status.scheme.isRefineAddon)
+				continue;
 			const bool ready =
 				status.state == HighResSchemeManager::EState::BUILT_IN
 				|| status.state == HighResSchemeManager::EState::READY;

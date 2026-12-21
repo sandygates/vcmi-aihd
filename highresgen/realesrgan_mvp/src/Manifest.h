@@ -171,6 +171,7 @@ struct ManifestImageRefineRuntime
 	std::string configPath;
 	std::string comfyDir;
 	std::string pythonExecutable;
+	std::string modelsDir;
 	std::string defaultModel = "flux2-klein-4b";
 };
 
