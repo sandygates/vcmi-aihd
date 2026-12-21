@@ -6666,12 +6666,6 @@
                             "files": [
                                 {
                                     "animation": false,
-                                    "name": "SPRITES/ADAG",
-                                    "reference": "client/mapView/MapRenderer.cpp:825",
-                                    "type": 2
-                                },
-                                {
-                                    "animation": false,
                                     "name": "SPRITES/AVLAUTR0",
                                     "reference": "config/biomes.json:63",
                                     "type": 2
@@ -9934,7 +9928,7 @@
                             "name": "旗帜"
                         },
                         {
-                            "algorithm": "seedvr2-3b",
+                            "algorithm": "realesrgan",
                             "dirs": [
                             ],
                             "files": [
@@ -10318,7 +10312,7 @@
                             "name": "法术书"
                         },
                         {
-                            "algorithm": "seedvr2-3b",
+                            "algorithm": "realesrgan",
                             "dirs": [
                             ],
                             "files": [
@@ -10434,10 +10428,16 @@
                             "name": "队伍旗帜"
                         },
                         {
-                            "algorithm": "seedvr2-3b",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
+                                {
+                                    "animation": false,
+                                    "name": "SPRITES/ADAG",
+                                    "reference": "client/mapView/MapRenderer.cpp:825",
+                                    "type": 2
+                                },
                                 {
                                     "animation": false,
                                     "name": "SPRITES/CRADVNTR",
@@ -12047,7 +12047,7 @@
                             "name": "动画"
                         },
                         {
-                            "algorithm": "seedvr2-3b",
+                            "algorithm": "none",
                             "dirs": [
                             ],
                             "files": [
@@ -18051,7 +18051,7 @@
                             "name": "野外背景"
                         },
                         {
-                            "algorithm": "seedvr2-3b",
+                            "algorithm": "realesrgan",
                             "dirs": [
                             ],
                             "files": [

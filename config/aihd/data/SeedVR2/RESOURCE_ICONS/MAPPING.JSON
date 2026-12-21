@@ -7,58 +7,100 @@
     ],
     "mapping": [
         {
+            "process": {
+                "fit": "COVER"
+            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
             "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:0"
         },
         {
+            "process": {
+                "fit": "COVER"
+            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1",
             "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:1"
         },
         {
+            "process": {
+                "fit": "COVER"
+            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2",
             "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:2"
         },
         {
+            "process": {
+                "fit": "COVER"
+            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
             "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:3"
         },
         {
+            "process": {
+                "fit": "COVER"
+            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:4",
             "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:4"
         },
         {
+            "process": {
+                "fit": "COVER"
+            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5",
             "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:5"
         },
         {
+            "process": {
+                "fit": "COVER"
+            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
             "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:6"
         },
         {
+            "process": {
+                "fit": "COVER"
+            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
             "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:0"
         },
         {
+            "process": {
+                "fit": "COVER"
+            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1",
             "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:1"
         },
         {
+            "process": {
+                "fit": "COVER"
+            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2",
             "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:2"
         },
         {
+            "process": {
+                "fit": "COVER"
+            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
             "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:3"
         },
         {
+            "process": {
+                "fit": "COVER"
+            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:4",
             "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:4"
         },
         {
+            "process": {
+                "fit": "COVER"
+            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5",
             "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:5"
         },
         {
+            "process": {
+                "fit": "COVER"
+            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
             "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:6"
         },
@@ -404,33 +446,6 @@
         {
             "process": {
                 "background": "clean-target",
-                "inputs": [
-                    {
-                        "role": "foreground1",
-                        "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2"
-                    }
-                ],
-                "placements": [
-                    {
-                        "height": 21,
-                        "width": 23,
-                        "x": 4,
-                        "y": 3
-                    },
-                    {
-                        "height": 21,
-                        "width": 23,
-                        "x": 20,
-                        "y": 8
-                    }
-                ]
-            },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
-            "target": "DATA/H3SPRITE.LOD|SCNRSTAR.DEF:0:0"
-        },
-        {
-            "process": {
-                "background": "clean-target",
                 "placements": [
                     {
                         "height": 28,
@@ -472,33 +487,6 @@
             },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1",
             "target": "DATA/H3SPRITE.LOD|SCNRSTAR.DEF:0:3"
-        },
-        {
-            "process": {
-                "background": "clean-target",
-                "inputs": [
-                    {
-                        "role": "foreground1",
-                        "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2"
-                    }
-                ],
-                "placements": [
-                    {
-                        "height": 21,
-                        "width": 23,
-                        "x": 4,
-                        "y": 3
-                    },
-                    {
-                        "height": 21,
-                        "width": 23,
-                        "x": 20,
-                        "y": 8
-                    }
-                ]
-            },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
-            "target": "DATA/H3SPRITE.LOD|SCNRSTAR.DEF:0:4"
         },
         {
             "process": {
@@ -578,6 +566,12 @@
         {
             "process": {
                 "background": "clean-target",
+                "crop": {
+                    "height": 71,
+                    "width": 90,
+                    "x": -4,
+                    "y": 18
+                },
                 "placements": [
                     {
                         "height": 36,
@@ -608,6 +602,12 @@
         {
             "process": {
                 "background": "clean-target",
+                "crop": {
+                    "height": 71,
+                    "width": 104,
+                    "x": -12,
+                    "y": 12
+                },
                 "placements": [
                     {
                         "height": 15,
@@ -623,6 +623,12 @@
         {
             "process": {
                 "background": "clean-target",
+                "crop": {
+                    "height": 65,
+                    "width": 95,
+                    "x": -8,
+                    "y": 16
+                },
                 "placements": [
                     {
                         "height": 15,
@@ -638,6 +644,12 @@
         {
             "process": {
                 "background": "clean-target",
+                "crop": {
+                    "height": 77,
+                    "width": 113,
+                    "x": -16,
+                    "y": 7
+                },
                 "placements": [
                     {
                         "height": 15,
@@ -653,6 +665,12 @@
         {
             "process": {
                 "background": "clean-target",
+                "crop": {
+                    "height": 53,
+                    "width": 78,
+                    "x": 2,
+                    "y": 26
+                },
                 "placements": [
                     {
                         "height": 15,
@@ -668,6 +686,12 @@
         {
             "process": {
                 "background": "clean-target",
+                "crop": {
+                    "height": 79,
+                    "width": 116,
+                    "x": -17,
+                    "y": 6
+                },
                 "placements": [
                     {
                         "height": 15,
@@ -683,6 +707,12 @@
         {
             "process": {
                 "background": "clean-target",
+                "crop": {
+                    "height": 66,
+                    "width": 97,
+                    "x": -7,
+                    "y": 16
+                },
                 "placements": [
                     {
                         "height": 15,
@@ -698,6 +728,12 @@
         {
             "process": {
                 "background": "clean-target",
+                "crop": {
+                    "height": 72,
+                    "width": 106,
+                    "x": -11,
+                    "y": 10
+                },
                 "placements": [
                     {
                         "height": 15,

@@ -1,13 +1,9 @@
 {
     "version": 1,
     "process": {
-        "algorithm": "special.foreground",
-        "sourceRole": "foreground",
-        "targetRole": "background",
-        "metadata": {
-            "rule": "imrl",
-            "mappingType": "foreground-cutout"
-        }
+        "cutout": "AUTO",
+        "fit": "ASPECT_FIT",
+        "trim": 16
     },
     "mapping": [
         {"source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:0", "target": "DATA/H3SPRITE.LOD|IMRL30.DEF:0:0"},
