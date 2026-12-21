@@ -19,6 +19,7 @@
 #include <QStringList>
 
 #include <memory>
+#include <mutex>
 
 class HighResUpscaleService;
 
@@ -32,6 +33,10 @@ public:
 	~HighResContourEditorModule() override;
 
 	QVector<QString> mountPoints() const override;
+	bool canHandleRequestDirectly(
+		const QString & path,
+		const QByteArray & method
+	) const override;
 	void handleRequest(
 		const QString & mountPoint,
 		const QString & path,
@@ -57,6 +62,7 @@ private:
 	};
 
 	QByteArray editorPage();
+	QJsonObject nativeBundle(QString & error);
 	QByteArray originalSourceAtlas(QString & error) const;
 	QImage loadMappingSourceFrameCached(
 		const QString & physicalPath,
@@ -154,6 +160,9 @@ private:
 
 	QString buildRoot;
 	QString modelDirectory;
+	mutable std::mutex cacheMutex;
+	mutable std::mutex jobsMutex;
+	mutable std::mutex saveMutex;
 	mutable QByteArray cachedOriginalSourceAtlas;
 	mutable QHash<QString, QImage> cachedSourceFrames;
 	QHash<QString, QString> aiBatchJobs;

@@ -55,6 +55,14 @@ QVector<QString> CutoutBoundaryEditorServer::mountPoints() const
 	return {QStringLiteral("cutout/boundary")};
 }
 
+bool CutoutBoundaryEditorServer::canHandleRequestDirectly(
+	const QString &,
+	const QByteArray &
+) const
+{
+	return true;
+}
+
 void CutoutBoundaryEditorServer::handleRequest(
 	const QString &,
 	const QString & path,
@@ -71,9 +79,28 @@ void CutoutBoundaryEditorServer::setExtraSources(
 	std::vector<HighResModGenerator::ForegroundCutoutSource> newSources
 )
 {
+	const std::lock_guard lock(sourcesMutex);
 	extraSources = std::move(newSources);
 	sources.clear();
+	++sourcesGeneration;
 	sourcesLoaded = false;
+}
+
+void CutoutBoundaryEditorServer::addExtraSource(
+	const HighResModGenerator::ForegroundCutoutSource & source
+)
+{
+	const std::lock_guard lock(sourcesMutex);
+	const QString key = QString::fromStdString(source.source.getName());
+	const auto matchesKey = [&key](const HighResModGenerator::ForegroundCutoutSource & existing)
+	{
+		return QString::fromStdString(existing.source.getName()).compare(key, Qt::CaseInsensitive) == 0;
+	};
+	if(std::none_of(extraSources.cbegin(), extraSources.cend(), matchesKey))
+	{
+		extraSources.push_back(source);
+		sourcesLoaded = false;
+	}
 }
 
 void CutoutBoundaryEditorServer::handleEditorRequest(
@@ -145,32 +172,35 @@ void CutoutBoundaryEditorServer::sendReviewData(HighResWebResponse & response)
 	}
 
 	QJsonArray sourceArray;
-	for(int sourceIndex = 0; sourceIndex < sources.size(); ++sourceIndex)
 	{
-		const SourceData & source = sources[sourceIndex];
-		QJsonArray frames;
-		for(int frameIndex = 0; frameIndex < source.frames.size(); ++frameIndex)
+		const std::lock_guard lock(sourcesMutex);
+		for(int sourceIndex = 0; sourceIndex < sources.size(); ++sourceIndex)
 		{
-			const QImage & image = source.frames[frameIndex];
-			frames.append(QJsonObject{
-				{"index", frameIndex},
-				{"width", image.width()},
-				{"height", image.height()},
-				{"imageUrl", QStringLiteral("api/source-image/%1/%2").arg(sourceIndex).arg(frameIndex)},
+			const SourceData & source = sources[sourceIndex];
+			QJsonArray frames;
+			for(int frameIndex = 0; frameIndex < source.frames.size(); ++frameIndex)
+			{
+				const QImage & image = source.frames[frameIndex];
+				frames.append(QJsonObject{
+					{"index", frameIndex},
+					{"width", image.width()},
+					{"height", image.height()},
+					{"imageUrl", QStringLiteral("api/source-image/%1/%2").arg(sourceIndex).arg(frameIndex)},
+				});
+			}
+
+			QJsonArray targets;
+			for(const std::string & target : source.metadata.targets)
+				targets.append(QString::fromStdString(target));
+
+			sourceArray.append(QJsonObject{
+				{"resource", QString::fromStdString(source.metadata.source.getName())},
+				{"targets", targets},
+				{"upscaleFactor", source.metadata.upscaleFactor},
+				{"frames", frames},
+				{"error", source.error},
 			});
 		}
-
-		QJsonArray targets;
-		for(const std::string & target : source.metadata.targets)
-			targets.append(QString::fromStdString(target));
-
-		sourceArray.append(QJsonObject{
-			{"resource", QString::fromStdString(source.metadata.source.getName())},
-			{"targets", targets},
-			{"upscaleFactor", source.metadata.upscaleFactor},
-			{"frames", frames},
-			{"error", source.error},
-		});
 	}
 
 	setHighResWebJson(
@@ -197,29 +227,41 @@ void CutoutBoundaryEditorServer::sendSourceImage(
 		setHighResWebJson(response, 500, {{"ok", false}, {"error", error}});
 		return;
 	}
-	if(sourceIndex < 0 || sourceIndex >= sources.size())
+
+	QImage cachedUpscaled;
+	QImage sourceFrame;
+	HighResModGenerator::ForegroundCutoutSource metadata;
+	quint64 generation = 0;
 	{
-		setHighResWebNotFound(response);
-		return;
+		const std::lock_guard lock(sourcesMutex);
+		if(sourceIndex < 0 || sourceIndex >= sources.size())
+		{
+			setHighResWebNotFound(response);
+			return;
+		}
+		const SourceData & source = sources[sourceIndex];
+		if(frameIndex < 0 || frameIndex >= source.frames.size())
+		{
+			setHighResWebNotFound(response);
+			return;
+		}
+		generation = sourcesGeneration;
+		cachedUpscaled = source.upscaledFrames[frameIndex];
+		sourceFrame = source.frames[frameIndex];
+		metadata = source.metadata;
 	}
 
-	SourceData & source = sources[sourceIndex];
-	if(frameIndex < 0 || frameIndex >= source.frames.size())
+	if(!cachedUpscaled.isNull())
 	{
-		setHighResWebNotFound(response);
-		return;
-	}
-	if(!source.upscaledFrames[frameIndex].isNull())
-	{
-		const QByteArray image = pngBytes(source.upscaledFrames[frameIndex]);
+		const QByteArray image = pngBytes(cachedUpscaled);
 		setHighResWebBytes(response, 200, image, "image/png");
 		return;
 	}
 
 	HighResUpscale::CacheRequest cacheRequest;
-	cacheRequest.source = source.frames[frameIndex];
+	cacheRequest.source = sourceFrame;
 	cacheRequest.sourceReference = QString::fromStdString(
-		source.metadata.source.getName()
+		metadata.source.getName()
 	);
 	cacheRequest.group = 0;
 	cacheRequest.frame = frameIndex;
@@ -231,7 +273,19 @@ void CutoutBoundaryEditorServer::sendSourceImage(
 		QImage image(cached->nativePath);
 		if(!image.isNull())
 		{
-			source.upscaledFrames[frameIndex] = image;
+			{
+				const std::lock_guard lock(sourcesMutex);
+				if(
+					sourcesGeneration == generation
+					&& sourceIndex >= 0
+					&& sourceIndex < sources.size()
+					&& frameIndex >= 0
+					&& frameIndex < sources[sourceIndex].upscaledFrames.size()
+				)
+				{
+					sources[sourceIndex].upscaledFrames[frameIndex] = image;
+				}
+			}
 			const QByteArray encoded = pngBytes(image);
 			setHighResWebBytes(response, 200, encoded, "image/png");
 			return;
@@ -239,29 +293,42 @@ void CutoutBoundaryEditorServer::sendSourceImage(
 	}
 
 	QImage upscaled;
-	if(ensureUpscaler(error))
 	{
-		upscaled = upscaler.upscale(source.frames[frameIndex], error);
-		if(!upscaled.isNull())
-		{
-			QString cacheError;
-			if(!upscaleCache.store(cacheRequest, upscaled, cacheError))
-				logGlobal->warn(
-					"Failed to store cutout upscale cache: %s",
-					cacheError.toStdString()
-				);
-		}
+		const std::lock_guard lock(upscalerMutex);
+		if(ensureUpscaler(error))
+			upscaled = upscaler.upscale(sourceFrame, error);
+	}
+	if(!upscaled.isNull())
+	{
+		QString cacheError;
+		if(!upscaleCache.store(cacheRequest, upscaled, cacheError))
+			logGlobal->warn(
+				"Failed to store cutout upscale cache: %s",
+				cacheError.toStdString()
+			);
 	}
 	if(upscaled.isNull())
 	{
-		const int scale = std::max(1, source.metadata.upscaleFactor);
-		upscaled = source.frames[frameIndex].scaled(
-			source.frames[frameIndex].size() * scale,
+		const int scale = std::max(1, metadata.upscaleFactor);
+		upscaled = sourceFrame.scaled(
+			sourceFrame.size() * scale,
 			Qt::IgnoreAspectRatio,
 			Qt::SmoothTransformation
 		);
 	}
-	source.upscaledFrames[frameIndex] = upscaled;
+	{
+		const std::lock_guard lock(sourcesMutex);
+		if(
+			sourcesGeneration == generation
+			&& sourceIndex >= 0
+			&& sourceIndex < sources.size()
+			&& frameIndex >= 0
+			&& frameIndex < sources[sourceIndex].upscaledFrames.size()
+		)
+		{
+			sources[sourceIndex].upscaledFrames[frameIndex] = upscaled;
+		}
+	}
 	const QByteArray image = pngBytes(upscaled);
 	if(image.isEmpty())
 	{
@@ -291,10 +358,13 @@ void CutoutBoundaryEditorServer::saveBoundaries(
 		setHighResWebJson(response, 400, {{"ok", false}, {"error", error}});
 		return;
 	}
-	if(!HighResCutoutBoundary::save(boundaries, error))
 	{
-		setHighResWebJson(response, 500, {{"ok", false}, {"error", error}});
-		return;
+		const std::lock_guard lock(saveMutex);
+		if(!HighResCutoutBoundary::save(boundaries, error))
+		{
+			setHighResWebJson(response, 500, {{"ok", false}, {"error", error}});
+			return;
+		}
 	}
 
 	setHighResWebJson(
@@ -310,35 +380,66 @@ void CutoutBoundaryEditorServer::saveBoundaries(
 
 bool CutoutBoundaryEditorServer::ensureSources(QString & error)
 {
-	if(sourcesLoaded)
-		return true;
-
-	QSet<QString> addedResources;
-	const auto addSource = [
-		this,
-		&addedResources
-	](const HighResModGenerator::ForegroundCutoutSource & source)
+	std::vector<HighResModGenerator::ForegroundCutoutSource> pending;
+	quint64 generation = 0;
 	{
-		const QString key = QString::fromStdString(source.source.getName());
-		if(addedResources.contains(key))
-			return;
-		addedResources.insert(key);
+		const std::lock_guard lock(sourcesMutex);
+		if(sourcesLoaded)
+			return !sources.empty();
+		generation = sourcesGeneration;
+
+		QSet<QString> existingKeys;
+		for(const SourceData & existing : sources)
+			existingKeys.insert(QString::fromStdString(existing.metadata.source.getName()).toCaseFolded());
+
+		const auto queueIfMissing = [&existingKeys, &pending](
+			const HighResModGenerator::ForegroundCutoutSource & candidate
+		)
+		{
+			const QString key = QString::fromStdString(candidate.source.getName()).toCaseFolded();
+			if(existingKeys.contains(key))
+				return;
+			existingKeys.insert(key);
+			pending.push_back(candidate);
+		};
+		for(const HighResModGenerator::ForegroundCutoutSource & source : extraSources)
+			queueIfMissing(source);
+		for(const HighResModGenerator::ForegroundCutoutSource & source :
+			HighResModGenerator::foregroundCutoutSources())
+		{
+			queueIfMissing(source);
+		}
+	}
+
+	QVector<SourceData> loaded;
+	loaded.reserve(static_cast<qsizetype>(pending.size()));
+	for(const HighResModGenerator::ForegroundCutoutSource & source : pending)
+	{
 		SourceData data;
 		data.metadata = source;
 		HighResModGenerator::ResourceInfo info;
 		if(!HighResModGenerator::loadResourcePreview(source.source, data.frames, info) || data.frames.empty())
 			data.error = QStringLiteral("Failed to decode %1.").arg(QString::fromStdString(source.source.getName()));
 		data.upscaledFrames.resize(data.frames.size());
-		sources.push_back(std::move(data));
-	};
-	for(const HighResModGenerator::ForegroundCutoutSource & source : extraSources)
-		addSource(source);
-	for(const HighResModGenerator::ForegroundCutoutSource & source :
-		HighResModGenerator::foregroundCutoutSources())
-	{
-		addSource(source);
+		loaded.push_back(std::move(data));
 	}
-	sourcesLoaded = true;
+
+	const std::lock_guard lock(sourcesMutex);
+	if(sourcesGeneration == generation)
+	{
+		QSet<QString> existingKeys;
+		for(const SourceData & existing : sources)
+			existingKeys.insert(QString::fromStdString(existing.metadata.source.getName()).toCaseFolded());
+		for(SourceData & data : loaded)
+		{
+			const QString key = QString::fromStdString(data.metadata.source.getName()).toCaseFolded();
+			if(existingKeys.contains(key))
+				continue;
+			existingKeys.insert(key);
+			sources.push_back(std::move(data));
+		}
+		sourcesLoaded = true;
+	}
 	if(sources.empty())
 	{
 		error = QStringLiteral("No opaque foreground cutout sources are configured.");

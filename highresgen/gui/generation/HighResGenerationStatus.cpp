@@ -17,8 +17,11 @@
 
 #include "../../core/editors/animation-mapping/AnimationMappingEditorServer.h"
 #include "../../core/web/HighResWebAccessLog.h"
+#include "../../../lib/filesystem/Filesystem.h"
+#include "../../../lib/modding/ModScope.h"
 
 #include <QElapsedTimer>
+#include <QMetaObject>
 
 using namespace HighResUi;
 
@@ -39,10 +42,9 @@ bool HighResModDialog::isResourceUnavailableForGeneration(const ResourcePath & r
 	return false;
 }
 
-void HighResModDialog::primeGenerationStatusCache()
+std::vector<HighResModGenerator::ResourceGenerationStatusQuery>
+HighResModDialog::buildGenerationStatusQueries() const
 {
-	QElapsedTimer timer;
-	timer.start();
 	std::vector<HighResModGenerator::ResourceGenerationStatusQuery> queries;
 	QSet<QString> seenResources;
 	for(const auto & [category, resources] : resourceModel->resourceCatalog)
@@ -66,28 +68,133 @@ void HighResModDialog::primeGenerationStatusCache()
 			queries.push_back(std::move(query));
 		}
 	}
+	return queries;
+}
 
+void HighResModDialog::applyGenerationStatusCache(
+	const std::map<ResourcePath, HighResModGenerator::ResourceGenerationStatus> & statuses,
+	qint64 elapsedMs
+)
+{
 	resourceModel->generatedScaleMasks.clear();
+	resourceModel->generatedUpdatedAtMs.clear();
+	for(const auto & [resource, status] : statuses)
+	{
+		const QString key = resourceCacheKey(resource);
+		resourceModel->generatedScaleMasks.insert(key, status.scaleMask);
+		if(status.updatedAtMs > 0)
+			resourceModel->generatedUpdatedAtMs.insert(key, status.updatedAtMs);
+	}
+	resourceModel->generatedScaleCacheComplete = true;
+	if(elapsedMs >= 0)
+	{
+		logGlobal->info(
+			"HD generation status indexed: resources=%d elapsed=%lld ms",
+			static_cast<int>(statuses.size()),
+			elapsedMs
+		);
+	}
+}
+
+void HighResModDialog::primeGenerationStatusCache()
+{
+	QElapsedTimer timer;
+	timer.start();
+	const auto queries = buildGenerationStatusQueries();
 	const std::vector<int> supportedScales(
 		HighResModGenerator::supportedScales.begin(),
 		HighResModGenerator::supportedScales.end()
 	);
-	const auto masks = HighResModGenerator::generatedResourceScaleMasks(
+	const auto statuses = HighResModGenerator::generatedResourceStatuses(
 		queries,
 		supportedScales
 	);
-	for(const auto & [resource, mask] : masks)
+	applyGenerationStatusCache(statuses, timer.elapsed());
+}
+
+void HighResModDialog::primeGenerationStatusCacheAsync(
+	std::function<void()> onCompleted
+)
+{
+	const quint64 generation = ++statusIndexGeneration;
+	const QString expectedContextKey = webSourceContextKey(
+		selectedSourceModId(),
+		selectedConfigName()
+	);
+	auto queries = buildGenerationStatusQueries();
+	const std::vector<int> supportedScales(
+		HighResModGenerator::supportedScales.begin(),
+		HighResModGenerator::supportedScales.end()
+	);
+	const auto alive = dialogAlive;
+	asyncTasksPool.start(
+		[
+			this,
+			alive,
+			generation,
+			expectedContextKey,
+			queries = std::move(queries),
+			supportedScales,
+			onCompleted = std::move(onCompleted)
+		]() mutable
+		{
+			if(!alive->load(std::memory_order_acquire))
+				return;
+			QElapsedTimer timer;
+			timer.start();
+			auto statuses = HighResModGenerator::generatedResourceStatuses(
+				queries,
+				supportedScales
+			);
+			const qint64 elapsedMs = timer.elapsed();
+			if(!alive->load(std::memory_order_acquire))
+				return;
+			QMetaObject::invokeMethod(
+				this,
+				[
+					this,
+					alive,
+					generation,
+					expectedContextKey,
+					statuses = std::move(statuses),
+					elapsedMs,
+					onCompleted = std::move(onCompleted)
+				]() mutable
+				{
+					if(!alive->load(std::memory_order_acquire))
+						return;
+					if(generation != statusIndexGeneration)
+						return;
+					const QString currentContextKey = webSourceContextKey(
+						selectedSourceModId(),
+						selectedConfigName()
+					);
+					if(currentContextKey != expectedContextKey)
+						return;
+					applyGenerationStatusCache(statuses, elapsedMs);
+					if(onCompleted)
+						onCompleted();
+				},
+				Qt::QueuedConnection
+			);
+		}
+	);
+}
+
+void HighResModDialog::refreshGenerationStatusAsync()
+{
+	if(!allResourcesRoot)
+		return;
+	if(resourceModel->generatedScaleCacheComplete)
 	{
-		resourceModel->generatedScaleMasks.insert(
-			resourceCacheKey(resource),
-			mask
-		);
+		refreshGenerationStatus();
+		return;
 	}
-	resourceModel->generatedScaleCacheComplete = true;
-	logGlobal->info(
-		"HD generation status indexed: resources=%d elapsed=%lld ms",
-		static_cast<int>(masks.size()),
-		timer.elapsed()
+	primeGenerationStatusCacheAsync(
+		[this]()
+		{
+			refreshGenerationStatus();
+		}
 	);
 }
 
@@ -156,14 +263,27 @@ quint8 HighResModDialog::generatedScaleMaskForResource(const ResourcePath & reso
 		HighResModGenerator::supportedScales.begin(),
 		HighResModGenerator::supportedScales.end()
 	);
-	const auto masks = HighResModGenerator::generatedResourceScaleMasks(
+	const auto statuses = HighResModGenerator::generatedResourceStatuses(
 		{query},
 		scales
 	);
-	const auto computed = masks.find(resource);
-	const quint8 mask = computed == masks.end() ? 0 : computed->second;
+	const auto computed = statuses.find(resource);
+	const quint8 mask = computed == statuses.end() ? 0 : computed->second.scaleMask;
+	const qint64 updatedAtMs = computed == statuses.end() ? 0 : computed->second.updatedAtMs;
 	resourceModel->generatedScaleMasks.insert(key, mask);
+	if(updatedAtMs > 0)
+		resourceModel->generatedUpdatedAtMs.insert(key, updatedAtMs);
+	else
+		resourceModel->generatedUpdatedAtMs.remove(key);
 	return mask;
+}
+
+qint64 HighResModDialog::generatedUpdatedAtForResource(const ResourcePath & resource)
+{
+	const QString key = resourceCacheKey(resource);
+	if(!resourceModel->generatedScaleMasks.contains(key))
+		generatedScaleMaskForResource(resource);
+	return resourceModel->generatedUpdatedAtMs.value(key, 0);
 }
 
 
@@ -182,12 +302,19 @@ void HighResModDialog::resourceGenerated(const QString & resourceName, int resou
 		&& !sourceLocations->second.empty();
 	quint8 mask = 0;
 	if(mirroredSourceMod)
+	{
 		resourceModel->generatedScaleMasks.remove(key);
+		resourceModel->generatedUpdatedAtMs.remove(key);
+	}
 	else
 	{
 		mask = resourceModel->generatedScaleMasks.value(key)
 			| static_cast<quint8>(1u << scale);
 		resourceModel->generatedScaleMasks.insert(key, mask);
+		resourceModel->generatedUpdatedAtMs.insert(
+			key,
+			QDateTime::currentMSecsSinceEpoch()
+		);
 	}
 
 	if(resource == resourceModel->resourceLookup.constEnd())
@@ -204,6 +331,8 @@ void HighResModDialog::resourceGenerated(const QString & resourceName, int resou
 	if(generated)
 		resourceModel->generatedResourceKeys.insert(key);
 	// Keep the run selection until the final status refresh; packed outputs may still be staged.
+	if(resourceTable->isHidden())
+		return;
 
 	const auto listedRow = resourceModel->listedResourceRows.constFind(key);
 	if(listedRow == resourceModel->listedResourceRows.constEnd()
@@ -337,71 +466,75 @@ void HighResModDialog::refreshGenerationStatus()
 		}
 	}
 
-	const QSignalBlocker tableBlocker(resourceTable);
-	for(int row = 0; row < resourceModel->listedResources.size() && row < resourceTable->rowCount(); ++row)
+	if(!resourceTable->isHidden())
 	{
-		const ResourcePath & resource = resourceModel->listedResources.at(row);
-		const QString key = resourceCacheKey(resource);
-		const bool excluded = resourceModel->generationExcludedResourceKeys.contains(key);
-		const bool unavailable = isResourceUnavailableForGeneration(resource);
-		const quint8 mask = generatedScaleMaskForResource(resource);
-		bool generated = !scales.empty();
-		for(int scale : scales)
-			generated = generated && (mask & (1u << scale));
-		const bool partial = !generated && mask != 0;
-		QTableWidgetItem * selectItem = resourceTable->item(row, 0);
-		QTableWidgetItem * doneItem = resourceTable->item(row, 1);
-		QTableWidgetItem * pathItem = resourceTable->item(row, 2);
-		QTableWidgetItem * entryItem = resourceTable->item(row, 3);
-		if(!selectItem || !doneItem || !pathItem || !entryItem)
-			continue;
-		if(generated || excluded || unavailable)
-			resourceModel->selectedResourceKeys.remove(key);
-		doneItem->setText(
-			generated ? QString::fromUtf8("\xE2\x9C\x93")
-				: excluded ? tr("None")
-				: unavailable ? tr("N/A")
-				: partial ? QStringLiteral("~")
-				: QString()
-		);
-		doneItem->setForeground(
-			generated ? QBrush(QColor(35, 120, 55))
-				: excluded ? QBrush(QColor(100, 100, 100))
-				: unavailable ? QBrush(QColor(100, 100, 100))
-				: partial ? QBrush(QColor(170, 105, 0))
-				: QBrush(palette().color(QPalette::Text))
-		);
-		doneItem->setToolTip(
-			unavailable
-				? tr("This animation uses external frame identifiers and is defined by its JSON and image resources.")
-				: QString()
-		);
-		selectItem->setFlags(
-			generated || excluded || unavailable
-				? Qt::ItemIsEnabled
-				: Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable
-		);
-		if(generated || excluded || unavailable)
+		const QSignalBlocker tableBlocker(resourceTable);
+		for(int row = 0; row < resourceModel->listedResources.size() && row < resourceTable->rowCount(); ++row)
 		{
-			selectItem->setCheckState(Qt::Unchecked);
-			selectItem->setBackground(QBrush(QColor(230, 230, 230)));
+			const ResourcePath & resource = resourceModel->listedResources.at(row);
+			const QString key = resourceCacheKey(resource);
+			const bool excluded = resourceModel->generationExcludedResourceKeys.contains(key);
+			const bool unavailable = isResourceUnavailableForGeneration(resource);
+			const quint8 mask = generatedScaleMaskForResource(resource);
+			bool generated = !scales.empty();
+			for(int scale : scales)
+				generated = generated && (mask & (1u << scale));
+			const bool partial = !generated && mask != 0;
+			QTableWidgetItem * selectItem = resourceTable->item(row, 0);
+			QTableWidgetItem * doneItem = resourceTable->item(row, 1);
+			QTableWidgetItem * pathItem = resourceTable->item(row, 2);
+			QTableWidgetItem * entryItem = resourceTable->item(row, 3);
+			if(!selectItem || !doneItem || !pathItem || !entryItem)
+				continue;
+			if(generated || excluded || unavailable)
+				resourceModel->selectedResourceKeys.remove(key);
+			doneItem->setText(
+				generated ? QString::fromUtf8("\xE2\x9C\x93")
+					: excluded ? tr("None")
+					: unavailable ? tr("N/A")
+					: partial ? QStringLiteral("~")
+					: QString()
+			);
+			doneItem->setForeground(
+				generated ? QBrush(QColor(35, 120, 55))
+					: excluded ? QBrush(QColor(100, 100, 100))
+					: unavailable ? QBrush(QColor(100, 100, 100))
+					: partial ? QBrush(QColor(170, 105, 0))
+					: QBrush(palette().color(QPalette::Text))
+			);
+			doneItem->setToolTip(
+				unavailable
+					? tr("This animation uses external frame identifiers and is defined by its JSON and image resources.")
+					: QString()
+			);
+			selectItem->setFlags(
+				generated || excluded || unavailable
+					? Qt::ItemIsEnabled
+					: Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable
+			);
+			if(generated || excluded || unavailable)
+			{
+				selectItem->setCheckState(Qt::Unchecked);
+				selectItem->setBackground(QBrush(QColor(230, 230, 230)));
+			}
+			else
+			{
+				selectItem->setCheckState(resourceModel->selectedResourceKeys.contains(key) ? Qt::Checked : Qt::Unchecked);
+				selectItem->setBackground(QBrush());
+			}
+			const QBrush textBrush = generated || excluded || unavailable
+				? QBrush(QColor(90, 90, 90))
+				: QBrush(palette().color(QPalette::Text));
+			pathItem->setForeground(textBrush);
+			entryItem->setForeground(textBrush);
 		}
-		else
-		{
-			selectItem->setCheckState(resourceModel->selectedResourceKeys.contains(key) ? Qt::Checked : Qt::Unchecked);
-			selectItem->setBackground(QBrush());
-		}
-		const QBrush textBrush = generated || excluded || unavailable
-			? QBrush(QColor(90, 90, 90))
-			: QBrush(palette().color(QPalette::Text));
-		pathItem->setForeground(textBrush);
-		entryItem->setForeground(textBrush);
 	}
 	if(selectionLocked)
 		setSelectionLocked(true);
 	updateCategoryTreeWidth();
 	updateTreeSelectionStates();
-	updateResourceTableHeaderState();
+	if(!resourceTable->isHidden())
+		updateResourceTableHeaderState();
 	updateStartButtonState();
 }
 
@@ -529,7 +662,8 @@ void HighResModDialog::refreshDiagnostics()
 		const QTableWidgetItem * headerItem = csvTable->horizontalHeaderItem(column);
 		existingHeader.push_back(headerItem ? headerItem->text() : QString());
 	}
-	if(existingHeader != header)
+	const bool headerChanged = existingHeader != header;
+	if(headerChanged)
 	{
 		csvTable->clear();
 		csvTable->setColumnCount(header.size());
@@ -547,13 +681,14 @@ void HighResModDialog::refreshDiagnostics()
 				item = new QTableWidgetItem();
 				csvTable->setItem(row, column, item);
 			}
-			item->setText(
-				column < fields.size() ? fields[column] : QString()
-			);
+			const QString text = column < fields.size() ? fields[column] : QString();
+			if(item->text() != text)
+				item->setText(text);
 		}
 	}
 	csvTable->setUpdatesEnabled(true);
-	updateCsvColumnWidths();
+	if(headerChanged)
+		updateCsvColumnWidths();
 	restoreViewportScroll(csvTable, scroll);
 	if(followTail)
 		csvTable->scrollToBottom();
@@ -621,6 +756,7 @@ double HighResModDialog::sampleGenerationSpeedPerMin(qint64 nowMs)
 
 void HighResModDialog::refreshSpeedStatsTable()
 {
+	bool speedStatsDirty = speedStatsTable->rowCount() == 0;
 	const QString csvPath = generationController->state.sessionCsvPath;
 	const QFileInfo csvInfo(csvPath);
 	if(csvPath != speedStatsCsvPath || !csvInfo.isFile() || csvInfo.size() < speedStatsCsvOffset)
@@ -629,6 +765,7 @@ void HighResModDialog::refreshSpeedStatsTable()
 		speedStatsCsvOffset = 0;
 		speedStatsCsvHeader.clear();
 		speedStatsByCategory.clear();
+		speedStatsDirty = true;
 	}
 
 	QFile csvFile(csvInfo.absoluteFilePath());
@@ -640,6 +777,7 @@ void HighResModDialog::refreshSpeedStatsTable()
 		const qsizetype lastNewline = chunk.lastIndexOf('\n');
 		if(lastNewline >= 0)
 		{
+			speedStatsDirty = true;
 			const QByteArray complete = chunk.left(lastNewline + 1);
 			speedStatsCsvOffset += complete.size();
 			const QStringList lines = QString::fromUtf8(complete)
@@ -754,6 +892,8 @@ void HighResModDialog::refreshSpeedStatsTable()
 			}
 		}
 	}
+	if(!speedStatsDirty)
+		return;
 
 	const QStringList headers{
 		tr("Category"),
@@ -851,7 +991,9 @@ void HighResModDialog::refreshSpeedStatsTable()
 
 	const ViewportScroll scroll = captureViewportScroll(speedStatsTable);
 	speedStatsTable->setUpdatesEnabled(false);
-	if(speedStatsTable->columnCount() != headers.size())
+	const bool columnsChanged = speedStatsTable->columnCount() != headers.size();
+	const int previousRowCount = speedStatsTable->rowCount();
+	if(columnsChanged)
 	{
 		speedStatsTable->clear();
 		speedStatsTable->setColumnCount(headers.size());
@@ -920,7 +1062,8 @@ void HighResModDialog::refreshSpeedStatsTable()
 		}
 	}
 	speedStatsTable->setUpdatesEnabled(true);
-	speedStatsTable->resizeColumnsToContents();
+	if(columnsChanged || speedStatsTable->rowCount() != previousRowCount)
+		speedStatsTable->resizeColumnsToContents();
 	restoreViewportScroll(speedStatsTable, scroll);
 }
 
@@ -975,7 +1118,8 @@ void HighResModDialog::refreshHttpAccessTable()
 			httpAccessTable->horizontalHeaderItem(column);
 		existingHeader.push_back(headerItem ? headerItem->text() : QString());
 	}
-	if(existingHeader != header)
+	const bool headerChanged = existingHeader != header;
+	if(headerChanged)
 	{
 		httpAccessTable->clear();
 		httpAccessTable->setColumnCount(header.size());
@@ -993,13 +1137,14 @@ void HighResModDialog::refreshHttpAccessTable()
 				item = new QTableWidgetItem();
 				httpAccessTable->setItem(row, column, item);
 			}
-			item->setText(
-				column < fields.size() ? fields[column] : QString()
-			);
+			const QString text = column < fields.size() ? fields[column] : QString();
+			if(item->text() != text)
+				item->setText(text);
 		}
 	}
 	httpAccessTable->setUpdatesEnabled(true);
-	updateHttpAccessColumnWidths();
+	if(headerChanged)
+		updateHttpAccessColumnWidths();
 	restoreViewportScroll(httpAccessTable, scroll);
 	if(followTail)
 		httpAccessTable->scrollToBottom();
@@ -1009,6 +1154,8 @@ void HighResModDialog::refreshHttpAccessTable()
 void HighResModDialog::scheduleEstimate()
 {
 	generationController->state.showLastRunSummary = false;
+	estimateUpToDate = false;
+	++estimateGeneration;
 	estimateTimer->start();
 }
 
@@ -1023,6 +1170,266 @@ void HighResModDialog::updateEstimate()
 		mappingModel->selectedMappingsForResources(directResources);
 	if(directResources.empty())
 	{
+		++estimateGeneration;
+		estimateUpToDate = true;
+		generationController->state.currentEstimateBytes = 0;
+		generationController->state.currentEstimateMs = 0;
+		generationController->state.currentTaskCount = 0;
+		generationController->state.currentResourceUnitCount = 0;
+		generationController->state.currentResourceUnits.clear();
+		generationController->state.currentTotalWorkload = {};
+		generationController->state.currentResourceWorkloads.clear();
+		estimateLabel->setText(
+			tr("Resources %1 | Mappings %2 | Outputs %3 | Size %4 | Time %5")
+				.arg(0)
+				.arg(0)
+				.arg(0)
+				.arg(QStringLiteral("-"))
+				.arg(QStringLiteral("-"))
+		);
+		return;
+	}
+
+	QSet<QString> mappingTargets;
+	for(const HighResMappingDefinition & mapping : mappings)
+		mappingTargets.insert(resourceCacheKey(mapping.target));
+
+	std::vector<ResourcePath> resources;
+	QSet<QString> includedResources;
+	const auto includeResource = [&resources, &includedResources](const ResourcePath & resource)
+	{
+		const QString key = resourceCacheKey(resource);
+		if(!includedResources.contains(key))
+		{
+			includedResources.insert(key);
+			resources.push_back(resource);
+		}
+	};
+	for(const ResourcePath & resource : directResources)
+	{
+		if(!mappingTargets.contains(resourceCacheKey(resource)))
+			includeResource(resource);
+	}
+	for(const HighResMappingDefinition & mapping : mappings)
+		includeResource(mapping.target);
+
+	std::map<
+		HighResModGenerator::EAlgorithm,
+		std::vector<ResourcePath>
+	> resourcesByAlgorithm;
+	const auto resourceAlgorithms = selectedResourceAlgorithms();
+	const auto defaultAlgorithm = selectedAlgorithm();
+	for(const ResourcePath & resource : resources)
+	{
+		const auto algorithm = resourceAlgorithms.find(resource);
+		resourcesByAlgorithm[
+			algorithm == resourceAlgorithms.end()
+				? defaultAlgorithm
+				: algorithm->second
+		].push_back(resource);
+	}
+
+	const auto algorithmKey = [defaultAlgorithm, &resourceAlgorithms](const ResourcePath & resource)
+	{
+		const auto algorithm = resourceAlgorithms.find(resource);
+		return static_cast<int>(
+			algorithm == resourceAlgorithms.end()
+				? defaultAlgorithm
+				: algorithm->second
+		);
+	};
+	const auto categoryPaths = resourceModel->selectedResourceCategoryPaths();
+	const auto categoryKey = [&categoryPaths](const ResourcePath & resource)
+	{
+		const auto categoryPath = categoryPaths.find(resource);
+		if(categoryPath != categoryPaths.end())
+			return HighResUi::categoryPathKey(categoryPath->second);
+		return HighResUi::categoryPathKey({
+			HighResModGenerator::categoryKey(
+				HighResModGenerator::categoryForResource(resource)
+			)
+		});
+	};
+	QSet<QString> packedCategories;
+	for(const ResourcePath & resource : resources)
+	{
+		packedCategories.insert(
+			QStringLiteral("%1|%2")
+				.arg(algorithmKey(resource))
+				.arg(categoryKey(resource))
+		);
+	}
+
+	const std::vector<int> scales = selectedScales();
+	const QString csvPath = generationController->state.sessionCsvPath;
+	const qint64 packedCategoryCount = static_cast<qint64>(packedCategories.size());
+	const size_t mappingCount = mappings.size();
+	const quint64 generation = ++estimateGeneration;
+	const QString expectedContextKey = webSourceContextKey(
+		selectedSourceModId(),
+		selectedConfigName()
+	);
+	const std::shared_ptr<CResourceHandler> sourceFs = sourceFilesystem;
+	const ISimpleResourceLoader * loader = sourceFs
+		? sourceFs->getLoader(ModScope::scopeBuiltin())
+		: CResourceHandler::get(ModScope::scopeBuiltin());
+	const auto alive = dialogAlive;
+
+	asyncTasksPool.start(
+		[
+			this,
+			alive,
+			generation,
+			expectedContextKey,
+			resources = std::move(resources),
+			resourcesByAlgorithm = std::move(resourcesByAlgorithm),
+			scales,
+			csvPath,
+			packedCategoryCount,
+			mappingCount,
+			sourceFs,
+			loader
+		]()
+		{
+			if(!alive->load(std::memory_order_acquire))
+				return;
+
+			HighResModGenerator::GenerationEstimate estimate;
+			for(const auto & [algorithm, algorithmResources] : resourcesByAlgorithm)
+			{
+				const auto algorithmEstimate = HighResModGenerator::estimateResources(
+					algorithmResources,
+					algorithm,
+					scales,
+					csvPath,
+					false,
+					loader
+				);
+				estimate.estimatedBytes += algorithmEstimate.estimatedBytes;
+				estimate.estimatedMs += algorithmEstimate.estimatedMs;
+				estimate.taskCount += algorithmEstimate.taskCount;
+				estimate.sourceUnits += algorithmEstimate.sourceUnits;
+				estimate.selectedResources += algorithmEstimate.selectedResources;
+				estimate.exactResources += algorithmEstimate.exactResources;
+				estimate.fallbackResources += algorithmEstimate.fallbackResources;
+				estimate.defaultResources += algorithmEstimate.defaultResources;
+				estimate.modelProfiles += algorithmEstimate.modelProfiles;
+				estimate.totalWorkload += algorithmEstimate.totalWorkload;
+				for(const auto & [resource, workload] : algorithmEstimate.resourceWorkloads)
+					estimate.resourceWorkloads[resource] += workload;
+				for(const auto & [resource, units] : algorithmEstimate.resourceUnits)
+					estimate.resourceUnits[resource] = units;
+			}
+			const qint64 scaleCount = static_cast<qint64>(scales.size());
+			qint64 outputUnits = packedCategoryCount;
+			for(const ResourcePath & resource : resources)
+			{
+				const qint64 frames = std::max<qint64>(
+					1,
+					estimate.resourceUnits.contains(resource)
+						? estimate.resourceUnits.at(resource)
+						: 1
+				);
+				outputUnits += frames * scaleCount;
+			}
+			estimate.taskCount = outputUnits;
+
+			if(!alive->load(std::memory_order_acquire))
+				return;
+
+			QMetaObject::invokeMethod(
+				this,
+				[
+					this,
+					alive,
+					generation,
+					expectedContextKey,
+					estimate = std::move(estimate),
+					scales,
+					mappingCount
+				]()
+				{
+					if(!alive->load(std::memory_order_acquire))
+						return;
+					if(
+						generation != estimateGeneration
+						|| selectionLocked
+						|| generationController->state.showLastRunSummary
+					)
+					{
+						return;
+					}
+					if(
+						webSourceContextKey(
+							selectedSourceModId(),
+							selectedConfigName()
+						) != expectedContextKey
+					)
+					{
+						return;
+					}
+					generationController->state.currentEstimateBytes = estimate.estimatedBytes;
+					generationController->state.currentEstimateMs = estimate.estimatedMs;
+					generationController->state.currentTaskCount = estimate.taskCount;
+					generationController->state.currentResourceUnitCount =
+						estimate.selectedResources;
+					generationController->state.currentResourceUnits = estimate.resourceUnits;
+					generationController->state.currentTotalWorkload = estimate.totalWorkload;
+					generationController->state.currentResourceWorkloads = estimate.resourceWorkloads;
+					estimateUpToDate = true;
+					QStringList scaleLabels;
+					for(int scale : scales)
+						scaleLabels.push_back(QStringLiteral("x%1").arg(scale));
+					const QString estimateLogKey = QStringLiteral("%1|%2|%3|%4")
+						.arg(scaleLabels.join(QLatin1Char(',')))
+						.arg(estimate.selectedResources)
+						.arg(mappingCount)
+						.arg(estimate.estimatedMs);
+					if(
+						resourceModel->treeReady
+						&& !generationController->state.benchmarkRunning
+						&& generationController->state.lastEstimateLogKey != estimateLogKey
+					)
+					{
+						logStartupInfo(
+							QStringLiteral(
+								"estimate scales=%1 resources=%2 outputs=%3 exact=%4 fallback=%5 defaults=%6 model_profiles=%7 bytes=%8 time_ms=%9 cpu_us=%10 gpu_us=%11 io_us=%12"
+							)
+								.arg(scaleLabels.join(QLatin1Char(',')))
+								.arg(estimate.selectedResources)
+								.arg(estimate.taskCount)
+								.arg(estimate.exactResources)
+								.arg(estimate.fallbackResources)
+								.arg(estimate.defaultResources)
+								.arg(estimate.modelProfiles)
+								.arg(estimate.estimatedBytes)
+								.arg(estimate.estimatedMs)
+								.arg(estimate.totalWorkload.cpuUs)
+								.arg(estimate.totalWorkload.gpuUs)
+								.arg(estimate.totalWorkload.ioUs)
+						);
+						generationController->state.lastEstimateLogKey = estimateLogKey;
+					}
+					updateEstimateLabel();
+				},
+				Qt::QueuedConnection
+			);
+		}
+	);
+}
+
+void HighResModDialog::updateEstimateSync()
+{
+	if(selectionLocked || generationController->state.showLastRunSummary)
+		return;
+
+	++estimateGeneration;
+	const std::vector<ResourcePath> directResources = selectedResources();
+	const std::vector<HighResMappingDefinition> mappings =
+		mappingModel->selectedMappingsForResources(directResources);
+	if(directResources.empty())
+	{
+		estimateUpToDate = true;
 		generationController->state.currentEstimateBytes = 0;
 		generationController->state.currentEstimateMs = 0;
 		generationController->state.currentTaskCount = 0;
@@ -1160,6 +1567,7 @@ void HighResModDialog::updateEstimate()
 	generationController->state.currentResourceUnits = estimate.resourceUnits;
 	generationController->state.currentTotalWorkload = estimate.totalWorkload;
 	generationController->state.currentResourceWorkloads = estimate.resourceWorkloads;
+	estimateUpToDate = true;
 	QStringList scaleLabels;
 	for(int scale : selectedScales())
 		scaleLabels.push_back(QStringLiteral("x%1").arg(scale));

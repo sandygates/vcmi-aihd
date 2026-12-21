@@ -163,7 +163,7 @@ QString HighResModDialog::availableDiskSpaceError(qint64 estimatedBytes) const
 void HighResModDialog::scalesChanged()
 {
 	scheduleEstimate();
-	refreshGenerationStatus();
+	refreshGenerationStatusAsync();
 }
 
 
@@ -281,7 +281,8 @@ QString HighResModDialog::startGenerationInternal(
 			);
 	}
 	generationController->state.showLastRunSummary = false;
-	updateEstimate();
+	if(!estimateUpToDate)
+		updateEstimateSync();
 	const QString diskSpaceError = availableDiskSpaceError(
 		generationController->state.currentEstimateBytes
 	);
@@ -466,51 +467,133 @@ void HighResModDialog::updateProgressDetails(int completed, int total, qint64 re
 void HighResModDialog::generationFinished(const QString & modId)
 {
 	treeRefreshTimer->stop();
-	primeGenerationStatusCache();
-	generationController->state.lastRunDurationMs = generationController->state.runStartedAt.isValid() ? std::max<qint64>(0, generationController->state.runStartedAt.msecsTo(QDateTime::currentDateTime())) : -1;
-	generationController->state.lastRunSizeBytes = 0;
-	std::set<QString> countedPaths;
+	estimateTimer->stop();
+	invalidateGuiPreviewSnapshots();
+	const qint64 durationMs = generationController->state.runStartedAt.isValid()
+		? std::max<qint64>(
+			0,
+			generationController->state.runStartedAt.msecsTo(QDateTime::currentDateTime())
+		)
+		: -1;
+	generationController->state.lastRunDurationMs = durationMs;
+
+	QStringList countedPaths;
+	std::set<QString> seenPaths;
 	for(const auto algorithm : generationController->state.activeAlgorithms)
 	{
 		const QString path = generatedModPathForSelection(algorithm);
-		if(countedPaths.insert(path).second)
-			generationController->state.lastRunSizeBytes += directorySizeBytes(QDir(path));
+		if(seenPaths.insert(path).second)
+			countedPaths.push_back(path);
 	}
-	setBusy(false);
-	estimateTimer->stop();
-	generationController->state.showLastRunSummary = true;
-	progressBar->setValue(progressBar->maximum());
-	updateEstimateLabel();
-	const QString actualSummary = tr("actual time %1 | size %2")
-									  .arg(formatEstimatedDuration(generationController->state.lastRunDurationMs))
-									  .arg(formatEstimatedSize(generationController->state.lastRunSizeBytes));
-	logGlobal->info("HD mod generation: %s; %s", modId.toStdString(), actualSummary.toStdString());
-	generationStatusError.clear();
-	setStatusText(tr("Generated mod installed: %1 | %2").arg(modId, actualSummary));
-	refreshGenerationStatus();
-	refreshDiagnostics();
-	if(!generationStartedFromWeb)
-	{
-		QMessageBox::information(
+
+	const quint64 generation = ++statusIndexGeneration;
+	const QString expectedContextKey = webSourceContextKey(
+		selectedSourceModId(),
+		selectedConfigName()
+	);
+	auto queries = buildGenerationStatusQueries();
+	const std::vector<int> supportedScales(
+		HighResModGenerator::supportedScales.begin(),
+		HighResModGenerator::supportedScales.end()
+	);
+	const bool fromWeb = generationStartedFromWeb;
+	const auto alive = dialogAlive;
+	setStatusText(tr("Indexing generated mod: %1...").arg(modId));
+
+	asyncTasksPool.start(
+		[
 			this,
-			tr("HD mod generated"),
-			tr("The generated mod was installed successfully: %1\n%2").arg(modId, actualSummary)
-		);
-	}
+			alive,
+			generation,
+			expectedContextKey,
+			modId,
+			fromWeb,
+			countedPaths,
+			queries = std::move(queries),
+			supportedScales
+		]() mutable
+		{
+			if(!alive->load(std::memory_order_acquire))
+				return;
+			QElapsedTimer timer;
+			timer.start();
+			auto statuses = HighResModGenerator::generatedResourceStatuses(
+				queries,
+				supportedScales
+			);
+			const qint64 indexElapsedMs = timer.elapsed();
+			qint64 totalBytes = 0;
+			for(const QString & path : countedPaths)
+				totalBytes += directorySizeBytes(QDir(path));
+			if(!alive->load(std::memory_order_acquire))
+				return;
+			QMetaObject::invokeMethod(
+				this,
+				[
+					this,
+					alive,
+					generation,
+					expectedContextKey,
+					modId,
+					fromWeb,
+					statuses = std::move(statuses),
+					indexElapsedMs,
+					totalBytes
+				]()
+				{
+					if(!alive->load(std::memory_order_acquire))
+						return;
+					if(
+						generation == statusIndexGeneration
+						&& webSourceContextKey(
+							selectedSourceModId(),
+							selectedConfigName()
+						) == expectedContextKey
+					)
+					{
+						applyGenerationStatusCache(statuses, indexElapsedMs);
+					}
+					generationController->state.lastRunSizeBytes = totalBytes;
+					setBusy(false);
+					estimateTimer->stop();
+					generationController->state.showLastRunSummary = true;
+					progressBar->setValue(progressBar->maximum());
+					updateEstimateLabel();
+					const QString actualSummary = tr("actual time %1 | size %2")
+						.arg(formatEstimatedDuration(generationController->state.lastRunDurationMs))
+						.arg(formatEstimatedSize(generationController->state.lastRunSizeBytes));
+					logGlobal->info("HD mod generation: %s; %s", modId.toStdString(), actualSummary.toStdString());
+					generationStatusError.clear();
+					setStatusText(tr("Generated mod installed: %1 | %2").arg(modId, actualSummary));
+					refreshGenerationStatus();
+					refreshDiagnostics();
+					if(!fromWeb)
+					{
+						QMessageBox::information(
+							this,
+							tr("HD mod generated"),
+							tr("The generated mod was installed successfully: %1\n%2").arg(modId, actualSummary)
+						);
+					}
+				},
+				Qt::QueuedConnection
+			);
+		}
+	);
 }
 
 
 void HighResModDialog::generationFailed(const QString & message)
 {
 	treeRefreshTimer->stop();
-	primeGenerationStatusCache();
+	invalidateGuiPreviewSnapshots();
+	resourceModel->generatedScaleCacheComplete = false;
 	setBusy(false);
 	progressBar->setRange(0, 100);
 	progressBar->setValue(0);
 	generationStatusError = message;
 	logGlobal->error("HD mod generation failed: %s", message.toStdString());
 	setStatusText(tr("Generation failed: %1").arg(message));
-	refreshGenerationStatus();
 	refreshDiagnostics();
 	if(!generationStartedFromWeb)
 		QMessageBox::critical(this, tr("HD mod generation failed"), message);
@@ -520,12 +603,12 @@ void HighResModDialog::generationFailed(const QString & message)
 void HighResModDialog::generationCanceled()
 {
 	treeRefreshTimer->stop();
-	primeGenerationStatusCache();
+	invalidateGuiPreviewSnapshots();
+	resourceModel->generatedScaleCacheComplete = false;
 	setBusy(false);
 	progressBar->setRange(0, 100);
 	progressBar->setValue(0);
 	generationStatusError.clear();
 	setStatusText(tr("Generation canceled."));
-	refreshGenerationStatus();
 	refreshDiagnostics();
 }

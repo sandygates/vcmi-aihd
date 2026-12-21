@@ -126,6 +126,8 @@ void fitColumnToContents(QTableWidget * table, int column)
 
 void HighResModDialog::updateResourceTableWidths()
 {
+	if(resourceTable->isHidden())
+		return;
 	resourceTable->doItemsLayout();
 	for(int column = 0; column < resourceTable->columnCount(); ++column)
 		fitColumnToContents(resourceTable, column);
@@ -490,6 +492,8 @@ void HighResModDialog::clearResourceList()
 void HighResModDialog::showResourceList(const std::vector<ResourcePath> & resources, const QString & emptyText)
 {
 	clearResourceList();
+	if(resourceTable->isHidden())
+		return;
 	if(resources.empty())
 	{
 		previewLabel->setText(emptyText);
@@ -675,7 +679,7 @@ void HighResModDialog::updateResourceTypeCell(int row)
 
 void HighResModDialog::loadNextResourceInfo()
 {
-	if(resourceModel->resourceInfoIndex >= resourceModel->listedResources.size())
+	if(resourceTable->isHidden() || resourceModel->resourceInfoIndex >= resourceModel->listedResources.size())
 	{
 		resourceInfoTimer->stop();
 		updateResourceTableWidths();
@@ -871,6 +875,7 @@ void HighResModDialog::deleteResources(
 					{
 						const QString key = resourceCacheKey(resource);
 						resourceModel->generatedScaleMasks.remove(key);
+						resourceModel->generatedUpdatedAtMs.remove(key);
 						const quint8 mask =
 							generatedScaleMaskForResource(resource);
 						bool generated = !selected.empty();

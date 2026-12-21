@@ -17,6 +17,8 @@
 
 #include <QFileInfo>
 #include <QHash>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QStringList>
 
 using namespace HighResGenerationInternal;
@@ -27,7 +29,8 @@ HighResModGenerator::GenerationEstimate HighResModGenerator::estimateResources(
 	EAlgorithm algorithm,
 	const std::vector<int> & scales,
 	const QString & csvPath,
-	bool multithreaded
+	bool multithreaded,
+	const ISimpleResourceLoader * loader
 )
 {
 	QStringList files;
@@ -47,37 +50,48 @@ HighResModGenerator::GenerationEstimate HighResModGenerator::estimateResources(
 		signature += QStringLiteral("%1|%2|%3;").arg(file).arg(info.size()).arg(info.lastModified().toMSecsSinceEpoch());
 	}
 
-	static QHash<QString, Cache> cache;
+	static QMutex cacheMutex;
+	static QHash<QString, std::shared_ptr<const Cache>> cache;
 	const QString cacheKey = QStringLiteral("%1|%2|%3")
 		.arg(static_cast<int>(algorithm))
 		.arg(csvPath)
 		.arg(modelPath);
-	Cache & cached = cache[cacheKey];
-	if(cached.signature != signature)
+	std::shared_ptr<const Cache> cachedSnapshot;
 	{
-		cached.signature = signature;
-		cached.database = {};
-		cached.model = {};
+		QMutexLocker locker(&cacheMutex);
+		const auto existing = cache.constFind(cacheKey);
+		if(existing != cache.constEnd() && *existing && (*existing)->signature == signature)
+			cachedSnapshot = *existing;
+	}
+	if(!cachedSnapshot)
+	{
+		auto rebuilt = std::make_shared<Cache>();
+		rebuilt->signature = signature;
 		const bool modelLoadedFromConfig = [&]()
 		{
 			auto loaded = loadEstimationModel(modelPath, algorithm);
 			if(!loaded)
 				return false;
-			cached.model = std::move(*loaded);
+			rebuilt->model = std::move(*loaded);
 			return true;
 		}();
 		const TimingSamples samples = readTimingSamples(files);
-		buildDatabase(samples, !modelLoadedFromConfig, cached.database, cached.model);
+		buildDatabase(samples, !modelLoadedFromConfig, rebuilt->database, rebuilt->model);
+		{
+			QMutexLocker locker(&cacheMutex);
+			cache.insert(cacheKey, rebuilt);
+		}
+		cachedSnapshot = std::move(rebuilt);
 	}
 
 	const Predictor predictor(
-		cached,
+		*cachedSnapshot,
 		scales,
 		{gpuTimeScale.load(), ioTimeScale.load(), cpuTimeScale.load()},
 		{
-			[](const ResourcePath & resource, ResourceInfo & info)
+			[loader](const ResourcePath & resource, ResourceInfo & info)
 			{
-				return inspectResource(resource, info);
+				return inspectResource(resource, info, loader);
 			},
 			[](const ResourcePath & resource)
 			{

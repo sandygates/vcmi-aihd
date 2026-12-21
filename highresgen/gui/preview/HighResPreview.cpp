@@ -34,6 +34,11 @@ void HighResModDialog::clearSelectionPreview()
 void HighResModDialog::showMultipleResourcePreview(const QList<int> & rows)
 {
 	previewTimer->stop();
+	if(previewPanel == nullptr || previewPanel->isHidden())
+	{
+		selectionPreviewTimer->stop();
+		return;
+	}
 	previewModel->frameIndex = 0;
 	previewModel->frames.clear();
 	previewModel->generatedFrames.clear();
@@ -122,6 +127,11 @@ void HighResModDialog::loadNextSelectionPreview()
 void HighResModDialog::resourceSelected(int row, int column)
 {
 	Q_UNUSED(column);
+	if(previewPanel == nullptr || previewPanel->isHidden())
+	{
+		previewTimer->stop();
+		return;
+	}
 
 	previewPanel->showSinglePreview();
 	previewZoom->setEnabled(true);

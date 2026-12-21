@@ -128,6 +128,12 @@ struct ResourceGenerationStatusQuery
 	EAlgorithm algorithm = EAlgorithm::REALESRGAN;
 };
 
+struct ResourceGenerationStatus
+{
+	quint8 scaleMask = 0;
+	qint64 updatedAtMs = 0;
+};
+
 enum class EFaceRestorationDevice
 {
 	AUTO,
@@ -278,6 +284,7 @@ struct GeneratedResourceInfo
 	QString previewPath;
 	QString outputDirectory;
 	QString targetDirectory;
+	qint64 updatedAtMs = 0;
 };
 
 struct ForegroundCutoutSource

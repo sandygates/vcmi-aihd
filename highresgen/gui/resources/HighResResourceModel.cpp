@@ -225,6 +225,7 @@ HighResResourceModel::selectedResourceRefines() const
 void HighResResourceModel::clearGeneratedState()
 {
 	generatedScaleMasks.clear();
+	generatedUpdatedAtMs.clear();
 	generatedResourceKeys.clear();
 	generatedScaleCacheComplete = false;
 }

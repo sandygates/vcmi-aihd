@@ -16,6 +16,7 @@
 #include <QJsonObject>
 #include <QObject>
 
+#include <mutex>
 #include <thread>
 
 class AnimationMappingEditorServer final : public QObject, public HighResWebModule
@@ -27,6 +28,10 @@ public:
 	~AnimationMappingEditorServer() override;
 
 	QVector<QString> mountPoints() const override;
+	bool canHandleRequestDirectly(
+		const QString & path,
+		const QByteArray & method
+	) const override;
 	void handleRequest(
 		const QString & mountPoint,
 		const QString & path,
@@ -50,6 +55,8 @@ private:
 	QString configPath() const;
 	QJsonObject loadConfigReviewData(QString & error) const;
 
+	mutable std::mutex stateMutex;
+	mutable std::mutex saveMutex;
 	HighResModGenerator::AnimationMappingReview review;
 	std::thread scanThread;
 	bool scanning = false;

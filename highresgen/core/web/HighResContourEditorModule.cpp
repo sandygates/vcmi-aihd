@@ -761,6 +761,14 @@ QVector<QString> HighResContourEditorModule::mountPoints() const
 	return {QStringLiteral("cutout/contour")};
 }
 
+bool HighResContourEditorModule::canHandleRequestDirectly(
+	const QString &,
+	const QByteArray &
+) const
+{
+	return true;
+}
+
 void HighResContourEditorModule::handleRequest(
 	const QString &,
 	const QString & path,
@@ -830,6 +838,33 @@ void HighResContourEditorModule::handleRequest(
 					data,
 					"text/javascript; charset=utf-8"
 				);
+			return;
+		}
+		if(path == QStringLiteral("api/native-bundle"))
+		{
+			QString error;
+			const QJsonObject bundle = nativeBundle(error);
+			if(bundle.isEmpty())
+			{
+				setHighResWebJson(
+					response,
+					503,
+					{
+						{"ok", false},
+						{
+							"error",
+							error.isEmpty()
+								? QStringLiteral(
+									"Contour editor data is not available. "
+									"Generate cprsmall-contour-snap-editor.html first."
+								)
+								: error
+						}
+					}
+				);
+			}
+			else
+				setHighResWebJson(response, 200, bundle);
 			return;
 		}
 		if(path == QStringLiteral("api/source-atlas"))
@@ -1108,12 +1143,108 @@ QByteArray HighResContourEditorModule::editorPage()
 	return page;
 }
 
+QJsonObject HighResContourEditorModule::nativeBundle(QString & error)
+{
+	const QString path = QDir(buildRoot).filePath(
+		QStringLiteral("cprsmall-contour-snap-editor.html")
+	);
+	QByteArray page = readFile(path);
+	if(page.isEmpty())
+	{
+		error = QStringLiteral(
+			"Contour editor data is not available. "
+			"Generate cprsmall-contour-snap-editor.html first."
+		);
+		return {};
+	}
+	page = contourPageWithRuntimeSource(std::move(page), error);
+	if(page.isEmpty())
+		return {};
+
+	const QList<QPair<QByteArray, QByteArray>> replacements{
+		{"http://127.0.0.1:8775/api/manual-masks", "api/manual-masks"},
+		{"http://127.0.0.1:8775/api/manual-contours", "api/manual-contours"},
+		{"http://127.0.0.1:8775/api/generate-cprsmall", "api/generate-cprsmall"},
+		{"http://127.0.0.1:8775/api/generation-status", "api/generation-status"},
+	};
+	for(const auto & [from, to] : replacements)
+		page.replace(from, to);
+
+	static const QByteArray dataMarker = "window.CPRSMALL_CONTOUR_DATA = ";
+	static const QByteArray dataTerminator = ";</script>";
+	const int dataMarkerPos = page.indexOf(dataMarker);
+	const int dataStart = dataMarkerPos >= 0 ? dataMarkerPos + dataMarker.size() : -1;
+	const int dataEnd = dataStart >= 0 ? page.indexOf(dataTerminator, dataStart) : -1;
+	if(dataStart < 0 || dataEnd < 0)
+	{
+		error = QStringLiteral("Contour editor data block was not found.");
+		return {};
+	}
+	QJsonParseError parseError;
+	const QJsonDocument dataDoc = QJsonDocument::fromJson(
+		page.mid(dataStart, dataEnd - dataStart),
+		&parseError
+	);
+	if(parseError.error != QJsonParseError::NoError || !dataDoc.isObject())
+	{
+		error = QStringLiteral("Contour editor data JSON is invalid.");
+		return {};
+	}
+
+	QByteArray baseCss;
+	const int styleStartTag = page.indexOf("<style>");
+	const int styleEndTag = styleStartTag >= 0 ? page.indexOf("</style>", styleStartTag) : -1;
+	if(styleStartTag >= 0 && styleEndTag > styleStartTag)
+		baseCss = page.mid(styleStartTag + 7, styleEndTag - (styleStartTag + 7));
+
+	QByteArray engineScript;
+	const int appScriptPos = page.indexOf("<script src=\"app.js\"></script>");
+	const int engineStartTag = appScriptPos >= 0
+		? page.indexOf("<script>", appScriptPos)
+		: -1;
+	const int engineEndTag = engineStartTag >= 0
+		? page.indexOf("</script>", engineStartTag)
+		: -1;
+	if(engineStartTag < 0 || engineEndTag <= engineStartTag)
+	{
+		error = QStringLiteral("Contour editor engine script was not found.");
+		return {};
+	}
+	engineScript = page.mid(engineStartTag + 8, engineEndTag - (engineStartTag + 8));
+
+	const QByteArray workbenchStyle = HighResWebAssets::read(
+		HighResWebAssetGroup::Root,
+		QStringLiteral("contour-workbench.css")
+	);
+	const QByteArray workbenchScript = HighResWebAssets::read(
+		HighResWebAssetGroup::Root,
+		QStringLiteral("contour-workbench.js")
+	);
+	const QByteArray mappingPanelScript = HighResWebAssets::read(
+		HighResWebAssetGroup::Root,
+		QStringLiteral("mapping-panel.js")
+	);
+
+	return {
+		{"ok", true},
+		{"data", dataDoc.object()},
+		{"baseCss", QString::fromUtf8(baseCss)},
+		{"workbenchCss", QString::fromUtf8(workbenchStyle)},
+		{"engineScript", QString::fromUtf8(engineScript)},
+		{"workbenchScript", QString::fromUtf8(workbenchScript)},
+		{"mappingPanelScript", QString::fromUtf8(mappingPanelScript)},
+	};
+}
+
 QByteArray HighResContourEditorModule::originalSourceAtlas(
 	QString & error
 ) const
 {
-	if(!cachedOriginalSourceAtlas.isEmpty())
-		return cachedOriginalSourceAtlas;
+	{
+		const std::lock_guard lock(cacheMutex);
+		if(!cachedOriginalSourceAtlas.isEmpty())
+			return cachedOriginalSourceAtlas;
+	}
 
 	constexpr int tileWidth = 232;
 	constexpr int tileHeight = 256;
@@ -1179,13 +1310,18 @@ QByteArray HighResContourEditorModule::originalSourceAtlas(
 		return {};
 	}
 
-	cachedOriginalSourceAtlas = pngBytes(atlas);
-	if(cachedOriginalSourceAtlas.isEmpty())
+	const QByteArray encodedAtlas = pngBytes(atlas);
+	if(encodedAtlas.isEmpty())
 	{
 		error = QStringLiteral("Failed to encode the original source atlas.");
 		return {};
 	}
-	return cachedOriginalSourceAtlas;
+	{
+		const std::lock_guard lock(cacheMutex);
+		if(cachedOriginalSourceAtlas.isEmpty())
+			cachedOriginalSourceAtlas = encodedAtlas;
+		return cachedOriginalSourceAtlas;
+	}
 }
 
 QImage HighResContourEditorModule::loadMappingSourceFrameCached(
@@ -1207,9 +1343,12 @@ QImage HighResContourEditorModule::loadMappingSourceFrameCached(
 			+ QString::number(frameIndex);
 	};
 	const QString requestedKey = frameKey(group, frame);
-	if(const auto cached = cachedSourceFrames.constFind(requestedKey);
-		cached != cachedSourceFrames.constEnd())
-		return cached.value();
+	{
+		const std::lock_guard lock(cacheMutex);
+		if(const auto cached = cachedSourceFrames.constFind(requestedKey);
+			cached != cachedSourceFrames.constEnd())
+			return cached.value();
+	}
 
 	const MappingReference reference{
 		physicalPath,
@@ -1221,23 +1360,26 @@ QImage HighResContourEditorModule::loadMappingSourceFrameCached(
 	if(!loaded.loaded)
 		return {};
 
-	for(const auto & [groupIndex, frames] : loaded.groups)
 	{
-		for(size_t frameIndex = 0; frameIndex < frames.size(); ++frameIndex)
+		const std::lock_guard lock(cacheMutex);
+		for(const auto & [groupIndex, frames] : loaded.groups)
 		{
-			cachedSourceFrames.insert(
-				frameKey(
-					static_cast<int>(groupIndex),
-					static_cast<int>(frameIndex)
-				),
-				frames.at(frameIndex)
-			);
+			for(size_t frameIndex = 0; frameIndex < frames.size(); ++frameIndex)
+			{
+				cachedSourceFrames.insert(
+					frameKey(
+						static_cast<int>(groupIndex),
+						static_cast<int>(frameIndex)
+					),
+					frames.at(frameIndex)
+				);
+			}
 		}
-	}
 
-	if(const auto cached = cachedSourceFrames.constFind(requestedKey);
-		cached != cachedSourceFrames.constEnd())
-		return cached.value();
+		if(const auto cached = cachedSourceFrames.constFind(requestedKey);
+			cached != cachedSourceFrames.constEnd())
+			return cached.value();
+	}
 
 	error = QStringLiteral(
 		"Mapping source %1 group %2 has no frame %3."
@@ -1334,11 +1476,15 @@ void HighResContourEditorModule::getHighResStatus(
 		);
 		return;
 	}
-	if(const auto batchJob = aiBatchJobs.constFind(pairKey);
-		batchJob != aiBatchJobs.constEnd())
+	QString batchJobId;
+	{
+		const std::lock_guard lock(jobsMutex);
+		batchJobId = aiBatchJobs.value(pairKey);
+	}
+	if(!batchJobId.isEmpty())
 	{
 		const HighResUpscaleService::JobStatus jobStatus =
-			upscaleService->status(batchJob.value());
+			upscaleService->status(batchJobId);
 		if(!jobStatus.jobId.isEmpty())
 		{
 			setHighResWebJson(
@@ -1388,7 +1534,10 @@ void HighResContourEditorModule::generateHighRes(
 		setHighResWebJson(response, 500, {{"error", error}});
 		return;
 	}
-	aiBatchJobs.insert(pairKey, jobId);
+	{
+		const std::lock_guard lock(jobsMutex);
+		aiBatchJobs.insert(pairKey, jobId);
+	}
 	const HighResUpscaleService::JobStatus status = upscaleService->status(
 		jobId
 	);
@@ -1411,7 +1560,10 @@ void HighResContourEditorModule::generateAllHighRes(
 )
 {
 	const QStringList pairKeys = mappingPairKeys();
-	aiBatchJobs.clear();
+	{
+		const std::lock_guard lock(jobsMutex);
+		aiBatchJobs.clear();
+	}
 	QJsonObject errors;
 	int ready = 0;
 	int submitted = 0;
@@ -1458,7 +1610,10 @@ void HighResContourEditorModule::generateAllHighRes(
 			++failed;
 			continue;
 		}
-		aiBatchJobs.insert(pairKey, jobId);
+		{
+			const std::lock_guard lock(jobsMutex);
+			aiBatchJobs.insert(pairKey, jobId);
+		}
 		++submitted;
 	}
 
@@ -1667,6 +1822,11 @@ QJsonObject HighResContourEditorModule::highResStatuses() const
 	int ready = 0;
 	int pending = 0;
 	int failed = 0;
+	QHash<QString, QString> batchJobsSnapshot;
+	{
+		const std::lock_guard lock(jobsMutex);
+		batchJobsSnapshot = aiBatchJobs;
+	}
 	for(const QString & pairKey : pairKeys)
 	{
 		int group = -1;
@@ -1691,8 +1851,8 @@ QJsonObject HighResContourEditorModule::highResStatuses() const
 			state = QStringLiteral("failed");
 			errors.insert(pairKey, error);
 		}
-		else if(const auto batchJob = aiBatchJobs.constFind(pairKey);
-			batchJob != aiBatchJobs.constEnd())
+		else if(const auto batchJob = batchJobsSnapshot.constFind(pairKey);
+			batchJob != batchJobsSnapshot.constEnd())
 		{
 			const HighResUpscaleService::JobStatus jobStatus =
 				upscaleService->status(batchJob.value());
@@ -1939,6 +2099,7 @@ void HighResContourEditorModule::saveMappingPair(
 	HighResWebResponse & response
 )
 {
+	const std::lock_guard lock(saveMutex);
 	QJsonParseError parseError;
 	const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
 	if(parseError.error != QJsonParseError::NoError || !document.isObject())
@@ -2291,6 +2452,7 @@ void HighResContourEditorModule::saveManualContour(
 	HighResWebResponse & response
 )
 {
+	const std::lock_guard lock(saveMutex);
 	QJsonParseError parseError;
 	const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
 	if(
@@ -2333,6 +2495,7 @@ void HighResContourEditorModule::saveManualMask(
 	HighResWebResponse & response
 )
 {
+	const std::lock_guard lock(saveMutex);
 	QJsonParseError parseError;
 	const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
 	if(parseError.error != QJsonParseError::NoError || !document.isObject())
@@ -2463,6 +2626,7 @@ void HighResContourEditorModule::saveSelection(
 	HighResWebResponse & response
 )
 {
+	const std::lock_guard lock(saveMutex);
 	QJsonParseError parseError;
 	const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
 	if(

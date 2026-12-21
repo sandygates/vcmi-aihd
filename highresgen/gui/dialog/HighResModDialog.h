@@ -21,8 +21,10 @@
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QThreadPool>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -49,6 +51,7 @@ class QTreeWidgetItem;
 class QToolButton;
 class CheckableHeaderView;
 class HighResModCatalog;
+class HighResGuiLogTarget;
 class HighResSchemeManager;
 class CResourceHandler;
 class AnimationMappingEditorServer;
@@ -114,10 +117,20 @@ private:
 	QString defaultRealEsrganModelDirectory() const;
 	void initializeSourceModCombo();
 	void beginVcmiInitialization();
-	void initializeGameFilesystemStage();
+	void finishVcmiFilesystemInitialization(
+		std::unique_ptr<HighResModCatalog> catalog,
+		const QString & error
+	);
 	void initializeMappingsStage();
 	void loadMappingsForSource();
 	void initializeCatalogStage();
+	void finishCatalogLoadStage(
+		quint64 generation,
+		QElapsedTimer catalogTimer,
+		int totalResources,
+		const QString & treeSource,
+		bool generatedTree
+	);
 	void failVcmiInitialization(const QString & error);
 	void setStartupStage(
 		int percent,
@@ -245,8 +258,10 @@ private:
 	void updateResourceRow(int row, const HighResModGenerator::ResourceInfo & info);
 	void scheduleEstimate();
 	void updateEstimate();
+	void updateEstimateSync();
 	QString availableDiskSpaceError(qint64 estimatedBytes) const;
 	void refreshGenerationStatus();
+	void refreshGenerationStatusAsync();
 	void refreshDiagnostics();
 	void refreshSpeedStatsTable();
 	void refreshHttpAccessTable();
@@ -257,6 +272,7 @@ private:
 	void setStatusText(const QString & status);
 	void logStartupInfo(const QString & message) const;
 	void appendUiLog(int level, const QString & message);
+	void flushUiLogs();
 	void rebuildUiLogView();
 	void benchmarkPerformance();
 	void openSchemeManager();
@@ -268,7 +284,8 @@ private:
 	QString openCutoutBoundaryEditor(
 		const ResourcePath & source,
 		int frame = 0,
-		bool showDialogs = true
+		bool showDialogs = true,
+		bool openInBrowser = true
 	);
 	QString openManualContourEditor(
 		const QString & mappingName,
@@ -328,6 +345,26 @@ private:
 	QJsonObject guiResourceDetail(const QJsonObject & payload, int & status);
 	struct GuiPreviewSnapshot;
 
+	QJsonObject guiBootstrapOffThread(const QJsonObject & payload, int & status);
+	QJsonObject guiResourceMetadataOffThread(
+		const QJsonObject & payload,
+		int & status
+	);
+	QJsonObject guiResourceDetailOffThread(
+		const QJsonObject & payload,
+		int & status,
+		std::shared_ptr<GuiPreviewSnapshot> * publishedSnapshot = nullptr,
+		bool includePreviewDataUrl = true
+	);
+	QJsonObject guiPreviewOffThread(const QJsonObject & payload, int & status);
+	QJsonObject guiPreviewSequenceOffThread(
+		const QJsonObject & payload,
+		int & status
+	);
+	QJsonObject guiAutoDetectAnimationsOffThread(
+		const QJsonObject & payload,
+		int & status
+	);
 	void guiBinaryRequest(
 		const QString & action,
 		const QJsonObject & payload,
@@ -342,6 +379,19 @@ private:
 		const QString & id,
 		int & status,
 		QString & error
+	);
+	QString publishGuiPreviewSnapshot(
+		const QString & cacheKey,
+		const ResourcePath & resource,
+		const QSize & originalSize,
+		const QSize & generatedSize,
+		int generatedFactor,
+		const QByteArray & sourceData,
+		const std::vector<HighResModGenerator::ResourceFrameReference> & frameReferences,
+		const QImage & firstFrame,
+		int frameCount,
+		const QStringList & generatedPaths,
+		std::shared_ptr<GuiPreviewSnapshot> * published = nullptr
 	);
 	QString publishCurrentGuiPreviewSnapshot(
 		const ResourcePath & resource,
@@ -365,9 +415,19 @@ private:
 	void syncDefPairingResourceTree();
 	void setBusy(bool busy);
 	void setSelectionLocked(bool locked);
+	std::vector<HighResModGenerator::ResourceGenerationStatusQuery>
+	buildGenerationStatusQueries() const;
+	void applyGenerationStatusCache(
+		const std::map<ResourcePath, HighResModGenerator::ResourceGenerationStatus> & statuses,
+		qint64 elapsedMs = -1
+	);
 	void primeGenerationStatusCache();
+	void primeGenerationStatusCacheAsync(
+		std::function<void()> onCompleted = {}
+	);
 	void applyDetectedGeneratedScales();
 	quint8 generatedScaleMaskForResource(const ResourcePath & resource);
+	qint64 generatedUpdatedAtForResource(const ResourcePath & resource);
 	bool isResourceUnavailableForGeneration(const ResourcePath & resource);
 	QStringList generatedPreviewPaths(
 		const ResourcePath & resource,
@@ -469,6 +529,8 @@ private:
 	QTimer * searchTimer;
 	QTimer * selectionPreviewTimer;
 	QTimer * resourcePreviewTimer;
+	QTimer * uiLogFlushTimer;
+	HighResGuiLogTarget * guiLogTargetPtr = nullptr;
 	QTreeWidgetItem * allResourcesRoot = nullptr;
 	bool selectionLocked = false;
 	std::atomic_bool deletionRunning{false};
@@ -498,4 +560,10 @@ private:
 	int guiPreviewGeneratedFactor = 1;
 	mutable std::mutex guiPreviewSnapshotMutex;
 	std::vector<std::shared_ptr<GuiPreviewSnapshot>> guiPreviewSnapshots;
+	QThreadPool asyncTasksPool;
+	std::shared_ptr<std::atomic<bool>> dialogAlive = std::make_shared<std::atomic<bool>>(true);
+	quint64 statusIndexGeneration = 0;
+	quint64 estimateGeneration = 0;
+	quint64 sourceLoadGeneration = 0;
+	bool estimateUpToDate = false;
 };

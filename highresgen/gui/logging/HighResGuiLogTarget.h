@@ -14,16 +14,32 @@
 
 #include <QObject>
 #include <QString>
+#include <QVector>
+
+#include <atomic>
+#include <mutex>
 
 class HighResGuiLogTarget final : public QObject, public ILogTarget
 {
 	Q_OBJECT
 
 public:
+	struct Entry
+	{
+		int level = ELogLevel::INFO;
+		QString message;
+	};
+
 	explicit HighResGuiLogTarget(QObject * parent = nullptr);
 
 	void write(const LogRecord & record) override;
+	QVector<Entry> takePending();
 
 signals:
-	void messageReady(int level, const QString & message);
+	void entriesAvailable();
+
+private:
+	mutable std::mutex pendingMutex;
+	QVector<Entry> pendingEntries;
+	std::atomic<bool> notified {false};
 };

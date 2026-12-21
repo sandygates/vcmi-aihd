@@ -42,6 +42,10 @@ public:
 	~DefPairingEditorServer() override;
 
 	QVector<QString> mountPoints() const override;
+	bool canHandleRequestDirectly(
+		const QString & path,
+		const QByteArray & method
+	) const override;
 	void handleRequest(
 		const QString & mountPoint,
 		const QString & path,
@@ -247,6 +251,10 @@ private:
 		int frame
 	) const;
 	bool itemHasCutout(const PairingItem & item, int frameIndex) const;
+	void setActiveModIdLocked(
+		const QString & modId,
+		const QString & configName = {}
+	);
 	void ensureResourcePicker();
 	bool applySavedPairings();
 	bool applyMappingsDocument(const QJsonObject & document);
@@ -278,6 +286,10 @@ private:
 	) const;
 
 	mutable QMutex requestMutex;
+	mutable QMutex resourcePickerSyncMutex;
+	bool pendingResourcePickerUpdate = false;
+	QJsonArray pendingResourcePickerTree;
+	QString pendingResourcePickerLabel;
 	ManualCutoutHandler manualCutoutHandler;
 	QString leftDirectory;
 	QString rightDirectory;

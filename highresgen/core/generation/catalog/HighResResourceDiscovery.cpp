@@ -26,6 +26,8 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QImageReader>
+#include <QMutex>
+#include <QMutexLocker>
 
 #include <algorithm>
 #include <set>
@@ -46,10 +48,15 @@ std::map<HighResModGenerator::EResourceCategory, int> HighResModGenerator::categ
 }
 
 std::map<HighResModGenerator::EResourceCategory, std::vector<ResourcePath>>
-HighResModGenerator::categorizedResources(const std::function<void(int, int)> & progress)
+HighResModGenerator::categorizedResources(
+	const std::function<void(int, int)> & progress,
+	const ISimpleResourceLoader * explicitLoader
+)
 {
 	std::map<EResourceCategory, std::vector<ResourcePath>> result;
-	const ISimpleResourceLoader * builtinResources = CResourceHandler::get(ModScope::scopeBuiltin());
+	const ISimpleResourceLoader * builtinResources = explicitLoader != nullptr
+		? explicitLoader
+		: CResourceHandler::get(ModScope::scopeBuiltin());
 	if(!builtinResources)
 		return result;
 
@@ -172,23 +179,38 @@ std::vector<HighResModGenerator::ForegroundCutoutSource> HighResModGenerator::fo
 	return result;
 }
 
-bool HighResModGenerator::inspectResource(const ResourcePath & resource, ResourceInfo & info)
+bool HighResModGenerator::inspectResource(
+	const ResourcePath & resource,
+	ResourceInfo & info,
+	const ISimpleResourceLoader * explicitLoader
+)
 {
+	const ISimpleResourceLoader * loader = explicitLoader != nullptr
+		? explicitLoader
+		: CResourceHandler::get(ModScope::scopeBuiltin());
+	if(!loader)
+		return false;
+
+	static QMutex cacheMutex;
 	static QHash<QString, ResourceInfo> cache;
-	const QString cacheKey = QString::fromStdString(resource.getName()) + QLatin1Char('|')
+	const QString cacheKey =
+		QString::number(reinterpret_cast<quintptr>(loader), 16)
+		+ QLatin1Char('|')
+		+ QString::fromStdString(resource.getName())
+		+ QLatin1Char('|')
 		+ QString::number(static_cast<int>(resource.getType()));
-	const auto cached = cache.constFind(cacheKey);
-	if(cached != cache.constEnd())
 	{
-		info = cached.value();
-		return true;
+		QMutexLocker locker(&cacheMutex);
+		const auto cached = cache.constFind(cacheKey);
+		if(cached != cache.constEnd())
+		{
+			info = cached.value();
+			return true;
+		}
 	}
 
 	try
 	{
-		const ISimpleResourceLoader * loader = CResourceHandler::get(ModScope::scopeBuiltin());
-		if(!loader)
-			return false;
 		const auto resourceStream = loader->load(resource);
 		if(!resourceStream)
 			return false;
@@ -207,7 +229,10 @@ bool HighResModGenerator::inspectResource(const ResourcePath & resource, Resourc
 			QString error;
 			const bool result = inspectDefAnimation(data, info.dimensions, info.frameCount, error);
 			if(result)
+			{
+				QMutexLocker locker(&cacheMutex);
 				cache.insert(cacheKey, info);
+			}
 			return result;
 		}
 
@@ -219,6 +244,7 @@ bool HighResModGenerator::inspectResource(const ResourcePath & resource, Resourc
 			info.dimensions = QSize(static_cast<int>(readUInt32LE(bytes + 4)), static_cast<int>(readUInt32LE(bytes + 8)));
 			if(info.dimensions.isValid())
 			{
+				QMutexLocker locker(&cacheMutex);
 				cache.insert(cacheKey, info);
 				return true;
 			}
@@ -233,6 +259,7 @@ bool HighResModGenerator::inspectResource(const ResourcePath & resource, Resourc
 		info.dimensions = reader.size();
 		if(info.dimensions.isValid())
 		{
+			QMutexLocker locker(&cacheMutex);
 			cache.insert(cacheKey, info);
 			return true;
 		}
@@ -273,9 +300,20 @@ bool HighResModGenerator::resourceFrameSize(
 			QString::number(reinterpret_cast<quintptr>(loader), 16)
 			+ QLatin1Char('|')
 			+ QString::fromStdString(resource.getName());
+		static QMutex frameSizeCacheMutex;
 		static QHash<QString, std::map<size_t, std::vector<QSize>>> frameSizeCache;
-		auto cached = frameSizeCache.find(cacheKey);
-		if(cached == frameSizeCache.end())
+		std::map<size_t, std::vector<QSize>> sizes;
+		bool foundInCache = false;
+		{
+			QMutexLocker locker(&frameSizeCacheMutex);
+			const auto cached = frameSizeCache.constFind(cacheKey);
+			if(cached != frameSizeCache.constEnd())
+			{
+				sizes = cached.value();
+				foundInCache = true;
+			}
+		}
+		if(!foundInCache)
 		{
 			const auto resourceStream = loader->load(resource);
 			if(!resourceStream)
@@ -288,7 +326,6 @@ bool HighResModGenerator::resourceFrameSize(
 				reinterpret_cast<const char *>(rawData.first.get()),
 				static_cast<int>(rawData.second)
 			);
-			std::map<size_t, std::vector<QSize>> sizes;
 			QString error;
 			if(!inspectDefAnimationFrameSizes(data, sizes, error))
 			{
@@ -299,13 +336,14 @@ bool HighResModGenerator::resourceFrameSize(
 				);
 				return false;
 			}
-			cached = frameSizeCache.insert(cacheKey, std::move(sizes));
+			QMutexLocker locker(&frameSizeCacheMutex);
+			frameSizeCache.insert(cacheKey, sizes);
 		}
 
 		const auto group = groupIndex
-			? cached->find(*groupIndex)
-			: cached->begin();
-		if(group == cached->end() || group->second.empty())
+			? sizes.find(*groupIndex)
+			: sizes.begin();
+		if(group == sizes.end() || group->second.empty())
 			return false;
 		const size_t selectedFrame = frameIndex.value_or(0);
 		if(selectedFrame >= group->second.size())
@@ -329,16 +367,23 @@ bool HighResModGenerator::isExternalFrameAnimationStub(const ResourcePath & reso
 	if(resource.getType() != EResType::ANIMATION)
 		return false;
 
-	const QString cacheKey = QString::fromStdString(resource.getName());
+	const ISimpleResourceLoader * loader = CResourceHandler::get(ModScope::scopeBuiltin());
+	const QString cacheKey =
+		QString::number(reinterpret_cast<quintptr>(loader), 16)
+		+ QLatin1Char('|')
+		+ QString::fromStdString(resource.getName());
+	static QMutex cacheMutex;
 	static QHash<QString, bool> cache;
-	const auto cached = cache.constFind(cacheKey);
-	if(cached != cache.constEnd())
-		return cached.value();
+	{
+		QMutexLocker locker(&cacheMutex);
+		const auto cached = cache.constFind(cacheKey);
+		if(cached != cache.constEnd())
+			return cached.value();
+	}
 
 	bool result = false;
 	try
 	{
-		const ISimpleResourceLoader * loader = CResourceHandler::get(ModScope::scopeBuiltin());
 		if(loader)
 		{
 			const auto resourceStream = loader->load(resource);
@@ -400,7 +445,10 @@ bool HighResModGenerator::isExternalFrameAnimationStub(const ResourcePath & reso
 			resource.getName()
 		);
 	}
-	cache.insert(cacheKey, result);
+	{
+		QMutexLocker locker(&cacheMutex);
+		cache.insert(cacheKey, result);
+	}
 	return result;
 }
 
@@ -466,7 +514,8 @@ bool HighResModGenerator::loadResourcePreviewSnapshot(
 	QByteArray & sourceData,
 	ResourceInfo & info,
 	std::vector<ResourceFrameReference> & references,
-	QImage & firstFrame
+	QImage & firstFrame,
+	const ISimpleResourceLoader * explicitLoader
 )
 {
 	sourceData.clear();
@@ -474,8 +523,9 @@ bool HighResModGenerator::loadResourcePreviewSnapshot(
 	firstFrame = {};
 	try
 	{
-		const ISimpleResourceLoader * loader =
-			CResourceHandler::get(ModScope::scopeBuiltin());
+		const ISimpleResourceLoader * loader = explicitLoader != nullptr
+			? explicitLoader
+			: CResourceHandler::get(ModScope::scopeBuiltin());
 		if(!loader)
 			return false;
 		const auto resourceStream = loader->load(resource);

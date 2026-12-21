@@ -15,6 +15,7 @@
 #include "../modding/HighResModCatalog.h"
 #include "../widgets/HighResWidgets.h"
 
+#include "DefAnimationClassifier.h"
 #include "../../../lib/VCMIDirs.h"
 #include "../../../lib/filesystem/CArchiveLoader.h"
 #include "../../../lib/filesystem/CZipLoader.h"
@@ -28,16 +29,18 @@
 #include <QComboBox>
 #include <QDateTime>
 #include <QDir>
-#include <QEventLoop>
 #include <QFileInfo>
-#include <QGuiApplication>
 #include <QMessageBox>
+#include <QMetaObject>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QTimer>
 #include <QVariant>
 
 #include <algorithm>
+#include <atomic>
+#include <limits>
+#include <thread>
 
 using namespace HighResUi;
 
@@ -418,102 +421,264 @@ void HighResModDialog::sourceModChanged(int index)
 
 	QElapsedTimer sourceTimer;
 	sourceTimer.start();
-	const int previousIndex = activeSourceIndex;
-	const QString previousModId = activeSourceModId;
-	const QString previousDirectory = activeSourceDirectory;
-	const QString previousLabel = activeSourceLabel;
-	WebSourceContext previousWebContext = currentWebSourceContextSnapshot();
-	activeSourceModId = sourceModCombo->itemData(index, SourceModIdRole).toString();
-	activeSourceDirectory = sourceModCombo->itemData(index, SourceDirectoryRole).toString();
+	const QString targetModId = sourceModCombo->itemData(index, SourceModIdRole).toString();
+	const QString targetDirectory = sourceModCombo->itemData(index, SourceDirectoryRole).toString();
+	const QString targetLabel = sourceModCombo->itemText(index);
 	logGlobal->info(
 		"Activating GUI source: id=%s directory=%s label=%s",
-		activeSourceModId.toStdString(),
-		activeSourceDirectory.toStdString(),
-		sourceModCombo->itemText(index).toStdString()
+		targetModId.toStdString(),
+		targetDirectory.toStdString(),
+		targetLabel.toStdString()
 	);
-	std::vector<SourceModGroup> groups;
-	std::map<ResourcePath, QString> resourceGroups;
-	std::map<ResourcePath, QString> resourceOutputDirectories;
-	std::map<
-		ResourcePath,
-		std::vector<HighResGeneration::ResourceSourceLocation>
-	> resourceSources;
-	std::unique_ptr<CResourceHandler> nextSourceFilesystem;
-	QString error;
-	if(!activateSelectedSource(
-		   groups,
-		   resourceGroups,
-		   resourceOutputDirectories,
-		   resourceSources,
-		   nextSourceFilesystem,
-		   error
-	   ))
-	{
-		activeSourceModId = previousModId;
-		activeSourceDirectory = previousDirectory;
-		activeSourceLabel = previousLabel;
-		CResourceHandler::setCurrent(sourceFilesystem.get());
-		const QSignalBlocker blocker(sourceModCombo);
-		sourceModCombo->setCurrentIndex(previousIndex);
-		logGlobal->error(
-			"Failed to activate GUI source %s after %lld ms: %s",
-			activeSourceModId.toStdString(),
-			sourceTimer.elapsed(),
-			error.toStdString()
-		);
-		QMessageBox::warning(this, tr("Unable to load mod resources"), error);
-		return;
-	}
 
-	activeSourceIndex = index;
-	activeSourceLabel = sourceModCombo->itemText(index);
-	refreshSourceConfigCombo();
-	if(!previousWebContext.sourceId.isEmpty() && previousWebContext.resourceModel)
+	WebSourceContext previousWebContext = currentWebSourceContextSnapshot();
+	sourceLoading = true;
+	categoryTree->setEnabled(false);
+	searchEdit->setEnabled(false);
+	saveTreeButton->setEnabled(false);
+	startButton->setEnabled(false);
+	advancedButton->setEnabled(false);
+	sourceModCombo->setEnabled(false);
+	sourceConfigCombo->setEnabled(false);
+	progressBar->setRange(0, 0);
+	progressPercentLabel->setText(QStringLiteral("..."));
+	setStatusText(tr("Loading source %1...").arg(targetLabel));
+
+	const quint64 generation = ++sourceLoadGeneration;
+	const HighResModCatalog * catalog = modCatalog.get();
+	const auto alive = dialogAlive;
+
+	struct MountResult
 	{
-		webSourceContexts[webSourceContextKey(
-			previousWebContext.sourceId,
-			previousWebContext.configName
-		)] =
-			std::move(previousWebContext);
-	}
-	sourceFilesystem = std::shared_ptr<CResourceHandler>(
-		std::move(nextSourceFilesystem)
-	);
-	CResourceHandler::setCurrent(sourceFilesystem.get());
-	loadMappingsForSource();
-	clearResourceSourceState();
-	sourceModGroups = std::move(groups);
-	resourceModel->resourceSourceGroups = std::move(resourceGroups);
-	resourceModel->resourceOutputDirectories = std::move(resourceOutputDirectories);
-	resourceModel->resourceSources = std::move(resourceSources);
-	if(!isDataSourceSelected())
-	{
-		QString cleanupError;
-		if(!WorkerProcessController::repairGeneratedModStructure(
-			   generatedModPathForSelection(HighResModGenerator::EAlgorithm::REALESRGAN),
-			   selectedSourceSubmodDirectories(),
-			   cleanupError
-		   ))
+		bool ok = false;
+		QString error;
+		std::vector<SourceModGroup> groups;
+		std::map<ResourcePath, QString> resourceGroups;
+		std::map<ResourcePath, QString> resourceOutputDirectories;
+		std::map<ResourcePath, std::vector<HighResGeneration::ResourceSourceLocation>> resourceSources;
+		std::unique_ptr<CResourceHandler> filesystem;
+	};
+
+	auto previousContextHolder =
+		std::make_shared<WebSourceContext>(std::move(previousWebContext));
+	asyncTasksPool.start(
+		[
+			this,
+			alive,
+			generation,
+			index,
+			targetModId,
+			targetDirectory,
+			targetLabel,
+			catalog,
+			sourceTimer,
+			previousContextHolder
+		]() mutable
 		{
-			logGlobal->warn(
-				"HD generator: failed to repair generated mod structure: %s",
-				cleanupError.toStdString()
-			);
-			QMessageBox::warning(
+			if(!alive->load(std::memory_order_acquire))
+				return;
+
+			auto mount = std::make_shared<MountResult>();
+			if(targetModId.isEmpty())
+			{
+				mount->ok = true;
+			}
+			else if(catalog == nullptr)
+			{
+				mount->error = tr("The mod catalog is not initialized.");
+			}
+			else
+			{
+				const std::string rootId = targetModId.toStdString();
+				const QString rootDirectory = modDirectoryName(rootId);
+				std::vector<std::string> mods;
+				for(const std::string & candidate : catalog->allMods())
+				{
+					if(candidate == rootId || candidate.starts_with(rootId + "."))
+						mods.push_back(candidate);
+				}
+				std::sort(
+					mods.begin(),
+					mods.end(),
+					[](const std::string & left, const std::string & right)
+					{
+						const auto depth = [](const std::string & id)
+						{
+							return std::count(id.begin(), id.end(), '.');
+						};
+						const auto leftDepth = depth(left);
+						const auto rightDepth = depth(right);
+						return leftDepth != rightDepth ? leftDepth < rightDepth : left < right;
+					}
+				);
+
+				std::vector<std::unique_ptr<ISimpleResourceLoader>> mounted;
+				int mountedFilesystems = 0;
+				for(const std::string & candidate : mods)
+				{
+					if(!alive->load(std::memory_order_acquire))
+						return;
+					try
+					{
+						JsonNode filesystemConfig = catalog->filesystemConfig(candidate);
+						if(filesystemConfig.isNull())
+							filesystemConfig = defaultModFilesystem();
+
+						auto fs = CResourceHandler::createFileSystem(
+							modFilesystemPrefix(candidate).toStdString(),
+							filesystemConfig
+						);
+						if(!fs)
+						{
+							logGlobal->warn(
+								"HD generator: mod %s has no readable content directory or archive",
+								candidate.c_str()
+							);
+							continue;
+						}
+						mounted.push_back(std::move(fs));
+						++mountedFilesystems;
+
+						const QString outputDirectory =
+							sourceOutputDirectory(rootId, candidate);
+						mount->groups.push_back({
+							QString::fromStdString(candidate),
+							rootDirectory,
+							outputDirectory,
+						});
+
+						const auto files = mounted.back()->getFilteredFiles(
+							[](const ResourcePath &) { return true; }
+						);
+						for(const ResourcePath & resource : files)
+						{
+							mount->resourceGroups[resource] = QString::fromStdString(candidate);
+							mount->resourceOutputDirectories[resource] = outputDirectory;
+
+							const auto providers = mounted.back()->getResourcesWithName(resource);
+							for(auto provider = providers.rbegin(); provider != providers.rend(); ++provider)
+							{
+								const HighResGeneration::ResourceSourceLocation location = sourceLocation(
+									**provider,
+									resource,
+									outputDirectory
+								);
+								if(location.path.isEmpty())
+									continue;
+								mount->resourceSources[resource].push_back(location);
+								break;
+							}
+						}
+					}
+					catch(const std::exception & exception)
+					{
+						logGlobal->warn(
+							"HD generator: failed to mount mod %s: %s",
+							candidate.c_str(),
+							exception.what()
+						);
+					}
+				}
+
+				if(mountedFilesystems == 0)
+				{
+					mount->error = tr("No readable content was found in the selected mod.");
+				}
+				else
+				{
+					mount->filesystem =
+						CResourceHandler::createSourceFilesystem(std::move(mounted));
+					mount->ok = true;
+				}
+			}
+
+			if(!alive->load(std::memory_order_acquire))
+				return;
+
+			QMetaObject::invokeMethod(
 				this,
-				tr("Unable to repair generated mod structure"),
-				cleanupError
+				[
+					this,
+					alive,
+					generation,
+					index,
+					targetModId,
+					targetDirectory,
+					targetLabel,
+					sourceTimer,
+					previousContextHolder,
+					mount
+				]() mutable
+				{
+					if(!alive->load(std::memory_order_acquire) || generation != sourceLoadGeneration)
+						return;
+
+					if(!mount->ok)
+					{
+						sourceLoading = false;
+						{
+							const QSignalBlocker blocker(sourceModCombo);
+							sourceModCombo->setCurrentIndex(activeSourceIndex);
+						}
+						categoryTree->setEnabled(resourceModel->treeReady);
+						searchEdit->setEnabled(resourceModel->treeReady);
+						saveTreeButton->setEnabled(resourceModel->treeReady && !selectionLocked);
+						advancedButton->setEnabled(resourceModel->treeReady);
+						sourceModCombo->setEnabled(!selectionLocked && !deletionRunning);
+						sourceConfigCombo->setEnabled(!selectionLocked && !deletionRunning);
+						progressBar->setRange(0, 100);
+						progressBar->setValue(100);
+						updateStartButtonState();
+						logGlobal->error(
+							"Failed to activate GUI source %s after %lld ms: %s",
+							targetModId.toStdString(),
+							sourceTimer.elapsed(),
+							mount->error.toStdString()
+						);
+						QMessageBox::warning(this, tr("Unable to load mod resources"), mount->error);
+						return;
+					}
+
+					activeSourceIndex = index;
+					activeSourceModId = targetModId;
+					activeSourceDirectory = targetDirectory;
+					activeSourceLabel = targetLabel;
+					refreshSourceConfigCombo();
+					if(
+						!previousContextHolder->sourceId.isEmpty()
+						&& previousContextHolder->resourceModel
+					)
+					{
+						webSourceContexts[webSourceContextKey(
+							previousContextHolder->sourceId,
+							previousContextHolder->configName
+						)] = std::move(*previousContextHolder);
+					}
+					sourceFilesystem = std::shared_ptr<CResourceHandler>(
+						std::move(mount->filesystem)
+					);
+					CResourceHandler::setCurrent(sourceFilesystem.get());
+					loadMappingsForSource();
+					clearResourceSourceState();
+					sourceModGroups = std::move(mount->groups);
+					resourceModel->resourceSourceGroups = std::move(mount->resourceGroups);
+					resourceModel->resourceOutputDirectories =
+						std::move(mount->resourceOutputDirectories);
+					resourceModel->resourceSources = std::move(mount->resourceSources);
+					updateSessionPaths();
+					logGlobal->info(
+						"Activated GUI source %s with %d mounted groups in %lld ms",
+						activeSourceModId.isEmpty() ? "data" : activeSourceModId.toStdString(),
+						static_cast<int>(sourceModGroups.size()),
+						sourceTimer.elapsed()
+					);
+					sourceLoading = false;
+					reloadResourceCatalog();
+				},
+				Qt::QueuedConnection
 			);
 		}
-	}
-	updateSessionPaths();
-	logGlobal->info(
-		"Activated GUI source %s with %d mounted groups in %lld ms",
-		activeSourceModId.isEmpty() ? "data" : activeSourceModId.toStdString(),
-		static_cast<int>(sourceModGroups.size()),
-		sourceTimer.elapsed()
 	);
-	reloadResourceCatalog();
 }
 
 
@@ -682,9 +847,14 @@ void HighResModDialog::clearResourceSourceState(bool keepSourceLocations)
 	resourceModel->unavailableResourceKeys.clear();
 	resourceModel->unavailableResourceCheckedKeys.clear();
 	resourceModel->generatedScaleMasks.clear();
+	resourceModel->generatedUpdatedAtMs.clear();
+	resourceModel->generatedScaleCacheComplete = false;
 	resourceModel->resourceInfoIndex = 0;
 	resourceModel->selectionInitialized = false;
 	resourceModel->treeReady = false;
+	++statusIndexGeneration;
+	++estimateGeneration;
+	estimateUpToDate = false;
 
 	previewModel->selectionCache.clear();
 	previewModel->generatedFrames.clear();
@@ -742,78 +912,346 @@ void HighResModDialog::reloadResourceCatalog()
 		sourceName.toStdString()
 	);
 	setStatusText(tr("Loading resources from %1...").arg(sourceName));
-	QGuiApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 
-	resourceModel->resourceCatalog = HighResModGenerator::categorizedResources(
-		[this](int completed, int total)
+	const quint64 generation = ++sourceLoadGeneration;
+	const std::shared_ptr<CResourceHandler> sourceFs = sourceFilesystem;
+	const ISimpleResourceLoader * loader = sourceFs
+		? sourceFs->getLoader(ModScope::scopeBuiltin())
+		: CResourceHandler::get(ModScope::scopeBuiltin());
+	const bool shouldRepairSubmods = !isDataSourceSelected();
+	const QString repairModPath = shouldRepairSubmods
+		? generatedModPathForSelection(HighResModGenerator::EAlgorithm::REALESRGAN)
+		: QString();
+	const std::set<QString> repairSubmodDirs = shouldRepairSubmods
+		? selectedSourceSubmodDirectories()
+		: std::set<QString>{};
+	const auto alive = dialogAlive;
+
+	asyncTasksPool.start(
+		[
+			this,
+			alive,
+			generation,
+			catalogTimer,
+			progressBase,
+			sourceFs,
+			loader,
+			shouldRepairSubmods,
+			repairModPath,
+			repairSubmodDirs
+		]() mutable
 		{
-			const int units = total > 0 ? 5 + completed * 65 / total : 5;
-			const int progressBase = initialCatalogLoaded ? 0 : 70;
-			progressBar->setValue(
-				progressBase + (100 - progressBase) * std::clamp(units, 0, 100) / 100
+			if(!alive->load(std::memory_order_acquire))
+				return;
+
+			QString cleanupError;
+			if(shouldRepairSubmods && !repairModPath.isEmpty())
+			{
+				if(!WorkerProcessController::repairGeneratedModStructure(
+					   repairModPath,
+					   repairSubmodDirs,
+					   cleanupError
+				   ))
+				{
+					logGlobal->warn(
+						"HD generator: failed to repair generated mod structure: %s",
+						cleanupError.toStdString()
+					);
+				}
+			}
+
+			QElapsedTimer progressThrottle;
+			progressThrottle.start();
+			auto catalog = HighResModGenerator::categorizedResources(
+				[this, alive, generation, progressBase, &progressThrottle](int completed, int total)
+				{
+					if(!alive->load(std::memory_order_acquire))
+						return;
+					if(completed < total && progressThrottle.elapsed() < 50)
+						return;
+					progressThrottle.restart();
+					QMetaObject::invokeMethod(
+						this,
+						[this, alive, generation, progressBase, completed, total]()
+						{
+							if(!alive->load(std::memory_order_acquire) || generation != sourceLoadGeneration)
+								return;
+							const int units = total > 0 ? 5 + completed * 65 / total : 5;
+							progressBar->setValue(
+								progressBase + (100 - progressBase) * std::clamp(units, 0, 100) / 100
+							);
+							setStatusText(tr("Loading resource catalog... %1/%2").arg(completed).arg(total));
+						},
+						Qt::QueuedConnection
+					);
+				},
+				loader
 			);
-			setStatusText(tr("Loading resource catalog... %1/%2").arg(completed).arg(total));
-			QGuiApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+
+			if(!alive->load(std::memory_order_acquire))
+				return;
+
+			QMetaObject::invokeMethod(
+				this,
+				[
+					this,
+					alive,
+					generation,
+					catalogTimer,
+					progressBase,
+					cleanupError,
+					catalog = std::move(catalog)
+				]() mutable
+				{
+					if(!alive->load(std::memory_order_acquire) || generation != sourceLoadGeneration)
+						return;
+
+					if(!cleanupError.isEmpty())
+					{
+						QMessageBox::warning(
+							this,
+							tr("Unable to repair generated mod structure"),
+							cleanupError
+						);
+					}
+
+					resourceModel->resourceCatalog = std::move(catalog);
+					std::map<HighResModGenerator::EResourceCategory, int> counts;
+					int totalResources = 0;
+					int imageResources = 0;
+					int animationResources = 0;
+					for(const auto & [category, resources] : resourceModel->resourceCatalog)
+					{
+						counts[category] = static_cast<int>(resources.size());
+						totalResources += counts[category];
+						for(const ResourcePath & resource : resources)
+						{
+							if(resource.getType() == EResType::ANIMATION)
+								++animationResources;
+							else
+								++imageResources;
+						}
+					}
+					logStartupInfo(
+						QStringLiteral("source=%1 catalog resources=%2 images=%3 animations=%4 categories=%5")
+							.arg(sourceModCombo->currentData(SourceModIdRole).toString())
+							.arg(totalResources)
+							.arg(imageResources)
+							.arg(animationResources)
+							.arg(counts.size())
+					);
+					logGlobal->info(
+						"Resource catalog scanned: source=%s resources=%d images=%d animations=%d categories=%d",
+						selectedSourceModId().isEmpty()
+							? "data"
+							: selectedSourceModId().toStdString(),
+						totalResources,
+						imageResources,
+						animationResources,
+						static_cast<int>(counts.size())
+					);
+
+					progressBar->setValue(
+						progressBase + (100 - progressBase) * 72 / 100
+					);
+					setStatusText(tr("Preparing resource categories..."));
+
+					resourceModel->resourceTreeGroups.clear();
+					resourceModel->resourceTreeRootFiles.clear();
+					const bool treeFileExists = QFileInfo::exists(resourceTreePath());
+					const bool loadedTree = loadResourceTree();
+					const bool generatedTree = !loadedTree && !treeFileExists;
+					const QString treeSource = loadedTree
+						? QStringLiteral("json")
+						: generatedTree
+							? QStringLiteral("generated")
+							: QStringLiteral("default");
+
+					if(loadedTree)
+					{
+						finishCatalogLoadStage(
+							generation,
+							catalogTimer,
+							totalResources,
+							treeSource,
+							generatedTree
+						);
+						return;
+					}
+
+					buildFallbackResourceTree();
+					std::vector<ResourcePath> defResources;
+					QSet<QString> seenKeys;
+					for(const auto & [category, resources] : resourceModel->resourceCatalog)
+					{
+						Q_UNUSED(category);
+						for(const ResourcePath & resource : resources)
+						{
+							if(resource.getType() != EResType::ANIMATION)
+								continue;
+							const QString key = resourceCacheKey(resource);
+							if(seenKeys.contains(key))
+								continue;
+							seenKeys.insert(key);
+							defResources.push_back(resource);
+						}
+					}
+					std::sort(
+						defResources.begin(),
+						defResources.end(),
+						[](const ResourcePath & lhs, const ResourcePath & rhs)
+						{
+							return resourceNameLess(lhs.getOriginalName(), rhs.getOriginalName());
+						}
+					);
+					const std::shared_ptr<CResourceHandler> rootFs = sourceFilesystem;
+					const ISimpleResourceLoader * rootLoader = rootFs
+						? rootFs->getLoader("root")
+						: CResourceHandler::get();
+					setStatusText(tr("Classifying DEF animations..."));
+					asyncTasksPool.start(
+						[
+							this,
+							alive,
+							generation,
+							catalogTimer,
+							totalResources,
+							treeSource,
+							generatedTree,
+							defResources = std::move(defResources),
+							rootFs,
+							rootLoader
+						]()
+						{
+							if(!alive->load(std::memory_order_acquire))
+								return;
+							std::vector<std::pair<ResourcePath, bool>> classified;
+							if(rootLoader != nullptr && !defResources.empty())
+							{
+								struct BatchItem
+								{
+									ResourcePath resource;
+									std::vector<unsigned char> bytes;
+									HighResMvp::DefAnimationClassification classification;
+									std::string error;
+								};
+								constexpr size_t batchSize = 64;
+								const size_t hardwareThreads = std::max<size_t>(
+									1,
+									std::min<size_t>(std::thread::hardware_concurrency(), 8)
+								);
+								for(size_t offset = 0; offset < defResources.size(); offset += batchSize)
+								{
+									if(!alive->load(std::memory_order_acquire))
+										return;
+									const size_t end = std::min(offset + batchSize, defResources.size());
+									std::vector<BatchItem> batch;
+									batch.reserve(end - offset);
+									for(size_t index = offset; index < end; ++index)
+									{
+										const ResourcePath & resource = defResources[index];
+										const auto stream = rootLoader->load(resource);
+										if(!stream)
+											continue;
+										const auto rawData = stream->readAll();
+										if(rawData.second <= 0 || rawData.second > std::numeric_limits<int>::max())
+											continue;
+										BatchItem item;
+										item.resource = resource;
+										item.bytes.assign(rawData.first.get(), rawData.first.get() + rawData.second);
+										batch.push_back(std::move(item));
+									}
+									const size_t workerCount = std::min(hardwareThreads, batch.size());
+									if(workerCount <= 1)
+									{
+										for(BatchItem & item : batch)
+											item.classification = HighResMvp::classifyDefAnimationFromMemory(item.bytes, item.error);
+									}
+									else
+									{
+										std::atomic<size_t> nextIndex{0};
+										std::vector<std::thread> workers;
+										workers.reserve(workerCount);
+										for(size_t worker = 0; worker < workerCount; ++worker)
+										{
+											workers.emplace_back([&batch, &nextIndex]()
+											{
+												while(true)
+												{
+													const size_t itemIndex = nextIndex.fetch_add(1);
+													if(itemIndex >= batch.size())
+														break;
+													BatchItem & item = batch[itemIndex];
+													item.classification = HighResMvp::classifyDefAnimationFromMemory(item.bytes, item.error);
+												}
+											});
+										}
+										for(std::thread & worker : workers)
+											worker.join();
+									}
+									for(const BatchItem & item : batch)
+									{
+										if(item.classification.kind != HighResMvp::DefAnimationKind::INVALID)
+											classified.emplace_back(item.resource, item.classification.animation);
+									}
+								}
+							}
+							if(!alive->load(std::memory_order_acquire))
+								return;
+							QMetaObject::invokeMethod(
+								this,
+								[
+									this,
+									alive,
+									generation,
+									catalogTimer,
+									totalResources,
+									treeSource,
+									generatedTree,
+									classified = std::move(classified)
+								]()
+								{
+									if(!alive->load(std::memory_order_acquire) || generation != sourceLoadGeneration)
+										return;
+									for(const auto & [resource, animation] : classified)
+									{
+										resourceModel->resourceAnimationOverrides.insert_or_assign(
+											resource,
+											animation
+										);
+									}
+									finishCatalogLoadStage(
+										generation,
+										catalogTimer,
+										totalResources,
+										treeSource,
+										generatedTree
+									);
+								},
+								Qt::QueuedConnection
+							);
+						}
+					);
+				},
+				Qt::QueuedConnection
+			);
 		}
 	);
+}
 
-	std::map<HighResModGenerator::EResourceCategory, int> counts;
-	int totalResources = 0;
-	int imageResources = 0;
-	int animationResources = 0;
-	for(const auto & [category, resources] : resourceModel->resourceCatalog)
-	{
-		counts[category] = static_cast<int>(resources.size());
-		totalResources += counts[category];
-		for(const ResourcePath & resource : resources)
-		{
-			if(resource.getType() == EResType::ANIMATION)
-				++animationResources;
-			else
-				++imageResources;
-		}
-	}
-	logStartupInfo(
-		QStringLiteral("source=%1 catalog resources=%2 images=%3 animations=%4 categories=%5")
-			.arg(sourceModCombo->currentData(SourceModIdRole).toString())
-			.arg(totalResources)
-			.arg(imageResources)
-			.arg(animationResources)
-			.arg(counts.size())
-	);
-	logGlobal->info(
-		"Resource catalog scanned: source=%s resources=%d images=%d animations=%d categories=%d",
-		selectedSourceModId().isEmpty()
-			? "data"
-			: selectedSourceModId().toStdString(),
-		totalResources,
-		imageResources,
-		animationResources,
-		static_cast<int>(counts.size())
-	);
+void HighResModDialog::finishCatalogLoadStage(
+	quint64 generation,
+	QElapsedTimer catalogTimer,
+	int totalResources,
+	const QString & treeSource,
+	bool generatedTree
+)
+{
+	if(generation != sourceLoadGeneration)
+		return;
 
-	setCatalogProgress(72);
-	setStatusText(tr("Preparing resource categories..."));
-	QGuiApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-	resourceModel->resourceTreeGroups.clear();
-	resourceModel->resourceTreeRootFiles.clear();
-	QString treeSource;
-	const bool treeFileExists = QFileInfo::exists(resourceTreePath());
-	const bool loadedTree = loadResourceTree();
-	bool generatedTree = false;
-	if(!loadedTree)
-	{
-		buildFallbackResourceTree();
-		classifyFallbackDefAnimations();
-		generatedTree = !treeFileExists;
-	}
 	if(isDataSourceSelected())
 		regroupMainMenuResources();
-	treeSource = loadedTree
-		? QStringLiteral("json")
-		: generatedTree
-			? QStringLiteral("generated")
-			: QStringLiteral("default");
 	refreshUnmappedResources();
 
 	std::function<void(ResourceTreeFolder &)> sortNodeFiles;
@@ -847,63 +1285,132 @@ void HighResModDialog::reloadResourceCatalog()
 		}
 	}
 	rebuildResourceTreeWidget();
-	primeGenerationStatusCache();
-	applyDetectedGeneratedScales();
 	logStartupInfo(
 		QStringLiteral("resource tree source=%1 groups=%2")
 			.arg(treeSource)
 			.arg(resourceModel->resourceTreeGroups.size())
 	);
 
-	setCatalogProgress(85);
+	const int progressBase = initialCatalogLoaded ? 0 : 70;
+	progressBar->setValue(
+		progressBase + (100 - progressBase) * 85 / 100
+	);
 	setStatusText(tr("Checking generated resources..."));
-	QGuiApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-	QTimer::singleShot(0, this, [this, totalResources, catalogTimer, treeSource]()
-	{
-		resourceModel->treeReady = true;
-		sourceLoading = false;
-		refreshGenerationStatus();
-		categoryTree->setEnabled(true);
-		searchEdit->setEnabled(true);
-		saveTreeButton->setEnabled(true);
-		advancedButton->setEnabled(true);
-		sourceModCombo->setEnabled(true);
-		sourceConfigCombo->setEnabled(true);
-		progressBar->setValue(100);
-		setStatusText(
-			totalResources > 0
-				? tr("Ready: %1 resources from %2.").arg(totalResources).arg(sourceModCombo->currentText())
-				: tr("No supported images or animations were found in %1.").arg(sourceModCombo->currentText())
-		);
-		logGlobal->info(
-			"Resource catalog ready: source=%s resources=%d elapsed=%lld ms tree=%s",
-			selectedSourceModId().isEmpty()
-				? "data"
-				: selectedSourceModId().toStdString(),
+
+	const quint64 statusGen = ++statusIndexGeneration;
+	const QString expectedContextKey = webSourceContextKey(
+		selectedSourceModId(),
+		selectedConfigName()
+	);
+	auto queries = buildGenerationStatusQueries();
+	const std::vector<int> supportedScales(
+		HighResModGenerator::supportedScales.begin(),
+		HighResModGenerator::supportedScales.end()
+	);
+	const auto alive = dialogAlive;
+
+	asyncTasksPool.start(
+		[
+			this,
+			alive,
+			generation,
+			statusGen,
+			expectedContextKey,
+			catalogTimer,
 			totalResources,
-			catalogTimer.elapsed(),
-			treeSource.toStdString()
-		);
-		if(!initialCatalogLoaded && vcmiInitializationTimer.isValid())
+			treeSource,
+			queries = std::move(queries),
+			supportedScales
+		]() mutable
 		{
-			logGlobal->info(
-				"VCMI initialization completed in %lld ms",
-				vcmiInitializationTimer.elapsed()
+			if(!alive->load(std::memory_order_acquire))
+				return;
+			QElapsedTimer indexTimer;
+			indexTimer.start();
+			auto statuses = HighResModGenerator::generatedResourceStatuses(
+				queries,
+				supportedScales
+			);
+			const qint64 indexElapsedMs = indexTimer.elapsed();
+			if(!alive->load(std::memory_order_acquire))
+				return;
+			QMetaObject::invokeMethod(
+				this,
+				[
+					this,
+					alive,
+					generation,
+					statusGen,
+					expectedContextKey,
+					catalogTimer,
+					totalResources,
+					treeSource,
+					statuses = std::move(statuses),
+					indexElapsedMs
+				]()
+				{
+					if(!alive->load(std::memory_order_acquire) || generation != sourceLoadGeneration)
+						return;
+					if(
+						statusGen == statusIndexGeneration
+						&& webSourceContextKey(
+							selectedSourceModId(),
+							selectedConfigName()
+						) == expectedContextKey
+					)
+					{
+						applyGenerationStatusCache(statuses, indexElapsedMs);
+					}
+					applyDetectedGeneratedScales();
+					resourceModel->treeReady = true;
+					sourceLoading = false;
+					refreshGenerationStatus();
+					categoryTree->setEnabled(true);
+					searchEdit->setEnabled(true);
+					saveTreeButton->setEnabled(true);
+					advancedButton->setEnabled(true);
+					sourceModCombo->setEnabled(true);
+					sourceConfigCombo->setEnabled(true);
+					progressBar->setValue(100);
+					setStatusText(
+						totalResources > 0
+							? tr("Ready: %1 resources from %2.").arg(totalResources).arg(sourceModCombo->currentText())
+							: tr("No supported images or animations were found in %1.").arg(sourceModCombo->currentText())
+					);
+					logGlobal->info(
+						"Resource catalog ready: source=%s resources=%d elapsed=%lld ms tree=%s",
+						selectedSourceModId().isEmpty()
+							? "data"
+							: selectedSourceModId().toStdString(),
+						totalResources,
+						catalogTimer.elapsed(),
+						treeSource.toStdString()
+					);
+					if(!initialCatalogLoaded && vcmiInitializationTimer.isValid())
+					{
+						logGlobal->info(
+							"VCMI initialization completed in %lld ms",
+							vcmiInitializationTimer.elapsed()
+						);
+					}
+					if(!resourceTable->isHidden()
+						&& allResourcesRoot && allResourcesRoot->childCount() > 0
+						&& allResourcesRoot->child(0)->childCount() > 0)
+					{
+						categoryTree->setCurrentItem(allResourcesRoot->child(0)->child(0));
+					}
+					syncDefPairingResourceTree();
+					setBusy(false);
+					if(!initialCatalogLoaded)
+					{
+						initialCatalogLoaded = true;
+						benchmarkPerformance();
+					}
+				},
+				Qt::QueuedConnection
 			);
 		}
-		if(allResourcesRoot && allResourcesRoot->childCount() > 0
-			&& allResourcesRoot->child(0)->childCount() > 0)
-		{
-			categoryTree->setCurrentItem(allResourcesRoot->child(0)->child(0));
-		}
-		syncDefPairingResourceTree();
-		setBusy(false);
-		if(!initialCatalogLoaded)
-		{
-			initialCatalogLoaded = true;
-			benchmarkPerformance();
-		}
-	});
+	);
 }
 
 

@@ -198,6 +198,14 @@ QVector<QString> AnimationMappingEditorServer::mountPoints() const
 	return {QStringLiteral("mapping/animation")};
 }
 
+bool AnimationMappingEditorServer::canHandleRequestDirectly(
+	const QString &,
+	const QByteArray &
+) const
+{
+	return true;
+}
+
 void AnimationMappingEditorServer::handleRequest(
 	const QString &,
 	const QString & path,
@@ -221,10 +229,17 @@ void AnimationMappingEditorServer::handleEditorRequest(
 	{
 		if(path == QStringLiteral("api/status"))
 		{
+			QJsonObject reviewData;
+			bool isScanning = false;
+			{
+				const std::lock_guard lock(stateMutex);
+				reviewData = review.data;
+				isScanning = scanning;
+			}
 			QString error;
-			const QJsonObject data = review.data.isEmpty()
+			const QJsonObject data = reviewData.isEmpty()
 				? loadConfigReviewData(error)
-				: review.data;
+				: reviewData;
 			if(!error.isEmpty())
 			{
 				setHighResWebJson(response, 500, {{"ok", false}, {"error", error}});
@@ -235,7 +250,7 @@ void AnimationMappingEditorServer::handleEditorRequest(
 				200,
 				{
 					{"ok", true},
-					{"scanning", scanning},
+					{"scanning", isScanning},
 					{"available", data.value("count").toInt() > 0},
 					{"configOnly", data.value("configOnly").toBool()},
 					{"count", data.value("count").toInt()}
@@ -245,9 +260,14 @@ void AnimationMappingEditorServer::handleEditorRequest(
 		}
 		if(path == QStringLiteral("api/data"))
 		{
-			if(!review.data.isEmpty())
+			QJsonObject reviewData;
 			{
-				setHighResWebJson(response, 200, review.data);
+				const std::lock_guard lock(stateMutex);
+				reviewData = review.data;
+			}
+			if(!reviewData.isEmpty())
+			{
+				setHighResWebJson(response, 200, reviewData);
 				return;
 			}
 
@@ -306,13 +326,23 @@ void AnimationMappingEditorServer::handleEditorRequest(
 		}
 		if(path.startsWith(QStringLiteral("assets/")))
 		{
-			const auto asset = review.assets.constFind(path);
-			if(asset == review.assets.constEnd())
+			QByteArray assetData;
+			bool found = false;
+			{
+				const std::lock_guard lock(stateMutex);
+				const auto asset = review.assets.constFind(path);
+				if(asset != review.assets.constEnd())
+				{
+					assetData = asset.value();
+					found = true;
+				}
+			}
+			if(!found)
 			{
 				setHighResWebNotFound(response);
 				return;
 			}
-			setHighResWebBytes(response, 200, asset.value(), "image/png");
+			setHighResWebBytes(response, 200, assetData, "image/png");
 			return;
 		}
 
@@ -347,33 +377,33 @@ void AnimationMappingEditorServer::handleEditorRequest(
 
 void AnimationMappingEditorServer::startScan(HighResWebResponse & response)
 {
-	if(scanning)
+	std::thread previousThread;
 	{
-		setHighResWebJson(response, 409, {{"ok", false}, {"error", QStringLiteral("Scan is already running.")}});
-		return;
+		const std::lock_guard lock(stateMutex);
+		if(scanning)
+		{
+			setHighResWebJson(response, 409, {{"ok", false}, {"error", QStringLiteral("Scan is already running.")}});
+			return;
+		}
+		scanning = true;
+		previousThread = std::move(scanThread);
 	}
-	if(scanThread.joinable())
-		scanThread.join();
+	if(previousThread.joinable())
+		previousThread.join();
 
-	scanning = true;
-	scanThread = std::thread(
+	std::thread nextThread(
 		[this]()
 		{
 			HighResModGenerator::AnimationMappingReview result;
 			QString error;
 			const bool ok = HighResModGenerator::buildAnimationMappingReview(result, error);
-			QMetaObject::invokeMethod(
-				this,
-				[this, result = std::move(result), error = std::move(error), ok]() mutable
-				{
-					if(!ok)
-						review.data = {};
-					finishScan(std::move(result), ok ? QString() : error);
-				},
-				Qt::QueuedConnection
-			);
+			finishScan(std::move(result), ok ? QString() : error);
 		}
 	);
+	{
+		const std::lock_guard lock(stateMutex);
+		scanThread = std::move(nextThread);
+	}
 	setHighResWebJson(response, 200, {{"ok", true}, {"scanning", true}});
 }
 
@@ -382,9 +412,12 @@ void AnimationMappingEditorServer::finishScan(
 	const QString & error
 )
 {
-	scanning = false;
+	const std::lock_guard lock(stateMutex);
 	if(error.isEmpty())
 		review = std::move(result);
+	else
+		review.data = {};
+	scanning = false;
 }
 
 void AnimationMappingEditorServer::saveMappings(
@@ -433,21 +466,24 @@ void AnimationMappingEditorServer::saveMappings(
 	};
 
 	const QString path = configPath();
-	QDir().mkpath(QFileInfo(path).absolutePath());
-	if(QFile::exists(path))
-		QFile::copy(path, path + QStringLiteral(".backup"));
+	{
+		const std::lock_guard lock(saveMutex);
+		QDir().mkpath(QFileInfo(path).absolutePath());
+		if(QFile::exists(path))
+			QFile::copy(path, path + QStringLiteral(".backup"));
 
-	QSaveFile file(path);
-	if(!file.open(QIODevice::WriteOnly))
-	{
-		setHighResWebJson(response, 500, {{"ok", false}, {"error", QStringLiteral("Failed to open mapping configuration for writing.")}});
-		return;
-	}
-	file.write(QJsonDocument(config).toJson(QJsonDocument::Indented));
-	if(!file.commit())
-	{
-		setHighResWebJson(response, 500, {{"ok", false}, {"error", QStringLiteral("Failed to save mapping configuration.")}});
-		return;
+		QSaveFile file(path);
+		if(!file.open(QIODevice::WriteOnly))
+		{
+			setHighResWebJson(response, 500, {{"ok", false}, {"error", QStringLiteral("Failed to open mapping configuration for writing.")}});
+			return;
+		}
+		file.write(QJsonDocument(config).toJson(QJsonDocument::Indented));
+		if(!file.commit())
+		{
+			setHighResWebJson(response, 500, {{"ok", false}, {"error", QStringLiteral("Failed to save mapping configuration.")}});
+			return;
+		}
 	}
 
 	setHighResWebJson(

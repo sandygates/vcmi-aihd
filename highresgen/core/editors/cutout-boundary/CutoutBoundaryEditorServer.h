@@ -20,6 +20,7 @@
 #include <QObject>
 #include <QVector>
 
+#include <mutex>
 #include <vector>
 
 class CutoutBoundaryEditorServer final : public QObject, public HighResWebModule
@@ -35,6 +36,10 @@ public:
 	~CutoutBoundaryEditorServer() override;
 
 	QVector<QString> mountPoints() const override;
+	bool canHandleRequestDirectly(
+		const QString & path,
+		const QByteArray & method
+	) const override;
 	void handleRequest(
 		const QString & mountPoint,
 		const QString & path,
@@ -45,6 +50,9 @@ public:
 	) override;
 	void setExtraSources(
 		std::vector<HighResModGenerator::ForegroundCutoutSource> sources
+	);
+	void addExtraSource(
+		const HighResModGenerator::ForegroundCutoutSource & source
 	);
 
 private:
@@ -73,12 +81,16 @@ private:
 	bool ensureSources(QString & error);
 	bool ensureUpscaler(QString & error);
 
+	mutable std::mutex sourcesMutex;
+	mutable std::mutex upscalerMutex;
+	mutable std::mutex saveMutex;
 	QVector<SourceData> sources;
 	std::vector<HighResModGenerator::ForegroundCutoutSource> extraSources;
 	HighResUpscale::Cache upscaleCache;
 	RealESRGANUpscaler upscaler;
 	QString modelDirectory;
 	QString upscalerError;
+	quint64 sourcesGeneration = 0;
 	bool sourcesLoaded = false;
 	bool upscalerAttempted = false;
 };

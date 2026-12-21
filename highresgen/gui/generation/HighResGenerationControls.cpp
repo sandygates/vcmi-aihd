@@ -12,6 +12,7 @@
 
 #include "../common/HighResDialogHelpers.h"
 #include "../dialog/HighResModDialog.h"
+#include "../logging/HighResGuiLogTarget.h"
 #include "../mappings/HighResMappingDialog.h"
 #include "../mappings/HighResMappingModel.h"
 #include "../schemes/HighResSchemeDialog.h"
@@ -31,7 +32,9 @@
 #include "../../../lib/logging/CLogger.h"
 
 #include <QBuffer>
+#include <QMetaObject>
 #include <QScrollBar>
+#include <QThread>
 #include <QUrlQuery>
 
 using namespace HighResUi;
@@ -104,7 +107,21 @@ bool HighResModDialog::ensureWebServer(QString & error)
 					int frame
 				)
 				{
-					return openManualContourEditor(mappingName, pair, frame);
+					if(QThread::currentThread() == thread())
+						return openManualContourEditor(mappingName, pair, frame);
+					QString error;
+					if(!QMetaObject::invokeMethod(
+						this,
+						[this, &error, mappingName, pair, frame]()
+						{
+							error = openManualContourEditor(mappingName, pair, frame);
+						},
+						Qt::BlockingQueuedConnection
+					))
+					{
+						return QStringLiteral("Server is stopping.");
+					}
+					return error;
 				}
 			);
 			syncDefPairingResourceTree();
@@ -507,6 +524,42 @@ QJsonObject HighResModDialog::guiRequest(
 	int & status
 )
 {
+	if(QThread::currentThread() != thread())
+	{
+		if(action == QStringLiteral("bootstrap"))
+			return guiBootstrapOffThread(payload, status);
+		if(action == QStringLiteral("detail"))
+			return guiResourceDetailOffThread(payload, status);
+		if(action == QStringLiteral("metadata"))
+			return guiResourceMetadataOffThread(payload, status);
+		if(action == QStringLiteral("preview"))
+			return guiPreviewOffThread(payload, status);
+		if(action == QStringLiteral("preview-sequence"))
+			return guiPreviewSequenceOffThread(payload, status);
+		if(
+			action == QStringLiteral("tree")
+			&& payload.value("operation").toString()
+				== QStringLiteral("auto-detect-animations")
+		)
+		{
+			return guiAutoDetectAnimationsOffThread(payload, status);
+		}
+		QJsonObject result;
+		if(!QMetaObject::invokeMethod(
+			this,
+			[this, &result, &status, action, payload]()
+			{
+				result = guiRequest(action, payload, status);
+			},
+			Qt::BlockingQueuedConnection
+		))
+		{
+			status = 503;
+			return {{"ok", false}, {"error", QStringLiteral("Server is stopping.")}};
+		}
+		return result;
+	}
+
 	const QString currentSourceId = guiSourceId(selectedSourceModId());
 	const QString currentConfigName = selectedConfigName();
 	const QString requestedSourceId = guiSourceId(
@@ -612,6 +665,9 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 				resourceModel->generatedResourceKeys.contains(key);
 			const bool hasGeneratedFiles =
 				generatedScaleMaskForResource(resource) != 0;
+			const qint64 generatedUpdatedAt = hasGeneratedFiles
+				? generatedUpdatedAtForResource(resource)
+				: 0;
 			const bool excluded =
 				resourceModel->generationExcludedResourceKeys.contains(key);
 			const bool unavailable =
@@ -637,6 +693,12 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 				{"selected", resourceModel->selectedResourceKeys.contains(key)},
 				{"generated", generated},
 				{"hasGeneratedFiles", hasGeneratedFiles},
+				{
+					"generatedUpdatedAt",
+					generatedUpdatedAt > 0
+						? QJsonValue(generatedUpdatedAt)
+						: QJsonValue(QJsonValue::Null)
+				},
 				{"excluded", excluded},
 				{"unavailable", unavailable},
 				{"selectable", !generated && !excluded && !unavailable},
@@ -1184,6 +1246,29 @@ void HighResModDialog::appendUiLog(int level, const QString & message)
 		appendPlainTextPreservingScroll(logView, message);
 }
 
+void HighResModDialog::flushUiLogs()
+{
+	if(guiLogTargetPtr == nullptr)
+		return;
+	const auto batch = guiLogTargetPtr->takePending();
+	if(batch.isEmpty())
+		return;
+
+	QStringList visible;
+	visible.reserve(batch.size());
+	for(const auto & entry : batch)
+	{
+		uiLogEntries.push_back({entry.level, entry.message});
+		if(entry.level >= uiLogLevelThreshold)
+			visible.push_back(entry.message);
+	}
+	constexpr int maxBufferedEntries = 5000;
+	if(uiLogEntries.size() > maxBufferedEntries)
+		uiLogEntries.remove(0, uiLogEntries.size() - maxBufferedEntries);
+	if(!visible.isEmpty())
+		appendPlainTextPreservingScroll(logView, visible.join(QLatin1Char('\n')));
+}
+
 void HighResModDialog::rebuildUiLogView()
 {
 	QStringList visible;
@@ -1310,7 +1395,21 @@ void HighResModDialog::openDefPairingEditor()
 			int frame
 		)
 		{
-			return openManualContourEditor(mappingName, pair, frame);
+			if(QThread::currentThread() == thread())
+				return openManualContourEditor(mappingName, pair, frame);
+			QString error;
+			if(!QMetaObject::invokeMethod(
+				this,
+				[this, &error, mappingName, pair, frame]()
+				{
+					error = openManualContourEditor(mappingName, pair, frame);
+				},
+				Qt::BlockingQueuedConnection
+			))
+			{
+				return QStringLiteral("Server is stopping.");
+			}
+			return error;
 		}
 	);
 	defPairingServer->setActiveModId(
@@ -1336,7 +1435,8 @@ void HighResModDialog::openDefPairingEditor()
 QString HighResModDialog::openCutoutBoundaryEditor(
 	const ResourcePath & source,
 	int frame,
-	bool showDialogs
+	bool showDialogs,
+	bool openInBrowser
 )
 {
 	QWidget * messageParent = QApplication::activeModalWidget();
@@ -1356,7 +1456,12 @@ QString HighResModDialog::openCutoutBoundaryEditor(
 		{},
 		4,
 	};
-	cutoutBoundaryServer->setExtraSources({extra});
+	if(openInBrowser)
+		cutoutBoundaryServer->setExtraSources({extra});
+	else
+		cutoutBoundaryServer->addExtraSource(extra);
+	if(!openInBrowser)
+		return {};
 	QUrl url = webServer->url(QStringLiteral("cutout/boundary"));
 	url.setQuery(QStringLiteral("frame=%1").arg(frame));
 	if(!QDesktopServices::openUrl(url))
@@ -1474,7 +1579,7 @@ void HighResModDialog::setBusy(bool busy)
 	if(!busy)
 	{
 		updateStartButtonState();
-		if(resourceTable->currentRow() >= 0)
+		if(!previewPanel->isHidden() && resourceTable->currentRow() >= 0)
 			resourceSelected(resourceTable->currentRow(), 0);
 	}
 }
@@ -1493,10 +1598,12 @@ void HighResModDialog::setSelectionLocked(bool locked)
 	static_cast<SelectionTreeWidget *>(categoryTree)->setCheckboxLocked(locked);
 	if(!locked)
 	{
-		updateResourceTableHeaderState();
+		if(!resourceTable->isHidden())
+			updateResourceTableHeaderState();
 		if(resourceModel->treeReady)
-			refreshGenerationStatus();
+			refreshGenerationStatusAsync();
 		return;
 	}
-	updateResourceTableHeaderState();
+	if(!resourceTable->isHidden())
+		updateResourceTableHeaderState();
 }

@@ -28,21 +28,22 @@ struct Route
 	QString action;
 	QString operation;
 	bool binary = false;
+	bool direct = false;
 };
 
 const QVector<Route> & routes()
 {
 	static const QVector<Route> value{
-		{"GET", "{mod}/bootstrap", "bootstrap", {}},
+		{"GET", "{mod}/bootstrap", "bootstrap", {}, false, true},
 		{"GET", "{mod}/generation/status", "generation-status", {}},
 		{"POST", "{mod}/generation/jobs", "generate", {}},
 		{"PUT", "{mod}/generation/selections", "select", {}},
 		{"PUT", "{mod}/generation/scales", "scales", {}},
-		{"GET", "{mod}/resources/{id}", "detail", {}},
-		{"POST", "{mod}/resource-metadata", "metadata", {}},
-		{"GET", "{mod}/resource-previews/{mode}/{frame}/{id}", "preview", {}},
-		{"GET", "{mod}/resource-preview-images/{variant}/{frame}/{id}", "preview-image", {}, true},
-		{"GET", "{mod}/animation-previews/{mode}/{id}", "preview-sequence", {}},
+		{"GET", "{mod}/resources/{id}", "detail", {}, false, true},
+		{"POST", "{mod}/resource-metadata", "metadata", {}, false, true},
+		{"GET", "{mod}/resource-previews/{mode}/{frame}/{id}", "preview", {}, false, true},
+		{"GET", "{mod}/resource-preview-images/{variant}/{frame}/{id}", "preview-image", {}, true, true},
+		{"GET", "{mod}/animation-previews/{mode}/{id}", "preview-sequence", {}, false, true},
 		{"PUT", "{mod}/resource-tree", "tree", "save"},
 		{"POST", "{mod}/resource-tree/groups", "tree", "add-group"},
 		{"POST", "{mod}/resource-tree/folders", "tree", "add-folder"},
@@ -50,7 +51,7 @@ const QVector<Route> & routes()
 		{"PUT", "{mod}/resource-tree/folders/name", "tree", "rename"},
 		{"DELETE", "{mod}/resource-tree/nodes", "tree", "delete"},
 		{"PUT", "{mod}/resource-tree/animations", "tree", "animation"},
-		{"POST", "{mod}/resource-tree/animations/auto-detect", "tree", "auto-detect-animations"},
+		{"POST", "{mod}/resource-tree/animations/auto-detect", "tree", "auto-detect-animations", false, true},
 		{"PUT", "{mod}/resource-tree/seeds", "tree", "seed"},
 		{"PUT", "{mod}/resource-tree/refines", "tree", "refine"},
 		{"PUT", "{mod}/resource-tree/algorithms", "tree", "algorithm"},
@@ -142,24 +143,22 @@ bool HighResGuiEditorServer::canHandleRequestDirectly(
 	const QByteArray & method
 ) const
 {
-	if(method != "GET")
-		return false;
 	if(!path.startsWith(QStringLiteral("api/")))
-		return true;
-	if(!binaryHandler)
-		return false;
+		return method == "GET";
 	const QString apiPath = path.mid(QStringLiteral("api/").size());
 	const QStringList segments = pathSegments(apiPath);
 	QHash<QString, QString> params;
 	for(const Route & candidate : routes())
 	{
 		if(
-			candidate.binary
+			candidate.direct
 			&& candidate.method == method
 			&& matchRoute(candidate.pattern, segments, params)
 		)
 		{
-			return true;
+			return candidate.binary
+				? static_cast<bool>(binaryHandler)
+				: static_cast<bool>(handler);
 		}
 	}
 	return false;

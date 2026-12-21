@@ -36,13 +36,94 @@ struct ArchiveResource
 		EAlgorithm algorithm = EAlgorithm::REALESRGAN;
 		bool valid = true;
 	} scheme;
+	qint64 modifiedAtMs = 0;
 };
 
 struct GeneratedArchiveIndex
 {
 	QString signature;
 	QHash<QString, std::vector<ArchiveResource>> resources;
+	/// Maps case-folded "sprites{scale}x/{base}" -> algorithm -> latest frame mtime (ms).
+	QHash<QString, QHash<int, qint64>> animationFrameUpdatedAtMs;
 };
+
+qint64 dosDateTimeToLocalMs(uLong dosDateTime)
+{
+	const quint16 rawDate = static_cast<quint16>((dosDateTime >> 16) & 0xFFFFu);
+	const quint16 rawTime = static_cast<quint16>(dosDateTime & 0xFFFFu);
+	if((rawDate == 0 && rawTime == 0) || (rawDate == 0x0021u && rawTime == 0))
+		return 0;
+	const int year = 1980 + ((rawDate >> 9) & 0x7Fu);
+	const int month = (rawDate >> 5) & 0x0Fu;
+	const int day = rawDate & 0x1Fu;
+	const int hour = (rawTime >> 11) & 0x1Fu;
+	const int minute = (rawTime >> 5) & 0x3Fu;
+	const int second = (rawTime & 0x1Fu) * 2;
+	const QDate date(year, month, day);
+	const QTime time(hour, minute, second);
+	if(!date.isValid() || !time.isValid())
+		return 0;
+	return QDateTime(date, time).toMSecsSinceEpoch();
+}
+
+void assignZipFileInfoTimestamp(
+	zip_fileinfo & fileInfo,
+	const QDateTime & dateTime
+)
+{
+	if(!dateTime.isValid())
+		return;
+	const QDateTime local = dateTime.toLocalTime();
+	const QDate date = local.date();
+	const QTime time = local.time();
+	if(date.year() < 1980 || date.year() > 2107)
+		return;
+	fileInfo.dosDate = 0;
+	fileInfo.tmz_date.tm_sec = time.second();
+	fileInfo.tmz_date.tm_min = time.minute();
+	fileInfo.tmz_date.tm_hour = time.hour();
+	fileInfo.tmz_date.tm_mday = date.day();
+	fileInfo.tmz_date.tm_mon = date.month() - 1;
+	fileInfo.tmz_date.tm_year = date.year();
+}
+
+void recordAnimationFrameTimestamp(
+	QHash<QString, QHash<int, qint64>> & frameMap,
+	const QString & normalizedRelativePath,
+	EAlgorithm algorithm,
+	qint64 modifiedAtMs
+)
+{
+	if(modifiedAtMs <= 0)
+		return;
+	if(!normalizedRelativePath.startsWith(QStringLiteral("SPRITES"), Qt::CaseInsensitive)
+		|| !normalizedRelativePath.endsWith(QStringLiteral(".PNG"), Qt::CaseInsensitive))
+	{
+		return;
+	}
+	const int lastSlash = normalizedRelativePath.lastIndexOf(QLatin1Char('/'));
+	if(lastSlash <= 0)
+		return;
+	const QString prefixKey = normalizedRelativePath.left(lastSlash).toCaseFolded();
+	auto & byAlgorithm = frameMap[prefixKey];
+	const int algorithmKey = static_cast<int>(algorithm);
+	byAlgorithm[algorithmKey] = std::max(byAlgorithm.value(algorithmKey, 0), modifiedAtMs);
+}
+
+qint64 animationFrameUpdatedAt(
+	const QHash<QString, QHash<int, qint64>> & frameMap,
+	int scale,
+	const QString & baseName,
+	EAlgorithm expectedAlgorithm
+)
+{
+	const QString prefixKey =
+		QStringLiteral("SPRITES%1X/%2").arg(scale).arg(baseName).toCaseFolded();
+	const auto found = frameMap.constFind(prefixKey);
+	if(found == frameMap.constEnd())
+		return 0;
+	return found.value().value(static_cast<int>(expectedAlgorithm), 0);
+}
 
 QMutex generatedArchiveCacheMutex;
 std::map<QString, std::shared_ptr<const GeneratedArchiveIndex>> generatedArchiveCache;
@@ -200,7 +281,9 @@ ArchiveRemovalOutcome removeEntriesFromArchive(
 	ArchiveRemovalOutcome outcome;
 	QElapsedTimer timer;
 	timer.start();
-	outcome.sizeBefore = QFileInfo(archivePath).size();
+	const QFileInfo archiveInfo(archivePath);
+	outcome.sizeBefore = archiveInfo.size();
+	const QDateTime archiveModifiedAt = archiveInfo.lastModified();
 
 	const boost::filesystem::path sourcePath =
 		TextOperations::Utf8TofilesystemPath(archivePath.toUtf8().toStdString());
@@ -340,13 +423,20 @@ ArchiveRemovalOutcome removeEntriesFromArchive(
 		if(!entry.isEmpty() && !filter.matches(entry))
 		{
 			zip_fileinfo fileInfo{};
-			fileInfo.dosDate = info.dosDate;
-			fileInfo.tmz_date.tm_sec = info.tmu_date.tm_sec;
-			fileInfo.tmz_date.tm_min = info.tmu_date.tm_min;
-			fileInfo.tmz_date.tm_hour = info.tmu_date.tm_hour;
-			fileInfo.tmz_date.tm_mday = info.tmu_date.tm_mday;
-			fileInfo.tmz_date.tm_mon = info.tmu_date.tm_mon;
-			fileInfo.tmz_date.tm_year = info.tmu_date.tm_year;
+			if(dosDateTimeToLocalMs(info.dosDate) > 0)
+			{
+				fileInfo.dosDate = info.dosDate;
+				fileInfo.tmz_date.tm_sec = info.tmu_date.tm_sec;
+				fileInfo.tmz_date.tm_min = info.tmu_date.tm_min;
+				fileInfo.tmz_date.tm_hour = info.tmu_date.tm_hour;
+				fileInfo.tmz_date.tm_mday = info.tmu_date.tm_mday;
+				fileInfo.tmz_date.tm_mon = info.tmu_date.tm_mon;
+				fileInfo.tmz_date.tm_year = info.tmu_date.tm_year;
+			}
+			else
+			{
+				assignZipFileInfoTimestamp(fileInfo, archiveModifiedAt);
+			}
 			fileInfo.internal_fa = info.internal_fa;
 			fileInfo.external_fa = info.external_fa;
 			if(zipOpenNewFileInZip4_64(
@@ -659,21 +749,100 @@ std::shared_ptr<const GeneratedArchiveIndex> generatedArchiveIndexForPaths(
 	{
 		try
 		{
+			const QFileInfo archiveInfo(path);
+			const qint64 archiveModifiedAtMs =
+				archiveInfo.lastModified().toMSecsSinceEpoch();
 			const ArchiveResource::Scheme scheme = readGeneratedScheme(
-				QFileInfo(path).absolutePath()
+				archiveInfo.absolutePath()
 			);
 			const boost::filesystem::path archivePath =
 				TextOperations::Utf8TofilesystemPath(path.toUtf8().toStdString());
-			ZipArchive archive(archivePath);
-			for(const std::string & entry : archive.listFiles())
+			CDefaultIOApi readApi;
+#if MINIZIP_NEEDS_32BIT_FUNCS
+			auto readApiStructure = readApi.getApiStructure32();
+			unzFile archive = unzOpen2(archivePath.c_str(), &readApiStructure);
+#else
+			auto readApiStructure = readApi.getApiStructure();
+			unzFile archive = unzOpen2_64(archivePath.c_str(), &readApiStructure);
+#endif
+			if(archive == nullptr)
+				throw std::runtime_error("Failed to open zip archive.");
+
+			struct ArchiveCloser
 			{
-				if(entry.empty() || entry.back() == '/')
-					continue;
-				const ResourcePath resource(entry);
-				index->resources[archiveResourceKey(resource)].push_back(
-					ArchiveResource{path, resource, entry, scheme}
-				);
+				unzFile handle = nullptr;
+				~ArchiveCloser()
+				{
+					if(handle != nullptr)
+						unzClose(handle);
+				}
+			} closer{archive};
+
+			int status = unzGoToFirstFile(archive);
+			while(status == UNZ_OK)
+			{
+				unz_file_info64 info{};
+				if(unzGetCurrentFileInfo64(
+					   archive,
+					   &info,
+					   nullptr,
+					   0,
+					   nullptr,
+					   0,
+					   nullptr,
+					   0
+				   )
+				   != UNZ_OK)
+				{
+					throw std::runtime_error("Failed to read zip entry info.");
+				}
+				std::string entry(static_cast<size_t>(info.size_filename), '\0');
+				if(!entry.empty()
+					&& unzGetCurrentFileInfo64(
+						   archive,
+						   &info,
+						   entry.data(),
+						   static_cast<uLong>(entry.size()),
+						   nullptr,
+						   0,
+						   nullptr,
+						   0
+					   )
+					   != UNZ_OK)
+				{
+					throw std::runtime_error("Failed to read zip entry name.");
+				}
+				if(!entry.empty() && entry.back() != '/')
+				{
+					qint64 entryModifiedAtMs = dosDateTimeToLocalMs(info.dosDate);
+					if(entryModifiedAtMs <= 0)
+						entryModifiedAtMs = archiveModifiedAtMs;
+					const ResourcePath resource(entry);
+					index->resources[archiveResourceKey(resource)].push_back(
+						ArchiveResource{
+							path,
+							resource,
+							entry,
+							scheme,
+							entryModifiedAtMs,
+						}
+					);
+					if(scheme.valid)
+					{
+						QString normalizedEntry = QString::fromUtf8(entry.c_str(), static_cast<int>(entry.size()));
+						normalizedEntry.replace(QLatin1Char('\\'), QLatin1Char('/'));
+						recordAnimationFrameTimestamp(
+							index->animationFrameUpdatedAtMs,
+							normalizedEntry,
+							scheme.algorithm,
+							entryModifiedAtMs
+						);
+					}
+				}
+				status = unzGoToNextFile(archive);
 			}
+			if(status != UNZ_END_OF_LIST_OF_FILE)
+				throw std::runtime_error("Failed to iterate zip archive entries.");
 		}
 		catch(const std::exception & exception)
 		{
@@ -734,7 +903,8 @@ struct GeneratedOutputSnapshot
 	qint64 generationStart = -1;
 	ArchiveResource::Scheme scheme;
 	std::shared_ptr<const GeneratedArchiveIndex> archiveIndex;
-	QHash<QString, QSet<int>> looseContentAlgorithms;
+	QHash<QString, QHash<int, qint64>> looseContentModifiedAtMs;
+	QHash<QString, QHash<int, qint64>> looseAnimationFrameUpdatedAtMs;
 };
 
 struct GeneratedLooseContentDirectory
@@ -852,42 +1022,66 @@ std::shared_ptr<const GeneratedOutputSnapshot> generatedOutputSnapshot(
 			const QString suffix = QFileInfo(relativePath).suffix().toLower();
 			if(suffix != QStringLiteral("png") && suffix != QStringLiteral("json"))
 				continue;
+			const QFileInfo fileInfo = files.fileInfo();
+			const qint64 modifiedAtMs = fileInfo.lastModified().toMSecsSinceEpoch();
 			const ResourcePath resource(relativePath.toStdString());
-			snapshot->looseContentAlgorithms[archiveResourceKey(resource)].insert(
-				static_cast<int>(loose.scheme.algorithm)
-			);
+			auto & byAlgorithm =
+				snapshot->looseContentModifiedAtMs[archiveResourceKey(resource)];
+			const int algorithmKey = static_cast<int>(loose.scheme.algorithm);
+			byAlgorithm[algorithmKey] =
+				std::max(byAlgorithm.value(algorithmKey, 0), modifiedAtMs);
+			if(suffix == QStringLiteral("png"))
+			{
+				recordAnimationFrameTimestamp(
+					snapshot->looseAnimationFrameUpdatedAtMs,
+					QDir::fromNativeSeparators(relativePath),
+					loose.scheme.algorithm,
+					modifiedAtMs
+				);
+			}
 		}
 	}
 	cache.emplace(key, snapshot);
 	return snapshot;
 }
 
-bool generatedSnapshotContainsArchiveEntry(
+bool generatedSnapshotArchiveEntry(
 	const GeneratedOutputSnapshot & snapshot,
 	const QString & path,
-	EAlgorithm expectedAlgorithm
+	EAlgorithm expectedAlgorithm,
+	qint64 & modifiedAtMs
 )
 {
-	return generatedArchiveResource(
+	const ArchiveResource * archived = generatedArchiveResource(
 		*snapshot.archiveIndex,
 		path,
 		expectedAlgorithm
-	) != nullptr;
+	);
+	if(archived == nullptr)
+		return false;
+	modifiedAtMs = std::max(modifiedAtMs, archived->modifiedAtMs);
+	return true;
 }
 
-bool generatedSnapshotContainsLooseEntry(
+bool generatedSnapshotLooseEntry(
 	const GeneratedOutputSnapshot & snapshot,
 	const QString & path,
-	EAlgorithm expectedAlgorithm
+	EAlgorithm expectedAlgorithm,
+	qint64 & modifiedAtMs
 )
 {
 	const ResourcePath resource = resourcePathFromQString(path);
-	const auto entries = snapshot.looseContentAlgorithms.constFind(
+	const auto entries = snapshot.looseContentModifiedAtMs.constFind(
 		archiveResourceKey(resource)
 	);
-	if(entries == snapshot.looseContentAlgorithms.constEnd())
+	if(entries == snapshot.looseContentModifiedAtMs.constEnd())
 		return false;
-	return entries.value().contains(static_cast<int>(expectedAlgorithm));
+	const auto algorithmEntry =
+		entries.value().constFind(static_cast<int>(expectedAlgorithm));
+	if(algorithmEntry == entries.value().constEnd())
+		return false;
+	modifiedAtMs = std::max(modifiedAtMs, algorithmEntry.value());
+	return true;
 }
 
 bool generatedResourceInSnapshot(
@@ -895,62 +1089,121 @@ bool generatedResourceInSnapshot(
 	const ResourcePath & resource,
 	int scale,
 	const QString & imageRelativePath,
-	EAlgorithm expectedAlgorithm
+	EAlgorithm expectedAlgorithm,
+	qint64 & updatedAtMs
 )
 {
 	if(resource.getType() == EResType::IMAGE)
 	{
 		if(imageRelativePath.isEmpty())
 			return false;
-		const QString path = snapshot.contentRoot.filePath(
-			imageRelativePath + QStringLiteral(".PNG")
-		);
-		return (
-			generatedSchemeMatches(snapshot.scheme, expectedAlgorithm)
-			&& generatedFileIsComplete(
-				QFileInfo(path),
-				snapshot.generationStart
-			)
-		) || generatedSnapshotContainsArchiveEntry(
-			snapshot,
-			imageRelativePath + QStringLiteral(".PNG"),
-			expectedAlgorithm
-		) || generatedSnapshotContainsLooseEntry(
-			snapshot,
-			imageRelativePath + QStringLiteral(".PNG"),
-			expectedAlgorithm
-		);
+		const QString entryPath = imageRelativePath + QStringLiteral(".PNG");
+		bool found = false;
+		if(generatedSchemeMatches(snapshot.scheme, expectedAlgorithm))
+		{
+			const QFileInfo file(snapshot.contentRoot.filePath(entryPath));
+			if(generatedFileIsComplete(file, snapshot.generationStart))
+			{
+				found = true;
+				updatedAtMs = std::max(
+					updatedAtMs,
+					file.lastModified().toMSecsSinceEpoch()
+				);
+			}
+		}
+		if(generatedSnapshotArchiveEntry(
+			   snapshot,
+			   entryPath,
+			   expectedAlgorithm,
+			   updatedAtMs
+		   ))
+		{
+			found = true;
+		}
+		if(generatedSnapshotLooseEntry(
+			   snapshot,
+			   entryPath,
+			   expectedAlgorithm,
+			   updatedAtMs
+		   ))
+		{
+			found = true;
+		}
+		return found;
 	}
 
 	if(resource.getType() == EResType::ANIMATION)
 	{
 		const QStringList baseNames = generatedAnimationBases(resource);
-		return std::any_of(
-			baseNames.begin(),
-			baseNames.end(),
-			[&snapshot, scale, expectedAlgorithm](const QString & baseName)
+		bool found = false;
+		for(const QString & baseName : baseNames)
+		{
+			const QString relativePath =
+				QStringLiteral("SPRITES%1X/%2.JSON")
+					.arg(scale)
+					.arg(baseName);
+			if(generatedSchemeMatches(snapshot.scheme, expectedAlgorithm))
 			{
-				const QString relativePath =
-					QStringLiteral("SPRITES%1X/%2.JSON")
-						.arg(scale)
-						.arg(baseName);
-				return (
-					generatedSchemeMatches(snapshot.scheme, expectedAlgorithm)
-					&& generatedFileIsComplete(
-						QFileInfo(snapshot.contentRoot.filePath(relativePath)),
-						snapshot.generationStart
+				const QFileInfo layout(snapshot.contentRoot.filePath(relativePath));
+				if(generatedFileIsComplete(layout, snapshot.generationStart))
+				{
+					found = true;
+					updatedAtMs = std::max(
+						updatedAtMs,
+						layout.lastModified().toMSecsSinceEpoch()
+					);
+					const QFileInfo framesDir(
+						snapshot.contentRoot.filePath(
+							QStringLiteral("SPRITES%1X/%2").arg(scale).arg(baseName)
+						)
+					);
+					if(framesDir.exists())
+					{
+						updatedAtMs = std::max(
+							updatedAtMs,
+							framesDir.lastModified().toMSecsSinceEpoch()
+						);
+					}
+				}
+			}
+			if(generatedSnapshotArchiveEntry(
+				   snapshot,
+				   relativePath,
+				   expectedAlgorithm,
+				   updatedAtMs
+			   ))
+			{
+				found = true;
+				updatedAtMs = std::max(
+					updatedAtMs,
+					animationFrameUpdatedAt(
+						snapshot.archiveIndex->animationFrameUpdatedAtMs,
+						scale,
+						baseName,
+						expectedAlgorithm
 					)
-				) || generatedSnapshotContainsArchiveEntry(
-					snapshot,
-					relativePath,
-					expectedAlgorithm
-				) || generatedSnapshotContainsLooseEntry(
-					snapshot,
-					relativePath,
-					expectedAlgorithm
 				);
 			}
-		);
+			if(generatedSnapshotLooseEntry(
+				   snapshot,
+				   relativePath,
+				   expectedAlgorithm,
+				   updatedAtMs
+			   ))
+			{
+				found = true;
+				updatedAtMs = std::max(
+					updatedAtMs,
+					animationFrameUpdatedAt(
+						snapshot.looseAnimationFrameUpdatedAtMs,
+						scale,
+						baseName,
+						expectedAlgorithm
+					)
+				);
+			}
+		}
+		return found;
 	}
 	return false;
 }
@@ -960,42 +1213,66 @@ bool generatedPackagedResourceInArchive(
 	const ResourcePath & resource,
 	int scale,
 	const QString & imageRelativePath,
-	EAlgorithm expectedAlgorithm
+	EAlgorithm expectedAlgorithm,
+	qint64 * updatedAtMs = nullptr
 )
 {
 	if(packageArchiveIndex == nullptr)
 		return false;
-	const auto archiveContains = [
+	const auto archiveEntry = [
 		packageArchiveIndex,
 		expectedAlgorithm
-	](const QString & path)
+	](const QString & path) -> const ArchiveResource *
 	{
 		return generatedArchiveResource(
 			*packageArchiveIndex,
 			path,
 			expectedAlgorithm
-		) != nullptr;
+		);
 	};
 	if(resource.getType() == EResType::IMAGE)
 	{
-		return !imageRelativePath.isEmpty()
-			&& archiveContains(imageRelativePath + QStringLiteral(".PNG"));
+		if(imageRelativePath.isEmpty())
+			return false;
+		const ArchiveResource * archived = archiveEntry(
+			imageRelativePath + QStringLiteral(".PNG")
+		);
+		if(archived == nullptr)
+			return false;
+		if(updatedAtMs != nullptr)
+			*updatedAtMs = std::max(*updatedAtMs, archived->modifiedAtMs);
+		return true;
 	}
 	if(resource.getType() == EResType::ANIMATION)
 	{
 		const QStringList baseNames = generatedAnimationBases(resource);
-		return std::any_of(
-			baseNames.begin(),
-			baseNames.end(),
-			[&archiveContains, scale](const QString & baseName)
+		bool found = false;
+		for(const QString & baseName : baseNames)
+		{
+			const ArchiveResource * archived = archiveEntry(
+				QStringLiteral("SPRITES%1X/%2.JSON")
+					.arg(scale)
+					.arg(baseName)
+			);
+			if(archived != nullptr)
 			{
-				return archiveContains(
-					QStringLiteral("SPRITES%1X/%2.JSON")
-						.arg(scale)
-						.arg(baseName)
-				);
+				found = true;
+				if(updatedAtMs != nullptr)
+				{
+					*updatedAtMs = std::max(*updatedAtMs, archived->modifiedAtMs);
+					*updatedAtMs = std::max(
+						*updatedAtMs,
+						animationFrameUpdatedAt(
+							packageArchiveIndex->animationFrameUpdatedAtMs,
+							scale,
+							baseName,
+							expectedAlgorithm
+						)
+					);
+				}
 			}
-		);
+		}
+		return found;
 	}
 	return false;
 }
@@ -1215,6 +1492,10 @@ HighResModGenerator::generatedResourceInfo(
 				++result.completedScales;
 				result.previewPath = path;
 				result.targetDirectory = modRoot.absolutePath();
+				result.updatedAtMs = std::max(
+					result.updatedAtMs,
+					file.lastModified().toMSecsSinceEpoch()
+				);
 				continue;
 			}
 
@@ -1238,6 +1519,10 @@ HighResModGenerator::generatedResourceInfo(
 					result.targetDirectory = QFileInfo(
 						archived->archivePath
 					).absolutePath();
+					result.updatedAtMs = std::max(
+						result.updatedAtMs,
+						archived->modifiedAtMs
+					);
 					continue;
 				}
 			}
@@ -1252,6 +1537,10 @@ HighResModGenerator::generatedResourceInfo(
 				++result.completedScales;
 				result.previewPath = loose->contentDirectory.filePath(imageEntry);
 				result.targetDirectory = loose->modDirectory.absolutePath();
+				result.updatedAtMs = std::max(
+					result.updatedAtMs,
+					QFileInfo(result.previewPath).lastModified().toMSecsSinceEpoch()
+				);
 			}
 		}
 	}
@@ -1281,6 +1570,17 @@ HighResModGenerator::generatedResourceInfo(
 						continue;
 					++result.completedScales;
 					result.previewPath = files.front().absoluteFilePath();
+					result.updatedAtMs = std::max(
+						result.updatedAtMs,
+						layout.lastModified().toMSecsSinceEpoch()
+					);
+					for(const QFileInfo & frameFile : files)
+					{
+						result.updatedAtMs = std::max(
+							result.updatedAtMs,
+							frameFile.lastModified().toMSecsSinceEpoch()
+						);
+					}
 					break;
 				}
 
@@ -1310,6 +1610,19 @@ HighResModGenerator::generatedResourceInfo(
 							archivedLayout->archivePath
 						).absolutePath();
 						result.previewPath = files.front();
+						result.updatedAtMs = std::max(
+							result.updatedAtMs,
+							archivedLayout->modifiedAtMs
+						);
+						result.updatedAtMs = std::max(
+							result.updatedAtMs,
+							animationFrameUpdatedAt(
+								archiveIndex->animationFrameUpdatedAtMs,
+								scale,
+								baseName,
+								algorithm
+							)
+						);
 						break;
 					}
 				}
@@ -1332,6 +1645,19 @@ HighResModGenerator::generatedResourceInfo(
 					result.outputDirectory = outputDirectory;
 					result.targetDirectory = loose->modDirectory.absolutePath();
 					result.previewPath = files.front().absoluteFilePath();
+					result.updatedAtMs = std::max(
+						result.updatedAtMs,
+						QFileInfo(loose->contentDirectory.filePath(archiveLayoutPath))
+							.lastModified()
+							.toMSecsSinceEpoch()
+					);
+					for(const QFileInfo & frameFile : files)
+					{
+						result.updatedAtMs = std::max(
+							result.updatedAtMs,
+							frameFile.lastModified().toMSecsSinceEpoch()
+						);
+					}
 					break;
 				}
 			}
@@ -1646,13 +1972,13 @@ bool HighResModGenerator::isResourceGenerated(
 	return false;
 }
 
-std::map<ResourcePath, quint8>
-HighResModGenerator::generatedResourceScaleMasks(
+std::map<ResourcePath, HighResModGenerator::ResourceGenerationStatus>
+HighResModGenerator::generatedResourceStatuses(
 	const std::vector<ResourceGenerationStatusQuery> & queries,
 	const std::vector<int> & scales
 )
 {
-	std::map<ResourcePath, quint8> result;
+	std::map<ResourcePath, ResourceGenerationStatus> result;
 	GeneratedOutputSnapshotCache snapshots;
 	std::map<QString, std::shared_ptr<const GeneratedArchiveIndex>> packageArchives;
 	for(const ResourceGenerationStatusQuery & query : queries)
@@ -1662,7 +1988,7 @@ HighResModGenerator::generatedResourceScaleMasks(
 				? generatedModPath(EAlgorithm::REALESRGAN)
 				: query.outputModPath
 		);
-		quint8 mask = 0;
+		ResourceGenerationStatus status;
 		for(int scale : scales)
 		{
 			const QString imageRelativePath =
@@ -1670,6 +1996,7 @@ HighResModGenerator::generatedResourceScaleMasks(
 					? scaledResourcePath(query.resource, scale)
 					: QString();
 			bool generated = true;
+			qint64 scaleUpdatedAtMs = 0;
 			if(query.sourceLocations.empty())
 			{
 				const auto snapshot = generatedOutputSnapshot(outputRoot, snapshots);
@@ -1678,7 +2005,8 @@ HighResModGenerator::generatedResourceScaleMasks(
 					query.resource,
 					scale,
 					imageRelativePath,
-					query.algorithm
+					query.algorithm,
+					scaleUpdatedAtMs
 				);
 			}
 			else
@@ -1700,7 +2028,8 @@ HighResModGenerator::generatedResourceScaleMasks(
 							query.resource,
 							scale,
 							imageRelativePath,
-							query.algorithm
+							query.algorithm,
+							scaleUpdatedAtMs
 						);
 					}
 					else
@@ -1719,7 +2048,8 @@ HighResModGenerator::generatedResourceScaleMasks(
 							query.resource,
 							scale,
 							imageRelativePath,
-							query.algorithm
+							query.algorithm,
+							&scaleUpdatedAtMs
 						);
 					}
 					if(!sourceGenerated)
@@ -1730,10 +2060,25 @@ HighResModGenerator::generatedResourceScaleMasks(
 				}
 			}
 			if(generated)
-				mask |= static_cast<quint8>(1u << scale);
+			{
+				status.scaleMask |= static_cast<quint8>(1u << scale);
+				status.updatedAtMs = std::max(status.updatedAtMs, scaleUpdatedAtMs);
+			}
 		}
-		result[query.resource] = mask;
+		result[query.resource] = status;
 	}
+	return result;
+}
+
+std::map<ResourcePath, quint8>
+HighResModGenerator::generatedResourceScaleMasks(
+	const std::vector<ResourceGenerationStatusQuery> & queries,
+	const std::vector<int> & scales
+)
+{
+	std::map<ResourcePath, quint8> result;
+	for(const auto & [resource, status] : generatedResourceStatuses(queries, scales))
+		result.emplace(resource, status.scaleMask);
 	return result;
 }
 

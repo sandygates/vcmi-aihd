@@ -12,8 +12,10 @@
 
 #include "../common/HighResDialogHelpers.h"
 #include "../dialog/HighResModDialog.h"
+#include "../mappings/HighResMappingModel.h"
 #include "../schemes/HighResSchemeManager.h"
 
+#include "DefAnimationClassifier.h"
 #include "../../core/generation/HighResAlgorithmCatalog.h"
 #include "../../core/web/HighResWebTypes.h"
 
@@ -185,11 +187,13 @@ QString relativeSourcePath(const boost::filesystem::path & value)
 }
 
 std::pair<QString, QString> builtinSourceLocation(
-	const ResourcePath & resource
+	const ResourcePath & resource,
+	const ISimpleResourceLoader * explicitLoader = nullptr
 )
 {
-	const ISimpleResourceLoader * loader =
-		CResourceHandler::get(ModScope::scopeBuiltin());
+	const ISimpleResourceLoader * loader = explicitLoader != nullptr
+		? explicitLoader
+		: CResourceHandler::get(ModScope::scopeBuiltin());
 	if(loader == nullptr)
 		return {};
 
@@ -231,7 +235,8 @@ QString sourcePathForResource(
 	> & sources,
 	const ResourcePath & resource,
 	bool allowBuiltinFallback,
-	QString * entry = nullptr
+	QString * entry = nullptr,
+	const ISimpleResourceLoader * explicitLoader = nullptr
 )
 {
 	const auto found = sources.find(resource);
@@ -239,7 +244,8 @@ QString sourcePathForResource(
 	{
 		if(allowBuiltinFallback)
 		{
-			const auto [path, builtinEntry] = builtinSourceLocation(resource);
+			const auto [path, builtinEntry] =
+				builtinSourceLocation(resource, explicitLoader);
 			if(entry)
 				*entry = builtinEntry;
 			return path;
@@ -251,6 +257,88 @@ QString sourcePathForResource(
 	if(entry)
 		*entry = found->second.back().entry;
 	return found->second.back().path;
+}
+
+QString normalizedGuiSourceId(const QString & modId)
+{
+	return modId.isEmpty() ? QStringLiteral("data") : modId;
+}
+
+QString configuredMappingNameForWeb(
+	const HighResMappingDefinition & definition
+)
+{
+	const QString prefix = QStringLiteral("configured:");
+	if(!definition.groupId.startsWith(prefix))
+		return {};
+	const QString value = definition.groupId.mid(prefix.size());
+	const qsizetype separator = value.indexOf(QLatin1Char(':'));
+	return separator > 0 ? value.left(separator) : value;
+}
+
+QString generatedModPathForContext(
+	const QString & sourceModId,
+	const QString & sourceDirectory,
+	const QString & configName,
+	HighResModGenerator::EAlgorithm algorithm
+)
+{
+	const QString resolvedConfig = sourceConfigName(configName);
+	if(sourceModId.isEmpty())
+	{
+		const QString overridePath =
+			qEnvironmentVariable("VCMI_HD_MOD_OUTPUT_DIR").trimmed();
+		if(!overridePath.isEmpty())
+			return QDir::cleanPath(QDir(overridePath).absolutePath());
+		return pathToQString(
+			VCMIDirs::get().userDataPath()
+				/ "Mods"
+				/ (QStringLiteral("AIHD-") + resolvedConfig).toStdString()
+		);
+	}
+
+	QString directory = sourceDirectory;
+	if(directory.isEmpty())
+		directory = sourceModId;
+	const QString base =
+		directory + QStringLiteral("-AIHD-") + resolvedConfig;
+	const QString modId =
+		algorithm == HighResModGenerator::EAlgorithm::REALESRGAN
+			? base
+			: base + QLatin1Char('-') + algorithmTreeKey(algorithm);
+	return pathToQString(
+		VCMIDirs::get().userDataPath() / "Mods" / modId.toStdString()
+	);
+}
+
+QString normalizedPreviewMode(const QString & requestedMode)
+{
+	if(
+		requestedMode == QStringLiteral("original")
+		|| requestedMode == QStringLiteral("scaled")
+		|| requestedMode == QStringLiteral("ai")
+		|| requestedMode == QStringLiteral("split")
+		|| requestedMode == QStringLiteral("side-by-side")
+	)
+	{
+		return requestedMode;
+	}
+	return QStringLiteral("original");
+}
+
+template<typename Fn>
+bool invokeOnDialogThread(HighResModDialog * dialog, Fn && fn)
+{
+	if(QThread::currentThread() == dialog->thread())
+	{
+		fn();
+		return true;
+	}
+	return QMetaObject::invokeMethod(
+		dialog,
+		std::forward<Fn>(fn),
+		Qt::BlockingQueuedConnection
+	);
 }
 
 bool parseNonNegativeSeedJsonValue(const QJsonValue & value, int & seedOut)
@@ -631,6 +719,9 @@ QJsonObject HighResModDialog::guiResourceDetail(
 	const QJsonObject seedState = serializeResourceSeedConfig(seedConfig);
 	const auto * refineConfig = resourceModel->refineConfigForResource(*resource);
 	const QJsonObject refineState = serializeResourceRefineConfig(refineConfig);
+	const qint64 generatedUpdatedAt = generated.updatedAtMs > 0
+		? generated.updatedAtMs
+		: (generatedMask != 0 ? generatedUpdatedAtForResource(*resource) : 0);
 
 	status = 200;
 	return {
@@ -656,6 +747,12 @@ QJsonObject HighResModDialog::guiResourceDetail(
 		{"sourceEntry", sourceEntry},
 		{"reference", resourceModel->resourceReferences.value(key)},
 		{"generated", generated.generated},
+		{
+			"generatedUpdatedAt",
+			generatedUpdatedAt > 0
+				? QJsonValue(generatedUpdatedAt)
+				: QJsonValue(QJsonValue::Null)
+		},
 		{"generatedScales", generatedScaleArray},
 		{"generatedFactor", guiPreviewGeneratedFactor},
 		{"generatedWidth", firstGeneratedSize.isValid() ? firstGeneratedSize.width() : 0},
@@ -1047,32 +1144,27 @@ HighResModDialog::lookupGuiPreviewSnapshot(const QString & cacheKey) const
 	return {};
 }
 
-QString HighResModDialog::publishCurrentGuiPreviewSnapshot(
+QString HighResModDialog::publishGuiPreviewSnapshot(
+	const QString & cacheKey,
 	const ResourcePath & resource,
 	const QSize & originalSize,
-	const QSize & generatedSize
+	const QSize & generatedSize,
+	int generatedFactor,
+	const QByteArray & sourceData,
+	const std::vector<HighResModGenerator::ResourceFrameReference> & frameReferences,
+	const QImage & firstFrame,
+	int frameCount,
+	const QStringList & generatedPaths,
+	std::shared_ptr<GuiPreviewSnapshot> * published
 )
 {
 	const QString id = resourceWebId(resource);
-	const QString cacheKey = webSourceContextKey(
-		selectedSourceModId(),
-		selectedConfigName()
-	) + QLatin1Char('|') + id;
 	const QString version = buildPreviewVersion(
-		guiPreviewGeneratedFactor,
-		guiPreviewGeneratedPaths,
-		guiPreviewSourceData.size()
+		generatedFactor,
+		generatedPaths,
+		sourceData.size()
 	);
-
-	QImage firstFrame;
-	for(const QImage & frame : guiPreviewFrames)
-	{
-		if(!frame.isNull())
-		{
-			firstFrame = frame;
-			break;
-		}
-	}
+	const int normalizedFrameCount = std::max(1, frameCount);
 
 	const std::lock_guard lock(guiPreviewSnapshotMutex);
 	for(auto it = guiPreviewSnapshots.begin(); it != guiPreviewSnapshots.end(); ++it)
@@ -1081,12 +1173,14 @@ QString HighResModDialog::publishCurrentGuiPreviewSnapshot(
 			*it
 			&& (*it)->key == cacheKey
 			&& (*it)->version == version
-			&& (*it)->generatedPaths == guiPreviewGeneratedPaths
-			&& (*it)->frameCount == std::max<int>(1, static_cast<int>(guiPreviewFrames.size()))
+			&& (*it)->generatedPaths == generatedPaths
+			&& (*it)->frameCount == normalizedFrameCount
 		)
 		{
 			auto existing = *it;
 			guiPreviewSnapshots.erase(it);
+			if(published != nullptr)
+				*published = existing;
 			guiPreviewSnapshots.push_back(std::move(existing));
 			return version;
 		}
@@ -1097,17 +1191,16 @@ QString HighResModDialog::publishCurrentGuiPreviewSnapshot(
 	snapshot->resourceId = id;
 	snapshot->version = version;
 	snapshot->isAnimation = resource.getType() == EResType::ANIMATION;
-	snapshot->frameCount = std::max<int>(
-		1,
-		static_cast<int>(guiPreviewFrames.size())
-	);
+	snapshot->frameCount = normalizedFrameCount;
 	snapshot->originalSize = originalSize;
 	snapshot->generatedSize = generatedSize;
-	snapshot->generatedFactor = guiPreviewGeneratedFactor;
-	snapshot->sourceData = guiPreviewSourceData;
-	snapshot->frameReferences = guiPreviewFrameReferences;
+	snapshot->generatedFactor = generatedFactor;
+	snapshot->sourceData = sourceData;
+	snapshot->frameReferences = frameReferences;
 	snapshot->firstFrame = firstFrame;
-	snapshot->generatedPaths = guiPreviewGeneratedPaths;
+	snapshot->generatedPaths = generatedPaths;
+	if(published != nullptr)
+		*published = snapshot;
 
 	guiPreviewSnapshots.erase(
 		std::remove_if(
@@ -1124,6 +1217,42 @@ QString HighResModDialog::publishCurrentGuiPreviewSnapshot(
 	while(guiPreviewSnapshots.size() > 8)
 		guiPreviewSnapshots.erase(guiPreviewSnapshots.begin());
 	return version;
+}
+
+QString HighResModDialog::publishCurrentGuiPreviewSnapshot(
+	const ResourcePath & resource,
+	const QSize & originalSize,
+	const QSize & generatedSize
+)
+{
+	const QString id = resourceWebId(resource);
+	const QString cacheKey = webSourceContextKey(
+		selectedSourceModId(),
+		selectedConfigName()
+	) + QLatin1Char('|') + id;
+
+	QImage firstFrame;
+	for(const QImage & frame : guiPreviewFrames)
+	{
+		if(!frame.isNull())
+		{
+			firstFrame = frame;
+			break;
+		}
+	}
+
+	return publishGuiPreviewSnapshot(
+		cacheKey,
+		resource,
+		originalSize,
+		generatedSize,
+		guiPreviewGeneratedFactor,
+		guiPreviewSourceData,
+		guiPreviewFrameReferences,
+		firstFrame,
+		static_cast<int>(guiPreviewFrames.size()),
+		guiPreviewGeneratedPaths
+	);
 }
 
 void HighResModDialog::invalidateGuiPreviewSnapshots()
@@ -1155,53 +1284,1729 @@ HighResModDialog::ensureGuiPreviewSnapshot(
 
 	std::shared_ptr<GuiPreviewSnapshot> snapshot;
 	int detailStatus = 200;
-	QString detailError;
-	const auto loadOnMainThread = [&]()
-	{
-		const QJsonObject detail = guiRequest(
-			QStringLiteral("detail"),
-			{
-				{"mod", mod},
-				{"config", config},
-				{"id", id},
-			},
-			detailStatus
-		);
-		if(detailStatus != 200)
+	const QJsonObject detail = guiResourceDetailOffThread(
 		{
-			detailError = detail.value("error").toString();
-			return;
-		}
-		const QString resolvedKey = webSourceContextKey(
-			mod.isEmpty() ? selectedSourceModId() : mod,
-			trimmedConfig.isEmpty() ? selectedConfigName() : trimmedConfig
-		) + QLatin1Char('|') + id;
-		snapshot = lookupGuiPreviewSnapshot(resolvedKey);
-		if(!snapshot)
-		{
-			detailStatus = 422;
-			detailError = tr("Preview is unavailable.");
-		}
-	};
-
-	if(QThread::currentThread() == thread())
+			{"mod", mod},
+			{"config", config},
+			{"id", id},
+		},
+		detailStatus,
+		&snapshot,
+		false
+	);
+	if(detailStatus != 200)
 	{
-		loadOnMainThread();
-	}
-	else if(!QMetaObject::invokeMethod(
-				this,
-				loadOnMainThread,
-				Qt::BlockingQueuedConnection
-			))
-	{
-		status = 503;
-		error = QStringLiteral("Server is stopping.");
+		status = detailStatus;
+		error = detail.value("error").toString();
 		return {};
 	}
-
-	status = detailStatus;
-	error = detailError;
+	if(!snapshot)
+	{
+		status = 422;
+		error = tr("Preview is unavailable.");
+		return {};
+	}
+	status = 200;
+	error.clear();
 	return snapshot;
+}
+
+QJsonObject HighResModDialog::guiResourceDetailOffThread(
+	const QJsonObject & payload,
+	int & status,
+	std::shared_ptr<GuiPreviewSnapshot> * publishedSnapshot,
+	bool includePreviewDataUrl
+)
+{
+	struct DetailSnapshot
+	{
+		bool foundContext = false;
+		bool foundResource = false;
+		QString currentSourceId;
+		QString currentConfigName;
+		QString resolvedMod;
+		QString resolvedConfig;
+		QString sourceModId;
+		QString sourceDirectory;
+		ResourcePath resource;
+		QString id;
+		QString key;
+		std::shared_ptr<CResourceHandler> sourceFs;
+		const ISimpleResourceLoader * loader = nullptr;
+		HighResModGenerator::ResourceInfo cachedInfo;
+		HighResModGenerator::EAlgorithm algorithm = HighResModGenerator::EAlgorithm::REALESRGAN;
+		QString outputModPath;
+		std::vector<HighResGeneration::ResourceSourceLocation> sourceLocations;
+		std::optional<quint8> cachedGeneratedMask;
+		qint64 cachedGeneratedUpdatedAt = 0;
+		bool animation = false;
+		QJsonObject seedState;
+		QJsonObject refineState;
+		QString reference;
+		bool selected = false;
+		bool excluded = false;
+		bool unavailable = false;
+	};
+
+	DetailSnapshot snap;
+	const QString requestedId = payload.value("id").toString();
+	const QString requestedSourceId = normalizedGuiSourceId(payload.value("mod").toString());
+	const QString payloadConfig = payload.value("config").toString().trimmed();
+
+	if(!invokeOnDialogThread(this, [&, this]()
+	{
+		snap.currentSourceId = normalizedGuiSourceId(selectedSourceModId());
+		snap.currentConfigName = selectedConfigName();
+		const QString requestedConfig = payloadConfig.isEmpty()
+			? snap.currentConfigName
+			: sourceConfigName(payloadConfig);
+
+		const HighResResourceModel * model = nullptr;
+		if(
+			requestedSourceId.compare(snap.currentSourceId, Qt::CaseInsensitive) == 0
+			&& requestedConfig.compare(snap.currentConfigName, Qt::CaseInsensitive) == 0
+		)
+		{
+			snap.foundContext = true;
+			snap.resolvedMod = snap.currentSourceId;
+			snap.resolvedConfig = snap.currentConfigName;
+			snap.sourceModId = activeSourceModId;
+			snap.sourceDirectory = activeSourceDirectory;
+			snap.sourceFs = sourceFilesystem;
+			model = resourceModel.get();
+		}
+		else
+		{
+			const auto ctxIt = webSourceContexts.find(
+				webSourceContextKey(requestedSourceId, requestedConfig)
+			);
+			if(ctxIt != webSourceContexts.end() && ctxIt->second.resourceModel)
+			{
+				snap.foundContext = true;
+				snap.resolvedMod = ctxIt->second.sourceId;
+				snap.resolvedConfig = sourceConfigName(ctxIt->second.configName);
+				snap.sourceModId = ctxIt->second.sourceModId;
+				snap.sourceDirectory = ctxIt->second.sourceDirectory;
+				snap.sourceFs = ctxIt->second.sourceFilesystem;
+				model = ctxIt->second.resourceModel.get();
+			}
+		}
+
+		if(!snap.foundContext || model == nullptr)
+			return;
+
+		snap.loader = snap.sourceFs
+			? snap.sourceFs->getLoader(ModScope::scopeBuiltin())
+			: CResourceHandler::get(ModScope::scopeBuiltin());
+
+		for(const auto & [category, resources] : model->resourceCatalog)
+		{
+			Q_UNUSED(category);
+			for(const ResourcePath & candidate : resources)
+			{
+				if(resourceWebId(candidate) == requestedId)
+				{
+					snap.foundResource = true;
+					snap.resource = candidate;
+					break;
+				}
+			}
+			if(snap.foundResource)
+				break;
+		}
+		if(!snap.foundResource)
+			return;
+
+		snap.id = resourceWebId(snap.resource);
+		snap.key = resourceCacheKey(snap.resource);
+		snap.cachedInfo = model->resourceInfoCache.value(snap.key);
+		snap.algorithm = model->algorithmForResource(snap.resource);
+		snap.outputModPath = generatedModPathForContext(
+			snap.sourceModId,
+			snap.sourceDirectory,
+			snap.resolvedConfig,
+			snap.algorithm
+		);
+		const auto srcIt = model->resourceSources.find(snap.resource);
+		if(srcIt != model->resourceSources.end())
+			snap.sourceLocations = srcIt->second;
+		const auto maskIt = model->generatedScaleMasks.constFind(snap.key);
+		if(maskIt != model->generatedScaleMasks.constEnd())
+		{
+			snap.cachedGeneratedMask = maskIt.value();
+			snap.cachedGeneratedUpdatedAt =
+				model->generatedUpdatedAtMs.value(snap.key, 0);
+		}
+		snap.animation = model->animationForResource(snap.resource);
+		snap.seedState = serializeResourceSeedConfig(
+			model->seedConfigForResource(snap.resource)
+		);
+		snap.refineState = serializeResourceRefineConfig(
+			model->refineConfigForResource(snap.resource)
+		);
+		snap.reference = model->resourceReferences.value(snap.key);
+		snap.selected = model->selectedResourceKeys.contains(snap.key);
+		snap.excluded = model->generationExcludedResourceKeys.contains(snap.key);
+		snap.unavailable = model->unavailableResourceKeys.contains(snap.key);
+	}))
+	{
+		status = 503;
+		return {{"ok", false}, {"error", QStringLiteral("Server is stopping.")}};
+	}
+
+	if(!snap.foundContext)
+	{
+		status = 410;
+		return {
+			{"ok", false},
+			{"error", tr("The requested source is no longer available.")},
+			{"sourceId", snap.currentSourceId},
+			{"config", snap.currentConfigName},
+		};
+	}
+	if(!snap.foundResource)
+	{
+		status = 404;
+		return {
+			{"ok", false},
+			{"error", tr("Resource was not found.")},
+		};
+	}
+
+	const QString cacheKey = webSourceContextKey(
+		snap.resolvedMod,
+		snap.resolvedConfig
+	) + QLatin1Char('|') + snap.id;
+
+	HighResModGenerator::ResourceInfo info = snap.cachedInfo;
+	QByteArray sourceData;
+	std::vector<HighResModGenerator::ResourceFrameReference> frameReferences;
+	QImage firstFrame;
+	int frameCount = 1;
+	bool infoUpdated = false;
+
+	const auto existingSnapshot = lookupGuiPreviewSnapshot(cacheKey);
+	if(existingSnapshot && !existingSnapshot->sourceData.isEmpty())
+	{
+		sourceData = existingSnapshot->sourceData;
+		frameReferences = existingSnapshot->frameReferences;
+		firstFrame = existingSnapshot->firstFrame;
+		frameCount = existingSnapshot->frameCount;
+		if(!info.dimensions.isValid())
+			info.dimensions = existingSnapshot->originalSize;
+		if(info.frameCount <= 0)
+			info.frameCount = frameCount;
+		if(info.byteSize <= 0)
+			info.byteSize = sourceData.size();
+	}
+	else
+	{
+		HighResModGenerator::ResourceInfo snapshotInfo;
+		if(HighResModGenerator::loadResourcePreviewSnapshot(
+			   snap.resource,
+			   sourceData,
+			   snapshotInfo,
+			   frameReferences,
+			   firstFrame,
+			   snap.loader
+		   ))
+		{
+			info = snapshotInfo;
+			frameCount = std::max<int>(
+				1,
+				info.animation
+					? static_cast<int>(frameReferences.size())
+					: 1
+			);
+			info.frameCount = frameCount;
+			infoUpdated = true;
+		}
+		else
+		{
+			HighResModGenerator::ResourceInfo inspected;
+			if(HighResModGenerator::inspectResource(
+				   snap.resource,
+				   inspected,
+				   snap.loader
+			   ))
+			{
+				info = inspected;
+				infoUpdated = true;
+			}
+			frameCount = std::max(1, info.frameCount);
+			info.frameCount = frameCount;
+		}
+	}
+
+	quint8 generatedMask = 0;
+	qint64 generatedMaskUpdatedAt = snap.cachedGeneratedUpdatedAt;
+	bool maskComputed = false;
+	if(snap.cachedGeneratedMask.has_value())
+	{
+		generatedMask = *snap.cachedGeneratedMask;
+	}
+	else
+	{
+		HighResModGenerator::ResourceGenerationStatusQuery query;
+		query.resource = snap.resource;
+		query.outputModPath = snap.outputModPath;
+		query.algorithm = snap.algorithm;
+		query.sourceLocations = snap.sourceLocations;
+		const std::vector<int> supportedScales(
+			HighResModGenerator::supportedScales.begin(),
+			HighResModGenerator::supportedScales.end()
+		);
+		const auto statuses = HighResModGenerator::generatedResourceStatuses(
+			{query},
+			supportedScales
+		);
+		const auto computed = statuses.find(snap.resource);
+		if(computed != statuses.end())
+		{
+			generatedMask = computed->second.scaleMask;
+			generatedMaskUpdatedAt = computed->second.updatedAtMs;
+		}
+		maskComputed = true;
+	}
+
+	std::vector<int> generatedScales;
+	QJsonArray generatedScaleArray;
+	for(const int scale : HighResModGenerator::supportedScales)
+	{
+		if(generatedMask & (1u << scale))
+		{
+			generatedScales.push_back(scale);
+			generatedScaleArray.append(scale);
+		}
+	}
+	const auto generated = HighResModGenerator::generatedResourceInfo(
+		snap.resource,
+		snap.algorithm,
+		generatedScales,
+		true,
+		snap.outputModPath
+	);
+	const QStringList generatedPaths = generatedPreviewPaths(
+		snap.resource,
+		generated,
+		&frameReferences
+	);
+	QSize firstGeneratedSize;
+	int generatedFactor = 1;
+	for(const QString & path : generatedPaths)
+	{
+		if(path.isEmpty())
+			continue;
+		const QSize generatedSize = readImageSizeFromPath(path);
+		if(generatedSize.isValid())
+			firstGeneratedSize = generatedSize;
+		if(
+			generatedSize.width() > 0
+			&& info.dimensions.width() > 0
+		)
+		{
+			generatedFactor = std::max(
+				2,
+				qRound(
+					static_cast<double>(generatedSize.width())
+					/ info.dimensions.width()
+				)
+			);
+		}
+		break;
+	}
+
+	const QString previewVersion = publishGuiPreviewSnapshot(
+		cacheKey,
+		snap.resource,
+		info.dimensions,
+		firstGeneratedSize,
+		generatedFactor,
+		sourceData,
+		frameReferences,
+		firstFrame,
+		frameCount,
+		generatedPaths,
+		publishedSnapshot
+	);
+
+	if(infoUpdated || maskComputed)
+	{
+		QMetaObject::invokeMethod(
+			this,
+			[
+				this,
+				resolvedMod = snap.resolvedMod,
+				resolvedConfig = snap.resolvedConfig,
+				key = snap.key,
+				info,
+				infoUpdated,
+				maskComputed,
+				generatedMask,
+				generatedMaskUpdatedAt
+			]()
+			{
+				HighResResourceModel * targetModel = nullptr;
+				const QString currentMod = normalizedGuiSourceId(selectedSourceModId());
+				const QString currentCfg = selectedConfigName();
+				if(
+					resolvedMod.compare(currentMod, Qt::CaseInsensitive) == 0
+					&& resolvedConfig.compare(currentCfg, Qt::CaseInsensitive) == 0
+				)
+				{
+					targetModel = resourceModel.get();
+				}
+				else
+				{
+					const auto it = webSourceContexts.find(
+						webSourceContextKey(resolvedMod, resolvedConfig)
+					);
+					if(it != webSourceContexts.end())
+						targetModel = it->second.resourceModel.get();
+				}
+				if(targetModel == nullptr)
+					return;
+				if(infoUpdated)
+					targetModel->resourceInfoCache.insert(key, info);
+				if(maskComputed && !targetModel->generatedScaleMasks.contains(key))
+				{
+					targetModel->generatedScaleMasks.insert(key, generatedMask);
+					if(generatedMaskUpdatedAt > 0)
+						targetModel->generatedUpdatedAtMs.insert(key, generatedMaskUpdatedAt);
+				}
+			},
+			Qt::QueuedConnection
+		);
+	}
+
+	QString sourceEntry;
+	std::map<ResourcePath, std::vector<HighResGeneration::ResourceSourceLocation>> singleSource;
+	if(!snap.sourceLocations.empty())
+		singleSource.emplace(snap.resource, snap.sourceLocations);
+	const QString sourcePath = sourcePathForResource(
+		singleSource,
+		snap.resource,
+		snap.sourceModId.isEmpty(),
+		&sourceEntry,
+		snap.loader
+	);
+	const int effectiveFrameCount = std::max<int>(
+		1,
+		info.frameCount > 0 ? info.frameCount : frameCount
+	);
+	const qint64 generatedUpdatedAt = generated.updatedAtMs > 0
+		? generated.updatedAtMs
+		: (generatedMask != 0 ? generatedMaskUpdatedAt : 0);
+
+	status = 200;
+	QJsonObject response{
+		{"ok", true},
+		{"id", snap.id},
+		{"name", QFileInfo(QString::fromStdString(
+			snap.resource.getOriginalName()
+		)).fileName()},
+		{"path", QString::fromStdString(snap.resource.getOriginalName())},
+		{"width", info.dimensions.width()},
+		{"height", info.dimensions.height()},
+		{"frameCount", effectiveFrameCount},
+		{"size", static_cast<double>(info.byteSize)},
+		{"isDef", snap.resource.getType() == EResType::ANIMATION},
+		{"animation", snap.animation},
+		{"defaultSeed", HighResGeneration::defaultSeedVr2Seed},
+		{"seed", snap.seedState.value("seed")},
+		{"frameSeeds", snap.seedState.value("frameSeeds")},
+		{"defaultRefineSeed", defaultRefineSeedValue},
+		{"refine", snap.refineState.value("refine")},
+		{"frameRefines", snap.refineState.value("frameRefines")},
+		{"sourcePath", sourcePath},
+		{"sourceEntry", sourceEntry},
+		{"reference", snap.reference},
+		{"generated", generated.generated},
+		{
+			"generatedUpdatedAt",
+			generatedUpdatedAt > 0
+				? QJsonValue(generatedUpdatedAt)
+				: QJsonValue(QJsonValue::Null)
+		},
+		{"generatedScales", generatedScaleArray},
+		{"generatedFactor", generatedFactor},
+		{"generatedWidth", firstGeneratedSize.isValid() ? firstGeneratedSize.width() : 0},
+		{"generatedHeight", firstGeneratedSize.isValid() ? firstGeneratedSize.height() : 0},
+		{"previewVersion", previewVersion},
+		{"selected", snap.selected},
+		{"excluded", snap.excluded},
+		{"unavailable", snap.unavailable},
+	};
+	if(includePreviewDataUrl)
+		response["preview"] = imageDataUrl(firstFrame);
+	return response;
+}
+
+QJsonObject HighResModDialog::guiResourceMetadataOffThread(
+	const QJsonObject & payload,
+	int & status
+)
+{
+	const QJsonArray ids = payload.value("ids").toArray();
+	if(ids.size() > 256)
+	{
+		status = 400;
+		return {
+			{"ok", false},
+			{"error", tr("Too many resource metadata requests.")},
+		};
+	}
+
+	struct MetadataRequestItem
+	{
+		QString id;
+		QString key;
+		ResourcePath resource;
+		HighResModGenerator::ResourceInfo info;
+		bool cached = false;
+	};
+	struct MetadataSnapshot
+	{
+		bool foundContext = false;
+		QString currentSourceId;
+		QString currentConfigName;
+		QString resolvedMod;
+		QString resolvedConfig;
+		std::shared_ptr<CResourceHandler> sourceFs;
+		const ISimpleResourceLoader * loader = nullptr;
+		std::vector<MetadataRequestItem> items;
+	};
+
+	MetadataSnapshot snap;
+	const QString requestedSourceId = normalizedGuiSourceId(payload.value("mod").toString());
+	const QString payloadConfig = payload.value("config").toString().trimmed();
+
+	if(!invokeOnDialogThread(this, [&, this]()
+	{
+		snap.currentSourceId = normalizedGuiSourceId(selectedSourceModId());
+		snap.currentConfigName = selectedConfigName();
+		const QString requestedConfig = payloadConfig.isEmpty()
+			? snap.currentConfigName
+			: sourceConfigName(payloadConfig);
+
+		const HighResResourceModel * model = nullptr;
+		if(
+			requestedSourceId.compare(snap.currentSourceId, Qt::CaseInsensitive) == 0
+			&& requestedConfig.compare(snap.currentConfigName, Qt::CaseInsensitive) == 0
+		)
+		{
+			snap.foundContext = true;
+			snap.resolvedMod = snap.currentSourceId;
+			snap.resolvedConfig = snap.currentConfigName;
+			snap.sourceFs = sourceFilesystem;
+			model = resourceModel.get();
+		}
+		else
+		{
+			const auto ctxIt = webSourceContexts.find(
+				webSourceContextKey(requestedSourceId, requestedConfig)
+			);
+			if(ctxIt != webSourceContexts.end() && ctxIt->second.resourceModel)
+			{
+				snap.foundContext = true;
+				snap.resolvedMod = ctxIt->second.sourceId;
+				snap.resolvedConfig = sourceConfigName(ctxIt->second.configName);
+				snap.sourceFs = ctxIt->second.sourceFilesystem;
+				model = ctxIt->second.resourceModel.get();
+			}
+		}
+
+		if(!snap.foundContext || model == nullptr)
+			return;
+
+		snap.loader = snap.sourceFs
+			? snap.sourceFs->getLoader(ModScope::scopeBuiltin())
+			: CResourceHandler::get(ModScope::scopeBuiltin());
+
+		QHash<QString, ResourcePath> lookup;
+		for(const auto & [category, categoryResources] : model->resourceCatalog)
+		{
+			Q_UNUSED(category);
+			for(const ResourcePath & resource : categoryResources)
+				lookup.insert(resourceWebId(resource), resource);
+		}
+		QSet<QString> seen;
+		for(const QJsonValue & value : ids)
+		{
+			const QString id = value.toString();
+			if(id.isEmpty() || seen.contains(id))
+				continue;
+			const auto found = lookup.constFind(id);
+			if(found == lookup.constEnd())
+				continue;
+			seen.insert(id);
+			MetadataRequestItem item;
+			item.id = id;
+			item.resource = found.value();
+			item.key = resourceCacheKey(item.resource);
+			const auto cached = model->resourceInfoCache.constFind(item.key);
+			if(cached != model->resourceInfoCache.constEnd())
+			{
+				item.info = cached.value();
+				item.cached = true;
+			}
+			snap.items.push_back(std::move(item));
+		}
+	}))
+	{
+		status = 503;
+		return {{"ok", false}, {"error", QStringLiteral("Server is stopping.")}};
+	}
+
+	if(!snap.foundContext)
+	{
+		status = 410;
+		return {
+			{"ok", false},
+			{"error", tr("The requested source is no longer available.")},
+			{"sourceId", snap.currentSourceId},
+			{"config", snap.currentConfigName},
+		};
+	}
+
+	QVector<QPair<QString, HighResModGenerator::ResourceInfo>> newlyInspected;
+	QJsonArray result;
+	for(MetadataRequestItem & item : snap.items)
+	{
+		if(!item.cached)
+		{
+			HighResModGenerator::ResourceInfo inspected;
+			if(HighResModGenerator::inspectResource(
+				   item.resource,
+				   inspected,
+				   snap.loader
+			   ))
+			{
+				item.info = inspected;
+				newlyInspected.push_back({item.key, inspected});
+			}
+		}
+		const bool available = item.info.dimensions.isValid();
+		result.append(QJsonObject{
+			{"id", item.id},
+			{"available", available},
+			{"width", available ? item.info.dimensions.width() : 0},
+			{"height", available ? item.info.dimensions.height() : 0},
+			{"frameCount", available ? std::max(1, item.info.frameCount) : 0},
+		});
+	}
+
+	if(!newlyInspected.isEmpty())
+	{
+		QMetaObject::invokeMethod(
+			this,
+			[
+				this,
+				resolvedMod = snap.resolvedMod,
+				resolvedConfig = snap.resolvedConfig,
+				newlyInspected = std::move(newlyInspected)
+			]()
+			{
+				HighResResourceModel * targetModel = nullptr;
+				const QString currentMod = normalizedGuiSourceId(selectedSourceModId());
+				const QString currentCfg = selectedConfigName();
+				if(
+					resolvedMod.compare(currentMod, Qt::CaseInsensitive) == 0
+					&& resolvedConfig.compare(currentCfg, Qt::CaseInsensitive) == 0
+				)
+				{
+					targetModel = resourceModel.get();
+				}
+				else
+				{
+					const auto it = webSourceContexts.find(
+						webSourceContextKey(resolvedMod, resolvedConfig)
+					);
+					if(it != webSourceContexts.end())
+						targetModel = it->second.resourceModel.get();
+				}
+				if(targetModel == nullptr)
+					return;
+				for(const auto & [key, info] : newlyInspected)
+					targetModel->resourceInfoCache.insert(key, info);
+			},
+			Qt::QueuedConnection
+		);
+	}
+
+	status = 200;
+	return {
+		{"ok", true},
+		{"resources", result},
+	};
+}
+
+QJsonObject HighResModDialog::guiPreviewOffThread(
+	const QJsonObject & payload,
+	int & status
+)
+{
+	const QString mod = payload.value("mod").toString();
+	const QString config = payload.value("config").toString();
+	const QString id = payload.value("id").toString();
+	const QString mode = normalizedPreviewMode(
+		payload.value("mode").toString(QStringLiteral("original"))
+	);
+	int snapshotStatus = 200;
+	QString snapshotError;
+	const auto snapshot = ensureGuiPreviewSnapshot(
+		mod,
+		config,
+		id,
+		snapshotStatus,
+		snapshotError
+	);
+	if(!snapshot)
+	{
+		status = snapshotStatus == 200 ? 404 : snapshotStatus;
+		return {
+			{"ok", false},
+			{
+				"error",
+				snapshotError.isEmpty()
+					? tr("Preview is unavailable.")
+					: snapshotError
+			},
+		};
+	}
+	return snapshot->renderLegacyFramePayload(
+		mode,
+		payload.value("frame").toInt(0),
+		status
+	);
+}
+
+QJsonObject HighResModDialog::guiPreviewSequenceOffThread(
+	const QJsonObject & payload,
+	int & status
+)
+{
+	const QString mod = payload.value("mod").toString();
+	const QString config = payload.value("config").toString();
+	const QString id = payload.value("id").toString();
+	const QString mode = normalizedPreviewMode(
+		payload.value("mode").toString(QStringLiteral("original"))
+	);
+
+	int snapshotStatus = 200;
+	QString snapshotError;
+	const auto snapshot = ensureGuiPreviewSnapshot(
+		mod,
+		config,
+		id,
+		snapshotStatus,
+		snapshotError
+	);
+	if(!snapshot)
+	{
+		status = snapshotStatus == 200 ? 404 : snapshotStatus;
+		return {
+			{"ok", false},
+			{
+				"error",
+				snapshotError.isEmpty()
+					? tr("Preview is unavailable.")
+					: snapshotError
+			},
+		};
+	}
+
+	int firstStatus = 200;
+	const QJsonObject first = snapshot->renderLegacyFramePayload(
+		mode,
+		0,
+		firstStatus
+	);
+	if(firstStatus != 200)
+	{
+		status = firstStatus;
+		return first;
+	}
+
+	const int frameCount = std::max(1, snapshot->frameCount);
+	QJsonArray frames;
+	const auto appendFrame = [&frames](const QJsonObject & rendered)
+	{
+		QJsonObject frame{
+			{"width", rendered.value("width")},
+			{"height", rendered.value("height")},
+			{"image", rendered.value("image")},
+		};
+		if(rendered.contains("left"))
+			frame["left"] = rendered.value("left");
+		if(rendered.contains("right"))
+			frame["right"] = rendered.value("right");
+		frames.append(frame);
+	};
+	appendFrame(first);
+
+	if(frameCount > 1)
+	{
+		std::vector<QJsonObject> renderedFrames(
+			static_cast<size_t>(frameCount - 1)
+		);
+		std::vector<int> frameStatuses(
+			static_cast<size_t>(frameCount - 1),
+			200
+		);
+		std::atomic<int> nextFrame{1};
+		const int workerCount = std::min({
+			frameCount - 1,
+			6,
+			std::max(1, static_cast<int>(std::thread::hardware_concurrency())),
+		});
+		std::vector<std::thread> workers;
+		workers.reserve(static_cast<size_t>(std::max(0, workerCount - 1)));
+		auto processFrames = [&]()
+		{
+			while(true)
+			{
+				const int frameIndex = nextFrame.fetch_add(1);
+				if(frameIndex >= frameCount)
+					break;
+				int frameStatus = 200;
+				renderedFrames[static_cast<size_t>(frameIndex - 1)] =
+					snapshot->renderLegacyFramePayload(
+						mode,
+						frameIndex,
+						frameStatus
+					);
+				frameStatuses[static_cast<size_t>(frameIndex - 1)] = frameStatus;
+			}
+		};
+		for(int worker = 0; worker + 1 < workerCount; ++worker)
+			workers.emplace_back(processFrames);
+		processFrames();
+		for(std::thread & worker : workers)
+			worker.join();
+
+		for(int frameIndex = 1; frameIndex < frameCount; ++frameIndex)
+		{
+			const int frameStatus =
+				frameStatuses[static_cast<size_t>(frameIndex - 1)];
+			if(frameStatus != 200)
+			{
+				status = frameStatus;
+				return renderedFrames[static_cast<size_t>(frameIndex - 1)];
+			}
+			appendFrame(renderedFrames[static_cast<size_t>(frameIndex - 1)]);
+		}
+	}
+
+	status = 200;
+	return {
+		{"ok", true},
+		{"id", snapshot->resourceId},
+		{"mode", mode},
+		{"frameCount", frameCount},
+		{"width", first.value("width")},
+		{"height", first.value("height")},
+		{"generatedFactor", first.value("generatedFactor")},
+		{"generatedAvailable", first.value("generatedAvailable")},
+		{"frames", frames},
+	};
+}
+
+QJsonObject HighResModDialog::guiAutoDetectAnimationsOffThread(
+	const QJsonObject & payload,
+	int & status
+)
+{
+	struct DefEntry
+	{
+		ResourcePath resource;
+		bool previousAnimation = false;
+	};
+	struct AutoDetectSnapshot
+	{
+		bool foundContext = false;
+		bool locked = false;
+		QString currentSourceId;
+		QString currentConfigName;
+		std::shared_ptr<CResourceHandler> sourceFs;
+		const ISimpleResourceLoader * loader = nullptr;
+		std::vector<DefEntry> entries;
+	};
+
+	AutoDetectSnapshot snap;
+	const QString requestedSourceId = normalizedGuiSourceId(payload.value("mod").toString());
+	const QString payloadConfig = payload.value("config").toString().trimmed();
+
+	if(!invokeOnDialogThread(this, [&, this]()
+	{
+		snap.currentSourceId = normalizedGuiSourceId(selectedSourceModId());
+		snap.currentConfigName = selectedConfigName();
+		const QString requestedConfig = payloadConfig.isEmpty()
+			? snap.currentConfigName
+			: sourceConfigName(payloadConfig);
+
+		const HighResResourceModel * model = nullptr;
+		if(
+			requestedSourceId.compare(snap.currentSourceId, Qt::CaseInsensitive) == 0
+			&& requestedConfig.compare(snap.currentConfigName, Qt::CaseInsensitive) == 0
+		)
+		{
+			snap.foundContext = true;
+			snap.sourceFs = sourceFilesystem;
+			model = resourceModel.get();
+		}
+		else
+		{
+			const auto ctxIt = webSourceContexts.find(
+				webSourceContextKey(requestedSourceId, requestedConfig)
+			);
+			if(ctxIt != webSourceContexts.end() && ctxIt->second.resourceModel)
+			{
+				snap.foundContext = true;
+				snap.sourceFs = ctxIt->second.sourceFilesystem;
+				model = ctxIt->second.resourceModel.get();
+			}
+		}
+
+		if(!snap.foundContext || model == nullptr)
+			return;
+		if(selectionLocked || sourceLoading || !model->treeReady)
+		{
+			snap.locked = true;
+			return;
+		}
+
+		snap.loader = snap.sourceFs
+			? snap.sourceFs->getLoader("root")
+			: CResourceHandler::get();
+
+		QSet<QString> seenKeys;
+		for(const auto & [category, resources] : model->resourceCatalog)
+		{
+			Q_UNUSED(category);
+			for(const ResourcePath & resource : resources)
+			{
+				if(resource.getType() != EResType::ANIMATION)
+					continue;
+				const QString key = resourceCacheKey(resource);
+				if(seenKeys.contains(key))
+					continue;
+				seenKeys.insert(key);
+				snap.entries.push_back({
+					resource,
+					model->animationForResource(resource),
+				});
+			}
+		}
+	}))
+	{
+		status = 503;
+		return {{"ok", false}, {"error", QStringLiteral("Server is stopping.")}};
+	}
+
+	if(!snap.foundContext)
+	{
+		status = 410;
+		return {
+			{"ok", false},
+			{"error", tr("The requested source is no longer available.")},
+			{"sourceId", snap.currentSourceId},
+			{"config", snap.currentConfigName},
+		};
+	}
+	if(snap.locked)
+	{
+		status = 423;
+		return {
+			{"ok", false},
+			{"error", tr("The resource tree is locked.")},
+		};
+	}
+
+	std::sort(
+		snap.entries.begin(),
+		snap.entries.end(),
+		[](const DefEntry & lhs, const DefEntry & rhs)
+		{
+			return resourceNameLess(
+				lhs.resource.getOriginalName(),
+				rhs.resource.getOriginalName()
+			);
+		}
+	);
+
+	DefAnimationAutoDetectResult detected;
+	detected.totalDefCount = static_cast<int>(snap.entries.size());
+
+	if(snap.loader != nullptr)
+	{
+		struct BatchItem
+		{
+			ResourcePath resource;
+			bool previousAnimation = false;
+			std::vector<unsigned char> bytes;
+			HighResMvp::DefAnimationClassification classification;
+			std::string error;
+		};
+
+		constexpr size_t batchSize = 64;
+		const size_t hardwareThreads = std::max<size_t>(
+			1,
+			std::min<size_t>(std::thread::hardware_concurrency(), 8)
+		);
+
+		for(size_t offset = 0; offset < snap.entries.size(); offset += batchSize)
+		{
+			const size_t end = std::min(offset + batchSize, snap.entries.size());
+			std::vector<BatchItem> batch;
+			batch.reserve(end - offset);
+			for(size_t index = offset; index < end; ++index)
+			{
+				const DefEntry & entry = snap.entries[index];
+				const auto resourceStream = snap.loader->load(entry.resource);
+				if(!resourceStream)
+				{
+					++detected.skippedCount;
+					continue;
+				}
+				const auto rawData = resourceStream->readAll();
+				if(rawData.second <= 0 || rawData.second > std::numeric_limits<int>::max())
+				{
+					++detected.skippedCount;
+					continue;
+				}
+				BatchItem item;
+				item.resource = entry.resource;
+				item.previousAnimation = entry.previousAnimation;
+				item.bytes.assign(
+					rawData.first.get(),
+					rawData.first.get() + rawData.second
+				);
+				batch.push_back(std::move(item));
+			}
+
+			const size_t workerCount = std::min(hardwareThreads, batch.size());
+			if(workerCount <= 1)
+			{
+				for(BatchItem & item : batch)
+				{
+					item.classification = HighResMvp::classifyDefAnimationFromMemory(
+						item.bytes,
+						item.error
+					);
+				}
+			}
+			else
+			{
+				std::atomic<size_t> nextIndex{0};
+				std::vector<std::thread> workers;
+				workers.reserve(workerCount);
+				for(size_t worker = 0; worker < workerCount; ++worker)
+				{
+					workers.emplace_back([&batch, &nextIndex]()
+					{
+						while(true)
+						{
+							const size_t itemIndex = nextIndex.fetch_add(1);
+							if(itemIndex >= batch.size())
+								break;
+							BatchItem & item = batch[itemIndex];
+							item.classification = HighResMvp::classifyDefAnimationFromMemory(
+								item.bytes,
+								item.error
+							);
+						}
+					});
+				}
+				for(std::thread & worker : workers)
+					worker.join();
+			}
+
+			for(const BatchItem & item : batch)
+			{
+				if(item.classification.kind == HighResMvp::DefAnimationKind::INVALID)
+				{
+					++detected.skippedCount;
+					continue;
+				}
+				++detected.classifiedCount;
+				const bool detectedAnimation = item.classification.animation;
+				if(detectedAnimation != item.previousAnimation)
+				{
+					DefAnimationAutoDetectChange change;
+					change.resource = item.resource;
+					change.previousAnimation = item.previousAnimation;
+					change.animation = detectedAnimation;
+					change.kind = QString::fromLatin1(
+						HighResMvp::defAnimationKindName(item.classification.kind)
+					);
+					change.frameCount = static_cast<int>(item.classification.frameCount);
+					change.groupCount = static_cast<int>(item.classification.groupCount);
+					change.reason = QString::fromStdString(item.classification.reason);
+					detected.changes.push_back(std::move(change));
+				}
+			}
+		}
+	}
+
+	int toAnimationCount = 0;
+	int toPackedCount = 0;
+	QJsonArray changesArray;
+	for(const DefAnimationAutoDetectChange & change : detected.changes)
+	{
+		if(change.animation)
+			++toAnimationCount;
+		else
+			++toPackedCount;
+		const QString resourceName =
+			QString::fromStdString(change.resource.getOriginalName());
+		changesArray.append(QJsonObject{
+			{"id", resourceWebId(change.resource)},
+			{"name", resourceName},
+			{"fileName", QFileInfo(resourceName).fileName()},
+			{"path", resourceName},
+			{"previousAnimation", change.previousAnimation},
+			{"animation", change.animation},
+			{"kind", change.kind},
+			{"frameCount", change.frameCount},
+			{"groupCount", change.groupCount},
+			{"reason", change.reason},
+		});
+	}
+
+	status = 200;
+	return {
+		{"ok", true},
+		{"totalDefCount", detected.totalDefCount},
+		{"classifiedCount", detected.classifiedCount},
+		{"skippedCount", detected.skippedCount},
+		{"changedCount", static_cast<int>(detected.changes.size())},
+		{"toAnimationCount", toAnimationCount},
+		{"toPackedCount", toPackedCount},
+		{"changes", changesArray},
+	};
+}
+
+QJsonObject HighResModDialog::guiBootstrapOffThread(
+	const QJsonObject & payload,
+	int & status
+)
+{
+	const QString requestedSourceId = normalizedGuiSourceId(payload.value("mod").toString());
+	const QString payloadConfig = payload.value("config").toString().trimmed();
+
+	struct StatusPrimePlan
+	{
+		bool foundContext = false;
+		QString currentSourceId;
+		QString currentConfigName;
+		QString resolvedMod;
+		QString resolvedConfig;
+		std::vector<HighResModGenerator::ResourceGenerationStatusQuery> queries;
+	};
+
+	StatusPrimePlan primePlan;
+	if(!invokeOnDialogThread(this, [&, this]()
+	{
+		primePlan.currentSourceId = normalizedGuiSourceId(selectedSourceModId());
+		primePlan.currentConfigName = selectedConfigName();
+		const QString requestedConfig = payloadConfig.isEmpty()
+			? primePlan.currentConfigName
+			: sourceConfigName(payloadConfig);
+
+		const HighResResourceModel * model = nullptr;
+		QString sourceModId;
+		QString sourceDirectory;
+		if(
+			requestedSourceId.compare(primePlan.currentSourceId, Qt::CaseInsensitive) == 0
+			&& requestedConfig.compare(primePlan.currentConfigName, Qt::CaseInsensitive) == 0
+		)
+		{
+			primePlan.foundContext = true;
+			primePlan.resolvedMod = primePlan.currentSourceId;
+			primePlan.resolvedConfig = primePlan.currentConfigName;
+			sourceModId = activeSourceModId;
+			sourceDirectory = activeSourceDirectory;
+			model = resourceModel.get();
+		}
+		else
+		{
+			const auto ctxIt = webSourceContexts.find(
+				webSourceContextKey(requestedSourceId, requestedConfig)
+			);
+			if(ctxIt != webSourceContexts.end() && ctxIt->second.resourceModel)
+			{
+				primePlan.foundContext = true;
+				primePlan.resolvedMod = ctxIt->second.sourceId;
+				primePlan.resolvedConfig = sourceConfigName(ctxIt->second.configName);
+				sourceModId = ctxIt->second.sourceModId;
+				sourceDirectory = ctxIt->second.sourceDirectory;
+				model = ctxIt->second.resourceModel.get();
+			}
+		}
+
+		if(!primePlan.foundContext || model == nullptr || model->generatedScaleCacheComplete)
+			return;
+
+		QSet<QString> seenResources;
+		for(const auto & [category, resources] : model->resourceCatalog)
+		{
+			Q_UNUSED(category);
+			for(const ResourcePath & resource : resources)
+			{
+				const QString key = resourceCacheKey(resource);
+				if(seenResources.contains(key))
+					continue;
+				seenResources.insert(key);
+				const auto algorithm = model->algorithmForResource(resource);
+				HighResModGenerator::ResourceGenerationStatusQuery query;
+				query.resource = resource;
+				query.outputModPath = generatedModPathForContext(
+					sourceModId,
+					sourceDirectory,
+					primePlan.resolvedConfig,
+					algorithm
+				);
+				query.algorithm = algorithm;
+				const auto srcIt = model->resourceSources.find(resource);
+				if(srcIt != model->resourceSources.end())
+					query.sourceLocations = srcIt->second;
+				primePlan.queries.push_back(std::move(query));
+			}
+		}
+	}))
+	{
+		status = 503;
+		return {{"ok", false}, {"error", QStringLiteral("Server is stopping.")}};
+	}
+
+	if(!primePlan.foundContext)
+	{
+		status = 410;
+		return {
+			{"ok", false},
+			{"error", tr("The requested source is no longer available.")},
+			{"sourceId", primePlan.currentSourceId},
+			{"config", primePlan.currentConfigName},
+		};
+	}
+
+	std::map<ResourcePath, HighResModGenerator::ResourceGenerationStatus> computedStatuses;
+	if(!primePlan.queries.empty())
+	{
+		const std::vector<int> supportedScales(
+			HighResModGenerator::supportedScales.begin(),
+			HighResModGenerator::supportedScales.end()
+		);
+		computedStatuses = HighResModGenerator::generatedResourceStatuses(
+			primePlan.queries,
+			supportedScales
+		);
+	}
+
+	struct BootstrapSnapshot
+	{
+		bool foundContext = false;
+		QString currentSourceId;
+		QString currentConfigName;
+		QString sourceId;
+		QString sourceLabel;
+		QString configName;
+		QString treeRootName;
+		std::vector<ResourcePath> treeRootFiles;
+		std::vector<ResourceTreeGroup> treeGroups;
+		QSet<QString> selectedResourceKeys;
+		QSet<QString> generatedResourceKeys;
+		QSet<QString> generationExcludedResourceKeys;
+		QSet<QString> unavailableResourceKeys;
+		QHash<QString, quint8> generatedScaleMasks;
+		QHash<QString, qint64> generatedUpdatedAtMs;
+		std::map<ResourcePath, std::vector<HighResGeneration::ResourceSourceLocation>> resourceSources;
+		QHash<QString, QString> resourceReferences;
+		QHash<QString, HighResModGenerator::ResourceInfo> resourceInfoCache;
+		std::map<ResourcePath, HighResModGenerator::EAlgorithm> resourceAlgorithms;
+		std::map<ResourcePath, bool> resourceAnimationOverrides;
+		std::map<ResourcePath, HighResGeneration::ResourceSeedConfig> resourceSeedOverrides;
+		std::map<ResourcePath, HighResGeneration::ResourcePostRefineConfig> resourceRefineOverrides;
+		QHash<QString, QSet<QString>> mappingNamesByResource;
+		std::vector<int> scales;
+		QJsonObject generationState;
+		QVector<HighResSchemeManager::Status> schemeStatuses;
+		QString workerPath;
+	};
+
+	BootstrapSnapshot snap;
+	if(!invokeOnDialogThread(this, [&, this]()
+	{
+		snap.currentSourceId = normalizedGuiSourceId(selectedSourceModId());
+		snap.currentConfigName = selectedConfigName();
+		const QString requestedConfig = payloadConfig.isEmpty()
+			? snap.currentConfigName
+			: sourceConfigName(payloadConfig);
+
+		HighResResourceModel * model = nullptr;
+		const HighResUi::HighResMappingModel * mappings = nullptr;
+		if(
+			requestedSourceId.compare(snap.currentSourceId, Qt::CaseInsensitive) == 0
+			&& requestedConfig.compare(snap.currentConfigName, Qt::CaseInsensitive) == 0
+		)
+		{
+			snap.foundContext = true;
+			snap.sourceId = snap.currentSourceId;
+			snap.configName = snap.currentConfigName;
+			snap.sourceLabel = activeSourceLabel.isEmpty()
+				? sourceModCombo->currentText()
+				: activeSourceLabel;
+			model = resourceModel.get();
+			mappings = mappingModel.get();
+		}
+		else
+		{
+			const auto ctxIt = webSourceContexts.find(
+				webSourceContextKey(requestedSourceId, requestedConfig)
+			);
+			if(ctxIt != webSourceContexts.end() && ctxIt->second.resourceModel)
+			{
+				snap.foundContext = true;
+				snap.sourceId = ctxIt->second.sourceId;
+				snap.configName = sourceConfigName(ctxIt->second.configName);
+				snap.sourceLabel = ctxIt->second.sourceLabel;
+				model = ctxIt->second.resourceModel.get();
+				mappings = ctxIt->second.mappingModel.get();
+			}
+		}
+
+		if(!snap.foundContext || model == nullptr)
+			return;
+
+		if(!computedStatuses.empty() && !model->generatedScaleCacheComplete)
+		{
+			model->generatedScaleMasks.clear();
+			model->generatedUpdatedAtMs.clear();
+			for(const auto & [resource, resourceStatus] : computedStatuses)
+			{
+				const QString key = resourceCacheKey(resource);
+				model->generatedScaleMasks.insert(key, resourceStatus.scaleMask);
+				if(resourceStatus.updatedAtMs > 0)
+					model->generatedUpdatedAtMs.insert(key, resourceStatus.updatedAtMs);
+			}
+			model->generatedScaleCacheComplete = true;
+		}
+
+		snap.treeRootName = model->resourceTreeRootName;
+		snap.treeRootFiles = model->resourceTreeRootFiles;
+		snap.treeGroups = model->resourceTreeGroups;
+		snap.selectedResourceKeys = model->selectedResourceKeys;
+		snap.generatedResourceKeys = model->generatedResourceKeys;
+		snap.generationExcludedResourceKeys = model->generationExcludedResourceKeys;
+		snap.unavailableResourceKeys = model->unavailableResourceKeys;
+		snap.generatedScaleMasks = model->generatedScaleMasks;
+		snap.generatedUpdatedAtMs = model->generatedUpdatedAtMs;
+		snap.resourceSources = model->resourceSources;
+		snap.resourceReferences = model->resourceReferences;
+		snap.resourceInfoCache = model->resourceInfoCache;
+		snap.resourceAlgorithms = model->resourceAlgorithms;
+		snap.resourceAnimationOverrides = model->resourceAnimationOverrides;
+		snap.resourceSeedOverrides = model->resourceSeedOverrides;
+		snap.resourceRefineOverrides = model->resourceRefineOverrides;
+		if(mappings != nullptr)
+		{
+			for(const HighResMappingGroup & group : mappings->groups())
+			{
+				for(const HighResMappingDefinition & mapping : group.mappings)
+				{
+					const QString mappingName = configuredMappingNameForWeb(mapping);
+					if(!mappingName.isEmpty())
+					{
+						snap.mappingNamesByResource[resourceCacheKey(mapping.target)]
+							.insert(mappingName);
+					}
+				}
+			}
+		}
+		snap.scales = selectedScales();
+		snap.generationState = guiGenerationState();
+		snap.schemeStatuses = schemeManager->statuses();
+		snap.workerPath = generationController->state.workerExecutablePath;
+	}))
+	{
+		status = 503;
+		return {{"ok", false}, {"error", QStringLiteral("Server is stopping.")}};
+	}
+
+	if(!snap.foundContext)
+	{
+		status = 410;
+		return {
+			{"ok", false},
+			{"error", tr("The requested source is no longer available.")},
+			{"sourceId", snap.currentSourceId},
+			{"config", snap.currentConfigName},
+		};
+	}
+
+	struct Counts
+	{
+		int total = 0;
+		int generated = 0;
+		int selected = 0;
+		int selectable = 0;
+		int excluded = 0;
+		int unavailable = 0;
+
+		void add(const Counts & other)
+		{
+			total += other.total;
+			generated += other.generated;
+			selected += other.selected;
+			selectable += other.selectable;
+			excluded += other.excluded;
+			unavailable += other.unavailable;
+		}
+	};
+	struct FolderResult
+	{
+		QJsonObject json;
+		Counts counts;
+	};
+
+	QHash<QString, ResourcePath> resources;
+	const auto countFiles = [&snap](const std::vector<ResourcePath> & files)
+	{
+		Counts result;
+		for(const ResourcePath & resource : files)
+		{
+			const QString key = resourceCacheKey(resource);
+			const bool generated = snap.generatedResourceKeys.contains(key);
+			const bool excluded = snap.generationExcludedResourceKeys.contains(key);
+			const bool unavailable = snap.unavailableResourceKeys.contains(key);
+			const bool selectable = !generated && !excluded && !unavailable;
+			++result.total;
+			result.generated += generated ? 1 : 0;
+			result.excluded += excluded ? 1 : 0;
+			result.unavailable += unavailable ? 1 : 0;
+			result.selectable += selectable ? 1 : 0;
+			result.selected +=
+				selectable && snap.selectedResourceKeys.contains(key) ? 1 : 0;
+		}
+		return result;
+	};
+	const auto fileIds = [&resources](const std::vector<ResourcePath> & files)
+	{
+		QJsonArray result;
+		for(const ResourcePath & resource : files)
+		{
+			const QString id = resourceWebId(resource);
+			resources.insert(id, resource);
+			result.append(id);
+		}
+		return result;
+	};
+
+	std::function<FolderResult(
+		const ResourceTreeFolder &,
+		const QString &,
+		int,
+		const QJsonArray &
+	)> folderJson;
+	folderJson = [&](
+		const ResourceTreeFolder & folder,
+		const QString & id,
+		int groupIndex,
+		const QJsonArray & parentPath
+	)
+	{
+		QJsonArray children;
+		Counts counts = countFiles(folder.files);
+		for(int index = 0; index < static_cast<int>(folder.children.size()); ++index)
+		{
+			const ResourceTreeFolder & child = folder.children[index];
+			QJsonArray childPath = parentPath;
+			childPath.append(index);
+			FolderResult childResult = folderJson(
+				child,
+				id + QLatin1Char('-') + QString::number(index),
+				groupIndex,
+				childPath
+			);
+			counts.add(childResult.counts);
+			children.append(childResult.json);
+		}
+		QJsonObject json{
+			{"id", id},
+			{"name", folder.name},
+			{"groupIndex", groupIndex},
+			{"path", parentPath},
+			{"fileIds", fileIds(folder.files)},
+			{"totalCount", counts.total},
+			{"generatedCount", counts.generated},
+			{"selectedCount", counts.selected},
+			{"selectableCount", counts.selectable},
+			{"excludedCount", counts.excluded},
+			{"unavailableCount", counts.unavailable},
+			{"algorithm", folder.skipGeneration ? QStringLiteral("none") : algorithmTreeKey(folder.algorithm)},
+			{"skipGeneration", folder.skipGeneration},
+			{"marked", folder.marked},
+			{"children", children},
+		};
+		return FolderResult{std::move(json), counts};
+	};
+
+	QJsonArray groups;
+	for(int groupIndex = 0; groupIndex < static_cast<int>(snap.treeGroups.size()); ++groupIndex)
+	{
+		const ResourceTreeGroup & group = snap.treeGroups[groupIndex];
+		QJsonArray children;
+		Counts counts = countFiles(group.files);
+		for(int folderIndex = 0; folderIndex < static_cast<int>(group.folders.size()); ++folderIndex)
+		{
+			FolderResult child = folderJson(
+				group.folders[folderIndex],
+				QStringLiteral("g%1-%2").arg(groupIndex).arg(folderIndex),
+				groupIndex,
+				QJsonArray{folderIndex}
+			);
+			counts.add(child.counts);
+			children.append(child.json);
+		}
+		groups.append(QJsonObject{
+			{"id", QStringLiteral("g%1").arg(groupIndex)},
+			{"name", group.name},
+			{"groupIndex", groupIndex},
+			{"path", QJsonArray()},
+			{"fileIds", fileIds(group.files)},
+			{"totalCount", counts.total},
+			{"generatedCount", counts.generated},
+			{"selectedCount", counts.selected},
+			{"selectableCount", counts.selectable},
+			{"excludedCount", counts.excluded},
+			{"unavailableCount", counts.unavailable},
+			{"algorithm", group.skipGeneration ? QStringLiteral("none") : algorithmTreeKey(group.algorithm)},
+			{"skipGeneration", group.skipGeneration},
+			{"virtualGroup", group.virtualGroup},
+			{"marked", group.marked},
+			{"children", children},
+		});
+	}
+
+	QJsonArray rootFileIds;
+	for(const ResourcePath & resource : snap.treeRootFiles)
+	{
+		const QString id = resourceWebId(resource);
+		resources.insert(id, resource);
+		rootFileIds.append(id);
+	}
+
+	QStringList ids = resources.keys();
+	std::sort(ids.begin(), ids.end());
+	QJsonArray resourceArray;
+	for(const QString & id : ids)
+	{
+		const ResourcePath & resource = resources[id];
+		const QString key = resourceCacheKey(resource);
+		const QString resourceName =
+			QString::fromStdString(resource.getOriginalName());
+		QString sourcePath;
+		QString sourceEntry;
+		const auto source = snap.resourceSources.find(resource);
+		if(source != snap.resourceSources.end() && !source->second.empty())
+		{
+			sourcePath = source->second.back().path;
+			sourceEntry = source->second.back().entry;
+		}
+		const bool generated = snap.generatedResourceKeys.contains(key);
+		const bool hasGeneratedFiles = snap.generatedScaleMasks.value(key, 0) != 0;
+		const qint64 generatedUpdatedAt = hasGeneratedFiles
+			? snap.generatedUpdatedAtMs.value(key, 0)
+			: 0;
+		const bool excluded = snap.generationExcludedResourceKeys.contains(key);
+		const bool unavailable = snap.unavailableResourceKeys.contains(key);
+		QStringList mappingNames = snap.mappingNamesByResource.value(key).values();
+		std::sort(
+			mappingNames.begin(),
+			mappingNames.end(),
+			[](const QString & left, const QString & right)
+			{
+				return left.compare(right, Qt::CaseInsensitive) < 0;
+			}
+		);
+		const auto animOverride = snap.resourceAnimationOverrides.find(resource);
+		const bool isAnimation = animOverride != snap.resourceAnimationOverrides.end()
+			? animOverride->second
+			: resource.getType() == EResType::ANIMATION;
+		const auto algIt = snap.resourceAlgorithms.find(resource);
+		const HighResModGenerator::EAlgorithm algorithm =
+			algIt != snap.resourceAlgorithms.end()
+				? algIt->second
+				: HighResModGenerator::EAlgorithm::REALESRGAN;
+
+		QJsonObject resourceObject{
+			{"id", id},
+			{"name", resourceName},
+			{"path", resourceName},
+			{"fileName", QFileInfo(resourceName).fileName()},
+			{"type", static_cast<int>(resource.getType())},
+			{"isDef", resource.getType() == EResType::ANIMATION},
+			{"animation", isAnimation},
+			{"selected", snap.selectedResourceKeys.contains(key)},
+			{"generated", generated},
+			{"hasGeneratedFiles", hasGeneratedFiles},
+			{
+				"generatedUpdatedAt",
+				generatedUpdatedAt > 0
+					? QJsonValue(generatedUpdatedAt)
+					: QJsonValue(QJsonValue::Null)
+			},
+			{"excluded", excluded},
+			{"unavailable", unavailable},
+			{"selectable", !generated && !excluded && !unavailable},
+			{"sourcePath", sourcePath},
+			{"sourceEntry", sourceEntry},
+			{"reference", snap.resourceReferences.value(key)},
+			{
+				"algorithm",
+				excluded
+					? QStringLiteral("none")
+					: algorithmTreeKey(algorithm)
+			},
+		};
+		const auto cachedInfo = snap.resourceInfoCache.constFind(key);
+		if(cachedInfo != snap.resourceInfoCache.constEnd())
+		{
+			const bool available = cachedInfo->dimensions.isValid();
+			resourceObject["width"] = available ? cachedInfo->dimensions.width() : 0;
+			resourceObject["height"] = available ? cachedInfo->dimensions.height() : 0;
+			resourceObject["frameCount"] = available
+				? std::max(1, cachedInfo->frameCount)
+				: 0;
+			resourceObject["metadataAvailable"] = available;
+		}
+		const auto seedIt = snap.resourceSeedOverrides.find(resource);
+		if(seedIt != snap.resourceSeedOverrides.end())
+		{
+			const auto & seedConfig = seedIt->second;
+			if(seedConfig.seed.has_value())
+				resourceObject["seed"] = *seedConfig.seed;
+			if(!seedConfig.frameSeeds.empty())
+			{
+				QJsonObject frameSeedsObject;
+				for(const auto & [frameNumber, frameSeed] : seedConfig.frameSeeds)
+				{
+					if(frameNumber >= 1 && frameSeed >= 0)
+						frameSeedsObject.insert(QString::number(frameNumber), frameSeed);
+				}
+				if(!frameSeedsObject.isEmpty())
+					resourceObject["frameSeeds"] = frameSeedsObject;
+			}
+		}
+		const auto refineIt = snap.resourceRefineOverrides.find(resource);
+		if(refineIt != snap.resourceRefineOverrides.end())
+		{
+			const auto encodeRefine = [](const HighResGeneration::ResourceRefineConfig & refine)
+			{
+				QJsonObject obj{
+					{"prompt", refine.prompt},
+					{"seed", refine.seed.value_or(42)},
+				};
+				if(!refine.model.isEmpty() && refine.model != QStringLiteral("flux2-klein-4b"))
+					obj.insert("model", refine.model);
+				if(refine.steps.has_value() && *refine.steps != 4)
+					obj.insert("steps", *refine.steps);
+				if(refine.cfg.has_value() && std::abs(*refine.cfg - 1.0) > 1e-6)
+					obj.insert("cfg", *refine.cfg);
+				if(refine.resolution.has_value() && *refine.resolution != 640)
+					obj.insert("resolution", *refine.resolution);
+				if(refine.tiled.has_value() && *refine.tiled)
+					obj.insert("tiled", *refine.tiled);
+				if(refine.tileOverlap.has_value() && *refine.tileOverlap != 256)
+					obj.insert("tileOverlap", *refine.tileOverlap);
+				if(refine.contextPadding.has_value() && *refine.contextPadding != 160)
+					obj.insert("contextPadding", *refine.contextPadding);
+				if(refine.feather.has_value() && *refine.feather != 16)
+					obj.insert("feather", *refine.feather);
+				if(!refine.contours.empty())
+				{
+					QJsonArray contoursArray;
+					for(const HighResGeneration::RefineContour & contour : refine.contours)
+					{
+						if(contour.points.size() < 3)
+							continue;
+						QJsonArray pointsArray;
+						for(const HighResGeneration::RefineContourPoint & pt : contour.points)
+							pointsArray.append(QJsonArray{pt.x, pt.y});
+						contoursArray.append(QJsonObject{
+							{"include", contour.include},
+							{"points", pointsArray},
+						});
+					}
+					if(!contoursArray.isEmpty())
+						obj.insert("contours", contoursArray);
+				}
+				return obj;
+			};
+			const auto & refineConfig = refineIt->second;
+			if(refineConfig.refine.has_value() && !refineConfig.refine->empty())
+				resourceObject["refine"] = encodeRefine(*refineConfig.refine);
+			if(!refineConfig.frameRefines.empty())
+			{
+				QJsonObject frameRefinesObject;
+				for(const auto & [frameNumber, frameRefine] : refineConfig.frameRefines)
+				{
+					if(frameNumber >= 1 && !frameRefine.empty())
+						frameRefinesObject.insert(QString::number(frameNumber), encodeRefine(frameRefine));
+				}
+				if(!frameRefinesObject.isEmpty())
+					resourceObject["frameRefines"] = frameRefinesObject;
+			}
+		}
+		resourceObject["mappingNames"] = QJsonArray::fromStringList(mappingNames);
+		resourceArray.append(resourceObject);
+	}
+
+	QJsonArray scalesArray;
+	for(const int scale : snap.scales)
+		scalesArray.append(scale);
+
+	QJsonArray schemesArray;
+	for(const auto & schemeStatus : snap.schemeStatuses)
+	{
+		const bool ready =
+			schemeStatus.state == HighResSchemeManager::EState::BUILT_IN
+			|| schemeStatus.state == HighResSchemeManager::EState::READY;
+		schemesArray.append(QJsonObject{
+			{"id", schemeStatus.scheme.id},
+			{"algorithm", algorithmTreeKey(schemeStatus.scheme.algorithm)},
+			{"name", HighResGeneration::algorithmDisplayName(schemeStatus.scheme.algorithm)},
+			{"summary", schemeStatus.scheme.summary},
+			{"tags", schemeStatus.scheme.tags},
+			{"installed", ready},
+			{"builtIn", schemeStatus.scheme.builtIn},
+			{"sizeBytes", schemeStatus.scheme.downloadBytes()},
+			{"status", schemeStatus.message},
+		});
+	}
+
+	QJsonObject result{
+		{"ok", true},
+		{"sourceId", snap.sourceId},
+		{"source", snap.sourceLabel},
+		{"mod", snap.sourceId},
+		{"config", snap.configName},
+	};
+	result["groups"] = groups;
+	result["treeRoot"] = QJsonObject{
+		{"id", QStringLiteral("root")},
+		{"name", snap.treeRootName},
+		{"fileIds", rootFileIds},
+	};
+	result["resources"] = resourceArray;
+	result["scales"] = scalesArray;
+	result["defaultSeed"] = HighResGeneration::defaultSeedVr2Seed;
+	result["generation"] = snap.generationState;
+	result["schemes"] = schemesArray;
+	result["workerPath"] = snap.workerPath;
+	status = 200;
+	return result;
 }
 
 void HighResModDialog::guiBinaryRequest(
@@ -2922,14 +4727,19 @@ QJsonObject HighResModDialog::guiResourceActionRequest(
 			status = 404;
 			return {{"ok", false}, {"error", tr("Resource was not found.")}};
 		}
-		const QString error = openCutoutBoundaryEditor(*current, 0, false);
+		const bool openInBrowser = payload.value(QStringLiteral("openInBrowser")).toBool(true);
+		const QString error = openCutoutBoundaryEditor(*current, 0, false, openInBrowser);
 		if(!error.isEmpty())
 		{
 			status = 500;
 			return {{"ok", false}, {"error", error}};
 		}
 		status = 200;
-		return {{"ok", true}};
+		return {
+			{"ok", true},
+			{"source", QString::fromStdString(current->getName())},
+			{"frame", 0},
+		};
 	}
 
 	status = 400;

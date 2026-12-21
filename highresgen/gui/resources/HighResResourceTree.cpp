@@ -459,7 +459,7 @@ void HighResModDialog::updateSelectionFromTreeItem(
 
 void HighResModDialog::updateCategoryTreeWidth()
 {
-	if(!allResourcesRoot)
+	if(!allResourcesRoot || categoryTree->isHidden())
 		return;
 
 	const QFontMetrics metrics(categoryTree->font());
@@ -485,9 +485,9 @@ void HighResModDialog::updateCategoryTreeWidth()
 
 void HighResModDialog::updateTreeSelectionStates()
 {
-	const QSignalBlocker blocker(categoryTree);
-	if(!allResourcesRoot)
+	if(!allResourcesRoot || categoryTree->isHidden())
 		return;
+	const QSignalBlocker blocker(categoryTree);
 
 	struct Counts
 	{

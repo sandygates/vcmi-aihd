@@ -43,6 +43,8 @@
 #include <atomic>
 #include <condition_variable>
 #include <functional>
+
+class ISimpleResourceLoader;
 #include <list>
 #include <map>
 #include <memory>
@@ -64,6 +66,7 @@ public:
 	using ResourceInfo = HighResGeneration::ResourceInfo;
 	using ResourceFrameReference = HighResGeneration::ResourceFrameReference;
 	using ResourceGenerationStatusQuery = HighResGeneration::ResourceGenerationStatusQuery;
+	using ResourceGenerationStatus = HighResGeneration::ResourceGenerationStatus;
 	using GeneratedResourceInfo = HighResGeneration::GeneratedResourceInfo;
 	using ForegroundCutoutSource = HighResGeneration::ForegroundCutoutSource;
 	using GenerationEstimate = HighResGeneration::GenerationEstimate;
@@ -98,13 +101,18 @@ public:
 	static QString categoryKey(EResourceCategory category);
 	static std::map<EResourceCategory, int> categoryCounts();
 	static std::map<EResourceCategory, std::vector<ResourcePath>> categorizedResources(
-		const std::function<void(int, int)> & progress = {}
+		const std::function<void(int, int)> & progress = {},
+		const ISimpleResourceLoader * loader = nullptr
 	);
 	static std::vector<ResourcePath> resourcesForCategories(const std::set<EResourceCategory> & categories);
 	/// Resources whose generated pixels depend on a larger source or foreground composition policy.
 	static std::vector<ResourcePath> cutoutAffectedResources();
 	static std::vector<ForegroundCutoutSource> foregroundCutoutSources();
-	static bool inspectResource(const ResourcePath & resource, ResourceInfo & info);
+	static bool inspectResource(
+		const ResourcePath & resource,
+		ResourceInfo & info,
+		const ISimpleResourceLoader * loader = nullptr
+	);
 	static bool resourceFrameReferences(
 		const ResourcePath & resource,
 		std::vector<ResourceFrameReference> & frames
@@ -117,7 +125,8 @@ public:
 		QByteArray & sourceData,
 		ResourceInfo & info,
 		std::vector<ResourceFrameReference> & references,
-		QImage & firstFrame
+		QImage & firstFrame,
+		const ISimpleResourceLoader * loader = nullptr
 	);
 	static bool decodeResourceFrame(
 		const QByteArray & sourceData,
@@ -178,6 +187,10 @@ public:
 		const std::vector<int> & scales,
 		const QString & outputModPath = {}
 	);
+	static std::map<ResourcePath, ResourceGenerationStatus> generatedResourceStatuses(
+		const std::vector<ResourceGenerationStatusQuery> & queries,
+		const std::vector<int> & scales
+	);
 	static std::map<ResourcePath, quint8> generatedResourceScaleMasks(
 		const std::vector<ResourceGenerationStatusQuery> & queries,
 		const std::vector<int> & scales
@@ -206,7 +219,8 @@ public:
 		EAlgorithm algorithm,
 		const std::vector<int> & scales,
 		const QString & csvPath,
-		bool multithreaded = false
+		bool multithreaded = false,
+		const ISimpleResourceLoader * loader = nullptr
 	);
 	static bool buildAnimationMappingReview(
 		AnimationMappingReview & review,

@@ -48,5 +48,27 @@ void HighResGuiLogTarget::write(const LogRecord & record)
 		<< record.threadId
 		<< "] - "
 		<< record.message;
-	emit messageReady(record.level, QString::fromStdString(message.str()));
+	{
+		const std::lock_guard lock(pendingMutex);
+		constexpr qsizetype maxPendingEntries = 5000;
+		if(pendingEntries.size() >= maxPendingEntries)
+			pendingEntries.remove(0, pendingEntries.size() - maxPendingEntries + 1);
+		pendingEntries.push_back({
+			record.level,
+			QString::fromStdString(message.str()),
+		});
+	}
+	if(!notified.exchange(true, std::memory_order_acq_rel))
+		emit entriesAvailable();
+}
+
+QVector<HighResGuiLogTarget::Entry> HighResGuiLogTarget::takePending()
+{
+	QVector<Entry> batch;
+	{
+		const std::lock_guard lock(pendingMutex);
+		batch.swap(pendingEntries);
+		notified.store(false, std::memory_order_release);
+	}
+	return batch;
 }

@@ -1287,6 +1287,14 @@ QVector<QString> DefPairingEditorServer::mountPoints() const
 	};
 }
 
+bool DefPairingEditorServer::canHandleRequestDirectly(
+	const QString &,
+	const QByteArray &
+) const
+{
+	return true;
+}
+
 void DefPairingEditorServer::handleRequest(
 	const QString & mountPoint,
 	const QString & path,
@@ -1311,7 +1319,7 @@ void DefPairingEditorServer::handleRequest(
 			queryItems.queryItemValue(QStringLiteral("config"));
 		if(!requestedModId.isEmpty() || !requestedConfigName.isEmpty())
 		{
-			setActiveModId(
+			setActiveModIdLocked(
 				requestedModId.isEmpty() ? activeModId : requestedModId,
 				requestedConfigName.isEmpty()
 					? QStringLiteral("Real-ESRGAN")
@@ -2266,18 +2274,6 @@ void DefPairingEditorServer::openManualCutout(
 	const QByteArray & body
 )
 {
-	if(!manualCutoutHandler)
-	{
-		sendJson(
-			response,
-			409,
-			{
-				{"ok", false},
-				{"error", QStringLiteral("No source resource is available.")}
-			}
-		);
-		return;
-	}
 	QJsonParseError parseError;
 	const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
 	if(parseError.error != QJsonParseError::NoError || !document.isObject())
@@ -2286,6 +2282,19 @@ void DefPairingEditorServer::openManualCutout(
 			response,
 			400,
 			{{"ok", false}, {"error", QStringLiteral("Invalid cutout JSON.")}}
+		);
+		return;
+	}
+	const bool openInBrowser = document.object().value("openInBrowser").toBool(true);
+	if(openInBrowser && !manualCutoutHandler)
+	{
+		sendJson(
+			response,
+			409,
+			{
+				{"ok", false},
+				{"error", QStringLiteral("No source resource is available.")}
+			}
 		);
 		return;
 	}
@@ -2354,30 +2363,64 @@ void DefPairingEditorServer::openManualCutout(
 	}
 	const ResourcePath source = *sourceItem->resource;
 	const int frame = pairing->rightFrame;
-	QStringList mappingParts{
-		activeModId.isEmpty() ? QStringLiteral("data") : activeModId,
-		activeConfigName.isEmpty()
-			? QStringLiteral("Real-ESRGAN")
-			: activeConfigName,
-	};
-	if(!activeMappingName.isEmpty())
-		mappingParts.push_back(activeMappingName);
+	const QString resolvedMod = activeModId.isEmpty()
+		? QStringLiteral("data")
+		: activeModId;
+	const QString resolvedConfig = activeConfigName.isEmpty()
+		? QStringLiteral("Real-ESRGAN")
+		: activeConfigName;
+	const QString resolvedMappingShort = activeMappingName;
+	QStringList mappingParts{resolvedMod, resolvedConfig};
+	if(!resolvedMappingShort.isEmpty())
+		mappingParts.push_back(resolvedMappingShort);
 	const QString mappingName = mappingParts.join(QLatin1Char('/'));
-	auto handler = manualCutoutHandler;
-	const QString error = handler(source, mappingName, pair, frame);
-	if(!error.isEmpty())
+	if(openInBrowser)
 	{
-		sendJson(
-			response,
-			500,
+		auto handler = manualCutoutHandler;
+		struct ScopedUnlock
+		{
+			QMutex & mutex;
+			explicit ScopedUnlock(QMutex & mutex)
+				: mutex(mutex)
 			{
-				{"ok", false},
-				{"error", error},
+				mutex.unlock();
 			}
-		);
-		return;
+			~ScopedUnlock()
+			{
+				mutex.lock();
+			}
+		};
+		QString error;
+		{
+			const ScopedUnlock unlock(requestMutex);
+			error = handler(source, mappingName, pair, frame);
+		}
+		if(!error.isEmpty())
+		{
+			sendJson(
+				response,
+				500,
+				{
+					{"ok", false},
+					{"error", error},
+				}
+			);
+			return;
+		}
 	}
-	sendJson(response, 200, {{"ok", true}});
+	sendJson(
+		response,
+		200,
+		{
+			{"ok", true},
+			{"mapping", mappingName},
+			{"mappingShort", resolvedMappingShort},
+			{"mod", resolvedMod},
+			{"config", resolvedConfig},
+			{"pair", pair},
+			{"frame", frame},
+		}
+	);
 }
 
 void DefPairingEditorServer::autoMap(httplib::Response & response)
@@ -2572,15 +2615,8 @@ bool DefPairingEditorServer::beginScan(
 				result.error = QStringLiteral(
 					"No supported DEF or image files were found."
 				);
-				QMetaObject::invokeMethod(
-					this,
-					[this, result = std::move(result)]() mutable
-					{
-						QMutexLocker locker(&requestMutex);
-						finishScan(std::move(result));
-					},
-					Qt::QueuedConnection
-				);
+				QMutexLocker locker(&requestMutex);
+				finishScan(std::move(result));
 				return;
 			}
 
@@ -2647,24 +2683,20 @@ bool DefPairingEditorServer::beginScan(
 				}
 			}
 
-			QMetaObject::invokeMethod(
-				this,
-				[this, result = std::move(result), autoPairs = std::move(autoPairs)]() mutable
-				{
-					QMutexLocker locker(&requestMutex);
-					leftItems = std::move(result.leftItems);
-					rightItems = std::move(result.rightItems);
-					leftCandidates = std::move(result.leftCandidates);
-					rightCandidates = std::move(result.rightCandidates);
-					scanError = std::move(result.error);
-					pairs = std::move(autoPairs);
-					if(scanError.isEmpty())
-						applySavedPairings();
-					scanning = false;
-					scanProgress.store(100);
-				},
-				Qt::QueuedConnection
-			);
+			{
+				QMutexLocker locker(&requestMutex);
+				invalidatePairingData();
+				leftItems = std::move(result.leftItems);
+				rightItems = std::move(result.rightItems);
+				leftCandidates = std::move(result.leftCandidates);
+				rightCandidates = std::move(result.rightCandidates);
+				scanError = std::move(result.error);
+				pairs = std::move(autoPairs);
+				if(scanError.isEmpty())
+					applySavedPairings();
+				scanning = false;
+				scanProgress.store(100);
+			}
 		}
 	);
 	return true;
@@ -3127,16 +3159,10 @@ void DefPairingEditorServer::setResourcePickerTree(
 	const QString & sourceLabel
 )
 {
-	QMutexLocker locker(&requestMutex);
-	resourcePickerSourceTree = groups;
-	resourcePickerSourceLabel = sourceLabel.trimmed();
-	resourcePickerGroups.clear();
-	resourcePickerFilesByNode.clear();
-	resourcePickerResources.clear();
-	resourcePickerDetailCache.clear();
-	resourcePickerAllResources.clear();
-	resourcePickerError.clear();
-	resourcePickerReady = false;
+	QMutexLocker locker(&resourcePickerSyncMutex);
+	pendingResourcePickerTree = groups;
+	pendingResourcePickerLabel = sourceLabel.trimmed();
+	pendingResourcePickerUpdate = true;
 }
 
 void DefPairingEditorServer::sendPairingData(httplib::Response & response)
@@ -3304,6 +3330,16 @@ bool DefPairingEditorServer::resourcePickerItem(
 
 void DefPairingEditorServer::ensureResourcePicker()
 {
+	{
+		QMutexLocker locker(&resourcePickerSyncMutex);
+		if(pendingResourcePickerUpdate)
+		{
+			resourcePickerSourceTree = pendingResourcePickerTree;
+			resourcePickerSourceLabel = pendingResourcePickerLabel;
+			pendingResourcePickerUpdate = false;
+			resourcePickerReady = false;
+		}
+	}
 	if(resourcePickerReady)
 		return;
 
@@ -3630,6 +3666,15 @@ void DefPairingEditorServer::ensureResourcePicker()
 }
 
 void DefPairingEditorServer::setActiveModId(
+	const QString & modId,
+	const QString & configName
+)
+{
+	QMutexLocker locker(&requestMutex);
+	setActiveModIdLocked(modId, configName);
+}
+
+void DefPairingEditorServer::setActiveModIdLocked(
 	const QString & modId,
 	const QString & configName
 )
@@ -5068,7 +5113,10 @@ QJsonObject DefPairingEditorServer::mappingsDocument() const
 		}
 		else if(pairing.cutoutMode != QStringLiteral("none"))
 		{
-			if(!process.contains(QStringLiteral("fit")))
+			if(
+				!process.contains(QStringLiteral("fit"))
+				&& !process.contains(QStringLiteral("crop"))
+			)
 				process[QStringLiteral("fit")] = QStringLiteral("ASPECT_FIT");
 			process[QStringLiteral("cutout")] = pairing.cutoutMode.toUpper();
 		}

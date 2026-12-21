@@ -165,17 +165,28 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	, searchTimer(new QTimer(this))
 	, selectionPreviewTimer(new QTimer(this))
 	, resourcePreviewTimer(new QTimer(this))
+	, uiLogFlushTimer(new QTimer(this))
 {
 	QElapsedTimer constructionTimer;
 	constructionTimer.start();
 	logGlobal->debug("Qt GUI main window construction started");
 	generationController->beginUiSession(HighResUi::coreLogPath());
+	asyncTasksPool.setMaxThreadCount(2);
+	uiLogFlushTimer->setInterval(60);
+	uiLogFlushTimer->setSingleShot(true);
+	connect(uiLogFlushTimer, &QTimer::timeout, this, &HighResModDialog::flushUiLogs);
 	auto guiLogTarget = std::make_unique<HighResGuiLogTarget>();
+	guiLogTargetPtr = guiLogTarget.get();
 	connect(
-		guiLogTarget.get(),
-		&HighResGuiLogTarget::messageReady,
+		guiLogTargetPtr,
+		&HighResGuiLogTarget::entriesAvailable,
 		this,
-		&HighResModDialog::appendUiLog
+		[this]()
+		{
+			if(!uiLogFlushTimer->isActive())
+				uiLogFlushTimer->start();
+		},
+		Qt::QueuedConnection
 	);
 	CLogger::getGlobalLogger()->addTarget(std::move(guiLogTarget));
 	logGlobal->info("Qt GUI Log tab started");
@@ -1107,7 +1118,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	connect(monitorTimer, &QTimer::timeout, this, &HighResModDialog::refreshDiagnostics);
 	connect(monitorTimer, &QTimer::timeout, this, &HighResModDialog::updateElapsedTime);
 	connect(estimateTimer, &QTimer::timeout, this, &HighResModDialog::updateEstimate);
-	connect(treeRefreshTimer, &QTimer::timeout, this, &HighResModDialog::refreshGenerationStatus);
+	connect(treeRefreshTimer, &QTimer::timeout, this, &HighResModDialog::refreshGenerationStatusAsync);
 	const auto updatePercentLabel = [this]()
 	{
 		const int minimum = progressBar->minimum();
@@ -1206,48 +1217,76 @@ void HighResModDialog::beginVcmiInitialization()
 	logGlobal->info("Qt GUI VCMI initialization started");
 	setStartupStage(
 		2,
-		tr("Initializing VCMI base file system...")
+		tr("Initializing VCMI base file system..."),
+		true
 	);
-	try
-	{
-		initializeBaseFilesystem(false);
-	}
-	catch(const std::exception & exception)
-	{
-		failVcmiInitialization(QString::fromUtf8(exception.what()));
-		return;
-	}
-	logGlobal->debug("VCMI base filesystem initialized");
-	QTimer::singleShot(
-		0,
-		this,
-		&HighResModDialog::initializeGameFilesystemStage
+	const auto alive = dialogAlive;
+	asyncTasksPool.start(
+		[this, alive]()
+		{
+			if(!alive->load(std::memory_order_acquire))
+				return;
+			QString error;
+			std::unique_ptr<HighResModCatalog> catalog;
+			try
+			{
+				initializeBaseFilesystem(false);
+				logGlobal->debug("VCMI base filesystem initialized");
+				if(!alive->load(std::memory_order_acquire))
+					return;
+				QMetaObject::invokeMethod(
+					this,
+					[this, alive]()
+					{
+						if(!alive->load(std::memory_order_acquire))
+							return;
+						setStartupStage(
+							25,
+							tr("Loading installed mod metadata..."),
+							true
+						);
+					},
+					Qt::QueuedConnection
+				);
+				logGlobal->info("Scanning game data paths");
+				catalog = std::make_unique<HighResModCatalog>();
+				logGlobal->info("Installed mod metadata loaded");
+			}
+			catch(const std::exception & exception)
+			{
+				error = QString::fromUtf8(exception.what());
+			}
+			if(!alive->load(std::memory_order_acquire))
+				return;
+			QMetaObject::invokeMethod(
+				this,
+				[this, alive, catalog = std::move(catalog), error]() mutable
+				{
+					if(!alive->load(std::memory_order_acquire))
+						return;
+					finishVcmiFilesystemInitialization(
+						std::move(catalog),
+						error
+					);
+				},
+				Qt::QueuedConnection
+			);
+		}
 	);
 }
 
-void HighResModDialog::initializeGameFilesystemStage()
+void HighResModDialog::finishVcmiFilesystemInitialization(
+	std::unique_ptr<HighResModCatalog> catalog,
+	const QString & error
+)
 {
-	setStartupStage(
-		10,
-		tr("Scanning game data paths...")
-	);
-	logGlobal->info("Scanning game data paths");
-	try
+	if(!error.isEmpty())
 	{
-		modCatalog = std::make_unique<HighResModCatalog>();
-		logGlobal->debug("Mod metadata catalog initialized");
-		setStartupStage(
-			25,
-			tr("Loading installed mod metadata..."),
-			true
-		);
-		logGlobal->info("Installed mod metadata loaded");
-	}
-	catch(const std::exception & exception)
-	{
-		failVcmiInitialization(QString::fromUtf8(exception.what()));
+		failVcmiInitialization(error);
 		return;
 	}
+	modCatalog = std::move(catalog);
+	logGlobal->debug("Mod metadata catalog initialized");
 
 	setStartupStage(
 		65,
@@ -1384,14 +1423,16 @@ void HighResModDialog::setStartupStage(
 		std::clamp(percent, 0, 100),
 		status.toStdString()
 	);
-	QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 }
 
 
 HighResModDialog::~HighResModDialog()
 {
 	logGlobal->info("Qt GUI main window shutting down");
+	dialogAlive->store(false, std::memory_order_release);
+	asyncTasksPool.clear();
 	webServer.reset();
+	asyncTasksPool.waitForDone();
 	if(resourceDeletionThread != nullptr)
 		resourceDeletionThread->wait();
 	generationController->shutdown(
