@@ -9,11 +9,30 @@
 <body>
   <header class="app-header">
     <nav class="main-tabs" role="tablist" aria-label="Main pages" aria-orientation="horizontal">
-      <button class="main-tab active" data-main-tab="resources" type="button" role="tab" aria-selected="true">Resources</button>
-      <button class="main-tab" data-main-tab="mapping" type="button" role="tab" aria-selected="false">Mapping</button>
+      <button class="main-tab active" data-main-tab="resources" type="button" role="tab" aria-selected="true" title="Resources (Alt+1)">Resources</button>
+      <button class="main-tab" data-main-tab="mapping" type="button" role="tab" aria-selected="false" title="Mapping (Alt+2)">Mapping</button>
     </nav>
+    <div id="shell-tab-divider" class="shell-tab-divider" hidden aria-hidden="true"></div>
+    <div id="dynamic-tab-strip" class="dynamic-tab-strip" role="tablist" aria-label="Open editors"></div>
+    <div id="dynamic-tab-controls" class="dynamic-tab-controls" hidden>
+      <button id="dynamic-tab-overflow-btn" class="dynamic-tab-overflow-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="已启动的动态页面与批量关闭">
+        <span id="dynamic-tab-count">0</span>
+        <span class="dynamic-tab-caret" aria-hidden="true">▾</span>
+      </button>
+      <div id="dynamic-tab-overflow-menu" class="dynamic-tab-overflow-menu" role="menu" hidden>
+        <div class="dynamic-tab-overflow-header">
+          <strong>已打开的编辑页</strong>
+          <span>中键 / × 关闭</span>
+        </div>
+        <div id="dynamic-tab-overflow-list" class="dynamic-tab-overflow-list"></div>
+        <div class="dynamic-tab-overflow-footer">
+          <button id="dynamic-tab-close-clean" type="button">关闭干净页</button>
+          <button id="dynamic-tab-close-all" class="danger-text" type="button">全部关闭</button>
+        </div>
+      </div>
+    </div>
     <div class="brand">
-      <strong>AIHD Resource Studio</strong>
+      <strong>AIHD</strong>
       <span id="source-label">Loading source...</span>
     </div>
   </header>
@@ -135,6 +154,10 @@
             </span>
             <span class="file-header-cell" data-file-column="state">
               <span>State</span>
+              <span class="file-column-resizer" data-file-resizer="state" role="separator" aria-label="Resize State column" aria-orientation="vertical" tabindex="0"></span>
+            </span>
+            <span class="file-header-cell" data-file-column="updated">
+              <span title="已生成资源的更新时间">Updated</span>
             </span>
           </div>
           <div id="file-list" class="file-list" tabindex="0"></div>
@@ -175,7 +198,7 @@
           </div>
           <label class="zoom-field" title="Preview zoom">
             <span>Zoom</span>
-            <input id="preview-zoom" type="range" min="20" max="400" step="10" value="100">
+            <input id="preview-zoom" type="range" min="0" max="3" step="1" value="1">
             <output id="zoom-value">100%</output>
           </label>
           <label id="split-control" class="split-field" title="Comparison split" hidden>
@@ -295,7 +318,8 @@
           <div class="panel-actions">
             <button id="mapping-add-button" class="button compact" type="button">Add</button>
             <button id="mapping-edit-button" class="button compact" type="button" disabled>Load</button>
-            <button id="mapping-editor-button" class="button compact" type="button" disabled>Edit</button>
+            <button id="mapping-editor-button" class="button compact" type="button" disabled title="在动态标签页中打开 DEF 配对编辑器">Edit</button>
+            <button id="mapping-contour-button" class="button compact" type="button" disabled title="在动态标签页中打开手工轮廓编辑器">Contour</button>
             <button id="mapping-delete-button" class="button compact danger" type="button" disabled>Delete</button>
           </div>
         </div>
@@ -362,14 +386,12 @@
               <button class="segment" data-mapping-hd-mode="original" type="button" title="仅显示 Target 原图">原图</button>
               <button class="segment active" data-mapping-hd-mode="split" type="button" title="Target 原图与高清图卷帘对比">卷帘</button>
               <button class="segment" data-mapping-hd-mode="hd" type="button" title="仅显示 Target 最终高清图">高清</button>
+              <button class="segment" data-mapping-hd-mode="side-by-side" type="button" title="Target 高清图与原图并排显示（高清图在原图左侧）">并排</button>
             </div>
-            <div class="mapping-preview-source-mode">
-              <span>Source image:</span>
-              <div id="mapping-preview-modes" class="segmented" role="group" aria-label="Source image processing">
-                <button class="segment active" data-mapping-preview-mode="original" type="button">Original</button>
-                <button class="segment" data-mapping-preview-mode="cutout" type="button" disabled>Cutout</button>
-              </div>
-            </div>
+            <label id="mapping-preview-cutout-toggle" class="mapping-preview-cutout-toggle" title="是否显示源图抠图结果" hidden>
+              <input id="mapping-preview-cutout" type="checkbox">
+              <span>是否抠图</span>
+            </label>
             <label class="zoom-field mapping-preview-zoom" title="Mapping preview zoom">
               <span>Zoom</span>
               <input id="mapping-preview-zoom" type="range" min="0" max="4" step="1" value="2">
@@ -389,7 +411,30 @@
     </main>
   </section>
 
+  <section id="dynamic-views-host" class="tab-view dynamic-views-host" role="tabpanel" aria-label="Dynamic editor" hidden></section>
+
   <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+  <div id="tab-context-menu" class="context-menu" hidden>
+    <button data-tab-command="close" type="button">关闭当前标签 (Alt+W)</button>
+    <button data-tab-command="close-others" type="button">关闭其他动态页</button>
+    <button data-tab-command="close-right" type="button">关闭右侧标签</button>
+    <button data-tab-command="close-all" class="danger-text" type="button">关闭全部动态页</button>
+    <span class="menu-separator"></span>
+    <button data-tab-command="reload" type="button">重新载入该视图</button>
+  </div>
+
+  <div id="dirty-close-modal" class="shell-modal-backdrop" hidden>
+    <div class="shell-modal-card" role="dialog" aria-modal="true" aria-labelledby="dirty-close-title">
+      <h3 id="dirty-close-title">标签页有未保存的更改</h3>
+      <p id="dirty-close-message"></p>
+      <div class="shell-modal-actions">
+        <button id="dirty-close-cancel" class="button secondary compact" type="button">取消</button>
+        <button id="dirty-close-discard" class="button danger compact" type="button">放弃并关闭</button>
+        <button id="dirty-close-save" class="button primary compact" type="button">保存并关闭</button>
+      </div>
+    </div>
+  </div>
 
   <div id="resource-menu" class="context-menu" hidden>
     <button data-resource-command="mapping" type="button">Mapping generation</button>
@@ -416,6 +461,8 @@
   <script src="/main/vue.global.prod.js"></script>
   <script src="/main/dialogs.js"></script>
   <script src="/main/animation-changes-panel.js"></script>
+  <script src="/main/native-editors.js"></script>
+  <script src="/main/shell-tabs.js"></script>
   <script src="/main/app.js"></script>
 </body>
 </html>

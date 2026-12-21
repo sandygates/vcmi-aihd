@@ -41,32 +41,42 @@ HTML 主页面是高分辨率生成方案的浏览器配置工作区，用于选
 ```text
 body
 ├── header.app-header
-│   ├── nav.main-tabs
-│   │   ├── Resources
-│   │   └── Mapping
-│   └── .brand
-├── #resources-tab
-│   └── .workspace.resource-workspace
-├── #mapping-tab
-│   └── .mapping-workspace
+│   ├── nav.main-tabs (固定页签，不可关闭)
+│   │   ├── Resources (Alt+1)
+│   │   └── Mapping   (Alt+2)
+│   ├── #shell-tab-divider
+│   ├── #dynamic-tab-strip (动态参数页签，按需启动，可切换/关闭)
+│   ├── #dynamic-tab-controls (溢出列表 & 批量关闭)
+│   └── .brand (紧凑数据源标识)
+├── #resources-tab        (固定保活)
+├── #mapping-tab          (固定保活)
+├── #dynamic-views-host   (原生 Shadow DOM 动态视图宿主，无 iframe)
 ├── #notice
+├── #tab-context-menu / #dirty-close-modal
 ├── 右键菜单
 └── 新建映射对话框
 ```
 
-同一时间只显示一个 Tab 页面。`Resources` 和 `Mapping` 作为同级页面视图存在。
+同一时间只显示一个 Tab 页面。`Resources` 和 `Mapping` 为固定同级页面视图；`DEF Pairing`、`Contour`、`Animation Mapping` 与 `Cutout Boundary` 为按需启动的动态参数视图，使用原生 Shadow DOM 挂载在 `#dynamic-views-host` 内（不使用 `iframe`），关闭时立即卸载释放画布与定时器资源。
 
 ## 顶部导航
 
-`Resources` 和 `Mapping` 固定在页面顶部左侧。右侧显示页面名称、当前数据源和 `mod` 标识。
+`Resources` 和 `Mapping` 固定在页面顶部左侧，不可关闭；右侧紧邻动态标签栏与紧凑数据源标识。
 
-Tab 行为：
+固定 Tab 行为：
 
 - 默认打开 `Resources`。
 - `Mapping` 使用 URL Hash `#mapping` 表示。
-- 切换 Tab 不刷新整个页面。
-- 切换 Tab 不重新加载已经获取的数据。
-- 刷新页面后，根据 URL Hash 恢复当前 Tab。
+- 切换 Tab 不刷新整个页面，不重新加载已获取的数据。
+- 刷新页面后，根据 URL Hash 恢复固定 Tab，并从 `sessionStorage` 懒恢复动态标签列表（点击时才真正挂载）。
+
+动态参数 Tab 行为：
+
+- 仅在点击具体入口（如 Mapping 的 `Edit` / `Contour`、DEF Pairing 的 `手动抠图` / `动画映射`、Resources 右键 `Manual cutout`）并携带参数时按需启动。
+- 按语义键去重复用：同映射或同资源再次触发时直接激活已有标签并就地切帧，不重复创建。
+- 支持多种关闭方式：标签 `×`、鼠标中键点击标签、`Alt+W`、标签右键菜单（关闭当前/其他/右侧/全部、重载）、溢出下拉一键清理；有未保存修改时弹出确认框（保存并关闭 / 放弃并关闭 / 取消）。
+- 关闭当前动态页后优先回到来源父页或最近访问页（MRU 栈）。
+- 支持全局快捷键：`Alt+1` / `Alt+2` 切换固定页，`Alt+3`~`Alt+9` 切换动态页，`Alt+[` / `Alt+]` 相邻切换，`Alt+W` 关闭当前动态页。
 
 ## Resources 页面
 
@@ -86,7 +96,7 @@ Categories 使用树形表格。表头固定为 `目录`、`高清方案`、`总
 - `总文件数`：以 `已完成数/总数` 显示当前目录及其全部子目录的资源数量。
 
 目录的全部文件均已完成时，目录复选框显示为不可操作的灰色选中状态。
-右侧资源列表中，已生成的资源同样显示为灰色选中。
+右侧资源列表中，已生成的资源同样显示为灰色选中，并在 `Updated` 列与预览元信息中显示已生成资源的更新时间。
 
 标题栏提供 `全展` 和 `全缩` 按钮，用于一次展开或收起全部目录节点。
 Categories 内的搜索框只过滤目录名称，不影响右侧资源文件搜索。匹配目录会保留
@@ -387,8 +397,10 @@ preview.js
 
 ## 源文件
 
-- `web/gui/index.html`：页面结构、右键菜单和对话框节点。
-- `web/gui/styles.css`：页面外壳、Resources 和 Mapping 样式。
-- `web/gui/app.js`：浏览器状态和交互逻辑。
+- `web/gui/index.html`：页面结构、顶栏固定/动态标签栏、右键菜单和对话框节点。
+- `web/gui/styles.css`：页面外壳、动态标签栏、Resources 和 Mapping 样式。
+- `web/gui/shell-tabs.js`：原生单体壳层动态标签状态机、MRU 切换、关闭保护与快捷键。
+- `web/gui/native-editors.js`：零 `iframe` 的原生 Shadow DOM 挂载适配层（DEF Pairing / Contour / Animation Mapping / Cutout Boundary）。
+- `web/gui/app.js`：固定页（Resources / Mapping）状态与交互逻辑。
 - `HighResGuiEditorServer.cpp`：页面资源和 GUI API 传输。
 - `../../gui/generation/HighResGenerationWebApi.cpp`：Qt 侧业务接口。

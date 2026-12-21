@@ -85,7 +85,7 @@
     mappingLoadRevision: 0,
     mappingSearch: "",
     selectedPairKey: "",
-    mappingPreviewMode: "original",
+    mappingPreviewMode: "cutout",
     mappingPreviewZoom: 100,
     mappingPreviewZoomManual: false,
     mappingPreviewPanX: 0.5,
@@ -151,6 +151,7 @@
         seed: 0.78,
         mapping: 1.25,
         state: 0.65,
+        updated: 1.15,
       },
       activeResizer: "",
       startX: 0,
@@ -256,6 +257,7 @@
     mappingAddButton: document.querySelector("#mapping-add-button"),
     mappingEditButton: document.querySelector("#mapping-edit-button"),
     mappingEditorButton: document.querySelector("#mapping-editor-button"),
+    mappingContourButton: document.querySelector("#mapping-contour-button"),
     mappingDeleteButton: document.querySelector("#mapping-delete-button"),
     mappingPairCount: document.querySelector("#mapping-pair-count"),
     mappingFramesTitle: document.querySelector("#mapping-frames-title"),
@@ -266,10 +268,10 @@
     mappingColumnResizers: [
       ...document.querySelectorAll("[data-mapping-column-resizer]"),
     ],
-    mappingPreviewModes: document.querySelector("#mapping-preview-modes"),
-    mappingPreviewModeButtons: [
-      ...document.querySelectorAll("[data-mapping-preview-mode]"),
-    ],
+    mappingPreviewCutoutToggle: document.querySelector(
+      "#mapping-preview-cutout-toggle"
+    ),
+    mappingPreviewCutout: document.querySelector("#mapping-preview-cutout"),
     mappingPreviewHdModes: document.querySelector("#mapping-preview-hd-modes"),
     mappingPreviewHdButtons: [
       ...document.querySelectorAll("[data-mapping-hd-mode]"),
@@ -373,6 +375,12 @@
     "side-by-side",
   ]);
   const VALID_MAPPING_PREVIEW_MODES = new Set(["original", "cutout"]);
+  const VALID_MAPPING_PREVIEW_HD_MODES = new Set([
+    "original",
+    "split",
+    "hd",
+    "side-by-side",
+  ]);
   const VALID_FILE_STATUS_FILTERS = new Set([
     "all",
     "generated",
@@ -384,7 +392,7 @@
     mappingsHydrated: false,
     mappingDataHydrated: false,
     preferredPreviewMode: "original",
-    preferredMappingPreviewMode: "original",
+    preferredMappingPreviewMode: "cutout",
     preferredMappingPreviewHdMode: "split",
     mappingPreviewSplitPercent: 50,
     selectedPairByMapping: {},
@@ -449,14 +457,6 @@
         target[key] = value;
       }
     }
-  }
-
-  function applyPreviewZoomControl(zoom) {
-    const clamped = Math.min(400, Math.max(20, Math.round(Number(zoom) || 100)));
-    state.preview.zoom = clamped;
-    elements.previewZoom.value = String(clamped);
-    elements.zoomValue.value = `${clamped}%`;
-    elements.zoomValue.textContent = `${clamped}%`;
   }
 
   function savePersistedLayout() {
@@ -525,11 +525,7 @@
       persisted.preferredMappingPreviewMode = saved.mappingPreviewMode;
       state.mappingPreviewMode = saved.mappingPreviewMode;
     }
-    if (
-      saved.mappingPreviewHdMode === "original"
-      || saved.mappingPreviewHdMode === "split"
-      || saved.mappingPreviewHdMode === "hd"
-    ) {
+    if (VALID_MAPPING_PREVIEW_HD_MODES.has(saved.mappingPreviewHdMode)) {
       persisted.preferredMappingPreviewHdMode = saved.mappingPreviewHdMode;
     }
     const savedMappingSplit = Number(saved.mappingPreviewSplitPercent);
@@ -608,6 +604,7 @@
         id: state.preview.id || "",
         frame: Math.max(0, Math.trunc(Number(state.preview.frame) || 0)),
         zoom: state.preview.zoom,
+        zoomManual: Boolean(state.preview.zoomManual),
         panX: Number.isFinite(state.preview.panX) ? state.preview.panX : 0.5,
         panY: Number.isFinite(state.preview.panY) ? state.preview.panY : 0.5,
       };
@@ -710,6 +707,7 @@
         id: String(saved.preview.id),
         frame: Math.max(0, Math.trunc(Number(saved.preview.frame) || 0)),
         zoom: positiveFinite(saved.preview.zoom),
+        zoomManual: Boolean(saved.preview.zoomManual),
         panX: nonNegativeFinite(saved.preview.panX),
         panY: nonNegativeFinite(saved.preview.panY),
       };
@@ -1148,9 +1146,12 @@
     }
   }
 
+  let mappingTabNeedsRefresh = false;
+
   function activateTab(name, updateLocation = true, loadMappingList = true) {
     const tab = name === "mapping" ? "mapping" : "resources";
     state.activeTab = tab;
+    window.VcmiShellTabs?.notifyFixedTabActivated?.(tab);
     for (const button of elements.tabButtons) {
       const active = button.dataset.mainTab === tab;
       button.classList.toggle("active", active);
@@ -1178,8 +1179,10 @@
           }
         }
       });
-      if (loadMappingList) {
-        void loadMappings({ loadCurrent: true });
+      if (loadMappingList || mappingTabNeedsRefresh) {
+        const forceRefresh = mappingTabNeedsRefresh;
+        mappingTabNeedsRefresh = false;
+        void loadMappings({ loadCurrent: true, force: forceRefresh });
       }
     } else {
       requestAnimationFrame(() => {
@@ -1248,6 +1251,9 @@
     );
     elements.mappingEditButton.disabled = !hasSelection;
     elements.mappingEditorButton.disabled = !hasSelection;
+    if (elements.mappingContourButton) {
+      elements.mappingContourButton.disabled = !hasSelection;
+    }
     elements.mappingDeleteButton.disabled = !hasSelection;
   }
 
@@ -1255,15 +1261,68 @@
     if (!state.selectedMappingName) {
       return;
     }
+    const mod = state.mod || "data";
+    const config = state.config || "Real-ESRGAN";
+    const pair = selectedMappingPair();
+    const pairKey = pair ? `${pair.leftId}:${pair.leftFrameIndex}` : "";
+    if (window.VcmiShellTabs?.openDynamicTab) {
+      window.VcmiShellTabs.openDynamicTab({
+        kind: "def-pairing",
+        key: `def-pairing:${mod}:${config}:${state.selectedMappingName}`,
+        title: state.selectedMappingName,
+        subtitle: pair ? `#${pair.leftFrameIndex}` : "",
+        params: {
+          mod,
+          config,
+          mapping: state.selectedMappingName,
+          pair: pairKey,
+        },
+        openerTabId: "mapping",
+      });
+      return;
+    }
     const url = new URL("/mapping/def-pairing/", location.origin);
     url.searchParams.set("mapping", state.selectedMappingName);
-    url.searchParams.set("mod", state.mod || "data");
-    url.searchParams.set("config", state.config || "Real-ESRGAN");
+    url.searchParams.set("mod", mod);
+    url.searchParams.set("config", config);
+    if (pairKey) {
+      url.hash = new URLSearchParams({ pair: pairKey }).toString();
+    }
+    openUrlInNewTab(url);
+  }
+
+  function openContourEditor() {
+    if (!state.selectedMappingName) {
+      return;
+    }
+    const mod = state.mod || "data";
+    const config = state.config || "Real-ESRGAN";
     const pair = selectedMappingPair();
-    if (pair) {
-      url.hash = new URLSearchParams({
-        pair: `${pair.leftId}:${pair.leftFrameIndex}`,
-      }).toString();
+    const fullMapping = `${mod}/${config}/${state.selectedMappingName}`;
+    const pairKey = pair ? `${pair.leftId}:${pair.leftFrameIndex}` : "";
+    const frame = pair ? Number(pair.leftFrameIndex) : 0;
+    if (window.VcmiShellTabs?.openDynamicTab) {
+      window.VcmiShellTabs.openDynamicTab({
+        kind: "contour",
+        key: `contour:${mod}:${config}:${state.selectedMappingName}`,
+        title: state.selectedMappingName,
+        subtitle: `#${frame}`,
+        params: {
+          mod,
+          config,
+          mapping: fullMapping,
+          mappingShort: state.selectedMappingName,
+          pair: pairKey,
+          frame,
+        },
+        openerTabId: "mapping",
+      });
+      return;
+    }
+    const url = new URL("/cutout/contour/", location.origin);
+    url.searchParams.set("mapping", fullMapping);
+    if (pairKey) {
+      url.hash = new URLSearchParams({ pair: pairKey }).toString();
     }
     openUrlInNewTab(url);
   }
@@ -1382,6 +1441,11 @@
             body: JSON.stringify({ name: mapping.name }),
           }
         );
+        const deletedLower = String(mapping.name || "").toLowerCase();
+        window.VcmiShellTabs?.closeRelatedTabs?.((tab) => {
+          const tabMapping = String(tab.params?.mappingShort || tab.params?.mapping || "").toLowerCase();
+          return tabMapping === deletedLower || tabMapping.endsWith(`/${deletedLower}`);
+        });
         state.selectedMappingName = "";
         state.mappingData = null;
         state.mappingLoadedName = "";
@@ -1435,6 +1499,36 @@
     ].join(":");
   }
 
+  function externalMappingNames(external) {
+    if (!external) {
+      return "";
+    }
+    if (Array.isArray(external.mappingNames) && external.mappingNames.length) {
+      return external.mappingNames.join(", ");
+    }
+    return String(external.mappingName || "其他映射");
+  }
+
+  function externalMappingMap() {
+    const data = state.mappingData;
+    if (!data) {
+      return null;
+    }
+    if (!data._externalByFrame) {
+      const map = new Map();
+      for (const entry of data.externalPairs || []) {
+        const key = `${Number(entry.leftId)}:${Number(entry.leftFrameIndex)}`;
+        map.set(key, entry);
+      }
+      data._externalByFrame = map;
+    }
+    return data._externalByFrame;
+  }
+
+  function externalMappingForFrame(leftId, frameIndex) {
+    return externalMappingMap()?.get(`${Number(leftId)}:${Number(frameIndex)}`) || null;
+  }
+
   function allMappingPairs() {
     const data = state.mappingData;
     if (!data) {
@@ -1477,9 +1571,12 @@
       for (let frameIndex = 0; frameIndex < frameCount; ++frameIndex) {
         const key = `${leftId}:${frameIndex}`;
         const mapped = pairsByLeftFrame.get(key);
+        const externalMapping = externalMappingForFrame(leftId, frameIndex);
         if (mapped && mapped.length) {
           emittedKeys.add(key);
-          result.push(...mapped);
+          for (const pair of mapped) {
+            result.push(externalMapping ? { ...pair, externalMapping } : pair);
+          }
         } else {
           result.push({
             leftId,
@@ -1487,6 +1584,7 @@
             rightId: null,
             rightFrameIndex: null,
             unmapped: true,
+            externalMapping,
           });
         }
       }
@@ -1517,6 +1615,11 @@
 
   function mappingModeLabel(pair) {
     if (isMappingPairUnmapped(pair)) {
+      const external = pair?.externalMapping
+        || externalMappingForFrame(pair?.leftId, pair?.leftFrameIndex);
+      if (external) {
+        return `已被 ${externalMappingNames(external)} 映射`;
+      }
       return "未映射";
     }
     const mode = String(pair?.cutoutMode || "none").toLowerCase();
@@ -1526,14 +1629,17 @@
     if (mode === "auto") {
       return "Auto cutout";
     }
+    if (mode === "builtin") {
+      if (pair?.process?.algorithm === "special.upscale-crop-fit") {
+        return "CROP FIT";
+      }
+      if (pair?.process?.algorithm === "special.foreground") {
+        return mappingPreviewFit(pair).label;
+      }
+      return "Built-in cutout";
+    }
     if (pair?.process?.fit) {
       return String(pair.process.fit).replaceAll("_", " ");
-    }
-    if (pair?.process?.algorithm === "special.upscale-crop-fit") {
-      return "CROP FIT";
-    }
-    if (pair?.process?.algorithm === "special.foreground") {
-      return mappingPreviewFit(pair).label;
     }
     return "No cutout";
   }
@@ -1646,11 +1752,20 @@
       const left = mappingItem("left", pair.leftId);
       const unmapped = isMappingPairUnmapped(pair);
       const right = unmapped ? null : mappingItem("right", pair.rightId);
+      const external = pair.externalMapping
+        || externalMappingForFrame(pair.leftId, pair.leftFrameIndex);
+      const externalNames = externalMappingNames(external);
       return [
         left?.name,
         right?.name,
         mappingFrameLabel(left, pair.leftFrameIndex),
-        right ? mappingFrameLabel(right, pair.rightFrameIndex) : "未映射 unmapped",
+        right
+          ? mappingFrameLabel(right, pair.rightFrameIndex)
+          : external
+            ? `已被 ${externalNames} 映射 其他映射`
+            : "未映射 unmapped",
+        externalNames,
+        external?.sourceName,
         mappingModeLabel(pair),
       ].some((value) => String(value || "").toLowerCase().includes(query));
     });
@@ -1743,20 +1858,39 @@
     const left = mappingItem("left", pair.leftId);
     const unmapped = isMappingPairUnmapped(pair);
     const right = unmapped ? null : mappingItem("right", pair.rightId);
+    const external = pair.externalMapping
+      || externalMappingForFrame(pair.leftId, pair.leftFrameIndex);
+    const externalNames = externalMappingNames(external);
+    const isExternalOnly = unmapped && Boolean(external);
+    const isConflict = !unmapped && Boolean(external);
     const pairKey = mappingPairKey(pair);
     const row = document.createElement("button");
     row.type = "button";
     row.className = "mapping-frame-row";
     row.dataset.pairKey = pairKey;
     row.classList.toggle("image-pair", image);
-    row.classList.toggle("unmapped", unmapped);
+    row.classList.toggle("unmapped", unmapped && !isExternalOnly);
+    row.classList.toggle("external-mapped", isExternalOnly);
+    row.classList.toggle("mapping-conflict", isConflict);
     row.classList.toggle("active", pairKey === state.selectedPairKey);
+    const externalSourceCell = () => {
+      const cell = mappingTableCell(
+        `已被 ${externalNames} 映射`,
+        "path-span source-path mapping-external-cell"
+      );
+      cell.title = external?.sourceName
+        ? `已在其他映射 ${externalNames} 中映射到 ${external.sourceName}`
+        : `已在其他映射 ${externalNames} 中映射`;
+      return cell;
+    };
     if (image) {
       row.append(
         mappingTableCell(left?.name || "", "path-frame-span target-path"),
         mappingThumbnailCell("left", left, pair.leftFrameIndex, "target-pic")
       );
-      if (unmapped) {
+      if (isExternalOnly) {
+        row.append(externalSourceCell());
+      } else if (unmapped) {
         row.append(
           mappingTableCell("未映射", "path-span source-path mapping-unmapped-cell")
         );
@@ -1775,7 +1909,9 @@
         ),
         mappingThumbnailCell("left", left, pair.leftFrameIndex, "target-pic")
       );
-      if (unmapped) {
+      if (isExternalOnly) {
+        row.append(externalSourceCell());
+      } else if (unmapped) {
         row.append(
           mappingTableCell("未映射", "path-span source-path mapping-unmapped-cell")
         );
@@ -1792,8 +1928,22 @@
     }
     row.append(
       mappingTableCell(
-        unmapped ? "—" : mappingModeLabel(pair),
-        `mode mapping-mode-cell${unmapped ? " mapping-unmapped-cell" : ""}`
+        isConflict
+          ? `重复: ${externalNames}`
+          : isExternalOnly
+            ? (external?.sourceName || "其他映射")
+            : unmapped
+              ? "—"
+              : mappingModeLabel(pair),
+        `mode mapping-mode-cell${
+          isConflict
+            ? " mapping-conflict-cell"
+            : isExternalOnly
+              ? " mapping-external-cell"
+              : unmapped
+                ? " mapping-unmapped-cell"
+                : ""
+        }`
       )
     );
     row.addEventListener("click", () => {
@@ -1804,6 +1954,10 @@
         event.target instanceof Element
         && event.target.closest(".source-path, .source-frame, .source-pic")
       );
+      if (clickedSource && isExternalOnly && external?.mappingName) {
+        void loadMappingData(external.mappingName, true);
+        return;
+      }
       if (clickedSource && !unmapped && right) {
         jumpToMappingItem(right, pair.rightFrameIndex);
         return;
@@ -1896,10 +2050,15 @@
     const mappedTotal = allPairs.filter(
       (pair) => !isMappingPairUnmapped(pair)
     ).length;
+    const externalTotal = allPairs.filter(
+      (pair) => isMappingPairUnmapped(pair) && Boolean(pair.externalMapping)
+    ).length;
     elements.mappingPairCount.textContent =
       mappedTotal === allPairs.length
         ? `${pairs.length} / ${allPairs.length} frames`
-        : `${pairs.length} / ${allPairs.length} frames (${mappedTotal} mapped)`;
+        : externalTotal > 0
+          ? `${pairs.length} / ${allPairs.length} frames (${mappedTotal} mapped, ${externalTotal} other)`
+          : `${pairs.length} / ${allPairs.length} frames (${mappedTotal} mapped)`;
     if (!pairs.length) {
       const empty = document.createElement("div");
       empty.className = "empty-state";
@@ -1928,10 +2087,15 @@
         const mappedInGroup = group.pairs.filter(
           (pair) => !isMappingPairUnmapped(pair)
         ).length;
+        const externalInGroup = group.pairs.filter(
+          (pair) => isMappingPairUnmapped(pair) && Boolean(pair.externalMapping)
+        ).length;
         const countLabel = mappedInGroup === group.pairs.length
           ? `${group.pairs.length} `
             + `${group.pairs.length === 1 ? "frame" : "frames"}`
-          : `${mappedInGroup} / ${group.pairs.length} mapped`;
+          : externalInGroup > 0
+            ? `${mappedInGroup} (+${externalInGroup}) / ${group.pairs.length}`
+            : `${mappedInGroup} / ${group.pairs.length} mapped`;
         heading.append(
           mappingTableCell(
             group.targetPath,
@@ -2029,7 +2193,12 @@
     targetHdSource,
     hdMode,
   }) {
-    if (!targetHdInfo.available || !targetHdSource || hdMode === "original") {
+    if (
+      !targetHdInfo.available
+      || !targetHdSource
+      || hdMode === "original"
+      || hdMode === "side-by-side"
+    ) {
       return;
     }
     const surface = leftFigure.querySelector(".mapping-preview-surface");
@@ -3071,7 +3240,7 @@
   }
 
   function autoMappingPreviewZoom(
-    imageWidth,
+    totalWidth,
     imageHeight,
     availableWidth,
     availableHeight
@@ -3080,7 +3249,7 @@
     for (const zoom of MAPPING_PREVIEW_ZOOM_LEVELS) {
       const scale = zoom / 100;
       if (
-        imageWidth * scale * 2 <= availableWidth
+        totalWidth * scale <= availableWidth
         && imageHeight * scale <= availableHeight
       ) {
         chosen = zoom;
@@ -3120,62 +3289,105 @@
     leftPanelH,
     dividerW = 2,
     rightPanelW = leftPanelW,
-    rightPanelH = leftPanelH
+    rightPanelH = leftPanelH,
+    hasExtraLeft = false
   ) {
     const sb = nativeScrollbarSize();
     const slot = sb + 2;
     const safeAvailW = Math.max(40, Math.floor(availW));
     const safeAvailH = Math.max(40, Math.floor(availH));
     const maxPanelH = Math.max(leftPanelH, rightPanelH);
-    let needX = leftPanelW + rightPanelW + dividerW > safeAvailW;
+    const totalDividerW = hasExtraLeft ? dividerW * 2 : dividerW;
+    const totalPanelW = (hasExtraLeft ? leftPanelW * 2 : leftPanelW) + rightPanelW;
+    let needX = totalPanelW + totalDividerW > safeAvailW;
     let needY = maxPanelH > safeAvailH;
     const computePanes = (contentW, contentH) => {
-      const usableW = Math.max(2, contentW - dividerW);
-      const halfW = Math.max(1, Math.floor(usableW / 2));
+      const usableW = Math.max(hasExtraLeft ? 3 : 2, contentW - totalDividerW);
+      let extraLeftPaneW = 0;
       let leftPaneW;
       let rightPaneW;
-      if (leftPanelW + rightPanelW <= usableW) {
-        leftPaneW = leftPanelW;
-        rightPaneW = rightPanelW;
-      } else if (leftPanelW <= halfW) {
-        leftPaneW = leftPanelW;
-        rightPaneW = Math.min(rightPanelW, Math.max(1, usableW - leftPaneW));
-      } else if (rightPanelW <= halfW) {
-        rightPaneW = rightPanelW;
-        leftPaneW = Math.min(leftPanelW, Math.max(1, usableW - rightPaneW));
+      if (hasExtraLeft) {
+        const thirdW = Math.max(1, Math.floor(usableW / 3));
+        if (leftPanelW * 2 + rightPanelW <= usableW) {
+          extraLeftPaneW = leftPanelW;
+          leftPaneW = leftPanelW;
+          rightPaneW = rightPanelW;
+        } else if (leftPanelW <= thirdW) {
+          extraLeftPaneW = leftPanelW;
+          leftPaneW = leftPanelW;
+          rightPaneW = Math.min(
+            rightPanelW,
+            Math.max(1, usableW - extraLeftPaneW - leftPaneW)
+          );
+        } else if (rightPanelW <= thirdW) {
+          rightPaneW = rightPanelW;
+          const remain = Math.max(2, usableW - rightPaneW);
+          extraLeftPaneW = Math.min(
+            leftPanelW,
+            Math.max(1, Math.floor(remain / 2))
+          );
+          leftPaneW = Math.min(
+            leftPanelW,
+            Math.max(1, remain - extraLeftPaneW)
+          );
+        } else {
+          extraLeftPaneW = thirdW;
+          leftPaneW = thirdW;
+          rightPaneW = Math.max(1, usableW - extraLeftPaneW - leftPaneW);
+        }
       } else {
-        leftPaneW = halfW;
-        rightPaneW = Math.max(1, usableW - halfW);
+        const halfW = Math.max(1, Math.floor(usableW / 2));
+        if (leftPanelW + rightPanelW <= usableW) {
+          leftPaneW = leftPanelW;
+          rightPaneW = rightPanelW;
+        } else if (leftPanelW <= halfW) {
+          leftPaneW = leftPanelW;
+          rightPaneW = Math.min(rightPanelW, Math.max(1, usableW - leftPaneW));
+        } else if (rightPanelW <= halfW) {
+          rightPaneW = rightPanelW;
+          leftPaneW = Math.min(leftPanelW, Math.max(1, usableW - rightPaneW));
+        } else {
+          leftPaneW = halfW;
+          rightPaneW = Math.max(1, usableW - halfW);
+        }
       }
       const leftPaneH = Math.min(leftPanelH, Math.max(1, contentH));
       const rightPaneH = Math.min(rightPanelH, Math.max(1, contentH));
-      return { leftPaneW, leftPaneH, rightPaneW, rightPaneH };
+      return { extraLeftPaneW, leftPaneW, leftPaneH, rightPaneW, rightPaneH };
     };
     let panes;
     for (let pass = 0; pass < 3; pass += 1) {
       const contentW = Math.max(20, safeAvailW - (needY ? slot : 0));
       const contentH = Math.max(20, safeAvailH - (needX ? slot : 0));
       panes = computePanes(contentW, contentH);
-      needX = leftPanelW > panes.leftPaneW || rightPanelW > panes.rightPaneW;
+      needX = (hasExtraLeft && leftPanelW > panes.extraLeftPaneW)
+        || leftPanelW > panes.leftPaneW
+        || rightPanelW > panes.rightPaneW;
       needY = leftPanelH > panes.leftPaneH || rightPanelH > panes.rightPaneH;
     }
+    const extraLeftMaxOffsetX = hasExtraLeft
+      ? Math.max(0, leftPanelW - panes.extraLeftPaneW)
+      : 0;
     const leftMaxOffsetX = Math.max(0, leftPanelW - panes.leftPaneW);
     const rightMaxOffsetX = Math.max(0, rightPanelW - panes.rightPaneW);
     const leftMaxOffsetY = Math.max(0, leftPanelH - panes.leftPaneH);
     const rightMaxOffsetY = Math.max(0, rightPanelH - panes.rightPaneH);
     return {
-      paneW: Math.max(panes.leftPaneW, panes.rightPaneW),
+      paneW: Math.max(panes.extraLeftPaneW, panes.leftPaneW, panes.rightPaneW),
       paneH: Math.max(panes.leftPaneH, panes.rightPaneH),
+      extraLeftPaneW: panes.extraLeftPaneW,
       leftPaneW: panes.leftPaneW,
       leftPaneH: panes.leftPaneH,
       rightPaneW: panes.rightPaneW,
       rightPaneH: panes.rightPaneH,
+      extraLeftMaxOffsetX,
       leftMaxOffsetX,
       rightMaxOffsetX,
       leftMaxOffsetY,
       rightMaxOffsetY,
-      maxOffsetX: Math.max(leftMaxOffsetX, rightMaxOffsetX),
+      maxOffsetX: Math.max(extraLeftMaxOffsetX, leftMaxOffsetX, rightMaxOffsetX),
       maxOffsetY: Math.max(leftMaxOffsetY, rightMaxOffsetY),
+      totalDividerW,
       needX,
       needY,
       scrollbarSize: sb,
@@ -3227,6 +3439,9 @@
 
   function attachDualPaneSync({
     stage,
+    extraLeftPane = null,
+    extraLeftSurface = null,
+    extraLeftDivider = null,
     leftPane,
     rightPane,
     leftSurface,
@@ -3240,6 +3455,7 @@
     setPan,
     onCtrlWheel,
   }) {
+    const hasExtraLeft = Boolean(extraLeftPane && extraLeftSurface);
     const syncState = {
       paneW: 1,
       paneH: 1,
@@ -3247,10 +3463,12 @@
       rightPaneH: 1,
       panelW: 1,
       panelH: 1,
+      extraLeftMaxOffsetX: 0,
       leftMaxOffsetX: 0,
       rightMaxOffsetX: 0,
       leftMaxOffsetY: 0,
       rightMaxOffsetY: 0,
+      extraLeftFocusOffsetX: 0,
       leftFocusOffsetX: 0,
       rightFocusOffsetX: 0,
       leftFocusOffsetY: 0,
@@ -3291,6 +3509,14 @@
         syncState.rightMaxOffsetY,
         syncState.rightFocusOffsetY
       );
+      if (hasExtraLeft) {
+        const extraLeftX = offsetFromFocusedPan(
+          syncState.panX,
+          syncState.extraLeftMaxOffsetX,
+          syncState.extraLeftFocusOffsetX
+        );
+        extraLeftSurface.style.transform = `translate(${-extraLeftX}px, ${-leftY}px)`;
+      }
       leftSurface.style.transform = `translate(${-leftX}px, ${-leftY}px)`;
       rightSurface.style.transform = `translate(${-rightX}px, ${-rightY}px)`;
 
@@ -3314,9 +3540,15 @@
             Math.max(0, Math.round(visibleLeftY - visibleRightY))
           );
         }
+        if (hasExtraLeft) {
+          extraLeftPane.style.marginTop = leftMarginTop > 0 ? `${leftMarginTop}px` : "";
+        }
         leftPane.style.marginTop = leftMarginTop > 0 ? `${leftMarginTop}px` : "";
         rightPane.style.marginTop = rightMarginTop > 0 ? `${rightMarginTop}px` : "";
       } else {
+        if (hasExtraLeft) {
+          extraLeftPane.style.marginTop = "";
+        }
         leftPane.style.marginTop = "";
         rightPane.style.marginTop = "";
       }
@@ -3387,7 +3619,8 @@
         panelH,
         dividerW,
         rightPanelW,
-        rightPanelH
+        rightPanelH,
+        hasExtraLeft
       );
       const leftFocusX = options.leftFocusX ?? panelW / 2;
       const leftFocusY = options.leftFocusY ?? panelH / 2;
@@ -3400,10 +3633,17 @@
       syncState.rightPaneH = metrics.rightPaneH;
       syncState.panelW = Math.max(panelW, rightPanelW);
       syncState.panelH = Math.max(panelH, rightPanelH);
+      syncState.extraLeftMaxOffsetX = metrics.extraLeftMaxOffsetX;
       syncState.leftMaxOffsetX = metrics.leftMaxOffsetX;
       syncState.rightMaxOffsetX = metrics.rightMaxOffsetX;
       syncState.leftMaxOffsetY = metrics.leftMaxOffsetY;
       syncState.rightMaxOffsetY = metrics.rightMaxOffsetY;
+      syncState.extraLeftFocusOffsetX = hasExtraLeft
+        ? Math.min(
+          metrics.extraLeftMaxOffsetX,
+          Math.max(0, Math.round(leftFocusX - metrics.extraLeftPaneW / 2))
+        )
+        : 0;
       syncState.leftFocusOffsetX = Math.min(
         metrics.leftMaxOffsetX,
         Math.max(0, Math.round(leftFocusX - metrics.leftPaneW / 2))
@@ -3425,15 +3665,30 @@
       syncState.alignFocusY = Boolean(options.alignFocusY);
       syncState.maxOffsetX = metrics.maxOffsetX;
       syncState.maxOffsetY = metrics.maxOffsetY;
-      syncState.focusOffsetX =
+      if (
         metrics.rightMaxOffsetX >= metrics.leftMaxOffsetX
-          ? syncState.rightFocusOffsetX
-          : syncState.leftFocusOffsetX;
+        && metrics.rightMaxOffsetX >= metrics.extraLeftMaxOffsetX
+      ) {
+        syncState.focusOffsetX = syncState.rightFocusOffsetX;
+      } else if (metrics.extraLeftMaxOffsetX > metrics.leftMaxOffsetX) {
+        syncState.focusOffsetX = syncState.extraLeftFocusOffsetX;
+      } else {
+        syncState.focusOffsetX = syncState.leftFocusOffsetX;
+      }
       syncState.focusOffsetY =
         metrics.rightMaxOffsetY >= metrics.leftMaxOffsetY
           ? syncState.rightFocusOffsetY
           : syncState.leftFocusOffsetY;
 
+      if (hasExtraLeft) {
+        extraLeftPane.style.width = `${metrics.extraLeftPaneW}px`;
+        extraLeftPane.style.height = `${metrics.leftPaneH}px`;
+        extraLeftSurface.style.width = `${panelW}px`;
+        extraLeftSurface.style.height = `${panelH}px`;
+      }
+      if (extraLeftDivider) {
+        extraLeftDivider.style.height = `${metrics.paneH}px`;
+      }
       leftPane.style.width = `${metrics.leftPaneW}px`;
       leftPane.style.height = `${metrics.leftPaneH}px`;
       rightPane.style.width = `${metrics.rightPaneW}px`;
@@ -3464,12 +3719,17 @@
       );
       applyTransform();
 
-      const barW = metrics.leftPaneW + metrics.rightPaneW + dividerW;
+      const barW =
+        metrics.extraLeftPaneW
+        + metrics.leftPaneW
+        + metrics.rightPaneW
+        + metrics.totalDividerW;
       if (metrics.needX) {
         scrollX.hidden = false;
         scrollX.style.width = `${barW}px`;
         scrollX.style.height = `${metrics.scrollbarSize}px`;
         const widthRatio = Math.max(
+          hasExtraLeft ? panelW / Math.max(1, metrics.extraLeftPaneW) : 0,
           panelW / Math.max(1, metrics.leftPaneW),
           rightPanelW / Math.max(1, metrics.rightPaneW)
         );
@@ -3619,7 +3879,7 @@
     caption,
     className = "",
     fit = "fill",
-    { unmapped = false } = {}
+    { unmapped = false, unmappedText = "未映射" } = {}
   ) {
     const figure = document.createElement("figure");
     figure.className = `mapping-preview-item ${className}`.trim();
@@ -3631,7 +3891,7 @@
     if (unmapped) {
       const placeholder = document.createElement("div");
       placeholder.className = "mapping-preview-unmapped";
-      placeholder.textContent = "未映射";
+      placeholder.textContent = unmappedText;
       surface.append(placeholder);
     } else {
       const image = document.createElement("img");
@@ -3736,7 +3996,8 @@
     rightFigure,
     sourceFit,
     reuseCachedBounds = false,
-    cropOverlay = null
+    cropOverlay = null,
+    hasHdPane = false
   ) {
     const leftImage = leftFigure.querySelector("img");
     const rightImage = rightFigure.querySelector("img");
@@ -3878,10 +4139,13 @@
       }
 
       const { availableWidth, availableHeight } = measureAvailable();
+      const totalBaseWidth = hasHdPane
+        ? leftWidth * 2 + rightBaseWidth
+        : leftWidth + rightBaseWidth;
       if (!state.mappingPreviewZoomManual) {
         setMappingPreviewZoom(
           autoMappingPreviewZoom(
-            (leftWidth + rightBaseWidth) / 2,
+            totalBaseWidth,
             Math.max(leftHeight, rightBaseHeight, alignedBaseHeight),
             availableWidth,
             availableHeight
@@ -4014,7 +4278,7 @@
         }
       }
       if (!rightImage) {
-        note.textContent = `Frame ${leftAspect.toFixed(2)}:1 | 未映射`;
+        note.textContent = `Frame ${leftAspect.toFixed(2)}:1 | ${sourceFit.label || "未映射"}`;
         note.title = note.textContent;
         note.hidden = false;
       } else if (rightFigure.dataset.uniformScale) {
@@ -4072,21 +4336,22 @@
     const unmapped = isMappingPairUnmapped(pair);
     const left = pair ? mappingItem("left", pair.leftId) : null;
     const right = pair && !unmapped ? mappingItem("right", pair.rightId) : null;
-    const hasCutout = !unmapped && Boolean(pair?.hasCutout);
-    if (
-      hasCutout
-      && persisted.preferredMappingPreviewMode === "cutout"
-      && state.mappingPreviewMode !== "cutout"
-    ) {
-      state.mappingPreviewMode = "cutout";
+    const cutoutMode = String(pair?.cutoutMode || "none").toLowerCase();
+    const hasCutout =
+      !unmapped
+      && Boolean(pair?.hasCutout)
+      && cutoutMode !== "none"
+      && cutoutMode !== "builtin";
+    state.mappingPreviewMode = hasCutout
+      ? persisted.preferredMappingPreviewMode
+      : "original";
+    if (elements.mappingPreviewCutoutToggle) {
+      elements.mappingPreviewCutoutToggle.hidden = !hasCutout;
     }
-    if (state.mappingPreviewMode === "cutout" && !hasCutout) {
-      state.mappingPreviewMode = "original";
-    }
-    for (const button of elements.mappingPreviewModeButtons) {
-      const mode = button.dataset.mappingPreviewMode;
-      button.classList.toggle("active", mode === state.mappingPreviewMode);
-      button.disabled = mode === "cutout" && !hasCutout;
+    if (elements.mappingPreviewCutout) {
+      elements.mappingPreviewCutout.checked =
+        hasCutout && state.mappingPreviewMode === "cutout";
+      elements.mappingPreviewCutout.disabled = !hasCutout;
     }
     if (!pair || !left || (!unmapped && !right)) {
       disconnectMappingPreviewObserver();
@@ -4110,16 +4375,24 @@
     }
 
     const previewMode = state.mappingPreviewMode;
+    const external = pair.externalMapping
+      || externalMappingForFrame(pair.leftId, pair.leftFrameIndex);
+    const externalNames = externalMappingNames(external);
+    const isExternalOnly = unmapped && Boolean(external);
     const leftLabel = `${left.name} ${mappingFrameLabel(left, pair.leftFrameIndex)}`;
-    const rightLabel = unmapped
-      ? "未映射"
-      : `${right.name} ${mappingFrameLabel(right, pair.rightFrameIndex)}`;
+    const rightLabel = isExternalOnly
+      ? `已被 ${externalNames} 映射 (${external.sourceName || external.source || "-"})`
+      : unmapped
+        ? "未映射"
+        : `${right.name} ${mappingFrameLabel(right, pair.rightFrameIndex)}`;
     const rightDisplayLabel = !unmapped && previewMode === "cutout"
       ? `${rightLabel} | cutout`
       : rightLabel;
-    const sourceFit = unmapped
-      ? { mode: "fill", label: "未映射" }
-      : mappingPreviewFit(pair);
+    const sourceFit = isExternalOnly
+      ? { mode: "fill", label: `已被 ${externalNames} 映射` }
+      : unmapped
+        ? { mode: "fill", label: "未映射" }
+        : mappingPreviewFit(pair);
     const [leftSource, rightSource, targetHdInfo] = await Promise.all([
       cachedMappingPreviewImage(
         mappingPreviewUrl("original", left, pair.leftFrameIndex)
@@ -4157,9 +4430,48 @@
     }
     disconnectMappingPreviewObserver();
     elements.mappingPreviewStage.replaceChildren();
+    const hasHdSideBySide =
+      hasTargetHd && activeHdMode === "side-by-side" && Boolean(targetHdSource);
     const leftDisplayLabel = hasTargetHd && activeHdMode !== "original"
-      ? `${leftLabel} | ${activeHdMode === "split" ? "原图⇄高清" : "高清"}${targetHdInfo.scale ? ` ${targetHdInfo.scale}x` : ""}`
+      ? hasHdSideBySide
+        ? `${leftLabel} | 原图`
+        : `${leftLabel} | ${activeHdMode === "split" ? "原图⇄高清" : "高清"}${targetHdInfo.scale ? ` ${targetHdInfo.scale}x` : ""}`
       : leftLabel;
+    const hdFigure = hasHdSideBySide
+      ? mappingPreviewFigure(
+        targetHdSource,
+        `${leftLabel} | 高清${targetHdInfo.scale ? ` ${targetHdInfo.scale}x` : ""}`,
+        "mapping-preview-hd",
+        "fill"
+      )
+      : null;
+    if (hdFigure) {
+      const hdImage = hdFigure.querySelector("img");
+      if (hdImage) {
+        hdImage.classList.add("mapping-preview-hd-image");
+        hdImage.draggable = false;
+        const updateHdResolution = () => {
+          if (hdImage.naturalWidth && hdImage.naturalHeight) {
+            setMappingPreviewResolution(
+              hdFigure,
+              hdImage.naturalWidth,
+              hdImage.naturalHeight
+            );
+          }
+        };
+        if (hdImage.complete) {
+          updateHdResolution();
+        } else {
+          hdImage.addEventListener("load", updateHdResolution, { once: true });
+        }
+      }
+      const hdCanvas = hdFigure.querySelector(".mapping-preview-canvas");
+      if (hdCanvas) {
+        hdCanvas.addEventListener("dblclick", () => {
+          openStandaloneImagePopup(targetHdSource, `${leftLabel} HD`);
+        });
+      }
+    }
     const leftFigure = mappingPreviewFigure(
       leftSource,
       leftDisplayLabel,
@@ -4178,7 +4490,10 @@
       rightDisplayLabel,
       "mapping-preview-high",
       sourceFit.mode,
-      { unmapped }
+      {
+        unmapped,
+        unmappedText: isExternalOnly ? `已被 ${externalNames} 映射` : "未映射",
+      }
     );
     const cropWindow = document.createElement("div");
     cropWindow.className = "mapping-cover-crop-window";
@@ -4230,13 +4545,24 @@
     const divider = document.createElement("span");
     divider.className = "mapping-comparison-divider";
     divider.setAttribute("aria-hidden", "true");
-    stage.append(leftFigure, divider, rightFigure);
+    let hdDivider = null;
+    if (hdFigure) {
+      hdDivider = document.createElement("span");
+      hdDivider.className = "mapping-comparison-divider";
+      hdDivider.setAttribute("aria-hidden", "true");
+      stage.append(hdFigure, hdDivider, leftFigure, divider, rightFigure);
+    } else {
+      stage.append(leftFigure, divider, rightFigure);
+    }
     const { scrollX, spacerX, scrollY, spacerY } = createDualPaneScrollbars();
     comparison.append(stage, scrollY, scrollX);
     viewport.append(comparison);
 
     const dualSync = attachDualPaneSync({
       stage,
+      extraLeftPane: hdFigure?.querySelector(".mapping-preview-canvas") || null,
+      extraLeftSurface: hdFigure?.querySelector(".mapping-preview-surface") || null,
+      extraLeftDivider: hdDivider,
       leftPane: leftFigure.querySelector(".mapping-preview-canvas"),
       rightPane: rightFigure.querySelector(".mapping-preview-canvas"),
       leftSurface: leftFigure.querySelector(".mapping-preview-surface"),
@@ -4276,14 +4602,23 @@
     footer.className = "mapping-comparison-footer";
     const captions = document.createElement("div");
     captions.className = "mapping-comparison-captions";
-    const footerDivider = document.createElement("span");
-    footerDivider.className = "mapping-comparison-divider";
-    footerDivider.setAttribute("aria-hidden", "true");
-    captions.append(
-      leftFigure._captionElement,
-      rightFigure._captionElement,
-      footerDivider
-    );
+    if (hdFigure) {
+      captions.classList.add("is-triple");
+      captions.append(
+        hdFigure._captionElement,
+        leftFigure._captionElement,
+        rightFigure._captionElement
+      );
+    } else {
+      const footerDivider = document.createElement("span");
+      footerDivider.className = "mapping-comparison-divider";
+      footerDivider.setAttribute("aria-hidden", "true");
+      captions.append(
+        leftFigure._captionElement,
+        rightFigure._captionElement,
+        footerDivider
+      );
+    }
     const note = document.createElement("div");
     note.className = "mapping-scale-note";
     note.hidden = true;
@@ -4305,7 +4640,8 @@
       rightFigure,
       sourceFit,
       isSamePair,
-      unmapped ? null : cropOverlay
+      unmapped ? null : cropOverlay,
+      Boolean(hdFigure)
     );
     if (!unmapped) {
       void applyMappingProcessPreview(
@@ -4318,22 +4654,28 @@
     }
     elements.mappingPreviewTitle.textContent =
       `${leftLabel} -> ${rightDisplayLabel}`;
-    elements.mappingPreviewDetail.textContent = unmapped
-      ? `未映射 | ${state.mappingData.mappingName || ""}`
-      : `${mappingModeLabel(pair)} | ${state.mappingData.mappingName || ""}`
-        + ` | mask revision ${state.mappingData.maskRevision || 0}`;
-    const process = unmapped
-      ? "未映射"
-      : pair.process && Object.keys(pair.process).length
-        ? Object.entries(pair.process)
-          .map(([key, value]) => (
-            `${key}=`
-            + (value && typeof value === "object"
-              ? JSON.stringify(value)
-              : value)
-          ))
-          .join(", ")
-        : "No fixed process override";
+    elements.mappingPreviewDetail.textContent = isExternalOnly
+      ? `已被其他映射 (${externalNames}) 占用 | ${state.mappingData.mappingName || ""}`
+      : unmapped
+        ? `未映射 | ${state.mappingData.mappingName || ""}`
+        : external
+          ? `重复映射冲突 (${externalNames}) | ${mappingModeLabel(pair)} | ${state.mappingData.mappingName || ""}`
+          : `${mappingModeLabel(pair)} | ${state.mappingData.mappingName || ""}`
+            + ` | mask revision ${state.mappingData.maskRevision || 0}`;
+    const process = isExternalOnly
+      ? `源帧: ${external.source || external.sourceName || "-"}（唯一映射保护：请先在 ${externalNames} 中解绑）`
+      : unmapped
+        ? "未映射"
+        : pair.process && Object.keys(pair.process).length
+          ? Object.entries(pair.process)
+            .map(([key, value]) => (
+              `${key}=`
+              + (value && typeof value === "object"
+                ? JSON.stringify(value)
+                : value)
+            ))
+            .join(", ")
+          : "No fixed process override";
     elements.mappingPreviewProcess.textContent = process;
   }
 
@@ -5040,6 +5382,7 @@
         "seed",
         "mapping",
         "state",
+        "updated",
       ],
       minimums: {
         name: 70,
@@ -5050,6 +5393,7 @@
         seed: 66,
         mapping: 65,
         state: 50,
+        updated: 92,
       },
       cssPrefix: "file",
       bodyClass: "file-column-resizing",
@@ -5252,6 +5596,29 @@
         (event) => resizeTableColumnWithKeyboard(event, config)
       );
     }
+  }
+
+  function formatGeneratedUpdatedAt(timestampMs) {
+    const value = Number(timestampMs);
+    if (!Number.isFinite(value) || value <= 0) {
+      return "";
+    }
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return "";
+    }
+    const pad = (number) => String(number).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} `
+      + `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  }
+
+  function updateResourceUpdatedCell(cell, resource) {
+    const formatted = resource?.hasGeneratedFiles
+      ? formatGeneratedUpdatedAt(resource.generatedUpdatedAt)
+      : "";
+    cell.classList.toggle("has-updated", Boolean(formatted));
+    cell.textContent = formatted || "-";
+    cell.title = formatted ? `更新时间: ${formatted}` : "未生成";
   }
 
   function resourceStateLabel(resource) {
@@ -5657,6 +6024,11 @@
       status.textContent = resourceStateLabel(resource);
       row.append(status);
 
+      const updated = document.createElement("span");
+      updated.className = "file-updated";
+      updateResourceUpdatedCell(updated, resource);
+      row.append(updated);
+
       row.addEventListener("click", (event) => {
         selectResourceRow(resource.id, {
           toggle: event.ctrlKey || event.metaKey,
@@ -5825,7 +6197,10 @@
       return false;
     }
 
-    if (state.activeTab !== "resources") {
+    if (
+      state.activeTab !== "resources"
+      || window.VcmiShellTabs?.isDynamicActive?.()
+    ) {
       activateTab("resources", true, false);
     }
     persisted.pendingPreview = null;
@@ -6655,6 +7030,95 @@
     }
   }
 
+  const PREVIEW_ZOOM_LEVELS = [50, 100, 200, 400];
+
+  function normalizePreviewZoom(zoom) {
+    const numeric = Number(zoom);
+    if (!Number.isFinite(numeric)) {
+      return 100;
+    }
+    let closest = PREVIEW_ZOOM_LEVELS[0];
+    let bestDistance = Math.abs(numeric - closest);
+    for (const level of PREVIEW_ZOOM_LEVELS) {
+      const distance = Math.abs(numeric - level);
+      if (distance < bestDistance) {
+        closest = level;
+        bestDistance = distance;
+      }
+    }
+    return closest;
+  }
+
+  function setPreviewZoom(zoom) {
+    const normalized = normalizePreviewZoom(zoom);
+    const index = PREVIEW_ZOOM_LEVELS.indexOf(normalized);
+    state.preview.zoom = normalized;
+    elements.previewZoom.value = String(index >= 0 ? index : 1);
+    elements.zoomValue.value = `${normalized}%`;
+    elements.zoomValue.textContent = `${normalized}%`;
+    return normalized;
+  }
+
+  function autoPreviewZoom(contentWidth, contentHeight, extraWidth = 0) {
+    if (!(contentWidth > 0) || !(contentHeight > 0)) {
+      return state.preview.zoom || 100;
+    }
+    if (
+      elements.previewStage.clientWidth <= 0
+      || elements.previewStage.clientHeight <= 0
+    ) {
+      return state.preview.zoom || 100;
+    }
+    const stageStyle = getComputedStyle(elements.previewStage);
+    const horizontalPadding =
+      (Number.parseFloat(stageStyle.paddingLeft) || 0)
+      + (Number.parseFloat(stageStyle.paddingRight) || 0);
+    const verticalPadding =
+      (Number.parseFloat(stageStyle.paddingTop) || 0)
+      + (Number.parseFloat(stageStyle.paddingBottom) || 0);
+    const availableWidth = Math.max(
+      100,
+      elements.previewStage.clientWidth - horizontalPadding - 2
+    );
+    const availableHeight = Math.max(
+      80,
+      elements.previewStage.clientHeight - verticalPadding - 2
+    );
+    let chosen = PREVIEW_ZOOM_LEVELS[0];
+    for (const zoom of PREVIEW_ZOOM_LEVELS) {
+      const scale = zoom / 100;
+      if (
+        contentWidth * scale + extraWidth <= availableWidth
+        && contentHeight * scale <= availableHeight
+      ) {
+        chosen = zoom;
+      }
+    }
+    return chosen;
+  }
+
+  function updateAutoPreviewZoom() {
+    if (
+      state.preview.multiple
+      || state.preview.zoomManual
+      || !(state.preview.width > 0)
+      || !(state.preview.height > 0)
+    ) {
+      return;
+    }
+    if (directSideBySideView() && state.preview.panelWidth > 0 && state.preview.panelHeight > 0) {
+      setPreviewZoom(
+        autoPreviewZoom(
+          state.preview.panelWidth * 2,
+          state.preview.panelHeight,
+          2
+        )
+      );
+      return;
+    }
+    setPreviewZoom(autoPreviewZoom(state.preview.width, state.preview.height));
+  }
+
   let lastProgrammaticPreviewScrollLeft = -1;
   let lastProgrammaticPreviewScrollTop = -1;
 
@@ -7051,6 +7515,7 @@
       drawCanvasContainedFrame(canvases[0], frame.left, panelWidth, panelHeight);
       drawCanvasFrame(canvases[1], frame.right, panelWidth, panelHeight);
       elements.splitControl.hidden = true;
+      updateAutoPreviewZoom();
       applyPreviewScale();
       return;
     }
@@ -7062,6 +7527,7 @@
       drawCanvasFrame(canvases[0], frame.left, width, height);
       drawCanvasFrame(canvases[1], frame.right, width, height);
       elements.splitControl.hidden = false;
+      updateAutoPreviewZoom();
       applyPreviewScale();
       updateSplitPosition();
       return;
@@ -7074,6 +7540,7 @@
       replacePreviewContent(canvas);
     }
     drawCanvasFrame(canvas, frame.image, width, height);
+    updateAutoPreviewZoom();
     applyPreviewScale();
   }
 
@@ -7361,6 +7828,7 @@
   async function switchPreviewMode(mode) {
     state.preview.mode = mode;
     persisted.preferredPreviewMode = mode;
+    state.preview.zoomManual = false;
     state.preview.panX = 0.5;
     state.preview.panY = 0.5;
     savePersistedLayout();
@@ -7628,8 +8096,13 @@
     state.preview.count = 1;
     state.preview.generatedAvailable = false;
     state.preview.previewVersion = "";
+    state.preview.zoomManual = false;
     state.preview.panX = 0.5;
     state.preview.panY = 0.5;
+    state.preview.width = 0;
+    state.preview.height = 0;
+    state.preview.panelWidth = 0;
+    state.preview.panelHeight = 0;
     elements.previewZoom.disabled = false;
     elements.splitControl.hidden = true;
     elements.previewStage.classList.remove("multi-selection", "is-side-by-side");
@@ -7676,6 +8149,10 @@
         : 0;
     state.preview.count = Math.max(1, Number(resource?.frameCount || 1));
     state.preview.loading = true;
+    state.preview.zoomManual = Boolean(restoredPreview?.zoomManual);
+    if (state.preview.zoomManual && restoredPreview?.zoom !== null) {
+      setPreviewZoom(restoredPreview.zoom);
+    }
     state.preview.panX = restoredPreview?.panX !== null
       && restoredPreview?.panX !== undefined
       ? clamp01(restoredPreview.panX)
@@ -7685,11 +8162,6 @@
       ? clamp01(restoredPreview.panY)
       : 0.5;
     pausePlaybackTimer();
-    if (restoredPreview?.zoom !== null && restoredPreview?.zoom !== undefined) {
-      applyPreviewZoomControl(restoredPreview.zoom);
-    } else {
-      state.preview.zoom = Number(elements.previewZoom.value || 100);
-    }
     elements.previewZoom.disabled = false;
     setPreviewModeButtons();
     updatePlaybackControls();
@@ -7747,13 +8219,28 @@
         : "Unknown size";
       const generated = detail.generated
         ? `Generated x${(detail.generatedScales || []).join("/x")}`
-        : "Not generated";
+        : (detail.generatedScales || []).length
+          ? `Partial x${(detail.generatedScales || []).join("/x")}`
+          : "Not generated";
+      const updatedLabel = formatGeneratedUpdatedAt(detail.generatedUpdatedAt);
+      const updatedSuffix = updatedLabel ? ` | Updated ${updatedLabel}` : "";
       elements.previewDetail.textContent =
-        `${dimensions} | ${detail.frameCount} frames | ${formatBytes(detail.size)} | ${generated}`;
+        `${dimensions} | ${detail.frameCount} frames | ${formatBytes(detail.size)} | ${generated}${updatedSuffix}`;
       if (resource) {
         resource.sourcePath = detail.sourcePath || resource.sourcePath || "";
         resource.sourceEntry = detail.sourceEntry || resource.sourceEntry || "";
         resource.reference = detail.reference || resource.reference || "";
+        resource.generatedUpdatedAt =
+          typeof detail.generatedUpdatedAt === "number" && detail.generatedUpdatedAt > 0
+            ? detail.generatedUpdatedAt
+            : null;
+        const activeRow = [...elements.fileList.children].find(
+          (row) => row.dataset?.resourceId === resource.id
+        );
+        const updatedCell = activeRow?.querySelector(".file-updated");
+        if (updatedCell) {
+          updateResourceUpdatedCell(updatedCell, resource);
+        }
       }
       elements.previewSource.textContent = detail.sourcePath
         ? `${detail.sourcePath} | ${detail.sourceEntry || "-"}${detail.reference ? ` | ${detail.reference}` : ""}`
@@ -8249,9 +8736,30 @@
     if (!route) {
       throw new Error(`Unknown resource command: ${command}`);
     }
-    const result = await apiJson("POST", route, { currentId: resource.id });
+    const requestPayload = command === "cutout" && window.VcmiShellTabs?.openDynamicTab
+      ? { currentId: resource.id, openInBrowser: false }
+      : { currentId: resource.id };
+    const result = await apiJson("POST", route, requestPayload);
     if (result.selectedIds) {
       applySelectionIds(result.selectedIds);
+    }
+    if (command === "cutout" && window.VcmiShellTabs?.openDynamicTab) {
+      const sourceName = result.source || resource.path || resource.name;
+      const frame = Number.isInteger(Number(result.frame)) ? Number(result.frame) : 0;
+      const shortTitle = (resource.name || sourceName).replace(/\.\w+$/, "");
+      window.VcmiShellTabs.openDynamicTab({
+        kind: "cutout-boundary",
+        key: `cutout-boundary:${state.mod || "data"}:${sourceName}`,
+        title: shortTitle,
+        subtitle: `#${frame}`,
+        params: {
+          mod: state.mod || "data",
+          config: state.config || "Real-ESRGAN",
+          source: sourceName,
+          frame,
+        },
+        openerTabId: "resources",
+      });
     }
   }
 
@@ -8435,7 +8943,10 @@
       const retainedRows = sourceRowIds.filter((id) => visibleIds.has(id));
       const previousCurrentVisible =
         Boolean(sourceCurrentId) && visibleIds.has(sourceCurrentId);
-      if (!retainedRows.length && previousCurrentVisible) {
+      if (
+        !retainedRows.length
+        && previousCurrentVisible
+      ) {
         retainedRows.push(sourceCurrentId);
       }
       if (!retainedRows.length && visibleResources.length) {
@@ -8575,12 +9086,14 @@
       activateTab(button.dataset.mainTab);
     });
   }
-  for (const button of elements.mappingPreviewModeButtons) {
-    button.addEventListener("click", () => {
-      if (button.disabled) {
+  if (elements.mappingPreviewCutout) {
+    elements.mappingPreviewCutout.addEventListener("change", () => {
+      if (elements.mappingPreviewCutout.disabled) {
         return;
       }
-      state.mappingPreviewMode = button.dataset.mappingPreviewMode;
+      state.mappingPreviewMode = elements.mappingPreviewCutout.checked
+        ? "cutout"
+        : "original";
       persisted.preferredMappingPreviewMode = state.mappingPreviewMode;
       savePersistedLayout();
       renderMappingPreview();
@@ -8592,7 +9105,7 @@
         return;
       }
       const mode = button.dataset.mappingHdMode;
-      if (mode !== "original" && mode !== "split" && mode !== "hd") {
+      if (!VALID_MAPPING_PREVIEW_HD_MODES.has(mode)) {
         return;
       }
       persisted.preferredMappingPreviewHdMode = mode;
@@ -8831,6 +9344,7 @@
     }
   });
   elements.mappingEditorButton.addEventListener("click", openDefPairingEditor);
+  elements.mappingContourButton?.addEventListener("click", openContourEditor);
   elements.mappingRefreshButton.addEventListener("click", () => {
     void loadMappings({ loadCurrent: true, force: true });
   });
@@ -8898,9 +9412,10 @@
     }
   });
   elements.previewZoom.addEventListener("input", () => {
-    state.preview.zoom = Number(elements.previewZoom.value || 100);
-    elements.zoomValue.value = `${state.preview.zoom}%`;
-    elements.zoomValue.textContent = `${state.preview.zoom}%`;
+    const index = Math.trunc(Number(elements.previewZoom.value));
+    const zoom = PREVIEW_ZOOM_LEVELS[index] ?? 100;
+    state.preview.zoomManual = true;
+    setPreviewZoom(zoom);
     applyPreviewScale();
     scheduleViewStateSave();
   });
@@ -9507,6 +10022,9 @@
     });
   }
   document.addEventListener("keydown", (event) => {
+    if (window.VcmiShellTabs?.isDynamicActive?.()) {
+      return;
+    }
     if (!state.refineEditor.editing) {
       return;
     }
@@ -9576,10 +10094,18 @@
       return;
     }
     event.preventDefault();
-    const current = Number(elements.previewZoom.value || 100);
-    const next = Math.min(400, Math.max(20, current + (event.deltaY < 0 ? 10 : -10)));
-    elements.previewZoom.value = String(next);
-    elements.previewZoom.dispatchEvent(new Event("input"));
+    const currentIndex = PREVIEW_ZOOM_LEVELS.indexOf(
+      normalizePreviewZoom(state.preview.zoom)
+    );
+    const baseIndex = currentIndex >= 0 ? currentIndex : 1;
+    const nextIndex = Math.min(
+      PREVIEW_ZOOM_LEVELS.length - 1,
+      Math.max(0, baseIndex + (event.deltaY < 0 ? 1 : -1))
+    );
+    state.preview.zoomManual = true;
+    setPreviewZoom(PREVIEW_ZOOM_LEVELS[nextIndex]);
+    applyPreviewScale();
+    scheduleViewStateSave();
   }, { passive: false });
   elements.previewStage.addEventListener("dblclick", (event) => {
     if (
@@ -9844,6 +10370,9 @@
     if (event.key === "Escape") {
       closeMenus();
     }
+    if (window.VcmiShellTabs?.isDynamicActive?.()) {
+      return;
+    }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
       if (animationChangesPanel?.isOpen()) {
         return;
@@ -9940,7 +10469,7 @@
 
   loadPersistedLayout();
   loadPersistedViewState();
-  applyPreviewZoomControl(state.preview.zoom || 100);
+  setPreviewZoom(state.preview.zoom || 100);
   updateSplitPosition();
   if (typeof ResizeObserver === "function") {
     const previewStageObserver = new ResizeObserver(() => {
@@ -9949,6 +10478,9 @@
         && state.preview.width > 0
         && state.preview.height > 0
       ) {
+        if (!state.preview.zoomManual) {
+          updateAutoPreviewZoom();
+        }
         applyPreviewScale();
       }
     });
@@ -9957,6 +10489,31 @@
   setFileColumnWeights();
   setTreeColumnWeights();
   setMappingColumnWeights();
+  window.VcmiShellTabs?.init({
+    getMod: () => state.mod || "data",
+    getConfig: () => state.config || "Real-ESRGAN",
+    onActivateFixed: (tabName) => {
+      activateTab(tabName, true);
+    },
+    onDeactivateFixed: (tabName) => {
+      if (tabName === "resources") {
+        pausePlaybackTimer();
+      }
+    },
+    onJumpToResource: (target) => {
+      handleIncomingJumpTarget(target);
+    },
+    onMappingDataChanged: () => {
+      mappingTabNeedsRefresh = true;
+      if (!window.VcmiShellTabs?.isDynamicActive?.() && state.activeTab === "mapping") {
+        mappingTabNeedsRefresh = false;
+        void loadMappings({ loadCurrent: true, force: true });
+      }
+    },
+    onNotify: (message) => {
+      showTemporaryNotice(message);
+    },
+  });
   activateTab(state.activeTab, false);
   if (state.activeTab !== "mapping") {
     void loadMappings();
