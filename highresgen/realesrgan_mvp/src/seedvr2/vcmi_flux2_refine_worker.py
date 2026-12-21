@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Persistent FLUX.2-Klein semantic image refinement worker for VCMI highresgen."""
+"""Persistent ComfyUI AI refine & matting worker (FLUX.2-Klein, Qwen-Image-2.1, BiRefNet)."""
 
 import argparse
+import gc
 import json
 import math
 import os
@@ -200,6 +201,7 @@ def main():
     import numpy as np
     from PIL import Image, ImageDraw, ImageFilter
     import torch
+    import comfy.model_management
     import folder_paths
     if cli.models_dir:
         models_dir = os.path.abspath(cli.models_dir)
@@ -207,6 +209,7 @@ def main():
             ("diffusion_models", ("diffusion_models", "unet")),
             ("text_encoders", ("text_encoders", "clip")),
             ("vae", ("vae",)),
+            ("background_removal", ("background_removal",)),
         ):
             for subdir in subdirs:
                 candidate = os.path.join(models_dir, subdir)
@@ -225,6 +228,8 @@ def main():
         SamplerCustomAdvanced,
     )
     from comfy_extras.nodes_edit_model import ReferenceLatent
+    from comfy_extras.nodes_qwen import QwenImage21Cache, TextEncodeQwenImage21
+    from comfy_extras.nodes_bg_removal import LoadBackgroundRemovalModel, RemoveBackground
 
     custom_nodes_dir = os.path.join(comfy_dir, "custom_nodes")
     if custom_nodes_dir not in sys.path:
@@ -232,34 +237,89 @@ def main():
     gguf_pkg = __import__("ComfyUI-GGUF")
     unet_loader_cls = gguf_pkg.NODE_CLASS_MAPPINGS["UnetLoaderGGUF"]
 
-    t0 = time.perf_counter()
-    print(
-        f"[flux2-refine] Loading unet={cli.unet} clip={cli.clip} vae={cli.vae}",
-        file=sys.stderr,
-        flush=True,
-    )
-    model = unet_loader_cls().load_unet(cli.unet)[0]
-    clip = nodes.CLIPLoader().load_clip(cli.clip, type="flux2", device="default")[0]
-    vae = nodes.VAELoader().load_vae(cli.vae)[0]
-    print(
-        f"[flux2-refine] Models loaded in {time.perf_counter() - t0:.1f}s",
-        file=sys.stderr,
-        flush=True,
-    )
+    active_model_id = None
+    active_bundle = None
+    birefnet_model = None
+
+    def release_vram():
+        comfy.model_management.unload_all_models()
+        comfy.model_management.soft_empty_cache()
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+    def ensure_refine_model(model_id):
+        nonlocal active_model_id, active_bundle
+        normalized = (model_id or "flux2-klein-4b").strip()
+        if active_model_id == normalized and active_bundle is not None:
+            return active_bundle
+
+        active_bundle = None
+        active_model_id = None
+        release_vram()
+
+        t0 = time.perf_counter()
+        if normalized == "qwen-image-2.1-turbo":
+            unet_name = "qwen-image-2.1-turbo-Q4_K_M.gguf"
+            clip_name = "qwen3vl_8b_w4a8.safetensors"
+            vae_name = "qwen_image_2.1_vae_bf16.safetensors"
+            print(
+                f"[ai-refine] Loading Qwen-Image-2.1 Turbo: unet={unet_name} clip={clip_name} vae={vae_name}",
+                file=sys.stderr,
+                flush=True,
+            )
+            raw_model = unet_loader_cls().load_unet(unet_name)[0]
+            model = QwenImage21Cache.execute(raw_model, "auto", "default")[0]
+            clip = nodes.CLIPLoader().load_clip(clip_name, type="qwen_image", device="default")[0]
+            vae = nodes.VAELoader().load_vae(vae_name)[0]
+        elif normalized == "flux2-klein-4b":
+            print(
+                f"[ai-refine] Loading FLUX.2-Klein 4B: unet={cli.unet} clip={cli.clip} vae={cli.vae}",
+                file=sys.stderr,
+                flush=True,
+            )
+            model = unet_loader_cls().load_unet(cli.unet)[0]
+            clip = nodes.CLIPLoader().load_clip(cli.clip, type="flux2", device="default")[0]
+            vae = nodes.VAELoader().load_vae(cli.vae)[0]
+        else:
+            raise RuntimeError(f"Unsupported AI refine model: {normalized}")
+
+        print(
+            f"[ai-refine] Loaded {normalized} in {time.perf_counter() - t0:.1f}s",
+            file=sys.stderr,
+            flush=True,
+        )
+        active_model_id = normalized
+        active_bundle = (model, clip, vae)
+        return active_bundle
+
+    def ensure_birefnet():
+        nonlocal birefnet_model
+        if birefnet_model is not None:
+            return birefnet_model
+        t0 = time.perf_counter()
+        print("[ai-refine] Loading BiRefNet matting model: birefnet.safetensors", file=sys.stderr, flush=True)
+        birefnet_model = LoadBackgroundRemovalModel.execute("birefnet.safetensors")[0]
+        print(f"[ai-refine] Loaded BiRefNet in {time.perf_counter() - t0:.1f}s", file=sys.stderr, flush=True)
+        return birefnet_model
 
     def np_to_comfy(rgb_u8):
         return torch.from_numpy(rgb_u8.astype(np.float32) / 255.0).unsqueeze(0)
 
     def comfy_to_np(tensor):
         arr = tensor[0].detach().cpu().float().numpy()
+        if arr.ndim == 3 and arr.shape[2] > 3:
+            arr = arr[:, :, :3]
         return np.clip(arr * 255.0 + 0.5, 0, 255).astype(np.uint8)
 
     def refine_file(request):
         input_path = request.get("input", "")
         output_path = request.get("output", "") or input_path
         prompt = (request.get("prompt") or "").strip()
+        model_id = (request.get("model") or "flux2-klein-4b").strip()
         seed = int(request.get("seed", 42))
-        steps = max(1, min(30, int(request.get("steps", 4))))
+        default_steps = 8 if model_id == "qwen-image-2.1-turbo" else 4
+        steps = max(1, min(30, int(request.get("steps", default_steps))))
         cfg = float(request.get("cfg", 1.0))
         resolution = max(256, min(1536, int(request.get("resolution", 640))))
         scale = max(1.0, float(request.get("scale", 1)))
@@ -267,18 +327,39 @@ def main():
         tile_overlap = max(0, min(1024, int(request.get("tileOverlap", 256))))
         context_padding = max(0, min(2048, int(request.get("contextPadding", 160))))
         feather = max(0, min(256, int(request.get("feather", 16))))
+        matting = bool(request.get("matting", False))
+        reference_path = (request.get("referenceImage") or "").strip()
 
         if not input_path or not os.path.isfile(input_path):
             raise RuntimeError(f"Refine input file does not exist: {input_path}")
         if not prompt:
             raise RuntimeError("Refine prompt is empty.")
+        if reference_path and not os.path.isfile(reference_path):
+            raise RuntimeError(f"Refine reference image does not exist: {reference_path}")
+
+        model, clip, vae = ensure_refine_model(model_id)
 
         ts = time.perf_counter()
         with Image.open(input_path) as src_im:
             rgba = src_im.convert("RGBA")
         orig_w, orig_h = rgba.size
         alpha = rgba.getchannel("A")
-        rgb_im = rgba.convert("RGB")
+        if matting:
+            # Composite transparent sprites onto neutral gray so generative refine & BiRefNet see clean edges.
+            neutral_bg = Image.new("RGBA", (orig_w, orig_h), (200, 200, 200, 255))
+            neutral_bg.alpha_composite(rgba)
+            rgb_im = neutral_bg.convert("RGB")
+        else:
+            rgb_im = rgba.convert("RGB")
+
+        ref_rgb_im = None
+        if reference_path:
+            with Image.open(reference_path) as raw_ref:
+                ref_rgba = raw_ref.convert("RGBA")
+            ref_bg = Image.new("RGBA", ref_rgba.size, (200, 200, 200, 255))
+            ref_bg.alpha_composite(ref_rgba)
+            ref_rgb_im = ref_bg.convert("RGB")
+
         contours = parse_contours(request.get("contours"), scale, orig_w, orig_h)
         has_include_contours = any(c["include"] for c in contours)
         roi_box = (
@@ -290,8 +371,11 @@ def main():
         allow_upscale = not tiled and not has_include_contours
 
         with torch.inference_mode():
-            pos_base = nodes.CLIPTextEncode().encode(clip, prompt)[0]
-            neg_base = nodes.CLIPTextEncode().encode(clip, "")[0]
+            pos_base = None
+            neg_base = None
+            if model_id == "flux2-klein-4b":
+                pos_base = nodes.CLIPTextEncode().encode(clip, prompt)[0]
+                neg_base = nodes.CLIPTextEncode().encode(clip, "")[0]
 
             def run_tile(tile_rgb_im):
                 tw, th = tile_rgb_im.size
@@ -305,24 +389,62 @@ def main():
                     tile_rgb_im.resize((work_w, work_h), Image.Resampling.LANCZOS)
                 )
                 img_t = np_to_comfy(resized)
-                ref_latent = nodes.VAEEncode().encode(vae, img_t)[0]
-                pos = ReferenceLatent.execute(pos_base, ref_latent)[0]
-                neg = ReferenceLatent.execute(neg_base, ref_latent)[0]
+                ref_t = None
+                if ref_rgb_im is not None:
+                    ref_resized = np.array(
+                        ref_rgb_im.resize((work_w, work_h), Image.Resampling.LANCZOS)
+                    )
+                    ref_t = np_to_comfy(ref_resized)
 
-                guider = CFGGuider.execute(model, pos, neg, cfg)[0]
-                sampler = KSamplerSelect.execute("euler")[0]
-                sigmas = Flux2Scheduler.execute(steps, work_w, work_h)[0]
-                noise = RandomNoise.execute(seed)[0]
-                latent = EmptyFlux2LatentImage.execute(work_w, work_h, 1)[0]
+                if model_id == "qwen-image-2.1-turbo":
+                    images_arg = {"image_1": img_t}
+                    if ref_t is not None:
+                        images_arg["image_2"] = ref_t
+                    pos, neg, latent = TextEncodeQwenImage21.execute(
+                        clip,
+                        prompt,
+                        "",
+                        vae=vae,
+                        resolution=max(work_w, work_h),
+                        images=images_arg,
+                    )
+                    sampled = nodes.common_ksampler(
+                        model,
+                        seed,
+                        steps,
+                        cfg,
+                        "euler",
+                        "simple",
+                        pos,
+                        neg,
+                        latent,
+                        denoise=1.0,
+                    )[0]
+                    decoded = nodes.VAEDecode().decode(vae, sampled)[0]
+                else:
+                    ref_latent = nodes.VAEEncode().encode(vae, img_t)[0]
+                    pos = ReferenceLatent.execute(pos_base, ref_latent)[0]
+                    neg = ReferenceLatent.execute(neg_base, ref_latent)[0]
+                    if ref_t is not None:
+                        ref2_latent = nodes.VAEEncode().encode(vae, ref_t)[0]
+                        pos = ReferenceLatent.execute(pos, ref2_latent)[0]
+                        neg = ReferenceLatent.execute(neg, ref2_latent)[0]
 
-                sampled = SamplerCustomAdvanced.execute(
-                    noise,
-                    guider,
-                    sampler,
-                    sigmas,
-                    latent,
-                )[0]
-                decoded = nodes.VAEDecode().decode(vae, sampled)[0]
+                    guider = CFGGuider.execute(model, pos, neg, cfg)[0]
+                    sampler = KSamplerSelect.execute("euler")[0]
+                    sigmas = Flux2Scheduler.execute(steps, work_w, work_h)[0]
+                    noise = RandomNoise.execute(seed)[0]
+                    latent = EmptyFlux2LatentImage.execute(work_w, work_h, 1)[0]
+
+                    sampled = SamplerCustomAdvanced.execute(
+                        noise,
+                        guider,
+                        sampler,
+                        sigmas,
+                        latent,
+                    )[0]
+                    decoded = nodes.VAEDecode().decode(vae, sampled)[0]
+
                 refined_work_rgb = comfy_to_np(decoded)
                 if (work_w, work_h) == (tw, th):
                     return refined_work_rgb
@@ -352,27 +474,34 @@ def main():
                     wsum[ly0:ly1, lx0:lx1] += weight
                 roi_refined = acc / np.maximum(wsum, 1e-6)
 
-        orig_rgb_arr = np.asarray(rgb_im, dtype=np.float32)
-        if contours:
-            refined_full = orig_rgb_arr.copy()
-            refined_full[ry0:ry1, rx0:rx1] = roi_refined
-            mask = build_contour_mask(
-                contours,
-                orig_w,
-                orig_h,
-                feather,
-                Image,
-                ImageDraw,
-                ImageFilter,
-                np,
-            )
-            blended = orig_rgb_arr * (1.0 - mask[..., None]) + refined_full * mask[..., None]
-            final_rgb_u8 = np.clip(blended + 0.5, 0, 255).astype(np.uint8)
-        else:
-            final_rgb_u8 = np.clip(roi_refined + 0.5, 0, 255).astype(np.uint8)
+            orig_rgb_arr = np.asarray(rgb_im, dtype=np.float32)
+            if contours:
+                refined_full = orig_rgb_arr.copy()
+                refined_full[ry0:ry1, rx0:rx1] = roi_refined
+                mask = build_contour_mask(
+                    contours,
+                    orig_w,
+                    orig_h,
+                    feather,
+                    Image,
+                    ImageDraw,
+                    ImageFilter,
+                    np,
+                )
+                blended = orig_rgb_arr * (1.0 - mask[..., None]) + refined_full * mask[..., None]
+                final_rgb_u8 = np.clip(blended + 0.5, 0, 255).astype(np.uint8)
+            else:
+                final_rgb_u8 = np.clip(roi_refined + 0.5, 0, 255).astype(np.uint8)
+
+            final_alpha = alpha
+            if matting:
+                bg_model = ensure_birefnet()
+                mask_t = RemoveBackground.execute(bg_model, np_to_comfy(final_rgb_u8))[0]
+                mask_np = np.clip(mask_t[0].detach().cpu().float().numpy() * 255.0 + 0.5, 0, 255).astype(np.uint8)
+                final_alpha = Image.fromarray(mask_np, mode="L")
 
         refined_rgb = Image.fromarray(final_rgb_u8, mode="RGB")
-        refined_rgba = Image.merge("RGBA", (*refined_rgb.split(), alpha))
+        refined_rgba = Image.merge("RGBA", (*refined_rgb.split(), final_alpha))
 
         parent_dir = os.path.dirname(os.path.abspath(output_path))
         if parent_dir:
@@ -386,8 +515,9 @@ def main():
 
         elapsed = time.perf_counter() - ts
         print(
-            f"[flux2-refine] Refined {os.path.basename(output_path)} "
-            f"({orig_w}x{orig_h}, roi={rx0},{ry0}..{rx1},{ry1}, "
+            f"[ai-refine] Refined {os.path.basename(output_path)} "
+            f"(model={model_id}, matting={matting}, ref={bool(reference_path)}, "
+            f"{orig_w}x{orig_h}, roi={rx0},{ry0}..{rx1},{ry1}, "
             f"tiles={len(tile_boxes)}, contours={len(contours)}, "
             f"res={resolution}, seed={seed}, steps={steps}) "
             f"in {elapsed:.1f}s",

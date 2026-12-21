@@ -1308,6 +1308,14 @@ public:
 		payload.insert(QStringLiteral("tileOverlap"), request.tileOverlap);
 		payload.insert(QStringLiteral("contextPadding"), request.contextPadding);
 		payload.insert(QStringLiteral("feather"), request.feather);
+		payload.insert(QStringLiteral("matting"), request.matting);
+		if(!request.referencePath.empty())
+		{
+			payload.insert(
+				QStringLiteral("referenceImage"),
+				QString::fromStdWString(request.referencePath.wstring())
+			);
+		}
 		if(!request.contours.empty())
 		{
 			QJsonArray contoursArray;
@@ -1676,7 +1684,7 @@ std::shared_ptr<IImageRefineBackend> makeImageRefineBackend(
 
 	if(resolved.comfyDirectory.empty() || !std::filesystem::is_directory(resolved.comfyDirectory))
 	{
-		error = "FLUX.2-Klein 4B (AI Refine) is not installed. Install it from Model schemes in the Qt High-Res Generator window.";
+		error = "AI Refine / Matting ComfyUI runtime is not installed. Install the required scheme from Model schemes in the Qt High-Res Generator window.";
 		return {};
 	}
 	if(resolved.pythonExecutable.empty())
@@ -1688,22 +1696,60 @@ std::shared_ptr<IImageRefineBackend> makeImageRefineBackend(
 	}
 	if(resolved.pythonExecutable.empty() || !std::filesystem::is_regular_file(resolved.pythonExecutable))
 	{
-		error = "FLUX.2-Klein 4B Python runtime is missing. Reinstall FLUX.2-Klein 4B (AI Refine) from Model schemes in the Qt window.";
+		error = "AI Refine shared Python runtime is missing. Reinstall an AI Refine scheme from Model schemes in the Qt window.";
 		return {};
 	}
 	if(!resolved.modelsDirectory.empty())
 	{
-		const std::vector<std::filesystem::path> requiredWeights{
-			resolved.modelsDirectory / L"diffusion_models" / resolved.unetModel,
-			resolved.modelsDirectory / L"text_encoders" / resolved.clipModel,
-			resolved.modelsDirectory / L"vae" / resolved.vaeModel,
-		};
-		for(const std::filesystem::path & weight : requiredWeights)
+		std::vector<std::string> modelsToCheck = resolved.requiredModels;
+		if(modelsToCheck.empty())
+			modelsToCheck.push_back("flux2-klein-4b");
+
+		for(const std::string & modelId : modelsToCheck)
 		{
-			if(!std::filesystem::is_regular_file(weight))
+			std::vector<std::filesystem::path> requiredWeights;
+			std::string schemeDisplayName;
+			if(modelId == "qwen-image-2.1-turbo")
 			{
-				error = "FLUX.2-Klein 4B model file is missing: " + pathToUtf8(weight)
-					+ ". Reinstall FLUX.2-Klein 4B (AI Refine) from Model schemes in the Qt window.";
+				schemeDisplayName = "Qwen-Image-2.1 Turbo (AI Refine)";
+				requiredWeights = {
+					resolved.modelsDirectory / L"diffusion_models" / L"qwen-image-2.1-turbo-Q4_K_M.gguf",
+					resolved.modelsDirectory / L"text_encoders" / L"qwen3vl_8b_w4a8.safetensors",
+					resolved.modelsDirectory / L"vae" / L"qwen_image_2.1_vae_bf16.safetensors",
+				};
+			}
+			else if(modelId == "flux2-klein-4b")
+			{
+				schemeDisplayName = "FLUX.2-Klein 4B (AI Refine)";
+				requiredWeights = {
+					resolved.modelsDirectory / L"diffusion_models" / resolved.unetModel,
+					resolved.modelsDirectory / L"text_encoders" / resolved.clipModel,
+					resolved.modelsDirectory / L"vae" / resolved.vaeModel,
+				};
+			}
+			else
+			{
+				error = "Unsupported AI Refine model: " + modelId;
+				return {};
+			}
+			for(const std::filesystem::path & weight : requiredWeights)
+			{
+				if(!std::filesystem::is_regular_file(weight))
+				{
+					error = schemeDisplayName + " model file is missing: " + pathToUtf8(weight)
+						+ ". Install it from Model schemes in the Qt window.";
+					return {};
+				}
+			}
+		}
+		if(resolved.requireBiRefNet)
+		{
+			const std::filesystem::path birefnetWeight =
+				resolved.modelsDirectory / L"background_removal" / L"birefnet.safetensors";
+			if(!std::filesystem::is_regular_file(birefnetWeight))
+			{
+				error = "BiRefNet (AI Matting) model file is missing: " + pathToUtf8(birefnetWeight)
+					+ ". Install BiRefNet (AI Matting) from Model schemes in the Qt window.";
 				return {};
 			}
 		}

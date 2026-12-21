@@ -206,20 +206,36 @@ QString HighResModDialog::startGenerationInternal(
 			tr("Select at least one output scale.")
 		);
 	const std::vector<ResourcePath> resources = selectedResources();
-	const std::vector<HighResMappingDefinition> mappings =
-		mappingModel->selectedMappingsForResources(resources);
 	if(resources.empty())
 		return failStart(
 			tr("No generation tasks selected"),
 			tr("Select at least one file before starting generation.")
 		);
+	loadMappingsForSource();
+	estimateUpToDate = false;
+	const std::vector<HighResMappingDefinition> mappings =
+		mappingModel->selectedMappingsForResources(resources);
 
 	const auto resourceAlgorithms = selectedResourceAlgorithms();
 	QStringList unsupportedAlgorithms;
 	QStringList missingSchemes;
 	std::set<HighResModGenerator::EAlgorithm> targetAlgorithms;
 	bool needsRealEsrganModel = false;
-	bool needsFlux2Refine = false;
+	QSet<QString> requiredRefineSchemes;
+	const auto collectRefineSchemes = [&requiredRefineSchemes](
+		const HighResGeneration::ResourceRefineConfig & refine
+	)
+	{
+		if(refine.empty())
+			return;
+		const QString model = refine.model.trimmed();
+		if(model == HighResSchemeManager::qwen21SchemeId())
+			requiredRefineSchemes.insert(HighResSchemeManager::qwen21SchemeId());
+		else
+			requiredRefineSchemes.insert(HighResSchemeManager::flux2SchemeId());
+		if(refine.matting.value_or(false))
+			requiredRefineSchemes.insert(HighResSchemeManager::birefnetSchemeId());
+	};
 	const auto selectedRefines = resourceModel->selectedResourceRefines();
 	for(const auto & [resource, algorithm] : resourceAlgorithms)
 	{
@@ -240,7 +256,15 @@ QString HighResModDialog::startGenerationInternal(
 			missingSchemes.push_back(HighResUi::algorithmDisplayName(algorithm));
 		const auto refineIt = selectedRefines.find(resource);
 		if(refineIt != selectedRefines.end() && !refineIt->second.empty())
-			needsFlux2Refine = true;
+		{
+			if(refineIt->second.refine.has_value())
+				collectRefineSchemes(*refineIt->second.refine);
+			for(const auto & [frameNumber, frameRefine] : refineIt->second.frameRefines)
+			{
+				Q_UNUSED(frameNumber);
+				collectRefineSchemes(frameRefine);
+			}
+		}
 	}
 	unsupportedAlgorithms.removeDuplicates();
 	if(!unsupportedAlgorithms.isEmpty())
@@ -259,16 +283,15 @@ QString HighResModDialog::startGenerationInternal(
 			tr("Real-ESRGAN x4plus (required by GFPGAN)")
 		);
 	}
-	if(needsFlux2Refine
-		&& !schemeManager->isSchemeReady(HighResSchemeManager::flux2SchemeId()))
+	for(const QString & schemeId : requiredRefineSchemes)
 	{
-		const auto * flux2Scheme =
-			schemeManager->schemeById(HighResSchemeManager::flux2SchemeId());
-		missingSchemes.push_back(
-			flux2Scheme != nullptr
-				? flux2Scheme->name
-				: tr("FLUX.2-Klein 4B (AI Refine)")
-		);
+		if(!schemeManager->isSchemeReady(schemeId))
+		{
+			const auto * refineScheme = schemeManager->schemeById(schemeId);
+			missingSchemes.push_back(
+				refineScheme != nullptr ? refineScheme->name : schemeId
+			);
+		}
 	}
 	missingSchemes.removeDuplicates();
 	if(!missingSchemes.isEmpty())
@@ -394,7 +417,7 @@ QString HighResModDialog::startGenerationInternal(
 	options.resourceAnimations = resourceModel->selectedResourceAnimations();
 	options.resourceSeeds = resourceModel->selectedResourceSeeds();
 	options.resourceRefines = selectedRefines;
-	if(schemeManager->isSchemeReady(HighResSchemeManager::flux2SchemeId()))
+	if(schemeManager->hasAnyComfySchemeReady())
 	{
 		options.imageRefineComfyDirectory = schemeManager->flux2ComfyDirectory();
 		options.imageRefinePythonExecutable = schemeManager->flux2PythonExecutable();

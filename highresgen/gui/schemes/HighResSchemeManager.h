@@ -92,6 +92,10 @@ public:
 	bool isSchemeReady(const QString & schemeId) const;
 
 	static QString flux2SchemeId();
+	static QString qwen21SchemeId();
+	static QString birefnetSchemeId();
+	static bool usesComfyRuntime(const Scheme & scheme);
+	bool hasAnyComfySchemeReady() const;
 
 	QString modelDirectoryFor(HighResModGenerator::EAlgorithm algorithm) const;
 	QString modelDirectoryForScheme(const QString & schemeId) const;

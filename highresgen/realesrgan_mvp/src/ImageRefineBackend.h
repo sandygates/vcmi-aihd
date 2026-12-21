@@ -53,6 +53,8 @@ struct ImageRefineRequest
 	int tileOverlap = 256;
 	int contextPadding = 160;
 	int feather = 16;
+	bool matting = false;
+	std::filesystem::path referencePath;
 	std::vector<ImageRefineContour> contours;
 };
 
@@ -65,6 +67,8 @@ struct ImageRefineBackendConfiguration
 	std::wstring unetModel = L"flux-2-klein-4b-Q4_K_M.gguf";
 	std::wstring clipModel = L"qwen_3_4b_fp8_mixed.safetensors";
 	std::wstring vaeModel = L"flux2-vae.safetensors";
+	std::vector<std::string> requiredModels;
+	bool requireBiRefNet = false;
 	int gpu = -1;
 };
 

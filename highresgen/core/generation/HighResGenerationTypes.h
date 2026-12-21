@@ -59,6 +59,8 @@ struct ResourceRefineConfig
 	std::optional<int> tileOverlap;
 	std::optional<int> contextPadding;
 	std::optional<int> feather;
+	std::optional<bool> matting;
+	QString referenceImage;
 	std::vector<RefineContour> contours;
 
 	bool empty() const

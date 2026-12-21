@@ -584,7 +584,7 @@ def main():
         ],
     )
 
-    emit("verify", "Verifying the FLUX.2 CUDA runtime...")
+    emit("verify", "Verifying the shared ComfyUI CUDA runtime...")
     verify_code = (
         "import sys, torch, folder_paths, comfy.options; "
         "assert torch.cuda.is_available(), 'CUDA is not available'; "
@@ -594,6 +594,8 @@ def main():
         "from comfy_extras.nodes_flux import EmptyFlux2LatentImage, Flux2Scheduler; "
         "from comfy_extras.nodes_custom_sampler import CFGGuider, KSamplerSelect, RandomNoise, SamplerCustomAdvanced; "
         "from comfy_extras.nodes_edit_model import ReferenceLatent; "
+        "from comfy_extras.nodes_qwen import TextEncodeQwenImage21, QwenImage21Cache; "
+        "from comfy_extras.nodes_bg_removal import LoadBackgroundRemovalModel, RemoveBackground; "
         "sys.path.insert(0, 'custom_nodes'); "
         "gguf_pkg = __import__('ComfyUI-GGUF'); "
         "assert 'UnetLoaderGGUF' in gguf_pkg.NODE_CLASS_MAPPINGS; "
@@ -806,10 +808,76 @@ void HighResSchemeManager::buildCatalog()
 	);
 	flux2.isRefineAddon = true;
 	flux2.modelName = QStringLiteral("flux-2-klein-4b-Q4_K_M");
-	flux2.requirements = tr("Installs a local Python CUDA runtime with ComfyUI + ComfyUI-GGUF and about 7.98 GiB of model weights (FLUX.2-Klein 4B Q4_K_M, Qwen3-4B FP8 text encoder, FLUX.2 VAE). Requires a compatible NVIDIA GPU.");
+	flux2.requirements = tr("Installs or shares the local Python CUDA runtime (ComfyUI + ComfyUI-GGUF) and about 7.98 GiB of model weights (FLUX.2-Klein 4B Q4_K_M, Qwen3-4B FP8 text encoder, FLUX.2 VAE). Requires a compatible NVIDIA GPU.");
 	flux2.features = tr("Semantic post-processing pass on full images or polygon-masked contours with automatic tiling and feathered blending.");
 	flux2.speed = tr("Runs after upscaling only for resources with refine rules; typically 4-15s per tile on a compatible NVIDIA GPU.");
 	flux2.quality = tr("Repairs localized upscaling artifacts such as distorted vegetation or dithering patterns while preserving surrounding pixels.");
+
+	Scheme & qwen21 = addScheme(
+		HighResModGenerator::EAlgorithm::SEEDVR2_3B,
+		qwen21SchemeId(),
+		tr("Qwen-Image-2.1 Turbo (AI Refine)"),
+		tr("Multi-reference and single-image semantic editing model with strong silhouette alignment and texture transfer."),
+		tr("Download | AI Refine | Shared ComfyUI runtime"),
+		QStringLiteral("https://huggingface.co/Comfy-Org/Qwen-Image-2.1"),
+		tr("Apache-2.0 (Qwen-Image-2.1, Qwen3-VL); GGUF by Unsloth; ComfyUI GPL-3.0"),
+		false,
+		{
+			modelMirrorFile(
+				QStringLiteral("flux2/diffusion_models/qwen-image-2.1-turbo-Q4_K_M.gguf"),
+				QStringLiteral("unsloth/Qwen-Image-2.1-Turbo-GGUF"),
+				QStringLiteral("qwen-image-2.1-turbo-Q4_K_M.gguf"),
+				4199565120ll,
+				QStringLiteral("8940e8b522af886e0c0f5afddf720e82dd223cb9a43580b5f61c4d740452ac20")
+			),
+			modelMirrorFile(
+				QStringLiteral("flux2/text_encoders/qwen3vl_8b_w4a8.safetensors"),
+				QStringLiteral("Comfy-Org/Qwen-Image-2.1"),
+				QStringLiteral("text_encoders/qwen3vl_8b_w4a8.safetensors"),
+				6312105364ll,
+				QStringLiteral("7754425e55e7bea2bfde4dde59a4cc236cb44e5ee9c215ea66ef8d47012824eb")
+			),
+			modelMirrorFile(
+				QStringLiteral("flux2/vae/qwen_image_2.1_vae_bf16.safetensors"),
+				QStringLiteral("Comfy-Org/Qwen-Image-2.1"),
+				QStringLiteral("vae/qwen_image_2.1_vae_bf16.safetensors"),
+				675509688ll,
+				QStringLiteral("bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9")
+			),
+		}
+	);
+	qwen21.isRefineAddon = true;
+	qwen21.modelName = QStringLiteral("qwen-image-2.1-turbo-Q4_K_M");
+	qwen21.requirements = tr("Shares the local ComfyUI + ComfyUI-GGUF CUDA Python runtime with FLUX.2-Klein 4B and installs about 10.42 GiB of model weights (Qwen-Image-2.1 Turbo Q4_K_M, Qwen3-VL 8B W4A8 text encoder, Qwen-Image-2.1 VAE). Requires a compatible NVIDIA GPU.");
+	qwen21.features = tr("8-step semantic refine and dual-reference texture transfer (locks target silhouette/pose while transferring high-res reference appearance).");
+	qwen21.speed = tr("Typically 25-35s per 512x512 image (warm) on an 8 GiB NVIDIA GPU after model load.");
+	qwen21.quality = tr("High silhouette fidelity and material transfer across adventure sprites, creatures, and complex scene edits.");
+
+	Scheme & birefnet = addScheme(
+		HighResModGenerator::EAlgorithm::SEEDVR2_3B,
+		birefnetSchemeId(),
+		tr("BiRefNet (AI Matting)"),
+		tr("High-resolution foreground alpha matting model for clean cutout edges after AI refinement."),
+		tr("Download | AI Matting | Shared ComfyUI runtime"),
+		QStringLiteral("https://huggingface.co/Comfy-Org/BiRefNet"),
+		tr("MIT (BiRefNet); Comfy-Org safetensors conversion"),
+		false,
+		{
+			modelMirrorFile(
+				QStringLiteral("flux2/background_removal/birefnet.safetensors"),
+				QStringLiteral("Comfy-Org/BiRefNet"),
+				QStringLiteral("background_removal/birefnet.safetensors"),
+				444473596ll,
+				QStringLiteral("9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154")
+			),
+		}
+	);
+	birefnet.isRefineAddon = true;
+	birefnet.modelName = QStringLiteral("birefnet.safetensors");
+	birefnet.requirements = tr("Shares the local ComfyUI CUDA Python runtime with FLUX.2-Klein 4B and Qwen-Image-2.1 Turbo, and downloads about 424 MiB of BiRefNet weights.");
+	birefnet.features = tr("Extracts clean anti-aliased foreground masks for refined sprites and transparent assets.");
+	birefnet.speed = tr("Fast post-processing pass, typically under 1 second per image on GPU.");
+	birefnet.quality = tr("Preserves thin weapon silhouettes and crisp edges without stair-stepped low-res alpha masks.");
 }
 
 const QVector<HighResSchemeManager::Scheme> & HighResSchemeManager::schemes() const
@@ -1013,23 +1081,37 @@ bool HighResSchemeManager::flux2RuntimeReady() const
 	return flux2RuntimeDirectoryReady(modelsDirectory);
 }
 
-bool HighResSchemeManager::requiresPythonRuntime(const Scheme & scheme)
+bool HighResSchemeManager::usesComfyRuntime(const Scheme & scheme)
 {
 	return scheme.id == flux2SchemeId()
+		|| scheme.id == qwen21SchemeId()
+		|| scheme.id == birefnetSchemeId();
+}
+
+bool HighResSchemeManager::hasAnyComfySchemeReady() const
+{
+	return isSchemeReady(flux2SchemeId())
+		|| isSchemeReady(qwen21SchemeId())
+		|| isSchemeReady(birefnetSchemeId());
+}
+
+bool HighResSchemeManager::requiresPythonRuntime(const Scheme & scheme)
+{
+	return usesComfyRuntime(scheme)
 		|| (!scheme.isRefineAddon
 			&& scheme.algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B);
 }
 
 QString HighResSchemeManager::runtimeDirectoryName(const Scheme & scheme)
 {
-	if(scheme.id == flux2SchemeId())
+	if(usesComfyRuntime(scheme))
 		return QStringLiteral("flux2-runtime");
 	return QStringLiteral("seedvr2-runtime");
 }
 
 bool HighResSchemeManager::runtimeReadyFor(const Scheme & scheme) const
 {
-	if(scheme.id == flux2SchemeId())
+	if(usesComfyRuntime(scheme))
 		return flux2RuntimeReady();
 	if(!scheme.isRefineAddon
 		&& scheme.algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B)
@@ -1093,6 +1175,16 @@ bool HighResSchemeManager::isSchemeReady(const QString & schemeId) const
 QString HighResSchemeManager::flux2SchemeId()
 {
 	return QStringLiteral("flux2-klein-4b");
+}
+
+QString HighResSchemeManager::qwen21SchemeId()
+{
+	return QStringLiteral("qwen-image-2.1-turbo");
+}
+
+QString HighResSchemeManager::birefnetSchemeId()
+{
+	return QStringLiteral("birefnet");
 }
 
 QString HighResSchemeManager::modelDirectoryFor(
@@ -1591,7 +1683,7 @@ bool HighResSchemeManager::startPythonRuntimeSetup(const Scheme & scheme)
 		return false;
 	}
 
-	const bool isFlux2 = scheme.id == flux2SchemeId();
+	const bool isComfyRuntime = usesComfyRuntime(scheme);
 	const QString runtimeName = runtimeDirectoryName(scheme);
 	const QDir runtimeDirectory(QDir(modelsDirectory).filePath(runtimeName));
 	if(!QDir().mkpath(runtimeDirectory.absolutePath()))
@@ -1604,8 +1696,8 @@ bool HighResSchemeManager::startPythonRuntimeSetup(const Scheme & scheme)
 	}
 
 	installingRuntime = true;
-	runtimeStatusMessage = isFlux2
-		? tr("Preparing FLUX.2 Python environment...")
+	runtimeStatusMessage = isComfyRuntime
+		? tr("Preparing shared ComfyUI Python environment...")
 		: tr("Preparing SeedVR2 Python environment...");
 	runtimeStdoutBuffer.clear();
 	activeCompletedBytes = 0;
@@ -1616,11 +1708,11 @@ bool HighResSchemeManager::startPythonRuntimeSetup(const Scheme & scheme)
 	QStringList arguments{
 		QStringLiteral("-u"),
 		QStringLiteral("-c"),
-		isFlux2 ? flux2BootstrapScript() : seedVr2BootstrapScript(),
+		isComfyRuntime ? flux2BootstrapScript() : seedVr2BootstrapScript(),
 		QStringLiteral("--models-dir"),
 		modelsDirectory,
 	};
-	if(!isFlux2)
+	if(!isComfyRuntime)
 	{
 		const QString workerScript = findSeedVr2WorkerScript();
 		if(!workerScript.isEmpty())
@@ -1816,13 +1908,44 @@ bool HighResSchemeManager::remove(const QString & schemeId, QString & error)
 	}
 	for(const SchemeFile & file : scheme->files)
 		QFile::remove(QDir(modelsDirectory).filePath(file.fileName));
-	if(scheme->id == flux2SchemeId())
+	if(usesComfyRuntime(*scheme))
 	{
-		QDir flux2Directory(flux2ModelsDirectory());
-		if(flux2Directory.exists())
-			flux2Directory.removeRecursively();
+		// Only remove shared ComfyUI directories when no other ComfyUI scheme keeps installed files.
+		const bool otherComfySchemeInstalled = std::any_of(
+			catalog.begin(),
+			catalog.end(),
+			[this, &schemeId](const Scheme & other)
+			{
+				if(other.id == schemeId || !usesComfyRuntime(other))
+					return false;
+				return std::any_of(
+					other.files.begin(),
+					other.files.end(),
+					[this](const SchemeFile & file)
+					{
+						return QFileInfo(QDir(modelsDirectory).filePath(file.fileName)).isFile();
+					}
+				);
+			}
+		);
+		if(!otherComfySchemeInstalled)
+		{
+			QDir flux2Directory(flux2ModelsDirectory());
+			if(flux2Directory.exists())
+				flux2Directory.removeRecursively();
+			QDir runtimeDirectory(
+				QDir(modelsDirectory).filePath(runtimeDirectoryName(*scheme))
+			);
+			if(runtimeDirectory.exists()
+				&& !runtimeDirectory.removeRecursively())
+			{
+				error = tr("Failed to remove the %1 runtime: %2")
+					.arg(scheme->name, runtimeDirectory.absolutePath());
+				return false;
+			}
+		}
 	}
-	if(requiresPythonRuntime(*scheme))
+	else if(requiresPythonRuntime(*scheme))
 	{
 		QDir runtimeDirectory(
 			QDir(modelsDirectory).filePath(runtimeDirectoryName(*scheme))

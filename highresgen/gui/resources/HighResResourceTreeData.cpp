@@ -288,6 +288,14 @@ bool parseRefineObject(
 		if(feather >= 0 && feather <= 256)
 			refineOut.feather = feather;
 	}
+	if(object.contains(QStringLiteral("matting")) && object.value(QStringLiteral("matting")).isBool())
+		refineOut.matting = object.value(QStringLiteral("matting")).toBool(false);
+	if(object.contains(QStringLiteral("referenceImage")))
+	{
+		const QString referenceImage = object.value(QStringLiteral("referenceImage")).toString().trimmed();
+		if(!referenceImage.isEmpty())
+			refineOut.referenceImage = referenceImage;
+	}
 	if(object.contains(QStringLiteral("contours")) && object.value(QStringLiteral("contours")).isArray())
 	{
 		for(const QJsonValue & contourValue : object.value(QStringLiteral("contours")).toArray())
@@ -339,6 +347,10 @@ QJsonObject serializeRefineObject(const HighResGeneration::ResourceRefineConfig 
 		object.insert(QStringLiteral("contextPadding"), *refine.contextPadding);
 	if(refine.feather.has_value() && *refine.feather != defaultRefineFeatherValue)
 		object.insert(QStringLiteral("feather"), *refine.feather);
+	if(refine.matting.has_value() && *refine.matting)
+		object.insert(QStringLiteral("matting"), *refine.matting);
+	if(!refine.referenceImage.isEmpty())
+		object.insert(QStringLiteral("referenceImage"), refine.referenceImage);
 	if(!refine.contours.empty())
 	{
 		QJsonArray contoursArray;

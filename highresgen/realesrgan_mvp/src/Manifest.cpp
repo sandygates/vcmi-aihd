@@ -352,6 +352,8 @@ HighResMvp::ManifestRefine parseRefine(
 			"tileOverlap",
 			"contextPadding",
 			"feather",
+			"matting",
+			"referenceImage",
 			"contours",
 		},
 		context
@@ -410,6 +412,9 @@ HighResMvp::ManifestRefine parseRefine(
 			fail(context + ".feather", "must be between 0 and 256.");
 		result.feather = static_cast<int>(parsedFeather);
 	}
+	if(const Value * matting = value.get("matting"))
+		result.matting = requireBoolean(*matting, context + ".matting").bval();
+	result.referenceImage = getString(value, "referenceImage");
 	if(const Value * contours = value.get("contours"))
 	{
 		const std::string contoursContext = context + ".contours";

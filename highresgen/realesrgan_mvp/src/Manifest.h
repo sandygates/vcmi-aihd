@@ -228,6 +228,8 @@ struct ManifestRefine
 	std::optional<int> tileOverlap;
 	std::optional<int> contextPadding;
 	std::optional<int> feather;
+	std::optional<bool> matting;
+	std::string referenceImage;
 	std::vector<ManifestRefineContour> contours;
 
 	bool empty() const

@@ -420,6 +420,8 @@ QJsonObject serializeSingleRefineConfig(
 		{"tileOverlap", refine.tileOverlap.value_or(defaultRefineTileOverlapValue)},
 		{"contextPadding", refine.contextPadding.value_or(defaultRefineContextPaddingValue)},
 		{"feather", refine.feather.value_or(defaultRefineFeatherValue)},
+		{"matting", refine.matting.value_or(false)},
+		{"referenceImage", refine.referenceImage},
 		{"contours", contoursArray},
 	};
 	return obj;
@@ -2924,6 +2926,10 @@ QJsonObject HighResModDialog::guiBootstrapOffThread(
 					obj.insert("contextPadding", *refine.contextPadding);
 				if(refine.feather.has_value() && *refine.feather != 16)
 					obj.insert("feather", *refine.feather);
+				if(refine.matting.has_value() && *refine.matting)
+					obj.insert("matting", *refine.matting);
+				if(!refine.referenceImage.isEmpty())
+					obj.insert("referenceImage", refine.referenceImage);
 				if(!refine.contours.empty())
 				{
 					QJsonArray contoursArray;
@@ -3827,6 +3833,14 @@ QJsonObject HighResModDialog::guiTreeRequest(
 						cfg.contextPadding = std::clamp(obj.value(QStringLiteral("contextPadding")).toInt(defaultRefineContextPaddingValue), 0, 2048);
 					if(obj.contains(QStringLiteral("feather")) && obj.value(QStringLiteral("feather")).isDouble())
 						cfg.feather = std::clamp(obj.value(QStringLiteral("feather")).toInt(defaultRefineFeatherValue), 0, 256);
+					if(obj.contains(QStringLiteral("matting")) && obj.value(QStringLiteral("matting")).isBool())
+						cfg.matting = obj.value(QStringLiteral("matting")).toBool(false);
+					if(obj.contains(QStringLiteral("referenceImage")))
+					{
+						const QString referenceImage = obj.value(QStringLiteral("referenceImage")).toString().trimmed();
+						if(!referenceImage.isEmpty())
+							cfg.referenceImage = referenceImage;
+					}
 					if(obj.contains(QStringLiteral("contours")) && obj.value(QStringLiteral("contours")).isArray())
 					{
 						for(const QJsonValue & contourValue : obj.value(QStringLiteral("contours")).toArray())

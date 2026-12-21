@@ -331,6 +331,7 @@
     previewRefineTitle: document.querySelector("#preview-refine-title"),
     previewRefineStatus: document.querySelector("#preview-refine-status"),
     refinePromptInput: document.querySelector("#refine-prompt-input"),
+    refineModelInput: document.querySelector("#refine-model-input"),
     refineSeedInput: document.querySelector("#refine-seed-input"),
     refineResolutionInput: document.querySelector("#refine-resolution-input"),
     refineStepsInput: document.querySelector("#refine-steps-input"),
@@ -338,6 +339,7 @@
     refineOverlapInput: document.querySelector("#refine-overlap-input"),
     refineFeatherInput: document.querySelector("#refine-feather-input"),
     refinePaddingInput: document.querySelector("#refine-padding-input"),
+    refineMattingInput: document.querySelector("#refine-matting-input"),
     refineContourEdit: document.querySelector("#refine-contour-edit"),
     refineContourModeInclude: document.querySelector("#refine-contour-mode-include"),
     refineContourModeExclude: document.querySelector("#refine-contour-mode-exclude"),
@@ -6229,17 +6231,21 @@
       return null;
     }
     const seed = hasFixedSeedValue(raw.seed) ? raw.seed : state.defaultRefineSeed;
+    const model = String(raw.model || "flux2-klein-4b");
+    const defaultSteps = model === "qwen-image-2.1-turbo" ? 8 : 4;
     return {
       prompt,
       seed,
-      model: String(raw.model || "flux2-klein-4b"),
-      steps: Number.isInteger(raw.steps) ? raw.steps : 4,
+      model,
+      steps: Number.isInteger(raw.steps) ? raw.steps : defaultSteps,
       cfg: typeof raw.cfg === "number" ? raw.cfg : 1.0,
       resolution: Number.isInteger(raw.resolution) ? raw.resolution : 640,
       tiled: Boolean(raw.tiled),
       tileOverlap: Number.isInteger(raw.tileOverlap) ? raw.tileOverlap : 256,
       contextPadding: Number.isInteger(raw.contextPadding) ? raw.contextPadding : 160,
       feather: Number.isInteger(raw.feather) ? raw.feather : 16,
+      matting: Boolean(raw.matting),
+      referenceImage: String(raw.referenceImage || ""),
       contours: normalizeRefineContours(raw.contours),
     };
   }
@@ -6565,9 +6571,13 @@
         ? "seed-effective-badge is-refine"
         : "seed-effective-badge is-default";
       if (activeRefine) {
-        const parts = [`s${activeRefine.seed}`, `${activeRefine.resolution}px`];
+        const modelTag = activeRefine.model === "qwen-image-2.1-turbo" ? "Qwen2.1" : "FLUX.2";
+        const parts = [modelTag, `s${activeRefine.seed}`, `${activeRefine.resolution}px`];
         if (activeRefine.tiled) {
           parts.push("分块");
+        }
+        if (activeRefine.matting) {
+          parts.push("BiRefNet");
         }
         if (activeRefine.contours.length > 0) {
           parts.push(`${activeRefine.contours.length}区`);
@@ -6579,6 +6589,9 @@
       if (document.activeElement !== elements.refinePromptInput) {
         elements.refinePromptInput.value = activeRefine ? activeRefine.prompt : "";
       }
+      if (elements.refineModelInput && document.activeElement !== elements.refineModelInput) {
+        elements.refineModelInput.value = activeRefine ? activeRefine.model : "flux2-klein-4b";
+      }
       if (document.activeElement !== elements.refineSeedInput) {
         elements.refineSeedInput.value = activeRefine ? String(activeRefine.seed) : "";
       }
@@ -6586,6 +6599,8 @@
         elements.refineResolutionInput.value = activeRefine ? String(activeRefine.resolution) : "";
       }
       if (elements.refineStepsInput && document.activeElement !== elements.refineStepsInput) {
+        const selectedModel = elements.refineModelInput ? elements.refineModelInput.value : "flux2-klein-4b";
+        elements.refineStepsInput.placeholder = selectedModel === "qwen-image-2.1-turbo" ? "8" : "4";
         elements.refineStepsInput.value = activeRefine ? String(activeRefine.steps) : "";
       }
       if (elements.refineTiledInput && document.activeElement !== elements.refineTiledInput) {
@@ -6599,6 +6614,9 @@
       }
       if (elements.refinePaddingInput && document.activeElement !== elements.refinePaddingInput) {
         elements.refinePaddingInput.value = activeRefine ? String(activeRefine.contextPadding) : "";
+      }
+      if (elements.refineMattingInput && document.activeElement !== elements.refineMattingInput) {
+        elements.refineMattingInput.checked = Boolean(activeRefine?.matting);
       }
       elements.refineSeedInput.placeholder = String(state.defaultRefineSeed);
       elements.refineClear.disabled = !activeRefine;
@@ -9325,15 +9343,19 @@
         await saveRefineConfig(id, frameNumber, null);
       } else {
         const parsedSeed = parseSeedInputText(elements.refineSeedInput.value);
+        const model = String(elements.refineModelInput?.value || "flux2-klein-4b");
+        const defaultSteps = model === "qwen-image-2.1-turbo" ? 8 : 4;
         const refinePayload = {
           prompt,
+          model,
           seed: parsedSeed === null ? state.defaultRefineSeed : parsedSeed,
           resolution: parseIntInRange(elements.refineResolutionInput?.value, 640, 256, 1536),
-          steps: parseIntInRange(elements.refineStepsInput?.value, 4, 1, 30),
+          steps: parseIntInRange(elements.refineStepsInput?.value, defaultSteps, 1, 30),
           tiled: Boolean(elements.refineTiledInput?.checked),
           tileOverlap: parseIntInRange(elements.refineOverlapInput?.value, 256, 0, 1024),
           feather: parseIntInRange(elements.refineFeatherInput?.value, 16, 0, 256),
           contextPadding: parseIntInRange(elements.refinePaddingInput?.value, 160, 0, 2048),
+          matting: Boolean(elements.refineMattingInput?.checked),
           contours: cloneRefineContours(state.refineEditor.contours),
         };
         await saveRefineConfig(id, frameNumber, refinePayload);
@@ -9521,6 +9543,14 @@
       renderRefineContourOverlay();
     }
   });
+  if (elements.refineModelInput) {
+    elements.refineModelInput.addEventListener("change", () => {
+      if (elements.refineStepsInput) {
+        elements.refineStepsInput.placeholder =
+          elements.refineModelInput.value === "qwen-image-2.1-turbo" ? "8" : "4";
+      }
+    });
+  }
   if (elements.refinePromptInput) {
     elements.refinePromptInput.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {

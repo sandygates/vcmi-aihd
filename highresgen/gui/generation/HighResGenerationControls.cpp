@@ -767,6 +767,10 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 						obj.insert("contextPadding", *refine.contextPadding);
 					if(refine.feather.has_value() && *refine.feather != 16)
 						obj.insert("feather", *refine.feather);
+					if(refine.matting.has_value() && *refine.matting)
+						obj.insert("matting", *refine.matting);
+					if(!refine.referenceImage.isEmpty())
+						obj.insert("referenceImage", refine.referenceImage);
 					if(!refine.contours.empty())
 					{
 						QJsonArray contoursArray;

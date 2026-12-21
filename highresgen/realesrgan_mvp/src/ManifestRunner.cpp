@@ -634,6 +634,10 @@ bool writeRefineMarker(
 		payload.obj()["contextPadding"].set_number(static_cast<double>(*refine.contextPadding));
 	if(refine.feather.has_value())
 		payload.obj()["feather"].set_number(static_cast<double>(*refine.feather));
+	if(refine.matting.value_or(false))
+		payload.obj()["matting"].set_bool(true);
+	if(!refine.referenceImage.empty())
+		payload.obj()["referenceImage"].set_string(refine.referenceImage);
 	if(!refine.contours.empty())
 	{
 		discord::json::Value contours;
@@ -5447,6 +5451,17 @@ GenerationRunSummary runGenerationJob(
 			refineConfig.modelsDirectory = currentConfig->modelDirectory / L"flux2";
 		}
 		refineConfig.gpu = currentConfig->gpu;
+		std::set<std::string> requiredModels;
+		for(const PendingRefineTask & task : pendingRefineTasks)
+		{
+			const std::string modelId = task.refine.model.empty()
+				? manifest.generation.imageRefine.defaultModel
+				: task.refine.model;
+			requiredModels.insert(modelId.empty() ? std::string("flux2-klein-4b") : modelId);
+			if(task.refine.matting.value_or(false))
+				refineConfig.requireBiRefNet = true;
+		}
+		refineConfig.requiredModels.assign(requiredModels.begin(), requiredModels.end());
 
 		std::string refineBackendError;
 		std::shared_ptr<IImageRefineBackend> refineBackend =
@@ -5596,7 +5611,9 @@ GenerationRunSummary runGenerationJob(
 					? manifest.generation.imageRefine.defaultModel
 					: task.refine.model;
 				request.seed = task.refine.seed.value_or(42);
-				request.steps = task.refine.steps.value_or(4);
+				const int defaultSteps =
+					request.model == "qwen-image-2.1-turbo" ? 8 : 4;
+				request.steps = task.refine.steps.value_or(defaultSteps);
 				request.cfg = task.refine.cfg.value_or(1.0);
 				request.resolution = task.refine.resolution.value_or(640);
 				request.scale = std::max(1, task.scale);
@@ -5604,6 +5621,14 @@ GenerationRunSummary runGenerationJob(
 				request.tileOverlap = task.refine.tileOverlap.value_or(256);
 				request.contextPadding = task.refine.contextPadding.value_or(160);
 				request.feather = task.refine.feather.value_or(16);
+				request.matting = task.refine.matting.value_or(false);
+				if(!task.refine.referenceImage.empty())
+				{
+					request.referencePath = resolveManifestPath(
+						manifest,
+						task.refine.referenceImage
+					);
+				}
 				request.contours.reserve(task.refine.contours.size());
 				for(const ManifestRefineContour & contour : task.refine.contours)
 				{

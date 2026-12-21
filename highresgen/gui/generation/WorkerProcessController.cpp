@@ -1066,6 +1066,29 @@ bool WorkerProcessController::start(
 								dst.steps = src.steps;
 								dst.cfg = src.cfg;
 								dst.resolution = src.resolution;
+								dst.tiled = src.tiled;
+								dst.tileOverlap = src.tileOverlap;
+								dst.contextPadding = src.contextPadding;
+								dst.feather = src.feather;
+								dst.matting = src.matting;
+								if(!src.referenceImage.isEmpty())
+									dst.referenceImage = src.referenceImage.toUtf8().toStdString();
+								dst.contours.reserve(src.contours.size());
+								for(const HighResGeneration::RefineContour & contour : src.contours)
+								{
+									if(contour.points.size() < 3)
+										continue;
+									HighResMvp::ManifestRefineContour manifestContour;
+									manifestContour.include = contour.include;
+									manifestContour.points.reserve(contour.points.size());
+									for(const HighResGeneration::RefineContourPoint & point : contour.points)
+									{
+										manifestContour.points.push_back(
+											HighResMvp::ManifestRefineContourPoint{point.x, point.y}
+										);
+									}
+									dst.contours.push_back(std::move(manifestContour));
+								}
 								return dst;
 							};
 							if(refineIt->second.refine.has_value()

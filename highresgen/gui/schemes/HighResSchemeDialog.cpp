@@ -92,7 +92,7 @@ HighResSchemeDialog::HighResSchemeDialog(
 	storageLayout->addWidget(openDirectoryButton);
 
 	auto * summaryLabel = new QLabel(
-		tr("Real-ESRGAN x4plus is built in. Additional schemes are SHA-256 verified; SeedVR2 and FLUX.2-Klein 4B also install their local Python CUDA runtimes."),
+		tr("Real-ESRGAN x4plus is built in. Additional schemes are SHA-256 verified; SeedVR2 installs its own Python CUDA runtime, while FLUX.2-Klein 4B, Qwen-Image-2.1 Turbo, and BiRefNet share one local ComfyUI Python CUDA runtime."),
 		this
 	);
 	summaryLabel->setWordWrap(true);

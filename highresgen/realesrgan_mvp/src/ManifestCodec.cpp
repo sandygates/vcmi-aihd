@@ -229,6 +229,10 @@ Value encodeRefine(const HighResMvp::ManifestRefine & refine)
 		object["contextPadding"] = integerValue(*refine.contextPadding);
 	if(refine.feather)
 		object["feather"] = integerValue(*refine.feather);
+	if(refine.matting)
+		object["matting"] = booleanValue(*refine.matting);
+	if(!refine.referenceImage.empty())
+		object["referenceImage"] = stringValue(refine.referenceImage);
 	if(!refine.contours.empty())
 	{
 		Value contours;

@@ -5248,6 +5248,8 @@ void testRefineTiledAndContoursRoundTrip(const std::filesystem::path & directory
 							"tileOverlap": 320,
 							"contextPadding": 160,
 							"feather": 14,
+							"matting": true,
+							"referenceImage": "refs/cpkman_2_0.png",
 							"contours": [
 								{
 									"include": true,
@@ -5290,6 +5292,8 @@ void testRefineTiledAndContoursRoundTrip(const std::filesystem::path & directory
 	CHECK(refine->tileOverlap.value_or(0) == 320);
 	CHECK(refine->contextPadding.value_or(0) == 160);
 	CHECK(refine->feather.value_or(0) == 14);
+	CHECK(refine->matting.value_or(false));
+	CHECK(refine->referenceImage == "refs/cpkman_2_0.png");
 	CHECK(refine->contours.size() == 2);
 	CHECK(refine->contours[0].include);
 	CHECK(!refine->contours[1].include);
@@ -5304,6 +5308,8 @@ void testRefineTiledAndContoursRoundTrip(const std::filesystem::path & directory
 	CHECK(roundTripped->tileOverlap.value_or(0) == 320);
 	CHECK(roundTripped->contextPadding.value_or(0) == 160);
 	CHECK(roundTripped->feather.value_or(0) == 14);
+	CHECK(roundTripped->matting.value_or(false));
+	CHECK(roundTripped->referenceImage == "refs/cpkman_2_0.png");
 	CHECK(roundTripped->contours.size() == 2);
 	CHECK(roundTripped->contours[0].points[0].y == 126.25);
 	CHECK(!roundTripped->contours[1].include);

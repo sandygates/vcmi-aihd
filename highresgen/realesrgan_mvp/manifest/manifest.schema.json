@@ -286,6 +286,12 @@
               "minimum": 0,
               "maximum": 256
             },
+            "matting": {
+              "type": "boolean"
+            },
+            "referenceImage": {
+              "type": "string"
+            },
             "contours": {
               "type": "array",
               "items": {
