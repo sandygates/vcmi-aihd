@@ -270,7 +270,6 @@ public:
 		{
 			TransparentInferenceBounds bounds;
 			DecodedImage prepared;
-			unsigned char fillLuma = 0;
 			size_t workerSlot = std::numeric_limits<size_t>::max();
 		};
 		std::vector<FramePrep> framePreps(sources.size());
@@ -278,6 +277,9 @@ public:
 		activeFrames.reserve(sources.size());
 		uint32_t canvasWidth = 0;
 		uint32_t canvasHeight = 0;
+		bool uniformSourceExtent = sources.size() > 1;
+		uint32_t sharedSourceWidth = 0;
+		uint32_t sharedSourceHeight = 0;
 		for(size_t index = 0; index < sources.size(); ++index)
 		{
 			const DecodedImage * source = sources[index];
@@ -293,19 +295,75 @@ public:
 				error += ".";
 				return SeedVr2BackendStatus::FAILED;
 			}
-			FramePrep & prep = framePreps[index];
-			prep.bounds = prepareTransparentImageForOpaqueInference(
-				*source,
-				transparentCropPadding,
-				prep.prepared,
-				prep.fillLuma
-			);
-			if(prep.bounds.hasVisible)
+			if(index == 0)
 			{
-				prep.workerSlot = activeFrames.size();
-				activeFrames.push_back(index);
-				canvasWidth = std::max(canvasWidth, prep.prepared.width);
-				canvasHeight = std::max(canvasHeight, prep.prepared.height);
+				sharedSourceWidth = source->width;
+				sharedSourceHeight = source->height;
+			}
+			else if(source->width != sharedSourceWidth
+				|| source->height != sharedSourceHeight)
+			{
+				uniformSourceExtent = false;
+			}
+		}
+
+		const auto hasVisiblePixel = [](const DecodedImage & image) -> bool
+		{
+			const size_t totalBytes =
+				static_cast<size_t>(image.width) * image.height * 4;
+			for(size_t offset = 3; offset < totalBytes; offset += 4)
+			{
+				if(image.pixels[offset] != 0)
+					return true;
+			}
+			return false;
+		};
+
+		if(uniformSourceExtent)
+		{
+			// Share one padded union crop across all frames so static regions stay
+			// locked at identical coordinates during multi-frame temporal inference.
+			const TransparentInferenceBounds sharedBounds =
+				computeTransparentAnimationBounds(sources, transparentCropPadding);
+			if(sharedBounds.hasVisible)
+			{
+				for(size_t index = 0; index < sources.size(); ++index)
+				{
+					const DecodedImage & source = *sources[index];
+					FramePrep & prep = framePreps[index];
+					if(!hasVisiblePixel(source))
+						continue;
+					prep.bounds = sharedBounds;
+					prepareTransparentImageForOpaqueInferenceBounds(
+						source,
+						sharedBounds,
+						prep.prepared
+					);
+					prep.workerSlot = activeFrames.size();
+					activeFrames.push_back(index);
+					canvasWidth = std::max(canvasWidth, prep.prepared.width);
+					canvasHeight = std::max(canvasHeight, prep.prepared.height);
+				}
+			}
+		}
+		else
+		{
+			for(size_t index = 0; index < sources.size(); ++index)
+			{
+				const DecodedImage * source = sources[index];
+				FramePrep & prep = framePreps[index];
+				prep.bounds = prepareTransparentImageForOpaqueInference(
+					*source,
+					transparentCropPadding,
+					prep.prepared
+				);
+				if(prep.bounds.hasVisible)
+				{
+					prep.workerSlot = activeFrames.size();
+					activeFrames.push_back(index);
+					canvasWidth = std::max(canvasWidth, prep.prepared.width);
+					canvasHeight = std::max(canvasHeight, prep.prepared.height);
+				}
 			}
 		}
 
@@ -382,7 +440,7 @@ public:
 			{
 				workerInput = prep.prepared;
 			}
-			else if(prep.bounds.hasTransparent)
+			else
 			{
 				workerInput.width = canvasWidth;
 				workerInput.height = canvasHeight;
@@ -390,41 +448,30 @@ public:
 				workerInput.pixels.resize(
 					static_cast<size_t>(canvasWidth) * canvasHeight * 4
 				);
-				for(size_t offset = 0; offset < workerInput.pixels.size(); offset += 4)
-				{
-					workerInput.pixels[offset + 0] = prep.fillLuma;
-					workerInput.pixels[offset + 1] = prep.fillLuma;
-					workerInput.pixels[offset + 2] = prep.fillLuma;
-					workerInput.pixels[offset + 3] = 255;
-				}
-				const size_t rowBytes =
+				const size_t preparedRowBytes =
 					static_cast<size_t>(prep.prepared.width) * 4;
-				for(uint32_t y = 0; y < prep.prepared.height; ++y)
+				for(uint32_t y = 0; y < canvasHeight; ++y)
 				{
-					std::copy_n(
-						prep.prepared.pixels.data() + static_cast<size_t>(y) * rowBytes,
-						rowBytes,
+					const uint32_t srcY =
+						std::min(y, prep.prepared.height - 1);
+					const unsigned char * srcRow =
+						prep.prepared.pixels.data()
+						+ static_cast<size_t>(srcY) * preparedRowBytes;
+					unsigned char * dstRow =
 						workerInput.pixels.data()
-							+ static_cast<size_t>(y) * canvasWidth * 4
-					);
+						+ static_cast<size_t>(y) * canvasWidth * 4;
+					std::copy_n(srcRow, preparedRowBytes, dstRow);
+					const unsigned char * edgePixel =
+						srcRow + (static_cast<size_t>(prep.prepared.width) - 1) * 4;
+					for(uint32_t x = prep.prepared.width; x < canvasWidth; ++x)
+					{
+						unsigned char * dst = dstRow + static_cast<size_t>(x) * 4;
+						dst[0] = edgePixel[0];
+						dst[1] = edgePixel[1];
+						dst[2] = edgePixel[2];
+						dst[3] = 255;
+					}
 				}
-			}
-			else
-			{
-				if(!placeOnCanvas(
-					   prep.prepared,
-					   canvasWidth,
-					   canvasHeight,
-					   0,
-					   0,
-					   workerInput,
-					   error
-				   ))
-				{
-					cleanupFiles();
-					return SeedVr2BackendStatus::FAILED;
-				}
-				bleedTransparentColorsForOpaqueInference(workerInput);
 			}
 			if(!writeRawRgbaFile(
 				   inputPaths[slot],

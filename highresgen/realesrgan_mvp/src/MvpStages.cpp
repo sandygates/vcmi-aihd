@@ -346,9 +346,41 @@ RealEsrganBackendStatus restoreCutoutEdgeColors(
 	HighResPipeline::CancellationToken & cancellation
 )
 {
+	// xBRZ radius (2) + cutout contrast radius (2) = 4; keep 6px margin for exact edge matches.
+	constexpr uint32_t cutoutCropPadding = 6;
+	const std::vector<const DecodedImage *> single{&source};
+	const TransparentInferenceBounds bounds =
+		computeTransparentAnimationBounds(single, cutoutCropPadding);
+	if(!bounds.hasVisible)
+		return RealEsrganBackendStatus::COMPLETED;
+
+	const bool isSubregion =
+		bounds.x != 0
+		|| bounds.y != 0
+		|| bounds.width != source.width
+		|| bounds.height != source.height;
+	DecodedImage croppedSource;
+	const DecodedImage * xbrzSource = &source;
+	if(isSubregion)
+	{
+		if(!cropImage(
+			   source,
+			   static_cast<int>(bounds.x),
+			   static_cast<int>(bounds.y),
+			   bounds.width,
+			   bounds.height,
+			   croppedSource,
+			   error
+		   ))
+		{
+			return RealEsrganBackendStatus::FAILED;
+		}
+		xbrzSource = &croppedSource;
+	}
+
 	DecodedImage guide;
 	const RealEsrganBackendStatus status = upscaleXbrz(
-		source,
+		*xbrzSource,
 		outputScale,
 		guide,
 		error,
@@ -356,31 +388,44 @@ RealEsrganBackendStatus restoreCutoutEdgeColors(
 	);
 	if(status != RealEsrganBackendStatus::COMPLETED)
 		return status;
-	if(guide.width != upscaled.width
-		|| guide.height != upscaled.height
-		|| guide.pixels.size() != upscaled.pixels.size())
+	const uint32_t expectedGuideWidth = xbrzSource->width * outputScale;
+	const uint32_t expectedGuideHeight = xbrzSource->height * outputScale;
+	if(guide.width != expectedGuideWidth
+		|| guide.height != expectedGuideHeight
+		|| upscaled.width != source.width * outputScale
+		|| upscaled.height != source.height * outputScale)
 	{
 		error = "Cutout edge guide has an unexpected output extent.";
 		return RealEsrganBackendStatus::FAILED;
 	}
 
+	const uint32_t outOffsetX = bounds.x * outputScale;
+	const uint32_t outOffsetY = bounds.y * outputScale;
 	const size_t pixelCount = static_cast<size_t>(guide.width) * guide.height;
 	std::vector<float> guideLuma(pixelCount);
 	std::vector<float> outputLuma(pixelCount);
-	for(size_t pixel = 0; pixel < pixelCount; ++pixel)
+	for(uint32_t y = 0; y < guide.height; ++y)
 	{
-		const unsigned char * guidePixel = guide.pixels.data() + pixel * 4;
-		const unsigned char * outputPixel = upscaled.pixels.data() + pixel * 4;
-		guideLuma[pixel] = static_cast<float>(
-			0.299 * guidePixel[0]
-			+ 0.587 * guidePixel[1]
-			+ 0.114 * guidePixel[2]
-		);
-		outputLuma[pixel] = static_cast<float>(
-			0.299 * outputPixel[0]
-			+ 0.587 * outputPixel[1]
-			+ 0.114 * outputPixel[2]
-		);
+		const size_t guideRow = static_cast<size_t>(y) * guide.width;
+		const size_t upscaledRow =
+			static_cast<size_t>(outOffsetY + y) * upscaled.width + outOffsetX;
+		for(uint32_t x = 0; x < guide.width; ++x)
+		{
+			const size_t pixel = guideRow + x;
+			const unsigned char * guidePixel = guide.pixels.data() + pixel * 4;
+			const unsigned char * outputPixel =
+				upscaled.pixels.data() + (upscaledRow + x) * 4;
+			guideLuma[pixel] = static_cast<float>(
+				0.299 * guidePixel[0]
+				+ 0.587 * guidePixel[1]
+				+ 0.114 * guidePixel[2]
+			);
+			outputLuma[pixel] = static_cast<float>(
+				0.299 * outputPixel[0]
+				+ 0.587 * outputPixel[1]
+				+ 0.114 * outputPixel[2]
+			);
+		}
 	}
 
 	const int radius = static_cast<int>(
@@ -390,11 +435,13 @@ RealEsrganBackendStatus restoreCutoutEdgeColors(
 	{
 		if((y & 31U) == 0 && cancellation.isCancelled())
 			return RealEsrganBackendStatus::CANCELLED;
+		const size_t upscaledRow =
+			static_cast<size_t>(outOffsetY + y) * upscaled.width + outOffsetX;
 		for(uint32_t x = 0; x < guide.width; ++x)
 		{
 			const size_t pixel = static_cast<size_t>(y) * guide.width + x;
-			const size_t offset = pixel * 4;
-			if(guide.pixels[offset + 3] < 128)
+			const size_t guideOffset = pixel * 4;
+			if(guide.pixels[guideOffset + 3] < 128)
 				continue;
 			const double sourceLuma = guideLuma[pixel];
 			if(sourceLuma < cutoutEdgeDarkLimit)
@@ -432,13 +479,14 @@ RealEsrganBackendStatus restoreCutoutEdgeColors(
 				continue;
 			}
 
+			const size_t upscaledOffset = (upscaledRow + x) * 4;
 			const double lift = allowedMinimum - outputLuma[pixel];
 			for(size_t channel = 0; channel < 3; ++channel)
 			{
-				upscaled.pixels[offset + channel] = static_cast<unsigned char>(
+				upscaled.pixels[upscaledOffset + channel] = static_cast<unsigned char>(
 					std::clamp(
 						std::lround(
-							static_cast<double>(upscaled.pixels[offset + channel])
+							static_cast<double>(upscaled.pixels[upscaledOffset + channel])
 							+ lift
 						),
 						0L,
@@ -1012,8 +1060,10 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> SeedVr2Stage
 			std::string error;
 			if(config.seedVr2Precomputed)
 			{
-				const auto precomputed =
-					config.seedVr2Precomputed->take(cacheKey);
+				auto precomputed =
+					config.seedVr2Precomputed->take(cacheKey + "#" + payload.id);
+				if(!precomputed)
+					precomputed = config.seedVr2Precomputed->take(cacheKey);
 				if(precomputed
 					&& precomputed->width == expected.width
 					&& precomputed->height == expected.height)
@@ -1118,6 +1168,11 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> SeedVr2Stage
 			payload.frames.front().nominalScale = outputScale;
 			payload.attributes["seedVr2Backend"] =
 				config.seedVr2Backend->name();
+			if(config.seedVr2Backend->name() == "seedvr2-python")
+			{
+				payload.attributes["alphaPrecomputedAtScale"] =
+					std::to_string(outputScale);
+			}
 			if(config.featherFrameEdges)
 				payload.attributes["featherFrameEdges"] = "1";
 			context.progress.report(HighResPipeline::ProgressEvent{
@@ -1688,8 +1743,15 @@ std::future<HighResPipeline::Result<HighResPipeline::ScaledAsset>> FinalizeScale
 					std::move(error),
 				};
 			}
+			const auto precomputedAlphaIt =
+				payload.attributes.find("alphaPrecomputedAtScale");
+			const bool skipMaskResample =
+				source.width == targetExtent.width
+				&& source.height == targetExtent.height
+				&& precomputedAlphaIt != payload.attributes.end()
+				&& precomputedAlphaIt->second == std::to_string(payload.targetScale);
 			DecodedImage sourceMask;
-			if(payload.frames.front().mask != nullptr)
+			if(payload.frames.front().mask != nullptr && !skipMaskResample)
 			{
 				const HighResPipeline::ImageBuffer & mask =
 					*payload.frames.front().mask;

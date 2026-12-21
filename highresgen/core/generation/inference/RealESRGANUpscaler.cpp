@@ -35,6 +35,8 @@ constexpr int defaultTileSize = 256;
 constexpr int mediumTileSize = 384;
 constexpr int largeTileSize = 464;
 constexpr int tilePadding = 10;
+constexpr int transparentCropPadding = 16;
+constexpr int transparentCropAlignment = 16;
 constexpr int64_t smallTilePixelThreshold = 128 * 128;
 constexpr int64_t mediumTilePixelThreshold = 256 * 256;
 constexpr uint32_t largeHeapBudgetMb = 6000;
@@ -51,46 +53,185 @@ inline unsigned char floatChannelToByte(float value)
 	return static_cast<unsigned char>(scaled);
 }
 
-bool bleedTransparentColors(
+struct TransparentCropBounds
+{
+	int x = 0;
+	int y = 0;
+	int width = 0;
+	int height = 0;
+	bool hasTransparent = false;
+	bool hasVisible = false;
+};
+
+TransparentCropBounds computeTransparentCropBounds(
 	const unsigned char * source,
 	int width,
 	int height,
-	int stride,
-	std::vector<unsigned char> & output
+	int stride
 )
 {
+	TransparentCropBounds bounds;
 	if(source == nullptr || width <= 0 || height <= 0 || stride < width * 4)
-		return false;
+		return bounds;
 
-	bool hasTransparent = false;
-	bool hasVisible = false;
+	int minX = width;
+	int minY = height;
+	int maxX = -1;
+	int maxY = -1;
 	for(int y = 0; y < height; ++y)
 	{
 		const unsigned char * row = source + static_cast<size_t>(y) * stride;
 		for(int x = 0; x < width; ++x)
 		{
 			if(row[x * 4 + 3] == 0)
-				hasTransparent = true;
+			{
+				bounds.hasTransparent = true;
+			}
 			else
-				hasVisible = true;
+			{
+				bounds.hasVisible = true;
+				minX = std::min(minX, x);
+				minY = std::min(minY, y);
+				maxX = std::max(maxX, x);
+				maxY = std::max(maxY, y);
+			}
 		}
-		if(hasTransparent && hasVisible)
-			break;
 	}
-	if(!hasTransparent || !hasVisible)
-		return false;
 
+	if(!bounds.hasVisible)
+		return bounds;
+
+	if(!bounds.hasTransparent)
+	{
+		bounds.width = width;
+		bounds.height = height;
+		return bounds;
+	}
+
+	int cropX = std::max(0, minX - transparentCropPadding);
+	int cropY = std::max(0, minY - transparentCropPadding);
+	int cropRight = std::min(width, maxX + 1 + transparentCropPadding);
+	int cropBottom = std::min(height, maxY + 1 + transparentCropPadding);
+
+	// Snap cropped dimensions to 16-pixel steps so adjacent animation frames
+	// reuse Vulkan allocator slabs instead of clearing on minor bbox jitter.
+	const auto alignSpan = [](int & start, int & end, int limit)
+	{
+		const int remainder = (end - start) % transparentCropAlignment;
+		if(remainder == 0)
+			return;
+		const int extra = transparentCropAlignment - remainder;
+		const int padAfter = std::min(extra, limit - end);
+		end += padAfter;
+		const int remaining = extra - padAfter;
+		if(remaining > 0)
+			start = std::max(0, start - remaining);
+	};
+	alignSpan(cropX, cropRight, width);
+	alignSpan(cropY, cropBottom, height);
+
+	bounds.x = cropX;
+	bounds.y = cropY;
+	bounds.width = cropRight - cropX;
+	bounds.height = cropBottom - cropY;
+	return bounds;
+}
+
+void zeroOuterMargins(
+	unsigned char * destinationPixels,
+	int fullWidth,
+	int fullHeight,
+	size_t destinationStride,
+	int destinationChannels,
+	const TransparentCropBounds & bounds
+)
+{
+	const int outWidth = fullWidth * scaleFactor;
+	const int outHeight = fullHeight * scaleFactor;
+	const size_t fullRowBytes =
+		static_cast<size_t>(outWidth) * destinationChannels;
+	const int cropTop = bounds.y * scaleFactor;
+	const int cropBottom = (bounds.y + bounds.height) * scaleFactor;
+	const size_t leftBytes =
+		static_cast<size_t>(bounds.x) * scaleFactor * destinationChannels;
+	const size_t rightOffset =
+		static_cast<size_t>(bounds.x + bounds.width)
+		* scaleFactor
+		* destinationChannels;
+	const size_t rightBytes = fullRowBytes - rightOffset;
+
+	for(int y = 0; y < cropTop; ++y)
+	{
+		std::memset(
+			destinationPixels + static_cast<size_t>(y) * destinationStride,
+			0,
+			fullRowBytes
+		);
+	}
+	for(int y = cropTop; y < cropBottom; ++y)
+	{
+		unsigned char * row =
+			destinationPixels + static_cast<size_t>(y) * destinationStride;
+		if(leftBytes > 0)
+			std::memset(row, 0, leftBytes);
+		if(rightBytes > 0)
+			std::memset(row + rightOffset, 0, rightBytes);
+	}
+	for(int y = cropBottom; y < outHeight; ++y)
+	{
+		std::memset(
+			destinationPixels + static_cast<size_t>(y) * destinationStride,
+			0,
+			fullRowBytes
+		);
+	}
+}
+
+bool bleedTransparentColors(
+	const unsigned char * source,
+	int stride,
+	const TransparentCropBounds & bounds,
+	std::vector<unsigned char> & output
+)
+{
+	if(source == nullptr
+		|| !bounds.hasTransparent
+		|| !bounds.hasVisible
+		|| bounds.width <= 0
+		|| bounds.height <= 0
+		|| stride < (bounds.x + bounds.width) * 4)
+	{
+		return false;
+	}
+
+	const int width = bounds.width;
+	const int height = bounds.height;
 	const size_t pixelCount = static_cast<size_t>(width) * height;
 	const size_t rowBytes = static_cast<size_t>(width) * 4;
 	output.resize(pixelCount * 4);
+	bool hasTransparentInCrop = false;
 	for(int y = 0; y < height; ++y)
 	{
-		std::memcpy(
-			output.data() + static_cast<size_t>(y) * rowBytes,
-			source + static_cast<size_t>(y) * stride,
-			rowBytes
-		);
+		const unsigned char * srcRow =
+			source
+			+ static_cast<size_t>(bounds.y + y) * stride
+			+ static_cast<size_t>(bounds.x) * 4;
+		unsigned char * dstRow = output.data() + static_cast<size_t>(y) * rowBytes;
+		std::memcpy(dstRow, srcRow, rowBytes);
+		if(!hasTransparentInCrop)
+		{
+			for(int x = 0; x < width; ++x)
+			{
+				if(dstRow[x * 4 + 3] == 0)
+				{
+					hasTransparentInCrop = true;
+					break;
+				}
+			}
+		}
 	}
+	if(!hasTransparentInCrop)
+		return true;
 
 	std::vector<unsigned char> filled(pixelCount, 0);
 	std::vector<int> queue;
@@ -670,16 +811,62 @@ struct RealESRGANUpscaler::Impl
 			return false;
 		}
 
-		std::vector<unsigned char> bledPixels;
-		const bool bled = bleedTransparentColors(
+		const TransparentCropBounds bounds = computeTransparentCropBounds(
 			sourcePixels,
 			width,
 			height,
+			sourceStride
+		);
+		if(!bounds.hasVisible)
+		{
+			const size_t outRowBytes =
+				static_cast<size_t>(width) * scaleFactor * destinationChannels;
+			const int outHeight = height * scaleFactor;
+			for(int y = 0; y < outHeight; ++y)
+			{
+				std::memset(
+					destinationPixels + static_cast<size_t>(y) * destinationStride,
+					0,
+					outRowBytes
+				);
+			}
+			return true;
+		}
+
+		const bool cropped =
+			bounds.x > 0
+			|| bounds.y > 0
+			|| bounds.width < width
+			|| bounds.height < height;
+		if(cropped)
+		{
+			zeroOuterMargins(
+				destinationPixels,
+				width,
+				height,
+				destinationStride,
+				destinationChannels,
+				bounds
+			);
+		}
+
+		std::vector<unsigned char> bledPixels;
+		const bool bled = bleedTransparentColors(
+			sourcePixels,
 			sourceStride,
+			bounds,
 			bledPixels
 		);
-		const unsigned char * inputPixels = bled ? bledPixels.data() : sourcePixels;
-		const int inputStride = bled ? width * 4 : sourceStride;
+		const unsigned char * inputPixels = bled
+			? bledPixels.data()
+			: sourcePixels
+				+ static_cast<size_t>(bounds.y) * sourceStride
+				+ static_cast<size_t>(bounds.x) * 4;
+		const int inputStride = bled ? bounds.width * 4 : sourceStride;
+		unsigned char * cropDestination =
+			destinationPixels
+			+ static_cast<size_t>(bounds.y) * scaleFactor * destinationStride
+			+ static_cast<size_t>(bounds.x) * scaleFactor * destinationChannels;
 
 		int activeTileSize = std::max(defaultTileSize, tileSize);
 		while(true)
@@ -687,10 +874,10 @@ struct RealESRGANUpscaler::Impl
 			bool extractFailed = false;
 			if(runTiles(
 				inputPixels,
-				width,
-				height,
+				bounds.width,
+				bounds.height,
 				inputStride,
-				destinationPixels,
+				cropDestination,
 				destinationStride,
 				destinationChannels,
 				activeTileSize,

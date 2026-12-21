@@ -55,14 +55,25 @@ struct TransparentInferenceBounds
 
 void bleedTransparentColors(DecodedImage & image);
 void bleedTransparentColorsForOpaqueInference(DecodedImage & image);
+/// Computes padded union visible bounds across same-sized animation frames.
+TransparentInferenceBounds computeTransparentAnimationBounds(
+	const std::vector<const DecodedImage *> & sources,
+	uint32_t padding
+);
+/// Crops a frame to explicit bounds and fills alpha==0 pixels with
+/// harmonic-smoothed local boundary colors for opaque inference models.
+void prepareTransparentImageForOpaqueInferenceBounds(
+	const DecodedImage & source,
+	const TransparentInferenceBounds & bounds,
+	DecodedImage & prepared
+);
 /// Crops transparent sprites to their padded visible bounds and fills alpha==0
-/// pixels with a boundary-luminance-matched neutral gray so opaque inference
-/// models preserve the sprite silhouette without dark or bright edge halos.
+/// pixels with harmonic-smoothed local boundary colors so opaque inference
+/// models preserve both bright and dark silhouettes without edge halos.
 TransparentInferenceBounds prepareTransparentImageForOpaqueInference(
 	const DecodedImage & source,
 	uint32_t padding,
-	DecodedImage & prepared,
-	unsigned char & fillLuma
+	DecodedImage & prepared
 );
 bool imageInfo(
 	const std::filesystem::path & path,

@@ -391,44 +391,53 @@ void bleedTransparentColorsForOpaqueInference(DecodedImage & image)
 		image.pixels[offset] = 255;
 }
 
-TransparentInferenceBounds prepareTransparentImageForOpaqueInference(
-	const DecodedImage & source,
-	uint32_t padding,
-	DecodedImage & prepared,
-	unsigned char & fillLuma
+TransparentInferenceBounds computeTransparentAnimationBounds(
+	const std::vector<const DecodedImage *> & sources,
+	uint32_t padding
 )
 {
 	TransparentInferenceBounds bounds;
-	prepared = {};
-	fillLuma = 0;
-	if(source.width == 0 || source.height == 0
-		|| source.pixels.size()
-			< static_cast<size_t>(source.width) * source.height * 4)
-	{
+	if(sources.empty())
 		return bounds;
-	}
 
-	uint32_t minX = source.width;
-	uint32_t minY = source.height;
+	const DecodedImage * first = sources.front();
+	if(first == nullptr || first->width == 0 || first->height == 0)
+		return bounds;
+
+	const uint32_t width = first->width;
+	const uint32_t height = first->height;
+	const size_t requiredBytes = static_cast<size_t>(width) * height * 4;
+	uint32_t minX = width;
+	uint32_t minY = height;
 	uint32_t maxX = 0;
 	uint32_t maxY = 0;
-	for(uint32_t y = 0; y < source.height; ++y)
+	for(const DecodedImage * source : sources)
 	{
-		const size_t rowOffset = static_cast<size_t>(y) * source.width;
-		for(uint32_t x = 0; x < source.width; ++x)
+		if(source == nullptr
+			|| source->width != width
+			|| source->height != height
+			|| source->pixels.size() < requiredBytes)
 		{
-			const unsigned char alpha = source.pixels[(rowOffset + x) * 4 + 3];
-			if(alpha == 0)
+			return {};
+		}
+		for(uint32_t y = 0; y < height; ++y)
+		{
+			const size_t rowOffset = static_cast<size_t>(y) * width;
+			for(uint32_t x = 0; x < width; ++x)
 			{
-				bounds.hasTransparent = true;
-			}
-			else
-			{
-				bounds.hasVisible = true;
-				minX = std::min(minX, x);
-				minY = std::min(minY, y);
-				maxX = std::max(maxX, x);
-				maxY = std::max(maxY, y);
+				const unsigned char alpha = source->pixels[(rowOffset + x) * 4 + 3];
+				if(alpha == 0)
+				{
+					bounds.hasTransparent = true;
+				}
+				else
+				{
+					bounds.hasVisible = true;
+					minX = std::min(minX, x);
+					minY = std::min(minY, y);
+					maxX = std::max(maxX, x);
+					maxY = std::max(maxY, y);
+				}
 			}
 		}
 	}
@@ -440,107 +449,213 @@ TransparentInferenceBounds prepareTransparentImageForOpaqueInference(
 	{
 		bounds.x = 0;
 		bounds.y = 0;
-		bounds.width = source.width;
-		bounds.height = source.height;
-		prepared = source;
+		bounds.width = width;
+		bounds.height = height;
 		return bounds;
 	}
 
 	const uint32_t cropX = minX > padding ? minX - padding : 0;
 	const uint32_t cropY = minY > padding ? minY - padding : 0;
 	const uint32_t cropRight = std::min(
-		source.width,
-		maxX + 1 + std::min(padding, source.width - (maxX + 1))
+		width,
+		maxX + 1 + std::min(padding, width - (maxX + 1))
 	);
 	const uint32_t cropBottom = std::min(
-		source.height,
-		maxY + 1 + std::min(padding, source.height - (maxY + 1))
+		height,
+		maxY + 1 + std::min(padding, height - (maxY + 1))
 	);
 	bounds.x = cropX;
 	bounds.y = cropY;
 	bounds.width = cropRight - cropX;
 	bounds.height = cropBottom - cropY;
+	return bounds;
+}
 
-	const auto alphaAt = [&source](uint32_t x, uint32_t y) -> unsigned char
+void prepareTransparentImageForOpaqueInferenceBounds(
+	const DecodedImage & source,
+	const TransparentInferenceBounds & bounds,
+	DecodedImage & prepared
+)
+{
+	prepared = {};
+	if(!bounds.hasVisible
+		|| bounds.width == 0
+		|| bounds.height == 0
+		|| source.width == 0
+		|| source.height == 0
+		|| source.pixels.size()
+			< static_cast<size_t>(source.width) * source.height * 4
+		|| bounds.x > source.width
+		|| bounds.y > source.height
+		|| bounds.width > source.width - bounds.x
+		|| bounds.height > source.height - bounds.y)
 	{
-		return source.pixels[
-			(static_cast<size_t>(y) * source.width + x) * 4 + 3
-		];
-	};
-	double boundaryLumaSum = 0.0;
-	size_t boundaryCount = 0;
-	double visibleLumaSum = 0.0;
-	size_t visibleCount = 0;
-	for(uint32_t y = minY; y <= maxY; ++y)
-	{
-		const size_t rowOffset = static_cast<size_t>(y) * source.width;
-		for(uint32_t x = minX; x <= maxX; ++x)
-		{
-			const size_t offset = (rowOffset + x) * 4;
-			const unsigned char alpha = source.pixels[offset + 3];
-			if(alpha == 0)
-				continue;
-			const double luma = 0.299 * source.pixels[offset + 0]
-				+ 0.587 * source.pixels[offset + 1]
-				+ 0.114 * source.pixels[offset + 2];
-			visibleLumaSum += luma;
-			++visibleCount;
-			if(alpha != 255)
-				continue;
-			const bool touchesTransparent =
-				(x > 0 && alphaAt(x - 1, y) == 0)
-				|| (x + 1 < source.width && alphaAt(x + 1, y) == 0)
-				|| (y > 0 && alphaAt(x, y - 1) == 0)
-				|| (y + 1 < source.height && alphaAt(x, y + 1) == 0);
-			if(touchesTransparent)
-			{
-				boundaryLumaSum += luma;
-				++boundaryCount;
-			}
-		}
+		return;
 	}
 
-	const double meanLuma = boundaryCount > 0
-		? boundaryLumaSum / static_cast<double>(boundaryCount)
-		: (visibleCount > 0
-			? visibleLumaSum / static_cast<double>(visibleCount)
-			: 96.0);
-	fillLuma = static_cast<unsigned char>(
-		std::clamp(std::lround(meanLuma), 48L, 192L)
-	);
+	if(!bounds.hasTransparent
+		&& bounds.x == 0
+		&& bounds.y == 0
+		&& bounds.width == source.width
+		&& bounds.height == source.height)
+	{
+		prepared = source;
+		return;
+	}
 
+	const uint32_t cropX = bounds.x;
+	const uint32_t cropY = bounds.y;
 	prepared.width = bounds.width;
 	prepared.height = bounds.height;
 	prepared.quantizationBits = source.quantizationBits;
 	prepared.pixels.resize(
 		static_cast<size_t>(bounds.width) * bounds.height * 4
 	);
+
+	const size_t paddedWidth = static_cast<size_t>(bounds.width) + 2;
+	const size_t paddedHeight = static_cast<size_t>(bounds.height) + 2;
+	const size_t rowStride = paddedWidth * 3;
+	struct TransparentPixel
+	{
+		size_t pixelOffset;
+		size_t paddedOffset;
+	};
+	std::vector<TransparentPixel> transparentPixels;
 	for(uint32_t y = 0; y < bounds.height; ++y)
 	{
 		const size_t sourceRow =
 			static_cast<size_t>(cropY + y) * source.width + cropX;
 		const size_t targetRow = static_cast<size_t>(y) * bounds.width;
+		const size_t paddedRow = static_cast<size_t>(y + 1) * paddedWidth + 1;
 		for(uint32_t x = 0; x < bounds.width; ++x)
 		{
 			const unsigned char * src =
 				source.pixels.data() + (sourceRow + x) * 4;
-			unsigned char * dst =
-				prepared.pixels.data() + (targetRow + x) * 4;
+			const size_t pixelOffset = (targetRow + x) * 4;
+			unsigned char * dst = prepared.pixels.data() + pixelOffset;
+			dst[0] = src[0];
+			dst[1] = src[1];
+			dst[2] = src[2];
+			dst[3] = src[3];
 			if(src[3] == 0)
 			{
-				dst[0] = fillLuma;
-				dst[1] = fillLuma;
-				dst[2] = fillLuma;
+				transparentPixels.push_back(TransparentPixel{
+					pixelOffset,
+					(paddedRow + x) * 3,
+				});
 			}
-			else
-			{
-				dst[0] = src[0];
-				dst[1] = src[1];
-				dst[2] = src[2];
-			}
-			dst[3] = 255;
 		}
 	}
+
+	// Seed transparent pixels from the nearest visible boundary, then diffuse only
+	// the transparent region so edges match locally without harsh Voronoi streaks.
+	if(!transparentPixels.empty())
+	{
+		bleedTransparentColors(prepared);
+		constexpr int harmonicIterations = 24;
+		std::vector<float> current(paddedHeight * rowStride, 0.0f);
+		for(uint32_t y = 0; y < bounds.height; ++y)
+		{
+			const unsigned char * srcRow =
+				prepared.pixels.data() + static_cast<size_t>(y) * bounds.width * 4;
+			float * dstRow =
+				current.data() + (static_cast<size_t>(y + 1) * paddedWidth + 1) * 3;
+			for(uint32_t x = 0; x < bounds.width; ++x)
+			{
+				dstRow[x * 3 + 0] = static_cast<float>(srcRow[x * 4 + 0]);
+				dstRow[x * 3 + 1] = static_cast<float>(srcRow[x * 4 + 1]);
+				dstRow[x * 3 + 2] = static_cast<float>(srcRow[x * 4 + 2]);
+			}
+		}
+		std::vector<float> next = current;
+
+		const auto replicateBorders =
+			[paddedHeight, rowStride, width = bounds.width, height = bounds.height](
+				std::vector<float> & buffer
+			)
+		{
+			const size_t interiorRowFloats = static_cast<size_t>(width) * 3;
+			std::copy_n(
+				buffer.data() + rowStride + 3,
+				interiorRowFloats,
+				buffer.data() + 3
+			);
+			std::copy_n(
+				buffer.data() + static_cast<size_t>(height) * rowStride + 3,
+				interiorRowFloats,
+				buffer.data() + static_cast<size_t>(height + 1) * rowStride + 3
+			);
+			const size_t lastInteriorCol = static_cast<size_t>(width) * 3;
+			const size_t rightBorderCol = static_cast<size_t>(width + 1) * 3;
+			for(size_t py = 0; py < paddedHeight; ++py)
+			{
+				float * row = buffer.data() + py * rowStride;
+				row[0] = row[3];
+				row[1] = row[4];
+				row[2] = row[5];
+				row[rightBorderCol + 0] = row[lastInteriorCol + 0];
+				row[rightBorderCol + 1] = row[lastInteriorCol + 1];
+				row[rightBorderCol + 2] = row[lastInteriorCol + 2];
+			}
+		};
+
+		for(int iteration = 0; iteration < harmonicIterations; ++iteration)
+		{
+			replicateBorders(current);
+			const float * src = current.data();
+			float * dst = next.data();
+			for(const TransparentPixel & pixel : transparentPixels)
+			{
+				const size_t center = pixel.paddedOffset;
+				const float * up = src + center - rowStride;
+				const float * mid = src + center;
+				const float * down = src + center + rowStride;
+				float * out = dst + center;
+				for(size_t channel = 0; channel < 3; ++channel)
+				{
+					const float ortho =
+						up[channel]
+						+ down[channel]
+						+ mid[channel - 3]
+						+ mid[channel + 3];
+					const float diag =
+						up[channel - 3]
+						+ up[channel + 3]
+						+ down[channel - 3]
+						+ down[channel + 3];
+					out[channel] = (ortho + 0.5f * diag) * (1.0f / 6.0f);
+				}
+			}
+			std::swap(current, next);
+		}
+
+		for(const TransparentPixel & pixel : transparentPixels)
+		{
+			const float * smoothed = current.data() + pixel.paddedOffset;
+			unsigned char * dst = prepared.pixels.data() + pixel.pixelOffset;
+			for(size_t channel = 0; channel < 3; ++channel)
+			{
+				dst[channel] = static_cast<unsigned char>(
+					std::clamp(std::lround(smoothed[channel]), 0L, 255L)
+				);
+			}
+		}
+	}
+
+	for(size_t offset = 3; offset < prepared.pixels.size(); offset += 4)
+		prepared.pixels[offset] = 255;
+}
+
+TransparentInferenceBounds prepareTransparentImageForOpaqueInference(
+	const DecodedImage & source,
+	uint32_t padding,
+	DecodedImage & prepared
+)
+{
+	const std::vector<const DecodedImage *> single{&source};
+	const TransparentInferenceBounds bounds =
+		computeTransparentAnimationBounds(single, padding);
+	prepareTransparentImageForOpaqueInferenceBounds(source, bounds, prepared);
 	return bounds;
 }
 
@@ -590,18 +705,67 @@ bool resizeArea(
 	target.width = targetWidth;
 	target.height = targetHeight;
 	target.quantizationBits = source.quantizationBits;
-	target.pixels.resize(static_cast<size_t>(targetWidth) * targetHeight * 4);
+	target.pixels.assign(static_cast<size_t>(targetWidth) * targetHeight * 4, 0);
+
+	uint32_t minX = source.width;
+	uint32_t minY = source.height;
+	uint32_t maxX = 0;
+	uint32_t maxY = 0;
+	bool hasVisible = false;
+	for(uint32_t y = 0; y < source.height; ++y)
+	{
+		const unsigned char * row =
+			source.pixels.data() + static_cast<size_t>(y) * source.width * 4;
+		for(uint32_t x = 0; x < source.width; ++x)
+		{
+			if(row[static_cast<size_t>(x) * 4 + 3] != 0)
+			{
+				hasVisible = true;
+				minX = std::min(minX, x);
+				minY = std::min(minY, y);
+				maxX = std::max(maxX, x);
+				maxY = std::max(maxY, y);
+			}
+		}
+	}
+	if(!hasVisible)
+		return true;
 
 	const double scaleX = static_cast<double>(source.width) / targetWidth;
 	const double scaleY = static_cast<double>(source.height) / targetHeight;
-	for(uint32_t y = 0; y < targetHeight; ++y)
+	const double rawStartX = static_cast<double>(minX) / scaleX;
+	const double rawStartY = static_cast<double>(minY) / scaleY;
+	const uint32_t targetStartX = rawStartX > 1.0
+		? static_cast<uint32_t>(std::floor(rawStartX)) - 1
+		: 0;
+	const uint32_t targetStartY = rawStartY > 1.0
+		? static_cast<uint32_t>(std::floor(rawStartY)) - 1
+		: 0;
+	const uint32_t targetEndX = std::min(
+		targetWidth,
+		static_cast<uint32_t>(std::ceil(static_cast<double>(maxX + 1) / scaleX)) + 1
+	);
+	const uint32_t targetEndY = std::min(
+		targetHeight,
+		static_cast<uint32_t>(std::ceil(static_cast<double>(maxY + 1) / scaleY)) + 1
+	);
+
+	for(uint32_t y = targetStartY; y < targetEndY; ++y)
 	{
 		const double top = y * scaleY;
 		const double bottom = (y + 1) * scaleY;
-		for(uint32_t x = 0; x < targetWidth; ++x)
+		const uint32_t sourceEndY = std::min(
+			source.height,
+			static_cast<uint32_t>(std::ceil(bottom))
+		);
+		for(uint32_t x = targetStartX; x < targetEndX; ++x)
 		{
 			const double left = x * scaleX;
 			const double right = (x + 1) * scaleX;
+			const uint32_t sourceEndX = std::min(
+				source.width,
+				static_cast<uint32_t>(std::ceil(right))
+			);
 			double alpha = 0.0;
 			double red = 0.0;
 			double green = 0.0;
@@ -609,7 +773,7 @@ bool resizeArea(
 			double area = 0.0;
 
 			for(uint32_t sourceY = static_cast<uint32_t>(top);
-				sourceY < source.height && sourceY < static_cast<uint32_t>(std::ceil(bottom));
+				sourceY < sourceEndY;
 				++sourceY)
 			{
 				const double overlapY =
@@ -618,7 +782,7 @@ bool resizeArea(
 				if(overlapY <= 0.0)
 					continue;
 				for(uint32_t sourceX = static_cast<uint32_t>(left);
-					sourceX < source.width && sourceX < static_cast<uint32_t>(std::ceil(right));
+					sourceX < sourceEndX;
 					++sourceX)
 				{
 					const double overlapX =
@@ -782,53 +946,59 @@ namespace
 {
 constexpr size_t discreteAlphaLevelLimit = 8;
 constexpr uint32_t xbrzAlphaSupersampleFactor = 4;
+constexpr uint32_t xbrzAlphaCropPadding = 4;
 
-bool hasDiscreteAlphaLevels(const DecodedImage & source)
-{
-	std::array<bool, 256> seen{};
-	size_t distinctCount = 0;
-	for(size_t offset = 3; offset < source.pixels.size(); offset += 4)
-	{
-		const unsigned char value = source.pixels[offset];
-		if(!seen[value])
-		{
-			seen[value] = true;
-			++distinctCount;
-			if(distinctCount > discreteAlphaLevelLimit)
-				return false;
-		}
-	}
-	return true;
-}
-
-void downscaleAlphaArea(
-	const std::vector<uint32_t> & sourcePixels,
-	uint32_t sourceWidth,
-	uint32_t sourceHeight,
+void downscaleAlphaAreaRegion(
+	const std::vector<uint32_t> & cropPixels,
+	uint32_t cropX,
+	uint32_t cropY,
+	uint32_t cropWidth,
+	uint32_t cropHeight,
+	uint32_t fullSourceWidth,
+	uint32_t fullSourceHeight,
 	uint32_t targetWidth,
 	uint32_t targetHeight,
 	std::vector<unsigned char> & targetAlpha
 )
 {
-	targetAlpha.resize(static_cast<size_t>(targetWidth) * targetHeight);
-	const double scaleX = static_cast<double>(sourceWidth) / targetWidth;
-	const double scaleY = static_cast<double>(sourceHeight) / targetHeight;
-	for(uint32_t y = 0; y < targetHeight; ++y)
+	targetAlpha.assign(static_cast<size_t>(targetWidth) * targetHeight, 0);
+	const double scaleX = static_cast<double>(fullSourceWidth) / targetWidth;
+	const double scaleY = static_cast<double>(fullSourceHeight) / targetHeight;
+	const uint32_t cropRight = cropX + cropWidth;
+	const uint32_t cropBottom = cropY + cropHeight;
+	const double rawStartX = static_cast<double>(cropX) / scaleX;
+	const double rawStartY = static_cast<double>(cropY) / scaleY;
+	const uint32_t dstStartX = rawStartX > 1.0
+		? static_cast<uint32_t>(std::floor(rawStartX)) - 1
+		: 0;
+	const uint32_t dstStartY = rawStartY > 1.0
+		? static_cast<uint32_t>(std::floor(rawStartY)) - 1
+		: 0;
+	const uint32_t dstEndX = std::min(
+		targetWidth,
+		static_cast<uint32_t>(std::ceil(static_cast<double>(cropRight) / scaleX)) + 1
+	);
+	const uint32_t dstEndY = std::min(
+		targetHeight,
+		static_cast<uint32_t>(std::ceil(static_cast<double>(cropBottom) / scaleY)) + 1
+	);
+
+	for(uint32_t y = dstStartY; y < dstEndY; ++y)
 	{
 		const double top = y * scaleY;
 		const double bottom = (y + 1) * scaleY;
 		const uint32_t startY = static_cast<uint32_t>(top);
 		const uint32_t endY = std::min(
-			sourceHeight,
+			fullSourceHeight,
 			static_cast<uint32_t>(std::ceil(bottom))
 		);
-		for(uint32_t x = 0; x < targetWidth; ++x)
+		for(uint32_t x = dstStartX; x < dstEndX; ++x)
 		{
 			const double left = x * scaleX;
 			const double right = (x + 1) * scaleX;
 			const uint32_t startX = static_cast<uint32_t>(left);
 			const uint32_t endX = std::min(
-				sourceWidth,
+				fullSourceWidth,
 				static_cast<uint32_t>(std::ceil(right))
 			);
 			double alphaSum = 0.0;
@@ -840,7 +1010,10 @@ void downscaleAlphaArea(
 					- std::max(top, static_cast<double>(sourceY));
 				if(overlapY <= 0.0)
 					continue;
-				const size_t rowOffset = static_cast<size_t>(sourceY) * sourceWidth;
+				const bool insideY = sourceY >= cropY && sourceY < cropBottom;
+				const size_t cropRowOffset = insideY
+					? static_cast<size_t>(sourceY - cropY) * cropWidth
+					: 0;
 				for(uint32_t sourceX = startX; sourceX < endX; ++sourceX)
 				{
 					const double overlapX =
@@ -849,10 +1022,13 @@ void downscaleAlphaArea(
 					if(overlapX <= 0.0)
 						continue;
 					const double weight = overlapX * overlapY;
-					const unsigned char sourceAlpha = static_cast<unsigned char>(
-						(sourcePixels[rowOffset + sourceX] >> 24) & 0xFFU
-					);
-					alphaSum += sourceAlpha * weight;
+					if(insideY && sourceX >= cropX && sourceX < cropRight)
+					{
+						const unsigned char sourceAlpha = static_cast<unsigned char>(
+							(cropPixels[cropRowOffset + (sourceX - cropX)] >> 24) & 0xFFU
+						);
+						alphaSum += sourceAlpha * weight;
+					}
 					area += weight;
 				}
 			}
@@ -896,8 +1072,47 @@ bool resizeAlphaXbrz(
 		return true;
 	}
 
+	std::array<bool, 256> seenAlpha{};
+	size_t distinctAlphaCount = 0;
+	bool discreteAlpha = true;
+	bool hasVisible = false;
+	uint32_t minX = source.width;
+	uint32_t minY = source.height;
+	uint32_t maxX = 0;
+	uint32_t maxY = 0;
+	for(uint32_t y = 0; y < source.height; ++y)
+	{
+		const unsigned char * row =
+			source.pixels.data() + static_cast<size_t>(y) * source.width * 4;
+		for(uint32_t x = 0; x < source.width; ++x)
+		{
+			const unsigned char value = row[static_cast<size_t>(x) * 4 + 3];
+			if(discreteAlpha && !seenAlpha[value])
+			{
+				seenAlpha[value] = true;
+				++distinctAlphaCount;
+				if(distinctAlphaCount > discreteAlphaLevelLimit)
+					discreteAlpha = false;
+			}
+			if(value != 0)
+			{
+				hasVisible = true;
+				minX = std::min(minX, x);
+				minY = std::min(minY, y);
+				maxX = std::max(maxX, x);
+				maxY = std::max(maxY, y);
+			}
+		}
+	}
+
+	if(!hasVisible)
+	{
+		alpha.assign(static_cast<size_t>(targetWidth) * targetHeight, 0);
+		return true;
+	}
+
 	if((targetWidth <= source.width && targetHeight <= source.height)
-		|| !hasDiscreteAlphaLevels(source))
+		|| !discreteAlpha)
 	{
 		return resizeAlphaBicubic(
 			source,
@@ -941,43 +1156,91 @@ bool resizeAlphaXbrz(
 		);
 	}
 
-	std::vector<uint32_t> sourcePixels(sourcePixelCount);
-	for(size_t pixel = 0; pixel < sourcePixelCount; ++pixel)
+	// xBRZ uses a 5x5 stencil (radius 2), so 4px padding keeps alpha exact outside the visible bounds.
+	const uint32_t cropX = minX > xbrzAlphaCropPadding ? minX - xbrzAlphaCropPadding : 0;
+	const uint32_t cropY = minY > xbrzAlphaCropPadding ? minY - xbrzAlphaCropPadding : 0;
+	const uint32_t cropRight = std::min(
+		source.width,
+		maxX + 1 + std::min(xbrzAlphaCropPadding, source.width - (maxX + 1))
+	);
+	const uint32_t cropBottom = std::min(
+		source.height,
+		maxY + 1 + std::min(xbrzAlphaCropPadding, source.height - (maxY + 1))
+	);
+	const uint32_t cropWidth = cropRight - cropX;
+	const uint32_t cropHeight = cropBottom - cropY;
+
+	std::vector<uint32_t> sourcePixels(static_cast<size_t>(cropWidth) * cropHeight);
+	for(uint32_t y = 0; y < cropHeight; ++y)
 	{
-		sourcePixels[pixel] =
-			(static_cast<uint32_t>(source.pixels[pixel * 4 + 3]) << 24)
-			| 0x00FFFFFFU;
+		const unsigned char * srcRow =
+			source.pixels.data()
+			+ (static_cast<size_t>(cropY + y) * source.width + cropX) * 4;
+		uint32_t * dstRow = sourcePixels.data() + static_cast<size_t>(y) * cropWidth;
+		for(uint32_t x = 0; x < cropWidth; ++x)
+		{
+			dstRow[x] =
+				(static_cast<uint32_t>(srcRow[static_cast<size_t>(x) * 4 + 3]) << 24)
+				| 0x00FFFFFFU;
+		}
 	}
 
-	const uint32_t upscaledWidth = source.width * xbrzFactor;
-	const uint32_t upscaledHeight = source.height * xbrzFactor;
-	const size_t upscaledPixelCount =
-		static_cast<size_t>(upscaledWidth) * upscaledHeight;
-	std::vector<uint32_t> upscaledPixels(upscaledPixelCount);
+	const uint32_t fullUpscaledWidth = source.width * xbrzFactor;
+	const uint32_t fullUpscaledHeight = source.height * xbrzFactor;
+	const uint32_t cropUpscaledWidth = cropWidth * xbrzFactor;
+	const uint32_t cropUpscaledHeight = cropHeight * xbrzFactor;
+	std::vector<uint32_t> upscaledPixels(
+		static_cast<size_t>(cropUpscaledWidth) * cropUpscaledHeight
+	);
 	xbrz::ScalerCfg config;
 	config.equalColorTolerance = 5.0;
 	xbrz::scale(
 		xbrzFactor,
 		sourcePixels.data(),
 		upscaledPixels.data(),
-		static_cast<int>(source.width),
-		static_cast<int>(source.height),
+		static_cast<int>(cropWidth),
+		static_cast<int>(cropHeight),
 		xbrz::ColorFormat::ARGB_CLAMPED,
 		config
 	);
 
-	if(upscaledWidth == targetWidth && upscaledHeight == targetHeight)
+	if(fullUpscaledWidth == targetWidth && fullUpscaledHeight == targetHeight)
 	{
-		alpha.resize(upscaledPixelCount);
-		for(size_t pixel = 0; pixel < upscaledPixelCount; ++pixel)
-			alpha[pixel] = static_cast<unsigned char>((upscaledPixels[pixel] >> 24) & 0xFFU);
+		if(cropWidth == source.width && cropHeight == source.height)
+		{
+			const size_t pixelCount =
+				static_cast<size_t>(targetWidth) * targetHeight;
+			alpha.resize(pixelCount);
+			for(size_t pixel = 0; pixel < pixelCount; ++pixel)
+				alpha[pixel] = static_cast<unsigned char>((upscaledPixels[pixel] >> 24) & 0xFFU);
+			return true;
+		}
+
+		alpha.assign(static_cast<size_t>(targetWidth) * targetHeight, 0);
+		const uint32_t dstOffsetX = cropX * xbrzFactor;
+		const uint32_t dstOffsetY = cropY * xbrzFactor;
+		for(uint32_t y = 0; y < cropUpscaledHeight; ++y)
+		{
+			const uint32_t * srcRow =
+				upscaledPixels.data() + static_cast<size_t>(y) * cropUpscaledWidth;
+			unsigned char * dstRow =
+				alpha.data()
+				+ static_cast<size_t>(dstOffsetY + y) * targetWidth
+				+ dstOffsetX;
+			for(uint32_t x = 0; x < cropUpscaledWidth; ++x)
+				dstRow[x] = static_cast<unsigned char>((srcRow[x] >> 24) & 0xFFU);
+		}
 		return true;
 	}
 
-	downscaleAlphaArea(
+	downscaleAlphaAreaRegion(
 		upscaledPixels,
-		upscaledWidth,
-		upscaledHeight,
+		cropX * xbrzFactor,
+		cropY * xbrzFactor,
+		cropUpscaledWidth,
+		cropUpscaledHeight,
+		fullUpscaledWidth,
+		fullUpscaledHeight,
 		targetWidth,
 		targetHeight,
 		alpha

@@ -1948,17 +1948,15 @@ void testTransparentOpaqueInferencePrep()
 	for(uint32_t y = 24; y < 32; ++y)
 	{
 		for(uint32_t x = 28; x < 34; ++x)
-			setSpritePixel(x, y, 220, 220, 220, 255);
+			setSpritePixel(x, y, 250, 250, 250, 255);
 	}
 	setSpritePixel(30, 33, 0, 0, 0, 128);
 
 	HighResMvp::DecodedImage prepared;
-	unsigned char fillLuma = 0;
 	const auto bounds = HighResMvp::prepareTransparentImageForOpaqueInference(
 		sprite,
 		8,
-		prepared,
-		fillLuma
+		prepared
 	);
 	CHECK(bounds.hasTransparent);
 	CHECK(bounds.hasVisible);
@@ -1968,20 +1966,34 @@ void testTransparentOpaqueInferencePrep()
 	CHECK(bounds.height == 26);
 	CHECK(prepared.width == 22);
 	CHECK(prepared.height == 26);
-	// Bright boundary luma (220) clamps to the 192 neutral ceiling.
-	CHECK(fillLuma == 192);
-	// Background pixel gets neutral gray with alpha 255.
-	CHECK(prepared.pixels[0] == 192);
-	CHECK(prepared.pixels[1] == 192);
-	CHECK(prepared.pixels[2] == 192);
-	CHECK(prepared.pixels[3] == 255);
-	// Semi-transparent shadow keeps its pure black RGB untouched.
-	const size_t shadowOffset =
-		(static_cast<size_t>(33 - bounds.y) * prepared.width + (30 - bounds.x)) * 4;
-	CHECK(prepared.pixels[shadowOffset + 0] == 0);
-	CHECK(prepared.pixels[shadowOffset + 1] == 0);
-	CHECK(prepared.pixels[shadowOffset + 2] == 0);
-	CHECK(prepared.pixels[shadowOffset + 3] == 255);
+	const auto preparedAt = [&prepared, &bounds](uint32_t x, uint32_t y)
+	{
+		return prepared.pixels.data()
+			+ (static_cast<size_t>(y - bounds.y) * prepared.width + (x - bounds.x)) * 4;
+	};
+	// Transparent pixels adjacent to the white top edge stay white (no dark step).
+	const unsigned char * aboveWhite = preparedAt(30, 23);
+	CHECK(aboveWhite[0] >= 245);
+	CHECK(aboveWhite[1] >= 245);
+	CHECK(aboveWhite[2] >= 245);
+	CHECK(aboveWhite[3] == 255);
+	// Transparent pixels adjacent to the black shadow stay darker than the white side.
+	const unsigned char * belowShadow = preparedAt(30, 34);
+	CHECK(belowShadow[0] < 128);
+	CHECK(belowShadow[1] < 128);
+	CHECK(belowShadow[2] < 128);
+	CHECK(belowShadow[3] == 255);
+	// Visible white body and semi-transparent shadow keep their exact RGB untouched.
+	const unsigned char * whiteBody = preparedAt(30, 24);
+	CHECK(whiteBody[0] == 250);
+	CHECK(whiteBody[1] == 250);
+	CHECK(whiteBody[2] == 250);
+	CHECK(whiteBody[3] == 255);
+	const unsigned char * shadow = preparedAt(30, 33);
+	CHECK(shadow[0] == 0);
+	CHECK(shadow[1] == 0);
+	CHECK(shadow[2] == 0);
+	CHECK(shadow[3] == 255);
 
 	// Fully opaque image passes through unchanged.
 	HighResMvp::DecodedImage opaque;
@@ -1991,8 +2003,7 @@ void testTransparentOpaqueInferencePrep()
 	const auto opaqueBounds = HighResMvp::prepareTransparentImageForOpaqueInference(
 		opaque,
 		16,
-		prepared,
-		fillLuma
+		prepared
 	);
 	CHECK(!opaqueBounds.hasTransparent);
 	CHECK(opaqueBounds.hasVisible);
@@ -2008,12 +2019,85 @@ void testTransparentOpaqueInferencePrep()
 	const auto emptyBounds = HighResMvp::prepareTransparentImageForOpaqueInference(
 		empty,
 		16,
-		prepared,
-		fillLuma
+		prepared
 	);
 	CHECK(emptyBounds.hasTransparent);
 	CHECK(!emptyBounds.hasVisible);
 	CHECK(prepared.pixels.empty());
+
+	// Multi-frame animation shares a single padded union crop so static pixels
+	// remain locked at identical coordinates when animated regions shift.
+	HighResMvp::DecodedImage frame0;
+	frame0.width = 64;
+	frame0.height = 64;
+	frame0.pixels.assign(64 * 64 * 4, 0);
+	HighResMvp::DecodedImage frame1 = frame0;
+	const auto setPixel = [](
+		HighResMvp::DecodedImage & image,
+		uint32_t x,
+		uint32_t y,
+		unsigned char r,
+		unsigned char g,
+		unsigned char b,
+		unsigned char a
+	)
+	{
+		const size_t offset = (static_cast<size_t>(y) * image.width + x) * 4;
+		image.pixels[offset + 0] = r;
+		image.pixels[offset + 1] = g;
+		image.pixels[offset + 2] = b;
+		image.pixels[offset + 3] = a;
+	};
+	// Static wood base in both frames at (28..33, 30..34).
+	for(uint32_t y = 30; y < 35; ++y)
+	{
+		for(uint32_t x = 28; x < 34; ++x)
+		{
+			setPixel(frame0, x, y, 120, 70, 30, 255);
+			setPixel(frame1, x, y, 120, 70, 30, 255);
+		}
+	}
+	// Flame extends higher and wider in frame1 than frame0.
+	setPixel(frame0, 30, 26, 255, 180, 40, 255);
+	setPixel(frame1, 24, 18, 255, 220, 80, 255);
+	const std::vector<const HighResMvp::DecodedImage *> animFrames{&frame0, &frame1};
+	const auto unionBounds = HighResMvp::computeTransparentAnimationBounds(
+		animFrames,
+		4
+	);
+	CHECK(unionBounds.hasVisible);
+	CHECK(unionBounds.hasTransparent);
+	CHECK(unionBounds.x == 20);
+	CHECK(unionBounds.y == 14);
+	CHECK(unionBounds.width == 18);
+	CHECK(unionBounds.height == 25);
+
+	HighResMvp::DecodedImage prep0;
+	HighResMvp::DecodedImage prep1;
+	HighResMvp::prepareTransparentImageForOpaqueInferenceBounds(
+		frame0,
+		unionBounds,
+		prep0
+	);
+	HighResMvp::prepareTransparentImageForOpaqueInferenceBounds(
+		frame1,
+		unionBounds,
+		prep1
+	);
+	CHECK(prep0.width == unionBounds.width);
+	CHECK(prep0.height == unionBounds.height);
+	CHECK(prep1.width == unionBounds.width);
+	CHECK(prep1.height == unionBounds.height);
+	const size_t staticLocalOffset =
+		(static_cast<size_t>(32 - unionBounds.y) * unionBounds.width
+			+ (30 - unionBounds.x))
+		* 4;
+	CHECK(prep0.pixels[staticLocalOffset + 0] == 120);
+	CHECK(prep0.pixels[staticLocalOffset + 1] == 70);
+	CHECK(prep0.pixels[staticLocalOffset + 2] == 30);
+	CHECK(prep1.pixels[staticLocalOffset + 0] == 120);
+	CHECK(prep1.pixels[staticLocalOffset + 1] == 70);
+	CHECK(prep1.pixels[staticLocalOffset + 2] == 30);
 }
 
 void testBilateralDenoise()
