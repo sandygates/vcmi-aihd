@@ -73,12 +73,17 @@ const emit = defineEmits([
 
 const PREVIEW_PREFS_STORAGE_KEY = "defPairing.previewPrefs.v1";
 const VALID_COMPARE_MODES = new Set(["side", "overlay", "diff"]);
-const VALID_TARGET_HD_MODES = new Set(["original", "split", "hd"]);
+const VALID_TARGET_HD_MODES = new Set(["original", "split", "hd", "side-by-side"]);
+const TARGET_HD_SIDE_GAP = 8;
 
 const mode = ref("side");
 const leftImage = ref(null);
 const rightImage = ref(null);
 const leftHdImage = ref(null);
+const targetWellsContainer = ref(null);
+const targetWellsWidth = ref(0);
+const leftWell = ref(null);
+const rightWell = ref(null);
 const targetPreviewBox = ref(null);
 const diffCanvas = ref(null);
 const cropOverlayCanvas = ref(null);
@@ -105,6 +110,7 @@ const lockCropAspect = ref(true);
 const overlayCropOnTarget = ref(false);
 const targetNaturalSize = ref({ width: 0, height: 0 });
 const sourceNaturalSize = ref({ width: 0, height: 0 });
+const sourceTrimBounds = ref(null);
 const detectedTargetBlackBorder = ref(null);
 const leftPan = ref({ x: 0, y: 0 });
 const rightPan = ref({ x: 0, y: 0 });
@@ -114,6 +120,9 @@ const draggingCrop = ref(false);
 const cropDragViewLock = ref(null);
 let panState = null;
 let cropDragState = null;
+let wellResizeObserver = null;
+
+const DEFAULT_TRIM_THRESHOLD = 16;
 
 const sourceFitModes = [
   {
@@ -137,6 +146,11 @@ const sourceFitModes = [
     title: "Stretch：忽略原始宽高比，强制缩放到指定宽高",
   },
   {
+    value: "trim-fit",
+    label: "前景填满",
+    title: "Trim Fit：去掉透明背景（process.trim=16）后，前景图等比缩放填满目标区域，不裁剪",
+  },
+  {
     value: "cover",
     label: "裁剪适配",
     title: "Cover：等比缩放覆盖目标区域，再居中裁剪至精确尺寸",
@@ -152,6 +166,7 @@ const PROCESS_FIT_BY_MODE = {
   contain: "ASPECT_FIT",
   "width-fit": "WIDTH_FIT",
   fill: "STRETCH",
+  "trim-fit": "ASPECT_FIT",
   cover: "COVER",
 };
 
@@ -236,8 +251,26 @@ function parseCropObject(crop) {
   return { x, y, width, height };
 }
 
+function parseTrimThreshold(value) {
+  if (typeof value !== "number" || !Number.isInteger(value)) {
+    return null;
+  }
+  if (value < 0 || value > 255) {
+    return null;
+  }
+  return value;
+}
+
 const configuredCrop = computed(() => {
   return parseCropObject(props.pair?.process?.crop);
+});
+
+const configuredTrimThreshold = computed(() => {
+  return parseTrimThreshold(props.pair?.process?.trim);
+});
+
+const activeTrimThreshold = computed(() => {
+  return configuredTrimThreshold.value ?? DEFAULT_TRIM_THRESHOLD;
 });
 
 function resolveConfiguredSourceFit(pair) {
@@ -285,6 +318,9 @@ function resolveConfiguredSourceFit(pair) {
     || normalized === "CROP_FIT"
   ) {
     return "cover";
+  }
+  if (parseTrimThreshold(process?.trim) !== null) {
+    return "trim-fit";
   }
   return "contain";
 }
@@ -517,9 +553,17 @@ const manualCropCenterOffset = computed(() => {
   }
   const scale = manualSourceScale.value;
   const visual = flipCropX(crop);
+  const y = (srcH / 2 - (visual.y + visual.height / 2)) * scale;
+  if (mode.value === "side") {
+    const targetWidth = targetDisplaySize.value.width || (visual.width * scale);
+    return {
+      x: (targetWidth - visual.width * scale) / 2 - visual.x * scale,
+      y,
+    };
+  }
   return {
     x: (srcW / 2 - (visual.x + visual.width / 2)) * scale,
-    y: (srcH / 2 - (visual.y + visual.height / 2)) * scale,
+    y,
   };
 });
 
@@ -655,6 +699,28 @@ const showTargetHdImage = computed(() => {
   );
 });
 
+const showTargetHdSideBySide = computed(() => {
+  return Boolean(
+    showTargetHdImage.value && effectiveTargetHdMode.value === "side-by-side"
+  );
+});
+
+const showTargetHdOverlay = computed(() => {
+  return Boolean(
+    showTargetHdImage.value && effectiveTargetHdMode.value !== "side-by-side"
+  );
+});
+
+const targetHdModeLabel = computed(() => {
+  if (effectiveTargetHdMode.value === "split") {
+    return "卷帘";
+  }
+  if (effectiveTargetHdMode.value === "side-by-side") {
+    return "并排";
+  }
+  return "高清";
+});
+
 const showTargetSplitDivider = computed(() => {
   return Boolean(
     showTargetHdImage.value && effectiveTargetHdMode.value === "split"
@@ -662,7 +728,7 @@ const showTargetSplitDivider = computed(() => {
 });
 
 const targetOriginalImageStyle = computed(() => {
-  if (!showTargetHdImage.value) {
+  if (!showTargetHdOverlay.value) {
     return {};
   }
   if (effectiveTargetHdMode.value === "hd") {
@@ -793,11 +859,12 @@ async function refreshHdInfo() {
   }
 }
 
-function handleLeftHdLoad() {
-  if (leftHdImage.value?.naturalWidth && leftHdImage.value?.naturalHeight) {
+function handleLeftHdLoad(event) {
+  const image = event?.target || leftHdImage.value;
+  if (image?.naturalWidth && image?.naturalHeight) {
     leftHdNaturalSize.value = {
-      width: leftHdImage.value.naturalWidth,
-      height: leftHdImage.value.naturalHeight,
+      width: image.naturalWidth,
+      height: image.naturalHeight,
     };
   }
 }
@@ -853,6 +920,7 @@ const visibleSourceFitModes = computed(() => {
     return sourceFitModes.filter(
       (option) => (
         option.value === "original"
+        || option.value === "trim-fit"
         || option.value === "manual"
         || option.value === sourceFit.value
         || option.value === configuredSourceFit.value
@@ -922,6 +990,22 @@ const targetBoxStyle = computed(() => {
   return positionedBoxStyle(targetDisplaySize.value, "left");
 });
 
+const targetHdSideBoxStyle = computed(() => {
+  return positionedBoxStyle(targetDisplaySize.value, "left");
+});
+
+const isTargetHdSideOverflow = computed(() => {
+  if (!showTargetHdSideBySide.value || mode.value !== "side") {
+    return false;
+  }
+  const width = targetWellsWidth.value;
+  const boxWidth = targetDisplaySize.value.width;
+  if (width <= 0 || boxWidth <= 0) {
+    return false;
+  }
+  return boxWidth * 2 + TARGET_HD_SIDE_GAP + 8 > width;
+});
+
 const sourceDisplaySize = computed(() => {
   if (showInteractiveCropBox.value) {
     const scale = manualSourceScale.value;
@@ -965,6 +1049,44 @@ const sourcePreviewBoxStyle = computed(() => {
   return style;
 });
 
+const sourceFitImageStyle = computed(() => {
+  if (effectiveSourceFit.value !== "trim-fit" || showInteractiveCropBox.value) {
+    return {};
+  }
+  const bounds = sourceTrimBounds.value;
+  const srcW = sourceNaturalSize.value.width;
+  const srcH = sourceNaturalSize.value.height;
+  const boxW = targetDisplaySize.value.width;
+  const boxH = targetDisplaySize.value.height;
+  if (
+    !bounds
+    || !srcW
+    || !srcH
+    || !boxW
+    || !boxH
+    || !bounds.width
+    || !bounds.height
+    || bounds.imageWidth !== srcW
+    || bounds.imageHeight !== srcH
+  ) {
+    return {};
+  }
+  const scale = Math.min(boxW / bounds.width, boxH / bounds.height);
+  const visualX = savedFlipX.value
+    ? srcW - (bounds.x + bounds.width)
+    : bounds.x;
+  const left = (boxW - bounds.width * scale) / 2 - visualX * scale;
+  const top = (boxH - bounds.height * scale) / 2 - bounds.y * scale;
+  return {
+    inset: "auto",
+    left: `${left}px`,
+    top: `${top}px`,
+    width: `${srcW * scale}px`,
+    height: `${srcH * scale}px`,
+    objectFit: "fill",
+  };
+});
+
 const cropWindowStyle = computed(() => {
   return displayStyle(targetDisplaySize.value);
 });
@@ -983,13 +1105,61 @@ function clamp(value, minimum, maximum) {
   return Math.min(maximum, Math.max(minimum, value));
 }
 
+function syncTargetWellsWidth() {
+  const width = targetWellsContainer.value?.clientWidth || 0;
+  if (width > 0) {
+    targetWellsWidth.value = width;
+  }
+}
+
+function panTargetRectForWell(side, well) {
+  if (!well) {
+    return null;
+  }
+  if (side === "right" && showInteractiveCropBox.value) {
+    const cropBox = well.querySelector(".interactive-crop-box");
+    if (cropBox) {
+      return cropBox.getBoundingClientRect();
+    }
+  }
+  const boxes = Array.from(well.querySelectorAll(".target-preview-box"));
+  if (!boxes.length) {
+    return null;
+  }
+  let left = Number.POSITIVE_INFINITY;
+  let top = Number.POSITIVE_INFINITY;
+  let right = Number.NEGATIVE_INFINITY;
+  let bottom = Number.NEGATIVE_INFINITY;
+  for (const box of boxes) {
+    const rect = box.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      continue;
+    }
+    left = Math.min(left, rect.left);
+    top = Math.min(top, rect.top);
+    right = Math.max(right, rect.right);
+    bottom = Math.max(bottom, rect.bottom);
+  }
+  if (!Number.isFinite(left) || right <= left || bottom <= top) {
+    return null;
+  }
+  return {
+    left,
+    top,
+    right,
+    bottom,
+    width: right - left,
+    height: bottom - top,
+  };
+}
+
 function startPan(side, event) {
-  if (event.pointerType === "mouse" && event.button !== 0) {
+  if ((event.pointerType === "mouse" && event.button !== 0) || event.detail >= 2) {
     return;
   }
   const well = event.currentTarget;
-  const box = well?.querySelector(".target-preview-box");
-  if (!well || !box) {
+  const startRect = panTargetRectForWell(side, well);
+  if (!well || !startRect) {
     return;
   }
   event.preventDefault();
@@ -997,12 +1167,11 @@ function startPan(side, event) {
   panState = {
     side,
     well,
-    box,
     pointerId: event.pointerId,
     startX: event.clientX,
     startY: event.clientY,
     startPan: startPanOffset,
-    startRect: box.getBoundingClientRect(),
+    startRect,
   };
   panningSide.value = side;
   well.setPointerCapture?.(event.pointerId);
@@ -1049,6 +1218,58 @@ function resetPan() {
   leftPan.value = { x: 0, y: 0 };
   rightPan.value = { x: 0, y: 0 };
   overlayPan.value = { x: 0, y: 0 };
+}
+
+function clampPanForSide(side) {
+  if (mode.value === "diff" || panningSide.value || draggingCrop.value) {
+    return;
+  }
+  const well = side === "left" ? leftWell.value : rightWell.value;
+  if (!well) {
+    return;
+  }
+  const wellRect = well.getBoundingClientRect();
+  const boxRect = panTargetRectForWell(side, well);
+  if (
+    wellRect.width <= 0
+    || wellRect.height <= 0
+    || !boxRect
+    || boxRect.width <= 0
+    || boxRect.height <= 0
+  ) {
+    return;
+  }
+  const visibleX = Math.min(24, boxRect.width / 2);
+  const visibleY = Math.min(24, boxRect.height / 2);
+  let dx = 0;
+  if (boxRect.right < wellRect.left + visibleX) {
+    dx = wellRect.left + visibleX - boxRect.right;
+  } else if (boxRect.left > wellRect.right - visibleX) {
+    dx = wellRect.right - visibleX - boxRect.left;
+  }
+  let dy = 0;
+  if (boxRect.bottom < wellRect.top + visibleY) {
+    dy = wellRect.top + visibleY - boxRect.bottom;
+  } else if (boxRect.top > wellRect.bottom - visibleY) {
+    dy = wellRect.bottom - visibleY - boxRect.top;
+  }
+  if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) {
+    return;
+  }
+  const current = activePan(side);
+  setActivePan(side, {
+    x: current.x + dx,
+    y: current.y + dy,
+  });
+}
+
+function clampPansToWells() {
+  if (mode.value === "overlay") {
+    clampPanForSide("left");
+    return;
+  }
+  clampPanForSide("left");
+  clampPanForSide("right");
 }
 
 function detectLockAspectForCrop(crop) {
@@ -1116,14 +1337,21 @@ function handleTargetLoad() {
   syncTargetBlackBorder();
   ensureManualCropInitialized();
   void updateDiff();
-  void nextTick(updateCropPreviewCanvas);
+  void nextTick(() => {
+    updateCropPreviewCanvas();
+    clampPansToWells();
+  });
 }
 
 function handleSourceLoad() {
   syncNaturalSizes();
+  syncSourceTrimBounds();
   ensureManualCropInitialized();
   void updateDiff();
-  void nextTick(updateCropPreviewCanvas);
+  void nextTick(() => {
+    updateCropPreviewCanvas();
+    clampPansToWells();
+  });
 }
 
 function normalizeCropRect(rect) {
@@ -1504,6 +1732,40 @@ function syncTargetBlackBorder() {
   detectedTargetBlackBorder.value = detectStraightBlackBorderFromImage(leftImage.value);
 }
 
+function syncSourceTrimBounds() {
+  if (effectiveSourceFit.value !== "trim-fit") {
+    sourceTrimBounds.value = null;
+    return;
+  }
+  const image = rightImage.value;
+  if (!image?.complete || !image.naturalWidth || !image.naturalHeight) {
+    sourceTrimBounds.value = null;
+    return;
+  }
+  try {
+    const probe = extractCropProbePixels(image, false);
+    if (!probe) {
+      sourceTrimBounds.value = null;
+      return;
+    }
+    const bounds = alphaBoundsForCrop(
+      probe.data,
+      probe.width,
+      probe.height,
+      activeTrimThreshold.value
+    );
+    sourceTrimBounds.value = bounds
+      ? {
+        ...bounds,
+        imageWidth: probe.width,
+        imageHeight: probe.height,
+      }
+      : null;
+  } catch {
+    sourceTrimBounds.value = null;
+  }
+}
+
 function toggleFlipX() {
   if (!props.pair) {
     return;
@@ -1759,13 +2021,21 @@ function updateCropPreviewCanvas() {
 }
 
 function syncNaturalSizes() {
-  if (leftImage.value?.naturalWidth && leftImage.value?.naturalHeight) {
+  if (
+    leftImage.value?.complete
+    && leftImage.value.naturalWidth
+    && leftImage.value.naturalHeight
+  ) {
     targetNaturalSize.value = {
       width: leftImage.value.naturalWidth,
       height: leftImage.value.naturalHeight,
     };
   }
-  if (rightImage.value?.naturalWidth && rightImage.value?.naturalHeight) {
+  if (
+    rightImage.value?.complete
+    && rightImage.value.naturalWidth
+    && rightImage.value.naturalHeight
+  ) {
     sourceNaturalSize.value = {
       width: rightImage.value.naturalWidth,
       height: rightImage.value.naturalHeight,
@@ -1812,10 +2082,14 @@ function selectSourceFit(fit) {
     return;
   }
   draftCrop.value = null;
+  const nextTrim = fit === "trim-fit"
+    ? (configuredTrimThreshold.value ?? DEFAULT_TRIM_THRESHOLD)
+    : false;
   if (configuredSourceFit.value !== fit || Boolean(configuredCrop.value)) {
     const option = sourceFitModes.find((item) => item.value === fit);
     emit("update-process", {
       fit: processFit,
+      trim: nextTrim,
       crop: null,
       toastMessage: option ? `已切换为${option.label}` : "",
     });
@@ -2003,15 +2277,66 @@ function selectMode(nextMode) {
 }
 
 watch(
-  () => [previewLeft.value?.id, previewRight.value?.id],
+  () => previewLeft.value?.id,
   () => {
+    stopPan();
+    leftPan.value = { x: 0, y: 0 };
+    overlayPan.value = { x: 0, y: 0 };
     targetNaturalSize.value = { width: 0, height: 0 };
-    sourceNaturalSize.value = { width: 0, height: 0 };
     detectedTargetBlackBorder.value = null;
     void nextTick(() => {
       syncNaturalSizes();
       syncTargetBlackBorder();
       updateDiff();
+      clampPansToWells();
+    });
+  }
+);
+
+watch(
+  () => previewRight.value?.id,
+  () => {
+    stopPan();
+    rightPan.value = { x: 0, y: 0 };
+    overlayPan.value = { x: 0, y: 0 };
+    sourceNaturalSize.value = { width: 0, height: 0 };
+    sourceTrimBounds.value = null;
+    void nextTick(() => {
+      syncNaturalSizes();
+      syncSourceTrimBounds();
+      updateDiff();
+      clampPansToWells();
+    });
+  }
+);
+
+watch(
+  () => [Boolean(props.pair), sourceFit.value, showInteractiveCropBox.value],
+  () => {
+    stopPan();
+    rightPan.value = { x: 0, y: 0 };
+    overlayPan.value = { x: 0, y: 0 };
+    void nextTick(clampPansToWells);
+  }
+);
+
+watch(
+  () => [
+    mode.value,
+    effectiveTargetHdMode.value,
+    isTargetHdSideOverflow.value,
+    zoom.value,
+    targetDisplaySize.value.width,
+    targetDisplaySize.value.height,
+    sourceDisplaySize.value.width,
+    sourceDisplaySize.value.height,
+    manualCropCenterOffset.value.x,
+    manualCropCenterOffset.value.y,
+  ],
+  () => {
+    void nextTick(() => {
+      syncTargetWellsWidth();
+      clampPansToWells();
     });
   }
 );
@@ -2020,13 +2345,21 @@ watch([mode, displayLeftFrame, displayRightFrame, savedFlipX, savedKeepBlackBord
   void nextTick(updateDiff);
 });
 
-watch([leftSource, rightSource], () => {
+watch([leftSource, rightSource], ([, nextRight], [, prevRight]) => {
+  if (nextRight !== prevRight) {
+    sourceTrimBounds.value = null;
+  }
   void nextTick(() => {
     syncNaturalSizes();
     syncTargetBlackBorder();
+    syncSourceTrimBounds();
     updateDiff();
     updateCropPreviewCanvas();
   });
+});
+
+watch([effectiveSourceFit, activeTrimThreshold], () => {
+  void nextTick(syncSourceTrimBounds);
 });
 
 watch(
@@ -2060,6 +2393,7 @@ watch(
     props.pair?.cutoutMode,
     props.pair?.process?.algorithm,
     props.pair?.process?.fit,
+    props.pair?.process?.trim,
     props.pair?.process?.cutout,
     props.pair?.process?.metadata?.rule,
     props.pair?.process?.metadata?.preserveAspectRatio,
@@ -2151,15 +2485,35 @@ onMounted(() => {
     // Keep the default fit mode and zoom.
   }
   previewPrefsHydrated = true;
+  if (typeof ResizeObserver !== "undefined") {
+    wellResizeObserver = new ResizeObserver(() => {
+      syncTargetWellsWidth();
+      clampPansToWells();
+    });
+    if (targetWellsContainer.value) {
+      wellResizeObserver.observe(targetWellsContainer.value);
+    }
+    if (leftWell.value) {
+      wellResizeObserver.observe(leftWell.value);
+    }
+    if (rightWell.value) {
+      wellResizeObserver.observe(rightWell.value);
+    }
+  }
   void nextTick(() => {
+    syncTargetWellsWidth();
     syncNaturalSizes();
     syncTargetBlackBorder();
+    syncSourceTrimBounds();
     updateDiff();
     updateCropPreviewCanvas();
+    clampPansToWells();
   });
 });
 
 onBeforeUnmount(() => {
+  wellResizeObserver?.disconnect();
+  wellResizeObserver = null;
   stopPan();
   stopCropDrag();
   stopTargetSplitDrag();
@@ -2470,6 +2824,7 @@ onBeforeUnmount(() => {
               ['original', '原图', '仅显示 Target 原图'],
               ['split', '卷帘', 'Target 原图(左)与高清图(右)卷帘对比'],
               ['hd', '高清', '仅显示 Target 最终高清图'],
+              ['side-by-side', '并排', 'Target 高清图与原图并排显示（高清图在原图左侧）'],
             ]"
             :key="option[0]"
             type="button"
@@ -2509,7 +2864,7 @@ onBeforeUnmount(() => {
             v-if="showTargetHdImage && leftHdInfo.scale"
             class="caption-meta hd-scale-pill"
           >
-            {{ effectiveTargetHdMode === "split" ? "卷帘" : "高清" }} {{ leftHdInfo.scale }}x
+            {{ targetHdModeLabel }} {{ leftHdInfo.scale }}x
           </span>
           <span
             v-if="showTargetHdImage && leftHdNaturalSize.width && leftHdNaturalSize.height"
@@ -2519,67 +2874,127 @@ onBeforeUnmount(() => {
           </span>
         </div>
         <div
-          class="image-well screenshot-well"
-          :class="{ 'is-panning': panningSide === 'left' }"
-          title="按住拖动图片位置"
-          @pointerdown="startPan('left', $event)"
-          @pointermove="movePan"
-          @pointerup="stopPan"
-          @pointercancel="stopPan"
-          @lostpointercapture="stopPan"
-          @dragstart.prevent
+          ref="targetWellsContainer"
+          class="target-side-wells"
+          :class="{ 'is-split': isTargetHdSideOverflow }"
         >
           <div
-            v-if="leftSource"
-            ref="targetPreviewBox"
-            class="target-preview-box"
-            :style="targetBoxStyle"
+            v-if="isTargetHdSideOverflow"
+            class="image-well screenshot-well target-hd-side-well"
+            :class="{ 'is-panning': panningSide === 'left' }"
+            title="Target 高清图（按住拖动位置，双击查看大图）"
+            @pointerdown="startPan('left', $event)"
+            @pointermove="movePan"
+            @pointerup="stopPan"
+            @pointercancel="stopPan"
+            @lostpointercapture="stopPan"
+            @dragstart.prevent
           >
-            <img
-              ref="leftImage"
-              class="target-preview-image"
-              :style="targetOriginalImageStyle"
-              :src="leftSource"
-              alt=""
-              draggable="false"
-              @load="handleTargetLoad"
-            >
-            <img
-              v-if="showTargetHdImage"
-              ref="leftHdImage"
-              class="target-hd-overlay-image"
-              :style="targetHdImageStyle"
-              :src="leftHdSource"
-              alt=""
-              draggable="false"
-              @load="handleLeftHdLoad"
-            >
-            <canvas
-              v-if="showCropResultOverlay"
-              ref="cropOverlayCanvas"
-              class="crop-target-overlay"
-              aria-hidden="true"
-            />
+            <span class="target-well-tag is-hd" aria-hidden="true">高清</span>
             <div
-              v-if="showTargetSplitDivider"
-              class="target-split-divider"
-              :class="{ 'is-dragging': draggingTargetSplit }"
-              :style="targetSplitDividerStyle"
-              role="slider"
-              tabindex="0"
-              aria-label="Target 原图与高清图卷帘分割位置"
-              aria-valuemin="0"
-              aria-valuemax="100"
-              :aria-valuenow="Math.round(targetSplitPercent)"
-              title="左右拖动对比原图(左)与高清图(右)，双击重置到 50%"
-              @pointerdown="startTargetSplitDrag"
-              @pointermove="moveTargetSplitDrag"
-              @pointerup="stopTargetSplitDrag"
-              @pointercancel="stopTargetSplitDrag"
-              @lostpointercapture="stopTargetSplitDrag"
-              @dblclick.stop.prevent="resetTargetSplit"
-              @keydown="onTargetSplitKeyDown"
-            />
+              v-if="leftHdSource"
+              class="target-preview-box target-hd-side-box"
+              :style="targetHdSideBoxStyle"
+              title="Target 高清图（双击查看大图）"
+              @dblclick.stop="openHdPopup(leftHdSource, `${previewLeft?.name || 'target'} HD`)"
+            >
+              <img
+                ref="leftHdImage"
+                class="target-hd-overlay-image"
+                :src="leftHdSource"
+                alt=""
+                draggable="false"
+                @load="handleLeftHdLoad"
+              >
+            </div>
+          </div>
+          <div
+            ref="leftWell"
+            class="image-well screenshot-well"
+            :class="{ 'is-panning': panningSide === 'left' }"
+            title="按住拖动图片位置"
+            @pointerdown="startPan('left', $event)"
+            @pointermove="movePan"
+            @pointerup="stopPan"
+            @pointercancel="stopPan"
+            @lostpointercapture="stopPan"
+            @dragstart.prevent
+          >
+            <span
+              v-if="isTargetHdSideOverflow"
+              class="target-well-tag"
+              aria-hidden="true"
+            >
+              原图
+            </span>
+            <div
+              v-if="showTargetHdSideBySide && !isTargetHdSideOverflow && leftHdSource"
+              class="target-preview-box target-hd-side-box is-inline-left"
+              :style="targetHdSideBoxStyle"
+              title="Target 高清图（双击查看大图）"
+              @dblclick.stop="openHdPopup(leftHdSource, `${previewLeft?.name || 'target'} HD`)"
+            >
+              <img
+                ref="leftHdImage"
+                class="target-hd-overlay-image"
+                :src="leftHdSource"
+                alt=""
+                draggable="false"
+                @load="handleLeftHdLoad"
+              >
+            </div>
+            <div
+              v-if="leftSource"
+              ref="targetPreviewBox"
+              class="target-preview-box"
+              :style="targetBoxStyle"
+            >
+              <img
+                ref="leftImage"
+                class="target-preview-image"
+                :style="targetOriginalImageStyle"
+                :src="leftSource"
+                alt=""
+                draggable="false"
+                @load="handleTargetLoad"
+              >
+              <img
+                v-if="showTargetHdOverlay"
+                ref="leftHdImage"
+                class="target-hd-overlay-image"
+                :style="targetHdImageStyle"
+                :src="leftHdSource"
+                alt=""
+                draggable="false"
+                @load="handleLeftHdLoad"
+              >
+              <canvas
+                v-if="showCropResultOverlay"
+                ref="cropOverlayCanvas"
+                class="crop-target-overlay"
+                aria-hidden="true"
+              />
+              <div
+                v-if="showTargetSplitDivider"
+                class="target-split-divider"
+                :class="{ 'is-dragging': draggingTargetSplit }"
+                :style="targetSplitDividerStyle"
+                role="slider"
+                tabindex="0"
+                aria-label="Target 原图与高清图卷帘分割位置"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                :aria-valuenow="Math.round(targetSplitPercent)"
+                title="左右拖动对比原图(左)与高清图(右)，双击重置到 50%"
+                @pointerdown="startTargetSplitDrag"
+                @pointermove="moveTargetSplitDrag"
+                @pointerup="stopTargetSplitDrag"
+                @pointercancel="stopTargetSplitDrag"
+                @lostpointercapture="stopTargetSplitDrag"
+                @dblclick.stop.prevent="resetTargetSplit"
+                @keydown="onTargetSplitKeyDown"
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -2599,6 +3014,7 @@ onBeforeUnmount(() => {
           </span>
         </div>
         <div
+          ref="rightWell"
           class="image-well screenshot-well"
           :class="{ 'is-panning': panningSide === 'right' }"
           title="按住拖动图片位置"
@@ -2619,6 +3035,7 @@ onBeforeUnmount(() => {
               ref="rightImage"
               class="source-preview-image source-fit-image"
               :class="{ 'is-flipped-x': savedFlipX }"
+              :style="sourceFitImageStyle"
               :data-fit="effectiveSourceFit"
               :src="rightSource"
               alt=""
@@ -2629,6 +3046,7 @@ onBeforeUnmount(() => {
               v-if="edgeSource"
               class="cutout-edge-image source-fit-image"
               :class="{ 'is-flipped-x': savedFlipX }"
+              :style="sourceFitImageStyle"
               :src="edgeSource"
               :data-fit="effectiveSourceFit"
               alt=""
