@@ -125,49 +125,94 @@ std::vector<QPoint> extendPoleTailThroughTransparentGuide(
 	if(bounds.isEmpty())
 		return result;
 
-	std::vector<int> runs(source.width(), 0);
+	// Split horizontally disjoint flag masks so multi-flag sprites extend each pole independently.
+	std::vector<std::pair<int, int>> spans;
+	int spanStart = -1;
 	for(int x = bounds.left(); x <= bounds.right(); ++x)
 	{
+		bool hasMask = false;
+		for(int y = bounds.top(); y <= bounds.bottom(); ++y)
+		{
+			if(mask.pixelColor(x, y).alpha() != 0)
+			{
+				hasMask = true;
+				break;
+			}
+		}
+		if(hasMask && spanStart < 0)
+			spanStart = x;
+		else if(!hasMask && spanStart >= 0)
+		{
+			spans.emplace_back(spanStart, x - 1);
+			spanStart = -1;
+		}
+	}
+	if(spanStart >= 0)
+		spans.emplace_back(spanStart, bounds.right());
+
+	for(const auto & [spanLeft, spanRight] : spans)
+	{
+		int spanBottom = -1;
 		for(int y = bounds.bottom(); y >= bounds.top(); --y)
 		{
-			if(mask.pixelColor(x, y).alpha() == 0)
+			for(int x = spanLeft; x <= spanRight; ++x)
+			{
+				if(mask.pixelColor(x, y).alpha() != 0)
+				{
+					spanBottom = y;
+					break;
+				}
+			}
+			if(spanBottom >= 0)
 				break;
-			++runs[x];
 		}
-	}
+		if(spanBottom < 0)
+			continue;
 
-	int poleX = -1;
-	int poleRun = 0;
-	for(int x = bounds.left(); x < bounds.right(); ++x)
-	{
-		const int run = std::min(runs[x], runs[x + 1]);
-		if(run > poleRun)
+		std::vector<int> runs(source.width(), 0);
+		for(int x = spanLeft; x <= spanRight; ++x)
 		{
-			poleX = x;
-			poleRun = run;
+			for(int y = spanBottom; y >= bounds.top(); --y)
+			{
+				if(mask.pixelColor(x, y).alpha() == 0)
+					break;
+				++runs[x];
+			}
 		}
-	}
-	if(poleX < 0 || poleRun < 10)
-		return result;
 
-	for(int y = bounds.bottom() + 1; y <= std::min(source.height() - 1, bounds.bottom() + maximumExtra); ++y)
-	{
-		int sourcePixels = 0;
-		int guidePixels = 0;
-		for(int x = poleX; x <= poleX + 1; ++x)
+		int poleX = -1;
+		int poleRun = 0;
+		for(int x = spanLeft; x < spanRight; ++x)
 		{
-			if(source.pixelColor(x, y).alpha() != 0)
-				++sourcePixels;
-			if(alignedGuide.pixelColor(x, y).alpha() != 0)
-				++guidePixels;
+			const int run = std::min(runs[x], runs[x + 1]);
+			if(run > poleRun)
+			{
+				poleX = x;
+				poleRun = run;
+			}
 		}
-		if(sourcePixels == 0 || guidePixels != 0 || !distinctPoleStripe(source, poleX, y))
-			break;
+		if(poleX < 0 || poleRun < 10)
+			continue;
 
-		for(int x = poleX; x <= poleX + 1; ++x)
+		for(int y = spanBottom + 1; y <= std::min(source.height() - 1, spanBottom + maximumExtra); ++y)
 		{
-			mask.setPixelColor(x, y, Qt::white);
-			result.emplace_back(x, y);
+			int sourcePixels = 0;
+			int guidePixels = 0;
+			for(int x = poleX; x <= poleX + 1; ++x)
+			{
+				if(source.pixelColor(x, y).alpha() != 0)
+					++sourcePixels;
+				if(alignedGuide.pixelColor(x, y).alpha() != 0)
+					++guidePixels;
+			}
+			if(sourcePixels == 0 || guidePixels != 0 || !distinctPoleStripe(source, poleX, y))
+				break;
+
+			for(int x = poleX; x <= poleX + 1; ++x)
+			{
+				mask.setPixelColor(x, y, Qt::white);
+				result.emplace_back(x, y);
+			}
 		}
 	}
 	return result;
@@ -656,21 +701,34 @@ Composition composeForUpscaling(const QImage & source, const QImage & guide, con
 		static_cast<double>(targetBounds.width()) / sourceBounds.width(),
 		static_cast<double>(targetBounds.height()) / sourceBounds.height()
 	);
-	const QSize scaledSize(
-		std::max(1, rounded(sourceBounds.width() * sourceScale)),
-		std::max(1, rounded(sourceBounds.height() * sourceScale))
-	);
-	const QImage scaledSource = resizePremultiplied(
-		highResolution.copy(sourceBounds),
-		scaledSize
-	);
-	const QPoint sourcePosition(
-		targetBounds.x() + (targetBounds.width() - scaledSource.width()) / 2,
-		targetBounds.y() + targetBounds.height() - scaledSource.height()
-	);
 	const QImage scaledGuide = resizeNearest(guide, composedSize);
 	copyImage(baseLayer, QPoint(0, 0), scaledGuide);
-	copyImage(highLayer, sourcePosition, scaledSource);
+	// When an extra protruding spire or ornament makes sourceBounds much larger than the guide,
+	// fitting sourceBounds into targetBounds shrinks the whole building; place using IoU alignment instead.
+	if(sourceScale < 0.92)
+	{
+		const QPoint sourcePosition(
+			rounded(-selectedGuideOffsetX),
+			rounded(-selectedGuideOffsetY)
+		);
+		copyImage(highLayer, sourcePosition, highResolution);
+	}
+	else
+	{
+		const QSize scaledSize(
+			std::max(1, rounded(sourceBounds.width() * sourceScale)),
+			std::max(1, rounded(sourceBounds.height() * sourceScale))
+		);
+		const QImage scaledSource = resizePremultiplied(
+			highResolution.copy(sourceBounds),
+			scaledSize
+		);
+		const QPoint sourcePosition(
+			targetBounds.x() + (targetBounds.width() - scaledSource.width()) / 2,
+			targetBounds.y() + targetBounds.height() - scaledSource.height()
+		);
+		copyImage(highLayer, sourcePosition, scaledSource);
+	}
 	const QImage scaledGuideFlagMask = resizeNearest(guideFlagMask, composedSize);
 	for(int y = 0; y < baseLayer.height(); ++y)
 	{

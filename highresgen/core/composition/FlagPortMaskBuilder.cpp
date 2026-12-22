@@ -80,6 +80,7 @@ struct BoundaryHit
 	const BoundaryTemplate * pattern = nullptr;
 	int x = 0;
 	int y = 0;
+	bool hasPole = false;
 };
 
 bool isBlack(const QImage & image, int x, int y)
@@ -131,10 +132,9 @@ bool matchesPole(const QImage & image, int x, int y)
 	return true;
 }
 
-std::optional<BoundaryHit> findBoundary(const QImage & source)
+std::vector<BoundaryHit> findBoundaries(const QImage & source)
 {
-	std::optional<BoundaryHit> boundary;
-	std::optional<BoundaryHit> pole;
+	std::vector<BoundaryHit> hits;
 	for(const BoundaryTemplate * pattern : {&boundaryA, &boundaryB})
 	{
 		for(int y = 0; y < source.height() - 19; ++y)
@@ -143,17 +143,27 @@ std::optional<BoundaryHit> findBoundary(const QImage & source)
 			{
 				if(!matchesBoundary(source, x, y, *pattern))
 					continue;
-				if(!boundary)
-					boundary = BoundaryHit{pattern, x, y};
-				if(!pole && matchesPole(source, x + 14, y))
-					pole = BoundaryHit{pattern, x, y};
+				const bool hasPole = matchesPole(source, x + 14, y);
+				bool merged = false;
+				for(BoundaryHit & existing : hits)
+				{
+					if(std::abs(existing.x - x) <= 4 && std::abs(existing.y - y) <= 4)
+					{
+						if(hasPole && !existing.hasPole)
+							existing = BoundaryHit{pattern, x, y, true};
+						merged = true;
+						break;
+					}
+				}
+				if(!merged)
+					hits.push_back(BoundaryHit{pattern, x, y, hasPole});
 			}
 		}
 	}
-	return pole ? pole : boundary;
+	return hits;
 }
 
-std::optional<Component> largestRedComponent(
+std::vector<Component> findRedComponents(
 	const std::vector<uchar> & paletteIndices,
 	int width,
 	int height,
@@ -218,16 +228,15 @@ std::optional<Component> largestRedComponent(
 			}
 		}
 	}
-	if(components.empty())
-		return std::nullopt;
-	return *std::max_element(
+	std::sort(
 		components.begin(),
 		components.end(),
 		[](const Component & lhs, const Component & rhs)
 		{
-			return lhs.area < rhs.area;
+			return lhs.area > rhs.area;
 		}
 	);
+	return components;
 }
 
 void markDilated(
@@ -406,41 +415,70 @@ QImage build(
 
 	const size_t pixelCount = static_cast<size_t>(source.width()) * source.height();
 	std::vector<uchar> mask(pixelCount);
-	const std::optional<Component> component =
-		largestRedComponent(paletteIndices, width, height, left, top);
-	const std::optional<BoundaryHit> boundary = findBoundary(source);
+	const std::vector<Component> components =
+		findRedComponents(paletteIndices, width, height, left, top);
+	const std::vector<BoundaryHit> boundaries = findBoundaries(source);
 
-	int poleX = -1;
-	int poleTop = 0;
-	bool hasFlag = false;
-	if(boundary)
+	struct PoleCandidate
 	{
-		hasFlag = true;
-		if(component)
-			addFlagComponent(mask, source, *component);
-		else
+		int poleX = -1;
+		int poleTop = 0;
+	};
+	std::vector<PoleCandidate> poles;
+	std::vector<bool> usedComponents(components.size(), false);
+	for(const BoundaryHit & boundary : boundaries)
+	{
+		bool matchedComponent = false;
+		for(size_t i = 0; i < components.size(); ++i)
+		{
+			if(usedComponents[i])
+				continue;
+			const Component & component = components[i];
+			const int compLeft = component.minX + left;
+			const int compRight = component.maxX + left;
+			const int compTop = component.minY + top;
+			const int compBottom = component.maxY + top;
+			if(compRight >= boundary.x - 2
+				&& compLeft <= boundary.x + 16
+				&& compBottom >= boundary.y
+				&& compTop <= boundary.y + 10)
+			{
+				addFlagComponent(mask, source, component);
+				usedComponents[i] = true;
+				matchedComponent = true;
+			}
+		}
+		if(!matchedComponent)
+		{
 			addTriangleBoundary(
 				mask,
 				source,
-				boundary->x,
-				boundary->y,
-				boundary->pattern == &boundaryA
+				boundary.x,
+				boundary.y,
+				boundary.pattern == &boundaryA
 			);
-		poleX = boundary->x + 14;
-		poleTop = boundary->y - 2;
+		}
+		poles.push_back(PoleCandidate{boundary.x + 14, boundary.y - 2});
 	}
-	else if(component)
+	for(size_t i = 0; i < components.size(); ++i)
 	{
-		hasFlag = true;
-		addFlagComponent(mask, source, *component);
-		poleX = frameIndex == 53 ? 70 : component->maxX + left;
-		poleTop = std::max(0, component->minY + top - 1) - 2;
+		if(usedComponents[i])
+			continue;
+		const Component & component = components[i];
+		addFlagComponent(mask, source, component);
+		const int poleX = frameIndex == 53 ? 70 : component.maxX + left;
+		const int poleTop = std::max(0, component.minY + top - 1) - 2;
+		poles.push_back(PoleCandidate{poleX, poleTop});
 	}
 
-	std::vector<int> poleRows;
-	if(poleX >= 0 && hasFlag)
+	std::vector<uchar> allPoleMask(pixelCount);
+	bool anyPole = false;
+	for(const PoleCandidate & pole : poles)
 	{
-		const std::vector<int> detectedRows = trackPole(source, poleX, poleTop);
+		if(pole.poleX < 0)
+			continue;
+		std::vector<int> poleRows;
+		const std::vector<int> detectedRows = trackPole(source, pole.poleX, pole.poleTop);
 		if(!detectedRows.empty())
 		{
 			const int start = detectedRows.front();
@@ -449,19 +487,19 @@ QImage build(
 		}
 		else
 		{
-			const int start = std::max(0, poleTop);
+			const int start = std::max(0, pole.poleTop);
 			for(int y = start; y < std::min(source.height(), start + 20); ++y)
 				poleRows.push_back(y);
 		}
 
-		std::vector<uchar> poleMask(pixelCount);
 		for(const int y : poleRows)
 		{
-			for(int x = poleX; x < std::min(source.width(), poleX + 2); ++x)
-				poleMask[static_cast<size_t>(y) * source.width() + x] = 1;
+			for(int x = pole.poleX; x < std::min(source.width(), pole.poleX + 2); ++x)
+				allPoleMask[static_cast<size_t>(y) * source.width() + x] = 1;
 		}
 		if(!poleRows.empty())
 		{
+			anyPole = true;
 			const std::array<int, 4> capRows = {{
 				poleRows.front(),
 				std::min(source.height() - 1, poleRows.front() + 1),
@@ -470,16 +508,22 @@ QImage build(
 			}};
 			for(const int y : capRows)
 			{
-				for(int x = std::max(0, poleX - 1); x < std::min(source.width(), poleX + 3); ++x)
-				if(source.pixelColor(x, y).alpha() > 0)
-					poleMask[static_cast<size_t>(y) * source.width() + x] = 1;
+				for(int x = std::max(0, pole.poleX - 1); x < std::min(source.width(), pole.poleX + 3); ++x)
+				{
+					if(source.pixelColor(x, y).alpha() > 0)
+						allPoleMask[static_cast<size_t>(y) * source.width() + x] = 1;
+				}
 			}
 		}
+	}
+
+	if(anyPole)
+	{
 		for(size_t index = 0; index < pixelCount; ++index)
-			mask[index] = mask[index] || poleMask[index];
+			mask[index] = mask[index] || allPoleMask[index];
 
 		std::vector<uchar> touching;
-		dilateMask(poleMask, touching, source.width(), source.height(), 1);
+		dilateMask(allPoleMask, touching, source.width(), source.height(), 1);
 		std::vector<uchar> visited(pixelCount);
 		for(int startY = 0; startY < source.height(); ++startY)
 		{
