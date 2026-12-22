@@ -705,7 +705,7 @@ Composition composeForUpscaling(const QImage & source, const QImage & guide, con
 	copyImage(baseLayer, QPoint(0, 0), scaledGuide);
 	// When an extra protruding spire or ornament makes sourceBounds much larger than the guide,
 	// fitting sourceBounds into targetBounds shrinks the whole building; place using IoU alignment instead.
-	if(sourceScale < 0.92)
+	if(sourceScale < 0.82)
 	{
 		const QPoint sourcePosition(
 			rounded(-selectedGuideOffsetX),
