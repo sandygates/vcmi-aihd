@@ -857,9 +857,30 @@ class MappingPanel extends HTMLElement {
       return null;
     }
     const id = Number(this.state.selectedId);
-    return this.state.animations instanceof Map
+    const animation = this.state.animations instanceof Map
       ? this.state.animations.get(id) || null
       : this.state.animations?.[id] || null;
+    if (animation) {
+      return animation;
+    }
+    const pair = this.selectedPair();
+    if (!pair) {
+      return null;
+    }
+    const rightItem = this.state.rightById instanceof Map
+      ? this.state.rightById.get(Number(pair.rightId))
+      : this.state.rightById?.[Number(pair.rightId)];
+    if (!rightItem || Number(rightItem.sourceFrameCount || 0) <= 1) {
+      return null;
+    }
+    return {
+      leftId: Number(pair.leftId),
+      rightId: Number(pair.rightId),
+      leftFrameIndex: Number(pair.leftFrameIndex),
+      singleFrame: true,
+      score: Number(pair.score ?? 1),
+      process: pair.process || {},
+    };
   }
 
   pairsForItem(itemId) {
@@ -1447,6 +1468,9 @@ class MappingPanel extends HTMLElement {
     const animation = this.selectedAnimationPair();
     this.animationButton.hidden = !showActions || !animation;
     this.animationButton.disabled = !animation;
+    this.animationButton.title = animation?.singleFrame
+      ? "进入单帧动画帧映射（在对应源 DEF 中选帧）"
+      : "进入动画帧映射";
     this.addButton.hidden = !showActions;
     this.clearButton.hidden = !showActions;
     this.aiStatusHeader.hidden = !this.state.showAiStatus;

@@ -867,6 +867,13 @@
     if (context.params.rightName) {
       url.searchParams.set("rightName", String(context.params.rightName));
     }
+    if (
+      context.params.leftFrameIndex !== undefined
+      && context.params.leftFrameIndex !== null
+      && context.params.leftFrameIndex !== ""
+    ) {
+      url.searchParams.set("leftFrameIndex", String(context.params.leftFrameIndex));
+    }
 
     const runtime = createScopedRuntime({
       shadowRoot,

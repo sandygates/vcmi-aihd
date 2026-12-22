@@ -1493,21 +1493,41 @@ function openAnimationMapping(animation) {
   const mod = currentModId();
   const config = currentConfigName();
   const mapping = activeMappingName.value || mappingNameFromLocation();
+  const singleFrame = Boolean(animation.singleFrame)
+    && Number.isInteger(Number(animation.leftFrameIndex));
+  const leftFrameIndex = singleFrame ? Number(animation.leftFrameIndex) : null;
+  const leftItem = leftItems.value.find((item) => item.id === Number(animation.leftId));
+  const rightItem = rightItems.value.find((item) => item.id === Number(animation.rightId));
   if (props.shellContext?.embedded && props.shellContext?.onOpenTab) {
-    const leftItem = leftItems.value.find((item) => item.id === Number(animation.leftId));
-    const title = (leftItem?.name || mapping || "Animation").replace(/\.\w+$/, "");
+    const baseTitle = (leftItem?.name || mapping || "Animation").replace(/\.\w+$/, "");
+    const frameRef = singleFrame ? leftItem?.frames?.[leftFrameIndex] : null;
+    const frameLabelText = frameRef
+      ? `${frameRef.group ?? 0}:${frameRef.frame ?? leftFrameIndex}`
+      : String(leftFrameIndex);
+    const title = singleFrame ? `${baseTitle} #${frameLabelText}` : baseTitle;
+    const key = singleFrame
+      ? `animation:${mod}:${config}:${mapping}:${animation.leftId}:${leftFrameIndex}`
+      : `animation:${mod}:${config}:${mapping}:${animation.leftId}:${animation.rightId}`;
+    const params = {
+      mod,
+      config,
+      mapping,
+      leftId: Number(animation.leftId),
+      rightId: Number(animation.rightId),
+      leftName: leftItem?.name || "",
+      rightName: rightItem?.name || "",
+    };
+    if (singleFrame) {
+      params.leftFrameIndex = leftFrameIndex;
+    }
     props.shellContext.onOpenTab({
       kind: "animation-mapping",
-      key: `animation:${mod}:${config}:${mapping}:${animation.leftId}:${animation.rightId}`,
+      key,
       title,
-      subtitle: "",
-      params: {
-        mod,
-        config,
-        mapping,
-        leftId: Number(animation.leftId),
-        rightId: Number(animation.rightId),
-      },
+      subtitle: singleFrame && rightItem?.name
+        ? rightItem.name.replace(/\.\w+$/, "")
+        : "",
+      params,
     });
     return;
   }
@@ -1519,6 +1539,15 @@ function openAnimationMapping(animation) {
   }
   url.searchParams.set("leftId", String(animation.leftId));
   url.searchParams.set("rightId", String(animation.rightId));
+  if (leftItem?.name) {
+    url.searchParams.set("leftName", leftItem.name);
+  }
+  if (rightItem?.name) {
+    url.searchParams.set("rightName", rightItem.name);
+  }
+  if (singleFrame) {
+    url.searchParams.set("leftFrameIndex", String(leftFrameIndex));
+  }
   window.open(url.toString(), "_blank", "noopener");
 }
 

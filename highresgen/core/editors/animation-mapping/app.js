@@ -18,6 +18,10 @@ const REQUESTED_RIGHT_ID = Number.parseInt(
 );
 const REQUESTED_LEFT_NAME = (LAUNCH_PARAMS.get("leftName") || "").trim();
 const REQUESTED_RIGHT_NAME = (LAUNCH_PARAMS.get("rightName") || "").trim();
+const REQUESTED_LEFT_FRAME_INDEX = Number.parseInt(
+  LAUNCH_PARAMS.get("leftFrameIndex") || "",
+  10,
+);
 
 function defPairingUrl(
   endpoint,
@@ -122,7 +126,7 @@ let pendingRestoredUiState = null;
 
 function uiStorageKey() {
   const scope = REQUESTED_MAPPING
-    ? `${REQUESTED_MOD}:${REQUESTED_MAPPING}:${Number.isFinite(REQUESTED_LEFT_ID) ? REQUESTED_LEFT_ID : ""}`
+    ? `${REQUESTED_MOD}:${REQUESTED_MAPPING}:${Number.isFinite(REQUESTED_LEFT_ID) ? REQUESTED_LEFT_ID : ""}${Number.isFinite(REQUESTED_LEFT_FRAME_INDEX) ? `:f${REQUESTED_LEFT_FRAME_INDEX}` : ""}`
     : `avw:${REQUESTED_MOD}`;
   return `${UI_STORAGE_PREFIX}${scope}`;
 }
@@ -589,6 +593,9 @@ function genericImageUrl(item, frameIndex) {
 
 function buildGenericCreature(context) {
   const { leftItem, rightItem, animation, pairs } = context;
+  const singleLeftFrameIndex = Number.isInteger(context.singleLeftFrameIndex)
+    ? context.singleLeftFrameIndex
+    : null;
   const leftFrames = Array.isArray(leftItem.frames) && leftItem.frames.length
     ? leftItem.frames
     : [{ group: 0, frame: 0 }];
@@ -602,61 +609,101 @@ function buildGenericCreature(context) {
     ? rightItem.frameHashes
     : [];
   const relatedPairs = pairs.filter((pair) => {
-    return Number(pair.leftId) === Number(leftItem.id)
-      && Number(pair.rightId) === Number(rightItem.id);
+    if (Number(pair.leftId) !== Number(leftItem.id)) {
+      return false;
+    }
+    if (singleLeftFrameIndex !== null) {
+      return Number(pair.leftFrameIndex) === singleLeftFrameIndex;
+    }
+    return Number(pair.rightId) === Number(rightItem.id);
   });
 
   const mapFrames = [];
   const targetByHash = new Map();
-  for (let index = 0; index < leftFrames.length; ++index) {
-    const reference = genericFrameReference(leftItem, index);
-    const hash = leftHashes[index] || `index:${index}`;
-    let mapFrame = targetByHash.get(hash);
-    if (!mapFrame) {
-      mapFrame = {
-        key: `${reference.group}:${reference.frame}`,
-        mapFrame: reference.frame,
-        mapGroup: reference.group,
-        mapFrames: [],
-        entries: [],
-        hash,
-        mapAsset: genericImageUrl(leftItem, index),
-        width: Math.max(1, Number(leftItem.width) || 1),
-        height: Math.max(1, Number(leftItem.height) || 1),
-        isIdle: false,
-        current: null,
-      };
-      targetByHash.set(hash, mapFrame);
-      mapFrames.push(mapFrame);
-    }
-    mapFrame.mapFrames.push(reference.frame);
-    mapFrame.entries.push({
-      group: reference.group,
-      frame: reference.frame,
-      frameIndex: index,
+  if (singleLeftFrameIndex !== null) {
+    const safeIndex = Math.max(0, Math.min(leftFrames.length - 1, singleLeftFrameIndex));
+    const reference = genericFrameReference(leftItem, safeIndex);
+    const hash = leftHashes[safeIndex] || `index:${safeIndex}`;
+    const matchedPair = relatedPairs.find(
+      (pair) => Number(pair.leftFrameIndex) === safeIndex
+        && Number(pair.rightId) === Number(rightItem.id),
+    ) || relatedPairs[0] || null;
+    const sourceIndex = matchedPair ? Number(matchedPair.rightFrameIndex) : -1;
+    mapFrames.push({
+      key: `${reference.group}:${reference.frame}`,
+      mapFrame: reference.frame,
+      mapGroup: reference.group,
+      mapFrames: [reference.frame],
+      entries: [{
+        group: reference.group,
+        frame: reference.frame,
+        frameIndex: safeIndex,
+      }],
+      hash,
+      mapAsset: genericImageUrl(leftItem, safeIndex),
+      width: Math.max(1, Number(leftItem.width) || 1),
+      height: Math.max(1, Number(leftItem.height) || 1),
+      isIdle: false,
+      current: (
+        matchedPair
+        && Number(matchedPair.rightId) === Number(rightItem.id)
+        && sourceIndex >= 0
+        && sourceIndex < rightFrames.length
+      )
+        ? genericFrameReference(rightItem, sourceIndex)
+        : null,
     });
-  }
-  if (mapFrames.length) {
-    const idle = mapFrames.reduce((best, candidate) => {
-      return candidate.mapFrames.length > best.mapFrames.length ? candidate : best;
-    }, mapFrames[0]);
-    idle.isIdle = true;
-  }
-  for (const pair of relatedPairs) {
-    const targetIndex = Number(pair.leftFrameIndex);
-    const sourceIndex = Number(pair.rightFrameIndex);
-    if (
-      targetIndex < 0
-      || targetIndex >= leftFrames.length
-      || sourceIndex < 0
-      || sourceIndex >= rightFrames.length
-    ) {
-      continue;
+  } else {
+    for (let index = 0; index < leftFrames.length; ++index) {
+      const reference = genericFrameReference(leftItem, index);
+      const hash = leftHashes[index] || `index:${index}`;
+      let mapFrame = targetByHash.get(hash);
+      if (!mapFrame) {
+        mapFrame = {
+          key: `${reference.group}:${reference.frame}`,
+          mapFrame: reference.frame,
+          mapGroup: reference.group,
+          mapFrames: [],
+          entries: [],
+          hash,
+          mapAsset: genericImageUrl(leftItem, index),
+          width: Math.max(1, Number(leftItem.width) || 1),
+          height: Math.max(1, Number(leftItem.height) || 1),
+          isIdle: false,
+          current: null,
+        };
+        targetByHash.set(hash, mapFrame);
+        mapFrames.push(mapFrame);
+      }
+      mapFrame.mapFrames.push(reference.frame);
+      mapFrame.entries.push({
+        group: reference.group,
+        frame: reference.frame,
+        frameIndex: index,
+      });
     }
-    const hash = leftHashes[targetIndex] || `index:${targetIndex}`;
-    const mapFrame = targetByHash.get(hash);
-    if (mapFrame && mapFrame.current === null) {
-      mapFrame.current = genericFrameReference(rightItem, sourceIndex);
+    if (mapFrames.length) {
+      const idle = mapFrames.reduce((best, candidate) => {
+        return candidate.mapFrames.length > best.mapFrames.length ? candidate : best;
+      }, mapFrames[0]);
+      idle.isIdle = true;
+    }
+    for (const pair of relatedPairs) {
+      const targetIndex = Number(pair.leftFrameIndex);
+      const sourceIndex = Number(pair.rightFrameIndex);
+      if (
+        targetIndex < 0
+        || targetIndex >= leftFrames.length
+        || sourceIndex < 0
+        || sourceIndex >= rightFrames.length
+      ) {
+        continue;
+      }
+      const hash = leftHashes[targetIndex] || `index:${targetIndex}`;
+      const mapFrame = targetByHash.get(hash);
+      if (mapFrame && mapFrame.current === null) {
+        mapFrame.current = genericFrameReference(rightItem, sourceIndex);
+      }
     }
   }
 
@@ -703,24 +750,125 @@ function buildGenericCreature(context) {
       frames,
     }));
 
-  const horizontalFlip = Boolean(animation.process?.flipX)
-    || relatedPairs.some((pair) => Boolean(pair.process?.flipX));
+  const horizontalFlip = singleLeftFrameIndex !== null
+    ? Boolean(relatedPairs[0]?.process?.flipX)
+    : (Boolean(animation?.process?.flipX)
+      || relatedPairs.some((pair) => Boolean(pair.process?.flipX)));
   const mapAnimation = leftItem.name.replace(/\.DEF$/i, "");
   const combatAnimation = rightItem.name.replace(/\.DEF$/i, "");
+  const singleRef = singleLeftFrameIndex !== null
+    ? genericFrameReference(leftItem, Math.max(0, Math.min(leftFrames.length - 1, singleLeftFrameIndex)))
+    : null;
   return {
-    id: leftItem.id,
-    name: mapAnimation,
-    mapAnimation,
+    id: singleLeftFrameIndex !== null ? singleLeftFrameIndex : leftItem.id,
+    name: singleRef ? `${mapAnimation} #${singleRef.frame}` : mapAnimation,
+    mapAnimation: singleRef ? `${mapAnimation} ${singleRef.group}:${singleRef.frame}` : mapAnimation,
     combatAnimation,
     combatGroup: candidateGroups[0]?.group ?? 0,
     status: "ok",
-    score: Number(animation.score ?? 1),
+    score: Number(animation?.score ?? 1),
     directionConfidence: 1,
     horizontalFlip,
+    singleFrame: singleLeftFrameIndex !== null,
+    singleLeftFrameIndex,
     flags: [],
     configOnly: false,
     mapFrames,
     candidateGroups,
+  };
+}
+
+function findGenericSingleFrame(
+  selection,
+  { leftName = "", rightName = "", leftId = NaN, rightId = NaN, leftFrameIndex = NaN } = {},
+) {
+  const leftItems = selection.leftItems || [];
+  const rightItems = selection.rightItems || [];
+  const leftById = new Map(leftItems.map((item) => [Number(item.id), item]));
+  const rightById = new Map(rightItems.map((item) => [Number(item.id), item]));
+  const pairs = selection.pairs || [];
+
+  const targetLeftName = normalizeDefBaseName(leftName);
+  const targetRightName = normalizeDefBaseName(rightName);
+  let leftItem = null;
+  if (targetLeftName) {
+    leftItem = leftItems.find(
+      (item) => normalizeDefBaseName(item.name) === targetLeftName,
+    ) || null;
+  }
+  if (!leftItem && Number.isFinite(leftId)) {
+    leftItem = leftById.get(Number(leftId)) || null;
+  }
+  if (!leftItem) {
+    return {
+      animation: null,
+      leftItems,
+      rightItems,
+      leftItem: null,
+      rightItem: null,
+      singleLeftFrameIndex: null,
+      singleFrameEntries: [],
+    };
+  }
+
+  const singleFrameEntries = pairs
+    .filter((pair) => Number(pair.leftId) === Number(leftItem.id))
+    .map((pair) => {
+      const right = rightById.get(Number(pair.rightId));
+      if (!right || Number(right.sourceFrameCount || right.frames?.length || 0) <= 1) {
+        return null;
+      }
+      const ref = genericFrameReference(leftItem, Number(pair.leftFrameIndex));
+      return {
+        leftFrameIndex: Number(pair.leftFrameIndex),
+        group: ref.group,
+        frame: ref.frame,
+        rightId: Number(right.id),
+        rightName: right.name,
+        flipX: Boolean(pair.process?.flipX),
+        score: Number(pair.score ?? 1),
+        process: pair.process || {},
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.leftFrameIndex - b.leftFrameIndex);
+
+  let resolvedIndex = Number.isInteger(leftFrameIndex) ? leftFrameIndex : NaN;
+  let matchedEntry = Number.isInteger(resolvedIndex)
+    ? singleFrameEntries.find((entry) => entry.leftFrameIndex === resolvedIndex) || null
+    : null;
+  if (!Number.isInteger(resolvedIndex)) {
+    matchedEntry = singleFrameEntries[0] || null;
+    resolvedIndex = matchedEntry ? matchedEntry.leftFrameIndex : 0;
+  }
+
+  let rightItem = matchedEntry
+    ? rightById.get(Number(matchedEntry.rightId)) || null
+    : null;
+  if (!rightItem && targetRightName) {
+    rightItem = rightItems.find(
+      (item) => normalizeDefBaseName(item.name) === targetRightName,
+    ) || null;
+  }
+  if (!rightItem && Number.isFinite(rightId)) {
+    rightItem = rightById.get(Number(rightId)) || null;
+  }
+
+  return {
+    animation: rightItem
+      ? {
+          leftId: Number(leftItem.id),
+          rightId: Number(rightItem.id),
+          score: Number(matchedEntry?.score ?? 1),
+          process: matchedEntry?.process || {},
+        }
+      : null,
+    leftItems,
+    rightItems,
+    leftItem,
+    rightItem,
+    singleLeftFrameIndex: resolvedIndex,
+    singleFrameEntries,
   };
 }
 
@@ -782,12 +930,21 @@ function syncGenericContextSelection(selection, savedPairEntries) {
   if (!genericContext || !selection) {
     return;
   }
-  const matched = findGenericAnimation(selection, {
-    leftName: genericContext.leftItem?.name || "",
-    rightName: genericContext.rightItem?.name || "",
-    leftId: Number(genericContext.leftItem?.id),
-    rightId: Number(genericContext.rightItem?.id),
-  });
+  const isSingleFrame = Number.isInteger(genericContext.singleLeftFrameIndex);
+  const matched = isSingleFrame
+    ? findGenericSingleFrame(selection, {
+        leftName: genericContext.leftItem?.name || "",
+        rightName: genericContext.rightItem?.name || "",
+        leftId: Number(genericContext.leftItem?.id),
+        rightId: Number(genericContext.rightItem?.id),
+        leftFrameIndex: genericContext.singleLeftFrameIndex,
+      })
+    : findGenericAnimation(selection, {
+        leftName: genericContext.leftItem?.name || "",
+        rightName: genericContext.rightItem?.name || "",
+        leftId: Number(genericContext.leftItem?.id),
+        rightId: Number(genericContext.rightItem?.id),
+      });
   const leftItems = matched.leftItems;
   const rightItems = matched.rightItems;
   const leftByName = new Map(
@@ -826,6 +983,9 @@ function syncGenericContextSelection(selection, savedPairEntries) {
   }
   if (matched.animation) {
     genericContext.animation = matched.animation;
+  }
+  if (isSingleFrame && Array.isArray(matched.singleFrameEntries)) {
+    genericContext.singleFrameEntries = matched.singleFrameEntries;
   }
 }
 
@@ -885,12 +1045,19 @@ function buildGenericPairsPayload(selectionOverride = null) {
   };
 
   const sourcePairs = sourceData?.pairs || [];
+  const isSingleFrame = Number.isInteger(context.singleLeftFrameIndex);
+  const singleTargetFrameIndex = isSingleFrame ? context.singleLeftFrameIndex : null;
   const activePairs = [];
   const creature = currentCreature();
   if (creature) {
     const existingForActive = sourcePairs.filter((pair) => {
-      return Number(pair.leftId) === activeLeftId
-        && Number(pair.rightId) === activeRightId;
+      if (Number(pair.leftId) !== activeLeftId) {
+        return false;
+      }
+      if (isSingleFrame) {
+        return Number(pair.leftFrameIndex) === singleTargetFrameIndex;
+      }
+      return Number(pair.rightId) === activeRightId;
     });
     const existingByFrame = new Map(
       existingForActive.map((pair) => [Number(pair.leftFrameIndex), pair]),
@@ -920,6 +1087,16 @@ function buildGenericPairsPayload(selectionOverride = null) {
         }
         const existing = existingByFrame.get(Number(entry.frameIndex));
         const process = { ...(existing?.process || templatePair?.process || {}) };
+        if (
+          isSingleFrame
+          && existing
+          && (
+            Number(existing.rightId) !== activeRightId
+            || Number(existing.rightFrameIndex) !== rightFrameIndex
+          )
+        ) {
+          delete process.crop;
+        }
         if (creature.horizontalFlip) {
           process.flipX = true;
         }
@@ -928,7 +1105,7 @@ function buildGenericPairsPayload(selectionOverride = null) {
           leftFrameIndex: Number(entry.frameIndex),
           right: activeRightItem,
           rightFrameIndex,
-          score: existing?.score ?? templatePair?.score ?? context.animation.score,
+          score: existing?.score ?? templatePair?.score ?? context.animation?.score ?? 1,
           cutoutMode: existing?.cutoutMode || templatePair?.cutoutMode || defaultCutoutMode,
           process,
         });
@@ -939,11 +1116,15 @@ function buildGenericPairsPayload(selectionOverride = null) {
     }
   }
 
-  // Insert updated entries at the active creature's original position so item IDs do not shift on reload.
+  // Insert updated entries at the original position so item IDs do not shift on reload.
   const payload = [];
   let insertedActive = false;
   for (const pair of sourcePairs) {
-    if (Number(pair.leftId) === activeLeftId) {
+    const matchesTarget = isSingleFrame
+      ? (Number(pair.leftId) === activeLeftId
+        && Number(pair.leftFrameIndex) === singleTargetFrameIndex)
+      : Number(pair.leftId) === activeLeftId;
+    if (matchesTarget) {
       if (!insertedActive) {
         payload.push(...activePairs);
         insertedActive = true;
@@ -1003,6 +1184,22 @@ function createBadge(text, className = "") {
 }
 
 function renderCreatureOptions() {
+  if (genericContext?.singleFrameEntries?.length) {
+    const baseName = (genericContext.leftItem?.name || "").replace(/\.DEF$/i, "");
+    elements.select.disabled = false;
+    const fragment = document.createDocumentFragment();
+    for (const entry of genericContext.singleFrameEntries) {
+      const option = document.createElement("option");
+      option.value = String(entry.leftFrameIndex);
+      const rightLabel = (entry.rightName || "").replace(/\.DEF$/i, "");
+      const flipTag = entry.flipX ? " · 镜像" : "";
+      option.textContent = `${String(entry.frame).padStart(3, "0")} · ${baseName} ${entry.group}:${entry.frame} → ${rightLabel}${flipTag}`;
+      fragment.append(option);
+    }
+    elements.select.replaceChildren(fragment);
+    elements.select.value = String(genericContext.singleLeftFrameIndex);
+    return;
+  }
   elements.select.disabled = !data.creatures?.length;
   const fragment = document.createDocumentFragment();
   for (const creature of data.creatures) {
@@ -1019,11 +1216,22 @@ function renderSummary(creature) {
   const fragment = document.createDocumentFragment();
   const name = document.createElement("span");
   name.className = "summary-name";
-  name.textContent = `${String(creature.id).padStart(3, "0")} ${creature.name}`;
+  name.textContent = creature.singleFrame
+    ? creature.name
+    : `${String(creature.id).padStart(3, "0")} ${creature.name}`;
   fragment.append(name);
   fragment.append(createBadge(creature.mapAnimation));
-  fragment.append(createBadge(`${creature.combatAnimation} · group ${creature.combatGroup}`));
-  fragment.append(createBadge("规则：0→g2#0 · i→g1#i", "good"));
+  fragment.append(createBadge(
+    creature.singleFrame
+      ? `${creature.combatAnimation} · 共 ${creature.candidateGroups.length} 组`
+      : `${creature.combatAnimation} · group ${creature.combatGroup}`,
+  ));
+  fragment.append(createBadge(
+    creature.singleFrame
+      ? "单帧映射：点击或拖拽候选帧替换"
+      : "规则：0→g2#0 · i→g1#i",
+    "good",
+  ));
   fragment.append(createBadge(`score ${creature.score.toFixed(3)}`));
   if (creature.patternSummary) {
     const similarity = Math.round(creature.patternSummary.meanSimilarity * 100);
@@ -1504,7 +1712,9 @@ function renderMapping(creature) {
   const combatScale = mappedCombatDisplayScale(creature, lookup);
   const fragment = document.createDocumentFragment();
   const overrides = creatureOverrides(creature);
-  fragment.append(createAnimationColumn(creature, mapScale, combatScale));
+  if (!creature.singleFrame) {
+    fragment.append(createAnimationColumn(creature, mapScale, combatScale));
+  }
 
   for (const mapFrame of creature.mapFrames) {
     const mapping = effectiveMapping(creature, mapFrame);
@@ -1630,7 +1840,9 @@ function renderMapping(creature) {
   }
 
   elements.mappingStrip.replaceChildren(fragment);
-  elements.mappingCount.textContent = `${creature.mapFrames.length} 个去重帧`;
+  elements.mappingCount.textContent = creature.singleFrame
+    ? "单帧映射（1 帧）"
+    : `${creature.mapFrames.length} 个去重帧`;
   if (window.lucide) {
     window.lucide.createIcons({ attrs: { width: 15, height: 15 } });
   }
@@ -1953,7 +2165,11 @@ function renderCandidates(creature) {
     toMappingButton.addEventListener("click", () => {
       applyCandidateGroupToMappings(creature, group);
     });
-    heading.append(titleButton, toMappingButton);
+    if (creature.singleFrame) {
+      heading.append(titleButton);
+    } else {
+      heading.append(titleButton, toMappingButton);
+    }
 
     const groupScale = candidateGroupDisplayScale(group);
     const grid = document.createElement("div");
@@ -2003,6 +2219,13 @@ function renderCandidates(creature) {
 
       button.addEventListener("click", () => {
         if (suppressCandidateClick) {
+          return;
+        }
+        if (creature.singleFrame && creature.mapFrames.length === 1) {
+          applyMapping(creature, creature.mapFrames[0], {
+            group: group.group,
+            frame: frame.frame,
+          });
           return;
         }
         pickedCandidate = {
@@ -2197,7 +2420,34 @@ function applyMapping(creature, mapFrame, candidate) {
   showToast(`地图 #${mapFrame.mapFrame} → g${candidate.group} · #${candidate.frame}`);
 }
 
+async function navigateSingleFrameEntry(entry) {
+  if (!entry || !genericContext) {
+    return;
+  }
+  await persistState();
+  pickedCandidate = null;
+  await loadGenericReviewer({
+    leftFrameIndex: entry.leftFrameIndex,
+    rightId: entry.rightId,
+    rightName: entry.rightName,
+  });
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
+}
+
 function navigateCreature(offset) {
+  if (genericContext?.singleFrameEntries?.length) {
+    const entries = genericContext.singleFrameEntries;
+    const currentIndex = entries.findIndex(
+      (entry) => entry.leftFrameIndex === genericContext.singleLeftFrameIndex,
+    );
+    const target = entries[currentIndex + offset];
+    if (!target) {
+      return;
+    }
+    void navigateSingleFrameEntry(target);
+    return;
+  }
   const currentIndex = currentCreatureIndex();
   const target = data.creatures[currentIndex + offset];
   if (!target) {
@@ -2272,16 +2522,29 @@ function render() {
     elements.exportButton.disabled = true;
     return;
   }
+  const singleEntries = genericContext?.singleFrameEntries || null;
+  const singleIndex = singleEntries
+    ? singleEntries.findIndex(
+        (entry) => entry.leftFrameIndex === genericContext.singleLeftFrameIndex,
+      )
+    : -1;
   const currentIndex = currentCreatureIndex();
   stopAnimation();
   stopGroupAnimations();
   selectedCreatureId = creature.id;
-  elements.select.value = String(creature.id);
-  elements.previousButton.disabled = currentIndex <= 0;
-  elements.nextButton.disabled = currentIndex >= data.creatures.length - 1;
+  elements.select.value = singleEntries
+    ? String(genericContext.singleLeftFrameIndex)
+    : String(creature.id);
+  elements.previousButton.disabled = singleEntries
+    ? singleIndex <= 0
+    : currentIndex <= 0;
+  elements.nextButton.disabled = singleEntries
+    ? (singleIndex < 0 || singleIndex >= singleEntries.length - 1)
+    : currentIndex >= data.creatures.length - 1;
   elements.select.disabled = false;
   elements.resetButton.disabled = false;
-  elements.patternButton.disabled = false;
+  elements.patternButton.hidden = Boolean(creature.singleFrame);
+  elements.patternButton.disabled = Boolean(creature.singleFrame);
   elements.exportButton.disabled = false;
   renderSummary(creature);
   renderMapping(creature);
@@ -2297,6 +2560,16 @@ function exportMappings() {
 }
 
 elements.select.addEventListener("change", () => {
+  if (genericContext?.singleFrameEntries?.length) {
+    const targetIndex = Number(elements.select.value);
+    const targetEntry = genericContext.singleFrameEntries.find(
+      (entry) => entry.leftFrameIndex === targetIndex,
+    );
+    if (targetEntry) {
+      void navigateSingleFrameEntry(targetEntry);
+    }
+    return;
+  }
   selectedCreatureId = Number(elements.select.value);
   markStateChanged();
   pickedCandidate = null;
@@ -2398,23 +2671,49 @@ async function loadGenericReviewer(overrides = null) {
     ? Number(overrides.rightId)
     : (genericContext ? Number(genericContext.rightItem?.id) : REQUESTED_RIGHT_ID);
 
+  const hasOverrideLeftFrameIndex = overrides?.leftFrameIndex !== undefined
+    && overrides?.leftFrameIndex !== null
+    && overrides?.leftFrameIndex !== ""
+    && Number.isInteger(Number(overrides.leftFrameIndex));
+  const preferredLeftFrameIndex = hasOverrideLeftFrameIndex
+    ? Number(overrides.leftFrameIndex)
+    : (
+        Number.isInteger(genericContext?.singleLeftFrameIndex)
+          ? genericContext.singleLeftFrameIndex
+          : (Number.isInteger(REQUESTED_LEFT_FRAME_INDEX) ? REQUESTED_LEFT_FRAME_INDEX : NaN)
+      );
+  const isSingleFrame = Number.isInteger(preferredLeftFrameIndex);
+
+  const matched = isSingleFrame
+    ? findGenericSingleFrame(selection, {
+        leftName: preferredLeftName,
+        rightName: preferredRightName,
+        leftId: preferredLeftId,
+        rightId: preferredRightId,
+        leftFrameIndex: preferredLeftFrameIndex,
+      })
+    : findGenericAnimation(selection, {
+        leftName: preferredLeftName,
+        rightName: preferredRightName,
+        leftId: preferredLeftId,
+        rightId: preferredRightId,
+      });
   const {
     animation,
     leftItems,
     rightItems,
     leftItem,
     rightItem,
-  } = findGenericAnimation(selection, {
-    leftName: preferredLeftName,
-    rightName: preferredRightName,
-    leftId: preferredLeftId,
-    rightId: preferredRightId,
-  });
-  if (!animation) {
+  } = matched;
+  if (!isSingleFrame && !animation) {
     throw new Error("该动画没有完成了初步 DEF 配对的映射。");
   }
   if (!leftItem || !rightItem) {
-    throw new Error("找不到 1:1 DEF 配对对应的动画文件。");
+    throw new Error(
+      isSingleFrame
+        ? "找不到该单帧映射对应的目标或源 DEF 文件。"
+        : "找不到 1:1 DEF 配对对应的动画文件。",
+    );
   }
 
   const isReload = Boolean(genericContext);
@@ -2428,7 +2727,9 @@ async function loadGenericReviewer(overrides = null) {
     rightItems,
     leftItem,
     rightItem,
-    animation,
+    animation: animation || { leftId: leftItem.id, rightId: rightItem.id, score: 1, process: {} },
+    singleLeftFrameIndex: isSingleFrame ? matched.singleLeftFrameIndex : null,
+    singleFrameEntries: isSingleFrame ? matched.singleFrameEntries : null,
     filePath: selection.pairingsPath || "",
     savedAt: new Date().toISOString(),
   };
