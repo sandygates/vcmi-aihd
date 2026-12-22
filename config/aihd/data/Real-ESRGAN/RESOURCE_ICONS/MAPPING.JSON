@@ -1,10 +1,752 @@
 {
-    "version": 1,
-    "process": {
-        "cutout": "MANUAL",
-        "fit": "ASPECT_FIT",
-        "trim": 16
-    },
+    "animations": [
+        {
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF",
+            "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF"
+        }
+    ],
+    "mapping": [
+        {
+            "process": {
+                "fit": "COVER"
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
+            "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:0"
+        },
+        {
+            "process": {
+                "fit": "COVER"
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:1"
+        },
+        {
+            "process": {
+                "fit": "COVER"
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2",
+            "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:2"
+        },
+        {
+            "process": {
+                "fit": "COVER"
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
+            "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:3"
+        },
+        {
+            "process": {
+                "fit": "COVER"
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:4",
+            "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:4"
+        },
+        {
+            "process": {
+                "fit": "COVER"
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5",
+            "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:5"
+        },
+        {
+            "process": {
+                "fit": "COVER"
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:6"
+        },
+        {
+            "process": {
+                "fit": "COVER"
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
+            "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:0"
+        },
+        {
+            "process": {
+                "fit": "COVER"
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:1"
+        },
+        {
+            "process": {
+                "fit": "COVER"
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2",
+            "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:2"
+        },
+        {
+            "process": {
+                "fit": "COVER"
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
+            "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:3"
+        },
+        {
+            "process": {
+                "fit": "COVER"
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:4",
+            "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:4"
+        },
+        {
+            "process": {
+                "fit": "COVER"
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5",
+            "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:5"
+        },
+        {
+            "process": {
+                "fit": "COVER"
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:6"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:15"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:18"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:38"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:47"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:52"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:60"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:70"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:79"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:84"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:4",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:94"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:111"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:142"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:143"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:15"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:18"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:38"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:47"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:52"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:60"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:70"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:79"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:84"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:4",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:94"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:111"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:142"
+        },
+        {
+            "process": {
+                "cutout": "NONE",
+                "fit": "COVER",
+                "trim": false
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:143"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "placements": [
+                    {
+                        "height": 32,
+                        "width": 32,
+                        "x": 13,
+                        "y": 16
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
+            "target": "DATA/H3SPRITE.LOD|BORES.DEF:0:0"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "placements": [
+                    {
+                        "height": 32,
+                        "width": 32,
+                        "x": 13,
+                        "y": 16
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|BORES.DEF:0:1"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "placements": [
+                    {
+                        "height": 32,
+                        "width": 32,
+                        "x": 13,
+                        "y": 16
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2",
+            "target": "DATA/H3SPRITE.LOD|BORES.DEF:0:2"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "placements": [
+                    {
+                        "height": 32,
+                        "width": 32,
+                        "x": 13,
+                        "y": 16
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
+            "target": "DATA/H3SPRITE.LOD|BORES.DEF:0:3"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "placements": [
+                    {
+                        "height": 32,
+                        "width": 32,
+                        "x": 13,
+                        "y": 16
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:4",
+            "target": "DATA/H3SPRITE.LOD|BORES.DEF:0:4"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "placements": [
+                    {
+                        "height": 32,
+                        "width": 32,
+                        "x": 13,
+                        "y": 16
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5",
+            "target": "DATA/H3SPRITE.LOD|BORES.DEF:0:5"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "placements": [
+                    {
+                        "height": 32,
+                        "width": 32,
+                        "x": 13,
+                        "y": 16
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|BORES.DEF:0:6"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "placements": [
+                    {
+                        "height": 28,
+                        "width": 32,
+                        "x": 8,
+                        "y": 2
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:4",
+            "target": "DATA/H3SPRITE.LOD|SCNRSTAR.DEF:0:1"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "placements": [
+                    {
+                        "height": 26,
+                        "width": 32,
+                        "x": 8,
+                        "y": 3
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5",
+            "target": "DATA/H3SPRITE.LOD|SCNRSTAR.DEF:0:2"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "placements": [
+                    {
+                        "height": 28,
+                        "width": 32,
+                        "x": 8,
+                        "y": 2
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|SCNRSTAR.DEF:0:3"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "placements": [
+                    {
+                        "height": 26,
+                        "width": 32,
+                        "x": 8,
+                        "y": 3
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
+            "target": "DATA/H3SPRITE.LOD|SCNRSTAR.DEF:0:5"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "placements": [
+                    {
+                        "height": 26,
+                        "width": 32,
+                        "x": 8,
+                        "y": 3
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|SCNRSTAR.DEF:0:8"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "placements": [
+                    {
+                        "height": 38,
+                        "width": 39,
+                        "x": 11,
+                        "y": 5
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:4",
+            "target": "DATA/H3SPRITE.LOD|CAMPSTAR.DEF:0:1"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "placements": [
+                    {
+                        "height": 36,
+                        "width": 39,
+                        "x": 11,
+                        "y": 6
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5",
+            "target": "DATA/H3SPRITE.LOD|CAMPSTAR.DEF:0:2"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "placements": [
+                    {
+                        "height": 38,
+                        "width": 39,
+                        "x": 11,
+                        "y": 5
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|CAMPSTAR.DEF:0:3"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "crop": {
+                    "height": 71,
+                    "width": 90,
+                    "x": -4,
+                    "y": 18
+                },
+                "placements": [
+                    {
+                        "height": 36,
+                        "width": 39,
+                        "x": 11,
+                        "y": 6
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
+            "target": "DATA/H3SPRITE.LOD|CAMPSTAR.DEF:0:5"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "placements": [
+                    {
+                        "height": 36,
+                        "width": 39,
+                        "x": 11,
+                        "y": 6
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|CAMPSTAR.DEF:0:8"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "crop": {
+                    "height": 71,
+                    "width": 104,
+                    "x": -12,
+                    "y": 12
+                },
+                "placements": [
+                    {
+                        "height": 15,
+                        "width": 20,
+                        "x": 1,
+                        "y": 0
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
+            "target": "DATA/H3SPRITE.LOD|TSRESOUR.DEF:0:0"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "crop": {
+                    "height": 65,
+                    "width": 95,
+                    "x": -8,
+                    "y": 16
+                },
+                "placements": [
+                    {
+                        "height": 15,
+                        "width": 20,
+                        "x": 1,
+                        "y": 0
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|TSRESOUR.DEF:0:1"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "crop": {
+                    "height": 77,
+                    "width": 113,
+                    "x": -16,
+                    "y": 7
+                },
+                "placements": [
+                    {
+                        "height": 15,
+                        "width": 20,
+                        "x": 1,
+                        "y": 0
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2",
+            "target": "DATA/H3SPRITE.LOD|TSRESOUR.DEF:0:2"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "crop": {
+                    "height": 53,
+                    "width": 78,
+                    "x": 2,
+                    "y": 26
+                },
+                "placements": [
+                    {
+                        "height": 15,
+                        "width": 20,
+                        "x": 1,
+                        "y": 0
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
+            "target": "DATA/H3SPRITE.LOD|TSRESOUR.DEF:0:3"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "crop": {
+                    "height": 79,
+                    "width": 116,
+                    "x": -17,
+                    "y": 6
+                },
+                "placements": [
+                    {
+                        "height": 15,
+                        "width": 20,
+                        "x": 1,
+                        "y": 0
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:4",
+            "target": "DATA/H3SPRITE.LOD|TSRESOUR.DEF:0:4"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "crop": {
+                    "height": 66,
+                    "width": 97,
+                    "x": -7,
+                    "y": 16
+                },
+                "placements": [
+                    {
+                        "height": 15,
+                        "width": 20,
+                        "x": 1,
+                        "y": 0
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5",
+            "target": "DATA/H3SPRITE.LOD|TSRESOUR.DEF:0:5"
+        },
+        {
+            "process": {
+                "background": "clean-target",
+                "crop": {
+                    "height": 72,
+                    "width": 106,
+                    "x": -11,
+                    "y": 10
+                },
+                "placements": [
+                    {
+                        "height": 15,
+                        "width": 20,
+                        "x": 1,
+                        "y": 0
+                    }
+                ]
+            },
+            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|TSRESOUR.DEF:0:6"
+        }
+    ],
     "masks": {
         "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0": "mask/DATA/H3SPRITE.LOD/RESOUR82.DEF/0_0.PNG",
         "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1": "mask/DATA/H3SPRITE.LOD/RESOUR82.DEF/0_1.PNG",
@@ -14,946 +756,10 @@
         "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5": "mask/DATA/H3SPRITE.LOD/RESOUR82.DEF/0_5.PNG",
         "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6": "mask/DATA/H3SPRITE.LOD/RESOUR82.DEF/0_6.PNG"
     },
-    "mapping": [
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
-            "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:0"
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1",
-            "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:1"
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2",
-            "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:2"
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
-            "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:3"
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:4",
-            "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:4"
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5",
-            "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:5"
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:6"
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
-            "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:0"
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1",
-            "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:1"
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2",
-            "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:2"
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
-            "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:3"
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:4",
-            "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:4"
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5",
-            "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:5"
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:6"
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:15",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:18",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:38",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:47",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:52",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:60",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:70",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:79",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:84",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:4",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:94",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:111",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:142",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:143",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:15",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:18",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1",
-            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:38",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:47",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:52",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
-            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:60",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:70",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:79",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:84",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:4",
-            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:94",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5",
-            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:111",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:142",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:143",
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
-            "target": "DATA/H3SPRITE.LOD|BORES.DEF:0:0",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 13,
-                        "y": 16,
-                        "width": 32,
-                        "height": 32
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1",
-            "target": "DATA/H3SPRITE.LOD|BORES.DEF:0:1",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 13,
-                        "y": 16,
-                        "width": 32,
-                        "height": 32
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2",
-            "target": "DATA/H3SPRITE.LOD|BORES.DEF:0:2",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 13,
-                        "y": 16,
-                        "width": 32,
-                        "height": 32
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
-            "target": "DATA/H3SPRITE.LOD|BORES.DEF:0:3",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 13,
-                        "y": 16,
-                        "width": 32,
-                        "height": 32
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:4",
-            "target": "DATA/H3SPRITE.LOD|BORES.DEF:0:4",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 13,
-                        "y": 16,
-                        "width": 32,
-                        "height": 32
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5",
-            "target": "DATA/H3SPRITE.LOD|BORES.DEF:0:5",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 13,
-                        "y": 16,
-                        "width": 32,
-                        "height": 32
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|BORES.DEF:0:6",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 13,
-                        "y": 16,
-                        "width": 32,
-                        "height": 32
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
-            "target": "DATA/H3SPRITE.LOD|BORES.DEF:0:7",
-            "process": {
-                "background": "clean-target",
-                "inputs": [
-                    {
-                        "role": "foreground1",
-                        "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2"
-                    }
-                ],
-                "placements": [
-                    {
-                        "x": 4,
-                        "y": 7,
-                        "width": 31,
-                        "height": 29
-                    },
-                    {
-                        "x": 23,
-                        "y": 29,
-                        "width": 31,
-                        "height": 29
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5",
-            "target": "DATA/H3SPRITE.LOD|BORES.DEF:0:8",
-            "process": {
-                "background": "clean-target",
-                "inputs": [
-                    {
-                        "role": "foreground1",
-                        "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1"
-                    },
-                    {
-                        "role": "foreground2",
-                        "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:4"
-                    },
-                    {
-                        "role": "foreground3",
-                        "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3"
-                    }
-                ],
-                "placements": [
-                    {
-                        "x": 7,
-                        "y": 11,
-                        "width": 21,
-                        "height": 19
-                    },
-                    {
-                        "x": 31,
-                        "y": 11,
-                        "width": 21,
-                        "height": 19
-                    },
-                    {
-                        "x": 7,
-                        "y": 32,
-                        "width": 21,
-                        "height": 21
-                    },
-                    {
-                        "x": 31,
-                        "y": 34,
-                        "width": 21,
-                        "height": 19
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
-            "target": "DATA/H3SPRITE.LOD|SCNRSTAR.DEF:0:0",
-            "process": {
-                "background": "clean-target",
-                "inputs": [
-                    {
-                        "role": "foreground1",
-                        "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2"
-                    }
-                ],
-                "placements": [
-                    {
-                        "x": 4,
-                        "y": 3,
-                        "width": 23,
-                        "height": 21
-                    },
-                    {
-                        "x": 20,
-                        "y": 8,
-                        "width": 23,
-                        "height": 21
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:4",
-            "target": "DATA/H3SPRITE.LOD|SCNRSTAR.DEF:0:1",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 8,
-                        "y": 2,
-                        "width": 32,
-                        "height": 28
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5",
-            "target": "DATA/H3SPRITE.LOD|SCNRSTAR.DEF:0:2",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 8,
-                        "y": 3,
-                        "width": 32,
-                        "height": 26
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1",
-            "target": "DATA/H3SPRITE.LOD|SCNRSTAR.DEF:0:3",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 8,
-                        "y": 2,
-                        "width": 32,
-                        "height": 28
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
-            "target": "DATA/H3SPRITE.LOD|SCNRSTAR.DEF:0:4",
-            "process": {
-                "background": "clean-target",
-                "inputs": [
-                    {
-                        "role": "foreground1",
-                        "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2"
-                    }
-                ],
-                "placements": [
-                    {
-                        "x": 4,
-                        "y": 3,
-                        "width": 23,
-                        "height": 21
-                    },
-                    {
-                        "x": 20,
-                        "y": 8,
-                        "width": 23,
-                        "height": 21
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
-            "target": "DATA/H3SPRITE.LOD|SCNRSTAR.DEF:0:5",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 8,
-                        "y": 3,
-                        "width": 32,
-                        "height": 26
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
-            "target": "DATA/H3SPRITE.LOD|SCNRSTAR.DEF:0:6",
-            "process": {
-                "background": "clean-target",
-                "inputs": [
-                    {
-                        "role": "foreground1",
-                        "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2"
-                    }
-                ],
-                "placements": [
-                    {
-                        "x": 4,
-                        "y": 3,
-                        "width": 23,
-                        "height": 21
-                    },
-                    {
-                        "x": 20,
-                        "y": 8,
-                        "width": 23,
-                        "height": 21
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
-            "target": "DATA/H3SPRITE.LOD|SCNRSTAR.DEF:0:7",
-            "process": {
-                "background": "clean-target",
-                "inputs": [
-                    {
-                        "role": "foreground1",
-                        "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2"
-                    }
-                ],
-                "placements": [
-                    {
-                        "x": 4,
-                        "y": 3,
-                        "width": 23,
-                        "height": 21
-                    },
-                    {
-                        "x": 20,
-                        "y": 8,
-                        "width": 23,
-                        "height": 21
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|SCNRSTAR.DEF:0:8",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 8,
-                        "y": 3,
-                        "width": 32,
-                        "height": 26
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
-            "target": "DATA/H3SPRITE.LOD|CAMPSTAR.DEF:0:0",
-            "process": {
-                "background": "clean-target",
-                "inputs": [
-                    {
-                        "role": "foreground1",
-                        "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2"
-                    }
-                ],
-                "placements": [
-                    {
-                        "x": 6,
-                        "y": 5,
-                        "width": 29,
-                        "height": 27
-                    },
-                    {
-                        "x": 25,
-                        "y": 16,
-                        "width": 29,
-                        "height": 27
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:4",
-            "target": "DATA/H3SPRITE.LOD|CAMPSTAR.DEF:0:1",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 11,
-                        "y": 5,
-                        "width": 39,
-                        "height": 38
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5",
-            "target": "DATA/H3SPRITE.LOD|CAMPSTAR.DEF:0:2",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 11,
-                        "y": 6,
-                        "width": 39,
-                        "height": 36
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1",
-            "target": "DATA/H3SPRITE.LOD|CAMPSTAR.DEF:0:3",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 11,
-                        "y": 5,
-                        "width": 39,
-                        "height": 38
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
-            "target": "DATA/H3SPRITE.LOD|CAMPSTAR.DEF:0:4",
-            "process": {
-                "background": "clean-target",
-                "inputs": [
-                    {
-                        "role": "foreground1",
-                        "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2"
-                    }
-                ],
-                "placements": [
-                    {
-                        "x": 6,
-                        "y": 5,
-                        "width": 29,
-                        "height": 27
-                    },
-                    {
-                        "x": 25,
-                        "y": 16,
-                        "width": 29,
-                        "height": 27
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
-            "target": "DATA/H3SPRITE.LOD|CAMPSTAR.DEF:0:5",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 11,
-                        "y": 6,
-                        "width": 39,
-                        "height": 36
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
-            "target": "DATA/H3SPRITE.LOD|CAMPSTAR.DEF:0:6",
-            "process": {
-                "background": "clean-target",
-                "inputs": [
-                    {
-                        "role": "foreground1",
-                        "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2"
-                    }
-                ],
-                "placements": [
-                    {
-                        "x": 6,
-                        "y": 5,
-                        "width": 29,
-                        "height": 27
-                    },
-                    {
-                        "x": 25,
-                        "y": 16,
-                        "width": 29,
-                        "height": 27
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
-            "target": "DATA/H3SPRITE.LOD|CAMPSTAR.DEF:0:7",
-            "process": {
-                "background": "clean-target",
-                "inputs": [
-                    {
-                        "role": "foreground1",
-                        "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2"
-                    }
-                ],
-                "placements": [
-                    {
-                        "x": 6,
-                        "y": 5,
-                        "width": 29,
-                        "height": 27
-                    },
-                    {
-                        "x": 25,
-                        "y": 16,
-                        "width": 29,
-                        "height": 27
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|CAMPSTAR.DEF:0:8",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 11,
-                        "y": 6,
-                        "width": 39,
-                        "height": 36
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
-            "target": "DATA/H3SPRITE.LOD|TSRESOUR.DEF:0:0",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 1,
-                        "y": 0,
-                        "width": 20,
-                        "height": 15
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1",
-            "target": "DATA/H3SPRITE.LOD|TSRESOUR.DEF:0:1",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 1,
-                        "y": 0,
-                        "width": 20,
-                        "height": 15
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2",
-            "target": "DATA/H3SPRITE.LOD|TSRESOUR.DEF:0:2",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 1,
-                        "y": 0,
-                        "width": 20,
-                        "height": 15
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
-            "target": "DATA/H3SPRITE.LOD|TSRESOUR.DEF:0:3",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 1,
-                        "y": 0,
-                        "width": 20,
-                        "height": 15
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:4",
-            "target": "DATA/H3SPRITE.LOD|TSRESOUR.DEF:0:4",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 1,
-                        "y": 0,
-                        "width": 20,
-                        "height": 15
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5",
-            "target": "DATA/H3SPRITE.LOD|TSRESOUR.DEF:0:5",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 1,
-                        "y": 0,
-                        "width": 20,
-                        "height": 15
-                    }
-                ]
-            }
-        },
-        {
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|TSRESOUR.DEF:0:6",
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "x": 1,
-                        "y": 0,
-                        "width": 20,
-                        "height": 15
-                    }
-                ]
-            }
-        }
-    ]
+    "process": {
+        "cutout": "MANUAL",
+        "fit": "ASPECT_FIT",
+        "trim": 16
+    },
+    "version": 1
 }

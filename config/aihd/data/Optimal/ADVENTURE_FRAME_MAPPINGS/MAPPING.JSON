@@ -30860,361 +30860,361 @@
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:1",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:0"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:1",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:25"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:2",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:1",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:1"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:2",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:1",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:24"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:2"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:3"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:4"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:5"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:6"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:7"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:8"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:9"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:10"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:11"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:12"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:13"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:14"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:15"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:16"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:17"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:18"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:19"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:20"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:21"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:22"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:23"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:4",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:26"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:4",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:27"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:4",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:28"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 98,
-                    "y": 107
+                    "height": 111,
+                    "width": 111,
+                    "x": 136,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:1:4",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWOGRE0.DEF:0:29"
         },
         {
@@ -46094,51 +46094,51 @@
         {
             "process": {
                 "crop": {
-                    "height": 114,
-                    "width": 114,
-                    "x": 145,
-                    "y": 142
+                    "height": 113,
+                    "width": 113,
+                    "x": 146,
+                    "y": 145
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CGRIFF.DEF:11:0",
+            "source": "DATA/H3SPRITE.LOD|CGRIFF.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:8"
         },
         {
             "process": {
                 "crop": {
-                    "height": 128,
-                    "width": 128,
-                    "x": 168,
-                    "y": 142
+                    "height": 112,
+                    "width": 112,
+                    "x": 172,
+                    "y": 145
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CGRIFF.DEF:11:0",
+            "source": "DATA/H3SPRITE.LOD|CGRIFF.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:9"
         },
         {
             "process": {
                 "crop": {
-                    "height": 136,
-                    "width": 136,
-                    "x": 131,
-                    "y": 135
+                    "height": 124,
+                    "width": 124,
+                    "x": 138,
+                    "y": 137
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CRGRIF.DEF:11:0",
+            "source": "DATA/H3SPRITE.LOD|CRGRIF.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:10"
         },
         {
             "process": {
                 "crop": {
-                    "height": 136,
-                    "width": 136,
-                    "x": 167,
-                    "y": 135
+                    "height": 124,
+                    "width": 124,
+                    "x": 171,
+                    "y": 137
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CRGRIF.DEF:11:0",
+            "source": "DATA/H3SPRITE.LOD|CRGRIF.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:11"
         },
         {
@@ -46194,26 +46194,26 @@
         {
             "process": {
                 "crop": {
-                    "height": 108,
-                    "width": 108,
-                    "x": 118,
-                    "y": 162
+                    "height": 92,
+                    "width": 92,
+                    "x": 129,
+                    "y": 176
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CMONKK.DEF:11:6",
+            "source": "DATA/H3SPRITE.LOD|CMONKK.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:16"
         },
         {
             "process": {
                 "crop": {
-                    "height": 104,
-                    "width": 104,
-                    "x": 178,
-                    "y": 165
+                    "height": 92,
+                    "width": 92,
+                    "x": 180,
+                    "y": 176
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CMONKK.DEF:11:6",
+            "source": "DATA/H3SPRITE.LOD|CMONKK.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:17"
         },
         {
@@ -46244,202 +46244,165 @@
         {
             "process": {
                 "crop": {
-                    "height": 125,
-                    "width": 125,
-                    "x": 147,
-                    "y": 141
-                }
-            },
-            "source": "DATA/H3SPRITE.LOD|CCAVLR.DEF:11:5",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:20"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 121,
-                    "width": 121,
-                    "x": 178,
-                    "y": 144
+                    "height": 138,
+                    "width": 138,
+                    "x": 173,
+                    "y": 129
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CCAVLR.DEF:11:5",
+            "source": "DATA/H3SPRITE.LOD|CCAVLR.DEF:4:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:21"
         },
         {
+            "source": "DATA/H3SPRITE.LOD|CANGEL.DEF:4:2",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:24",
             "process": {
                 "crop": {
-                    "height": 123,
-                    "width": 123,
-                    "x": 145,
-                    "y": 140
+                    "height": 111,
+                    "width": 111,
+                    "x": 118,
+                    "y": 147
                 }
-            },
-            "source": "DATA/H3SPRITE.LOD|CCHAMP.DEF:11:5",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:22"
+            }
         },
         {
             "process": {
                 "crop": {
-                    "height": 125,
-                    "width": 125,
-                    "x": 176,
-                    "y": 137
+                    "height": 111,
+                    "width": 111,
+                    "x": 150,
+                    "y": 147
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CCHAMP.DEF:11:5",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:23"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 106,
-                    "width": 106,
-                    "x": 113,
-                    "y": 145
-                }
-            },
-            "source": "DATA/H3SPRITE.LOD|CANGEL.DEF:13:0",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:24"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 108,
-                    "width": 108,
-                    "x": 142,
-                    "y": 145
-                },
-                "flipX": true
-            },
-            "source": "DATA/H3SPRITE.LOD|CANGEL.DEF:13:0",
+            "source": "DATA/H3SPRITE.LOD|CANGEL.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:25"
         },
         {
+            "source": "DATA/H3SPRITE.LOD|CRANGL.DEF:4:3",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:26",
             "process": {
                 "crop": {
-                    "height": 154,
-                    "width": 154,
-                    "x": 112,
-                    "y": 96
+                    "height": 136,
+                    "width": 136,
+                    "x": 124,
+                    "y": 123
                 }
-            },
-            "source": "DATA/H3SPRITE.LOD|CRANGL.DEF:12:2",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:26"
+            }
         },
         {
             "process": {
                 "crop": {
-                    "height": 160,
-                    "width": 160,
-                    "x": 153,
-                    "y": 98
+                    "height": 136,
+                    "width": 136,
+                    "x": 160,
+                    "y": 125
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CRANGL.DEF:12:2",
+            "source": "DATA/H3SPRITE.LOD|CRANGL.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:27"
         },
         {
             "process": {
                 "crop": {
-                    "height": 137,
-                    "width": 137,
-                    "x": 134,
-                    "y": 130
+                    "height": 132,
+                    "width": 132,
+                    "x": 123,
+                    "y": 134
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CCENTR.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|CCENTR.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:28"
         },
         {
             "process": {
                 "crop": {
-                    "height": 135,
-                    "width": 135,
-                    "x": 179,
-                    "y": 133
+                    "height": 134,
+                    "width": 134,
+                    "x": 166,
+                    "y": 134
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CCENTR.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|CCENTR.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:29"
         },
         {
             "process": {
                 "crop": {
-                    "height": 152,
-                    "width": 152,
-                    "x": 107,
-                    "y": 119
+                    "height": 142,
+                    "width": 142,
+                    "x": 101,
+                    "y": 129
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CECENT.DEF:1:1",
+            "source": "DATA/H3SPRITE.LOD|CECENT.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:30"
         },
         {
             "process": {
                 "crop": {
-                    "height": 154,
-                    "width": 154,
-                    "x": 175,
-                    "y": 118
+                    "height": 145,
+                    "width": 145,
+                    "x": 164,
+                    "y": 127
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CECENT.DEF:1:1",
+            "source": "DATA/H3SPRITE.LOD|CECENT.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:31"
         },
         {
             "process": {
                 "crop": {
-                    "height": 100,
-                    "width": 100,
-                    "x": 127,
-                    "y": 170
+                    "height": 99,
+                    "width": 99,
+                    "x": 119,
+                    "y": 165
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CDWARF.DEF:0:5",
+            "source": "DATA/H3SPRITE.LOD|CDWARF.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:32"
         },
         {
             "process": {
                 "crop": {
-                    "height": 94,
-                    "width": 94,
-                    "x": 186,
-                    "y": 174
+                    "height": 99,
+                    "width": 99,
+                    "x": 174,
+                    "y": 164
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CDWARF.DEF:0:5",
+            "source": "DATA/H3SPRITE.LOD|CDWARF.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:33"
         },
         {
             "process": {
                 "crop": {
-                    "height": 91,
-                    "width": 91,
-                    "x": 117,
-                    "y": 168
-                }
-            },
-            "source": "DATA/H3SPRITE.LOD|CBDWAR.DEF:13:3",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:34"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 120,
-                    "width": 120,
-                    "x": 186,
-                    "y": 159
+                    "height": 105,
+                    "width": 105,
+                    "x": 173,
+                    "y": 158
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CBDWAR.DEF:13:3",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:35"
+            "source": "DATA/H3SPRITE.LOD|CBDWAR.DEF:4:3",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:34"
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|CBDWAR.DEF:4:3",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:35",
+            "process": {
+                "crop": {
+                    "height": 111,
+                    "width": 111,
+                    "x": 94,
+                    "y": 155
+                }
+            }
         },
         {
             "process": {
@@ -46517,78 +46480,78 @@
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:41"
         },
         {
+            "source": "DATA/H3SPRITE.LOD|CAPEGS.DEF:4:2",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:42",
             "process": {
                 "crop": {
-                    "height": 136,
-                    "width": 136,
-                    "x": 127,
-                    "y": 126
+                    "height": 138,
+                    "width": 138,
+                    "x": 124,
+                    "y": 127
                 }
-            },
-            "source": "DATA/H3SPRITE.LOD|CAPEGS.DEF:11:0",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:42"
+            }
         },
         {
             "process": {
                 "crop": {
-                    "height": 134,
-                    "width": 134,
-                    "x": 165,
+                    "height": 138,
+                    "width": 138,
+                    "x": 160,
                     "y": 127
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CAPEGS.DEF:11:0",
+            "source": "DATA/H3SPRITE.LOD|CAPEGS.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:43"
         },
         {
+            "source": "DATA/H3SPRITE.LOD|CTREE.DEF:4:4",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:44",
             "process": {
                 "crop": {
-                    "height": 132,
-                    "width": 132,
-                    "x": 98,
-                    "y": 137
+                    "height": 124,
+                    "width": 124,
+                    "x": 102,
+                    "y": 143
                 }
-            },
-            "source": "DATA/H3SPRITE.LOD|CTREE.DEF:11:3",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:44"
+            }
         },
         {
             "process": {
                 "crop": {
-                    "height": 131,
-                    "width": 131,
-                    "x": 162,
-                    "y": 138
+                    "height": 124,
+                    "width": 124,
+                    "x": 161,
+                    "y": 143
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CTREE.DEF:11:3",
+            "source": "DATA/H3SPRITE.LOD|CTREE.DEF:4:4",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:45"
         },
         {
+            "source": "DATA/H3SPRITE.LOD|CBTREE.DEF:11:3",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:46",
             "process": {
                 "crop": {
-                    "height": 118,
-                    "width": 118,
-                    "x": 117,
-                    "y": 153
+                    "height": 127,
+                    "width": 127,
+                    "x": 114,
+                    "y": 142
                 }
-            },
-            "source": "DATA/H3SPRITE.LOD|CBTREE.DEF:11:1",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:46"
+            }
         },
         {
             "process": {
                 "crop": {
-                    "height": 120,
-                    "width": 120,
-                    "x": 157,
-                    "y": 152
+                    "height": 127,
+                    "width": 127,
+                    "x": 159,
+                    "y": 142
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CBTREE.DEF:11:1",
+            "source": "DATA/H3SPRITE.LOD|CBTREE.DEF:11:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:47"
         },
         {
@@ -46644,201 +46607,201 @@
         {
             "process": {
                 "crop": {
-                    "height": 151,
-                    "width": 151,
-                    "x": 127,
-                    "y": 124
+                    "height": 138,
+                    "width": 138,
+                    "x": 137,
+                    "y": 128
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CGDRAG.DEF:13:8",
+            "source": "DATA/H3SPRITE.LOD|CGDRAG.DEF:4:5",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:52"
         },
         {
             "process": {
                 "crop": {
-                    "height": 143,
-                    "width": 143,
-                    "x": 152,
-                    "y": 127
+                    "height": 140,
+                    "width": 140,
+                    "x": 157,
+                    "y": 128
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CGDRAG.DEF:13:8",
+            "source": "DATA/H3SPRITE.LOD|CGDRAG.DEF:4:5",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:53"
         },
         {
             "process": {
                 "crop": {
-                    "height": 136,
-                    "width": 136,
-                    "x": 138,
-                    "y": 134
+                    "height": 135,
+                    "width": 135,
+                    "x": 137,
+                    "y": 132
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CDDRAG.DEF:12:8",
+            "source": "DATA/H3SPRITE.LOD|CDDRAG.DEF:4:5",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:54"
         },
         {
             "process": {
                 "crop": {
-                    "height": 148,
-                    "width": 148,
-                    "x": 154,
-                    "y": 130
+                    "height": 134,
+                    "width": 134,
+                    "x": 157,
+                    "y": 135
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CDDRAG.DEF:12:8",
+            "source": "DATA/H3SPRITE.LOD|CDDRAG.DEF:4:5",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:55"
         },
         {
+            "source": "DATA/H3SPRITE.LOD|CGREMA.DEF:4:4",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:56",
             "process": {
                 "crop": {
-                    "height": 107,
-                    "width": 107,
-                    "x": 169,
-                    "y": 163
-                },
-                "flipX": true
-            },
-            "source": "DATA/H3SPRITE.LOD|CGREMA.DEF:11:3",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:56"
+                    "height": 104,
+                    "width": 104,
+                    "x": 122,
+                    "y": 167
+                }
+            }
         },
         {
             "process": {
                 "crop": {
                     "height": 104,
                     "width": 104,
-                    "x": 115,
-                    "y": 165
-                }
+                    "x": 174,
+                    "y": 167
+                },
+                "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CGREMA.DEF:11:3",
+            "source": "DATA/H3SPRITE.LOD|CGREMA.DEF:4:4",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:57"
         },
         {
+            "source": "DATA/H3SPRITE.LOD|CGREMM.DEF:4:4",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:58",
             "process": {
                 "crop": {
-                    "height": 118,
-                    "width": 118,
-                    "x": 120,
-                    "y": 155
+                    "height": 111,
+                    "width": 111,
+                    "x": 125,
+                    "y": 162
                 }
-            },
-            "source": "DATA/H3SPRITE.LOD|CGREMM.DEF:14:11",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:58"
+            }
         },
         {
             "process": {
                 "crop": {
-                    "height": 115,
-                    "width": 115,
+                    "height": 111,
+                    "width": 111,
+                    "x": 156,
+                    "y": 160
+                },
+                "flipX": true
+            },
+            "source": "DATA/H3SPRITE.LOD|CGREMM.DEF:4:4",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:59"
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|CGARGO.DEF:4:1",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:60",
+            "process": {
+                "crop": {
+                    "height": 94,
+                    "width": 94,
+                    "x": 126,
+                    "y": 166
+                }
+            }
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 105,
+                    "width": 105,
                     "x": 154,
                     "y": 156
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CGREMM.DEF:14:11",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:59"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 78,
-                    "width": 78,
-                    "x": 148,
-                    "y": 181
-                }
-            },
-            "source": "DATA/H3SPRITE.LOD|CGARGO.DEF:2:1",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:60"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 77,
-                    "width": 77,
-                    "x": 175,
-                    "y": 179
-                },
-                "flipX": true
-            },
-            "source": "DATA/H3SPRITE.LOD|CGARGO.DEF:2:1",
+            "source": "DATA/H3SPRITE.LOD|CGARGO.DEF:4:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:61"
         },
         {
+            "source": "DATA/H3SPRITE.LOD|COGARG.DEF:4:1",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:62",
             "process": {
                 "crop": {
-                    "height": 84,
-                    "width": 84,
-                    "x": 140,
-                    "y": 178
+                    "height": 108,
+                    "width": 108,
+                    "x": 111,
+                    "y": 164
                 }
-            },
-            "source": "DATA/H3SPRITE.LOD|COGARG.DEF:2:3",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:62"
+            }
         },
         {
             "process": {
                 "crop": {
-                    "height": 79,
-                    "width": 79,
-                    "x": 176,
-                    "y": 179
+                    "height": 108,
+                    "width": 108,
+                    "x": 154,
+                    "y": 162
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|COGARG.DEF:2:3",
+            "source": "DATA/H3SPRITE.LOD|COGARG.DEF:4:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:63"
         },
         {
+            "source": "DATA/H3SPRITE.LOD|CSGOLE.DEF:4:3",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:64",
             "process": {
                 "crop": {
                     "height": 104,
                     "width": 104,
                     "x": 118,
-                    "y": 165
+                    "y": 163
                 }
-            },
-            "source": "DATA/H3SPRITE.LOD|CSGOLE.DEF:0:5",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:64"
+            }
         },
         {
             "process": {
                 "crop": {
-                    "height": 100,
-                    "width": 100,
-                    "x": 170,
-                    "y": 169
+                    "height": 103,
+                    "width": 103,
+                    "x": 169,
+                    "y": 164
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CSGOLE.DEF:0:5",
+            "source": "DATA/H3SPRITE.LOD|CSGOLE.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:65"
         },
         {
+            "source": "DATA/H3SPRITE.LOD|CIGOLE.DEF:4:3",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:66",
             "process": {
                 "crop": {
-                    "height": 96,
-                    "width": 96,
-                    "x": 122,
+                    "height": 105,
+                    "width": 105,
+                    "x": 114,
                     "y": 161
                 }
-            },
-            "source": "DATA/H3SPRITE.LOD|CIGOLE.DEF:11:5",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:66"
+            }
         },
         {
             "process": {
                 "crop": {
-                    "height": 100,
-                    "width": 100,
-                    "x": 177,
-                    "y": 158
+                    "height": 106,
+                    "width": 106,
+                    "x": 174,
+                    "y": 160
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CIGOLE.DEF:11:5",
+            "source": "DATA/H3SPRITE.LOD|CIGOLE.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:67"
         },
         {
@@ -46944,51 +46907,51 @@
         {
             "process": {
                 "crop": {
-                    "height": 114,
-                    "width": 114,
-                    "x": 151,
-                    "y": 152
+                    "height": 99,
+                    "width": 99,
+                    "x": 161,
+                    "y": 168
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CNAGA.DEF:11:1",
+            "source": "DATA/H3SPRITE.LOD|CNAGA.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:76"
         },
         {
             "process": {
                 "crop": {
-                    "height": 113,
-                    "width": 113,
-                    "x": 174,
-                    "y": 153
+                    "height": 99,
+                    "width": 99,
+                    "x": 179,
+                    "y": 167
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CNAGA.DEF:11:1",
+            "source": "DATA/H3SPRITE.LOD|CNAGA.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:77"
         },
         {
+            "source": "DATA/H3SPRITE.LOD|CNAGAG.DEF:4:3",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:78",
             "process": {
                 "crop": {
-                    "height": 137,
-                    "width": 137,
-                    "x": 125,
-                    "y": 132
+                    "height": 127,
+                    "width": 127,
+                    "x": 129,
+                    "y": 140
                 }
-            },
-            "source": "DATA/H3SPRITE.LOD|CNAGAG.DEF:11:0",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:78"
+            }
         },
         {
             "process": {
                 "crop": {
-                    "height": 137,
-                    "width": 137,
+                    "height": 127,
+                    "width": 127,
                     "x": 179,
-                    "y": 132
+                    "y": 140
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CNAGAG.DEF:11:0",
+            "source": "DATA/H3SPRITE.LOD|CNAGAG.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:79"
         },
         {
@@ -47019,76 +46982,76 @@
         {
             "process": {
                 "crop": {
-                    "height": 127,
-                    "width": 127,
-                    "x": 100,
-                    "y": 134
+                    "height": 131,
+                    "width": 131,
+                    "x": 95,
+                    "y": 132
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CGTITA.DEF:12:1",
+            "source": "DATA/H3SPRITE.LOD|CGTITA.DEF:11:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:82"
         },
         {
             "process": {
                 "crop": {
-                    "height": 137,
-                    "width": 137,
-                    "x": 161,
-                    "y": 129
+                    "height": 139,
+                    "width": 139,
+                    "x": 159,
+                    "y": 128
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CGTITA.DEF:12:1",
+            "source": "DATA/H3SPRITE.LOD|CGTITA.DEF:11:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:83"
         },
         {
+            "source": "DATA/H3SPRITE.LOD|CIMP.DEF:4:1",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:84",
             "process": {
                 "crop": {
-                    "height": 92,
-                    "width": 92,
-                    "x": 139,
-                    "y": 179
+                    "height": 97,
+                    "width": 97,
+                    "x": 136,
+                    "y": 172
                 }
-            },
-            "source": "DATA/H3SPRITE.LOD|CIMP.DEF:12:1",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:84"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 87,
-                    "width": 87,
-                    "x": 167,
-                    "y": 182
-                },
-                "flipX": true
-            },
-            "source": "DATA/H3SPRITE.LOD|CIMP.DEF:12:1",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:85"
+            }
         },
         {
             "process": {
                 "crop": {
                     "height": 94,
                     "width": 94,
-                    "x": 138,
-                    "y": 175
-                }
+                    "x": 165,
+                    "y": 177
+                },
+                "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CFAMIL.DEF:12:1",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:86"
+            "source": "DATA/H3SPRITE.LOD|CIMP.DEF:4:2",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:85"
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|CFAMIL.DEF:4:2",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:86",
+            "process": {
+                "crop": {
+                    "height": 97,
+                    "width": 97,
+                    "x": 138,
+                    "y": 172
+                }
+            }
         },
         {
             "process": {
                 "crop": {
-                    "height": 93,
-                    "width": 93,
+                    "height": 97,
+                    "width": 97,
                     "x": 163,
-                    "y": 176
+                    "y": 172
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CFAMIL.DEF:12:1",
+            "source": "DATA/H3SPRITE.LOD|CFAMIL.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:87"
         },
         {
@@ -47142,103 +47105,103 @@
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:91"
         },
         {
+            "source": "DATA/H3SPRITE.LOD|CHHOUN.DEF:4:2",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:92",
             "process": {
                 "crop": {
-                    "height": 128,
-                    "width": 128,
-                    "x": 130,
-                    "y": 144
+                    "height": 125,
+                    "width": 125,
+                    "x": 133,
+                    "y": 147
                 }
-            },
-            "source": "DATA/H3SPRITE.LOD|CHHOUN.DEF:13:1",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:92"
+            }
         },
         {
             "process": {
                 "crop": {
-                    "height": 135,
-                    "width": 135,
-                    "x": 161,
-                    "y": 138
+                    "height": 127,
+                    "width": 127,
+                    "x": 167,
+                    "y": 145
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CHHOUN.DEF:13:1",
+            "source": "DATA/H3SPRITE.LOD|CHHOUN.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:93"
         },
         {
+            "source": "DATA/H3SPRITE.LOD|CCERBU.DEF:20:0",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:94",
             "process": {
                 "crop": {
-                    "height": 142,
-                    "width": 142,
-                    "x": 123,
-                    "y": 135
+                    "height": 133,
+                    "width": 133,
+                    "x": 130,
+                    "y": 130
                 }
-            },
-            "source": "DATA/H3SPRITE.LOD|CCERBU.DEF:13:1",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:94"
+            }
         },
         {
             "process": {
                 "crop": {
-                    "height": 149,
-                    "width": 149,
-                    "x": 160,
+                    "height": 133,
+                    "width": 133,
+                    "x": 164,
                     "y": 130
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CCERBU.DEF:13:1",
+            "source": "DATA/H3SPRITE.LOD|CCERBU.DEF:20:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:95"
         },
         {
             "process": {
                 "crop": {
-                    "height": 113,
-                    "width": 113,
-                    "x": 111,
-                    "y": 155
+                    "height": 112,
+                    "width": 112,
+                    "x": 112,
+                    "y": 152
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COHDEM.DEF:13:6",
+            "source": "DATA/H3SPRITE.LOD|COHDEM.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:96"
         },
         {
             "process": {
                 "crop": {
-                    "height": 111,
-                    "width": 111,
-                    "x": 145,
-                    "y": 156
+                    "height": 118,
+                    "width": 118,
+                    "x": 144,
+                    "y": 148
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|COHDEM.DEF:13:6",
+            "source": "DATA/H3SPRITE.LOD|COHDEM.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:97"
         },
         {
             "process": {
                 "crop": {
-                    "height": 112,
-                    "width": 112,
-                    "x": 117,
-                    "y": 154
+                    "height": 117,
+                    "width": 117,
+                    "x": 116,
+                    "y": 149
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CTHDEM.DEF:13:6",
+            "source": "DATA/H3SPRITE.LOD|CTHDEM.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:98"
         },
         {
             "process": {
                 "crop": {
-                    "height": 112,
-                    "width": 112,
+                    "height": 117,
+                    "width": 117,
                     "x": 145,
-                    "y": 154
+                    "y": 149
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CTHDEM.DEF:13:6",
+            "source": "DATA/H3SPRITE.LOD|CTHDEM.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:99"
         },
         {
@@ -47342,53 +47305,53 @@
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:107"
         },
         {
+            "source": "DATA/H3SPRITE.LOD|CDEVIL.DEF:4:2",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:108",
             "process": {
                 "crop": {
-                    "height": 145,
-                    "width": 145,
-                    "x": 146,
+                    "height": 128,
+                    "width": 128,
+                    "x": 96,
+                    "y": 136
+                }
+            }
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 128,
+                    "width": 128,
+                    "x": 158,
+                    "y": 136
+                },
+                "flipX": true
+            },
+            "source": "DATA/H3SPRITE.LOD|CDEVIL.DEF:4:2",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:109"
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|CADEVL.DEF:4:2",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:110",
+            "process": {
+                "crop": {
+                    "height": 148,
+                    "width": 148,
+                    "x": 76,
+                    "y": 115
+                }
+            }
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 148,
+                    "width": 148,
+                    "x": 153,
                     "y": 124
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CDEVIL.DEF:11:1",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:108"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 147,
-                    "width": 147,
-                    "x": 74,
-                    "y": 121
-                }
-            },
-            "source": "DATA/H3SPRITE.LOD|CDEVIL.DEF:11:1",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:109"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 157,
-                    "width": 157,
-                    "x": 78,
-                    "y": 107
-                }
-            },
-            "source": "DATA/H3SPRITE.LOD|CADEVL.DEF:11:0",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:110"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 161,
-                    "y": 115
-                },
-                "flipX": true
-            },
-            "source": "DATA/H3SPRITE.LOD|CADEVL.DEF:11:0",
+            "source": "DATA/H3SPRITE.LOD|CADEVL.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:111"
         },
         {
@@ -47444,51 +47407,51 @@
         {
             "process": {
                 "crop": {
-                    "height": 99,
-                    "width": 99,
-                    "x": 120,
-                    "y": 162
+                    "height": 109,
+                    "width": 109,
+                    "x": 115,
+                    "y": 154
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CZOMBI.DEF:13:6",
+            "source": "DATA/H3SPRITE.LOD|CZOMBI.DEF:4:6",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:116"
         },
         {
             "process": {
                 "crop": {
-                    "height": 97,
-                    "width": 97,
-                    "x": 170,
-                    "y": 163
+                    "height": 109,
+                    "width": 109,
+                    "x": 169,
+                    "y": 154
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CZOMBI.DEF:13:6",
+            "source": "DATA/H3SPRITE.LOD|CZOMBI.DEF:4:6",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:117"
         },
         {
             "process": {
                 "crop": {
-                    "height": 98,
-                    "width": 98,
-                    "x": 125,
-                    "y": 170
+                    "height": 114,
+                    "width": 114,
+                    "x": 119,
+                    "y": 155
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CZOMLO.DEF:13:5",
+            "source": "DATA/H3SPRITE.LOD|CZOMLO.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:118"
         },
         {
             "process": {
                 "crop": {
-                    "height": 97,
-                    "width": 97,
-                    "x": 162,
-                    "y": 172
+                    "height": 117,
+                    "width": 117,
+                    "x": 159,
+                    "y": 157
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CZOMLO.DEF:13:5",
+            "source": "DATA/H3SPRITE.LOD|CZOMLO.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:119"
         },
         {
@@ -47544,51 +47507,51 @@
         {
             "process": {
                 "crop": {
-                    "height": 120,
-                    "width": 120,
-                    "x": 101,
-                    "y": 149
+                    "height": 107,
+                    "width": 107,
+                    "x": 109,
+                    "y": 160
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CVAMP.DEF:12:2",
+            "source": "DATA/H3SPRITE.LOD|CVAMP.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:124"
         },
         {
             "process": {
                 "crop": {
-                    "height": 118,
-                    "width": 118,
-                    "x": 161,
-                    "y": 150
+                    "height": 106,
+                    "width": 106,
+                    "x": 162,
+                    "y": 161
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CVAMP.DEF:12:2",
+            "source": "DATA/H3SPRITE.LOD|CVAMP.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:125"
         },
         {
             "process": {
                 "crop": {
-                    "height": 117,
-                    "width": 117,
-                    "x": 168,
-                    "y": 152
-                },
-                "flipX": true
+                    "height": 97,
+                    "width": 97,
+                    "x": 120,
+                    "y": 163
+                }
             },
-            "source": "DATA/H3SPRITE.LOD|CNOSFE.DEF:17:3",
+            "source": "DATA/H3SPRITE.LOD|CNOSFE.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:126"
         },
         {
             "process": {
                 "crop": {
-                    "height": 119,
-                    "width": 119,
-                    "x": 112,
-                    "y": 150
-                }
+                    "height": 97,
+                    "width": 97,
+                    "x": 167,
+                    "y": 163
+                },
+                "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CNOSFE.DEF:17:3",
+            "source": "DATA/H3SPRITE.LOD|CNOSFE.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:127"
         },
         {
@@ -47694,26 +47657,26 @@
         {
             "process": {
                 "crop": {
-                    "height": 168,
-                    "width": 168,
-                    "x": 102,
-                    "y": 70
+                    "height": 159,
+                    "width": 159,
+                    "x": 104,
+                    "y": 108
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CNDRGN.DEF:11:2",
+            "source": "DATA/H3SPRITE.LOD|CNDRGN.DEF:11:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:136"
         },
         {
             "process": {
                 "crop": {
-                    "height": 164,
-                    "width": 164,
-                    "x": 127,
-                    "y": 72
+                    "height": 159,
+                    "width": 159,
+                    "x": 124,
+                    "y": 108
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CNDRGN.DEF:11:2",
+            "source": "DATA/H3SPRITE.LOD|CNDRGN.DEF:11:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:137"
         },
         {
@@ -47744,51 +47707,51 @@
         {
             "process": {
                 "crop": {
-                    "height": 103,
-                    "width": 103,
-                    "x": 125,
-                    "y": 157
+                    "height": 99,
+                    "width": 99,
+                    "x": 129,
+                    "y": 160
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CTROGL.DEF:12:0",
+            "source": "DATA/H3SPRITE.LOD|CTROGL.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:140"
         },
         {
             "process": {
                 "crop": {
-                    "height": 108,
-                    "width": 108,
-                    "x": 160,
-                    "y": 153
+                    "height": 110,
+                    "width": 110,
+                    "x": 161,
+                    "y": 159
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CTROGL.DEF:12:0",
+            "source": "DATA/H3SPRITE.LOD|CTROGL.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:141"
         },
         {
             "process": {
                 "crop": {
-                    "height": 124,
-                    "width": 124,
-                    "x": 98,
-                    "y": 149
+                    "height": 111,
+                    "width": 111,
+                    "x": 108,
+                    "y": 158
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CITROG.DEF:12:0",
+            "source": "DATA/H3SPRITE.LOD|CITROG.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:142"
         },
         {
             "process": {
                 "crop": {
-                    "height": 124,
-                    "width": 124,
-                    "x": 154,
-                    "y": 149
+                    "height": 117,
+                    "width": 117,
+                    "x": 157,
+                    "y": 154
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CITROG.DEF:12:0",
+            "source": "DATA/H3SPRITE.LOD|CITROG.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:143"
         },
         {
@@ -47869,26 +47832,26 @@
         {
             "process": {
                 "crop": {
-                    "height": 137,
-                    "width": 137,
-                    "x": 95,
-                    "y": 136
+                    "height": 132,
+                    "width": 132,
+                    "x": 98,
+                    "y": 137
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CEVEYE.DEF:15:5",
+            "source": "DATA/H3SPRITE.LOD|CEVEYE.DEF:15:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:150"
         },
         {
             "process": {
                 "crop": {
-                    "height": 136,
-                    "width": 136,
-                    "x": 174,
-                    "y": 136
+                    "height": 127,
+                    "width": 127,
+                    "x": 176,
+                    "y": 138
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CEVEYE.DEF:15:5",
+            "source": "DATA/H3SPRITE.LOD|CEVEYE.DEF:15:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:151"
         },
         {
@@ -47944,176 +47907,176 @@
         {
             "process": {
                 "crop": {
-                    "height": 113,
-                    "width": 113,
-                    "x": 111,
-                    "y": 155
+                    "height": 103,
+                    "width": 103,
+                    "x": 117,
+                    "y": 159
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CMINOT.DEF:12:2",
+            "source": "DATA/H3SPRITE.LOD|CMINOT.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:156"
         },
         {
             "process": {
                 "crop": {
-                    "height": 112,
-                    "width": 112,
-                    "x": 173,
-                    "y": 155
+                    "height": 103,
+                    "width": 103,
+                    "x": 175,
+                    "y": 159
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CMINOT.DEF:12:2",
+            "source": "DATA/H3SPRITE.LOD|CMINOT.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:157"
         },
         {
             "process": {
                 "crop": {
-                    "height": 111,
-                    "width": 111,
-                    "x": 120,
-                    "y": 154
+                    "height": 102,
+                    "width": 102,
+                    "x": 125,
+                    "y": 155
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CMINOK.DEF:12:2",
+            "source": "DATA/H3SPRITE.LOD|CMINOK.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:158"
         },
         {
             "process": {
                 "crop": {
-                    "height": 108,
-                    "width": 108,
-                    "x": 164,
+                    "height": 102,
+                    "width": 102,
+                    "x": 163,
                     "y": 155
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CMINOK.DEF:12:2",
+            "source": "DATA/H3SPRITE.LOD|CMINOK.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:159"
         },
         {
             "process": {
                 "crop": {
-                    "height": 132,
-                    "width": 132,
-                    "x": 130,
-                    "y": 137
+                    "height": 124,
+                    "width": 124,
+                    "x": 135,
+                    "y": 143
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CMCORE.DEF:11:1",
+            "source": "DATA/H3SPRITE.LOD|CMCORE.DEF:1:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:160"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 126,
+                    "width": 126,
+                    "x": 153,
+                    "y": 141
+                },
+                "flipX": true
+            },
+            "source": "DATA/H3SPRITE.LOD|CMCORE.DEF:1:3",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:161"
         },
         {
             "process": {
                 "crop": {
                     "height": 131,
                     "width": 131,
-                    "x": 151,
-                    "y": 137
-                },
-                "flipX": true
-            },
-            "source": "DATA/H3SPRITE.LOD|CMCORE.DEF:11:1",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:161"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 133,
-                    "width": 133,
-                    "x": 135,
-                    "y": 137
+                    "x": 129,
+                    "y": 136
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CCMCOR.DEF:11:2",
+            "source": "DATA/H3SPRITE.LOD|CCMCOR.DEF:1:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:162"
         },
         {
             "process": {
                 "crop": {
-                    "height": 132,
-                    "width": 132,
-                    "x": 168,
-                    "y": 137
+                    "height": 136,
+                    "width": 136,
+                    "x": 159,
+                    "y": 134
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CCMCOR.DEF:11:2",
+            "source": "DATA/H3SPRITE.LOD|CCMCOR.DEF:1:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:163"
         },
         {
             "process": {
                 "crop": {
-                    "height": 144,
-                    "width": 144,
-                    "x": 136,
-                    "y": 134
+                    "height": 137,
+                    "width": 137,
+                    "x": 137,
+                    "y": 138
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CRDRGN.DEF:13:9",
+            "source": "DATA/H3SPRITE.LOD|CRDRGN.DEF:4:7",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:164"
         },
         {
             "process": {
                 "crop": {
-                    "height": 143,
-                    "width": 143,
-                    "x": 152,
-                    "y": 134
+                    "height": 145,
+                    "width": 145,
+                    "x": 147,
+                    "y": 131
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CRDRGN.DEF:13:9",
+            "source": "DATA/H3SPRITE.LOD|CRDRGN.DEF:4:7",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:165"
         },
         {
             "process": {
                 "crop": {
-                    "height": 139,
-                    "width": 139,
-                    "x": 130,
-                    "y": 134
+                    "height": 147,
+                    "width": 147,
+                    "x": 122,
+                    "y": 128
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CBDRGN.DEF:11:8",
+            "source": "DATA/H3SPRITE.LOD|CBDRGN.DEF:4:7",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:166"
         },
         {
             "process": {
                 "crop": {
-                    "height": 139,
-                    "width": 139,
-                    "x": 154,
-                    "y": 133
+                    "height": 150,
+                    "width": 150,
+                    "x": 145,
+                    "y": 125
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CBDRGN.DEF:11:8",
+            "source": "DATA/H3SPRITE.LOD|CBDRGN.DEF:4:7",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:167"
         },
         {
             "process": {
                 "crop": {
-                    "height": 108,
-                    "width": 108,
-                    "x": 110,
-                    "y": 159
-                }
+                    "height": 111,
+                    "width": 111,
+                    "x": 177,
+                    "y": 158
+                },
+                "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CGOBLI.DEF:11:2",
+            "source": "DATA/H3SPRITE.LOD|CGOBLI.DEF:4:6",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:168"
         },
         {
             "process": {
                 "crop": {
-                    "height": 112,
-                    "width": 112,
-                    "x": 163,
-                    "y": 156
-                },
-                "flipX": true
+                    "height": 106,
+                    "width": 106,
+                    "x": 125,
+                    "y": 161
+                }
             },
-            "source": "DATA/H3SPRITE.LOD|CGOBLI.DEF:11:2",
+            "source": "DATA/H3SPRITE.LOD|CGOBLI.DEF:4:6",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:169"
         },
         {
@@ -48144,63 +48107,64 @@
         {
             "process": {
                 "crop": {
-                    "height": 108,
-                    "width": 108,
-                    "x": 160,
-                    "y": 152
+                    "height": 113,
+                    "width": 113,
+                    "x": 150,
+                    "y": 156
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CBWLFR.DEF:13:6",
+            "source": "DATA/H3SPRITE.LOD|CBWLFR.DEF:4:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:172"
         },
         {
             "process": {
                 "crop": {
-                    "height": 128,
-                    "width": 128,
-                    "x": 169,
-                    "y": 147
+                    "height": 110,
+                    "width": 110,
+                    "x": 168,
+                    "y": 158
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CBWLFR.DEF:13:6",
+            "source": "DATA/H3SPRITE.LOD|CBWLFR.DEF:4:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:173"
         },
         {
             "process": {
                 "crop": {
-                    "height": 115,
-                    "width": 115,
-                    "x": 143,
-                    "y": 149
+                    "height": 110,
+                    "width": 110,
+                    "x": 150,
+                    "y": 158
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CUWLFR.DEF:13:1",
+            "source": "DATA/H3SPRITE.LOD|CUWLFR.DEF:4:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:174"
         },
         {
             "process": {
                 "crop": {
-                    "height": 114,
-                    "width": 114,
-                    "x": 165,
-                    "y": 150
+                    "height": 110,
+                    "width": 110,
+                    "x": 170,
+                    "y": 158
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CUWLFR.DEF:13:1",
+            "source": "DATA/H3SPRITE.LOD|CUWLFR.DEF:4:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:175"
         },
         {
             "process": {
                 "crop": {
-                    "height": 124,
-                    "width": 124,
-                    "x": 106,
-                    "y": 145
-                }
+                    "height": 122,
+                    "width": 122,
+                    "x": 157,
+                    "y": 144
+                },
+                "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CORC.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|CORC.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:176"
         },
         {
@@ -48208,137 +48172,136 @@
                 "crop": {
                     "height": 122,
                     "width": 122,
-                    "x": 167,
-                    "y": 147
-                },
-                "flipX": true
+                    "x": 98,
+                    "y": 144
+                }
             },
-            "source": "DATA/H3SPRITE.LOD|CORC.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|CORC.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:177"
         },
         {
             "process": {
                 "crop": {
-                    "height": 136,
-                    "width": 136,
-                    "x": 86,
+                    "height": 131,
+                    "width": 131,
+                    "x": 161,
                     "y": 135
-                }
+                },
+                "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CORCCH.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|CORCCH.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:178"
         },
         {
             "process": {
                 "crop": {
-                    "height": 138,
-                    "width": 138,
-                    "x": 164,
-                    "y": 133
-                },
-                "flipX": true
+                    "height": 131,
+                    "width": 131,
+                    "x": 85,
+                    "y": 135
+                }
             },
-            "source": "DATA/H3SPRITE.LOD|CORCCH.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|CORCCH.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:179"
         },
         {
             "process": {
                 "crop": {
-                    "height": 110,
-                    "width": 110,
-                    "x": 127,
-                    "y": 160
+                    "height": 113,
+                    "width": 113,
+                    "x": 126,
+                    "y": 159
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:11:1",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:180"
         },
         {
             "process": {
                 "crop": {
-                    "height": 111,
-                    "width": 111,
+                    "height": 113,
+                    "width": 113,
                     "x": 149,
-                    "y": 161
+                    "y": 159
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:11:1",
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:181"
         },
         {
             "process": {
                 "crop": {
-                    "height": 119,
-                    "width": 119,
-                    "x": 120,
-                    "y": 149
-                }
+                    "height": 102,
+                    "width": 102,
+                    "x": 166,
+                    "y": 157
+                },
+                "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|COGMAG.DEF:12:1",
+            "source": "DATA/H3SPRITE.LOD|COGMAG.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:182"
         },
         {
             "process": {
                 "crop": {
-                    "height": 121,
-                    "width": 121,
-                    "x": 142,
-                    "y": 147
-                },
-                "flipX": true
+                    "height": 99,
+                    "width": 99,
+                    "x": 147,
+                    "y": 159
+                }
             },
-            "source": "DATA/H3SPRITE.LOD|COGMAG.DEF:12:1",
+            "source": "DATA/H3SPRITE.LOD|COGMAG.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:183"
         },
         {
             "process": {
                 "crop": {
-                    "height": 151,
-                    "width": 151,
-                    "x": 109,
-                    "y": 120
+                    "height": 146,
+                    "width": 146,
+                    "x": 111,
+                    "y": 123
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CROC.DEF:11:0",
+            "source": "DATA/H3SPRITE.LOD|CROC.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:184"
         },
         {
             "process": {
                 "crop": {
-                    "height": 152,
-                    "width": 152,
-                    "x": 161,
-                    "y": 119
+                    "height": 146,
+                    "width": 146,
+                    "x": 162,
+                    "y": 123
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CROC.DEF:11:0",
+            "source": "DATA/H3SPRITE.LOD|CROC.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:185"
         },
         {
             "process": {
                 "crop": {
-                    "height": 135,
-                    "width": 135,
-                    "x": 132,
-                    "y": 135
+                    "height": 129,
+                    "width": 129,
+                    "x": 136,
+                    "y": 140
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CTBIRD.DEF:11:0",
+            "source": "DATA/H3SPRITE.LOD|CTBIRD.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:186"
         },
         {
             "process": {
                 "crop": {
-                    "height": 137,
-                    "width": 137,
-                    "x": 155,
-                    "y": 134
+                    "height": 134,
+                    "width": 134,
+                    "x": 156,
+                    "y": 137
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CTBIRD.DEF:11:0",
+            "source": "DATA/H3SPRITE.LOD|CTBIRD.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:187"
         },
         {
@@ -48394,51 +48357,51 @@
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 130,
-                    "y": 113
+                    "height": 139,
+                    "width": 139,
+                    "x": 137,
+                    "y": 132
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CYBEHE.DEF:1:4",
+            "source": "DATA/H3SPRITE.LOD|CYBEHE.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:192"
         },
         {
             "process": {
                 "crop": {
-                    "height": 159,
-                    "width": 159,
-                    "x": 135,
-                    "y": 113
+                    "height": 133,
+                    "width": 133,
+                    "x": 145,
+                    "y": 135
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CYBEHE.DEF:1:4",
+            "source": "DATA/H3SPRITE.LOD|CYBEHE.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:193"
         },
         {
             "process": {
                 "crop": {
-                    "height": 164,
-                    "width": 164,
-                    "x": 122,
-                    "y": 110
+                    "height": 139,
+                    "width": 139,
+                    "x": 134,
+                    "y": 132
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CABEHE.DEF:1:4",
+            "source": "DATA/H3SPRITE.LOD|CABEHE.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:194"
         },
         {
             "process": {
                 "crop": {
-                    "height": 163,
-                    "width": 163,
-                    "x": 155,
-                    "y": 110
+                    "height": 139,
+                    "width": 139,
+                    "x": 161,
+                    "y": 132
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CABEHE.DEF:1:4",
+            "source": "DATA/H3SPRITE.LOD|CABEHE.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:195"
         },
         {
@@ -48469,26 +48432,26 @@
         {
             "process": {
                 "crop": {
-                    "height": 101,
-                    "width": 101,
-                    "x": 115,
-                    "y": 163
+                    "height": 92,
+                    "width": 92,
+                    "x": 122,
+                    "y": 168
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CGNOLM.DEF:12:2",
+            "source": "DATA/H3SPRITE.LOD|CGNOLM.DEF:11:2",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:198"
         },
         {
             "process": {
                 "crop": {
-                    "height": 102,
-                    "width": 102,
-                    "x": 170,
-                    "y": 163
+                    "height": 92,
+                    "width": 92,
+                    "x": 172,
+                    "y": 168
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CGNOLM.DEF:12:2",
+            "source": "DATA/H3SPRITE.LOD|CGNOLM.DEF:11:2",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:199"
         },
         {
@@ -48544,51 +48507,51 @@
         {
             "process": {
                 "crop": {
-                    "height": 99,
-                    "width": 99,
-                    "x": 162,
-                    "y": 166
-                }
+                    "height": 102,
+                    "width": 102,
+                    "x": 164,
+                    "y": 170
+                },
+                "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CCGORG.DEF:0:5",
+            "source": "DATA/H3SPRITE.LOD|CCGORG.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:204"
         },
         {
             "process": {
                 "crop": {
-                    "height": 100,
-                    "width": 100,
-                    "x": 170,
-                    "y": 165
-                },
-                "flipX": true
+                    "height": 102,
+                    "width": 102,
+                    "x": 154,
+                    "y": 169
+                }
             },
-            "source": "DATA/H3SPRITE.LOD|CCGORG.DEF:0:5",
+            "source": "DATA/H3SPRITE.LOD|CCGORG.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:205"
         },
         {
             "process": {
                 "crop": {
-                    "height": 110,
-                    "width": 110,
-                    "x": 143,
-                    "y": 169
+                    "height": 108,
+                    "width": 108,
+                    "x": 152,
+                    "y": 163
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CBGOG.DEF:13:3",
+            "source": "DATA/H3SPRITE.LOD|CBGOG.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:206"
         },
         {
             "process": {
                 "crop": {
-                    "height": 112,
-                    "width": 112,
-                    "x": 155,
-                    "y": 168
+                    "height": 109,
+                    "width": 109,
+                    "x": 164,
+                    "y": 162
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CBGOG.DEF:13:3",
+            "source": "DATA/H3SPRITE.LOD|CBGOG.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:207"
         },
         {
@@ -48646,11 +48609,11 @@
                 "crop": {
                     "height": 138,
                     "width": 138,
-                    "x": 141,
-                    "y": 138
+                    "x": 130,
+                    "y": 133
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CBASIL.DEF:2:2",
+            "source": "DATA/H3SPRITE.LOD|CBASIL.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:212"
         },
         {
@@ -48658,249 +48621,249 @@
                 "crop": {
                     "height": 138,
                     "width": 138,
-                    "x": 175,
-                    "y": 134
+                    "x": 162,
+                    "y": 130
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CBASIL.DEF:2:2",
+            "source": "DATA/H3SPRITE.LOD|CBASIL.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:213"
         },
         {
             "process": {
                 "crop": {
-                    "height": 133,
-                    "width": 133,
-                    "x": 125,
-                    "y": 142
+                    "height": 144,
+                    "width": 144,
+                    "x": 105,
+                    "y": 129
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CGBASI.DEF:2:3",
+            "source": "DATA/H3SPRITE.LOD|CGBASI.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:214"
         },
         {
             "process": {
                 "crop": {
-                    "height": 133,
-                    "width": 133,
-                    "x": 179,
-                    "y": 142
+                    "height": 145,
+                    "width": 145,
+                    "x": 162,
+                    "y": 128
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CGBASI.DEF:2:3",
+            "source": "DATA/H3SPRITE.LOD|CGBASI.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:215"
         },
         {
             "process": {
                 "crop": {
-                    "height": 122,
-                    "width": 122,
+                    "height": 121,
+                    "width": 121,
                     "x": 144,
-                    "y": 154
+                    "y": 156
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CWYVER.DEF:11:0",
+            "source": "DATA/H3SPRITE.LOD|CWYVER.DEF:4:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:216"
         },
         {
             "process": {
                 "crop": {
-                    "height": 119,
-                    "width": 119,
-                    "x": 171,
-                    "y": 156
+                    "height": 118,
+                    "width": 118,
+                    "x": 168,
+                    "y": 155
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CWYVER.DEF:11:0",
+            "source": "DATA/H3SPRITE.LOD|CWYVER.DEF:4:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:217"
         },
         {
             "process": {
                 "crop": {
-                    "height": 120,
-                    "width": 120,
-                    "x": 132,
-                    "y": 153
+                    "height": 109,
+                    "width": 109,
+                    "x": 141,
+                    "y": 161
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CWYVMN.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|CWYVMN.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:218"
         },
         {
             "process": {
                 "crop": {
-                    "height": 117,
-                    "width": 117,
-                    "x": 175,
-                    "y": 155
+                    "height": 109,
+                    "width": 109,
+                    "x": 179,
+                    "y": 161
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CWYVMN.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|CWYVMN.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:219"
         },
         {
             "process": {
                 "crop": {
-                    "height": 157,
-                    "width": 157,
-                    "x": 115,
-                    "y": 116
+                    "height": 146,
+                    "width": 146,
+                    "x": 119,
+                    "y": 126
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CHYDRA.DEF:11:3",
+            "source": "DATA/H3SPRITE.LOD|CHYDRA.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:220"
         },
         {
             "process": {
                 "crop": {
-                    "height": 160,
-                    "width": 160,
-                    "x": 173,
-                    "y": 115
+                    "height": 145,
+                    "width": 145,
+                    "x": 175,
+                    "y": 127
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CHYDRA.DEF:11:3",
+            "source": "DATA/H3SPRITE.LOD|CHYDRA.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:221"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 162,
-                    "width": 162,
-                    "x": 102,
-                    "y": 115
-                }
-            },
-            "source": "DATA/H3SPRITE.LOD|CCHYDR.DEF:11:16",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:222"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 147,
-                    "width": 147,
-                    "x": 170,
-                    "y": 122
-                },
-                "flipX": true
-            },
-            "source": "DATA/H3SPRITE.LOD|CCHYDR.DEF:11:16",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:223"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 128,
-                    "width": 128,
-                    "x": 106,
-                    "y": 130
-                }
-            },
-            "source": "DATA/H3SPRITE.LOD|CAELEM.DEF:12:2",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:224"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 130,
-                    "width": 130,
-                    "x": 150,
-                    "y": 130
-                },
-                "flipX": true
-            },
-            "source": "DATA/H3SPRITE.LOD|CAELEM.DEF:12:2",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:225"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 126,
-                    "width": 126,
-                    "x": 99,
-                    "y": 141
-                }
-            },
-            "source": "DATA/H3SPRITE.LOD|CEELEM.DEF:1:1",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:226"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 127,
-                    "width": 127,
-                    "x": 169,
-                    "y": 141
-                },
-                "flipX": true
-            },
-            "source": "DATA/H3SPRITE.LOD|CEELEM.DEF:1:1",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:227"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 152,
-                    "width": 152,
-                    "x": 73,
-                    "y": 116
-                }
-            },
-            "source": "DATA/H3SPRITE.LOD|CFELEM.DEF:1:3",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:228"
         },
         {
             "process": {
                 "crop": {
                     "height": 156,
                     "width": 156,
-                    "x": 164,
-                    "y": 113
-                },
-                "flipX": true
+                    "x": 99,
+                    "y": 115
+                }
             },
-            "source": "DATA/H3SPRITE.LOD|CFELEM.DEF:1:3",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:229"
+            "source": "DATA/H3SPRITE.LOD|CCHYDR.DEF:4:2",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:222"
         },
         {
             "process": {
                 "crop": {
-                    "height": 117,
-                    "width": 117,
-                    "x": 146,
-                    "y": 158
-                }
+                    "height": 151,
+                    "width": 151,
+                    "x": 165,
+                    "y": 117
+                },
+                "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CWELEM.DEF:1:1",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:230"
+            "source": "DATA/H3SPRITE.LOD|CCHYDR.DEF:4:2",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:223"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 118,
+                    "width": 118,
+                    "x": 154,
+                    "y": 149
+                },
+                "flipX": true
+            },
+            "source": "DATA/H3SPRITE.LOD|CAELEM.DEF:4:1",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:224"
         },
         {
             "process": {
                 "crop": {
                     "height": 119,
                     "width": 119,
-                    "x": 183,
-                    "y": 157
+                    "x": 113,
+                    "y": 148
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CAELEM.DEF:4:1",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:225"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 125,
+                    "width": 125,
+                    "x": 164,
+                    "y": 138
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CWELEM.DEF:1:1",
+            "source": "DATA/H3SPRITE.LOD|CEELEM.DEF:4:0",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:226"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 125,
+                    "width": 125,
+                    "x": 93,
+                    "y": 138
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CEELEM.DEF:4:0",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:227"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 140,
+                    "width": 140,
+                    "x": 80,
+                    "y": 128
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CFELEM.DEF:4:0",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:228"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 135,
+                    "width": 135,
+                    "x": 168,
+                    "y": 133
+                },
+                "flipX": true
+            },
+            "source": "DATA/H3SPRITE.LOD|CFELEM.DEF:4:0",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:229"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 120,
+                    "width": 120,
+                    "x": 142,
+                    "y": 147
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CWELEM.DEF:4:2",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:230"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 120,
+                    "width": 120,
+                    "x": 180,
+                    "y": 147
+                },
+                "flipX": true
+            },
+            "source": "DATA/H3SPRITE.LOD|CWELEM.DEF:4:2",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:231"
         },
         {
             "process": {
                 "crop": {
-                    "height": 110,
-                    "width": 110,
-                    "x": 106,
-                    "y": 149
+                    "height": 121,
+                    "width": 121,
+                    "x": 97,
+                    "y": 145
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CGGOLE.DEF:0:5",
+            "source": "DATA/H3SPRITE.LOD|CGGOLE.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:232"
         },
         {
@@ -48908,87 +48871,87 @@
                 "crop": {
                     "height": 121,
                     "width": 121,
-                    "x": 172,
+                    "x": 173,
                     "y": 145
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CGGOLE.DEF:0:5",
+            "source": "DATA/H3SPRITE.LOD|CGGOLE.DEF:4:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:233"
         },
         {
             "process": {
                 "crop": {
-                    "height": 116,
-                    "width": 116,
-                    "x": 101,
-                    "y": 151
+                    "height": 104,
+                    "width": 104,
+                    "x": 110,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CDGOLE.DEF:1:3",
+            "source": "DATA/H3SPRITE.LOD|CDGOLE.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:234"
         },
         {
             "process": {
                 "crop": {
-                    "height": 116,
-                    "width": 116,
-                    "x": 173,
-                    "y": 151
-                },
-                "flipX": true
-            },
-            "source": "DATA/H3SPRITE.LOD|CDGOLE.DEF:1:3",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:235"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 107,
-                    "width": 107,
-                    "x": 119,
+                    "height": 104,
+                    "width": 104,
+                    "x": 175,
                     "y": 157
-                }
-            },
-            "source": "DATA/H3SPRITE.LOD|CPIXIE.DEF:11:0",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:236"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 113,
-                    "width": 113,
-                    "x": 164,
-                    "y": 153
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CPIXIE.DEF:11:0",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:237"
+            "source": "DATA/H3SPRITE.LOD|CDGOLE.DEF:4:0",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:235"
         },
         {
             "process": {
                 "crop": {
                     "height": 102,
                     "width": 102,
-                    "x": 121,
-                    "y": 160
+                    "x": 124,
+                    "y": 157
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CSPRITE.DEF:11:0",
+            "source": "DATA/H3SPRITE.LOD|CPIXIE.DEF:1:0",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:236"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 103,
+                    "width": 103,
+                    "x": 169,
+                    "y": 158
+                },
+                "flipX": true
+            },
+            "source": "DATA/H3SPRITE.LOD|CPIXIE.DEF:1:0",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:237"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 103,
+                    "width": 103,
+                    "x": 124,
+                    "y": 159
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CSPRITE.DEF:12:2",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:238"
         },
         {
             "process": {
                 "crop": {
-                    "height": 115,
-                    "width": 115,
-                    "x": 165,
-                    "y": 152
+                    "height": 110,
+                    "width": 110,
+                    "x": 171,
+                    "y": 155
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CSPRITE.DEF:11:0",
+            "source": "DATA/H3SPRITE.LOD|CSPRITE.DEF:12:2",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:239"
         },
         {
@@ -49119,26 +49082,26 @@
         {
             "process": {
                 "crop": {
-                    "height": 120,
-                    "width": 120,
-                    "x": 100,
-                    "y": 141
-                }
+                    "height": 109,
+                    "width": 109,
+                    "x": 170,
+                    "y": 159
+                },
+                "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CSTONE.DEF:12:1",
+            "source": "DATA/H3SPRITE.LOD|CSTONE.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:250"
         },
         {
             "process": {
                 "crop": {
-                    "height": 111,
-                    "width": 111,
-                    "x": 161,
-                    "y": 146
-                },
-                "flipX": true
+                    "height": 106,
+                    "width": 106,
+                    "x": 119,
+                    "y": 159
+                }
             },
-            "source": "DATA/H3SPRITE.LOD|CSTONE.DEF:12:1",
+            "source": "DATA/H3SPRITE.LOD|CSTONE.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:251"
         },
         {
@@ -49244,226 +49207,226 @@
         {
             "process": {
                 "crop": {
-                    "height": 135,
-                    "width": 135,
-                    "x": 123,
-                    "y": 119
+                    "height": 126,
+                    "width": 126,
+                    "x": 136,
+                    "y": 130
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CFBIRD.DEF:11:3",
+            "source": "DATA/H3SPRITE.LOD|CFBIRD.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:260"
         },
         {
             "process": {
                 "crop": {
-                    "height": 131,
-                    "width": 131,
-                    "x": 152,
-                    "y": 122
+                    "height": 129,
+                    "width": 129,
+                    "x": 159,
+                    "y": 126
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CFBIRD.DEF:11:3",
+            "source": "DATA/H3SPRITE.LOD|CFBIRD.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:261"
         },
         {
             "process": {
                 "crop": {
-                    "height": 122,
-                    "width": 122,
-                    "x": 155,
-                    "y": 119
+                    "height": 142,
+                    "width": 142,
+                    "x": 137,
+                    "y": 112
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CPHX.DEF:2:7",
+            "source": "DATA/H3SPRITE.LOD|CPHX.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:262"
         },
         {
             "process": {
                 "crop": {
-                    "height": 126,
-                    "width": 126,
-                    "x": 171,
-                    "y": 118
+                    "height": 142,
+                    "width": 142,
+                    "x": 157,
+                    "y": 112
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CPHX.DEF:2:7",
+            "source": "DATA/H3SPRITE.LOD|CPHX.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:263"
         },
         {
             "process": {
                 "crop": {
-                    "height": 150,
-                    "width": 150,
-                    "x": 124,
-                    "y": 122
+                    "height": 138,
+                    "width": 138,
+                    "x": 131,
+                    "y": 127
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CADRGN.DEF:12:9",
+            "source": "DATA/H3SPRITE.LOD|CADRGN.DEF:4:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:264"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 138,
+                    "width": 138,
+                    "x": 174,
+                    "y": 127
+                },
+                "flipX": true
+            },
+            "source": "DATA/H3SPRITE.LOD|CADRGN.DEF:4:1",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:265"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 142,
+                    "width": 142,
+                    "x": 127,
+                    "y": 127
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CCDRGN.DEF:4:0",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:266"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 138,
+                    "width": 138,
+                    "x": 174,
+                    "y": 131
+                },
+                "flipX": true
+            },
+            "source": "DATA/H3SPRITE.LOD|CCDRGN.DEF:4:0",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:267"
         },
         {
             "process": {
                 "crop": {
                     "height": 151,
                     "width": 151,
-                    "x": 171,
-                    "y": 121
-                },
-                "flipX": true
-            },
-            "source": "DATA/H3SPRITE.LOD|CADRGN.DEF:12:9",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:265"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 157,
-                    "width": 157,
-                    "x": 119,
-                    "y": 114
+                    "x": 117,
+                    "y": 111
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CCDRGN.DEF:11:8",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:266"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 154,
-                    "width": 154,
-                    "x": 172,
-                    "y": 116
-                },
-                "flipX": true
-            },
-            "source": "DATA/H3SPRITE.LOD|CCDRGN.DEF:11:8",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:267"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 158,
-                    "width": 158,
-                    "x": 110,
-                    "y": 114
-                }
-            },
-            "source": "DATA/H3SPRITE.LOD|CFDRGN.DEF:11:0",
+            "source": "DATA/H3SPRITE.LOD|CFDRGN.DEF:4:4",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:268"
         },
         {
             "process": {
                 "crop": {
-                    "height": 153,
-                    "width": 153,
-                    "x": 171,
-                    "y": 118
+                    "height": 151,
+                    "width": 151,
+                    "x": 172,
+                    "y": 111
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CFDRGN.DEF:11:0",
+            "source": "DATA/H3SPRITE.LOD|CFDRGN.DEF:4:4",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:269"
         },
         {
             "process": {
                 "crop": {
-                    "height": 142,
-                    "width": 142,
-                    "x": 124,
-                    "y": 127
+                    "height": 136,
+                    "width": 136,
+                    "x": 131,
+                    "y": 133
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CRSDGN.DEF:13:11",
+            "source": "DATA/H3SPRITE.LOD|CRSDGN.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:270"
         },
         {
             "process": {
                 "crop": {
-                    "height": 142,
-                    "width": 142,
-                    "x": 164,
-                    "y": 127
+                    "height": 131,
+                    "width": 131,
+                    "x": 173,
+                    "y": 136
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CRSDGN.DEF:13:11",
+            "source": "DATA/H3SPRITE.LOD|CRSDGN.DEF:4:0",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:271"
         },
         {
             "process": {
                 "crop": {
-                    "height": 114,
-                    "width": 114,
-                    "x": 116,
-                    "y": 155
+                    "height": 103,
+                    "width": 103,
+                    "x": 123,
+                    "y": 158
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CENCH.DEF:1:1",
+            "source": "DATA/H3SPRITE.LOD|CENCH.DEF:4:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:272"
         },
         {
             "process": {
                 "crop": {
-                    "height": 116,
-                    "width": 116,
-                    "x": 165,
-                    "y": 153
+                    "height": 106,
+                    "width": 106,
+                    "x": 167,
+                    "y": 156
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CENCH.DEF:1:1",
+            "source": "DATA/H3SPRITE.LOD|CENCH.DEF:4:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:273"
         },
         {
             "process": {
                 "crop": {
-                    "height": 110,
-                    "width": 110,
-                    "x": 109,
-                    "y": 161
+                    "height": 98,
+                    "width": 98,
+                    "x": 126,
+                    "y": 171
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CSHARP.DEF:15:5",
+            "source": "DATA/H3SPRITE.LOD|CSHARP.DEF:4:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:274"
         },
         {
             "process": {
                 "crop": {
-                    "height": 108,
-                    "width": 108,
-                    "x": 146,
-                    "y": 163
+                    "height": 98,
+                    "width": 98,
+                    "x": 158,
+                    "y": 171
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CSHARP.DEF:15:5",
+            "source": "DATA/H3SPRITE.LOD|CSHARP.DEF:4:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:275"
         },
         {
             "process": {
                 "crop": {
-                    "height": 92,
-                    "width": 92,
-                    "x": 132,
-                    "y": 175
+                    "height": 97,
+                    "width": 97,
+                    "x": 125,
+                    "y": 169
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CHALF.DEF:13:2",
+            "source": "DATA/H3SPRITE.LOD|CHALF.DEF:4:9",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:276"
         },
         {
             "process": {
                 "crop": {
-                    "height": 94,
-                    "width": 94,
-                    "x": 174,
-                    "y": 174
+                    "height": 90,
+                    "width": 90,
+                    "x": 171,
+                    "y": 171
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CHALF.DEF:13:2",
+            "source": "DATA/H3SPRITE.LOD|CHALF.DEF:4:9",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:277"
         },
         {
@@ -49494,26 +49457,26 @@
         {
             "process": {
                 "crop": {
-                    "height": 171,
-                    "width": 171,
-                    "x": 130,
-                    "y": 107
+                    "height": 151,
+                    "width": 151,
+                    "x": 137,
+                    "y": 115
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CBOAR.DEF:12:4",
+            "source": "DATA/H3SPRITE.LOD|CBOAR.DEF:12:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:280"
         },
         {
             "process": {
                 "crop": {
-                    "height": 164,
-                    "width": 164,
-                    "x": 183,
-                    "y": 111
+                    "height": 147,
+                    "width": 147,
+                    "x": 184,
+                    "y": 117
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CBOAR.DEF:12:4",
+            "source": "DATA/H3SPRITE.LOD|CBOAR.DEF:12:3",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:281"
         },
         {
@@ -49544,51 +49507,51 @@
         {
             "process": {
                 "crop": {
-                    "height": 189,
-                    "width": 189,
-                    "x": 95,
-                    "y": 89
+                    "height": 169,
+                    "width": 169,
+                    "x": 119,
+                    "y": 103
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CNOMAD.DEF:12:4",
+            "source": "DATA/H3SPRITE.LOD|CNOMAD.DEF:12:5",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:284"
         },
         {
             "process": {
                 "crop": {
-                    "height": 179,
-                    "width": 179,
-                    "x": 173,
-                    "y": 93
+                    "height": 167,
+                    "width": 167,
+                    "x": 176,
+                    "y": 102
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CNOMAD.DEF:12:4",
+            "source": "DATA/H3SPRITE.LOD|CNOMAD.DEF:12:5",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:285"
         },
         {
             "process": {
                 "crop": {
-                    "height": 101,
-                    "width": 101,
-                    "x": 118,
-                    "y": 155
+                    "height": 103,
+                    "width": 103,
+                    "x": 114,
+                    "y": 159
                 }
             },
-            "source": "DATA/H3SPRITE.LOD|CROGUE.DEF:12:0",
+            "source": "DATA/H3SPRITE.LOD|CROGUE.DEF:4:7",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:286"
         },
         {
             "process": {
                 "crop": {
-                    "height": 98,
-                    "width": 98,
-                    "x": 173,
-                    "y": 156
+                    "height": 103,
+                    "width": 103,
+                    "x": 170,
+                    "y": 159
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CROGUE.DEF:12:0",
+            "source": "DATA/H3SPRITE.LOD|CROGUE.DEF:4:7",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:287"
         },
         {
@@ -49615,6 +49578,44 @@
             },
             "source": "DATA/H3SPRITE.LOD|CTROLL.DEF:12:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:289"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 138,
+                    "width": 138,
+                    "x": 139,
+                    "y": 125
+                },
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|CCAVLR.DEF:4:1",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:20"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 134,
+                    "width": 134,
+                    "x": 142,
+                    "y": 131
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CCHAMP.DEF:4:1",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:22"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 134,
+                    "width": 134,
+                    "x": 172,
+                    "y": 132
+                },
+                "flipX": true
+            },
+            "source": "DATA/H3SPRITE.LOD|CCHAMP.DEF:4:1",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:23"
         }
     ],
     "masks": {},
