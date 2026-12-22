@@ -30,7 +30,8 @@ HighResModGenerator::GenerationEstimate HighResModGenerator::estimateResources(
 	const std::vector<int> & scales,
 	const QString & csvPath,
 	bool multithreaded,
-	const ISimpleResourceLoader * loader
+	const ISimpleResourceLoader * loader,
+	const EstimateContext & context
 )
 {
 	QStringList files;
@@ -75,7 +76,7 @@ HighResModGenerator::GenerationEstimate HighResModGenerator::estimateResources(
 			rebuilt->model = std::move(*loaded);
 			return true;
 		}();
-		const TimingSamples samples = readTimingSamples(files);
+		const TimingSamples samples = readTimingSamples(files, algorithmKey(algorithm));
 		buildDatabase(samples, !modelLoadedFromConfig, rebuilt->database, rebuilt->model);
 		{
 			QMutexLocker locker(&cacheMutex);
@@ -103,5 +104,5 @@ HighResModGenerator::GenerationEstimate HighResModGenerator::estimateResources(
 			}
 		}
 	);
-	return predictor.estimateResources(selectedResources, algorithm, multithreaded);
+	return predictor.estimateResources(selectedResources, algorithm, multithreaded, context);
 }

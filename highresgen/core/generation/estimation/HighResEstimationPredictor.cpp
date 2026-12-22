@@ -473,12 +473,271 @@ Workload Predictor::scaleWorkloadTime(Workload workload, qint64 targetUs)
 	return workload;
 }
 
+double Predictor::physicalScaleFactor() const
+{
+	const PhysicalModel & pm = cache.model.physicalModel;
+	if(requestedScaleIndices.empty())
+		return 1.0;
+	size_t maxIdx = 0;
+	for(size_t idx : requestedScaleIndices)
+		maxIdx = std::max(maxIdx, idx);
+	size_t refIdx = 2;
+	if(pm.referenceScale == 2)
+		refIdx = 0;
+	else if(pm.referenceScale == 3)
+		refIdx = 1;
+	const double refMult = std::max(0.05, pm.scaleTimeMultipliers[refIdx]);
+	const double reqMult = std::max(0.05, pm.scaleTimeMultipliers[maxIdx]);
+	const double extraDownscales = 0.05 * static_cast<double>(requestedScaleIndices.size() - 1);
+	return std::max(0.05, (reqMult / refMult) + extraDownscales);
+}
+
+double Predictor::physicalGpuRatio() const
+{
+	const PhysicalModel & pm = cache.model.physicalModel;
+	if(!pm.applyBenchmarkGpuScale)
+		return 1.0;
+	return std::clamp(
+		timeScales.gpu / std::max(0.05, pm.referenceGpuTimeScale),
+		0.1,
+		10.0
+	);
+}
+
+double Predictor::predictPhysicalWallMs(
+	EPhysicalRegime regime,
+	qint64 pixels,
+	int frames,
+	int groups,
+	qint64 sourceBytes
+) const
+{
+	const PhysicalModel & pm = cache.model.physicalModel;
+	const double px5 = static_cast<double>(std::max<qint64>(1, pixels)) / 100000.0;
+	const double f = static_cast<double>(std::max(1, frames));
+	const double g = static_cast<double>(std::max(1, groups));
+	const double sbMb = static_cast<double>(std::max<qint64>(0, sourceBytes)) / 1000000.0;
+	double ms = 0.0;
+	switch(regime)
+	{
+	case EPhysicalRegime::IMAGE:
+		ms = pm.imageCoef[0] + pm.imageCoef[1] * px5 + pm.imageCoef[2] * px5 * px5;
+		break;
+	case EPhysicalRegime::ANIM_SINGLE:
+		ms = pm.animSingleCoef[0]
+			+ pm.animSingleCoef[1] * f
+			+ pm.animSingleCoef[2] * (f * px5)
+			+ pm.animSingleCoef[3] * (f * px5 * px5);
+		break;
+	case EPhysicalRegime::ANIM_BATCHED:
+		ms = pm.animBatchedCoef[0]
+			+ pm.animBatchedCoef[1] * g
+			+ pm.animBatchedCoef[2] * f
+			+ pm.animBatchedCoef[3] * (g * px5)
+			+ pm.animBatchedCoef[4] * (f * px5)
+			+ pm.animBatchedCoef[5] * sbMb
+			+ pm.animBatchedCoef[6] * std::sqrt(std::max(0.0, f * px5));
+		break;
+	case EPhysicalRegime::MAPPING:
+		ms = pm.mappingCoef[0]
+			+ pm.mappingCoef[1] * f
+			+ pm.mappingCoef[2] * (f * px5);
+		break;
+	}
+	return std::max(1.0, ms);
+}
+
+HighResGeneration::GenerationEstimate Predictor::estimateResourcesPhysical(
+	const std::vector<ResourcePath> & selectedResources,
+	HighResGeneration::EAlgorithm algorithm,
+	const HighResGeneration::EstimateContext & context
+) const
+{
+	const PhysicalModel & pm = cache.model.physicalModel;
+	const double scaleFactor = physicalScaleFactor();
+	const double gpuRatio = physicalGpuRatio();
+	const double timeMultiplier = scaleFactor * gpuRatio;
+
+	HighResGeneration::GenerationEstimate result;
+	result.modelProfiles = cache.model.resourceProfiles.size();
+	double totalResourceMs = 0.0;
+
+	for(const ResourcePath & resource : selectedResources)
+	{
+		if(algorithm == HighResGeneration::EAlgorithm::DIFFBIR && resource.getType() == EResType::ANIMATION)
+			continue;
+		++result.selectedResources;
+
+		const QString resourceKey = QString::fromStdString(resource.getName());
+		const QString profileKey = QStringLiteral("%1|%2")
+			.arg(resourceKey.toUpper())
+			.arg(static_cast<int>(resource.getType()));
+		const auto profile = cache.model.resourceProfiles.constFind(profileKey);
+		const auto exact = cache.database.byResource.constFind(resourceKey);
+
+		const bool isAnimationType = resource.getType() == EResType::ANIMATION;
+		const bool isMapping = context.mappingTargets != nullptr
+			&& context.mappingTargets->contains(resource);
+
+		qint64 pixels = 0;
+		int frames = 1;
+		int groups = 1;
+		qint64 sourceBytes = 0;
+		bool knownBatched = false;
+		bool hasBatchedHint = false;
+
+		if(profile != cache.model.resourceProfiles.constEnd())
+		{
+			pixels = profile->pixels;
+			frames = std::max(1, profile->frames);
+			sourceBytes = profile->sourceBytes;
+			if(profile->groups > 0)
+				groups = profile->groups;
+			if(profile->isBatched >= 0)
+			{
+				knownBatched = profile->isBatched > 0;
+				hasBatchedHint = true;
+			}
+		}
+		else if(exact != cache.database.byResource.constEnd() && exact.value().pixels > 0)
+		{
+			pixels = exact.value().pixels;
+			frames = isAnimationType
+				? std::max(1, static_cast<int>(exact.value().frameKeys.size()))
+				: 1;
+			sourceBytes = exact.value().sourceBytes;
+		}
+		else
+		{
+			HighResGeneration::ResourceInfo info;
+			if(resolver.inspectResource && resolver.inspectResource(resource, info) && info.dimensions.isValid())
+			{
+				pixels = static_cast<qint64>(info.dimensions.width()) * info.dimensions.height();
+				frames = info.animation ? std::max(1, info.frameCount) : 1;
+				sourceBytes = info.byteSize;
+			}
+			else
+			{
+				pixels = isAnimationType ? 96 * 96 : 128 * 128;
+				frames = isAnimationType ? 16 : 1;
+				++result.defaultResources;
+			}
+		}
+
+		if(isAnimationType)
+		{
+			result.sourceUnits += frames;
+			result.resourceUnits[resource] = frames;
+			result.taskCount += 1 + frames + static_cast<qint64>(scales.size());
+		}
+		else
+		{
+			++result.sourceUnits;
+			result.resourceUnits[resource] = 1;
+			++result.taskCount;
+		}
+
+		bool isBatched = false;
+		if(isAnimationType && !isMapping)
+		{
+			if(context.resourceAnimations != nullptr)
+			{
+				const auto animIt = context.resourceAnimations->find(resource);
+				if(animIt != context.resourceAnimations->end())
+					isBatched = animIt->second;
+				else if(hasBatchedHint)
+					isBatched = knownBatched;
+			}
+			else if(hasBatchedHint)
+			{
+				isBatched = knownBatched;
+			}
+		}
+
+		EPhysicalRegime regime = EPhysicalRegime::IMAGE;
+		if(isMapping)
+			regime = EPhysicalRegime::MAPPING;
+		else if(isAnimationType)
+			regime = isBatched ? EPhysicalRegime::ANIM_BATCHED : EPhysicalRegime::ANIM_SINGLE;
+
+		if(regime == EPhysicalRegime::ANIM_BATCHED && (profile == cache.model.resourceProfiles.constEnd() || profile->groups <= 0))
+		{
+			groups = std::max(1, static_cast<int>(std::lround(frames / pm.defaultFramesPerGroup)));
+		}
+
+		double wallMs = 0.0;
+		const bool profileMatchesRegime =
+			profile != cache.model.resourceProfiles.constEnd()
+			&& profile->observedWallMs > 0
+			&& !isMapping
+			&& (!isAnimationType || !hasBatchedHint || knownBatched == isBatched);
+		if(exact != cache.database.byResource.constEnd() && resourceComplete(exact.value()))
+		{
+			const qint64 exactMs = exactMilliseconds(exact.value());
+			if(exactMs > 0)
+			{
+				wallMs = static_cast<double>(exactMs);
+				++result.exactResources;
+			}
+		}
+		if(wallMs <= 0.0)
+		{
+			if(profileMatchesRegime)
+			{
+				wallMs = static_cast<double>(profile->observedWallMs) * timeMultiplier;
+				++result.exactResources;
+			}
+			else
+			{
+				wallMs = predictPhysicalWallMs(regime, pixels, frames, groups, sourceBytes) * timeMultiplier;
+				++result.fallbackResources;
+			}
+		}
+
+		const double bpp = pm.outputBytesPerOutputPixel[static_cast<size_t>(regime)];
+		qint64 resourceBytes = 0;
+		for(int scale : scales)
+		{
+			const double outPixels = static_cast<double>(pixels) * frames * scale * scale;
+			resourceBytes += std::llround(outPixels * bpp);
+		}
+		if(exact != cache.database.byResource.constEnd() && resourceComplete(exact.value()))
+		{
+			const qint64 observedBytes = this->resourceBytes(exact.value());
+			if(observedBytes > 0)
+				resourceBytes = observedBytes;
+		}
+
+		Workload workload;
+		workload.gpuUs = std::max<qint64>(1000, std::llround(wallMs * 1000.0));
+		workload.bytes = std::max<qint64>(0, resourceBytes);
+		result.totalWorkload += workload;
+		result.resourceWorkloads[resource] = workload;
+		result.estimatedBytes += workload.bytes;
+		totalResourceMs += wallMs;
+	}
+
+	if(result.selectedResources > 0)
+	{
+		const double estimatedMb = static_cast<double>(result.estimatedBytes) / (1024.0 * 1024.0);
+		const double overheadMs = pm.batchStartupMs
+			+ static_cast<double>(std::max<qint64>(0, context.packedCategoryCount)) * pm.zipOverheadMs
+			+ estimatedMb * pm.zipMsPerMb
+			+ static_cast<double>(std::max<qint64>(0, context.refineImageCount)) * pm.refineImageMs;
+		result.estimatedMs = std::max<qint64>(1, std::llround(totalResourceMs + overheadMs));
+	}
+	return result;
+}
+
 HighResGeneration::GenerationEstimate Predictor::estimateResources(
 	const std::vector<ResourcePath> & selectedResources,
 	HighResGeneration::EAlgorithm algorithm,
-	bool multithreaded
+	bool multithreaded,
+	const HighResGeneration::EstimateContext & context
 ) const
 {
+	if(cache.model.physicalModel.enabled)
+		return estimateResourcesPhysical(selectedResources, algorithm, context);
 	QHash<QString, qint64> bytesByCategory;
 	QHash<QString, qint64> millisecondsByCategory;
 	QHash<QString, Workload> workloadByCategory;

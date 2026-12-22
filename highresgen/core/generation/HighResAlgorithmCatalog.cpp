@@ -34,6 +34,14 @@ const std::vector<AlgorithmDefinition> & algorithmDefinitions()
 			true,
 		},
 		{
+			EAlgorithm::KANDINSKY_IMAGESR_20_FLASH,
+			"kandinsky-imagesr-2.0-flash",
+			"Kandinsky-ImageSR-2.0 Flash",
+			"kandinsky_imagesr_20_flash",
+			"hd-kandinsky-imagesr-2.0-flash",
+			true,
+		},
+		{
 			EAlgorithm::GFPGAN,
 			"gfpgan",
 			"Real-ESRGAN + GFPGAN",

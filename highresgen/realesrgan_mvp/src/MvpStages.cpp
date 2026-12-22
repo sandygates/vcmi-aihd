@@ -1168,7 +1168,8 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> SeedVr2Stage
 			payload.frames.front().nominalScale = outputScale;
 			payload.attributes["seedVr2Backend"] =
 				config.seedVr2Backend->name();
-			if(config.seedVr2Backend->name() == "seedvr2-python")
+			if(config.seedVr2Backend->name() == "seedvr2-python"
+				|| config.seedVr2Backend->name() == "kandinsky-python")
 			{
 				payload.attributes["alphaPrecomputedAtScale"] =
 					std::to_string(outputScale);

@@ -139,6 +139,7 @@ private:
 	void abortActiveDownload();
 	void updateActiveProgress();
 	bool seedVr2RuntimeReady() const;
+	bool kandinskyRuntimeReady() const;
 	bool flux2RuntimeReady() const;
 	bool runtimeReadyFor(const Scheme & scheme) const;
 	static bool requiresPythonRuntime(const Scheme & scheme);

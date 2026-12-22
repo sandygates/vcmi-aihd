@@ -172,6 +172,190 @@ bool seedVr2RuntimeDirectoryReady(const QString & modelsDirectory)
 		&& QFileInfo(runtimeDirectory.filePath(QStringLiteral("backend/inference_cli.py"))).isFile();
 }
 
+bool kandinskyRuntimeDirectoryReady(const QString & modelsDirectory)
+{
+	const QDir runtimeDirectory(QDir(modelsDirectory).filePath(QStringLiteral("kandinsky-runtime")));
+	return QFileInfo(runtimeDirectory.filePath(QStringLiteral("ready.json"))).isFile()
+		&& QFileInfo(runtimeDirectory.filePath(QStringLiteral("venv/Scripts/python.exe"))).isFile()
+		&& QFileInfo(
+			runtimeDirectory.filePath(
+				QStringLiteral("backend/kandinsky_image_sr/__init__.py")
+			)
+		).isFile();
+}
+
+HighResSchemeManager::SchemeFile huggingFaceFile(
+	const QString & fileName,
+	const QString & repositoryId,
+	const QString & repositoryPath,
+	qint64 bytes,
+	const QString & sha256
+)
+{
+	const QString encodedPath = QString::fromLatin1(
+		QUrl::toPercentEncoding(repositoryPath, QByteArrayLiteral("/"))
+	);
+	return {
+		fileName,
+		QUrl(QStringLiteral(
+			"https://huggingface.co/%1/resolve/main/%2"
+		).arg(repositoryId, encodedPath)),
+		QUrl(QStringLiteral(
+			"https://hf-mirror.com/%1/resolve/main/%2"
+		).arg(repositoryId, encodedPath)),
+		sha256,
+		bytes,
+	};
+}
+
+QString kandinskyBootstrapScript()
+{
+	return QStringLiteral(R"PY(
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+import zipfile
+from pathlib import Path
+
+BACKEND_URL = "https://github.com/kandinskylab/kandinsky-image-sr/archive/refs/heads/main.zip"
+
+
+def emit(stage, message):
+    print(f"VCMI_STAGE|{stage}|{message}", flush=True)
+
+
+def write_log(log_path, text):
+    with log_path.open("a", encoding="utf-8") as stream:
+        stream.write(text.rstrip() + "\n")
+
+
+def run_command(log_path, command, cwd=None):
+    command = [str(part) for part in command]
+    write_log(log_path, "+ " + subprocess.list2cmdline(command))
+    environment = os.environ.copy()
+    environment["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+    environment["PYTHONUTF8"] = "1"
+    environment["PYTHONIOENCODING"] = "utf-8"
+    with log_path.open("ab") as log_stream:
+        completed = subprocess.run(
+            command,
+            cwd=str(cwd) if cwd is not None else None,
+            env=environment,
+            stdout=log_stream,
+            stderr=subprocess.STDOUT,
+        )
+    if completed.returncode != 0:
+        raise RuntimeError(
+            f"Command failed with exit code {completed.returncode}: "
+            + subprocess.list2cmdline(command)
+        )
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--models-dir", required=True)
+    args = parser.parse_args()
+
+    models_dir = Path(args.models_dir)
+    runtime_dir = models_dir / "kandinsky-runtime"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    log_path = runtime_dir / "install.log"
+    venv_dir = runtime_dir / "venv"
+    venv_python = venv_dir / "Scripts" / "python.exe"
+    backend_dir = runtime_dir / "backend"
+
+    if not venv_python.is_file():
+        emit("venv", "Creating Kandinsky Python virtual environment...")
+        run_command(log_path, [sys.executable, "-m", "venv", str(venv_dir)])
+
+    emit("pytorch", "Installing CUDA PyTorch for Kandinsky-ImageSR-2.0 Flash...")
+    run_command(
+        log_path,
+        [
+            venv_python,
+            "-m",
+            "pip",
+            "install",
+            "--prefer-binary",
+            "--index-url",
+            "https://download.pytorch.org/whl/cu126",
+            "torch",
+        ],
+    )
+    emit("dependencies", "Installing Kandinsky diffusers and GGUF dependencies...")
+    run_command(
+        log_path,
+        [
+            venv_python,
+            "-m",
+            "pip",
+            "install",
+            "--prefer-binary",
+            "diffusers>=0.41.0",
+            "transformers>=5.20,<6",
+            "accelerate>=0.31.0",
+            "safetensors>=0.8.0",
+            "gguf>=0.19,<1",
+            "huggingface-hub>=1.0",
+            "numpy>=1.26",
+            "Pillow>=10.0",
+        ],
+    )
+    if not (backend_dir / "kandinsky_image_sr" / "__init__.py").is_file():
+        emit("backend", "Downloading Kandinsky-ImageSR runtime sources...")
+        archive = runtime_dir / "kandinsky-image-sr.zip"
+        request = urllib.request.Request(
+            BACKEND_URL,
+            headers={"User-Agent": "VCMI-HighResGenerator/1.0"},
+        )
+        with urllib.request.urlopen(request, timeout=120) as resp, archive.open("wb") as out:
+            shutil.copyfileobj(resp, out, 1024 * 1024)
+        extract_dir = runtime_dir / "_extract"
+        if extract_dir.exists():
+            shutil.rmtree(extract_dir)
+        with zipfile.ZipFile(archive, "r") as zf:
+            zf.extractall(extract_dir)
+        src_pkg = next(extract_dir.glob("*/src/kandinsky_image_sr"))
+        backend_dir.mkdir(parents=True, exist_ok=True)
+        target_pkg = backend_dir / "kandinsky_image_sr"
+        if target_pkg.exists():
+            shutil.rmtree(target_pkg)
+        shutil.copytree(src_pkg, target_pkg)
+        shutil.rmtree(extract_dir, ignore_errors=True)
+        archive.unlink(missing_ok=True)
+
+    emit("verify", "Verifying Kandinsky-ImageSR-2.0 Flash CUDA runtime...")
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(backend_dir)
+    check = subprocess.run(
+        [
+            str(venv_python),
+            "-c",
+            "import torch, diffusers, gguf, kandinsky_image_sr; assert torch.cuda.is_available()",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    if check.returncode != 0:
+        raise RuntimeError(check.stderr or check.stdout or "Verification failed")
+    (runtime_dir / "ready.json").write_text(
+        json.dumps({"ready": True, "timestamp": time.time()}, indent=2),
+        encoding="utf-8",
+    )
+    emit("done", "Kandinsky-ImageSR-2.0 Flash environment ready.")
+
+
+if __name__ == "__main__":
+    main()
+)PY");
+}
+
 bool flux2RuntimeDirectoryReady(const QString & modelsDirectory)
 {
 	const QDir runtimeDirectory(QDir(modelsDirectory).filePath(QStringLiteral("flux2-runtime")));
@@ -773,6 +957,59 @@ void HighResSchemeManager::buildCatalog()
 	seedVr2.speed = tr("Slowest available scheme; best for small, high-value batches.");
 	seedVr2.quality = tr("Highest detail and texture recovery; strongest for buildings, maps, and portraits.");
 
+	const QString kandinskySource = QStringLiteral("https://github.com/kandinskylab/kandinsky-image-sr");
+	Scheme & kandinskyFlash = addScheme(
+		HighResModGenerator::EAlgorithm::KANDINSKY_IMAGESR_20_FLASH,
+		QStringLiteral("kandinsky-imagesr-2.0-flash"),
+		tr("Kandinsky-ImageSR-2.0 Flash"),
+		tr("One-step 2B diffusion super-resolution with wavelet color preservation and low VRAM usage."),
+		tr("Download | Detailed & Fast | Python worker"),
+		kandinskySource,
+		tr("MIT (Kandinsky-ImageSR-2.0 Flash); Apache-2.0 (FLUX.1-schnell VAE)"),
+		false,
+		{
+			huggingFaceFile(
+				QStringLiteral("kandinsky-imagesr-2.0-flash/Kandinsky-ImageSR-2.0-Flash-Q8_0.gguf"),
+				QStringLiteral("kandinskylab/Kandinsky-ImageSR-2.0-Flash-GGUF"),
+				QStringLiteral("Kandinsky-ImageSR-2.0-Flash-Q8_0.gguf"),
+				2198999776ll,
+				QStringLiteral("44cc74a132d8f06a570b2ec6954d8542772bf0b54e9314bf576a871991af80b9")
+			),
+			huggingFaceFile(
+				QStringLiteral("kandinsky-imagesr-2.0-flash/vae/diffusion_pytorch_model.safetensors"),
+				QStringLiteral("kandinskylab/Kandinsky-ImageSR-2.0-Flash"),
+				QStringLiteral("vae/diffusion_pytorch_model.safetensors"),
+				167666902ll,
+				QStringLiteral("f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3")
+			),
+			huggingFaceFile(
+				QStringLiteral("kandinsky-imagesr-2.0-flash/model_index.json"),
+				QStringLiteral("kandinskylab/Kandinsky-ImageSR-2.0-Flash"),
+				QStringLiteral("model_index.json"),
+				477ll,
+				QStringLiteral("30b0f0c5820935680b243b3b1e388cc57db06f2cfa2d41f091ebcb99b29bbab7")
+			),
+			huggingFaceFile(
+				QStringLiteral("kandinsky-imagesr-2.0-flash/transformer/config.json"),
+				QStringLiteral("kandinskylab/Kandinsky-ImageSR-2.0-Flash"),
+				QStringLiteral("transformer/config.json"),
+				2346ll,
+				QStringLiteral("4e42214c8fc8bf9e7f6a394a28148d3a375089e03c7c1810d1b72ee8713e1837")
+			),
+			huggingFaceFile(
+				QStringLiteral("kandinsky-imagesr-2.0-flash/vae/config.json"),
+				QStringLiteral("kandinskylab/Kandinsky-ImageSR-2.0-Flash"),
+				QStringLiteral("vae/config.json"),
+				824ll,
+				QStringLiteral("d37d708148a6d63f00080f2e9ab67904de8a52cb75b2601b1ca9dbd3674850a1")
+			),
+		}
+	);
+	kandinskyFlash.requirements = tr("Installs a local Python CUDA runtime with Diffusers >= 0.41, GGUF, and about 2.20 GiB of model weights (2B Q8_0 transformer + FLUX VAE). Fits fully inside 8 GiB VRAM without shared-memory spill.");
+	kandinskyFlash.features = tr("Prompt-free one-step 2B diffusion upscaler with shared latent grid and wavelet low-frequency color preservation.");
+	kandinskyFlash.speed = tr("2-3x faster than SeedVR2-3B on 8 GiB GPUs (about 0.6s per sprite/portrait, 14s per 3200x1496 town background).");
+	kandinskyFlash.quality = tr("Top overall quality: sharp architecture, faithful hero/creature portraits, and clean battle sprites without facial artifacts.");
+
 	Scheme & flux2 = addScheme(
 		HighResModGenerator::EAlgorithm::SEEDVR2_3B,
 		flux2SchemeId(),
@@ -1076,6 +1313,11 @@ bool HighResSchemeManager::seedVr2RuntimeReady() const
 	return seedVr2RuntimeDirectoryReady(modelsDirectory);
 }
 
+bool HighResSchemeManager::kandinskyRuntimeReady() const
+{
+	return kandinskyRuntimeDirectoryReady(modelsDirectory);
+}
+
 bool HighResSchemeManager::flux2RuntimeReady() const
 {
 	return flux2RuntimeDirectoryReady(modelsDirectory);
@@ -1099,13 +1341,21 @@ bool HighResSchemeManager::requiresPythonRuntime(const Scheme & scheme)
 {
 	return usesComfyRuntime(scheme)
 		|| (!scheme.isRefineAddon
-			&& scheme.algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B);
+			&& (scheme.algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B
+				|| scheme.algorithm
+					== HighResModGenerator::EAlgorithm::KANDINSKY_IMAGESR_20_FLASH));
 }
 
 QString HighResSchemeManager::runtimeDirectoryName(const Scheme & scheme)
 {
 	if(usesComfyRuntime(scheme))
 		return QStringLiteral("flux2-runtime");
+	if(!scheme.isRefineAddon
+		&& scheme.algorithm
+			== HighResModGenerator::EAlgorithm::KANDINSKY_IMAGESR_20_FLASH)
+	{
+		return QStringLiteral("kandinsky-runtime");
+	}
 	return QStringLiteral("seedvr2-runtime");
 }
 
@@ -1113,6 +1363,12 @@ bool HighResSchemeManager::runtimeReadyFor(const Scheme & scheme) const
 {
 	if(usesComfyRuntime(scheme))
 		return flux2RuntimeReady();
+	if(!scheme.isRefineAddon
+		&& scheme.algorithm
+			== HighResModGenerator::EAlgorithm::KANDINSKY_IMAGESR_20_FLASH)
+	{
+		return kandinskyRuntimeReady();
+	}
 	if(!scheme.isRefineAddon
 		&& scheme.algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B)
 	{
@@ -1684,6 +1940,10 @@ bool HighResSchemeManager::startPythonRuntimeSetup(const Scheme & scheme)
 	}
 
 	const bool isComfyRuntime = usesComfyRuntime(scheme);
+	const bool isKandinskyRuntime = !isComfyRuntime
+		&& !scheme.isRefineAddon
+		&& scheme.algorithm
+			== HighResModGenerator::EAlgorithm::KANDINSKY_IMAGESR_20_FLASH;
 	const QString runtimeName = runtimeDirectoryName(scheme);
 	const QDir runtimeDirectory(QDir(modelsDirectory).filePath(runtimeName));
 	if(!QDir().mkpath(runtimeDirectory.absolutePath()))
@@ -1698,7 +1958,9 @@ bool HighResSchemeManager::startPythonRuntimeSetup(const Scheme & scheme)
 	installingRuntime = true;
 	runtimeStatusMessage = isComfyRuntime
 		? tr("Preparing shared ComfyUI Python environment...")
-		: tr("Preparing SeedVR2 Python environment...");
+		: isKandinskyRuntime
+			? tr("Preparing Kandinsky-ImageSR-2.0 Flash Python environment...")
+			: tr("Preparing SeedVR2 Python environment...");
 	runtimeStdoutBuffer.clear();
 	activeCompletedBytes = 0;
 	activeCurrentBytes = 0;
@@ -1708,11 +1970,15 @@ bool HighResSchemeManager::startPythonRuntimeSetup(const Scheme & scheme)
 	QStringList arguments{
 		QStringLiteral("-u"),
 		QStringLiteral("-c"),
-		isComfyRuntime ? flux2BootstrapScript() : seedVr2BootstrapScript(),
+		isComfyRuntime
+			? flux2BootstrapScript()
+			: isKandinskyRuntime
+				? kandinskyBootstrapScript()
+				: seedVr2BootstrapScript(),
 		QStringLiteral("--models-dir"),
 		modelsDirectory,
 	};
-	if(!isComfyRuntime)
+	if(!isComfyRuntime && !isKandinskyRuntime)
 	{
 		const QString workerScript = findSeedVr2WorkerScript();
 		if(!workerScript.isEmpty())

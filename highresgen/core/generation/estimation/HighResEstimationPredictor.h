@@ -47,10 +47,33 @@ public:
 	HighResGeneration::GenerationEstimate estimateResources(
 		const std::vector<ResourcePath> & selectedResources,
 		HighResGeneration::EAlgorithm algorithm,
-		bool multithreaded
+		bool multithreaded,
+		const HighResGeneration::EstimateContext & context = {}
 	) const;
 
 private:
+	enum class EPhysicalRegime
+	{
+		IMAGE = 0,
+		ANIM_SINGLE = 1,
+		ANIM_BATCHED = 2,
+		MAPPING = 3
+	};
+
+	HighResGeneration::GenerationEstimate estimateResourcesPhysical(
+		const std::vector<ResourcePath> & selectedResources,
+		HighResGeneration::EAlgorithm algorithm,
+		const HighResGeneration::EstimateContext & context
+	) const;
+	double predictPhysicalWallMs(
+		EPhysicalRegime regime,
+		qint64 pixels,
+		int frames,
+		int groups,
+		qint64 sourceBytes
+	) const;
+	double physicalScaleFactor() const;
+	double physicalGpuRatio() const;
 	enum class ESharedModelField
 	{
 		SOURCE_READ,

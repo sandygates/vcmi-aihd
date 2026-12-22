@@ -47,6 +47,7 @@ enum class UpscaleMethod
 {
 	REALESRGAN,
 	SEEDVR2,
+	KANDINSKY_IMAGESR_20_FLASH,
 	NONE,
 };
 
@@ -73,6 +74,7 @@ enum class CategoryAlgorithm
 	REALESRGAN,
 	GFPGAN,
 	SEEDVR2_3B,
+	KANDINSKY_IMAGESR_20_FLASH,
 	TERRAIN_SEAM_HD,
 	SKIP,
 };

@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 using namespace HighResGenerationInternal;
 
@@ -89,6 +90,58 @@ bool loadBucket(const QJsonObject & object, ModelBucket & bucket)
 	}
 	return true;
 }
+
+template<size_t N>
+bool loadDoubleArray(const QJsonArray & source, std::array<double, N> & target)
+{
+	if(static_cast<size_t>(source.size()) != N)
+		return false;
+	for(size_t i = 0; i < N; ++i)
+	{
+		const double value = source[static_cast<int>(i)].toDouble(std::numeric_limits<double>::quiet_NaN());
+		if(!std::isfinite(value))
+			return false;
+		target[i] = value;
+	}
+	return true;
+}
+
+bool loadPhysicalModel(const QJsonObject & object, PhysicalModel & target)
+{
+	if(object.isEmpty())
+		return true;
+	const QJsonObject coefficients = object.value("coefficients").toObject();
+	if(!loadDoubleArray(coefficients.value("image").toArray(), target.imageCoef)
+		|| !loadDoubleArray(coefficients.value("animSingle").toArray(), target.animSingleCoef)
+		|| !loadDoubleArray(coefficients.value("animBatched").toArray(), target.animBatchedCoef)
+		|| !loadDoubleArray(coefficients.value("mapping").toArray(), target.mappingCoef))
+	{
+		return false;
+	}
+
+	target.referenceScale = std::clamp(object.value("referenceScale").toInt(4), 2, 4);
+	target.applyBenchmarkGpuScale = object.value("applyBenchmarkGpuScale").toBool(true);
+	target.referenceGpuTimeScale = std::clamp(object.value("referenceGpuTimeScale").toDouble(1.0), 0.05, 10.0);
+	target.batchStartupMs = std::max(0.0, object.value("batchStartupMs").toDouble(0.0));
+	target.zipOverheadMs = std::max(0.0, object.value("zipOverheadMs").toDouble(50.0));
+	target.zipMsPerMb = std::max(0.0, object.value("zipMsPerMb").toDouble(28.0));
+	target.refineImageMs = std::max(0.0, object.value("refineImageMs").toDouble(60000.0));
+	target.defaultFramesPerGroup = std::max(1.0, object.value("defaultFramesPerGroup").toDouble(10.0));
+
+	const QJsonObject scaleMult = object.value("scaleTimeMultipliers").toObject();
+	target.scaleTimeMultipliers[0] = std::max(0.05, scaleMult.value("2").toDouble(1.0));
+	target.scaleTimeMultipliers[1] = std::max(0.05, scaleMult.value("3").toDouble(1.0));
+	target.scaleTimeMultipliers[2] = std::max(0.05, scaleMult.value("4").toDouble(1.0));
+
+	const QJsonObject bpp = object.value("outputBytesPerOutputPixel").toObject();
+	target.outputBytesPerOutputPixel[0] = std::max(0.01, bpp.value("image").toDouble(0.35));
+	target.outputBytesPerOutputPixel[1] = std::max(0.01, bpp.value("animSingle").toDouble(0.35));
+	target.outputBytesPerOutputPixel[2] = std::max(0.01, bpp.value("animBatched").toDouble(0.35));
+	target.outputBytesPerOutputPixel[3] = std::max(0.01, bpp.value("mapping").toDouble(0.35));
+
+	target.enabled = true;
+	return true;
+}
 }
 
 std::optional<PredictionModel> loadEstimationModel(
@@ -101,7 +154,7 @@ std::optional<PredictionModel> loadEstimationModel(
 		return std::nullopt;
 	const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
 	const int version = root.value("version").toInt();
-	if((version != 1 && version != 2 && version != 3 && version != 4 && version != 5)
+	if((version < 1 || version > 6)
 		|| root.value("algorithm").toString() != algorithmKey(algorithm))
 	{
 		return std::nullopt;
@@ -165,6 +218,12 @@ std::optional<PredictionModel> loadEstimationModel(
 			return std::nullopt;
 		}
 	}
+	if(version >= 6)
+	{
+		const QJsonObject physical = root.value("physicalModel").toObject();
+		if(!loadPhysicalModel(physical, loaded.physicalModel))
+			return std::nullopt;
+	}
 	const QJsonObject profiles = root.value("resourceProfiles").toObject();
 	for(auto it = profiles.begin(); it != profiles.end(); ++it)
 	{
@@ -174,9 +233,27 @@ std::optional<PredictionModel> loadEstimationModel(
 		const qint64 pixels = static_cast<qint64>(profile[0].toDouble());
 		const int frames = profile[1].toInt();
 		const qint64 sourceBytes = profile.size() >= 3 ? static_cast<qint64>(profile[2].toDouble()) : 0;
-		const qint64 backendNs = profile.size() >= 4 ? static_cast<qint64>(profile[3].toDouble(-1)) : -1;
+		qint64 backendNs = -1;
+		qint64 observedWallMs = -1;
+		int groups = 0;
+		int isBatched = -1;
+		if(version >= 6 && profile.size() >= 6)
+		{
+			observedWallMs = static_cast<qint64>(profile[3].toDouble(-1));
+			groups = profile[4].toInt(0);
+			isBatched = profile[5].toInt(-1);
+		}
+		else if(profile.size() >= 4)
+		{
+			backendNs = static_cast<qint64>(profile[3].toDouble(-1));
+		}
 		if(pixels > 0 && frames > 0)
-			loaded.resourceProfiles.insert(it.key(), {pixels, frames, sourceBytes, backendNs});
+		{
+			loaded.resourceProfiles.insert(
+				it.key(),
+				{pixels, frames, sourceBytes, backendNs, observedWallMs, groups, isBatched}
+			);
+		}
 	}
 	return loaded;
 }

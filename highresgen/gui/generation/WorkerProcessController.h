@@ -13,6 +13,7 @@
 #include "../mappings/HighResMappingModel.h"
 #include "../../realesrgan_mvp/src/ManifestRunner.h"
 
+#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
 
@@ -80,10 +81,13 @@ private:
 		ResourcePath resource;
 		HighResMvp::ManifestInputType type = HighResMvp::ManifestInputType::AUTO;
 		qint64 units = 1;
+		qint64 weightUs = 0;
 	};
 
 	void dispatchEvent(const HighResMvp::GenerationEvent & event);
 	void markResourceProgress(const HighResMvp::GenerationEvent & event);
+	void beginBatchEtaTracking(qint64 batchWeightUs, qint64 remainingBatchesWeightUs);
+	qint64 computeWeightedRemainingMs(const std::optional<int64_t> & fallbackMs) const;
 	void finishRun(const std::vector<HighResMvp::GenerationRunSummary> & summaries);
 	void resetSession();
 	QString sourceAssetId(const std::string & requestId) const;
@@ -93,6 +97,7 @@ private:
 	std::shared_ptr<HighResPipeline::CancellationToken> cancellation;
 	std::map<std::string, ResourceMetadata> resourcesByAssetId;
 	std::map<std::string, std::set<int>> completedScalesByAssetId;
+	std::map<std::string, qint64> creditedWeightUsByAssetId;
 	std::vector<HighResUi::HighResMappingDefinition> selectedMappings;
 	std::thread workerThread;
 	std::atomic_bool running = false;
@@ -102,5 +107,9 @@ private:
 	int selectedScaleCount = 0;
 	qint64 completedResourceUnits = 0;
 	qint64 totalResourceUnits = 0;
+	qint64 currentBatchTotalWeightUs = 0;
+	qint64 currentBatchCompletedWeightUs = 0;
+	qint64 futureBatchesWeightUs = 0;
+	QElapsedTimer currentBatchTimer;
 	std::set<std::string> completedResourceIds;
 };

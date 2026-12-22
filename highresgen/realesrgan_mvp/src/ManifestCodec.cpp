@@ -59,6 +59,8 @@ std::string categoryAlgorithmName(HighResMvp::CategoryAlgorithm value)
 		return "gfpgan";
 	case HighResMvp::CategoryAlgorithm::SEEDVR2_3B:
 		return "seedvr2-3b";
+	case HighResMvp::CategoryAlgorithm::KANDINSKY_IMAGESR_20_FLASH:
+		return "kandinsky-imagesr-2.0-flash";
 	case HighResMvp::CategoryAlgorithm::TERRAIN_SEAM_HD:
 		return "terrain-seam-hd";
 	case HighResMvp::CategoryAlgorithm::SKIP:
@@ -75,6 +77,8 @@ std::string upscaleName(HighResMvp::UpscaleMethod value)
 		return "realesrgan";
 	case HighResMvp::UpscaleMethod::SEEDVR2:
 		return "seedvr2";
+	case HighResMvp::UpscaleMethod::KANDINSKY_IMAGESR_20_FLASH:
+		return "kandinsky-imagesr-2.0-flash";
 	case HighResMvp::UpscaleMethod::NONE:
 		return "none";
 	}

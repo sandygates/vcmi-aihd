@@ -112,6 +112,7 @@ enum class EAlgorithm
 	UPSCAYL_DIGITAL_ART,
 	UPSCAYL_LITE,
 	SEEDVR2_3B,
+	KANDINSKY_IMAGESR_20_FLASH,
 	GFPGAN
 };
 
@@ -313,6 +314,14 @@ struct GenerationEstimate
 	Workload totalWorkload;
 	std::map<ResourcePath, Workload> resourceWorkloads;
 	std::map<ResourcePath, qint64> resourceUnits;
+};
+
+struct EstimateContext
+{
+	const std::map<ResourcePath, bool> * resourceAnimations = nullptr;
+	const std::set<ResourcePath> * mappingTargets = nullptr;
+	qint64 packedCategoryCount = 0;
+	qint64 refineImageCount = 0;
 };
 
 struct AnimationMappingReview

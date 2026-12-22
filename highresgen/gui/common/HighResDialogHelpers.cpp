@@ -408,6 +408,8 @@ QColor algorithmColor(HDAlgorithm algorithm)
 		return QColor(Qt::black);
 	case HDAlgorithm::SEEDVR2_3B:
 		return QColor(143, 70, 132);
+	case HDAlgorithm::KANDINSKY_IMAGESR_20_FLASH:
+		return QColor(34, 139, 134);
 	case HDAlgorithm::GFPGAN:
 		return QColor(194, 94, 40);
 	case HDAlgorithm::REALESRGAN_ANIME:

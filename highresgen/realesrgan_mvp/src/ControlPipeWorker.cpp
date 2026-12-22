@@ -79,6 +79,7 @@ public:
 		, outputDirectory(
 			HighResMvp::resolveManifestPath(job, job.output.directory)
 		)
+		, jobAlgorithm(resolveJobAlgorithm(job))
 		, started(std::chrono::steady_clock::now())
 	{
 		ensureDirectory(logPath);
@@ -253,6 +254,33 @@ private:
 		log << timestamp() << ' ' << message << '\n';
 	}
 
+	static std::string resolveJobAlgorithm(const HighResMvp::GenerationJob & job)
+	{
+		if(job.generation.pipeline.upscale == HighResMvp::UpscaleMethod::KANDINSKY_IMAGESR_20_FLASH)
+			return "kandinsky-imagesr-2.0-flash";
+		if(job.generation.pipeline.upscale == HighResMvp::UpscaleMethod::SEEDVR2)
+			return "seedvr2-3b";
+		for(const HighResMvp::ManifestCategory & category : job.categories)
+		{
+			switch(category.algorithm)
+			{
+			case HighResMvp::CategoryAlgorithm::KANDINSKY_IMAGESR_20_FLASH:
+				return "kandinsky-imagesr-2.0-flash";
+			case HighResMvp::CategoryAlgorithm::SEEDVR2_3B:
+				return "seedvr2-3b";
+			case HighResMvp::CategoryAlgorithm::TERRAIN_SEAM_HD:
+				return "terrain-seam-hd";
+			case HighResMvp::CategoryAlgorithm::GFPGAN:
+				return "gfpgan";
+			case HighResMvp::CategoryAlgorithm::REALESRGAN:
+			case HighResMvp::CategoryAlgorithm::INHERIT:
+			case HighResMvp::CategoryAlgorithm::SKIP:
+				break;
+			}
+		}
+		return "realesrgan";
+	}
+
 	void appendCsvHeader()
 	{
 		if(csvPath.empty())
@@ -269,7 +297,7 @@ private:
 			return;
 		csv << "no,timestamp,category,path,entry,resource,type,frame_group,frame_index,content_hash,width,height,scale,status,"
 			   "source_bytes,output,output_bytes,source_read_us,decode_us,prepare_us,upscale_us,"
-			   "reconstruct_us,postprocess_us,downscale_us,encode_us,commit_us,total_us\n";
+			   "reconstruct_us,postprocess_us,downscale_us,encode_us,commit_us,total_us,algorithm\n";
 	}
 
 	void appendCsvRow(
@@ -356,6 +384,7 @@ private:
 			std::to_string(event.encodeUs),
 			std::to_string(event.commitUs),
 			std::to_string(totalUs),
+			jobAlgorithm,
 		};
 		std::string row;
 		for(const std::string & value : values)
@@ -571,6 +600,7 @@ private:
 	std::filesystem::path csvPath;
 	std::filesystem::path manifestBaseDirectory;
 	std::filesystem::path outputDirectory;
+	std::string jobAlgorithm;
 	std::chrono::steady_clock::time_point started;
 	std::mutex mutex;
 	std::mutex eventMutex;

@@ -25,7 +25,10 @@ struct TimingSamples
 	std::vector<qint64> animationDecodeSamples;
 };
 
-TimingSamples readTimingSamples(const QStringList & files);
+TimingSamples readTimingSamples(
+	const QStringList & files,
+	const QString & expectedAlgorithm = {}
+);
 void buildDatabase(
 	const TimingSamples & samples,
 	bool collectModelSamples,

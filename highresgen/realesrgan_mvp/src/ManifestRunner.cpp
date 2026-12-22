@@ -1778,6 +1778,20 @@ bool usesSeedVr2(const HighResMvp::Manifest & manifest)
 	);
 }
 
+bool usesKandinsky(const HighResMvp::Manifest & manifest)
+{
+	if(manifest.generation.pipeline.upscale == UpscaleMethod::KANDINSKY_IMAGESR_20_FLASH)
+		return true;
+	return std::any_of(
+		manifest.categories.begin(),
+		manifest.categories.end(),
+		[](const HighResMvp::ManifestCategory & category)
+		{
+			return category.algorithm == CategoryAlgorithm::KANDINSKY_IMAGESR_20_FLASH;
+		}
+	);
+}
+
 bool usesFaceRestoration(const HighResMvp::Manifest & manifest)
 {
 	for(const HighResMvp::ManifestCategory & category : manifest.categories)
@@ -1805,23 +1819,27 @@ PipelinePlan makePipelinePlan(
 		upscale = UpscaleMethod::REALESRGAN;
 	else if(categoryAlgorithm == CategoryAlgorithm::SEEDVR2_3B)
 		upscale = UpscaleMethod::SEEDVR2;
+	else if(categoryAlgorithm == CategoryAlgorithm::KANDINSKY_IMAGESR_20_FLASH)
+		upscale = UpscaleMethod::KANDINSKY_IMAGESR_20_FLASH;
 	const bool upscaleStage = upscale != UpscaleMethod::NONE;
 	const bool faceRestoration =
 		categoryAlgorithm == CategoryAlgorithm::GFPGAN
 		|| (manifest.generation.faceRestoration.enabled
 			&& categoryAlgorithm != CategoryAlgorithm::SKIP);
-	const bool seedVr2 =
+	const bool diffusionUpscale =
 		upscale == UpscaleMethod::SEEDVR2
-		|| categoryAlgorithm == CategoryAlgorithm::SEEDVR2_3B;
+		|| upscale == UpscaleMethod::KANDINSKY_IMAGESR_20_FLASH
+		|| categoryAlgorithm == CategoryAlgorithm::SEEDVR2_3B
+		|| categoryAlgorithm == CategoryAlgorithm::KANDINSKY_IMAGESR_20_FLASH;
 	const bool legacyDenoise = !upscaleStage && !faceRestoration;
-	const bool denoise = !seedVr2
+	const bool denoise = !diffusionUpscale
 		&& manifest.generation.denoise.enabled.value_or(legacyDenoise);
 
 	return PipelinePlan{
 		.name = "realesrgan-manifest",
 		.decode = "decode.input",
 		.prepare = "prepare.identity",
-		.upscale = upscale == UpscaleMethod::SEEDVR2
+		.upscale = diffusionUpscale
 			? "upscale.seedvr2"
 			: upscale == UpscaleMethod::REALESRGAN
 				? "upscale.realesrgan"
@@ -1848,6 +1866,7 @@ void validateRuntimeSupport(
 		CategoryAlgorithm::REALESRGAN,
 		CategoryAlgorithm::GFPGAN,
 		CategoryAlgorithm::SEEDVR2_3B,
+		CategoryAlgorithm::KANDINSKY_IMAGESR_20_FLASH,
 		CategoryAlgorithm::TERRAIN_SEAM_HD,
 		CategoryAlgorithm::SKIP,
 	};
@@ -1942,7 +1961,15 @@ GenerationRunSummary runGenerationJob(
 		: std::make_shared<ImageMemoryCache>();
 
 	const bool needsRealEsrgan = usesRealEsrgan(manifest);
-	const bool needsSeedVr2 = usesSeedVr2(manifest);
+	const bool needsSeedVr2Only = usesSeedVr2(manifest);
+	const bool needsKandinsky = usesKandinsky(manifest);
+	if(needsSeedVr2Only && needsKandinsky)
+	{
+		throw std::invalid_argument(
+			"A single manifest cannot combine SeedVR2 and Kandinsky-ImageSR-2.0 Flash."
+		);
+	}
+	const bool needsSeedVr2 = needsSeedVr2Only || needsKandinsky;
 	const bool needsFaceRestoration = usesFaceRestoration(manifest);
 #if !defined(HIGHRES_REALESRGAN_HAS_GFPGAN)
 	if(needsFaceRestoration)
@@ -1995,7 +2022,9 @@ GenerationRunSummary runGenerationJob(
 			seedVr2ModelDirectory =
 				executableDirectory() / L"seedvr2" / L"models";
 		seedVr2Model = overrides.model.value_or(
-			L"seedvr2_3b_int8"
+			needsKandinsky
+				? std::wstring(L"kandinsky_imagesr_20_flash")
+				: std::wstring(L"seedvr2_3b_int8")
 		);
 	}
 
@@ -2054,7 +2083,7 @@ GenerationRunSummary runGenerationJob(
 			GenerationEventKind::LOG,
 			{},
 			{},
-			"SeedVR2 backend: "
+			std::string(needsKandinsky ? "Kandinsky-ImageSR-2.0 Flash backend: " : "SeedVR2 backend: ")
 				+ currentConfig->seedVr2Backend->name(),
 		});
 	}

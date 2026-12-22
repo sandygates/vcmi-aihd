@@ -199,6 +199,8 @@ HighResMvp::UpscaleMethod parseUpscaleMethod(const std::string & value)
 		return HighResMvp::UpscaleMethod::REALESRGAN;
 	if(value == "seedvr2")
 		return HighResMvp::UpscaleMethod::SEEDVR2;
+	if(value == "kandinsky-imagesr-2.0-flash" || value == "kandinsky-flash")
+		return HighResMvp::UpscaleMethod::KANDINSKY_IMAGESR_20_FLASH;
 	if(value == "none")
 		return HighResMvp::UpscaleMethod::NONE;
 	fail("generation.pipeline.upscale", "unknown value '" + value + "'.");
@@ -241,6 +243,8 @@ HighResMvp::CategoryAlgorithm parseCategoryAlgorithm(const std::string & value)
 		return HighResMvp::CategoryAlgorithm::GFPGAN;
 	if(value == "seedvr2-3b" || value == "seedvr2")
 		return HighResMvp::CategoryAlgorithm::SEEDVR2_3B;
+	if(value == "kandinsky-imagesr-2.0-flash" || value == "kandinsky-flash")
+		return HighResMvp::CategoryAlgorithm::KANDINSKY_IMAGESR_20_FLASH;
 	if(value == "terrain-seam-hd")
 		return HighResMvp::CategoryAlgorithm::TERRAIN_SEAM_HD;
 	if(value == "skip")
@@ -1356,6 +1360,7 @@ void validateManifest(const GenerationJob & manifest)
 		"realesrgan",
 		"gfpgan",
 		"seedvr2",
+		"kandinsky",
 		"pcx",
 		"def",
 		"alphaMask",

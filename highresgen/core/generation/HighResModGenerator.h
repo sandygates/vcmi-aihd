@@ -70,6 +70,7 @@ public:
 	using GeneratedResourceInfo = HighResGeneration::GeneratedResourceInfo;
 	using ForegroundCutoutSource = HighResGeneration::ForegroundCutoutSource;
 	using GenerationEstimate = HighResGeneration::GenerationEstimate;
+	using EstimateContext = HighResGeneration::EstimateContext;
 	using AnimationMappingReview = HighResGeneration::AnimationMappingReview;
 
 	struct GeneratedResourceRemovalRequest
@@ -220,7 +221,8 @@ public:
 		const std::vector<int> & scales,
 		const QString & csvPath,
 		bool multithreaded = false,
-		const ISimpleResourceLoader * loader = nullptr
+		const ISimpleResourceLoader * loader = nullptr,
+		const EstimateContext & context = {}
 	);
 	static bool buildAnimationMappingReview(
 		AnimationMappingReview & review,

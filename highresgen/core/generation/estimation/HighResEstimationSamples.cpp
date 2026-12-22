@@ -14,6 +14,7 @@
 #include "../HighResModGenerator.h"
 #include "../internal/HighResGenerationInternal.h"
 
+#include <QDateTime>
 #include <QFile>
 
 #include <algorithm>
@@ -23,7 +24,10 @@ using namespace HighResGenerationInternal;
 
 namespace HighResEstimation
 {
-TimingSamples readTimingSamples(const QStringList & files)
+TimingSamples readTimingSamples(
+	const QStringList & files,
+	const QString & expectedAlgorithm
+)
 {
 	TimingSamples result;
 	for(const QString & filePath : files)
@@ -33,6 +37,10 @@ TimingSamples readTimingSamples(const QStringList & files)
 			continue;
 
 		const QStringList header = parseCsvLine(QString::fromUtf8(file.readLine()).trimmed());
+		const int noColumn = header.indexOf(QStringLiteral("no"));
+		const int timestampColumn = header.indexOf(QStringLiteral("timestamp"));
+		const int algorithmColumn = header.indexOf(QStringLiteral("algorithm"));
+		const int statusColumn = header.indexOf(QStringLiteral("status"));
 		const int eventColumn = header.indexOf(QStringLiteral("event"));
 		int resourceColumn = header.indexOf(QStringLiteral("resource"));
 		if(resourceColumn < 0)
@@ -59,9 +67,15 @@ TimingSamples readTimingSamples(const QStringList & files)
 		};
 		const auto totalColumn = timingColumnFor("total_us", "total_ns");
 		const auto sourceReadColumn = timingColumnFor("source_read_us", "source_read_ns");
-		const auto decodePrepareColumn = timingColumnFor("decode_prepare_us", "decode_prepare_ns");
-		const auto backendColumn = timingColumnFor("backend_x4_us", "backend_x4_ns");
-		const auto maskColumn = timingColumnFor("scale_mask_us", "scale_mask_ns");
+		auto decodePrepareColumn = timingColumnFor("decode_prepare_us", "decode_prepare_ns");
+		if(decodePrepareColumn.first < 0)
+			decodePrepareColumn = timingColumnFor("prepare_us", "prepare_ns");
+		auto backendColumn = timingColumnFor("backend_x4_us", "backend_x4_ns");
+		if(backendColumn.first < 0)
+			backendColumn = timingColumnFor("upscale_us", "upscale_ns");
+		auto maskColumn = timingColumnFor("scale_mask_us", "scale_mask_ns");
+		if(maskColumn.first < 0)
+			maskColumn = timingColumnFor("downscale_us", "downscale_ns");
 		const auto encodeColumn = timingColumnFor("encode_us", "encode_ns");
 		const auto commitColumn = timingColumnFor("commit_us", "commit_ns");
 		const bool newFormat = kindColumn >= 0 && totalColumn.first >= 0;
@@ -72,22 +86,70 @@ TimingSamples readTimingSamples(const QStringList & files)
 			continue;
 		}
 
+		qint64 previousRowNo = -1;
+		qint64 previousTimestampMs = -1;
+
 		while(!file.atEnd())
 		{
 			const QStringList fields = parseCsvLine(QString::fromUtf8(file.readLine()).trimmed());
 			if(eventColumn >= 0 && (fields.size() <= eventColumn || fields[eventColumn] != QStringLiteral("file")))
 				continue;
+			if(statusColumn >= 0 && fields.size() > statusColumn
+				&& !fields[statusColumn].isEmpty()
+				&& fields[statusColumn] != QStringLiteral("generated"))
+			{
+				continue;
+			}
 			if(fields.size() <= std::max(
 				{resourceColumn, scaleColumn, outputColumn, outputBytesColumn, timingColumn}
 			))
 			{
 				continue;
 			}
+
+			// Compute de-queued inter-completion wall delta before any algorithm filtering
+			// so segment resets and timestamp continuity stay exact.
+			qint64 rowNo = -1;
+			if(noColumn >= 0 && fields.size() > noColumn)
+				rowNo = fields[noColumn].toLongLong();
+			qint64 timestampMs = -1;
+			if(timestampColumn >= 0 && fields.size() > timestampColumn)
+			{
+				const QDateTime parsed = QDateTime::fromString(fields[timestampColumn], Qt::ISODateWithMs);
+				if(parsed.isValid())
+					timestampMs = parsed.toMSecsSinceEpoch();
+			}
+			qint64 wallDeltaMs = -1;
+			if(timestampMs >= 0)
+			{
+				const bool segmentReset = rowNo > 0 && previousRowNo > 0 && rowNo <= previousRowNo;
+				if(!segmentReset && previousTimestampMs >= 0)
+				{
+					const qint64 delta = timestampMs - previousTimestampMs;
+					if(delta >= 0 && delta <= 120000)
+						wallDeltaMs = delta;
+				}
+				previousTimestampMs = timestampMs;
+				if(rowNo > 0)
+					previousRowNo = rowNo;
+			}
+
+			if(!expectedAlgorithm.isEmpty()
+				&& algorithmColumn >= 0
+				&& fields.size() > algorithmColumn
+				&& !fields[algorithmColumn].isEmpty()
+				&& fields[algorithmColumn] != expectedAlgorithm)
+			{
+				continue;
+			}
+
 			if(newFormat)
 			{
 				if(fields.size() <= kindColumn)
 					continue;
 				const QString kind = fields[kindColumn];
+				if(kind == QStringLiteral("zip"))
+					continue;
 				if(kind == QStringLiteral("animation_decode"))
 				{
 					const qint64 totalNs = fields[totalColumn.first].toLongLong() * totalColumn.second;
@@ -99,7 +161,26 @@ TimingSamples readTimingSamples(const QStringList & files)
 				}
 			}
 
-			const QString resource = fields[resourceColumn];
+			QString resource = fields[resourceColumn].trimmed();
+			resource.replace(QLatin1Char('\\'), QLatin1Char('/'));
+			if(resource.startsWith(QStringLiteral("DATA2X/"), Qt::CaseInsensitive)
+				|| resource.startsWith(QStringLiteral("DATA3X/"), Qt::CaseInsensitive)
+				|| resource.startsWith(QStringLiteral("DATA4X/"), Qt::CaseInsensitive))
+			{
+				resource = QStringLiteral("DATA/") + resource.mid(7);
+			}
+			else if(resource.startsWith(QStringLiteral("SPRITES2X/"), Qt::CaseInsensitive)
+				|| resource.startsWith(QStringLiteral("SPRITES3X/"), Qt::CaseInsensitive)
+				|| resource.startsWith(QStringLiteral("SPRITES4X/"), Qt::CaseInsensitive))
+			{
+				resource = QStringLiteral("SPRITES/") + resource.mid(10);
+			}
+			if(resource.endsWith(QStringLiteral(".PNG"), Qt::CaseInsensitive)
+				|| resource.endsWith(QStringLiteral(".PCX"), Qt::CaseInsensitive)
+				|| resource.endsWith(QStringLiteral(".DEF"), Qt::CaseInsensitive))
+			{
+				resource.chop(4);
+			}
 			const QString category = categoryColumn >= 0 && fields.size() > categoryColumn
 				? fields[categoryColumn]
 				: QString();
@@ -144,9 +225,11 @@ TimingSamples readTimingSamples(const QStringList & files)
 			const qint64 totalNs = newFormat
 				? fields[totalColumn.first].toLongLong() * totalColumn.second
 				: -1;
-			const qint64 milliseconds = newFormat
-				? totalNs / 1000000
-				: fields[durationColumn].toLongLong();
+			const qint64 milliseconds = wallDeltaMs >= 0
+				? wallDeltaMs
+				: (newFormat
+					? totalNs / 1000000
+					: fields[durationColumn].toLongLong());
 			if(milliseconds > 0)
 				sample.timedMilliseconds = milliseconds;
 		}

@@ -228,6 +228,8 @@ HighResMvp::CategoryAlgorithm categoryAlgorithm(
 {
 	if(algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B)
 		return HighResMvp::CategoryAlgorithm::SEEDVR2_3B;
+	if(algorithm == HighResModGenerator::EAlgorithm::KANDINSKY_IMAGESR_20_FLASH)
+		return HighResMvp::CategoryAlgorithm::KANDINSKY_IMAGESR_20_FLASH;
 	if(algorithm == HighResModGenerator::EAlgorithm::GFPGAN)
 		return HighResMvp::CategoryAlgorithm::GFPGAN;
 	if(algorithm == HighResModGenerator::EAlgorithm::TERRAIN_SEAM_HD)
@@ -598,6 +600,8 @@ bool WorkerProcessController::start(
 					: configured->second;
 			};
 
+			std::map<HighResModGenerator::EAlgorithm, qint64> batchWeightsUs;
+
 			try
 			{
 				struct CategoryTarget
@@ -742,16 +746,21 @@ bool WorkerProcessController::start(
 					const bool seedVr2 =
 						algorithm
 						== HighResModGenerator::EAlgorithm::SEEDVR2_3B;
+					const bool kandinskyFlash =
+						algorithm
+						== HighResModGenerator::EAlgorithm::KANDINSKY_IMAGESR_20_FLASH;
 					job.generation.pipeline.upscale = terrainSeam
 						? HighResMvp::UpscaleMethod::NONE
-						: seedVr2
-							? HighResMvp::UpscaleMethod::SEEDVR2
-							: HighResMvp::UpscaleMethod::REALESRGAN;
+						: kandinskyFlash
+							? HighResMvp::UpscaleMethod::KANDINSKY_IMAGESR_20_FLASH
+							: seedVr2
+								? HighResMvp::UpscaleMethod::SEEDVR2
+								: HighResMvp::UpscaleMethod::REALESRGAN;
 					job.generation.pipeline.reconstruct =
 						HighResMvp::ReconstructMethod::NONE;
-					if(seedVr2)
+					if(seedVr2 || kandinskyFlash)
 					{
-						// SeedVR2 output is written directly in full 8-bit color without denoising.
+						// Diffusion upscaler output is written directly in full 8-bit color without denoising.
 						job.generation.quantization.mode =
 							HighResMvp::QuantizationMode::NONE;
 						job.generation.quantization.bits = 8;
@@ -1123,6 +1132,9 @@ bool WorkerProcessController::start(
 								options.resourceUnits.contains(resource)
 									? options.resourceUnits.at(resource)
 									: 1,
+								options.resourceWorkloads.contains(resource)
+									? options.resourceWorkloads.at(resource).totalUs()
+									: 0,
 							}
 						);
 					}
@@ -1354,6 +1366,9 @@ bool WorkerProcessController::start(
 								options.resourceUnits.contains(definition.target)
 									? options.resourceUnits.at(definition.target)
 									: 1,
+								options.resourceWorkloads.contains(definition.target)
+									? options.resourceWorkloads.at(definition.target).totalUs()
+									: 0,
 							}
 						);
 					}
@@ -1373,6 +1388,30 @@ bool WorkerProcessController::start(
 				{
 					(void)assetId;
 					preparedResourceUnits += std::max<qint64>(1, metadata.units);
+				}
+				for(const auto & [algorithm, job] : jobs)
+				{
+					qint64 batchWeightUs = 0;
+					for(const auto & category : job.categories)
+					{
+						for(const auto & file : category.files)
+						{
+							if(const auto it = preparedResources.find(file.id);
+								it != preparedResources.end())
+							{
+								batchWeightUs += std::max<qint64>(0, it->second.weightUs);
+							}
+						}
+					}
+					for(const auto & mapping : job.mappings)
+					{
+						if(const auto it = preparedResources.find(mapping.id);
+							it != preparedResources.end())
+						{
+							batchWeightUs += std::max<qint64>(0, it->second.weightUs);
+						}
+					}
+					batchWeightsUs[algorithm] = batchWeightUs;
 				}
 				QMetaObject::invokeMethod(
 					this,
@@ -1411,10 +1450,14 @@ bool WorkerProcessController::start(
 				HighResModGenerator::EAlgorithm algorithm;
 				HighResMvp::GenerationJob job;
 				HighResMvp::GenerationRunOptions runOptions;
+				qint64 totalWeightUs = 0;
 			};
 			std::vector<PreparedGenerationRun> runs;
 			for(auto & [algorithm, job] : jobs)
 			{
+				const qint64 batchWeightUs = batchWeightsUs.contains(algorithm)
+					? batchWeightsUs.at(algorithm)
+					: 0;
 				HighResMvp::GenerationRunOptions runOptions;
 				runOptions.sessionLogPath = std::filesystem::path(
 					QFileInfo(logPath).absoluteFilePath().toStdWString()
@@ -1458,6 +1501,7 @@ bool WorkerProcessController::start(
 					algorithm,
 					std::move(job),
 					std::move(runOptions),
+					batchWeightUs,
 				});
 			}
 
@@ -1476,10 +1520,23 @@ bool WorkerProcessController::start(
 				&generatedOutputs
 			);
 			std::vector<HighResMvp::GenerationRunSummary> summaries;
-			for(auto & run : runs)
+			for(size_t runIndex = 0; runIndex < runs.size(); ++runIndex)
 			{
+				auto & run = runs[runIndex];
 				if(cancellation->isCancelled())
 					break;
+				qint64 futureWeightUs = 0;
+				for(size_t nextIndex = runIndex + 1; nextIndex < runs.size(); ++nextIndex)
+					futureWeightUs += runs[nextIndex].totalWeightUs;
+				const qint64 thisBatchWeightUs = run.totalWeightUs;
+				QMetaObject::invokeMethod(
+					this,
+					[this, thisBatchWeightUs, futureWeightUs]()
+					{
+						beginBatchEtaTracking(thisBatchWeightUs, futureWeightUs);
+					},
+					Qt::QueuedConnection
+				);
 
 				const auto packPathForCategory = [
 					&run
@@ -1662,6 +1719,7 @@ void WorkerProcessController::dispatchEvent(const HighResMvp::GenerationEvent & 
 	{
 	case HighResMvp::GenerationEventKind::PROGRESS:
 	{
+		const qint64 weightedRemainingMs = computeWeightedRemainingMs(event.estimatedRemainingMs);
 		const bool overall = event.stage == "Run" || event.stage == "Pack";
 		if(overall && event.total > 0)
 		{
@@ -1671,22 +1729,24 @@ void WorkerProcessController::dispatchEvent(const HighResMvp::GenerationEvent & 
 			emit progressDetailsUpdated(
 				static_cast<int>(event.completed),
 				static_cast<int>(event.total),
-				event.estimatedRemainingMs.value_or(-1),
+				weightedRemainingMs,
 				-1.0
 			);
 		}
 		QString status = QString::fromStdString(event.stage);
 		if(!event.assetId.empty())
 			status += QStringLiteral(": ") + QString::fromStdString(event.assetId);
-		if(event.estimatedRemainingMs)
+		if(weightedRemainingMs >= 0)
 		{
+			const qint64 totalSeconds = (weightedRemainingMs + 500) / 1000;
+			const qint64 hours = totalSeconds / 3600;
+			const qint64 minutes = (totalSeconds % 3600) / 60;
+			const qint64 seconds = totalSeconds % 60;
 			status += tr(" | remaining %1")
-						  .arg(QTime::fromMSecsSinceStartOfDay(
-								  static_cast<int>(std::min<int64_t>(
-									  *event.estimatedRemainingMs,
-									  24LL * 60 * 60 * 1000
-								  ))
-							  ).toString(QStringLiteral("HH:mm:ss")));
+						  .arg(QStringLiteral("%1:%2:%3")
+								   .arg(hours, 2, 10, QLatin1Char('0'))
+								   .arg(minutes, 2, 10, QLatin1Char('0'))
+								   .arg(seconds, 2, 10, QLatin1Char('0')));
 		}
 		emit progressUpdated(lastPercent, status);
 		break;
@@ -1733,6 +1793,47 @@ void WorkerProcessController::dispatchEvent(const HighResMvp::GenerationEvent & 
 	}
 }
 
+void WorkerProcessController::beginBatchEtaTracking(
+	qint64 batchWeightUs,
+	qint64 remainingBatchesWeightUs
+)
+{
+	currentBatchTotalWeightUs = std::max<qint64>(0, batchWeightUs);
+	currentBatchCompletedWeightUs = 0;
+	futureBatchesWeightUs = std::max<qint64>(0, remainingBatchesWeightUs);
+	creditedWeightUsByAssetId.clear();
+	currentBatchTimer.start();
+}
+
+qint64 WorkerProcessController::computeWeightedRemainingMs(
+	const std::optional<int64_t> & fallbackMs
+) const
+{
+	if(currentBatchTotalWeightUs <= 0)
+		return fallbackMs.value_or(-1);
+
+	const qint64 remainingBatchUs = std::max<qint64>(
+		0,
+		currentBatchTotalWeightUs - currentBatchCompletedWeightUs
+	);
+	const double remainingBatchMs = static_cast<double>(remainingBatchUs) / 1000.0;
+	const double futureMs = static_cast<double>(futureBatchesWeightUs) / 1000.0;
+	if(!currentBatchTimer.isValid() || currentBatchTimer.elapsed() < 1000)
+		return std::max<qint64>(0, std::llround(remainingBatchMs + futureMs));
+
+	// Bayesian-smoothed speed ratio: 30s prior prevents early single-asset jitter
+	// while converging smoothly to actual hardware throughput on any GPU.
+	constexpr double priorMs = 30000.0;
+	const double elapsedMs = static_cast<double>(currentBatchTimer.elapsed());
+	const double completedWeightMs = static_cast<double>(currentBatchCompletedWeightUs) / 1000.0;
+	const double speedRatio = std::clamp(
+		(priorMs + elapsedMs) / (priorMs + completedWeightMs),
+		0.1,
+		10.0
+	);
+	return std::max<qint64>(0, std::llround(speedRatio * remainingBatchMs + futureMs));
+}
+
 void WorkerProcessController::markResourceProgress(
 	const HighResMvp::GenerationEvent & event
 )
@@ -1741,6 +1842,23 @@ void WorkerProcessController::markResourceProgress(
 	const auto metadata = resourcesByAssetId.find(assetId);
 	if(metadata == resourcesByAssetId.end())
 		return;
+
+	if(metadata->second.weightUs > 0)
+	{
+		const qint64 totalOutputs = std::max<qint64>(
+			1,
+			std::max<qint64>(1, metadata->second.units) * std::max(1, selectedScaleCount)
+		);
+		const qint64 stepWeightUs = std::max<qint64>(1, metadata->second.weightUs / totalOutputs);
+		qint64 & credited = creditedWeightUsByAssetId[assetId];
+		const qint64 remainingForAsset = std::max<qint64>(0, metadata->second.weightUs - credited);
+		const qint64 delta = std::min(stepWeightUs, remainingForAsset);
+		credited += delta;
+		currentBatchCompletedWeightUs = std::min(
+			currentBatchTotalWeightUs,
+			currentBatchCompletedWeightUs + delta
+		);
+	}
 
 	std::set<int> & completedScales = completedScalesByAssetId[assetId];
 	completedScales.insert(event.scale);
@@ -1806,10 +1924,15 @@ void WorkerProcessController::resetSession()
 	cancellation.reset();
 	resourcesByAssetId.clear();
 	completedScalesByAssetId.clear();
+	creditedWeightUsByAssetId.clear();
 	completedResourceIds.clear();
 	selectedScaleCount = 0;
 	completedResourceUnits = 0;
 	totalResourceUnits = 0;
+	currentBatchTotalWeightUs = 0;
+	currentBatchCompletedWeightUs = 0;
+	futureBatchesWeightUs = 0;
+	currentBatchTimer.invalidate();
 	generatedOutputs.store(0, std::memory_order_release);
 }
 

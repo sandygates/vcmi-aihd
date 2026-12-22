@@ -180,7 +180,9 @@ public:
 		std::wstring model,
 		std::wstring vaeModel,
 		int gpu,
-		int seed
+		int seed,
+		std::string backendName = "seedvr2-python",
+		std::string tempPrefix = "vcmi-seedvr2-"
 	)
 		: modelDirectory(std::move(modelDirectory))
 		, backendDirectory(std::move(backendDirectory))
@@ -190,9 +192,10 @@ public:
 		, vaeModel(std::move(vaeModel))
 		, gpu(gpu)
 		, seed(seed)
+		, backendName(std::move(backendName))
 		, temporaryDirectory(
 			std::filesystem::temp_directory_path()
-				/ ("vcmi-seedvr2-" + std::to_string(GetCurrentProcessId()))
+				/ (tempPrefix + std::to_string(GetCurrentProcessId()))
 		)
 	{}
 
@@ -205,7 +208,7 @@ public:
 
 	std::string name() const override
 	{
-		return "seedvr2-python";
+		return backendName;
 	}
 
 	int defaultSeed() const override
@@ -1019,6 +1022,7 @@ private:
 	std::filesystem::path backendDirectory;
 	std::filesystem::path pythonExecutable;
 	std::filesystem::path workerScript;
+	std::string backendName;
 	std::filesystem::path temporaryDirectory;
 	std::wstring model;
 	std::wstring vaeModel;
@@ -1057,6 +1061,37 @@ bool findRuntimePath(
 		&& std::filesystem::is_regular_file(backendDirectory / L"inference_cli.py")
 		&& !workerScript.empty();
 }
+
+bool findKandinskyRuntimePath(
+	const std::filesystem::path & modelDirectory,
+	std::filesystem::path & runtimeDirectory,
+	std::filesystem::path & backendDirectory,
+	std::filesystem::path & pythonExecutable,
+	std::filesystem::path & workerScript
+)
+{
+	runtimeDirectory = modelDirectory / L"kandinsky-runtime";
+	backendDirectory = runtimeDirectory / L"backend";
+	pythonExecutable = runtimeDirectory / L"venv" / L"Scripts" / L"python.exe";
+	const std::vector<std::filesystem::path> workerCandidates{
+		executableDirectory() / L"seedvr2" / L"vcmi_kandinsky_sr_worker.py",
+		executableDirectory() / L"highresgen" / L"seedvr2" / L"vcmi_kandinsky_sr_worker.py",
+		backendDirectory / L"vcmi_kandinsky_sr_worker.py",
+	};
+	for(const std::filesystem::path & candidate : workerCandidates)
+	{
+		if(std::filesystem::is_regular_file(candidate))
+		{
+			workerScript = candidate;
+			break;
+		}
+	}
+	return std::filesystem::is_regular_file(pythonExecutable)
+		&& std::filesystem::is_regular_file(
+			backendDirectory / L"kandinsky_image_sr" / L"__init__.py"
+		)
+		&& !workerScript.empty();
+}
 }
 
 std::shared_ptr<ISeedVr2Backend> makeSeedVr2Backend(
@@ -1067,8 +1102,59 @@ std::shared_ptr<ISeedVr2Backend> makeSeedVr2Backend(
 #if defined(HIGHRES_HAS_QT_COMPOSITION)
 	if(configuration.modelDirectory.empty())
 	{
-		error = "SeedVR2 model directory is not configured.";
+		error = "Model directory is not configured.";
 		return {};
+	}
+
+	if(configuration.model == L"kandinsky_imagesr_20_flash"
+		|| configuration.model == L"kandinsky-imagesr-2.0-flash")
+	{
+		const std::filesystem::path bundleDirectory =
+			configuration.modelDirectory / L"kandinsky-imagesr-2.0-flash";
+		const std::vector<std::filesystem::path> requiredFiles{
+			bundleDirectory / L"Kandinsky-ImageSR-2.0-Flash-Q8_0.gguf",
+			bundleDirectory / L"model_index.json",
+			bundleDirectory / L"transformer" / L"config.json",
+			bundleDirectory / L"vae" / L"config.json",
+			bundleDirectory / L"vae" / L"diffusion_pytorch_model.safetensors",
+		};
+		for(const std::filesystem::path & required : requiredFiles)
+		{
+			if(!std::filesystem::is_regular_file(required))
+			{
+				error = "Kandinsky-ImageSR-2.0 Flash model file is missing: "
+					+ pathToUtf8(required)
+					+ ". Open Model schemes and install Kandinsky-ImageSR-2.0 Flash.";
+				return {};
+			}
+		}
+		std::filesystem::path runtimeDirectory;
+		std::filesystem::path backendDirectory;
+		std::filesystem::path pythonExecutable;
+		std::filesystem::path workerScript;
+		if(!findKandinskyRuntimePath(
+			   configuration.modelDirectory,
+			   runtimeDirectory,
+			   backendDirectory,
+			   pythonExecutable,
+			   workerScript
+		   ))
+		{
+			error = "Kandinsky-ImageSR-2.0 Flash Python runtime is not installed. Open Model schemes and install Kandinsky-ImageSR-2.0 Flash.";
+			return {};
+		}
+		return std::make_shared<SeedVr2Backend>(
+			bundleDirectory,
+			backendDirectory,
+			pythonExecutable,
+			workerScript,
+			L"Kandinsky-ImageSR-2.0-Flash-Q8_0.gguf",
+			L"vae/diffusion_pytorch_model.safetensors",
+			configuration.gpu,
+			configuration.seed,
+			"kandinsky-python",
+			"vcmi-kandinsky-"
+		);
 	}
 
 	const std::filesystem::path modelFile = normalizeSafetensorsName(

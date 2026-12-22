@@ -1190,9 +1190,13 @@ void HighResModDialog::updateEstimate()
 		return;
 	}
 
-	QSet<QString> mappingTargets;
+	QSet<QString> mappingTargetKeys;
+	std::set<ResourcePath> mappingTargetSet;
 	for(const HighResMappingDefinition & mapping : mappings)
-		mappingTargets.insert(resourceCacheKey(mapping.target));
+	{
+		mappingTargetKeys.insert(resourceCacheKey(mapping.target));
+		mappingTargetSet.insert(mapping.target);
+	}
 
 	std::vector<ResourcePath> resources;
 	QSet<QString> includedResources;
@@ -1207,7 +1211,7 @@ void HighResModDialog::updateEstimate()
 	};
 	for(const ResourcePath & resource : directResources)
 	{
-		if(!mappingTargets.contains(resourceCacheKey(resource)))
+		if(!mappingTargetKeys.contains(resourceCacheKey(resource)))
 			includeResource(resource);
 	}
 	for(const HighResMappingDefinition & mapping : mappings)
@@ -1218,15 +1222,31 @@ void HighResModDialog::updateEstimate()
 		std::vector<ResourcePath>
 	> resourcesByAlgorithm;
 	const auto resourceAlgorithms = selectedResourceAlgorithms();
+	const auto resourceAnimations = resourceModel->selectedResourceAnimations();
+	const auto resourceRefines = resourceModel->selectedResourceRefines();
 	const auto defaultAlgorithm = selectedAlgorithm();
+	std::map<HighResModGenerator::EAlgorithm, qint64> refineCountsByAlgorithm;
 	for(const ResourcePath & resource : resources)
 	{
-		const auto algorithm = resourceAlgorithms.find(resource);
-		resourcesByAlgorithm[
-			algorithm == resourceAlgorithms.end()
-				? defaultAlgorithm
-				: algorithm->second
-		].push_back(resource);
+		const auto algorithmIt = resourceAlgorithms.find(resource);
+		const auto algo = algorithmIt == resourceAlgorithms.end()
+			? defaultAlgorithm
+			: algorithmIt->second;
+		resourcesByAlgorithm[algo].push_back(resource);
+		if(const auto refineIt = resourceRefines.find(resource);
+			refineIt != resourceRefines.end())
+		{
+			qint64 count = 0;
+			if(refineIt->second.refine.has_value() && !refineIt->second.refine->empty())
+				++count;
+			for(const auto & [frameNumber, frameRefine] : refineIt->second.frameRefines)
+			{
+				Q_UNUSED(frameNumber);
+				if(!frameRefine.empty())
+					++count;
+			}
+			refineCountsByAlgorithm[algo] += count;
+		}
 	}
 
 	const auto algorithmKey = [defaultAlgorithm, &resourceAlgorithms](const ResourcePath & resource)
@@ -1251,14 +1271,24 @@ void HighResModDialog::updateEstimate()
 		});
 	};
 	QSet<QString> packedCategories;
+	std::map<HighResModGenerator::EAlgorithm, QSet<QString>> packedCategoriesByAlgorithm;
 	for(const ResourcePath & resource : resources)
 	{
+		const auto algoIt = resourceAlgorithms.find(resource);
+		const auto algo = algoIt == resourceAlgorithms.end()
+			? defaultAlgorithm
+			: algoIt->second;
+		const QString catKey = categoryKey(resource);
 		packedCategories.insert(
 			QStringLiteral("%1|%2")
 				.arg(algorithmKey(resource))
-				.arg(categoryKey(resource))
+				.arg(catKey)
 		);
+		packedCategoriesByAlgorithm[algo].insert(catKey);
 	}
+	std::map<HighResModGenerator::EAlgorithm, qint64> packedCategoryCountsByAlgorithm;
+	for(const auto & [algo, cats] : packedCategoriesByAlgorithm)
+		packedCategoryCountsByAlgorithm[algo] = static_cast<qint64>(cats.size());
 
 	const std::vector<int> scales = selectedScales();
 	const QString csvPath = generationController->state.sessionCsvPath;
@@ -1283,6 +1313,10 @@ void HighResModDialog::updateEstimate()
 			expectedContextKey,
 			resources = std::move(resources),
 			resourcesByAlgorithm = std::move(resourcesByAlgorithm),
+			resourceAnimations = std::move(resourceAnimations),
+			mappingTargetSet = std::move(mappingTargetSet),
+			packedCategoryCountsByAlgorithm = std::move(packedCategoryCountsByAlgorithm),
+			refineCountsByAlgorithm = std::move(refineCountsByAlgorithm),
 			scales,
 			csvPath,
 			packedCategoryCount,
@@ -1297,13 +1331,27 @@ void HighResModDialog::updateEstimate()
 			HighResModGenerator::GenerationEstimate estimate;
 			for(const auto & [algorithm, algorithmResources] : resourcesByAlgorithm)
 			{
+				HighResModGenerator::EstimateContext context;
+				context.resourceAnimations = &resourceAnimations;
+				context.mappingTargets = &mappingTargetSet;
+				if(const auto it = packedCategoryCountsByAlgorithm.find(algorithm);
+					it != packedCategoryCountsByAlgorithm.end())
+				{
+					context.packedCategoryCount = it->second;
+				}
+				if(const auto it = refineCountsByAlgorithm.find(algorithm);
+					it != refineCountsByAlgorithm.end())
+				{
+					context.refineImageCount = it->second;
+				}
 				const auto algorithmEstimate = HighResModGenerator::estimateResources(
 					algorithmResources,
 					algorithm,
 					scales,
 					csvPath,
 					false,
-					loader
+					loader,
+					context
 				);
 				estimate.estimatedBytes += algorithmEstimate.estimatedBytes;
 				estimate.estimatedMs += algorithmEstimate.estimatedMs;
@@ -1449,8 +1497,12 @@ void HighResModDialog::updateEstimateSync()
 	}
 
 	QSet<QString> mappingTargets;
+	std::set<ResourcePath> mappingTargetSet;
 	for(const HighResMappingDefinition & mapping : mappings)
+	{
 		mappingTargets.insert(resourceCacheKey(mapping.target));
+		mappingTargetSet.insert(mapping.target);
+	}
 
 	std::vector<ResourcePath> resources;
 	QSet<QString> includedResources;
@@ -1479,14 +1531,30 @@ void HighResModDialog::updateEstimateSync()
 		std::vector<ResourcePath>
 	> resourcesByAlgorithm;
 	const auto resourceAlgorithms = selectedResourceAlgorithms();
+	const auto resourceAnimations = resourceModel->selectedResourceAnimations();
+	const auto resourceRefines = resourceModel->selectedResourceRefines();
+	std::map<HighResModGenerator::EAlgorithm, qint64> refineCountsByAlgorithm;
 	for(const ResourcePath & resource : resources)
 	{
 		const auto algorithm = resourceAlgorithms.find(resource);
-		resourcesByAlgorithm[
-			algorithm == resourceAlgorithms.end()
+		const auto algo = algorithm == resourceAlgorithms.end()
 			? selectedAlgorithm()
-			: algorithm->second
-		].push_back(resource);
+			: algorithm->second;
+		resourcesByAlgorithm[algo].push_back(resource);
+		if(const auto refineIt = resourceRefines.find(resource);
+			refineIt != resourceRefines.end())
+		{
+			qint64 count = 0;
+			if(refineIt->second.refine.has_value() && !refineIt->second.refine->empty())
+				++count;
+			for(const auto & [frameNumber, frameRefine] : refineIt->second.frameRefines)
+			{
+				Q_UNUSED(frameNumber);
+				if(!frameRefine.empty())
+					++count;
+			}
+			refineCountsByAlgorithm[algo] += count;
+		}
 	}
 
 	const auto algorithmKey = [this, &resourceAlgorithms](const ResourcePath & resource)
@@ -1511,24 +1579,46 @@ void HighResModDialog::updateEstimateSync()
 		});
 	};
 	QSet<QString> packedCategories;
+	std::map<HighResModGenerator::EAlgorithm, QSet<QString>> packedCategoriesByAlgorithm;
 	for(const ResourcePath & resource : resources)
 	{
+		const auto algoIt = resourceAlgorithms.find(resource);
+		const auto algo = algoIt == resourceAlgorithms.end()
+			? selectedAlgorithm()
+			: algoIt->second;
+		const QString catKey = categoryKey(resource);
 		packedCategories.insert(
 			QStringLiteral("%1|%2")
 				.arg(algorithmKey(resource))
-				.arg(categoryKey(resource))
+				.arg(catKey)
 		);
+		packedCategoriesByAlgorithm[algo].insert(catKey);
 	}
 
 	HighResModGenerator::GenerationEstimate estimate;
 	for(const auto & [algorithm, algorithmResources] : resourcesByAlgorithm)
 	{
+		HighResModGenerator::EstimateContext context;
+		context.resourceAnimations = &resourceAnimations;
+		context.mappingTargets = &mappingTargetSet;
+		if(const auto it = packedCategoriesByAlgorithm.find(algorithm);
+			it != packedCategoriesByAlgorithm.end())
+		{
+			context.packedCategoryCount = static_cast<qint64>(it->second.size());
+		}
+		if(const auto it = refineCountsByAlgorithm.find(algorithm);
+			it != refineCountsByAlgorithm.end())
+		{
+			context.refineImageCount = it->second;
+		}
 		const auto algorithmEstimate = HighResModGenerator::estimateResources(
 			algorithmResources,
 			algorithm,
 			selectedScales(),
 			generationController->state.sessionCsvPath,
-			false
+			false,
+			nullptr,
+			context
 		);
 		estimate.estimatedBytes += algorithmEstimate.estimatedBytes;
 		estimate.estimatedMs += algorithmEstimate.estimatedMs;

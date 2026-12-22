@@ -1,0 +1,395 @@
+{
+	"version": 6,
+	"algorithm": "terrain-seam-hd",
+	"sourceSignature": "generation-20261222-012905-861#seg1",
+	"imageBuckets": [
+		{
+			"sourceReadNsPerPixel": -1,
+			"decodePrepareNsPerPixel": -1,
+			"backendNsPerPixel": -1,
+			"scales": [
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 2
+				},
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 3
+				},
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 4
+				}
+			]
+		},
+		{
+			"sourceReadNsPerPixel": -1,
+			"decodePrepareNsPerPixel": -1,
+			"backendNsPerPixel": -1,
+			"scales": [
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 2
+				},
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 3
+				},
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 4
+				}
+			]
+		},
+		{
+			"sourceReadNsPerPixel": -1,
+			"decodePrepareNsPerPixel": -1,
+			"backendNsPerPixel": -1,
+			"scales": [
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 2
+				},
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 3
+				},
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 4
+				}
+			]
+		},
+		{
+			"sourceReadNsPerPixel": -1,
+			"decodePrepareNsPerPixel": -1,
+			"backendNsPerPixel": -1,
+			"scales": [
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 2
+				},
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 3
+				},
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 4
+				}
+			]
+		},
+		{
+			"sourceReadNsPerPixel": -1,
+			"decodePrepareNsPerPixel": -1,
+			"backendNsPerPixel": -1,
+			"scales": [
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 2
+				},
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 3
+				},
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 4
+				}
+			]
+		}
+	],
+	"frameBuckets": [
+		{
+			"sourceReadNsPerPixel": -1,
+			"decodePrepareNsPerPixel": -1,
+			"backendNsPerPixel": -1,
+			"scales": [
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 2
+				},
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 3
+				},
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 4
+				}
+			]
+		},
+		{
+			"sourceReadNsPerPixel": -1,
+			"decodePrepareNsPerPixel": -1,
+			"backendNsPerPixel": -1,
+			"scales": [
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 2
+				},
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 3
+				},
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 4
+				}
+			]
+		},
+		{
+			"sourceReadNsPerPixel": -1,
+			"decodePrepareNsPerPixel": -1,
+			"backendNsPerPixel": -1,
+			"scales": [
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 2
+				},
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 3
+				},
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 4
+				}
+			]
+		},
+		{
+			"sourceReadNsPerPixel": -1,
+			"decodePrepareNsPerPixel": -1,
+			"backendNsPerPixel": -1,
+			"scales": [
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 2
+				},
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 3
+				},
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 4
+				}
+			]
+		},
+		{
+			"sourceReadNsPerPixel": -1,
+			"decodePrepareNsPerPixel": -1,
+			"backendNsPerPixel": -1,
+			"scales": [
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 2
+				},
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 3
+				},
+				{
+					"bytesPerOutputPixel": -1,
+					"maskNsPerPixel": -1,
+					"encodeNsPerOutputPixel": -1,
+					"commitNsPerOutputPixel": -1,
+					"scale": 4
+				}
+			]
+		}
+	],
+	"sourceDensityThresholds": {
+		"image": [
+			0.5,
+			1.0,
+			2.0
+		],
+		"animation": [
+			0.5,
+			1.0,
+			2.0
+		]
+	},
+	"predictionCorrections": {
+		"outputSize": 1.0,
+		"wallTime": 1.0
+	},
+	"physicalModel": {
+		"source": "generation-20261222-012905-861#seg1",
+		"referenceScale": 4,
+		"applyBenchmarkGpuScale": true,
+		"referenceGpuTimeScale": 0.72,
+		"batchStartupMs": 500.0,
+		"zipOverheadMs": 50.0,
+		"zipMsPerMb": 90.771,
+		"refineImageMs": 60000.0,
+		"defaultFramesPerGroup": 12.0,
+		"scaleTimeMultipliers": {
+			"2": 1.0,
+			"3": 1.0,
+			"4": 1.0
+		},
+		"outputBytesPerOutputPixel": {
+			"image": 0.15,
+			"animSingle": 1.626041,
+			"animBatched": 0.6203,
+			"mapping": 0.15
+		},
+		"coefficients": {
+			"image": [
+				0.0,
+				0.0,
+				0.0
+			],
+			"animSingle": [
+				12.1548,
+				6.6496,
+				-62.1593,
+				-6.3714
+			],
+			"animBatched": [
+				-52.0477,
+				0.0,
+				5.9148,
+				10.3721,
+				-73.9745,
+				-29.5898,
+				134.247
+			],
+			"mapping": [
+				0.0,
+				0.0,
+				0.0
+			]
+		},
+		"validation": {
+			"r2": 0.883,
+			"fullSumErrorPct": -3.76,
+			"subset20MedApePct": 0.0,
+			"resourceCount": 33
+		}
+	},
+	"resourceProfiles": {
+		"SPRITES/CLRDELT1|2": [9216, 11, 405504, 21, 1, 0],
+		"SPRITES/CLRDELT2|2": [9216, 12, 442368, 42, 1, 1],
+		"SPRITES/CLRDELT3|2": [9216, 12, 442368, 47, 1, 1],
+		"SPRITES/CLRDELT4|2": [9216, 12, 442368, 40, 1, 1],
+		"SPRITES/CLRRVR|2": [1024, 13, 53248, 19, 1, 1],
+		"SPRITES/COBBRD|2": [1024, 17, 69632, 40, 1, 1],
+		"SPRITES/DIRTRD|2": [1024, 17, 69632, 100, 1, 1],
+		"SPRITES/DIRTTL|2": [1024, 46, 188416, 300, 1, 1],
+		"SPRITES/GRASTL|2": [1024, 79, 323584, 446, 1, 1],
+		"SPRITES/GRAVRD|2": [1024, 17, 69632, 123, 1, 1],
+		"SPRITES/ICEDELT1|2": [9216, 12, 442368, 68, 1, 1],
+		"SPRITES/ICEDELT2|2": [9216, 12, 442368, 76, 1, 1],
+		"SPRITES/ICEDELT3|2": [9216, 12, 442368, 61, 1, 1],
+		"SPRITES/ICEDELT4|2": [9216, 12, 442368, 79, 1, 1],
+		"SPRITES/ICYRVR|2": [1024, 13, 53248, 69, 1, 1],
+		"SPRITES/LAVATL|2": [1024, 79, 323584, 474, 1, 1],
+		"SPRITES/LAVDELT1|2": [9216, 9, 331776, 61, 1, 1],
+		"SPRITES/LAVDELT2|2": [9216, 9, 331776, 37, 1, 1],
+		"SPRITES/LAVDELT3|2": [9216, 9, 331776, 74, 1, 1],
+		"SPRITES/LAVDELT4|2": [9216, 9, 331776, 49, 1, 1],
+		"SPRITES/LAVRVR|2": [1024, 13, 53248, 82, 1, 1],
+		"SPRITES/MUDDELT1|2": [9216, 12, 442368, 69, 1, 1],
+		"SPRITES/MUDDELT2|2": [9216, 12, 442368, 69, 1, 1],
+		"SPRITES/MUDDELT3|2": [9216, 12, 442368, 97, 1, 1],
+		"SPRITES/MUDDELT4|2": [9216, 12, 442368, 73, 1, 1],
+		"SPRITES/MUDRVR|2": [1024, 13, 53248, 70, 1, 1],
+		"SPRITES/ROCKTL|2": [1024, 48, 196608, 308, 1, 0],
+		"SPRITES/ROUGTL|2": [1024, 79, 323584, 508, 1, 0],
+		"SPRITES/SANDTL|2": [1024, 24, 98304, 147, 1, 0],
+		"SPRITES/SNOWTL|2": [1024, 79, 323584, 471, 1, 0],
+		"SPRITES/SUBBTL|2": [1024, 79, 323584, 475, 1, 0],
+		"SPRITES/SWMPTL|2": [1024, 79, 323584, 490, 1, 0],
+		"SPRITES/WATRTL|2": [1024, 33, 135168, 218, 1, 0]
+	}
+}

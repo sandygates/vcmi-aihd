@@ -72,6 +72,28 @@ struct ResourceProfile
 	int frames = 1;
 	qint64 sourceBytes = 0;
 	qint64 backendNs = -1;
+	qint64 observedWallMs = -1;
+	int groups = 0;
+	int isBatched = -1;
+};
+
+struct PhysicalModel
+{
+	bool enabled = false;
+	int referenceScale = 4;
+	bool applyBenchmarkGpuScale = true;
+	double referenceGpuTimeScale = 1.0;
+	double batchStartupMs = 0.0;
+	double zipOverheadMs = 50.0;
+	double zipMsPerMb = 28.0;
+	double refineImageMs = 60000.0;
+	double defaultFramesPerGroup = 10.0;
+	std::array<double, 3> scaleTimeMultipliers = {1.0, 1.0, 1.0};
+	std::array<double, 4> outputBytesPerOutputPixel = {0.35, 0.35, 0.35, 0.35};
+	std::array<double, 3> imageCoef = {};
+	std::array<double, 4> animSingleCoef = {};
+	std::array<double, 7> animBatchedCoef = {};
+	std::array<double, 3> mappingCoef = {};
 };
 
 struct PredictionModel
@@ -86,6 +108,7 @@ struct PredictionModel
 	std::vector<qint64> layoutNs;
 	double outputSizeCorrection = 1.0;
 	double wallTimeCorrection = 1.0;
+	PhysicalModel physicalModel;
 };
 
 struct ResourceSample
