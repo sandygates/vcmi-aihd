@@ -317,6 +317,11 @@
     frameInterval: document.querySelector("#frame-interval"),
     previewZoom: document.querySelector("#preview-zoom"),
     zoomValue: document.querySelector("#zoom-value"),
+    previewAiConfig: document.querySelector("#preview-ai-config"),
+    previewAiConfigToggle: document.querySelector("#preview-ai-config-toggle"),
+    previewAiConfigBody: document.querySelector("#preview-ai-config-body"),
+    previewAiSeedSummary: document.querySelector("#preview-ai-seed-summary"),
+    previewAiRefineSummary: document.querySelector("#preview-ai-refine-summary"),
     previewSeedBar: document.querySelector("#preview-seed-bar"),
     previewSeedEffective: document.querySelector("#preview-seed-effective"),
     resourceSeedLabel: document.querySelector("#resource-seed-label"),
@@ -359,6 +364,7 @@
     splitPosition: document.querySelector("#split-position"),
     splitValue: document.querySelector("#split-value"),
     resourceMenu: document.querySelector("#resource-menu"),
+    resourceMenuMappings: document.querySelector("#resource-menu-mappings"),
     treeMenu: document.querySelector("#tree-menu"),
   };
 
@@ -1981,7 +1987,7 @@
     return cell;
   }
 
-  function focusSelectedMappingFrame() {
+  function focusSelectedMappingFrame(scrollBlock = "nearest") {
     requestAnimationFrame(() => {
       const active = elements.mappingFrameList.querySelector(
         ".mapping-frame-row.active"
@@ -1990,11 +1996,14 @@
         return;
       }
       active.focus({ preventScroll: true });
-      active.scrollIntoView({ block: "nearest" });
+      active.scrollIntoView({ block: scrollBlock });
     });
   }
 
-  function selectMappingPair(pair, { focus = false } = {}) {
+  function selectMappingPair(
+    pair,
+    { focus = false, scrollBlock = "nearest" } = {}
+  ) {
     if (!pair) {
       return;
     }
@@ -2016,7 +2025,7 @@
     renderMappingPreview();
     scheduleViewStateSave();
     if (focus) {
-      focusSelectedMappingFrame();
+      focusSelectedMappingFrame(scrollBlock);
     }
   }
 
@@ -5990,27 +5999,23 @@
       const seedCell = document.createElement("span");
       seedCell.className = "file-seed";
       const seedDisplay = formatResourceSeedCell(resource);
-      const seedBadge = document.createElement("button");
-      seedBadge.type = "button";
+      const seedBadge = document.createElement("span");
       seedBadge.className = `file-seed-badge ${seedDisplay.stateClass}`;
       seedBadge.textContent = seedDisplay.label;
       seedBadge.title = seedDisplay.title;
-      seedBadge.addEventListener("click", (event) => {
-        event.stopPropagation();
-        void promptResourceSeed([resource]);
-      });
       seedCell.append(seedBadge);
       row.append(seedCell);
 
       const mapping = document.createElement("span");
       mapping.className = "file-mapping";
-      const mappingNames = Array.isArray(resource.mappingNames)
-        ? resource.mappingNames.filter(Boolean)
-        : [];
+      const mappingNames = resourceMappingNames(resource);
       mapping.classList.toggle("has-mapping", mappingNames.length > 0);
-      mapping.textContent = mappingNames.length
+      const mappingText = document.createElement("span");
+      mappingText.className = "file-mapping-text";
+      mappingText.textContent = mappingNames.length
         ? mappingNames.join(", ")
         : "-";
+      mapping.append(mappingText);
       mapping.title = mappingNames.length
         ? `Mapping configurations: ${mappingNames.join(", ")}`
         : "No mapping configuration";
@@ -6084,6 +6089,267 @@
       `[data-resource-id="${CSS.escape(id)}"]`
     );
     row?.scrollIntoView({ block });
+  }
+
+  function resourceMappingNames(resource) {
+    if (!Array.isArray(resource?.mappingNames)) {
+      return [];
+    }
+    const seen = new Set();
+    const names = [];
+    for (const raw of resource.mappingNames) {
+      const name = String(raw || "").trim();
+      if (!name) {
+        continue;
+      }
+      const key = name.toLowerCase();
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      names.push(name);
+    }
+    return names;
+  }
+
+  function scoreMappingItemForResource(item, resource) {
+    if (!item || !resource) {
+      return 0;
+    }
+    const resSourcePath = normalizeJumpPath(resource.sourcePath);
+    const resSourceEntry = normalizeJumpPath(resource.sourceEntry);
+    const resPath = normalizeJumpPath(resource.path);
+    const resFileName = jumpBasename(resource.fileName || resource.path);
+    const resFileStem = stripJumpExtension(resFileName);
+
+    const itemResourcePathParts = String(item.resourcePath || "")
+      .split("*")
+      .filter(Boolean);
+    const itemEntry = normalizeJumpPath(
+      itemResourcePathParts.length
+        ? itemResourcePathParts[itemResourcePathParts.length - 1]
+        : item.name
+    );
+    const itemLocalPath = normalizeJumpPath(item.localPath);
+    const itemSourcePath = normalizeJumpPath(item.sourcePath);
+    const itemName = jumpBasename(item.name || itemEntry);
+    const itemStem = stripJumpExtension(itemName);
+    const itemExt = String(item.extension || "").trim().toLowerCase()
+      || (itemName.includes(".") ? itemName.split(".").pop() : "");
+    const itemIsDef = itemExt === "def"
+      ? true
+      : itemExt
+        ? false
+        : Boolean(item.animation);
+
+    const sourceMatches = Boolean(
+      (itemLocalPath && resSourcePath && resSourcePath === itemLocalPath)
+      || (
+        itemSourcePath
+        && resSourcePath
+        && (
+          resSourcePath === itemSourcePath
+          || resSourcePath.endsWith(`/${itemSourcePath}`)
+          || itemSourcePath.endsWith(`/${resSourcePath}`)
+        )
+      )
+    );
+
+    let score = 0;
+    if (!resSourceEntry && sourceMatches) {
+      score = 100;
+    } else if (sourceMatches && resSourceEntry && itemEntry && resSourceEntry === itemEntry) {
+      score = 100;
+    } else if (sourceMatches && resSourceEntry && itemName && jumpBasename(resSourceEntry) === itemName) {
+      score = 95;
+    } else if (resSourceEntry && itemEntry && resSourceEntry === itemEntry) {
+      score = 80;
+    } else if (resSourceEntry && itemName && jumpBasename(resSourceEntry) === itemName) {
+      score = 70;
+    } else if (
+      itemEntry
+      && (resPath === itemEntry || resPath === stripJumpExtension(itemEntry))
+    ) {
+      score = 65;
+    } else if (
+      itemName
+      && (
+        resFileName === itemName
+        || resFileName === stripJumpExtension(itemName)
+        || stripJumpExtension(resFileName) === itemName
+      )
+    ) {
+      score = 60;
+    } else if (itemStem && resFileStem && itemStem === resFileStem) {
+      score = 45;
+    }
+
+    if (score <= 0) {
+      return 0;
+    }
+    if (typeof resource.isDef === "boolean") {
+      score += itemIsDef === resource.isDef ? 5 : -10;
+    }
+    return score;
+  }
+
+  function findBestMappingItemForResource(items, resource) {
+    if (!Array.isArray(items) || !items.length || !resource) {
+      return null;
+    }
+    let bestItem = null;
+    let bestScore = 0;
+    for (const item of items) {
+      const score = scoreMappingItemForResource(item, resource);
+      if (score > bestScore) {
+        bestScore = score;
+        bestItem = item;
+      }
+    }
+    return bestItem;
+  }
+
+  function findMappingPairForResource(resource, preferredFrame = null) {
+    const data = state.mappingData;
+    if (!data || !resource) {
+      return null;
+    }
+    const pairs = allMappingPairs();
+    if (!pairs.length) {
+      return null;
+    }
+    const leftMatch = findBestMappingItemForResource(data.leftItems, resource);
+    if (leftMatch) {
+      const leftId = Number(leftMatch.id);
+      const itemPairs = pairs.filter((pair) => Number(pair.leftId) === leftId);
+      if (itemPairs.length) {
+        if (Number.isInteger(preferredFrame) && preferredFrame >= 0) {
+          const exactMapped = itemPairs.find(
+            (pair) =>
+              Number(pair.leftFrameIndex) === preferredFrame
+              && !isMappingPairUnmapped(pair)
+          );
+          if (exactMapped) {
+            return exactMapped;
+          }
+        }
+        const firstMapped = itemPairs.find(
+          (pair) => !isMappingPairUnmapped(pair)
+        );
+        if (firstMapped) {
+          return firstMapped;
+        }
+        if (Number.isInteger(preferredFrame) && preferredFrame >= 0) {
+          const exactAny = itemPairs.find(
+            (pair) => Number(pair.leftFrameIndex) === preferredFrame
+          );
+          if (exactAny) {
+            return exactAny;
+          }
+        }
+        return itemPairs[0];
+      }
+    }
+
+    const rightMatch = findBestMappingItemForResource(data.rightItems, resource);
+    if (rightMatch) {
+      const rightId = Number(rightMatch.id);
+      const itemPairs = pairs.filter(
+        (pair) => !isMappingPairUnmapped(pair) && Number(pair.rightId) === rightId
+      );
+      if (itemPairs.length) {
+        if (Number.isInteger(preferredFrame) && preferredFrame >= 0) {
+          const exact = itemPairs.find(
+            (pair) => Number(pair.rightFrameIndex) === preferredFrame
+          );
+          if (exact) {
+            return exact;
+          }
+        }
+        return itemPairs[0];
+      }
+    }
+
+    return null;
+  }
+
+  async function jumpToMappingForResource(mappingName, resource) {
+    const targetMappingName = String(mappingName || "").trim();
+    if (!targetMappingName || !resource) {
+      return false;
+    }
+
+    const preferredFrame =
+      !state.preview.multiple
+      && state.preview.id === resource.id
+      && Number.isInteger(state.preview.frame)
+      && state.preview.frame >= 0
+        ? state.preview.frame
+        : null;
+
+    persisted.pendingMapping = null;
+    persisted.pendingMappingListScroll = null;
+    persisted.pendingMappingFrameScroll = null;
+
+    const shouldRefreshMappings =
+      mappingTabNeedsRefresh
+      || !state.mappings.length
+      || !state.mappings.some(
+        (item) => item.name.toLowerCase() === targetMappingName.toLowerCase()
+      );
+    mappingTabNeedsRefresh = false;
+
+    activateTab("mapping", true, false);
+
+    if (shouldRefreshMappings) {
+      await loadMappings({ loadCurrent: false, force: false });
+    }
+
+    const matchedMapping =
+      state.mappings.find((item) => item.name === targetMappingName)
+      || state.mappings.find(
+        (item) => item.name.toLowerCase() === targetMappingName.toLowerCase()
+      );
+    const resolvedMappingName = matchedMapping?.name || targetMappingName;
+
+    state.selectedMappingName = resolvedMappingName;
+    renderMappings();
+    requestAnimationFrame(() => {
+      const activeMappingRow = elements.mappingList.querySelector(
+        ".mapping-row.active"
+      );
+      activeMappingRow?.scrollIntoView({ block: "nearest" });
+    });
+
+    if (
+      state.mappingLoadedName !== resolvedMappingName
+      || !state.mappingData
+      || shouldRefreshMappings
+    ) {
+      await loadMappingData(resolvedMappingName, true);
+    }
+
+    if (!state.mappingData || state.mappingLoadedName !== resolvedMappingName) {
+      return false;
+    }
+
+    const targetPair = findMappingPairForResource(resource, preferredFrame);
+    if (!targetPair) {
+      showNotice(
+        `在 Mapping "${resolvedMappingName}" 中未找到资源：${resource.fileName || resource.path}`
+      );
+      return false;
+    }
+
+    if (state.mappingSearch.trim()) {
+      state.mappingSearch = "";
+      elements.mappingSearch.value = "";
+      renderMappingFrames();
+    }
+
+    selectMappingPair(targetPair, { focus: true, scrollBlock: "center" });
+    hideNotice();
+    return true;
   }
 
   function normalizeJumpPath(value) {
@@ -6694,34 +6960,34 @@
     if (hasResSeed && frameEntries.length > 0) {
       return {
         label: `${resource.seed} · +${frameEntries.length}帧${refineSuffix}`,
-        title: `整图固定 Seed: ${resource.seed}${frameDetail}${refineDetail}\n点击修改`,
+        title: `整图固定 Seed: ${resource.seed}${frameDetail}${refineDetail}`,
         stateClass: "is-fixed",
       };
     }
     if (hasResSeed) {
       return {
         label: `${resource.seed}${refineSuffix}`,
-        title: `固定 Seed: ${resource.seed}${refineDetail}\n点击修改（留空恢复默认 ${state.defaultSeed}）`,
+        title: `固定 Seed: ${resource.seed}${refineDetail}`,
         stateClass: "is-fixed",
       };
     }
     if (frameEntries.length > 0) {
       return {
         label: `默认 · ${frameEntries.length}帧${refineSuffix}`,
-        title: `默认 Seed: ${state.defaultSeed}${frameDetail}${refineDetail}\n点击修改整图 Seed`,
+        title: `默认 Seed: ${state.defaultSeed}${frameDetail}${refineDetail}`,
         stateClass: "is-frame-only",
       };
     }
     if (refineCount > 0) {
       return {
         label: `默认${refineSuffix}`,
-        title: `使用软件默认 Seed (${state.defaultSeed})${refineDetail}\n点击设置固定 Seed`,
+        title: `使用软件默认 Seed (${state.defaultSeed})${refineDetail}`,
         stateClass: "is-frame-only",
       };
     }
     return {
       label: "默认",
-      title: `使用软件默认 Seed (${state.defaultSeed})\n点击设置固定 Seed`,
+      title: `使用软件默认 Seed (${state.defaultSeed})`,
       stateClass: "is-default",
     };
   }
@@ -6842,6 +7108,31 @@
     });
   }
 
+  let previewAiConfigExpanded = false;
+
+  function syncPreviewAiConfigCollapse() {
+    if (!elements.previewAiConfig) {
+      return;
+    }
+    const expanded = Boolean(previewAiConfigExpanded);
+    elements.previewAiConfig.classList.toggle("is-collapsed", !expanded);
+    if (elements.previewAiConfigBody) {
+      elements.previewAiConfigBody.hidden = !expanded;
+    }
+    if (elements.previewAiConfigToggle) {
+      elements.previewAiConfigToggle.setAttribute(
+        "aria-expanded",
+        String(expanded)
+      );
+      const caret = elements.previewAiConfigToggle.querySelector(
+        ".preview-ai-config-caret"
+      );
+      if (caret) {
+        caret.textContent = expanded ? "▾" : "▸";
+      }
+    }
+  }
+
   function updatePreviewSeedBar() {
     if (!elements.previewSeedBar) {
       return;
@@ -6850,11 +7141,18 @@
       ? state.resources.get(state.preview.id)
       : null;
     if (!resource) {
+      if (elements.previewAiConfig) {
+        elements.previewAiConfig.hidden = true;
+      }
       elements.previewSeedBar.hidden = true;
       if (elements.previewRefineBar) {
         elements.previewRefineBar.hidden = true;
       }
       return;
+    }
+    if (elements.previewAiConfig) {
+      elements.previewAiConfig.hidden = false;
+      syncPreviewAiConfigCollapse();
     }
     elements.previewSeedBar.hidden = false;
     const isMultiFrame = state.preview.count > 1;
@@ -6868,6 +7166,14 @@
       : effective.source === "resource"
         ? `生效: ${effective.value} (整图固定)`
         : `生效: ${effective.value} (默认)`;
+    if (elements.previewAiSeedSummary) {
+      elements.previewAiSeedSummary.className = `seed-effective-badge is-${effective.source}`;
+      elements.previewAiSeedSummary.textContent = effective.source === "frame"
+        ? `Seed ${effective.value} (帧)`
+        : effective.source === "resource"
+          ? `Seed ${effective.value}`
+          : `Seed ${effective.value} (默认)`;
+    }
 
     elements.resourceSeedLabel.textContent = isMultiFrame ? "整图 Seed" : "图片 Seed";
     elements.resourceSeedInput.placeholder = `默认 (${state.defaultSeed})`;
@@ -6958,8 +7264,16 @@
           parts.push(`${activeRefine.contours.length}区`);
         }
         elements.previewRefineStatus.textContent = `已启用 (${parts.join(" · ")})`;
+        if (elements.previewAiRefineSummary) {
+          elements.previewAiRefineSummary.className = "seed-effective-badge is-refine";
+          elements.previewAiRefineSummary.textContent = `精修: ${parts.join(" · ")}`;
+        }
       } else {
         elements.previewRefineStatus.textContent = "未启用";
+        if (elements.previewAiRefineSummary) {
+          elements.previewAiRefineSummary.className = "seed-effective-badge is-default";
+          elements.previewAiRefineSummary.textContent = "精修: 未启用";
+        }
       }
       if (document.activeElement !== elements.refinePromptInput) {
         elements.refinePromptInput.value = activeRefine ? activeRefine.prompt : "";
@@ -8496,7 +8810,39 @@
     state.resourceMenuId = id;
     const resource = state.resources.get(id);
     const selectedRows = selectedRowResources();
-    for(const button of elements.resourceMenu.querySelectorAll("button")) {
+    if (elements.resourceMenuMappings) {
+      elements.resourceMenuMappings.replaceChildren();
+      const mappingNames = resourceMappingNames(resource);
+      if (mappingNames.length === 0) {
+        const emptyButton = document.createElement("button");
+        emptyButton.type = "button";
+        emptyButton.disabled = true;
+        emptyButton.textContent = "跳转到 Mapping";
+        emptyButton.title = "当前资源未配置 Mapping";
+        elements.resourceMenuMappings.append(emptyButton);
+      } else if (mappingNames.length === 1) {
+        const mappingName = mappingNames[0];
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.resourceCommand = "jump-mapping";
+        button.dataset.mappingName = mappingName;
+        button.textContent = `跳转到 Mapping: ${mappingName}`;
+        button.title = `跳转到 Mapping 页面并定位此文件：${mappingName}`;
+        elements.resourceMenuMappings.append(button);
+      } else {
+        addMenuGroupLabel(elements.resourceMenuMappings, "跳转到 Mapping");
+        for (const mappingName of mappingNames) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.dataset.resourceCommand = "jump-mapping";
+          button.dataset.mappingName = mappingName;
+          button.textContent = mappingName;
+          button.title = `跳转到 Mapping 页面并定位此文件：${mappingName}`;
+          elements.resourceMenuMappings.append(button);
+        }
+      }
+    }
+    for (const button of elements.resourceMenu.querySelectorAll("button")) {
       const command = button.dataset.resourceCommand;
       if (command === "clear-selection") {
         button.disabled = state.selectedIds.size === 0;
@@ -8666,9 +9012,16 @@
     positionMenu(elements.treeMenu, event);
   }
 
-  async function runResourceCommand(command) {
+  async function runResourceCommand(command, button = null) {
     const resource = state.resources.get(state.resourceMenuId);
     if (!resource) {
+      return;
+    }
+    if (command === "jump-mapping") {
+      const mappingName = button?.dataset?.mappingName || "";
+      if (mappingName) {
+        await jumpToMappingForResource(mappingName, resource);
+      }
       return;
     }
     if (command === "clear-selection") {
@@ -8727,40 +9080,16 @@
       await promptResourceSeed(targets);
       return;
     }
-    const routes = {
-      "open-directory": "generated-directory-opens",
-      mapping: "mapping-editor-opens",
-      cutout: "cutout-editor-opens",
-    };
-    const route = routes[command];
-    if (!route) {
-      throw new Error(`Unknown resource command: ${command}`);
-    }
-    const requestPayload = command === "cutout" && window.VcmiShellTabs?.openDynamicTab
-      ? { currentId: resource.id, openInBrowser: false }
-      : { currentId: resource.id };
-    const result = await apiJson("POST", route, requestPayload);
-    if (result.selectedIds) {
-      applySelectionIds(result.selectedIds);
-    }
-    if (command === "cutout" && window.VcmiShellTabs?.openDynamicTab) {
-      const sourceName = result.source || resource.path || resource.name;
-      const frame = Number.isInteger(Number(result.frame)) ? Number(result.frame) : 0;
-      const shortTitle = (resource.name || sourceName).replace(/\.\w+$/, "");
-      window.VcmiShellTabs.openDynamicTab({
-        kind: "cutout-boundary",
-        key: `cutout-boundary:${state.mod || "data"}:${sourceName}`,
-        title: shortTitle,
-        subtitle: `#${frame}`,
-        params: {
-          mod: state.mod || "data",
-          config: state.config || "Real-ESRGAN",
-          source: sourceName,
-          frame,
-        },
-        openerTabId: "resources",
+    if (command === "open-directory") {
+      const result = await apiJson("POST", "generated-directory-opens", {
+        currentId: resource.id,
       });
+      if (result.selectedIds) {
+        applySelectionIds(result.selectedIds);
+      }
+      return;
     }
+    throw new Error(`Unknown resource command: ${command}`);
   }
 
   async function deleteGeneratedResources(resources) {
@@ -9370,7 +9699,7 @@
     }
     closeMenus();
     try {
-      await runResourceCommand(button.dataset.resourceCommand);
+      await runResourceCommand(button.dataset.resourceCommand, button);
     } catch (error) {
       handleError(error);
     }
@@ -9881,6 +10210,16 @@
       handleError(error);
     }
   };
+  if (elements.previewAiConfigToggle) {
+    elements.previewAiConfigToggle.addEventListener("click", () => {
+      previewAiConfigExpanded = !previewAiConfigExpanded;
+      syncPreviewAiConfigCollapse();
+      requestAnimationFrame(() => {
+        updateAutoPreviewZoom();
+        applyPreviewScale();
+      });
+    });
+  }
   elements.resourceSeedSave.addEventListener("click", () => {
     void submitResourceSeed();
   });

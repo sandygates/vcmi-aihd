@@ -207,95 +207,115 @@
             <output id="split-value">50%</output>
           </label>
         </div>
-        <div id="preview-seed-bar" class="preview-seed-bar" hidden>
-          <div class="seed-bar-header">
-            <strong>Seed 配置</strong>
-            <span id="preview-seed-effective" class="seed-effective-badge is-default"></span>
-          </div>
-          <div class="seed-bar-controls">
-            <div class="seed-field">
-              <span id="resource-seed-label" class="seed-field-label">图片 Seed</span>
-              <input id="resource-seed-input" type="text" inputmode="numeric" placeholder="默认">
-              <button id="resource-seed-save" class="button compact" type="button">应用</button>
-              <button id="resource-seed-clear" class="button secondary compact" type="button" title="恢复默认 Seed">默认</button>
+        <div id="preview-ai-config" class="preview-ai-config is-collapsed" hidden>
+          <button
+            id="preview-ai-config-toggle"
+            class="preview-ai-config-toggle"
+            type="button"
+            aria-expanded="false"
+            aria-controls="preview-ai-config-body"
+          >
+            <span class="preview-ai-config-heading">
+              <span class="preview-ai-config-caret" aria-hidden="true">▸</span>
+              <strong>AI 配置</strong>
+            </span>
+            <span class="preview-ai-config-badges">
+              <span id="preview-ai-seed-summary" class="seed-effective-badge is-default"></span>
+              <span id="preview-ai-refine-summary" class="seed-effective-badge is-default"></span>
+            </span>
+          </button>
+          <div id="preview-ai-config-body" class="preview-ai-config-body" hidden>
+            <div id="preview-seed-bar" class="preview-seed-bar" hidden>
+              <div class="seed-bar-header">
+                <strong>Seed 配置</strong>
+                <span id="preview-seed-effective" class="seed-effective-badge is-default"></span>
+              </div>
+              <div class="seed-bar-controls">
+                <div class="seed-field">
+                  <span id="resource-seed-label" class="seed-field-label">图片 Seed</span>
+                  <input id="resource-seed-input" type="text" inputmode="numeric" placeholder="默认">
+                  <button id="resource-seed-save" class="button compact" type="button">应用</button>
+                  <button id="resource-seed-clear" class="button secondary compact" type="button" title="恢复默认 Seed">默认</button>
+                </div>
+                <div id="frame-seed-group" class="seed-field" hidden>
+                  <span id="frame-seed-label" class="seed-field-label">当前帧 Seed</span>
+                  <input id="frame-seed-input" type="text" inputmode="numeric" placeholder="跟随整图/默认">
+                  <button id="frame-seed-save" class="button compact" type="button">应用</button>
+                  <button id="frame-seed-clear" class="button secondary compact" type="button" title="清除当前帧固定 Seed">清除</button>
+                </div>
+              </div>
+              <div id="frame-seed-chips" class="frame-seed-chips" hidden></div>
             </div>
-            <div id="frame-seed-group" class="seed-field" hidden>
-              <span id="frame-seed-label" class="seed-field-label">当前帧 Seed</span>
-              <input id="frame-seed-input" type="text" inputmode="numeric" placeholder="跟随整图/默认">
-              <button id="frame-seed-save" class="button compact" type="button">应用</button>
-              <button id="frame-seed-clear" class="button secondary compact" type="button" title="清除当前帧固定 Seed">清除</button>
+            <div id="preview-refine-bar" class="preview-seed-bar preview-refine-bar" hidden>
+              <div class="seed-bar-header">
+                <strong id="preview-refine-title">AI 后处理精修</strong>
+                <span id="preview-refine-status" class="seed-effective-badge is-default"></span>
+              </div>
+              <div class="refine-bar-controls">
+                <input id="refine-prompt-input" class="refine-prompt-input" type="text" placeholder="输入后处理提示词 (FLUX.2-Klein / Qwen-Image-2.1)，留空不启用">
+                <div class="seed-field">
+                  <span class="seed-field-label">Seed</span>
+                  <input id="refine-seed-input" type="text" inputmode="numeric" placeholder="42">
+                  <button id="refine-save" class="button compact" type="button">保存</button>
+                  <button id="refine-clear" class="button secondary compact" type="button" title="清除当前精修配置">清除</button>
+                </div>
+              </div>
+              <div class="refine-params-row">
+                <label class="refine-mini-field" title="AI 后处理精修模型（需先在 Qt 模型方案页下载）">
+                  <span>模型</span>
+                  <select id="refine-model-input">
+                    <option value="flux2-klein-4b">FLUX.2-Klein 4B</option>
+                    <option value="qwen-image-2.1-turbo">Qwen-Image-2.1 Turbo</option>
+                  </select>
+                </label>
+                <label class="refine-mini-field" title="推理分辨率长边 (256-1536)">
+                  <span>分辨率</span>
+                  <input id="refine-resolution-input" type="number" min="256" max="1536" step="64" placeholder="640">
+                </label>
+                <label class="refine-mini-field" title="推理步数 (1-30)">
+                  <span>步数</span>
+                  <input id="refine-steps-input" type="number" min="1" max="30" step="1" placeholder="4">
+                </label>
+                <label class="refine-check-field" title="大图按分辨率自动重叠分块精修并羽化拼接">
+                  <input id="refine-tiled-input" type="checkbox">
+                  <span>分块</span>
+                </label>
+                <label class="refine-mini-field" title="分块重叠宽度 (输出像素)">
+                  <span>重叠</span>
+                  <input id="refine-overlap-input" type="number" min="0" max="1024" step="32" placeholder="256">
+                </label>
+                <label class="refine-mini-field" title="多边形遮罩高斯羽化半径 (输出像素)">
+                  <span>羽化</span>
+                  <input id="refine-feather-input" type="number" min="0" max="256" step="2" placeholder="16">
+                </label>
+                <label class="refine-mini-field" title="多边形外接框上下文扩展边距 (输出像素)">
+                  <span>边距</span>
+                  <input id="refine-padding-input" type="number" min="0" max="2048" step="16" placeholder="160">
+                </label>
+                <label class="refine-check-field" title="精修后使用 BiRefNet 提取前景透明通道（需先在 Qt 模型方案页下载 BiRefNet）">
+                  <input id="refine-matting-input" type="checkbox">
+                  <span>BiRefNet 抠图</span>
+                </label>
+              </div>
+              <div class="refine-contour-row">
+                <button id="refine-contour-edit" class="button secondary compact" type="button" title="在预览图上点击画多边形精修区域">框选区域</button>
+                <div class="refine-contour-mode-group" role="group" aria-label="Contour mode">
+                  <button id="refine-contour-mode-include" class="button compact active" type="button" title="添加需要精修的区域">+精修区</button>
+                  <button id="refine-contour-mode-exclude" class="button secondary compact" type="button" title="添加挖空保护的区域">-挖空区</button>
+                </div>
+                <label class="refine-check-field" title="在预览图上显示多边形遮罩与分块边界">
+                  <input id="refine-contour-visible" type="checkbox" checked>
+                  <span>显示</span>
+                </label>
+                <button id="refine-contour-finish" class="button secondary compact" type="button" disabled title="闭合当前多边形 (双击/回车)">闭合</button>
+                <button id="refine-contour-undo" class="button secondary compact" type="button" disabled title="撤销上一个顶点 (右键/Backspace)">撤销点</button>
+                <button id="refine-contour-delete" class="button secondary compact" type="button" disabled title="删除选中的多边形 (Delete)">删选中</button>
+                <button id="refine-contour-clear" class="button secondary compact" type="button" disabled title="清空全部区域">清空</button>
+                <span id="refine-contour-summary" class="refine-contour-summary"></span>
+              </div>
+              <div id="frame-refine-chips" class="frame-seed-chips" hidden></div>
             </div>
           </div>
-          <div id="frame-seed-chips" class="frame-seed-chips" hidden></div>
-        </div>
-        <div id="preview-refine-bar" class="preview-seed-bar preview-refine-bar" hidden>
-          <div class="seed-bar-header">
-            <strong id="preview-refine-title">AI 后处理精修</strong>
-            <span id="preview-refine-status" class="seed-effective-badge is-default"></span>
-          </div>
-          <div class="refine-bar-controls">
-            <input id="refine-prompt-input" class="refine-prompt-input" type="text" placeholder="输入后处理提示词 (FLUX.2-Klein / Qwen-Image-2.1)，留空不启用">
-            <div class="seed-field">
-              <span class="seed-field-label">Seed</span>
-              <input id="refine-seed-input" type="text" inputmode="numeric" placeholder="42">
-              <button id="refine-save" class="button compact" type="button">保存</button>
-              <button id="refine-clear" class="button secondary compact" type="button" title="清除当前精修配置">清除</button>
-            </div>
-          </div>
-          <div class="refine-params-row">
-            <label class="refine-mini-field" title="AI 后处理精修模型（需先在 Qt 模型方案页下载）">
-              <span>模型</span>
-              <select id="refine-model-input">
-                <option value="flux2-klein-4b">FLUX.2-Klein 4B</option>
-                <option value="qwen-image-2.1-turbo">Qwen-Image-2.1 Turbo</option>
-              </select>
-            </label>
-            <label class="refine-mini-field" title="推理分辨率长边 (256-1536)">
-              <span>分辨率</span>
-              <input id="refine-resolution-input" type="number" min="256" max="1536" step="64" placeholder="640">
-            </label>
-            <label class="refine-mini-field" title="推理步数 (1-30)">
-              <span>步数</span>
-              <input id="refine-steps-input" type="number" min="1" max="30" step="1" placeholder="4">
-            </label>
-            <label class="refine-check-field" title="大图按分辨率自动重叠分块精修并羽化拼接">
-              <input id="refine-tiled-input" type="checkbox">
-              <span>分块</span>
-            </label>
-            <label class="refine-mini-field" title="分块重叠宽度 (输出像素)">
-              <span>重叠</span>
-              <input id="refine-overlap-input" type="number" min="0" max="1024" step="32" placeholder="256">
-            </label>
-            <label class="refine-mini-field" title="多边形遮罩高斯羽化半径 (输出像素)">
-              <span>羽化</span>
-              <input id="refine-feather-input" type="number" min="0" max="256" step="2" placeholder="16">
-            </label>
-            <label class="refine-mini-field" title="多边形外接框上下文扩展边距 (输出像素)">
-              <span>边距</span>
-              <input id="refine-padding-input" type="number" min="0" max="2048" step="16" placeholder="160">
-            </label>
-            <label class="refine-check-field" title="精修后使用 BiRefNet 提取前景透明通道（需先在 Qt 模型方案页下载 BiRefNet）">
-              <input id="refine-matting-input" type="checkbox">
-              <span>BiRefNet 抠图</span>
-            </label>
-          </div>
-          <div class="refine-contour-row">
-            <button id="refine-contour-edit" class="button secondary compact" type="button" title="在预览图上点击画多边形精修区域">框选区域</button>
-            <div class="refine-contour-mode-group" role="group" aria-label="Contour mode">
-              <button id="refine-contour-mode-include" class="button compact active" type="button" title="添加需要精修的区域">+精修区</button>
-              <button id="refine-contour-mode-exclude" class="button secondary compact" type="button" title="添加挖空保护的区域">-挖空区</button>
-            </div>
-            <label class="refine-check-field" title="在预览图上显示多边形遮罩与分块边界">
-              <input id="refine-contour-visible" type="checkbox" checked>
-              <span>显示</span>
-            </label>
-            <button id="refine-contour-finish" class="button secondary compact" type="button" disabled title="闭合当前多边形 (双击/回车)">闭合</button>
-            <button id="refine-contour-undo" class="button secondary compact" type="button" disabled title="撤销上一个顶点 (右键/Backspace)">撤销点</button>
-            <button id="refine-contour-delete" class="button secondary compact" type="button" disabled title="删除选中的多边形 (Delete)">删选中</button>
-            <button id="refine-contour-clear" class="button secondary compact" type="button" disabled title="清空全部区域">清空</button>
-            <span id="refine-contour-summary" class="refine-contour-summary"></span>
-          </div>
-          <div id="frame-refine-chips" class="frame-seed-chips" hidden></div>
         </div>
         <div class="preview-meta">
           <strong id="preview-name">No resource selected</strong>
@@ -437,8 +457,7 @@
   </div>
 
   <div id="resource-menu" class="context-menu" hidden>
-    <button data-resource-command="mapping" type="button">Mapping generation</button>
-    <button data-resource-command="cutout" type="button">Manual cutout</button>
+    <div id="resource-menu-mappings"></div>
     <span class="menu-separator"></span>
     <span class="menu-group-label">资源类型</span>
     <button data-resource-command="set-animation" type="button">动画</button>

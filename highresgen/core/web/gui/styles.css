@@ -1984,9 +1984,14 @@ body.mapping-panel-resizing {
 
 .file-mapping {
   color: var(--text-faint);
-  overflow-wrap: anywhere;
-  text-overflow: clip;
-  white-space: normal;
+}
+
+.file-mapping-text {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .file-mapping.has-mapping {
@@ -2024,6 +2029,7 @@ body.mapping-panel-resizing {
 }
 
 .file-seed-badge {
+  display: inline-block;
   max-width: 100%;
   padding: 1px 6px;
   border: 1px solid transparent;
@@ -2035,13 +2041,6 @@ body.mapping-panel-resizing {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: pointer;
-}
-
-.file-seed-badge:hover {
-  border-color: var(--line-strong);
-  background: var(--surface);
-  color: var(--text);
 }
 
 .file-seed-badge.is-fixed {
@@ -2522,6 +2521,81 @@ body.split-resizing {
 
 .segment.active + .segment {
   border-left-color: var(--primary);
+}
+
+.preview-ai-config {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+  background: var(--surface-muted);
+}
+
+.preview-ai-config[hidden] {
+  display: none;
+}
+
+.preview-ai-config-toggle {
+  width: 100%;
+  min-height: 29px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 9px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.preview-ai-config-toggle:hover {
+  background: rgba(31, 42, 54, 0.04);
+}
+
+.preview-ai-config-heading {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.preview-ai-config-heading strong {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.preview-ai-config-caret {
+  width: 11px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1;
+  text-align: center;
+}
+
+.preview-ai-config-badges {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.preview-ai-config-badges .seed-effective-badge {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.preview-ai-config-body {
+  max-height: 45vh;
+  overflow-y: auto;
+}
+
+.preview-ai-config-body[hidden] {
+  display: none;
 }
 
 .preview-seed-bar {
