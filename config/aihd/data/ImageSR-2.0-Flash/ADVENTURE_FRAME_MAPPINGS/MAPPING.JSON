@@ -46244,40 +46244,15 @@
         {
             "process": {
                 "crop": {
-                    "height": 121,
-                    "width": 121,
-                    "x": 178,
-                    "y": 144
+                    "height": 138,
+                    "width": 138,
+                    "x": 173,
+                    "y": 129
                 },
                 "flipX": true
             },
-            "source": "DATA/H3SPRITE.LOD|CCAVLR.DEF:11:5",
+            "source": "DATA/H3SPRITE.LOD|CCAVLR.DEF:4:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:21"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 123,
-                    "width": 123,
-                    "x": 145,
-                    "y": 140
-                }
-            },
-            "source": "DATA/H3SPRITE.LOD|CCHAMP.DEF:11:5",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:22"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 125,
-                    "width": 125,
-                    "x": 176,
-                    "y": 137
-                },
-                "flipX": true
-            },
-            "source": "DATA/H3SPRITE.LOD|CCHAMP.DEF:11:5",
-            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:23"
         },
         {
             "process": {
@@ -49603,6 +49578,44 @@
             },
             "source": "DATA/H3SPRITE.LOD|CTROLL.DEF:12:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:289"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 138,
+                    "width": 138,
+                    "x": 139,
+                    "y": 125
+                },
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|CCAVLR.DEF:4:1",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:20"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 134,
+                    "width": 134,
+                    "x": 142,
+                    "y": 131
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CCHAMP.DEF:4:1",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:22"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 134,
+                    "width": 134,
+                    "x": 172,
+                    "y": 132
+                },
+                "flipX": true
+            },
+            "source": "DATA/H3SPRITE.LOD|CCHAMP.DEF:4:1",
+            "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:23"
         }
     ],
     "masks": {
