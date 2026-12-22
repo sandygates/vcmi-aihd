@@ -1644,8 +1644,8 @@
       }
       return "Built-in cutout";
     }
-    if (pair?.process?.fit) {
-      return String(pair.process.fit).replaceAll("_", " ");
+    if (pair?.process?.fit || (typeof pair?.process?.trim === "number" && Number.isInteger(pair.process.trim))) {
+      return mappingPreviewFit(pair).label;
     }
     return "No cutout";
   }
@@ -2428,6 +2428,14 @@
     ) {
       return { mode: "cover", label: "COVER" };
     }
+    if (
+      typeof process?.trim === "number"
+      && Number.isInteger(process.trim)
+      && process.trim >= 0
+      && process.trim <= 255
+    ) {
+      return { mode: "contain", label: "TRIM FIT" };
+    }
     return { mode: "contain", label: "ASPECT FIT" };
   }
 
@@ -2437,7 +2445,11 @@
       && (
         process.algorithm === "special.adventure-frame"
         || process.flipX === true
-        || (process.trim !== undefined && process.trim !== null)
+        || (
+          process.trim !== undefined
+          && process.trim !== null
+          && process.trim !== false
+        )
         || (process.crop && typeof process.crop === "object")
       )
     );
@@ -2470,7 +2482,11 @@
         };
       }
     }
-    if (process?.trim !== undefined && process.trim !== null) {
+    if (
+      process?.trim !== undefined
+      && process.trim !== null
+      && process.trim !== false
+    ) {
       const threshold = Math.max(
         0,
         Math.min(255, Math.trunc(Number(process.trim)))
@@ -3075,7 +3091,10 @@
     const allowOutOfBounds = process?.algorithm !== "special.crop-upscaled";
     const explicitCrop = mappingExplicitCrop(process, allowOutOfBounds);
     const hasExplicitCrop = Boolean(explicitCrop);
-    const hasTrim = process?.trim !== undefined && process.trim !== null;
+    const hasTrim =
+      process?.trim !== undefined
+      && process.trim !== null
+      && process.trim !== false;
     if (hasExplicitCrop || hasTrim) {
       let rect = null;
       if (hasExplicitCrop) {

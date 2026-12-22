@@ -5468,6 +5468,16 @@ QJsonObject DefPairingEditorServer::mappingsDocument() const
 		{
 			process.remove(QStringLiteral("keepBlackBorder"));
 		}
+		if(
+			process.contains(QStringLiteral("trim"))
+			&& (process.value(QStringLiteral("trim")).isNull()
+				|| (process.value(QStringLiteral("trim")).isBool()
+					&& !process.value(QStringLiteral("trim")).toBool()))
+			&& !documentProcess.value(QStringLiteral("trim")).isDouble()
+		)
+		{
+			process.remove(QStringLiteral("trim"));
+		}
 		for(auto it = documentProcess.begin(); it != documentProcess.end(); ++it)
 		{
 			if(process.contains(it.key()) && process.value(it.key()) == it.value())

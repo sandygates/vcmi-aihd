@@ -643,6 +643,22 @@ function updatePairProcess(patch) {
         delete nextProcess.fit;
       }
     }
+    if (Object.prototype.hasOwnProperty.call(patch, "trim")) {
+      const numericTrim =
+        typeof patch.trim === "number" && Number.isInteger(patch.trim)
+          ? Math.max(0, Math.min(255, patch.trim))
+          : null;
+      if (numericTrim !== null) {
+        nextProcess.trim = numericTrim;
+      } else if (
+        typeof documentProcess.value?.trim === "number"
+        && Number.isInteger(documentProcess.value.trim)
+      ) {
+        nextProcess.trim = false;
+      } else {
+        delete nextProcess.trim;
+      }
+    }
     if (Object.prototype.hasOwnProperty.call(patch, "crop")) {
       if (patch.crop && typeof patch.crop === "object") {
         nextProcess.crop = {
@@ -716,23 +732,39 @@ function describePairConfig(process, cutoutMode) {
       `裁剪 ${Math.round(Number(crop.x) || 0)},${Math.round(Number(crop.y) || 0)} `
       + `${Math.round(Number(crop.width))}×${Math.round(Number(crop.height))}`
     );
-  } else if (typeof process?.fit === "string" && process.fit.trim()) {
-    const normalizedFit = process.fit
-      .trim()
-      .toUpperCase()
-      .replaceAll("-", "_")
-      .replaceAll(" ", "_");
-    const fitLabels = {
-      ASPECT_FIT: "填充适配",
-      WIDTH_FIT: "宽满适配",
-      FIT_WIDTH: "宽满适配",
-      STRETCH: "拉伸",
-      FILL: "拉伸",
-      COVER: "裁剪适配",
-      CROP: "裁剪适配",
-      CROP_FIT: "裁剪适配",
-    };
-    parts.push(fitLabels[normalizedFit] || process.fit.trim());
+  } else {
+    const hasNumericTrim =
+      typeof process?.trim === "number"
+      && Number.isInteger(process.trim)
+      && process.trim >= 0
+      && process.trim <= 255;
+    if (typeof process?.fit === "string" && process.fit.trim()) {
+      const normalizedFit = process.fit
+        .trim()
+        .toUpperCase()
+        .replaceAll("-", "_")
+        .replaceAll(" ", "_");
+      const fitLabels = {
+        ASPECT_FIT: "填充适配",
+        WIDTH_FIT: "宽满适配",
+        FIT_WIDTH: "宽满适配",
+        STRETCH: "拉伸",
+        FILL: "拉伸",
+        COVER: "裁剪适配",
+        CROP: "裁剪适配",
+        CROP_FIT: "裁剪适配",
+      };
+      if (hasNumericTrim && (normalizedFit === "ASPECT_FIT" || normalizedFit === "CONTAIN")) {
+        parts.push("前景填满");
+      } else {
+        parts.push(fitLabels[normalizedFit] || process.fit.trim());
+        if (hasNumericTrim) {
+          parts.push(`trim=${process.trim}`);
+        }
+      }
+    } else if (hasNumericTrim) {
+      parts.push("前景填满");
+    }
   }
   if (process?.flipX === true) {
     parts.push("水平翻转");
