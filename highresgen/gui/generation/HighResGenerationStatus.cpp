@@ -1167,7 +1167,9 @@ void HighResModDialog::updateEstimate()
 
 	const std::vector<ResourcePath> directResources = selectedResources();
 	const std::vector<HighResMappingDefinition> mappings =
-		mappingModel->selectedMappingsForResources(directResources);
+		isMappingEnabled()
+			? mappingModel->selectedMappingsForResources(directResources)
+			: std::vector<HighResMappingDefinition>{};
 	if(directResources.empty())
 	{
 		++estimateGeneration;
@@ -1223,7 +1225,9 @@ void HighResModDialog::updateEstimate()
 	> resourcesByAlgorithm;
 	const auto resourceAlgorithms = selectedResourceAlgorithms();
 	const auto resourceAnimations = resourceModel->selectedResourceAnimations();
-	const auto resourceRefines = resourceModel->selectedResourceRefines();
+	const auto resourceRefines = isPostProcessingEnabled()
+		? resourceModel->selectedResourceRefines()
+		: std::map<ResourcePath, HighResGeneration::ResourcePostRefineConfig>{};
 	const auto defaultAlgorithm = selectedAlgorithm();
 	std::map<HighResModGenerator::EAlgorithm, qint64> refineCountsByAlgorithm;
 	for(const ResourcePath & resource : resources)
@@ -1474,7 +1478,9 @@ void HighResModDialog::updateEstimateSync()
 	++estimateGeneration;
 	const std::vector<ResourcePath> directResources = selectedResources();
 	const std::vector<HighResMappingDefinition> mappings =
-		mappingModel->selectedMappingsForResources(directResources);
+		isMappingEnabled()
+			? mappingModel->selectedMappingsForResources(directResources)
+			: std::vector<HighResMappingDefinition>{};
 	if(directResources.empty())
 	{
 		estimateUpToDate = true;
@@ -1532,7 +1538,9 @@ void HighResModDialog::updateEstimateSync()
 	> resourcesByAlgorithm;
 	const auto resourceAlgorithms = selectedResourceAlgorithms();
 	const auto resourceAnimations = resourceModel->selectedResourceAnimations();
-	const auto resourceRefines = resourceModel->selectedResourceRefines();
+	const auto resourceRefines = isPostProcessingEnabled()
+		? resourceModel->selectedResourceRefines()
+		: std::map<ResourcePath, HighResGeneration::ResourcePostRefineConfig>{};
 	std::map<HighResModGenerator::EAlgorithm, qint64> refineCountsByAlgorithm;
 	for(const ResourcePath & resource : resources)
 	{

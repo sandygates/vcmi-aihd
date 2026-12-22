@@ -86,6 +86,18 @@ std::vector<int> HighResModDialog::selectedScales() const
 }
 
 
+bool HighResModDialog::isMappingEnabled() const
+{
+	return mappingCheckBox != nullptr && mappingCheckBox->isChecked();
+}
+
+
+bool HighResModDialog::isPostProcessingEnabled() const
+{
+	return postProcessingCheckBox != nullptr && postProcessingCheckBox->isChecked();
+}
+
+
 QString HighResModDialog::defaultRealEsrganModelDirectory() const
 {
 	const QDir applicationDir(QCoreApplication::applicationDirPath());
@@ -167,6 +179,13 @@ void HighResModDialog::scalesChanged()
 }
 
 
+void HighResModDialog::generationOptionsChanged()
+{
+	scheduleEstimate();
+	updateEstimateLabel();
+}
+
+
 void HighResModDialog::startGeneration()
 {
 	startGenerationInternal(true, false);
@@ -211,10 +230,15 @@ QString HighResModDialog::startGenerationInternal(
 			tr("No generation tasks selected"),
 			tr("Select at least one file before starting generation.")
 		);
-	loadMappingsForSource();
+	const bool enableMapping = isMappingEnabled();
+	const bool enablePostProcessing = isPostProcessingEnabled();
+	std::vector<HighResMappingDefinition> mappings;
+	if(enableMapping)
+	{
+		loadMappingsForSource();
+		mappings = mappingModel->selectedMappingsForResources(resources);
+	}
 	estimateUpToDate = false;
-	const std::vector<HighResMappingDefinition> mappings =
-		mappingModel->selectedMappingsForResources(resources);
 
 	const auto resourceAlgorithms = selectedResourceAlgorithms();
 	QStringList unsupportedAlgorithms;
@@ -236,7 +260,9 @@ QString HighResModDialog::startGenerationInternal(
 		if(refine.matting.value_or(false))
 			requiredRefineSchemes.insert(HighResSchemeManager::birefnetSchemeId());
 	};
-	const auto selectedRefines = resourceModel->selectedResourceRefines();
+	const auto selectedRefines = enablePostProcessing
+		? resourceModel->selectedResourceRefines()
+		: std::map<ResourcePath, HighResGeneration::ResourcePostRefineConfig>{};
 	for(const auto & [resource, algorithm] : resourceAlgorithms)
 	{
 		if(!HighResGeneration::isGeneratorCoreAlgorithm(algorithm))
@@ -376,8 +402,10 @@ QString HighResModDialog::startGenerationInternal(
 										.arg(formatEstimatedSize(generationController->state.frozenEstimateBytes))
 										.arg(generationController->state.frozenEstimateMs > 0 ? formatEstimatedDuration(generationController->state.frozenEstimateMs) : tr("unknown"));
 	logGlobal->info(
-		"HD mod generation: start=%s expected %s",
+		"HD mod generation: start=%s mapping=%s post_processing=%s expected %s",
 		startTime.toStdString(),
+		enableMapping ? "on" : "off",
+		enablePostProcessing ? "on" : "off",
 		expectedSummary.toStdString()
 	);
 	progressBar->setRange(
@@ -417,7 +445,7 @@ QString HighResModDialog::startGenerationInternal(
 	options.resourceAnimations = resourceModel->selectedResourceAnimations();
 	options.resourceSeeds = resourceModel->selectedResourceSeeds();
 	options.resourceRefines = selectedRefines;
-	if(schemeManager->hasAnyComfySchemeReady())
+	if(enablePostProcessing && schemeManager->hasAnyComfySchemeReady())
 	{
 		options.imageRefineComfyDirectory = schemeManager->flux2ComfyDirectory();
 		options.imageRefinePythonExecutable = schemeManager->flux2PythonExecutable();

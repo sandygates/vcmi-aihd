@@ -88,6 +88,7 @@ protected:
 
 private slots:
 	void scalesChanged();
+	void generationOptionsChanged();
 	void startGeneration();
 	void cancelGeneration();
 	void updateProgress(int percent, const QString & status);
@@ -114,6 +115,8 @@ private:
 	HighResModGenerator::EAlgorithm selectedAlgorithm() const;
 	std::map<ResourcePath, HighResModGenerator::EAlgorithm> selectedResourceAlgorithms() const;
 	std::vector<int> selectedScales() const;
+	bool isMappingEnabled() const;
+	bool isPostProcessingEnabled() const;
 	QString defaultRealEsrganModelDirectory() const;
 	void initializeSourceModCombo();
 	void beginVcmiInitialization();
@@ -451,6 +454,8 @@ private:
 	QCheckBox * scale2CheckBox;
 	QCheckBox * scale3CheckBox;
 	QCheckBox * scale4CheckBox;
+	QCheckBox * mappingCheckBox;
+	QCheckBox * postProcessingCheckBox;
 	QPushButton * saveTreeButton;
 	QPushButton * advancedButton;
 	std::unique_ptr<AnimationMappingEditorServer> animationMappingServer;

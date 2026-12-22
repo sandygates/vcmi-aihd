@@ -126,6 +126,8 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	, scale2CheckBox(new QCheckBox(tr("X2"), this))
 	, scale3CheckBox(new QCheckBox(tr("X3"), this))
 	, scale4CheckBox(new QCheckBox(tr("X4"), this))
+	, mappingCheckBox(new QCheckBox(tr("Mapping"), this))
+	, postProcessingCheckBox(new QCheckBox(tr("Post-processing"), this))
 	, saveTreeButton(new QPushButton(tr("Save tree"), this))
 	, advancedButton(new QPushButton(tr("Advanced"), this))
 	, categoryTree(new SelectionTreeWidget(this))
@@ -261,6 +263,14 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	scale2CheckBox->setToolTip(tr("Generate x2 assets from native x4 inference."));
 	scale3CheckBox->setToolTip(tr("Generate x3 assets from native x4 inference."));
 	scale4CheckBox->setToolTip(tr("Generate native x4 assets."));
+	mappingCheckBox->setChecked(false);
+	mappingCheckBox->setToolTip(
+		tr("Enable configured resource mappings during generation.")
+	);
+	postProcessingCheckBox->setChecked(false);
+	postProcessingCheckBox->setToolTip(
+		tr("Enable AI post-processing refinement (FLUX.2 / Qwen / BiRefNet) during generation.")
+	);
 	saveTreeButton->setIcon(style()->standardIcon(QStyle::SP_DialogSaveButton));
 	saveTreeButton->setToolTip(tr("Save the resource tree to %1").arg(resourceTreePath()));
 	saveTreeButton->setEnabled(false);
@@ -712,11 +722,14 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	auto * generationToolbar = new QHBoxLayout();
 	generationToolbar->setContentsMargins(0, 0, 0, 0);
 	generationToolbar->setSpacing(6);
-	generationToolbar->addWidget(estimateLabel, 1);
 	generationToolbar->addWidget(new QLabel(tr("Output scales"), this));
 	generationToolbar->addWidget(scale2CheckBox);
 	generationToolbar->addWidget(scale3CheckBox);
 	generationToolbar->addWidget(scale4CheckBox);
+	generationToolbar->addSpacing(12);
+	generationToolbar->addWidget(mappingCheckBox);
+	generationToolbar->addWidget(postProcessingCheckBox);
+	generationToolbar->addStretch(1);
 	generationToolbar->addWidget(startButton);
 	generationToolbar->addWidget(cancelButton);
 
@@ -736,6 +749,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	auto * layout = new QVBoxLayout(this);
 	layout->addLayout(sourceToolbar);
 	layout->addLayout(generationToolbar);
+	layout->addWidget(estimateLabel);
 	auto * hint = new QLabel(
 		tr("Resource tree, selection, and preview are available in Advanced."),
 		this
@@ -769,12 +783,19 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	for(int scale : selectedScales())
 		initialScaleLabels.push_back(QStringLiteral("x%1").arg(scale));
 	logStartupInfo(
-		QStringLiteral("algorithm=realesrgan model_directory=%1 scales=%2")
-			.arg(generationController->state.realEsrganModelDirectory, initialScaleLabels.join(QLatin1Char(',')))
+		QStringLiteral("algorithm=realesrgan model_directory=%1 scales=%2 mapping=%3 post_processing=%4")
+			.arg(
+				generationController->state.realEsrganModelDirectory,
+				initialScaleLabels.join(QLatin1Char(',')),
+				isMappingEnabled() ? QStringLiteral("on") : QStringLiteral("off"),
+				isPostProcessingEnabled() ? QStringLiteral("on") : QStringLiteral("off")
+			)
 	);
 	connect(scale2CheckBox, &QCheckBox::toggled, this, &HighResModDialog::scalesChanged);
 	connect(scale3CheckBox, &QCheckBox::toggled, this, &HighResModDialog::scalesChanged);
 	connect(scale4CheckBox, &QCheckBox::toggled, this, &HighResModDialog::scalesChanged);
+	connect(mappingCheckBox, &QCheckBox::toggled, this, &HighResModDialog::generationOptionsChanged);
+	connect(postProcessingCheckBox, &QCheckBox::toggled, this, &HighResModDialog::generationOptionsChanged);
 	connect(categoryTree, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem * item, int) { categoryItemChanged(item); });
 	connect(categoryTree, &QTreeWidget::currentItemChanged, this, &HighResModDialog::categorySelected);
 	connect(categoryTree, &QTreeWidget::customContextMenuRequested, this, &HighResModDialog::showResourceTreeContextMenu);

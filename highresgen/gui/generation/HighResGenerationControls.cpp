@@ -1152,8 +1152,9 @@ void HighResModDialog::updateEstimateLabel()
 		return;
 	}
 	const std::vector<ResourcePath> resources = selectedResources();
-	const size_t activeMappings =
-		mappingModel->selectedGroupCountForResources(resources);
+	const size_t activeMappings = isMappingEnabled()
+		? mappingModel->selectedGroupCountForResources(resources)
+		: 0;
 	if(generationController->state.currentEstimateMs > 0)
 	{
 		QString duration = formatEstimatedDuration(generationController->state.currentEstimateMs);
@@ -1564,6 +1565,8 @@ void HighResModDialog::setBusy(bool busy)
 	scale2CheckBox->setEnabled(!busy);
 	scale3CheckBox->setEnabled(!busy);
 	scale4CheckBox->setEnabled(!busy);
+	mappingCheckBox->setEnabled(!busy);
+	postProcessingCheckBox->setEnabled(!busy);
 	sourceModCombo->setEnabled(!busy && !sourceLoading);
 	sourceConfigCombo->setEnabled(
 		!busy && !sourceLoading && !deletionRunning
