@@ -10,6 +10,7 @@
 
 #include "FlagPortComposer.h"
 #include "../imaging/HighResMask.h"
+#include "xbrz.h"
 
 #include <QColor>
 
@@ -696,7 +697,80 @@ QImage buildOutputMask(const QImage & guide, const QSize & outputSize)
 {
 	if(guide.isNull() || !outputSize.isValid())
 		return {};
-	return resizeNearest(guide, outputSize);
+	const QImage rgba = guide.convertToFormat(QImage::Format_RGBA8888);
+	if(rgba.isNull())
+		return {};
+	if(rgba.size() == outputSize)
+		return rgba;
+
+	const int width = rgba.width();
+	const int height = rgba.height();
+	int xbrzFactor = 0;
+	const int factorX = outputSize.width() / width;
+	const int factorY = outputSize.height() / height;
+	if(outputSize.width() == width * factorX
+		&& outputSize.height() == height * factorY
+		&& factorX == factorY
+		&& factorX >= 4
+		&& factorX <= xbrz::SCALE_FACTOR_MAX)
+	{
+		xbrzFactor = factorX;
+	}
+	else if(outputSize.width() <= width * 4 && outputSize.height() <= height * 4)
+	{
+		xbrzFactor = 4;
+	}
+
+	if(xbrzFactor == 0)
+	{
+		return rgba.scaled(outputSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+			.convertToFormat(QImage::Format_RGBA8888);
+	}
+
+	std::vector<uint32_t> sourcePixels(static_cast<size_t>(width) * height);
+	for(int y = 0; y < height; ++y)
+	{
+		const uchar * row = rgba.constScanLine(y);
+		uint32_t * dst = sourcePixels.data() + static_cast<size_t>(y) * width;
+		for(int x = 0; x < width; ++x)
+			dst[x] = (static_cast<uint32_t>(row[x * 4 + 3]) << 24) | 0x00FFFFFFU;
+	}
+
+	const int scaledWidth = width * xbrzFactor;
+	const int scaledHeight = height * xbrzFactor;
+	std::vector<uint32_t> scaledPixels(static_cast<size_t>(scaledWidth) * scaledHeight);
+	xbrz::ScalerCfg config;
+	config.equalColorTolerance = 5.0;
+	xbrz::scale(
+		static_cast<size_t>(xbrzFactor),
+		sourcePixels.data(),
+		scaledPixels.data(),
+		width,
+		height,
+		xbrz::ColorFormat::ARGB_CLAMPED,
+		config
+	);
+
+	QImage mask(scaledWidth, scaledHeight, QImage::Format_RGBA8888);
+	if(mask.isNull())
+		return {};
+	for(int y = 0; y < scaledHeight; ++y)
+	{
+		const uint32_t * src = scaledPixels.data() + static_cast<size_t>(y) * scaledWidth;
+		uchar * dst = mask.scanLine(y);
+		for(int x = 0; x < scaledWidth; ++x)
+		{
+			const uchar alpha = static_cast<uchar>((src[x] >> 24) & 0xFFU);
+			dst[x * 4 + 0] = 255;
+			dst[x * 4 + 1] = 255;
+			dst[x * 4 + 2] = 255;
+			dst[x * 4 + 3] = alpha;
+		}
+	}
+	if(mask.size() == outputSize)
+		return mask;
+	return mask.scaled(outputSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+		.convertToFormat(QImage::Format_RGBA8888);
 }
 
 QImage composePreview(const QImage & source, const QImage & guide, const QImage & removalMask)

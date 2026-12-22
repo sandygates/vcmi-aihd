@@ -8,6 +8,7 @@
  *
  */
 #include "SpecializedMapping.h"
+#include "ImageCodec.h"
 
 #include "../../core/composition/FlagPortComposer.h"
 #include "../../core/composition/FlagPortMaskBuilder.h"
@@ -247,6 +248,39 @@ bool mergeAlphaMask(QImage & image, const QImage & mask)
 		const uchar * alphaRow = alpha.constScanLine(y);
 		for(int x = 0; x < image.width(); ++x)
 			row[x * 4 + 3] = std::max(row[x * 4 + 3], alphaRow[x * 4 + 3]);
+	}
+	return true;
+}
+
+bool restoreUpscaledAlpha(
+	const HighResMvp::DecodedImage & source,
+	HighResMvp::DecodedImage & upscaled,
+	std::string & error
+)
+{
+	std::vector<unsigned char> scaledAlpha;
+	if(!HighResMvp::resizeAlphaXbrz(
+		source,
+		upscaled.width,
+		upscaled.height,
+		scaledAlpha,
+		error
+	))
+		return false;
+
+	// Fill transparent RGB before applying the xBRZ mask so anti-aliased edges do not sample zeroed pixels.
+	HighResMvp::bleedTransparentColors(upscaled);
+	for(size_t pixel = 0; pixel < scaledAlpha.size(); ++pixel)
+	{
+		const size_t offset = pixel * 4;
+		const unsigned char alpha = scaledAlpha[pixel];
+		upscaled.pixels[offset + 3] = alpha;
+		if(alpha == 0)
+		{
+			upscaled.pixels[offset + 0] = 0;
+			upscaled.pixels[offset + 1] = 0;
+			upscaled.pixels[offset + 2] = 0;
+		}
 	}
 	return true;
 }
@@ -1688,42 +1722,30 @@ bool processFlagPort(
 		guideImage,
 		removalMask
 	);
-	QImage x4Source;
+	HighResMvp::DecodedImage upscaledSource;
 	if(composition.image.isNull())
 	{
-		HighResMvp::DecodedImage upscaledGuide;
-		if(!upscaleX4(guide.image, context, upscaledGuide, error))
+		if(!upscaleX4(guide.image, context, upscaledSource, error))
 			return false;
-		x4Source = toQImage(upscaledGuide);
 	}
 	else
 	{
 		HighResMvp::DecodedImage native;
-		HighResMvp::DecodedImage upscaled;
 		if(!fromQImage(composition.image, native, error)
-			|| !upscaleX4(native, context, upscaled, error))
+			|| !upscaleX4(native, context, upscaledSource, error))
 			return false;
-		x4Source = toQImage(upscaled);
 	}
+	HighResMvp::bleedTransparentColors(upscaledSource);
 	const QImage x4 = resizeCentered(
-		x4Source,
+		toQImage(upscaledSource),
 		guideImage.size() * 4
 	);
-	const QImage mask = HighResFlagPortComposer::buildOutputMask(
-		guideImage,
-		x4.size()
-	);
-	QImage masked = x4.convertToFormat(QImage::Format_RGBA8888);
-	const QImage rgbaMask = mask.convertToFormat(QImage::Format_RGBA8888);
-	for(int y = 0; y < masked.height(); ++y)
-	{
-		uchar * row = masked.scanLine(y);
-		const uchar * maskRow = rgbaMask.constScanLine(y);
-		for(int x = 0; x < masked.width(); ++x)
-			row[x * 4 + 3] = maskRow[x * 4 + 3];
-	}
+	HighResMvp::DecodedImage x4Decoded;
+	if(!fromQImage(x4, x4Decoded, error)
+		|| !restoreUpscaledAlpha(guide.image, x4Decoded, error))
+		return false;
 	return finalizeAtScale(
-		masked,
+		toQImage(x4Decoded),
 		guideImage.size(),
 		context,
 		output,
@@ -2336,138 +2358,6 @@ bool cropDecodedImage(
 	return true;
 }
 
-void bleedDecodedTransparentColors(HighResMvp::DecodedImage & image)
-{
-	if(image.width == 0 || image.height == 0
-		|| image.pixels.size()
-			!= static_cast<size_t>(image.width) * image.height * 4)
-		return;
-	const size_t pixelCount = static_cast<size_t>(image.width) * image.height;
-	bool hasTransparent = false;
-	bool hasVisible = false;
-	for(size_t offset = 3; offset < image.pixels.size(); offset += 4)
-	{
-		if(image.pixels[offset] == 0)
-			hasTransparent = true;
-		else
-			hasVisible = true;
-	}
-	if(!hasTransparent || !hasVisible)
-		return;
-
-	static constexpr int offsets[8][2] = {
-		{-1, -1}, {0, -1}, {1, -1},
-		{-1,  0},          {1,  0},
-		{-1,  1}, {0,  1}, {1,  1},
-	};
-	std::vector<unsigned char> filled(pixelCount, 0);
-	std::vector<size_t> queue;
-	queue.reserve(pixelCount);
-	const auto pixelAt = [&image](uint32_t x, uint32_t y) -> unsigned char *
-	{
-		return image.pixels.data()
-			+ (static_cast<size_t>(y) * image.width + x) * 4;
-	};
-	for(uint32_t y = 0; y < image.height; ++y)
-	{
-		for(uint32_t x = 0; x < image.width; ++x)
-		{
-			if(pixelAt(x, y)[3] == 0)
-				continue;
-			bool boundary = false;
-			for(const auto & offset : offsets)
-			{
-				const int nx = static_cast<int>(x) + offset[0];
-				const int ny = static_cast<int>(y) + offset[1];
-				if(nx < 0 || nx >= static_cast<int>(image.width)
-					|| ny < 0 || ny >= static_cast<int>(image.height))
-					continue;
-				if(pixelAt(static_cast<uint32_t>(nx), static_cast<uint32_t>(ny))[3] == 0)
-				{
-					boundary = true;
-					break;
-				}
-			}
-			if(boundary)
-				queue.push_back(static_cast<size_t>(y) * image.width + x);
-		}
-	}
-	for(size_t head = 0; head < queue.size(); ++head)
-	{
-		const size_t index = queue[head];
-		const uint32_t x = static_cast<uint32_t>(index % image.width);
-		const uint32_t y = static_cast<uint32_t>(index / image.width);
-		const unsigned char * parent = pixelAt(x, y);
-		const unsigned char r = parent[0];
-		const unsigned char g = parent[1];
-		const unsigned char b = parent[2];
-		for(const auto & offset : offsets)
-		{
-			const int nx = static_cast<int>(x) + offset[0];
-			const int ny = static_cast<int>(y) + offset[1];
-			if(nx < 0 || nx >= static_cast<int>(image.width)
-				|| ny < 0 || ny >= static_cast<int>(image.height))
-				continue;
-			const size_t neighbor =
-				static_cast<size_t>(ny) * image.width + static_cast<size_t>(nx);
-			if(filled[neighbor] != 0)
-				continue;
-			unsigned char * target =
-				pixelAt(static_cast<uint32_t>(nx), static_cast<uint32_t>(ny));
-			if(target[3] != 0)
-				continue;
-			target[0] = r;
-			target[1] = g;
-			target[2] = b;
-			filled[neighbor] = 1;
-			queue.push_back(neighbor);
-		}
-	}
-}
-
-bool restoreUpscaledAlpha(
-	const HighResMvp::DecodedImage & source,
-	HighResMvp::DecodedImage & upscaled,
-	std::string & error
-)
-{
-	const QImage sourceAlpha = alphaChannelImage(toQImage(source));
-	if(sourceAlpha.isNull())
-	{
-		error = "Failed to extract source alpha channel.";
-		return false;
-	}
-	const QImage scaledAlpha = sourceAlpha.scaled(
-		static_cast<int>(upscaled.width),
-		static_cast<int>(upscaled.height),
-		Qt::IgnoreAspectRatio,
-		Qt::SmoothTransformation
-	).convertToFormat(QImage::Format_Grayscale8);
-	if(scaledAlpha.isNull())
-	{
-		error = "Failed to scale source alpha channel.";
-		return false;
-	}
-	for(uint32_t y = 0; y < upscaled.height; ++y)
-	{
-		const uchar * alphaRow = scaledAlpha.constScanLine(static_cast<int>(y));
-		for(uint32_t x = 0; x < upscaled.width; ++x)
-		{
-			const size_t offset =
-				(static_cast<size_t>(y) * upscaled.width + x) * 4;
-			const uchar a = alphaRow[x];
-			upscaled.pixels[offset + 3] = a;
-			if(a == 0)
-			{
-				upscaled.pixels[offset + 0] = 0;
-				upscaled.pixels[offset + 1] = 0;
-				upscaled.pixels[offset + 2] = 0;
-			}
-		}
-	}
-	return true;
-}
-
 bool orientAdventureSource(
 	const HighResMvp::DecodedImage & source,
 	bool flipX,
@@ -2793,7 +2683,7 @@ bool processAdventureFrame(
 				return false;
 
 			HighResMvp::DecodedImage upscaleInput = padded;
-			bleedDecodedTransparentColors(upscaleInput);
+			HighResMvp::bleedTransparentColors(upscaleInput);
 			HighResMvp::DecodedImage upscaledPadded;
 			if(!upscaleX4(upscaleInput, context, upscaledPadded, error))
 				return false;
@@ -2957,7 +2847,7 @@ bool processAdventureFrame(
 		return false;
 
 	HighResMvp::DecodedImage upscaleInput = cropped;
-	bleedDecodedTransparentColors(upscaleInput);
+	HighResMvp::bleedTransparentColors(upscaleInput);
 	HighResMvp::DecodedImage upscaled;
 	if(!upscaleX4(upscaleInput, context, upscaled, error))
 		return false;

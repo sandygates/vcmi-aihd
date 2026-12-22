@@ -39,6 +39,8 @@ target_link_libraries(vcmiHighResImageCore
 	PUBLIC
 		Qt${QT_VERSION_MAJOR}::Core
 		Qt${QT_VERSION_MAJOR}::Gui
+	PRIVATE
+		highres_xbrz
 )
 if(ENABLE_PCH)
 	target_precompile_headers(vcmiHighResImageCore PRIVATE
