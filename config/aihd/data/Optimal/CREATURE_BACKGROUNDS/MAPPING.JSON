@@ -1,0 +1,57 @@
+{
+    "mapping": [
+        {
+            "source": "DATA/H3BITMAP.LOD|CRBKGCAS.PCX:0:0",
+            "target": "DATA/H3BITMAP.LOD|TPCASCAS.PCX:0:0"
+        },
+        {
+            "source": "DATA/H3BITMAP.LOD|CRBKGDUN.PCX:0:0",
+            "target": "DATA/H3BITMAP.LOD|TPCASDUN.PCX:0:0"
+        },
+        {
+            "source": "DATA/H3BITMAP.LOD|CRBKGFOR.PCX:0:0",
+            "target": "DATA/H3BITMAP.LOD|TPCASFOR.PCX:0:0"
+        },
+        {
+            "source": "DATA/H3BITMAP.LOD|CRBKGINF.PCX:0:0",
+            "target": "DATA/H3BITMAP.LOD|TPCASINF.PCX:0:0"
+        },
+        {
+            "source": "DATA/H3BITMAP.LOD|CRBKGNEC.PCX:0:0",
+            "target": "DATA/H3BITMAP.LOD|TPCASNEC.PCX:0:0"
+        },
+        {
+            "source": "DATA/H3BITMAP.LOD|CRBKGNEU.PCX:0:0",
+            "target": "DATA/H3BITMAP.LOD|TPCASNEU.PCX:0:0"
+        },
+        {
+            "source": "DATA/H3BITMAP.LOD|CRBKGRAM.PCX:0:0",
+            "target": "DATA/H3BITMAP.LOD|TPCASRAM.PCX:0:0"
+        },
+        {
+            "source": "DATA/H3BITMAP.LOD|CRBKGSTR.PCX:0:0",
+            "target": "DATA/H3BITMAP.LOD|TPCASSTR.PCX:0:0"
+        },
+        {
+            "source": "DATA/H3BITMAP.LOD|CRBKGTOW.PCX:0:0",
+            "target": "DATA/H3BITMAP.LOD|TPCASTOW.PCX:0:0"
+        },
+        {
+            "source": "DATA/H3BITMAP.LOD|CRBKGELE.PCX:0:0",
+            "target": "DATA/H3BITMAP.LOD|TPCASELE.PCX:0:0"
+        }
+    ],
+    "masks": {
+    },
+    "process": {
+        "algorithm": "special.crop-upscaled",
+        "crop": {
+            "height": 120,
+            "width": 100,
+            "x": 0,
+            "y": 0
+        },
+        "sourceRole": "base"
+    },
+    "version": 1
+}

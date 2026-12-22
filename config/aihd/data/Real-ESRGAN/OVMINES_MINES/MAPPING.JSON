@@ -1,0 +1,40 @@
+{
+    "version": 1,
+    "process": {
+        "fit": "ASPECT_FIT",
+        "cutout": "NONE",
+        "algorithm": "special.flagport",
+        "sourceRole": "source",
+        "targetRole": "guide"
+    },
+    "mapping": [
+        {
+            "source": "DATA/H3SPRITE.LOD|AVMSAWG0.DEF:0:0",
+            "target": "DATA/H3SPRITE.LOD|OVMINES.DEF:0:0"
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|AVMALCH0.DEF:0:0",
+            "target": "DATA/H3SPRITE.LOD|OVMINES.DEF:0:1"
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|AVMORE0.DEF:0:0",
+            "target": "DATA/H3SPRITE.LOD|OVMINES.DEF:0:2"
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|AVMSULF0.DEF:0:0",
+            "target": "DATA/H3SPRITE.LOD|OVMINES.DEF:0:3"
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|AVMCRGR0.DEF:0:0",
+            "target": "DATA/H3SPRITE.LOD|OVMINES.DEF:0:4"
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|AVMGEMS0.DEF:0:0",
+            "target": "DATA/H3SPRITE.LOD|OVMINES.DEF:0:5"
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|AVMGOLD0.DEF:0:0",
+            "target": "DATA/H3SPRITE.LOD|OVMINES.DEF:0:6"
+        }
+    ]
+}
