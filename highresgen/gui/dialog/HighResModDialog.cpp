@@ -263,11 +263,11 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	scale2CheckBox->setToolTip(tr("Generate x2 assets from native x4 inference."));
 	scale3CheckBox->setToolTip(tr("Generate x3 assets from native x4 inference."));
 	scale4CheckBox->setToolTip(tr("Generate native x4 assets."));
-	mappingCheckBox->setChecked(false);
+	mappingCheckBox->setChecked(true);
 	mappingCheckBox->setToolTip(
 		tr("Enable configured resource mappings during generation.")
 	);
-	postProcessingCheckBox->setChecked(false);
+	postProcessingCheckBox->setChecked(true);
 	postProcessingCheckBox->setToolTip(
 		tr("Enable AI post-processing refinement (FLUX.2 / Qwen / BiRefNet) during generation.")
 	);
