@@ -21,6 +21,7 @@
 #include <QDateTime>
 #include <QFontMetrics>
 #include <QHBoxLayout>
+#include <QHelpEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QListWidget>
@@ -41,6 +42,7 @@
 #include <QStyle>
 #include <QTimer>
 #include <QToolButton>
+#include <QToolTip>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <QWidgetAction>
@@ -68,6 +70,7 @@ struct PerformanceSeries
 {
 	const char * key = "";
 	QString label;
+	QString description;
 	QColor color;
 	double PerformanceChartSample::* value;
 	SeriesKind kind = SeriesKind::Percent;
@@ -82,23 +85,181 @@ constexpr int chartSeriesCount = 16;
 std::array<PerformanceSeries, chartSeriesCount> buildPerformanceSeries()
 {
 	return {{
-		{"cpu", PerformanceChartWidget::tr("CPU"), QColor(59, 130, 246), &PerformanceChartSample::cpuPercent, SeriesKind::Percent, 100.0, false},
-		{"gpu", PerformanceChartWidget::tr("GPU"), QColor(34, 197, 94), &PerformanceChartSample::gpuPercent, SeriesKind::Percent, 100.0, false},
-		{"gpu_power", PerformanceChartWidget::tr("GPU Power"), QColor(234, 88, 12), &PerformanceChartSample::gpuPowerWatts, SeriesKind::Watts, 0.0, false, &PerformanceChartSample::gpuPowerLimitWatts},
-		{"gpu_temp", PerformanceChartWidget::tr("GPU Temp"), QColor(239, 68, 68), &PerformanceChartSample::gpuTempC, SeriesKind::Celsius, 100.0, false},
-		{"vram_use", PerformanceChartWidget::tr("VRAM use"), QColor(6, 182, 212), &PerformanceChartSample::vramUsedPercent, SeriesKind::Percent, 100.0, false, &PerformanceChartSample::vramUsedMb, &PerformanceChartSample::vramTotalMb},
-		{"ram_use", PerformanceChartWidget::tr("RAM use"), QColor(168, 85, 247), &PerformanceChartSample::memoryPercent, SeriesKind::Percent, 100.0, false, &PerformanceChartSample::memoryUsedMb, &PerformanceChartSample::memoryTotalMb},
-		{"vram_bw", PerformanceChartWidget::tr("VRAM BW"), QColor(245, 158, 11), &PerformanceChartSample::vramBandwidthPercent, SeriesKind::Percent, 100.0, false},
-		{"speed", PerformanceChartWidget::tr("Speed"), QColor(244, 63, 94), &PerformanceChartSample::generationSpeedPerMin, SeriesKind::SpeedPerMin, 0.0, false},
-		{"oom", PerformanceChartWidget::tr("OOM"), QColor(220, 38, 38), &PerformanceChartSample::oomCount, SeriesKind::CountCumulative, 0.0, true},
-		{"resident_off", PerformanceChartWidget::tr("Resident off"), QColor(249, 115, 22), &PerformanceChartSample::residentOffPercent, SeriesKind::Percent, 100.0, true},
-		{"block_swap", PerformanceChartWidget::tr("BlockSwap"), QColor(99, 102, 241), &PerformanceChartSample::blocksToSwap, SeriesKind::BlockSwap, 32.0, true},
-		{"cpu_decode", PerformanceChartWidget::tr("CPU decode"), QColor(217, 70, 239), &PerformanceChartSample::cpuDecodePercent, SeriesKind::PercentWithCount, 100.0, true, &PerformanceChartSample::cpuDecodeCount},
-		{"batch", PerformanceChartWidget::tr("Batch"), QColor(20, 184, 166), &PerformanceChartSample::batchSize, SeriesKind::BatchFrames, 24.0, true},
-		{"torch_vram", PerformanceChartWidget::tr("Torch VRAM"), QColor(14, 165, 233), &PerformanceChartSample::torchVramAllocatedGb, SeriesKind::GigabytesPair, 0.0, false, &PerformanceChartSample::torchVramReservedGb, &PerformanceChartSample::vramTotalMb},
-		{"step_time", PerformanceChartWidget::tr("Step time"), QColor(132, 204, 22), &PerformanceChartSample::stepSeconds, SeriesKind::Seconds, 0.0, false},
-		{"vae_decode", PerformanceChartWidget::tr("VAE decode"), QColor(202, 138, 4), &PerformanceChartSample::vaeDecodeSeconds, SeriesKind::Seconds, 0.0, false},
+		{
+			"cpu",
+			PerformanceChartWidget::tr("CPU"),
+			PerformanceChartWidget::tr("System CPU utilization (%). High values indicate CPU-bound preprocessing, PNG/DEF encoding, or CPU fallback decoding."),
+			QColor(59, 130, 246),
+			&PerformanceChartSample::cpuPercent,
+			SeriesKind::Percent,
+			100.0,
+			false
+		},
+		{
+			"gpu",
+			PerformanceChartWidget::tr("GPU"),
+			PerformanceChartWidget::tr("GPU compute utilization (%) from nvidia-smi. Sustained low values during generation point to CPU, I/O, or memory-swap bottlenecks."),
+			QColor(34, 197, 94),
+			&PerformanceChartSample::gpuPercent,
+			SeriesKind::Percent,
+			100.0,
+			false
+		},
+		{
+			"gpu_power",
+			PerformanceChartWidget::tr("GPU Power"),
+			PerformanceChartWidget::tr("GPU board power draw (W) vs enforced power limit. Drops during inference can indicate CPU/PCIe stalls or thermal throttling."),
+			QColor(234, 88, 12),
+			&PerformanceChartSample::gpuPowerWatts,
+			SeriesKind::Watts,
+			0.0,
+			false,
+			&PerformanceChartSample::gpuPowerLimitWatts
+		},
+		{
+			"gpu_temp",
+			PerformanceChartWidget::tr("GPU Temp"),
+			PerformanceChartWidget::tr("GPU core temperature (\u00B0C) from nvidia-smi. Monitor sustained high temperatures that may cause clock throttling."),
+			QColor(239, 68, 68),
+			&PerformanceChartSample::gpuTempC,
+			SeriesKind::Celsius,
+			100.0,
+			false
+		},
+		{
+			"vram_use",
+			PerformanceChartWidget::tr("VRAM use"),
+			PerformanceChartWidget::tr("Dedicated GPU VRAM utilization (%) and used/total GiB reported by nvidia-smi across all processes."),
+			QColor(6, 182, 212),
+			&PerformanceChartSample::vramUsedPercent,
+			SeriesKind::Percent,
+			100.0,
+			false,
+			&PerformanceChartSample::vramUsedMb,
+			&PerformanceChartSample::vramTotalMb
+		},
+		{
+			"ram_use",
+			PerformanceChartWidget::tr("RAM use"),
+			PerformanceChartWidget::tr("System physical RAM utilization (%) and used/total GiB. Useful when offloading model weights or decoding on CPU."),
+			QColor(168, 85, 247),
+			&PerformanceChartSample::memoryPercent,
+			SeriesKind::Percent,
+			100.0,
+			false,
+			&PerformanceChartSample::memoryUsedMb,
+			&PerformanceChartSample::memoryTotalMb
+		},
+		{
+			"vram_bw",
+			PerformanceChartWidget::tr("VRAM BW"),
+			PerformanceChartWidget::tr("GPU memory controller / VRAM bandwidth utilization (%) reported by nvidia-smi."),
+			QColor(245, 158, 11),
+			&PerformanceChartSample::vramBandwidthPercent,
+			SeriesKind::Percent,
+			100.0,
+			false
+		},
+		{
+			"speed",
+			PerformanceChartWidget::tr("Speed"),
+			PerformanceChartWidget::tr("Live generation throughput (completed outputs per minute over a rolling 30-second window)."),
+			QColor(244, 63, 94),
+			&PerformanceChartSample::generationSpeedPerMin,
+			SeriesKind::SpeedPerMin,
+			0.0,
+			false
+		},
+		{
+			"oom",
+			PerformanceChartWidget::tr("OOM"),
+			PerformanceChartWidget::tr("Cumulative CUDA out-of-memory events caught and recovered by the SeedVR2 worker in the current run. Rising counts indicate VRAM pressure."),
+			QColor(220, 38, 38),
+			&PerformanceChartSample::oomCount,
+			SeriesKind::CountCumulative,
+			0.0,
+			true
+		},
+		{
+			"resident_off",
+			PerformanceChartWidget::tr("Resident off"),
+			PerformanceChartWidget::tr("Whether SeedVR2 disabled resident GPU model caching (100% = offloaded between runs to save VRAM, 0% = kept resident for faster reuse)."),
+			QColor(249, 115, 22),
+			&PerformanceChartSample::residentOffPercent,
+			SeriesKind::Percent,
+			100.0,
+			true
+		},
+		{
+			"block_swap",
+			PerformanceChartWidget::tr("BlockSwap"),
+			PerformanceChartWidget::tr("Number of SeedVR2 DiT transformer blocks (out of 32) swapped between VRAM and system RAM. Higher values save VRAM at the cost of slower inference."),
+			QColor(99, 102, 241),
+			&PerformanceChartSample::blocksToSwap,
+			SeriesKind::BlockSwap,
+			32.0,
+			true
+		},
+		{
+			"cpu_decode",
+			PerformanceChartWidget::tr("CPU decode"),
+			PerformanceChartWidget::tr("Whether SeedVR2 VAE decoding is currently falling back to CPU RAM (100% = active, 0% = GPU decode), with cumulative fallback count in parentheses."),
+			QColor(217, 70, 239),
+			&PerformanceChartSample::cpuDecodePercent,
+			SeriesKind::PercentWithCount,
+			100.0,
+			true,
+			&PerformanceChartSample::cpuDecodeCount
+		},
+		{
+			"batch",
+			PerformanceChartWidget::tr("Batch"),
+			PerformanceChartWidget::tr("Current SeedVR2 animation frame batch size (frames per inference pass). Smaller batches reduce VRAM usage after OOM fallback."),
+			QColor(20, 184, 166),
+			&PerformanceChartSample::batchSize,
+			SeriesKind::BatchFrames,
+			24.0,
+			true
+		},
+		{
+			"torch_vram",
+			PerformanceChartWidget::tr("Torch VRAM"),
+			PerformanceChartWidget::tr("PyTorch CUDA memory actively allocated by the SeedVR2 worker in GiB, with PyTorch reserved cache in parentheses."),
+			QColor(14, 165, 233),
+			&PerformanceChartSample::torchVramAllocatedGb,
+			SeriesKind::GigabytesPair,
+			0.0,
+			false,
+			&PerformanceChartSample::torchVramReservedGb,
+			&PerformanceChartSample::vramTotalMb
+		},
+		{
+			"step_time",
+			PerformanceChartWidget::tr("Step time"),
+			PerformanceChartWidget::tr("Wall time (s) of the latest SeedVR2 inference pass. Helps identify slowdowns caused by BlockSwap, offloading, or smaller batches."),
+			QColor(132, 204, 22),
+			&PerformanceChartSample::stepSeconds,
+			SeriesKind::Seconds,
+			0.0,
+			false
+		},
+		{
+			"vae_decode",
+			PerformanceChartWidget::tr("VAE decode"),
+			PerformanceChartWidget::tr("Wall time (s) of the latest SeedVR2 VAE decode stage. Large spikes usually indicate tiled decoding or CPU RAM decode fallback."),
+			QColor(202, 138, 4),
+			&PerformanceChartSample::vaeDecodeSeconds,
+			SeriesKind::Seconds,
+			0.0,
+			false
+		},
 	}};
+}
+
+QString formatSeriesTooltip(const PerformanceSeries & item)
+{
+	return QStringLiteral("<b>%1</b><br>%2")
+		.arg(item.label.toHtmlEscaped(), item.description.toHtmlEscaped());
 }
 
 QIcon makeColorSwatchIcon(const QColor & color)
@@ -213,6 +374,106 @@ int chartColumnCount(int availableWidth)
 constexpr int chartGap = 8;
 constexpr int chartPadding = 8;
 constexpr int minPanelHeight = 108;
+constexpr double infoIconSize = 14.0;
+constexpr double infoIconGap = 6.0;
+constexpr double infoIconHitPadding = 3.0;
+
+QFont chartTextFont(const QFont & baseFont)
+{
+	QFont chartFont = baseFont;
+	if(chartFont.pointSizeF() > 0)
+		chartFont.setPointSizeF(std::max(7.5, chartFont.pointSizeF() - 1.0));
+	return chartFont;
+}
+
+struct ChartGridLayout
+{
+	QRectF content;
+	int columns = 0;
+	int rows = 0;
+	double panelWidth = 0.0;
+	double panelHeight = 0.0;
+	int headerHeight = 16;
+
+	bool isValid() const
+	{
+		return columns > 0 && rows > 0 && panelWidth > 60.0 && panelHeight > 60.0;
+	}
+};
+
+ChartGridLayout computeChartGridLayout(
+	const QRect & bounds,
+	const QFont & baseFont,
+	int visibleCount
+)
+{
+	ChartGridLayout layout;
+	if(visibleCount <= 0)
+		return layout;
+	const QFontMetrics metrics(chartTextFont(baseFont));
+	layout.content = QRectF(bounds).adjusted(
+		chartPadding,
+		chartPadding,
+		-chartPadding,
+		-chartPadding
+	);
+	layout.columns = std::min(
+		chartColumnCount(static_cast<int>(layout.content.width())),
+		visibleCount
+	);
+	layout.rows = (visibleCount + layout.columns - 1) / layout.columns;
+	layout.panelWidth =
+		(layout.content.width() - chartGap * (layout.columns - 1))
+		/ static_cast<double>(layout.columns);
+	layout.panelHeight =
+		(layout.content.height() - chartGap * (layout.rows - 1))
+		/ static_cast<double>(layout.rows);
+	layout.headerHeight = std::max(16, metrics.height() + 2);
+	return layout;
+}
+
+QRectF panelRectForIndex(const ChartGridLayout & layout, int panelIndex)
+{
+	const int column = panelIndex % layout.columns;
+	const int row = panelIndex / layout.columns;
+	return QRectF(
+		layout.content.left() + column * (layout.panelWidth + chartGap),
+		layout.content.top() + row * (layout.panelHeight + chartGap),
+		layout.panelWidth,
+		layout.panelHeight
+	);
+}
+
+QRectF panelHeaderRect(const QRectF & panel, int headerHeight)
+{
+	return QRectF(
+		panel.left() + 8,
+		panel.top() + 4,
+		panel.width() - 16,
+		headerHeight
+	);
+}
+
+QRectF panelInfoIconRect(const QRectF & headerRect)
+{
+	const double size = std::min(infoIconSize, headerRect.height());
+	return QRectF(
+		headerRect.right() - size,
+		headerRect.top() + (headerRect.height() - size) / 2.0,
+		size,
+		size
+	);
+}
+
+QRectF panelInfoIconHitRect(const QRectF & iconRect)
+{
+	return iconRect.adjusted(
+		-infoIconHitPadding,
+		-infoIconHitPadding,
+		infoIconHitPadding,
+		infoIconHitPadding
+	);
+}
 
 struct TimeTickOption
 {
@@ -274,13 +535,14 @@ public:
 		, owner(owner)
 	{
 		setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+		setMouseTracking(true);
 	}
 
 protected:
 	void paintEvent(QPaintEvent *) override
 	{
 		QPainter painter(this);
-		owner->paintCanvas(painter, rect());
+		owner->paintCanvas(painter, rect(), hoveredInfoIndex);
 	}
 
 	void resizeEvent(QResizeEvent * event) override
@@ -289,8 +551,109 @@ protected:
 		owner->updateCanvasSize();
 	}
 
+	bool event(QEvent * event) override
+	{
+		if(event->type() == QEvent::ToolTip)
+		{
+			const auto * helpEvent = static_cast<QHelpEvent *>(event);
+			if(const auto hit = owner->infoIconAt(rect(), QPointF(helpEvent->pos())))
+			{
+				QToolTip::showText(
+					helpEvent->globalPos(),
+					hit->tooltip,
+					this,
+					hit->hitRect.toAlignedRect()
+				);
+			}
+			else
+			{
+				QToolTip::hideText();
+			}
+			event->accept();
+			return true;
+		}
+		return QWidget::event(event);
+	}
+
+	void mouseMoveEvent(QMouseEvent * event) override
+	{
+		const auto hit = owner->infoIconAt(rect(), mousePosition(event));
+		const int nextHovered = hit ? hit->panelIndex : -1;
+		if(nextHovered != hoveredInfoIndex)
+		{
+			hoveredInfoIndex = nextHovered;
+			if(hit)
+			{
+				setCursor(Qt::PointingHandCursor);
+				QToolTip::showText(
+					globalMousePosition(event),
+					hit->tooltip,
+					this,
+					hit->hitRect.toAlignedRect()
+				);
+			}
+			else
+			{
+				unsetCursor();
+				QToolTip::hideText();
+			}
+			update();
+		}
+		QWidget::mouseMoveEvent(event);
+	}
+
+	void mousePressEvent(QMouseEvent * event) override
+	{
+		if(event->button() == Qt::LeftButton)
+		{
+			if(const auto hit = owner->infoIconAt(rect(), mousePosition(event)))
+			{
+				QToolTip::showText(
+					globalMousePosition(event),
+					hit->tooltip,
+					this,
+					hit->hitRect.toAlignedRect()
+				);
+				event->accept();
+				return;
+			}
+		}
+		QWidget::mousePressEvent(event);
+	}
+
+	void leaveEvent(QEvent * event) override
+	{
+		if(hoveredInfoIndex != -1)
+		{
+			hoveredInfoIndex = -1;
+			unsetCursor();
+			QToolTip::hideText();
+			update();
+		}
+		QWidget::leaveEvent(event);
+	}
+
 private:
+	static QPointF mousePosition(const QMouseEvent * event)
+	{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+		return event->position();
+#else
+		return event->localPos();
+#endif
+	}
+
+	static QPoint globalMousePosition(const QMouseEvent * event)
+	{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+		return event->globalPosition().toPoint();
+#else
+		return event->globalPos();
+#endif
+	}
+
 	PerformanceChartWidget * owner = nullptr;
+	int hoveredInfoIndex = -1;
 };
 
 PerformanceChartWidget::PerformanceChartWidget(QWidget * parent)
@@ -352,6 +715,7 @@ PerformanceChartWidget::PerformanceChartWidget(QWidget * parent)
 			seriesVisible[index] ? Qt::Checked : Qt::Unchecked
 		);
 		listItem->setData(Qt::UserRole, static_cast<int>(index));
+		listItem->setToolTip(formatSeriesTooltip(seriesDefs[index]));
 	}
 	popupLayout->addWidget(seriesList);
 
@@ -721,7 +1085,50 @@ void PerformanceChartWidget::updateCanvasSize()
 	canvas->setMinimumHeight(std::max(requiredHeight, viewportHeight));
 }
 
-void PerformanceChartWidget::paintCanvas(QPainter & painter, const QRect & bounds) const
+std::optional<PerformanceChartWidget::InfoIconHit> PerformanceChartWidget::infoIconAt(
+	const QRect & bounds,
+	const QPointF & position
+) const
+{
+	const auto allSeries = buildPerformanceSeries();
+	QVector<PerformanceSeries> series;
+	series.reserve(chartSeriesCount);
+	for(size_t index = 0; index < allSeries.size(); ++index)
+	{
+		if(seriesVisible[index])
+			series.push_back(allSeries[index]);
+	}
+	const ChartGridLayout layout = computeChartGridLayout(
+		bounds,
+		font(),
+		static_cast<int>(series.size())
+	);
+	if(!layout.isValid())
+		return std::nullopt;
+
+	for(int panelIndex = 0; panelIndex < series.size(); ++panelIndex)
+	{
+		const QRectF panel = panelRectForIndex(layout, panelIndex);
+		const QRectF headerRect = panelHeaderRect(panel, layout.headerHeight);
+		const QRectF iconRect = panelInfoIconRect(headerRect);
+		const QRectF hitRect = panelInfoIconHitRect(iconRect);
+		if(hitRect.contains(position))
+		{
+			return InfoIconHit{
+				panelIndex,
+				hitRect,
+				formatSeriesTooltip(series[panelIndex]),
+			};
+		}
+	}
+	return std::nullopt;
+}
+
+void PerformanceChartWidget::paintCanvas(
+	QPainter & painter,
+	const QRect & bounds,
+	int hoveredInfoIndex
+) const
 {
 	painter.setRenderHint(QPainter::Antialiasing, true);
 	const QPalette currentPalette = palette();
@@ -761,41 +1168,22 @@ void PerformanceChartWidget::paintCanvas(QPainter & painter, const QRect & bound
 	const qint64 rangeDuration = rangeDurations[clampedRangeIndex];
 	const qint64 startTime = endTime - rangeDuration;
 
-	QFont chartFont = font();
-	if(chartFont.pointSizeF() > 0)
-		chartFont.setPointSizeF(std::max(7.5, chartFont.pointSizeF() - 1.0));
+	const QFont chartFont = chartTextFont(font());
 	painter.setFont(chartFont);
 	const QFontMetrics metrics(painter.font());
 
-	const QRectF content = QRectF(bounds).adjusted(
-		chartPadding,
-		chartPadding,
-		-chartPadding,
-		-chartPadding
-	);
-	const int columns = std::min(
-		chartColumnCount(static_cast<int>(content.width())),
+	const ChartGridLayout layout = computeChartGridLayout(
+		bounds,
+		font(),
 		static_cast<int>(series.size())
 	);
-	const int rows = (static_cast<int>(series.size()) + columns - 1) / columns;
-	const double panelWidth =
-		(content.width() - chartGap * (columns - 1)) / static_cast<double>(columns);
-	const double panelHeight =
-		(content.height() - chartGap * (rows - 1)) / static_cast<double>(rows);
-	if(panelWidth <= 60.0 || panelHeight <= 60.0)
+	if(!layout.isValid())
 		return;
 
 	for(int panelIndex = 0; panelIndex < series.size(); ++panelIndex)
 	{
 		const PerformanceSeries & item = series[panelIndex];
-		const int column = panelIndex % columns;
-		const int row = panelIndex / columns;
-		const QRectF panel(
-			content.left() + column * (panelWidth + chartGap),
-			content.top() + row * (panelHeight + chartGap),
-			panelWidth,
-			panelHeight
-		);
+		const QRectF panel = panelRectForIndex(layout, panelIndex);
 		painter.fillRect(
 			panel,
 			currentPalette.color(QPalette::AlternateBase)
@@ -918,28 +1306,36 @@ void PerformanceChartWidget::paintCanvas(QPainter & painter, const QRect & bound
 		const QString title = item.label + QLatin1Char(' ') + currentText;
 		QFont headerFont = chartFont;
 		headerFont.setBold(true);
+		const QFontMetrics headerMetrics(headerFont);
+		const QRectF headerRect = panelHeaderRect(panel, layout.headerHeight);
+		const QRectF iconRect = panelInfoIconRect(headerRect);
+		const QRectF headerTextRect(
+			headerRect.left(),
+			headerRect.top(),
+			std::max(0.0, iconRect.left() - headerRect.left() - infoIconGap),
+			headerRect.height()
+		);
+		const QString drawnTitle = headerMetrics.elidedText(
+			title,
+			Qt::ElideRight,
+			static_cast<int>(headerTextRect.width())
+		);
 		painter.setFont(headerFont);
 		painter.setPen(item.color);
-		const QRectF headerRect(
-			panel.left() + 8,
-			panel.top() + 4,
-			panel.width() - 16,
-			std::max(16, metrics.height() + 2)
-		);
 		painter.drawText(
-			headerRect,
+			headerTextRect,
 			Qt::AlignLeft | Qt::AlignVCenter,
-			title
+			drawnTitle
 		);
 		painter.setFont(chartFont);
 		if(count > 0)
 		{
-			const int titleWidth = QFontMetrics(headerFont).horizontalAdvance(title) + 8;
+			const int titleWidth = headerMetrics.horizontalAdvance(drawnTitle) + 8;
 			const QRectF detailRect(
-				headerRect.left() + titleWidth,
-				headerRect.top(),
-				std::max(0.0, headerRect.width() - titleWidth),
-				headerRect.height()
+				headerTextRect.left() + titleWidth,
+				headerTextRect.top(),
+				std::max(0.0, headerTextRect.width() - titleWidth),
+				headerTextRect.height()
 			);
 			if(detailRect.width() > 30.0)
 			{
@@ -1009,6 +1405,31 @@ void PerformanceChartWidget::paintCanvas(QPainter & painter, const QRect & bound
 				);
 			}
 		}
+
+		const bool infoHovered = panelIndex == hoveredInfoIndex;
+		QColor iconBorder = currentPalette.color(QPalette::Mid);
+		QColor iconFill = currentPalette.color(QPalette::Base);
+		QColor iconGlyph = currentPalette.color(QPalette::Text);
+		iconGlyph.setAlpha(175);
+		if(infoHovered)
+		{
+			iconBorder = item.color;
+			iconFill = item.color;
+			iconFill.setAlpha(42);
+			iconGlyph = item.color;
+		}
+		painter.save();
+		painter.setPen(QPen(iconBorder, infoHovered ? 1.25 : 1.0));
+		painter.setBrush(iconFill);
+		painter.drawEllipse(iconRect.adjusted(0.5, 0.5, -0.5, -0.5));
+		QFont iconFont = chartFont;
+		iconFont.setBold(true);
+		if(iconFont.pointSizeF() > 0)
+			iconFont.setPointSizeF(std::max(7.0, iconFont.pointSizeF() - 0.5));
+		painter.setFont(iconFont);
+		painter.setPen(iconGlyph);
+		painter.drawText(iconRect, Qt::AlignCenter, QStringLiteral("?"));
+		painter.restore();
 
 		double yMax = item.fixedMax;
 		if(yMax <= 0.0)

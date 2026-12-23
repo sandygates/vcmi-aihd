@@ -20,6 +20,7 @@
 
 #include <array>
 #include <functional>
+#include <optional>
 
 class QListWidget;
 class QComboBox;
@@ -110,7 +111,15 @@ private:
 
 	class CanvasWidget;
 
-	void paintCanvas(QPainter & painter, const QRect & bounds) const;
+	struct InfoIconHit
+	{
+		int panelIndex = -1;
+		QRectF hitRect;
+		QString tooltip;
+	};
+
+	void paintCanvas(QPainter & painter, const QRect & bounds, int hoveredInfoIndex) const;
+	std::optional<InfoIconHit> infoIconAt(const QRect & bounds, const QPointF & position) const;
 	void updateCanvasSize();
 	void applySeriesVisibilityPreset(const std::array<bool, 16> & visibility);
 	void updateSeriesButtonLabel();
