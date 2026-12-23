@@ -20,9 +20,11 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 /// Runs highres_realesrgan_core over the control pipe and exposes Qt signals.
@@ -84,10 +86,26 @@ private:
 		qint64 weightUs = 0;
 	};
 
+	struct BatchEtaAssetState
+	{
+		qint64 weightUs = 0;
+		qint64 expectedOutputs = 1;
+		qint64 completedOutputs = 0;
+		qint64 creditedUs = 0;
+	};
+
 	void dispatchEvent(const HighResMvp::GenerationEvent & event);
 	void markResourceProgress(const HighResMvp::GenerationEvent & event);
-	void beginBatchEtaTracking(qint64 batchWeightUs, qint64 remainingBatchesWeightUs);
-	qint64 computeWeightedRemainingMs(const std::optional<int64_t> & fallbackMs) const;
+	void beginBatchEtaTracking(
+		std::unordered_map<std::string, BatchEtaAssetState> assetEta,
+		qint64 batchWeightUs,
+		qint64 remainingBatchesWeightUs
+	);
+	void recordEtaEvent(const std::string & requestId, bool skipped);
+	qint64 computeWeightedRemainingMs(
+		const std::optional<int64_t> & fallbackMs,
+		bool batchCompleted = false
+	) const;
 	void finishRun(const std::vector<HighResMvp::GenerationRunSummary> & summaries);
 	void resetSession();
 	QString sourceAssetId(const std::string & requestId) const;
@@ -97,7 +115,6 @@ private:
 	std::shared_ptr<HighResPipeline::CancellationToken> cancellation;
 	std::map<std::string, ResourceMetadata> resourcesByAssetId;
 	std::map<std::string, std::set<int>> completedScalesByAssetId;
-	std::map<std::string, qint64> creditedWeightUsByAssetId;
 	std::vector<HighResUi::HighResMappingDefinition> selectedMappings;
 	std::thread workerThread;
 	std::atomic_bool running = false;
@@ -107,8 +124,12 @@ private:
 	int selectedScaleCount = 0;
 	qint64 completedResourceUnits = 0;
 	qint64 totalResourceUnits = 0;
+	mutable std::mutex etaMutex;
+	std::unordered_map<std::string, BatchEtaAssetState> currentBatchAssetEta;
 	qint64 currentBatchTotalWeightUs = 0;
-	qint64 currentBatchCompletedWeightUs = 0;
+	qint64 currentBatchCompletedGeneratedWeightUs = 0;
+	qint64 currentBatchSkippedWeightUs = 0;
+	qint64 currentBatchSkipPhaseElapsedMs = 0;
 	qint64 futureBatchesWeightUs = 0;
 	QElapsedTimer currentBatchTimer;
 	std::set<std::string> completedResourceIds;

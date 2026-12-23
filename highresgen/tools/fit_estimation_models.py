@@ -198,8 +198,13 @@ def fit_ridge(records: list[dict[str, Any]], regime: str) -> list[float]:
         return out
     X = np.array([feature_vector(regime, r) for r in records], dtype=float)
     y = np.array([r["wall_ms"] for r in records], dtype=float)
-    reg = 1e-2 * np.eye(dim)
-    reg[0, 0] = 0.0
+    # Scale ridge penalty by feature column energy so high-magnitude collinear
+    # columns (e.g. groups vs groups*px5) cannot cancel at +/-10^4 ms.
+    diag = [0.0]
+    for j in range(1, dim):
+        col_energy = float(X[:, j] @ X[:, j])
+        diag.append(1e-3 * max(1.0, col_energy))
+    reg = np.diag(diag)
     coef = np.linalg.solve(X.T @ X + reg, X.T @ y)
     return [round(float(v), 4) for v in coef]
 
@@ -429,7 +434,7 @@ def main() -> None:
     parser.add_argument(
         "--seedvr2-csv",
         type=pathlib.Path,
-        default=pathlib.Path(r"D:\vcmi\logs\highres-generation\generation-20261221-183139-642.csv"),
+        default=pathlib.Path(r"D:\vcmi\logs\highres-generation\generation-20261223-023729-578.csv"),
     )
     parser.add_argument(
         "--realesrgan-csv",

@@ -56,13 +56,16 @@ class CallbackEventSink final : public HighResMvp::GenerationEventSink
 {
 public:
 	using Callback = std::function<void(const HighResMvp::GenerationEvent &)>;
+	using OutputCompletedCallback = std::function<void(const std::string &, bool)>;
 
 	explicit CallbackEventSink(
 		Callback callback,
-		std::atomic<qint64> * generatedCounter = nullptr
+		std::atomic<qint64> * generatedCounter = nullptr,
+		OutputCompletedCallback outputCompleted = {}
 	)
 		: callback(std::move(callback))
 		, generatedCounter(generatedCounter)
+		, outputCompleted(std::move(outputCompleted))
 	{}
 
 	void report(const HighResMvp::GenerationEvent & event) override
@@ -104,11 +107,14 @@ public:
 			|| event.kind == HighResMvp::GenerationEventKind::SKIPPED
 		)
 		{
-			if(event.kind == HighResMvp::GenerationEventKind::RESOURCE_GENERATED
-				&& generatedCounter != nullptr)
+			const bool skipped =
+				event.kind == HighResMvp::GenerationEventKind::SKIPPED;
+			if(!skipped && generatedCounter != nullptr)
 			{
 				generatedCounter->fetch_add(1, std::memory_order_relaxed);
 			}
+			if(outputCompleted)
+				outputCompleted(event.assetId, skipped);
 			// The core already persisted these events to the pipeline log and CSV.
 			// Forwarding every animation frame would flood the GUI event loop.
 			return;
@@ -119,6 +125,7 @@ public:
 private:
 	Callback callback;
 	std::atomic<qint64> * generatedCounter = nullptr;
+	OutputCompletedCallback outputCompleted;
 	std::optional<std::chrono::steady_clock::time_point> lastOverallProgress;
 	std::optional<std::chrono::steady_clock::time_point> lastStageProgress;
 };
@@ -601,6 +608,30 @@ bool WorkerProcessController::start(
 			};
 
 			std::map<HighResModGenerator::EAlgorithm, qint64> batchWeightsUs;
+			std::map<
+				HighResModGenerator::EAlgorithm,
+				std::unordered_map<std::string, BatchEtaAssetState>
+			> batchAssetEtas;
+			struct TargetInstanceKey
+			{
+				ResourcePath resource;
+				size_t sourceIndex = 0;
+
+				bool operator<(const TargetInstanceKey & other) const
+				{
+					if(resource != other.resource)
+						return resource < other.resource;
+					return sourceIndex < other.sourceIndex;
+				}
+			};
+			struct MappingWeightEntry
+			{
+				std::string mappingId;
+				qint64 frames = 1;
+			};
+			std::map<TargetInstanceKey, std::string> fileAssetIdsByTarget;
+			std::map<TargetInstanceKey, std::vector<MappingWeightEntry>>
+				mappingsByTarget;
 
 			try
 			{
@@ -1137,6 +1168,10 @@ bool WorkerProcessController::start(
 									: 0,
 							}
 						);
+						fileAssetIdsByTarget.emplace(
+							TargetInstanceKey{resource, sourceIndex},
+							assetId.toStdString()
+						);
 					}
 				}
 
@@ -1354,7 +1389,19 @@ bool WorkerProcessController::start(
 							mappingSource.frameIndex = source.frameIndex;
 							mapping.sources.push_back(std::move(mappingSource));
 						}
-						const std::string mappingId = mapping.id;
+						const std::string mappingId = mapping.id.empty()
+							? mapping.target.resourceId
+							: mapping.id;
+						const qint64 targetUnits =
+							options.resourceUnits.contains(definition.target)
+								? std::max<qint64>(
+									1,
+									options.resourceUnits.at(definition.target)
+								)
+								: 1;
+						const qint64 mappingFrames = mapping.scope == "frame"
+							? 1
+							: targetUnits;
 						job.mappings.push_back(std::move(mapping));
 						preparedResources.emplace(
 							mappingId,
@@ -1363,14 +1410,14 @@ bool WorkerProcessController::start(
 								definition.target.getType() == EResType::ANIMATION
 									? HighResMvp::ManifestInputType::ANIMATION
 									: HighResMvp::ManifestInputType::IMAGE,
-								options.resourceUnits.contains(definition.target)
-									? options.resourceUnits.at(definition.target)
-									: 1,
-								options.resourceWorkloads.contains(definition.target)
-									? options.resourceWorkloads.at(definition.target).totalUs()
-									: 0,
+								mappingFrames,
+								0,
 							}
 						);
+						mappingsByTarget[TargetInstanceKey{
+							definition.target,
+							targetIndex,
+						}].push_back(MappingWeightEntry{mappingId, mappingFrames});
 					}
 				}
 
@@ -1384,34 +1431,134 @@ bool WorkerProcessController::start(
 					failPreparation(tr("No supported generation tasks were selected."));
 					return;
 				}
+				// Distribute each mapped target resource's estimated weight across
+				// its mappings and any unmapped frames so per-frame mappings do not
+				// multiply the target's full workload.
+				for(const auto & [targetKey, entries] : mappingsByTarget)
+				{
+					const qint64 targetWeightUs =
+						options.resourceWorkloads.contains(targetKey.resource)
+							? std::max<qint64>(
+								0,
+								options.resourceWorkloads.at(targetKey.resource)
+									.totalUs()
+							)
+							: 0;
+					const qint64 targetUnits =
+						options.resourceUnits.contains(targetKey.resource)
+							? std::max<qint64>(
+								1,
+								options.resourceUnits.at(targetKey.resource)
+							)
+							: 1;
+					qint64 mappedFrames = 0;
+					for(const MappingWeightEntry & entry : entries)
+						mappedFrames += std::max<qint64>(1, entry.frames);
+					const qint64 effectiveFrames =
+						std::max<qint64>(targetUnits, mappedFrames);
+
+					qint64 distributedMappingWeightUs = 0;
+					qint64 cumulativeFrames = 0;
+					for(const MappingWeightEntry & entry : entries)
+					{
+						const qint64 entryFrames =
+							std::max<qint64>(1, entry.frames);
+						cumulativeFrames += entryFrames;
+						const qint64 cumulativeWeight = effectiveFrames > 0
+							? std::llround(
+								static_cast<double>(targetWeightUs)
+								* static_cast<double>(cumulativeFrames)
+								/ static_cast<double>(effectiveFrames)
+							)
+							: 0;
+						const qint64 entryWeightUs = std::max<qint64>(
+							0,
+							cumulativeWeight - distributedMappingWeightUs
+						);
+						distributedMappingWeightUs += entryWeightUs;
+						if(const auto it = preparedResources.find(entry.mappingId);
+							it != preparedResources.end())
+						{
+							it->second.units = entryFrames;
+							it->second.weightUs = entryWeightUs;
+						}
+					}
+
+					if(const auto fileIt = fileAssetIdsByTarget.find(targetKey);
+						fileIt != fileAssetIdsByTarget.end())
+					{
+						if(const auto resIt =
+							preparedResources.find(fileIt->second);
+							resIt != preparedResources.end())
+						{
+							const qint64 unmappedFrames =
+								std::max<qint64>(0, targetUnits - mappedFrames);
+							resIt->second.units = unmappedFrames;
+							resIt->second.weightUs = unmappedFrames > 0
+								? std::max<qint64>(
+									0,
+									targetWeightUs - distributedMappingWeightUs
+								)
+								: 0;
+						}
+					}
+				}
 				for(const auto & [assetId, metadata] : preparedResources)
 				{
 					(void)assetId;
-					preparedResourceUnits += std::max<qint64>(1, metadata.units);
+					preparedResourceUnits += std::max<qint64>(0, metadata.units);
 				}
+				const qint64 scaleCount = std::max<qint64>(
+					1,
+					static_cast<qint64>(options.scales.size())
+				);
 				for(const auto & [algorithm, job] : jobs)
 				{
 					qint64 batchWeightUs = 0;
+					std::unordered_map<std::string, BatchEtaAssetState> assetEta;
+					const auto registerEtaAsset = [
+						&preparedResources,
+						&batchWeightUs,
+						&assetEta,
+						scaleCount
+					](const std::string & assetId)
+					{
+						const auto it = preparedResources.find(assetId);
+						if(it == preparedResources.end())
+							return;
+						const qint64 weightUs =
+							std::max<qint64>(0, it->second.weightUs);
+						if(weightUs <= 0)
+							return;
+						const qint64 expectedOutputs =
+							std::max<qint64>(1, it->second.units) * scaleCount;
+						auto & slot = assetEta[assetId];
+						if(slot.weightUs == 0)
+						{
+							slot.weightUs = weightUs;
+							slot.expectedOutputs = expectedOutputs;
+						}
+						else
+						{
+							slot.weightUs += weightUs;
+							slot.expectedOutputs += expectedOutputs;
+						}
+						batchWeightUs += weightUs;
+					};
 					for(const auto & category : job.categories)
 					{
 						for(const auto & file : category.files)
-						{
-							if(const auto it = preparedResources.find(file.id);
-								it != preparedResources.end())
-							{
-								batchWeightUs += std::max<qint64>(0, it->second.weightUs);
-							}
-						}
+							registerEtaAsset(file.id);
 					}
 					for(const auto & mapping : job.mappings)
 					{
-						if(const auto it = preparedResources.find(mapping.id);
-							it != preparedResources.end())
-						{
-							batchWeightUs += std::max<qint64>(0, it->second.weightUs);
-						}
+						const std::string mappingId = mapping.id.empty()
+							? mapping.target.resourceId
+							: mapping.id;
+						registerEtaAsset(mappingId);
 					}
 					batchWeightsUs[algorithm] = batchWeightUs;
+					batchAssetEtas[algorithm] = std::move(assetEta);
 				}
 				QMetaObject::invokeMethod(
 					this,
@@ -1451,6 +1598,7 @@ bool WorkerProcessController::start(
 				HighResMvp::GenerationJob job;
 				HighResMvp::GenerationRunOptions runOptions;
 				qint64 totalWeightUs = 0;
+				std::unordered_map<std::string, BatchEtaAssetState> assetEta;
 			};
 			std::vector<PreparedGenerationRun> runs;
 			for(auto & [algorithm, job] : jobs)
@@ -1458,6 +1606,12 @@ bool WorkerProcessController::start(
 				const qint64 batchWeightUs = batchWeightsUs.contains(algorithm)
 					? batchWeightsUs.at(algorithm)
 					: 0;
+				std::unordered_map<std::string, BatchEtaAssetState> assetEta;
+				if(const auto etaIt = batchAssetEtas.find(algorithm);
+					etaIt != batchAssetEtas.end())
+				{
+					assetEta = std::move(etaIt->second);
+				}
 				HighResMvp::GenerationRunOptions runOptions;
 				runOptions.sessionLogPath = std::filesystem::path(
 					QFileInfo(logPath).absoluteFilePath().toStdWString()
@@ -1502,6 +1656,7 @@ bool WorkerProcessController::start(
 					std::move(job),
 					std::move(runOptions),
 					batchWeightUs,
+					std::move(assetEta),
 				});
 			}
 
@@ -1517,7 +1672,11 @@ bool WorkerProcessController::start(
 						Qt::QueuedConnection
 					);
 				},
-				&generatedOutputs
+				&generatedOutputs,
+				[this](const std::string & assetId, bool skipped)
+				{
+					recordEtaEvent(assetId, skipped);
+				}
 			);
 			std::vector<HighResMvp::GenerationRunSummary> summaries;
 			for(size_t runIndex = 0; runIndex < runs.size(); ++runIndex)
@@ -1528,14 +1687,10 @@ bool WorkerProcessController::start(
 				qint64 futureWeightUs = 0;
 				for(size_t nextIndex = runIndex + 1; nextIndex < runs.size(); ++nextIndex)
 					futureWeightUs += runs[nextIndex].totalWeightUs;
-				const qint64 thisBatchWeightUs = run.totalWeightUs;
-				QMetaObject::invokeMethod(
-					this,
-					[this, thisBatchWeightUs, futureWeightUs]()
-					{
-						beginBatchEtaTracking(thisBatchWeightUs, futureWeightUs);
-					},
-					Qt::QueuedConnection
+				beginBatchEtaTracking(
+					std::move(run.assetEta),
+					run.totalWeightUs,
+					futureWeightUs
 				);
 
 				const auto packPathForCategory = [
@@ -1719,8 +1874,13 @@ void WorkerProcessController::dispatchEvent(const HighResMvp::GenerationEvent & 
 	{
 	case HighResMvp::GenerationEventKind::PROGRESS:
 	{
-		const qint64 weightedRemainingMs = computeWeightedRemainingMs(event.estimatedRemainingMs);
 		const bool overall = event.stage == "Run" || event.stage == "Pack";
+		const bool batchCompleted =
+			overall && event.total > 0 && event.completed >= event.total;
+		const qint64 weightedRemainingMs = computeWeightedRemainingMs(
+			event.estimatedRemainingMs,
+			batchCompleted
+		);
 		if(overall && event.total > 0)
 		{
 			lastPercent = static_cast<int>(
@@ -1794,40 +1954,118 @@ void WorkerProcessController::dispatchEvent(const HighResMvp::GenerationEvent & 
 }
 
 void WorkerProcessController::beginBatchEtaTracking(
+	std::unordered_map<std::string, BatchEtaAssetState> assetEta,
 	qint64 batchWeightUs,
 	qint64 remainingBatchesWeightUs
 )
 {
+	std::lock_guard<std::mutex> lock(etaMutex);
+	currentBatchAssetEta = std::move(assetEta);
 	currentBatchTotalWeightUs = std::max<qint64>(0, batchWeightUs);
-	currentBatchCompletedWeightUs = 0;
+	currentBatchCompletedGeneratedWeightUs = 0;
+	currentBatchSkippedWeightUs = 0;
+	currentBatchSkipPhaseElapsedMs = 0;
 	futureBatchesWeightUs = std::max<qint64>(0, remainingBatchesWeightUs);
-	creditedWeightUsByAssetId.clear();
 	currentBatchTimer.start();
 }
 
+void WorkerProcessController::recordEtaEvent(
+	const std::string & requestId,
+	bool skipped
+)
+{
+	std::lock_guard<std::mutex> lock(etaMutex);
+	if(currentBatchTotalWeightUs <= 0 || currentBatchAssetEta.empty())
+		return;
+
+	auto it = currentBatchAssetEta.find(requestId);
+	if(it == currentBatchAssetEta.end())
+	{
+		const size_t separator = requestId.find(' ');
+		if(separator != std::string::npos)
+			it = currentBatchAssetEta.find(requestId.substr(0, separator));
+	}
+	if(it == currentBatchAssetEta.end())
+		return;
+
+	BatchEtaAssetState & state = it->second;
+	if(state.weightUs <= 0)
+		return;
+
+	++state.completedOutputs;
+	const qint64 targetCreditedUs = state.expectedOutputs > 0
+		? std::min(
+			state.weightUs,
+			static_cast<qint64>(std::llround(
+				static_cast<double>(state.weightUs)
+				* static_cast<double>(state.completedOutputs)
+				/ static_cast<double>(state.expectedOutputs)
+			))
+		)
+		: state.weightUs;
+	const qint64 delta = std::max<qint64>(0, targetCreditedUs - state.creditedUs);
+	if(delta <= 0)
+		return;
+	state.creditedUs += delta;
+
+	if(skipped)
+	{
+		currentBatchSkippedWeightUs = std::min(
+			currentBatchTotalWeightUs,
+			currentBatchSkippedWeightUs + delta
+		);
+		if(currentBatchCompletedGeneratedWeightUs == 0 && currentBatchTimer.isValid())
+			currentBatchSkipPhaseElapsedMs = currentBatchTimer.elapsed();
+	}
+	else
+	{
+		currentBatchCompletedGeneratedWeightUs = std::min(
+			currentBatchTotalWeightUs,
+			currentBatchCompletedGeneratedWeightUs + delta
+		);
+	}
+}
+
 qint64 WorkerProcessController::computeWeightedRemainingMs(
-	const std::optional<int64_t> & fallbackMs
+	const std::optional<int64_t> & fallbackMs,
+	bool batchCompleted
 ) const
 {
+	std::lock_guard<std::mutex> lock(etaMutex);
 	if(currentBatchTotalWeightUs <= 0)
 		return fallbackMs.value_or(-1);
 
+	const double futureMs = static_cast<double>(futureBatchesWeightUs) / 1000.0;
+	if(batchCompleted)
+		return std::max<qint64>(0, std::llround(futureMs));
+
+	const qint64 accountedUs = std::min(
+		currentBatchTotalWeightUs,
+		currentBatchCompletedGeneratedWeightUs + currentBatchSkippedWeightUs
+	);
 	const qint64 remainingBatchUs = std::max<qint64>(
 		0,
-		currentBatchTotalWeightUs - currentBatchCompletedWeightUs
+		currentBatchTotalWeightUs - accountedUs
 	);
+	if(remainingBatchUs <= 0)
+		return std::max<qint64>(0, std::llround(futureMs));
+
 	const double remainingBatchMs = static_cast<double>(remainingBatchUs) / 1000.0;
-	const double futureMs = static_cast<double>(futureBatchesWeightUs) / 1000.0;
-	if(!currentBatchTimer.isValid() || currentBatchTimer.elapsed() < 1000)
+	if(!currentBatchTimer.isValid() || currentBatchCompletedGeneratedWeightUs <= 0)
 		return std::max<qint64>(0, std::llround(remainingBatchMs + futureMs));
 
-	// Bayesian-smoothed speed ratio: 30s prior prevents early single-asset jitter
-	// while converging smoothly to actual hardware throughput on any GPU.
+	// Bayesian-smoothed speed ratio over generated (non-skipped) outputs only:
+	// 30s prior prevents early single-asset jitter while converging smoothly to
+	// actual hardware throughput without resume-skipping skew.
 	constexpr double priorMs = 30000.0;
-	const double elapsedMs = static_cast<double>(currentBatchTimer.elapsed());
-	const double completedWeightMs = static_cast<double>(currentBatchCompletedWeightUs) / 1000.0;
+	const double activeElapsedMs = std::max(
+		0.0,
+		static_cast<double>(currentBatchTimer.elapsed() - currentBatchSkipPhaseElapsedMs)
+	);
+	const double completedWeightMs =
+		static_cast<double>(currentBatchCompletedGeneratedWeightUs) / 1000.0;
 	const double speedRatio = std::clamp(
-		(priorMs + elapsedMs) / (priorMs + completedWeightMs),
+		(priorMs + activeElapsedMs) / (priorMs + completedWeightMs),
 		0.1,
 		10.0
 	);
@@ -1842,23 +2080,6 @@ void WorkerProcessController::markResourceProgress(
 	const auto metadata = resourcesByAssetId.find(assetId);
 	if(metadata == resourcesByAssetId.end())
 		return;
-
-	if(metadata->second.weightUs > 0)
-	{
-		const qint64 totalOutputs = std::max<qint64>(
-			1,
-			std::max<qint64>(1, metadata->second.units) * std::max(1, selectedScaleCount)
-		);
-		const qint64 stepWeightUs = std::max<qint64>(1, metadata->second.weightUs / totalOutputs);
-		qint64 & credited = creditedWeightUsByAssetId[assetId];
-		const qint64 remainingForAsset = std::max<qint64>(0, metadata->second.weightUs - credited);
-		const qint64 delta = std::min(stepWeightUs, remainingForAsset);
-		credited += delta;
-		currentBatchCompletedWeightUs = std::min(
-			currentBatchTotalWeightUs,
-			currentBatchCompletedWeightUs + delta
-		);
-	}
 
 	std::set<int> & completedScales = completedScalesByAssetId[assetId];
 	completedScales.insert(event.scale);
@@ -1924,15 +2145,20 @@ void WorkerProcessController::resetSession()
 	cancellation.reset();
 	resourcesByAssetId.clear();
 	completedScalesByAssetId.clear();
-	creditedWeightUsByAssetId.clear();
 	completedResourceIds.clear();
 	selectedScaleCount = 0;
 	completedResourceUnits = 0;
 	totalResourceUnits = 0;
-	currentBatchTotalWeightUs = 0;
-	currentBatchCompletedWeightUs = 0;
-	futureBatchesWeightUs = 0;
-	currentBatchTimer.invalidate();
+	{
+		std::lock_guard<std::mutex> lock(etaMutex);
+		currentBatchAssetEta.clear();
+		currentBatchTotalWeightUs = 0;
+		currentBatchCompletedGeneratedWeightUs = 0;
+		currentBatchSkippedWeightUs = 0;
+		currentBatchSkipPhaseElapsedMs = 0;
+		futureBatchesWeightUs = 0;
+		currentBatchTimer.invalidate();
+	}
 	generatedOutputs.store(0, std::memory_order_release);
 }
 
