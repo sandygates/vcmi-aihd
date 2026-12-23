@@ -14822,6 +14822,309 @@
                                 {
                                     "animation": false,
                                     "frameRefines": {
+                                        "10": {
+                                            "contextPadding": 256,
+                                            "contours": [
+                                                {
+                                                    "include": true,
+                                                    "points": [
+                                                        [26.5, 10.5],
+                                                        [33.5, 9.5],
+                                                        [40.5, 10.5],
+                                                        [40.5, 22],
+                                                        [33.5, 22.5],
+                                                        [26.5, 22]
+                                                    ]
+                                                }
+                                            ],
+                                            "feather": 2,
+                                            "prompt": "Keep the exact pose, composition, white and blue helmet plume, golden finial, spiked dark steel shoulder armor, blue and white griffin tabard, raised sword, and castle sky background unchanged. Fix only the crusader's helmet faceplate: render a clean, authentic medieval cylindrical dark steel great-helm with a crisp vertical golden-brass nasal strip down the center, narrow dark shadowed horizontal eye slits, and a smooth riveted steel lower faceplate. No distorted robot face, no protruding humanoid nose or lips on the metal helmet. Classic Heroes of Might and Magic 3 fantasy painted portrait style.",
+                                            "seed": 42
+                                        },
+                                        "18": {
+                                            "contextPadding": 256,
+                                            "contours": [
+                                                {
+                                                    "include": true,
+                                                    "points": [
+                                                        [14, 7.5],
+                                                        [20.5, 7],
+                                                        [22, 11],
+                                                        [21, 15.5],
+                                                        [20.5, 20.5],
+                                                        [16, 21],
+                                                        [13, 18],
+                                                        [12.5, 12.5]
+                                                    ]
+                                                }
+                                            ],
+                                            "feather": 2,
+                                            "prompt": "Keep the exact pose, composition, dark horned helmet with golden trim, raised muscular pale arms holding the poleaxe halberd, white horse lower body, and wooden rampart cabin hill background unchanged. Fix only the centaur captain's face under the helmet: render a noble, stern male warrior face clearly turned in a 3/4 right-facing profile, showing a natural eye and eyebrow, clean nose profile, and a full flowing white beard and mustache under the helmet. Classic Heroes of Might and Magic 3 fantasy painted portrait style.",
+                                            "seed": 42
+                                        },
+                                        "22": {
+                                            "contextPadding": 256,
+                                            "contours": [
+                                                {
+                                                    "include": true,
+                                                    "points": [
+                                                        [9.5, 17.5],
+                                                        [16.5, 15.5],
+                                                        [18, 21],
+                                                        [17.5, 25],
+                                                        [14, 27],
+                                                        [9.5, 25.5],
+                                                        [8.5, 21]
+                                                    ]
+                                                }
+                                            ],
+                                            "feather": 2,
+                                            "prompt": "Keep the exact pose, composition, golden helmet with pointed elf ear, silver chest armor, brown leather archer glove and bracer, outstretched arms aiming the wooden bow and red-fletched arrow to the right, and wooden rampart house background unchanged. Fix only the grand elf archer's face under the golden helmet: remove the dark black sunglass lens completely and render a clean, youthful, clean-shaven male elf face in a right-facing 3/4 side profile with one natural clear open eye and eyebrow looking intently along the arrow, a sharp nose profile, smooth beardless jawline, and a calm determined mouth. No sunglasses, no goggles, no black eye patch, no stubble or beard. Classic Heroes of Might and Magic 3 fantasy painted portrait style.",
+                                            "seed": 42
+                                        },
+                                        "23": {
+                                            "contextPadding": 256,
+                                            "contours": [
+                                                {
+                                                    "include": true,
+                                                    "points": [
+                                                        [20.5, 12],
+                                                        [25.5, 12],
+                                                        [26.5, 15.5],
+                                                        [25, 19.5],
+                                                        [21.5, 19.5],
+                                                        [20, 16]
+                                                    ]
+                                                }
+                                            ],
+                                            "feather": 2,
+                                            "prompt": "Keep the exact pose, silhouette, composition, shoulder-length blonde hair hanging straight down beside her face without blowing sideways, bare arms and bare midriff in her two-piece brown leather halter top and shorts, raised silver sword, white winged pegasus, and wooden rampart cabin hill background completely unchanged. Fix only the female rider's small face: render a clean, attractive fantasy elven warrior woman's face turned 3/4 to the right with clear natural eyes, delicate eyebrows, a clean nose, and natural lips. Classic Heroes of Might and Magic 3 fantasy painted portrait style.",
+                                            "seed": 42
+                                        },
+                                        "24": {
+                                            "contextPadding": 256,
+                                            "contours": [
+                                                {
+                                                    "include": true,
+                                                    "points": [
+                                                        [21, 11],
+                                                        [26.5, 11],
+                                                        [28, 14.5],
+                                                        [27, 19.5],
+                                                        [22, 19.5],
+                                                        [20.5, 15.5]
+                                                    ]
+                                                }
+                                            ],
+                                            "feather": 2,
+                                            "prompt": "Keep the exact pose, silhouette, composition, shoulder-length reddish-brown hair framing her face without expanding outward, bare arms and bare midriff in her two-piece black-and-silver top and shorts, raised curved sword, armored silver winged pegasus, and wooden rampart cabin hill background completely unchanged. Fix only the female rider's small face: replace the blurry smeared face with a clean, attractive fantasy warrior woman's face turned 3/4 to the right with clear natural eyes, defined eyebrows, a delicate nose, and natural lips. Classic Heroes of Might and Magic 3 fantasy painted portrait style.",
+                                            "seed": 42
+                                        },
+                                        "38": {
+                                            "contextPadding": 256,
+                                            "contours": [
+                                                {
+                                                    "include": true,
+                                                    "points": [
+                                                        [24, 9.5],
+                                                        [29.5, 9],
+                                                        [31.5, 13],
+                                                        [31.5, 18],
+                                                        [28.5, 20.5],
+                                                        [25, 19.5],
+                                                        [23.5, 14.5]
+                                                    ]
+                                                }
+                                            ],
+                                            "feather": 2,
+                                            "prompt": "Keep the exact pose, composition, high red collar, crimson and gold wizard robes, wooden staff topped with a smooth bright glowing white-centered red magic orb inside a golden ring without gemstone facets or patterns, long white hair and beard, and snowy mountain tower background completely unchanged. Fix only the arch mage's face: render a dignified, wise elderly wizard's face turned slightly to the right with clear sharp expressive eyes, furrowed white eyebrows, a well-defined nose, natural weathered skin, and a neat white mustache blending naturally into his long white beard. Classic Heroes of Might and Magic 3 fantasy painted portrait style.",
+                                            "seed": 42
+                                        },
+                                        "42": {
+                                            "contextPadding": 256,
+                                            "contours": [
+                                                {
+                                                    "include": true,
+                                                    "points": [
+                                                        [15.5, 16.5],
+                                                        [21, 16],
+                                                        [22, 19.5],
+                                                        [21.5, 23.5],
+                                                        [17.5, 24],
+                                                        [15, 21.5]
+                                                    ]
+                                                }
+                                            ],
+                                            "feather": 2,
+                                            "prompt": "Keep the exact pose, composition, tall ornate spiked gold-and-white headdress crown, straight black hair, pale silver-white skin, six armored arms holding swords, black and silver bodice, and snowy mountain tower background unchanged. Fix only the naga queen's face: render a regal, striking pale silver-skinned female face turned 3/4 to the right with sharp clear dark eyes, arched dark eyebrows, a slender nose, and clean well-defined crimson lips. Classic Heroes of Might and Magic 3 fantasy painted portrait style.",
+                                            "seed": 42
+                                        },
+                                        "45": {
+                                            "contextPadding": 256,
+                                            "contours": [
+                                                {
+                                                    "include": true,
+                                                    "points": [
+                                                        [23, 18],
+                                                        [27, 15],
+                                                        [32.5, 15.5],
+                                                        [35.5, 19.5],
+                                                        [38, 25],
+                                                        [37, 29.5],
+                                                        [33.5, 33],
+                                                        [28.5, 33.5],
+                                                        [24.5, 30.5],
+                                                        [22, 24.5]
+                                                    ]
+                                                }
+                                            ],
+                                            "feather": 3,
+                                            "prompt": "Keep the exact pose, composition, dark olive-bronze ridged demon body texture, beige bat wings, outstretched clawed hands, and dark fiery red inferno castle background completely unchanged. Fix only the imp's face: render a fierce mischievous olive-bronze demon imp face in a 3/4 right-facing profile with sharp glowing yellow eyes under the red brow band, a short compact pointed demon snout instead of a long human nose, and a crisp snarling open red mouth with small sharp white fangs. Classic Heroes of Might and Magic 3 fantasy painted portrait style.",
+                                            "seed": 42
+                                        },
+                                        "46": {
+                                            "contextPadding": 256,
+                                            "contours": [
+                                                {
+                                                    "include": true,
+                                                    "points": [
+                                                        [33, 22],
+                                                        [38, 19],
+                                                        [44.5, 19.5],
+                                                        [48, 24],
+                                                        [50.5, 29.5],
+                                                        [49, 33.5],
+                                                        [43.5, 36.5],
+                                                        [37.5, 36],
+                                                        [33.5, 32],
+                                                        [32, 27]
+                                                    ]
+                                                }
+                                            ],
+                                            "feather": 3,
+                                            "prompt": "Keep the exact pose, composition, muted reddish-brown terracotta muscular demon body, dark crimson bat wings, small white horns, large pointed ears, outstretched clawed hands, and dark fiery red inferno castle background completely unchanged. Fix only the familiar's face: match its muted terracotta reddish-brown skin tone and render a fierce horned demon face in a 3/4 right-facing profile with sharp glowing yellow eyes, furrowed demonic brow, a short fierce demonic snout instead of a bulbous human nose, and a wide snarling jaw filled with crisp sharp white fangs. Classic Heroes of Might and Magic 3 fantasy painted portrait style.",
+                                            "seed": 42
+                                        },
+                                        "47": {
+                                            "contextPadding": 256,
+                                            "contours": [
+                                                {
+                                                    "include": true,
+                                                    "points": [
+                                                        [35.5, 12],
+                                                        [40.5, 11],
+                                                        [45, 13.5],
+                                                        [46, 19.5],
+                                                        [44.5, 25.5],
+                                                        [41.5, 29],
+                                                        [36.5, 29],
+                                                        [34, 25.5],
+                                                        [33, 19.5]
+                                                    ]
+                                                }
+                                            ],
+                                            "feather": 3,
+                                            "prompt": "Keep the exact pose, composition, long pointed ears, rough pebbled ochre-brown rocky-scaled demon body and arms, clawed hands holding the bright tall glowing orange-yellow fireball, and fiery red inferno castle background completely unchanged. Fix only the gog's face inside its head silhouette: remove the swirly maze texture and blue mouth smudge from the face and render a clear, sinister ochre-brown demon face turned slightly left toward the fireball, with sharp glowing yellow eyes under furrowed brows, a defined demonic nose, and a wicked fanged grin matching its ochre-brown hide. Classic Heroes of Might and Magic 3 fantasy painted portrait style.",
+                                            "seed": 42
+                                        },
+                                        "6": {
+                                            "contextPadding": 256,
+                                            "contours": [
+                                                {
+                                                    "include": true,
+                                                    "points": [
+                                                        [30.5, 13],
+                                                        [35.5, 12.5],
+                                                        [40.5, 13],
+                                                        [40.5, 18],
+                                                        [38.5, 21.5],
+                                                        [35.5, 22.5],
+                                                        [32.5, 21.5],
+                                                        [30.5, 18]
+                                                    ]
+                                                }
+                                            ],
+                                            "feather": 3,
+                                            "prompt": "Keep the exact pose, composition, dark rounded steel helmet with its row of bright golden-yellow studs along the brim, chainmail hood and coif, blue and white tabard, studded sleeves, crossbow, and castle sky background unchanged. Fix only the marksman's face inside the helmet opening: render a clean, natural human male soldier face facing slightly right, with clear natural open eyes and eyebrows under the gold-studded helmet brim, a well-defined nose, and a firm mouth framed closely by the chainmail coif. No sunglasses, no goggles, no mask, no dark eye patches. Classic Heroes of Might and Magic 3 fantasy painted portrait style.",
+                                            "seed": 42
+                                        },
+                                        "7": {
+                                            "contextPadding": 256,
+                                            "contours": [
+                                                {
+                                                    "include": true,
+                                                    "points": [
+                                                        [16, 9],
+                                                        [21, 5.5],
+                                                        [26, 3.5],
+                                                        [27.5, 0],
+                                                        [31, 0],
+                                                        [31.5, 3.5],
+                                                        [34.5, 0],
+                                                        [58, 0],
+                                                        [58, 64],
+                                                        [39, 64],
+                                                        [38.5, 56],
+                                                        [32, 53.5],
+                                                        [23, 49.5],
+                                                        [19, 44.5],
+                                                        [17.5, 37],
+                                                        [17.5, 29],
+                                                        [20, 23.5],
+                                                        [22.5, 19],
+                                                        [23.5, 15.5],
+                                                        [20.5, 15.5],
+                                                        [24.5, 13.5],
+                                                        [24, 11],
+                                                        [19.5, 11]
+                                                    ]
+                                                }
+                                            ],
+                                            "feather": 3,
+                                            "prompt": "Keep the exact pose, composition, curved golden-orange open beak with red tongue, fierce blue-rimmed eye, raised clawed talons, wing silhouette, and castle sky background unchanged. Fix the texture of the griffin's head, neck, chest, and wings: replace the reptilian scale-like and bumpy skin texture with rich, natural, overlapping golden-brown and warm amber eagle feathers and bird plumage with fine crisp feather barbs and soft layered shading. Classic Heroes of Might and Magic 3 fantasy painted portrait style.",
+                                            "seed": 42
+                                        },
+                                        "8": {
+                                            "contextPadding": 256,
+                                            "contours": [
+                                                {
+                                                    "include": true,
+                                                    "points": [
+                                                        [16, 11.5],
+                                                        [20.5, 8.5],
+                                                        [26, 6.5],
+                                                        [31, 4],
+                                                        [34, 0],
+                                                        [58, 0],
+                                                        [58, 25],
+                                                        [55, 29],
+                                                        [50, 32],
+                                                        [52, 42],
+                                                        [55, 50],
+                                                        [56, 58],
+                                                        [52, 64],
+                                                        [44, 64],
+                                                        [43, 56.5],
+                                                        [38, 56],
+                                                        [32, 57.5],
+                                                        [28, 54.5],
+                                                        [28, 48],
+                                                        [29.5, 41],
+                                                        [29.5, 33],
+                                                        [28.5, 26.5],
+                                                        [23.5, 24.5],
+                                                        [21.5, 20.5],
+                                                        [21.5, 16.5],
+                                                        [27.5, 15.5],
+                                                        [27.5, 12.5],
+                                                        [19.5, 11.5]
+                                                    ]
+                                                }
+                                            ],
+                                            "feather": 3,
+                                            "prompt": "Keep the exact pose, composition, hooked golden-yellow open beak with red tongue, fierce green eagle eye, swept-back silver-white head plumes, golden-yellow eagle talons, wing silhouette, and castle sky background unchanged. Fix the texture of the royal griffin's head, neck, chest, and wings: replace the pebbled lizard-skin and cracked scale texture with clean, majestic, overlapping snow-white and light silver-grey eagle feathers and bird plumage with crisp natural feather layering and soft shading. Classic Heroes of Might and Magic 3 fantasy painted portrait style.",
+                                            "seed": 42
+                                        },
                                         "9": {
                                             "prompt": "Keep the exact pose, composition, spiked dark steel helmet, chainmail neckguard, blue and white tabard, raised sword, muscular arms, and castle sky background unchanged. Fix only the knight's face under the helmet: make his head clearly turned to the right in a natural 3/4 right-facing side profile showing mainly his right cheek, one natural right eye and eyebrow, a clean nose profile, and a neat short brown beard. No glasses, no goggles, no awkward front-facing eyes. Classic Heroes of Might and Magic 3 fantasy painted portrait style.",
                                             "seed": 42

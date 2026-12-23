@@ -368,7 +368,7 @@ def main():
             else (0, 0, orig_w, orig_h)
         )
         tile_boxes = compute_tile_boxes(roi_box, resolution, tile_overlap, tiled)
-        allow_upscale = not tiled and not has_include_contours
+        allow_upscale = not tiled
 
         with torch.inference_mode():
             pos_base = None
