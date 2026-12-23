@@ -870,6 +870,18 @@ void HighResModDialog::deleteResources(
 				this,
 				[this, result, failure, resources]()
 				{
+					QSet<QString> invalidatedModPaths;
+					for(const ResourcePath & resource : resources)
+					{
+						const QString modPath = generatedModPathForSelection(
+							resourceModel->algorithmForResource(resource)
+						);
+						if(!modPath.isEmpty() && !invalidatedModPaths.contains(modPath))
+						{
+							invalidatedModPaths.insert(modPath);
+							HighResModGenerator::invalidateGeneratedCache(modPath);
+						}
+					}
 					const auto selected = selectedScales();
 					for(const ResourcePath & resource : resources)
 					{
