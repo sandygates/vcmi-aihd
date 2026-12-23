@@ -10,6 +10,10 @@
     ref,
   } = Vue;
 
+  const t = (key, params) => (
+    window.VcmiHighresI18n ? window.VcmiHighresI18n.t(key, params) : key
+  );
+
   const state = reactive({
     open: false,
     kind: "confirm",
@@ -50,7 +54,7 @@
     if (state.kind === "prompt") {
       value = state.value.trim();
       if (state.options.required !== false && value.length === 0) {
-        state.error = "Please enter a value.";
+        state.error = t("dialogs.requiredValue");
         nextTick(() => primaryInput.value?.focus());
         return;
       }
@@ -91,15 +95,15 @@
     state.options = {
       title: "",
       message: "",
-      label: "Name",
+      label: t("common.name"),
       value: "",
       placeholder: "",
-      confirmText: kind === "prompt" ? "OK" : "Confirm",
-      cancelText: "Cancel",
+      confirmText: kind === "prompt" ? t("common.ok") : t("common.confirm"),
+      cancelText: t("common.cancel"),
       required: true,
       maxlength: 100,
       danger: false,
-      busyText: "Working...",
+      busyText: t("common.working"),
       onConfirm: null,
       ...options,
     };
@@ -154,6 +158,7 @@
         cancelButton,
         accept,
         cancel,
+        t,
       };
     },
     template: `
@@ -175,8 +180,8 @@
             <button
               class="icon-button"
               type="button"
-              title="Close"
-              aria-label="Close"
+              :title="t('common.close')"
+              :aria-label="t('common.close')"
               :disabled="state.busy"
               @click="cancel"
             >X</button>
@@ -186,7 +191,7 @@
             v-if="state.options.summary != null && state.options.summary !== ''"
             class="modal-summary"
           >
-            <span>{{ state.options.summaryLabel || 'Item' }}</span>
+            <span>{{ state.options.summaryLabel || t('common.item') }}</span>
             <strong>{{ state.options.summary }}</strong>
           </div>
           <label v-if="state.kind === 'prompt'" class="modal-field">

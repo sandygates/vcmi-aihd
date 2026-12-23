@@ -14,28 +14,9 @@
 
   const ALL_NODE_ID = "__all__";
 
-  const REASON_LABELS = {
-    "single-frame": "单帧",
-    "no-frames": "无帧",
-    "empty-or-sparse": "空白或稀疏帧",
-    "identical-frames": "重复静态帧",
-    "repeated-images": "重复图像集合",
-    "base-frame-plus-overlay": "底图+叠加元素",
-    "multiple-sequences": "多组拼接序列",
-    "opaque-image-collection": "不透明图集",
-    continuous: "连续帧动画",
-    "discontinuous-images": "非连续图集",
-    "multi-group-sequences": "多分组动画",
-    "multi-group-images": "多分组图集",
-    "sprite-animation": "精灵动画",
-    "spell-animation": "法术/特效动画",
-    "map-animation": "地图对象动画",
-    "button-states": "按钮/状态动画",
-    "terrain-atlas": "地形/道路图集",
-    "cursor-atlas": "光标图集",
-    "color-variants": "同形多色图集",
-    "icon-atlas": "图标图集",
-  };
+  const t = (key, params) => (
+    window.VcmiHighresI18n ? window.VcmiHighresI18n.t(key, params) : key
+  );
 
   function formatBytes(value) {
     const bytes = Number(value || 0);
@@ -55,7 +36,9 @@
     if (!reason) {
       return "";
     }
-    return REASON_LABELS[reason] || reason;
+    const key = `animationChanges.reasons.${reason}`;
+    const translated = t(key);
+    return translated === key ? reason : translated;
   }
 
   function buildFilteredTree(treeRoot, changeIdSet) {
@@ -111,8 +94,8 @@
         if (directRootIds.length) {
           roots.push({
             id: String(treeRoot.id || "root"),
-            name: String(treeRoot.name || "根目录"),
-            path: String(treeRoot.name || "根目录"),
+            name: String(treeRoot.name || t("tree.rootFallback")),
+            path: String(treeRoot.name || t("tree.rootFallback")),
             count: directRootIds.length,
             totalCount: directRootIds.length,
             subtreeIds: new Set(directRootIds),
@@ -135,10 +118,11 @@
 
     const unmatchedIds = [...changeIdSet].filter((id) => !matchedIds.has(id));
     if (unmatchedIds.length) {
+      const otherLabel = t("animationChanges.otherResources");
       roots.push({
         id: "__other__",
-        name: "其他资源",
-        path: "其他资源",
+        name: otherLabel,
+        path: otherLabel,
         count: unmatchedIds.length,
         totalCount: unmatchedIds.length,
         subtreeIds: new Set(unmatchedIds),
@@ -351,14 +335,18 @@
         if (state.sourceLabel) {
           parts.push(state.sourceLabel);
         }
-        parts.push(`共检测 ${state.totalDefCount} 个 DEF`);
+        parts.push(t("animationChanges.subtitleChecked", { count: state.totalDefCount }));
         parts.push(
-          `待变更 ${state.changes.length} 项（→动画 ${toAnimationCount.value}，→图集 ${toPackedCount.value}）`
+          t("animationChanges.subtitlePending", {
+            total: state.changes.length,
+            toAnim: toAnimationCount.value,
+            toAtlas: toPackedCount.value,
+          })
         );
         if (state.skippedCount > 0) {
-          parts.push(`跳过 ${state.skippedCount} 项`);
+          parts.push(t("animationChanges.subtitleSkipped", { count: state.skippedCount }));
         }
-        parts.push("确认并点击完成后才会更新");
+        parts.push(t("animationChanges.subtitleHint"));
         return parts.join(" · ");
       });
 
@@ -637,6 +625,7 @@
 
       return {
         ALL_NODE_ID,
+        t,
         state,
         dialogRef,
         searchInputRef,
@@ -675,18 +664,18 @@
           class="resource-picker-dialog"
           role="dialog"
           aria-modal="true"
-          aria-label="自动判断动画结果"
+          :aria-label="t('animationChanges.dialogAria')"
         >
           <header class="resource-picker-heading">
             <div>
-              <strong>自动判断动画 - 待确认变更</strong>
+              <strong>{{ t('animationChanges.title') }}</strong>
               <span>{{ subtitle }}</span>
             </div>
             <button
               class="icon-button"
               type="button"
-              title="关闭"
-              aria-label="关闭"
+              :title="t('common.close')"
+              :aria-label="t('common.close')"
               :disabled="state.busy"
               @click="closePanel"
             >X</button>
@@ -695,8 +684,8 @@
           <div class="resource-picker-body">
             <aside class="resource-picker-tree-pane">
               <div class="resource-picker-pane-heading">
-                <strong>类别</strong>
-                <span>{{ state.changes.length }} 项变化</span>
+                <strong>{{ t('animationChanges.categoriesHeading') }}</strong>
+                <span>{{ t('animationChanges.changesCount', { count: state.changes.length }) }}</span>
               </div>
               <div class="resource-picker-tree">
                 <button
@@ -708,7 +697,7 @@
                 >
                   <span class="resource-tree-toggle"></span>
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-                  <span class="resource-tree-name">全部变更</span>
+                  <span class="resource-tree-name">{{ t('animationChanges.allChanges') }}</span>
                   <span class="resource-tree-count">{{ state.changes.length }}</span>
                 </button>
                 <button
@@ -734,65 +723,65 @@
                   <span class="resource-tree-count">{{ node.totalCount }}</span>
                 </button>
                 <div v-if="!state.changes.length" class="picker-empty">
-                  没有剩余变更项
+                  {{ t('animationChanges.noRemaining') }}
                 </div>
               </div>
             </aside>
 
             <section class="resource-picker-files-pane">
               <div class="resource-picker-pane-heading">
-                <strong>变更文件</strong>
-                <span>{{ selectedNode ? selectedNode.path : '全部变更' }}</span>
+                <strong>{{ t('animationChanges.filesHeading') }}</strong>
+                <span>{{ selectedNode ? selectedNode.path : t('animationChanges.allChanges') }}</span>
               </div>
               <div class="resource-file-toolbar">
                 <label class="search-box">
-                  <span>Search</span>
+                  <span>{{ t('common.search') }}</span>
                   <input
                     ref="searchInputRef"
                     v-model="state.search"
                     type="search"
-                    placeholder="搜索变更文件、路径或判定原因"
+                    :placeholder="t('animationChanges.searchPlaceholder')"
                   >
                 </label>
-                <div class="segmented resource-change-filter" role="group" aria-label="变更方向筛选">
+                <div class="segmented resource-change-filter" role="group" :aria-label="t('animationChanges.filterAria')">
                   <button
                     class="segment"
                     :class="{ active: state.directionFilter === 'all' }"
                     type="button"
                     @click="state.directionFilter = 'all'"
-                  >全部 ({{ state.changes.length }})</button>
+                  >{{ t('animationChanges.filterAll', { count: state.changes.length }) }}</button>
                   <button
                     class="segment"
                     :class="{ active: state.directionFilter === 'to-animation' }"
                     type="button"
                     @click="state.directionFilter = 'to-animation'"
-                  >→动画 ({{ toAnimationCount }})</button>
+                  >{{ t('animationChanges.filterToAnim', { count: toAnimationCount }) }}</button>
                   <button
                     class="segment"
                     :class="{ active: state.directionFilter === 'to-packed' }"
                     type="button"
                     @click="state.directionFilter = 'to-packed'"
-                  >→图集 ({{ toPackedCount }})</button>
+                  >{{ t('animationChanges.filterToAtlas', { count: toPackedCount }) }}</button>
                 </div>
                 <button
                   class="button secondary compact"
                   type="button"
                   :disabled="!visibleFiles.length || state.busy"
                   @click="selectAllVisible"
-                >全选</button>
+                >{{ t('animationChanges.selectAll') }}</button>
                 <button
                   class="button secondary compact"
                   type="button"
                   :disabled="!selectedCount || state.busy"
                   @click="clearSelection"
-                >清除</button>
+                >{{ t('common.clear') }}</button>
               </div>
               <div class="resource-file-list">
                 <div class="resource-file-list-heading">
                   <span></span>
-                  <span>文件</span>
-                  <span>路径</span>
-                  <span>变化</span>
+                  <span>{{ t('animationChanges.colFile') }}</span>
+                  <span>{{ t('animationChanges.colPath') }}</span>
+                  <span>{{ t('animationChanges.colChange') }}</span>
                 </div>
                 <button
                   v-for="file in visibleFiles"
@@ -824,41 +813,41 @@
                     :class="file.animation ? 'to-animation' : 'to-packed'"
                     :title="formatReason(file.reason)"
                   >
-                    {{ file.animation ? '图集 → 动画' : '动画 → 图集' }}
+                    {{ file.animation ? t('animationChanges.atlasToAnim') : t('animationChanges.animToAtlas') }}
                   </span>
                 </button>
                 <div v-if="!visibleFiles.length" class="picker-empty">
-                  {{ state.search ? '没有匹配的变更文件' : '该分类下没有变更文件' }}
+                  {{ state.search ? t('animationChanges.emptySearch') : t('animationChanges.emptyCategory') }}
                 </div>
               </div>
             </section>
 
             <aside class="resource-picker-preview-pane">
               <div class="resource-picker-pane-heading">
-                <strong>预览</strong>
+                <strong>{{ t('animationChanges.previewHeading') }}</strong>
                 <div class="resource-preview-heading-right">
                   <span v-if="currentChange">{{ currentChange.fileName }}</span>
                   <button
                     v-if="currentChange"
                     class="button secondary compact resource-locate-button"
                     type="button"
-                    title="关闭面板并在主列表中定位该资源"
+                    :title="t('animationChanges.locateTitle')"
                     :disabled="state.busy"
                     @click="locateCurrent"
-                  >定位</button>
+                  >{{ t('animationChanges.locate') }}</button>
                 </div>
               </div>
               <div class="resource-preview-stage">
                 <div v-if="state.loadingPreview" class="picker-loading">
-                  正在载入预览...
+                  {{ t('animationChanges.loadingPreview') }}
                 </div>
                 <img
                   v-else-if="state.previewFrameSrc"
                   :src="state.previewFrameSrc"
-                  :alt="currentChange?.fileName || '预览'"
+                  :alt="currentChange?.fileName || t('animationChanges.previewHeading')"
                 >
                 <div v-else class="picker-empty">
-                  选择文件查看预览
+                  {{ t('animationChanges.selectToPreview') }}
                 </div>
               </div>
               <div
@@ -868,37 +857,37 @@
                 <button
                   class="icon-button"
                   type="button"
-                  title="上一帧"
-                  aria-label="上一帧"
+                  :title="t('preview.prevFrame')"
+                  :aria-label="t('preview.prevFrame')"
                   @click="stepFrame(-1)"
                 >&lt;</button>
                 <button
                   class="button secondary compact"
                   type="button"
                   @click="togglePlayback"
-                >{{ state.previewPlaying ? '暂停' : '播放' }}</button>
+                >{{ state.previewPlaying ? t('preview.pause') : t('preview.play') }}</button>
                 <button
                   class="icon-button"
                   type="button"
-                  title="下一帧"
-                  aria-label="下一帧"
+                  :title="t('preview.nextFrame')"
+                  :aria-label="t('preview.nextFrame')"
                   @click="stepFrame(1)"
                 >&gt;</button>
                 <span class="resource-preview-frame-counter">
-                  帧 {{ state.previewFrame + 1 }} / {{ frameCount }}
+                  {{ t('animationChanges.frameCounter', { current: state.previewFrame + 1, total: frameCount }) }}
                 </span>
               </div>
               <div v-if="currentChange" class="resource-preview-meta">
                 <strong :title="currentChange.path">{{ currentChange.path }}</strong>
                 <span v-if="state.previewDetail">
                   {{ state.previewDetail.width }}×{{ state.previewDetail.height }}
-                  · {{ frameCount }} 帧
+                  · {{ t('animationChanges.framesSuffix', { count: frameCount }) }}
                   · {{ formatBytes(state.previewDetail.size) }}
                 </span>
                 <span>
-                  {{ currentChange.animation ? '图集 → 动画' : '动画 → 图集' }}
+                  {{ currentChange.animation ? t('animationChanges.atlasToAnim') : t('animationChanges.animToAtlas') }}
                   <template v-if="currentChange.reason">
-                    · 判定：{{ formatReason(currentChange.reason) }}
+                    · {{ t('animationChanges.reasonPrefix', { reason: formatReason(currentChange.reason) }) }}
                   </template>
                 </span>
               </div>
@@ -910,24 +899,24 @@
               {{ state.error || state.loadError }}
             </span>
             <span v-else-if="selectedCount > 0" class="resource-picker-selection">
-              已勾选 {{ selectedCount }} / {{ state.changes.length }} 项待更新，取消勾选可跳过该项
+              {{ t('animationChanges.footerSelected', { selected: selectedCount, total: state.changes.length }) }}
             </span>
             <span v-else class="resource-picker-selection">
-              未勾选任何变更项，请先勾选需要更新的资源或取消
+              {{ t('animationChanges.footerNone') }}
             </span>
             <button
               class="button secondary compact"
               type="button"
               :disabled="state.busy"
               @click="closePanel"
-            >取消</button>
+            >{{ t('common.cancel') }}</button>
             <button
               class="button primary compact"
               type="button"
               :disabled="state.busy || !selectedCount"
               @click="confirmApply"
             >
-              {{ state.busy ? '更新中...' : ('完成 (' + selectedCount + ')') }}
+              {{ state.busy ? t('animationChanges.updating') : t('animationChanges.applyButton', { count: selectedCount }) }}
             </button>
           </footer>
         </section>

@@ -8,82 +8,88 @@
 </head>
 <body>
   <header class="app-header">
-    <nav class="main-tabs" role="tablist" aria-label="Main pages" aria-orientation="horizontal">
-      <button class="main-tab active" data-main-tab="resources" type="button" role="tab" aria-selected="true" title="Resources (Alt+1)">Resources</button>
-      <button class="main-tab" data-main-tab="mapping" type="button" role="tab" aria-selected="false" title="Mapping (Alt+2)">Mapping</button>
+    <nav class="main-tabs" role="tablist" aria-label="Main pages" data-i18n-aria-label="app.mainPagesAria" aria-orientation="horizontal">
+      <button class="main-tab active" data-main-tab="resources" type="button" role="tab" aria-selected="true" title="Artwork (Alt+1)" data-i18n="app.tabResources" data-i18n-title="app.tabResourcesTitle">Artwork</button>
+      <button class="main-tab" data-main-tab="mapping" type="button" role="tab" aria-selected="false" title="Art Replace (Alt+2)" data-i18n="app.tabMapping" data-i18n-title="app.tabMappingTitle">Art Replace</button>
     </nav>
     <div id="shell-tab-divider" class="shell-tab-divider" hidden aria-hidden="true"></div>
-    <div id="dynamic-tab-strip" class="dynamic-tab-strip" role="tablist" aria-label="Open editors"></div>
+    <div id="dynamic-tab-strip" class="dynamic-tab-strip" role="tablist" aria-label="Open editors" data-i18n-aria-label="app.openEditorsAria"></div>
     <div id="dynamic-tab-controls" class="dynamic-tab-controls" hidden>
-      <button id="dynamic-tab-overflow-btn" class="dynamic-tab-overflow-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="已启动的动态页面与批量关闭">
+      <button id="dynamic-tab-overflow-btn" class="dynamic-tab-overflow-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="Open dynamic tabs and batch close" data-i18n-title="tabs.overflowTitle">
         <span id="dynamic-tab-count">0</span>
         <span class="dynamic-tab-caret" aria-hidden="true">▾</span>
       </button>
       <div id="dynamic-tab-overflow-menu" class="dynamic-tab-overflow-menu" role="menu" hidden>
         <div class="dynamic-tab-overflow-header">
-          <strong>已打开的编辑页</strong>
-          <span>中键 / × 关闭</span>
+          <strong data-i18n="tabs.overflowHeader">Open editor tabs</strong>
+          <span data-i18n="tabs.overflowHint">Middle-click / × to close</span>
         </div>
         <div id="dynamic-tab-overflow-list" class="dynamic-tab-overflow-list"></div>
         <div class="dynamic-tab-overflow-footer">
-          <button id="dynamic-tab-close-clean" type="button">关闭干净页</button>
-          <button id="dynamic-tab-close-all" class="danger-text" type="button">全部关闭</button>
+          <button id="dynamic-tab-close-clean" type="button" data-i18n="tabs.closeClean">Close clean</button>
+          <button id="dynamic-tab-close-all" class="danger-text" type="button" data-i18n="tabs.closeAll">Close all</button>
         </div>
       </div>
     </div>
-    <div class="brand">
-      <strong>AIHD</strong>
-      <span id="source-label">Loading source...</span>
+    <div class="header-right">
+      <div class="lang-switch" role="group" aria-label="Language" data-i18n-aria-label="app.langSwitchAria">
+        <button class="lang-switch-btn" type="button" data-lang-option="zh-CN" aria-pressed="false">中文</button>
+        <button class="lang-switch-btn" type="button" data-lang-option="en" aria-pressed="false">EN</button>
+      </div>
+      <div class="brand">
+        <strong>AIHD</strong>
+        <span id="source-label" data-i18n="app.loadingSource">Loading source...</span>
+      </div>
     </div>
   </header>
 
-  <section id="resources-tab" class="tab-view" role="tabpanel" aria-label="Resources">
+  <section id="resources-tab" class="tab-view" role="tabpanel" aria-label="Resources" data-i18n-aria-label="app.tabResources">
     <main class="workspace">
       <aside class="panel tree-panel">
         <div class="panel-heading">
           <div>
-            <strong>Categories</strong>
+            <strong data-i18n="tree.heading">Categories</strong>
             <span id="tree-count"></span>
           </div>
           <div class="panel-actions">
-            <button id="generate-selected" class="button primary compact generate-category-button" type="button" disabled title="Generate selected categories">
+            <button id="generate-selected" class="button primary compact generate-category-button" type="button" disabled title="Generate selected categories" data-i18n-title="tree.generateSelectedTitle">
               <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg>
-              <span>Generate</span>
+              <span data-i18n="tree.generate">Generate</span>
             </button>
-            <button id="expand-tree-button" class="button compact tree-expand-button" type="button" title="全部展开" aria-label="全部展开">全展</button>
-            <button id="collapse-tree-button" class="button compact tree-expand-button" type="button" title="全部缩回" aria-label="全部缩回">全缩</button>
-            <button id="add-group-button" class="icon-button" type="button" title="Add group" aria-label="Add group">+</button>
-            <button id="save-tree-button" class="icon-button" type="button" title="Save resource tree" aria-label="Save resource tree">S</button>
+            <button id="expand-tree-button" class="button compact tree-expand-button" type="button" title="Expand all categories" aria-label="Expand all categories" data-i18n="tree.expandAll" data-i18n-title="tree.expandAllTitle" data-i18n-aria-label="tree.expandAllTitle">Expand</button>
+            <button id="collapse-tree-button" class="button compact tree-expand-button" type="button" title="Collapse all categories" aria-label="Collapse all categories" data-i18n="tree.collapseAll" data-i18n-title="tree.collapseAllTitle" data-i18n-aria-label="tree.collapseAllTitle">Collapse</button>
+            <button id="add-group-button" class="icon-button" type="button" title="Add group" aria-label="Add group" data-i18n-title="tree.addGroupTitle" data-i18n-aria-label="tree.addGroupTitle">+</button>
+            <button id="save-tree-button" class="icon-button" type="button" title="Save resource tree" aria-label="Save resource tree" data-i18n-title="tree.saveTreeTitle" data-i18n-aria-label="tree.saveTreeTitle">S</button>
           </div>
         </div>
         <label class="search-box tree-search-field" for="tree-search">
-          <span>Search</span>
-          <input id="tree-search" type="search" placeholder="目录名称">
+          <span data-i18n="common.search">Search</span>
+          <input id="tree-search" type="search" placeholder="Category name" data-i18n-placeholder="tree.searchPlaceholder">
         </label>
         <div id="tree-table" class="tree-table">
           <div class="tree-table-header" role="row">
             <span class="tree-header-cell" data-tree-column="name" role="columnheader">
-              <span>目录</span>
-              <span class="tree-column-resizer" data-tree-resizer="name" role="separator" aria-label="Resize category column" aria-orientation="vertical" tabindex="0"></span>
+              <span data-i18n="tree.colName">Category</span>
+              <span class="tree-column-resizer" data-tree-resizer="name" role="separator" aria-label="Resize category column" data-i18n-aria-label="tree.resizeCategoryCol" aria-orientation="vertical" tabindex="0"></span>
             </span>
             <span class="tree-header-cell" data-tree-column="scheme" role="columnheader">
-              <span>高清方案</span>
-              <span class="tree-column-resizer" data-tree-resizer="scheme" role="separator" aria-label="Resize HD scheme column" aria-orientation="vertical" tabindex="0"></span>
+              <span data-i18n="tree.colScheme">HD Scheme</span>
+              <span class="tree-column-resizer" data-tree-resizer="scheme" role="separator" aria-label="Resize HD scheme column" data-i18n-aria-label="tree.resizeSchemeCol" aria-orientation="vertical" tabindex="0"></span>
             </span>
             <span class="tree-header-cell tree-number" data-tree-column="total" role="columnheader">
-              <span>总文件数</span>
+              <span data-i18n="tree.colTotal">Total</span>
             </span>
           </div>
           <div id="tree" class="tree-scroll" role="tree"></div>
         </div>
       </aside>
 
-      <div class="column-resizer" data-resizer="tree" role="separator" aria-label="Resize categories column" aria-orientation="vertical" tabindex="0"></div>
+      <div class="column-resizer" data-resizer="tree" role="separator" aria-label="Resize categories column" data-i18n-aria-label="tree.resizeCategoriesPanel" aria-orientation="vertical" tabindex="0"></div>
 
       <section class="panel files-panel">
         <div class="panel-heading">
           <div>
-            <strong>Resources</strong>
+            <strong data-i18n="files.heading">Resources</strong>
             <span id="file-count"></span>
             <span id="selection-summary">0 selected</span>
           </div>
@@ -93,31 +99,32 @@
               id="auto-detect-animations"
               class="button secondary compact"
               type="button"
-              title="自动判断全部 DEF 资源是动画还是图集"
+              title="Automatically classify all DEF resources as animation or atlas"
+              data-i18n-title="files.autoDetectTitle"
             >
               <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/><path d="m10 9 5 3-5 3z"/></svg>
-              <span>自动判断动画</span>
+              <span data-i18n="files.autoDetect">Auto-detect animation</span>
             </button>
           </div>
         </div>
         <div class="file-toolbar">
           <label class="search-box">
-            <span>Search</span>
-            <input id="search" type="search" placeholder="resource path or file name">
+            <span data-i18n="common.search">Search</span>
+            <input id="search" type="search" placeholder="resource path or file name" data-i18n-placeholder="files.searchPlaceholder">
           </label>
           <div class="file-toolbar-actions">
-            <div id="file-status-filter" class="segmented file-status-filter" role="group" aria-label="File generation status">
-              <button class="segment active" data-file-status="all" type="button">全部</button>
-              <button class="segment" data-file-status="generated" type="button">已生成</button>
-              <button class="segment" data-file-status="ungenerated" type="button">未生成</button>
+            <div id="file-status-filter" class="segmented file-status-filter" role="group" aria-label="File generation status" data-i18n-aria-label="files.statusFilterAria">
+              <button class="segment active" data-file-status="all" type="button" data-i18n="files.statusAll">All</button>
+              <button class="segment" data-file-status="generated" type="button" data-i18n="files.statusGenerated">Generated</button>
+              <button class="segment" data-file-status="ungenerated" type="button" data-i18n="files.statusUngenerated">Ungenerated</button>
             </div>
             <button id="select-visible" class="button secondary compact" type="button">
               <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg>
-              <span>Select visible</span>
+              <span data-i18n="files.selectVisible">Select visible</span>
             </button>
             <button id="clear-selection" class="button secondary compact" type="button">
               <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 21-4.3-4.3a2.4 2.4 0 0 1 0-3.4L13.3 2.7a2.4 2.4 0 0 1 3.4 0l4.6 4.6a2.4 2.4 0 0 1 0 3.4L11 21"/><path d="M22 21H7"/></svg>
-              <span>Clear</span>
+              <span data-i18n="files.clearSelection">Clear</span>
             </button>
           </div>
         </div>
@@ -125,84 +132,84 @@
           <div class="file-header">
             <span class="file-select-cell" aria-hidden="true"></span>
             <span class="file-header-cell" data-file-column="name">
-              <span>File</span>
+              <span data-i18n="files.colFile">File</span>
               <span class="file-column-resizer" data-file-resizer="name" role="separator" aria-label="Resize File column" aria-orientation="vertical" tabindex="0"></span>
             </span>
             <span class="file-header-cell" data-file-column="path">
-              <span>Path</span>
+              <span data-i18n="files.colPath">Path</span>
               <span class="file-column-resizer" data-file-resizer="path" role="separator" aria-label="Resize Path column" aria-orientation="vertical" tabindex="0"></span>
             </span>
             <span class="file-header-cell" data-file-column="type">
-              <span title="资源类型：图片 / 动画 / 图集">Type</span>
+              <span title="Resource type: Image / Animation / Atlas" data-i18n="files.colType" data-i18n-title="files.colTypeTitle">Type</span>
               <span class="file-column-resizer" data-file-resizer="type" role="separator" aria-label="Resize Type column" aria-orientation="vertical" tabindex="0"></span>
             </span>
             <span class="file-header-cell" data-file-column="resolution">
-              <span title="资源分辨率">Resolution</span>
+              <span title="Resource resolution" data-i18n="files.colResolution" data-i18n-title="files.colResolutionTitle">Resolution</span>
               <span class="file-column-resizer" data-file-resizer="resolution" role="separator" aria-label="Resize Resolution column" aria-orientation="vertical" tabindex="0"></span>
             </span>
             <span class="file-header-cell" data-file-column="frames">
-              <span title="资源帧数">Frames</span>
+              <span title="Frame count" data-i18n="files.colFrames" data-i18n-title="files.colFramesTitle">Frames</span>
               <span class="file-column-resizer" data-file-resizer="frames" role="separator" aria-label="Resize Frames column" aria-orientation="vertical" tabindex="0"></span>
             </span>
             <span class="file-header-cell" data-file-column="seed">
-              <span title="SeedVR2 种子（留空为默认，设置后固定）">Seed</span>
+              <span title="SeedVR2 seed (leave blank for default; fixed once set)" data-i18n="files.colSeed" data-i18n-title="files.colSeedTitle">Seed</span>
               <span class="file-column-resizer" data-file-resizer="seed" role="separator" aria-label="Resize Seed column" aria-orientation="vertical" tabindex="0"></span>
             </span>
             <span class="file-header-cell" data-file-column="mapping">
-              <span>Mapping</span>
+              <span data-i18n="files.colMapping">Mapping</span>
               <span class="file-column-resizer" data-file-resizer="mapping" role="separator" aria-label="Resize Mapping column" aria-orientation="vertical" tabindex="0"></span>
             </span>
             <span class="file-header-cell" data-file-column="state">
-              <span>State</span>
+              <span data-i18n="files.colState">State</span>
               <span class="file-column-resizer" data-file-resizer="state" role="separator" aria-label="Resize State column" aria-orientation="vertical" tabindex="0"></span>
             </span>
             <span class="file-header-cell" data-file-column="updated">
-              <span title="已生成资源的更新时间">Updated</span>
+              <span title="Last updated time of generated HD files" data-i18n="files.colUpdated" data-i18n-title="files.colUpdatedTitle">Updated</span>
             </span>
           </div>
           <div id="file-list" class="file-list" tabindex="0"></div>
         </div>
       </section>
 
-      <div class="column-resizer" data-resizer="preview" role="separator" aria-label="Resize preview column" aria-orientation="vertical" tabindex="0"></div>
+      <div class="column-resizer" data-resizer="preview" role="separator" aria-label="Resize preview column" data-i18n-aria-label="files.resizePreviewPanel" aria-orientation="vertical" tabindex="0"></div>
 
       <aside class="panel preview-panel">
         <div class="panel-heading preview-heading">
-          <strong>Preview</strong>
-          <div id="preview-modes" class="segmented" role="group" aria-label="Preview mode">
-            <button class="segment active" data-preview-mode="original" type="button">Original</button>
+          <strong data-i18n="preview.heading">Preview</strong>
+          <div id="preview-modes" class="segmented" role="group" aria-label="Preview mode" data-i18n-aria-label="preview.modeAria">
+            <button class="segment active" data-preview-mode="original" type="button" data-i18n="preview.modeOriginal">Original</button>
             <button class="segment" data-preview-mode="scaled" type="button">x2</button>
-            <button class="segment" data-preview-mode="ai" type="button" disabled>AI</button>
-            <button class="segment" data-preview-mode="split" type="button" disabled>Split</button>
-            <button class="segment" data-preview-mode="side-by-side" type="button" disabled>Side by side</button>
+            <button class="segment" data-preview-mode="ai" type="button" disabled data-i18n="preview.modeAi">AI</button>
+            <button class="segment" data-preview-mode="split" type="button" disabled data-i18n="preview.modeSplit">Split</button>
+            <button class="segment" data-preview-mode="side-by-side" type="button" disabled data-i18n="preview.modeSideBySide">Side by side</button>
           </div>
         </div>
         <div id="preview-stage" class="preview-stage">
-          <div class="empty-state">Select a resource to preview it.</div>
-          <div id="preview-busy" class="preview-busy" hidden>Loading preview...</div>
+          <div class="empty-state" data-i18n="preview.empty">Select a resource to preview it.</div>
+          <div id="preview-busy" class="preview-busy" hidden data-i18n="preview.loading">Loading preview...</div>
         </div>
         <div class="playback-bar">
-          <div class="playback-group" title="Animation playback">
-            <button id="frame-previous" class="icon-button" type="button" title="Previous frame" aria-label="Previous frame">&lt;</button>
-            <button id="play-button" class="icon-button" type="button" title="Play" aria-label="Play">P</button>
-            <button id="frame-next" class="icon-button" type="button" title="Next frame" aria-label="Next frame">&gt;</button>
-            <button id="stop-button" class="icon-button" type="button" title="Stop" aria-label="Stop">X</button>
-            <label class="compact-field">Frame
+          <div class="playback-group" title="Animation playback" data-i18n-title="preview.playbackTitle">
+            <button id="frame-previous" class="icon-button" type="button" title="Previous frame" aria-label="Previous frame" data-i18n-title="preview.prevFrame" data-i18n-aria-label="preview.prevFrame">&lt;</button>
+            <button id="play-button" class="icon-button" type="button" title="Play" aria-label="Play" data-i18n-title="preview.play" data-i18n-aria-label="preview.play">P</button>
+            <button id="frame-next" class="icon-button" type="button" title="Next frame" aria-label="Next frame" data-i18n-title="preview.nextFrame" data-i18n-aria-label="preview.nextFrame">&gt;</button>
+            <button id="stop-button" class="icon-button" type="button" title="Stop" aria-label="Stop" data-i18n-title="preview.stop" data-i18n-aria-label="preview.stop">X</button>
+            <label class="compact-field"><span data-i18n="preview.frameLabel">Frame</span>
               <input id="frame-number" type="number" min="1" value="1">
               <span id="frame-count">/ 1</span>
             </label>
-            <label class="compact-field">Interval
+            <label class="compact-field"><span data-i18n="preview.intervalLabel">Interval</span>
               <input id="frame-interval" type="number" min="20" max="2000" step="10" value="120">
               <span>ms</span>
             </label>
           </div>
-          <label class="zoom-field" title="Preview zoom">
-            <span>Zoom</span>
+          <label class="zoom-field" title="Preview zoom" data-i18n-title="preview.zoomTitle">
+            <span data-i18n="preview.zoomLabel">Zoom</span>
             <input id="preview-zoom" type="range" min="0" max="3" step="1" value="1">
             <output id="zoom-value">100%</output>
           </label>
-          <label id="split-control" class="split-field" title="Comparison split" hidden>
-            <span>Split</span>
+          <label id="split-control" class="split-field" title="Comparison split" data-i18n-title="preview.splitTitle" hidden>
+            <span data-i18n="preview.splitLabel">Split</span>
             <input id="split-position" type="range" min="0" max="100" step="1" value="50">
             <output id="split-value">50%</output>
           </label>
@@ -217,7 +224,7 @@
           >
             <span class="preview-ai-config-heading">
               <span class="preview-ai-config-caret" aria-hidden="true">▸</span>
-              <strong>AI 配置</strong>
+              <strong data-i18n="aiConfig.heading">AI Config</strong>
             </span>
             <span class="preview-ai-config-badges">
               <span id="preview-ai-seed-summary" class="seed-effective-badge is-default"></span>
@@ -227,90 +234,94 @@
           <div id="preview-ai-config-body" class="preview-ai-config-body" hidden>
             <div id="preview-seed-bar" class="preview-seed-bar" hidden>
               <div class="seed-bar-header">
-                <strong>Seed 配置</strong>
+                <strong data-i18n="aiConfig.seedHeading">Seed Config</strong>
                 <span id="preview-seed-effective" class="seed-effective-badge is-default"></span>
               </div>
               <div class="seed-bar-controls">
                 <div class="seed-field">
-                  <span id="resource-seed-label" class="seed-field-label">图片 Seed</span>
-                  <input id="resource-seed-input" type="text" inputmode="numeric" placeholder="默认">
-                  <button id="resource-seed-save" class="button compact" type="button">应用</button>
-                  <button id="resource-seed-clear" class="button secondary compact" type="button" title="恢复默认 Seed">默认</button>
+                  <span id="resource-seed-label" class="seed-field-label" data-i18n="aiConfig.imageSeed">Image Seed</span>
+                  <input id="resource-seed-input" type="text" inputmode="numeric" placeholder="Default" data-i18n-placeholder="aiConfig.seedPlaceholderDefault">
+                  <button id="resource-seed-save" class="button compact" type="button" data-i18n="common.apply">Apply</button>
+                  <button id="resource-seed-clear" class="button secondary compact" type="button" title="Restore default Seed" data-i18n="common.default" data-i18n-title="aiConfig.seedRestoreDefaultTitle">Default</button>
                 </div>
                 <div id="frame-seed-group" class="seed-field" hidden>
-                  <span id="frame-seed-label" class="seed-field-label">当前帧 Seed</span>
-                  <input id="frame-seed-input" type="text" inputmode="numeric" placeholder="跟随整图/默认">
-                  <button id="frame-seed-save" class="button compact" type="button">应用</button>
-                  <button id="frame-seed-clear" class="button secondary compact" type="button" title="清除当前帧固定 Seed">清除</button>
+                  <span id="frame-seed-label" class="seed-field-label" data-i18n="aiConfig.currentFrameSeed">Frame Seed</span>
+                  <input id="frame-seed-input" type="text" inputmode="numeric" placeholder="Default">
+                  <button id="frame-seed-save" class="button compact" type="button" data-i18n="common.apply">Apply</button>
+                  <button id="frame-seed-clear" class="button secondary compact" type="button" title="Clear fixed Seed for current frame" data-i18n="common.clear" data-i18n-title="aiConfig.frameSeedClearTitle">Clear</button>
                 </div>
               </div>
               <div id="frame-seed-chips" class="frame-seed-chips" hidden></div>
             </div>
             <div id="preview-refine-bar" class="preview-seed-bar preview-refine-bar" hidden>
               <div class="seed-bar-header">
-                <strong id="preview-refine-title">AI 后处理精修</strong>
+                <strong id="preview-refine-title" data-i18n="aiConfig.refineHeading">AI Post-Refine</strong>
                 <span id="preview-refine-status" class="seed-effective-badge is-default"></span>
               </div>
               <div class="refine-bar-controls">
-                <input id="refine-prompt-input" class="refine-prompt-input" type="text" placeholder="输入后处理提示词 (FLUX.2-Klein / Qwen-Image-2.1)，留空不启用">
+                <input id="refine-prompt-input" class="refine-prompt-input" type="text" placeholder="Post-refine prompt (FLUX.2-Klein / Qwen-Image-2.1), leave blank to disable" data-i18n-placeholder="aiConfig.refinePromptPlaceholder">
                 <div class="seed-field">
                   <span class="seed-field-label">Seed</span>
                   <input id="refine-seed-input" type="text" inputmode="numeric" placeholder="42">
-                  <button id="refine-save" class="button compact" type="button">保存</button>
-                  <button id="refine-clear" class="button secondary compact" type="button" title="清除当前精修配置">清除</button>
+                  <button id="refine-save" class="button compact" type="button" data-i18n="common.save">Save</button>
+                  <button id="refine-clear" class="button secondary compact" type="button" title="Clear current refine config" data-i18n="common.clear" data-i18n-title="aiConfig.refineClearTitle">Clear</button>
                 </div>
               </div>
               <div class="refine-params-row">
-                <label class="refine-mini-field" title="AI 后处理精修模型（需先在 Qt 模型方案页下载）">
-                  <span>模型</span>
+                <label class="refine-mini-field" title="AI post-refine model (download in Qt Model schemes first)" data-i18n-title="aiConfig.refineModelTitle">
+                  <span data-i18n="aiConfig.refineModel">Model</span>
                   <select id="refine-model-input">
                     <option value="flux2-klein-4b">FLUX.2-Klein 4B</option>
                     <option value="qwen-image-2.1-turbo">Qwen-Image-2.1 Turbo</option>
                   </select>
                 </label>
-                <label class="refine-mini-field" title="推理分辨率长边 (256-1536)">
-                  <span>分辨率</span>
+                <label class="refine-mini-field" title="Inference long-edge resolution (256-1536)" data-i18n-title="aiConfig.refineResolutionTitle">
+                  <span data-i18n="aiConfig.refineResolution">Res</span>
                   <input id="refine-resolution-input" type="number" min="256" max="1536" step="64" placeholder="640">
                 </label>
-                <label class="refine-mini-field" title="推理步数 (1-30)">
-                  <span>步数</span>
+                <label class="refine-mini-field" title="Inference steps (1-30)" data-i18n-title="aiConfig.refineStepsTitle">
+                  <span data-i18n="aiConfig.refineSteps">Steps</span>
                   <input id="refine-steps-input" type="number" min="1" max="30" step="1" placeholder="4">
                 </label>
-                <label class="refine-check-field" title="大图按分辨率自动重叠分块精修并羽化拼接">
+                <label class="refine-check-field" title="Automatically tile large images with overlap and feathered blending" data-i18n-title="aiConfig.refineTiledTitle">
                   <input id="refine-tiled-input" type="checkbox">
-                  <span>分块</span>
+                  <span data-i18n="aiConfig.refineTiled">Tiled</span>
                 </label>
-                <label class="refine-mini-field" title="分块重叠宽度 (输出像素)">
-                  <span>重叠</span>
+                <label class="refine-mini-field" title="Tile overlap width (output pixels)" data-i18n-title="aiConfig.refineOverlapTitle">
+                  <span data-i18n="aiConfig.refineOverlap">Overlap</span>
                   <input id="refine-overlap-input" type="number" min="0" max="1024" step="32" placeholder="256">
                 </label>
-                <label class="refine-mini-field" title="多边形遮罩高斯羽化半径 (输出像素)">
-                  <span>羽化</span>
+                <label class="refine-mini-field" title="Polygon mask Gaussian feather radius (output pixels)" data-i18n-title="aiConfig.refineFeatherTitle">
+                  <span data-i18n="aiConfig.refineFeather">Feather</span>
                   <input id="refine-feather-input" type="number" min="0" max="256" step="2" placeholder="16">
                 </label>
-                <label class="refine-mini-field" title="多边形外接框上下文扩展边距 (输出像素)">
-                  <span>边距</span>
+                <label class="refine-mini-field" title="Context expansion padding around polygon bounding box (output pixels)" data-i18n-title="aiConfig.refinePaddingTitle">
+                  <span data-i18n="aiConfig.refinePadding">Pad</span>
                   <input id="refine-padding-input" type="number" min="0" max="2048" step="16" placeholder="160">
                 </label>
-                <label class="refine-check-field" title="精修后使用 BiRefNet 提取前景透明通道（需先在 Qt 模型方案页下载 BiRefNet）">
+                <label class="refine-check-field" title="Extract foreground alpha with BiRefNet after refining (download BiRefNet in Qt Model schemes first)" data-i18n-title="aiConfig.refineMattingTitle">
                   <input id="refine-matting-input" type="checkbox">
-                  <span>BiRefNet 抠图</span>
+                  <span data-i18n="aiConfig.refineMatting">BiRefNet</span>
+                </label>
+                <label class="refine-check-field" title="Preserve original low-frequency color & luminance (Wavelet lock) to avoid color shift" data-i18n-title="aiConfig.refinePreserveColorTitle">
+                  <input id="refine-preserve-color-input" type="checkbox">
+                  <span data-i18n="aiConfig.refinePreserveColor">Lock color</span>
                 </label>
               </div>
               <div class="refine-contour-row">
-                <button id="refine-contour-edit" class="button secondary compact" type="button" title="在预览图上点击画多边形精修区域">框选区域</button>
-                <div class="refine-contour-mode-group" role="group" aria-label="Contour mode">
-                  <button id="refine-contour-mode-include" class="button compact active" type="button" title="添加需要精修的区域">+精修区</button>
-                  <button id="refine-contour-mode-exclude" class="button secondary compact" type="button" title="添加挖空保护的区域">-挖空区</button>
+                <button id="refine-contour-edit" class="button secondary compact" type="button" title="Click on preview image to draw polygon refine regions" data-i18n="aiConfig.contourEdit" data-i18n-title="aiConfig.contourEditTitle">Draw region</button>
+                <div class="refine-contour-mode-group" role="group" aria-label="Contour mode" data-i18n-aria-label="aiConfig.contourModeAria">
+                  <button id="refine-contour-mode-include" class="button compact active" type="button" title="Add a region to refine" data-i18n="aiConfig.contourInclude" data-i18n-title="aiConfig.contourIncludeTitle">+Refine</button>
+                  <button id="refine-contour-mode-exclude" class="button secondary compact" type="button" title="Add an exclusion region to protect" data-i18n="aiConfig.contourExclude" data-i18n-title="aiConfig.contourExcludeTitle">-Protect</button>
                 </div>
-                <label class="refine-check-field" title="在预览图上显示多边形遮罩与分块边界">
+                <label class="refine-check-field" title="Show polygon masks and tile boundaries on preview" data-i18n-title="aiConfig.contourVisibleTitle">
                   <input id="refine-contour-visible" type="checkbox" checked>
-                  <span>显示</span>
+                  <span data-i18n="common.show">Show</span>
                 </label>
-                <button id="refine-contour-finish" class="button secondary compact" type="button" disabled title="闭合当前多边形 (双击/回车)">闭合</button>
-                <button id="refine-contour-undo" class="button secondary compact" type="button" disabled title="撤销上一个顶点 (右键/Backspace)">撤销点</button>
-                <button id="refine-contour-delete" class="button secondary compact" type="button" disabled title="删除选中的多边形 (Delete)">删选中</button>
-                <button id="refine-contour-clear" class="button secondary compact" type="button" disabled title="清空全部区域">清空</button>
+                <button id="refine-contour-finish" class="button secondary compact" type="button" disabled title="Close current polygon (double-click / Enter)" data-i18n="aiConfig.contourFinish" data-i18n-title="aiConfig.contourFinishTitle">Close</button>
+                <button id="refine-contour-undo" class="button secondary compact" type="button" disabled title="Undo last vertex (right-click / Backspace)" data-i18n="aiConfig.contourUndo" data-i18n-title="aiConfig.contourUndoTitle">Undo pt</button>
+                <button id="refine-contour-delete" class="button secondary compact" type="button" disabled title="Delete selected polygon (Delete)" data-i18n="aiConfig.contourDelete" data-i18n-title="aiConfig.contourDeleteTitle">Del sel</button>
+                <button id="refine-contour-clear" class="button secondary compact" type="button" disabled title="Clear all regions" data-i18n="common.clear" data-i18n-title="aiConfig.contourClearTitle">Clear</button>
                 <span id="refine-contour-summary" class="refine-contour-summary"></span>
               </div>
               <div id="frame-refine-chips" class="frame-seed-chips" hidden></div>
@@ -318,7 +329,7 @@
           </div>
         </div>
         <div class="preview-meta">
-          <strong id="preview-name">No resource selected</strong>
+          <strong id="preview-name" data-i18n="preview.noneSelected">No resource selected</strong>
           <span id="preview-path"></span>
           <span id="preview-detail"></span>
           <span id="preview-source"></span>
@@ -327,68 +338,68 @@
     </main>
   </section>
 
-  <section id="mapping-tab" class="tab-view" role="tabpanel" aria-label="Mapping" hidden>
+  <section id="mapping-tab" class="tab-view" role="tabpanel" aria-label="Mapping" data-i18n-aria-label="app.tabMapping" hidden>
     <main class="mapping-workspace">
       <aside class="panel mapping-config-panel">
         <div class="panel-heading">
           <div>
-            <strong>Mappings</strong>
+            <strong data-i18n="mapping.heading">Mappings</strong>
             <span id="mapping-count"></span>
           </div>
           <div class="panel-actions">
-            <button id="mapping-add-button" class="button compact" type="button">Add</button>
-            <button id="mapping-edit-button" class="button compact" type="button" disabled>Load</button>
-            <button id="mapping-editor-button" class="button compact" type="button" disabled title="在动态标签页中打开 DEF 配对编辑器">Edit</button>
-            <button id="mapping-contour-button" class="button compact" type="button" disabled title="在动态标签页中打开手工轮廓编辑器">Contour</button>
-            <button id="mapping-delete-button" class="button compact danger" type="button" disabled>Delete</button>
+            <button id="mapping-add-button" class="button compact" type="button" data-i18n="mapping.add">Add</button>
+            <button id="mapping-edit-button" class="button compact" type="button" disabled data-i18n="mapping.load">Load</button>
+            <button id="mapping-editor-button" class="button compact" type="button" disabled title="Open DEF Pairing editor in a dynamic tab" data-i18n="mapping.edit" data-i18n-title="mapping.editTitle">Edit</button>
+            <button id="mapping-contour-button" class="button compact" type="button" disabled title="Open Manual Contour editor in a dynamic tab" data-i18n="mapping.contour" data-i18n-title="mapping.contourTitle">Contour</button>
+            <button id="mapping-delete-button" class="button compact danger" type="button" disabled data-i18n="mapping.delete">Delete</button>
           </div>
         </div>
         <div id="mapping-list" class="mapping-list"></div>
       </aside>
 
-      <div class="column-resizer mapping-panel-resizer" data-mapping-panel-resizer="left" role="separator" aria-label="Resize mappings column" aria-orientation="vertical" tabindex="0"></div>
+      <div class="column-resizer mapping-panel-resizer" data-mapping-panel-resizer="left" role="separator" aria-label="Resize mappings column" data-i18n-aria-label="mapping.resizeMappingsPanel" aria-orientation="vertical" tabindex="0"></div>
 
       <section class="panel mapping-frames-panel">
         <div class="panel-heading">
           <div>
-            <strong id="mapping-frames-title">Mapping images</strong>
+            <strong id="mapping-frames-title" data-i18n="mapping.framesHeading">Mapping images</strong>
             <span id="mapping-pair-count"></span>
           </div>
           <div class="panel-actions">
             <label class="search-box mapping-search">
-              <span>Search</span>
-              <input id="mapping-search" type="search" placeholder="file or frame">
+              <span data-i18n="common.search">Search</span>
+              <input id="mapping-search" type="search" placeholder="file or frame" data-i18n-placeholder="mapping.searchPlaceholder">
             </label>
-            <button id="mapping-refresh-button" class="button compact" type="button">Refresh</button>
+            <button id="mapping-refresh-button" class="button compact" type="button" data-i18n="common.refresh">Refresh</button>
           </div>
         </div>
         <div id="mapping-frame-table" class="mapping-frame-table">
           <div class="mapping-frame-header" role="row">
-            <span class="mapping-header-group target" role="columnheader">Target</span>
-            <span class="mapping-header-group source" role="columnheader">Source</span>
-            <span class="mapping-header-mode" data-mapping-column="mode" role="columnheader">Mode</span>
+            <span class="mapping-header-group target" role="columnheader" data-i18n="mapping.colTarget">Target</span>
+            <span class="mapping-header-group source" role="columnheader" data-i18n="mapping.colSource">Source</span>
+            <span class="mapping-header-mode" data-mapping-column="mode" role="columnheader" data-i18n="mapping.colMode">Mode</span>
             <span class="mapping-column-header" data-mapping-column="targetPath" role="columnheader">
-              <span>Path</span>
+              <span data-i18n="mapping.colPath">Path</span>
               <span class="mapping-column-resizer" data-mapping-column-resizer="targetPath" role="separator" aria-label="Resize target path column" aria-orientation="vertical" tabindex="0"></span>
             </span>
             <span class="mapping-column-header" data-mapping-column="targetFrame" role="columnheader">
-              <span>Frame</span>
+              <span data-i18n="mapping.colFrame">Frame</span>
               <span class="mapping-column-resizer" data-mapping-column-resizer="targetFrame" role="separator" aria-label="Resize target frame column" aria-orientation="vertical" tabindex="0"></span>
             </span>
             <span class="mapping-column-header" data-mapping-column="targetPic" role="columnheader">
-              <span>Pic</span>
+              <span data-i18n="mapping.colPic">Pic</span>
               <span class="mapping-column-resizer" data-mapping-column-resizer="targetPic" role="separator" aria-label="Resize target picture column" aria-orientation="vertical" tabindex="0"></span>
             </span>
             <span class="mapping-column-header" data-mapping-column="sourcePath" role="columnheader">
-              <span>Path</span>
+              <span data-i18n="mapping.colPath">Path</span>
               <span class="mapping-column-resizer" data-mapping-column-resizer="sourcePath" role="separator" aria-label="Resize source path column" aria-orientation="vertical" tabindex="0"></span>
             </span>
             <span class="mapping-column-header" data-mapping-column="sourceFrame" role="columnheader">
-              <span>Frame</span>
+              <span data-i18n="mapping.colFrame">Frame</span>
               <span class="mapping-column-resizer" data-mapping-column-resizer="sourceFrame" role="separator" aria-label="Resize source frame column" aria-orientation="vertical" tabindex="0"></span>
             </span>
             <span class="mapping-column-header" data-mapping-column="sourcePic" role="columnheader">
-              <span>Pic</span>
+              <span data-i18n="mapping.colPic">Pic</span>
               <span class="mapping-column-resizer" data-mapping-column-resizer="sourcePic" role="separator" aria-label="Resize source picture column" aria-orientation="vertical" tabindex="0"></span>
             </span>
           </div>
@@ -396,34 +407,34 @@
         </div>
       </section>
 
-      <div class="column-resizer mapping-panel-resizer" data-mapping-panel-resizer="right" role="separator" aria-label="Resize mapping preview column" aria-orientation="vertical" tabindex="0"></div>
+      <div class="column-resizer mapping-panel-resizer" data-mapping-panel-resizer="right" role="separator" aria-label="Resize mapping preview column" data-i18n-aria-label="mapping.resizePreviewPanel" aria-orientation="vertical" tabindex="0"></div>
 
       <aside class="panel mapping-preview-panel">
         <div class="panel-heading mapping-preview-heading">
-          <strong>Preview</strong>
+          <strong data-i18n="preview.heading">Preview</strong>
           <div class="mapping-preview-actions">
-            <div id="mapping-preview-hd-modes" class="segmented mapping-preview-hd-modes" role="group" aria-label="Target HD display mode" hidden>
-              <button class="segment" data-mapping-hd-mode="original" type="button" title="仅显示 Target 原图">原图</button>
-              <button class="segment active" data-mapping-hd-mode="split" type="button" title="Target 原图与高清图卷帘对比">卷帘</button>
-              <button class="segment" data-mapping-hd-mode="hd" type="button" title="仅显示 Target 最终高清图">高清</button>
-              <button class="segment" data-mapping-hd-mode="side-by-side" type="button" title="Target 高清图与原图并排显示（高清图在原图左侧）">并排</button>
+            <div id="mapping-preview-hd-modes" class="segmented mapping-preview-hd-modes" role="group" aria-label="Target HD display mode" data-i18n-aria-label="mapping.hdModeAria" hidden>
+              <button class="segment" data-mapping-hd-mode="original" type="button" title="Show Target original image only" data-i18n="mapping.hdModeOriginal" data-i18n-title="mapping.hdModeOriginalTitle">Orig</button>
+              <button class="segment active" data-mapping-hd-mode="split" type="button" title="Swipe split between Target original and HD image" data-i18n="mapping.hdModeSplit" data-i18n-title="mapping.hdModeSplitTitle">Split</button>
+              <button class="segment" data-mapping-hd-mode="hd" type="button" title="Show Target final HD image only" data-i18n="mapping.hdModeHd" data-i18n-title="mapping.hdModeHdTitle">HD</button>
+              <button class="segment" data-mapping-hd-mode="side-by-side" type="button" title="Show Target HD and original side by side (HD on left)" data-i18n="mapping.hdModeSideBySide" data-i18n-title="mapping.hdModeSideBySideTitle">Side</button>
             </div>
-            <label id="mapping-preview-cutout-toggle" class="mapping-preview-cutout-toggle" title="是否显示源图抠图结果" hidden>
+            <label id="mapping-preview-cutout-toggle" class="mapping-preview-cutout-toggle" title="Show source cutout result" data-i18n-title="mapping.cutoutToggleTitle" hidden>
               <input id="mapping-preview-cutout" type="checkbox">
-              <span>是否抠图</span>
+              <span data-i18n="mapping.cutoutToggle">Cutout</span>
             </label>
-            <label class="zoom-field mapping-preview-zoom" title="Mapping preview zoom">
-              <span>Zoom</span>
+            <label class="zoom-field mapping-preview-zoom" title="Mapping preview zoom" data-i18n-title="mapping.previewZoomTitle">
+              <span data-i18n="preview.zoomLabel">Zoom</span>
               <input id="mapping-preview-zoom" type="range" min="0" max="4" step="1" value="2">
               <output id="mapping-preview-zoom-value">100%</output>
             </label>
           </div>
         </div>
         <div id="mapping-preview-stage" class="mapping-preview-stage">
-          <div class="empty-state">Select a mapped frame to preview it.</div>
+          <div class="empty-state" data-i18n="mapping.previewEmpty">Select a mapped frame to preview it.</div>
         </div>
         <div class="mapping-preview-meta">
-          <strong id="mapping-preview-title">No mapped frame selected</strong>
+          <strong id="mapping-preview-title" data-i18n="mapping.previewNoneSelected">No mapped frame selected</strong>
           <span id="mapping-preview-detail"></span>
           <span id="mapping-preview-process"></span>
         </div>
@@ -431,27 +442,27 @@
     </main>
   </section>
 
-  <section id="dynamic-views-host" class="tab-view dynamic-views-host" role="tabpanel" aria-label="Dynamic editor" hidden></section>
+  <section id="dynamic-views-host" class="tab-view dynamic-views-host" role="tabpanel" aria-label="Dynamic editor" data-i18n-aria-label="app.dynamicEditorAria" hidden></section>
 
   <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
 
   <div id="tab-context-menu" class="context-menu" hidden>
-    <button data-tab-command="close" type="button">关闭当前标签 (Alt+W)</button>
-    <button data-tab-command="close-others" type="button">关闭其他动态页</button>
-    <button data-tab-command="close-right" type="button">关闭右侧标签</button>
-    <button data-tab-command="close-all" class="danger-text" type="button">关闭全部动态页</button>
+    <button data-tab-command="close" type="button" data-i18n="tabs.contextClose">Close tab (Alt+W)</button>
+    <button data-tab-command="close-others" type="button" data-i18n="tabs.contextCloseOthers">Close other tabs</button>
+    <button data-tab-command="close-right" type="button" data-i18n="tabs.contextCloseRight">Close tabs to the right</button>
+    <button data-tab-command="close-all" class="danger-text" type="button" data-i18n="tabs.contextCloseAll">Close all dynamic tabs</button>
     <span class="menu-separator"></span>
-    <button data-tab-command="reload" type="button">重新载入该视图</button>
+    <button data-tab-command="reload" type="button" data-i18n="tabs.contextReload">Reload view</button>
   </div>
 
   <div id="dirty-close-modal" class="shell-modal-backdrop" hidden>
     <div class="shell-modal-card" role="dialog" aria-modal="true" aria-labelledby="dirty-close-title">
-      <h3 id="dirty-close-title">标签页有未保存的更改</h3>
+      <h3 id="dirty-close-title" data-i18n="tabs.dirtyTitle">Unsaved changes</h3>
       <p id="dirty-close-message"></p>
       <div class="shell-modal-actions">
-        <button id="dirty-close-cancel" class="button secondary compact" type="button">取消</button>
-        <button id="dirty-close-discard" class="button danger compact" type="button">放弃并关闭</button>
-        <button id="dirty-close-save" class="button primary compact" type="button">保存并关闭</button>
+        <button id="dirty-close-cancel" class="button secondary compact" type="button" data-i18n="tabs.dirtyCancel">Cancel</button>
+        <button id="dirty-close-discard" class="button danger compact" type="button" data-i18n="tabs.dirtyDiscard">Discard &amp; close</button>
+        <button id="dirty-close-save" class="button primary compact" type="button" data-i18n="tabs.dirtySave">Save &amp; close</button>
       </div>
     </div>
   </div>
@@ -459,16 +470,16 @@
   <div id="resource-menu" class="context-menu" hidden>
     <div id="resource-menu-mappings"></div>
     <span class="menu-separator"></span>
-    <span class="menu-group-label">资源类型</span>
-    <button data-resource-command="set-animation" type="button">动画</button>
-    <button data-resource-command="set-image" type="button">静态图片</button>
+    <span class="menu-group-label" data-i18n="files.menuResourceType">Resource type</span>
+    <button data-resource-command="set-animation" type="button" data-i18n="files.menuSetAnimation">Animation</button>
+    <button data-resource-command="set-image" type="button" data-i18n="files.menuSetImage">Static image</button>
     <span class="menu-separator"></span>
-    <button data-resource-command="set-seed" type="button">设置 Seed...</button>
+    <button data-resource-command="set-seed" type="button" data-i18n="files.menuSetSeed">Set Seed...</button>
     <span class="menu-separator"></span>
-    <button data-resource-command="clear-selection" type="button">Clear selection</button>
-    <button data-resource-command="open-directory" type="button">Open generated directory</button>
-    <button data-resource-command="delete-generated" class="danger-text" type="button">Delete generated HD files</button>
-    <button data-resource-command="copy-path" type="button">Copy path</button>
+    <button data-resource-command="clear-selection" type="button" data-i18n="files.menuClearSelection">Clear selection</button>
+    <button data-resource-command="open-directory" type="button" data-i18n="files.menuOpenDirectory">Open generated directory</button>
+    <button data-resource-command="delete-generated" class="danger-text" type="button" data-i18n="files.menuDeleteGenerated">Delete generated HD files</button>
+    <button data-resource-command="copy-path" type="button" data-i18n="files.menuCopyPath">Copy path</button>
   </div>
 
   <div id="tree-menu" class="context-menu" hidden></div>
@@ -478,6 +489,7 @@
   <div id="dialog-host"></div>
 
   <script src="/main/vue.global.prod.js"></script>
+  <script src="/main/i18n.js"></script>
   <script src="/main/dialogs.js"></script>
   <script src="/main/animation-changes-panel.js"></script>
   <script src="/main/native-editors.js"></script>

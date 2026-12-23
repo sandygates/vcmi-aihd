@@ -74,6 +74,8 @@ QByteArray contentTypeForPath(const QString & path)
 		return "text/javascript; charset=utf-8";
 	if(suffix == QStringLiteral("css"))
 		return "text/css; charset=utf-8";
+	if(suffix == QStringLiteral("json"))
+		return "application/json; charset=utf-8";
 	return "text/html; charset=utf-8";
 }
 

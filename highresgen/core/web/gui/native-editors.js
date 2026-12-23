@@ -5,13 +5,17 @@
   const scriptLoadedCache = new Map();
   let defPairingModulePromise = null;
 
+  const t = (key, params) => (
+    window.VcmiHighresI18n ? window.VcmiHighresI18n.t(key, params) : key
+  );
+
   function fetchTextCached(url) {
     if (!assetCache.has(url)) {
       assetCache.set(
         url,
         fetch(url, { cache: "no-store" }).then(async (response) => {
           if (!response.ok) {
-            throw new Error(`加载资源失败 (${response.status}): ${url}`);
+            throw new Error(t("editors.loadAssetFailed", { status: response.status, url }));
           }
           return response.text();
         })
@@ -27,7 +31,9 @@
         fetch(url, { cache: "no-store" }).then(async (response) => {
           const payload = await response.json().catch(() => ({}));
           if (!response.ok || payload.ok === false) {
-            throw new Error(payload.error || `加载失败 (${response.status}): ${url}`);
+            throw new Error(
+              payload.error || t("editors.loadFailed", { status: response.status, url })
+            );
           }
           return payload;
         })
@@ -44,7 +50,7 @@
           const script = document.createElement("script");
           script.src = url;
           script.onload = () => resolve();
-          script.onerror = () => reject(new Error(`加载脚本失败: ${url}`));
+          script.onerror = () => reject(new Error(t("editors.loadScriptFailed", { url })));
           document.head.appendChild(script);
         })
       );
@@ -62,7 +68,7 @@
           if (typeof mod?.mountDefPairing === "function") {
             return { mount: mod.mountDefPairing };
           }
-          throw new Error("DEF Pairing 模块未导出原生挂载接口。");
+          throw new Error(t("editors.defPairingNoMount"));
         }
       );
     }
@@ -592,7 +598,7 @@
       const htmlRes = await fetch("/cutout/contour/", { cache: "no-store" });
       if (!htmlRes.ok) {
         const err = await htmlRes.json().catch(() => ({}));
-        throw new Error(err.error || `加载轮廓页面失败 (${htmlRes.status})`);
+        throw new Error(err.error || t("editors.contourHtmlFailed", { status: htmlRes.status }));
       }
       const html = await htmlRes.text();
       const dataMarker = "window.CPRSMALL_CONTOUR_DATA = ";
@@ -600,7 +606,7 @@
       const dataStart = markerPos >= 0 ? markerPos + dataMarker.length : -1;
       const dataEnd = dataStart >= 0 ? html.indexOf(";</script>", dataStart) : -1;
       if (dataStart < 0 || dataEnd < 0) {
-        throw new Error("轮廓页面缺少 CPRSMALL_CONTOUR_DATA 数据块。");
+        throw new Error(t("editors.contourMissingData"));
       }
       const data = JSON.parse(html.slice(dataStart, dataEnd));
       const styleStart = html.indexOf("<style>");
@@ -612,7 +618,7 @@
       const engStart = appTag >= 0 ? html.indexOf("<script>", appTag) : -1;
       const engEnd = engStart >= 0 ? html.indexOf("</script>", engStart) : -1;
       if (engStart < 0 || engEnd <= engStart) {
-        throw new Error("轮廓页面缺少核心引擎脚本。");
+        throw new Error(t("editors.contourMissingEngine"));
       }
       const engineScript = html.slice(engStart + 8, engEnd);
       const extractById = (tagName, id) => {
@@ -677,7 +683,7 @@
     if (typeof window.VcmiContourEditor?.mount === "function") {
       vueApp = window.VcmiContourEditor.mount(appMount);
     } else {
-      throw new Error("Contour Vue 模板未导出原生挂载接口。");
+      throw new Error(t("editors.contourNoMount"));
     }
 
     const dataCopy = structuredClone(bundle.data || {});
@@ -1119,7 +1125,7 @@
     async mount(kind, hostEl, context) {
       const adapter = ADAPTERS[kind];
       if (!adapter) {
-        throw new Error(`不支持的动态编辑器类型: ${kind}`);
+        throw new Error(t("editors.unsupportedKind", { kind }));
       }
       return adapter(hostEl, context);
     },

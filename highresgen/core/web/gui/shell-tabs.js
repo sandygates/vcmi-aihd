@@ -4,12 +4,15 @@
   const MAX_DYNAMIC_TABS = 8;
   const SESSION_STORAGE_PREFIX = "vcmiHighres.shellTabs.v1:";
 
-  const KIND_LABELS = {
-    "def-pairing": "配对",
-    "contour": "轮廓",
-    "animation-mapping": "动画",
-    "cutout-boundary": "边界",
-  };
+  const t = (key, params) => (
+    window.VcmiHighresI18n ? window.VcmiHighresI18n.t(key, params) : key
+  );
+
+  function kindLabel(kind) {
+    const key = `tabs.kind.${kind}`;
+    const translated = t(key);
+    return translated === key ? kind : translated;
+  }
 
   const elements = {
     divider: document.getElementById("shell-tab-divider"),
@@ -110,7 +113,7 @@
 
     elements.strip.replaceChildren();
     shellState.dynamicTabs.forEach((tab, index) => {
-      const label = KIND_LABELS[tab.kind] || tab.kind;
+      const label = kindLabel(tab.kind);
       const active = tab.id === shellState.activeTabId;
       const el = document.createElement("div");
       el.className = "dynamic-tab";
@@ -121,7 +124,13 @@
       el.setAttribute("tabindex", "0");
       el.setAttribute("aria-selected", String(active));
       const shortcutHint = index < 7 ? ` · Alt+${index + 3}` : "";
-      el.title = `${label} · ${tab.title}${tab.subtitle ? ` ${tab.subtitle}` : ""}${tab.dirty ? " (未保存)" : ""}\n左键切换 · 中键关闭 · 右键更多${shortcutHint}`;
+      el.title = t("tabs.tabTooltip", {
+        kind: label,
+        title: tab.title,
+        subtitle: tab.subtitle ? ` ${tab.subtitle}` : "",
+        dirty: tab.dirty ? t("tabs.tabDirtySuffix") : "",
+        shortcut: shortcutHint,
+      });
 
       const dot = document.createElement("span");
       dot.className = "dynamic-tab-dot";
@@ -147,7 +156,7 @@
       if (tab.dirty) {
         const dirtyDot = document.createElement("span");
         dirtyDot.className = "dynamic-tab-dirty";
-        dirtyDot.title = "有未保存更改";
+        dirtyDot.title = t("tabs.dirtyIndicatorTitle");
         el.append(dirtyDot);
       }
 
@@ -155,11 +164,11 @@
       closeBtn.type = "button";
       closeBtn.className = "dynamic-tab-close";
       closeBtn.textContent = "×";
-      closeBtn.title = `关闭 ${tab.title} (Alt+W)`;
-      closeBtn.setAttribute("aria-label", `关闭 ${tab.title}`);
+      closeBtn.title = t("tabs.closeTabTitle", { title: tab.title });
+      closeBtn.setAttribute("aria-label", t("tabs.closeTabAria", { title: tab.title }));
       closeBtn.addEventListener("click", (event) => {
         event.stopPropagation();
-        requestCloseTabs([tab.id], `关闭「${tab.title}」`);
+        requestCloseTabs([tab.id], t("tabs.closeTabAction", { title: tab.title }));
       });
       el.append(closeBtn);
 
@@ -175,7 +184,7 @@
       el.addEventListener("mousedown", (event) => {
         if (event.button === 1) {
           event.preventDefault();
-          requestCloseTabs([tab.id], `关闭「${tab.title}」`);
+          requestCloseTabs([tab.id], t("tabs.closeTabAction", { title: tab.title }));
         }
       });
       el.addEventListener("contextmenu", (event) => {
@@ -193,7 +202,7 @@
     if (!elements.overflowList) return;
     elements.overflowList.replaceChildren();
     shellState.dynamicTabs.forEach((tab) => {
-      const label = KIND_LABELS[tab.kind] || tab.kind;
+      const label = kindLabel(tab.kind);
       const item = document.createElement("div");
       item.className = "dynamic-tab-overflow-item";
       if (tab.id === shellState.activeTabId) item.classList.add("active");
@@ -227,7 +236,7 @@
       closeBtn.addEventListener("click", (event) => {
         event.stopPropagation();
         hideMenus();
-        requestCloseTabs([tab.id], `关闭「${tab.title}」`);
+        requestCloseTabs([tab.id], t("tabs.closeTabAction", { title: tab.title }));
       });
       item.append(closeBtn);
 
@@ -255,7 +264,10 @@
 
     const loading = document.createElement("div");
     loading.className = "dynamic-tab-loading";
-    loading.textContent = `正在加载 ${KIND_LABELS[tab.kind] || tab.kind} · ${tab.title}...`;
+    loading.textContent = t("tabs.loadingTab", {
+      kind: kindLabel(tab.kind),
+      title: tab.title,
+    });
     tab.paneEl.replaceChildren(loading);
 
     try {
@@ -294,7 +306,7 @@
           markRelatedStale(event, tab.id);
         },
         closeSelf() {
-          requestCloseTabs([tab.id], `关闭「${tab.title}」`);
+          requestCloseTabs([tab.id], t("tabs.closeTabAction", { title: tab.title }));
         },
       });
       if (!findTab(tab.id)) {
@@ -315,11 +327,11 @@
       const errBox = document.createElement("div");
       errBox.className = "dynamic-tab-error";
       const msg = document.createElement("div");
-      msg.textContent = `加载失败：${error?.message || String(error)}`;
+      msg.textContent = t("tabs.loadFailed", { error: error?.message || String(error) });
       const retry = document.createElement("button");
       retry.type = "button";
       retry.className = "button secondary compact";
-      retry.textContent = "重试";
+      retry.textContent = t("common.retry");
       retry.addEventListener("click", () => {
         tab.mounted = false;
         void mountTabIfNeeded(tab);
@@ -355,11 +367,11 @@
       if (oldestClean) {
         forceCloseTab(oldestClean.id, true);
         shellState.callbacks?.onNotify?.(
-          `已达 ${MAX_DYNAMIC_TABS} 个动态页上限，已自动关闭「${oldestClean.title}」。`
+          t("tabs.limitClosedOldest", { max: MAX_DYNAMIC_TABS, title: oldestClean.title })
         );
       } else {
         shellState.callbacks?.onNotify?.(
-          `已打开 ${MAX_DYNAMIC_TABS} 个未保存动态页，请先保存或关闭部分标签。`
+          t("tabs.limitAllDirty", { max: MAX_DYNAMIC_TABS })
         );
         return null;
       }
@@ -369,7 +381,7 @@
       id: `dyn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       kind,
       key,
-      title: title || KIND_LABELS[kind] || kind,
+      title: title || kindLabel(kind),
       subtitle,
       params: { ...params },
       dirty: false,
@@ -497,7 +509,7 @@
     }
   }
 
-  function requestCloseTabs(tabIds, label = "关闭标签") {
+  function requestCloseTabs(tabIds, label = "") {
     const targets = shellState.dynamicTabs.filter((tab) => tabIds.includes(tab.id));
     if (!targets.length) return;
     const dirtyTargets = targets.filter((tab) => tab.dirty);
@@ -517,9 +529,16 @@
 
     shellState.pendingClose = { tabIds: targets.map((t) => t.id), label };
     if (elements.dirtyMessage) {
+      const sep = window.VcmiHighresI18n?.getLang?.() === "zh-CN" ? "、" : ", ";
       elements.dirtyMessage.textContent = dirtyTargets.length === 1
-        ? `「${KIND_LABELS[dirtyTargets[0].kind] || dirtyTargets[0].kind} · ${dirtyTargets[0].title}」存在未保存的更改，关闭前要保存吗？`
-        : `待关闭的标签中有 ${dirtyTargets.length} 个未保存（${dirtyTargets.map((t) => t.title).join("、")}），关闭前要保存吗？`;
+        ? t("tabs.dirtySingleMessage", {
+          kind: kindLabel(dirtyTargets[0].kind),
+          title: dirtyTargets[0].title,
+        })
+        : t("tabs.dirtyMultiMessage", {
+          count: dirtyTargets.length,
+          names: dirtyTargets.map((tab) => tab.title).join(sep),
+        });
     }
     if (elements.dirtyModal) {
       elements.dirtyModal.hidden = false;
@@ -541,7 +560,9 @@
         if (tab.dirty && tab.controller?.save) {
           const ok = await tab.controller.save();
           if (ok === false) {
-            shellState.callbacks?.onNotify?.(`保存「${tab.title}」失败，已取消关闭。`);
+            shellState.callbacks?.onNotify?.(
+              t("tabs.saveFailedCancelClose", { title: tab.title })
+            );
             return;
           }
         }
@@ -631,7 +652,7 @@
           id: item.id || `dyn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           kind: item.kind,
           key: item.key,
-          title: item.title || KIND_LABELS[item.kind] || item.kind,
+          title: item.title || kindLabel(item.kind),
           subtitle: item.subtitle || "",
           params: item.params && typeof item.params === "object" ? item.params : {},
           dirty: false,
@@ -673,7 +694,7 @@
       hideMenus();
       requestCloseTabs(
         shellState.dynamicTabs.filter((t) => !t.dirty).map((t) => t.id),
-        "关闭干净页"
+        t("tabs.closeClean")
       );
     });
 
@@ -681,7 +702,7 @@
       hideMenus();
       requestCloseTabs(
         shellState.dynamicTabs.map((t) => t.id),
-        "关闭全部动态页"
+        t("tabs.closeAll")
       );
     });
 
@@ -695,21 +716,21 @@
       if (index < 0) return;
 
       if (command === "close") {
-        requestCloseTabs([tabId], "关闭当前标签");
+        requestCloseTabs([tabId], t("tabs.contextClose"));
       } else if (command === "close-others") {
         requestCloseTabs(
           shellState.dynamicTabs.filter((t) => t.id !== tabId).map((t) => t.id),
-          "关闭其他动态页"
+          t("tabs.contextCloseOthers")
         );
       } else if (command === "close-right") {
         requestCloseTabs(
           shellState.dynamicTabs.slice(index + 1).map((t) => t.id),
-          "关闭右侧标签"
+          t("tabs.contextCloseRight")
         );
       } else if (command === "close-all") {
         requestCloseTabs(
           shellState.dynamicTabs.map((t) => t.id),
-          "关闭全部动态页"
+          t("tabs.contextCloseAll")
         );
       } else if (command === "reload") {
         reloadTab(tabId);
@@ -746,7 +767,7 @@
       } else if (event.key.toLowerCase() === "w") {
         if (!isFixedTabId(shellState.activeTabId)) {
           event.preventDefault();
-          requestCloseTabs([shellState.activeTabId], "关闭当前标签");
+          requestCloseTabs([shellState.activeTabId], t("tabs.contextClose"));
         }
       } else if (event.key === "[" || event.key === "]") {
         event.preventDefault();
@@ -767,6 +788,9 @@
       bindGlobalUi();
       restoreSessionTabs();
       renderTabStrip();
+      window.VcmiHighresI18n?.onChange?.(() => {
+        renderTabStrip();
+      });
     },
     openDynamicTab,
     activateDynamicTab,

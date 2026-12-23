@@ -4,6 +4,22 @@
   const MAIN_WINDOW_NAME = "vcmi-highres-main";
   window.name = MAIN_WINDOW_NAME;
 
+  const t = (key, params) => (
+    window.VcmiHighresI18n ? window.VcmiHighresI18n.t(key, params) : key
+  );
+
+  function setButtonLabel(button, text) {
+    if (!button) {
+      return;
+    }
+    const span = button.querySelector("span");
+    if (span) {
+      span.textContent = text;
+    } else {
+      button.textContent = text;
+    }
+  }
+
   const mainPathMatch = location.pathname.match(/^\/main\/([^/]+)\/?$/);
   const initialMod = mainPathMatch
     ? decodeURIComponent(mainPathMatch[1])
@@ -347,6 +363,7 @@
     refineFeatherInput: document.querySelector("#refine-feather-input"),
     refinePaddingInput: document.querySelector("#refine-padding-input"),
     refineMattingInput: document.querySelector("#refine-matting-input"),
+    refinePreserveColorInput: document.querySelector("#refine-preserve-color-input"),
     refineContourEdit: document.querySelector("#refine-contour-edit"),
     refineContourModeInclude: document.querySelector("#refine-contour-mode-include"),
     refineContourModeExclude: document.querySelector("#refine-contour-mode-exclude"),
@@ -786,7 +803,7 @@
       const button = document.createElement("button");
       button.type = "button";
       button.className = "button compact";
-      button.textContent = "Reload GUI";
+      button.textContent = t("app.reloadGui");
       button.addEventListener("click", () => {
         const url = new URL(
           `/main/${encodeURIComponent(reloadMod)}/`,
@@ -859,14 +876,15 @@
     state.generation.error = String(generation.error || "");
     elements.generateButton.disabled =
       state.generation.running || !state.generation.canGenerate;
-    elements.generateButton.textContent = state.generation.running
-      ? "Generating..."
-      : "Generate";
+    setButtonLabel(
+      elements.generateButton,
+      state.generation.running ? t("tree.generating") : t("tree.generate")
+    );
     elements.generateButton.title = state.generation.running
       ? `${state.generation.progress}% ${state.generation.status}`.trim()
       : state.generation.canGenerate
-        ? `Generate ${state.generation.selectedCount} selected resources`
-        : "Select categories with ungenerated resources";
+        ? t("tree.generateCountTitle", { count: state.generation.selectedCount })
+        : t("tree.generateNoneTitle");
     updateAutoDetectButtonState();
     syncGenerationPolling();
   }
@@ -1223,7 +1241,7 @@
     if (!state.mappings.length) {
       const empty = document.createElement("div");
       empty.className = "empty-state";
-      empty.textContent = "No mappings.";
+      empty.textContent = t("mapping.emptyList");
       elements.mappingList.append(empty);
     } else {
       for (const mapping of state.mappings) {
@@ -1241,7 +1259,7 @@
         row.append(name);
         const meta = document.createElement("span");
         meta.className = "mapping-meta";
-        meta.textContent = `${Number(mapping.pairCount || 0)} pairs`;
+        meta.textContent = t("mapping.pairCount", { count: Number(mapping.pairCount || 0) });
         row.append(meta);
         row.addEventListener("click", () => {
           state.selectedMappingName = mapping.name;
@@ -1397,10 +1415,10 @@
 
   async function showMappingDialog() {
     await dialogs.prompt({
-      title: "New mapping",
-      label: "Name",
-      confirmText: "Create and edit",
-      busyText: "Creating...",
+      title: t("mapping.dialogNewTitle"),
+      label: t("common.name"),
+      confirmText: t("mapping.dialogNewConfirm"),
+      busyText: t("mapping.dialogNewBusy"),
       maxlength: 100,
       onConfirm: createMappingAndEdit,
     });
@@ -1420,7 +1438,7 @@
     renderMappings();
     activateTab("mapping", true, false);
     await loadMappingData(mappingName, true);
-    showTemporaryNotice(`Created mapping ${mappingName}`);
+    showTemporaryNotice(t("mapping.noticeCreated", { name: mappingName }));
   }
 
   async function deleteSelectedMapping() {
@@ -1431,13 +1449,12 @@
       return;
     }
     await dialogs.confirm({
-      title: "Delete mapping",
-      message:
-        "This removes MAPPING.JSON and any mask files in its mapping folder.",
-      summaryLabel: "Mapping",
+      title: t("mapping.dialogDeleteTitle"),
+      message: t("mapping.dialogDeleteMessage"),
+      summaryLabel: t("mapping.dialogDeleteSummaryLabel"),
       summary: mapping.name,
-      confirmText: "Delete",
-      busyText: "Deleting...",
+      confirmText: t("common.delete"),
+      busyText: t("common.deleting"),
       danger: true,
       onConfirm: async () => {
         await request(
@@ -1459,7 +1476,7 @@
         renderMappingFrames();
         renderMappingPreview();
         await loadMappings({ loadCurrent: true });
-        showTemporaryNotice(`Deleted mapping ${mapping.name}`);
+        showTemporaryNotice(t("mapping.noticeDeleted", { name: mapping.name }));
       },
     });
   }
@@ -1512,7 +1529,7 @@
     if (Array.isArray(external.mappingNames) && external.mappingNames.length) {
       return external.mappingNames.join(", ");
     }
-    return String(external.mappingName || "其他映射");
+    return String(external.mappingName || t("mapping.otherMapping"));
   }
 
   function externalMappingMap() {
@@ -1624,16 +1641,16 @@
       const external = pair?.externalMapping
         || externalMappingForFrame(pair?.leftId, pair?.leftFrameIndex);
       if (external) {
-        return `已被 ${externalMappingNames(external)} 映射`;
+        return t("mapping.mappedBy", { names: externalMappingNames(external) });
       }
-      return "未映射";
+      return t("mapping.unmapped");
     }
     const mode = String(pair?.cutoutMode || "none").toLowerCase();
     if (mode === "manual") {
-      return "Manual mask";
+      return t("mapping.modeManual");
     }
     if (mode === "auto") {
-      return "Auto cutout";
+      return t("mapping.modeAuto");
     }
     if (mode === "builtin") {
       if (pair?.process?.algorithm === "special.upscale-crop-fit") {
@@ -1642,12 +1659,12 @@
       if (pair?.process?.algorithm === "special.foreground") {
         return mappingPreviewFit(pair).label;
       }
-      return "Built-in cutout";
+      return t("mapping.modeBuiltin");
     }
     if (pair?.process?.fit || (typeof pair?.process?.trim === "number" && Number.isInteger(pair.process.trim))) {
       return mappingPreviewFit(pair).label;
     }
-    return "No cutout";
+    return t("mapping.modeNone");
   }
 
   function ensureMappingAtlas(atlasUrl) {
@@ -1881,12 +1898,15 @@
     row.classList.toggle("active", pairKey === state.selectedPairKey);
     const externalSourceCell = () => {
       const cell = mappingTableCell(
-        `已被 ${externalNames} 映射`,
+        t("mapping.mappedBy", { names: externalNames }),
         "path-span source-path mapping-external-cell"
       );
       cell.title = external?.sourceName
-        ? `已在其他映射 ${externalNames} 中映射到 ${external.sourceName}`
-        : `已在其他映射 ${externalNames} 中映射`;
+        ? t("mapping.mappedInOtherSourceTitle", {
+          names: externalNames,
+          source: external.sourceName,
+        })
+        : t("mapping.mappedInOtherTitle", { names: externalNames });
       return cell;
     };
     if (image) {
@@ -1898,7 +1918,7 @@
         row.append(externalSourceCell());
       } else if (unmapped) {
         row.append(
-          mappingTableCell("未映射", "path-span source-path mapping-unmapped-cell")
+          mappingTableCell(t("mapping.unmapped"), "path-span source-path mapping-unmapped-cell")
         );
       } else {
         row.append(
@@ -1919,7 +1939,7 @@
         row.append(externalSourceCell());
       } else if (unmapped) {
         row.append(
-          mappingTableCell("未映射", "path-span source-path mapping-unmapped-cell")
+          mappingTableCell(t("mapping.unmapped"), "path-span source-path mapping-unmapped-cell")
         );
       } else {
         row.append(
@@ -1935,9 +1955,9 @@
     row.append(
       mappingTableCell(
         isConflict
-          ? `重复: ${externalNames}`
+          ? t("mapping.duplicatePrefix", { names: externalNames })
           : isExternalOnly
-            ? (external?.sourceName || "其他映射")
+            ? (external?.sourceName || t("mapping.otherMapping"))
             : unmapped
               ? "—"
               : mappingModeLabel(pair),
@@ -2035,12 +2055,12 @@
     const mappingName = state.mappingData?.mappingName
       || state.mappingLoadedName
       || state.selectedMappingName;
-    elements.mappingFramesTitle.textContent = mappingName || "Mapping images";
+    elements.mappingFramesTitle.textContent = mappingName || t("mapping.framesHeading");
     if (state.mappingLoading) {
-      elements.mappingPairCount.textContent = "Loading";
+      elements.mappingPairCount.textContent = t("common.loading");
       const loading = document.createElement("div");
       loading.className = "empty-state";
-      loading.textContent = "Loading mapped frames...";
+      loading.textContent = t("mapping.loadingFrames");
       elements.mappingFrameList.append(loading);
       return;
     }
@@ -2049,8 +2069,8 @@
       const empty = document.createElement("div");
       empty.className = "empty-state";
       empty.textContent = state.selectedMappingName
-        ? "Select Load to open this mapping."
-        : "No mapping selected.";
+        ? t("mapping.selectLoadHint")
+        : t("mapping.noMappingSelected");
       elements.mappingFrameList.append(empty);
       return;
     }
@@ -2064,16 +2084,25 @@
     ).length;
     elements.mappingPairCount.textContent =
       mappedTotal === allPairs.length
-        ? `${pairs.length} / ${allPairs.length} frames`
+        ? t("mapping.framesCount", { visible: pairs.length, total: allPairs.length })
         : externalTotal > 0
-          ? `${pairs.length} / ${allPairs.length} frames (${mappedTotal} mapped, ${externalTotal} other)`
-          : `${pairs.length} / ${allPairs.length} frames (${mappedTotal} mapped)`;
+          ? t("mapping.framesCountMappedExternal", {
+            visible: pairs.length,
+            total: allPairs.length,
+            mapped: mappedTotal,
+            external: externalTotal,
+          })
+          : t("mapping.framesCountMapped", {
+            visible: pairs.length,
+            total: allPairs.length,
+            mapped: mappedTotal,
+          });
     if (!pairs.length) {
       const empty = document.createElement("div");
       empty.className = "empty-state";
       empty.textContent = state.mappingSearch
-        ? "No mapped frame matches the search."
-        : "This mapping has no frame pairs.";
+        ? t("mapping.noSearchMatch")
+        : t("mapping.noPairs");
       elements.mappingFrameList.append(empty);
       return;
     }
@@ -2082,17 +2111,17 @@
         const heading = document.createElement("div");
         heading.className = "mapping-frame-group def";
         const sourceLabel = group.sourceNames.length === 0
-          ? "未映射"
+          ? t("mapping.unmapped")
           : group.sourceNames.length === 1
             ? group.sourceNames[0]
-            : `${group.sourceNames.length} source files`;
+            : t("mapping.groupSourceFiles", { count: group.sourceNames.length });
         const sourceCell = mappingTableCell(
           sourceLabel,
           "path-span source-path mapping-group-path"
         );
         sourceCell.title = group.sourceNames.length
           ? group.sourceNames.join(", ")
-          : "未映射";
+          : t("mapping.unmapped");
         const mappedInGroup = group.pairs.filter(
           (pair) => !isMappingPairUnmapped(pair)
         ).length;
@@ -2100,11 +2129,15 @@
           (pair) => isMappingPairUnmapped(pair) && Boolean(pair.externalMapping)
         ).length;
         const countLabel = mappedInGroup === group.pairs.length
-          ? `${group.pairs.length} `
-            + `${group.pairs.length === 1 ? "frame" : "frames"}`
+          ? (group.pairs.length === 1
+            ? t("mapping.groupFramesSingle")
+            : t("mapping.groupFramesMulti", { count: group.pairs.length }))
           : externalInGroup > 0
             ? `${mappedInGroup} (+${externalInGroup}) / ${group.pairs.length}`
-            : `${mappedInGroup} / ${group.pairs.length} mapped`;
+            : t("mapping.groupMappedCount", {
+              mapped: mappedInGroup,
+              total: group.pairs.length,
+            });
         heading.append(
           mappingTableCell(
             group.targetPath,
@@ -2184,14 +2217,14 @@
     if (!previewWindow) {
       return;
     }
-    previewWindow.document.title = title || "HD Preview";
+    previewWindow.document.title = title || t("preview.hdPopoutTitle");
     const style = previewWindow.document.createElement("style");
     style.textContent =
       "html,body{margin:0;height:100%;background:#20262d}body{display:flex;overflow:auto}img{display:block;flex:none;margin:auto;max-width:none;image-rendering:auto;outline:1px solid rgba(255,255,255,0.35)}";
     previewWindow.document.head.append(style);
     const popupImage = previewWindow.document.createElement("img");
     popupImage.src = src;
-    popupImage.alt = title || "HD Preview";
+    popupImage.alt = title || t("preview.hdPopoutTitle");
     previewWindow.document.body.append(popupImage);
   }
 
@@ -2265,11 +2298,11 @@
     const divider = document.createElement("div");
     divider.className = "mapping-target-split-divider";
     divider.setAttribute("role", "slider");
-    divider.setAttribute("aria-label", "Target 原图与高清图卷帘分割位置");
+    divider.setAttribute("aria-label", t("mapping.splitDividerAria"));
     divider.setAttribute("aria-valuemin", "0");
     divider.setAttribute("aria-valuemax", "100");
     divider.tabIndex = 0;
-    divider.title = "左右拖动对比原图(左)与高清图(右)，双击重置到 50%";
+    divider.title = t("mapping.splitDividerTitle");
 
     const applyPercent = (rawPercent) => {
       const percent = Math.min(100, Math.max(0, Number(rawPercent)));
@@ -3907,7 +3940,7 @@
     caption,
     className = "",
     fit = "fill",
-    { unmapped = false, unmappedText = "未映射" } = {}
+    { unmapped = false, unmappedText = t("mapping.unmapped") } = {}
   ) {
     const figure = document.createElement("figure");
     figure.className = `mapping-preview-item ${className}`.trim();
@@ -4306,7 +4339,7 @@
         }
       }
       if (!rightImage) {
-        note.textContent = `Frame ${leftAspect.toFixed(2)}:1 | ${sourceFit.label || "未映射"}`;
+        note.textContent = `Frame ${leftAspect.toFixed(2)}:1 | ${sourceFit.label || t("mapping.unmapped")}`;
         note.title = note.textContent;
         note.hidden = false;
       } else if (rightFigure.dataset.uniformScale) {
@@ -4333,7 +4366,10 @@
           note.textContent =
             `Frame ${leftAspect.toFixed(2)}:1 | `
             + `${sourceFit.label} | Scale X ${xRatio.toFixed(2)}x / Y ${yRatio.toFixed(2)}x`
-            + ` | XY缩放 X ${appliedScaleX.toFixed(2)}x / Y ${appliedScaleY.toFixed(2)}x`;
+            + t("mapping.scaleNoteXy", {
+              x: appliedScaleX.toFixed(2),
+              y: appliedScaleY.toFixed(2),
+            });
           note.title =
             `${note.textContent}`
             + ` (X ${(appliedScaleX * 100).toFixed(1)}% / Y ${(appliedScaleY * 100).toFixed(1)}%)`;
@@ -4390,14 +4426,14 @@
         elements.mappingPreviewHdModes.hidden = true;
       }
       elements.mappingPreviewStage.replaceChildren();
-      elements.mappingPreviewTitle.textContent = "No mapped frame selected";
+      elements.mappingPreviewTitle.textContent = t("mapping.previewNoneSelected");
       elements.mappingPreviewDetail.textContent = "";
       elements.mappingPreviewProcess.textContent = "";
       const empty = document.createElement("div");
       empty.className = "empty-state";
       empty.textContent = state.mappingData
-        ? "Select a mapped frame to preview it."
-        : "Select a mapping on the left.";
+        ? t("mapping.previewEmpty")
+        : t("mapping.previewEmptyNoMapping");
       elements.mappingPreviewStage.append(empty);
       return;
     }
@@ -4409,17 +4445,20 @@
     const isExternalOnly = unmapped && Boolean(external);
     const leftLabel = `${left.name} ${mappingFrameLabel(left, pair.leftFrameIndex)}`;
     const rightLabel = isExternalOnly
-      ? `已被 ${externalNames} 映射 (${external.sourceName || external.source || "-"})`
+      ? t("mapping.mappedBySource", {
+        names: externalNames,
+        source: external.sourceName || external.source || "-",
+      })
       : unmapped
-        ? "未映射"
+        ? t("mapping.unmapped")
         : `${right.name} ${mappingFrameLabel(right, pair.rightFrameIndex)}`;
     const rightDisplayLabel = !unmapped && previewMode === "cutout"
       ? `${rightLabel} | cutout`
       : rightLabel;
     const sourceFit = isExternalOnly
-      ? { mode: "fill", label: `已被 ${externalNames} 映射` }
+      ? { mode: "fill", label: t("mapping.mappedBy", { names: externalNames }) }
       : unmapped
-        ? { mode: "fill", label: "未映射" }
+        ? { mode: "fill", label: t("mapping.unmapped") }
         : mappingPreviewFit(pair);
     const [leftSource, rightSource, targetHdInfo] = await Promise.all([
       cachedMappingPreviewImage(
@@ -4460,15 +4499,18 @@
     elements.mappingPreviewStage.replaceChildren();
     const hasHdSideBySide =
       hasTargetHd && activeHdMode === "side-by-side" && Boolean(targetHdSource);
+    const scaleSuffix = targetHdInfo.scale ? ` ${targetHdInfo.scale}x` : "";
     const leftDisplayLabel = hasTargetHd && activeHdMode !== "original"
       ? hasHdSideBySide
-        ? `${leftLabel} | 原图`
-        : `${leftLabel} | ${activeHdMode === "split" ? "原图⇄高清" : "高清"}${targetHdInfo.scale ? ` ${targetHdInfo.scale}x` : ""}`
+        ? t("mapping.captionOrig", { label: leftLabel })
+        : activeHdMode === "split"
+          ? t("mapping.captionSplit", { label: leftLabel, scale: scaleSuffix })
+          : t("mapping.captionHd", { label: leftLabel, scale: scaleSuffix })
       : leftLabel;
     const hdFigure = hasHdSideBySide
       ? mappingPreviewFigure(
         targetHdSource,
-        `${leftLabel} | 高清${targetHdInfo.scale ? ` ${targetHdInfo.scale}x` : ""}`,
+        t("mapping.captionHd", { label: leftLabel, scale: scaleSuffix }),
         "mapping-preview-hd",
         "fill"
       )
@@ -4520,7 +4562,9 @@
       sourceFit.mode,
       {
         unmapped,
-        unmappedText: isExternalOnly ? `已被 ${externalNames} 映射` : "未映射",
+        unmappedText: isExternalOnly
+          ? t("mapping.mappedBy", { names: externalNames })
+          : t("mapping.unmapped"),
       }
     );
     const cropWindow = document.createElement("div");
@@ -4683,17 +4727,32 @@
     elements.mappingPreviewTitle.textContent =
       `${leftLabel} -> ${rightDisplayLabel}`;
     elements.mappingPreviewDetail.textContent = isExternalOnly
-      ? `已被其他映射 (${externalNames}) 占用 | ${state.mappingData.mappingName || ""}`
+      ? t("mapping.detailExternal", {
+        names: externalNames,
+        mapping: state.mappingData.mappingName || "",
+      })
       : unmapped
-        ? `未映射 | ${state.mappingData.mappingName || ""}`
+        ? t("mapping.detailUnmapped", {
+          mapping: state.mappingData.mappingName || "",
+        })
         : external
-          ? `重复映射冲突 (${externalNames}) | ${mappingModeLabel(pair)} | ${state.mappingData.mappingName || ""}`
-          : `${mappingModeLabel(pair)} | ${state.mappingData.mappingName || ""}`
-            + ` | mask revision ${state.mappingData.maskRevision || 0}`;
+          ? t("mapping.detailConflict", {
+            names: externalNames,
+            mode: mappingModeLabel(pair),
+            mapping: state.mappingData.mappingName || "",
+          })
+          : t("mapping.detailNormal", {
+            mode: mappingModeLabel(pair),
+            mapping: state.mappingData.mappingName || "",
+            revision: state.mappingData.maskRevision || 0,
+          });
     const process = isExternalOnly
-      ? `源帧: ${external.source || external.sourceName || "-"}（唯一映射保护：请先在 ${externalNames} 中解绑）`
+      ? t("mapping.processExternal", {
+        source: external.source || external.sourceName || "-",
+        names: externalNames,
+      })
       : unmapped
-        ? "未映射"
+        ? t("mapping.unmapped")
         : pair.process && Object.keys(pair.process).length
           ? Object.entries(pair.process)
             .map(([key, value]) => (
@@ -4703,7 +4762,7 @@
                 : value)
             ))
             .join(", ")
-          : "No fixed process override";
+          : t("mapping.processNone");
     elements.mappingPreviewProcess.textContent = process;
   }
 
@@ -4986,7 +5045,7 @@
     };
     const collect = (value) => {
       if (value.fileIds?.length) {
-        schemes.add(value.skipGeneration ? "不处理" : schemeLabel(value));
+        schemes.add(value.skipGeneration ? t("tree.schemeSkip") : schemeLabel(value));
       }
       for (const child of value.children || []) {
         collect(child);
@@ -4997,10 +5056,10 @@
       return node.virtualRoot
         ? "-"
         : node.skipGeneration
-          ? "不处理"
+          ? t("tree.schemeSkip")
           : schemeLabel(node);
     }
-    return schemes.size === 1 ? [...schemes][0] : "混合";
+    return schemes.size === 1 ? [...schemes][0] : t("tree.schemeMixed");
   }
 
   function treeSearchActive() {
@@ -5123,26 +5182,38 @@
         }
         setCheckboxState(check, checkState);
         if (fullySelected) {
-          check.title = `完全选中 ${node.selectedCount} / ${node.selectableCount}`;
+          check.title = t("tree.checkAllSelected", {
+            selected: node.selectedCount,
+            selectable: node.selectableCount,
+          });
         } else if (partiallySelected) {
-          check.title =
-            `部分选中 ${node.selectedCount} / ${node.selectableCount}`;
+          check.title = t("tree.checkPartialSelected", {
+            selected: node.selectedCount,
+            selectable: node.selectableCount,
+          });
         } else if (completed) {
-          check.title = `已生成 ${node.generatedCount} / ${node.totalCount}`;
+          check.title = t("tree.checkGenerated", {
+            generated: node.generatedCount,
+            total: node.totalCount,
+          });
         } else if (node.skipGeneration) {
-          check.title = "已禁用：此类别设置为不处理高清";
+          check.title = t("tree.checkDisabledSkip");
         } else if (node.generatedCount > 0 && check.disabled) {
-          check.title =
-            `部分已生成 ${node.generatedCount} / ${node.totalCount}；` +
-            "当前不可选择";
+          check.title = t("tree.checkPartialUnavailable", {
+            generated: node.generatedCount,
+            total: node.totalCount,
+          });
         } else if (node.generatedCount > 0) {
-          check.title =
-            `部分已生成 ${node.generatedCount} / ${node.totalCount}；` +
-            `已选中 ${node.selectedCount} / ${node.selectableCount}`;
+          check.title = t("tree.checkPartialSelectedWithGenerated", {
+            generated: node.generatedCount,
+            total: node.totalCount,
+            selected: node.selectedCount,
+            selectable: node.selectableCount,
+          });
         } else if (check.disabled) {
-          check.title = "已禁用：没有可生成的文件";
+          check.title = t("tree.checkDisabledNone");
         } else {
-          check.title = "可选择生成";
+          check.title = t("tree.checkSelectable");
         }
         check.addEventListener("click", (event) => {
           event.stopPropagation();
@@ -5170,7 +5241,7 @@
         name.className = "tree-name";
         name.textContent = node.name;
         name.title = node.virtualGroup
-          ? "自动管理：不写入 category.json"
+          ? t("tree.autoManagedTooltip")
           : node.name;
         const main = document.createElement("span");
         main.className = "tree-main tree-cell";
@@ -5187,9 +5258,10 @@
         totalCount.className = "tree-attribute tree-number tree-cell";
         totalCount.textContent =
           `${node.generatedCount || 0}/${node.totalCount || 0}`;
-        totalCount.title =
-          `已完成 ${node.generatedCount || 0} / ` +
-          `总文件 ${node.totalCount || 0}`;
+        totalCount.title = t("tree.totalTooltip", {
+          generated: node.generatedCount || 0,
+          total: node.totalCount || 0,
+        });
 
         row.append(main, scheme, totalCount);
 
@@ -5315,10 +5387,12 @@
     if (searching && !visibleTree) {
       const empty = document.createElement("div");
       empty.className = "tree-empty";
-      empty.textContent = "没有匹配的目录。";
+      empty.textContent = t("tree.emptySearch");
       elements.tree.append(empty);
     }
-    elements.treeCount.textContent = `${state.resources.size} resources`;
+    elements.treeCount.textContent = t("tree.resourceCount", {
+      count: state.resources.size,
+    });
     elements.addGroupButton.disabled = false;
     elements.saveTreeButton.disabled = false;
     elements.expandTreeButton.disabled = searching;
@@ -5646,26 +5720,30 @@
       : "";
     cell.classList.toggle("has-updated", Boolean(formatted));
     cell.textContent = formatted || "-";
-    cell.title = formatted ? `更新时间: ${formatted}` : "未生成";
+    cell.title = formatted
+      ? t("files.updatedTooltip", { time: formatted })
+      : t("files.updatedNone");
   }
 
   function resourceStateLabel(resource) {
     if (resource.unavailable) {
-      return "Unavailable";
+      return t("files.stateUnavailable");
     }
     if (resource.excluded) {
-      return "Excluded";
+      return t("files.stateExcluded");
     }
     if (resource.generated) {
-      return "Generated";
+      return t("files.stateGenerated");
     }
     if (resource.hasGeneratedFiles) {
-      return state.selectedIds.has(resource.id) ? "Selected" : "Partial";
+      return state.selectedIds.has(resource.id)
+        ? t("files.stateSelected")
+        : t("files.statePartial");
     }
     if (state.selectedIds.has(resource.id)) {
-      return "Selected";
+      return t("files.stateSelected");
     }
-    return "Ready";
+    return t("files.stateReady");
   }
 
   function syncTableScrollbar(table, scroller, variable) {
@@ -5702,18 +5780,18 @@
 
   const resourceTypeDefinitions = {
     image: {
-      label: "图片",
-      title: "普通图片",
+      labelKey: "files.typeImage",
+      titleKey: "files.typeImageTitle",
       icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>',
     },
     animation: {
-      label: "动画",
-      title: "DEF 动画，按动画一起处理",
+      labelKey: "files.typeAnimation",
+      titleKey: "files.typeAnimationTitle",
       icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/><path d="m10 9 5 3-5 3z"/></svg>',
     },
     packed: {
-      label: "图集",
-      title: "DEF 图集（不是动画），按静态图片处理",
+      labelKey: "files.typeAtlas",
+      titleKey: "files.typeAtlasTitle",
       icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 22H4a2 2 0 0 1-2-2V6"/><path d="m22 13-1.296-1.296a2.41 2.41 0 0 0-3.408 0L11 18"/><circle cx="12" cy="8" r="2"/><rect x="6" y="2" width="16" height="16" rx="2"/></svg>',
     },
   };
@@ -5733,7 +5811,7 @@
     const definition = resourceTypeDefinitions[kind];
     const badge = document.createElement("span");
     badge.className = `resource-type-badge resource-type-${kind}`;
-    badge.title = definition.title;
+    badge.title = t(definition.titleKey);
 
     const icon = document.createElement("span");
     icon.className = "resource-type-icon";
@@ -5742,7 +5820,7 @@
 
     const label = document.createElement("span");
     label.className = "resource-type-label";
-    label.textContent = definition.label;
+    label.textContent = t(definition.labelKey);
     badge.append(icon, label);
     return badge;
   }
@@ -5771,18 +5849,18 @@
     if (resolutionCell) {
       resolutionCell.textContent = formatResourceResolution(resource);
       resolutionCell.title = !resource.metadataLoaded
-        ? "正在读取分辨率"
+        ? t("files.resolutionLoading")
         : resource.metadataAvailable
-          ? `分辨率：${resource.width}×${resource.height}`
-          : "分辨率不可用";
+          ? t("files.resolutionValue", { width: resource.width, height: resource.height })
+          : t("files.resolutionUnavailable");
     }
     if (framesCell) {
       framesCell.textContent = formatResourceFrames(resource);
       framesCell.title = !resource.metadataLoaded
-        ? "正在读取帧数"
+        ? t("files.framesLoading")
         : resource.metadataAvailable
-          ? `帧数：${Math.max(1, Number(resource.frameCount || 1))}`
-          : "帧数不可用";
+          ? t("files.framesValue", { count: Math.max(1, Number(resource.frameCount || 1)) })
+          : t("files.framesUnavailable");
     }
   }
 
@@ -5896,27 +5974,34 @@
     const resources = filteredResources();
     const node = state.nodes.get(state.selectedNodeId);
     const statusLabels = {
-      all: "全部",
-      generated: "已生成",
-      ungenerated: "未生成",
+      all: t("files.statusAll"),
+      generated: t("files.statusGenerated"),
+      ungenerated: t("files.statusUngenerated"),
     };
+    const activeStatusLabel = statusLabels[state.fileStatusFilter] || "";
     elements.fileList.replaceChildren();
     elements.fileCount.textContent = state.fileStatusFilter === "all"
-      ? `${resources.length} files`
-      : `${resources.length} files · ${statusLabels[state.fileStatusFilter]}`;
+      ? t("files.countLabel", { count: resources.length })
+      : t("files.countFilteredLabel", {
+        count: resources.length,
+        status: activeStatusLabel,
+      });
     elements.resourceNodeLabel.textContent = state.search
-      ? `Search: ${state.search}`
+      ? t("files.searchHeader", { query: state.search })
       : state.fileStatusFilter === "all"
         ? node?.name || ""
-        : `${node?.name || ""} · ${statusLabels[state.fileStatusFilter]}`;
+        : t("files.nodeFilteredHeader", {
+          node: node?.name || "",
+          status: activeStatusLabel,
+        });
     if (!resources.length) {
       const empty = document.createElement("div");
       empty.className = "empty-state";
       empty.textContent = state.search
-        ? "No matching resources."
+        ? t("files.emptySearch")
         : state.fileStatusFilter === "all"
-          ? "This category has no direct files."
-          : `此分类没有${statusLabels[state.fileStatusFilter]}的文件。`;
+          ? t("files.emptyCategory")
+          : t("files.emptyFiltered", { status: activeStatusLabel });
       elements.fileList.append(empty);
       requestAnimationFrame(syncFileTableScrollbar);
       return;
@@ -5966,20 +6051,20 @@
       }
       setCheckboxState(check, checkState);
       check.title = resource.generated
-        ? "已生成"
+        ? t("files.checkGenerated")
         : resource.hasGeneratedFiles && !resource.selectable
-          ? "部分已生成：当前不可选择"
+          ? t("files.checkPartialUnavailable")
           : resource.unavailable
-          ? "已禁用：不可直接生成"
+          ? t("files.checkDisabledDirect")
           : resource.excluded
-            ? "已禁用：类别设置为不处理高清"
+            ? t("files.checkDisabledSkip")
             : resource.hasGeneratedFiles
               ? selected
-                ? "已选中：将补齐尚未生成的倍率"
-                : "部分已生成：将补齐尚未生成的倍率"
+                ? t("files.checkSelectedFill")
+                : t("files.checkPartialFill")
               : selected
-                ? "完全选中"
-                : "可选择生成";
+                ? t("files.checkAllSelected")
+                : t("files.checkSelectable");
       check.addEventListener("click", (event) => {
         event.stopPropagation();
         toggleResource(resource);
@@ -6036,8 +6121,8 @@
         : "-";
       mapping.append(mappingText);
       mapping.title = mappingNames.length
-        ? `Mapping configurations: ${mappingNames.join(", ")}`
-        : "No mapping configuration";
+        ? t("files.mappingConfigsTitle", { names: mappingNames.join(", ") })
+        : t("files.mappingConfigsNoneTitle");
       row.append(mapping);
 
       const status = document.createElement("span");
@@ -6355,7 +6440,10 @@
     const targetPair = findMappingPairForResource(resource, preferredFrame);
     if (!targetPair) {
       showNotice(
-        `在 Mapping "${resolvedMappingName}" 中未找到资源：${resource.fileName || resource.path}`
+        t("files.noticeMappingResourceNotFound", {
+          mapping: resolvedMappingName,
+          name: resource.fileName || resource.path,
+        })
       );
       return false;
     }
@@ -6478,7 +6566,11 @@
   function jumpToResourceTarget(target) {
     const resource = findResourceForJump(target);
     if (!resource) {
-      showNotice(`未找到目标资源：${target?.name || target?.resourcePath || ""}`);
+      showNotice(
+        t("files.noticeJumpTargetNotFound", {
+          name: target?.name || target?.resourcePath || "",
+        })
+      );
       return false;
     }
 
@@ -6652,8 +6744,11 @@
   function updateSelectionSummary() {
     const rowCount = state.selectedRowIds.size;
     elements.selectionSummary.textContent = rowCount > 1
-      ? `${rowCount} rows · ${state.selectedIds.size} for generation`
-      : `${state.selectedIds.size} selected`;
+      ? t("files.selectedSummaryWithRows", {
+        rows: rowCount,
+        count: state.selectedIds.size,
+      })
+      : t("files.selectedSummary", { count: state.selectedIds.size });
   }
 
   function clearSelectedResources() {
@@ -6671,7 +6766,7 @@
   function queueSelectionSave() {
     clearTimeout(state.selectionTimer);
     elements.generateButton.disabled = true;
-    elements.generateButton.textContent = "Saving...";
+    setButtonLabel(elements.generateButton, t("common.saving"));
     state.selectionTimer = setTimeout(async () => {
       try {
         await saveSelection();
@@ -6744,9 +6839,10 @@
 
   function updatePlayButton() {
     const active = state.preview.playing || isPlaybackPending();
+    const label = active ? t("preview.pause") : t("preview.play");
     elements.playButton.textContent = active ? "||" : "P";
-    elements.playButton.title = active ? "Pause" : "Play";
-    elements.playButton.setAttribute("aria-label", active ? "Pause" : "Play");
+    elements.playButton.title = label;
+    elements.playButton.setAttribute("aria-label", label);
   }
 
   function pausePlaybackTimer() {
@@ -6905,6 +7001,7 @@
       contextPadding: Number.isInteger(raw.contextPadding) ? raw.contextPadding : 160,
       feather: Number.isInteger(raw.feather) ? raw.feather : 16,
       matting: Boolean(raw.matting),
+      preserveColor: Boolean(raw.preserveColor),
       referenceImage: String(raw.referenceImage || ""),
       contours: normalizeRefineContours(raw.contours),
     };
@@ -6939,11 +7036,11 @@
       return null;
     }
     if (!/^\d+$/.test(text)) {
-      throw new Error("Seed 必须是非负整数，留空表示恢复默认。");
+      throw new Error(t("aiConfig.errorSeedInvalid"));
     }
     const parsed = Number(text);
     if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 2147483647) {
-      throw new Error("Seed 必须在 0 到 2147483647 之间。");
+      throw new Error(t("aiConfig.errorSeedRange"));
     }
     return parsed;
   }
@@ -6969,44 +7066,82 @@
     const hasResRefine = Boolean(normalizedSingleRefine(resource?.refine));
     const refineEntries = fixedFrameRefineEntries(resource);
     const refineCount = (hasResRefine ? 1 : 0) + refineEntries.length;
-    const refineSuffix = refineCount > 0 ? ` · ${refineCount}精修` : "";
-    const frameDetail = frameEntries.length
-      ? `\n固定帧: ${frameEntries.slice(0, 8).map(([frameNum, value]) => `#${frameNum}=${value}`).join(", ")}${frameEntries.length > 8 ? ` 等共 ${frameEntries.length} 帧` : ""}`
+    const refineSuffix = refineCount > 0
+      ? t("aiConfig.seedBadgeRefineSuffix", { count: refineCount })
       : "";
+    const frameDetail = frameEntries.length
+      ? t("aiConfig.seedTitleFramesLine", {
+        items: frameEntries
+          .slice(0, 8)
+          .map(([frameNum, value]) => `#${frameNum}=${value}`)
+          .join(", "),
+        more: frameEntries.length > 8
+          ? t("aiConfig.seedTitleFramesMore", { count: frameEntries.length })
+          : "",
+      })
+      : "";
+    const refineItems = [
+      ...(hasResRefine ? [t("aiConfig.seedTitleRefineWhole")] : []),
+      ...refineEntries.slice(0, 6).map(([frameNum, cfg]) => `#${frameNum}(s${cfg.seed})`),
+    ].join(", ");
     const refineDetail = refineCount > 0
-      ? `\n后处理精修: ${hasResRefine ? "整图" : ""}${hasResRefine && refineEntries.length ? ", " : ""}${refineEntries.slice(0, 6).map(([frameNum, cfg]) => `#${frameNum}(s${cfg.seed})`).join(", ")}`
+      ? t("aiConfig.seedTitleRefineLine", { items: refineItems })
       : "";
     if (hasResSeed && frameEntries.length > 0) {
       return {
-        label: `${resource.seed} · +${frameEntries.length}帧${refineSuffix}`,
-        title: `整图固定 Seed: ${resource.seed}${frameDetail}${refineDetail}`,
+        label: t("aiConfig.seedBadgeMultiFrame", {
+          seed: resource.seed,
+          count: frameEntries.length,
+          refine: refineSuffix,
+        }),
+        title: t("aiConfig.seedTitleWhole", {
+          seed: resource.seed,
+          frames: frameDetail,
+          refine: refineDetail,
+        }),
         stateClass: "is-fixed",
       };
     }
     if (hasResSeed) {
       return {
         label: `${resource.seed}${refineSuffix}`,
-        title: `固定 Seed: ${resource.seed}${refineDetail}`,
+        title: t("aiConfig.seedTitleFixed", {
+          seed: resource.seed,
+          refine: refineDetail,
+        }),
         stateClass: "is-fixed",
       };
     }
     if (frameEntries.length > 0) {
       return {
-        label: `默认 · ${frameEntries.length}帧${refineSuffix}`,
-        title: `默认 Seed: ${state.defaultSeed}${frameDetail}${refineDetail}`,
+        label: t("aiConfig.seedBadgeDefaultFrames", {
+          count: frameEntries.length,
+          refine: refineSuffix,
+        }),
+        title: t("aiConfig.seedTitleDefault", {
+          seed: state.defaultSeed,
+          frames: frameDetail,
+          refine: refineDetail,
+        }),
         stateClass: "is-frame-only",
       };
     }
     if (refineCount > 0) {
       return {
-        label: `默认${refineSuffix}`,
-        title: `使用软件默认 Seed (${state.defaultSeed})${refineDetail}`,
+        label: t("aiConfig.seedBadgeDefault", { refine: refineSuffix }),
+        title: t("aiConfig.seedTitleSoftwareDefault", {
+          seed: state.defaultSeed,
+          refine: refineDetail,
+        }),
         stateClass: "is-frame-only",
       };
     }
     return {
-      label: "默认",
-      title: `使用软件默认 Seed (${state.defaultSeed})`,
+      label: t("common.default"),
+      title: t("aiConfig.seedTitleSoftwareDefault", {
+        seed: state.defaultSeed,
+        refine: "",
+      }),
       stateClass: "is-default",
     };
   }
@@ -7060,8 +7195,8 @@
     applySeedUpdateResponse(result);
     showTemporaryNotice(
       seed === null
-        ? `已恢复 ${ids.length} 个资源为默认 Seed (${state.defaultSeed})。`
-        : `已固定 ${ids.length} 个资源的 Seed 为 ${seed}。`
+        ? t("aiConfig.noticeSeedRestored", { count: ids.length, seed: state.defaultSeed })
+        : t("aiConfig.noticeSeedFixed", { count: ids.length, seed })
     );
   }
 
@@ -7074,8 +7209,8 @@
     applySeedUpdateResponse(result);
     showTemporaryNotice(
       seed === null
-        ? `已清除第 #${frameNumber} 帧的固定 Seed。`
-        : `已固定第 #${frameNumber} 帧的 Seed 为 ${seed}。`
+        ? t("aiConfig.noticeFrameSeedCleared", { frame: frameNumber })
+        : t("aiConfig.noticeFrameSeedFixed", { frame: frameNumber, seed })
     );
   }
 
@@ -7086,11 +7221,13 @@
     }
     const result = await apiJson("PUT", "resource-tree/refines", payload);
     applyRefineUpdateResponse(result);
-    const scope = frameNumber !== null ? `第 #${frameNumber} 帧` : "该图片";
+    const scope = frameNumber !== null
+      ? t("aiConfig.refineScopeFrame", { frame: frameNumber })
+      : t("aiConfig.refineScopeImage");
     showTemporaryNotice(
       refine === null
-        ? `已清除${scope}的 AI 后处理精修配置。`
-        : `已保存${scope}的 AI 后处理精修配置 (seed=${refine.seed})。`
+        ? t("aiConfig.noticeRefineCleared", { scope })
+        : t("aiConfig.noticeRefineSaved", { scope, seed: refine.seed })
     );
   }
 
@@ -7104,14 +7241,16 @@
       ? String(single.seed)
       : "";
     await dialogs.prompt({
-      title: single ? `设置 Seed - ${single.fileName}` : `批量设置 Seed (${list.length} 个资源)`,
-      message: `留空表示使用软件默认 Seed (${state.defaultSeed})；填写非负整数则固定该资源的 Seed。`,
+      title: single
+        ? t("aiConfig.dialogSeedTitleSingle", { name: single.fileName })
+        : t("aiConfig.dialogSeedTitleMulti", { count: list.length }),
+      message: t("aiConfig.dialogSeedMessage", { seed: state.defaultSeed }),
       label: "Seed",
       value: currentValue,
-      placeholder: `默认 (${state.defaultSeed})`,
+      placeholder: t("aiConfig.seedPlaceholderWithDefault", { seed: state.defaultSeed }),
       required: false,
-      confirmText: "保存",
-      busyText: "保存中...",
+      confirmText: t("common.save"),
+      busyText: t("common.saving"),
       validate: (value) => {
         try {
           parseSeedInputText(value);
@@ -7181,21 +7320,25 @@
 
     elements.previewSeedEffective.className = `seed-effective-badge is-${effective.source}`;
     elements.previewSeedEffective.textContent = effective.source === "frame"
-      ? `生效: ${effective.value} (帧固定)`
+      ? t("aiConfig.seedEffectiveFrame", { value: effective.value })
       : effective.source === "resource"
-        ? `生效: ${effective.value} (整图固定)`
-        : `生效: ${effective.value} (默认)`;
+        ? t("aiConfig.seedEffectiveResource", { value: effective.value })
+        : t("aiConfig.seedEffectiveDefault", { value: effective.value });
     if (elements.previewAiSeedSummary) {
       elements.previewAiSeedSummary.className = `seed-effective-badge is-${effective.source}`;
       elements.previewAiSeedSummary.textContent = effective.source === "frame"
-        ? `Seed ${effective.value} (帧)`
+        ? t("aiConfig.seedSummaryFrame", { value: effective.value })
         : effective.source === "resource"
-          ? `Seed ${effective.value}`
-          : `Seed ${effective.value} (默认)`;
+          ? t("aiConfig.seedSummaryResource", { value: effective.value })
+          : t("aiConfig.seedSummaryDefault", { value: effective.value });
     }
 
-    elements.resourceSeedLabel.textContent = isMultiFrame ? "整图 Seed" : "图片 Seed";
-    elements.resourceSeedInput.placeholder = `默认 (${state.defaultSeed})`;
+    elements.resourceSeedLabel.textContent = isMultiFrame
+      ? t("aiConfig.wholeSeed")
+      : t("aiConfig.imageSeed");
+    elements.resourceSeedInput.placeholder = t("aiConfig.seedPlaceholderWithDefault", {
+      seed: state.defaultSeed,
+    });
     if (document.activeElement !== elements.resourceSeedInput) {
       elements.resourceSeedInput.value = hasFixedSeedValue(resource.seed)
         ? String(resource.seed)
@@ -7206,10 +7349,10 @@
     elements.frameSeedGroup.hidden = !isMultiFrame;
     const frameSeeds = normalizedResourceFrameSeeds(resource);
     if (isMultiFrame) {
-      elements.frameSeedLabel.textContent = `帧 #${frameNumber}`;
+      elements.frameSeedLabel.textContent = t("aiConfig.frameSeedLabel", { frame: frameNumber });
       const inheritedLabel = hasFixedSeedValue(resource.seed)
-        ? `跟随整图 (${resource.seed})`
-        : `默认 (${state.defaultSeed})`;
+        ? t("aiConfig.seedPlaceholderFollowWhole", { seed: resource.seed })
+        : t("aiConfig.seedPlaceholderWithDefault", { seed: state.defaultSeed });
       elements.frameSeedInput.placeholder = inheritedLabel;
       const currentFrameSeed = frameSeeds[String(frameNumber)];
       if (document.activeElement !== elements.frameSeedInput) {
@@ -7228,7 +7371,7 @@
         const chip = document.createElement("span");
         chip.className = "frame-seed-chip";
         chip.classList.toggle("active", fNum === frameNumber);
-        chip.title = `跳转到第 #${fNum} 帧 · 固定 Seed ${seedValue}`;
+        chip.title = t("aiConfig.frameSeedChipTitle", { frame: fNum, seed: seedValue });
         const label = document.createElement("span");
         label.textContent = `#${fNum}: ${seedValue}`;
         chip.append(label);
@@ -7240,7 +7383,7 @@
         remove.type = "button";
         remove.className = "frame-seed-chip-remove";
         remove.textContent = "×";
-        remove.title = `清除第 #${fNum} 帧的固定 Seed`;
+        remove.title = t("aiConfig.frameSeedChipRemoveTitle", { frame: fNum });
         remove.addEventListener("click", (event) => {
           event.stopPropagation();
           void saveFrameSeed(resource.id, fNum, null).catch(handleError);
@@ -7265,8 +7408,8 @@
         state.refineEditor.dragging = null;
       }
       elements.previewRefineTitle.textContent = isMultiFrame
-        ? `AI 后处理精修 · 帧 #${frameNumber}`
-        : "AI 后处理精修";
+        ? t("aiConfig.refineHeadingFrame", { frame: frameNumber })
+        : t("aiConfig.refineHeading");
       elements.previewRefineStatus.className = activeRefine
         ? "seed-effective-badge is-refine"
         : "seed-effective-badge is-default";
@@ -7274,24 +7417,32 @@
         const modelTag = activeRefine.model === "qwen-image-2.1-turbo" ? "Qwen2.1" : "FLUX.2";
         const parts = [modelTag, `s${activeRefine.seed}`, `${activeRefine.resolution}px`];
         if (activeRefine.tiled) {
-          parts.push("分块");
+          parts.push(t("aiConfig.refinePartTiled"));
         }
         if (activeRefine.matting) {
           parts.push("BiRefNet");
         }
-        if (activeRefine.contours.length > 0) {
-          parts.push(`${activeRefine.contours.length}区`);
+        if (activeRefine.preserveColor) {
+          parts.push(t("aiConfig.refinePartLockColor"));
         }
-        elements.previewRefineStatus.textContent = `已启用 (${parts.join(" · ")})`;
+        if (activeRefine.contours.length > 0) {
+          parts.push(t("aiConfig.refinePartRegions", { count: activeRefine.contours.length }));
+        }
+        const joinedParts = parts.join(" · ");
+        elements.previewRefineStatus.textContent = t("aiConfig.refineStatusEnabled", {
+          parts: joinedParts,
+        });
         if (elements.previewAiRefineSummary) {
           elements.previewAiRefineSummary.className = "seed-effective-badge is-refine";
-          elements.previewAiRefineSummary.textContent = `精修: ${parts.join(" · ")}`;
+          elements.previewAiRefineSummary.textContent = t("aiConfig.refineSummaryEnabled", {
+            parts: joinedParts,
+          });
         }
       } else {
-        elements.previewRefineStatus.textContent = "未启用";
+        elements.previewRefineStatus.textContent = t("aiConfig.refineStatusDisabled");
         if (elements.previewAiRefineSummary) {
           elements.previewAiRefineSummary.className = "seed-effective-badge is-default";
-          elements.previewAiRefineSummary.textContent = "精修: 未启用";
+          elements.previewAiRefineSummary.textContent = t("aiConfig.refineSummaryDisabled");
         }
       }
       if (document.activeElement !== elements.refinePromptInput) {
@@ -7326,6 +7477,9 @@
       if (elements.refineMattingInput && document.activeElement !== elements.refineMattingInput) {
         elements.refineMattingInput.checked = Boolean(activeRefine?.matting);
       }
+      if (elements.refinePreserveColorInput && document.activeElement !== elements.refinePreserveColorInput) {
+        elements.refinePreserveColorInput.checked = Boolean(activeRefine?.preserveColor);
+      }
       elements.refineSeedInput.placeholder = String(state.defaultRefineSeed);
       elements.refineClear.disabled = !activeRefine;
       updateRefineContourToolbar();
@@ -7339,9 +7493,16 @@
           const chip = document.createElement("span");
           chip.className = "frame-seed-chip is-refine";
           chip.classList.toggle("active", fNum === frameNumber);
-          chip.title = `跳转到第 #${fNum} 帧 · AI 精修 (seed=${cfg.seed})\n${cfg.prompt}`;
+          chip.title = t("aiConfig.frameRefineChipTitle", {
+            frame: fNum,
+            seed: cfg.seed,
+            prompt: cfg.prompt,
+          });
           const label = document.createElement("span");
-          label.textContent = `#${fNum} 精修 (s${cfg.seed})`;
+          label.textContent = t("aiConfig.frameRefineChipLabel", {
+            frame: fNum,
+            seed: cfg.seed,
+          });
           chip.append(label);
           chip.addEventListener("click", () => {
             stopPlayback();
@@ -7351,7 +7512,7 @@
           remove.type = "button";
           remove.className = "frame-seed-chip-remove";
           remove.textContent = "×";
-          remove.title = `清除第 #${fNum} 帧的 AI 精修`;
+          remove.title = t("aiConfig.frameRefineChipRemoveTitle", { frame: fNum });
           remove.addEventListener("click", (event) => {
             event.stopPropagation();
             void saveRefineConfig(resource.id, fNum, null).catch(handleError);
@@ -7681,11 +7842,11 @@
     divider.className = "split-divider";
     divider.tabIndex = 0;
     divider.setAttribute("role", "separator");
-    divider.setAttribute("aria-label", "Comparison split position");
+    divider.setAttribute("aria-label", t("preview.splitDividerAria"));
     divider.setAttribute("aria-orientation", "vertical");
     divider.setAttribute("aria-valuemin", "0");
     divider.setAttribute("aria-valuemax", "100");
-    divider.title = "Drag to adjust the comparison split";
+    divider.title = t("preview.splitDividerTitle");
     let splitDragging = false;
     const updateFromPointer = (event) => {
       const rect = view.getBoundingClientRect();
@@ -8403,11 +8564,15 @@
       }
     }
 
-    elements.previewName.textContent =
-      `${resources.length} resources selected`;
-    elements.previewPath.textContent = `${resources.length} files`;
-    elements.previewDetail.textContent =
-      "Double-click a thumbnail to return to single-resource preview.";
+    state.preview.detail = null;
+    state.preview.multiCount = resources.length;
+    elements.previewName.textContent = t("preview.multiSelectedName", {
+      count: resources.length,
+    });
+    elements.previewPath.textContent = t("preview.multiSelectedPath", {
+      count: resources.length,
+    });
+    elements.previewDetail.textContent = t("preview.multiSelectedDetail");
     elements.previewSource.textContent = "";
     setPreviewModeButtons();
     updatePlaybackControls();
@@ -8416,6 +8581,8 @@
   function clearPreview() {
     cancelMultiPreviewLoading();
     state.preview.loading = false;
+    state.preview.detail = null;
+    state.preview.multiCount = 0;
     pausePlaybackTimer();
     ++state.previewRequest;
     ++state.previewNavigation;
@@ -8442,9 +8609,9 @@
     elements.previewStage.replaceChildren();
     const empty = document.createElement("div");
     empty.className = "empty-state";
-    empty.textContent = "Select a resource to preview it.";
+    empty.textContent = t("preview.empty");
     elements.previewStage.append(empty, elements.previewBusy);
-    elements.previewName.textContent = "No resource selected";
+    elements.previewName.textContent = t("preview.noneSelected");
     elements.previewPath.textContent = "";
     elements.previewDetail.textContent = "";
     elements.previewSource.textContent = "";
@@ -8501,12 +8668,12 @@
     elements.previewStage.classList.remove("multi-selection", "is-side-by-side");
     const loading = document.createElement("div");
     loading.className = "empty-state";
-    loading.textContent = "Loading preview...";
+    loading.textContent = t("preview.loading");
     replacePreviewContent(loading);
     if (resource) {
       elements.previewName.textContent = resource.fileName;
       elements.previewPath.textContent = resource.path;
-      elements.previewDetail.textContent = "Loading resource information...";
+      elements.previewDetail.textContent = t("preview.loadingInfo");
       elements.previewSource.textContent = resource.sourcePath
         ? `${resource.sourcePath} | ${resource.sourceEntry || "-"}`
         : "";
@@ -8545,20 +8712,10 @@
         && ["ai", "split", "side-by-side"].includes(state.preview.mode)) {
         state.preview.mode = "original";
       }
+      state.preview.detail = detail;
       elements.previewName.textContent = detail.name || resource?.fileName || id;
       elements.previewPath.textContent = detail.path || resource?.path || "";
-      const dimensions = detail.width && detail.height
-        ? `${detail.width}x${detail.height}`
-        : "Unknown size";
-      const generated = detail.generated
-        ? `Generated x${(detail.generatedScales || []).join("/x")}`
-        : (detail.generatedScales || []).length
-          ? `Partial x${(detail.generatedScales || []).join("/x")}`
-          : "Not generated";
-      const updatedLabel = formatGeneratedUpdatedAt(detail.generatedUpdatedAt);
-      const updatedSuffix = updatedLabel ? ` | Updated ${updatedLabel}` : "";
-      elements.previewDetail.textContent =
-        `${dimensions} | ${detail.frameCount} frames | ${formatBytes(detail.size)} | ${generated}${updatedSuffix}`;
+      elements.previewDetail.textContent = formatPreviewDetailLine(detail);
       if (resource) {
         resource.sourcePath = detail.sourcePath || resource.sourcePath || "";
         resource.sourceEntry = detail.sourceEntry || resource.sourceEntry || "";
@@ -8739,13 +8896,39 @@
     });
   }
 
+  function formatPreviewDetailLine(detail) {
+    if (!detail) {
+      return "";
+    }
+    const dimensions = detail.width && detail.height
+      ? `${detail.width}x${detail.height}`
+      : t("preview.unknownSize");
+    const scales = (detail.generatedScales || []).join("/x");
+    const generated = detail.generated
+      ? t("preview.generatedScales", { scales })
+      : (detail.generatedScales || []).length
+        ? t("preview.partialScales", { scales })
+        : t("preview.notGenerated");
+    const updatedLabel = formatGeneratedUpdatedAt(detail.generatedUpdatedAt);
+    const updated = updatedLabel
+      ? t("preview.updatedSuffix", { time: updatedLabel })
+      : "";
+    return t("preview.detailLine", {
+      dimensions,
+      frames: detail.frameCount,
+      size: formatBytes(detail.size),
+      generated,
+      updated,
+    });
+  }
+
   async function promptAddGroup() {
     await promptTreeName({
-      title: "Add directory",
-      label: "Directory name",
-      value: "New directory",
-      confirmText: "Add",
-      busyText: "Adding...",
+      title: t("tree.dialogAddDirTitle"),
+      label: t("tree.dialogAddDirLabel"),
+      value: t("tree.dialogAddDirDefault"),
+      confirmText: t("common.add"),
+      busyText: t("common.adding"),
       payload: (name) => ({ operation: "add-group", name }),
     });
   }
@@ -8759,17 +8942,18 @@
     const preview = targets.slice(0, 3).map((resource) => resource.path).join("; ");
     const summary = single
       ? targets[0].path
-      : `${preview}${targets.length > 3 ? ` (+${targets.length - 3} more)` : ""}`;
+      : `${preview}${targets.length > 3 ? t("files.dialogDeleteSummaryMore", { count: targets.length - 3 }) : ""}`;
     await dialogs.confirm({
-      title: "Delete generated HD files",
-      message:
-        `This removes generated x2/x3/x4 files for ${targets.length} ` +
-        `${single ? "selected resource" : "selected resources"}. ` +
-        "Empty archives and an empty mod.json will also be removed.",
-      summaryLabel: single ? "Resource" : "Resources",
+      title: t("files.dialogDeleteTitle"),
+      message: single
+        ? t("files.dialogDeleteMessageSingle")
+        : t("files.dialogDeleteMessageMulti", { count: targets.length }),
+      summaryLabel: single
+        ? t("files.dialogDeleteSummarySingle")
+        : t("files.dialogDeleteSummaryMulti"),
       summary,
-      confirmText: "Delete",
-      busyText: "Deleting...",
+      confirmText: t("common.delete"),
+      busyText: t("common.deleting"),
       danger: true,
       onConfirm: async () => {
         await deleteGeneratedResources(targets);
@@ -8780,16 +8964,14 @@
   async function showTreeDeleteDialog(node) {
     const parentId = state.parents.get(node.id);
     const parentNode = parentId ? state.nodes.get(parentId) : null;
-    const parentName = parentNode?.name || "父类别";
+    const parentName = parentNode?.name || t("tree.parentFallback");
     await dialogs.confirm({
-      title: "Delete directory",
-      message:
-        `Only the category-tree entry is removed. Resource files are not ` +
-        `deleted; files in this category will be moved to "${parentName}".`,
-      summaryLabel: "Directory",
+      title: t("tree.dialogDeleteDirTitle"),
+      message: t("tree.dialogDeleteDirMessage", { parent: parentName }),
+      summaryLabel: t("tree.dialogDeleteDirSummaryLabel"),
       summary: node.name,
-      confirmText: "Delete",
-      busyText: "Deleting...",
+      confirmText: t("common.delete"),
+      busyText: t("common.deleting"),
       danger: true,
       onConfirm: async () => {
         const selectedInsideDeleted =
@@ -8836,8 +9018,8 @@
         const emptyButton = document.createElement("button");
         emptyButton.type = "button";
         emptyButton.disabled = true;
-        emptyButton.textContent = "跳转到 Mapping";
-        emptyButton.title = "当前资源未配置 Mapping";
+        emptyButton.textContent = t("files.menuJumpMapping");
+        emptyButton.title = t("files.menuJumpMappingNoneTitle");
         elements.resourceMenuMappings.append(emptyButton);
       } else if (mappingNames.length === 1) {
         const mappingName = mappingNames[0];
@@ -8845,18 +9027,18 @@
         button.type = "button";
         button.dataset.resourceCommand = "jump-mapping";
         button.dataset.mappingName = mappingName;
-        button.textContent = `跳转到 Mapping: ${mappingName}`;
-        button.title = `跳转到 Mapping 页面并定位此文件：${mappingName}`;
+        button.textContent = t("files.menuJumpMappingOne", { name: mappingName });
+        button.title = t("files.menuJumpMappingTitle", { name: mappingName });
         elements.resourceMenuMappings.append(button);
       } else {
-        addMenuGroupLabel(elements.resourceMenuMappings, "跳转到 Mapping");
+        addMenuGroupLabel(elements.resourceMenuMappings, t("files.menuJumpMapping"));
         for (const mappingName of mappingNames) {
           const button = document.createElement("button");
           button.type = "button";
           button.dataset.resourceCommand = "jump-mapping";
           button.dataset.mappingName = mappingName;
           button.textContent = mappingName;
-          button.title = `跳转到 Mapping 页面并定位此文件：${mappingName}`;
+          button.title = t("files.menuJumpMappingTitle", { name: mappingName });
           elements.resourceMenuMappings.append(button);
         }
       }
@@ -8915,7 +9097,7 @@
     if (node.virtualGroup) {
       addMenuButton(
         elements.treeMenu,
-        "This directory is managed automatically.",
+        t("tree.autoManagedMenu"),
         async () => {},
         true
       );
@@ -8923,16 +9105,16 @@
       return;
     }
     if (node.virtualRoot || node.configuredRoot) {
-      addMenuButton(elements.treeMenu, "Add dir", async () => {
+      addMenuButton(elements.treeMenu, t("tree.menuAddDir"), async () => {
         await promptAddGroup();
       });
-      addMenuButton(elements.treeMenu, "Rename", async () => {
+      addMenuButton(elements.treeMenu, t("tree.menuRename"), async () => {
         await promptTreeName({
-          title: "Rename root directory",
-          label: "Root name",
+          title: t("tree.dialogRenameRootTitle"),
+          label: t("tree.dialogRenameRootLabel"),
           value: node.name,
-          confirmText: "Rename",
-          busyText: "Renaming...",
+          confirmText: t("common.rename"),
+          busyText: t("common.renaming"),
           payload: (name) => ({ operation: "rename-root", name }),
         });
       });
@@ -8940,13 +9122,13 @@
       return;
     }
     const path = node.path || [];
-    addMenuButton(elements.treeMenu, "Add dir", async () => {
+    addMenuButton(elements.treeMenu, t("tree.menuAddDir"), async () => {
       await promptTreeName({
-        title: "Add directory",
-        label: "Directory name",
-        value: "New directory",
-        confirmText: "Add",
-        busyText: "Adding...",
+        title: t("tree.dialogAddDirTitle"),
+        label: t("tree.dialogAddDirLabel"),
+        value: t("tree.dialogAddDirDefault"),
+        confirmText: t("common.add"),
+        busyText: t("common.adding"),
         payload: (name) => ({
           operation: "add-folder",
           groupIndex: node.groupIndex,
@@ -8955,13 +9137,13 @@
         }),
       });
     });
-    addMenuButton(elements.treeMenu, "Rename", async () => {
+    addMenuButton(elements.treeMenu, t("tree.menuRename"), async () => {
       await promptTreeName({
-        title: "Rename directory",
-        label: "Name",
+        title: t("tree.dialogRenameDirTitle"),
+        label: t("tree.dialogRenameDirLabel"),
         value: node.name,
-        confirmText: "Rename",
-        busyText: "Renaming...",
+        confirmText: t("common.rename"),
+        busyText: t("common.renaming"),
         payload: (name) => ({
           operation: "rename",
           groupIndex: node.groupIndex,
@@ -8973,12 +9155,12 @@
     const separator = document.createElement("span");
     separator.className = "menu-separator";
     elements.treeMenu.append(separator);
-    addMenuGroupLabel(elements.treeMenu, "高清方案");
+    addMenuGroupLabel(elements.treeMenu, t("tree.menuSchemeHeading"));
     const activeAlgorithm = node.skipGeneration
       ? "none"
       : node.algorithm || "realesrgan";
     const options = [
-      { value: "none", label: "不处理", installed: true },
+      { value: "none", label: t("tree.schemeSkip"), installed: true },
       ...(state.schemes || []).map((scheme) => ({
         value: scheme.algorithm,
         label: scheme.name,
@@ -8990,7 +9172,7 @@
     for (const option of options) {
       const label = option.installed
         ? option.label
-        : `${option.label}（未安装）`;
+        : t("tree.schemeNotInstalledSuffix", { label: option.label });
       const button = addMenuButton(elements.treeMenu, label, async () => {
         await treeOperation({
           operation: "algorithm",
@@ -9002,7 +9184,7 @@
       button.disabled = !option.installed;
       button.title = option.installed
         ? option.description || option.label
-        : option.status || "在 Qt 窗口的 Model schemes 中安装";
+        : option.status || t("tree.installInQtHint");
       button.classList.toggle("is-active", activeAlgorithm === option.value);
       button.setAttribute(
         "aria-pressed",
@@ -9012,7 +9194,7 @@
     if ((state.schemes || []).some((scheme) => !scheme.installed)) {
       const installHint = addMenuButton(
         elements.treeMenu,
-        "在 Qt 窗口的 Model schemes 中安装",
+        t("tree.installInQtHint"),
         async () => {}
       );
       installHint.disabled = true;
@@ -9022,7 +9204,7 @@
     elements.treeMenu.append(deleteSeparator);
     const deleteButton = addMenuButton(
       elements.treeMenu,
-      "Delete",
+      t("tree.menuDelete"),
       async () => {
         await showTreeDeleteDialog(node);
       }
@@ -9064,7 +9246,7 @@
         document.execCommand("copy");
         textarea.remove();
       }
-      showTemporaryNotice(`Copied ${resource.path}`);
+      showTemporaryNotice(t("files.noticeCopied", { path: resource.path }));
       return;
     }
     if (command === "set-animation" || command === "set-image") {
@@ -9085,9 +9267,11 @@
         }
       }
       renderFiles();
+      const kind = animation ? t("files.kindAnimation") : t("files.kindImage");
       showTemporaryNotice(
-        `Marked ${targets.length} ${targets.length === 1 ? "resource" : "resources"} `
-        + `as ${animation ? "animation" : "image"}.`
+        targets.length === 1
+          ? t("files.noticeMarkedSingle", { kind })
+          : t("files.noticeMarkedMulti", { count: targets.length, kind })
       );
       return;
     }
@@ -9118,8 +9302,9 @@
     }
 
     showNotice(
-      `Deleting generated HD files for ${targets.length} `
-      + `${targets.length === 1 ? "resource" : "resources"}...`
+      targets.length === 1
+        ? t("files.noticeDeletingSingle")
+        : t("files.noticeDeletingMulti", { count: targets.length })
     );
     const started = await apiJson("POST", "generated-file-deletions", {
       currentId: targets[0].id,
@@ -9139,16 +9324,17 @@
           (resource) => !state.resources.get(resource.id)?.hasGeneratedFiles
         )) {
           showTemporaryNotice(
-            `Deleted generated HD files for ${targets.length} `
-            + `${targets.length === 1 ? "resource" : "resources"}.`
+            targets.length === 1
+              ? t("files.noticeDeletedSingle")
+              : t("files.noticeDeletedMulti", { count: targets.length })
           );
           return;
         }
-        throw new Error("Some generated HD files could not be deleted.");
+        throw new Error(t("files.errorDeletePartial"));
       }
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
-    throw new Error("Timed out while deleting generated HD files.");
+    throw new Error(t("files.errorDeleteTimeout"));
   }
 
   async function load(preserveUi = false) {
@@ -9205,7 +9391,7 @@
       if (configuredGroups.length || configuredRootFileIds.length) {
         configuredRootChildren.push({
           id: "configured-root",
-          name: data.treeRoot?.name || "根目录",
+          name: data.treeRoot?.name || t("tree.rootFallback"),
           configuredRoot: true,
           groupIndex: -1,
           path: [],
@@ -9267,8 +9453,7 @@
           state.currentId = state.currentId || initial.fileIds?.[0] || "";
         }
       }
-      elements.sourceLabel.textContent =
-        `${data.source || "Data"} | config=${state.config} | mod=${state.mod}`;
+      updateSourceLabel();
       const visibleResources = filteredResources();
       const visibleIds = new Set(
         visibleResources.map((resource) => resource.id)
@@ -9495,16 +9680,16 @@
       return;
     }
     elements.generateButton.disabled = true;
-    elements.generateButton.textContent = "Starting...";
+    setButtonLabel(elements.generateButton, t("tree.starting"));
     try {
       await saveSelection();
       if (!state.generation.canGenerate) {
-        throw new Error("Select categories with ungenerated resources.");
+        throw new Error(t("tree.errorSelectToGenerate"));
       }
       const result = await apiJson("POST", "generation/jobs");
       applyGenerationState(result.generation);
       showNotice(
-        `Generation started for ${state.generation.selectedCount} resources.`
+        t("tree.noticeGenerationStarted", { count: state.generation.selectedCount })
       );
     } catch (error) {
       handleError(error);
@@ -9525,8 +9710,8 @@
     const label = elements.autoDetectAnimationsButton.querySelector("span");
     if (label) {
       label.textContent = state.autoDetectingAnimations
-        ? "判断中..."
-        : "自动判断动画";
+        ? t("files.autoDetectBusy")
+        : t("files.autoDetect");
     }
   }
 
@@ -9618,7 +9803,11 @@
     const updatedTotal = toTrueIds.length + toFalseIds.length;
     if (updatedTotal > 0) {
       showNotice(
-        `已更新 ${updatedTotal} 项动画类型并保存（→动画 ${toTrueIds.length}，→图集 ${toFalseIds.length}）。`
+        t("files.noticeAutoDetectUpdated", {
+          total: updatedTotal,
+          toAnim: toTrueIds.length,
+          toAtlas: toFalseIds.length,
+        })
       );
       state.noticeTimer = setTimeout(hideNotice, 3500);
     }
@@ -9630,7 +9819,7 @@
     }
     state.autoDetectingAnimations = true;
     updateAutoDetectButtonState();
-    showNotice("正在检查全部 DEF 资源的动画类型...");
+    showNotice(t("files.noticeAutoDetectChecking"));
     try {
       const result = await apiJson(
         "POST",
@@ -9660,7 +9849,9 @@
         });
       } else {
         showNotice(
-          `自动判断动画完成：共检测 ${Number(result.totalDefCount || 0)} 个 DEF 资源，未发现需要变更的资源。`
+          t("files.noticeAutoDetectNoChanges", {
+            total: Number(result.totalDefCount || 0),
+          })
         );
         state.noticeTimer = setTimeout(hideNotice, 3500);
       }
@@ -9705,7 +9896,7 @@
     }
     event.preventDefault();
     elements.treeMenu.replaceChildren();
-    addMenuButton(elements.treeMenu, "Add group", async () => {
+    addMenuButton(elements.treeMenu, t("tree.menuAddGroup"), async () => {
       await promptAddGroup();
     });
     positionMenu(elements.treeMenu, event);
@@ -9889,7 +10080,9 @@
     const ed = state.refineEditor;
     if (elements.refineContourEdit) {
       elements.refineContourEdit.classList.toggle("is-editing", ed.editing);
-      elements.refineContourEdit.textContent = ed.editing ? "完成框选" : "框选区域";
+      elements.refineContourEdit.textContent = ed.editing
+        ? t("aiConfig.contourEditDone")
+        : t("aiConfig.contourEdit");
     }
     if (elements.refineContourModeInclude) {
       elements.refineContourModeInclude.classList.toggle("active", ed.mode === "include");
@@ -9919,15 +10112,18 @@
     if (elements.refineContourSummary) {
       const parts = [];
       if (ed.contours.length > 0) {
-        parts.push(`${ed.contours.length} 区域`);
+        parts.push(t("aiConfig.contourSummaryRegions", { count: ed.contours.length }));
       }
       if (ed.draftPoints.length > 0) {
-        parts.push(`绘制中 ${ed.draftPoints.length} 点`);
+        parts.push(t("aiConfig.contourSummaryDraft", { count: ed.draftPoints.length }));
       }
       if (elements.refineTiledInput?.checked) {
         const preview = computeRefinePreviewTiles();
         if (preview.tiles.length > 0) {
-          parts.push(`${preview.cols}×${preview.rows} 分块`);
+          parts.push(t("aiConfig.contourSummaryTiles", {
+            cols: preview.cols,
+            rows: preview.rows,
+          }));
         }
       }
       elements.refineContourSummary.textContent = parts.join(" · ");
@@ -10219,6 +10415,7 @@
           feather: parseIntInRange(elements.refineFeatherInput?.value, 16, 0, 256),
           contextPadding: parseIntInRange(elements.refinePaddingInput?.value, 160, 0, 2048),
           matting: Boolean(elements.refineMattingInput?.checked),
+          preserveColor: Boolean(elements.refinePreserveColorInput?.checked),
           contours: cloneRefineContours(state.refineEditor.contours),
         };
         await saveRefineConfig(id, frameNumber, refinePayload);
@@ -10513,7 +10710,8 @@
     if (!previewWindow) {
       return;
     }
-    previewWindow.document.title = elements.previewName.textContent || "Preview";
+    previewWindow.document.title =
+      elements.previewName.textContent || t("preview.popoutTitle");
     const style = previewWindow.document.createElement("style");
     style.textContent =
       "html,body{margin:0;height:100%;background:#20262d}body{display:flex;overflow:auto}img{display:block;flex:none;margin:auto;max-width:none;image-rendering:auto;outline:1px solid rgba(255,255,255,0.35)}";
@@ -10872,10 +11070,72 @@
       showTemporaryNotice(message);
     },
   });
-  activateTab(state.activeTab, false);
-  if (state.activeTab !== "mapping") {
-    void loadMappings();
+  function updateSourceLabel() {
+    if (!elements.sourceLabel) {
+      return;
+    }
+    if (!state.data) {
+      elements.sourceLabel.textContent = t("app.loadingSource");
+      return;
+    }
+    elements.sourceLabel.textContent = t("app.sourceLabel", {
+      source: state.data.source || t("app.defaultSource"),
+      config: state.config,
+      mod: state.mod,
+    });
   }
-  void load();
-  syncGenerationPolling();
+
+  function refreshLocalizedUi() {
+    updateSourceLabel();
+    if (state.tree) {
+      renderTree();
+      renderFiles();
+    }
+    updateSelectionSummary();
+    applyGenerationState(state.generation);
+    updateAutoDetectButtonState();
+    updatePlayButton();
+    updatePreviewSeedBar();
+    updateRefineContourToolbar();
+    if (state.preview.multiple) {
+      const count = state.preview.multiCount || state.selectedRowIds.size;
+      elements.previewName.textContent = t("preview.multiSelectedName", { count });
+      elements.previewPath.textContent = t("preview.multiSelectedPath", { count });
+      elements.previewDetail.textContent = t("preview.multiSelectedDetail");
+    } else if (state.preview.detail) {
+      elements.previewDetail.textContent = formatPreviewDetailLine(state.preview.detail);
+    } else if (!state.preview.id) {
+      elements.previewName.textContent = t("preview.noneSelected");
+      const empty = elements.previewStage?.querySelector(".empty-state");
+      if (empty) {
+        empty.textContent = t("preview.empty");
+      }
+    }
+    const splitDivider = elements.previewStage?.querySelector(".split-divider");
+    if (splitDivider) {
+      splitDivider.setAttribute("aria-label", t("preview.splitDividerAria"));
+      splitDivider.title = t("preview.splitDividerTitle");
+    }
+    renderMappings();
+    renderMappingFrames();
+    void renderMappingPreview();
+  }
+
+  window.VcmiHighresI18n?.onChange?.(() => {
+    refreshLocalizedUi();
+  });
+
+  activateTab(state.activeTab, false);
+  (async () => {
+    try {
+      await window.VcmiHighresI18n?.ready;
+    } catch {
+      // Fall back to default keys if locale preload fails.
+    }
+    if (state.activeTab !== "mapping") {
+      void loadMappings();
+    }
+    void load();
+    syncGenerationPolling();
+  })();
 })();
