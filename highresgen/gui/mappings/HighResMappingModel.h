@@ -92,14 +92,6 @@ public:
 	) const;
 
 private:
-	bool loadSpecialtyMappings(QString & error);
-	bool loadCutoutBoundaries(QString & error);
-	bool loadMoraleMappings(QString & error);
-	bool loadSkillMappings(QString & error);
-	bool loadHeroInfoMapping(QString & error);
-	bool loadSpellIntMapping(QString & error);
-	bool loadCreatureSmallMappings(QString & error);
-	bool loadMainMenuMappings(QString & error);
 	bool loadConfiguredMappings(QString & error);
 	void loadSelection();
 
