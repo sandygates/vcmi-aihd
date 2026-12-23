@@ -605,7 +605,7 @@ def main() -> None:
         segs_k = load_csv_segments(args.kandinsky_csv)
         if len(segs_k) >= 3:
             kand_anim_flags = load_category_animation_flags(
-                args.category_dir / "ImageSR-2.0-Flash" / "category.json"
+                args.category_dir / "ImageSR-2-Flash" / "category.json"
             )
             recs_k, wall_k, zw_k, zb_k, zc_k, sc_k = extract_segment_records(
                 segs_k[2],

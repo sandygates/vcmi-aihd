@@ -1,0 +1,273 @@
+{
+    "mapping": [
+        {
+            "process": {
+                "operations": [
+                    {
+                        "horizontal": true,
+                        "type": "menu-keying",
+                        "vertical": true,
+                        "x": 644,
+                        "y": 70
+                    }
+                ]
+            },
+            "source": "SPRITES/MMENUNG.DEF",
+            "target": "SPRITES/MMENUNG.DEF"
+        },
+        {
+            "process": {
+                "operations": [
+                    {
+                        "horizontal": true,
+                        "type": "menu-keying",
+                        "vertical": true,
+                        "x": 645,
+                        "y": 192
+                    }
+                ]
+            },
+            "source": "SPRITES/MMENULG.DEF",
+            "target": "SPRITES/MMENULG.DEF"
+        },
+        {
+            "process": {
+                "operations": [
+                    {
+                        "horizontal": true,
+                        "type": "menu-keying",
+                        "vertical": true,
+                        "x": 643,
+                        "y": 296
+                    }
+                ]
+            },
+            "source": "SPRITES/MMENUHS.DEF",
+            "target": "SPRITES/MMENUHS.DEF"
+        },
+        {
+            "process": {
+                "operations": [
+                    {
+                        "horizontal": true,
+                        "type": "menu-keying",
+                        "vertical": true,
+                        "x": 643,
+                        "y": 414
+                    }
+                ]
+            },
+            "source": "SPRITES/MMENUCR.DEF",
+            "target": "SPRITES/MMENUCR.DEF"
+        },
+        {
+            "process": {
+                "operations": [
+                    {
+                        "horizontal": true,
+                        "type": "menu-keying",
+                        "vertical": true,
+                        "x": 643,
+                        "y": 520
+                    }
+                ]
+            },
+            "source": "SPRITES/MMENUQT.DEF",
+            "target": "SPRITES/MMENUQT.DEF"
+        },
+        {
+            "process": {
+                "operations": [
+                    {
+                        "horizontal": true,
+                        "type": "menu-keying",
+                        "vertical": true,
+                        "x": 649,
+                        "y": 65
+                    }
+                ]
+            },
+            "source": "SPRITES/GTSINGL.DEF",
+            "target": "SPRITES/GTSINGL.DEF"
+        },
+        {
+            "process": {
+                "operations": [
+                    {
+                        "horizontal": true,
+                        "type": "menu-keying",
+                        "vertical": true,
+                        "x": 649,
+                        "y": 180
+                    }
+                ]
+            },
+            "source": "SPRITES/GTMULTI.DEF",
+            "target": "SPRITES/GTMULTI.DEF"
+        },
+        {
+            "process": {
+                "operations": [
+                    {
+                        "horizontal": true,
+                        "type": "menu-keying",
+                        "vertical": true,
+                        "x": 646,
+                        "y": 298
+                    }
+                ]
+            },
+            "source": "SPRITES/GTCAMPN.DEF",
+            "target": "SPRITES/GTCAMPN.DEF"
+        },
+        {
+            "process": {
+                "operations": [
+                    {
+                        "horizontal": true,
+                        "type": "menu-keying",
+                        "vertical": true,
+                        "x": 647,
+                        "y": 412
+                    }
+                ]
+            },
+            "source": "SPRITES/GTTUTOR.DEF",
+            "target": "SPRITES/GTTUTOR.DEF"
+        },
+        {
+            "process": {
+                "operations": [
+                    {
+                        "horizontal": true,
+                        "type": "menu-keying",
+                        "vertical": true,
+                        "x": 645,
+                        "y": 517
+                    }
+                ]
+            },
+            "source": "SPRITES/GTBACK.DEF",
+            "target": "SPRITES/GTBACK.DEF"
+        },
+        {
+            "process": {
+                "operations": [
+                    {
+                        "horizontal": false,
+                        "type": "menu-keying",
+                        "vertical": false,
+                        "x": 114,
+                        "y": 312
+                    }
+                ]
+            },
+            "source": "DATA/NEWGAME.PCX",
+            "target": "DATA/NEWGAME.PCX"
+        },
+        {
+            "process": {
+                "operations": [
+                    {
+                        "horizontal": false,
+                        "type": "menu-keying",
+                        "vertical": false,
+                        "x": 114,
+                        "y": 312
+                    }
+                ]
+            },
+            "source": "DATA/LOADGAME.PCX",
+            "target": "DATA/LOADGAME.PCX"
+        },
+        {
+            "process": {
+                "operations": [
+                    {
+                        "horizontal": true,
+                        "type": "menu-keying",
+                        "vertical": true,
+                        "x": 634,
+                        "y": 67
+                    }
+                ]
+            },
+            "source": "SPRITES/CSSSOD.DEF",
+            "target": "SPRITES/CSSSOD.DEF"
+        },
+        {
+            "process": {
+                "operations": [
+                    {
+                        "horizontal": true,
+                        "type": "menu-keying",
+                        "vertical": true,
+                        "x": 637,
+                        "y": 181
+                    }
+                ]
+            },
+            "source": "SPRITES/CSSROE.DEF",
+            "target": "SPRITES/CSSROE.DEF"
+        },
+        {
+            "process": {
+                "operations": [
+                    {
+                        "horizontal": true,
+                        "type": "menu-keying",
+                        "vertical": true,
+                        "x": 638,
+                        "y": 301
+                    }
+                ]
+            },
+            "source": "SPRITES/CSSARM.DEF",
+            "target": "SPRITES/CSSARM.DEF"
+        },
+        {
+            "process": {
+                "operations": [
+                    {
+                        "horizontal": true,
+                        "type": "menu-keying",
+                        "vertical": true,
+                        "x": 638,
+                        "y": 413
+                    }
+                ]
+            },
+            "source": "SPRITES/CSSCUS.DEF",
+            "target": "SPRITES/CSSCUS.DEF"
+        },
+        {
+            "process": {
+                "operations": [
+                    {
+                        "horizontal": true,
+                        "type": "menu-keying",
+                        "vertical": true,
+                        "x": 639,
+                        "y": 518
+                    }
+                ]
+            },
+            "source": "SPRITES/CSSEXIT.DEF",
+            "target": "SPRITES/CSSEXIT.DEF"
+        }
+    ],
+    "masks": {
+    },
+    "process": {
+        "algorithm": "special.menu-keying",
+        "inputs": [
+            {
+                "role": "background",
+                "source": "DATA/GAMSELBK.PCX"
+            }
+        ],
+        "scope": "resource",
+        "sourceRole": "base"
+    },
+    "version": 1
+}
