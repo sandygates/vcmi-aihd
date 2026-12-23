@@ -12,7 +12,6 @@
 #include "common/HighResDialogHelpers.h"
 #include "common/HighResLocalization.h"
 #include "dialog/HighResModDialog.h"
-#include "dialog/SimpleHighResDialog.h"
 
 #include "../../lib/CConsoleHandler.h"
 #include "../../lib/GameLibrary.h"
@@ -25,7 +24,6 @@
 
 #include <QApplication>
 #include <QElapsedTimer>
-#include <QMessageBox>
 #include <QTimer>
 
 #include <memory>
@@ -60,41 +58,6 @@ void qtMessageHandler(
 	case QtFatalMsg:
 		logGlobal->error("[Qt:%s] fatal: %s", category, text);
 		break;
-	}
-}
-
-bool initializeVcmi(QString & error)
-{
-	QElapsedTimer timer;
-	timer.start();
-	logGlobal->info("Simple GUI mode: initializing VCMI resources");
-	try
-	{
-		initializeBaseFilesystem(false);
-		const auto * baseLoader = CResourceHandler::get();
-		if(baseLoader == nullptr || !baseLoader->existsResource(ResourcePath("DATA/GENRLTXT.TXT")))
-		{
-			error = QCoreApplication::translate(
-				"HighResModDialog",
-				"Heroes III game data was not found. Please install or import the game data in VCMI Launcher first."
-			);
-			return false;
-		}
-		logGlobal->info(
-			"Simple GUI mode: base filesystem initialized in %lld ms",
-			timer.elapsed()
-		);
-		return true;
-	}
-	catch(const std::exception & exception)
-	{
-		error = QString::fromUtf8(exception.what());
-		logGlobal->error(
-			"Simple GUI mode: VCMI resource initialization failed after %lld ms: %s",
-			timer.elapsed(),
-			error.toStdString()
-		);
-		return false;
 	}
 }
 }
@@ -135,35 +98,26 @@ int main(int argc, char * argv[])
 	);
 	HighResLocalization::initializeFromEnvironment(QCoreApplication::arguments());
 
-	std::unique_ptr<QDialog> dialog;
-	if(QCoreApplication::arguments().contains(QStringLiteral("--simple")))
+	bool startInAdvancedMode = false;
+	for(const QString & arg : QCoreApplication::arguments())
 	{
-		QString error;
-		if(!initializeVcmi(error))
-		{
-			QMessageBox::critical(
-				nullptr,
-				QCoreApplication::translate("HighResModDialog", "AI HD Tool (Generate HD Mod)"),
-				QCoreApplication::translate("HighResModDialog", "Failed to initialize VCMI resources: %1").arg(error)
-			);
-			return 1;
-		}
-		dialog = std::make_unique<SimpleHighResDialog>();
+		if(arg == QStringLiteral("--advanced"))
+			startInAdvancedMode = true;
+		else if(arg == QStringLiteral("--simple"))
+			startInAdvancedMode = false;
 	}
-	else
-	{
-		auto highResDialog = std::make_unique<HighResModDialog>();
-		HighResModDialog * dialogPointer = highResDialog.get();
-		dialog = std::move(highResDialog);
-		logGlobal->debug(
-			"Scheduling VCMI initialization for the non-simple GUI in 50 ms"
-		);
-		QTimer::singleShot(
-			50,
-			dialogPointer,
-			&HighResModDialog::initializeVcmi
-		);
-	}
+
+	auto dialog = std::make_unique<HighResModDialog>(nullptr, startInAdvancedMode);
+	HighResModDialog * dialogPointer = dialog.get();
+	logGlobal->debug(
+		"Scheduling VCMI initialization in 50 ms (mode=%s)",
+		startInAdvancedMode ? "advanced" : "simple"
+	);
+	QTimer::singleShot(
+		50,
+		dialogPointer,
+		&HighResModDialog::initializeVcmi
+	);
 	dialog->show();
 	logGlobal->info(
 		"Qt GUI window shown after %lld ms",

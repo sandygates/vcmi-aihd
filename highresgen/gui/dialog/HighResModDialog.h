@@ -83,9 +83,13 @@ class HighResModDialog : public QDialog
 	Q_OBJECT
 
 public:
-	explicit HighResModDialog(QWidget * parent = nullptr);
+	explicit HighResModDialog(
+		QWidget * parent = nullptr,
+		bool startInAdvancedMode = false
+	);
 	~HighResModDialog() override;
 	void initializeVcmi();
+	void setAdvancedPanelVisible(bool visible);
 
 protected:
 	void changeEvent(QEvent * event) override;
@@ -470,7 +474,6 @@ private:
 	void populateLanguageCombo();
 	void languageChanged(int index);
 	void retranslateUi();
-	void setAdvancedPanelVisible(bool visible);
 	void rebuildSourceControlsLayout(bool expanded);
 	void updateOutputScaleRecommendationTooltip();
 
@@ -487,6 +490,7 @@ private:
 	QLabel * hintLabel;
 	QLabel * logLevelLabel;
 	QGridLayout * sourceControlsLayout;
+	QWidget * generationControlsWidget;
 	QComboBox * sourceModCombo;
 	QComboBox * sourceConfigCombo;
 	QComboBox * languageCombo;

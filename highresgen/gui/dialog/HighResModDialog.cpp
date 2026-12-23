@@ -117,7 +117,10 @@
 using namespace HighResUi;
 
 
-HighResModDialog::HighResModDialog(QWidget * parent)
+HighResModDialog::HighResModDialog(
+	QWidget * parent,
+	bool startInAdvancedMode
+)
 	: QDialog(parent)
 	, generationController(new HighResGenerationController(this))
 	, previewModel(new HighResPreviewModel())
@@ -133,6 +136,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	  ))
 	, logLevelLabel(nullptr)
 	, sourceControlsLayout(new QGridLayout())
+	, generationControlsWidget(new QWidget(this))
 	, sourceModCombo(new QComboBox(this))
 	, sourceConfigCombo(new QComboBox(this))
 	, languageCombo(new QComboBox(this))
@@ -151,7 +155,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	, mappingScopeTree(new QTreeWidget(this))
 	, postProcessingScopeTree(new QTreeWidget(this))
 	, saveTreeButton(new QPushButton(tr("Save tree"), this))
-	, advancedButton(new QPushButton(tr("Web Editor"), this))
+	, advancedButton(new QPushButton(tr("Edit Config"), this))
 	, advancedToggleButton(new QPushButton(tr("Advanced"), this))
 	, advancedPanel(new QWidget(this))
 	, categoryTree(new SelectionTreeWidget(this))
@@ -771,19 +775,18 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	sourceControlsLayout->setHorizontalSpacing(6);
 	sourceControlsLayout->setVerticalSpacing(6);
 
-	auto * generationToolbar = new QHBoxLayout();
+	auto * generationToolbar = new QHBoxLayout(generationControlsWidget);
 	generationToolbar->setContentsMargins(0, 0, 0, 0);
 	generationToolbar->setSpacing(6);
-	generationToolbar->addWidget(outputScalesLabel);
 	generationToolbar->addWidget(scale2CheckBox);
 	generationToolbar->addWidget(scale3CheckBox);
 	generationToolbar->addWidget(scale4CheckBox);
 	generationToolbar->addWidget(outputScaleInfoButton);
 	generationToolbar->addStretch(1);
 	generationToolbar->addWidget(advancedButton);
-	generationToolbar->addWidget(advancedToggleButton);
 	generationToolbar->addWidget(startButton);
 	generationToolbar->addWidget(cancelButton);
+	generationToolbar->addWidget(advancedToggleButton);
 
 	previewPanel = new PreviewPanel(
 		this,
@@ -814,7 +817,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	layout->setContentsMargins(10, 10, 10, 10);
 	layout->setSpacing(6);
 	layout->addLayout(sourceControlsLayout);
-	layout->addLayout(generationToolbar);
 	layout->addWidget(advancedPanel, 1);
 	auto * progressLayout = new QHBoxLayout();
 	progressLayout->setContentsMargins(0, 0, 0, 0);
@@ -823,7 +825,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	progressLayout->addWidget(progressPercentLabel);
 	layout->addLayout(progressLayout);
 
-	setAdvancedPanelVisible(false);
+	setAdvancedPanelVisible(startInAdvancedMode);
 
 	for(QWidget * widget : {
 			static_cast<QWidget *>(estimateLabel),
@@ -1609,9 +1611,9 @@ void HighResModDialog::retranslateUi()
 	if(logLevelLabel != nullptr)
 		logLevelLabel->setText(tr("Level"));
 
-	advancedButton->setText(tr("Web Editor"));
+	advancedButton->setText(tr("Edit Config"));
 	advancedButton->setToolTip(tr("Open the HTML resource tree, selection, and preview."));
-	advancedToggleButton->setText(tr("Advanced"));
+	advancedToggleButton->setText(advancedMode ? tr("Simple") : tr("Advanced"));
 	advancedToggleButton->setToolTip(
 		tr("Show or hide advanced options, generation scope, performance charts, and logs.")
 	);
@@ -1824,6 +1826,8 @@ void HighResModDialog::rebuildSourceControlsLayout(bool expanded)
 		sourceControlsLayout->addWidget(sourceModCombo, 0, 1);
 		sourceControlsLayout->addWidget(configLabel, 0, 2);
 		sourceControlsLayout->addWidget(sourceConfigCombo, 0, 3);
+		sourceControlsLayout->addWidget(outputScalesLabel, 1, 0);
+		sourceControlsLayout->addWidget(generationControlsWidget, 1, 1, 1, 3);
 		sourceControlsLayout->setColumnStretch(1, 2);
 		sourceControlsLayout->setColumnStretch(3, 2);
 	}
@@ -1833,6 +1837,8 @@ void HighResModDialog::rebuildSourceControlsLayout(bool expanded)
 		sourceControlsLayout->addWidget(sourceModCombo, 0, 1);
 		sourceControlsLayout->addWidget(configLabel, 1, 0);
 		sourceControlsLayout->addWidget(sourceConfigCombo, 1, 1);
+		sourceControlsLayout->addWidget(outputScalesLabel, 2, 0);
+		sourceControlsLayout->addWidget(generationControlsWidget, 2, 1);
 		sourceControlsLayout->setColumnStretch(1, 1);
 	}
 }
@@ -1857,6 +1863,7 @@ void HighResModDialog::setAdvancedPanelVisible(bool visible)
 		const QSignalBlocker blocker(advancedToggleButton);
 		advancedToggleButton->setChecked(visible);
 	}
+	advancedToggleButton->setText(visible ? tr("Simple") : tr("Advanced"));
 	advancedToggleButton->setIcon(
 		style()->standardIcon(
 			visible ? QStyle::SP_ArrowUp : QStyle::SP_ArrowDown

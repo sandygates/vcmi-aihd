@@ -482,14 +482,20 @@
     <message>
         <location filename="../dialog/HighResModDialog.cpp" line="149" />
         <location filename="../dialog/HighResModDialog.cpp" line="1534" />
-        <source>Web Editor</source>
-        <translation>网页编辑器</translation>
+        <source>Edit Config</source>
+        <translation>编辑配置</translation>
     </message>
     <message>
         <location filename="../dialog/HighResModDialog.cpp" line="150" />
         <location filename="../dialog/HighResModDialog.cpp" line="1536" />
         <source>Advanced</source>
         <translation>高级</translation>
+    </message>
+    <message>
+        <location filename="../dialog/HighResModDialog.cpp" line="1536" />
+        <location filename="../dialog/HighResModDialog.cpp" line="1812" />
+        <source>Simple</source>
+        <translation>简洁</translation>
     </message>
     <message>
         <location filename="../dialog/HighResModDialog.cpp" line="157" />
@@ -1756,8 +1762,8 @@ Source: %4</source>
     <message>
         <location filename="../generation/HighResGenerationWebApi.cpp" line="3991" />
         <location filename="../generation/HighResGenerationWebApi.cpp" line="4002" />
-        <source>The physical directory structure is read-only.</source>
-        <translation>物理目录结构为只读。</translation>
+        <source>The file structure is read-only.</source>
+        <translation>文件结构为只读。</translation>
     </message>
     <message>
         <location filename="../generation/HighResGenerationWebApi.cpp" line="4012" />
@@ -3461,273 +3467,6 @@ Source: %4</source>
         <location filename="../mappings/HighResMappingModel.cpp" line="2137" />
         <source>Loaded from MAPPING.JSON</source>
         <translation>从 MAPPING.JSON 加载</translation>
-    </message>
-</context>
-<context>
-    <name>SimpleHighResDialog</name>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="56" />
-        <source>Preview unavailable.</source>
-        <translation>预览不可用。</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="242" />
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="479" />
-        <source>Generate HD graphics</source>
-        <translation>生成高清图像</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="243" />
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="487" />
-        <source>Preview</source>
-        <translation>预览</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="244" />
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="488" />
-        <source>Output scale</source>
-        <translation>输出倍率</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="251" />
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="501" />
-        <source>Start</source>
-        <translation>开始</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="252" />
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="502" />
-        <source>Cancel</source>
-        <translation>取消</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="257" />
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="478" />
-        <source>VCMI HD Graphics Generator</source>
-        <translation>VCMI 高清图像生成器</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="281" />
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="481" />
-        <source>Real-ESRGAN creates HD versions of the supported game graphics at the selected output scale. Files that are already complete are reused, so starting again continues from the missing work. The generated mod is installed in the VCMI Mods directory.</source>
-        <translation>Real-ESRGAN 将按所选输出倍率为受支持的游戏图像生成高清版本。已完成的文件会自动复用，再次启动将从剩余任务继续。生成的模组会自动安装到 VCMI Mods 目录中。</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="295" />
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="490" />
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="586" />
-        <source>Castle Creatures</source>
-        <translation>城堡生物</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="296" />
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="491" />
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="593" />
-        <source>Castle Heroes</source>
-        <translation>城堡英雄</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="297" />
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="492" />
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="600" />
-        <source>Castle Buildings</source>
-        <translation>城堡建筑</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="347" />
-        <source>Scanning resources...</source>
-        <translation>正在扫描资源...</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="372" />
-        <source>Loading the original image...</source>
-        <translation>正在加载原图...</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="373" />
-        <source>Loading xBRZ preview...</source>
-        <translation>正在加载 xBRZ 预览...</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="374" />
-        <source>Loading AIHD preview...</source>
-        <translation>正在加载 AIHD 预览...</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="377" />
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="504" />
-        <source>Click to enlarge the comparison.</source>
-        <translation>点击放大对比预览。</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="447" />
-        <source>Auto (%1)</source>
-        <translation>自动（%1）</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="450" />
-        <source>Follow Launcher</source>
-        <translation>跟随启动器</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="451" />
-        <source>System Language</source>
-        <translation>系统语言</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="461" />
-        <source>Interface language. Auto reads VCMI Launcher settings first, then falls back to the system language.</source>
-        <translation>界面语言。“自动”会优先读取 VCMI 启动器语言配置，未配置时自动识别系统语言。</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="501" />
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="793" />
-        <source>Generate Again</source>
-        <translation>重新生成</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="515" />
-        <source>Generation in progress</source>
-        <translation>正在生成中</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="516" />
-        <source>Cancel the current generation and close the window?</source>
-        <translation>确定取消当前生成任务并关闭窗口吗？</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="551" />
-        <source>Scanning resources... %1 / %2</source>
-        <translation>正在扫描资源... %1 / %2</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="572" />
-        <source>No supported graphics were found.</source>
-        <translation>未找到受支持的图像资源。</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="574" />
-        <source>The bundled Real-ESRGAN models were not found.</source>
-        <translation>未找到内置的 Real-ESRGAN 模型文件。</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="576" />
-        <source>The generator worker was not found.</source>
-        <translation>未找到生成核心程序。</translation>
-    </message>
-    <message numerus="yes">
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="578" />
-        <source>Ready to generate %n resource(s).</source>
-        <translation><numerusform>已就绪，可生成 %n 个资源。</numerusform></translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="641" />
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="682" />
-        <source>Original x%1 (pixel)</source>
-        <translation>原图 x%1（像素）</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="642" />
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="683" />
-        <source>xBRZ x%1</source>
-        <translation>xBRZ x%1</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="643" />
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="685" />
-        <source>AIHD x%1</source>
-        <translation>AIHD x%1</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="647" />
-        <source>The original image is unavailable.</source>
-        <translation>原图不可用。</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="648" />
-        <source>The xBRZ preview is unavailable.</source>
-        <translation>xBRZ 预览不可用。</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="649" />
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="667" />
-        <source>The AIHD preview is unavailable.</source>
-        <translation>AIHD 预览不可用。</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="656" />
-        <source>The xBRZ preview could not be generated.</source>
-        <translation>无法生成 xBRZ 预览。</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="690" />
-        <source>%1 comparison - x%2</source>
-        <translation>%1 对比 - x%2</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="727" />
-        <source>Resources %1/%2</source>
-        <translation>资源 %1/%2</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="741" />
-        <source>Real-ESRGAN models not found</source>
-        <translation>未找到 Real-ESRGAN 模型</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="742" />
-        <source>The bundled Real-ESRGAN model files were not found.</source>
-        <translation>未找到内置的 Real-ESRGAN 模型文件。</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="749" />
-        <source>Generator core not found</source>
-        <translation>未找到生成核心</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="750" />
-        <source>The high-resolution generator core executable was not found.</source>
-        <translation>未找到高清生成核心可执行文件。</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="792" />
-        <source>Starting Real-ESRGAN...</source>
-        <translation>正在启动 Real-ESRGAN...</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="802" />
-        <source>Canceling...</source>
-        <translation>正在取消...</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="853" />
-        <source>HD graphics generated.</source>
-        <translation>高清图像已生成。</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="857" />
-        <source>HD graphics generated</source>
-        <translation>高清图像生成完成</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="858" />
-        <source>The generated mod was installed successfully: %1</source>
-        <translation>已成功安装生成的模组：%1</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="871" />
-        <source>Generation failed.</source>
-        <translation>生成失败。</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="872" />
-        <source>Generation failed</source>
-        <translation>生成失败</translation>
-    </message>
-    <message>
-        <location filename="../dialog/SimpleHighResDialog.cpp" line="884" />
-        <source>Generation canceled.</source>
-        <translation>生成已取消。</translation>
     </message>
 </context>
 <context>

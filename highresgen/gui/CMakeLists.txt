@@ -39,8 +39,6 @@ add_executable(vcmihighresgen_gui
 	"${CMAKE_CURRENT_SOURCE_DIR}/dialog/HighResModDialog.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/dialog/HighResModDialog.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/dialog/HighResModDialogSource.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/dialog/SimpleHighResDialog.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/dialog/SimpleHighResDialog.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationController.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationController.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationControls.cpp"

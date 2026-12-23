@@ -1,15 +1,4 @@
 <RCC>
-    <qresource prefix="/highres/presets">
-        <file alias="castle-creature-x2.png">presets/castle-creature-x2.png</file>
-        <file alias="castle-creature-x3.png">presets/castle-creature-x3.png</file>
-        <file alias="castle-creature-x4.png">presets/castle-creature-x4.png</file>
-        <file alias="castle-hero-x2.png">presets/castle-hero-x2.png</file>
-        <file alias="castle-hero-x3.png">presets/castle-hero-x3.png</file>
-        <file alias="castle-hero-x4.png">presets/castle-hero-x4.png</file>
-        <file alias="castle-building-x2.png">presets/castle-building-x2.png</file>
-        <file alias="castle-building-x3.png">presets/castle-building-x3.png</file>
-        <file alias="castle-building-x4.png">presets/castle-building-x4.png</file>
-    </qresource>
     <qresource prefix="/highres/resource-types">
         <file alias="image.svg">resource-types/image.svg</file>
         <file alias="animation.svg">resource-types/animation.svg</file>
