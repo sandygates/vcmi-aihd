@@ -48,20 +48,35 @@ public:
 	};
 
 	std::vector<ResourcePath> selectedResources() const;
+	std::vector<ResourcePath> availableResources() const;
 	std::map<ResourcePath, HighResGeneration::ResourceCategoryPath> selectedResourceCategoryPaths() const;
+	std::map<ResourcePath, HighResGeneration::ResourceCategoryPath> resourceCategoryPathsFor(
+		const std::vector<ResourcePath> & resources
+	) const;
 	std::map<ResourcePath, QString> selectedResourceOutputDirectories() const;
+	std::map<ResourcePath, QString> resourceOutputDirectoriesFor(
+		const std::vector<ResourcePath> & resources
+	) const;
 	std::map<ResourcePath, HighResModGenerator::EAlgorithm> selectedResourceAlgorithms() const;
+	std::map<ResourcePath, HighResModGenerator::EAlgorithm> resourceAlgorithmsFor(
+		const std::vector<ResourcePath> & resources
+	) const;
 	HighResModGenerator::EAlgorithm algorithmForResource(
 		const ResourcePath & resource,
 		HighResModGenerator::EAlgorithm fallback = HighResModGenerator::EAlgorithm::REALESRGAN
 	) const;
 	bool animationForResource(const ResourcePath & resource) const;
 	std::map<ResourcePath, bool> selectedResourceAnimations() const;
+	std::map<ResourcePath, bool> resourceAnimationsFor(
+		const std::vector<ResourcePath> & resources
+	) const;
 	const HighResGeneration::ResourceSeedConfig * seedConfigForResource(
 		const ResourcePath & resource
 	) const;
 	std::map<ResourcePath, HighResGeneration::ResourceSeedConfig>
 		selectedResourceSeeds() const;
+	std::map<ResourcePath, HighResGeneration::ResourceSeedConfig>
+		resourceSeedsFor(const std::vector<ResourcePath> & resources) const;
 	const HighResGeneration::ResourcePostRefineConfig * refineConfigForResource(
 		const ResourcePath & resource
 	) const;

@@ -10,6 +10,7 @@ add_executable(vcmihighresgen_gui
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationController.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationController.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationControls.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationScope.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationWebApi.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationStart.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationStatus.cpp"

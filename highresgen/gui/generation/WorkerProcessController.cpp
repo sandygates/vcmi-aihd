@@ -950,15 +950,7 @@ bool WorkerProcessController::start(
 					};
 				};
 
-				QSet<QString> selectedResourceKeys;
-				for(const ResourcePath & resource : options.selectedResources)
-					selectedResourceKeys.insert(resourceCacheKey(resource));
-				std::vector<HighResMappingDefinition> mappingsToRun;
-				for(const HighResMappingDefinition & mapping : mappings)
-				{
-					if(selectedResourceKeys.contains(resourceCacheKey(mapping.target)))
-						mappingsToRun.push_back(mapping);
-				}
+				std::vector<HighResMappingDefinition> mappingsToRun = mappings;
 				QHash<QString, size_t> resourceOrder;
 				for(size_t index = 0; index < options.selectedResources.size(); ++index)
 				{

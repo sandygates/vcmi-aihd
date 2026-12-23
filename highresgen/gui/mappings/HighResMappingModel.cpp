@@ -900,20 +900,34 @@ QSet<QString> HighResMappingModel::selectedGroupIds() const
 void HighResMappingModel::setSelectedGroupIds(const QSet<QString> & selected)
 {
 	for(HighResMappingGroup & group : mappingGroups)
-		group.selected =
-			group.required || (group.selectable && selected.contains(group.id));
+		group.selected = group.selectable && selected.contains(group.id);
+}
+
+void HighResMappingModel::setGroupSelected(
+	const QString & groupId,
+	bool selected
+)
+{
+	if(HighResMappingGroup * group = findGroup(groupId))
+		group->selected = group->selectable && selected;
 }
 
 void HighResMappingModel::saveSelection() const
 {
 	QSettings settings(QStringLiteral("VCMI"), QStringLiteral("HighResGenerator"));
 	QStringList selected;
+	QStringList deselected;
 	for(const HighResMappingGroup & group : mappingGroups)
 	{
-		if(group.selectable && group.selected)
+		if(!group.selectable)
+			continue;
+		if(group.selected)
 			selected.push_back(group.id);
+		else
+			deselected.push_back(group.id);
 	}
 	settings.setValue(QStringLiteral("selectedMappings"), selected);
+	settings.setValue(QStringLiteral("deselectedMappings"), deselected);
 }
 
 std::vector<HighResMappingDefinition>
@@ -924,7 +938,7 @@ HighResMappingModel::selectedMappingsForResources(
 	std::vector<HighResMappingDefinition> result;
 	for(const HighResMappingGroup & group : mappingGroups)
 	{
-		if(!group.required && (!group.selectable || !group.selected))
+		if(!group.selectable || !group.selected)
 			continue;
 		for(const HighResMappingDefinition & definition : group.mappings)
 		{
@@ -3349,9 +3363,33 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 void HighResMappingModel::loadSelection()
 {
 	QSettings settings(QStringLiteral("VCMI"), QStringLiteral("HighResGenerator"));
-	const QStringList values =
+	const QStringList selectedValues =
 		settings.value(QStringLiteral("selectedMappings")).toStringList();
-	const QSet<QString> selected(values.begin(), values.end());
-	setSelectedGroupIds(selected);
+	const QStringList deselectedValues =
+		settings.value(QStringLiteral("deselectedMappings")).toStringList();
+	const QSet<QString> selected(selectedValues.begin(), selectedValues.end());
+	const QSet<QString> deselected(
+		deselectedValues.begin(),
+		deselectedValues.end()
+	);
+	for(HighResMappingGroup & group : mappingGroups)
+	{
+		if(!group.selectable)
+		{
+			group.selected = false;
+		}
+		else if(deselected.contains(group.id))
+		{
+			group.selected = false;
+		}
+		else if(selected.contains(group.id))
+		{
+			group.selected = true;
+		}
+		else
+		{
+			group.selected = group.required;
+		}
+	}
 }
 }

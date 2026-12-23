@@ -1151,10 +1151,8 @@ void HighResModDialog::updateEstimateLabel()
 		);
 		return;
 	}
-	const std::vector<ResourcePath> resources = selectedResources();
-	const size_t activeMappings = isMappingEnabled()
-		? mappingModel->selectedGroupCountForResources(resources)
-		: 0;
+	const size_t activeMappings =
+		effectiveGenerationSelection().activeMappingGroupCount;
 	if(generationController->state.currentEstimateMs > 0)
 	{
 		QString duration = formatEstimatedDuration(generationController->state.currentEstimateMs);
@@ -1212,11 +1210,16 @@ void HighResModDialog::updateElapsedTime()
 
 void HighResModDialog::updateStartButtonState()
 {
+	const bool hasTasks =
+		resourceModel->treeReady
+		&& !effectiveGenerationSelection().allTargetResources.empty();
 	startButton->setEnabled(
-		resourceModel->treeReady && !generationController->workerProcess->isRunning() && !generationController->state.benchmarkRunning
-		&& !resourceModel->selectedResourceKeys.isEmpty()
+		hasTasks
+		&& !generationController->workerProcess->isRunning()
+		&& !generationController->state.benchmarkRunning
 		&& !selectedScales().empty()
 	);
+	updateGenerationScopeSummaries();
 	scheduleEstimate();
 }
 
@@ -1556,6 +1559,7 @@ void HighResModDialog::openMappingSelection(
 			tr("Could not save the mapping configuration: %1").arg(saveError)
 		);
 	}
+	rebuildMappingScopeTree();
 	updateStartButtonState();
 }
 
@@ -1565,14 +1569,12 @@ void HighResModDialog::setBusy(bool busy)
 	scale2CheckBox->setEnabled(!busy);
 	scale3CheckBox->setEnabled(!busy);
 	scale4CheckBox->setEnabled(!busy);
-	mappingCheckBox->setEnabled(!busy);
-	postProcessingCheckBox->setEnabled(!busy);
 	sourceModCombo->setEnabled(!busy && !sourceLoading);
 	sourceConfigCombo->setEnabled(
 		!busy && !sourceLoading && !deletionRunning
 	);
 	schemesButton->setEnabled(!busy);
-	categoryTree->setEnabled(resourceModel->treeReady);
+	updateGenerationScopeEnabledState();
 	saveTreeButton->setEnabled(resourceModel->treeReady && !busy);
 	resourceTable->setEnabled(true);
 	previewScrollArea->setEnabled(true);
@@ -1601,10 +1603,9 @@ void HighResModDialog::setSelectionLocked(bool locked)
 	sourceConfigCombo->setEnabled(
 		!locked && !sourceLoading && !deletionRunning
 	);
-	categoryTree->setEnabled(resourceModel->treeReady);
+	updateGenerationScopeEnabledState();
 	saveTreeButton->setEnabled(resourceModel->treeReady && !locked);
 	resourceTable->setEnabled(true);
-	static_cast<SelectionTreeWidget *>(categoryTree)->setCheckboxLocked(locked);
 	if(!locked)
 	{
 		if(!resourceTable->isHidden())

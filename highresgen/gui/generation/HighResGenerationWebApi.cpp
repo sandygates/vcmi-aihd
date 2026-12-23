@@ -3922,6 +3922,8 @@ QJsonObject HighResModDialog::guiTreeRequest(
 				{"error", tr("Failed to save resource tree: %1").arg(saveError)},
 			};
 		}
+		rebuildPostProcessingScopeTree();
+		generationOptionsChanged();
 		status = 200;
 		return {
 			{"ok", true},

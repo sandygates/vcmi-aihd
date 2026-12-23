@@ -126,8 +126,15 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	, scale2CheckBox(new QCheckBox(tr("X2"), this))
 	, scale3CheckBox(new QCheckBox(tr("X3"), this))
 	, scale4CheckBox(new QCheckBox(tr("X4"), this))
-	, mappingCheckBox(new QCheckBox(tr("Mapping"), this))
-	, postProcessingCheckBox(new QCheckBox(tr("Post-processing"), this))
+	, generationScopePanel(nullptr)
+	, categoryTreeEnabledCheckBox(new QCheckBox(tr("Category tree"), this))
+	, mappingEnabledCheckBox(new QCheckBox(tr("Mappings"), this))
+	, postProcessingEnabledCheckBox(new QCheckBox(tr("Post-processing"), this))
+	, categoryScopeSummaryLabel(new QLabel(this))
+	, mappingScopeSummaryLabel(new QLabel(this))
+	, postProcessingScopeSummaryLabel(new QLabel(this))
+	, mappingScopeTree(new QTreeWidget(this))
+	, postProcessingScopeTree(new QTreeWidget(this))
 	, saveTreeButton(new QPushButton(tr("Save tree"), this))
 	, advancedButton(new QPushButton(tr("Advanced"), this))
 	, categoryTree(new SelectionTreeWidget(this))
@@ -263,14 +270,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	scale2CheckBox->setToolTip(tr("Generate x2 assets from native x4 inference."));
 	scale3CheckBox->setToolTip(tr("Generate x3 assets from native x4 inference."));
 	scale4CheckBox->setToolTip(tr("Generate native x4 assets."));
-	mappingCheckBox->setChecked(true);
-	mappingCheckBox->setToolTip(
-		tr("Enable configured resource mappings during generation.")
-	);
-	postProcessingCheckBox->setChecked(true);
-	postProcessingCheckBox->setToolTip(
-		tr("Enable AI post-processing refinement (FLUX.2 / Qwen / BiRefNet) during generation.")
-	);
 	saveTreeButton->setIcon(style()->standardIcon(QStyle::SP_DialogSaveButton));
 	saveTreeButton->setToolTip(tr("Save the resource tree to %1").arg(resourceTreePath()));
 	saveTreeButton->setEnabled(false);
@@ -596,6 +595,8 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 		   "BlockSwap, CPU RAM decode, batch size, PyTorch VRAM, and step/VAE latency) "
 		   "with 1 minute, 10 minute, 1 hour, and 1 day history.")
 	);
+	generationScopePanel = createGenerationScopeTab();
+	diagnosticTabs->addTab(generationScopePanel, tr("Generation"));
 	diagnosticTabs->addTab(performanceChart, tr("Performance"));
 	diagnosticTabs->addTab(speedStatsTable, tr("Speed Stats"));
 	diagnosticTabs->addTab(logPanel, tr("GUI Log"));
@@ -607,7 +608,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	diagnosticTabs->addTab(httpAccessTable, tr("HTTP Access"));
 	diagnosticTabs->addTab(csvTable, tr("CSV"));
 	diagnosticTabs->setMinimumHeight(150);
-	diagnosticTabs->setCurrentWidget(performanceChart);
+	diagnosticTabs->setCurrentWidget(generationScopePanel);
 	auto * performanceSampler = new HighResPerformanceSampler(this);
 	connect(
 		generationController->workerProcess,
@@ -726,9 +727,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	generationToolbar->addWidget(scale2CheckBox);
 	generationToolbar->addWidget(scale3CheckBox);
 	generationToolbar->addWidget(scale4CheckBox);
-	generationToolbar->addSpacing(12);
-	generationToolbar->addWidget(mappingCheckBox);
-	generationToolbar->addWidget(postProcessingCheckBox);
 	generationToolbar->addStretch(1);
 	generationToolbar->addWidget(startButton);
 	generationToolbar->addWidget(cancelButton);
@@ -751,7 +749,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	layout->addLayout(generationToolbar);
 	layout->addWidget(estimateLabel);
 	auto * hint = new QLabel(
-		tr("Resource tree, selection, and preview are available in Advanced."),
+		tr("Configure generation scope below; file editing and preview are available in Advanced."),
 		this
 	);
 	hint->setWordWrap(true);
@@ -765,7 +763,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	layout->addLayout(progressLayout);
 
 	for(QWidget * widget : {
-			static_cast<QWidget *>(categoryTree),
 			static_cast<QWidget *>(resourceTable),
 			static_cast<QWidget *>(searchEdit),
 			static_cast<QWidget *>(saveTreeButton),
@@ -783,10 +780,11 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	for(int scale : selectedScales())
 		initialScaleLabels.push_back(QStringLiteral("x%1").arg(scale));
 	logStartupInfo(
-		QStringLiteral("algorithm=realesrgan model_directory=%1 scales=%2 mapping=%3 post_processing=%4")
+		QStringLiteral("algorithm=realesrgan model_directory=%1 scales=%2 category_tree=%3 mapping=%4 post_processing=%5")
 			.arg(
 				generationController->state.realEsrganModelDirectory,
 				initialScaleLabels.join(QLatin1Char(',')),
+				isCategoryTreeEnabled() ? QStringLiteral("on") : QStringLiteral("off"),
 				isMappingEnabled() ? QStringLiteral("on") : QStringLiteral("off"),
 				isPostProcessingEnabled() ? QStringLiteral("on") : QStringLiteral("off")
 			)
@@ -794,8 +792,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	connect(scale2CheckBox, &QCheckBox::toggled, this, &HighResModDialog::scalesChanged);
 	connect(scale3CheckBox, &QCheckBox::toggled, this, &HighResModDialog::scalesChanged);
 	connect(scale4CheckBox, &QCheckBox::toggled, this, &HighResModDialog::scalesChanged);
-	connect(mappingCheckBox, &QCheckBox::toggled, this, &HighResModDialog::generationOptionsChanged);
-	connect(postProcessingCheckBox, &QCheckBox::toggled, this, &HighResModDialog::generationOptionsChanged);
 	connect(categoryTree, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem * item, int) { categoryItemChanged(item); });
 	connect(categoryTree, &QTreeWidget::currentItemChanged, this, &HighResModDialog::categorySelected);
 	connect(categoryTree, &QTreeWidget::customContextMenuRequested, this, &HighResModDialog::showResourceTreeContextMenu);
@@ -1399,6 +1395,7 @@ void HighResModDialog::loadMappingsForSource()
 			configName.toStdString()
 		);
 	}
+	rebuildMappingScopeTree();
 }
 
 void HighResModDialog::initializeCatalogStage()

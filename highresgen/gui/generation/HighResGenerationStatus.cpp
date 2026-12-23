@@ -533,6 +533,8 @@ void HighResModDialog::refreshGenerationStatus()
 		setSelectionLocked(true);
 	updateCategoryTreeWidth();
 	updateTreeSelectionStates();
+	rebuildMappingScopeTree();
+	rebuildPostProcessingScopeTree();
 	if(!resourceTable->isHidden())
 		updateResourceTableHeaderState();
 	updateStartButtonState();
@@ -1165,12 +1167,10 @@ void HighResModDialog::updateEstimate()
 	if(selectionLocked || generationController->state.showLastRunSummary)
 		return;
 
-	const std::vector<ResourcePath> directResources = selectedResources();
-	const std::vector<HighResMappingDefinition> mappings =
-		isMappingEnabled()
-			? mappingModel->selectedMappingsForResources(directResources)
-			: std::vector<HighResMappingDefinition>{};
-	if(directResources.empty())
+	const EffectiveGenerationSelection selection = effectiveGenerationSelection();
+	const std::vector<ResourcePath> & directResources = selection.directResources;
+	const std::vector<HighResMappingDefinition> & mappings = selection.mappings;
+	if(selection.allTargetResources.empty())
 	{
 		++estimateGeneration;
 		estimateUpToDate = true;
@@ -1223,11 +1223,11 @@ void HighResModDialog::updateEstimate()
 		HighResModGenerator::EAlgorithm,
 		std::vector<ResourcePath>
 	> resourcesByAlgorithm;
-	const auto resourceAlgorithms = selectedResourceAlgorithms();
-	const auto resourceAnimations = resourceModel->selectedResourceAnimations();
-	const auto resourceRefines = isPostProcessingEnabled()
-		? resourceModel->selectedResourceRefines()
-		: std::map<ResourcePath, HighResGeneration::ResourcePostRefineConfig>{};
+	const auto resourceAlgorithms =
+		resourceModel->resourceAlgorithmsFor(resources);
+	const auto resourceAnimations =
+		resourceModel->resourceAnimationsFor(resources);
+	const auto & resourceRefines = selection.refines;
 	const auto defaultAlgorithm = selectedAlgorithm();
 	std::map<HighResModGenerator::EAlgorithm, qint64> refineImageCountsByAlgorithm;
 	std::map<HighResModGenerator::EAlgorithm, qint64> refineFrameCountsByAlgorithm;
@@ -1264,7 +1264,7 @@ void HighResModDialog::updateEstimate()
 				: algorithm->second
 		);
 	};
-	const auto categoryPaths = resourceModel->selectedResourceCategoryPaths();
+	const auto categoryPaths = resourceModel->resourceCategoryPathsFor(resources);
 	const auto categoryKey = [&categoryPaths](const ResourcePath & resource)
 	{
 		const auto categoryPath = categoryPaths.find(resource);
@@ -1484,12 +1484,10 @@ void HighResModDialog::updateEstimateSync()
 		return;
 
 	++estimateGeneration;
-	const std::vector<ResourcePath> directResources = selectedResources();
-	const std::vector<HighResMappingDefinition> mappings =
-		isMappingEnabled()
-			? mappingModel->selectedMappingsForResources(directResources)
-			: std::vector<HighResMappingDefinition>{};
-	if(directResources.empty())
+	const EffectiveGenerationSelection selection = effectiveGenerationSelection();
+	const std::vector<ResourcePath> & directResources = selection.directResources;
+	const std::vector<HighResMappingDefinition> & mappings = selection.mappings;
+	if(selection.allTargetResources.empty())
 	{
 		estimateUpToDate = true;
 		generationController->state.currentEstimateBytes = 0;
@@ -1544,11 +1542,11 @@ void HighResModDialog::updateEstimateSync()
 		HighResModGenerator::EAlgorithm,
 		std::vector<ResourcePath>
 	> resourcesByAlgorithm;
-	const auto resourceAlgorithms = selectedResourceAlgorithms();
-	const auto resourceAnimations = resourceModel->selectedResourceAnimations();
-	const auto resourceRefines = isPostProcessingEnabled()
-		? resourceModel->selectedResourceRefines()
-		: std::map<ResourcePath, HighResGeneration::ResourcePostRefineConfig>{};
+	const auto resourceAlgorithms =
+		resourceModel->resourceAlgorithmsFor(resources);
+	const auto resourceAnimations =
+		resourceModel->resourceAnimationsFor(resources);
+	const auto & resourceRefines = selection.refines;
 	std::map<HighResModGenerator::EAlgorithm, qint64> refineImageCountsByAlgorithm;
 	std::map<HighResModGenerator::EAlgorithm, qint64> refineFrameCountsByAlgorithm;
 	for(const ResourcePath & resource : resources)
@@ -1584,7 +1582,7 @@ void HighResModDialog::updateEstimateSync()
 				: algorithm->second
 		);
 	};
-	const auto categoryPaths = resourceModel->selectedResourceCategoryPaths();
+	const auto categoryPaths = resourceModel->resourceCategoryPathsFor(resources);
 	const auto categoryKey = [&categoryPaths](const ResourcePath & resource)
 	{
 		const auto categoryPath = categoryPaths.find(resource);

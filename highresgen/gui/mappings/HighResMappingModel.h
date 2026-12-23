@@ -76,6 +76,7 @@ public:
 	bool saveUserMappings(QString & error) const;
 	QSet<QString> selectedGroupIds() const;
 	void setSelectedGroupIds(const QSet<QString> & selected);
+	void setGroupSelected(const QString & groupId, bool selected);
 	void saveSelection() const;
 
 	/// Returns checked mappings whose target is present in the resource selection.

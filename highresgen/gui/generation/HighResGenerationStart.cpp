@@ -69,7 +69,9 @@ HighResModGenerator::EAlgorithm HighResModDialog::selectedAlgorithm() const
 std::map<ResourcePath, HighResModGenerator::EAlgorithm>
 HighResModDialog::selectedResourceAlgorithms() const
 {
-	return resourceModel->selectedResourceAlgorithms();
+	return resourceModel->resourceAlgorithmsFor(
+		effectiveGenerationSelection().allTargetResources
+	);
 }
 
 
@@ -83,18 +85,6 @@ std::vector<int> HighResModDialog::selectedScales() const
 	if(scale4CheckBox->isChecked())
 		result.push_back(4);
 	return result;
-}
-
-
-bool HighResModDialog::isMappingEnabled() const
-{
-	return mappingCheckBox != nullptr && mappingCheckBox->isChecked();
-}
-
-
-bool HighResModDialog::isPostProcessingEnabled() const
-{
-	return postProcessingCheckBox != nullptr && postProcessingCheckBox->isChecked();
 }
 
 
@@ -181,7 +171,9 @@ void HighResModDialog::scalesChanged()
 
 void HighResModDialog::generationOptionsChanged()
 {
-	scheduleEstimate();
+	updateGenerationScopeEnabledState();
+	updateGenerationScopeSummaries();
+	updateStartButtonState();
 	updateEstimateLabel();
 }
 
@@ -224,23 +216,23 @@ QString HighResModDialog::startGenerationInternal(
 			tr("Output scale not selected"),
 			tr("Select at least one output scale.")
 		);
-	const std::vector<ResourcePath> resources = selectedResources();
-	if(resources.empty())
-		return failStart(
-			tr("No generation tasks selected"),
-			tr("Select at least one file before starting generation.")
-		);
+	const bool enableCategoryTree = isCategoryTreeEnabled();
 	const bool enableMapping = isMappingEnabled();
 	const bool enablePostProcessing = isPostProcessingEnabled();
-	std::vector<HighResMappingDefinition> mappings;
 	if(enableMapping)
-	{
 		loadMappingsForSource();
-		mappings = mappingModel->selectedMappingsForResources(resources);
-	}
+	const EffectiveGenerationSelection selection = effectiveGenerationSelection();
+	if(selection.allTargetResources.empty())
+		return failStart(
+			tr("No generation tasks selected"),
+			tr("Select at least one category, mapping, or post-processing task before starting generation.")
+		);
+	const std::vector<ResourcePath> & resources = selection.directResources;
+	const std::vector<HighResMappingDefinition> & mappings = selection.mappings;
 	estimateUpToDate = false;
 
-	const auto resourceAlgorithms = selectedResourceAlgorithms();
+	const auto resourceAlgorithms =
+		resourceModel->resourceAlgorithmsFor(selection.allTargetResources);
 	QStringList unsupportedAlgorithms;
 	QStringList missingSchemes;
 	std::set<HighResModGenerator::EAlgorithm> targetAlgorithms;
@@ -260,9 +252,7 @@ QString HighResModDialog::startGenerationInternal(
 		if(refine.matting.value_or(false))
 			requiredRefineSchemes.insert(HighResSchemeManager::birefnetSchemeId());
 	};
-	const auto selectedRefines = enablePostProcessing
-		? resourceModel->selectedResourceRefines()
-		: std::map<ResourcePath, HighResGeneration::ResourcePostRefineConfig>{};
+	const auto & selectedRefines = selection.refines;
 	for(const auto & [resource, algorithm] : resourceAlgorithms)
 	{
 		if(!HighResGeneration::isGeneratorCoreAlgorithm(algorithm))
@@ -389,7 +379,7 @@ QString HighResModDialog::startGenerationInternal(
 	generationController->state.currentCompleted = 0;
 	generationController->state.currentTotal = static_cast<int>(std::max<qint64>(0, generationController->state.currentTaskCount));
 	generationController->state.activeMappingCount =
-		static_cast<int>(mappings.size());
+		static_cast<int>(selection.activeMappingGroupCount);
 	generationController->state.currentResourceCompleted = 0;
 	generationController->state.currentResourceTotal =
 		static_cast<int>(std::max<qint64>(0, generationController->state.currentResourceUnitCount));
@@ -402,8 +392,9 @@ QString HighResModDialog::startGenerationInternal(
 										.arg(formatEstimatedSize(generationController->state.frozenEstimateBytes))
 										.arg(generationController->state.frozenEstimateMs > 0 ? formatEstimatedDuration(generationController->state.frozenEstimateMs) : tr("unknown"));
 	logGlobal->info(
-		"HD mod generation: start=%s mapping=%s post_processing=%s expected %s",
+		"HD mod generation: start=%s category_tree=%s mapping=%s post_processing=%s expected %s",
 		startTime.toStdString(),
+		enableCategoryTree ? "on" : "off",
 		enableMapping ? "on" : "off",
 		enablePostProcessing ? "on" : "off",
 		expectedSummary.toStdString()
@@ -439,13 +430,16 @@ QString HighResModDialog::startGenerationInternal(
 	}
 	options.selectedResources = resources;
 	options.resourceSources = resourceModel->resourceSources;
-	options.resourceCategoryPaths = resourceModel->selectedResourceCategoryPaths();
+	options.resourceCategoryPaths =
+		resourceModel->resourceCategoryPathsFor(selection.allTargetResources);
 	options.resourceOutputModDirectories =
-		resourceModel->selectedResourceOutputDirectories();
-	options.resourceAnimations = resourceModel->selectedResourceAnimations();
-	options.resourceSeeds = resourceModel->selectedResourceSeeds();
+		resourceModel->resourceOutputDirectoriesFor(selection.allTargetResources);
+	options.resourceAnimations =
+		resourceModel->resourceAnimationsFor(selection.allTargetResources);
+	options.resourceSeeds =
+		resourceModel->resourceSeedsFor(selection.allTargetResources);
 	options.resourceRefines = selectedRefines;
-	if(enablePostProcessing && schemeManager->hasAnyComfySchemeReady())
+	if(!selectedRefines.empty() && schemeManager->hasAnyComfySchemeReady())
 	{
 		options.imageRefineComfyDirectory = schemeManager->flux2ComfyDirectory();
 		options.imageRefinePythonExecutable = schemeManager->flux2PythonExecutable();

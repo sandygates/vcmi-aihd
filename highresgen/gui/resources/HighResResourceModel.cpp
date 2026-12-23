@@ -78,18 +78,90 @@ std::vector<ResourcePath> HighResResourceModel::selectedResources() const
 	return result;
 }
 
+std::vector<ResourcePath> HighResResourceModel::availableResources() const
+{
+	std::vector<ResourcePath> candidates;
+	candidates.reserve(resourceLookup.size());
+	for(auto it = resourceLookup.cbegin(); it != resourceLookup.cend(); ++it)
+	{
+		const QString & key = it.key();
+		if(generatedResourceKeys.contains(key)
+			|| generationExcludedResourceKeys.contains(key)
+			|| unavailableResourceKeys.contains(key))
+		{
+			continue;
+		}
+		candidates.push_back(it.value());
+	}
+	std::sort(
+		candidates.begin(),
+		candidates.end(),
+		[](const ResourcePath & lhs, const ResourcePath & rhs)
+		{
+			return resourceNameLess(lhs.getOriginalName(), rhs.getOriginalName());
+		}
+	);
+
+	std::vector<ResourcePath> result;
+	result.reserve(candidates.size());
+	QSet<QString> added;
+	const auto append = [this, &result, &added](const ResourcePath & resource)
+	{
+		const QString key = resourceCacheKey(resource);
+		if(
+			!generatedResourceKeys.contains(key)
+			&& !generationExcludedResourceKeys.contains(key)
+			&& !unavailableResourceKeys.contains(key)
+			&& !added.contains(key)
+		)
+		{
+			added.insert(key);
+			result.push_back(resource);
+		}
+	};
+	for(const ResourcePath & resource : resourceTreeRootFiles)
+		append(resource);
+
+	std::function<void(const Folder &)> scanFolder;
+	scanFolder = [&append, &scanFolder](const Folder & folder)
+	{
+		for(const ResourcePath & resource : folder.files)
+			append(resource);
+		for(const Folder & child : folder.children)
+			scanFolder(child);
+	};
+	for(const Group & group : resourceTreeGroups)
+	{
+		for(const ResourcePath & resource : group.files)
+			append(resource);
+		for(const Folder & folder : group.folders)
+			scanFolder(folder);
+	}
+	for(const ResourcePath & resource : candidates)
+		append(resource);
+	return result;
+}
+
 std::map<ResourcePath, HighResGeneration::ResourceCategoryPath>
 HighResResourceModel::selectedResourceCategoryPaths() const
 {
-	QSet<QString> selectedKeys;
-	for(const ResourcePath & resource : selectedResources())
-		selectedKeys.insert(resourceCacheKey(resource));
+	return resourceCategoryPathsFor(selectedResources());
+}
+
+std::map<ResourcePath, HighResGeneration::ResourceCategoryPath>
+HighResResourceModel::resourceCategoryPathsFor(
+	const std::vector<ResourcePath> & resources
+) const
+{
+	QSet<QString> targetKeys;
+	for(const ResourcePath & resource : resources)
+		targetKeys.insert(resourceCacheKey(resource));
 
 	std::map<ResourcePath, HighResGeneration::ResourceCategoryPath> result;
 	// The empty category path maps to the generated mod's root content.zip.
 	for(const ResourcePath & resource : resourceTreeRootFiles)
 	{
-		if(selectedKeys.contains(resourceCacheKey(resource)))
+		if(targetKeys.contains(resourceCacheKey(resource)))
 			result.try_emplace(resource, HighResGeneration::ResourceCategoryPath{});
 	}
 	std::function<void(
@@ -97,7 +169,7 @@ HighResResourceModel::selectedResourceCategoryPaths() const
 		const Folder &,
 		HighResGeneration::ResourceCategoryPath
 	)> scanFolder;
-	scanFolder = [&scanFolder, &selectedKeys, &result](
+	scanFolder = [&scanFolder, &targetKeys, &result](
 		const Group & group,
 		const Folder & folder,
 		HighResGeneration::ResourceCategoryPath path
@@ -108,7 +180,7 @@ HighResResourceModel::selectedResourceCategoryPaths() const
 		path.push_back(folder.name);
 		for(const ResourcePath & resource : folder.files)
 		{
-			if(selectedKeys.contains(resourceCacheKey(resource)))
+			if(targetKeys.contains(resourceCacheKey(resource)))
 				result.try_emplace(resource, path);
 		}
 		for(const Folder & child : folder.children)
@@ -117,7 +189,7 @@ HighResResourceModel::selectedResourceCategoryPaths() const
 	for(const Group & group : resourceTreeGroups)
 	{
 		for(const ResourcePath & resource : group.files)
-			if(selectedKeys.contains(resourceCacheKey(resource)))
+			if(targetKeys.contains(resourceCacheKey(resource)))
 				result.try_emplace(resource, HighResGeneration::ResourceCategoryPath{group.name});
 
 		for(const Folder & folder : group.folders)
@@ -129,8 +201,16 @@ HighResResourceModel::selectedResourceCategoryPaths() const
 std::map<ResourcePath, QString>
 HighResResourceModel::selectedResourceOutputDirectories() const
 {
+	return resourceOutputDirectoriesFor(selectedResources());
+}
+
+std::map<ResourcePath, QString>
+HighResResourceModel::resourceOutputDirectoriesFor(
+	const std::vector<ResourcePath> & resources
+) const
+{
 	std::map<ResourcePath, QString> result;
-	for(const ResourcePath & resource : selectedResources())
+	for(const ResourcePath & resource : resources)
 	{
 		const auto outputDirectory = resourceOutputDirectories.find(resource);
 		if(outputDirectory != resourceOutputDirectories.end())
@@ -142,8 +222,16 @@ HighResResourceModel::selectedResourceOutputDirectories() const
 std::map<ResourcePath, HighResModGenerator::EAlgorithm>
 HighResResourceModel::selectedResourceAlgorithms() const
 {
+	return resourceAlgorithmsFor(selectedResources());
+}
+
+std::map<ResourcePath, HighResModGenerator::EAlgorithm>
+HighResResourceModel::resourceAlgorithmsFor(
+	const std::vector<ResourcePath> & resources
+) const
+{
 	std::map<ResourcePath, HighResModGenerator::EAlgorithm> result;
-	for(const ResourcePath & resource : selectedResources())
+	for(const ResourcePath & resource : resources)
 		result.emplace(resource, algorithmForResource(resource));
 	return result;
 }
@@ -170,8 +258,16 @@ bool HighResResourceModel::animationForResource(
 std::map<ResourcePath, bool>
 HighResResourceModel::selectedResourceAnimations() const
 {
+	return resourceAnimationsFor(selectedResources());
+}
+
+std::map<ResourcePath, bool>
+HighResResourceModel::resourceAnimationsFor(
+	const std::vector<ResourcePath> & resources
+) const
+{
 	std::map<ResourcePath, bool> result;
-	for(const ResourcePath & resource : selectedResources())
+	for(const ResourcePath & resource : resources)
 		result.emplace(resource, animationForResource(resource));
 	return result;
 }
@@ -190,8 +286,16 @@ HighResResourceModel::seedConfigForResource(
 std::map<ResourcePath, HighResGeneration::ResourceSeedConfig>
 HighResResourceModel::selectedResourceSeeds() const
 {
+	return resourceSeedsFor(selectedResources());
+}
+
+std::map<ResourcePath, HighResGeneration::ResourceSeedConfig>
+HighResResourceModel::resourceSeedsFor(
+	const std::vector<ResourcePath> & resources
+) const
+{
 	std::map<ResourcePath, HighResGeneration::ResourceSeedConfig> result;
-	for(const ResourcePath & resource : selectedResources())
+	for(const ResourcePath & resource : resources)
 	{
 		if(const auto * config = seedConfigForResource(resource))
 			result.emplace(resource, *config);

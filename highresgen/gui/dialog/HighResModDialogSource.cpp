@@ -434,6 +434,7 @@ void HighResModDialog::sourceModChanged(int index)
 	WebSourceContext previousWebContext = currentWebSourceContextSnapshot();
 	sourceLoading = true;
 	categoryTree->setEnabled(false);
+	updateGenerationScopeEnabledState();
 	searchEdit->setEnabled(false);
 	saveTreeButton->setEnabled(false);
 	startButton->setEnabled(false);
@@ -620,7 +621,8 @@ void HighResModDialog::sourceModChanged(int index)
 							const QSignalBlocker blocker(sourceModCombo);
 							sourceModCombo->setCurrentIndex(activeSourceIndex);
 						}
-						categoryTree->setEnabled(resourceModel->treeReady);
+						categoryTree->setEnabled(resourceModel->treeReady && isCategoryTreeEnabled());
+						updateGenerationScopeEnabledState();
 						searchEdit->setEnabled(resourceModel->treeReady);
 						saveTreeButton->setEnabled(resourceModel->treeReady && !selectionLocked);
 						advancedButton->setEnabled(resourceModel->treeReady);
@@ -1365,7 +1367,7 @@ void HighResModDialog::finishCatalogLoadStage(
 					resourceModel->treeReady = true;
 					sourceLoading = false;
 					refreshGenerationStatus();
-					categoryTree->setEnabled(true);
+					updateGenerationScopeEnabledState();
 					searchEdit->setEnabled(true);
 					saveTreeButton->setEnabled(true);
 					advancedButton->setEnabled(true);

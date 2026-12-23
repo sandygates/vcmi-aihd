@@ -83,6 +83,8 @@ void HighResModDialog::rebuildResourceTreeWidget()
 	allResourcesRoot->setCheckState(0, Qt::Checked);
 	allResourcesRoot->setExpanded(true);
 	updateCategoryTreeWidth();
+	loadPostProcessingSelection();
+	rebuildPostProcessingScopeTree();
 }
 
 
@@ -459,7 +461,7 @@ void HighResModDialog::updateSelectionFromTreeItem(
 
 void HighResModDialog::updateCategoryTreeWidth()
 {
-	if(!allResourcesRoot || categoryTree->isHidden())
+	if(!allResourcesRoot || resourceTable->isHidden())
 		return;
 
 	const QFontMetrics metrics(categoryTree->font());
@@ -485,7 +487,7 @@ void HighResModDialog::updateCategoryTreeWidth()
 
 void HighResModDialog::updateTreeSelectionStates()
 {
-	if(!allResourcesRoot || categoryTree->isHidden())
+	if(!allResourcesRoot)
 		return;
 	const QSignalBlocker blocker(categoryTree);
 
@@ -743,6 +745,7 @@ void HighResModDialog::updateTreeSelectionStates()
 	else
 		allResourcesRoot->setCheckState(0, Qt::PartiallyChecked);
 	updateResourceTableHeaderState();
+	updateGenerationScopeSummaries();
 }
 
 
@@ -806,6 +809,8 @@ void HighResModDialog::selectCategoryInTree(const ResourcePath & resource)
 void HighResModDialog::categorySelected(QTreeWidgetItem * current, QTreeWidgetItem * previous)
 {
 	Q_UNUSED(previous);
+	if(resourceTable->isHidden())
+		return;
 
 	if(!searchEdit->text().isEmpty())
 	{

@@ -13,6 +13,7 @@
 
 #include "../../core/generation/HighResModGenerator.h"
 #include "../generation/HighResGenerationController.h"
+#include "../mappings/HighResMappingModel.h"
 #include "../preview/HighResPreviewModel.h"
 #include "../resources/HighResResourceModel.h"
 
@@ -112,11 +113,31 @@ private:
 		QString outputDirectory;
 	};
 
+	struct EffectiveGenerationSelection
+	{
+		std::vector<ResourcePath> directResources;
+		std::vector<HighResUi::HighResMappingDefinition> mappings;
+		size_t activeMappingGroupCount = 0;
+		std::map<ResourcePath, HighResGeneration::ResourcePostRefineConfig> refines;
+		std::vector<ResourcePath> allTargetResources;
+	};
+
 	HighResModGenerator::EAlgorithm selectedAlgorithm() const;
 	std::map<ResourcePath, HighResModGenerator::EAlgorithm> selectedResourceAlgorithms() const;
 	std::vector<int> selectedScales() const;
+	bool isCategoryTreeEnabled() const;
 	bool isMappingEnabled() const;
 	bool isPostProcessingEnabled() const;
+	EffectiveGenerationSelection effectiveGenerationSelection() const;
+	QWidget * createGenerationScopeTab();
+	void rebuildMappingScopeTree();
+	void rebuildPostProcessingScopeTree();
+	void updateGenerationScopeSummaries();
+	void updateGenerationScopeEnabledState();
+	void mappingScopeItemChanged(QTreeWidgetItem * item, int column);
+	void postProcessingScopeItemChanged(QTreeWidgetItem * item, int column);
+	void loadPostProcessingSelection();
+	void savePostProcessingSelection() const;
 	QString defaultRealEsrganModelDirectory() const;
 	void initializeSourceModCombo();
 	void beginVcmiInitialization();
@@ -454,8 +475,15 @@ private:
 	QCheckBox * scale2CheckBox;
 	QCheckBox * scale3CheckBox;
 	QCheckBox * scale4CheckBox;
-	QCheckBox * mappingCheckBox;
-	QCheckBox * postProcessingCheckBox;
+	QWidget * generationScopePanel;
+	QCheckBox * categoryTreeEnabledCheckBox;
+	QCheckBox * mappingEnabledCheckBox;
+	QCheckBox * postProcessingEnabledCheckBox;
+	QLabel * categoryScopeSummaryLabel;
+	QLabel * mappingScopeSummaryLabel;
+	QLabel * postProcessingScopeSummaryLabel;
+	QTreeWidget * mappingScopeTree;
+	QTreeWidget * postProcessingScopeTree;
 	QPushButton * saveTreeButton;
 	QPushButton * advancedButton;
 	std::unique_ptr<AnimationMappingEditorServer> animationMappingServer;
@@ -567,6 +595,9 @@ private:
 	std::vector<std::shared_ptr<GuiPreviewSnapshot>> guiPreviewSnapshots;
 	QThreadPool asyncTasksPool;
 	std::shared_ptr<std::atomic<bool>> dialogAlive = std::make_shared<std::atomic<bool>>(true);
+	QSet<QString> disabledPostProcessingKeys;
+	bool updatingMappingScopeTree = false;
+	bool updatingPostProcessingScopeTree = false;
 	quint64 statusIndexGeneration = 0;
 	quint64 estimateGeneration = 0;
 	quint64 sourceLoadGeneration = 0;
