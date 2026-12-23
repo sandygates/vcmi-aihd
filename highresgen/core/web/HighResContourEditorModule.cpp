@@ -15,6 +15,10 @@
 #include "HighResWebAssets.h"
 #include "../generation/HighResModGenerator.h"
 #include "../generation/upscale/HighResUpscaleService.h"
+#include "../segmentation/BiRefNetSegmenter.h"
+#include "../segmentation/MaskContourExtractor.h"
+#include "../segmentation/OpenCVGrabCut.h"
+#include "../segmentation/ProjectionCutout.h"
 #include "../../../lib/VCMIDirs.h"
 
 #include <QBuffer>
@@ -22,6 +26,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
@@ -29,11 +34,17 @@
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QPainter>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
+#include <QTemporaryDir>
 #include <QUrl>
 #include <QXmlStreamReader>
+
+#include <array>
+#include <cmath>
 
 namespace
 {
@@ -751,6 +762,7 @@ HighResContourEditorModule::HighResContourEditorModule(
 	, upscaleService(
 		std::make_unique<HighResUpscaleService>(this->modelDirectory)
 	)
+	, biRefNetSegmenter(std::make_unique<BiRefNetSegmenter>())
 {
 }
 
@@ -1007,6 +1019,11 @@ void HighResContourEditorModule::handleRequest(
 			setHighResWebJson(response, 200, mappingList());
 			return;
 		}
+		if(path == QStringLiteral("api/auto-cutout/schemes"))
+		{
+			setHighResWebJson(response, 200, autoCutoutSchemes());
+			return;
+		}
 		setHighResWebNotFound(response);
 		return;
 	}
@@ -1038,6 +1055,16 @@ void HighResContourEditorModule::handleRequest(
 		))
 		{
 			saveMappingPair(pairKey, frame, body, response);
+			return;
+		}
+		if(parsePairResourcePath(
+			path,
+			QStringLiteral("api/auto-cutout/"),
+			pairKey,
+			frame
+		))
+		{
+			runAutoCutout(pairKey, frame, body, response);
 			return;
 		}
 		if(parseFramePath(path, QStringLiteral("api/manual-contours/"), frame))
@@ -2658,4 +2685,807 @@ void HighResContourEditorModule::saveSelection(
 		return;
 	}
 	setHighResWebJson(response, 200, {{"saved", true}});
+}
+
+namespace
+{
+constexpr int contourCanvasWidth = 232;
+constexpr int contourCanvasHeight = 256;
+
+QImage fitToContourCanvas(const QImage & image, bool stretch)
+{
+	if(image.isNull())
+		return {};
+	const QImage argb = image.convertToFormat(QImage::Format_ARGB32);
+	if(argb.size() == QSize(contourCanvasWidth, contourCanvasHeight))
+		return argb;
+	if(stretch)
+	{
+		return argb.scaled(
+			contourCanvasWidth,
+			contourCanvasHeight,
+			Qt::IgnoreAspectRatio,
+			Qt::SmoothTransformation
+		);
+	}
+	QImage canvas(
+		contourCanvasWidth,
+		contourCanvasHeight,
+		QImage::Format_ARGB32_Premultiplied
+	);
+	canvas.fill(Qt::black);
+	const QImage tile = argb.scaled(
+		contourCanvasWidth,
+		contourCanvasHeight,
+		Qt::KeepAspectRatio,
+		Qt::SmoothTransformation
+	).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+	QPainter painter(&canvas);
+	painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
+	painter.drawImage(
+		QPoint(
+			(contourCanvasWidth - tile.width()) / 2,
+			(contourCanvasHeight - tile.height()) / 2
+		),
+		tile
+	);
+	painter.end();
+	return canvas.convertToFormat(QImage::Format_ARGB32);
+}
+
+QImage buildProjectionRoughMask(const QImage & source)
+{
+	const QImage rgba = source.convertToFormat(QImage::Format_RGBA8888);
+	const int width = rgba.width();
+	const int height = rgba.height();
+
+	int darkBorder = 0;
+	int borderTotal = 0;
+	std::vector<std::array<int, 3>> borderColors;
+	constexpr int sampleMargin = 6;
+	for(int y = 0; y < height; ++y)
+	{
+		const uchar * row = rgba.constScanLine(y);
+		for(int x = 0; x < width; ++x)
+		{
+			const bool onOuterBorder =
+				x < 2 || x >= width - 2 || y < 2 || y >= height - 2;
+			if(onOuterBorder)
+			{
+				const int maxChannel = std::max({
+					row[x * 4],
+					row[x * 4 + 1],
+					row[x * 4 + 2],
+				});
+				if(maxChannel <= 20)
+					++darkBorder;
+				++borderTotal;
+			}
+			const bool inTopSideStrip =
+				x < sampleMargin || x >= width - sampleMargin || y < sampleMargin;
+			if(inTopSideStrip)
+				borderColors.push_back({row[x * 4], row[x * 4 + 1], row[x * 4 + 2]});
+		}
+	}
+
+	// Dark-border sprites work directly with HighResProjectionCutout's native threshold.
+	if(borderTotal > 0 && darkBorder * 4 >= borderTotal)
+		return {};
+
+	if(borderColors.empty())
+		return {};
+
+	std::array<double, 3> mean{0.0, 0.0, 0.0};
+	for(const auto & c : borderColors)
+	{
+		mean[0] += c[0];
+		mean[1] += c[1];
+		mean[2] += c[2];
+	}
+	for(double & v : mean)
+		v /= static_cast<double>(borderColors.size());
+
+	std::vector<double> borderDistances;
+	borderDistances.reserve(borderColors.size());
+	for(const auto & c : borderColors)
+	{
+		const double dr = c[0] - mean[0];
+		const double dg = c[1] - mean[1];
+		const double db = c[2] - mean[2];
+		borderDistances.push_back(std::sqrt(dr * dr + dg * dg + db * db));
+	}
+	std::sort(borderDistances.begin(), borderDistances.end());
+	const double p80 = borderDistances[borderDistances.size() * 4 / 5];
+	const double threshold = std::clamp(p80 * 1.15, 22.0, 75.0);
+
+	QImage rough(width, height, QImage::Format_Grayscale8);
+	for(int y = 0; y < height; ++y)
+	{
+		const uchar * src = rgba.constScanLine(y);
+		uchar * dst = rough.scanLine(y);
+		for(int x = 0; x < width; ++x)
+		{
+			if(x < sampleMargin || x >= width - sampleMargin || y < sampleMargin)
+			{
+				dst[x] = 0;
+				continue;
+			}
+			const double dr = src[x * 4] - mean[0];
+			const double dg = src[x * 4 + 1] - mean[1];
+			const double db = src[x * 4 + 2] - mean[2];
+			const double dist = std::sqrt(dr * dr + dg * dg + db * db);
+			dst[x] = dist > threshold ? 255 : 0;
+		}
+	}
+	return rough;
+}
+
+QImage buildGrabCutLabels(const QSize & size)
+{
+	const int width = size.width();
+	const int height = size.height();
+	const int marginX = std::max(4, width / 18);
+	const int marginTop = std::max(4, height / 24);
+	const int marginBottom = std::max(2, height / 64);
+
+	QImage labels(width, height, QImage::Format_Grayscale8);
+	for(int y = 0; y < height; ++y)
+	{
+		uchar * row = labels.scanLine(y);
+		for(int x = 0; x < width; ++x)
+		{
+			if(x < marginX || x >= width - marginX || y < marginTop)
+				row[x] = HighResOpenCVGrabCut::Background;
+			else if(y >= height - marginBottom)
+				row[x] = HighResOpenCVGrabCut::ProbableBackground;
+			else
+				row[x] = HighResOpenCVGrabCut::ProbableForeground;
+		}
+	}
+	return labels;
+}
+
+QImage maxCombineMasks(const QImage & a, const QImage & b)
+{
+	if(a.isNull())
+		return b;
+	if(b.isNull())
+		return a;
+	const QImage ga = a.convertToFormat(QImage::Format_Grayscale8);
+	const QImage gb = b.size() == ga.size()
+		? b.convertToFormat(QImage::Format_Grayscale8)
+		: b.scaled(ga.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+			.convertToFormat(QImage::Format_Grayscale8);
+	QImage combined(ga.size(), QImage::Format_Grayscale8);
+	for(int y = 0; y < ga.height(); ++y)
+	{
+		const uchar * ra = ga.constScanLine(y);
+		const uchar * rb = gb.constScanLine(y);
+		uchar * dst = combined.scanLine(y);
+		for(int x = 0; x < ga.width(); ++x)
+			dst[x] = std::max(ra[x], rb[x]);
+	}
+	return combined;
+}
+
+QString findRepoRootForAutoCutout(const QString & buildRoot)
+{
+	QStringList candidates;
+#if defined(VCMI_HIGHRES_CORE_SOURCE_DIR)
+	candidates.push_back(
+		QDir(QString::fromUtf8(VCMI_HIGHRES_CORE_SOURCE_DIR))
+			.absoluteFilePath(QStringLiteral("../.."))
+	);
+#endif
+	if(!buildRoot.isEmpty())
+		candidates.push_back(QDir(buildRoot).absoluteFilePath(QStringLiteral("..")));
+	const QDir appDir(QCoreApplication::applicationDirPath());
+	candidates.push_back(appDir.absoluteFilePath(QStringLiteral("../../..")));
+	candidates.push_back(QDir::currentPath());
+
+	for(const QString & root : candidates)
+	{
+		const QString cliPath = QDir(root).filePath(
+			QStringLiteral("highresgen/tools/auto_cutout/cli.py")
+		);
+		if(QFileInfo(cliPath).isFile())
+			return QDir::cleanPath(root);
+	}
+	return {};
+}
+
+QString findAutoCutoutPython()
+{
+	const QString envPy = qEnvironmentVariable("VCMI_HD_AUTO_CUTOUT_PYTHON").trimmed();
+	if(!envPy.isEmpty() && QFileInfo(envPy).isFile())
+		return QFileInfo(envPy).canonicalFilePath();
+
+	const QStringList candidates{
+		QStringLiteral("D:/AI/QwenImage21/ComfyUI/.venv313/Scripts/python.exe"),
+		QStringLiteral("D:/AI/matting-rembg/.venv/Scripts/python.exe"),
+	};
+	for(const QString & path : candidates)
+	{
+		if(QFileInfo(path).isFile())
+			return QFileInfo(path).canonicalFilePath();
+	}
+	return QStringLiteral("python");
+}
+
+QString findLocalVlmConfigPath()
+{
+	const QString envCfg = qEnvironmentVariable("VCMI_LOCAL_VLM_CONFIG").trimmed();
+	if(!envCfg.isEmpty() && QFileInfo(envCfg).isFile())
+		return QFileInfo(envCfg).canonicalFilePath();
+
+	const QString defaultCfg = QStringLiteral("D:/AI/local-vlm/vlm_config.json");
+	if(QFileInfo(defaultCfg).isFile())
+		return QFileInfo(defaultCfg).canonicalFilePath();
+	return {};
+}
+
+QString findSam2ModelDir(const QString & buildRoot)
+{
+	QStringList roots;
+	const QString envDir = qEnvironmentVariable("VCMI_HD_MATTING_MODELS_DIR").trimmed();
+	if(!envDir.isEmpty())
+		roots.push_back(QDir::cleanPath(envDir));
+	if(!buildRoot.isEmpty())
+		roots.push_back(QDir(buildRoot).filePath(QStringLiteral("ai-matting-models")));
+	const QDir appDir(QCoreApplication::applicationDirPath());
+	roots.push_back(appDir.absoluteFilePath(QStringLiteral("highres/matting")));
+	roots.push_back(appDir.absoluteFilePath(QStringLiteral("../../ai-matting-models")));
+	roots.push_back(QDir::current().absoluteFilePath(QStringLiteral("build/ai-matting-models")));
+
+	const QStringList rels{
+		QStringLiteral("sam2.1-hiera-small/model.safetensors"),
+		QStringLiteral("sam2.1-hiera-base-plus/model.safetensors"),
+		QStringLiteral("sam2.1-hiera-tiny/model.safetensors"),
+	};
+	for(const QString & root : roots)
+	{
+		const QDir dir(root);
+		for(const QString & rel : rels)
+		{
+			const QString filePath = dir.filePath(rel);
+			if(QFileInfo(filePath).isFile())
+				return QFileInfo(filePath).absolutePath();
+		}
+	}
+	return {};
+}
+
+QImage runVlmAutoCutoutProcess(
+	const QString & mode,
+	const QString & buildRoot,
+	const QImage & inferenceInput,
+	const QVector<QPair<QString, QImage>> & extraCandidates,
+	QJsonObject & metaOut,
+	QString & error
+)
+{
+	const QString repoRoot = findRepoRootForAutoCutout(buildRoot);
+	if(repoRoot.isEmpty())
+	{
+		error = QStringLiteral("未找到 highresgen/tools/auto_cutout/cli.py。");
+		return {};
+	}
+	const QString vlmCfg = findLocalVlmConfigPath();
+	if(vlmCfg.isEmpty())
+	{
+		error = QStringLiteral("未找到本地 VLM 配置文件（D:/AI/local-vlm/vlm_config.json）。");
+		return {};
+	}
+	const QString pythonExe = findAutoCutoutPython();
+
+	QTemporaryDir tempDir;
+	if(!tempDir.isValid())
+	{
+		error = QStringLiteral("无法创建临时目录以运行自动抠图。");
+		return {};
+	}
+
+	const QString inputPath = tempDir.filePath(QStringLiteral("input.png"));
+	const QString outputMaskPath = tempDir.filePath(QStringLiteral("mask.png"));
+	const QString outputJsonPath = tempDir.filePath(QStringLiteral("result.json"));
+	if(!inferenceInput.save(inputPath, "PNG"))
+	{
+		error = QStringLiteral("无法保存临时输入图像。");
+		return {};
+	}
+
+	QStringList args{
+		QStringLiteral("-m"),
+		QStringLiteral("highresgen.tools.auto_cutout.cli"),
+		QStringLiteral("--mode"),
+		mode,
+		QStringLiteral("--input"),
+		inputPath,
+		QStringLiteral("--output-mask"),
+		outputMaskPath,
+		QStringLiteral("--output-json"),
+		outputJsonPath,
+		QStringLiteral("--vlm-config"),
+		vlmCfg,
+	};
+	if(!buildRoot.isEmpty())
+	{
+		args << QStringLiteral("--build-root") << buildRoot;
+	}
+	for(const auto & [candKey, candMask] : extraCandidates)
+	{
+		if(candMask.isNull())
+			continue;
+		const QString candPath = tempDir.filePath(
+			QStringLiteral("cand_%1.png").arg(candKey)
+		);
+		if(candMask.save(candPath, "PNG"))
+		{
+			args << QStringLiteral("--candidate")
+				 << (candKey + QLatin1Char('=') + candPath);
+		}
+	}
+
+	QProcess process;
+	process.setWorkingDirectory(repoRoot);
+	QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+	const QString existingPyPath = env.value(QStringLiteral("PYTHONPATH"));
+	env.insert(
+		QStringLiteral("PYTHONPATH"),
+		existingPyPath.isEmpty()
+			? repoRoot
+			: (repoRoot + QLatin1Char(';') + existingPyPath)
+	);
+	env.insert(QStringLiteral("PYTHONIOENCODING"), QStringLiteral("utf-8"));
+	process.setProcessEnvironment(env);
+	process.start(pythonExe, args);
+	if(!process.waitForStarted(15000))
+	{
+		error = QStringLiteral("无法启动自动抠图 Python 进程：%1").arg(pythonExe);
+		return {};
+	}
+	if(!process.waitForFinished(360000))
+	{
+		process.kill();
+		process.waitForFinished(3000);
+		error = QStringLiteral("自动抠图执行超时（超过 360 秒）。");
+		return {};
+	}
+	if(process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
+	{
+		const QString errText = QString::fromUtf8(process.readAllStandardError()).trimmed();
+		const QString outText = QString::fromUtf8(process.readAllStandardOutput()).trimmed();
+		const QString detail = !errText.isEmpty() ? errText : outText;
+		error = QStringLiteral("自动抠图进程异常退出（code=%1）：%2")
+			.arg(process.exitCode())
+			.arg(detail.right(400));
+		return {};
+	}
+
+	QFile jsonFile(outputJsonPath);
+	if(jsonFile.open(QIODevice::ReadOnly))
+	{
+		const QJsonDocument doc = QJsonDocument::fromJson(jsonFile.readAll());
+		if(doc.isObject())
+			metaOut = doc.object();
+	}
+
+	const QImage mask(outputMaskPath);
+	if(mask.isNull())
+	{
+		error = QStringLiteral("自动抠图未生成有效蒙版文件。");
+		return {};
+	}
+	return mask.convertToFormat(QImage::Format_Grayscale8);
+}
+}
+
+QJsonObject HighResContourEditorModule::autoCutoutSchemes() const
+{
+	const bool onnxReady = BiRefNetSegmenter::isRuntimeAvailable();
+	const QString portraitPath = BiRefNetSegmenter::findModelPath(
+		buildRoot,
+		QStringLiteral("birefnet-portrait")
+	);
+	const QString generalPath = BiRefNetSegmenter::findModelPath(
+		buildRoot,
+		QStringLiteral("birefnet-general")
+	);
+	const bool portraitReady = onnxReady && !portraitPath.isEmpty();
+	const bool generalReady = onnxReady && !generalPath.isEmpty();
+	const bool unionReady = portraitReady && generalReady;
+
+	const auto makeEntry = [](
+		const QString & id,
+		const QString & label,
+		const QString & description,
+		bool available,
+		const QString & unavailableReason
+	)
+	{
+		return QJsonObject{
+			{"id", id},
+			{"label", label},
+			{"description", description},
+			{"available", available},
+			{"reason", available ? QString() : unavailableReason},
+		};
+	};
+
+	const QString missingRuntime = QStringLiteral("当前构建未启用 ONNX Runtime");
+	const QString missingPortrait = !onnxReady
+		? missingRuntime
+		: QStringLiteral("未找到 birefnet-portrait ONNX 模型");
+	const QString missingGeneral = !onnxReady
+		? missingRuntime
+		: QStringLiteral("未找到 birefnet-general ONNX 模型");
+	const QString missingUnion = !onnxReady
+		? missingRuntime
+		: QStringLiteral("需要同时存在 birefnet-portrait 与 birefnet-general 模型");
+
+	QJsonArray schemes;
+	schemes.append(makeEntry(
+		QStringLiteral("birefnet-portrait"),
+		QStringLiteral("BiRefNet 肖像"),
+		QStringLiteral("肖像/人像发丝与头肩轮廓优先（MIT）"),
+		portraitReady,
+		missingPortrait
+	));
+	schemes.append(makeEntry(
+		QStringLiteral("birefnet-general"),
+		QStringLiteral("BiRefNet 通用"),
+		QStringLiteral("通用生物/道具/武器主体轮廓（MIT）"),
+		generalReady,
+		missingGeneral
+	));
+	schemes.append(makeEntry(
+		QStringLiteral("birefnet-union"),
+		QStringLiteral("BiRefNet 联合"),
+		QStringLiteral("肖像与通用结果并集，减少配饰/武器漏抠（MIT）"),
+		unionReady,
+		missingUnion
+	));
+	schemes.append(makeEntry(
+		QStringLiteral("projection"),
+		QStringLiteral("投影抠图"),
+		QStringLiteral("内置 C++ 投影与背景分离（零显存）"),
+		true,
+		{}
+	));
+	schemes.append(makeEntry(
+		QStringLiteral("grabcut"),
+		QStringLiteral("GrabCut"),
+		QStringLiteral("内置 C++ 图割前景分离（零显存）"),
+		true,
+		{}
+	));
+
+	const QString repoRoot = findRepoRootForAutoCutout(buildRoot);
+	const QString vlmCfg = findLocalVlmConfigPath();
+	const QString sam2Dir = findSam2ModelDir(buildRoot);
+	const bool vlmSelectReady = !repoRoot.isEmpty() && !vlmCfg.isEmpty();
+	const bool vlmSam2Ready = vlmSelectReady && !sam2Dir.isEmpty();
+	const QString vlmMissingReason = repoRoot.isEmpty()
+		? QStringLiteral("未找到 highresgen/tools/auto_cutout/cli.py")
+		: QStringLiteral("未找到本地 VLM 配置（D:/AI/local-vlm/vlm_config.json）");
+	const QString sam2MissingReason = !vlmSelectReady
+		? vlmMissingReason
+		: QStringLiteral("未找到 SAM 2.1 模型（build/ai-matting-models/sam2.1-hiera-small）");
+
+	schemes.append(makeEntry(
+		QStringLiteral("vlm-select"),
+		QStringLiteral("AI 智能优选"),
+		QStringLiteral("Qwen3-VL-8B 裁判自动对比 BiRefNet/GrabCut/投影并择优（Apache-2.0/MIT）"),
+		vlmSelectReady,
+		vlmMissingReason
+	));
+	schemes.append(makeEntry(
+		QStringLiteral("vlm-sam2"),
+		QStringLiteral("VLM+SAM2 闭环"),
+		QStringLiteral("Qwen3-VL-8B 空间定位 + SAM 2.1 提示分割 + BiRefNet 细边 + VLM 自纠错闭环（Apache-2.0/MIT）"),
+		vlmSam2Ready,
+		sam2MissingReason
+	));
+
+	return {
+		{"ok", true},
+		{"schemes", schemes},
+	};
+}
+
+void HighResContourEditorModule::runAutoCutout(
+	const QString & pairKey,
+	int frame,
+	const QByteArray & body,
+	HighResWebResponse & response
+)
+{
+	QJsonParseError parseError;
+	const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
+	if(parseError.error != QJsonParseError::NoError || !document.isObject())
+	{
+		setHighResWebJson(
+			response,
+			400,
+			{{"error", QStringLiteral("Invalid auto-cutout request payload.")}}
+		);
+		return;
+	}
+
+	const QJsonObject payload = document.object();
+	const QString scheme = payload.value("scheme").toString().trimmed().toLower();
+	const bool useHighRes = payload.value("useHighRes").toBool(false);
+
+	QString error;
+	const HighResUpscale::CacheRequest request = highResRequest(
+		pairKey,
+		frame,
+		error
+	);
+	if(request.source.isNull())
+	{
+		setHighResWebJson(response, 404, {{"error", error}});
+		return;
+	}
+
+	QImage inferenceInput;
+	QString sourceKind = QStringLiteral("original");
+	if(useHighRes)
+	{
+		if(const auto entry = upscaleService->lookup(request))
+		{
+			const QImage cachedHighRes(entry->nativePath);
+			if(!cachedHighRes.isNull())
+			{
+				inferenceInput = cachedHighRes;
+				sourceKind = QStringLiteral("ai-highres");
+			}
+		}
+	}
+	const QImage canvas232x256 = inferenceInput.isNull()
+		? fitToContourCanvas(request.source, false)
+		: fitToContourCanvas(inferenceInput, true);
+	if(inferenceInput.isNull())
+		inferenceInput = canvas232x256;
+
+	QElapsedTimer timer;
+	timer.start();
+
+	QImage alphaMask;
+	QString label;
+	QString provider = QStringLiteral("C++");
+	QJsonObject vlmMeta;
+
+	if(scheme == QStringLiteral("birefnet-portrait"))
+	{
+		label = QStringLiteral("BiRefNet 肖像");
+		const QString modelPath = BiRefNetSegmenter::findModelPath(
+			buildRoot,
+			QStringLiteral("birefnet-portrait")
+		);
+		if(modelPath.isEmpty())
+		{
+			setHighResWebJson(
+				response,
+				503,
+				{{"error", QStringLiteral("未找到 birefnet-portrait ONNX 模型文件。")}}
+			);
+			return;
+		}
+		alphaMask = biRefNetSegmenter->predictAlpha(
+			inferenceInput,
+			modelPath,
+			provider,
+			error
+		);
+	}
+	else if(scheme == QStringLiteral("birefnet-general"))
+	{
+		label = QStringLiteral("BiRefNet 通用");
+		const QString modelPath = BiRefNetSegmenter::findModelPath(
+			buildRoot,
+			QStringLiteral("birefnet-general")
+		);
+		if(modelPath.isEmpty())
+		{
+			setHighResWebJson(
+				response,
+				503,
+				{{"error", QStringLiteral("未找到 birefnet-general ONNX 模型文件。")}}
+			);
+			return;
+		}
+		alphaMask = biRefNetSegmenter->predictAlpha(
+			inferenceInput,
+			modelPath,
+			provider,
+			error
+		);
+	}
+	else if(scheme == QStringLiteral("birefnet-union"))
+	{
+		label = QStringLiteral("BiRefNet 联合");
+		const QString portraitPath = BiRefNetSegmenter::findModelPath(
+			buildRoot,
+			QStringLiteral("birefnet-portrait")
+		);
+		const QString generalPath = BiRefNetSegmenter::findModelPath(
+			buildRoot,
+			QStringLiteral("birefnet-general")
+		);
+		if(portraitPath.isEmpty() || generalPath.isEmpty())
+		{
+			setHighResWebJson(
+				response,
+				503,
+				{{"error", QStringLiteral("未找到完整的 BiRefNet 肖像与通用 ONNX 模型文件。")}}
+			);
+			return;
+		}
+		QString providerA;
+		QString providerB;
+		const QImage maskPortrait = biRefNetSegmenter->predictAlpha(
+			inferenceInput,
+			portraitPath,
+			providerA,
+			error
+		);
+		if(maskPortrait.isNull())
+		{
+			setHighResWebJson(response, 500, {{"error", error}});
+			return;
+		}
+		const QImage maskGeneral = biRefNetSegmenter->predictAlpha(
+			inferenceInput,
+			generalPath,
+			providerB,
+			error
+		);
+		if(maskGeneral.isNull())
+		{
+			setHighResWebJson(response, 500, {{"error", error}});
+			return;
+		}
+		alphaMask = maxCombineMasks(maskPortrait, maskGeneral);
+		provider = providerA == providerB
+			? providerA
+			: (providerA + QLatin1Char('+') + providerB);
+	}
+	else if(scheme == QStringLiteral("projection"))
+	{
+		label = QStringLiteral("投影抠图");
+		const QImage roughMask = buildProjectionRoughMask(canvas232x256);
+		alphaMask = HighResProjectionCutout::createAlpha(
+			canvas232x256,
+			roughMask
+		);
+		if(alphaMask.isNull())
+			error = QStringLiteral("投影抠图未返回有效蒙版。");
+	}
+	else if(scheme == QStringLiteral("grabcut"))
+	{
+		label = QStringLiteral("GrabCut");
+		const QImage labels = buildGrabCutLabels(canvas232x256.size());
+		alphaMask = HighResOpenCVGrabCut::refine(canvas232x256, labels, 5);
+		if(alphaMask.isNull())
+			error = QStringLiteral("GrabCut 未返回有效蒙版。");
+	}
+	else if(scheme == QStringLiteral("vlm-select"))
+	{
+		label = QStringLiteral("AI 智能优选");
+		QVector<QPair<QString, QImage>> extras;
+		const QImage gcMask = HighResOpenCVGrabCut::refine(
+			canvas232x256,
+			buildGrabCutLabels(canvas232x256.size()),
+			5
+		);
+		if(!gcMask.isNull())
+			extras.push_back({QStringLiteral("grabcut"), gcMask});
+		const QImage projMask = HighResProjectionCutout::createAlpha(
+			canvas232x256,
+			buildProjectionRoughMask(canvas232x256)
+		);
+		if(!projMask.isNull())
+			extras.push_back({QStringLiteral("projection"), projMask});
+
+		alphaMask = runVlmAutoCutoutProcess(
+			QStringLiteral("vlm-select"),
+			buildRoot,
+			inferenceInput,
+			extras,
+			vlmMeta,
+			error
+		);
+		provider = vlmMeta.value("provider").toString(QStringLiteral("Qwen3-VL-8B+BiRefNet"));
+	}
+	else if(scheme == QStringLiteral("vlm-sam2"))
+	{
+		label = QStringLiteral("VLM+SAM2 闭环");
+		alphaMask = runVlmAutoCutoutProcess(
+			QStringLiteral("vlm-sam2"),
+			buildRoot,
+			inferenceInput,
+			{},
+			vlmMeta,
+			error
+		);
+		provider = vlmMeta.value("provider").toString(QStringLiteral("Qwen3-VL-8B+SAM2.1"));
+	}
+	else
+	{
+		setHighResWebJson(
+			response,
+			400,
+			{{"error", QStringLiteral("不支持的自动抠图方案：%1").arg(scheme)}}
+		);
+		return;
+	}
+
+	if(alphaMask.isNull())
+	{
+		setHighResWebJson(
+			response,
+			500,
+			{{"error", error.isEmpty()
+				? QStringLiteral("自动抠图执行失败。")
+				: error}}
+		);
+		return;
+	}
+
+	const QImage mask232x256 =
+		alphaMask.size() == QSize(contourCanvasWidth, contourCanvasHeight)
+			? alphaMask.convertToFormat(QImage::Format_Grayscale8)
+			: alphaMask.scaled(
+				contourCanvasWidth,
+				contourCanvasHeight,
+				Qt::IgnoreAspectRatio,
+				Qt::SmoothTransformation
+			).convertToFormat(QImage::Format_Grayscale8);
+
+	const HighResMaskContourExtractor::Result extracted =
+		HighResMaskContourExtractor::extractSvgContours(mask232x256);
+	if(extracted.svg.isEmpty() || extracted.paths.isEmpty())
+	{
+		setHighResWebJson(
+			response,
+			422,
+			{{"error", QStringLiteral("%1 未检测到有效前景轮廓，请尝试其他方案或手动描边。").arg(label)}}
+		);
+		return;
+	}
+
+	QString svgError;
+	if(!validateSvgContour(extracted.svg.toUtf8(), svgError))
+	{
+		setHighResWebJson(
+			response,
+			500,
+			{{"error", QStringLiteral("生成的 SVG 轮廓校验失败：%1").arg(svgError)}}
+		);
+		return;
+	}
+
+	QJsonObject responsePayload{
+		{"ok", true},
+		{"scheme", scheme},
+		{"label", label},
+		{"provider", provider},
+		{"sourceKind", sourceKind},
+		{"contourSvg", extracted.svg},
+		{"pathCount", static_cast<int>(extracted.paths.size())},
+		{"pointCount", extracted.pointCount},
+		{"foregroundCoverage", extracted.foregroundCoverage},
+		{"elapsedMs", static_cast<qint64>(timer.elapsed())},
+	};
+	if(!vlmMeta.isEmpty())
+	{
+		responsePayload["verdict"] = vlmMeta.value("verdict").toString();
+		responsePayload["score"] = vlmMeta.value("score").toInt();
+		responsePayload["rounds"] = vlmMeta.value("rounds").toInt(1);
+		responsePayload["reason"] = vlmMeta.value("reason").toString();
+		responsePayload["selectedScheme"] = vlmMeta.value("selectedScheme").toString();
+		responsePayload["defects"] = vlmMeta.value("defects").toArray();
+	}
+	setHighResWebJson(response, 200, responsePayload);
 }

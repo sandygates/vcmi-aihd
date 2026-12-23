@@ -21,6 +21,7 @@
 #include <memory>
 #include <mutex>
 
+class BiRefNetSegmenter;
 class HighResUpscaleService;
 
 class HighResContourEditorModule final : public HighResWebModule
@@ -114,6 +115,13 @@ private:
 		const QString & jobId,
 		HighResWebResponse & response
 	) const;
+	QJsonObject autoCutoutSchemes() const;
+	void runAutoCutout(
+		const QString & pairKey,
+		int frame,
+		const QByteArray & body,
+		HighResWebResponse & response
+	);
 	void saveMappingPair(
 		const QString & pairKey,
 		int frame,
@@ -167,4 +175,5 @@ private:
 	mutable QHash<QString, QImage> cachedSourceFrames;
 	QHash<QString, QString> aiBatchJobs;
 	std::unique_ptr<HighResUpscaleService> upscaleService;
+	std::unique_ptr<BiRefNetSegmenter> biRefNetSegmenter;
 };

@@ -1833,5 +1833,260 @@
   window.addEventListener("focus", syncMappingPanel);
 
   mappingPanel.setFrameImageResolver(atlasThumb);
+
+  const AUTO_CUTOUT_SCHEMES = [
+    {
+      id: "birefnet-portrait",
+      label: "BiRefNet 肖像",
+      title: "BiRefNet 肖像：人像/发丝与头肩轮廓优先（MIT）",
+    },
+    {
+      id: "birefnet-general",
+      label: "BiRefNet 通用",
+      title: "BiRefNet 通用：通用生物/武器/道具轮廓（MIT）",
+    },
+    {
+      id: "birefnet-union",
+      label: "BiRefNet 联合",
+      title: "BiRefNet 联合：肖像与通用并集，减少配饰漏抠（MIT）",
+    },
+    {
+      id: "projection",
+      label: "投影抠图",
+      title: "投影抠图：内置 C++ 投影与背景分离（零显存）",
+    },
+    {
+      id: "grabcut",
+      label: "GrabCut",
+      title: "GrabCut：内置 C++ 图割前景分离（零显存）",
+    },
+    {
+      id: "vlm-select",
+      label: "AI 智能优选",
+      title: "AI 智能优选：Qwen3-VL-8B 自动对比多路抠图并择优（Apache-2.0/MIT）",
+      extraClass: "auto-cutout-ai",
+    },
+    {
+      id: "vlm-sam2",
+      label: "VLM+SAM2 闭环精抠",
+      title: "VLM+SAM2 闭环：Qwen3-VL-8B 定位 + SAM 2.1 分割 + BiRefNet 细边 + VLM 自检修补（Apache-2.0/MIT）",
+      extraClass: "auto-cutout-ai auto-cutout-span",
+    },
+  ];
+
+  function ensureAutoCutoutControls() {
+    let group = document.querySelector("#autoCutoutGroup");
+    let statusEl = document.querySelector("#autoCutoutStatus");
+    if (!group) {
+      const editPanel = document.querySelector(".edit-panel");
+      const buttonGrid = editPanel?.querySelector(".button-grid");
+      if (buttonGrid) {
+        const wrapper = document.createElement("div");
+        wrapper.className = "field auto-cutout-field";
+        wrapper.innerHTML = `
+          <span class="field-label">自动抠图</span>
+          <div class="auto-cutout-grid" id="autoCutoutGroup" role="group" aria-label="自动抠图方案">
+            ${AUTO_CUTOUT_SCHEMES.map(
+              (scheme) => `
+                <button
+                  class="button button-secondary auto-cutout-button ${scheme.extraClass || ""}"
+                  type="button"
+                  data-cutout-scheme="${scheme.id}"
+                  title="${scheme.title}"
+                >${scheme.label}</button>
+              `
+            ).join("")}
+          </div>
+          <div class="auto-cutout-status" id="autoCutoutStatus" role="status"></div>
+        `;
+        buttonGrid.insertAdjacentElement("afterend", wrapper);
+        group = wrapper.querySelector("#autoCutoutGroup");
+        statusEl = wrapper.querySelector("#autoCutoutStatus");
+      }
+    } else {
+      for (const scheme of AUTO_CUTOUT_SCHEMES) {
+        if (!group.querySelector(`button[data-cutout-scheme="${scheme.id}"]`)) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = `button button-secondary auto-cutout-button ${scheme.extraClass || ""}`.trim();
+          btn.dataset.cutoutScheme = scheme.id;
+          btn.title = scheme.title;
+          btn.textContent = scheme.label;
+          group.append(btn);
+        }
+      }
+    }
+    return { group, statusEl };
+  }
+
+  const { group: autoCutoutGroup, statusEl: autoCutoutStatus } =
+    ensureAutoCutoutControls();
+  const autoCutoutButtons = autoCutoutGroup
+    ? Array.from(autoCutoutGroup.querySelectorAll("button[data-cutout-scheme]"))
+    : [];
+  const autoCutoutAvailability = new Map();
+  let autoCutoutBusy = false;
+  let autoCutoutBusyScheme = "";
+  let autoCutoutActiveScheme = "";
+  let autoCutoutFrameContext = -1;
+
+  function setAutoCutoutStatus(message, state = "") {
+    if (!autoCutoutStatus) {
+      return;
+    }
+    autoCutoutStatus.textContent = message;
+    autoCutoutStatus.dataset.state = state;
+  }
+
+  function syncAutoCutoutButtons() {
+    for (const button of autoCutoutButtons) {
+      const schemeId = button.dataset.cutoutScheme || "";
+      const meta = autoCutoutAvailability.get(schemeId);
+      const available = meta ? Boolean(meta.available) : true;
+      const isBusy = autoCutoutBusy && autoCutoutBusyScheme === schemeId;
+      button.disabled = autoCutoutBusy || !available;
+      button.dataset.busy = String(isBusy);
+      button.classList.toggle(
+        "is-active",
+        !autoCutoutBusy && autoCutoutActiveScheme === schemeId
+      );
+      if (meta) {
+        button.title = available
+          ? (meta.description || button.title)
+          : `${meta.label || schemeId} 不可用：${meta.reason || "缺少模型"}`;
+      }
+    }
+  }
+
+  async function refreshAutoCutoutSchemes() {
+    if (autoCutoutButtons.length === 0) {
+      return;
+    }
+    try {
+      const response = await fetch("api/auto-cutout/schemes", {
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        return;
+      }
+      const payload = await response.json();
+      for (const item of payload.schemes ?? []) {
+        if (item && item.id) {
+          autoCutoutAvailability.set(String(item.id), item);
+        }
+      }
+      syncAutoCutoutButtons();
+    } catch {
+      // Keep default button states when scheme discovery fails.
+    }
+  }
+
+  async function runAutoCutoutScheme(schemeId) {
+    if (autoCutoutBusy || !schemeId) {
+      return;
+    }
+    const meta = autoCutoutAvailability.get(schemeId);
+    const fallbackMeta = AUTO_CUTOUT_SCHEMES.find((s) => s.id === schemeId);
+    const label = meta?.label || fallbackMeta?.label || schemeId;
+
+    const pairKey = await resolvePairKey();
+    if (!pairKey) {
+      setAutoCutoutStatus("当前帧尚未找到映射配置。", "error");
+      setStatus("当前帧尚未找到映射配置，无法执行自动抠图。", "error");
+      return;
+    }
+
+    const targetFrame = frame;
+    const apiFrame = maskFrameFor(targetFrame);
+    const useHighRes = Boolean(aiViewActive && aiState === "ready");
+    autoCutoutBusy = true;
+    autoCutoutBusyScheme = schemeId;
+    syncAutoCutoutButtons();
+    setAutoCutoutStatus(`正在运行 ${label}...`, "running");
+    setStatus(`正在使用 ${label} 生成自动轮廓...`);
+
+    try {
+      const response = await fetch(
+        `api/auto-cutout/${encodeURIComponent(pairKey)}/${apiFrame}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            scheme: schemeId,
+            useHighRes,
+          }),
+        }
+      );
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.contourSvg) {
+        throw new Error(result.error || `HTTP ${response.status}`);
+      }
+      if (frame !== targetFrame) {
+        return;
+      }
+      const paths = parseSvgContour(result.contourSvg);
+      pushUndo();
+      applySvgContours(paths);
+      updateMaskFromContour();
+      editRevision += 1;
+      dirty = contourStateSignature() !== savedStateSignature;
+      updateSaveButton();
+      updateHistoryButtons();
+      render();
+
+      autoCutoutActiveScheme = schemeId;
+      autoCutoutFrameContext = targetFrame;
+      const seconds = (Number(result.elapsedMs || 0) / 1000).toFixed(2);
+      const providerText = result.provider ? ` · ${result.provider}` : "";
+      const pathCount = Number(result.pathCount || paths.length);
+      const pointCount = Number(result.pointCount || 0);
+      const verdict = String(result.verdict || "");
+      const score = Number.isFinite(Number(result.score)) && Number(result.score) > 0
+        ? ` ${Number(result.score)}分`
+        : "";
+      const rounds = Number(result.rounds || 0) > 1 ? ` · ${Number(result.rounds)}轮` : "";
+      const chosenNote = result.selectedScheme && result.selectedScheme !== schemeId
+        ? ` → ${result.selectedScheme}`
+        : "";
+      const reasonNote = result.reason ? `｜${result.reason}` : "";
+      const verdictTag = verdict ? ` [${verdict}${score}${rounds}]` : "";
+      const statusState = verdict && verdict !== "PASS" ? "warn" : "ready";
+      setAutoCutoutStatus(
+        `${label}${verdictTag}${chosenNote}：${pathCount} 曲线 / ${pointCount} 节点（${seconds}s${providerText}）${reasonNote}`,
+        statusState
+      );
+      setStatus(
+        `已生成 ${label}${verdictTag} 轮廓（${pathCount} 条曲线，${pointCount} 节点，未保存）${reasonNote}`
+      );
+    } catch (error) {
+      if (frame === targetFrame) {
+        setAutoCutoutStatus(`${label} 失败：${error.message}`, "error");
+        setStatus(`自动抠图失败（${label}）：${error.message}`, "error");
+      }
+    } finally {
+      autoCutoutBusy = false;
+      autoCutoutBusyScheme = "";
+      syncAutoCutoutButtons();
+    }
+  }
+
+  for (const button of autoCutoutButtons) {
+    button.addEventListener("click", () => {
+      void runAutoCutoutScheme(button.dataset.cutoutScheme || "");
+    });
+  }
+
+  const originalSyncAiContextForCutout = syncAiContext;
+  syncAiContext = function syncAiContextAndCutout() {
+    originalSyncAiContextForCutout();
+    if (autoCutoutFrameContext !== frame) {
+      autoCutoutActiveScheme = "";
+      autoCutoutFrameContext = frame;
+      setAutoCutoutStatus("", "");
+      syncAutoCutoutButtons();
+    }
+  };
+  void refreshAutoCutoutSchemes();
+
   pollingMappingData();
 })();

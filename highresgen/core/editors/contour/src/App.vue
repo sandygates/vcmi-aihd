@@ -60,6 +60,77 @@
               重做
             </button>
           </div>
+          <div class="field auto-cutout-field">
+            <span class="field-label">自动抠图</span>
+            <div
+              class="auto-cutout-grid"
+              id="autoCutoutGroup"
+              role="group"
+              aria-label="自动抠图方案"
+            >
+              <button
+                class="button button-secondary auto-cutout-button"
+                type="button"
+                data-cutout-scheme="birefnet-portrait"
+                title="BiRefNet 肖像：人像/发丝与头肩轮廓优先（MIT）"
+              >
+                BiRefNet 肖像
+              </button>
+              <button
+                class="button button-secondary auto-cutout-button"
+                type="button"
+                data-cutout-scheme="birefnet-general"
+                title="BiRefNet 通用：通用生物/武器/道具轮廓（MIT）"
+              >
+                BiRefNet 通用
+              </button>
+              <button
+                class="button button-secondary auto-cutout-button"
+                type="button"
+                data-cutout-scheme="birefnet-union"
+                title="BiRefNet 联合：肖像与通用并集，减少配饰漏抠（MIT）"
+              >
+                BiRefNet 联合
+              </button>
+              <button
+                class="button button-secondary auto-cutout-button"
+                type="button"
+                data-cutout-scheme="projection"
+                title="投影抠图：内置 C++ 投影与背景分离（零显存）"
+              >
+                投影抠图
+              </button>
+              <button
+                class="button button-secondary auto-cutout-button"
+                type="button"
+                data-cutout-scheme="grabcut"
+                title="GrabCut：内置 C++ 图割前景分离（零显存）"
+              >
+                GrabCut
+              </button>
+              <button
+                class="button button-secondary auto-cutout-button auto-cutout-ai"
+                type="button"
+                data-cutout-scheme="vlm-select"
+                title="AI 智能优选：Qwen3-VL-8B 自动对比多路抠图结果并择优（Apache-2.0/MIT）"
+              >
+                AI 智能优选
+              </button>
+              <button
+                class="button button-secondary auto-cutout-button auto-cutout-ai auto-cutout-span"
+                type="button"
+                data-cutout-scheme="vlm-sam2"
+                title="VLM+SAM2 闭环：Qwen3-VL-8B 定位 + SAM 2.1 分割 + BiRefNet 细边 + VLM 自检修补（Apache-2.0/MIT）"
+              >
+                VLM+SAM2 闭环精抠
+              </button>
+            </div>
+            <div
+              class="auto-cutout-status"
+              id="autoCutoutStatus"
+              role="status"
+            ></div>
+          </div>
           <div class="contour-legend" aria-hidden="true">
             <span><i class="legend-guide"></i>待确认引导线</span>
             <span><i class="legend-open"></i>未闭合绘制线</span>

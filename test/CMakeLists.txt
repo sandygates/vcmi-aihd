@@ -301,6 +301,7 @@ if(TARGET Qt6::Gui OR TARGET Qt5::Gui)
 		highres/FlagPortComposerTest.cpp
 		highres/ForegroundComposerTest.cpp
 		highres/HighResMaskTest.cpp
+		highres/MaskContourExtractorTest.cpp
 		highres/ImageDenoiserTest.cpp
 		highres/ImageQuantizerTest.cpp
 		highres/HeroInfoSkillIconsTest.cpp
@@ -332,6 +333,7 @@ if(TARGET Qt6::Gui OR TARGET Qt5::Gui)
 		../../highresgen/core/imaging/HighResMask.cpp
 		../../highresgen/core/imaging/ImageDenoiser.cpp
 		../../highresgen/core/segmentation/GrabCutRefiner.cpp
+		../../highresgen/core/segmentation/MaskContourExtractor.cpp
 		../../highresgen/core/segmentation/OpenCVGrabCut.cpp
 		../../highresgen/core/segmentation/ProjectionCutout.cpp
 		)

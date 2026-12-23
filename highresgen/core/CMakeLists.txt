@@ -15,6 +15,7 @@ set(VCMI_HIGH_RES_IMAGE_CORE_SOURCES
 	"${CMAKE_CURRENT_SOURCE_DIR}/imaging/HighResMask.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/imaging/ImageDenoiser.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/segmentation/GrabCutRefiner.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/segmentation/MaskContourExtractor.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/segmentation/OpenCVGrabCut.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/segmentation/ProjectionCutout.cpp"
 )
@@ -118,6 +119,41 @@ if(VCMI_HIGH_RES_FACE_RUNTIME_TARGET)
 	)
 	if(VCMI_HIGH_RES_DIRECTML_RUNTIME_AVAILABLE)
 		target_compile_definitions(vcmiHighResFaceRestoration
+			PRIVATE
+				VCMI_ONNXRUNTIME_DIRECTML
+		)
+	endif()
+endif()
+
+add_library(vcmiHighResMatting STATIC
+	"${CMAKE_CURRENT_SOURCE_DIR}/segmentation/BiRefNetSegmenter.cpp"
+)
+target_include_directories(vcmiHighResMatting
+	PUBLIC
+		"${CMAKE_CURRENT_SOURCE_DIR}"
+		${VCMI_HIGH_RES_QT_INCLUDE_DIRS}
+)
+target_link_libraries(vcmiHighResMatting
+	PUBLIC
+		Qt${QT_VERSION_MAJOR}::Core
+		Qt${QT_VERSION_MAJOR}::Gui
+)
+target_compile_definitions(vcmiHighResMatting
+	PRIVATE
+		NOMINMAX
+		WIN32_LEAN_AND_MEAN
+)
+if(VCMI_HIGH_RES_FACE_RUNTIME_TARGET)
+	target_link_libraries(vcmiHighResMatting
+		PRIVATE
+			${VCMI_HIGH_RES_FACE_RUNTIME_TARGET}
+	)
+	target_compile_definitions(vcmiHighResMatting
+		PRIVATE
+			VCMI_INPROCESS_BIREFNET
+	)
+	if(VCMI_HIGH_RES_DIRECTML_RUNTIME_AVAILABLE)
+		target_compile_definitions(vcmiHighResMatting
 			PRIVATE
 				VCMI_ONNXRUNTIME_DIRECTML
 		)
@@ -273,6 +309,7 @@ target_link_libraries(vcmiHighResEditors
 	PUBLIC
 		vcmiHighResGeneration
 	PRIVATE
+		vcmiHighResMatting
 		Qt${QT_VERSION_MAJOR}::Network
 		ZLIB::ZLIB
 )
