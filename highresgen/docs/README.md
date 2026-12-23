@@ -7,6 +7,7 @@
 | 文档 | 内容范围 | 状态 |
 | --- | --- | --- |
 | [architecture.md](architecture.md) | **系统架构设计**：进程拓扑、CMake 分层依赖、跨进程协议、流水线与推理后端、配置与产物布局、演进边界 | 已完成 |
+| [model-comparison.md](model-comparison.md) | **高清化模型对比、选型与商用合规记录（单一事实来源）**：传统缩放、22+ 套 X4 超分模型、视频时序路线、精修/编辑模型全量实测（含 6 模型 Apache-2.0 替代横评）、人脸修复、抠图分割、SVG 探索、VLM 质检、最终路由策略与许可证/商用合规审计 | 已完成（持续维护） |
 | `pipeline.md` | 新一代流水线核心设计（目前位于 [../pipeline_next/DESIGN.md](../pipeline_next/DESIGN.md)） | 待迁移整理 |
 | `pipeline-batching.md` | 批处理与远程推理适配器设计（目前位于 [../pipeline_next/batching/DESIGN.md](../pipeline_next/batching/DESIGN.md)） | 待迁移整理 |
 | `generation-api.md` | 生成器分层 API 与命名管道协议（目前位于 [../realesrgan_mvp/API.md](../realesrgan_mvp/API.md)） | 待迁移整理 |

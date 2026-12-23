@@ -113,6 +113,27 @@ Game configuration uses JSON:
 
 Configuration is loaded by handlers in `lib/entities/` (creature handler, spell handler, hero handler, etc.).
 
+### Image Quality Comparison & Upscale Evaluation
+
+Whenever a task involves comparing HD upscaled images, benchmarking AI upscaling models/parameters, or comparing direct upscaling against clearer-source mapped replacement, **always use the project's standard evaluation toolbox** under `highresgen/tools/quality_eval/` instead of writing ad-hoc comparison scripts or one-off HTML pages:
+
+- **Standards & thresholds**: [`highresgen/tools/quality_eval/STANDARDS.md`](highresgen/tools/quality_eval/STANDARDS.md) and `highresgen/tools/quality_eval/standards.json`.
+- **CLI runner & scoring engine**: `python -m highresgen.tools.quality_eval.runner` (`--mode multi-model` for comparing multiple models/settings on the same source; `--mode mapping` for comparing direct HD vs clearer-source mapped HD; `--from-dataset` for existing `comparison_data.json`).
+- **Reusable comparison UI**: Output directories automatically bundle the standard workbench (`index.html`, `eval_data.js`, `summary.csv`); serve with `python -m highresgen.tools.quality_eval.ui.server --dir <report_dir> --port <port>` when persistent review saving is needed.
+- **Evaluation rules**: Always report PASS/WARN/VETO status, redline veto causes (face ROI distortion, material hallucination, alpha halo, temporal flicker, mapping misalignment, flat-region noise/ringing), and improvements vs degradations. Never judge HD quality solely by raw PSNR or Laplacian sharpness. `--vlm-mode auto` is enabled by default and automatically starts/stops the local VLM (`D:\AI\local-vlm\vlm_config.json`, Qwen3-VL-8B) to audit high-risk items and portraits while releasing VRAM on exit.
+
+### AI Model Selection & Commercial Compliance
+
+[`highresgen/docs/model-comparison.md`](highresgen/docs/model-comparison.md) is the project's single source of truth for all AI model evaluations, benchmark results, selection decisions, and commercial license audits:
+
+- **Consult before changing models**: Before proposing, benchmarking, adding, or replacing any upscaler, refiner, face restorer, matting model, or inference runtime in `highresgen/`, read [`highresgen/docs/model-comparison.md`](highresgen/docs/model-comparison.md) first so past benchmark findings, hardware constraints (8 GB VRAM / 32 GB RAM / Windows WDDM), and rejected models are not repeated.
+- **Keep it updated**: Whenever a new model evaluation, parameter comparison, or license audit is completed, record the quantitative results, visual findings, license status, and selection decision in [`highresgen/docs/model-comparison.md`](highresgen/docs/model-comparison.md).
+- **Commercial compliance guardrails**:
+  - Always verify **code license, model weight license, and upstream third-party/prior licenses** before adding any model or labeling its license in UI/code (do not copy-paste `Apache-2.0` without verifying).
+  - Known **non-commercial / high-risk** models that must NOT be used in commercial builds: `Qwen-Image-2.1 Turbo` (`qwen-research`, currently mislabeled in `HighResSchemeManager.cpp`), `GFPGANv1.4` (StyleGAN2 NVIDIA non-commercial license + DFDNet CC BY-NC-SA 4.0), `CodeFormer` (S-Lab non-commercial), `FLUX.2-dev` / `FLUX.1-dev` / `FLUX.1-Kontext-dev`, and `RMBG-2.0`.
+  - Preferred **commercial-safe (Apache-2.0 / MIT / BSD)** stack: `Real-ESRGAN x4plus`, `Kandinsky-ImageSR-2.0 Flash` (MIT + FLUX.1-schnell VAE Apache-2.0), `SeedVR2-3B INT8`, `FLUX.2-Klein 4B` (default AI Refine, best for landscapes & fast general refine), `Qwen-Image-Edit-2511 + Lightning 8s` (optional high-detail portrait/creature refine; avoid on large landscapes), `BiRefNet`, and `Qwen3-VL-8B`.
+  - Note **Copyleft (GPL-3.0)** boundaries: VCMI (`GPL-2.0-or-later`), `xBRZ` (`GPL-3.0`), and `ComfyUI` (`GPL-3.0`) permit commercial use only under GPL source disclosure; closed-source commercial distribution requires isolating/replacing them (e.g., `diffusers` instead of `ComfyUI`, MIT/BSD scaler instead of `xBRZ`). Do not distribute remastered Ubisoft HoMM3 assets commercially.
+
 ## Code Architecture
 
 ### Key Concepts
@@ -244,6 +265,8 @@ VCMI is an engine for the game Heroes of Might and Magic III. The project is str
 ### CMake
 
 The project uses CMake with Conan package manager for dependency management on Windows. On other platforms, system package managers are used. See [`docs/developers/CMake.md`](docs/developers/CMake.md) for all CMake options and [`docs/developers/Conan.md`](docs/developers/Conan.md) for Conan setup.
+
+- **Local build directory (Windows)**: Always build in `D:\DEV\src\vcmi\build` with `--config Debug` (output directory `D:\DEV\src\vcmi\build\bin\Debug`), using `D:\DEV\src\vcmi\out\build-environment\venv\Lib\site-packages\cmake\data\bin\cmake.exe --build build --config Debug --target <target> -- /m`. Do not switch to or create other build directories (e.g. `build-highres-ninja`).
 
 ### C++ standard
 
