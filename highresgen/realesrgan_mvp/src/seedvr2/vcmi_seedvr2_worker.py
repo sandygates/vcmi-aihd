@@ -2,6 +2,7 @@
 """Persistent SeedVR2 image and animation worker used by the VCMI generator core."""
 
 import argparse
+import collections
 import contextlib
 import gc
 import json
@@ -130,7 +131,7 @@ BLOCK_SWAP_ESCALATION_STEPS = (16, 24, 32)
 DEFAULT_TEMPORAL_MAX_BATCH = 21
 DEFAULT_DIT_NO_SWAP_MAX_PIXELS = 12_000_000
 DEFAULT_DIT_FULL_SWAP_MAX_PIXELS = 24_000_000
-DEFAULT_TEMPORAL_RESIDENT_MAX_PIXELS = 600_000
+DEFAULT_TEMPORAL_RESIDENT_MAX_PIXELS = 1_400_000
 DEFAULT_GPU_BATCH_MAX_PIXELS = 650_000
 DEFAULT_GPU_BATCH_MAX = 8
 # 6 memory-scheduling tiers (32 / 24 / 16 / 12 / 8 / <=6 GB): control only
@@ -143,7 +144,7 @@ VRAM_PIXEL_BUDGET_TIERS = (
     (22.0, 16_000_000, 20_000_000, 18_000_000, 18_000_000, 64_000_000, 4_000_000),
     (15.0,  8_000_000, 12_000_000,  8_000_000, 14_000_000, 48_000_000, 2_200_000),
     (11.0,  4_000_000,  8_000_000,  3_000_000, 10_000_000, 36_000_000, 1_400_000),
-    (7.5,     900_000,  3_500_000,    600_000, 12_000_000, 24_000_000,   650_000),
+    (7.5,     900_000,  3_500_000,  1_400_000, 12_000_000, 24_000_000,   650_000),
     (0.0,     400_000,  1_800_000,          0,  4_000_000, 12_000_000,   300_000),
 )
 
@@ -165,20 +166,23 @@ def resolve_vae_tile_size(temporal_batch, default_tile_size):
     temporal_batch = max(1, int(temporal_batch))
     if temporal_batch <= 1:
         return default_tile
-    # Fixed per-batch tile caps keep 3D VAE peak <= ~4.4 GiB on 6 GB cards
-    # while guaranteeing identical tile seams across all GPUs.
+    # Fixed per-batch tile caps stay VRAM-invariant so identical inputs produce
+    # identical tile seams across all GPUs. Causal temporal slicing (split_size=4)
+    # bounds per-tile Conv3d activations to <=5 frames regardless of batch size.
     cap = (
-        384 if temporal_batch <= 5
-        else 320 if temporal_batch <= 9
-        else 256
+        640 if temporal_batch <= 5
+        else 576 if temporal_batch <= 9
+        else 512
     )
     return min(default_tile, cap)
 
 
 def resolve_vae_tile_overlap(tile_size):
     tile = max(64, int(tile_size))
-    quarter_aligned = (tile // 4 // 8) * 8
-    return min(64, max(16, quarter_aligned))
+    # Align to the 8x spatial VAE downscale factor; 40-48 px (5-6 latent
+    # tokens) blends multi-frame seams cleanly while cutting redundant tile work.
+    aligned = (tile // 12 // 8) * 8
+    return min(64, max(16, aligned))
 
 
 def resolve_vram_pixel_budgets(total_vram_bytes, free_vram_bytes=None, env=None):
@@ -1142,6 +1146,54 @@ def install_single_frame_vae_support(torch):
     InflatedCausalConv3d.forward = single_frame_forward
 
 
+def install_conv3d_benchmark_support(torch):
+    from src.models.video_vae_v3.modules.causal_inflation_lib import (
+        InflatedCausalConv3d,
+    )
+    from src.optimization.compatibility import (
+        NVIDIA_CONV3D_MEMORY_BUG_WORKAROUND,
+    )
+
+    if not NVIDIA_CONV3D_MEMORY_BUG_WORKAROUND:
+        return
+    if getattr(InflatedCausalConv3d._conv_forward, "_vcmi_cudnn_bench", False):
+        return
+
+    original_conv_forward = InflatedCausalConv3d._conv_forward
+
+    def benchmarked_conv_forward(self, input, weight, bias, *args, **kwargs):
+        if (
+            torch.backends.cudnn.benchmark
+            and weight.dtype in (torch.float16, torch.bfloat16)
+            and hasattr(torch.backends.cudnn, "is_available")
+            and torch.backends.cudnn.is_available()
+            and getattr(torch.backends.cudnn, "enabled", True)
+        ):
+            try:
+                out = torch.cudnn_convolution(
+                    input,
+                    weight,
+                    self.padding,
+                    self.stride,
+                    self.dilation,
+                    self.groups,
+                    benchmark=True,
+                    deterministic=False,
+                    allow_tf32=True,
+                )
+                if bias is not None:
+                    out += bias.reshape((1, -1) + (1,) * (out.ndim - 2))
+                return out
+            except RuntimeError:
+                # Fall back to the non-benchmarked workaround path first so
+                # workspace OOM does not drop into the buggy 3x-memory Conv3d path.
+                pass
+        return original_conv_forward(self, input, weight, bias, *args, **kwargs)
+
+    benchmarked_conv_forward._vcmi_cudnn_bench = True
+    InflatedCausalConv3d._conv_forward = benchmarked_conv_forward
+
+
 def install_native_resolution_fast_paths(torch):
     from src.models.dit_3b import na as seedvr2_na
 
@@ -1717,7 +1769,7 @@ def main():
         )
 
         torch.backends.cudnn.benchmark = (
-            os.environ.get("VCMI_SEEDVR2_CUDNN_BENCHMARK", "0")
+            os.environ.get("VCMI_SEEDVR2_CUDNN_BENCHMARK", "1")
             .strip()
             .lower()
             not in {"0", "false", "off", "no"}
@@ -1762,6 +1814,7 @@ def main():
             "1",
         ).strip().lower() not in {"0", "false", "off", "no"}:
             install_single_frame_vae_support(torch)
+        install_conv3d_benchmark_support(torch)
         telemetry.set_torch(torch)
         install_persistent_cache_support(
             inference_cli,
@@ -2759,11 +2812,22 @@ def main():
             gpu_requests.put(prepare_input(request))
 
     def gpu_loop():
-        deferred = None
+        pending = collections.deque()
+        max_pending_scan = 16
+
+        def matches_single_batch(candidate, width, height):
+            return (
+                candidate is not stop
+                and "error" not in candidate
+                and candidate.get("frame_count", 1) == 1
+                and candidate.get("blocks_to_swap") == 0
+                and candidate["model_width"] == width
+                and candidate["model_height"] == height
+            )
+
         while True:
-            if deferred is not None:
-                job = deferred
-                deferred = None
+            if pending:
+                job = pending.popleft()
             else:
                 job = gpu_requests.get()
             if job is stop:
@@ -2782,16 +2846,34 @@ def main():
                 and batch_max > 1
                 and single_resident_eligible
             ):
-                pixels = job["model_width"] * job["model_height"]
+                width = job["model_width"]
+                height = job["model_height"]
+                pixels = width * height
                 pixel_batch_cap = max(
                     1,
                     batch_max_pixels // max(1, pixels),
                 )
                 allowed_batch = min(batch_max, pixel_batch_cap)
+
+                if pending and len(jobs) < allowed_batch:
+                    retained = collections.deque()
+                    while pending:
+                        candidate = pending.popleft()
+                        if (
+                            len(jobs) < allowed_batch
+                            and pixels * (len(jobs) + 1) <= batch_max_pixels
+                            and matches_single_batch(candidate, width, height)
+                        ):
+                            jobs.append(candidate)
+                        else:
+                            retained.append(candidate)
+                    pending = retained
+
                 deadline = time.monotonic() + batch_wait_seconds
                 while (
                     len(jobs) < allowed_batch
                     and pixels * (len(jobs) + 1) <= batch_max_pixels
+                    and len(pending) < max_pending_scan
                 ):
                     timeout = max(0.0, deadline - time.monotonic())
                     if timeout <= 0.0 and raw_requests.qsize() > 0:
@@ -2801,19 +2883,12 @@ def main():
                     except queue.Empty:
                         break
                     if candidate is stop:
-                        deferred = candidate
+                        pending.append(candidate)
                         break
-                    if (
-                        "error" not in candidate
-                        and candidate.get("frame_count", 1) == 1
-                        and candidate.get("blocks_to_swap") == 0
-                        and candidate["model_width"] == job["model_width"]
-                        and candidate["model_height"] == job["model_height"]
-                    ):
+                    if matches_single_batch(candidate, width, height):
                         jobs.append(candidate)
                     else:
-                        deferred = candidate
-                        break
+                        pending.append(candidate)
 
             results = None
             if single_resident_eligible:

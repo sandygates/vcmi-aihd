@@ -3267,7 +3267,7 @@ GenerationRunSummary runGenerationJob(
 	bool generatedSourcesIndexed = false;
 	std::map<std::string, GeneratedImageLocation> generatedSourcesByRelativePath;
 	std::map<std::string, HighResMvp::ZipArchiveEntries> loadedGeneratedPacks;
-	size_t reusedGeneratedSourceCount = 0;
+	std::atomic<size_t> reusedGeneratedSourceCount{0};
 
 	const auto indexLooseGeneratedDirectory = [
 		&generatedSourcesByRelativePath
@@ -3399,6 +3399,10 @@ GenerationRunSummary runGenerationJob(
 	};
 	std::map<std::string, MappingAnimationOutput> mappingAnimations;
 	std::map<std::string, SpecializedAnimation> specializedAnimations;
+	std::mutex specializedAnimationMutex;
+	std::mutex generatedPackMutex;
+	std::mutex faceRestorerMutex;
+	bool stopMappingsOnError = false;
 	const std::filesystem::path noStageDirectory;
 	const HighResMvp::ZipArchiveEntries noArchiveEntries;
 
@@ -3406,6 +3410,8 @@ GenerationRunSummary runGenerationJob(
 	{
 		if(!mapping.generic || !mapping.enabled)
 			continue;
+		if(cancellation.isCancelled() || stopMappingsOnError)
+			break;
 		const auto markMappingFailure = [
 			&mapping,
 			&failedCategories
@@ -3424,7 +3430,10 @@ GenerationRunSummary runGenerationJob(
 		};
 		if(mapping.sources.empty())
 		{
-			++failed;
+			{
+				std::lock_guard lock(counterMutex);
+				++failed;
+			}
 			markMappingFailure();
 			events.report(GenerationEvent{
 				GenerationEventKind::ERROR_MESSAGE,
@@ -3438,7 +3447,9 @@ GenerationRunSummary runGenerationJob(
 		}
 
 		std::vector<const ResolvedAsset *> sources;
-		std::map<std::string, const ResolvedAsset *> sourcesByRole;
+		auto sourcesByRole = std::make_shared<
+			std::map<std::string, const ResolvedAsset *>
+		>();
 		for(const ManifestMappingSource & source : mapping.sources)
 		{
 			const auto asset = assetsById.find(
@@ -3466,7 +3477,7 @@ GenerationRunSummary runGenerationJob(
 				);
 			}
 			sources.push_back(asset->second);
-			sourcesByRole[source.role] = asset->second;
+			(*sourcesByRole)[source.role] = asset->second;
 		}
 
 		const ResolvedAsset & firstSource = *sources.front();
@@ -3519,7 +3530,10 @@ GenerationRunSummary runGenerationJob(
 					error
 				))
 			{
-				++failed;
+				{
+					std::lock_guard lock(counterMutex);
+					++failed;
+				}
 				markMappingFailure();
 				events.report(GenerationEvent{
 					GenerationEventKind::ERROR_MESSAGE,
@@ -3549,7 +3563,10 @@ GenerationRunSummary runGenerationJob(
 		}
 		if(targetFrames.empty())
 		{
-			++failed;
+			{
+				std::lock_guard lock(counterMutex);
+				++failed;
+			}
 			markMappingFailure();
 			events.report(GenerationEvent{
 				GenerationEventKind::ERROR_MESSAGE,
@@ -3572,16 +3589,17 @@ GenerationRunSummary runGenerationJob(
 		}
 
 		const auto loadSpecializedAnimation = [
-			&sourcesByRole,
-			&specializedAnimations
+			sourcesByRole,
+			&specializedAnimations,
+			&specializedAnimationMutex
 		](
 			const std::string & role,
 			const SpecializedAnimation *& animation,
 			std::string & error
 		)
 		{
-			const auto source = sourcesByRole.find(role);
-			if(source == sourcesByRole.end())
+			const auto source = sourcesByRole->find(role);
+			if(source == sourcesByRole->end())
 			{
 				error = "Specialized mapping source role '" + role
 					+ "' is missing.";
@@ -3594,6 +3612,7 @@ GenerationRunSummary runGenerationJob(
 				return false;
 			}
 			const std::string & cacheKey = source->second->runtimeId;
+			std::lock_guard lock(specializedAnimationMutex);
 			const auto cached = specializedAnimations.find(cacheKey);
 			if(cached != specializedAnimations.end())
 			{
@@ -3632,7 +3651,8 @@ GenerationRunSummary runGenerationJob(
 		const auto upscaleSpecialized = [
 			&currentConfig,
 			&context,
-			&mappingPlan
+			&faceRestorerMutex,
+			mappingPlan
 		](
 			const DecodedImage & source,
 			DecodedImage & output,
@@ -3658,13 +3678,43 @@ GenerationRunSummary runGenerationJob(
 				: "realesrgan:" + wideToUtf8(currentConfig->model)
 					+ (useFaceRestoration ? ":gfpgan:" : ":")
 					+ hash;
+			bool claimed = false;
+			struct ClaimGuard
+			{
+				ImageMemoryCache * cache = nullptr;
+				std::string key;
+				bool active = false;
+				~ClaimGuard()
+				{
+					if(active && cache != nullptr)
+						cache->finishClaim(key, std::nullopt);
+				}
+			} claimGuard;
 			if(currentConfig->cache)
 			{
-				const auto cached = currentConfig->cache->get(cacheKey);
+				const auto cached = currentConfig->cache->getOrClaim(
+					cacheKey,
+					claimed,
+					[&context]()
+					{
+						return context.cancellation.isCancelled();
+					}
+				);
 				if(cached)
 				{
 					output = *cached;
 					return true;
+				}
+				if(claimed)
+				{
+					claimGuard.cache = currentConfig->cache.get();
+					claimGuard.key = cacheKey;
+					claimGuard.active = true;
+				}
+				else if(context.cancellation.isCancelled())
+				{
+					error = "Specialized mapping was cancelled.";
+					return false;
 				}
 			}
 			bool cancelled = false;
@@ -3725,8 +3775,10 @@ GenerationRunSummary runGenerationJob(
 				if(!sourceImage.isNull())
 				{
 					QString restoreError;
-					const GFPGANFaceRestorer::RestoreResult result =
-						currentConfig->faceRestorer->restore(
+					GFPGANFaceRestorer::RestoreResult result;
+					{
+						std::lock_guard lock(faceRestorerMutex);
+						result = currentConfig->faceRestorer->restore(
 							sourceImage,
 							restoreError,
 							[&context]()
@@ -3734,6 +3786,7 @@ GenerationRunSummary runGenerationJob(
 								return context.cancellation.isCancelled();
 							}
 						);
+					}
 					if(context.cancellation.isCancelled())
 					{
 						error = "Specialized mapping was cancelled.";
@@ -3765,8 +3818,15 @@ GenerationRunSummary runGenerationJob(
 				}
 			}
 #endif
-			if(currentConfig->cache)
+			if(claimGuard.active)
+			{
+				claimGuard.active = false;
+				currentConfig->cache->finishClaim(cacheKey, output);
+			}
+			else if(currentConfig->cache)
+			{
 				currentConfig->cache->put(cacheKey, output);
+			}
 			return true;
 		};
 
@@ -3812,7 +3872,7 @@ GenerationRunSummary runGenerationJob(
 			size_t completedTargets = 0;
 			for(const FrameReference & targetFrame : targetFrames)
 			{
-				if(cancellation.isCancelled())
+				if(cancellation.isCancelled() || stopMappingsOnError)
 					break;
 
 				const std::filesystem::path output = mappingTargetOutputPath(
@@ -3906,7 +3966,10 @@ GenerationRunSummary runGenerationJob(
 						error
 					))
 					{
-						++failed;
+						{
+							std::lock_guard lock(counterMutex);
+							++failed;
+						}
 						markMappingFailure();
 						events.report(GenerationEvent{
 							GenerationEventKind::ERROR_MESSAGE,
@@ -3926,13 +3989,14 @@ GenerationRunSummary runGenerationJob(
 					break;
 
 				const auto loadGeneratedSource = [
-					&sourcesByRole,
-					&mapping,
+					sourcesByRole,
+					mappingPtr = &mapping,
 					scale,
 					&ensureGeneratedSourcesIndexed,
 					&generatedSourcesByRelativePath,
 					&pendingOverwriteRelativePaths,
 					&loadedGeneratedPacks,
+					&generatedPackMutex,
 					&reusedGeneratedSourceCount
 				](
 					const std::string & role,
@@ -3941,24 +4005,27 @@ GenerationRunSummary runGenerationJob(
 					std::string & loadError
 				) -> bool
 				{
-					const auto sourceIt = sourcesByRole.find(role);
-					if(sourceIt == sourcesByRole.end()
+					const auto sourceIt = sourcesByRole->find(role);
+					if(sourceIt == sourcesByRole->end()
 						|| sourceIt->second == nullptr
 						|| sourceIt->second->type != ManifestInputType::IMAGE)
 					{
 						return false;
 					}
 					const ResolvedAsset & sourceAsset = *sourceIt->second;
-					ensureGeneratedSourcesIndexed();
+					{
+						std::lock_guard lock(generatedPackMutex);
+						ensureGeneratedSourcesIndexed();
+					}
 					if(generatedSourcesByRelativePath.empty())
 						return false;
 
 					std::string metadataSourceResource;
-					if(!mapping.metadataJson.empty())
+					if(!mappingPtr->metadataJson.empty())
 					{
 						discord::json::Parser parser;
 						discord::json::Value meta;
-						if(parser.parse(mapping.metadataJson, meta)
+						if(parser.parse(mappingPtr->metadataJson, meta)
 							&& meta.is_object())
 						{
 							if(const discord::json::Value * res =
@@ -4054,42 +4121,51 @@ GenerationRunSummary runGenerationJob(
 							{
 								const std::string packKey =
 									normalizedOutputPath(location.path);
-								auto packIt = loadedGeneratedPacks.find(packKey);
-								if(packIt == loadedGeneratedPacks.end())
+								const std::vector<unsigned char> * entryBytes = nullptr;
 								{
-									HighResMvp::ZipArchiveEntries entries;
-									std::string zipError;
-									if(HighResMvp::readZipArchive(
-										location.path,
-										entries,
-										zipError
-									))
+									std::lock_guard lock(generatedPackMutex);
+									auto packIt = loadedGeneratedPacks.find(packKey);
+									if(packIt == loadedGeneratedPacks.end())
 									{
-										packIt = loadedGeneratedPacks.emplace(
-											packKey,
-											std::move(entries)
-										).first;
+										HighResMvp::ZipArchiveEntries entries;
+										std::string zipError;
+										if(HighResMvp::readZipArchive(
+											location.path,
+											entries,
+											zipError
+										))
+										{
+											packIt = loadedGeneratedPacks.emplace(
+												packKey,
+												std::move(entries)
+											).first;
+										}
+									}
+									if(packIt != loadedGeneratedPacks.end())
+									{
+										const auto entryIt =
+											packIt->second.find(location.zipEntry);
+										if(entryIt != packIt->second.end())
+											entryBytes = &entryIt->second;
 									}
 								}
-								if(packIt != loadedGeneratedPacks.end())
+								if(entryBytes != nullptr)
 								{
-									const auto entryIt =
-										packIt->second.find(location.zipEntry);
-									if(entryIt != packIt->second.end())
-									{
-										decodedOk = HighResMvp::decodeImageFromMemory(
-											entryIt->second,
-											decoded,
-											decodeError
-										);
-									}
+									decodedOk = HighResMvp::decodeImageFromMemory(
+										*entryBytes,
+										decoded,
+										decodeError
+									);
 								}
 							}
 							if(decodedOk)
 							{
 								loadedScale = candidateScale;
 								loadedOutput = std::move(decoded);
-								++reusedGeneratedSourceCount;
+								reusedGeneratedSourceCount.fetch_add(
+									1,
+									std::memory_order_relaxed
+								);
 								return true;
 							}
 							if(!decodeError.empty())
@@ -4099,181 +4175,255 @@ GenerationRunSummary runGenerationJob(
 					return false;
 				};
 
-				HighResMvp::DecodedImage mappedImage;
-				std::string error;
+				struct MappingTaskOutcome
+				{
+					bool precomposed = false;
+					bool mapped = false;
+					bool outputChanged = false;
+					std::string errorStage;
+					std::string error;
+					std::optional<GenerationEvent> generatedEvent;
+				};
+				auto outcome = std::make_shared<MappingTaskOutcome>();
 				const bool specialized = HighResMvp::isSpecializedMappingAlgorithm(
 					mapping.processing.algorithm
 				);
-				const HighResMvp::MappingExecutionContext genericContext{
-					scale,
-					mappingPlan.upscale == "upscale.none"
-						? HighResMvp::MappingUpscaler{}
-						: HighResMvp::MappingUpscaler{upscaleSpecialized},
-					loadSpecializedAnimation,
-				};
-				const bool mappingProcessed = specialized
-					? HighResMvp::processSpecializedMapping(
-						mapping,
-						std::move(layers),
-						HighResMvp::SpecializedMappingContext{
-							scale,
-							mapping.metadataJson,
-							upscaleSpecialized,
-							loadSpecializedAnimation,
-							loadGeneratedSource,
-						},
-						mappedImage,
-						error
-					)
-					: HighResMvp::processMappingLayers(
-						mapping,
-						std::move(layers),
-						mappedImage,
-						error,
-						scale,
-						&genericContext
-					);
-				if(!mappingProcessed)
-				{
-					++failed;
-					markMappingFailure();
-					events.report(GenerationEvent{
-						GenerationEventKind::ERROR_MESSAGE,
-						"Mapping",
-						mapping.id,
-						error,
-					});
-					mappingFailed = true;
-					break;
-				}
-
-				const int mappedQuantizationBits =
-					quantizationBits(
-						manifest,
-						mappedImage.quantizationBits,
-						mappingPlan.upscale == "upscale.seedvr2"
-					);
-				auto mappedSource = std::make_shared<DecodedImage>(
-					std::move(mappedImage)
-				);
-
 				const bool precomposed =
 					mapping.processing.algorithm == "precomposed"
 					|| specialized;
-				bool mapped = false;
-				bool outputChanged = false;
-				if(precomposed)
-				{
-					const auto copyStarted = std::chrono::steady_clock::now();
-					if(!HighResMvp::writePngFile(
-						output,
-						mappedSource->pixels,
-						mappedSource->width,
-						mappedSource->height,
-						mappedQuantizationBits,
-						error
-					))
-					{
-						++failed;
-						markMappingFailure();
-						events.report(GenerationEvent{
-							GenerationEventKind::ERROR_MESSAGE,
-							"Commit",
-							mapping.id,
-							error,
-						});
-					}
-					else
-					{
-						++generated;
-						GenerationEvent event{
-							GenerationEventKind::RESOURCE_GENERATED,
-							"Commit",
-							mapping.id.empty()
-								? mapping.target.resourceId
-								: mapping.id,
-							{},
-							1,
-							1,
-							scale,
-							std::nullopt,
-							pathToUtf8(output),
-							0,
-							static_cast<int64_t>(mappedSource->pixels.size()),
-							fileBytes(output),
-						};
-						event.contentHash = hashImage(*mappedSource);
-						event.commitUs =
-							std::chrono::duration_cast<std::chrono::microseconds>(
-								std::chrono::steady_clock::now() - copyStarted
-							).count();
-						event.sourcePath =
-							firstSource.definition->source.originPath;
-						event.resourcePath = mapping.target.resourceId;
-						event.category = mapping.target.category;
-						event.sourceArchive =
-							firstSource.definition->source.originPath;
-						event.sourceEntry =
-							firstSource.definition->source.originEntry;
-						event.resourceType = mapping.target.kind.empty()
-							? "image"
-							: mapping.target.kind;
-						events.report(event);
-						mapped = true;
-						outputChanged = true;
-					}
-				}
-				else
-				{
-					mapped = runAsset(
-						{},
-						mappedSource,
-						output,
+				outcome->precomposed = precomposed;
+				const std::string sourceOriginPath =
+					firstSource.definition->source.originPath;
+				const std::string sourceOriginEntry =
+					firstSource.definition->source.originEntry;
+				const std::string targetCategory = mapping.target.category;
+				const std::string targetResourceId = mapping.target.resourceId;
+				const std::string targetKind = mapping.target.kind.empty()
+					? "image"
+					: mapping.target.kind;
+				const std::string mappingId = mapping.id;
+				const std::string requestId = mapping.id.empty()
+					? targetResourceId
+					: mapping.id;
+				auto taskLayers = std::make_shared<std::vector<HighResMvp::MappingLayer>>(
+					std::move(layers)
+				);
+
+				assetTasks.enqueue(
+					mappingProgressId,
+					[
+						outcome,
+						mappingPtr = &mapping,
+						taskLayers,
+						specialized,
+						precomposed,
 						scale,
-						quantizationBits(
-							manifest,
-							mappedSource->quantizationBits,
-							mappingPlan.upscale == "upscale.seedvr2"
-						),
-						mapping.id.empty()
-							? mapping.target.resourceId
-							: mapping.id,
-						mapping.target.resourceId,
-						mapping.target.category,
-						firstSource.definition->source.originPath,
-						firstSource.definition->source.originEntry,
-						mapping.target.kind.empty()
-							? "image"
-							: mapping.target.kind,
+						output,
 						mappingPlan,
 						mappingTerrainTile,
-						nullptr,
-						0
-					);
-					outputChanged = mapped;
-				}
-				handledMappedOutputs.insert(outputKey);
-				if(!mapped)
-				{
-					failedMappedOutputs.insert(outputKey);
-					mappingFailed = true;
-					markMappingFailure();
-					if(!manifest.execution.continueOnError)
-						break;
-				}
-				if(outputChanged)
-				{
-					changedMappedOutputs.insert(outputKey);
-					markMappingDirty();
-				}
-				if(animationOutput)
-				{
-					animationOutput->frames[targetFrame.first][targetFrame.second] =
-						output;
-					animationOutput->changed =
-						animationOutput->changed || outputChanged;
-				}
-				reportCompletedUnit(mappingProgressId, scale);
+						requestId,
+						targetResourceId,
+						targetCategory,
+						sourceOriginPath,
+						sourceOriginEntry,
+						targetKind,
+						upscaleSpecialized,
+						loadSpecializedAnimation,
+						loadGeneratedSource,
+						&manifest,
+						&runAsset
+					]()
+					{
+						HighResMvp::DecodedImage mappedImage;
+						std::string error;
+						const HighResMvp::MappingExecutionContext genericContext{
+							scale,
+							mappingPlan.upscale == "upscale.none"
+								? HighResMvp::MappingUpscaler{}
+								: HighResMvp::MappingUpscaler{upscaleSpecialized},
+							loadSpecializedAnimation,
+						};
+						const bool mappingProcessed = specialized
+							? HighResMvp::processSpecializedMapping(
+								*mappingPtr,
+								std::move(*taskLayers),
+								HighResMvp::SpecializedMappingContext{
+									scale,
+									mappingPtr->metadataJson,
+									upscaleSpecialized,
+									loadSpecializedAnimation,
+									loadGeneratedSource,
+								},
+								mappedImage,
+								error
+							)
+							: HighResMvp::processMappingLayers(
+								*mappingPtr,
+								std::move(*taskLayers),
+								mappedImage,
+								error,
+								scale,
+								&genericContext
+							);
+						if(!mappingProcessed)
+						{
+							outcome->errorStage = "Mapping";
+							outcome->error = std::move(error);
+							outcome->mapped = false;
+							return false;
+						}
+
+						const int mappedQuantizationBits =
+							quantizationBits(
+								manifest,
+								mappedImage.quantizationBits,
+								mappingPlan.upscale == "upscale.seedvr2"
+							);
+						auto mappedSource = std::make_shared<DecodedImage>(
+							std::move(mappedImage)
+						);
+						if(precomposed)
+						{
+							const auto copyStarted = std::chrono::steady_clock::now();
+							if(!HighResMvp::writePngFile(
+								output,
+								mappedSource->pixels,
+								mappedSource->width,
+								mappedSource->height,
+								mappedQuantizationBits,
+								error
+							))
+							{
+								outcome->errorStage = "Commit";
+								outcome->error = std::move(error);
+								outcome->mapped = false;
+								return false;
+							}
+							GenerationEvent event{
+								GenerationEventKind::RESOURCE_GENERATED,
+								"Commit",
+								requestId,
+								{},
+								1,
+								1,
+								scale,
+								std::nullopt,
+								pathToUtf8(output),
+								0,
+								static_cast<int64_t>(mappedSource->pixels.size()),
+								fileBytes(output),
+							};
+							event.contentHash = hashImage(*mappedSource);
+							event.commitUs =
+								std::chrono::duration_cast<std::chrono::microseconds>(
+									std::chrono::steady_clock::now() - copyStarted
+								).count();
+							event.sourcePath = sourceOriginPath;
+							event.resourcePath = targetResourceId;
+							event.category = targetCategory;
+							event.sourceArchive = sourceOriginPath;
+							event.sourceEntry = sourceOriginEntry;
+							event.resourceType = targetKind;
+							outcome->generatedEvent = std::move(event);
+							outcome->mapped = true;
+							outcome->outputChanged = true;
+							return true;
+						}
+
+						const bool mapped = runAsset(
+							{},
+							mappedSource,
+							output,
+							scale,
+							mappedQuantizationBits,
+							requestId,
+							targetResourceId,
+							targetCategory,
+							sourceOriginPath,
+							sourceOriginEntry,
+							targetKind,
+							mappingPlan,
+							mappingTerrainTile,
+							nullptr,
+							0
+						);
+						outcome->mapped = mapped;
+						outcome->outputChanged = mapped;
+						return mapped;
+					},
+					[
+						outcome,
+						output,
+						outputKey,
+						mappingId,
+						mappingProgressId,
+						targetCategory,
+						scale,
+						targetFrame,
+						animationOutput,
+						&manifest,
+						&events,
+						&generated,
+						&failed,
+						&counterMutex,
+						&failedCategories,
+						&categoryDirty,
+						&handledMappedOutputs,
+						&failedMappedOutputs,
+						&changedMappedOutputs,
+						&reportCompletedUnit,
+						&stopMappingsOnError
+					](bool)
+					{
+						if(!outcome->errorStage.empty())
+						{
+							{
+								std::lock_guard lock(counterMutex);
+								++failed;
+							}
+							if(!targetCategory.empty())
+								failedCategories.insert(targetCategory);
+							events.report(GenerationEvent{
+								GenerationEventKind::ERROR_MESSAGE,
+								outcome->errorStage,
+								mappingId,
+								outcome->error,
+							});
+						}
+						else if(outcome->generatedEvent.has_value())
+						{
+							{
+								std::lock_guard lock(counterMutex);
+								++generated;
+							}
+							events.report(*outcome->generatedEvent);
+						}
+
+						handledMappedOutputs.insert(outputKey);
+						if(!outcome->mapped)
+						{
+							failedMappedOutputs.insert(outputKey);
+							if(!targetCategory.empty())
+								failedCategories.insert(targetCategory);
+							if(!manifest.execution.continueOnError)
+								stopMappingsOnError = true;
+						}
+						if(outcome->outputChanged)
+						{
+							changedMappedOutputs.insert(outputKey);
+							if(!targetCategory.empty())
+								categoryDirty[targetCategory] = true;
+						}
+						if(animationOutput)
+						{
+							animationOutput->frames[targetFrame.first][targetFrame.second] =
+								output;
+							animationOutput->changed =
+								animationOutput->changed || outcome->outputChanged;
+						}
+						reportCompletedUnit(mappingProgressId, scale);
+					}
+				);
 				++completedTargets;
 			}
 
@@ -4297,7 +4447,7 @@ GenerationRunSummary runGenerationJob(
 				++completedTargets;
 			}
 			++processedScales;
-			if(mappingFailed && !manifest.execution.continueOnError)
+			if((mappingFailed || stopMappingsOnError) && !manifest.execution.continueOnError)
 				break;
 		}
 		while(
@@ -4325,23 +4475,26 @@ GenerationRunSummary runGenerationJob(
 			}
 			++processedScales;
 		}
-		if(cancellation.isCancelled())
+		if(cancellation.isCancelled() || stopMappingsOnError)
 			break;
 	}
+	assetTasks.drain();
 	// Decoded mapping sources are not needed during category generation and packing.
 	specializedAnimations.clear();
 	mappingAssets.clear();
 	assetsById.clear();
 	loadedGeneratedPacks.clear();
 	generatedSourcesByRelativePath.clear();
-	if(reusedGeneratedSourceCount > 0)
+	const size_t reusedCount =
+		reusedGeneratedSourceCount.load(std::memory_order_relaxed);
+	if(reusedCount > 0)
 	{
 		events.report(GenerationEvent{
 			GenerationEventKind::LOG,
 			"Mapping",
 			{},
 			"Reused generated HD source for "
-				+ std::to_string(reusedGeneratedSourceCount)
+				+ std::to_string(reusedCount)
 				+ " mapping output(s).",
 		});
 	}
@@ -5438,6 +5591,8 @@ GenerationRunSummary runGenerationJob(
 											if(frame.generate)
 												++uniqueGenerateConsumers[it->second];
 										}
+										if(batchSources.size() > 1)
+										{
 										std::vector<DecodedImage> batchOutputs;
 										std::string batchError;
 										SeedVr2BackendStatus status =
@@ -5565,6 +5720,7 @@ GenerationRunSummary runGenerationJob(
 												if(!manifest.execution.continueOnError)
 													cancellation.cancel();
 											}
+										}
 										}
 									}
 								}
