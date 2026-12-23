@@ -5076,7 +5076,10 @@
     }
 
     const filterNode = (node, includeSubtree = false) => {
-      const selfMatches = String(node.name || "")
+      const nodeDisplayName = node.virtualGroup
+        ? t("tree.fileStructure")
+        : String(node.name || "");
+      const selfMatches = nodeDisplayName
         .toLocaleLowerCase()
         .includes(query);
       const includeChildren = includeSubtree || selfMatches;
@@ -5237,12 +5240,15 @@
           renderTree();
           scheduleViewStateSave();
         });
+        const displayName = node.virtualGroup
+          ? t("tree.fileStructure")
+          : node.name;
         const name = document.createElement("span");
         name.className = "tree-name";
-        name.textContent = node.name;
+        name.textContent = displayName;
         name.title = node.virtualGroup
           ? t("tree.autoManagedTooltip")
-          : node.name;
+          : displayName;
         const main = document.createElement("span");
         main.className = "tree-main tree-cell";
         main.style.paddingLeft =
@@ -5986,12 +5992,15 @@
         count: resources.length,
         status: activeStatusLabel,
       });
+    const nodeLabel = node
+      ? (node.virtualGroup ? t("tree.fileStructure") : node.name || "")
+      : "";
     elements.resourceNodeLabel.textContent = state.search
       ? t("files.searchHeader", { query: state.search })
       : state.fileStatusFilter === "all"
-        ? node?.name || ""
+        ? nodeLabel
         : t("files.nodeFilteredHeader", {
-          node: node?.name || "",
+          node: nodeLabel,
           status: activeStatusLabel,
         });
     if (!resources.length) {
@@ -6813,7 +6822,7 @@
       (button) => button.dataset.previewMode === "scaled"
     );
     if (scaledButton) {
-      scaledButton.textContent = `x${state.preview.generatedFactor}`;
+      setButtonLabel(scaledButton, `x${state.preview.generatedFactor}`);
     }
     if (state.preview.mode !== "split") {
       elements.splitControl.hidden = true;
@@ -6840,7 +6849,9 @@
   function updatePlayButton() {
     const active = state.preview.playing || isPlaybackPending();
     const label = active ? t("preview.pause") : t("preview.play");
-    elements.playButton.textContent = active ? "||" : "P";
+    elements.playButton.innerHTML = active
+      ? '<svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>'
+      : '<svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 5 11 7-11 7Z"/></svg>';
     elements.playButton.title = label;
     elements.playButton.setAttribute("aria-label", label);
   }
@@ -9351,6 +9362,9 @@
     const previousExpanded = new Set(state.expanded);
     try {
       const data = await apiGet("bootstrap");
+      if (data.language && window.VcmiHighresI18n?.setLang) {
+        await window.VcmiHighresI18n.setLang(data.language);
+      }
       state.data = data;
       if (typeof data.defaultSeed === "number") {
         state.defaultSeed = data.defaultSeed;
@@ -10080,9 +10094,12 @@
     const ed = state.refineEditor;
     if (elements.refineContourEdit) {
       elements.refineContourEdit.classList.toggle("is-editing", ed.editing);
-      elements.refineContourEdit.textContent = ed.editing
-        ? t("aiConfig.contourEditDone")
-        : t("aiConfig.contourEdit");
+      setButtonLabel(
+        elements.refineContourEdit,
+        ed.editing
+          ? t("aiConfig.contourEditDone")
+          : t("aiConfig.contourEdit")
+      );
     }
     if (elements.refineContourModeInclude) {
       elements.refineContourModeInclude.classList.toggle("active", ed.mode === "include");

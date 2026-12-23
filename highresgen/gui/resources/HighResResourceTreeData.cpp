@@ -1173,7 +1173,7 @@ void HighResModDialog::refreshUnmappedResources()
 	}
 
 	ResourceTreeGroup physical;
-	physical.name = QStringLiteral("物理目录结构");
+	physical.name = QStringLiteral("文件结构");
 	physical.virtualGroup = true;
 	physical.algorithm = configDefaultAlgorithm;
 	for(const auto & [category, resources] : resourceModel->resourceCatalog)
@@ -1302,9 +1302,17 @@ void HighResModDialog::refreshUnmappedResources()
 bool HighResModDialog::isReservedResourceTreeName(const QString & name)
 {
 	return name.trimmed().compare(
-		QStringLiteral("物理目录结构"),
+		QStringLiteral("文件结构"),
 		Qt::CaseInsensitive
 	) == 0
+		|| name.trimmed().compare(
+			QStringLiteral("File structure"),
+			Qt::CaseInsensitive
+		) == 0
+		|| name.trimmed().compare(
+			QStringLiteral("物理目录结构"),
+			Qt::CaseInsensitive
+		) == 0
 		|| name.trimmed().compare(
 			QStringLiteral("未分类"),
 			Qt::CaseInsensitive

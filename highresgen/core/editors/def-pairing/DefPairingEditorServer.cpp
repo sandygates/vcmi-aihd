@@ -3725,7 +3725,7 @@ void DefPairingEditorServer::ensureResourcePicker()
 	{
 		ResourcePickerNode group;
 		group.id = QStringLiteral("g-unclassified");
-		group.name = QStringLiteral("物理目录结构");
+		group.name = QStringLiteral("文件结构");
 		QHash<QString, int> categoryIndexes;
 		for(const ResourcePath & resource : unassigned)
 		{

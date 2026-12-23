@@ -1,6 +1,6 @@
 {
   "app": {
-    "title": "AIHD Resource Studio",
+    "title": "AI HD Upscaler - Config Editor",
     "mainPagesAria": "Main pages",
     "openEditorsAria": "Open editors",
     "dynamicEditorAria": "Dynamic editor",
@@ -80,6 +80,7 @@
   },
   "tree": {
     "heading": "Categories",
+    "fileStructure": "File structure",
     "generate": "Generate",
     "generating": "Generating...",
     "starting": "Starting...",
@@ -237,6 +238,9 @@
     "noticeAutoDetectChecking": "Checking animation types for all DEF resources...",
     "noticeAutoDetectUpdated": "Updated and saved {total} animation types (→Anim {toAnim}, →Atlas {toAtlas}).",
     "noticeAutoDetectNoChanges": "Auto-detect complete: checked {total} DEF resources, no changes needed."
+  },
+  "properties": {
+    "heading": "Properties"
   },
   "preview": {
     "heading": "Preview",

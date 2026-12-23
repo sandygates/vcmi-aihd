@@ -47,7 +47,9 @@
       if (!node) {
         return null;
       }
-      const name = String(node.name || "");
+      const name = node.virtualGroup
+        ? t("tree.fileStructure")
+        : String(node.name || "");
       const path = parentPath ? `${parentPath} / ${name}` : name;
       const directIds = [];
       for (const id of node.fileIds || []) {

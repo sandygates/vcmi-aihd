@@ -1,7 +1,6 @@
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "vcmiHighres.lang";
   const SUPPORTED_LANGS = ["zh-CN", "en"];
   const FALLBACK_LANG = "en";
   const LOCALES_BASE_URL = "/main/locales";
@@ -19,6 +18,7 @@
       value === "zh"
       || value.startsWith("zh-")
       || value === "chinese"
+      || value === "tchinese"
       || value === "cn"
     ) {
       return "zh-CN";
@@ -30,37 +30,32 @@
     ) {
       return "en";
     }
-    return null;
+    return FALLBACK_LANG;
   }
 
   function detectInitialLang() {
     try {
-      const fromUrl = normalizeLang(
-        new URLSearchParams(window.location.search).get("lang")
-      );
-      if (fromUrl) {
-        return fromUrl;
+      const rawUrlLang = new URLSearchParams(window.location.search).get("lang");
+      if (rawUrlLang) {
+        const fromUrl = normalizeLang(rawUrlLang);
+        if (fromUrl) {
+          return fromUrl;
+        }
       }
     } catch {
       // Ignore invalid location search.
-    }
-
-    try {
-      const fromStorage = normalizeLang(localStorage.getItem(STORAGE_KEY));
-      if (fromStorage) {
-        return fromStorage;
-      }
-    } catch {
-      // Ignore storage access errors.
     }
 
     const browserCandidates = Array.isArray(navigator.languages) && navigator.languages.length
       ? navigator.languages
       : [navigator.language];
     for (const candidate of browserCandidates) {
-      const matched = normalizeLang(candidate);
-      if (matched) {
-        return matched;
+      const value = String(candidate || "").trim().toLowerCase();
+      if (value.startsWith("zh")) {
+        return "zh-CN";
+      }
+      if (value.startsWith("en")) {
+        return "en";
       }
     }
     return FALLBACK_LANG;
@@ -152,15 +147,6 @@
     return interpolate(value, params);
   }
 
-  function syncLangSwitcher(root) {
-    const scope = root && typeof root.querySelectorAll === "function" ? root : document;
-    scope.querySelectorAll("[data-lang-option]").forEach((button) => {
-      const active = button.dataset.langOption === currentLang;
-      button.classList.toggle("active", active);
-      button.setAttribute("aria-pressed", String(active));
-    });
-  }
-
   function applyDom(root = document) {
     const scope = root && typeof root.querySelectorAll === "function" ? root : document;
     scope.querySelectorAll("[data-i18n]").forEach((el) => {
@@ -198,7 +184,6 @@
         document.title = titleText;
       }
     }
-    syncLangSwitcher(scope);
   }
 
   function emitChange() {
@@ -220,7 +205,7 @@
     }
   }
 
-  async function setLang(lang, { persist = true } = {}) {
+  async function setLang(lang) {
     const normalized = normalizeLang(lang) || FALLBACK_LANG;
     await Promise.all([
       loadLocale(FALLBACK_LANG),
@@ -230,13 +215,6 @@
     currentLang = normalized;
     langRef.value = normalized;
     versionRef.value += 1;
-    if (persist) {
-      try {
-        localStorage.setItem(STORAGE_KEY, normalized);
-      } catch {
-        // Ignore storage write errors.
-      }
-    }
     applyDom(document);
     if (changed) {
       emitChange();
@@ -254,19 +232,6 @@
     };
   }
 
-  function bindLangSwitcher() {
-    document.addEventListener("click", (event) => {
-      const button = event.target.closest("[data-lang-option]");
-      if (!button) {
-        return;
-      }
-      const nextLang = button.dataset.langOption;
-      if (nextLang && nextLang !== currentLang) {
-        void setLang(nextLang);
-      }
-    });
-  }
-
   const ready = Promise.all([
     loadLocale(FALLBACK_LANG),
     loadLocale(currentLang),
@@ -280,11 +245,9 @@
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => {
-      bindLangSwitcher();
       applyDom(document);
     });
   } else {
-    bindLangSwitcher();
     applyDom(document);
   }
 
@@ -297,7 +260,6 @@
     normalizeLang,
     ready,
     supportedLangs: SUPPORTED_LANGS.slice(),
-    storageKey: STORAGE_KEY,
     langRef,
     versionRef,
   };

@@ -11,6 +11,7 @@
 #include "StdInc.h"
 
 #include "../common/HighResDialogHelpers.h"
+#include "../common/HighResLocalization.h"
 #include "../dialog/HighResModDialog.h"
 #include "../mappings/HighResMappingModel.h"
 #include "../schemes/HighResSchemeManager.h"
@@ -2536,6 +2537,7 @@ QJsonObject HighResModDialog::guiBootstrapOffThread(
 		QJsonObject generationState;
 		QVector<HighResSchemeManager::Status> schemeStatuses;
 		QString workerPath;
+		QString language;
 	};
 
 	BootstrapSnapshot snap;
@@ -2631,6 +2633,7 @@ QJsonObject HighResModDialog::guiBootstrapOffThread(
 		snap.generationState = guiGenerationState();
 		snap.schemeStatuses = schemeManager->statuses();
 		snap.workerPath = generationController->state.workerExecutablePath;
+		snap.language = HighResLocalization::currentState().languageId;
 	}))
 	{
 		status = 503;
@@ -3003,6 +3006,7 @@ QJsonObject HighResModDialog::guiBootstrapOffThread(
 		{"source", snap.sourceLabel},
 		{"mod", snap.sourceId},
 		{"config", snap.configName},
+		{"language", snap.language},
 	};
 	result["groups"] = groups;
 	result["treeRoot"] = QJsonObject{
@@ -3988,7 +3992,7 @@ QJsonObject HighResModDialog::guiTreeRequest(
 		status = 409;
 		return {
 			{"ok", false},
-			{"error", tr("The physical directory structure is read-only.")},
+			{"error", tr("The file structure is read-only.")},
 		};
 	}
 	if(
@@ -3999,7 +4003,7 @@ QJsonObject HighResModDialog::guiTreeRequest(
 		status = 409;
 		return {
 			{"ok", false},
-			{"error", tr("The physical directory structure is read-only.")},
+			{"error", tr("The file structure is read-only.")},
 		};
 	}
 

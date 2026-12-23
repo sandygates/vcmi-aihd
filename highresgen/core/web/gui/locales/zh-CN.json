@@ -1,6 +1,6 @@
 {
   "app": {
-    "title": "AIHD 资源工作室",
+    "title": "AI高清化工具-配置编辑器",
     "mainPagesAria": "主页面",
     "openEditorsAria": "已打开的编辑器",
     "dynamicEditorAria": "动态编辑器",
@@ -79,7 +79,8 @@
     "saveFailedCancelClose": "保存「{title}」失败，已取消关闭。"
   },
   "tree": {
-    "heading": "目录分类",
+    "heading": "分类目录",
+    "fileStructure": "文件结构",
     "generate": "生成",
     "generating": "生成中...",
     "starting": "启动中...",
@@ -237,6 +238,9 @@
     "noticeAutoDetectChecking": "正在检查全部 DEF 资源的动画类型...",
     "noticeAutoDetectUpdated": "已更新 {total} 项动画类型并保存（→动画 {toAnim}，→图集 {toAtlas}）。",
     "noticeAutoDetectNoChanges": "自动判断动画完成：共检测 {total} 个 DEF 资源，未发现需要变更的资源。"
+  },
+  "properties": {
+    "heading": "属性"
   },
   "preview": {
     "heading": "预览",
