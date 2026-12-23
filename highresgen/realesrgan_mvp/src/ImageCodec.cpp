@@ -646,6 +646,102 @@ void prepareTransparentImageForOpaqueInferenceBounds(
 		prepared.pixels[offset] = 255;
 }
 
+void deditherBilateral1x(DecodedImage & image)
+{
+	if(image.width == 0 || image.height == 0)
+		return;
+	const size_t expectedBytes =
+		static_cast<size_t>(image.width) * image.height * 4;
+	if(image.pixels.size() != expectedBytes)
+		return;
+
+	constexpr float sigmaColor = 36.0f;
+	constexpr float invTwoSigmaColorSq = 1.0f / (2.0f * sigmaColor * sigmaColor);
+	// sigmaSpace = 1.0f -> exp(-(dx^2 + dy^2) / 2)
+	const float spatialWeights[3][3] = {
+		{0.36787944f, 0.60653066f, 0.36787944f},
+		{0.60653066f, 1.0f, 0.60653066f},
+		{0.36787944f, 0.60653066f, 0.36787944f},
+	};
+
+	const std::vector<unsigned char> source = image.pixels;
+	const int width = static_cast<int>(image.width);
+	const int height = static_cast<int>(image.height);
+
+	for(int y = 0; y < height; ++y)
+	{
+		const size_t rowBase = static_cast<size_t>(y) * image.width;
+		for(int x = 0; x < width; ++x)
+		{
+			const size_t offset = (rowBase + static_cast<size_t>(x)) * 4;
+			const unsigned char * center = source.data() + offset;
+			const unsigned char centerAlpha = center[3];
+			if(centerAlpha == 0)
+				continue;
+			if(centerAlpha < 255
+				&& center[0] == 0 && center[1] == 0 && center[2] == 0)
+			{
+				continue;
+			}
+
+			const float cr = static_cast<float>(center[0]);
+			const float cg = static_cast<float>(center[1]);
+			const float cb = static_cast<float>(center[2]);
+			float accR = 0.0f;
+			float accG = 0.0f;
+			float accB = 0.0f;
+			float weightSum = 0.0f;
+
+			for(int dy = -1; dy <= 1; ++dy)
+			{
+				const int ny = std::clamp(y + dy, 0, height - 1);
+				const size_t nRowBase = static_cast<size_t>(ny) * image.width;
+				for(int dx = -1; dx <= 1; ++dx)
+				{
+					const int nx = std::clamp(x + dx, 0, width - 1);
+					const unsigned char * neighbor =
+						source.data() + (nRowBase + static_cast<size_t>(nx)) * 4;
+					const unsigned char neighborAlpha = neighbor[3];
+					if(neighborAlpha == 0)
+						continue;
+					if(centerAlpha == 255 && neighborAlpha < 255)
+						continue;
+
+					const float nr = static_cast<float>(neighbor[0]);
+					const float ng = static_cast<float>(neighbor[1]);
+					const float nb = static_cast<float>(neighbor[2]);
+					const float dr = nr - cr;
+					const float dg = ng - cg;
+					const float db = nb - cb;
+					const float dist2 =
+						0.55f * dr * dr + 0.84f * dg * dg + 0.36f * db * db;
+					const float weight =
+						spatialWeights[dy + 1][dx + 1]
+						* std::exp(-dist2 * invTwoSigmaColorSq);
+					accR += nr * weight;
+					accG += ng * weight;
+					accB += nb * weight;
+					weightSum += weight;
+				}
+			}
+
+			if(weightSum > 1e-6f)
+			{
+				unsigned char * dst = image.pixels.data() + offset;
+				dst[0] = static_cast<unsigned char>(
+					std::clamp(std::lround(accR / weightSum), 0L, 255L)
+				);
+				dst[1] = static_cast<unsigned char>(
+					std::clamp(std::lround(accG / weightSum), 0L, 255L)
+				);
+				dst[2] = static_cast<unsigned char>(
+					std::clamp(std::lround(accB / weightSum), 0L, 255L)
+				);
+			}
+		}
+	}
+}
+
 TransparentInferenceBounds prepareTransparentImageForOpaqueInference(
 	const DecodedImage & source,
 	uint32_t padding,

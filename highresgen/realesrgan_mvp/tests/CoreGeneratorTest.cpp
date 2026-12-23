@@ -2102,6 +2102,58 @@ void testTransparentOpaqueInferencePrep()
 	CHECK(prep1.pixels[staticLocalOffset + 2] == 30);
 }
 
+void testDeditherBilateral1x()
+{
+	// 1. Low-amplitude 1x1 checkerboard dithering is smoothed toward the mean.
+	HighResMvp::DecodedImage dithered;
+	dithered.width = 5;
+	dithered.height = 5;
+	dithered.pixels.resize(5 * 5 * 4);
+	for(uint32_t y = 0; y < 5; ++y)
+	{
+		for(uint32_t x = 0; x < 5; ++x)
+		{
+			const unsigned char v = ((x + y) % 2 == 0) ? 40 : 56;
+			const size_t off = (static_cast<size_t>(y) * 5 + x) * 4;
+			dithered.pixels[off + 0] = v;
+			dithered.pixels[off + 1] = v;
+			dithered.pixels[off + 2] = v;
+			dithered.pixels[off + 3] = 255;
+		}
+	}
+	HighResMvp::deditherBilateral1x(dithered);
+	const size_t centerOff = (2 * 5 + 2) * 4;
+	CHECK(dithered.pixels[centerOff + 0] >= 46);
+	CHECK(dithered.pixels[centerOff + 0] <= 52);
+	CHECK(dithered.pixels[centerOff + 3] == 255);
+
+	// 2. High-contrast edge stays sharp and transparent/shadow neighbors do not bleed.
+	HighResMvp::DecodedImage edge;
+	edge.width = 4;
+	edge.height = 1;
+	edge.pixels = {
+		255, 0, 255, 0,     // transparent
+		0, 0, 0, 128,       // H3 semi-transparent shadow
+		20, 20, 20, 255,    // dark opaque foreground
+		220, 220, 220, 255, // bright opaque foreground
+	};
+	HighResMvp::deditherBilateral1x(edge);
+	CHECK(edge.pixels[0] == 255 && edge.pixels[3] == 0);
+	CHECK(edge.pixels[4] == 0 && edge.pixels[7] == 128);
+	CHECK(edge.pixels[8] == 20 && edge.pixels[11] == 255);
+	CHECK(edge.pixels[12] == 220 && edge.pixels[15] == 255);
+
+	// 3. Kandinsky cache key carries the bilateral pre-filter version tag.
+	const std::string kandKey = HighResMvp::seedVr2CacheKey(
+		L"kandinsky_imagesr_20_flash", 4, 42, "abc"
+	);
+	const std::string seedKey = HighResMvp::seedVr2CacheKey(
+		L"seedvr2_ema_3b_fp8_e4m3fn", 4, 42, "abc"
+	);
+	CHECK(kandKey.find(":bil1x36:") != std::string::npos);
+	CHECK(seedKey.find(":bil1x36:") == std::string::npos);
+}
+
 void testBilateralDenoise()
 {
 	auto sourceOwner = std::make_shared<std::vector<unsigned char>>();
@@ -5818,6 +5870,7 @@ void testRefineTiledAndContoursRoundTrip(const std::filesystem::path & directory
 							"contextPadding": 160,
 							"feather": 14,
 							"matting": true,
+							"preserveColor": true,
 							"referenceImage": "refs/cpkman_2_0.png",
 							"contours": [
 								{
@@ -5862,6 +5915,7 @@ void testRefineTiledAndContoursRoundTrip(const std::filesystem::path & directory
 	CHECK(refine->contextPadding.value_or(0) == 160);
 	CHECK(refine->feather.value_or(0) == 14);
 	CHECK(refine->matting.value_or(false));
+	CHECK(refine->preserveColor.value_or(false));
 	CHECK(refine->referenceImage == "refs/cpkman_2_0.png");
 	CHECK(refine->contours.size() == 2);
 	CHECK(refine->contours[0].include);
@@ -5878,6 +5932,7 @@ void testRefineTiledAndContoursRoundTrip(const std::filesystem::path & directory
 	CHECK(roundTripped->contextPadding.value_or(0) == 160);
 	CHECK(roundTripped->feather.value_or(0) == 14);
 	CHECK(roundTripped->matting.value_or(false));
+	CHECK(roundTripped->preserveColor.value_or(false));
 	CHECK(roundTripped->referenceImage == "refs/cpkman_2_0.png");
 	CHECK(roundTripped->contours.size() == 2);
 	CHECK(roundTripped->contours[0].points[0].y == 126.25);
@@ -5948,6 +6003,7 @@ int main(int argc, char ** argv)
 		testSourceGuidedCutoutEdgeColors();
 		testTransparentColorBleed(directory);
 		testTransparentOpaqueInferencePrep();
+		testDeditherBilateral1x();
 		testTerrainSeamArbitraryResourceName(directory);
 		testBilateralDenoise();
 		testDefDecode(directory);

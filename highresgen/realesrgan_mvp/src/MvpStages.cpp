@@ -49,7 +49,11 @@ std::string seedVr2CacheKey(
 	const std::string & contentHash
 )
 {
-	return "seedvr2:" + wideToUtf8(model) + ":"
+	const bool isKandinsky =
+		model == L"kandinsky_imagesr_20_flash"
+		|| model == L"kandinsky-imagesr-2.0-flash";
+	return "seedvr2:" + wideToUtf8(model)
+		+ (isKandinsky ? ":bil1x36:" : ":")
 		+ std::to_string(outputScale) + ":s"
 		+ std::to_string(seed) + ":" + contentHash;
 }

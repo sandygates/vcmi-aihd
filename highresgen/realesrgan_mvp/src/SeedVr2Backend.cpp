@@ -322,6 +322,7 @@ public:
 			return false;
 		};
 
+		const bool deditherInput = (backendName == "kandinsky-python");
 		if(uniformSourceExtent)
 		{
 			// Share one padded union crop across all frames so static regions stay
@@ -337,8 +338,16 @@ public:
 					if(!hasVisiblePixel(source))
 						continue;
 					prep.bounds = sharedBounds;
+					const DecodedImage * inferenceSource = &source;
+					DecodedImage dedithered;
+					if(deditherInput)
+					{
+						dedithered = source;
+						deditherBilateral1x(dedithered);
+						inferenceSource = &dedithered;
+					}
 					prepareTransparentImageForOpaqueInferenceBounds(
-						source,
+						*inferenceSource,
 						sharedBounds,
 						prep.prepared
 					);
@@ -355,8 +364,16 @@ public:
 			{
 				const DecodedImage * source = sources[index];
 				FramePrep & prep = framePreps[index];
+				const DecodedImage * inferenceSource = source;
+				DecodedImage dedithered;
+				if(deditherInput)
+				{
+					dedithered = *source;
+					deditherBilateral1x(dedithered);
+					inferenceSource = &dedithered;
+				}
 				prep.bounds = prepareTransparentImageForOpaqueInference(
-					*source,
+					*inferenceSource,
 					transparentCropPadding,
 					prep.prepared
 				);
@@ -1451,6 +1468,7 @@ public:
 		payload.insert(QStringLiteral("contextPadding"), request.contextPadding);
 		payload.insert(QStringLiteral("feather"), request.feather);
 		payload.insert(QStringLiteral("matting"), request.matting);
+		payload.insert(QStringLiteral("preserveColor"), request.preserveColor);
 		if(!request.referencePath.empty())
 		{
 			payload.insert(

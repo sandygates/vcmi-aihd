@@ -55,6 +55,9 @@ struct TransparentInferenceBounds
 
 void bleedTransparentColors(DecodedImage & image);
 void bleedTransparentColorsForOpaqueInference(DecodedImage & image);
+/// Applies a 1x alpha-aware 3x3 bilateral filter to visible pixels to suppress
+/// palette dithering before Kandinsky ImageSR upscaling.
+void deditherBilateral1x(DecodedImage & image);
 /// Computes padded union visible bounds across same-sized animation frames.
 TransparentInferenceBounds computeTransparentAnimationBounds(
 	const std::vector<const DecodedImage *> & sources,
