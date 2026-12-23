@@ -11,6 +11,7 @@
 #include "StdInc.h"
 
 #include "../common/HighResDialogHelpers.h"
+#include "../common/HighResLocalization.h"
 #include "../dialog/HighResModDialog.h"
 #include "../logging/HighResGuiLogTarget.h"
 #include "../mappings/HighResMappingDialog.h"
@@ -948,9 +949,32 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 				resourceModel->selectedResourceKeys.insert(key);
 			}
 		}
+		if(
+			!resourceModel->selectedResourceKeys.isEmpty()
+			&& categoryTreeEnabledCheckBox != nullptr
+			&& !categoryTreeEnabledCheckBox->isChecked()
+		)
+		{
+			const QSignalBlocker blocker(categoryTreeEnabledCheckBox);
+			categoryTreeEnabledCheckBox->setChecked(true);
+			updateGenerationScopeEnabledState();
+		}
 		resourceModel->selectionInitialized = true;
 		refreshGenerationStatus();
 		updateEstimateLabel();
+		if(!resourceModel->selectedResourceKeys.isEmpty() && !startButton->isEnabled())
+		{
+			logGlobal->warn(
+				"Web selection saved (%d resources) but startButton remains disabled: treeReady=%d categoryTreeEnabled=%d scales=%d running=%d benchmark=%d targets=%d",
+				static_cast<int>(resourceModel->selectedResourceKeys.size()),
+				static_cast<int>(resourceModel->treeReady),
+				static_cast<int>(isCategoryTreeEnabled()),
+				static_cast<int>(selectedScales().size()),
+				static_cast<int>(generationController->workerProcess->isRunning()),
+				static_cast<int>(generationController->state.benchmarkRunning),
+				static_cast<int>(effectiveGenerationSelection().allTargetResources.size())
+			);
+		}
 		status = 200;
 		QJsonObject result{{"ok", true}};
 		result["selectedIds"] = guiSelectedResourceIds();
@@ -1092,6 +1116,9 @@ void HighResModDialog::openAdvancedGui()
 	);
 	QUrlQuery query;
 	query.addQueryItem("config", selectedConfigName());
+	const QString guiLanguage = HighResLocalization::currentState().languageId;
+	if(!guiLanguage.isEmpty())
+		query.addQueryItem(QStringLiteral("lang"), guiLanguage);
 	url.setQuery(query);
 	logGlobal->info("Opening Advanced GUI in browser: %s", url.toString().toStdString());
 	if(!QDesktopServices::openUrl(url))
