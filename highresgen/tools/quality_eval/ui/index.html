@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI 高清质量评判工作台</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-badge" id="mode-badge">EVAL</span>
+        <div>
+          <div class="brand-title" id="report-title">AI 高清质量评判工作台</div>
+          <div class="brand-sub" id="global-stats">加载评测数据...</div>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <button type="button" class="btn active" id="btn-toggle-orig" title="快捷键 O：显示/隐藏原图参考">原图：开</button>
+        <button type="button" class="btn active" id="btn-orig-pixel" title="原图以像素原貌（Nearest）或平滑显示">原图：像素</button>
+        <button type="button" class="btn active" id="btn-face-box" title="显示人脸高敏感 ROI 框">人脸框：开</button>
+
+        <div class="control-group" id="mode-group" role="tablist" aria-label="对比模式">
+          <button type="button" class="btn active" data-mode="side">并排</button>
+          <button type="button" class="btn" data-mode="wipe">A/B 卷帘</button>
+          <button type="button" class="btn" data-mode="flicker">原位瞬切</button>
+          <button type="button" class="btn" data-mode="diff">差异热力</button>
+        </div>
+
+        <div class="control-group" id="zoom-group" aria-label="缩放">
+          <button type="button" class="btn active" data-zoom="fit">适应</button>
+          <button type="button" class="btn" data-zoom="1">100%</button>
+          <button type="button" class="btn" data-zoom="2">200%</button>
+          <button type="button" class="btn" data-zoom="4">400%</button>
+        </div>
+
+        <select class="select-input" id="bg-select" title="透明背景底色">
+          <option value="bg-checker">底色：棋盘格</option>
+          <option value="bg-dark">底色：深黑</option>
+          <option value="bg-grass">底色：草地绿</option>
+          <option value="bg-gray">底色：中灰</option>
+          <option value="bg-light">底色：浅白</option>
+        </select>
+
+        <button type="button" class="btn btn-blind" id="btn-blind" title="盲测：隐藏候选名称并随机打乱顺序">盲测：关</button>
+        <button type="button" class="btn" id="btn-summary">统计与导出</button>
+      </div>
+    </header>
+
+    <section class="leaderboard-strip" id="leaderboard-strip"></section>
+
+    <div class="workspace">
+      <aside class="sidebar">
+        <div class="sidebar-section">
+          <div class="search-row">
+            <input type="text" id="search-input" class="search-input" placeholder="搜索文件名 / 分类 / 告警...">
+            <select id="sort-select" class="select-input sort-select" title="排序方式">
+              <option value="risk">按风险优先</option>
+              <option value="spread">按分歧最大</option>
+              <option value="score-asc">按最低分</option>
+              <option value="default">原始顺序</option>
+            </select>
+          </div>
+          <div class="filter-pills" id="filter-pills">
+            <button type="button" class="pill active" data-filter="all">全部</button>
+            <button type="button" class="pill pill-veto" data-filter="veto">VETO 红线</button>
+            <button type="button" class="pill pill-warn" data-filter="warn">WARN 预警</button>
+            <button type="button" class="pill" data-filter="vlm">VLM 已审</button>
+            <button type="button" class="pill" data-filter="portrait">人脸/肖像</button>
+            <button type="button" class="pill" data-filter="anim">多帧动画</button>
+            <button type="button" class="pill" data-filter="unreviewed">未人工复核</button>
+            <button type="button" class="pill" data-filter="reviewed">已复核</button>
+          </div>
+          <select id="folder-select" class="select-input hidden" title="按资源目录筛选"></select>
+          <div class="category-pills" id="category-pills"></div>
+        </div>
+        <div class="item-list" id="item-list"></div>
+        <div class="sidebar-pager hidden" id="sidebar-pager">
+          <button type="button" class="btn" id="btn-page-prev">‹ 上页</button>
+          <span id="page-info">1 / 1</span>
+          <button type="button" class="btn" id="btn-page-next">下页 ›</button>
+        </div>
+      </aside>
+
+      <main class="stage-col">
+        <div class="stage-header">
+          <div class="stage-title-wrap">
+            <div class="stage-title" id="stage-title">—</div>
+            <div class="stage-sub" id="stage-sub">—</div>
+          </div>
+          <div id="mode-extra-controls" class="mode-extra"></div>
+        </div>
+
+        <div class="anim-toolbar hidden" id="anim-toolbar">
+          <button type="button" class="btn active" id="btn-anim-play" title="快捷键 P">暂停</button>
+          <button type="button" class="btn" id="btn-anim-prev" title="快捷键 ,">上一帧</button>
+          <button type="button" class="btn" id="btn-anim-next" title="快捷键 .">下一帧</button>
+          <input type="range" id="anim-slider" min="0" max="1" value="0">
+          <span id="anim-frame-label">1 / 1</span>
+          <select class="select-input" id="anim-fps-select">
+            <option value="2">2 FPS</option>
+            <option value="4">4 FPS</option>
+            <option value="8" selected>8 FPS</option>
+            <option value="10">10 FPS</option>
+            <option value="15">15 FPS</option>
+          </select>
+        </div>
+
+        <div class="viewport-area" id="viewport-area"></div>
+
+        <section class="diagnosis-panel" id="diagnosis-panel"></section>
+
+        <footer class="review-dock">
+          <div class="review-row">
+            <div class="vote-buttons" id="vote-buttons"></div>
+            <div class="nav-wrap">
+              <span class="save-badge" id="save-badge">本地存储</span>
+              <button type="button" class="btn" id="btn-prev">← 上一项</button>
+              <span id="nav-counter">0 / 0</span>
+              <button type="button" class="btn" id="btn-next">下一项 →</button>
+            </div>
+          </div>
+          <div class="review-row review-tags-row">
+            <div class="veto-tags" id="veto-tags"></div>
+            <div class="note-wrap">
+              <input type="text" id="note-input" class="search-input" placeholder="人工复核备注（自动保存）...">
+              <label class="auto-next-label">
+                <input type="checkbox" id="chk-auto-next" checked> 投票后下一项
+              </label>
+            </div>
+          </div>
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="summary-modal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <strong>评测汇总与人工复核导出</strong>
+        <div class="modal-actions">
+          <button type="button" class="btn" id="btn-export-json">导出 JSON</button>
+          <button type="button" class="btn" id="btn-export-csv">导出 CSV</button>
+          <label class="btn file-btn">
+            导入复核 JSON
+            <input type="file" id="import-json-input" accept=".json" hidden>
+          </label>
+          <button type="button" class="btn" id="btn-close-modal">关闭</button>
+        </div>
+      </div>
+      <div class="modal-body" id="summary-modal-body"></div>
+    </div>
+  </div>
+
+  <script src="eval_data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

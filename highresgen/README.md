@@ -34,6 +34,7 @@
 - `core/editors/animation-mapping/`：动画映射编辑器。
 - `core/editors/cutout-boundary/`：抠图边界编辑器。
 - `core/tools/`：离线分析脚本。
+- `tools/quality_eval/`：通用高清质量评判标准（`STANDARDS.md` / `standards.json`）、分层算法引擎（`algo/`）与多候选交互对比 UI（`ui/`），为本项目所有图片对比与选型评比的默认工具。
 - `core/ncnn/`、`core/facedetection/` 与 `core/gfpgan/`：第三方依赖源码。
 - `dependencies/`：ncnn 与 ONNX Runtime 的依赖查找配置。
 
