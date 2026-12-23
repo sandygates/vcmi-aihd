@@ -38,7 +38,13 @@ HighResModGenerator::GenerationEstimate HighResModGenerator::estimateResources(
 	if(QFileInfo::exists(csvPath))
 		files.push_back(csvPath);
 
-	const QString modelPath = estimationModelPath(algorithmKey(algorithm));
+	QString modelPath = estimationModelPath(algorithmKey(algorithm));
+	EAlgorithm modelAlgorithm = algorithm;
+	if(modelPath.isEmpty() && algorithm == EAlgorithm::GFPGAN)
+	{
+		modelPath = estimationModelPath(algorithmKey(EAlgorithm::REALESRGAN));
+		modelAlgorithm = EAlgorithm::REALESRGAN;
+	}
 	QString signature = QStringLiteral("model:%1;").arg(modelPath);
 	if(!modelPath.isEmpty())
 	{
@@ -70,7 +76,7 @@ HighResModGenerator::GenerationEstimate HighResModGenerator::estimateResources(
 		rebuilt->signature = signature;
 		const bool modelLoadedFromConfig = [&]()
 		{
-			auto loaded = loadEstimationModel(modelPath, algorithm);
+			auto loaded = loadEstimationModel(modelPath, modelAlgorithm);
 			if(!loaded)
 				return false;
 			rebuilt->model = std::move(*loaded);

@@ -73,6 +73,7 @@ private:
 		qint64 sourceBytes
 	) const;
 	double physicalScaleFactor() const;
+	double physicalBytesScaleFactor(int scale) const;
 	double physicalGpuRatio() const;
 	enum class ESharedModelField
 	{

@@ -121,17 +121,25 @@ bool loadPhysicalModel(const QJsonObject & object, PhysicalModel & target)
 
 	target.referenceScale = std::clamp(object.value("referenceScale").toInt(4), 2, 4);
 	target.applyBenchmarkGpuScale = object.value("applyBenchmarkGpuScale").toBool(true);
+	target.supportsBatchedAnimations = object.value("supportsBatchedAnimations").toBool(true);
 	target.referenceGpuTimeScale = std::clamp(object.value("referenceGpuTimeScale").toDouble(1.0), 0.05, 10.0);
 	target.batchStartupMs = std::max(0.0, object.value("batchStartupMs").toDouble(0.0));
 	target.zipOverheadMs = std::max(0.0, object.value("zipOverheadMs").toDouble(50.0));
 	target.zipMsPerMb = std::max(0.0, object.value("zipMsPerMb").toDouble(28.0));
+	target.refineStartupMs = std::max(0.0, object.value("refineStartupMs").toDouble(0.0));
 	target.refineImageMs = std::max(0.0, object.value("refineImageMs").toDouble(60000.0));
+	target.refineFrameMs = std::max(0.0, object.value("refineFrameMs").toDouble(target.refineImageMs));
 	target.defaultFramesPerGroup = std::max(1.0, object.value("defaultFramesPerGroup").toDouble(10.0));
 
 	const QJsonObject scaleMult = object.value("scaleTimeMultipliers").toObject();
 	target.scaleTimeMultipliers[0] = std::max(0.05, scaleMult.value("2").toDouble(1.0));
 	target.scaleTimeMultipliers[1] = std::max(0.05, scaleMult.value("3").toDouble(1.0));
 	target.scaleTimeMultipliers[2] = std::max(0.05, scaleMult.value("4").toDouble(1.0));
+
+	const QJsonObject scaleBytesMult = object.value("scaleBytesMultipliers").toObject();
+	target.scaleBytesMultipliers[0] = std::max(0.05, scaleBytesMult.value("2").toDouble(1.0));
+	target.scaleBytesMultipliers[1] = std::max(0.05, scaleBytesMult.value("3").toDouble(1.0));
+	target.scaleBytesMultipliers[2] = std::max(0.05, scaleBytesMult.value("4").toDouble(1.0));
 
 	const QJsonObject bpp = object.value("outputBytesPerOutputPixel").toObject();
 	target.outputBytesPerOutputPixel[0] = std::max(0.01, bpp.value("image").toDouble(0.35));
@@ -237,11 +245,14 @@ std::optional<PredictionModel> loadEstimationModel(
 		qint64 observedWallMs = -1;
 		int groups = 0;
 		int isBatched = -1;
+		qint64 observedBytes = -1;
 		if(version >= 6 && profile.size() >= 6)
 		{
 			observedWallMs = static_cast<qint64>(profile[3].toDouble(-1));
 			groups = profile[4].toInt(0);
 			isBatched = profile[5].toInt(-1);
+			if(profile.size() >= 7)
+				observedBytes = static_cast<qint64>(profile[6].toDouble(-1));
 		}
 		else if(profile.size() >= 4)
 		{
@@ -251,7 +262,7 @@ std::optional<PredictionModel> loadEstimationModel(
 		{
 			loaded.resourceProfiles.insert(
 				it.key(),
-				{pixels, frames, sourceBytes, backendNs, observedWallMs, groups, isBatched}
+				{pixels, frames, sourceBytes, backendNs, observedWallMs, groups, isBatched, observedBytes}
 			);
 		}
 	}

@@ -322,6 +322,7 @@ struct EstimateContext
 	const std::set<ResourcePath> * mappingTargets = nullptr;
 	qint64 packedCategoryCount = 0;
 	qint64 refineImageCount = 0;
+	qint64 refineFrameCount = 0;
 };
 
 struct AnimationMappingReview

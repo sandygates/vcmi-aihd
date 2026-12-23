@@ -1,7 +1,7 @@
 {
 	"version": 6,
 	"algorithm": "terrain-seam-hd",
-	"sourceSignature": "generation-20261222-012905-861#seg1",
+	"sourceSignature": "generation-20261223-023729-578#seg1",
 	"imageBuckets": [
 		{
 			"sourceReadNsPerPixel": -1,
@@ -303,24 +303,32 @@
 		"wallTime": 1.0
 	},
 	"physicalModel": {
-		"source": "generation-20261222-012905-861#seg1",
+		"source": "generation-20261223-023729-578#seg1",
 		"referenceScale": 4,
 		"applyBenchmarkGpuScale": true,
-		"referenceGpuTimeScale": 0.72,
-		"batchStartupMs": 500.0,
+		"supportsBatchedAnimations": false,
+		"referenceGpuTimeScale": 0.77,
+		"batchStartupMs": 700.0,
 		"zipOverheadMs": 50.0,
-		"zipMsPerMb": 90.771,
-		"refineImageMs": 60000.0,
-		"defaultFramesPerGroup": 12.0,
+		"zipMsPerMb": 67.278,
+		"refineStartupMs": 40000.0,
+		"refineImageMs": 40000.0,
+		"refineFrameMs": 20000.0,
+		"defaultFramesPerGroup": 10.0,
 		"scaleTimeMultipliers": {
 			"2": 1.0,
 			"3": 1.0,
 			"4": 1.0
 		},
+		"scaleBytesMultipliers": {
+			"2": 1.25,
+			"3": 1.06,
+			"4": 1.0
+		},
 		"outputBytesPerOutputPixel": {
 			"image": 0.15,
-			"animSingle": 1.626041,
-			"animBatched": 0.6203,
+			"animSingle": 0.843884,
+			"animBatched": 0.15,
 			"mapping": 0.15
 		},
 		"coefficients": {
@@ -330,19 +338,19 @@
 				0.0
 			],
 			"animSingle": [
-				13.7046,
-				6.4381,
-				-42.4795,
-				-194.1932
+				0.0,
+				4.6549,
+				0.0,
+				0.0
 			],
 			"animBatched": [
-				-41.8811,
 				0.0,
-				5.9877,
-				70.3753,
-				-32.1577,
-				-80.3942,
-				96.1103
+				0.0,
+				0.0,
+				0.0,
+				0.0,
+				0.0,
+				0.0
 			],
 			"mapping": [
 				0.0,
@@ -351,45 +359,45 @@
 			]
 		},
 		"validation": {
-			"r2": 0.7658,
-			"fullSumErrorPct": 1.09,
+			"r2": 0.9153,
+			"fullSumErrorPct": -1.11,
 			"subset20MedApePct": 0.0,
 			"resourceCount": 33
 		}
 	},
 	"resourceProfiles": {
-		"SPRITES/CLRDELT1|2": [9216, 11, 405504, 21, 1, 0],
-		"SPRITES/CLRDELT2|2": [9216, 12, 442368, 42, 1, 1],
-		"SPRITES/CLRDELT3|2": [9216, 12, 442368, 47, 1, 1],
-		"SPRITES/CLRDELT4|2": [9216, 12, 442368, 40, 1, 1],
-		"SPRITES/CLRRVR|2": [1024, 13, 53248, 19, 1, 1],
-		"SPRITES/COBBRD|2": [1024, 17, 69632, 40, 1, 1],
-		"SPRITES/DIRTRD|2": [1024, 17, 69632, 100, 1, 1],
-		"SPRITES/DIRTTL|2": [1024, 46, 188416, 300, 1, 1],
-		"SPRITES/GRASTL|2": [1024, 79, 323584, 446, 1, 1],
-		"SPRITES/GRAVRD|2": [1024, 17, 69632, 123, 1, 1],
-		"SPRITES/ICEDELT1|2": [9216, 12, 442368, 68, 1, 1],
-		"SPRITES/ICEDELT2|2": [9216, 12, 442368, 76, 1, 1],
-		"SPRITES/ICEDELT3|2": [9216, 12, 442368, 61, 1, 1],
-		"SPRITES/ICEDELT4|2": [9216, 12, 442368, 79, 1, 1],
-		"SPRITES/ICYRVR|2": [1024, 13, 53248, 69, 1, 1],
-		"SPRITES/LAVATL|2": [1024, 79, 323584, 474, 1, 1],
-		"SPRITES/LAVDELT1|2": [9216, 9, 331776, 61, 1, 1],
-		"SPRITES/LAVDELT2|2": [9216, 9, 331776, 37, 1, 1],
-		"SPRITES/LAVDELT3|2": [9216, 9, 331776, 74, 1, 1],
-		"SPRITES/LAVDELT4|2": [9216, 9, 331776, 49, 1, 1],
-		"SPRITES/LAVRVR|2": [1024, 13, 53248, 82, 1, 1],
-		"SPRITES/MUDDELT1|2": [9216, 12, 442368, 69, 1, 1],
-		"SPRITES/MUDDELT2|2": [9216, 12, 442368, 69, 1, 1],
-		"SPRITES/MUDDELT3|2": [9216, 12, 442368, 97, 1, 1],
-		"SPRITES/MUDDELT4|2": [9216, 12, 442368, 73, 1, 1],
-		"SPRITES/MUDRVR|2": [1024, 13, 53248, 70, 1, 1],
-		"SPRITES/ROCKTL|2": [1024, 48, 196608, 308, 1, 0],
-		"SPRITES/ROUGTL|2": [1024, 79, 323584, 508, 1, 0],
-		"SPRITES/SANDTL|2": [1024, 24, 98304, 147, 1, 0],
-		"SPRITES/SNOWTL|2": [1024, 79, 323584, 471, 1, 0],
-		"SPRITES/SUBBTL|2": [1024, 79, 323584, 475, 1, 0],
-		"SPRITES/SWMPTL|2": [1024, 79, 323584, 490, 1, 0],
-		"SPRITES/WATRTL|2": [1024, 33, 135168, 218, 1, 0]
+		"SPRITES/CLRDELT1|2": [9216, 11, 405504, 21, 1, 0, 455279],
+		"SPRITES/CLRDELT2|2": [9216, 12, 442368, 40, 1, 0, 485080],
+		"SPRITES/CLRDELT3|2": [9216, 12, 442368, 32, 1, 0, 514644],
+		"SPRITES/CLRDELT4|2": [9216, 12, 442368, 37, 1, 0, 533099],
+		"SPRITES/CLRRVR|2": [1024, 13, 53248, 24, 1, 0, 157912],
+		"SPRITES/COBBRD|2": [1024, 17, 69632, 36, 1, 0, 159205],
+		"SPRITES/DIRTRD|2": [1024, 17, 69632, 36, 1, 0, 141979],
+		"SPRITES/DIRTTL|2": [1024, 46, 188416, 241, 1, 0, 1637573],
+		"SPRITES/GRASTL|2": [1024, 79, 323584, 372, 1, 0, 2689540],
+		"SPRITES/GRAVRD|2": [1024, 17, 69632, 30, 1, 0, 150717],
+		"SPRITES/ICEDELT1|2": [9216, 12, 442368, 52, 1, 0, 903415],
+		"SPRITES/ICEDELT2|2": [9216, 12, 442368, 48, 1, 0, 818974],
+		"SPRITES/ICEDELT3|2": [9216, 12, 442368, 38, 1, 0, 823021],
+		"SPRITES/ICEDELT4|2": [9216, 12, 442368, 26, 1, 0, 894139],
+		"SPRITES/ICYRVR|2": [1024, 13, 53248, 31, 1, 0, 166692],
+		"SPRITES/LAVATL|2": [1024, 79, 323584, 396, 1, 0, 2733840],
+		"SPRITES/LAVDELT1|2": [9216, 9, 331776, 33, 1, 0, 775176],
+		"SPRITES/LAVDELT2|2": [9216, 9, 331776, 36, 1, 0, 779834],
+		"SPRITES/LAVDELT3|2": [9216, 9, 331776, 39, 1, 0, 813324],
+		"SPRITES/LAVDELT4|2": [9216, 9, 331776, 23, 1, 0, 756511],
+		"SPRITES/LAVRVR|2": [1024, 13, 53248, 30, 1, 0, 185259],
+		"SPRITES/MUDDELT1|2": [9216, 12, 442368, 40, 1, 0, 585009],
+		"SPRITES/MUDDELT2|2": [9216, 12, 442368, 40, 1, 0, 581977],
+		"SPRITES/MUDDELT3|2": [9216, 12, 442368, 51, 1, 0, 528637],
+		"SPRITES/MUDDELT4|2": [9216, 12, 442368, 44, 1, 0, 533813],
+		"SPRITES/MUDRVR|2": [1024, 13, 53248, 42, 1, 0, 137122],
+		"SPRITES/ROCKTL|2": [1024, 48, 196608, 228, 1, 0, 1112589],
+		"SPRITES/ROUGTL|2": [1024, 79, 323584, 433, 1, 0, 2656210],
+		"SPRITES/SANDTL|2": [1024, 24, 98304, 126, 1, 0, 884459],
+		"SPRITES/SNOWTL|2": [1024, 79, 323584, 467, 1, 0, 2560193],
+		"SPRITES/SUBBTL|2": [1024, 79, 323584, 458, 1, 0, 2599406],
+		"SPRITES/SWMPTL|2": [1024, 79, 323584, 467, 1, 0, 2654194],
+		"SPRITES/WATRTL|2": [1024, 33, 135168, 205, 1, 0, 930636]
 	}
 }

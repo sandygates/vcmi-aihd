@@ -1229,7 +1229,8 @@ void HighResModDialog::updateEstimate()
 		? resourceModel->selectedResourceRefines()
 		: std::map<ResourcePath, HighResGeneration::ResourcePostRefineConfig>{};
 	const auto defaultAlgorithm = selectedAlgorithm();
-	std::map<HighResModGenerator::EAlgorithm, qint64> refineCountsByAlgorithm;
+	std::map<HighResModGenerator::EAlgorithm, qint64> refineImageCountsByAlgorithm;
+	std::map<HighResModGenerator::EAlgorithm, qint64> refineFrameCountsByAlgorithm;
 	for(const ResourcePath & resource : resources)
 	{
 		const auto algorithmIt = resourceAlgorithms.find(resource);
@@ -1240,16 +1241,17 @@ void HighResModDialog::updateEstimate()
 		if(const auto refineIt = resourceRefines.find(resource);
 			refineIt != resourceRefines.end())
 		{
-			qint64 count = 0;
 			if(refineIt->second.refine.has_value() && !refineIt->second.refine->empty())
-				++count;
+				++refineImageCountsByAlgorithm[algo];
+			qint64 frameCount = 0;
 			for(const auto & [frameNumber, frameRefine] : refineIt->second.frameRefines)
 			{
 				Q_UNUSED(frameNumber);
 				if(!frameRefine.empty())
-					++count;
+					++frameCount;
 			}
-			refineCountsByAlgorithm[algo] += count;
+			if(frameCount > 0)
+				refineFrameCountsByAlgorithm[algo] += frameCount;
 		}
 	}
 
@@ -1320,7 +1322,8 @@ void HighResModDialog::updateEstimate()
 			resourceAnimations = std::move(resourceAnimations),
 			mappingTargetSet = std::move(mappingTargetSet),
 			packedCategoryCountsByAlgorithm = std::move(packedCategoryCountsByAlgorithm),
-			refineCountsByAlgorithm = std::move(refineCountsByAlgorithm),
+			refineImageCountsByAlgorithm = std::move(refineImageCountsByAlgorithm),
+			refineFrameCountsByAlgorithm = std::move(refineFrameCountsByAlgorithm),
 			scales,
 			csvPath,
 			packedCategoryCount,
@@ -1343,10 +1346,15 @@ void HighResModDialog::updateEstimate()
 				{
 					context.packedCategoryCount = it->second;
 				}
-				if(const auto it = refineCountsByAlgorithm.find(algorithm);
-					it != refineCountsByAlgorithm.end())
+				if(const auto it = refineImageCountsByAlgorithm.find(algorithm);
+					it != refineImageCountsByAlgorithm.end())
 				{
 					context.refineImageCount = it->second;
+				}
+				if(const auto it = refineFrameCountsByAlgorithm.find(algorithm);
+					it != refineFrameCountsByAlgorithm.end())
+				{
+					context.refineFrameCount = it->second;
 				}
 				const auto algorithmEstimate = HighResModGenerator::estimateResources(
 					algorithmResources,
@@ -1541,7 +1549,8 @@ void HighResModDialog::updateEstimateSync()
 	const auto resourceRefines = isPostProcessingEnabled()
 		? resourceModel->selectedResourceRefines()
 		: std::map<ResourcePath, HighResGeneration::ResourcePostRefineConfig>{};
-	std::map<HighResModGenerator::EAlgorithm, qint64> refineCountsByAlgorithm;
+	std::map<HighResModGenerator::EAlgorithm, qint64> refineImageCountsByAlgorithm;
+	std::map<HighResModGenerator::EAlgorithm, qint64> refineFrameCountsByAlgorithm;
 	for(const ResourcePath & resource : resources)
 	{
 		const auto algorithm = resourceAlgorithms.find(resource);
@@ -1552,16 +1561,17 @@ void HighResModDialog::updateEstimateSync()
 		if(const auto refineIt = resourceRefines.find(resource);
 			refineIt != resourceRefines.end())
 		{
-			qint64 count = 0;
 			if(refineIt->second.refine.has_value() && !refineIt->second.refine->empty())
-				++count;
+				++refineImageCountsByAlgorithm[algo];
+			qint64 frameCount = 0;
 			for(const auto & [frameNumber, frameRefine] : refineIt->second.frameRefines)
 			{
 				Q_UNUSED(frameNumber);
 				if(!frameRefine.empty())
-					++count;
+					++frameCount;
 			}
-			refineCountsByAlgorithm[algo] += count;
+			if(frameCount > 0)
+				refineFrameCountsByAlgorithm[algo] += frameCount;
 		}
 	}
 
@@ -1614,10 +1624,15 @@ void HighResModDialog::updateEstimateSync()
 		{
 			context.packedCategoryCount = static_cast<qint64>(it->second.size());
 		}
-		if(const auto it = refineCountsByAlgorithm.find(algorithm);
-			it != refineCountsByAlgorithm.end())
+		if(const auto it = refineImageCountsByAlgorithm.find(algorithm);
+			it != refineImageCountsByAlgorithm.end())
 		{
 			context.refineImageCount = it->second;
+		}
+		if(const auto it = refineFrameCountsByAlgorithm.find(algorithm);
+			it != refineFrameCountsByAlgorithm.end())
+		{
+			context.refineFrameCount = it->second;
 		}
 		const auto algorithmEstimate = HighResModGenerator::estimateResources(
 			algorithmResources,

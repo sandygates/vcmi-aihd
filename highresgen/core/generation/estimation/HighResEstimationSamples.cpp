@@ -126,7 +126,7 @@ TimingSamples readTimingSamples(
 				if(!segmentReset && previousTimestampMs >= 0)
 				{
 					const qint64 delta = timestampMs - previousTimestampMs;
-					if(delta >= 0 && delta <= 120000)
+					if(delta >= 0 && delta <= 600000)
 						wallDeltaMs = delta;
 				}
 				previousTimestampMs = timestampMs;

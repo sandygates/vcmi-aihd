@@ -74,7 +74,8 @@ struct ResourceProfile
 	qint64 backendNs = -1;
 	qint64 observedWallMs = -1;
 	int groups = 0;
-	int isBatched = -1;
+	int isBatched = -1; ///< -1: unknown, 0: image/single, 1: batched animation, 2: mapping
+	qint64 observedBytes = -1;
 };
 
 struct PhysicalModel
@@ -82,13 +83,17 @@ struct PhysicalModel
 	bool enabled = false;
 	int referenceScale = 4;
 	bool applyBenchmarkGpuScale = true;
+	bool supportsBatchedAnimations = true;
 	double referenceGpuTimeScale = 1.0;
 	double batchStartupMs = 0.0;
 	double zipOverheadMs = 50.0;
 	double zipMsPerMb = 28.0;
+	double refineStartupMs = 0.0;
 	double refineImageMs = 60000.0;
+	double refineFrameMs = 60000.0;
 	double defaultFramesPerGroup = 10.0;
 	std::array<double, 3> scaleTimeMultipliers = {1.0, 1.0, 1.0};
+	std::array<double, 3> scaleBytesMultipliers = {1.0, 1.0, 1.0};
 	std::array<double, 4> outputBytesPerOutputPixel = {0.35, 0.35, 0.35, 0.35};
 	std::array<double, 3> imageCoef = {};
 	std::array<double, 4> animSingleCoef = {};

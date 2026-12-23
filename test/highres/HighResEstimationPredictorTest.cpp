@@ -121,3 +121,80 @@ TEST(HighResEstimationPredictorTest, AppliesModelCorrectionsToFinalEstimate)
 		baselineEstimate.totalWorkload.totalUs()
 	);
 }
+
+TEST(HighResEstimationPredictorTest, PhysicalModelRespectsNonBatchedAlgorithmAndObservedBytes)
+{
+	Cache cache;
+	auto & pm = cache.model.physicalModel;
+	pm.enabled = true;
+	pm.referenceScale = 4;
+	pm.applyBenchmarkGpuScale = false;
+	pm.supportsBatchedAnimations = false;
+	pm.scaleTimeMultipliers = {0.5, 0.75, 1.0};
+	pm.scaleBytesMultipliers = {1.25, 1.06, 1.0};
+	pm.outputBytesPerOutputPixel = {1.0, 0.1, 0.9, 0.5};
+	pm.animSingleCoef = {10.0, 5.0, 100.0, 0.0};
+	pm.animBatchedCoef = {5000.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+	pm.refineStartupMs = 40000.0;
+	pm.refineImageMs = 40000.0;
+	pm.refineFrameMs = 20000.0;
+
+	const ResourcePath anim("SPRITES/CRBAT", EResType::ANIMATION);
+	cache.model.resourceProfiles.insert(
+		QStringLiteral("SPRITES/CRBAT|2"),
+		{10000, 10, 50000, -1, 1200, 1, 0, 160000}
+	);
+
+	std::map<ResourcePath, bool> resourceAnimations = {{anim, true}};
+	HighResGeneration::EstimateContext context;
+	context.resourceAnimations = &resourceAnimations;
+	context.refineImageCount = 1;
+	context.refineFrameCount = 2;
+
+	const Predictor predictor(cache, {2}, {1.0, 1.0, 1.0});
+	const GenerationEstimate estimate =
+		predictor.estimateResources({anim}, EAlgorithm::REALESRGAN, false, context);
+
+	EXPECT_EQ(estimate.exactResources, 1);
+	EXPECT_EQ(estimate.fallbackResources, 0);
+	// Observed x4 bytes = 160000 -> x2 pixel ratio 0.25 * scaleBytesMultiplier 1.25 = 50000
+	EXPECT_EQ(estimate.estimatedBytes, 50000);
+	// Resource wall time: 1200 * 0.5 = 600ms; refine: 40000 + 40000 + 2*20000 = 120000ms
+	EXPECT_NEAR(estimate.estimatedMs, 600.0 + 120000.0 + (50000.0 / (1024.0 * 1024.0)) * pm.zipMsPerMb, 2.0);
+}
+
+TEST(HighResEstimationPredictorTest, PhysicalModelMatchesMappingProfilesOnlyForMappings)
+{
+	Cache cache;
+	auto & pm = cache.model.physicalModel;
+	pm.enabled = true;
+	pm.referenceScale = 4;
+	pm.applyBenchmarkGpuScale = false;
+	pm.zipMsPerMb = 0.0;
+	pm.animSingleCoef = {500.0, 0.0, 0.0, 0.0};
+	pm.mappingCoef = {9000.0, 0.0, 0.0};
+
+	const ResourcePath mapped("SPRITES/CPRSMALL", EResType::ANIMATION);
+	cache.model.resourceProfiles.insert(
+		QStringLiteral("SPRITES/CPRSMALL|2"),
+		{1024, 50, 20000, -1, 4200, 1, 2, 120000}
+	);
+
+	const Predictor predictor(cache, {4}, {1.0, 1.0, 1.0});
+
+	std::set<ResourcePath> mappingTargets = {mapped};
+	HighResGeneration::EstimateContext mappingCtx;
+	mappingCtx.mappingTargets = &mappingTargets;
+	const GenerationEstimate mappedEst =
+		predictor.estimateResources({mapped}, EAlgorithm::SEEDVR2_3B, false, mappingCtx);
+	EXPECT_EQ(mappedEst.exactResources, 1);
+	EXPECT_EQ(mappedEst.estimatedBytes, 120000);
+	EXPECT_EQ(mappedEst.estimatedMs, 4200);
+
+	// Without mapping enabled, the mapping-recorded profile must not be reused as animSingle
+	const GenerationEstimate directEst =
+		predictor.estimateResources({mapped}, EAlgorithm::SEEDVR2_3B, false);
+	EXPECT_EQ(directEst.exactResources, 0);
+	EXPECT_EQ(directEst.fallbackResources, 1);
+	EXPECT_EQ(directEst.estimatedMs, 500);
+}
