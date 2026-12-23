@@ -3,6 +3,7 @@
 
 import argparse
 import contextlib
+import gc
 import json
 import math
 import os
@@ -113,12 +114,13 @@ def emit_response(stream, payload, response_path):
         os.replace(temporary_path, response_path)
 
 
-# Single-frame VAE folding leaves enough VRAM to keep the whole model
-# resident through 3 MP on 8 GB GPUs; larger GPUs scale memory-scheduling
-# budgets upward without changing output-affecting parameters.
-DEFAULT_RESIDENT_MAX_PIXELS = 3_000_000
+# Single-frame residency and BlockSwap budgets keep peak reserved VRAM below
+# Windows WDDM shared-memory paging cliffs (~6.5 GiB on 8 GB GPUs) while
+# preserving identical output-affecting parameters across GPUs.
+DEFAULT_RESIDENT_MAX_PIXELS = 900_000
+DEFAULT_SINGLE_NO_SWAP_MAX_PIXELS = 3_500_000
 ADAPTIVE_BLOCK_SWAP_TIERS = (
-    (DEFAULT_RESIDENT_MAX_PIXELS, 0),
+    (DEFAULT_SINGLE_NO_SWAP_MAX_PIXELS, 0),
 )
 DEFAULT_BLOCKS_TO_SWAP = 16
 MAX_BLOCKS_TO_SWAP = 32
@@ -126,19 +128,23 @@ BLOCK_SWAP_ESCALATION_STEPS = (16, 24, 32)
 # Output-affecting temporal batching and VAE tiling are invariant across GPUs
 # so identical inputs produce identical outputs on 6 GB through 32 GB cards.
 DEFAULT_TEMPORAL_MAX_BATCH = 21
-DEFAULT_DIT_NO_SWAP_MAX_PIXELS = 6_000_000
-DEFAULT_TEMPORAL_RESIDENT_MAX_PIXELS = 800_000
-DEFAULT_GPU_BATCH_MAX_PIXELS = 900_000
+DEFAULT_DIT_NO_SWAP_MAX_PIXELS = 12_000_000
+DEFAULT_DIT_FULL_SWAP_MAX_PIXELS = 24_000_000
+DEFAULT_TEMPORAL_RESIDENT_MAX_PIXELS = 600_000
+DEFAULT_GPU_BATCH_MAX_PIXELS = 650_000
+DEFAULT_GPU_BATCH_MAX = 8
 # 6 memory-scheduling tiers (32 / 24 / 16 / 12 / 8 / <=6 GB): control only
 # residency, DiT offloading, BlockSwap, and independent single-frame batching.
-# (min_vram_gib, single_resident_max_pixels, temporal_resident_max_pixels, dit_no_swap_max_pixels, gpu_batch_max_pixels)
+# (min_vram_gib, single_resident_max_pixels, single_no_swap_max_pixels,
+#  temporal_resident_max_pixels, dit_no_swap_max_pixels,
+#  dit_full_swap_max_pixels, gpu_batch_max_pixels)
 VRAM_PIXEL_BUDGET_TIERS = (
-    (30.0, 24_000_000, 28_000_000, 28_000_000, 6_000_000),
-    (22.0, 16_000_000, 18_000_000, 18_000_000, 4_000_000),
-    (15.0, 9_000_000, 12_000_000, 12_000_000, 2_700_000),
-    (11.0, 6_000_000, 9_000_000, 9_000_000, 1_800_000),
-    (7.5, 3_000_000, 800_000, 6_000_000, 900_000),
-    (0.0, 500_000, 0, 3_000_000, 300_000),
+    (30.0, 24_000_000, 28_000_000, 28_000_000, 28_000_000, 96_000_000, 6_000_000),
+    (22.0, 16_000_000, 20_000_000, 18_000_000, 18_000_000, 64_000_000, 4_000_000),
+    (15.0,  8_000_000, 12_000_000,  8_000_000, 14_000_000, 48_000_000, 2_200_000),
+    (11.0,  4_000_000,  8_000_000,  3_000_000, 10_000_000, 36_000_000, 1_400_000),
+    (7.5,     900_000,  3_500_000,    600_000, 12_000_000, 24_000_000,   650_000),
+    (0.0,     400_000,  1_800_000,          0,  4_000_000, 12_000_000,   300_000),
 )
 
 
@@ -149,9 +155,9 @@ def compute_effective_vram_gib(total_vram_bytes, free_vram_bytes=None):
     if free_vram_bytes is None:
         return total_gib
     free_gib = max(0.0, float(free_vram_bytes) / (1024.0 ** 3))
-    # Account for ~1 GiB normal desktop overhead so an idle 8 GB card stays in
-    # the 8 GB tier while a heavily occupied 12 GB card steps down to 8 GB.
-    return min(total_gib, free_gib + 1.0)
+    # Account for ~1.5 GiB normal desktop/browser overhead so an 8 GB card stays
+    # in the 8 GB tier while a heavily occupied card steps down cleanly.
+    return min(total_gib, free_gib + 1.5)
 
 
 def resolve_vae_tile_size(temporal_batch, default_tile_size):
@@ -178,22 +184,28 @@ def resolve_vae_tile_overlap(tile_size):
 def resolve_vram_pixel_budgets(total_vram_bytes, free_vram_bytes=None, env=None):
     environ = os.environ if env is None else env
     single_resident = DEFAULT_RESIDENT_MAX_PIXELS
+    single_no_swap = DEFAULT_SINGLE_NO_SWAP_MAX_PIXELS
     temporal_resident = DEFAULT_TEMPORAL_RESIDENT_MAX_PIXELS
     dit_no_swap = DEFAULT_DIT_NO_SWAP_MAX_PIXELS
+    dit_full_swap = DEFAULT_DIT_FULL_SWAP_MAX_PIXELS
     gpu_batch = DEFAULT_GPU_BATCH_MAX_PIXELS
     effective_gib = compute_effective_vram_gib(total_vram_bytes, free_vram_bytes)
     if effective_gib is not None:
         for (
             min_gib,
             tier_single_resident,
+            tier_single_no_swap,
             tier_temporal_resident,
             tier_dit_no_swap,
+            tier_dit_full_swap,
             tier_batch,
         ) in VRAM_PIXEL_BUDGET_TIERS:
             if effective_gib >= min_gib:
                 single_resident = tier_single_resident
+                single_no_swap = tier_single_no_swap
                 temporal_resident = tier_temporal_resident
                 dit_no_swap = tier_dit_no_swap
+                dit_full_swap = tier_dit_full_swap
                 gpu_batch = tier_batch
                 break
 
@@ -201,7 +213,14 @@ def resolve_vram_pixel_budgets(total_vram_bytes, free_vram_bytes=None, env=None)
         single_resident = max(0, int(environ["VCMI_SEEDVR2_RESIDENT_MAX_PIXELS"]))
     if "VCMI_SEEDVR2_GPU_BATCH_MAX_PIXELS" in environ:
         gpu_batch = max(1, int(environ["VCMI_SEEDVR2_GPU_BATCH_MAX_PIXELS"]))
-    return single_resident, temporal_resident, dit_no_swap, gpu_batch
+    return (
+        single_resident,
+        single_no_swap,
+        temporal_resident,
+        dit_no_swap,
+        dit_full_swap,
+        gpu_batch,
+    )
 
 
 def should_keep_models_resident(
@@ -210,13 +229,15 @@ def should_keep_models_resident(
     model_height,
     blocks_to_swap,
     temporal_resident_max_pixels,
+    single_resident_max_pixels=DEFAULT_RESIDENT_MAX_PIXELS,
 ):
     if int(blocks_to_swap) > 0:
         return False
     temporal_batch = max(1, int(temporal_batch))
+    frame_pixels = int(model_width) * int(model_height)
     if temporal_batch <= 1:
-        return True
-    padded_pixels = temporal_batch * int(model_width) * int(model_height)
+        return frame_pixels <= int(single_resident_max_pixels)
+    padded_pixels = temporal_batch * frame_pixels
     return padded_pixels <= int(temporal_resident_max_pixels)
 
 
@@ -228,11 +249,32 @@ def next_blocks_to_swap(current_blocks):
     return MAX_BLOCKS_TO_SWAP
 
 
+def next_oom_temporal_batch(current_batch):
+    current = max(1, int(current_batch))
+    for candidate in (13, 9, 5, 1):
+        if current > candidate:
+            return candidate
+    return 1
+
+
 def is_cuda_oom_error(exc, torch):
-    oom_type = getattr(torch.cuda, "OutOfMemoryError", None)
-    if oom_type is not None and isinstance(exc, oom_type):
+    for attr in ("OutOfMemoryError",):
+        oom_type = getattr(torch, attr, None)
+        if oom_type is not None and isinstance(exc, oom_type):
+            return True
+    cuda_oom_type = getattr(getattr(torch, "cuda", None), "OutOfMemoryError", None)
+    if cuda_oom_type is not None and isinstance(exc, cuda_oom_type):
         return True
-    return "out of memory" in str(exc).lower()
+    message = str(exc).lower()
+    return any(
+        token in message
+        for token in (
+            "out of memory",
+            "allocation on device",
+            "cublas_status_alloc_failed",
+            "cudnn_status_alloc_failed",
+        )
+    )
 
 
 def clamp_blocks_to_swap(value):
@@ -267,6 +309,7 @@ def resolve_blocks_to_swap(
     configured,
     temporal_frames=1,
     resident_max_pixels=None,
+    full_swap_max_pixels=None,
 ):
     if requested is not None:
         return clamp_blocks_to_swap(requested)
@@ -274,6 +317,8 @@ def resolve_blocks_to_swap(
         return clamp_blocks_to_swap(configured)
 
     pixels = int(model_width) * int(model_height) * max(1, int(temporal_frames))
+    if full_swap_max_pixels is not None and pixels > int(full_swap_max_pixels):
+        return MAX_BLOCKS_TO_SWAP
     if resident_max_pixels is not None:
         return 0 if pixels <= int(resident_max_pixels) else DEFAULT_BLOCKS_TO_SWAP
     for max_pixels, blocks in ADAPTIVE_BLOCK_SWAP_TIERS:
@@ -606,7 +651,7 @@ def dequantize_convrot_state_dict(
 
     compute_device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     hadamard_cache = {}
-    with torch.inference_mode():
+    with torch.no_grad():
         for base in quantized_bases:
             quantized = state.pop(base + ".weight")
             scale = state.pop(base + ".weight_scale")
@@ -1212,6 +1257,88 @@ def install_persistent_cache_support(
 
             inference_with_comfy_noise._vcmi_comfy_noise = True
             runner.inference = inference_with_comfy_noise
+        if not getattr(runner.vae_encode, "_vcmi_cpu_fallback", False):
+            original_vae_encode = runner.vae_encode
+
+            def encode_on_cpu(input_samples):
+                original_dtype = cache_policy.get("vae_dtype", torch.float16)
+                print(
+                    "[vcmi] Falling back to CPU RAM for VAE encoding",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                try:
+                    gc.collect()
+                    torch.cuda.empty_cache()
+                    runner.vae.to(
+                        device=torch.device("cpu"),
+                        dtype=torch.float32,
+                    )
+                    cpu_samples = [
+                        item.detach().to(
+                            device=torch.device("cpu"),
+                            dtype=torch.float32,
+                        )
+                        for item in input_samples
+                    ]
+                    return original_vae_encode(cpu_samples)
+                finally:
+                    try:
+                        runner.vae.to(dtype=original_dtype)
+                    except Exception:
+                        pass
+
+            def vae_encode_with_fallback(samples):
+                if cache_policy.get("cpu_vae_encode", False):
+                    return encode_on_cpu(samples)
+                try:
+                    return original_vae_encode(samples)
+                except Exception as exc:
+                    if not is_cuda_oom_error(exc, torch):
+                        raise
+                    exc = None
+                    gc.collect()
+                    torch.cuda.empty_cache()
+                    if telemetry is not None:
+                        telemetry.record_oom()
+                    if (
+                        getattr(runner, "_vcmi_keep_models_resident", False)
+                        and getattr(runner, "dit", None) is not None
+                    ):
+                        print(
+                            "[vcmi] CUDA OOM during VAE encode with resident DiT; "
+                            "offloading DiT to RAM and retrying GPU VAE encode",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        runner._vcmi_keep_models_resident = False
+                        cache_policy["enabled"] = False
+                        generation_phases.manage_model_device(
+                            model=runner.dit,
+                            target_device=torch.device("cpu"),
+                            model_name="DiT",
+                            debug=inference_cli.debug,
+                            reason="VAE encode OOM DiT offload",
+                            runner=runner,
+                        )
+                        gc.collect()
+                        torch.cuda.empty_cache()
+                        if telemetry is not None:
+                            telemetry.update(residentOff=1)
+                        try:
+                            return original_vae_encode(samples)
+                        except Exception as retry_exc:
+                            if not is_cuda_oom_error(retry_exc, torch):
+                                raise
+                            retry_exc = None
+                            gc.collect()
+                            torch.cuda.empty_cache()
+                            if telemetry is not None:
+                                telemetry.record_oom()
+                    return encode_on_cpu(samples)
+
+            vae_encode_with_fallback._vcmi_cpu_fallback = True
+            runner.vae_encode = vae_encode_with_fallback
         if not getattr(runner.vae_decode, "_vcmi_cpu_fallback", False):
             original_vae_decode = runner.vae_decode
 
@@ -1225,6 +1352,7 @@ def install_persistent_cache_support(
                 if telemetry is not None:
                     telemetry.begin_cpu_decode()
                 try:
+                    gc.collect()
                     torch.cuda.empty_cache()
                     runner.vae.to(
                         device=torch.device("cpu"),
@@ -1265,6 +1393,8 @@ def install_persistent_cache_support(
                 except Exception as exc:
                     if not is_cuda_oom_error(exc, torch):
                         raise
+                    exc = None
+                    gc.collect()
                     torch.cuda.empty_cache()
                     if telemetry is not None:
                         telemetry.record_oom()
@@ -1288,6 +1418,7 @@ def install_persistent_cache_support(
                             reason="VAE decode OOM DiT offload",
                             runner=runner,
                         )
+                        gc.collect()
                         torch.cuda.empty_cache()
                         if telemetry is not None:
                             telemetry.update(residentOff=1)
@@ -1305,6 +1436,8 @@ def install_persistent_cache_support(
                         except Exception as retry_exc:
                             if not is_cuda_oom_error(retry_exc, torch):
                                 raise
+                            retry_exc = None
+                            gc.collect()
                             torch.cuda.empty_cache()
                             if telemetry is not None:
                                 telemetry.record_oom()
@@ -1396,6 +1529,31 @@ def install_persistent_cache_support(
         runner._vae_checkpoint = None
         runner._vae_dtype_override = None
 
+    original_lab_color_transfer = generation_phases.lab_color_transfer
+
+    def lab_color_transfer_with_fallback(sample, reference, *args, **kwargs):
+        try:
+            return original_lab_color_transfer(sample, reference, *args, **kwargs)
+        except Exception as exc:
+            if not is_cuda_oom_error(exc, torch):
+                raise
+            exc = None
+            gc.collect()
+            torch.cuda.empty_cache()
+            if telemetry is not None:
+                telemetry.record_oom()
+            print(
+                "[vcmi] CUDA OOM during LAB color transfer; falling back to CPU RAM",
+                file=sys.stderr,
+                flush=True,
+            )
+            return original_lab_color_transfer(
+                sample.detach().to("cpu", dtype=torch.float32),
+                reference.detach().to("cpu", dtype=torch.float32),
+                *args,
+                **kwargs,
+            )
+
     cached_load_text_embeddings._vcmi_cached = True
     inference_cli.load_text_embeddings = cached_load_text_embeddings
     inference_cli.prepare_runner = prepare_runner_cached
@@ -1405,6 +1563,7 @@ def install_persistent_cache_support(
     generation_phases.cleanup_dit = cleanup_dit_cached
     generation_phases.cleanup_vae = cleanup_vae_cached
     generation_phases.upscale_all_batches = upscale_all_batches_comfy_noise
+    generation_phases.lab_color_transfer = lab_color_transfer_with_fallback
     inference_cli.upscale_all_batches = upscale_all_batches_comfy_noise
 
 
@@ -1474,6 +1633,8 @@ def main():
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
     protocol_output = sys.stdout
+    # Route all library prints to stderr so stdout carries only JSON protocol lines.
+    sys.stdout = sys.stderr
     cli = parse_args()
 
     if cli.gpu >= 0:
@@ -1486,7 +1647,11 @@ def main():
     if backend not in sys.path:
         sys.path.insert(0, backend)
 
-    cache_policy = {"enabled": True, "cpu_vae_decode": False}
+    cache_policy = {
+        "enabled": True,
+        "cpu_vae_encode": False,
+        "cpu_vae_decode": False,
+    }
     telemetry = TelemetryTracker(cli.telemetry_file)
     with contextlib.redirect_stdout(sys.stderr):
         import cv2
@@ -1517,8 +1682,10 @@ def main():
                 total_vram_bytes = None
         (
             resident_max_pixels,
+            single_no_swap_max_pixels,
             temporal_resident_max_pixels,
             dit_no_swap_max_pixels,
+            dit_full_swap_max_pixels,
             batch_max_pixels,
         ) = resolve_vram_pixel_budgets(total_vram_bytes, free_vram_bytes)
         effective_gib = compute_effective_vram_gib(
@@ -1539,8 +1706,10 @@ def main():
         print(
             f"[vcmi] VRAM={vram_label}{free_label} scheduling: "
             f"single_resident={resident_max_pixels:,} px, "
+            f"single_no_swap={single_no_swap_max_pixels:,} px, "
             f"temporal_resident={temporal_resident_max_pixels:,} px, "
             f"dit_no_swap={dit_no_swap_max_pixels:,} px, "
+            f"dit_full_swap={dit_full_swap_max_pixels:,} px, "
             f"batch={batch_max_pixels:,} px, "
             f"unified_max_batch={DEFAULT_TEMPORAL_MAX_BATCH}",
             file=sys.stderr,
@@ -1626,9 +1795,9 @@ def main():
             os.fsync(output.fileno())
         os.replace(temporary_ready, cli.ready_file)
 
-    raw_requests = queue.Queue(maxsize=16)
-    gpu_requests = queue.Queue(maxsize=8)
-    completed_requests = queue.Queue(maxsize=8)
+    raw_requests = queue.Queue(maxsize=32)
+    gpu_requests = queue.Queue(maxsize=16)
+    completed_requests = queue.Queue(maxsize=16)
     stop = object()
     last_blocks_to_swap = None
     batch_enabled = (
@@ -1640,13 +1809,18 @@ def main():
     batch_max = max(
         1,
         min(
-            4,
-            int(os.environ.get("VCMI_SEEDVR2_GPU_BATCH_MAX", "4")),
+            DEFAULT_GPU_BATCH_MAX,
+            int(
+                os.environ.get(
+                    "VCMI_SEEDVR2_GPU_BATCH_MAX",
+                    str(DEFAULT_GPU_BATCH_MAX),
+                )
+            ),
         ),
     )
     batch_wait_seconds = max(
         0.0,
-        float(os.environ.get("VCMI_SEEDVR2_GPU_BATCH_WAIT_MS", "8"))
+        float(os.environ.get("VCMI_SEEDVR2_GPU_BATCH_WAIT_MS", "15"))
         / 1000.0,
     )
     batch_stats = {
@@ -1780,7 +1954,12 @@ def main():
             swap_budget = (
                 dit_no_swap_max_pixels
                 if temporal_batch > 1
-                else resident_max_pixels
+                else single_no_swap_max_pixels
+            )
+            full_swap_budget = (
+                dit_full_swap_max_pixels
+                if temporal_batch > 1
+                else dit_full_swap_max_pixels
             )
             blocks_to_swap = resolve_blocks_to_swap(
                 model_width,
@@ -1789,6 +1968,7 @@ def main():
                 cli.blocks_to_swap,
                 temporal_frames=effective_temporal_frames,
                 resident_max_pixels=swap_budget,
+                full_swap_max_pixels=full_swap_budget,
             )
             return {
                 "request": request,
@@ -1846,7 +2026,7 @@ def main():
         blocks_to_swap = job["blocks_to_swap"]
         frame_count = job.get("frame_count", 1)
         force_offload_dit = False
-        force_cpu_vae_decode = False
+        force_cpu_vae = False
         step_started = time.perf_counter()
         while True:
             keep_resident = (
@@ -1857,6 +2037,7 @@ def main():
                     job["model_height"],
                     blocks_to_swap,
                     temporal_resident_max_pixels,
+                    single_resident_max_pixels=resident_max_pixels,
                 )
             )
             try:
@@ -1873,7 +2054,8 @@ def main():
                 inference_args.seed = job["seed"]
                 inference_args.blocks_to_swap = blocks_to_swap
                 cache_policy["enabled"] = keep_resident
-                cache_policy["cpu_vae_decode"] = force_cpu_vae_decode
+                cache_policy["cpu_vae_encode"] = force_cpu_vae
+                cache_policy["cpu_vae_decode"] = force_cpu_vae
                 inference_args.swap_io_components = blocks_to_swap > 0
                 vae_tile = resolve_vae_tile_size(
                     temporal_batch,
@@ -1884,6 +2066,10 @@ def main():
                 inference_args.vae_decode_tile_size = vae_tile
                 inference_args.vae_encode_tile_overlap = vae_overlap
                 inference_args.vae_decode_tile_overlap = vae_overlap
+                cached_ctx = runner_cache.get("ctx")
+                if cached_ctx is not None:
+                    cached_ctx["dit_offload_device"] = torch.device("cpu")
+                    cached_ctx["vae_offload_device"] = torch.device("cpu")
                 cached_runner = runner_cache.get("runner")
                 if cached_runner is not None:
                     cached_runner._vcmi_keep_models_resident = keep_resident
@@ -1906,7 +2092,7 @@ def main():
                             target_device=torch.device("cpu"),
                             model_name="DiT",
                             debug=inference_cli.debug,
-                            reason="Multi-frame VAE VRAM headroom",
+                            reason="Offloaded VAE VRAM headroom",
                             runner=cached_runner,
                         )
                         torch.cuda.empty_cache()
@@ -1930,7 +2116,7 @@ def main():
                     )
                     last_blocks_to_swap = blocks_to_swap
 
-                with contextlib.redirect_stdout(sys.stderr), torch.inference_mode():
+                with contextlib.redirect_stdout(sys.stderr), torch.no_grad():
                     result = inference_cli._process_frames_core(
                         frames_tensor=job["frames"],
                         args=inference_args,
@@ -1938,6 +2124,7 @@ def main():
                         debug=inference_cli.debug,
                         runner_cache=runner_cache,
                     )
+                cache_policy["cpu_vae_encode"] = False
                 cache_policy["cpu_vae_decode"] = False
                 telemetry.update(
                     lastStepMs=round(
@@ -1953,10 +2140,15 @@ def main():
                 job["_result"] = result
                 return job
             except Exception as exc:
-                torch.cuda.empty_cache()
-                if is_cuda_oom_error(exc, torch):
-                    # Preserve temporal_batch and vae_tile_size on OOM so output
-                    # stays identical across machines; only escalate RAM offload.
+                is_oom = is_cuda_oom_error(exc, torch)
+                err_text = str(exc)
+                if is_oom:
+                    exc = None
+                    gc.collect()
+                    torch.cuda.empty_cache()
+                    # Escalate memory offloading first so outputs remain
+                    # invariant; only step down temporal_batch as a last resort
+                    # after max BlockSwap and CPU VAE both OOM.
                     if keep_resident:
                         print(
                             f"[vcmi] CUDA OOM with resident models "
@@ -1990,16 +2182,39 @@ def main():
                             batchSize=temporal_batch,
                         )
                         continue
-                    if not force_cpu_vae_decode:
+                    if not force_cpu_vae:
                         print(
                             f"[vcmi] CUDA OOM at max BlockSwap {blocks_to_swap}/{MAX_BLOCKS_TO_SWAP} "
                             f"(temporal batch {temporal_batch}, "
                             f"{job['model_width']}x{job['model_height']}), "
-                            "retrying with CPU RAM VAE decoding",
+                            "retrying with CPU RAM VAE encoding/decoding",
                             file=sys.stderr,
                             flush=True,
                         )
-                        force_cpu_vae_decode = True
+                        force_cpu_vae = True
+                        telemetry.record_oom(
+                            residentOff=1,
+                            blocksToSwap=blocks_to_swap,
+                            batchSize=temporal_batch,
+                        )
+                        continue
+                    if temporal_batch > 1:
+                        reduced_batch = next_oom_temporal_batch(temporal_batch)
+                        print(
+                            f"[vcmi] CUDA OOM even at max BlockSwap + CPU VAE "
+                            f"(temporal batch {temporal_batch}, "
+                            f"{job['model_width']}x{job['model_height']}), "
+                            f"stepping temporal batch down to {reduced_batch}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        temporal_batch = reduced_batch
+                        temporal_overlap = (
+                            1
+                            if temporal_batch > 1
+                            and temporal_batch < frame_count
+                            else 0
+                        )
                         telemetry.record_oom(
                             residentOff=1,
                             blocksToSwap=blocks_to_swap,
@@ -2011,17 +2226,22 @@ def main():
                         blocksToSwap=blocks_to_swap,
                         batchSize=temporal_batch,
                     )
+                else:
+                    torch.cuda.empty_cache()
+                cache_policy["cpu_vae_encode"] = False
                 cache_policy["cpu_vae_decode"] = False
                 traceback.print_exc(file=sys.stderr)
                 sys.stderr.flush()
                 job.pop("frames", None)
-                job["error"] = str(exc)
+                job["error"] = err_text
                 return job
 
     def ensure_fast_runner():
         runner = runner_cache.get("runner")
         ctx = runner_cache.get("ctx")
         if runner is not None and ctx is not None:
+            ctx["dit_offload_device"] = torch.device("cpu")
+            ctx["vae_offload_device"] = torch.device("cpu")
             return runner, ctx
         platform_type = inference_cli.get_gpu_backend()
         inference_device = inference_cli._device_id_to_name(
@@ -2031,8 +2251,8 @@ def main():
         ctx = inference_cli.setup_generation_context(
             dit_device=inference_device,
             vae_device=inference_device,
-            dit_offload_device=None,
-            vae_offload_device=None,
+            dit_offload_device="cpu",
+            vae_offload_device="cpu",
             tensor_offload_device="cpu",
             debug=inference_cli.debug,
         )
@@ -2051,7 +2271,7 @@ def main():
             block_swap_config={
                 "blocks_to_swap": 0,
                 "swap_io_components": False,
-                "offload_device": "none",
+                "offload_device": "cpu",
             },
             encode_tiled=inference_args.vae_encode_tiled,
             encode_tile_size=(
@@ -2092,6 +2312,44 @@ def main():
             runner.config,
             inference_cli.debug,
         )
+        global_cache = cache_context.get("global_cache")
+        if global_cache is not None:
+            if not cache_context.get("cached_vae", False):
+                runner.vae._model_name = cache_context["vae_model"]
+                global_cache.set_vae(
+                    {"node_id": cache_context["vae_id"], "cache_model": True},
+                    runner.vae,
+                    cache_context["vae_model"],
+                    inference_cli.debug,
+                )
+            if not cache_context.get("cached_dit", False):
+                runner.dit._model_name = cache_context["dit_model"]
+                global_cache.set_dit(
+                    {"node_id": cache_context["dit_id"], "cache_model": True},
+                    runner.dit,
+                    cache_context["dit_model"],
+                    inference_cli.debug,
+                )
+            global_cache.set_runner(
+                cache_context["dit_id"],
+                cache_context["vae_id"],
+                runner,
+                inference_cli.debug,
+            )
+        seedvr2_generation_phases.manage_model_device(
+            model=runner.vae,
+            target_device=ctx["vae_device"],
+            model_name="VAE",
+            debug=inference_cli.debug,
+            runner=runner,
+        )
+        seedvr2_generation_phases.manage_model_device(
+            model=runner.dit,
+            target_device=ctx["dit_device"],
+            model_name="DiT",
+            debug=inference_cli.debug,
+            runner=runner,
+        )
         runner_cache["runner"] = runner
         runner_cache["ctx"] = ctx
         ctx["text_embeds"] = inference_cli.load_text_embeddings(
@@ -2103,11 +2361,68 @@ def main():
         return runner, ctx
 
     def run_gpu_batch(jobs):
+        nonlocal last_blocks_to_swap
         runner, ctx = ensure_fast_runner()
-        if last_blocks_to_swap not in {None, 0}:
-            return None
-        if not getattr(runner, "_vcmi_keep_models_resident", False):
-            return None
+        if (
+            getattr(runner, "_blockswap_active", False)
+            or last_blocks_to_swap not in {None, 0}
+        ):
+            # Cleanly unwrap BlockSwap before resident batch execution.
+            runner, cache_context = inference_cli.prepare_runner(
+                dit_model=inference_args.dit_model,
+                vae_model=inference_cli.DEFAULT_VAE,
+                model_dir=inference_args.model_dir,
+                debug=inference_cli.debug,
+                ctx=ctx,
+                dit_cache=True,
+                vae_cache=True,
+                dit_id="cli_dit",
+                vae_id="cli_vae",
+                block_swap_config={
+                    "blocks_to_swap": 0,
+                    "swap_io_components": False,
+                    "offload_device": "cpu",
+                },
+                encode_tiled=inference_args.vae_encode_tiled,
+                encode_tile_size=(
+                    inference_args.vae_encode_tile_size,
+                    inference_args.vae_encode_tile_size,
+                ),
+                encode_tile_overlap=(
+                    inference_args.vae_encode_tile_overlap,
+                    inference_args.vae_encode_tile_overlap,
+                ),
+                decode_tiled=inference_args.vae_decode_tiled,
+                decode_tile_size=(
+                    inference_args.vae_decode_tile_size,
+                    inference_args.vae_decode_tile_size,
+                ),
+                decode_tile_overlap=(
+                    inference_args.vae_decode_tile_overlap,
+                    inference_args.vae_decode_tile_overlap,
+                ),
+                tile_debug="false",
+                attention_mode=inference_args.attention_mode,
+            )
+            ctx["cache_context"] = cache_context
+            runner_cache["runner"] = runner
+            if getattr(runner, "_vae_config_needs_application", False):
+                seedvr2_generation_phases.apply_model_specific_config(
+                    runner.vae,
+                    runner,
+                    runner.config,
+                    False,
+                    inference_cli.debug,
+                )
+            if getattr(runner, "_dit_config_needs_application", False):
+                seedvr2_generation_phases.apply_model_specific_config(
+                    runner.dit,
+                    runner,
+                    runner.config,
+                    True,
+                    inference_cli.debug,
+                )
+            last_blocks_to_swap = 0
 
         first = jobs[0]
         inference_args.resolution = min(
@@ -2123,7 +2438,9 @@ def main():
         inference_args.blocks_to_swap = 0
         inference_args.swap_io_components = False
         cache_policy["enabled"] = True
+        cache_policy["cpu_vae_encode"] = False
         cache_policy["cpu_vae_decode"] = False
+        runner._vcmi_keep_models_resident = True
         batch_started = time.perf_counter()
         telemetry.update(
             residentOff=0,
@@ -2156,6 +2473,20 @@ def main():
             for key in list(ctx):
                 if key not in keep_keys:
                     del ctx[key]
+            seedvr2_generation_phases.manage_model_device(
+                model=runner.vae,
+                target_device=ctx["vae_device"],
+                model_name="VAE",
+                debug=inference_cli.debug,
+                runner=runner,
+            )
+            seedvr2_generation_phases.manage_model_device(
+                model=runner.dit,
+                target_device=ctx["dit_device"],
+                model_name="DiT",
+                debug=inference_cli.debug,
+                runner=runner,
+            )
             ctx["text_embeds"] = inference_cli.load_text_embeddings(
                 inference_cli.script_directory,
                 ctx["dit_device"],
@@ -2179,7 +2510,7 @@ def main():
 
             with (
                 contextlib.redirect_stdout(sys.stderr),
-                torch.inference_mode(),
+                torch.no_grad(),
             ):
                 vae_dtype = cache_policy.get("vae_dtype", torch.float16)
                 transformed = []
@@ -2196,6 +2527,7 @@ def main():
                     )
 
                 latents = runner.vae_encode(transformed)
+                del transformed
                 noises = []
                 conditions = []
                 for job, latent in zip(jobs, latents):
@@ -2217,6 +2549,7 @@ def main():
                             latent_blur=latent,
                         )
                     )
+                del latents
 
                 text_embeds = ctx["text_embeds"]
                 batch_texts = {
@@ -2228,12 +2561,15 @@ def main():
                     conditions=conditions,
                     **batch_texts,
                 )
+                del noises, conditions, batch_texts
                 decoded = runner.vae_decode(
                     [item.to(dtype=vae_dtype) for item in upscaled]
                 )
+                del upscaled
                 samples = seedvr2_performance.optimized_video_rearrange(
                     decoded
                 )
+                del decoded
 
                 prepared_results = []
                 for job, reference_video, sample in zip(
@@ -2248,7 +2584,7 @@ def main():
                         sample = sample[..., :height, :width]
                     if input_video.shape[-2:] != (height, width):
                         input_video = input_video[..., :height, :width]
-                    sample = seedvr2_color_fix.lab_color_transfer(
+                    sample = seedvr2_generation_phases.lab_color_transfer(
                         sample.float(),
                         input_video.float(),
                         inference_cli.debug,
@@ -2267,6 +2603,7 @@ def main():
                         result = result.to(torch.float32)
                     result = result.cpu()
                     prepared_results.append(result)
+                del references, samples
 
                 for job, result in zip(jobs, prepared_results):
                     job.pop("frames", None)
@@ -2290,6 +2627,8 @@ def main():
                 )
             traceback.print_exc(file=sys.stderr)
             sys.stderr.flush()
+            exc = None
+            gc.collect()
             torch.cuda.empty_cache()
             return None
         finally:
@@ -2432,13 +2771,16 @@ def main():
                 return
 
             jobs = [job]
+            single_resident_eligible = (
+                "error" not in job
+                and job.get("frame_count", 1) == 1
+                and job.get("blocks_to_swap") == 0
+                and job["model_width"] * job["model_height"] <= resident_max_pixels
+            )
             if (
                 batch_enabled
                 and batch_max > 1
-                and "error" not in job
-                and job.get("frame_count", 1) == 1
-                and job.get("blocks_to_swap") == 0
-                and runner_cache.get("runner") is not None
+                and single_resident_eligible
             ):
                 pixels = job["model_width"] * job["model_height"]
                 pixel_batch_cap = max(
@@ -2452,6 +2794,8 @@ def main():
                     and pixels * (len(jobs) + 1) <= batch_max_pixels
                 ):
                     timeout = max(0.0, deadline - time.monotonic())
+                    if timeout <= 0.0 and raw_requests.qsize() > 0:
+                        timeout = min(0.015, batch_wait_seconds)
                     try:
                         candidate = gpu_requests.get(timeout=timeout)
                     except queue.Empty:
@@ -2472,12 +2816,7 @@ def main():
                         break
 
             results = None
-            if (
-                "error" not in job
-                and job.get("frame_count", 1) == 1
-                and job.get("blocks_to_swap") == 0
-                and last_blocks_to_swap in {None, 0}
-            ):
+            if single_resident_eligible:
                 try:
                     results = run_gpu_batch(jobs)
                 except Exception:
