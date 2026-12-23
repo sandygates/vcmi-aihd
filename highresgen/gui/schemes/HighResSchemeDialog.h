@@ -25,8 +25,10 @@ class HighResSchemeDialog final : public QDialog
 public:
 	explicit HighResSchemeDialog(
 		HighResSchemeManager * manager,
-		QWidget * parent = nullptr
+		QWidget * parent = nullptr,
+		bool embedded = false
 	);
+	void retranslateUi();
 
 private:
 	void refresh();
@@ -41,6 +43,8 @@ private:
 
 	HighResSchemeManager * manager;
 	QTableWidget * table;
+	QLabel * storageLabel;
+	QLabel * summaryLabel;
 	QLabel * locationLabel;
 	QLabel * freeSpaceLabel;
 	QLabel * feedbackLabel;

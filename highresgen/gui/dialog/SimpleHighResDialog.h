@@ -19,6 +19,8 @@ class SimpleComparisonPreview;
 class WorkerProcessController;
 class QButtonGroup;
 class QCloseEvent;
+class QComboBox;
+class QEvent;
 class QProgressBar;
 class QPushButton;
 
@@ -32,6 +34,7 @@ public:
 	~SimpleHighResDialog() override;
 
 protected:
+	void changeEvent(QEvent * event) override;
 	void closeEvent(QCloseEvent * event) override;
 
 private slots:
@@ -64,11 +67,18 @@ private:
 	void setProgressText(const QString & status);
 	void refreshPresetComparison();
 	void openComparisonDialog();
+	void populateLanguageCombo();
+	void languageChanged(int index);
+	void retranslateUi();
 
 	WorkerProcessController * workerProcess;
 	SimpleComparisonPreview * originalPreview;
 	SimpleComparisonPreview * xbrzPreview;
 	SimpleComparisonPreview * aihdPreview;
+	QLabel * titleLabel;
+	QLabel * previewLabel;
+	QLabel * outputScaleLabel;
+	QComboBox * languageCombo;
 	QLabel * descriptionLabel;
 	QLabel * originalCaption;
 	QLabel * xbrzCaption;

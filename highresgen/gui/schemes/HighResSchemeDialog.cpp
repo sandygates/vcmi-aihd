@@ -23,6 +23,8 @@
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QSplitter>
 #include <QStorageInfo>
 #include <QTableWidget>
 #include <QUrl>
@@ -58,11 +60,17 @@ QString fileListText(const HighResSchemeManager::Scheme & scheme)
 
 HighResSchemeDialog::HighResSchemeDialog(
 	HighResSchemeManager * manager,
-	QWidget * parent
+	QWidget * parent,
+	bool embedded
 )
 	: QDialog(parent)
 	, manager(manager)
 	, table(new QTableWidget(this))
+	, storageLabel(new QLabel(tr("Storage"), this))
+	, summaryLabel(new QLabel(
+		  tr("Real-ESRGAN x4plus is built in. Additional schemes are SHA-256 verified; SeedVR2 installs its own Python CUDA runtime, while FLUX.2-Klein 4B, Qwen-Image-2.1 Turbo, and BiRefNet share one local ComfyUI Python CUDA runtime."),
+		  this
+	  ))
 	, locationLabel(new QLabel(this))
 	, freeSpaceLabel(new QLabel(this))
 	, feedbackLabel(new QLabel(this))
@@ -70,16 +78,22 @@ HighResSchemeDialog::HighResSchemeDialog(
 	, changeDirectoryButton(new QPushButton(tr("Change folder..."), this))
 	, openDirectoryButton(new QPushButton(tr("Open folder"), this))
 {
-	setWindowTitle(tr("HD Model Schemes"));
-	setWindowFlags(windowFlags() | Qt::WindowCloseButtonHint);
-	setMinimumSize(860, 620);
-	resize(1080, 760);
+	if(embedded)
+	{
+		setWindowFlags(Qt::Widget);
+	}
+	else
+	{
+		setWindowTitle(tr("Required Software"));
+		setWindowFlags(windowFlags() | Qt::WindowCloseButtonHint);
+		setMinimumSize(860, 620);
+		resize(1080, 760);
+	}
 
 	auto * storageLayout = new QHBoxLayout();
 	storageLayout->setContentsMargins(0, 0, 0, 0);
 	storageLayout->setSpacing(6);
-	storageLayout->addWidget(new QLabel(tr("Storage"), this));
-	locationLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	storageLayout->addWidget(storageLabel);
 	locationLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
 	locationLabel->setTextInteractionFlags(
 		Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard
@@ -91,10 +105,6 @@ HighResSchemeDialog::HighResSchemeDialog(
 	openDirectoryButton->setIcon(style()->standardIcon(QStyle::SP_DirOpenIcon));
 	storageLayout->addWidget(openDirectoryButton);
 
-	auto * summaryLabel = new QLabel(
-		tr("Real-ESRGAN x4plus is built in. Additional schemes are SHA-256 verified; SeedVR2 installs its own Python CUDA runtime, while FLUX.2-Klein 4B, Qwen-Image-2.1 Turbo, and BiRefNet share one local ComfyUI Python CUDA runtime."),
-		this
-	);
 	summaryLabel->setWordWrap(true);
 
 	table->setColumnCount(4);
@@ -111,7 +121,7 @@ HighResSchemeDialog::HighResSchemeDialog(
 	table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
 	table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
 	table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
-	table->setMinimumHeight(280);
+	table->setMinimumHeight(embedded ? 140 : 280);
 
 	feedbackLabel->setWordWrap(true);
 	detailsLabel->setWordWrap(true);
@@ -119,21 +129,44 @@ HighResSchemeDialog::HighResSchemeDialog(
 		Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard
 	);
 	detailsLabel->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-	detailsLabel->setMinimumHeight(190);
 	detailsLabel->setStyleSheet(QStringLiteral("padding: 6px;"));
 
-	auto * buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
-	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-
 	auto * layout = new QVBoxLayout(this);
-	layout->setContentsMargins(12, 12, 12, 12);
-	layout->setSpacing(8);
+	layout->setContentsMargins(
+		embedded ? 6 : 12,
+		embedded ? 6 : 12,
+		embedded ? 6 : 12,
+		embedded ? 6 : 12
+	);
+	layout->setSpacing(embedded ? 6 : 8);
 	layout->addLayout(storageLayout);
 	layout->addWidget(summaryLabel);
-	layout->addWidget(table, 1);
-	layout->addWidget(feedbackLabel);
-	layout->addWidget(detailsLabel);
-	layout->addWidget(buttons);
+	if(embedded)
+	{
+		auto * splitter = new QSplitter(Qt::Vertical, this);
+		splitter->setChildrenCollapsible(false);
+		splitter->addWidget(table);
+		auto * detailsScroll = new QScrollArea(splitter);
+		detailsScroll->setWidgetResizable(true);
+		detailsScroll->setFrameShape(QFrame::NoFrame);
+		detailsScroll->setWidget(detailsLabel);
+		detailsScroll->setMinimumHeight(80);
+		splitter->addWidget(detailsScroll);
+		splitter->setStretchFactor(0, 3);
+		splitter->setStretchFactor(1, 2);
+		layout->addWidget(splitter, 1);
+		layout->addWidget(feedbackLabel);
+	}
+	else
+	{
+		detailsLabel->setMinimumHeight(190);
+		auto * buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
+		connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+		layout->addWidget(table, 1);
+		layout->addWidget(feedbackLabel);
+		layout->addWidget(detailsLabel);
+		layout->addWidget(buttons);
+	}
 
 	connect(
 		changeDirectoryButton,
@@ -197,6 +230,21 @@ HighResSchemeDialog::HighResSchemeDialog(
 		}
 	);
 
+	refresh();
+}
+
+void HighResSchemeDialog::retranslateUi()
+{
+	setWindowTitle(tr("Required Software"));
+	storageLabel->setText(tr("Storage"));
+	summaryLabel->setText(
+		tr("Real-ESRGAN x4plus is built in. Additional schemes are SHA-256 verified; SeedVR2 installs its own Python CUDA runtime, while FLUX.2-Klein 4B, Qwen-Image-2.1 Turbo, and BiRefNet share one local ComfyUI Python CUDA runtime.")
+	);
+	changeDirectoryButton->setText(tr("Change folder..."));
+	openDirectoryButton->setText(tr("Open folder"));
+	table->setHorizontalHeaderLabels(
+		{tr("Scheme"), tr("Status"), tr("Download size"), tr("Action")}
+	);
 	refresh();
 }
 
@@ -271,6 +319,7 @@ void HighResSchemeDialog::refresh()
 		if(status.state == HighResSchemeManager::EState::DOWNLOADING)
 		{
 			auto * cancelButton = new QPushButton(tr("Cancel"), actionWidget);
+			cancelButton->setIcon(style()->standardIcon(QStyle::SP_BrowserStop));
 			connect(
 				cancelButton,
 				&QPushButton::clicked,
@@ -287,6 +336,7 @@ void HighResSchemeDialog::refresh()
 			&& (status.state == HighResSchemeManager::EState::READY))
 		{
 			auto * removeButton = new QPushButton(tr("Remove"), actionWidget);
+			removeButton->setIcon(style()->standardIcon(QStyle::SP_TrashIcon));
 			removeButton->setEnabled(!manager->isDownloading());
 			connect(
 				removeButton,
@@ -305,6 +355,11 @@ void HighResSchemeDialog::refresh()
 			auto * installButton = new QPushButton(
 				retry ? tr("Retry") : tr("Install"),
 				actionWidget
+			);
+			installButton->setIcon(
+				style()->standardIcon(
+					retry ? QStyle::SP_BrowserReload : QStyle::SP_ArrowDown
+				)
 			);
 			installButton->setEnabled(!manager->isDownloading());
 			connect(

@@ -10,6 +10,7 @@
 #include "StdInc.h"
 
 #include "HighResDialogHelpers.h"
+#include "HighResLocalization.h"
 #include "../dialog/HighResModDialog.h"
 #include "../widgets/HighResWidgets.h"
 
@@ -21,13 +22,17 @@
 #include <QCryptographicHash>
 #include <QAbstractScrollArea>
 #include <QDirIterator>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QJsonValue>
 #include <QPlainTextEdit>
+#include <QScreen>
 #include <QScrollBar>
 
 #include <algorithm>
+#include <cmath>
 #include <thread>
 #include <vector>
 
@@ -157,7 +162,7 @@ QString sourceConfigName(const QString & configName)
 		)
 	)
 	{
-		return QStringLiteral("Real-ESRGAN");
+		return QStringLiteral("Optimal");
 	}
 	return normalized;
 }
@@ -345,20 +350,149 @@ QStringList sourceConfigNames(const QString & sourceId)
 		names.end(),
 		[](const QString & left, const QString & right)
 		{
-			const bool leftDefault = left.compare(
-				QStringLiteral("Real-ESRGAN"),
-				Qt::CaseInsensitive
-			) == 0;
-			const bool rightDefault = right.compare(
-				QStringLiteral("Real-ESRGAN"),
-				Qt::CaseInsensitive
-			) == 0;
-			if(leftDefault != rightDefault)
-				return leftDefault;
+			const auto priority = [](const QString & name)
+			{
+				if(name.compare(QStringLiteral("Optimal"), Qt::CaseInsensitive) == 0)
+					return 0;
+				if(name.compare(QStringLiteral("Real-ESRGAN"), Qt::CaseInsensitive) == 0)
+					return 1;
+				return 2;
+			};
+			const int leftPriority = priority(left);
+			const int rightPriority = priority(right);
+			if(leftPriority != rightPriority)
+				return leftPriority < rightPriority;
 			return left.compare(right, Qt::CaseInsensitive) < 0;
 		}
 	);
 	return names;
+}
+
+QString sourceConfigSummary(
+	const QString & sourceId,
+	const QString & configName
+)
+{
+	const QString planPath = QDir(sourceConfigDirectory(sourceId, configName))
+		.filePath(QStringLiteral("plan.json"));
+	QFile file(planPath);
+	if(!file.open(QIODevice::ReadOnly))
+		return {};
+
+	const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+	if(!doc.isObject())
+		return {};
+
+	const QJsonValue summaryValue = doc.object().value(QStringLiteral("summary"));
+	if(summaryValue.isString())
+		return summaryValue.toString().trimmed();
+	if(!summaryValue.isObject())
+		return {};
+
+	const QJsonObject localized = summaryValue.toObject();
+	const QString languageId = HighResLocalization::currentState().languageId;
+	const QStringList candidates{
+		languageId,
+		QStringLiteral("english"),
+	};
+	for(const QString & key : candidates)
+	{
+		if(key.isEmpty())
+			continue;
+		const QString text = localized.value(key).toString().trimmed();
+		if(!text.isEmpty())
+			return text;
+	}
+	for(auto it = localized.constBegin(); it != localized.constEnd(); ++it)
+	{
+		const QString text = it.value().toString().trimmed();
+		if(!text.isEmpty())
+			return text;
+	}
+	return {};
+}
+
+RecommendedOutputScale recommendedOutputScaleForDisplay(const QScreen * screen)
+{
+	RecommendedOutputScale result;
+	const QScreen * activeScreen = screen != nullptr
+		? screen
+		: QGuiApplication::primaryScreen();
+	if(activeScreen != nullptr)
+	{
+		const qreal dpr = std::max<qreal>(1.0, activeScreen->devicePixelRatio());
+		const QSize logicalSize = activeScreen->size();
+		result.physicalResolution = QSize(
+			std::max(1, qRound(logicalSize.width() * dpr)),
+			std::max(1, qRound(logicalSize.height() * dpr))
+		);
+	}
+
+	int explicitFilterScale = 0;
+	int userScalingPercent = 0;
+	double reservedWidth = 0.0;
+	const QString settingsPath = pathToQString(
+		VCMIDirs::get().userConfigPath() / "settings.json"
+	);
+	QFile settingsFile(settingsPath);
+	if(settingsFile.open(QIODevice::ReadOnly))
+	{
+		const QJsonDocument doc = QJsonDocument::fromJson(settingsFile.readAll());
+		if(doc.isObject())
+		{
+			const QJsonObject video = doc.object().value(QStringLiteral("video")).toObject();
+			const QString filter = video.value(QStringLiteral("upscalingFilter")).toString().trimmed().toLower();
+			if(filter == QStringLiteral("xbrz2") || filter == QStringLiteral("xbrz2rcas"))
+				explicitFilterScale = 2;
+			else if(filter == QStringLiteral("xbrz3") || filter == QStringLiteral("xbrz3rcas"))
+				explicitFilterScale = 3;
+			else if(filter == QStringLiteral("xbrz4") || filter == QStringLiteral("xbrz4rcas"))
+				explicitFilterScale = 4;
+
+			const QJsonObject resolution = video.value(QStringLiteral("resolution")).toObject();
+			userScalingPercent = resolution.value(QStringLiteral("scaling")).toInt(0);
+			reservedWidth = std::clamp(video.value(QStringLiteral("reservedWidth")).toDouble(0.0), 0.0, 0.5);
+		}
+	}
+
+	if(result.physicalResolution.isValid())
+	{
+		// Match VCMI ScreenHandler::getSupportedScalingRange & getInterfaceScalingPercentage
+		double availableWidth = static_cast<double>(result.physicalResolution.width());
+		double availableHeight = static_cast<double>(result.physicalResolution.height());
+		if(availableWidth < availableHeight)
+			availableHeight *= (1.0 - reservedWidth);
+		else
+			availableWidth *= (1.0 - reservedWidth);
+
+		const double maximalScaling = std::min(
+			100.0 * availableWidth / 800.0,
+			100.0 * availableHeight / 600.0
+		);
+		const int maxScalingInt = std::max(50, static_cast<int>(maximalScaling));
+		int scaling = userScalingPercent;
+		if(scaling <= 0)
+		{
+			const int preferredMinimal = 100;
+			const int preferredMaximal = static_cast<int>(maximalScaling * 10.0 / 12.0);
+			scaling = std::max(std::min(maxScalingInt, preferredMinimal), preferredMaximal);
+		}
+		result.vcmiScalingPercent = std::clamp(scaling, 50, maxScalingInt);
+	}
+
+	if(explicitFilterScale >= 2 && explicitFilterScale <= 4)
+	{
+		result.scale = explicitFilterScale;
+		result.fromVcmiFilterSetting = true;
+		return result;
+	}
+
+	result.scale = std::clamp(
+		static_cast<int>(std::ceil(result.vcmiScalingPercent / 100.0)),
+		2,
+		4
+	);
+	return result;
 }
 
 QString coreLogPath()

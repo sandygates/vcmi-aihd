@@ -10,6 +10,7 @@
 #include "StdInc.h"
 
 #include "../common/HighResDialogHelpers.h"
+#include "../common/HighResLocalization.h"
 #include "../generation/HighResPerformanceSampler.h"
 #include "../generation/WorkerProcessController.h"
 #include "../logging/HighResGuiLogTarget.h"
@@ -52,6 +53,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFontMetrics>
+#include <QGridLayout>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -78,6 +80,7 @@
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QShortcut>
@@ -97,6 +100,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QToolButton>
+#include <QToolTip>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
@@ -120,12 +124,23 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	, resourceModel(new HighResResourceModel())
 	, mappingModel(new HighResMappingModel())
 	, schemeManager(new HighResSchemeManager(this))
+	, sourceLabel(new QLabel(tr("Target"), this))
+	, configLabel(new QLabel(tr("HD Plan"), this))
+	, outputScalesLabel(new QLabel(tr("Output scales"), this))
+	, hintLabel(new QLabel(
+		  tr("Configure generation scope below; file editing and preview are available in Web Editor."),
+		  this
+	  ))
+	, logLevelLabel(nullptr)
+	, sourceControlsLayout(new QGridLayout())
 	, sourceModCombo(new QComboBox(this))
 	, sourceConfigCombo(new QComboBox(this))
-	, schemesButton(new QPushButton(tr("Model schemes"), this))
+	, languageCombo(new QComboBox(this))
+	, schemesPanel(nullptr)
 	, scale2CheckBox(new QCheckBox(tr("X2"), this))
 	, scale3CheckBox(new QCheckBox(tr("X3"), this))
 	, scale4CheckBox(new QCheckBox(tr("X4"), this))
+	, outputScaleInfoButton(new QToolButton(this))
 	, generationScopePanel(nullptr)
 	, categoryTreeEnabledCheckBox(new QCheckBox(tr("Category tree"), this))
 	, mappingEnabledCheckBox(new QCheckBox(tr("Mappings"), this))
@@ -136,7 +151,9 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	, mappingScopeTree(new QTreeWidget(this))
 	, postProcessingScopeTree(new QTreeWidget(this))
 	, saveTreeButton(new QPushButton(tr("Save tree"), this))
-	, advancedButton(new QPushButton(tr("Advanced"), this))
+	, advancedButton(new QPushButton(tr("Web Editor"), this))
+	, advancedToggleButton(new QPushButton(tr("Advanced"), this))
+	, advancedPanel(new QWidget(this))
 	, categoryTree(new SelectionTreeWidget(this))
 	, resourceTable(new ResourceTableWidget(this))
 	, searchEdit(new QLineEdit(this))
@@ -159,6 +176,8 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	, startButton(new QPushButton(tr("Generate"), this))
 	, cancelButton(new QPushButton(tr("Cancel"), this))
 	, diagnosticTabs(new QTabWidget(this))
+	, logPanel(nullptr)
+	, performanceChart(nullptr)
 	, logLevelCombo(new QComboBox(this))
 	, logView(new QPlainTextEdit(this))
 	, pipelineLogPanel(nullptr)
@@ -260,16 +279,59 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 		this,
 		&HighResModDialog::updateStartButtonState
 	);
-	setWindowTitle(tr("Generate HD Graphics Mod"));
+	setWindowTitle(tr("AI HD Tool (Generate HD Mod)"));
 	setWindowFlags(windowFlags() | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
-	setSizeGripEnabled(true);
-	setMinimumSize(760, 480);
-	resize(1000, 680);
+	setSizeGripEnabled(false);
 
-	scale2CheckBox->setChecked(true);
+	sourceModCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+	sourceModCombo->setMinimumContentsLength(18);
+	sourceConfigCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+	sourceConfigCombo->setMinimumContentsLength(24);
+
+	recommendedOutputScale = recommendedOutputScaleForDisplay(screen());
+	scale2CheckBox->setChecked(recommendedOutputScale.scale == 2);
+	scale3CheckBox->setChecked(recommendedOutputScale.scale == 3);
+	scale4CheckBox->setChecked(recommendedOutputScale.scale == 4);
+	outputScaleInfoButton->setIcon(
+		style()->standardIcon(QStyle::SP_MessageBoxInformation)
+	);
+	outputScaleInfoButton->setIconSize(QSize(16, 16));
+	outputScaleInfoButton->setFixedSize(22, 22);
+	outputScaleInfoButton->setAutoRaise(true);
+	outputScaleInfoButton->setFocusPolicy(Qt::NoFocus);
+	outputScaleInfoButton->setCursor(Qt::PointingHandCursor);
+	connect(
+		outputScaleInfoButton,
+		&QToolButton::clicked,
+		this,
+		[this]()
+		{
+			QToolTip::showText(
+				outputScaleInfoButton->mapToGlobal(
+					QPoint(0, outputScaleInfoButton->height())
+				),
+				outputScaleInfoButton->toolTip(),
+				outputScaleInfoButton
+			);
+		}
+	);
+	updateOutputScaleRecommendationTooltip();
+	if(recommendedOutputScale.physicalResolution.isValid())
+	{
+		logGlobal->info(
+			"Auto-selected HD output scale: X%d (display=%dx%d vcmi_scaling=%d%% from_filter=%d)",
+			recommendedOutputScale.scale,
+			recommendedOutputScale.physicalResolution.width(),
+			recommendedOutputScale.physicalResolution.height(),
+			recommendedOutputScale.vcmiScalingPercent,
+			recommendedOutputScale.fromVcmiFilterSetting ? 1 : 0
+		);
+	}
 	scale2CheckBox->setToolTip(tr("Generate x2 assets from native x4 inference."));
 	scale3CheckBox->setToolTip(tr("Generate x3 assets from native x4 inference."));
 	scale4CheckBox->setToolTip(tr("Generate native x4 assets."));
+	startButton->setIcon(style()->standardIcon(QStyle::SP_MediaPlay));
+	cancelButton->setIcon(style()->standardIcon(QStyle::SP_BrowserStop));
 	saveTreeButton->setIcon(style()->standardIcon(QStyle::SP_DialogSaveButton));
 	saveTreeButton->setToolTip(tr("Save the resource tree to %1").arg(resourceTreePath()));
 	saveTreeButton->setEnabled(false);
@@ -277,8 +339,20 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	advancedButton->setToolTip(tr("Open the HTML resource tree, selection, and preview."));
 	advancedButton->setEnabled(false);
 	connect(advancedButton, &QPushButton::clicked, this, &HighResModDialog::openAdvancedGui);
+	advancedToggleButton->setCheckable(true);
+	advancedToggleButton->setChecked(false);
+	advancedToggleButton->setIcon(style()->standardIcon(QStyle::SP_ArrowDown));
+	advancedToggleButton->setToolTip(
+		tr("Show or hide advanced options, generation scope, performance charts, and logs.")
+	);
+	connect(
+		advancedToggleButton,
+		&QPushButton::toggled,
+		this,
+		&HighResModDialog::setAdvancedPanelVisible
+	);
 	sourceConfigCombo->setToolTip(
-		tr("Select the configuration directory under config/aihd for this source.")
+		tr("Select the HD plan directory under config/aihd for this target.")
 	);
 	connect(
 		sourceConfigCombo,
@@ -286,9 +360,6 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 		this,
 		&HighResModDialog::sourceConfigChanged
 	);
-	schemesButton->setIcon(style()->standardIcon(QStyle::SP_DriveHDIcon));
-	schemesButton->setToolTip(tr("Install and manage HD model schemes."));
-	connect(schemesButton, &QPushButton::clicked, this, &HighResModDialog::openSchemeManager);
 	connect(
 		schemeManager.get(),
 		&HighResSchemeManager::schemesChanged,
@@ -313,7 +384,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 		{
 			const auto * scheme = schemeManager->schemeById(id);
 			setStatusText(
-				tr("Installed HD model scheme: %1.")
+				tr("Installed required software: %1.")
 					.arg(scheme ? scheme->name : id)
 			);
 		}
@@ -329,7 +400,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 				id.toStdString(),
 				error.toStdString()
 			);
-			setStatusText(tr("HD model scheme download failed: %1").arg(error));
+			setStatusText(tr("Required software download failed: %1").arg(error));
 		}
 	);
 
@@ -339,32 +410,10 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	progressBar->setValue(0);
 	progressPercentLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
 	progressPercentLabel->setMinimumWidth(44);
-	categoryTree->setMinimumHeight(260);
-	categoryTree->setMinimumWidth(180);
-	categoryTree->setHeaderHidden(true);
-	categoryTree->setTextElideMode(Qt::ElideNone);
-	categoryTree->setSelectionMode(QAbstractItemView::SingleSelection);
 	categoryTree->setItemDelegate(new SelectionTreeDelegate(categoryTree));
-	categoryTree->setToolTip(tr("Select a folder to browse its files. Drag categories onto another second-level folder, drag nodes to reorder them, or drag selected files onto a third-level category to move them. Right-click to add, rename, or delete nodes."));
-	categoryTree->setContextMenuPolicy(Qt::CustomContextMenu);
-	static_cast<SelectionTreeWidget *>(categoryTree)->setResourceDropHandlers(
-		[this](QTreeWidgetItem * item)
-		{
-			return !selectionLocked && folderForItem(item) != nullptr;
-		},
-		[this](QTreeWidgetItem * item, const QStringList & resourceKeys)
-		{
-			treeResourcesDropped(item, resourceKeys);
-		}
-	);
-	static_cast<SelectionTreeWidget *>(categoryTree)->setNodeDropHandler(
-		[this](QTreeWidgetItem * source, QTreeWidgetItem * target, bool after)
-		{
-			return reorderResourceTreeItem(source, target, after);
-		}
-	);
 	allResourcesRoot = new QTreeWidgetItem(categoryTree);
 	allResourcesRoot->setText(0, tr("Loading resources..."));
+	allResourcesRoot->setFirstColumnSpanned(true);
 	allResourcesRoot->setFlags(Qt::ItemIsEnabled);
 
 	resourceTable->setColumnCount(9);
@@ -576,18 +625,19 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	speedStatsTable->installEventFilter(this);
 	httpAccessTable->installEventFilter(this);
 	csvTable->installEventFilter(this);
-	auto * logPanel = new QWidget(diagnosticTabs);
+	logPanel = new QWidget(diagnosticTabs);
 	auto * logLayout = new QVBoxLayout(logPanel);
 	logLayout->setContentsMargins(0, 0, 0, 0);
 	logLayout->setSpacing(4);
 	auto * logFilterLayout = new QHBoxLayout();
 	logFilterLayout->setContentsMargins(6, 4, 6, 0);
-	logFilterLayout->addWidget(new QLabel(tr("Level"), logPanel));
+	logLevelLabel = new QLabel(tr("Level"), logPanel);
+	logFilterLayout->addWidget(logLevelLabel);
 	logFilterLayout->addWidget(logLevelCombo);
 	logFilterLayout->addStretch();
 	logLayout->addLayout(logFilterLayout);
 	logLayout->addWidget(logView, 1);
-	auto * performanceChart = new PerformanceChartWidget(diagnosticTabs);
+	performanceChart = new PerformanceChartWidget(diagnosticTabs);
 	performanceChart->setAccessibleName(tr("Performance chart"));
 	performanceChart->setToolTip(
 		tr("Hardware utilization (CPU, GPU, power, temperature, VRAM, RAM, bandwidth), "
@@ -596,7 +646,9 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 		   "with 1 minute, 10 minute, 1 hour, and 1 day history.")
 	);
 	generationScopePanel = createGenerationScopeTab();
+	schemesPanel = new HighResSchemeDialog(schemeManager.get(), diagnosticTabs, true);
 	diagnosticTabs->addTab(generationScopePanel, tr("Generation"));
+	diagnosticTabs->addTab(schemesPanel, tr("Required software"));
 	diagnosticTabs->addTab(performanceChart, tr("Performance"));
 	diagnosticTabs->addTab(speedStatsTable, tr("Speed Stats"));
 	diagnosticTabs->addTab(logPanel, tr("GUI Log"));
@@ -614,7 +666,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 		generationController->workerProcess,
 		&WorkerProcessController::resourceProgressUpdated,
 		performanceChart,
-		[performanceChart, performanceSampler](int completed, int total)
+		[this, performanceSampler](int completed, int total)
 		{
 			if(completed == 0 && total > 0)
 			{
@@ -627,10 +679,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 		performanceSampler,
 		&HighResPerformanceSampler::sampleReady,
 		performanceChart,
-		[
-			this,
-			performanceChart
-		](const HighResPerformanceSnapshot & snapshot)
+		[this](const HighResPerformanceSnapshot & snapshot)
 		{
 			const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
 			PerformanceChartSample sample;
@@ -710,24 +759,29 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	sourceConfigCombo->addItem(tr("Initializing..."));
 	sourceConfigCombo->setEnabled(false);
 
-	auto * sourceToolbar = new QHBoxLayout();
-	sourceToolbar->setContentsMargins(0, 0, 0, 0);
-	sourceToolbar->setSpacing(6);
-	sourceToolbar->addWidget(new QLabel(tr("Source"), this));
-	sourceToolbar->addWidget(sourceModCombo, 2);
-	sourceToolbar->addWidget(new QLabel(tr("Config"), this));
-	sourceToolbar->addWidget(sourceConfigCombo, 1);
-	sourceToolbar->addWidget(schemesButton);
-	sourceToolbar->addWidget(advancedButton);
+	populateLanguageCombo();
+	connect(
+		languageCombo,
+		QOverload<int>::of(&QComboBox::currentIndexChanged),
+		this,
+		&HighResModDialog::languageChanged
+	);
+
+	sourceControlsLayout->setContentsMargins(0, 0, 0, 0);
+	sourceControlsLayout->setHorizontalSpacing(6);
+	sourceControlsLayout->setVerticalSpacing(6);
 
 	auto * generationToolbar = new QHBoxLayout();
 	generationToolbar->setContentsMargins(0, 0, 0, 0);
 	generationToolbar->setSpacing(6);
-	generationToolbar->addWidget(new QLabel(tr("Output scales"), this));
+	generationToolbar->addWidget(outputScalesLabel);
 	generationToolbar->addWidget(scale2CheckBox);
 	generationToolbar->addWidget(scale3CheckBox);
 	generationToolbar->addWidget(scale4CheckBox);
+	generationToolbar->addWidget(outputScaleInfoButton);
 	generationToolbar->addStretch(1);
+	generationToolbar->addWidget(advancedButton);
+	generationToolbar->addWidget(advancedToggleButton);
 	generationToolbar->addWidget(startButton);
 	generationToolbar->addWidget(cancelButton);
 
@@ -744,17 +798,24 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 		previewSideBySideButton,
 		previewPlaybackControls
 	);
+	auto * tabCornerWidget = new QWidget(diagnosticTabs);
+	auto * tabCornerLayout = new QHBoxLayout(tabCornerWidget);
+	tabCornerLayout->setContentsMargins(6, 0, 0, 0);
+	tabCornerLayout->setSpacing(0);
+	tabCornerLayout->addWidget(languageCombo);
+	diagnosticTabs->setCornerWidget(tabCornerWidget, Qt::TopRightCorner);
+
+	auto * advancedLayout = new QVBoxLayout(advancedPanel);
+	advancedLayout->setContentsMargins(0, 0, 0, 0);
+	advancedLayout->setSpacing(0);
+	advancedLayout->addWidget(diagnosticTabs, 1);
+
 	auto * layout = new QVBoxLayout(this);
-	layout->addLayout(sourceToolbar);
+	layout->setContentsMargins(10, 10, 10, 10);
+	layout->setSpacing(6);
+	layout->addLayout(sourceControlsLayout);
 	layout->addLayout(generationToolbar);
-	layout->addWidget(estimateLabel);
-	auto * hint = new QLabel(
-		tr("Configure generation scope below; file editing and preview are available in Advanced."),
-		this
-	);
-	hint->setWordWrap(true);
-	layout->addWidget(hint);
-	layout->addWidget(diagnosticTabs, 1);
+	layout->addWidget(advancedPanel, 1);
 	auto * progressLayout = new QHBoxLayout();
 	progressLayout->setContentsMargins(0, 0, 0, 0);
 	progressLayout->setSpacing(6);
@@ -762,7 +823,11 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	progressLayout->addWidget(progressPercentLabel);
 	layout->addLayout(progressLayout);
 
+	setAdvancedPanelVisible(false);
+
 	for(QWidget * widget : {
+			static_cast<QWidget *>(estimateLabel),
+			static_cast<QWidget *>(hintLabel),
 			static_cast<QWidget *>(resourceTable),
 			static_cast<QWidget *>(searchEdit),
 			static_cast<QWidget *>(saveTreeButton),
@@ -792,7 +857,7 @@ HighResModDialog::HighResModDialog(QWidget * parent)
 	connect(scale2CheckBox, &QCheckBox::toggled, this, &HighResModDialog::scalesChanged);
 	connect(scale3CheckBox, &QCheckBox::toggled, this, &HighResModDialog::scalesChanged);
 	connect(scale4CheckBox, &QCheckBox::toggled, this, &HighResModDialog::scalesChanged);
-	connect(categoryTree, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem * item, int) { categoryItemChanged(item); });
+	connect(categoryTree, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem * item, int column) { if(column == 0) categoryItemChanged(item); });
 	connect(categoryTree, &QTreeWidget::currentItemChanged, this, &HighResModDialog::categorySelected);
 	connect(categoryTree, &QTreeWidget::customContextMenuRequested, this, &HighResModDialog::showResourceTreeContextMenu);
 	connect(saveTreeButton, &QPushButton::clicked, this, &HighResModDialog::saveResourceTree);
@@ -1269,25 +1334,33 @@ void HighResModDialog::beginVcmiInitialization()
 			{
 				initializeBaseFilesystem(false);
 				logGlobal->debug("VCMI base filesystem initialized");
-				if(!alive->load(std::memory_order_acquire))
-					return;
-				QMetaObject::invokeMethod(
-					this,
-					[this, alive]()
-					{
-						if(!alive->load(std::memory_order_acquire))
-							return;
-						setStartupStage(
-							25,
-							tr("Loading installed mod metadata..."),
-							true
-						);
-					},
-					Qt::QueuedConnection
-				);
-				logGlobal->info("Scanning game data paths");
-				catalog = std::make_unique<HighResModCatalog>();
-				logGlobal->info("Installed mod metadata loaded");
+				const auto * baseLoader = CResourceHandler::get();
+				if(baseLoader == nullptr || !baseLoader->existsResource(ResourcePath("DATA/GENRLTXT.TXT")))
+				{
+					error = tr("Heroes III game data was not found. Please install or import the game data in VCMI Launcher first.");
+				}
+				else
+				{
+					if(!alive->load(std::memory_order_acquire))
+						return;
+					QMetaObject::invokeMethod(
+						this,
+						[this, alive]()
+						{
+							if(!alive->load(std::memory_order_acquire))
+								return;
+							setStartupStage(
+								25,
+								tr("Loading installed mod metadata..."),
+								true
+							);
+						},
+						Qt::QueuedConnection
+					);
+					logGlobal->info("Scanning game data paths");
+					catalog = std::make_unique<HighResModCatalog>();
+					logGlobal->info("Installed mod metadata loaded");
+				}
 			}
 			catch(const std::exception & exception)
 			{
@@ -1431,7 +1504,7 @@ void HighResModDialog::failVcmiInitialization(const QString & error)
 	setStatusText(tr("Initialization failed: %1").arg(error));
 	QMessageBox::critical(
 		this,
-		tr("High-resolution generator"),
+		tr("AI HD Tool (Generate HD Mod)"),
 		tr("Failed to initialize VCMI resources: %1").arg(error)
 	);
 }
@@ -1479,6 +1552,372 @@ HighResModDialog::~HighResModDialog()
 	);
 }
 
+
+void HighResModDialog::changeEvent(QEvent * event)
+{
+	if(event->type() == QEvent::LanguageChange)
+		retranslateUi();
+	QDialog::changeEvent(event);
+}
+
+void HighResModDialog::populateLanguageCombo()
+{
+	const QSignalBlocker blocker(languageCombo);
+	languageCombo->clear();
+
+	const auto state = HighResLocalization::currentState();
+	const QString activeName = HighResLocalization::languageDisplayName(state.languageId);
+	languageCombo->addItem(
+		tr("Auto (%1)").arg(activeName),
+		QStringLiteral("auto")
+	);
+	languageCombo->addItem(tr("Follow Launcher"), QStringLiteral("launcher"));
+	languageCombo->addItem(tr("System Language"), QStringLiteral("system"));
+
+	for(const auto & language : HighResLocalization::availableLanguages())
+		languageCombo->addItem(language.nativeName, language.identifier);
+
+	int index = languageCombo->findData(state.preference);
+	if(index < 0)
+		index = 0;
+	languageCombo->setCurrentIndex(index);
+	languageCombo->setToolTip(
+		tr("Interface language. Auto reads VCMI Launcher settings first, then falls back to the system language.")
+	);
+}
+
+void HighResModDialog::languageChanged(int index)
+{
+	if(index < 0)
+		return;
+	const QString preference = languageCombo->itemData(index).toString();
+	const QString previousLanguage = HighResLocalization::currentState().languageId;
+	const auto result = HighResLocalization::applyLanguagePreference(preference, true);
+	if(result.languageId == previousLanguage)
+		populateLanguageCombo();
+}
+
+void HighResModDialog::retranslateUi()
+{
+	setWindowTitle(tr("AI HD Tool (Generate HD Mod)"));
+	sourceLabel->setText(tr("Target"));
+	configLabel->setText(tr("HD Plan"));
+	outputScalesLabel->setText(tr("Output scales"));
+	hintLabel->setText(
+		tr("Configure generation scope below; file editing and preview are available in Web Editor.")
+	);
+	if(logLevelLabel != nullptr)
+		logLevelLabel->setText(tr("Level"));
+
+	advancedButton->setText(tr("Web Editor"));
+	advancedButton->setToolTip(tr("Open the HTML resource tree, selection, and preview."));
+	advancedToggleButton->setText(tr("Advanced"));
+	advancedToggleButton->setToolTip(
+		tr("Show or hide advanced options, generation scope, performance charts, and logs.")
+	);
+	saveTreeButton->setText(tr("Save tree"));
+	saveTreeButton->setToolTip(tr("Save the resource tree to %1").arg(resourceTreePath()));
+	sourceConfigCombo->setToolTip(
+		tr("Select the HD plan directory under config/aihd for this target.")
+	);
+	if(sourceModCombo->count() > 0 && sourceModCombo->itemData(0).toString().isEmpty())
+	{
+		sourceModCombo->setItemText(0, tr("Game Data (data)"));
+		sourceModCombo->setItemData(
+			0,
+			tr("Use the built-in game data as the target."),
+			Qt::ToolTipRole
+		);
+		sourceModCombo->setToolTip(
+			tr("Select the game data or an installed mod as the target.")
+		);
+		if(activeSourceIndex == 0)
+			activeSourceLabel = sourceModCombo->itemText(0);
+	}
+	refreshSourceConfigLabels();
+
+	scale2CheckBox->setText(tr("X2"));
+	scale3CheckBox->setText(tr("X3"));
+	scale4CheckBox->setText(tr("X4"));
+	scale2CheckBox->setToolTip(tr("Generate x2 assets from native x4 inference."));
+	scale3CheckBox->setToolTip(tr("Generate x3 assets from native x4 inference."));
+	scale4CheckBox->setToolTip(tr("Generate native x4 assets."));
+	updateOutputScaleRecommendationTooltip();
+
+	categoryTreeEnabledCheckBox->setText(tr("Category tree"));
+	categoryTreeEnabledCheckBox->setToolTip(
+		tr("Include selected categories from the category tree in direct HD generation.")
+	);
+	mappingEnabledCheckBox->setText(tr("Mappings"));
+	mappingEnabledCheckBox->setToolTip(
+		tr("Include selected resource mappings during generation.")
+	);
+	postProcessingEnabledCheckBox->setText(tr("Post-processing"));
+	postProcessingEnabledCheckBox->setToolTip(
+		tr("Include selected AI post-processing refinements (FLUX.2 / Qwen / BiRefNet) during generation.")
+	);
+
+	categoryTree->setHeaderLabels({
+		tr("Category"),
+		tr("HD Scheme"),
+		tr("Files"),
+	});
+	categoryTree->setToolTip(
+		tr("Select which categories participate in direct HD generation.")
+	);
+	mappingScopeTree->setHeaderLabels({
+		tr("Mapping"),
+		tr("Targets"),
+		tr("Frames"),
+	});
+	mappingScopeTree->setToolTip(
+		tr("Select which resource mappings participate in HD generation.")
+	);
+	postProcessingScopeTree->setHeaderLabels({
+		tr("Resource"),
+		tr("Model"),
+		tr("Details"),
+	});
+	postProcessingScopeTree->setToolTip(
+		tr("Select which AI post-processing refinements participate in HD generation.")
+	);
+
+	resourceTable->setHorizontalHeaderLabels({
+		QStringLiteral("[ ]"),
+		tr("Done"),
+		tr("LOD path"),
+		tr("Entry"),
+		tr("Dimensions"),
+		tr("Frames"),
+		tr("Size"),
+		tr("Type"),
+		tr("Reference"),
+	});
+	searchEdit->setPlaceholderText(tr("Search file name..."));
+	searchEdit->setAccessibleName(tr("Search file name"));
+	searchEdit->setToolTip(tr("Matches resource names and paths. Press Enter to jump to the first result."));
+
+	previewOriginalButton->setText(tr("Original"));
+	previewHdButton->setText(tr("AI"));
+	previewSplitButton->setText(tr("Split"));
+	previewSideBySideButton->setText(tr("Side by side"));
+	previewZoom->setToolTip(tr("Preview scale. Use the mouse wheel to zoom and drag to pan."));
+	previewOriginalScaledButton->setToolTip(tr("Original frame scaled with xBRZ to the generated output size."));
+	previewHdButton->setToolTip(tr("AI-generated Real-ESRGAN frame."));
+	previewSplitButton->setToolTip(tr("Left half original, right half generated."));
+	previewSideBySideButton->setToolTip(tr("Original and generated frames side by side."));
+
+	logLevelCombo->setAccessibleName(tr("Log level"));
+	logLevelCombo->setToolTip(tr("Show messages at this level and above."));
+
+	startButton->setText(tr("Generate"));
+	cancelButton->setText(tr("Cancel"));
+
+	auto setTabTextFor = [this](QWidget * page, const QString & text)
+	{
+		if(page == nullptr)
+			return;
+		const int idx = diagnosticTabs->indexOf(page);
+		if(idx >= 0)
+			diagnosticTabs->setTabText(idx, text);
+	};
+	setTabTextFor(generationScopePanel, tr("Generation"));
+	setTabTextFor(schemesPanel, tr("Required software"));
+	setTabTextFor(performanceChart, tr("Performance"));
+	setTabTextFor(speedStatsTable, tr("Speed Stats"));
+	setTabTextFor(logPanel, tr("GUI Log"));
+	setTabTextFor(pipelineLogPanel, tr("Core Log"));
+	setTabTextFor(httpAccessTable, tr("HTTP Access"));
+	setTabTextFor(csvTable, tr("CSV"));
+
+	if(performanceChart != nullptr)
+	{
+		performanceChart->setAccessibleName(tr("Performance chart"));
+		performanceChart->setToolTip(
+			tr("Hardware utilization (CPU, GPU, power, temperature, VRAM, RAM, bandwidth), "
+			   "generation speed, and SeedVR2 scheduling metrics (OOM, resident offload, "
+			   "BlockSwap, CPU RAM decode, batch size, PyTorch VRAM, and step/VAE latency) "
+			   "with 1 minute, 10 minute, 1 hour, and 1 day history.")
+		);
+		performanceChart->retranslateUi();
+	}
+
+	if(schemeManager != nullptr)
+	{
+		schemeManager->retranslateCatalog();
+		refreshSchemePresentation();
+	}
+	if(schemesPanel != nullptr)
+		schemesPanel->retranslateUi();
+
+	populateLanguageCombo();
+	if(initialCatalogLoaded)
+	{
+		rebuildResourceTreeWidget();
+		rebuildMappingScopeTree();
+		rebuildPostProcessingScopeTree();
+		updateGenerationScopeSummaries();
+		updateEstimateLabel();
+		refreshSpeedStatsTable();
+		refreshHttpAccessTable();
+	}
+	else if(allResourcesRoot != nullptr)
+	{
+		allResourcesRoot->setText(0, tr("Loading resources..."));
+	}
+	if(!advancedMode)
+		setAdvancedPanelVisible(false);
+}
+
+void HighResModDialog::updateOutputScaleRecommendationTooltip()
+{
+	QStringList lines;
+	if(recommendedOutputScale.physicalResolution.isValid())
+	{
+		lines.push_back(
+			recommendedOutputScale.fromVcmiFilterSetting
+				? tr("Auto-selected X%1 from VCMI upscaling filter setting (display %2x%3).")
+					  .arg(recommendedOutputScale.scale)
+					  .arg(recommendedOutputScale.physicalResolution.width())
+					  .arg(recommendedOutputScale.physicalResolution.height())
+				: tr("Auto-selected X%1 for display %2x%3 (VCMI scaling %4%).")
+					  .arg(recommendedOutputScale.scale)
+					  .arg(recommendedOutputScale.physicalResolution.width())
+					  .arg(recommendedOutputScale.physicalResolution.height())
+					  .arg(recommendedOutputScale.vcmiScalingPercent)
+		);
+	}
+	else
+	{
+		lines.push_back(tr("Recommended output scale: X%1.").arg(recommendedOutputScale.scale));
+	}
+	lines.push_back(QString());
+	lines.push_back(tr("VCMI scale recommendation:"));
+	lines.push_back(tr("- X2: 720p / 1080p / 1440p / 3440x1440 (VCMI scaling <= 200%)"));
+	lines.push_back(tr("- X3: 1600p / 1800p / 4K 3840x2160 (VCMI scaling 201% - 300%)"));
+	lines.push_back(tr("- X4: 5K+ displays, or explicit xBRZ 4x in VCMI video settings"));
+	lines.push_back(tr("Explicit VCMI upscaling filter settings (xBRZ 2x/3x/4x) take priority."));
+
+	const QString tooltip = lines.join(QLatin1Char('\n'));
+	outputScalesLabel->setToolTip(tooltip);
+	if(outputScaleInfoButton != nullptr)
+	{
+		outputScaleInfoButton->setToolTip(tooltip);
+		outputScaleInfoButton->setAccessibleName(tr("Output scale recommendation"));
+	}
+}
+
+void HighResModDialog::rebuildSourceControlsLayout(bool expanded)
+{
+	if(sourceControlsLayout == nullptr)
+		return;
+
+	while(QLayoutItem * item = sourceControlsLayout->takeAt(0))
+		delete item;
+
+	for(int col = 0; col < 4; ++col)
+		sourceControlsLayout->setColumnStretch(col, 0);
+
+	if(expanded)
+	{
+		sourceControlsLayout->addWidget(sourceLabel, 0, 0);
+		sourceControlsLayout->addWidget(sourceModCombo, 0, 1);
+		sourceControlsLayout->addWidget(configLabel, 0, 2);
+		sourceControlsLayout->addWidget(sourceConfigCombo, 0, 3);
+		sourceControlsLayout->setColumnStretch(1, 2);
+		sourceControlsLayout->setColumnStretch(3, 2);
+	}
+	else
+	{
+		sourceControlsLayout->addWidget(sourceLabel, 0, 0);
+		sourceControlsLayout->addWidget(sourceModCombo, 0, 1);
+		sourceControlsLayout->addWidget(configLabel, 1, 0);
+		sourceControlsLayout->addWidget(sourceConfigCombo, 1, 1);
+		sourceControlsLayout->setColumnStretch(1, 1);
+	}
+}
+
+void HighResModDialog::setAdvancedPanelVisible(bool visible)
+{
+	if(advancedPanel == nullptr || advancedToggleButton == nullptr)
+		return;
+
+	const bool wasExpanded = advancedMode && advancedPanel->isVisible();
+	if(wasExpanded && !visible && !isMaximized())
+	{
+		expandedWindowSize = QSize(
+			std::max(width(), 760),
+			std::max(height(), 480)
+		);
+	}
+
+	advancedMode = visible;
+	if(advancedToggleButton->isChecked() != visible)
+	{
+		const QSignalBlocker blocker(advancedToggleButton);
+		advancedToggleButton->setChecked(visible);
+	}
+	advancedToggleButton->setIcon(
+		style()->standardIcon(
+			visible ? QStyle::SP_ArrowUp : QStyle::SP_ArrowDown
+		)
+	);
+
+	rebuildSourceControlsLayout(visible);
+	if(schemeManager != nullptr)
+		refreshSchemePresentation();
+
+	advancedButton->setVisible(visible);
+	advancedPanel->setVisible(visible);
+	if(visible)
+	{
+		setSizeGripEnabled(true);
+		setMinimumSize(760, 480);
+		setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+		if(layout() != nullptr)
+			layout()->activate();
+		if(!isMaximized())
+		{
+			resize(
+				std::max(expandedWindowSize.width(), 1000),
+				std::max(expandedWindowSize.height(), 680)
+			);
+			if(QScreen * currentScreen = screen())
+			{
+				const QRect available = currentScreen->availableGeometry();
+				const QRect frame = frameGeometry();
+				int newX = frame.left();
+				int newY = frame.top();
+				if(frame.right() > available.right())
+					newX = std::max(available.left(), available.right() - frame.width() + 1);
+				if(frame.bottom() > available.bottom())
+					newY = std::max(available.top(), available.bottom() - frame.height() + 1);
+				if(newX != frame.left() || newY != frame.top())
+					move(newX, newY);
+			}
+		}
+		refreshDiagnostics();
+	}
+	else
+	{
+		if(isMaximized())
+			showNormal();
+		setSizeGripEnabled(false);
+		setMinimumSize(0, 0);
+		setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+		if(layout() != nullptr)
+			layout()->activate();
+		const int compactWidth = std::max(
+			520,
+			layout() != nullptr ? layout()->minimumSize().width() : 520
+		);
+		const int compactHeight = std::max(
+			minimumSizeHint().height(),
+			sizeHint().height()
+		);
+		setFixedSize(compactWidth, compactHeight);
+	}
+}
 
 void HighResModDialog::closeEvent(QCloseEvent * event)
 {

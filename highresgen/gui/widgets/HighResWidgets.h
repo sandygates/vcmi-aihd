@@ -45,8 +45,20 @@ inline constexpr int FolderNameRole = Qt::UserRole + 6;
 inline constexpr int ResourceRowRole = Qt::UserRole + 7;
 inline constexpr int DisabledCheckboxRole = Qt::UserRole + 8;
 inline constexpr int UnavailableResourcesRole = Qt::UserRole + 9;
+inline constexpr int TreeCheckStateRole = Qt::UserRole + 10;
 inline constexpr char ResourceMimeType[] = "application/x-vcmi-highres-resources";
 inline constexpr char TreeNodeMimeType[] = "application/x-vcmi-highres-tree-node";
+
+enum class TreeCheckVisualState
+{
+	Ready = 0,
+	Selected,
+	PartialSelected,
+	Generated,
+	PartialGenerated,
+	PartialGeneratedDisabled,
+	Disabled,
+};
 }
 
 struct PerformanceChartSample
@@ -87,11 +99,13 @@ public:
 
 	void addSample(const PerformanceChartSample & sample);
 	void clear();
+	void retranslateUi();
 
 	QSize sizeHint() const override;
 	QSize minimumSizeHint() const override;
 
 protected:
+	void changeEvent(QEvent * event) override;
 	void resizeEvent(QResizeEvent * event) override;
 
 private:
@@ -131,6 +145,11 @@ private:
 	QVector<PerformanceChartSample> rawSamples;
 	std::array<RangeAccumulator, 3> averagedRanges;
 	std::array<bool, 16> seriesVisible{};
+	QLabel * summaryLabel = nullptr;
+	QPushButton * allSeriesButton = nullptr;
+	QPushButton * hardwareSeriesButton = nullptr;
+	QPushButton * seedvr2SeriesButton = nullptr;
+	QPushButton * noneSeriesButton = nullptr;
 	QToolButton * seriesSelectorButton = nullptr;
 	QListWidget * seriesList = nullptr;
 	QComboBox * rangeSelector = nullptr;
@@ -164,13 +183,15 @@ public:
 	void initStyleOption(QStyleOptionViewItem * option, const QModelIndex & index) const override;
 };
 
-/// Tree delegate that can render an unavailable checkbox without disabling the row.
+/// Tree delegate that renders Main-page checkbox states without disabling row text.
 class SelectionTreeDelegate : public QStyledItemDelegate
 {
 public:
 	using QStyledItemDelegate::QStyledItemDelegate;
 
 	void initStyleOption(QStyleOptionViewItem * option, const QModelIndex & index) const override;
+	void paint(QPainter * painter, const QStyleOptionViewItem & option, const QModelIndex & index) const override;
+	QSize sizeHint(const QStyleOptionViewItem & option, const QModelIndex & index) const override;
 };
 
 /// Resource tree with checkbox locking and resource or node drag-and-drop handlers.
@@ -187,6 +208,7 @@ public:
 	void setNodeDropHandler(std::function<bool(QTreeWidgetItem *, QTreeWidgetItem *, bool)> drop);
 
 protected:
+	void keyPressEvent(QKeyEvent * event) override;
 	void mousePressEvent(QMouseEvent * event) override;
 	void mouseReleaseEvent(QMouseEvent * event) override;
 	void startDrag(Qt::DropActions) override;

@@ -36,10 +36,46 @@ using namespace HighResUi;
 namespace
 {
 constexpr int MappingCategoryRole = Qt::UserRole + 1;
-constexpr int MappingGroupIdRole = Qt::UserRole + 2;
+constexpr int MappingConfigRole = Qt::UserRole + 2;
+constexpr int MappingGroupIdRole = Qt::UserRole + 3;
 
 constexpr int PostParentRole = Qt::UserRole + 1;
 constexpr int PostKeyRole = Qt::UserRole + 2;
+
+QString extractConfiguredMappingName(const QString & groupId)
+{
+	const QString prefix = QStringLiteral("configured:");
+	if(!groupId.startsWith(prefix))
+		return {};
+	const QString value = groupId.mid(prefix.size());
+	const qsizetype separator = value.indexOf(QLatin1Char(':'));
+	return separator > 0 ? value.left(separator) : value;
+}
+
+QString configuredNameForGroup(const HighResMappingGroup & group)
+{
+	const QString fromGroup = extractConfiguredMappingName(group.id);
+	if(!fromGroup.isEmpty())
+		return fromGroup;
+	for(const HighResMappingDefinition & definition : group.mappings)
+	{
+		const QString fromDefinition =
+			extractConfiguredMappingName(definition.groupId);
+		if(!fromDefinition.isEmpty())
+			return fromDefinition;
+	}
+	return {};
+}
+
+QString normalizedMappingTargetName(const ResourcePath & resource)
+{
+	QString name = QString::fromStdString(resource.getName());
+	if(name.startsWith(QStringLiteral("DATA/")))
+		name = name.mid(5);
+	else if(name.startsWith(QStringLiteral("SPRITES/")))
+		name = name.mid(8);
+	return name;
+}
 
 QString postWholeImageKey(const ResourcePath & resource)
 {
@@ -72,6 +108,8 @@ QString formatRefineDetails(const HighResGeneration::ResourceRefineConfig & cfg)
 		tags.push_back(QObject::tr("tiled"));
 	if(cfg.matting.value_or(false))
 		tags.push_back(QObject::tr("matting"));
+	if(cfg.preserveColor.value_or(false))
+		tags.push_back(QObject::tr("color-lock"));
 
 	QString prompt = cfg.prompt.simplified();
 	if(prompt.size() > 64)
@@ -126,21 +164,25 @@ void updateTreeParentCheckState(QTreeWidgetItem * parent)
 		return;
 	int checked = 0;
 	int unchecked = 0;
+	int partial = 0;
 	for(int index = 0; index < parent->childCount(); ++index)
 	{
 		const QTreeWidgetItem * child = parent->child(index);
 		if((child->flags() & Qt::ItemIsUserCheckable) == 0)
 			continue;
-		if(child->checkState(0) == Qt::Checked)
+		const Qt::CheckState state = child->checkState(0);
+		if(state == Qt::Checked)
 			++checked;
-		else if(child->checkState(0) == Qt::Unchecked)
+		else if(state == Qt::Unchecked)
 			++unchecked;
+		else
+			++partial;
 	}
-	if(checked == 0 && unchecked == 0)
+	if(checked == 0 && unchecked == 0 && partial == 0)
 		parent->setCheckState(0, Qt::Unchecked);
-	else if(unchecked == 0)
+	else if(unchecked == 0 && partial == 0)
 		parent->setCheckState(0, Qt::Checked);
-	else if(checked == 0)
+	else if(checked == 0 && partial == 0)
 		parent->setCheckState(0, Qt::Unchecked);
 	else
 		parent->setCheckState(0, Qt::PartiallyChecked);
@@ -174,14 +216,31 @@ QWidget * HighResModDialog::createGenerationScopeTab()
 	categoryHeader->addWidget(categoryScopeSummaryLabel);
 	categoryLayout->addLayout(categoryHeader);
 	categoryTree->setParent(categoryColumn);
+	categoryTree->setColumnCount(3);
+	categoryTree->setHeaderHidden(false);
+	categoryTree->setHeaderLabels({
+		tr("Category"),
+		tr("HD Scheme"),
+		tr("Files"),
+	});
+	categoryTree->setAlternatingRowColors(true);
+	categoryTree->setSelectionMode(QAbstractItemView::SingleSelection);
+	categoryTree->setUniformRowHeights(true);
+	categoryTree->setTextElideMode(Qt::ElideRight);
+	categoryTree->setIndentation(14);
 	categoryTree->setMinimumHeight(120);
-	categoryTree->setMinimumWidth(160);
+	categoryTree->setMinimumWidth(200);
 	categoryTree->setDragEnabled(false);
 	categoryTree->setAcceptDrops(false);
 	categoryTree->viewport()->setAcceptDrops(false);
 	categoryTree->setDragDropMode(QAbstractItemView::NoDragDrop);
 	categoryTree->setContextMenuPolicy(Qt::NoContextMenu);
 	categoryTree->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+	categoryTree->header()->setStretchLastSection(false);
+	categoryTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+	categoryTree->header()->setSectionResizeMode(1, QHeaderView::Interactive);
+	categoryTree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+	categoryTree->setColumnWidth(1, 96);
 	categoryTree->setToolTip(
 		tr("Select which categories participate in direct HD generation.")
 	);
@@ -207,7 +266,7 @@ QWidget * HighResModDialog::createGenerationScopeTab()
 	mappingScopeTree->setColumnCount(3);
 	mappingScopeTree->setHeaderLabels({
 		tr("Mapping"),
-		tr("Target"),
+		tr("Targets"),
 		tr("Frames"),
 	});
 	mappingScopeTree->setAlternatingRowColors(true);
@@ -367,85 +426,235 @@ void HighResModDialog::rebuildMappingScopeTree()
 		: std::vector<ResourcePath>{};
 	QSet<QString> availableTargetNames;
 	for(const ResourcePath & resource : available)
+		availableTargetNames.insert(normalizedMappingTargetName(resource));
+
+	const auto groupHasUngeneratedTarget = [
+		this,
+		&availableTargetNames
+	](const HighResMappingGroup & group) -> bool
 	{
-		QString name = QString::fromStdString(resource.getName());
-		if(name.startsWith(QStringLiteral("DATA/")))
-			name = name.mid(5);
-		else if(name.startsWith(QStringLiteral("SPRITES/")))
-			name = name.mid(8);
-		availableTargetNames.insert(name);
-	}
-
-	QMap<QString, QTreeWidgetItem *> categories;
-	for(const HighResMappingGroup & group : mappingModel->groups())
-	{
-		QTreeWidgetItem * category = categories.value(group.category, nullptr);
-		if(category == nullptr)
+		if(!resourceModel->treeReady)
+			return true;
+		for(const HighResMappingDefinition & definition : group.mappings)
 		{
-			category = new QTreeWidgetItem(mappingScopeTree);
-			category->setText(0, group.category);
-			category->setData(0, MappingCategoryRole, true);
-			category->setFlags(category->flags() | Qt::ItemIsUserCheckable);
-			category->setCheckState(0, Qt::Unchecked);
-			QFont font = category->font(0);
-			font.setBold(true);
-			category->setFont(0, font);
-			categories.insert(group.category, category);
-			category->setExpanded(true);
-		}
-
-		auto * item = new QTreeWidgetItem(category);
-		item->setText(0, group.title);
-		item->setText(1, group.target);
-		item->setText(2, QString::number(group.ruleCount));
-		item->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
-		item->setData(0, MappingGroupIdRole, group.id);
-
-		bool hasUngeneratedTarget = !resourceModel->treeReady;
-		if(resourceModel->treeReady)
-		{
-			for(const HighResMappingDefinition & definition : group.mappings)
+			if(availableTargetNames.contains(
+				   normalizedMappingTargetName(definition.target)
+			   ))
 			{
-				QString targetName = QString::fromStdString(definition.target.getName());
-				if(targetName.startsWith(QStringLiteral("DATA/")))
-					targetName = targetName.mid(5);
-				else if(targetName.startsWith(QStringLiteral("SPRITES/")))
-					targetName = targetName.mid(8);
-				if(availableTargetNames.contains(targetName))
-				{
-					hasUngeneratedTarget = true;
-					break;
-				}
+				return true;
 			}
 		}
+		return false;
+	};
 
-		if(group.selectable)
+	struct MappingConfigEntry
+	{
+		QString name;
+		std::vector<const HighResMappingGroup *> groups;
+	};
+
+	std::map<QString, MappingConfigEntry> configuredItems;
+	std::vector<const HighResMappingGroup *> userGroups;
+	for(const HighResMappingGroup & group : mappingModel->groups())
+	{
+		if(!group.selectable)
+			continue;
+		const QString configuredName = configuredNameForGroup(group);
+		if(!configuredName.isEmpty())
 		{
+			auto & entry = configuredItems[configuredName.toCaseFolded()];
+			if(entry.name.isEmpty())
+				entry.name = configuredName;
+			entry.groups.push_back(&group);
+		}
+		else
+		{
+			userGroups.push_back(&group);
+		}
+	}
+
+	const auto createCategoryItem = [this](const QString & label)
+	{
+		auto * category = new QTreeWidgetItem(mappingScopeTree);
+		category->setText(0, label);
+		category->setData(0, MappingCategoryRole, true);
+		category->setFlags(category->flags() | Qt::ItemIsUserCheckable);
+		category->setCheckState(0, Qt::Unchecked);
+		QFont font = category->font(0);
+		font.setBold(true);
+		category->setFont(0, font);
+		category->setExpanded(true);
+		return category;
+	};
+
+	const QBrush mutedBrush(QColor(115, 115, 115));
+
+	if(!configuredItems.empty())
+	{
+		QTreeWidgetItem * category =
+			createCategoryItem(tr("Configured mappings"));
+		for(auto & [sortKey, entry] : configuredItems)
+		{
+			Q_UNUSED(sortKey);
+			std::sort(
+				entry.groups.begin(),
+				entry.groups.end(),
+				[](const HighResMappingGroup * lhs, const HighResMappingGroup * rhs)
+				{
+					return lhs->target.compare(rhs->target, Qt::CaseInsensitive) < 0;
+				}
+			);
+
+			if(entry.groups.size() == 1)
+			{
+				const HighResMappingGroup & group = *entry.groups.front();
+				const bool hasUngenerated = groupHasUngeneratedTarget(group);
+				auto * item = new QTreeWidgetItem(category);
+				item->setText(0, entry.name);
+				item->setText(1, group.target);
+				item->setText(2, QString::number(group.ruleCount));
+				item->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
+				item->setData(0, MappingGroupIdRole, group.id);
+				item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+				item->setCheckState(
+					0,
+					group.selected ? Qt::Checked : Qt::Unchecked
+				);
+				QString tooltip = tr("%1 (%2 frame(s))\nTarget: %3\nSource: %4")
+					.arg(entry.name)
+					.arg(group.ruleCount)
+					.arg(group.target, group.source);
+				if(resourceModel->treeReady && !hasUngenerated)
+				{
+					tooltip += QLatin1Char('\n')
+						+ tr("All target resources in this config are already generated or excluded.");
+					for(int col = 0; col < 3; ++col)
+						item->setForeground(col, mutedBrush);
+				}
+				for(int col = 0; col < 3; ++col)
+					item->setToolTip(col, tooltip);
+				continue;
+			}
+
+			size_t totalRules = 0;
+			bool anyUngenerated = false;
+			auto * configItem = new QTreeWidgetItem(category);
+			configItem->setText(0, entry.name);
+			configItem->setData(0, MappingConfigRole, true);
+			configItem->setFlags(configItem->flags() | Qt::ItemIsUserCheckable);
+			configItem->setExpanded(false);
+
+			for(const HighResMappingGroup * groupPtr : entry.groups)
+			{
+				const HighResMappingGroup & group = *groupPtr;
+				totalRules += group.ruleCount;
+				const bool hasUngenerated = groupHasUngeneratedTarget(group);
+				anyUngenerated = anyUngenerated || hasUngenerated;
+
+				auto * child = new QTreeWidgetItem(configItem);
+				child->setText(0, group.target);
+				child->setText(1, group.source);
+				child->setText(2, QString::number(group.ruleCount));
+				child->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
+				child->setData(0, MappingGroupIdRole, group.id);
+				child->setFlags(child->flags() | Qt::ItemIsUserCheckable);
+				child->setCheckState(
+					0,
+					group.selected ? Qt::Checked : Qt::Unchecked
+				);
+				QString tooltip = tr("%1 (%2 frame(s))\nTarget: %3\nSource: %4")
+					.arg(entry.name)
+					.arg(group.ruleCount)
+					.arg(group.target, group.source);
+				if(resourceModel->treeReady && !hasUngenerated)
+				{
+					tooltip += QLatin1Char('\n')
+						+ tr("Target resource is already generated or excluded.");
+					for(int col = 0; col < 3; ++col)
+						child->setForeground(col, mutedBrush);
+				}
+				for(int col = 0; col < 3; ++col)
+					child->setToolTip(col, tooltip);
+			}
+
+			configItem->setText(
+				1,
+				tr("%1 target(s)").arg(entry.groups.size())
+			);
+			configItem->setText(2, QString::number(totalRules));
+			configItem->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
+			QString configTooltip = tr("%1: %2 target(s), %3 frame(s)")
+				.arg(entry.name)
+				.arg(entry.groups.size())
+				.arg(totalRules);
+			if(resourceModel->treeReady && !anyUngenerated)
+			{
+				configTooltip += QLatin1Char('\n')
+					+ tr("All target resources in this config are already generated or excluded.");
+				for(int col = 0; col < 3; ++col)
+					configItem->setForeground(col, mutedBrush);
+			}
+			for(int col = 0; col < 3; ++col)
+				configItem->setToolTip(col, configTooltip);
+			updateTreeParentCheckState(configItem);
+		}
+		updateTreeParentCheckState(category);
+	}
+
+	const auto appendFlatSection = [
+		this,
+		&createCategoryItem,
+		&groupHasUngeneratedTarget,
+		&mutedBrush
+	](
+		const QString & sectionLabel,
+		std::vector<const HighResMappingGroup *> & groups
+	)
+	{
+		if(groups.empty())
+			return;
+		std::sort(
+			groups.begin(),
+			groups.end(),
+			[](const HighResMappingGroup * lhs, const HighResMappingGroup * rhs)
+			{
+				return lhs->title.compare(rhs->title, Qt::CaseInsensitive) < 0;
+			}
+		);
+		QTreeWidgetItem * category = createCategoryItem(sectionLabel);
+		for(const HighResMappingGroup * groupPtr : groups)
+		{
+			const HighResMappingGroup & group = *groupPtr;
+			const bool hasUngenerated = groupHasUngeneratedTarget(group);
+			auto * item = new QTreeWidgetItem(category);
+			item->setText(0, group.title);
+			item->setText(1, group.target);
+			item->setText(2, QString::number(group.ruleCount));
+			item->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
+			item->setData(0, MappingGroupIdRole, group.id);
 			item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-			item->setCheckState(0, group.selected ? Qt::Checked : Qt::Unchecked);
+			item->setCheckState(
+				0,
+				group.selected ? Qt::Checked : Qt::Unchecked
+			);
 			QString tooltip = tr("%1 (%2 frame(s))\nTarget: %3\nSource: %4")
 				.arg(group.title)
 				.arg(group.ruleCount)
 				.arg(group.target, group.source);
-			if(resourceModel->treeReady && !hasUngeneratedTarget)
+			if(resourceModel->treeReady && !hasUngenerated)
 			{
 				tooltip += QLatin1Char('\n')
 					+ tr("All target resources in this group are already generated or excluded.");
-				const QBrush muted(QColor(115, 115, 115));
 				for(int col = 0; col < 3; ++col)
-					item->setForeground(col, muted);
+					item->setForeground(col, mutedBrush);
 			}
 			for(int col = 0; col < 3; ++col)
 				item->setToolTip(col, tooltip);
 		}
-		else
-		{
-			item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable);
-			item->setDisabled(true);
-			for(int col = 0; col < 3; ++col)
-				item->setToolTip(col, group.status);
-		}
-	}
+		updateTreeParentCheckState(category);
+	};
+
+	appendFlatSection(tr("User mappings"), userGroups);
 
 	if(mappingScopeTree->topLevelItemCount() == 0)
 	{
@@ -453,11 +662,6 @@ void HighResModDialog::rebuildMappingScopeTree()
 		emptyItem->setText(0, tr("No mappings configured."));
 		emptyItem->setFirstColumnSpanned(true);
 		emptyItem->setFlags(Qt::NoItemFlags);
-	}
-	else
-	{
-		for(QTreeWidgetItem * category : categories)
-			updateTreeParentCheckState(category);
 	}
 
 	updatingMappingScopeTree = false;
@@ -661,34 +865,35 @@ void HighResModDialog::mappingScopeItemChanged(
 
 	updatingMappingScopeTree = true;
 	const QSignalBlocker blocker(mappingScopeTree);
-	if(item->data(0, MappingCategoryRole).toBool())
+	std::function<void(QTreeWidgetItem *, bool)> applyRecursive;
+	applyRecursive = [this, &applyRecursive](QTreeWidgetItem * node, bool checked)
 	{
-		const Qt::CheckState state = item->checkState(0);
-		const bool checked = state != Qt::Unchecked;
-		for(int index = 0; index < item->childCount(); ++index)
-		{
-			QTreeWidgetItem * child = item->child(index);
-			if((child->flags() & Qt::ItemIsUserCheckable) == 0)
-				continue;
-			child->setCheckState(0, checked ? Qt::Checked : Qt::Unchecked);
-			const QString groupId = child->data(0, MappingGroupIdRole).toString();
-			if(!groupId.isEmpty())
-				mappingModel->setGroupSelected(groupId, checked);
-		}
+		if(node == nullptr)
+			return;
+		if((node->flags() & Qt::ItemIsUserCheckable) != 0)
+			node->setCheckState(0, checked ? Qt::Checked : Qt::Unchecked);
+		const QString groupId = node->data(0, MappingGroupIdRole).toString();
+		if(!groupId.isEmpty())
+			mappingModel->setGroupSelected(groupId, checked);
+		for(int index = 0; index < node->childCount(); ++index)
+			applyRecursive(node->child(index), checked);
+	};
+
+	const bool checked = item->checkState(0) != Qt::Unchecked;
+	if(item->data(0, MappingCategoryRole).toBool()
+		|| item->data(0, MappingConfigRole).toBool())
+	{
+		applyRecursive(item, checked);
 		updateTreeParentCheckState(item);
 	}
 	else
 	{
 		const QString groupId = item->data(0, MappingGroupIdRole).toString();
 		if(!groupId.isEmpty())
-		{
-			mappingModel->setGroupSelected(
-				groupId,
-				item->checkState(0) == Qt::Checked
-			);
-		}
-		updateTreeParentCheckState(item->parent());
+			mappingModel->setGroupSelected(groupId, checked);
 	}
+	for(QTreeWidgetItem * parent = item->parent(); parent != nullptr; parent = parent->parent())
+		updateTreeParentCheckState(parent);
 	updatingMappingScopeTree = false;
 
 	mappingModel->saveSelection();
@@ -758,23 +963,27 @@ void HighResModDialog::updateGenerationScopeSummaries()
 
 	if(mappingScopeSummaryLabel != nullptr)
 	{
-		int selectableGroups = 0;
-		int selectedGroups = 0;
+		QSet<QString> totalItems;
+		QSet<QString> enabledItems;
 		for(const HighResMappingGroup & group : mappingModel->groups())
 		{
 			if(!group.selectable)
 				continue;
-			++selectableGroups;
+			const QString configuredName = configuredNameForGroup(group);
+			const QString itemKey = configuredName.isEmpty()
+				? group.id
+				: QStringLiteral("configured:") + configuredName.toCaseFolded();
+			totalItems.insert(itemKey);
 			if(group.selected)
-				++selectedGroups;
+				enabledItems.insert(itemKey);
 		}
 		if(!isMappingEnabled())
 			mappingScopeSummaryLabel->setText(tr("Off"));
-		else if(selectableGroups == 0)
+		else if(totalItems.isEmpty())
 			mappingScopeSummaryLabel->setText(tr("None"));
 		else
 			mappingScopeSummaryLabel->setText(
-				tr("%1/%2 enabled").arg(selectedGroups).arg(selectableGroups)
+				tr("%1/%2 enabled").arg(enabledItems.size()).arg(totalItems.size())
 			);
 	}
 

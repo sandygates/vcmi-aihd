@@ -109,6 +109,7 @@ public:
 	bool remove(const QString & schemeId, QString & error);
 	bool isDownloading() const;
 	QString activeSchemeId() const;
+	void retranslateCatalog();
 
 signals:
 	void schemesChanged();

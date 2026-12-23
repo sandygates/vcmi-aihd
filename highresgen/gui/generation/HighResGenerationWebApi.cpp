@@ -421,6 +421,7 @@ QJsonObject serializeSingleRefineConfig(
 		{"contextPadding", refine.contextPadding.value_or(defaultRefineContextPaddingValue)},
 		{"feather", refine.feather.value_or(defaultRefineFeatherValue)},
 		{"matting", refine.matting.value_or(false)},
+		{"preserveColor", refine.preserveColor.value_or(false)},
 		{"referenceImage", refine.referenceImage},
 		{"contours", contoursArray},
 	};
@@ -2928,6 +2929,8 @@ QJsonObject HighResModDialog::guiBootstrapOffThread(
 					obj.insert("feather", *refine.feather);
 				if(refine.matting.has_value() && *refine.matting)
 					obj.insert("matting", *refine.matting);
+				if(refine.preserveColor.has_value() && *refine.preserveColor)
+					obj.insert("preserveColor", *refine.preserveColor);
 				if(!refine.referenceImage.isEmpty())
 					obj.insert("referenceImage", refine.referenceImage);
 				if(!refine.contours.empty())
@@ -3835,6 +3838,8 @@ QJsonObject HighResModDialog::guiTreeRequest(
 						cfg.feather = std::clamp(obj.value(QStringLiteral("feather")).toInt(defaultRefineFeatherValue), 0, 256);
 					if(obj.contains(QStringLiteral("matting")) && obj.value(QStringLiteral("matting")).isBool())
 						cfg.matting = obj.value(QStringLiteral("matting")).toBool(false);
+					if(obj.contains(QStringLiteral("preserveColor")) && obj.value(QStringLiteral("preserveColor")).isBool())
+						cfg.preserveColor = obj.value(QStringLiteral("preserveColor")).toBool(false);
 					if(obj.contains(QStringLiteral("referenceImage")))
 					{
 						const QString referenceImage = obj.value(QStringLiteral("referenceImage")).toString().trimmed();
@@ -4295,7 +4300,7 @@ QJsonObject HighResModDialog::guiTreeRequest(
 				status = 409;
 				return {
 					{"ok", false},
-					{"error", tr("The selected HD scheme is not installed. Install it from Model schemes in the Qt window.")},
+					{"error", tr("The selected HD scheme is not installed. Install it from Required software in the Qt window.")},
 				};
 			}
 		}

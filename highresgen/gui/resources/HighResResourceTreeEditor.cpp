@@ -106,12 +106,12 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 				algorithmAction->setToolTip(
 					ready
 						? status.scheme.summary
-						: tr("Install this scheme from Model schemes.")
+						: tr("Install this component from Required software.")
 				);
 				algorithmGroup->addAction(algorithmAction);
 			}
 			menu.addSeparator();
-			manageSchemesAction = menu.addAction(tr("Manage model schemes..."));
+			manageSchemesAction = menu.addAction(tr("Manage required software..."));
 		}
 
 		if(algorithmApplicable)
@@ -642,33 +642,11 @@ void HighResModDialog::updateResourceTreeItemLabel(QTreeWidgetItem * item)
 
 	if(item->data(0, NodePathRole).isValid())
 	{
-		const QString name = item->data(0, FolderNameRole).toString();
-		const int generated = item->data(0, GeneratedResourcesRole).toInt();
-		const int total = item->data(0, TotalResourcesRole).toInt();
-		const int unavailable = item->data(0, UnavailableResourcesRole).toInt();
-		QString label = tr("%1 (%2/%3)").arg(name).arg(generated).arg(total);
-		if(unavailable > 0)
-			label += QLatin1Char(' ') + tr("%1 unavailable").arg(unavailable);
-		if(const ResourceTreeFolder * node = folderForItem(item); node && node->marked)
-			label += QLatin1Char(' ') + tr("Marked");
-		item->setText(0, label);
+		item->setText(0, item->data(0, FolderNameRole).toString());
 		return;
 	}
 
-	const int generated = item->data(0, GeneratedResourcesRole).toInt();
-	const int total = item->data(0, TotalResourcesRole).toInt();
-	const int unavailable = item->data(0, UnavailableResourcesRole).toInt();
-	const QString name = item->data(0, GroupNameRole).toString();
-	QString label = tr("%1 (%2/%3)").arg(name).arg(generated).arg(total);
-	if(unavailable > 0)
-		label += QLatin1Char(' ') + tr("%1 unavailable").arg(unavailable);
-	if(
-		groupIndex >= 0
-		&& groupIndex < static_cast<int>(resourceModel->resourceTreeGroups.size())
-		&& resourceModel->resourceTreeGroups[groupIndex].marked
-	)
-		label += QLatin1Char(' ') + tr("Marked");
-	item->setText(0, label);
+	item->setText(0, item->data(0, GroupNameRole).toString());
 }
 
 

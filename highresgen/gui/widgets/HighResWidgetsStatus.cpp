@@ -119,7 +119,7 @@ std::array<PerformanceSeries, chartSeriesCount> buildPerformanceSeries()
 		{
 			"gpu_temp",
 			PerformanceChartWidget::tr("GPU Temp"),
-			PerformanceChartWidget::tr("GPU core temperature (\u00B0C) from nvidia-smi. Monitor sustained high temperatures that may cause clock throttling."),
+			PerformanceChartWidget::tr("GPU core temperature (°C) from nvidia-smi. Monitor sustained high temperatures that may cause clock throttling."),
 			QColor(239, 68, 68),
 			&PerformanceChartSample::gpuTempC,
 			SeriesKind::Celsius,
@@ -685,11 +685,11 @@ PerformanceChartWidget::PerformanceChartWidget(QWidget * parent)
 	auto * presetRow = new QHBoxLayout();
 	presetRow->setContentsMargins(0, 0, 0, 0);
 	presetRow->setSpacing(4);
-	auto * allButton = new QPushButton(tr("All"), popupContainer);
-	auto * hardwareButton = new QPushButton(tr("Hardware"), popupContainer);
-	auto * seedvr2Button = new QPushButton(tr("SeedVR2"), popupContainer);
-	auto * noneButton = new QPushButton(tr("None"), popupContainer);
-	for(QPushButton * button : {allButton, hardwareButton, seedvr2Button, noneButton})
+	allSeriesButton = new QPushButton(tr("All"), popupContainer);
+	hardwareSeriesButton = new QPushButton(tr("Hardware"), popupContainer);
+	seedvr2SeriesButton = new QPushButton(tr("SeedVR2"), popupContainer);
+	noneSeriesButton = new QPushButton(tr("None"), popupContainer);
+	for(QPushButton * button : {allSeriesButton, hardwareSeriesButton, seedvr2SeriesButton, noneSeriesButton})
 	{
 		button->setAutoDefault(false);
 		button->setDefault(false);
@@ -747,20 +747,20 @@ PerformanceChartWidget::PerformanceChartWidget(QWidget * parent)
 				canvas->update();
 		}
 	);
-	connect(allButton, &QPushButton::clicked, this, [this]()
+	connect(allSeriesButton, &QPushButton::clicked, this, [this]()
 	{
 		std::array<bool, chartSeriesCount> preset{};
 		preset.fill(true);
 		applySeriesVisibilityPreset(preset);
 	});
-	connect(hardwareButton, &QPushButton::clicked, this, [this]()
+	connect(hardwareSeriesButton, &QPushButton::clicked, this, [this]()
 	{
 		std::array<bool, chartSeriesCount> preset{};
 		for(size_t index = 0; index < 8; ++index)
 			preset[index] = true;
 		applySeriesVisibilityPreset(preset);
 	});
-	connect(seedvr2Button, &QPushButton::clicked, this, [this]()
+	connect(seedvr2SeriesButton, &QPushButton::clicked, this, [this]()
 	{
 		std::array<bool, chartSeriesCount> preset{};
 		// Keep GPU/VRAM/RAM/Speed alongside all SeedVR2 scheduling and latency charts.
@@ -772,7 +772,7 @@ PerformanceChartWidget::PerformanceChartWidget(QWidget * parent)
 			preset[index] = true;
 		applySeriesVisibilityPreset(preset);
 	});
-	connect(noneButton, &QPushButton::clicked, this, [this]()
+	connect(noneSeriesButton, &QPushButton::clicked, this, [this]()
 	{
 		std::array<bool, chartSeriesCount> preset{};
 		preset.fill(false);
@@ -805,7 +805,7 @@ PerformanceChartWidget::PerformanceChartWidget(QWidget * parent)
 	auto * topBar = new QHBoxLayout();
 	topBar->setContentsMargins(8, 4, 8, 2);
 	topBar->setSpacing(6);
-	auto * summaryLabel = new QLabel(
+	summaryLabel = new QLabel(
 		tr("Hardware, throughput, and SeedVR2 memory scheduling"),
 		this
 	);
@@ -837,6 +837,59 @@ PerformanceChartWidget::PerformanceChartWidget(QWidget * parent)
 	});
 	refreshTimer->start();
 	updateCanvasSize();
+}
+
+void PerformanceChartWidget::changeEvent(QEvent * event)
+{
+	if(event->type() == QEvent::LanguageChange)
+		retranslateUi();
+	QWidget::changeEvent(event);
+}
+
+void PerformanceChartWidget::retranslateUi()
+{
+	if(summaryLabel != nullptr)
+		summaryLabel->setText(tr("Hardware, throughput, and SeedVR2 memory scheduling"));
+	if(allSeriesButton != nullptr)
+		allSeriesButton->setText(tr("All"));
+	if(hardwareSeriesButton != nullptr)
+		hardwareSeriesButton->setText(tr("Hardware"));
+	if(seedvr2SeriesButton != nullptr)
+		seedvr2SeriesButton->setText(tr("SeedVR2"));
+	if(noneSeriesButton != nullptr)
+		noneSeriesButton->setText(tr("None"));
+	if(seriesList != nullptr)
+	{
+		const QSignalBlocker blocker(seriesList);
+		const auto seriesDefs = buildPerformanceSeries();
+		const int count = std::min(seriesList->count(), static_cast<int>(seriesDefs.size()));
+		for(int index = 0; index < count; ++index)
+		{
+			if(QListWidgetItem * item = seriesList->item(index))
+			{
+				item->setText(seriesDefs[static_cast<size_t>(index)].label);
+				item->setToolTip(formatSeriesTooltip(seriesDefs[static_cast<size_t>(index)]));
+			}
+		}
+	}
+	updateSeriesButtonLabel();
+	if(rangeSelector != nullptr)
+	{
+		const QSignalBlocker blocker(rangeSelector);
+		if(rangeSelector->count() >= 4)
+		{
+			rangeSelector->setItemText(0, tr("1 minute"));
+			rangeSelector->setItemText(1, tr("10 minutes"));
+			rangeSelector->setItemText(2, tr("1 hour"));
+			rangeSelector->setItemText(3, tr("1 day"));
+		}
+		rangeSelector->setAccessibleName(tr("Performance history range"));
+		rangeSelector->setToolTip(
+			tr("Each range stores up to 120 points. Longer ranges aggregate samples into equal buckets.")
+		);
+	}
+	if(canvas != nullptr)
+		canvas->update();
 }
 
 void PerformanceChartWidget::addSample(const PerformanceChartSample & sample)
@@ -1360,7 +1413,7 @@ void PerformanceChartWidget::paintCanvas(
 						.arg(QString::number(maximum, 'f', 0));
 					break;
 				case SeriesKind::Celsius:
-					rawDetail = tr("avg %1  max %2\u00B0C")
+					rawDetail = tr("avg %1  max %2°C")
 						.arg(QString::number(avg, 'f', 0))
 						.arg(QString::number(maximum, 'f', 0));
 					break;

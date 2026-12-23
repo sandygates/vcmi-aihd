@@ -27,6 +27,8 @@ class HighResMappingPreview;
 
 class HighResMappingDialog final : public QDialog
 {
+	Q_OBJECT
+
 public:
 	explicit HighResMappingDialog(
 		HighResUi::HighResMappingModel model,

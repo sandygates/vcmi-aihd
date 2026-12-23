@@ -22,11 +22,27 @@ void HighResModDialog::rebuildResourceTreeWidget()
 	refreshGenerationExcludedResources();
 	const QSignalBlocker blocker(categoryTree);
 	categoryTree->clear();
-	allResourcesRoot = new QTreeWidgetItem(categoryTree);
-	allResourcesRoot->setText(0, resourceModel->resourceTreeRootName);
-	allResourcesRoot->setData(0, GroupIndexRole, -1);
-	allResourcesRoot->setData(0, GroupNameRole, resourceModel->resourceTreeRootName);
-	allResourcesRoot->setFlags(allResourcesRoot->flags() | Qt::ItemIsUserCheckable);
+	allResourcesRoot = nullptr;
+
+	const bool hasConfiguredGroups = std::any_of(
+		resourceModel->resourceTreeGroups.begin(),
+		resourceModel->resourceTreeGroups.end(),
+		[](const ResourceTreeGroup & group)
+		{
+			return !group.virtualGroup;
+		}
+	);
+	const bool hasConfiguredRoot =
+		hasConfiguredGroups || !resourceModel->resourceTreeRootFiles.empty();
+	if(hasConfiguredRoot)
+	{
+		allResourcesRoot = new QTreeWidgetItem(categoryTree);
+		allResourcesRoot->setText(0, resourceModel->resourceTreeRootName);
+		allResourcesRoot->setData(0, GroupIndexRole, -1);
+		allResourcesRoot->setData(0, GroupNameRole, resourceModel->resourceTreeRootName);
+		allResourcesRoot->setFlags(allResourcesRoot->flags() | Qt::ItemIsUserCheckable);
+		allResourcesRoot->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
+	}
 
 	std::function<bool(QTreeWidgetItem *, const ResourceTreeFolder &, const QVariantList &)> createNode;
 	createNode = [this, &createNode](QTreeWidgetItem * parentItem, const ResourceTreeFolder & node, const QVariantList & nodePath)
@@ -41,7 +57,7 @@ void HighResModDialog::rebuildResourceTreeWidget()
 		item->setData(0, UnavailableResourcesRole, 0);
 		item->setData(0, StatusReadyRole, false);
 		item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-		item->setToolTip(0, node.tooltip);
+		item->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
 
 		bool anySelected = node.selectedByDefault;
 		for(size_t childIndex = 0; childIndex < node.children.size(); ++childIndex)
@@ -51,14 +67,16 @@ void HighResModDialog::rebuildResourceTreeWidget()
 			anySelected = createNode(item, node.children[childIndex], childPath) || anySelected;
 		}
 		item->setCheckState(0, anySelected ? Qt::Checked : Qt::Unchecked);
-		item->setExpanded(true);
+		item->setExpanded(false);
 		return anySelected;
 	};
 
-	for(size_t groupIndex = 0; groupIndex < resourceModel->resourceTreeGroups.size(); ++groupIndex)
+	const auto appendGroup = [&](size_t groupIndex, QTreeWidgetItem * parentItem, bool expanded)
 	{
 		const ResourceTreeGroup & group = resourceModel->resourceTreeGroups[groupIndex];
-		auto * groupItem = new QTreeWidgetItem(allResourcesRoot);
+		auto * groupItem = parentItem != nullptr
+			? new QTreeWidgetItem(parentItem)
+			: new QTreeWidgetItem(categoryTree);
 		groupItem->setText(0, group.name);
 		groupItem->setData(0, GroupIndexRole, static_cast<int>(groupIndex));
 		groupItem->setData(0, GroupNameRole, group.name);
@@ -67,6 +85,7 @@ void HighResModDialog::rebuildResourceTreeWidget()
 		groupItem->setData(0, UnavailableResourcesRole, 0);
 		groupItem->setData(0, StatusReadyRole, false);
 		groupItem->setFlags(groupItem->flags() | Qt::ItemIsUserCheckable);
+		groupItem->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
 
 		bool anySelected = !group.files.empty();
 		for(size_t nodeIndex = 0; nodeIndex < group.folders.size(); ++nodeIndex)
@@ -76,12 +95,25 @@ void HighResModDialog::rebuildResourceTreeWidget()
 			anySelected = createNode(groupItem, group.folders[nodeIndex], nodePath) || anySelected;
 		}
 		groupItem->setCheckState(0, anySelected ? Qt::Checked : Qt::Unchecked);
-		if(!anySelected)
-			groupItem->setToolTip(0, tr("Not selected by default."));
-		groupItem->setExpanded(true);
+		groupItem->setExpanded(expanded);
+	};
+
+	for(size_t groupIndex = 0; groupIndex < resourceModel->resourceTreeGroups.size(); ++groupIndex)
+	{
+		if(!resourceModel->resourceTreeGroups[groupIndex].virtualGroup && allResourcesRoot != nullptr)
+			appendGroup(groupIndex, allResourcesRoot, false);
 	}
-	allResourcesRoot->setCheckState(0, Qt::Checked);
-	allResourcesRoot->setExpanded(true);
+	if(allResourcesRoot != nullptr)
+	{
+		allResourcesRoot->setCheckState(0, Qt::Checked);
+		allResourcesRoot->setExpanded(true);
+	}
+	for(size_t groupIndex = 0; groupIndex < resourceModel->resourceTreeGroups.size(); ++groupIndex)
+	{
+		if(resourceModel->resourceTreeGroups[groupIndex].virtualGroup)
+			appendGroup(groupIndex, nullptr, true);
+	}
+
 	updateCategoryTreeWidth();
 	loadPostProcessingSelection();
 	rebuildPostProcessingScopeTree();
@@ -153,7 +185,7 @@ std::vector<ResourcePath> HighResModDialog::resourcesForTreeItem(
 ) const
 {
 	std::vector<ResourcePath> result;
-	if(!item || !allResourcesRoot)
+	if(!item)
 		return result;
 
 	QSet<QString> seen;
@@ -188,6 +220,8 @@ std::vector<ResourcePath> HighResModDialog::resourcesForTreeItem(
 		}
 		for(const ResourceTreeGroup & group : resourceModel->resourceTreeGroups)
 		{
+			if(group.virtualGroup)
+				continue;
 			for(const ResourcePath & resource : group.files)
 			{
 				const QString key = resourceCacheKey(resource);
@@ -238,17 +272,18 @@ std::vector<ResourcePath> HighResModDialog::resourcesForTreeItem(
 QTreeWidgetItem * HighResModDialog::categoryItemForResource(const ResourcePath & resource) const
 {
 	const QString key = resourceCacheKey(resource);
-	if(!allResourcesRoot)
-		return nullptr;
-	if(std::any_of(
-		resourceModel->resourceTreeRootFiles.begin(),
-		resourceModel->resourceTreeRootFiles.end(),
-		[&key](const ResourcePath & file)
-		{
-			return resourceCacheKey(file) == key;
-		}
-	))
+	if(allResourcesRoot != nullptr
+		&& std::any_of(
+			resourceModel->resourceTreeRootFiles.begin(),
+			resourceModel->resourceTreeRootFiles.end(),
+			[&key](const ResourcePath & file)
+			{
+				return resourceCacheKey(file) == key;
+			}
+		))
+	{
 		return allResourcesRoot;
+	}
 
 	std::function<QTreeWidgetItem *(QTreeWidgetItem *, const ResourceTreeFolder &)> findItem;
 	findItem = [&key, &findItem](QTreeWidgetItem * item, const ResourceTreeFolder & folder) -> QTreeWidgetItem *
@@ -272,12 +307,11 @@ QTreeWidgetItem * HighResModDialog::categoryItemForResource(const ResourcePath &
 		return nullptr;
 	};
 
-	for(int rootIndex = 0; rootIndex < allResourcesRoot->childCount(); ++rootIndex)
+	const auto findInGroupItem = [&](QTreeWidgetItem * groupItem) -> QTreeWidgetItem *
 	{
-		QTreeWidgetItem * groupItem = allResourcesRoot->child(rootIndex);
 		const int groupIndex = groupItem->data(0, GroupIndexRole).toInt();
 		if(groupIndex < 0 || groupIndex >= static_cast<int>(resourceModel->resourceTreeGroups.size()))
-			continue;
+			return nullptr;
 		const ResourceTreeGroup & group = resourceModel->resourceTreeGroups[groupIndex];
 		const auto found = std::find_if(
 			group.files.begin(),
@@ -296,6 +330,24 @@ QTreeWidgetItem * HighResModDialog::categoryItemForResource(const ResourcePath &
 			if(QTreeWidgetItem * result = findItem(groupItem->child(nodeIndex), nodes[nodeIndex]))
 				return result;
 		}
+		return nullptr;
+	};
+
+	if(allResourcesRoot != nullptr)
+	{
+		for(int rootIndex = 0; rootIndex < allResourcesRoot->childCount(); ++rootIndex)
+		{
+			if(QTreeWidgetItem * result = findInGroupItem(allResourcesRoot->child(rootIndex)))
+				return result;
+		}
+	}
+	for(int topIndex = 0; topIndex < categoryTree->topLevelItemCount(); ++topIndex)
+	{
+		QTreeWidgetItem * topItem = categoryTree->topLevelItem(topIndex);
+		if(topItem == allResourcesRoot)
+			continue;
+		if(QTreeWidgetItem * result = findInGroupItem(topItem))
+			return result;
 	}
 	return nullptr;
 }
@@ -487,7 +539,7 @@ void HighResModDialog::updateCategoryTreeWidth()
 
 void HighResModDialog::updateTreeSelectionStates()
 {
-	if(!allResourcesRoot)
+	if(categoryTree->topLevelItemCount() == 0)
 		return;
 	const QSignalBlocker blocker(categoryTree);
 
@@ -495,6 +547,7 @@ void HighResModDialog::updateTreeSelectionStates()
 	{
 		int total = 0;
 		int generated = 0;
+		int selectable = 0;
 		int selected = 0;
 		int excluded = 0;
 		int unavailable = 0;
@@ -503,73 +556,172 @@ void HighResModDialog::updateTreeSelectionStates()
 		{
 			total += other.total;
 			generated += other.generated;
+			selectable += other.selectable;
 			selected += other.selected;
 			excluded += other.excluded;
 			unavailable += other.unavailable;
 		}
 	};
-	struct AlgorithmState
-	{
-		std::optional<HDAlgorithm> value;
-		bool mixed = false;
-
-		void add(const AlgorithmState & other)
-		{
-			mixed = mixed || other.mixed;
-			if(!other.value)
-				return;
-			if(!value)
-				value = other.value;
-			else if(*value != *other.value)
-				mixed = true;
-		}
-
-		void add(HDAlgorithm algorithm)
-		{
-			if(!value)
-				value = algorithm;
-			else if(*value != algorithm)
-				mixed = true;
-		}
-	};
 	struct NodeState
 	{
 		Counts counts;
-		AlgorithmState algorithm;
+		QSet<QString> schemes;
 
 		void add(const NodeState & other)
 		{
 			counts.add(other.counts);
-			algorithm.add(other.algorithm);
+			schemes.unite(other.schemes);
 		}
 	};
+
+	const QBrush schemeBrush(QColor(97, 112, 128));
+	const QBrush countBrush(QColor(132, 144, 157));
 
 	const auto countResource = [this](Counts & counts, const ResourcePath & resource)
 	{
 		const QString key = resourceCacheKey(resource);
+		const bool generated = resourceModel->generatedResourceKeys.contains(key);
+		const bool excluded = resourceModel->generationExcludedResourceKeys.contains(key);
+		const bool unavailable = resourceModel->unavailableResourceKeys.contains(key);
+		const bool selectable = !generated && !excluded && !unavailable;
 		++counts.total;
-		counts.generated += resourceModel->generatedResourceKeys.contains(key) ? 1 : 0;
-		counts.selected += resourceModel->selectedResourceKeys.contains(key) ? 1 : 0;
-		counts.excluded += resourceModel->generationExcludedResourceKeys.contains(key) ? 1 : 0;
-		counts.unavailable += resourceModel->unavailableResourceKeys.contains(key) ? 1 : 0;
-	};
-	const auto colorForState = [this](const NodeState & state)
-	{
-		if(state.counts.total > 0 && state.counts.excluded == state.counts.total)
-			return excludedResourceColor();
-		if(state.algorithm.value && !state.algorithm.mixed)
-			return algorithmColor(*state.algorithm.value);
-		return palette().color(QPalette::Text);
+		counts.generated += generated ? 1 : 0;
+		counts.excluded += excluded ? 1 : 0;
+		counts.unavailable += unavailable ? 1 : 0;
+		counts.selectable += selectable ? 1 : 0;
+		counts.selected += selectable && resourceModel->selectedResourceKeys.contains(key) ? 1 : 0;
 	};
 
-	std::function<NodeState(QTreeWidgetItem *, const ResourceTreeFolder &)> updateNode;
-	updateNode = [&](QTreeWidgetItem * item, const ResourceTreeFolder & node)
+	const auto schemeLabel = [this](HDAlgorithm algorithm, bool skipped) -> QString
 	{
+		return skipped ? tr("None") : algorithmDisplayName(algorithm);
+	};
+
+	const auto formatSchemeSummary = [this](
+		const QSet<QString> & schemes,
+		const QString & fallbackLabel
+	) -> QString
+	{
+		if(schemes.isEmpty())
+			return fallbackLabel;
+		if(schemes.size() == 1)
+			return *schemes.cbegin();
+		return tr("Mixed");
+	};
+
+	const auto applyNodeVisuals = [
+		this,
+		&schemeBrush,
+		&countBrush,
+		&formatSchemeSummary
+	](
+		QTreeWidgetItem * item,
+		const QString & name,
+		const NodeState & state,
+		bool skipGeneration,
+		const QString & fallbackScheme
+	)
+	{
+		const Counts & counts = state.counts;
+		const QString schemeText = formatSchemeSummary(state.schemes, fallbackScheme);
+		const QString countText = QStringLiteral("%1/%2")
+			.arg(counts.generated)
+			.arg(counts.total);
+
+		item->setText(0, name);
+		item->setText(1, schemeText);
+		item->setText(2, countText);
+		item->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
+		item->setData(0, Qt::ForegroundRole, QVariant());
+		item->setForeground(1, schemeBrush);
+		item->setForeground(2, countBrush);
+		item->setData(0, TotalResourcesRole, counts.total);
+		item->setData(0, GeneratedResourcesRole, counts.generated);
+		item->setData(0, UnavailableResourcesRole, counts.unavailable);
+		item->setData(0, StatusReadyRole, true);
+		item->setDisabled(false);
+
+		const bool completed = counts.total > 0 && counts.generated == counts.total;
+		const bool fullySelected = !skipGeneration
+			&& counts.selectable > 0
+			&& counts.selected == counts.selectable;
+		const bool partiallySelected = !skipGeneration
+			&& !completed
+			&& counts.selected > 0
+			&& counts.selected < counts.selectable;
+		const bool checkDisabled = skipGeneration || counts.selectable == 0;
+
+		TreeCheckVisualState visualState = TreeCheckVisualState::Ready;
+		if(fullySelected)
+			visualState = TreeCheckVisualState::Selected;
+		else if(partiallySelected)
+			visualState = TreeCheckVisualState::PartialSelected;
+		else if(completed)
+			visualState = TreeCheckVisualState::Generated;
+		else if(counts.generated > 0)
+			visualState = checkDisabled
+				? TreeCheckVisualState::PartialGeneratedDisabled
+				: TreeCheckVisualState::PartialGenerated;
+		else if(skipGeneration || checkDisabled)
+			visualState = TreeCheckVisualState::Disabled;
+
+		item->setData(0, TreeCheckStateRole, static_cast<int>(visualState));
+		item->setData(0, DisabledCheckboxRole, checkDisabled);
+
+		if(checkDisabled)
+		{
+			item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable);
+			item->setCheckState(0, completed ? Qt::Checked : Qt::Unchecked);
+		}
+		else
+		{
+			item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+			item->setCheckState(
+				0,
+				fullySelected
+					? Qt::Checked
+					: partiallySelected
+						? Qt::PartiallyChecked
+						: Qt::Unchecked
+			);
+		}
+
+		QString checkTooltip;
+		if(fullySelected)
+			checkTooltip = tr("Selected %1 / %2").arg(counts.selected).arg(counts.selectable);
+		else if(partiallySelected)
+			checkTooltip = tr("Partially selected %1 / %2").arg(counts.selected).arg(counts.selectable);
+		else if(completed)
+			checkTooltip = tr("Already generated %1 / %2").arg(counts.generated).arg(counts.total);
+		else if(skipGeneration)
+			checkTooltip = tr("Disabled: excluded from HD generation");
+		else if(counts.generated > 0 && checkDisabled)
+			checkTooltip = tr("Partially generated %1 / %2; not selectable").arg(counts.generated).arg(counts.total);
+		else if(counts.generated > 0)
+			checkTooltip = tr("Partially generated %1 / %2; selected %3 / %4")
+				.arg(counts.generated)
+				.arg(counts.total)
+				.arg(counts.selected)
+				.arg(counts.selectable);
+		else if(checkDisabled)
+			checkTooltip = tr("Disabled: no generatable files");
+		else
+			checkTooltip = tr("Available for generation");
+
+		item->setToolTip(0, QStringLiteral("%1\n%2").arg(name, checkTooltip));
+		item->setToolTip(1, schemeText);
+		item->setToolTip(2, tr("Generated %1 / Total %2").arg(counts.generated).arg(counts.total));
+	};
+
+	std::function<NodeState(QTreeWidgetItem *, const ResourceTreeFolder &, bool)> updateNode;
+	updateNode = [&](QTreeWidgetItem * item, const ResourceTreeFolder & node, bool inheritedSkip)
+	{
+		const bool skipped = inheritedSkip || node.skipGeneration;
 		NodeState state;
 		for(const ResourcePath & resource : node.files)
 			countResource(state.counts, resource);
-		if(!node.files.empty() && !node.skipGeneration)
-			state.algorithm.add(node.algorithm);
+		if(!node.files.empty())
+			state.schemes.insert(schemeLabel(node.algorithm, skipped));
 
 		const int childCount = std::min(
 			item->childCount(),
@@ -579,171 +731,85 @@ void HighResModDialog::updateTreeSelectionStates()
 		{
 			state.add(updateNode(
 				item->child(childIndex),
-				node.children[childIndex]
+				node.children[childIndex],
+				skipped
 			));
 		}
 
-		item->setData(0, TotalResourcesRole, state.counts.total);
-		item->setData(0, GeneratedResourcesRole, state.counts.generated);
-		item->setData(0, UnavailableResourcesRole, state.counts.unavailable);
-		item->setData(0, StatusReadyRole, true);
-		updateResourceTreeItemLabel(item);
-		item->setForeground(0, QBrush(colorForState(state)));
-
-		const int selectable = std::max(
-			0,
-			state.counts.total
-				- state.counts.generated
-				- state.counts.excluded
-				- state.counts.unavailable
+		applyNodeVisuals(
+			item,
+			node.name,
+			state,
+			skipped,
+			schemeLabel(node.algorithm, skipped)
 		);
-		const QString algorithmTooltip = node.skipGeneration
-			? tr("Excluded from HD generation (None).")
-			: !node.files.empty()
-				? tr("Upscale algorithm: %1").arg(algorithmDisplayName(node.algorithm))
-				: QString();
-		const auto tooltipWithAlgorithm = [&algorithmTooltip](const QString & tooltip)
-		{
-			if(algorithmTooltip.isEmpty())
-				return tooltip;
-			if(tooltip.isEmpty())
-				return algorithmTooltip;
-			return tooltip + QLatin1Char('\n') + algorithmTooltip;
-		};
-		item->setDisabled(false);
-		item->setData(0, DisabledCheckboxRole, false);
-		if(state.counts.total == 0)
-		{
-			item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable);
-			item->setCheckState(0, Qt::Unchecked);
-			item->setData(0, DisabledCheckboxRole, true);
-			item->setToolTip(0, tooltipWithAlgorithm(tr("No files are assigned to this folder.")));
-		}
-		else if(selectable == 0)
-		{
-			item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable);
-			item->setCheckState(0, Qt::Unchecked);
-			item->setData(0, DisabledCheckboxRole, true);
-			item->setToolTip(
-				0,
-				tooltipWithAlgorithm(
-					state.counts.unavailable > 0
-						? tr("All files in this folder are already generated, excluded, or unavailable for direct generation.")
-						: state.counts.excluded == state.counts.total
-						? tr("All files in this folder are excluded from HD generation.")
-						: tr("All files in this folder have already been generated.")
-				)
-			);
-		}
-		else
-		{
-			item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-			item->setCheckState(
-				0,
-				state.counts.selected == selectable
-					? Qt::Checked
-					: state.counts.selected > 0
-						? Qt::PartiallyChecked
-						: Qt::Unchecked
-			);
-			item->setToolTip(0, tooltipWithAlgorithm(node.tooltip));
-		}
 		return state;
 	};
 
-	Counts allCounts;
-	for(int groupIndex = 0; groupIndex < allResourcesRoot->childCount(); ++groupIndex)
+	const auto updateGroupItem = [&](QTreeWidgetItem * groupItem) -> NodeState
 	{
-		QTreeWidgetItem * group = allResourcesRoot->child(groupIndex);
-		if(groupIndex >= static_cast<int>(resourceModel->resourceTreeGroups.size()))
-			continue;
+		NodeState groupState;
+		const int groupIndex = groupItem->data(0, GroupIndexRole).toInt();
+		if(groupIndex < 0 || groupIndex >= static_cast<int>(resourceModel->resourceTreeGroups.size()))
+			return groupState;
 		const ResourceTreeGroup & groupData =
 			resourceModel->resourceTreeGroups[groupIndex];
-		NodeState groupState;
 		for(const ResourcePath & resource : groupData.files)
 			countResource(groupState.counts, resource);
-		if(!groupData.files.empty() && !groupData.skipGeneration)
-			groupState.algorithm.add(groupData.algorithm);
+		if(!groupData.files.empty())
+			groupState.schemes.insert(schemeLabel(groupData.algorithm, groupData.skipGeneration));
+
 		const int folderCount = std::min(
-			group->childCount(),
+			groupItem->childCount(),
 			static_cast<int>(groupData.folders.size())
 		);
 		for(int nodeIndex = 0; nodeIndex < folderCount; ++nodeIndex)
 		{
 			groupState.add(updateNode(
-				group->child(nodeIndex),
-				groupData.folders[nodeIndex]
+				groupItem->child(nodeIndex),
+				groupData.folders[nodeIndex],
+				groupData.skipGeneration
 			));
 		}
-		group->setData(0, TotalResourcesRole, groupState.counts.total);
-		group->setData(0, GeneratedResourcesRole, groupState.counts.generated);
-		group->setData(0, UnavailableResourcesRole, groupState.counts.unavailable);
-		updateResourceTreeItemLabel(group);
-		group->setDisabled(false);
-		group->setData(0, DisabledCheckboxRole, false);
-		group->setForeground(0, QBrush(colorForState(groupState)));
-		const int selectable = std::max(
-			0,
-			groupState.counts.total
-				- groupState.counts.generated
-				- groupState.counts.excluded
-				- groupState.counts.unavailable
-		);
-		if(selectable > 0)
-		{
-			group->setFlags(group->flags() | Qt::ItemIsUserCheckable);
-			group->setCheckState(
-				0,
-				groupState.counts.selected == selectable
-					? Qt::Checked
-					: groupState.counts.selected > 0
-						? Qt::PartiallyChecked
-						: Qt::Unchecked
-			);
-		}
-		else
-		{
-			group->setFlags(group->flags() & ~Qt::ItemIsUserCheckable);
-			group->setCheckState(0, Qt::Unchecked);
-			group->setData(0, DisabledCheckboxRole, true);
-		}
-		allCounts.add(groupState.counts);
-	}
-	for(const ResourcePath & resource : resourceModel->resourceTreeRootFiles)
-		countResource(allCounts, resource);
 
-	allResourcesRoot->setText(
-		0,
-		allCounts.unavailable > 0
-			? tr("%1 (%2/%3), %4 unavailable")
-				.arg(resourceModel->resourceTreeRootName)
-				.arg(allCounts.generated)
-				.arg(allCounts.total)
-				.arg(allCounts.unavailable)
-			: tr("%1 (%2/%3)")
-				.arg(resourceModel->resourceTreeRootName)
-				.arg(allCounts.generated)
-				.arg(allCounts.total)
-	);
-	allResourcesRoot->setData(0, UnavailableResourcesRole, allCounts.unavailable);
-	allResourcesRoot->setDisabled(false);
-	allResourcesRoot->setForeground(0, QBrush(palette().color(QPalette::Text)));
-	const int selectable = std::max(
-		0,
-		allCounts.total
-			- allCounts.generated
-			- allCounts.excluded
-			- allCounts.unavailable
-	);
-	allResourcesRoot->setData(0, DisabledCheckboxRole, selectable == 0);
-	if(selectable == 0)
-		allResourcesRoot->setCheckState(0, Qt::Unchecked);
-	else if(allCounts.selected == 0)
-		allResourcesRoot->setCheckState(0, Qt::Unchecked);
-	else if(allCounts.selected == selectable)
-		allResourcesRoot->setCheckState(0, Qt::Checked);
-	else
-		allResourcesRoot->setCheckState(0, Qt::PartiallyChecked);
+		applyNodeVisuals(
+			groupItem,
+			groupData.name,
+			groupState,
+			groupData.skipGeneration,
+			schemeLabel(groupData.algorithm, groupData.skipGeneration)
+		);
+		return groupState;
+	};
+
+	if(allResourcesRoot != nullptr)
+	{
+		NodeState rootState;
+		for(const ResourcePath & resource : resourceModel->resourceTreeRootFiles)
+			countResource(rootState.counts, resource);
+		if(!resourceModel->resourceTreeRootFiles.empty())
+			rootState.schemes.insert(algorithmDisplayName(HDAlgorithm::REALESRGAN));
+
+		for(int childIndex = 0; childIndex < allResourcesRoot->childCount(); ++childIndex)
+			rootState.add(updateGroupItem(allResourcesRoot->child(childIndex)));
+
+		applyNodeVisuals(
+			allResourcesRoot,
+			resourceModel->resourceTreeRootName,
+			rootState,
+			false,
+			QStringLiteral("-")
+		);
+	}
+
+	for(int topIndex = 0; topIndex < categoryTree->topLevelItemCount(); ++topIndex)
+	{
+		QTreeWidgetItem * topItem = categoryTree->topLevelItem(topIndex);
+		if(topItem == allResourcesRoot)
+			continue;
+		updateGroupItem(topItem);
+	}
+
 	updateResourceTableHeaderState();
 	updateGenerationScopeSummaries();
 }

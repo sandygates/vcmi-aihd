@@ -12,6 +12,7 @@
 #include "StdInc.h"
 
 #include "../../core/generation/HighResModGenerator.h"
+#include "../common/HighResDialogHelpers.h"
 #include "../generation/HighResGenerationController.h"
 #include "../mappings/HighResMappingModel.h"
 #include "../preview/HighResPreviewModel.h"
@@ -33,6 +34,7 @@
 class QCheckBox;
 class QComboBox;
 class QEvent;
+class QGridLayout;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -53,6 +55,7 @@ class QToolButton;
 class CheckableHeaderView;
 class HighResModCatalog;
 class HighResGuiLogTarget;
+class HighResSchemeDialog;
 class HighResSchemeManager;
 class CResourceHandler;
 class AnimationMappingEditorServer;
@@ -65,6 +68,7 @@ struct HighResWebResponse;
 class PreviewLabel;
 class PreviewPanel;
 class PreviewPlaybackControls;
+class PerformanceChartWidget;
 class ProgressBar;
 
 namespace HighResUi
@@ -84,6 +88,7 @@ public:
 	void initializeVcmi();
 
 protected:
+	void changeEvent(QEvent * event) override;
 	void closeEvent(QCloseEvent * event) override;
 	bool eventFilter(QObject * watched, QEvent * event) override;
 
@@ -164,6 +169,7 @@ private:
 	void sourceModChanged(int index);
 	void sourceConfigChanged(int index);
 	void refreshSourceConfigCombo(const QString & preferredConfig = {});
+	void refreshSourceConfigLabels();
 	void reloadResourceCatalog();
 	bool activateSelectedSource(
 		std::vector<SourceModGroup> & groups,
@@ -461,6 +467,12 @@ private:
 	QImage originalPreviewImage(int frameIndex, int factor);
 	QImage generatedPreviewImage(int frameIndex);
 	void updatePreviewModeButtons(bool generatedAvailable);
+	void populateLanguageCombo();
+	void languageChanged(int index);
+	void retranslateUi();
+	void setAdvancedPanelVisible(bool visible);
+	void rebuildSourceControlsLayout(bool expanded);
+	void updateOutputScaleRecommendationTooltip();
 
 	std::shared_ptr<CResourceHandler> sourceFilesystem;
 	std::unique_ptr<HighResModCatalog> modCatalog;
@@ -469,12 +481,21 @@ private:
 	std::unique_ptr<HighResResourceModel> resourceModel;
 	std::unique_ptr<HighResUi::HighResMappingModel> mappingModel;
 	std::unique_ptr<HighResSchemeManager> schemeManager;
+	QLabel * sourceLabel;
+	QLabel * configLabel;
+	QLabel * outputScalesLabel;
+	QLabel * hintLabel;
+	QLabel * logLevelLabel;
+	QGridLayout * sourceControlsLayout;
 	QComboBox * sourceModCombo;
 	QComboBox * sourceConfigCombo;
-	QPushButton * schemesButton;
+	QComboBox * languageCombo;
+	HighResSchemeDialog * schemesPanel;
 	QCheckBox * scale2CheckBox;
 	QCheckBox * scale3CheckBox;
 	QCheckBox * scale4CheckBox;
+	QToolButton * outputScaleInfoButton;
+	HighResUi::RecommendedOutputScale recommendedOutputScale;
 	QWidget * generationScopePanel;
 	QCheckBox * categoryTreeEnabledCheckBox;
 	QCheckBox * mappingEnabledCheckBox;
@@ -486,6 +507,8 @@ private:
 	QTreeWidget * postProcessingScopeTree;
 	QPushButton * saveTreeButton;
 	QPushButton * advancedButton;
+	QPushButton * advancedToggleButton;
+	QWidget * advancedPanel;
 	std::unique_ptr<AnimationMappingEditorServer> animationMappingServer;
 	std::unique_ptr<CutoutBoundaryEditorServer> cutoutBoundaryServer;
 	std::unique_ptr<DefPairingEditorServer> defPairingServer;
@@ -514,6 +537,8 @@ private:
 	QPushButton * startButton;
 	QPushButton * cancelButton;
 	QTabWidget * diagnosticTabs;
+	QWidget * logPanel;
+	PerformanceChartWidget * performanceChart;
 	QComboBox * logLevelCombo;
 	QPlainTextEdit * logView;
 	QWidget * pipelineLogPanel;
@@ -602,4 +627,6 @@ private:
 	quint64 estimateGeneration = 0;
 	quint64 sourceLoadGeneration = 0;
 	bool estimateUpToDate = false;
+	bool advancedMode = false;
+	QSize expandedWindowSize{1000, 680};
 };

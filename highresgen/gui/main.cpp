@@ -10,6 +10,7 @@
 #include "StdInc.h"
 
 #include "common/HighResDialogHelpers.h"
+#include "common/HighResLocalization.h"
 #include "dialog/HighResModDialog.h"
 #include "dialog/SimpleHighResDialog.h"
 
@@ -70,6 +71,15 @@ bool initializeVcmi(QString & error)
 	try
 	{
 		initializeBaseFilesystem(false);
+		const auto * baseLoader = CResourceHandler::get();
+		if(baseLoader == nullptr || !baseLoader->existsResource(ResourcePath("DATA/GENRLTXT.TXT")))
+		{
+			error = QCoreApplication::translate(
+				"HighResModDialog",
+				"Heroes III game data was not found. Please install or import the game data in VCMI Launcher first."
+			);
+			return false;
+		}
 		logGlobal->info(
 			"Simple GUI mode: base filesystem initialized in %lld ms",
 			timer.elapsed()
@@ -123,6 +133,7 @@ int main(int argc, char * argv[])
 		"Qt GUI command line: %s",
 		QCoreApplication::arguments().join(QLatin1Char(' ')).toStdString()
 	);
+	HighResLocalization::initializeFromEnvironment(QCoreApplication::arguments());
 
 	std::unique_ptr<QDialog> dialog;
 	if(QCoreApplication::arguments().contains(QStringLiteral("--simple")))
@@ -132,7 +143,7 @@ int main(int argc, char * argv[])
 		{
 			QMessageBox::critical(
 				nullptr,
-				QCoreApplication::translate("HighResModDialog", "High-resolution generator"),
+				QCoreApplication::translate("HighResModDialog", "AI HD Tool (Generate HD Mod)"),
 				QCoreApplication::translate("HighResModDialog", "Failed to initialize VCMI resources: %1").arg(error)
 			);
 			return 1;

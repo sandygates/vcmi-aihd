@@ -165,7 +165,7 @@ void HighResModDialog::initializeSourceModCombo()
 {
 	QSignalBlocker blocker(sourceModCombo);
 	sourceModCombo->clear();
-	sourceModCombo->addItem(tr("Data"), QString());
+	sourceModCombo->addItem(tr("Game Data (data)"), QString());
 	sourceModCombo->setItemData(
 		0,
 		QString(),
@@ -173,7 +173,7 @@ void HighResModDialog::initializeSourceModCombo()
 	);
 	sourceModCombo->setItemData(
 		0,
-		tr("Use the built-in game data as the source."),
+		tr("Use the built-in game data as the target."),
 		Qt::ToolTipRole
 	);
 
@@ -224,16 +224,19 @@ void HighResModDialog::initializeSourceModCombo()
 	for(const ModSource & mod : mods)
 	{
 		const int index = sourceModCombo->count();
-		sourceModCombo->addItem(tr("%1 [%2]").arg(mod.name, mod.directory), mod.id);
+		sourceModCombo->addItem(
+			tr("Mod: %1 [%2]").arg(mod.name, mod.directory),
+			mod.id
+		);
 		sourceModCombo->setItemData(index, mod.directory, SourceDirectoryRole);
 		sourceModCombo->setItemData(
 			index,
-			tr("Generate from %1 as the source.").arg(mod.name),
+			tr("Generate from %1 [%2] as the target.").arg(mod.name, mod.directory),
 			Qt::ToolTipRole
 		);
 	}
 	sourceModCombo->setCurrentIndex(0);
-	sourceModCombo->setToolTip(tr("Select the game data or an installed mod as the source."));
+	sourceModCombo->setToolTip(tr("Select the game data or an installed mod as the target."));
 	activeSourceIndex = 0;
 	activeSourceModId.clear();
 	activeSourceDirectory.clear();
@@ -261,7 +264,7 @@ void HighResModDialog::refreshSourceConfigCombo(
 		: selectedSourceModId();
 	QStringList configs = sourceConfigNames(sourceId);
 	if(configs.isEmpty())
-		configs.push_back(QStringLiteral("Real-ESRGAN"));
+		configs.push_back(QStringLiteral("Optimal"));
 
 	QSettings settings;
 	const QString settingsKey =
@@ -270,7 +273,7 @@ void HighResModDialog::refreshSourceConfigCombo(
 	if(desired.isEmpty())
 		desired = settings.value(settingsKey).toString().trimmed();
 	if(desired.isEmpty())
-		desired = QStringLiteral("Real-ESRGAN");
+		desired = QStringLiteral("Optimal");
 
 	int targetIndex = -1;
 	for(int index = 0; index < configs.size(); ++index)
@@ -283,16 +286,18 @@ void HighResModDialog::refreshSourceConfigCombo(
 	}
 	if(targetIndex < 0)
 	{
-		for(int index = 0; index < configs.size(); ++index)
+		for(const QString & fallback : {QStringLiteral("Optimal"), QStringLiteral("Real-ESRGAN")})
 		{
-			if(configs.at(index).compare(
-				   QStringLiteral("Real-ESRGAN"),
-				   Qt::CaseInsensitive
-			   ) == 0)
+			for(int index = 0; index < configs.size(); ++index)
 			{
-				targetIndex = index;
-				break;
+				if(configs.at(index).compare(fallback, Qt::CaseInsensitive) == 0)
+				{
+					targetIndex = index;
+					break;
+				}
 			}
+			if(targetIndex >= 0)
+				break;
 		}
 		if(targetIndex < 0)
 			targetIndex = 0;
@@ -301,7 +306,24 @@ void HighResModDialog::refreshSourceConfigCombo(
 	const QSignalBlocker blocker(sourceConfigCombo);
 	sourceConfigCombo->clear();
 	for(const QString & config : configs)
-		sourceConfigCombo->addItem(config, config);
+	{
+		const QString summary = sourceConfigSummary(sourceId, config);
+		const QString label = summary.isEmpty()
+			? config
+			: QStringLiteral("%1 (%2)").arg(config, summary);
+		const int index = sourceConfigCombo->count();
+		sourceConfigCombo->addItem(label, config);
+		sourceConfigCombo->setItemData(
+			index,
+			summary.isEmpty()
+				? tr("HD plan directory: %1").arg(sourceConfigDirectory(sourceId, config))
+				: QStringLiteral("%1\n%2").arg(
+					  summary,
+					  tr("HD plan directory: %1").arg(sourceConfigDirectory(sourceId, config))
+				  ),
+			Qt::ToolTipRole
+		);
+	}
 	sourceConfigCombo->setCurrentIndex(targetIndex);
 	activeConfigName = configs.at(targetIndex);
 	sourceConfigCombo->setEnabled(
@@ -311,7 +333,7 @@ void HighResModDialog::refreshSourceConfigCombo(
 		&& !deletionRunning
 	);
 	sourceConfigCombo->setToolTip(
-		tr("Config directory: %1").arg(sourceConfigDirectory(
+		tr("HD plan directory: %1").arg(sourceConfigDirectory(
 			sourceId,
 			activeConfigName
 		))
@@ -328,6 +350,37 @@ void HighResModDialog::refreshSourceConfigCombo(
 			HighResModGenerator::EAlgorithm::REALESRGAN
 		).toStdString()
 	);
+}
+
+void HighResModDialog::refreshSourceConfigLabels()
+{
+	if(sourceConfigCombo == nullptr)
+		return;
+	const QString sourceId = selectedSourceModId().isEmpty()
+		? QStringLiteral("data")
+		: selectedSourceModId();
+	const QSignalBlocker blocker(sourceConfigCombo);
+	for(int index = 0; index < sourceConfigCombo->count(); ++index)
+	{
+		const QString config = sourceConfigCombo->itemData(index).toString();
+		if(config.isEmpty())
+			continue;
+		const QString summary = sourceConfigSummary(sourceId, config);
+		const QString label = summary.isEmpty()
+			? config
+			: QStringLiteral("%1 (%2)").arg(config, summary);
+		sourceConfigCombo->setItemText(index, label);
+		sourceConfigCombo->setItemData(
+			index,
+			summary.isEmpty()
+				? tr("HD plan directory: %1").arg(sourceConfigDirectory(sourceId, config))
+				: QStringLiteral("%1\n%2").arg(
+					  summary,
+					  tr("HD plan directory: %1").arg(sourceConfigDirectory(sourceId, config))
+				  ),
+			Qt::ToolTipRole
+		);
+	}
 }
 
 void HighResModDialog::sourceConfigChanged(int index)
@@ -367,7 +420,7 @@ void HighResModDialog::sourceConfigChanged(int index)
 
 	activeConfigName = nextConfig;
 	sourceConfigCombo->setToolTip(
-		tr("Config directory: %1").arg(sourceConfigDirectory(
+		tr("HD plan directory: %1").arg(sourceConfigDirectory(
 			selectedSourceModId().isEmpty()
 				? QStringLiteral("data")
 				: selectedSourceModId(),
@@ -443,7 +496,7 @@ void HighResModDialog::sourceModChanged(int index)
 	sourceConfigCombo->setEnabled(false);
 	progressBar->setRange(0, 0);
 	progressPercentLabel->setText(QStringLiteral("..."));
-	setStatusText(tr("Loading source %1...").arg(targetLabel));
+	setStatusText(tr("Loading target %1...").arg(targetLabel));
 
 	const quint64 generation = ++sourceLoadGeneration;
 	const HighResModCatalog * catalog = modCatalog.get();
@@ -867,6 +920,7 @@ void HighResModDialog::clearResourceSourceState(bool keepSourceLocations)
 		categoryTree->clear();
 		allResourcesRoot = new QTreeWidgetItem(categoryTree);
 		allResourcesRoot->setText(0, tr("Loading resources..."));
+		allResourcesRoot->setFirstColumnSpanned(true);
 		allResourcesRoot->setFlags(Qt::ItemIsEnabled);
 	}
 	updateStartButtonState();
@@ -1363,7 +1417,6 @@ void HighResModDialog::finishCatalogLoadStage(
 					{
 						applyGenerationStatusCache(statuses, indexElapsedMs);
 					}
-					applyDetectedGeneratedScales();
 					resourceModel->treeReady = true;
 					sourceLoading = false;
 					refreshGenerationStatus();
@@ -1406,7 +1459,6 @@ void HighResModDialog::finishCatalogLoadStage(
 					if(!initialCatalogLoaded)
 					{
 						initialCatalogLoaded = true;
-						benchmarkPerformance();
 					}
 				},
 				Qt::QueuedConnection

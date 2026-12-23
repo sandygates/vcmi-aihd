@@ -183,7 +183,7 @@ void HighResModDialog::primeGenerationStatusCacheAsync(
 
 void HighResModDialog::refreshGenerationStatusAsync()
 {
-	if(!allResourcesRoot)
+	if(categoryTree->topLevelItemCount() == 0)
 		return;
 	if(resourceModel->generatedScaleCacheComplete)
 	{
@@ -390,7 +390,7 @@ void HighResModDialog::resourcePackGenerated()
 
 void HighResModDialog::refreshGenerationStatus()
 {
-	if(!allResourcesRoot)
+	if(categoryTree->topLevelItemCount() == 0)
 		return;
 	if(!resourceModel->generatedScaleCacheComplete)
 		primeGenerationStatusCache();
@@ -444,16 +444,11 @@ void HighResModDialog::refreshGenerationStatus()
 			scanNode(item->child(childIndex), node.children[childIndex]);
 	};
 
-	const bool rootSelectedForGeneration =
-		allResourcesRoot->checkState(0) != Qt::Unchecked;
-	for(const ResourcePath & resource : resourceModel->resourceTreeRootFiles)
-		scanResource(resource, rootSelectedForGeneration);
-	for(int groupIndex = 0; groupIndex < allResourcesRoot->childCount(); ++groupIndex)
+	const auto scanGroupItem = [&](QTreeWidgetItem * groupItem)
 	{
-		QTreeWidgetItem * groupItem = allResourcesRoot->child(groupIndex);
 		const int groupIndexValue = groupItem->data(0, GroupIndexRole).toInt();
 		if(groupIndexValue < 0 || groupIndexValue >= static_cast<int>(resourceModel->resourceTreeGroups.size()))
-			continue;
+			return;
 		const auto & group = resourceModel->resourceTreeGroups[groupIndexValue];
 		const bool selectedForGeneration = groupItem->checkState(0) != Qt::Unchecked;
 		for(const ResourcePath & resource : group.files)
@@ -464,6 +459,23 @@ void HighResModDialog::refreshGenerationStatus()
 		{
 			scanNode(groupItem->child(nodeIndex), group.folders[nodeIndex]);
 		}
+	};
+
+	if(allResourcesRoot != nullptr)
+	{
+		const bool rootSelectedForGeneration =
+			allResourcesRoot->checkState(0) != Qt::Unchecked;
+		for(const ResourcePath & resource : resourceModel->resourceTreeRootFiles)
+			scanResource(resource, rootSelectedForGeneration);
+		for(int groupIndex = 0; groupIndex < allResourcesRoot->childCount(); ++groupIndex)
+			scanGroupItem(allResourcesRoot->child(groupIndex));
+	}
+	for(int topIndex = 0; topIndex < categoryTree->topLevelItemCount(); ++topIndex)
+	{
+		QTreeWidgetItem * topItem = categoryTree->topLevelItem(topIndex);
+		if(topItem == allResourcesRoot)
+			continue;
+		scanGroupItem(topItem);
 	}
 
 	if(!resourceTable->isHidden())

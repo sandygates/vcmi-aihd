@@ -13,14 +13,17 @@
 #include "SimpleHighResDialog.h"
 
 #include "../common/HighResDialogHelpers.h"
+#include "../common/HighResLocalization.h"
 #include "../generation/WorkerProcessController.h"
 
 #include "../../../client/filters/xBRZ/xbrz.h"
 
 #include <QButtonGroup>
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QDateTime>
 #include <QDir>
+#include <QEvent>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QHBoxLayout>
@@ -50,7 +53,7 @@ public:
 	{
 		if(image.isNull())
 		{
-			setPlaceholder(QStringLiteral("Preview unavailable."));
+			setPlaceholder(SimpleHighResDialog::tr("Preview unavailable."));
 			return;
 		}
 		this->image = std::move(image);
@@ -236,6 +239,10 @@ SimpleHighResDialog::SimpleHighResDialog(QWidget * parent)
 	, originalPreview(new SimpleComparisonPreview(this))
 	, xbrzPreview(new SimpleComparisonPreview(this))
 	, aihdPreview(new SimpleComparisonPreview(this))
+	, titleLabel(new QLabel(tr("Generate HD graphics"), this))
+	, previewLabel(new QLabel(tr("Preview"), this))
+	, outputScaleLabel(new QLabel(tr("Output scale"), this))
+	, languageCombo(new QComboBox(this))
 	, descriptionLabel(new QLabel(this))
 	, originalCaption(new QLabel(this))
 	, xbrzCaption(new QLabel(this))
@@ -251,11 +258,23 @@ SimpleHighResDialog::SimpleHighResDialog(QWidget * parent)
 	setMinimumSize(1000, 680);
 	resize(1180, 760);
 
-	auto * titleLabel = new QLabel(tr("Generate HD graphics"), this);
 	QFont titleFont = titleLabel->font();
 	titleFont.setPointSize(titleFont.pointSize() + 5);
 	titleFont.setBold(true);
 	titleLabel->setFont(titleFont);
+	populateLanguageCombo();
+	connect(
+		languageCombo,
+		QOverload<int>::of(&QComboBox::currentIndexChanged),
+		this,
+		&SimpleHighResDialog::languageChanged
+	);
+
+	auto * headerLayout = new QHBoxLayout();
+	headerLayout->setContentsMargins(0, 0, 0, 0);
+	headerLayout->addWidget(titleLabel);
+	headerLayout->addStretch(1);
+	headerLayout->addWidget(languageCombo);
 
 	descriptionLabel->setWordWrap(true);
 	descriptionLabel->setText(
@@ -269,7 +288,7 @@ SimpleHighResDialog::SimpleHighResDialog(QWidget * parent)
 	auto * presetLayout = new QHBoxLayout();
 	presetLayout->setContentsMargins(0, 0, 0, 0);
 	presetLayout->setSpacing(6);
-	presetLayout->addWidget(new QLabel(tr("Preview"), this));
+	presetLayout->addWidget(previewLabel);
 	for(int index = 0; index < 3; ++index)
 	{
 		const QStringList names = {
@@ -284,7 +303,7 @@ SimpleHighResDialog::SimpleHighResDialog(QWidget * parent)
 		presetLayout->addWidget(button);
 	}
 	presetLayout->addStretch();
-	presetLayout->addWidget(new QLabel(tr("Output scale"), this));
+	presetLayout->addWidget(outputScaleLabel);
 	for(int scale : {2, 3, 4})
 	{
 		auto * button = new QPushButton(QStringLiteral("X%1").arg(scale), this);
@@ -343,7 +362,7 @@ SimpleHighResDialog::SimpleHighResDialog(QWidget * parent)
 	auto * layout = new QVBoxLayout(this);
 	layout->setContentsMargins(22, 20, 22, 20);
 	layout->setSpacing(14);
-	layout->addWidget(titleLabel);
+	layout->addLayout(headerLayout);
 	layout->addWidget(descriptionLabel);
 	layout->addLayout(presetLayout);
 	layout->addLayout(comparisonLayout, 1);
@@ -361,7 +380,11 @@ SimpleHighResDialog::SimpleHighResDialog(QWidget * parent)
 	aihdPreview->setClickHandler([this]() { openComparisonDialog(); });
 
 	presetButtonGroup->button(0)->setChecked(true);
-	scaleButtonGroup->button(2)->setChecked(true);
+	selectedScale = HighResUi::recommendedOutputScaleForDisplay(screen()).scale;
+	if(QAbstractButton * scaleButton = scaleButtonGroup->button(selectedScale))
+		scaleButton->setChecked(true);
+	else
+		scaleButtonGroup->button(2)->setChecked(true);
 	connect(
 		presetButtonGroup,
 		QOverload<int>::of(&QButtonGroup::buttonClicked),
@@ -409,6 +432,83 @@ SimpleHighResDialog::SimpleHighResDialog(QWidget * parent)
 }
 
 SimpleHighResDialog::~SimpleHighResDialog() = default;
+
+void SimpleHighResDialog::changeEvent(QEvent * event)
+{
+	if(event->type() == QEvent::LanguageChange)
+		retranslateUi();
+	QDialog::changeEvent(event);
+}
+
+void SimpleHighResDialog::populateLanguageCombo()
+{
+	const QSignalBlocker blocker(languageCombo);
+	languageCombo->clear();
+
+	const auto state = HighResLocalization::currentState();
+	const QString activeName = HighResLocalization::languageDisplayName(state.languageId);
+	languageCombo->addItem(
+		tr("Auto (%1)").arg(activeName),
+		QStringLiteral("auto")
+	);
+	languageCombo->addItem(tr("Follow Launcher"), QStringLiteral("launcher"));
+	languageCombo->addItem(tr("System Language"), QStringLiteral("system"));
+
+	for(const auto & language : HighResLocalization::availableLanguages())
+		languageCombo->addItem(language.nativeName, language.identifier);
+
+	int index = languageCombo->findData(state.preference);
+	if(index < 0)
+		index = 0;
+	languageCombo->setCurrentIndex(index);
+	languageCombo->setToolTip(
+		tr("Interface language. Auto reads VCMI Launcher settings first, then falls back to the system language.")
+	);
+}
+
+void SimpleHighResDialog::languageChanged(int index)
+{
+	if(index < 0)
+		return;
+	const QString preference = languageCombo->itemData(index).toString();
+	const QString previousLanguage = HighResLocalization::currentState().languageId;
+	const auto result = HighResLocalization::applyLanguagePreference(preference, true);
+	if(result.languageId == previousLanguage)
+		populateLanguageCombo();
+}
+
+void SimpleHighResDialog::retranslateUi()
+{
+	setWindowTitle(tr("VCMI HD Graphics Generator"));
+	titleLabel->setText(tr("Generate HD graphics"));
+	descriptionLabel->setText(
+		tr(
+			"Real-ESRGAN creates HD versions of the supported game graphics at the selected output scale. "
+			"Files that are already complete are reused, so starting again continues from the missing work. "
+			"The generated mod is installed in the VCMI Mods directory."
+		)
+	);
+	previewLabel->setText(tr("Preview"));
+	outputScaleLabel->setText(tr("Output scale"));
+	const QStringList presetNames = {
+		tr("Castle Creatures"),
+		tr("Castle Heroes"),
+		tr("Castle Buildings"),
+	};
+	for(int index = 0; index < presetNames.size(); ++index)
+	{
+		if(QAbstractButton * button = presetButtonGroup->button(index))
+			button->setText(presetNames[index]);
+		if(index < static_cast<int>(presets.size()))
+			presets[static_cast<size_t>(index)].name = presetNames[index];
+	}
+	startButton->setText(busy ? tr("Generate Again") : tr("Start"));
+	cancelButton->setText(tr("Cancel"));
+	for(SimpleComparisonPreview * preview : {originalPreview, xbrzPreview, aihdPreview})
+		preview->setToolTip(tr("Click to enlarge the comparison."));
+	populateLanguageCombo();
+	refreshPresetComparison();
+}
 
 void SimpleHighResDialog::closeEvent(QCloseEvent * event)
 {

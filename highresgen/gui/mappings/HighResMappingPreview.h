@@ -19,6 +19,8 @@ class QLabel;
 
 class HighResMappingPreview final : public QWidget
 {
+	Q_OBJECT
+
 public:
 	explicit HighResMappingPreview(QWidget * parent = nullptr);
 

@@ -20,10 +20,19 @@
 class QAbstractScrollArea;
 class QMimeData;
 class QPlainTextEdit;
+class QScreen;
 
 namespace HighResUi
 {
 using HDAlgorithm = HighResModGenerator::EAlgorithm;
+
+struct RecommendedOutputScale
+{
+	int scale = 2;
+	QSize physicalResolution;
+	int vcmiScalingPercent = 100;
+	bool fromVcmiFilterSetting = false;
+};
 
 struct ViewportScroll
 {
@@ -55,8 +64,18 @@ QString sourceConfigDirectory(
 );
 /// Returns the named configurations available for a source.
 QStringList sourceConfigNames(const QString & sourceId);
+/// Returns the optional localized summary for a named configuration from plan.json.
+QString sourceConfigSummary(
+	const QString & sourceId,
+	const QString & configName
+);
 /// Moves legacy source-root configuration entries into the Real-ESRGAN config.
 void migrateLegacySourceConfig(const QString & sourceId);
+/// Computes the recommended HD output scale (2, 3, or 4) from the display resolution
+/// using VCMI's ScreenHandler scaling rules (and explicit VCMI video settings if set).
+RecommendedOutputScale recommendedOutputScaleForDisplay(
+	const QScreen * screen = nullptr
+);
 
 QString algorithmTreeKey(HDAlgorithm algorithm);
 QString algorithmDisplayName(HDAlgorithm algorithm);

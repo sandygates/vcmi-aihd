@@ -1,7 +1,41 @@
+set(highres_TRANSLATIONS_DIR "translation")
+set(highres_TS
+	"${highres_TRANSLATIONS_DIR}/chinese.ts"
+	"${highres_TRANSLATIONS_DIR}/tchinese.ts"
+)
+set(highres_QM "")
+set(highres_TRANSLATION_RESOURCES "")
+if(ENABLE_TRANSLATIONS)
+	if(TARGET Qt5::Core)
+		file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${highres_TRANSLATIONS_DIR}")
+		set_source_files_properties(${highres_TS} PROPERTIES OUTPUT_LOCATION "${highres_TRANSLATIONS_DIR}")
+		qt5_add_translation(highres_QM ${highres_TS})
+
+		set(highres_translations_qrc "${CMAKE_CURRENT_BINARY_DIR}/highres_translations.qrc")
+		list(APPEND highres_TRANSLATION_RESOURCES "${highres_translations_qrc}")
+
+		set(rccQmFiles "")
+		foreach(qmFile ${highres_QM})
+			get_filename_component(qmFileName "${qmFile}" NAME)
+			string(APPEND rccQmFiles "<file alias=\"${highres_TRANSLATIONS_DIR}/${qmFileName}\">${qmFile}</file>\n")
+		endforeach()
+		file(WRITE "${highres_translations_qrc}"
+"<!DOCTYPE RCC>
+<RCC version=\"1.0\">
+<qresource prefix=\"/highres\">
+${rccQmFiles}
+</qresource>
+</RCC>"
+		)
+	endif()
+endif()
+
 add_executable(vcmihighresgen_gui
 	"${CMAKE_CURRENT_SOURCE_DIR}/main.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/common/HighResDialogHelpers.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/common/HighResDialogHelpers.h"
+	"${CMAKE_CURRENT_SOURCE_DIR}/common/HighResLocalization.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/common/HighResLocalization.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/dialog/HighResModDialog.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/dialog/HighResModDialog.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/dialog/HighResModDialogSource.cpp"
@@ -46,8 +80,18 @@ add_executable(vcmihighresgen_gui
 	"${CMAKE_CURRENT_SOURCE_DIR}/widgets/HighResWidgetsStatus.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/widgets/HighResWidgetsTree.cpp"
 	"${HIGH_RES_GENERATOR_CORE_DIR}/highresgen-resources.qrc"
+	${highres_QM}
+	${highres_TRANSLATION_RESOURCES}
 )
 set_target_properties(vcmihighresgen_gui PROPERTIES AUTOMOC ON AUTORCC ON WIN32_EXECUTABLE ON)
+if(ENABLE_TRANSLATIONS AND QT_VERSION_MAJOR GREATER_EQUAL 6)
+	qt_add_translations(vcmihighresgen_gui
+		TS_FILES ${highres_TS}
+		RESOURCE_PREFIX "/highres/${highres_TRANSLATIONS_DIR}"
+		INCLUDE_DIRECTORIES
+			${CMAKE_CURRENT_BINARY_DIR}
+	)
+endif()
 target_include_directories(vcmihighresgen_gui PRIVATE
 	"${CMAKE_CURRENT_SOURCE_DIR}"
 	"${HIGH_RES_GENERATOR_CORE_DIR}"

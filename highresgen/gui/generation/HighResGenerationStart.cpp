@@ -312,8 +312,8 @@ QString HighResModDialog::startGenerationInternal(
 	missingSchemes.removeDuplicates();
 	if(!missingSchemes.isEmpty())
 		return failStart(
-			tr("Model schemes not installed"),
-			tr("Install the required schemes from Model schemes before generating:\n%1")
+			tr("Required software not installed"),
+			tr("Install the required components from Required software before generating:\n%1")
 				.arg(missingSchemes.join(QStringLiteral(", ")))
 		);
 
@@ -329,8 +329,8 @@ QString HighResModDialog::startGenerationInternal(
 	{
 		if(!schemeManager->isReady(targetAlgorithm))
 			return failStart(
-				tr("Model schemes not installed"),
-				tr("The selected model scheme is not installed: %1")
+				tr("Required software not installed"),
+				tr("The selected required software is not installed: %1")
 					.arg(HighResUi::algorithmDisplayName(targetAlgorithm))
 			);
 	}

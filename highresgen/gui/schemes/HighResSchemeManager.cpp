@@ -849,6 +849,14 @@ HighResSchemeManager::~HighResSchemeManager()
 	abortActiveDownload();
 }
 
+void HighResSchemeManager::retranslateCatalog()
+{
+	catalog.clear();
+	buildCatalog();
+	refreshBundledSchemeState();
+	emit schemesChanged();
+}
+
 void HighResSchemeManager::buildCatalog()
 {
 	auto addScheme = [this](

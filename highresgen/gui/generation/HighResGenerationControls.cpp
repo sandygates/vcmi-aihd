@@ -769,6 +769,8 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 						obj.insert("feather", *refine.feather);
 					if(refine.matting.has_value() && *refine.matting)
 						obj.insert("matting", *refine.matting);
+					if(refine.preserveColor.has_value() && *refine.preserveColor)
+						obj.insert("preserveColor", *refine.preserveColor);
 					if(!refine.referenceImage.isEmpty())
 						obj.insert("referenceImage", refine.referenceImage);
 					if(!refine.contours.empty())
@@ -1318,9 +1320,9 @@ void HighResModDialog::benchmarkPerformance()
 
 void HighResModDialog::openSchemeManager()
 {
-	HighResSchemeDialog dialog(schemeManager.get(), this);
-	dialog.exec();
-	refreshSchemePresentation();
+	setAdvancedPanelVisible(true);
+	if(diagnosticTabs != nullptr && schemesPanel != nullptr)
+		diagnosticTabs->setCurrentWidget(schemesPanel);
 }
 
 void HighResModDialog::refreshSchemePresentation()
@@ -1339,12 +1341,20 @@ void HighResModDialog::refreshSchemePresentation()
 			QStringLiteral("%1: %2").arg(status.scheme.name, status.message)
 		);
 	}
-	schemesButton->setText(
-		tr("Model schemes (%1/%2 ready)")
-			.arg(readyCount)
-			.arg(statuses.size())
-	);
-	schemesButton->setToolTip(tooltipLines.join(QLatin1Char('\n')));
+	if(diagnosticTabs != nullptr && schemesPanel != nullptr)
+	{
+		const int idx = diagnosticTabs->indexOf(schemesPanel);
+		if(idx >= 0)
+		{
+			diagnosticTabs->setTabText(
+				idx,
+				tr("Required software (%1/%2)")
+					.arg(readyCount)
+					.arg(statuses.size())
+			);
+			diagnosticTabs->setTabToolTip(idx, tooltipLines.join(QLatin1Char('\n')));
+		}
+	}
 
 	const auto realEsrgan = schemeManager->statusForAlgorithm(
 		HighResModGenerator::EAlgorithm::REALESRGAN
@@ -1573,7 +1583,8 @@ void HighResModDialog::setBusy(bool busy)
 	sourceConfigCombo->setEnabled(
 		!busy && !sourceLoading && !deletionRunning
 	);
-	schemesButton->setEnabled(!busy);
+	if(schemesPanel != nullptr)
+		schemesPanel->setEnabled(!busy);
 	updateGenerationScopeEnabledState();
 	saveTreeButton->setEnabled(resourceModel->treeReady && !busy);
 	resourceTable->setEnabled(true);
