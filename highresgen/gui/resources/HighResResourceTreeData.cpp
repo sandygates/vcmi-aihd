@@ -290,6 +290,8 @@ bool parseRefineObject(
 	}
 	if(object.contains(QStringLiteral("matting")) && object.value(QStringLiteral("matting")).isBool())
 		refineOut.matting = object.value(QStringLiteral("matting")).toBool(false);
+	if(object.contains(QStringLiteral("preserveColor")) && object.value(QStringLiteral("preserveColor")).isBool())
+		refineOut.preserveColor = object.value(QStringLiteral("preserveColor")).toBool(false);
 	if(object.contains(QStringLiteral("referenceImage")))
 	{
 		const QString referenceImage = object.value(QStringLiteral("referenceImage")).toString().trimmed();
@@ -349,6 +351,8 @@ QJsonObject serializeRefineObject(const HighResGeneration::ResourceRefineConfig 
 		object.insert(QStringLiteral("feather"), *refine.feather);
 	if(refine.matting.has_value() && *refine.matting)
 		object.insert(QStringLiteral("matting"), *refine.matting);
+	if(refine.preserveColor.has_value() && *refine.preserveColor)
+		object.insert(QStringLiteral("preserveColor"), *refine.preserveColor);
 	if(!refine.referenceImage.isEmpty())
 		object.insert(QStringLiteral("referenceImage"), refine.referenceImage);
 	if(!refine.contours.empty())

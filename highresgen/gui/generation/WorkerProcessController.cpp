@@ -1103,6 +1103,7 @@ bool WorkerProcessController::start(
 								dst.contextPadding = src.contextPadding;
 								dst.feather = src.feather;
 								dst.matting = src.matting;
+								dst.preserveColor = src.preserveColor;
 								if(!src.referenceImage.isEmpty())
 									dst.referenceImage = src.referenceImage.toUtf8().toStdString();
 								dst.contours.reserve(src.contours.size());

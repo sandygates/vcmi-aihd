@@ -636,6 +636,8 @@ bool writeRefineMarker(
 		payload.obj()["feather"].set_number(static_cast<double>(*refine.feather));
 	if(refine.matting.value_or(false))
 		payload.obj()["matting"].set_bool(true);
+	if(refine.preserveColor.value_or(false))
+		payload.obj()["preserveColor"].set_bool(true);
 	if(!refine.referenceImage.empty())
 		payload.obj()["referenceImage"].set_string(refine.referenceImage);
 	if(!refine.contours.empty())
@@ -6307,6 +6309,7 @@ GenerationRunSummary runGenerationJob(
 				request.contextPadding = task.refine.contextPadding.value_or(160);
 				request.feather = task.refine.feather.value_or(16);
 				request.matting = task.refine.matting.value_or(false);
+				request.preserveColor = task.refine.preserveColor.value_or(false);
 				if(!task.refine.referenceImage.empty())
 				{
 					request.referencePath = resolveManifestPath(

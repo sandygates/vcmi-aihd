@@ -54,6 +54,7 @@ struct ImageRefineRequest
 	int contextPadding = 160;
 	int feather = 16;
 	bool matting = false;
+	bool preserveColor = false;
 	std::filesystem::path referencePath;
 	std::vector<ImageRefineContour> contours;
 };

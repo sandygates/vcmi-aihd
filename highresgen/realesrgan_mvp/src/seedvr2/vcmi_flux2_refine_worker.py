@@ -172,6 +172,21 @@ def build_contour_mask(contours, orig_w, orig_h, feather, Image, ImageDraw, Imag
     return np.asarray(mask_im, dtype=np.float32) / 255.0
 
 
+def apply_wavelet_color_preserve(refined_rgb_f32, orig_rgb_f32, scale, Image, ImageFilter, np):
+    radius = max(4, int(round(2.5 * max(1.0, float(scale or 1.0)))))
+    ref_u8 = np.clip(refined_rgb_f32 + 0.5, 0, 255).astype(np.uint8)
+    orig_u8 = np.clip(orig_rgb_f32 + 0.5, 0, 255).astype(np.uint8)
+    ref_low = np.asarray(
+        Image.fromarray(ref_u8, mode="RGB").filter(ImageFilter.GaussianBlur(radius=radius)),
+        dtype=np.float32,
+    )
+    orig_low = np.asarray(
+        Image.fromarray(orig_u8, mode="RGB").filter(ImageFilter.GaussianBlur(radius=radius)),
+        dtype=np.float32,
+    )
+    return np.clip(refined_rgb_f32 - ref_low + orig_low, 0.0, 255.0)
+
+
 def main():
     cli = parse_args()
     if cli.gpu >= 0:
@@ -328,6 +343,7 @@ def main():
         context_padding = max(0, min(2048, int(request.get("contextPadding", 160))))
         feather = max(0, min(256, int(request.get("feather", 16))))
         matting = bool(request.get("matting", False))
+        preserve_color = bool(request.get("preserveColor", False))
         reference_path = (request.get("referenceImage") or "").strip()
 
         if not input_path or not os.path.isfile(input_path):
@@ -475,6 +491,15 @@ def main():
                 roi_refined = acc / np.maximum(wsum, 1e-6)
 
             orig_rgb_arr = np.asarray(rgb_im, dtype=np.float32)
+            if preserve_color:
+                roi_refined = apply_wavelet_color_preserve(
+                    roi_refined,
+                    orig_rgb_arr[ry0:ry1, rx0:rx1],
+                    scale,
+                    Image,
+                    ImageFilter,
+                    np,
+                )
             if contours:
                 refined_full = orig_rgb_arr.copy()
                 refined_full[ry0:ry1, rx0:rx1] = roi_refined
@@ -516,7 +541,7 @@ def main():
         elapsed = time.perf_counter() - ts
         print(
             f"[ai-refine] Refined {os.path.basename(output_path)} "
-            f"(model={model_id}, matting={matting}, ref={bool(reference_path)}, "
+            f"(model={model_id}, matting={matting}, preserveColor={preserve_color}, ref={bool(reference_path)}, "
             f"{orig_w}x{orig_h}, roi={rx0},{ry0}..{rx1},{ry1}, "
             f"tiles={len(tile_boxes)}, contours={len(contours)}, "
             f"res={resolution}, seed={seed}, steps={steps}) "

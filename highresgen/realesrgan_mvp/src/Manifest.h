@@ -231,6 +231,7 @@ struct ManifestRefine
 	std::optional<int> contextPadding;
 	std::optional<int> feather;
 	std::optional<bool> matting;
+	std::optional<bool> preserveColor;
 	std::string referenceImage;
 	std::vector<ManifestRefineContour> contours;
 

@@ -15081,7 +15081,8 @@
                                                 }
                                             ],
                                             "feather": 3,
-                                            "prompt": "Keep the exact pose, composition, curved golden-orange open beak with red tongue, fierce blue-rimmed eye, raised clawed talons, wing silhouette, and castle sky background unchanged. Fix the texture of the griffin's head, neck, chest, and wings: replace the reptilian scale-like and bumpy skin texture with rich, natural, overlapping golden-brown and warm amber eagle feathers and bird plumage with fine crisp feather barbs and soft layered shading. Classic Heroes of Might and Magic 3 fantasy painted portrait style.",
+                                            "preserveColor": true,
+                                            "prompt": "Keep the exact pose, composition, curved yellow-orange open beak with red tongue, fierce blue-rimmed eye, raised clawed talons, wing silhouette, castle sky background, and the exact original muted olive-gold and greenish-yellow brass color palette unchanged. Fix only the texture of the griffin's head, neck, chest, and wings: replace the reptilian scale-like and bumpy skin texture with natural overlapping olive-gold, muted yellow-ochre, and dark olive-brown eagle feathers and bird plumage with crisp feather barbs. Preserve the exact original greenish-gold and dark olive-brown hues and brightness; do not shift to orange, copper, or reddish-brown. Classic Heroes of Might and Magic 3 fantasy painted portrait style.",
                                             "seed": 42
                                         },
                                         "8": {
@@ -15122,7 +15123,8 @@
                                                 }
                                             ],
                                             "feather": 3,
-                                            "prompt": "Keep the exact pose, composition, hooked golden-yellow open beak with red tongue, fierce green eagle eye, swept-back silver-white head plumes, golden-yellow eagle talons, wing silhouette, and castle sky background unchanged. Fix the texture of the royal griffin's head, neck, chest, and wings: replace the pebbled lizard-skin and cracked scale texture with clean, majestic, overlapping snow-white and light silver-grey eagle feathers and bird plumage with crisp natural feather layering and soft shading. Classic Heroes of Might and Magic 3 fantasy painted portrait style.",
+                                            "preserveColor": true,
+                                            "prompt": "Keep the exact pose, composition, hooked golden-yellow open beak with red tongue, fierce green eagle eye, swept-back white head plumes, golden-yellow eagle talons, wing silhouette, castle sky background, and the exact original neutral warm-white and grey-white color palette unchanged. Fix only the texture of the royal griffin's head, neck, chest, and wings: replace the pebbled lizard-skin and cracked scale texture with clean overlapping neutral white and warm light-grey eagle feathers and bird plumage with crisp natural feather layering. Preserve the exact original neutral white and grey shading; no bluish or cyan tint. Classic Heroes of Might and Magic 3 fantasy painted portrait style.",
                                             "seed": 42
                                         },
                                         "9": {

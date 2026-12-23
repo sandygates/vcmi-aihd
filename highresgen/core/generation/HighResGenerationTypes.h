@@ -60,6 +60,7 @@ struct ResourceRefineConfig
 	std::optional<int> contextPadding;
 	std::optional<int> feather;
 	std::optional<bool> matting;
+	std::optional<bool> preserveColor;
 	QString referenceImage;
 	std::vector<RefineContour> contours;
 

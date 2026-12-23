@@ -235,6 +235,8 @@ Value encodeRefine(const HighResMvp::ManifestRefine & refine)
 		object["feather"] = integerValue(*refine.feather);
 	if(refine.matting)
 		object["matting"] = booleanValue(*refine.matting);
+	if(refine.preserveColor)
+		object["preserveColor"] = booleanValue(*refine.preserveColor);
 	if(!refine.referenceImage.empty())
 		object["referenceImage"] = stringValue(refine.referenceImage);
 	if(!refine.contours.empty())

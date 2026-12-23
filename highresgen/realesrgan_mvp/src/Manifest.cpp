@@ -357,6 +357,7 @@ HighResMvp::ManifestRefine parseRefine(
 			"contextPadding",
 			"feather",
 			"matting",
+			"preserveColor",
 			"referenceImage",
 			"contours",
 		},
@@ -418,6 +419,8 @@ HighResMvp::ManifestRefine parseRefine(
 	}
 	if(const Value * matting = value.get("matting"))
 		result.matting = requireBoolean(*matting, context + ".matting").bval();
+	if(const Value * preserveColor = value.get("preserveColor"))
+		result.preserveColor = requireBoolean(*preserveColor, context + ".preserveColor").bval();
 	result.referenceImage = getString(value, "referenceImage");
 	if(const Value * contours = value.get("contours"))
 	{
