@@ -45,8 +45,8 @@
   },
   "tabs": {
     "kind": {
-      "def-pairing": "配图编辑",
-      "contour": "轮廓",
+      "def-pairing": "替换配对",
+      "contour": "抠图",
       "animation-mapping": "动画对帧",
       "cutout-boundary": "边界"
     },
@@ -381,9 +381,9 @@
     "add": "新增",
     "load": "加载",
     "edit": "编辑",
-    "editTitle": "在动态标签页中打开配图编辑",
-    "contour": "轮廓",
-    "contourTitle": "在动态标签页中打开手工轮廓编辑器",
+    "editTitle": "在动态标签页中打开替换配对",
+    "contour": "抠图",
+    "contourTitle": "在动态标签页中打开抠图页面",
     "delete": "删除",
     "schemeSearchPlaceholder": "方案名称",
     "emptyList": "暂无配图方案。",

@@ -81,7 +81,7 @@ Web 静态资源不打入 Qt `.qrc`，而是由 [HighResWebAssets.cpp](../core/w
 | 页面标题 | `AI高清化工具-配置编辑器` | 浏览器标签页与窗口标题 |
 | Resources Tab | `游戏素材` | 固定页签 1 |
 | Mapping Tab | `配图替换` | 固定页签 2 |
-| DEF Pairing Tab | `配图编辑` | 动态页签（`def-pairing`） |
+| DEF Pairing Tab | `替换配对` | 动态页签（`def-pairing`） |
 | Animation Mapping Tab | `动画对帧` | 动态页签（`animation-mapping`） |
 | Category Tree | `分类目录` | 逻辑分类树视图 |
 | Physical Tree | `文件结构` | 按归档/文件目录展示的物理结构视图 |

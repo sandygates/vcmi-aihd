@@ -45,8 +45,8 @@
   },
   "tabs": {
     "kind": {
-      "def-pairing": "Art Edit",
-      "contour": "Contour",
+      "def-pairing": "Replace Pairing",
+      "contour": "Cutout",
       "animation-mapping": "Frame Match",
       "cutout-boundary": "Boundary"
     },
@@ -381,9 +381,9 @@
     "add": "Add",
     "load": "Load",
     "edit": "Edit",
-    "editTitle": "Open Art Edit in a dynamic tab",
-    "contour": "Contour",
-    "contourTitle": "Open Manual Contour editor in a dynamic tab",
+    "editTitle": "Open Replace Pairing in a dynamic tab",
+    "contour": "Cutout",
+    "contourTitle": "Open Cutout editor in a dynamic tab",
     "delete": "Delete",
     "schemeSearchPlaceholder": "Scheme name",
     "emptyList": "No replacement sets.",

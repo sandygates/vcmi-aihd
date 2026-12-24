@@ -122,6 +122,7 @@ const cropDragViewLock = ref(null);
 let panState = null;
 let cropDragState = null;
 let wellResizeObserver = null;
+let trimBoundsRequestId = 0;
 
 const DEFAULT_TRIM_THRESHOLD = 16;
 
@@ -1020,6 +1021,57 @@ const isTargetHdSideOverflow = computed(() => {
   return boxWidth * 2 + TARGET_HD_SIDE_GAP + 8 > width;
 });
 
+const trimmedCoverLayout = computed(() => {
+  if (
+    effectiveSourceFit.value !== "cover"
+    || !showCoverCrop.value
+    || showInteractiveCropBox.value
+    || configuredTrimThreshold.value === null
+  ) {
+    return null;
+  }
+  const bounds = sourceTrimBounds.value;
+  const srcW = sourceNaturalSize.value.width;
+  const srcH = sourceNaturalSize.value.height;
+  const target = targetDisplaySize.value;
+  if (
+    !bounds
+    || !srcW
+    || !srcH
+    || !target.width
+    || !target.height
+    || !bounds.width
+    || !bounds.height
+    || !bounds.imageWidth
+    || !bounds.imageHeight
+  ) {
+    return null;
+  }
+  const rx = bounds.x / bounds.imageWidth;
+  const ry = bounds.y / bounds.imageHeight;
+  const rw = bounds.width / bounds.imageWidth;
+  const rh = bounds.height / bounds.imageHeight;
+  const visualRx = savedFlipX.value ? 1 - (rx + rw) : rx;
+  const trimmedW = srcW * rw;
+  const trimmedH = srcH * rh;
+  if (trimmedW <= 0 || trimmedH <= 0) {
+    return null;
+  }
+  const scale = Math.max(target.width / trimmedW, target.height / trimmedH);
+  const displayWidth = srcW * scale;
+  const displayHeight = srcH * scale;
+  const centerX = (visualRx + rw / 2) * displayWidth;
+  const centerY = (ry + rh / 2) * displayHeight;
+  return {
+    displayWidth,
+    displayHeight,
+    centerX,
+    centerY,
+    offsetX: displayWidth / 2 - centerX,
+    offsetY: displayHeight / 2 - centerY,
+  };
+});
+
 const sourceDisplaySize = computed(() => {
   if (showInteractiveCropBox.value) {
     const scale = manualSourceScale.value;
@@ -1031,6 +1083,12 @@ const sourceDisplaySize = computed(() => {
   const fit = effectiveSourceFit.value;
   if (fit === "original") {
     return sourceOriginalDisplaySize.value;
+  }
+  if (trimmedCoverLayout.value) {
+    return {
+      width: trimmedCoverLayout.value.displayWidth,
+      height: trimmedCoverLayout.value.displayHeight,
+    };
   }
   const target = targetDisplaySize.value;
   if (
@@ -1059,6 +1117,10 @@ const sourcePreviewBoxStyle = computed(() => {
     const offset = manualCropCenterOffset.value;
     style["--pan-x"] = `${pan.x + offset.x}px`;
     style["--pan-y"] = `${pan.y + offset.y}px`;
+  } else if (trimmedCoverLayout.value) {
+    const pan = activePan("right");
+    style["--pan-x"] = `${pan.x + trimmedCoverLayout.value.offsetX}px`;
+    style["--pan-y"] = `${pan.y + trimmedCoverLayout.value.offsetY}px`;
   }
   return style;
 });
@@ -1080,17 +1142,23 @@ const sourceFitImageStyle = computed(() => {
     || !boxH
     || !bounds.width
     || !bounds.height
-    || bounds.imageWidth !== srcW
-    || bounds.imageHeight !== srcH
+    || !bounds.imageWidth
+    || !bounds.imageHeight
   ) {
     return {};
   }
-  const scale = Math.min(boxW / bounds.width, boxH / bounds.height);
+  const rx = bounds.x / bounds.imageWidth;
+  const ry = bounds.y / bounds.imageHeight;
+  const rw = bounds.width / bounds.imageWidth;
+  const rh = bounds.height / bounds.imageHeight;
+  const trimmedW = srcW * rw;
+  const trimmedH = srcH * rh;
+  const scale = Math.min(boxW / trimmedW, boxH / trimmedH);
   const visualX = savedFlipX.value
-    ? srcW - (bounds.x + bounds.width)
-    : bounds.x;
-  const left = (boxW - bounds.width * scale) / 2 - visualX * scale;
-  const top = (boxH - bounds.height * scale) / 2 - bounds.y * scale;
+    ? srcW - (srcW * rx + trimmedW)
+    : srcW * rx;
+  const left = (boxW - trimmedW * scale) / 2 - visualX * scale;
+  const top = (boxH - trimmedH * scale) / 2 - (srcH * ry) * scale;
   return {
     inset: "auto",
     left: `${left}px`,
@@ -1102,7 +1170,12 @@ const sourceFitImageStyle = computed(() => {
 });
 
 const cropWindowStyle = computed(() => {
-  return displayStyle(targetDisplaySize.value);
+  const style = displayStyle(targetDisplaySize.value);
+  if (trimmedCoverLayout.value) {
+    style.left = `${trimmedCoverLayout.value.centerX}px`;
+    style.top = `${trimmedCoverLayout.value.centerY}px`;
+  }
+  return style;
 });
 
 function setActivePan(side, next) {
@@ -1746,29 +1819,22 @@ function syncTargetBlackBorder() {
   detectedTargetBlackBorder.value = detectStraightBlackBorderFromImage(leftImage.value);
 }
 
-function syncSourceTrimBounds() {
-  if (effectiveSourceFit.value !== "trim-fit") {
-    sourceTrimBounds.value = null;
-    return;
-  }
-  const image = rightImage.value;
+function computeTrimBoundsFromImage(image, threshold) {
   if (!image?.complete || !image.naturalWidth || !image.naturalHeight) {
-    sourceTrimBounds.value = null;
-    return;
+    return null;
   }
   try {
     const probe = extractCropProbePixels(image, false);
     if (!probe) {
-      sourceTrimBounds.value = null;
-      return;
+      return null;
     }
     const bounds = alphaBoundsForCrop(
       probe.data,
       probe.width,
       probe.height,
-      activeTrimThreshold.value
+      threshold
     );
-    sourceTrimBounds.value = bounds
+    return bounds
       ? {
         ...bounds,
         imageWidth: probe.width,
@@ -1776,8 +1842,41 @@ function syncSourceTrimBounds() {
       }
       : null;
   } catch {
-    sourceTrimBounds.value = null;
+    return null;
   }
+}
+
+function syncSourceTrimBounds() {
+  const needsTrimBounds =
+    effectiveSourceFit.value === "trim-fit"
+    || (effectiveSourceFit.value === "cover" && configuredTrimThreshold.value !== null);
+  const requestId = ++trimBoundsRequestId;
+  if (!needsTrimBounds) {
+    sourceTrimBounds.value = null;
+    return;
+  }
+  const threshold = activeTrimThreshold.value;
+  if (hasCutout.value && !showCutout.value && previewRight.value) {
+    const probeImage = new Image();
+    probeImage.onload = () => {
+      if (requestId !== trimBoundsRequestId) {
+        return;
+      }
+      sourceTrimBounds.value = computeTrimBoundsFromImage(probeImage, threshold);
+    };
+    probeImage.onerror = () => {
+      if (requestId !== trimBoundsRequestId) {
+        return;
+      }
+      sourceTrimBounds.value = computeTrimBoundsFromImage(rightImage.value, threshold);
+    };
+    probeImage.src = api.cutoutUrl(
+      previewRight.value,
+      displayRightFrame.value
+    );
+    return;
+  }
+  sourceTrimBounds.value = computeTrimBoundsFromImage(rightImage.value, threshold);
 }
 
 function toggleFlipX() {
@@ -2377,7 +2476,7 @@ watch([leftSource, rightSource], ([, nextRight], [, prevRight]) => {
   });
 });
 
-watch([effectiveSourceFit, activeTrimThreshold], () => {
+watch([effectiveSourceFit, activeTrimThreshold, configuredTrimThreshold, hasCutout, showCutout], () => {
   void nextTick(syncSourceTrimBounds);
 });
 
