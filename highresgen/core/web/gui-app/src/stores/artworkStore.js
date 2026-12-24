@@ -1,0 +1,2133 @@
+import { computed, reactive } from "vue";
+import { setLang, t } from "../lib/i18n.js";
+import { previewImageUrl as buildPreviewImageUrl } from "../lib/api.js";
+import {
+  clamp01,
+  formatBytes,
+  formatGeneratedUpdatedAt,
+  jumpBasename,
+  normalizeJumpPath,
+  stripJumpExtension,
+} from "../lib/format.js";
+import {
+  cloneRefineContours,
+  fixedFrameRefineEntries,
+  fixedFrameSeedEntries,
+  hasFixedSeedValue,
+  normalizedResourceFrameRefines,
+  normalizedResourceFrameSeeds,
+  normalizedSingleRefine,
+  parseIntInRange,
+  parseSeedInputText,
+} from "../lib/refineContour.js";
+import { VALID_PREVIEW_MODES } from "../lib/persistence.js";
+import {
+  apiGet,
+  apiJson,
+  applyGenerationState,
+  handleApiError,
+  hideNotice,
+  refreshGenerationState,
+  showNotice,
+  showTemporaryNotice,
+  studioState,
+} from "./studioStore.js";
+import { dialogs } from "./dialogsStore.js";
+import { openAnimationChangesPanel } from "./animationChangesStore.js";
+import { isDynamicTabActive } from "./shellTabsStore.js";
+
+export const PREVIEW_ZOOM_LEVELS = [50, 100, 200, 400];
+
+export const artworkState = reactive({
+  data: null,
+  tree: null,
+  nodes: new Map(),
+  parents: new Map(),
+  resourceNodeIds: new Map(),
+  expanded: new Set(),
+  selectedNodeId: "",
+  treeSearch: "",
+  resources: new Map(),
+  schemes: [],
+  defaultSeed: 42,
+  defaultRefineSeed: 42,
+  selectedIds: new Set(),
+  selectedRowIds: new Set(),
+  selectionAnchorId: "",
+  currentId: "",
+  search: "",
+  fileStatusFilter: "all",
+  reloading: false,
+  savingSelection: false,
+  startingGeneration: false,
+  autoDetectingAnimations: false,
+  treeVersion: 0,
+  filesVersion: 0,
+  preview: {
+    id: "",
+    mode: "ai",
+    frame: 0,
+    count: 1,
+    playing: false,
+    desiredPlaying: false,
+    loading: false,
+    multiple: false,
+    multiCount: 0,
+    multiResources: [],
+    zoom: 100,
+    zoomManual: false,
+    panX: 0.5,
+    panY: 0.5,
+    splitPercent: 50,
+    frameInterval: 120,
+    width: 0,
+    height: 0,
+    panelWidth: 0,
+    panelHeight: 0,
+    sourceWidth: 0,
+    sourceHeight: 0,
+    generatedAvailable: false,
+    generatedFactor: 2,
+    previewVersion: "",
+    detail: null,
+    error: "",
+  },
+  refineEditor: {
+    editing: false,
+    mode: "include",
+    visible: true,
+    contours: [],
+    draftPoints: [],
+    selectedIndex: -1,
+    dragging: null,
+    contextKey: "",
+    form: {
+      prompt: "",
+      model: "flux2-klein-4b",
+      seed: "",
+      resolution: "",
+      steps: "",
+      tiled: false,
+      tileOverlap: "",
+      feather: "",
+      contextPadding: "",
+      matting: false,
+      preserveColor: false,
+    },
+  },
+  layout: {
+    treeWidth: 0,
+    previewWidth: 0,
+  },
+  treeColumns: {
+    weights: {
+      name: 2.35,
+      scheme: 0.85,
+      total: 0.8,
+    },
+  },
+  fileColumns: {
+    weights: {
+      name: 1.5,
+      path: 2.1,
+      type: 0.85,
+      resolution: 0.72,
+      frames: 0.56,
+      seed: 0.78,
+      mapping: 0.9,
+      state: 0.65,
+      updated: 1.15,
+    },
+  },
+});
+
+export const artworkPersisted = reactive({
+  resourcesHydrated: false,
+  preferredPreviewMode: "ai",
+  pendingResources: null,
+  pendingResourcesScroll: null,
+  pendingPreview: null,
+});
+
+// Internal non-reactive runtime caches and counters
+let selectionTimer = null;
+let metadataRevision = 0;
+let metadataQueue = [];
+const metadataQueuedIds = new Set();
+let metadataLoading = false;
+let pendingJumpTarget = null;
+let lastHandledJumpNonce = "";
+
+let callbacks = {
+  scheduleLayoutSave: null,
+  scheduleViewStateSave: null,
+  activateTab: null,
+  jumpToMappingForResource: null,
+  scrollTreeNodeIntoView: null,
+  scrollResourceRowIntoView: null,
+  restoreResourcesScroll: null,
+};
+
+let previewBridge = {
+  loadPreview: null,
+  loadPreviewFrame: null,
+  clearPreview: null,
+  renderMultiResourcePreview: null,
+  pausePlaybackTimer: null,
+  startPlayback: null,
+  stopPlayback: null,
+  switchPreviewMode: null,
+  applyPreviewScale: null,
+  updateAutoPreviewZoom: null,
+  renderRefineContourOverlay: null,
+  isSideBySideActive: null,
+};
+
+export function configureArtworkCallbacks(cbs = {}) {
+  callbacks = { ...callbacks, ...cbs };
+}
+
+export function registerArtworkPreviewBridge(bridge = {}) {
+  previewBridge = { ...previewBridge, ...bridge };
+}
+
+export function previewImageUrl(id, variant, frame = 0, scale = 0, version = "") {
+  return buildPreviewImageUrl(
+    studioState.mod,
+    studioState.config,
+    id,
+    variant,
+    frame,
+    scale,
+    version
+  );
+}
+
+export function normalizePreviewZoom(zoom) {
+  const numeric = Number(zoom);
+  if (!Number.isFinite(numeric)) {
+    return 100;
+  }
+  let closest = PREVIEW_ZOOM_LEVELS[0];
+  let bestDistance = Math.abs(numeric - closest);
+  for (const level of PREVIEW_ZOOM_LEVELS) {
+    const distance = Math.abs(numeric - level);
+    if (distance < bestDistance) {
+      closest = level;
+      bestDistance = distance;
+    }
+  }
+  return closest;
+}
+
+export function setPreviewZoom(zoom) {
+  const normalized = normalizePreviewZoom(zoom);
+  artworkState.preview.zoom = normalized;
+  return normalized;
+}
+
+export function setPreviewSplitPercent(value) {
+  artworkState.preview.splitPercent = Math.min(100, Math.max(0, Number(value)));
+  callbacks.scheduleLayoutSave?.();
+}
+
+export function pauseArtworkPlayback() {
+  previewBridge.pausePlaybackTimer?.();
+}
+
+export function stopArtworkPlayback(resetFrame = false) {
+  previewBridge.stopPlayback?.(resetFrame);
+}
+
+export function startArtworkPlayback() {
+  return previewBridge.startPlayback?.() || false;
+}
+
+export function switchArtworkPreviewMode(mode) {
+  return previewBridge.switchPreviewMode?.(mode);
+}
+
+export function loadArtworkPreviewFrame(frame, opts) {
+  return previewBridge.loadPreviewFrame?.(frame, opts);
+}
+
+export function renderRefineContourOverlay() {
+  previewBridge.renderRefineContourOverlay?.();
+}
+
+export function refreshArtworkPreviewLayout() {
+  previewBridge.updateAutoPreviewZoom?.();
+  previewBridge.applyPreviewScale?.();
+}
+
+export function indexTree(groups) {
+  artworkState.nodes.clear();
+  artworkState.parents.clear();
+  artworkState.resourceNodeIds.clear();
+  const append = (nodes, depth, parentId, inheritedVirtualGroup = false) => {
+    for (const node of nodes || []) {
+      node.virtualGroup = inheritedVirtualGroup || Boolean(node.virtualGroup);
+      artworkState.nodes.set(node.id, { ...node, depth });
+      artworkState.parents.set(node.id, parentId);
+      for (const fileId of node.fileIds || []) {
+        if (!artworkState.resourceNodeIds.has(fileId)) {
+          artworkState.resourceNodeIds.set(fileId, node.id);
+        }
+      }
+      append(node.children, depth + 1, node.id, node.virtualGroup);
+    }
+  };
+  append(groups, 0, "");
+}
+
+export function expandParents(nodeId) {
+  let changed = false;
+  let parentId = artworkState.parents.get(nodeId);
+  while (parentId) {
+    if (!artworkState.expanded.has(parentId)) {
+      artworkState.expanded.add(parentId);
+      changed = true;
+    }
+    parentId = artworkState.parents.get(parentId);
+  }
+  if (changed) {
+    artworkState.treeVersion += 1;
+  }
+  return changed;
+}
+
+export function treeContainsNode(node, nodeId) {
+  if (!node || !nodeId) {
+    return false;
+  }
+  if (node.id === nodeId) {
+    return true;
+  }
+  for (const child of node.children || []) {
+    if (treeContainsNode(child, nodeId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isDescendantNode(nodeId, ancestorId) {
+  if (!nodeId || !ancestorId) {
+    return false;
+  }
+  let current = artworkState.parents.get(nodeId);
+  while (current) {
+    if (current === ancestorId) {
+      return true;
+    }
+    current = artworkState.parents.get(current);
+  }
+  return false;
+}
+
+export function descendants(node) {
+  const result = [];
+  const append = (value) => {
+    result.push(value);
+    for (const child of value.children || []) {
+      append(child);
+    }
+  };
+  append(node);
+  return result;
+}
+
+export function directResources(node) {
+  return (node?.fileIds || [])
+    .map((id) => artworkState.resources.get(id))
+    .filter(Boolean);
+}
+
+export function nodeResources(node, recursive = true) {
+  const nodes = recursive ? descendants(node) : [node];
+  const ids = new Set();
+  for (const value of nodes) {
+    for (const id of value.fileIds || []) {
+      ids.add(id);
+    }
+  }
+  return [...ids].map((id) => artworkState.resources.get(id)).filter(Boolean);
+}
+
+export function firstResourceNode(nodes) {
+  for (const node of nodes || []) {
+    if (node.fileIds?.length) {
+      return node;
+    }
+  }
+  for (const node of nodes || []) {
+    const child = firstResourceNode(node.children);
+    if (child) {
+      return child;
+    }
+  }
+  return null;
+}
+
+function countNode(node) {
+  const directItems = directResources(node);
+  let total = 0;
+  let generated = 0;
+  let selectable = 0;
+  let selected = 0;
+  let excluded = 0;
+  let unavailable = 0;
+  for (const resource of directItems) {
+    total += 1;
+    generated += resource.generated ? 1 : 0;
+    excluded += resource.excluded ? 1 : 0;
+    unavailable += resource.unavailable ? 1 : 0;
+    if (resource.selectable) {
+      selectable += 1;
+      selected += artworkState.selectedIds.has(resource.id) ? 1 : 0;
+    }
+  }
+  for (const child of node.children || []) {
+    const counts = countNode(child);
+    total += counts.total;
+    generated += counts.generated;
+    selectable += counts.selectable;
+    selected += counts.selected;
+    excluded += counts.excluded;
+    unavailable += counts.unavailable;
+  }
+  node.totalCount = total;
+  node.generatedCount = generated;
+  node.selectableCount = selectable;
+  node.selectedCount = selected;
+  node.excludedCount = excluded;
+  node.unavailableCount = unavailable;
+  return {
+    total,
+    generated,
+    selectable,
+    selected,
+    excluded,
+    unavailable,
+  };
+}
+
+export function updateAllNodeCounts() {
+  if (artworkState.tree) {
+    countNode(artworkState.tree);
+    artworkState.treeVersion += 1;
+  }
+}
+
+export function schemeSummary(node) {
+  const schemes = new Set();
+  const schemeNames = new Map(
+    (artworkState.schemes || []).map((scheme) => [scheme.algorithm, scheme.name])
+  );
+  const schemeLabel = (value) => {
+    const key = value.algorithm || "realesrgan";
+    return schemeNames.get(key) || key;
+  };
+  const collect = (value) => {
+    if (value.fileIds?.length) {
+      schemes.add(value.skipGeneration ? t("tree.schemeSkip") : schemeLabel(value));
+    }
+    for (const child of value.children || []) {
+      collect(child);
+    }
+  };
+  collect(node);
+  if (schemes.size === 0) {
+    return node.virtualRoot
+      ? "-"
+      : node.skipGeneration
+        ? t("tree.schemeSkip")
+        : schemeLabel(node);
+  }
+  return schemes.size === 1 ? [...schemes][0] : t("tree.schemeMixed");
+}
+
+export function treeSearchActive() {
+  return artworkState.treeSearch.trim().length > 0;
+}
+
+export function filteredTree() {
+  if (!artworkState.tree) {
+    return null;
+  }
+  const query = artworkState.treeSearch.trim().toLocaleLowerCase();
+  if (!query) {
+    return artworkState.tree;
+  }
+  const filterNode = (node, includeSubtree = false) => {
+    const nodeDisplayName = node.virtualGroup
+      ? t("tree.fileStructure")
+      : String(node.name || "");
+    const selfMatches = nodeDisplayName.toLocaleLowerCase().includes(query);
+    const includeChildren = includeSubtree || selfMatches;
+    const children = (node.children || [])
+      .map((child) => filterNode(child, includeChildren))
+      .filter(Boolean);
+    if (!includeChildren && children.length === 0) {
+      return null;
+    }
+    return {
+      ...node,
+      children: includeChildren ? (node.children || []) : children,
+    };
+  };
+  return filterNode(artworkState.tree);
+}
+
+export const visibleTreeRows = computed(() => {
+  void artworkState.treeVersion;
+  const root = filteredTree();
+  const searching = treeSearchActive();
+  const rows = [];
+  const append = (nodes) => {
+    for (const node of nodes || []) {
+      const depth = artworkState.nodes.get(node.id)?.depth ?? 1;
+      rows.push({ node, depth });
+      if (searching || artworkState.expanded.has(node.id)) {
+        append(node.children);
+      }
+    }
+  };
+  append(root?.children || []);
+  return rows;
+});
+
+export function toggleTreeNodeExpanded(nodeId) {
+  if (treeSearchActive()) {
+    return;
+  }
+  if (artworkState.expanded.has(nodeId)) {
+    artworkState.expanded.delete(nodeId);
+  } else {
+    artworkState.expanded.add(nodeId);
+  }
+  artworkState.treeVersion += 1;
+  callbacks.scheduleViewStateSave?.();
+}
+
+export function expandAllTreeNodes() {
+  artworkState.expanded = new Set(
+    [...artworkState.nodes.values()]
+      .filter((node) => node.children?.length)
+      .map((node) => node.id)
+  );
+  artworkState.treeVersion += 1;
+  callbacks.scheduleViewStateSave?.();
+}
+
+export function collapseAllTreeNodes() {
+  artworkState.expanded.clear();
+  artworkState.treeVersion += 1;
+  callbacks.scheduleViewStateSave?.();
+}
+
+export function selectTreeNode(nodeId) {
+  const previousId = artworkState.currentId;
+  artworkState.selectedNodeId = nodeId;
+  resetRowSelectionForResources(filteredResources(), true);
+  artworkState.treeVersion += 1;
+  artworkState.filesVersion += 1;
+  if (previousId !== artworkState.currentId || !artworkState.preview.id) {
+    showRowSelectionPreview();
+  }
+  callbacks.scheduleViewStateSave?.();
+}
+
+export function syncTreeToResource(resourceId, { scroll = true } = {}) {
+  if (!resourceId || !artworkState.tree) {
+    return;
+  }
+  const currentNode = artworkState.nodes.get(artworkState.selectedNodeId);
+  const nodeId = (currentNode?.fileIds || []).includes(resourceId)
+    ? currentNode.id
+    : artworkState.resourceNodeIds.get(resourceId);
+  if (!nodeId || !artworkState.nodes.has(nodeId)) {
+    return;
+  }
+  let changed = false;
+  if (treeSearchActive() && !treeContainsNode(filteredTree(), nodeId)) {
+    artworkState.treeSearch = "";
+    changed = true;
+  }
+  if (expandParents(nodeId)) {
+    changed = true;
+  }
+  if (artworkState.selectedNodeId !== nodeId) {
+    artworkState.selectedNodeId = nodeId;
+    changed = true;
+  }
+  if (changed) {
+    artworkState.treeVersion += 1;
+  }
+  if (scroll) {
+    callbacks.scrollTreeNodeIntoView?.(nodeId);
+  }
+}
+
+export function filteredResources() {
+  const query = artworkState.search.trim().toLowerCase();
+  let resources;
+  if (query) {
+    resources = [...artworkState.resources.values()]
+      .filter((resource) => {
+        return resource.path.toLowerCase().includes(query)
+          || resource.fileName.toLowerCase().includes(query)
+          || (resource.sourcePath || "").toLowerCase().includes(query);
+      })
+      .sort((left, right) => left.path.localeCompare(right.path));
+  } else {
+    const node = artworkState.nodes.get(artworkState.selectedNodeId);
+    resources = directResources(node)
+      .sort((left, right) => left.path.localeCompare(right.path));
+  }
+  if (artworkState.fileStatusFilter === "generated") {
+    return resources.filter((resource) => resource.generated);
+  }
+  if (artworkState.fileStatusFilter === "ungenerated") {
+    return resources.filter((resource) => !resource.generated);
+  }
+  return resources;
+}
+
+export const visibleResources = computed(() => {
+  void artworkState.filesVersion;
+  void artworkState.treeVersion;
+  return filteredResources();
+});
+
+export function setSearchQuery(value) {
+  const previousId = artworkState.currentId;
+  artworkState.search = value;
+  const resources = filteredResources();
+  if (previousId && resources.some((resource) => resource.id === previousId)) {
+    artworkState.selectedRowIds = new Set([previousId]);
+    artworkState.selectionAnchorId = previousId;
+    artworkState.currentId = previousId;
+  } else {
+    resetRowSelectionForResources(resources, true);
+  }
+  artworkState.filesVersion += 1;
+  if (artworkState.currentId) {
+    callbacks.scrollResourceRowIntoView?.(artworkState.currentId);
+  }
+  if (previousId !== artworkState.currentId || !artworkState.preview.id) {
+    showRowSelectionPreview();
+  }
+  callbacks.scheduleViewStateSave?.();
+}
+
+export function setFileStatusFilter(filter) {
+  const previousId = artworkState.currentId;
+  artworkState.fileStatusFilter = filter;
+  resetRowSelectionForResources(filteredResources(), true);
+  artworkState.filesVersion += 1;
+  if (previousId !== artworkState.currentId || !artworkState.preview.id) {
+    showRowSelectionPreview();
+  }
+  callbacks.scheduleViewStateSave?.();
+}
+
+export function selectedRowResources(resources = null) {
+  const visible = resources || filteredResources();
+  return visible.filter((resource) => artworkState.selectedRowIds.has(resource.id));
+}
+
+export function resetRowSelectionForResources(resources, selectFirst = true) {
+  artworkState.selectedRowIds = new Set();
+  artworkState.selectionAnchorId = "";
+  artworkState.currentId = "";
+  if (!selectFirst || !resources.length) {
+    return;
+  }
+  const firstId = resources[0].id;
+  artworkState.selectedRowIds.add(firstId);
+  artworkState.selectionAnchorId = firstId;
+  artworkState.currentId = firstId;
+}
+
+export function showRowSelectionPreview() {
+  const selected = selectedRowResources();
+  if (selected.length > 1) {
+    artworkState.preview.multiResources = selected;
+    previewBridge.renderMultiResourcePreview?.(selected);
+    return;
+  }
+  artworkState.preview.multiResources = [];
+  const id = selected[0]?.id || artworkState.currentId;
+  if (id) {
+    void previewBridge.loadPreview?.(id);
+  } else {
+    previewBridge.clearPreview?.();
+  }
+}
+
+export function selectResourceRow(id, { toggle = false, range = false } = {}) {
+  const resources = filteredResources();
+  const ids = resources.map((resource) => resource.id);
+  const targetIndex = ids.indexOf(id);
+  if (targetIndex < 0) {
+    return;
+  }
+
+  if (range) {
+    let anchorId = artworkState.selectionAnchorId || artworkState.currentId;
+    let anchorIndex = ids.indexOf(anchorId);
+    if (anchorIndex < 0) {
+      anchorId = id;
+      anchorIndex = targetIndex;
+    }
+    const start = Math.min(anchorIndex, targetIndex);
+    const end = Math.max(anchorIndex, targetIndex);
+    artworkState.selectedRowIds = new Set(ids.slice(start, end + 1));
+    artworkState.selectionAnchorId = anchorId;
+    artworkState.currentId = id;
+  } else if (toggle) {
+    if (artworkState.selectedRowIds.has(id)) {
+      artworkState.selectedRowIds.delete(id);
+    } else {
+      artworkState.selectedRowIds.add(id);
+    }
+    artworkState.selectionAnchorId = id;
+    artworkState.currentId = id;
+  } else {
+    artworkState.selectedRowIds = new Set([id]);
+    artworkState.selectionAnchorId = id;
+    artworkState.currentId = id;
+  }
+
+  syncTreeToResource(id);
+  artworkState.filesVersion += 1;
+  callbacks.scrollResourceRowIntoView?.(id);
+  showRowSelectionPreview();
+  callbacks.scheduleViewStateSave?.();
+}
+
+export function selectAllVisibleRows() {
+  const resources = filteredResources();
+  if (!resources.length) {
+    return;
+  }
+  artworkState.selectedRowIds = new Set(resources.map((resource) => resource.id));
+  if (!artworkState.selectedRowIds.has(artworkState.currentId)) {
+    artworkState.currentId = resources[0].id;
+  }
+  if (!resources.some((resource) => resource.id === artworkState.selectionAnchorId)) {
+    artworkState.selectionAnchorId = resources[0].id;
+  }
+  artworkState.filesVersion += 1;
+  callbacks.scrollResourceRowIntoView?.(artworkState.currentId);
+  showRowSelectionPreview();
+  callbacks.scheduleViewStateSave?.();
+}
+
+export function toggleResource(resource) {
+  if (!resource.selectable) {
+    return;
+  }
+  if (artworkState.selectedIds.has(resource.id)) {
+    artworkState.selectedIds.delete(resource.id);
+    resource.selected = false;
+  } else {
+    artworkState.selectedIds.add(resource.id);
+    resource.selected = true;
+  }
+  updateAllNodeCounts();
+  artworkState.filesVersion += 1;
+  queueSelectionSave();
+}
+
+export function setNodeSelection(node, selected) {
+  const ids = nodeResources(node, true)
+    .filter((resource) => resource.selectable)
+    .map((resource) => resource.id);
+  for (const id of ids) {
+    const resource = artworkState.resources.get(id);
+    if (!resource) {
+      continue;
+    }
+    if (selected) {
+      artworkState.selectedIds.add(id);
+      resource.selected = true;
+    } else {
+      artworkState.selectedIds.delete(id);
+      resource.selected = false;
+    }
+  }
+  updateAllNodeCounts();
+  artworkState.filesVersion += 1;
+  queueSelectionSave();
+}
+
+export function selectVisibleResources() {
+  for (const resource of filteredResources()) {
+    if (!resource.selectable) {
+      continue;
+    }
+    artworkState.selectedIds.add(resource.id);
+    resource.selected = true;
+  }
+  updateAllNodeCounts();
+  artworkState.filesVersion += 1;
+  queueSelectionSave();
+}
+
+export function clearSelectedResources() {
+  artworkState.selectedIds.clear();
+  for (const resource of artworkState.resources.values()) {
+    resource.selected = false;
+  }
+  updateAllNodeCounts();
+  artworkState.filesVersion += 1;
+  queueSelectionSave();
+}
+
+export function applySelectionIds(ids) {
+  if (!Array.isArray(ids)) {
+    return;
+  }
+  artworkState.selectedIds = new Set(ids);
+  for (const resource of artworkState.resources.values()) {
+    resource.selected = artworkState.selectedIds.has(resource.id);
+  }
+  updateAllNodeCounts();
+  artworkState.filesVersion += 1;
+}
+
+export function queueSelectionSave() {
+  clearTimeout(selectionTimer);
+  artworkState.savingSelection = true;
+  selectionTimer = setTimeout(async () => {
+    try {
+      await saveSelection();
+    } catch (error) {
+      handleApiError(error);
+      await refreshGenerationState();
+    }
+  }, 180);
+}
+
+export async function saveSelection() {
+  clearTimeout(selectionTimer);
+  selectionTimer = null;
+  try {
+    const result = await apiJson("PUT", "generation/selections", {
+      ids: [...artworkState.selectedIds],
+    });
+    if (result.selectedIds) {
+      applySelectionIds(result.selectedIds);
+    }
+    applyGenerationState(result.generation);
+    return result;
+  } finally {
+    artworkState.savingSelection = false;
+  }
+}
+
+export async function startGeneration() {
+  if (studioState.generation.running || artworkState.startingGeneration) {
+    return;
+  }
+  artworkState.startingGeneration = true;
+  try {
+    await saveSelection();
+    if (!studioState.generation.canGenerate) {
+      throw new Error(t("tree.errorSelectToGenerate"));
+    }
+    const result = await apiJson("POST", "generation/jobs");
+    applyGenerationState(result.generation);
+    showNotice(
+      t("tree.noticeGenerationStarted", { count: studioState.generation.selectedCount })
+    );
+  } catch (error) {
+    handleApiError(error);
+    await refreshGenerationState();
+  } finally {
+    artworkState.startingGeneration = false;
+  }
+}
+
+export function resourceTypeKind(resource) {
+  const isDef = typeof resource.isDef === "boolean"
+    ? resource.isDef
+    : Number(resource.type) === 2;
+  if (!isDef) {
+    return "image";
+  }
+  return resource.animation ? "animation" : "packed";
+}
+
+export function resourceMappingNames(resource) {
+  if (!Array.isArray(resource?.mappingNames)) {
+    return [];
+  }
+  const seen = new Set();
+  const names = [];
+  for (const raw of resource.mappingNames) {
+    const name = String(raw || "").trim();
+    if (!name) {
+      continue;
+    }
+    const key = name.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    names.push(name);
+  }
+  return names;
+}
+
+export function resourceStateLabel(resource) {
+  if (resource.unavailable) {
+    return t("files.stateUnavailable");
+  }
+  if (resource.excluded) {
+    return t("files.stateExcluded");
+  }
+  if (resource.generated) {
+    return t("files.stateGenerated");
+  }
+  if (resource.hasGeneratedFiles) {
+    return artworkState.selectedIds.has(resource.id)
+      ? t("files.stateSelected")
+      : t("files.statePartial");
+  }
+  if (artworkState.selectedIds.has(resource.id)) {
+    return t("files.stateSelected");
+  }
+  return t("files.stateReady");
+}
+
+export function resolveEffectiveSeed(resource, frameIndex = -1) {
+  const frameSeeds = normalizedResourceFrameSeeds(resource);
+  if (frameIndex >= 0) {
+    const frameNumber = frameIndex + 1;
+    const value = frameSeeds[String(frameNumber)];
+    if (hasFixedSeedValue(value)) {
+      return { value, source: "frame" };
+    }
+  }
+  if (hasFixedSeedValue(resource?.seed)) {
+    return { value: resource.seed, source: "resource" };
+  }
+  return { value: artworkState.defaultSeed, source: "default" };
+}
+
+export function formatResourceSeedCell(resource) {
+  const hasResSeed = hasFixedSeedValue(resource?.seed);
+  const frameEntries = fixedFrameSeedEntries(resource);
+  const hasResRefine = Boolean(
+    normalizedSingleRefine(resource?.refine, artworkState.defaultRefineSeed)
+  );
+  const refineEntries = fixedFrameRefineEntries(
+    resource,
+    artworkState.defaultRefineSeed
+  );
+  const refineCount = (hasResRefine ? 1 : 0) + refineEntries.length;
+  const refineSuffix = refineCount > 0
+    ? t("aiConfig.seedBadgeRefineSuffix", { count: refineCount })
+    : "";
+  const frameDetail = frameEntries.length
+    ? t("aiConfig.seedTitleFramesLine", {
+      items: frameEntries
+        .slice(0, 8)
+        .map(([frameNum, value]) => `#${frameNum}=${value}`)
+        .join(", "),
+      more: frameEntries.length > 8
+        ? t("aiConfig.seedTitleFramesMore", { count: frameEntries.length })
+        : "",
+    })
+    : "";
+  const refineItems = [
+    ...(hasResRefine ? [t("aiConfig.seedTitleRefineWhole")] : []),
+    ...refineEntries.slice(0, 6).map(([frameNum, cfg]) => `#${frameNum}(s${cfg.seed})`),
+  ].join(", ");
+  const refineDetail = refineCount > 0
+    ? t("aiConfig.seedTitleRefineLine", { items: refineItems })
+    : "";
+  if (hasResSeed && frameEntries.length > 0) {
+    return {
+      label: t("aiConfig.seedBadgeMultiFrame", {
+        seed: resource.seed,
+        count: frameEntries.length,
+        refine: refineSuffix,
+      }),
+      title: t("aiConfig.seedTitleWhole", {
+        seed: resource.seed,
+        frames: frameDetail,
+        refine: refineDetail,
+      }),
+      stateClass: "is-fixed",
+    };
+  }
+  if (hasResSeed) {
+    return {
+      label: `${resource.seed}${refineSuffix}`,
+      title: t("aiConfig.seedTitleFixed", {
+        seed: resource.seed,
+        refine: refineDetail,
+      }),
+      stateClass: "is-fixed",
+    };
+  }
+  if (frameEntries.length > 0) {
+    return {
+      label: t("aiConfig.seedBadgeDefaultFrames", {
+        count: frameEntries.length,
+        refine: refineSuffix,
+      }),
+      title: t("aiConfig.seedTitleDefault", {
+        seed: artworkState.defaultSeed,
+        frames: frameDetail,
+        refine: refineDetail,
+      }),
+      stateClass: "is-frame-only",
+    };
+  }
+  if (refineCount > 0) {
+    return {
+      label: t("aiConfig.seedBadgeDefault", { refine: refineSuffix }),
+      title: t("aiConfig.seedTitleSoftwareDefault", {
+        seed: artworkState.defaultSeed,
+        refine: refineDetail,
+      }),
+      stateClass: "is-frame-only",
+    };
+  }
+  return {
+    label: t("common.default"),
+    title: t("aiConfig.seedTitleSoftwareDefault", {
+      seed: artworkState.defaultSeed,
+      refine: "",
+    }),
+    stateClass: "is-default",
+  };
+}
+
+export function formatPreviewDetailLine(detail) {
+  if (!detail) {
+    return "";
+  }
+  const dimensions = detail.width && detail.height
+    ? `${detail.width}x${detail.height}`
+    : t("preview.unknownSize");
+  const scales = (detail.generatedScales || []).join("/x");
+  const generated = detail.generated
+    ? t("preview.generatedScales", { scales })
+    : (detail.generatedScales || []).length
+      ? t("preview.partialScales", { scales })
+      : t("preview.notGenerated");
+  const updatedLabel = formatGeneratedUpdatedAt(detail.generatedUpdatedAt);
+  const updated = updatedLabel
+    ? t("preview.updatedSuffix", { time: updatedLabel })
+    : "";
+  return t("preview.detailLine", {
+    dimensions,
+    frames: detail.frameCount,
+    size: formatBytes(detail.size),
+    generated,
+    updated,
+  });
+}
+
+export function syncRefineEditorContext(force = false) {
+  const resource = !artworkState.preview.multiple && artworkState.preview.id
+    ? artworkState.resources.get(artworkState.preview.id)
+    : null;
+  if (!resource) {
+    return;
+  }
+  const isMultiFrame = artworkState.preview.count > 1;
+  const frameNumber = isMultiFrame ? artworkState.preview.frame + 1 : 0;
+  const nextContextKey = `${resource.id}|${frameNumber}`;
+  if (!force && artworkState.refineEditor.contextKey === nextContextKey) {
+    return;
+  }
+  const frameRefines = normalizedResourceFrameRefines(
+    resource,
+    artworkState.defaultRefineSeed
+  );
+  const activeRefine = isMultiFrame
+    ? frameRefines[String(frameNumber)] || null
+    : normalizedSingleRefine(resource.refine, artworkState.defaultRefineSeed);
+  artworkState.refineEditor.contextKey = nextContextKey;
+  artworkState.refineEditor.contours = cloneRefineContours(
+    activeRefine?.contours || []
+  );
+  artworkState.refineEditor.draftPoints = [];
+  artworkState.refineEditor.selectedIndex = -1;
+  artworkState.refineEditor.dragging = null;
+  artworkState.refineEditor.form.prompt = activeRefine ? activeRefine.prompt : "";
+  artworkState.refineEditor.form.model = activeRefine
+    ? activeRefine.model
+    : "flux2-klein-4b";
+  artworkState.refineEditor.form.seed = activeRefine ? String(activeRefine.seed) : "";
+  artworkState.refineEditor.form.resolution = activeRefine
+    ? String(activeRefine.resolution)
+    : "";
+  artworkState.refineEditor.form.steps = activeRefine
+    ? String(activeRefine.steps)
+    : "";
+  artworkState.refineEditor.form.tiled = Boolean(activeRefine?.tiled);
+  artworkState.refineEditor.form.tileOverlap = activeRefine
+    ? String(activeRefine.tileOverlap)
+    : "";
+  artworkState.refineEditor.form.feather = activeRefine
+    ? String(activeRefine.feather)
+    : "";
+  artworkState.refineEditor.form.contextPadding = activeRefine
+    ? String(activeRefine.contextPadding)
+    : "";
+  artworkState.refineEditor.form.matting = Boolean(activeRefine?.matting);
+  artworkState.refineEditor.form.preserveColor = Boolean(
+    activeRefine?.preserveColor
+  );
+  renderRefineContourOverlay();
+}
+
+export function finishRefineDraftContour() {
+  const ed = artworkState.refineEditor;
+  if (ed.draftPoints.length < 3) {
+    return false;
+  }
+  ed.contours.push({
+    include: ed.mode !== "exclude",
+    points: ed.draftPoints.map(([x, y]) => [x, y]),
+  });
+  ed.selectedIndex = ed.contours.length - 1;
+  ed.draftPoints = [];
+  renderRefineContourOverlay();
+  return true;
+}
+
+function applySeedUpdateResponse(result) {
+  if (typeof result?.defaultSeed === "number") {
+    artworkState.defaultSeed = result.defaultSeed;
+  }
+  const updated = result?.updated;
+  if (updated && typeof updated === "object") {
+    for (const [id, entry] of Object.entries(updated)) {
+      const resource = artworkState.resources.get(id);
+      if (!resource || !entry || typeof entry !== "object") {
+        continue;
+      }
+      resource.seed = hasFixedSeedValue(entry.seed) ? entry.seed : null;
+      resource.frameSeeds = normalizedResourceFrameSeeds(entry);
+    }
+  }
+  artworkState.filesVersion += 1;
+}
+
+function applyRefineUpdateResponse(result) {
+  if (typeof result?.defaultRefineSeed === "number") {
+    artworkState.defaultRefineSeed = result.defaultRefineSeed;
+  }
+  const updated = result?.updated;
+  if (updated && typeof updated === "object") {
+    for (const [id, entry] of Object.entries(updated)) {
+      const resource = artworkState.resources.get(id);
+      if (!resource || !entry || typeof entry !== "object") {
+        continue;
+      }
+      resource.refine = normalizedSingleRefine(
+        entry.refine,
+        artworkState.defaultRefineSeed
+      );
+      resource.frameRefines = normalizedResourceFrameRefines(
+        entry,
+        artworkState.defaultRefineSeed
+      );
+      if (id === artworkState.preview.id) {
+        syncRefineEditorContext(true);
+      }
+    }
+  }
+  artworkState.filesVersion += 1;
+}
+
+export async function saveResourceSeed(ids, seed) {
+  const result = await apiJson("PUT", "resource-tree/seeds", { ids, seed });
+  applySeedUpdateResponse(result);
+  showTemporaryNotice(
+    seed === null
+      ? t("aiConfig.noticeSeedRestored", {
+        count: ids.length,
+        seed: artworkState.defaultSeed,
+      })
+      : t("aiConfig.noticeSeedFixed", { count: ids.length, seed })
+  );
+}
+
+export async function saveFrameSeed(id, frameNumber, seed) {
+  const result = await apiJson("PUT", "resource-tree/seeds", {
+    id,
+    frameNumber,
+    seed,
+  });
+  applySeedUpdateResponse(result);
+  showTemporaryNotice(
+    seed === null
+      ? t("aiConfig.noticeFrameSeedCleared", { frame: frameNumber })
+      : t("aiConfig.noticeFrameSeedFixed", { frame: frameNumber, seed })
+  );
+}
+
+export async function saveRefineConfig(id, frameNumber, refine) {
+  const payload = { id, refine };
+  if (frameNumber !== null && frameNumber >= 1) {
+    payload.frameNumber = frameNumber;
+  }
+  const result = await apiJson("PUT", "resource-tree/refines", payload);
+  applyRefineUpdateResponse(result);
+  const scope = frameNumber !== null
+    ? t("aiConfig.refineScopeFrame", { frame: frameNumber })
+    : t("aiConfig.refineScopeImage");
+  showTemporaryNotice(
+    refine === null
+      ? t("aiConfig.noticeRefineCleared", { scope })
+      : t("aiConfig.noticeRefineSaved", { scope, seed: refine.seed })
+  );
+}
+
+export async function submitCurrentRefineForm() {
+  const id = artworkState.preview.id;
+  if (!id || artworkState.preview.multiple) {
+    return;
+  }
+  if (artworkState.refineEditor.draftPoints.length >= 3) {
+    finishRefineDraftContour();
+  }
+  const form = artworkState.refineEditor.form;
+  const prompt = String(form.prompt ?? "").trim();
+  const frameNumber = artworkState.preview.count > 1
+    ? artworkState.preview.frame + 1
+    : null;
+  if (!prompt) {
+    await saveRefineConfig(id, frameNumber, null);
+    return;
+  }
+  const parsedSeed = parseSeedInputText(form.seed);
+  const model = String(form.model || "flux2-klein-4b");
+  const defaultSteps = model === "qwen-image-2.1-turbo" ? 8 : 4;
+  const refinePayload = {
+    prompt,
+    model,
+    seed: parsedSeed === null ? artworkState.defaultRefineSeed : parsedSeed,
+    resolution: parseIntInRange(form.resolution, 640, 256, 1536),
+    steps: parseIntInRange(form.steps, defaultSteps, 1, 30),
+    tiled: Boolean(form.tiled),
+    tileOverlap: parseIntInRange(form.tileOverlap, 256, 0, 1024),
+    feather: parseIntInRange(form.feather, 16, 0, 256),
+    contextPadding: parseIntInRange(form.contextPadding, 160, 0, 2048),
+    matting: Boolean(form.matting),
+    preserveColor: Boolean(form.preserveColor),
+    contours: cloneRefineContours(artworkState.refineEditor.contours),
+  };
+  await saveRefineConfig(id, frameNumber, refinePayload);
+}
+
+export async function promptResourceSeed(targets) {
+  const list = (targets || []).filter(Boolean);
+  if (!list.length) {
+    return;
+  }
+  const single = list.length === 1 ? list[0] : null;
+  const currentValue = single && hasFixedSeedValue(single.seed)
+    ? String(single.seed)
+    : "";
+  await dialogs.prompt({
+    title: single
+      ? t("aiConfig.dialogSeedTitleSingle", { name: single.fileName })
+      : t("aiConfig.dialogSeedTitleMulti", { count: list.length }),
+    message: t("aiConfig.dialogSeedMessage", { seed: artworkState.defaultSeed }),
+    label: "Seed",
+    value: currentValue,
+    placeholder: t("aiConfig.seedPlaceholderWithDefault", {
+      seed: artworkState.defaultSeed,
+    }),
+    required: false,
+    confirmText: t("common.save"),
+    busyText: t("common.saving"),
+    validate: (value) => {
+      try {
+        parseSeedInputText(value);
+        return "";
+      } catch (error) {
+        return error.message;
+      }
+    },
+    onConfirm: async (value) => {
+      const parsed = parseSeedInputText(value);
+      await saveResourceSeed(list.map((item) => item.id), parsed);
+    },
+  });
+}
+
+async function pumpResourceMetadata() {
+  if (metadataLoading || !metadataQueue.length) {
+    return;
+  }
+  metadataLoading = true;
+  const revision = metadataRevision;
+  const ids = metadataQueue.splice(0, 64);
+  try {
+    const payload = await apiJson("POST", "resource-metadata", { ids });
+    if (revision === metadataRevision && Array.isArray(payload.resources)) {
+      for (const item of payload.resources) {
+        const resource = artworkState.resources.get(item.id);
+        if (!resource) {
+          continue;
+        }
+        resource.metadataLoaded = true;
+        resource.metadataAvailable = Boolean(item.available);
+        resource.width = Math.max(0, Number(item.width || 0));
+        resource.height = Math.max(0, Number(item.height || 0));
+        resource.frameCount = Math.max(0, Number(item.frameCount || 0));
+      }
+      artworkState.filesVersion += 1;
+    }
+  } catch {
+    if (revision === metadataRevision) {
+      for (const id of ids) {
+        const resource = artworkState.resources.get(id);
+        if (!resource) {
+          continue;
+        }
+        resource.metadataLoaded = true;
+        resource.metadataAvailable = false;
+        resource.width = 0;
+        resource.height = 0;
+        resource.frameCount = 0;
+      }
+      artworkState.filesVersion += 1;
+    }
+  } finally {
+    if (revision === metadataRevision) {
+      for (const id of ids) {
+        metadataQueuedIds.delete(id);
+      }
+      metadataLoading = false;
+      if (metadataQueue.length) {
+        void pumpResourceMetadata();
+      }
+    }
+  }
+}
+
+export function queueResourceMetadata(resources) {
+  let queued = false;
+  for (const resource of resources || []) {
+    if (resource.metadataLoaded || metadataQueuedIds.has(resource.id)) {
+      continue;
+    }
+    metadataQueuedIds.add(resource.id);
+    metadataQueue.push(resource.id);
+    queued = true;
+  }
+  if (queued) {
+    void pumpResourceMetadata();
+  }
+}
+
+export async function treeOperation(
+  payload,
+  { rethrow = false, nextSelectedNodeId = "" } = {}
+) {
+  try {
+    const routes = {
+      save: ["PUT", "resource-tree"],
+      "add-group": ["POST", "resource-tree/groups"],
+      "add-folder": ["POST", "resource-tree/folders"],
+      "rename-root": ["PUT", "resource-tree/root"],
+      rename: ["PUT", "resource-tree/folders/name"],
+      delete: ["DELETE", "resource-tree/nodes"],
+      algorithm: ["PUT", "resource-tree/algorithms"],
+      mark: ["PUT", "resource-tree/marks"],
+      "move-node": ["POST", "resource-tree/node-moves"],
+      "move-resources": ["POST", "resource-tree/resource-moves"],
+    };
+    const route = routes[payload.operation];
+    if (!route) {
+      throw new Error(`Unknown resource tree operation: ${payload.operation}`);
+    }
+    const { operation, ...body } = payload;
+    const result = await apiJson(route[0], route[1], body);
+    if (result.selectedIds) {
+      applySelectionIds(result.selectedIds);
+    }
+    if (operation !== "save") {
+      if (nextSelectedNodeId) {
+        artworkState.selectedNodeId = nextSelectedNodeId;
+      }
+      await loadArtwork(true);
+    }
+  } catch (error) {
+    if (rethrow) {
+      throw error;
+    }
+    handleApiError(error);
+  }
+}
+
+export async function promptTreeName({
+  title,
+  label,
+  value = "",
+  placeholder = "",
+  confirmText = "OK",
+  busyText = "Saving...",
+  payload,
+}) {
+  await dialogs.prompt({
+    title,
+    label,
+    value,
+    placeholder,
+    confirmText,
+    busyText,
+    maxlength: 100,
+    onConfirm: async (name) => {
+      if (name === String(value).trim()) {
+        return;
+      }
+      await treeOperation(payload(name), { rethrow: true });
+    },
+  });
+}
+
+export async function promptAddGroup() {
+  await promptTreeName({
+    title: t("tree.dialogAddDirTitle"),
+    label: t("tree.dialogAddDirLabel"),
+    value: t("tree.dialogAddDirDefault"),
+    confirmText: t("common.add"),
+    busyText: t("common.adding"),
+    payload: (name) => ({ operation: "add-group", name }),
+  });
+}
+
+export async function showTreeDeleteDialog(node) {
+  const parentId = artworkState.parents.get(node.id);
+  const parentNode = parentId ? artworkState.nodes.get(parentId) : null;
+  const parentName = parentNode?.name || t("tree.parentFallback");
+  await dialogs.confirm({
+    title: t("tree.dialogDeleteDirTitle"),
+    message: t("tree.dialogDeleteDirMessage", { parent: parentName }),
+    summaryLabel: t("tree.dialogDeleteDirSummaryLabel"),
+    summary: node.name,
+    confirmText: t("common.delete"),
+    busyText: t("common.deleting"),
+    danger: true,
+    onConfirm: async () => {
+      const selectedInsideDeleted =
+        artworkState.selectedNodeId === node.id
+        || isDescendantNode(artworkState.selectedNodeId, node.id);
+      await treeOperation(
+        {
+          operation: "delete",
+          groupIndex: node.groupIndex,
+          path: node.path || [],
+        },
+        {
+          rethrow: true,
+          nextSelectedNodeId: selectedInsideDeleted ? parentId || "" : "",
+        }
+      );
+    },
+  });
+}
+
+export async function deleteGeneratedResources(resources) {
+  const targets = resources.filter((resource) => resource.hasGeneratedFiles);
+  if (!targets.length) {
+    return;
+  }
+  showNotice(
+    targets.length === 1
+      ? t("files.noticeDeletingSingle")
+      : t("files.noticeDeletingMulti", { count: targets.length })
+  );
+  const started = await apiJson("POST", "generated-file-deletions", {
+    currentId: targets[0].id,
+    ids: targets.map((resource) => resource.id),
+  });
+  const count = Number(started.count || targets.length);
+  const deadline = Date.now() + Math.max(120000, count * 15000);
+  while (Date.now() < deadline) {
+    const result = await apiGet("generated-file-deletions/status");
+    if (!result.running) {
+      await loadArtwork(true);
+      if (result.error) {
+        throw new Error(result.error);
+      }
+      if (
+        targets.every(
+          (resource) => !artworkState.resources.get(resource.id)?.hasGeneratedFiles
+        )
+      ) {
+        showTemporaryNotice(
+          targets.length === 1
+            ? t("files.noticeDeletedSingle")
+            : t("files.noticeDeletedMulti", { count: targets.length })
+        );
+        return;
+      }
+      throw new Error(t("files.errorDeletePartial"));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(t("files.errorDeleteTimeout"));
+}
+
+export async function showDeleteResourcesDialog(resources) {
+  const targets = resources.filter((resource) => resource.hasGeneratedFiles);
+  if (!targets.length) {
+    return;
+  }
+  const single = targets.length === 1;
+  const preview = targets.slice(0, 3).map((resource) => resource.path).join("; ");
+  const summary = single
+    ? targets[0].path
+    : `${preview}${targets.length > 3 ? t("files.dialogDeleteSummaryMore", { count: targets.length - 3 }) : ""}`;
+  await dialogs.confirm({
+    title: t("files.dialogDeleteTitle"),
+    message: single
+      ? t("files.dialogDeleteMessageSingle")
+      : t("files.dialogDeleteMessageMulti", { count: targets.length }),
+    summaryLabel: single
+      ? t("files.dialogDeleteSummarySingle")
+      : t("files.dialogDeleteSummaryMulti"),
+    summary,
+    confirmText: t("common.delete"),
+    busyText: t("common.deleting"),
+    danger: true,
+    onConfirm: async () => {
+      await deleteGeneratedResources(targets);
+    },
+  });
+}
+
+export async function runResourceCommand(resourceId, command, extra = {}) {
+  const resource = artworkState.resources.get(resourceId);
+  if (!resource) {
+    return;
+  }
+  if (command === "jump-mapping") {
+    const mappingName = extra.mappingName || "";
+    if (mappingName) {
+      await callbacks.jumpToMappingForResource?.(mappingName, resource);
+    }
+    return;
+  }
+  if (command === "clear-selection") {
+    clearSelectedResources();
+    return;
+  }
+  if (command === "delete-generated") {
+    await showDeleteResourcesDialog(selectedRowResources());
+    return;
+  }
+  if (command === "copy-path") {
+    try {
+      await navigator.clipboard.writeText(resource.path);
+    } catch {
+      const textarea = document.createElement("textarea");
+      textarea.value = resource.path;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.append(textarea);
+      textarea.select();
+      document.execCommand("copy");
+      textarea.remove();
+    }
+    showTemporaryNotice(t("files.noticeCopied", { path: resource.path }));
+    return;
+  }
+  if (command === "set-animation" || command === "set-image") {
+    const targets = selectedRowResources();
+    if (!targets.length) {
+      targets.push(resource);
+    }
+    const animation = command === "set-animation";
+    const ids = targets.map((candidate) => candidate.id);
+    await apiJson("PUT", "resource-tree/animations", { ids, animation });
+    for (const id of ids) {
+      const target = artworkState.resources.get(id);
+      if (target) {
+        target.animation = animation;
+      }
+    }
+    artworkState.filesVersion += 1;
+    const kind = animation ? t("files.kindAnimation") : t("files.kindImage");
+    showTemporaryNotice(
+      targets.length === 1
+        ? t("files.noticeMarkedSingle", { kind })
+        : t("files.noticeMarkedMulti", { count: targets.length, kind })
+    );
+    return;
+  }
+  if (command === "set-seed") {
+    const targets = selectedRowResources();
+    if (!targets.length) {
+      targets.push(resource);
+    }
+    await promptResourceSeed(targets);
+    return;
+  }
+  if (command === "open-directory") {
+    const result = await apiJson("POST", "generated-directory-opens", {
+      currentId: resource.id,
+    });
+    if (result.selectedIds) {
+      applySelectionIds(result.selectedIds);
+    }
+    return;
+  }
+  throw new Error(`Unknown resource command: ${command}`);
+}
+
+function findTreeNodeForResource(node, resourceId) {
+  if (!node) {
+    return null;
+  }
+  if ((node.fileIds || []).includes(resourceId)) {
+    return node;
+  }
+  for (const child of node.children || []) {
+    const found = findTreeNodeForResource(child, resourceId);
+    if (found) {
+      return found;
+    }
+  }
+  return null;
+}
+
+export function locateResourceInMainList(resourceId) {
+  if (!resourceId || !artworkState.tree) {
+    return;
+  }
+  callbacks.activateTab?.("resources");
+  const node = findTreeNodeForResource(artworkState.tree, resourceId);
+  if (node) {
+    if (artworkState.treeSearch) {
+      artworkState.treeSearch = "";
+    }
+    expandParents(node.id);
+    artworkState.selectedNodeId = node.id;
+  }
+  if (artworkState.search) {
+    artworkState.search = "";
+  }
+  if (artworkState.fileStatusFilter !== "all") {
+    artworkState.fileStatusFilter = "all";
+  }
+  artworkState.treeVersion += 1;
+  artworkState.filesVersion += 1;
+  selectResourceRow(resourceId);
+  callbacks.scrollResourceRowIntoView?.(resourceId);
+}
+
+async function applyAutoDetectedAnimationChanges(items) {
+  const toTrueIds = [];
+  const toFalseIds = [];
+  for (const item of items || []) {
+    if (item.animation) {
+      toTrueIds.push(item.id);
+    } else {
+      toFalseIds.push(item.id);
+    }
+  }
+  if (toTrueIds.length) {
+    await apiJson("PUT", "resource-tree/animations", {
+      ids: toTrueIds,
+      animation: true,
+    });
+    for (const id of toTrueIds) {
+      const target = artworkState.resources.get(id);
+      if (target) {
+        target.animation = true;
+      }
+    }
+  }
+  if (toFalseIds.length) {
+    await apiJson("PUT", "resource-tree/animations", {
+      ids: toFalseIds,
+      animation: false,
+    });
+    for (const id of toFalseIds) {
+      const target = artworkState.resources.get(id);
+      if (target) {
+        target.animation = false;
+      }
+    }
+  }
+  artworkState.filesVersion += 1;
+  const updatedTotal = toTrueIds.length + toFalseIds.length;
+  if (updatedTotal > 0) {
+    showTemporaryNotice(
+      t("files.noticeAutoDetectUpdated", {
+        total: updatedTotal,
+        toAnim: toTrueIds.length,
+        toAtlas: toFalseIds.length,
+      }),
+      3500
+    );
+  }
+}
+
+export async function runAutoDetectAnimations() {
+  if (
+    artworkState.autoDetectingAnimations
+    || studioState.generation.running
+    || !artworkState.tree
+  ) {
+    return;
+  }
+  artworkState.autoDetectingAnimations = true;
+  showNotice(t("files.noticeAutoDetectChecking"));
+  try {
+    const result = await apiJson("POST", "resource-tree/animations/auto-detect", {});
+    const changes = Array.isArray(result.changes) ? result.changes : [];
+    if (changes.length) {
+      hideNotice();
+      openAnimationChangesPanel(
+        {
+          sourceLabel: artworkState.data?.source || studioState.mod || "",
+          totalDefCount: Number(result.totalDefCount || 0),
+          classifiedCount: Number(result.classifiedCount || 0),
+          skippedCount: Number(result.skippedCount || 0),
+          changes,
+          treeRoot: artworkState.tree,
+          loadDetail: (id) => apiGet(`resources/${encodeURIComponent(id)}`),
+          frameImageUrl: (id, frame, version) =>
+            previewImageUrl(id, "original", frame, 0, version),
+          onConfirm: applyAutoDetectedAnimationChanges,
+          onLocate: locateResourceInMainList,
+        },
+        t
+      );
+    } else {
+      showTemporaryNotice(
+        t("files.noticeAutoDetectNoChanges", {
+          total: Number(result.totalDefCount || 0),
+        }),
+        3500
+      );
+    }
+  } catch (error) {
+    handleApiError(error);
+  } finally {
+    artworkState.autoDetectingAnimations = false;
+  }
+}
+
+export function findResourceForJump(target) {
+  if (!target || !artworkState.resources.size) {
+    return null;
+  }
+  const resourcePathParts = String(target.resourcePath || "")
+    .split("*")
+    .filter(Boolean);
+  const targetEntry = normalizeJumpPath(
+    resourcePathParts.length
+      ? resourcePathParts[resourcePathParts.length - 1]
+      : target.name
+  );
+  const targetLocalPath = normalizeJumpPath(target.localPath);
+  const targetSourcePath = normalizeJumpPath(target.sourcePath);
+  const targetName = jumpBasename(target.name || targetEntry);
+  const targetStem = stripJumpExtension(targetName);
+  const targetExt = String(target.ext || "").trim().toLowerCase()
+    || (targetName.includes(".") ? targetName.split(".").pop() : "");
+  const targetIsDef = targetExt === "def" ? true : targetExt ? false : null;
+
+  let bestResource = null;
+  let bestScore = 0;
+
+  for (const resource of artworkState.resources.values()) {
+    const resSourcePath = normalizeJumpPath(resource.sourcePath);
+    const resSourceEntry = normalizeJumpPath(resource.sourceEntry);
+    const resPath = normalizeJumpPath(resource.path);
+    const resFileName = jumpBasename(resource.fileName || resource.path);
+    const resFileStem = stripJumpExtension(resFileName);
+
+    const sourceMatches = Boolean(
+      (targetLocalPath && resSourcePath === targetLocalPath)
+      || (
+        targetSourcePath
+        && resSourcePath
+        && (
+          resSourcePath === targetSourcePath
+          || resSourcePath.endsWith(`/${targetSourcePath}`)
+        )
+      )
+    );
+
+    let score = 0;
+    if (!resSourceEntry && sourceMatches) {
+      score = 100;
+    } else if (
+      sourceMatches
+      && resSourceEntry
+      && targetEntry
+      && resSourceEntry === targetEntry
+    ) {
+      score = 100;
+    } else if (
+      sourceMatches
+      && resSourceEntry
+      && targetName
+      && jumpBasename(resSourceEntry) === targetName
+    ) {
+      score = 95;
+    } else if (resSourceEntry && targetEntry && resSourceEntry === targetEntry) {
+      score = 80;
+    } else if (
+      resSourceEntry
+      && targetName
+      && jumpBasename(resSourceEntry) === targetName
+    ) {
+      score = 70;
+    } else if (
+      targetEntry
+      && (resPath === targetEntry || resPath === stripJumpExtension(targetEntry))
+    ) {
+      score = 65;
+    } else if (targetName && resFileName === targetName) {
+      score = 60;
+    } else if (targetStem && resFileStem === targetStem) {
+      score = 45;
+    }
+
+    if (score <= 0) {
+      continue;
+    }
+    if (targetIsDef !== null) {
+      score += Boolean(resource.isDef) === targetIsDef ? 5 : -10;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestResource = resource;
+    }
+  }
+  return bestResource;
+}
+
+export function jumpToResourceTarget(target) {
+  const resource = findResourceForJump(target);
+  if (!resource) {
+    showNotice(
+      t("files.noticeJumpTargetNotFound", {
+        name: target?.name || target?.resourcePath || "",
+      })
+    );
+    return false;
+  }
+
+  if (studioState.activeFixedTab !== "resources" || isDynamicTabActive()) {
+    callbacks.activateTab?.("resources", true, false);
+  }
+  artworkPersisted.pendingPreview = null;
+  artworkPersisted.pendingResourcesScroll = null;
+
+  if (artworkState.search.trim()) {
+    artworkState.search = "";
+  }
+  if (
+    (artworkState.fileStatusFilter === "generated" && !resource.generated)
+    || (artworkState.fileStatusFilter === "ungenerated" && resource.generated)
+  ) {
+    artworkState.fileStatusFilter = "all";
+  }
+
+  syncTreeToResource(resource.id, { scroll: true });
+  artworkState.selectedRowIds = new Set([resource.id]);
+  artworkState.selectionAnchorId = resource.id;
+  artworkState.currentId = resource.id;
+  artworkState.filesVersion += 1;
+
+  const scrollIntoPlace = () => {
+    if (artworkState.selectedNodeId) {
+      callbacks.scrollTreeNodeIntoView?.(artworkState.selectedNodeId);
+    }
+    callbacks.scrollResourceRowIntoView?.(resource.id, { block: "center" });
+  };
+  scrollIntoPlace();
+  requestAnimationFrame(scrollIntoPlace);
+
+  const targetFrame =
+    Number.isInteger(target.frame) && target.frame >= 0 ? target.frame : null;
+  if (targetFrame !== null) {
+    pauseArtworkPlayback();
+    artworkState.preview.desiredPlaying = false;
+  }
+  if (
+    artworkState.preview.id === resource.id
+    && !artworkState.preview.multiple
+    && !artworkState.preview.loading
+  ) {
+    if (targetFrame !== null) {
+      const clamped = Math.min(
+        Math.max(0, targetFrame),
+        Math.max(0, artworkState.preview.count - 1)
+      );
+      void loadArtworkPreviewFrame(clamped);
+    }
+  } else {
+    void previewBridge.loadPreview?.(resource.id, { frame: targetFrame });
+  }
+
+  callbacks.scheduleViewStateSave?.();
+  hideNotice();
+  return true;
+}
+
+export function handleIncomingJumpTarget(target) {
+  if (!target || typeof target !== "object") {
+    return;
+  }
+  const nonce = typeof target.nonce === "string" ? target.nonce : "";
+  if (nonce && nonce === lastHandledJumpNonce) {
+    return;
+  }
+  if (nonce) {
+    lastHandledJumpNonce = nonce;
+  }
+  pendingJumpTarget = target;
+  if (artworkState.resources.size > 0 && !artworkState.reloading) {
+    pendingJumpTarget = null;
+    jumpToResourceTarget(target);
+  }
+}
+
+export async function loadArtwork(preserveUi = false) {
+  if (artworkState.reloading) {
+    return;
+  }
+  artworkState.reloading = true;
+  const previousNodeId = artworkState.selectedNodeId;
+  const previousCurrentId = artworkState.currentId;
+  const previousSelectedRowIds = new Set(artworkState.selectedRowIds);
+  const previousAnchorId = artworkState.selectionAnchorId;
+  const previousSearch = artworkState.search;
+  const previousExpanded = new Set(artworkState.expanded);
+  try {
+    const data = await apiGet("bootstrap");
+    if (data.language) {
+      await setLang(data.language);
+    }
+    artworkState.data = data;
+    studioState.source = data.source || "";
+    studioState.loaded = true;
+    if (typeof data.defaultSeed === "number") {
+      artworkState.defaultSeed = data.defaultSeed;
+    }
+    if (typeof data.defaultRefineSeed === "number") {
+      artworkState.defaultRefineSeed = data.defaultRefineSeed;
+    }
+    artworkState.schemes = Array.isArray(data.schemes) ? data.schemes : [];
+    applyGenerationState(data.generation);
+    studioState.mod = data.mod || studioState.mod;
+    studioState.config = data.config || studioState.config;
+
+    metadataRevision += 1;
+    metadataQueue = [];
+    metadataQueuedIds.clear();
+    metadataLoading = false;
+
+    artworkState.resources = new Map(
+      (data.resources || []).map((resource) => {
+        const path = String(resource.path || resource.name || "");
+        return [
+          resource.id,
+          {
+            ...resource,
+            path,
+            fileName: String(resource.fileName || path.split("/").pop() || path),
+            metadataLoaded:
+              typeof resource.width === "number"
+              && typeof resource.height === "number"
+              && typeof resource.frameCount === "number",
+            metadataAvailable: Boolean(resource.metadataAvailable),
+          },
+        ];
+      })
+    );
+    artworkState.selectedIds = new Set(
+      (data.resources || [])
+        .filter((resource) => resource.selected)
+        .map((resource) => resource.id)
+    );
+
+    const groups = data.groups || [];
+    const unclassifiedGroups = groups.filter((group) => group.virtualGroup);
+    const configuredGroups = groups.filter((group) => !group.virtualGroup);
+    const configuredRootFileIds = data.treeRoot?.fileIds || [];
+    const configuredRootChildren = [];
+    if (configuredGroups.length || configuredRootFileIds.length) {
+      configuredRootChildren.push({
+        id: "configured-root",
+        name: data.treeRoot?.name || t("tree.rootFallback"),
+        configuredRoot: true,
+        groupIndex: -1,
+        path: [],
+        fileIds: configuredRootFileIds,
+        children: configuredGroups,
+      });
+    }
+    artworkState.tree = {
+      id: "true-root",
+      name: "",
+      virtualRoot: true,
+      children: [...configuredRootChildren, ...unclassifiedGroups],
+    };
+    indexTree([artworkState.tree]);
+    artworkState.expanded = new Set(
+      [...artworkState.nodes.values()]
+        .filter((node) => node.depth <= 1)
+        .map((node) => node.id)
+    );
+
+    const restored = !preserveUi ? artworkPersisted.pendingResources : null;
+    if (restored) {
+      artworkPersisted.pendingResources = null;
+    }
+    if (preserveUi) {
+      if (artworkState.nodes.has(previousNodeId)) {
+        artworkState.selectedNodeId = previousNodeId;
+      }
+      for (const id of previousExpanded) {
+        if (artworkState.nodes.has(id)) {
+          artworkState.expanded.add(id);
+        }
+      }
+      artworkState.search = previousSearch;
+      artworkState.currentId = artworkState.resources.has(previousCurrentId)
+        ? previousCurrentId
+        : "";
+    } else if (restored) {
+      if (restored.hasExpanded) {
+        artworkState.expanded = new Set(
+          restored.expanded.filter((id) => artworkState.nodes.has(id))
+        );
+      }
+      if (
+        restored.selectedNodeId
+        && artworkState.nodes.has(restored.selectedNodeId)
+      ) {
+        artworkState.selectedNodeId = restored.selectedNodeId;
+      }
+      if (
+        restored.currentId
+        && artworkState.resources.has(restored.currentId)
+      ) {
+        artworkState.currentId = restored.currentId;
+      }
+    }
+
+    if (
+      !artworkState.selectedNodeId
+      || !artworkState.nodes.has(artworkState.selectedNodeId)
+    ) {
+      const initial = firstResourceNode([artworkState.tree]);
+      if (initial) {
+        artworkState.selectedNodeId = initial.id;
+        expandParents(initial.id);
+        artworkState.currentId =
+          artworkState.currentId || initial.fileIds?.[0] || "";
+      }
+    }
+
+    const visible = filteredResources();
+    const visibleIds = new Set(visible.map((resource) => resource.id));
+    const sourceRowIds = preserveUi
+      ? [...previousSelectedRowIds]
+      : restored
+        ? restored.selectedRowIds
+        : [];
+    const sourceCurrentId = preserveUi
+      ? previousCurrentId
+      : restored
+        ? restored.currentId
+        : artworkState.currentId;
+    const sourceAnchorId = preserveUi
+      ? previousAnchorId
+      : restored
+        ? restored.selectionAnchorId
+        : "";
+    const retainedRows = sourceRowIds.filter((id) => visibleIds.has(id));
+    const previousCurrentVisible =
+      Boolean(sourceCurrentId) && visibleIds.has(sourceCurrentId);
+    if (!retainedRows.length && previousCurrentVisible) {
+      retainedRows.push(sourceCurrentId);
+    }
+    if (!retainedRows.length && visible.length) {
+      retainedRows.push(visible[0].id);
+    }
+    artworkState.selectedRowIds = new Set(retainedRows);
+    artworkState.currentId = previousCurrentVisible
+      ? sourceCurrentId
+      : retainedRows[0] || visible[0]?.id || "";
+    artworkState.selectionAnchorId = visibleIds.has(sourceAnchorId)
+      ? sourceAnchorId
+      : artworkState.currentId;
+
+    artworkPersisted.resourcesHydrated = true;
+    updateAllNodeCounts();
+    artworkState.filesVersion += 1;
+
+    const initialJumpTarget = pendingJumpTarget;
+    pendingJumpTarget = null;
+    const jumped = initialJumpTarget
+      ? jumpToResourceTarget(initialJumpTarget)
+      : false;
+    if (!jumped) {
+      if (restored) {
+        if (studioState.activeFixedTab === "resources" && !isDynamicTabActive()) {
+          requestAnimationFrame(() => {
+            callbacks.restoreResourcesScroll?.({
+              tree: restored.treeScrollTop,
+              fileList: restored.fileListScrollTop,
+            });
+          });
+        } else {
+          artworkPersisted.pendingResourcesScroll = {
+            tree: restored.treeScrollTop,
+            fileList: restored.fileListScrollTop,
+          };
+        }
+      }
+      if (artworkState.currentId) {
+        showRowSelectionPreview();
+      } else {
+        previewBridge.clearPreview?.();
+      }
+      callbacks.scheduleViewStateSave?.();
+      if (!initialJumpTarget) {
+        hideNotice();
+      }
+    }
+  } catch (error) {
+    handleApiError(error);
+  } finally {
+    artworkState.reloading = false;
+    if (pendingJumpTarget && artworkState.resources.size > 0) {
+      const queuedTarget = pendingJumpTarget;
+      pendingJumpTarget = null;
+      jumpToResourceTarget(queuedTarget);
+    }
+  }
+}
+
+export function normalizeStoredPreviewMode(mode) {
+  return VALID_PREVIEW_MODES.has(mode) ? mode : "ai";
+}
+
+export function clampPan(value) {
+  return clamp01(value);
+}

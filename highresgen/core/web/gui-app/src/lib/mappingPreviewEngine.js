@@ -1,0 +1,2636 @@
+import { t } from "./i18n.js";
+
+export function createMappingPreviewEngine(ctx) {
+  const {
+    state,
+    persisted,
+    elements,
+    imageApiUrl,
+    selectedMappingPair,
+    mappingItem,
+    isMappingPairUnmapped,
+    externalMappingForFrame,
+    externalMappingNames,
+    mappingFrameLabel,
+    mappingModeLabel,
+    mappingPairKey,
+    scheduleLayoutSave,
+    scheduleViewStateSave,
+    onMetaUpdated,
+    onControlsUpdated,
+  } = ctx;
+
+  function mappingPreviewUrl(variant, item, frameIndex) {
+    return imageApiUrl(item, frameIndex, { variant });
+  }
+
+  async function fetchMappingHdInfo(item, frameIndex) {
+    const url = imageApiUrl(item, frameIndex, { variant: "hd-info" });
+    if (!url) {
+      return { available: false, scale: 0, scales: [], updatedAt: 0 };
+    }
+    try {
+      const response = await fetch(url);
+      if (!response.ok) {
+        return { available: false, scale: 0, scales: [], updatedAt: 0 };
+      }
+      const payload = await response.json().catch(() => null);
+      if (!payload || payload.ok === false || !payload.available) {
+        return { available: false, scale: 0, scales: [], updatedAt: 0 };
+      }
+      return {
+        available: true,
+        scale: Number(payload.scale || 0),
+        scales: Array.isArray(payload.scales) ? payload.scales : [],
+        updatedAt: Number(payload.updatedAt || 0),
+      };
+    } catch {
+      return { available: false, scale: 0, scales: [], updatedAt: 0 };
+    }
+  }
+
+  function openStandaloneImagePopup(src, title) {
+    if (!src) {
+      return;
+    }
+    const previewWindow = window.open("", "_blank");
+    if (!previewWindow) {
+      return;
+    }
+    previewWindow.document.title = title || t("preview.hdPopoutTitle");
+    const style = previewWindow.document.createElement("style");
+    style.textContent =
+      "html,body{margin:0;height:100%;background:#20262d}body{display:flex;overflow:auto}img{display:block;flex:none;margin:auto;max-width:none;image-rendering:auto;outline:1px solid rgba(255,255,255,0.35)}";
+    previewWindow.document.head.append(style);
+    const popupImage = previewWindow.document.createElement("img");
+    popupImage.src = src;
+    popupImage.alt = title || t("preview.hdPopoutTitle");
+    previewWindow.document.body.append(popupImage);
+  }
+
+  function attachMappingTargetHdOverlay({
+    leftFigure,
+    leftLabel,
+    targetHdInfo,
+    targetHdSource,
+    hdMode,
+  }) {
+    if (
+      !targetHdInfo.available
+      || !targetHdSource
+      || hdMode === "original"
+      || hdMode === "side-by-side"
+    ) {
+      return;
+    }
+    const surface = leftFigure.querySelector(".mapping-preview-surface");
+    const baseImage = surface?.querySelector("img");
+    if (!surface || !baseImage) {
+      return;
+    }
+
+    const hdImage = document.createElement("img");
+    hdImage.className = "mapping-preview-hd-image";
+    hdImage.src = targetHdSource;
+    hdImage.alt = `${leftLabel} HD`;
+    hdImage.draggable = false;
+    surface.append(hdImage);
+
+    const updateCaptionWithHd = () => {
+      if (!hdImage.naturalWidth || !hdImage.naturalHeight) {
+        return;
+      }
+      leftFigure.dataset.hdResolutionLabel =
+        `HD ${hdImage.naturalWidth} × ${hdImage.naturalHeight}`;
+      const resEl = leftFigure._resolutionElement;
+      if (resEl) {
+        const w = Number(leftFigure.dataset.resolutionWidth || 0);
+        const h = Number(leftFigure.dataset.resolutionHeight || 0);
+        if (w && h) {
+          setMappingPreviewResolution(leftFigure, w, h);
+        } else {
+          resEl.textContent = leftFigure.dataset.hdResolutionLabel;
+        }
+      }
+    };
+    if (hdImage.complete) {
+      updateCaptionWithHd();
+    } else {
+      hdImage.addEventListener("load", updateCaptionWithHd, { once: true });
+    }
+
+    const canvas = leftFigure.querySelector(".mapping-preview-canvas");
+    if (canvas) {
+      canvas.addEventListener("dblclick", (event) => {
+        if (event.target.closest(".mapping-target-split-divider")) {
+          return;
+        }
+        openStandaloneImagePopup(targetHdSource, `${leftLabel} HD`);
+      });
+    }
+
+    if (hdMode === "hd") {
+      baseImage.style.opacity = "0";
+      hdImage.style.clipPath = "none";
+      return;
+    }
+
+    const divider = document.createElement("div");
+    divider.className = "mapping-target-split-divider";
+    divider.setAttribute("role", "slider");
+    divider.setAttribute("aria-label", t("mapping.splitDividerAria"));
+    divider.setAttribute("aria-valuemin", "0");
+    divider.setAttribute("aria-valuemax", "100");
+    divider.tabIndex = 0;
+    divider.title = t("mapping.splitDividerTitle");
+
+    const applyPercent = (rawPercent) => {
+      const percent = Math.min(100, Math.max(0, Number(rawPercent)));
+      persisted.mappingPreviewSplitPercent = percent;
+      baseImage.style.clipPath = `inset(0 ${100 - percent}% 0 0)`;
+      hdImage.style.clipPath = `inset(0 0 0 ${percent}%)`;
+      divider.style.left = `${percent}%`;
+      divider.setAttribute("aria-valuenow", percent.toFixed(0));
+    };
+
+    applyPercent(persisted.mappingPreviewSplitPercent ?? 50);
+
+    let dragPointerId = null;
+    const updateFromClientX = (clientX) => {
+      const rect = surface.getBoundingClientRect();
+      if (rect.width <= 0) {
+        return;
+      }
+      const nextPercent = ((clientX - rect.left) / rect.width) * 100;
+      applyPercent(nextPercent);
+    };
+    divider.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      dragPointerId = event.pointerId;
+      divider.classList.add("dragging");
+      divider.setPointerCapture?.(event.pointerId);
+      updateFromClientX(event.clientX);
+    });
+    divider.addEventListener("pointermove", (event) => {
+      if (dragPointerId !== event.pointerId) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      updateFromClientX(event.clientX);
+    });
+    const finishSplitDrag = (event) => {
+      if (dragPointerId !== event.pointerId) {
+        return;
+      }
+      event.stopPropagation();
+      dragPointerId = null;
+      divider.classList.remove("dragging");
+      if (divider.hasPointerCapture?.(event.pointerId)) {
+        divider.releasePointerCapture(event.pointerId);
+      }
+      scheduleLayoutSave();
+    };
+    divider.addEventListener("pointerup", finishSplitDrag);
+    divider.addEventListener("pointercancel", finishSplitDrag);
+    divider.addEventListener("dblclick", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      applyPercent(50);
+      scheduleLayoutSave();
+    });
+    divider.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
+        return;
+      }
+      event.preventDefault();
+      const step = event.shiftKey ? 10 : 2;
+      const current = Number(persisted.mappingPreviewSplitPercent ?? 50);
+      applyPercent(current + (event.key === "ArrowRight" ? step : -step));
+      scheduleLayoutSave();
+    });
+
+    surface.append(divider);
+  }
+
+  function syncMappingHdModeButtons(hasTargetHd, activeMode) {
+    if (elements.mappingPreviewHdModes) {
+      elements.mappingPreviewHdModes.hidden = !hasTargetHd;
+    }
+    for (const button of elements.mappingPreviewHdButtons || []) {
+      const mode = button.dataset.mappingHdMode;
+      button.disabled = !hasTargetHd;
+      button.classList.toggle("active", hasTargetHd && mode === activeMode);
+    }
+  }
+
+  function cachedMappingPreviewImage(source) {
+    if (!source) {
+      return Promise.resolve("");
+    }
+    let entry = state.mappingPreviewImageCache.get(source);
+    if (entry) {
+      return entry.promise;
+    }
+    entry = { url: "", promise: null };
+    entry.promise = fetch(source)
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        return response.blob();
+      })
+      .then((blob) => {
+        if (!blob.size) {
+          throw new Error("Empty image response.");
+        }
+        entry.url = URL.createObjectURL(blob);
+        return entry.url;
+      })
+      .catch(() => source);
+    state.mappingPreviewImageCache.set(source, entry);
+    return entry.promise;
+  }
+
+  function mappingPreviewFit(pair) {
+    const process = pair?.process;
+    const algorithm = String(process?.algorithm || "").trim();
+    const cutout = String(process?.cutout || "").trim().toUpperCase();
+    const explicitFit = String(process?.fit || "").trim();
+    if (algorithm === "special.adventure-frame") {
+      return { mode: "fill", label: "ADVENTURE FIT" };
+    }
+    if (!explicitFit && algorithm === "special.upscale-crop-fit") {
+      return { mode: "cover", label: "CROP FIT" };
+    }
+    if (
+      !explicitFit
+      && process?.crop
+      && typeof process.crop === "object"
+    ) {
+      return { mode: "fill", label: "CROP" };
+    }
+    if (!explicitFit && algorithm === "special.foreground" && cutout !== "MANUAL") {
+      const rule = String(process?.metadata?.rule || "").trim().toLowerCase();
+      if (rule === "imrl" || rule === "ilck") {
+        if (process?.metadata?.preserveAspectRatio === true) {
+          return { mode: "contain", label: "ASPECT FIT" };
+        }
+        return { mode: "width-fit", label: "WIDTH FIT" };
+      }
+    }
+    const configured = explicitFit || "ASPECT_FIT";
+    const normalized = configured
+      .toUpperCase()
+      .replaceAll("-", "_")
+      .replaceAll(" ", "_");
+    if (normalized === "STRETCH" || normalized === "FILL") {
+      return { mode: "fill", label: "STRETCH" };
+    }
+    if (normalized === "WIDTH_FIT" || normalized === "FIT_WIDTH") {
+      return { mode: "width-fit", label: "WIDTH FIT" };
+    }
+    if (
+      normalized === "COVER"
+      || normalized === "CROP"
+      || normalized === "CROP_FIT"
+    ) {
+      return { mode: "cover", label: "COVER" };
+    }
+    if (
+      typeof process?.trim === "number"
+      && Number.isInteger(process.trim)
+      && process.trim >= 0
+      && process.trim <= 255
+    ) {
+      return { mode: "contain", label: "TRIM FIT" };
+    }
+    return { mode: "contain", label: "ASPECT FIT" };
+  }
+
+  function mappingProcessHasGeometry(process) {
+    return Boolean(
+      process
+      && (
+        process.algorithm === "special.adventure-frame"
+        || process.flipX === true
+        || (
+          process.trim !== undefined
+          && process.trim !== null
+          && process.trim !== false
+        )
+        || (process.crop && typeof process.crop === "object")
+      )
+    );
+  }
+
+  function mappingProcessCropRect(image, process) {
+    const width = image.naturalWidth;
+    const height = image.naturalHeight;
+    const crop = process?.crop;
+    if (crop && typeof crop === "object") {
+      const x = Math.max(0, Math.trunc(Number(crop.x)));
+      const y = Math.max(0, Math.trunc(Number(crop.y)));
+      const cropWidth = Math.trunc(Number(crop.width));
+      const cropHeight = Math.trunc(Number(crop.height));
+      if (
+        Number.isFinite(x)
+        && Number.isFinite(y)
+        && Number.isFinite(cropWidth)
+        && Number.isFinite(cropHeight)
+        && cropWidth > 0
+        && cropHeight > 0
+        && x < width
+        && y < height
+      ) {
+        return {
+          x,
+          y,
+          width: Math.min(cropWidth, width - x),
+          height: Math.min(cropHeight, height - y),
+        };
+      }
+    }
+    if (
+      process?.trim !== undefined
+      && process.trim !== null
+      && process.trim !== false
+    ) {
+      const threshold = Math.max(
+        0,
+        Math.min(255, Math.trunc(Number(process.trim)))
+      );
+      if (Number.isFinite(threshold)) {
+        const probe = document.createElement("canvas");
+        probe.width = width;
+        probe.height = height;
+        const context = probe.getContext("2d", {
+          willReadFrequently: true,
+        });
+        context.drawImage(image, 0, 0);
+        const pixels = context.getImageData(0, 0, width, height).data;
+        let left = width;
+        let top = height;
+        let right = -1;
+        let bottom = -1;
+        for (let y = 0; y < height; ++y) {
+          for (let x = 0; x < width; ++x) {
+            if (pixels[(y * width + x) * 4 + 3] <= threshold) {
+              continue;
+            }
+            left = Math.min(left, x);
+            top = Math.min(top, y);
+            right = Math.max(right, x);
+            bottom = Math.max(bottom, y);
+          }
+        }
+        if (right >= left && bottom >= top) {
+          return {
+            x: left,
+            y: top,
+            width: right - left + 1,
+            height: bottom - top + 1,
+          };
+        }
+      }
+    }
+    return { x: 0, y: 0, width, height };
+  }
+
+  function loadPreviewImageElement(source) {
+    return new Promise((resolve) => {
+      if (!source) {
+        resolve(null);
+        return;
+      }
+      const img = new Image();
+      const finish = () => {
+        resolve(img.naturalWidth && img.naturalHeight ? img : null);
+      };
+      img.addEventListener("load", finish, { once: true });
+      img.addEventListener("error", () => resolve(null), { once: true });
+      img.src = source;
+    });
+  }
+
+  function extractPreviewPixels(image, flipX = false) {
+    const width = image.naturalWidth;
+    const height = image.naturalHeight;
+    if (!width || !height) {
+      return null;
+    }
+    const probe = document.createElement("canvas");
+    probe.width = width;
+    probe.height = height;
+    const context = probe.getContext("2d", { willReadFrequently: true });
+    if (flipX) {
+      context.translate(width, 0);
+      context.scale(-1, 1);
+    }
+    context.drawImage(image, 0, 0);
+    return {
+      width,
+      height,
+      data: context.getImageData(0, 0, width, height).data,
+    };
+  }
+
+  function detectStraightBlackBorderFromImage(image) {
+    const probe = extractPreviewPixels(image, false);
+    if (!probe) {
+      return null;
+    }
+    const { width, height, data } = probe;
+    const alphaThreshold = 128;
+    const colorThreshold = 24;
+    let bx0 = width;
+    let by0 = height;
+    let bx1 = 0;
+    let by1 = 0;
+    for (let y = 0; y < height; ++y) {
+      for (let x = 0; x < width; ++x) {
+        if (data[(y * width + x) * 4 + 3] < alphaThreshold) {
+          continue;
+        }
+        if (x < bx0) bx0 = x;
+        if (y < by0) by0 = y;
+        if (x + 1 > bx1) bx1 = x + 1;
+        if (y + 1 > by1) by1 = y + 1;
+      }
+    }
+    if (bx1 <= bx0 || by1 <= by0) {
+      return null;
+    }
+    const boxWidth = bx1 - bx0;
+    const boxHeight = by1 - by0;
+    if (boxWidth < 3 || boxHeight < 3) {
+      return null;
+    }
+    const isBlackPixel = (x, y) => {
+      const offset = (y * width + x) * 4;
+      return data[offset + 3] >= alphaThreshold
+        && data[offset] <= colorThreshold
+        && data[offset + 1] <= colorThreshold
+        && data[offset + 2] <= colorThreshold;
+    };
+    const isBlackRow = (y) => {
+      for (let x = bx0; x < bx1; ++x) {
+        if (!isBlackPixel(x, y)) return false;
+      }
+      return true;
+    };
+    const isBlackColumn = (x) => {
+      for (let y = by0; y < by1; ++y) {
+        if (!isBlackPixel(x, y)) return false;
+      }
+      return true;
+    };
+    const maxHorizontal = Math.floor(boxWidth / 3);
+    const maxVertical = Math.floor(boxHeight / 3);
+    let top = 0;
+    while (top < maxVertical && isBlackRow(by0 + top)) top += 1;
+    let bottom = 0;
+    while (bottom < maxVertical && top + bottom < boxHeight && isBlackRow(by1 - 1 - bottom)) bottom += 1;
+    let left = 0;
+    while (left < maxHorizontal && isBlackColumn(bx0 + left)) left += 1;
+    let right = 0;
+    while (right < maxHorizontal && left + right < boxWidth && isBlackColumn(bx1 - 1 - right)) right += 1;
+    if (left + right >= boxWidth || top + bottom >= boxHeight) {
+      return null;
+    }
+    const hasBorder = left > 0 || right > 0 || top > 0 || bottom > 0;
+    return hasBorder
+      ? {
+        width,
+        height,
+        boundsLeft: bx0,
+        boundsTop: by0,
+        boundsRight: bx1,
+        boundsBottom: by1,
+        left,
+        right,
+        top,
+        bottom,
+      }
+      : null;
+  }
+
+  function updateMappingBlackBorderOverlay(
+    rightSurface,
+    cropOverlay,
+    showCropWindow,
+    leftImage
+  ) {
+    if (!rightSurface) {
+      return;
+    }
+    const existing = rightSurface.querySelectorAll(".mapping-black-border-overlay");
+    for (const node of existing) {
+      node.remove();
+    }
+    if (!cropOverlay?.pair?.process?.keepBlackBorder || !leftImage?.complete) {
+      return;
+    }
+    if (cropOverlay.cachedBlackBorder === undefined) {
+      cropOverlay.cachedBlackBorder = detectStraightBlackBorderFromImage(leftImage);
+    }
+    const border = cropOverlay.cachedBlackBorder;
+    if (!border) {
+      return;
+    }
+    const host = showCropWindow && cropOverlay.window
+      ? cropOverlay.window
+      : rightSurface;
+    const overlay = document.createElement("div");
+    overlay.className = "mapping-black-border-overlay";
+    overlay.setAttribute("aria-hidden", "true");
+    const bx0 = (border.boundsLeft / border.width) * 100;
+    const by0 = (border.boundsTop / border.height) * 100;
+    const bw = ((border.boundsRight - border.boundsLeft) / border.width) * 100;
+    const bh = ((border.boundsBottom - border.boundsTop) / border.height) * 100;
+    const addStrip = (left, top, width, height) => {
+      const strip = document.createElement("span");
+      strip.className = "mapping-black-border-strip";
+      strip.style.left = `${left}%`;
+      strip.style.top = `${top}%`;
+      strip.style.width = `${width}%`;
+      strip.style.height = `${height}%`;
+      overlay.append(strip);
+    };
+    if (border.top > 0) {
+      addStrip(bx0, by0, bw, (border.top / border.height) * 100);
+    }
+    if (border.bottom > 0) {
+      addStrip(
+        bx0,
+        ((border.boundsBottom - border.bottom) / border.height) * 100,
+        bw,
+        (border.bottom / border.height) * 100
+      );
+    }
+    if (border.left > 0) {
+      addStrip(bx0, by0, (border.left / border.width) * 100, bh);
+    }
+    if (border.right > 0) {
+      addStrip(
+        ((border.boundsRight - border.right) / border.width) * 100,
+        by0,
+        (border.right / border.width) * 100,
+        bh
+      );
+    }
+    host.append(overlay);
+  }
+
+  function alphaBoundsFromPixels(data, width, height, threshold) {
+    let left = width;
+    let top = height;
+    let right = -1;
+    let bottom = -1;
+    for (let y = 0; y < height; ++y) {
+      for (let x = 0; x < width; ++x) {
+        if (data[(y * width + x) * 4 + 3] <= threshold) {
+          continue;
+        }
+        if (x < left) left = x;
+        if (y < top) top = y;
+        if (x > right) right = x;
+        if (y > bottom) bottom = y;
+      }
+    }
+    if (right < left || bottom < top) {
+      return null;
+    }
+    return {
+      x: left,
+      y: top,
+      width: right - left + 1,
+      height: bottom - top + 1,
+    };
+  }
+
+  function unitePreviewRects(lhs, rhs) {
+    if (!lhs) return rhs;
+    if (!rhs) return lhs;
+    const left = Math.min(lhs.x, rhs.x);
+    const top = Math.min(lhs.y, rhs.y);
+    const right = Math.max(lhs.x + lhs.width, rhs.x + rhs.width);
+    const bottom = Math.max(lhs.y + lhs.height, rhs.y + rhs.height);
+    return { x: left, y: top, width: right - left, height: bottom - top };
+  }
+
+  function creatureBodyBoundsFromPixels(data, width, height) {
+    let threshold = 200;
+    let bounds = alphaBoundsFromPixels(data, width, height, threshold);
+    if (!bounds) {
+      threshold = 16;
+      bounds = alphaBoundsFromPixels(data, width, height, threshold);
+    }
+    if (!bounds) {
+      threshold = 0;
+      bounds = alphaBoundsFromPixels(data, width, height, threshold);
+    }
+    if (!bounds) {
+      return null;
+    }
+    const bw = bounds.width;
+    const bh = bounds.height;
+    const visited = new Uint8Array(bw * bh);
+    const components = [];
+    let largestArea = 0;
+    let largestRect = null;
+    const stack = [];
+    for (let y = 0; y < bh; ++y) {
+      for (let x = 0; x < bw; ++x) {
+        const start = y * bw + x;
+        if (visited[start]) continue;
+        const ix = bounds.x + x;
+        const iy = bounds.y + y;
+        if (data[(iy * width + ix) * 4 + 3] <= threshold) continue;
+        let area = 0;
+        let minX = ix;
+        let minY = iy;
+        let maxX = ix;
+        let maxY = iy;
+        stack.length = 0;
+        stack.push(start);
+        visited[start] = 1;
+        while (stack.length) {
+          const pos = stack.pop();
+          const px = pos % bw;
+          const py = (pos - px) / bw;
+          const cx = bounds.x + px;
+          const cy = bounds.y + py;
+          if (cx < minX) minX = cx;
+          if (cy < minY) minY = cy;
+          if (cx > maxX) maxX = cx;
+          if (cy > maxY) maxY = cy;
+          area += 1;
+          for (let dy = -1; dy <= 1; ++dy) {
+            for (let dx = -1; dx <= 1; ++dx) {
+              if (dx === 0 && dy === 0) continue;
+              const nx = px + dx;
+              const ny = py + dy;
+              if (nx < 0 || nx >= bw || ny < 0 || ny >= bh) continue;
+              const next = ny * bw + nx;
+              if (visited[next]) continue;
+              const ncx = bounds.x + nx;
+              const ncy = bounds.y + ny;
+              if (data[(ncy * width + ncx) * 4 + 3] <= threshold) continue;
+              visited[next] = 1;
+              stack.push(next);
+            }
+          }
+        }
+        const rect = {
+          x: minX,
+          y: minY,
+          width: maxX - minX + 1,
+          height: maxY - minY + 1,
+        };
+        components.push({ area, rect });
+        if (area > largestArea) {
+          largestArea = area;
+          largestRect = rect;
+        }
+      }
+    }
+    const minArea = Math.max(4, Math.floor(largestArea / 20));
+    let combined = null;
+    for (const component of components) {
+      if (component.area >= minArea) {
+        combined = unitePreviewRects(combined, component.rect);
+      }
+    }
+    return combined || largestRect;
+  }
+
+  function adventureFrameTransformForPair(pair, leftImage, rightImage) {
+    const flipX = pair.process?.flipX === true;
+    const cacheKey =
+      `${state.mappingLoadRevision}:${pair.leftId}:${pair.rightId}:${flipX ? 1 : 0}`;
+    const cached = state.adventureFrameTransformCache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+    const promise = (async () => {
+      const leftItem = mappingItem("left", pair.leftId);
+      const rightItem = mappingItem("right", pair.rightId);
+      const groupPairs = (state.mappingData?.pairs || []).filter(
+        (candidate) => (
+          Number(candidate.leftId) === Number(pair.leftId)
+          && Number(candidate.rightId) === Number(pair.rightId)
+        )
+      );
+      const sourceStats = new Map();
+      for (const candidate of groupPairs) {
+        const rf = Number(candidate.rightFrameIndex);
+        const lf = Number(candidate.leftFrameIndex);
+        const entry = sourceStats.get(rf);
+        if (!entry) {
+          sourceStats.set(rf, { count: 1, firstLeft: lf });
+        } else {
+          entry.count += 1;
+          if (lf < entry.firstLeft) {
+            entry.firstLeft = lf;
+          }
+        }
+      }
+      let refRightFrame = Number(pair.rightFrameIndex);
+      let refLeftFrame = Number(pair.leftFrameIndex);
+      let bestCount = -1;
+      for (const [rf, stats] of sourceStats.entries()) {
+        if (
+          stats.count > bestCount
+          || (stats.count === bestCount && stats.firstLeft < refLeftFrame)
+        ) {
+          bestCount = stats.count;
+          refRightFrame = rf;
+          refLeftFrame = stats.firstLeft;
+        }
+      }
+      const loadFrame = async (item, frameIndex, fallback) => {
+        if (!item) return fallback;
+        const url = await cachedMappingPreviewImage(
+          mappingPreviewUrl("original", item, frameIndex)
+        );
+        return (await loadPreviewImageElement(url)) || fallback;
+      };
+      const refLeft = Number(pair.leftFrameIndex) === refLeftFrame
+        ? leftImage
+        : await loadFrame(leftItem, refLeftFrame, leftImage);
+      const refRight = Number(pair.rightFrameIndex) === refRightFrame
+        ? rightImage
+        : await loadFrame(rightItem, refRightFrame, rightImage);
+      const refGuidePixels = extractPreviewPixels(refLeft, false);
+      const refSourcePixels = extractPreviewPixels(refRight, flipX);
+      if (!refGuidePixels || !refSourcePixels) {
+        return null;
+      }
+      const refGuideBody = creatureBodyBoundsFromPixels(
+        refGuidePixels.data,
+        refGuidePixels.width,
+        refGuidePixels.height
+      );
+      const refSourceBody = creatureBodyBoundsFromPixels(
+        refSourcePixels.data,
+        refSourcePixels.width,
+        refSourcePixels.height
+      );
+      if (!refGuideBody || !refSourceBody) {
+        return null;
+      }
+      let baseScale = Math.min(
+        refGuideBody.width / refSourceBody.width,
+        refGuideBody.height / refSourceBody.height
+      );
+      let guideAnchorX = refGuideBody.x + refGuideBody.width / 2;
+      let guideAnchorY = refGuideBody.y + refGuideBody.height;
+      const sourceAnchorX = refSourceBody.x + refSourceBody.width / 2;
+      const sourceAnchorY = refSourceBody.y + refSourceBody.height;
+
+      let unionBody = refSourceBody;
+      for (const rf of sourceStats.keys()) {
+        if (rf === refRightFrame) continue;
+        const frameImg = rf === Number(pair.rightFrameIndex)
+          ? rightImage
+          : await loadFrame(rightItem, rf, null);
+        if (!frameImg) continue;
+        if (
+          frameImg.naturalWidth !== refSourcePixels.width
+          || frameImg.naturalHeight !== refSourcePixels.height
+        ) {
+          continue;
+        }
+        const framePixels = extractPreviewPixels(frameImg, flipX);
+        if (!framePixels) continue;
+        const frameBody = creatureBodyBoundsFromPixels(
+          framePixels.data,
+          framePixels.width,
+          framePixels.height
+        );
+        if (frameBody) {
+          unionBody = unitePreviewRects(unionBody, frameBody);
+        }
+      }
+      const guideWidth = refGuidePixels.width;
+      const guideHeight = refGuidePixels.height;
+      const maxFittingScale = Math.min(
+        guideWidth / unionBody.width,
+        guideHeight / unionBody.height
+      );
+      if (baseScale > maxFittingScale) {
+        baseScale = maxFittingScale;
+      }
+      const mappedLeft =
+        guideAnchorX + (unionBody.x - sourceAnchorX) * baseScale;
+      const mappedRight =
+        guideAnchorX + (unionBody.x + unionBody.width - sourceAnchorX) * baseScale;
+      const mappedTop =
+        guideAnchorY + (unionBody.y - sourceAnchorY) * baseScale;
+      const mappedBottom =
+        guideAnchorY + (unionBody.y + unionBody.height - sourceAnchorY) * baseScale;
+      if (mappedLeft < 0) {
+        guideAnchorX -= mappedLeft;
+      } else if (mappedRight > guideWidth) {
+        guideAnchorX -= mappedRight - guideWidth;
+      }
+      if (mappedTop < 0) {
+        guideAnchorY -= mappedTop;
+      } else if (mappedBottom > guideHeight) {
+        guideAnchorY -= mappedBottom - guideHeight;
+      }
+      return {
+        baseScale,
+        guideAnchorX,
+        guideAnchorY,
+        sourceAnchorX,
+        sourceAnchorY,
+        refSourceWidth: refSourcePixels.width,
+        refSourceHeight: refSourcePixels.height,
+      };
+    })();
+    state.adventureFrameTransformCache.set(cacheKey, promise);
+    return promise;
+  }
+
+  function mappingExplicitCrop(process, allowOutOfBounds = false) {
+    const crop = process?.crop;
+    if (!crop || typeof crop !== "object") {
+      return null;
+    }
+    const x = Math.trunc(Number(crop.x));
+    const y = Math.trunc(Number(crop.y));
+    const width = Math.trunc(Number(crop.width));
+    const height = Math.trunc(Number(crop.height));
+    if (
+      !Number.isFinite(x)
+      || !Number.isFinite(y)
+      || !Number.isFinite(width)
+      || !Number.isFinite(height)
+      || width <= 0
+      || height <= 0
+    ) {
+      return null;
+    }
+    if (!allowOutOfBounds && (x < 0 || y < 0)) {
+      return null;
+    }
+    return { x, y, width, height };
+  }
+
+  function resolveMappingSourceOverlay(
+    pair,
+    leftImage,
+    rightImage,
+    asyncAdventureTransform = null
+  ) {
+    const targetWidth = leftImage?.naturalWidth || 0;
+    const targetHeight = leftImage?.naturalHeight || 0;
+    const sourceWidth = rightImage?.naturalWidth || 0;
+    const sourceHeight = rightImage?.naturalHeight || 0;
+    if (!targetWidth || !targetHeight || !sourceWidth || !sourceHeight) {
+      return null;
+    }
+    const process = pair?.process;
+    const flipX = process?.flipX === true;
+    const sourceFit = mappingPreviewFit(pair);
+
+    if (process?.algorithm === "special.adventure-frame") {
+      const explicitCrop = mappingExplicitCrop(process, true);
+      if (explicitCrop) {
+        const orientedX = flipX
+          ? sourceWidth - (explicitCrop.x + explicitCrop.width)
+          : explicitCrop.x;
+        const baseScale = Math.min(
+          targetWidth / explicitCrop.width,
+          targetHeight / explicitCrop.height
+        );
+        return {
+          showCropWindow: true,
+          flipX,
+          sourceScaleX: baseScale,
+          sourceScaleY: baseScale,
+          crop: {
+            x: orientedX,
+            y: explicitCrop.y,
+            width: explicitCrop.width,
+            height: explicitCrop.height,
+          },
+          cropResolution: {
+            width: explicitCrop.width,
+            height: explicitCrop.height,
+          },
+        };
+      }
+      if (asyncAdventureTransform && asyncAdventureTransform.baseScale > 0) {
+        const baseScale = asyncAdventureTransform.baseScale;
+        const frameSourceAnchorX =
+          asyncAdventureTransform.sourceAnchorX
+          + (sourceWidth - asyncAdventureTransform.refSourceWidth) / 2;
+        const frameSourceAnchorY =
+          asyncAdventureTransform.sourceAnchorY
+          + (sourceHeight - asyncAdventureTransform.refSourceHeight);
+        const cropW = targetWidth / baseScale;
+        const cropH = targetHeight / baseScale;
+        const orientedX =
+          frameSourceAnchorX - asyncAdventureTransform.guideAnchorX / baseScale;
+        const orientedY =
+          frameSourceAnchorY - asyncAdventureTransform.guideAnchorY / baseScale;
+        return {
+          showCropWindow: true,
+          flipX,
+          sourceScaleX: baseScale,
+          sourceScaleY: baseScale,
+          crop: {
+            x: orientedX,
+            y: orientedY,
+            width: cropW,
+            height: cropH,
+          },
+          cropResolution: {
+            width: Math.max(1, Math.round(cropW)),
+            height: Math.max(1, Math.round(cropH)),
+          },
+        };
+      }
+      return flipX ? { showCropWindow: false, flipX: true } : null;
+    }
+
+    const allowOutOfBounds = process?.algorithm !== "special.crop-upscaled";
+    const explicitCrop = mappingExplicitCrop(process, allowOutOfBounds);
+    const hasExplicitCrop = Boolean(explicitCrop);
+    const hasTrim =
+      process?.trim !== undefined
+      && process.trim !== null
+      && process.trim !== false;
+    if (hasExplicitCrop || hasTrim) {
+      let rect = null;
+      if (hasExplicitCrop) {
+        const raw = allowOutOfBounds
+          ? explicitCrop
+          : mappingProcessCropRect(rightImage, process);
+        rect = {
+          x: flipX ? sourceWidth - (raw.x + raw.width) : raw.x,
+          y: raw.y,
+          width: raw.width,
+          height: raw.height,
+        };
+      } else {
+        const threshold = Math.max(
+          0,
+          Math.min(255, Math.trunc(Number(process.trim)))
+        );
+        const pixels = Number.isFinite(threshold)
+          ? extractPreviewPixels(rightImage, flipX)
+          : null;
+        rect = pixels
+          ? alphaBoundsFromPixels(
+            pixels.data,
+            pixels.width,
+            pixels.height,
+            threshold
+          )
+          : null;
+      }
+      if (rect && rect.width > 0 && rect.height > 0) {
+        let scaleX;
+        let scaleY;
+        if (sourceFit.mode === "fill") {
+          scaleX = targetWidth / rect.width;
+          scaleY = targetHeight / rect.height;
+        } else if (sourceFit.mode === "cover") {
+          const uniform = Math.max(
+            targetWidth / rect.width,
+            targetHeight / rect.height
+          );
+          scaleX = uniform;
+          scaleY = uniform;
+        } else if (sourceFit.mode === "width-fit") {
+          scaleX = targetWidth / rect.width;
+          scaleY = Math.min(targetHeight / rect.height, scaleX);
+        } else {
+          const uniform = Math.min(
+            targetWidth / rect.width,
+            targetHeight / rect.height
+          );
+          scaleX = uniform;
+          scaleY = uniform;
+        }
+        const isFullSource =
+          rect.x === 0
+          && rect.y === 0
+          && rect.width === sourceWidth
+          && rect.height === sourceHeight;
+        if (!isFullSource) {
+          return {
+            showCropWindow: true,
+            flipX,
+            sourceScaleX: scaleX,
+            sourceScaleY: scaleY,
+            crop: rect,
+            cropResolution: {
+              width: rect.width,
+              height: rect.height,
+            },
+          };
+        }
+      }
+    }
+
+    if (sourceFit.mode === "cover") {
+      const targetAspect = targetWidth / targetHeight;
+      const sourceAspect = sourceWidth / sourceHeight;
+      if (Math.abs(sourceAspect / targetAspect - 1) >= 0.002) {
+        const uniform = Math.max(
+          targetWidth / sourceWidth,
+          targetHeight / sourceHeight
+        );
+        const cropW = targetWidth / uniform;
+        const cropH = targetHeight / uniform;
+        return {
+          showCropWindow: true,
+          flipX,
+          sourceScaleX: uniform,
+          sourceScaleY: uniform,
+          crop: {
+            x: (sourceWidth - cropW) / 2,
+            y: (sourceHeight - cropH) / 2,
+            width: cropW,
+            height: cropH,
+          },
+          cropResolution: null,
+        };
+      }
+    }
+
+    return flipX ? { showCropWindow: false, flipX: true } : null;
+  }
+
+  async function applyMappingProcessPreview(
+    pair,
+    leftFigure,
+    rightFigure,
+    renderToken,
+    cropOverlay
+  ) {
+    if (
+      pair?.process?.algorithm !== "special.adventure-frame"
+      || mappingExplicitCrop(pair.process, true)
+    ) {
+      return;
+    }
+    const leftImage = leftFigure.querySelector("img");
+    const rightImage = rightFigure.querySelector("img");
+    if (!leftImage || !rightImage) {
+      return;
+    }
+    await Promise.all([
+      mappingImageDimensions(leftImage),
+      mappingImageDimensions(rightImage),
+    ]);
+    if (renderToken !== state.mappingPreviewRenderToken) {
+      return;
+    }
+    const transform = await adventureFrameTransformForPair(
+      pair,
+      leftImage,
+      rightImage
+    );
+    if (renderToken !== state.mappingPreviewRenderToken) {
+      return;
+    }
+    if (cropOverlay) {
+      cropOverlay.asyncAdventureTransform = transform;
+    }
+    rightFigure.classList.remove("is-processing");
+    state.mappingPreviewFit?.();
+  }
+
+  const MAPPING_PREVIEW_ZOOM_LEVELS = [50, 75, 100, 200, 400];
+
+  function normalizeMappingPreviewZoom(zoom) {
+    const numeric = Number(zoom);
+    if (!Number.isFinite(numeric)) {
+      return 100;
+    }
+    let closest = MAPPING_PREVIEW_ZOOM_LEVELS[0];
+    let bestDistance = Math.abs(numeric - closest);
+    for (const level of MAPPING_PREVIEW_ZOOM_LEVELS) {
+      const distance = Math.abs(numeric - level);
+      if (distance < bestDistance) {
+        closest = level;
+        bestDistance = distance;
+      }
+    }
+    return closest;
+  }
+
+  function setMappingPreviewZoom(zoom) {
+    const normalized = normalizeMappingPreviewZoom(zoom);
+    const index = MAPPING_PREVIEW_ZOOM_LEVELS.indexOf(normalized);
+    state.mappingPreviewZoom = normalized;
+    elements.mappingPreviewZoom.value = String(index >= 0 ? index : 2);
+    elements.mappingPreviewZoomValue.value = `${normalized}%`;
+    elements.mappingPreviewZoomValue.textContent = `${normalized}%`;
+    return normalized;
+  }
+
+  function autoMappingPreviewZoom(
+    totalWidth,
+    imageHeight,
+    availableWidth,
+    availableHeight
+  ) {
+    let chosen = MAPPING_PREVIEW_ZOOM_LEVELS[0];
+    for (const zoom of MAPPING_PREVIEW_ZOOM_LEVELS) {
+      const scale = zoom / 100;
+      if (
+        totalWidth * scale <= availableWidth
+        && imageHeight * scale <= availableHeight
+      ) {
+        chosen = zoom;
+      }
+    }
+    return chosen;
+  }
+
+  let cachedScrollbarSize = 0;
+
+  function nativeScrollbarSize() {
+    if (cachedScrollbarSize > 0) {
+      return cachedScrollbarSize;
+    }
+    const probe = document.createElement("div");
+    probe.style.cssText =
+      "position:fixed;top:-9999px;left:-9999px;width:100px;height:100px;overflow:scroll;visibility:hidden";
+    document.body.append(probe);
+    const measured = probe.offsetWidth - probe.clientWidth;
+    probe.remove();
+    cachedScrollbarSize = measured > 0 ? measured : 14;
+    return cachedScrollbarSize;
+  }
+
+  function clamp01(value) {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) {
+      return 0.5;
+    }
+    return Math.min(1, Math.max(0, numeric));
+  }
+
+  function computeDualPaneLayout(
+    availW,
+    availH,
+    leftPanelW,
+    leftPanelH,
+    dividerW = 2,
+    rightPanelW = leftPanelW,
+    rightPanelH = leftPanelH,
+    hasExtraLeft = false
+  ) {
+    const sb = nativeScrollbarSize();
+    const slot = sb + 2;
+    const safeAvailW = Math.max(40, Math.floor(availW));
+    const safeAvailH = Math.max(40, Math.floor(availH));
+    const maxPanelH = Math.max(leftPanelH, rightPanelH);
+    const totalDividerW = hasExtraLeft ? dividerW * 2 : dividerW;
+    const totalPanelW = (hasExtraLeft ? leftPanelW * 2 : leftPanelW) + rightPanelW;
+    let needX = totalPanelW + totalDividerW > safeAvailW;
+    let needY = maxPanelH > safeAvailH;
+    const computePanes = (contentW, contentH) => {
+      const usableW = Math.max(hasExtraLeft ? 3 : 2, contentW - totalDividerW);
+      let extraLeftPaneW = 0;
+      let leftPaneW;
+      let rightPaneW;
+      if (hasExtraLeft) {
+        const thirdW = Math.max(1, Math.floor(usableW / 3));
+        if (leftPanelW * 2 + rightPanelW <= usableW) {
+          extraLeftPaneW = leftPanelW;
+          leftPaneW = leftPanelW;
+          rightPaneW = rightPanelW;
+        } else if (leftPanelW <= thirdW) {
+          extraLeftPaneW = leftPanelW;
+          leftPaneW = leftPanelW;
+          rightPaneW = Math.min(
+            rightPanelW,
+            Math.max(1, usableW - extraLeftPaneW - leftPaneW)
+          );
+        } else if (rightPanelW <= thirdW) {
+          rightPaneW = rightPanelW;
+          const remain = Math.max(2, usableW - rightPaneW);
+          extraLeftPaneW = Math.min(
+            leftPanelW,
+            Math.max(1, Math.floor(remain / 2))
+          );
+          leftPaneW = Math.min(
+            leftPanelW,
+            Math.max(1, remain - extraLeftPaneW)
+          );
+        } else {
+          extraLeftPaneW = thirdW;
+          leftPaneW = thirdW;
+          rightPaneW = Math.max(1, usableW - extraLeftPaneW - leftPaneW);
+        }
+      } else {
+        const halfW = Math.max(1, Math.floor(usableW / 2));
+        if (leftPanelW + rightPanelW <= usableW) {
+          leftPaneW = leftPanelW;
+          rightPaneW = rightPanelW;
+        } else if (leftPanelW <= halfW) {
+          leftPaneW = leftPanelW;
+          rightPaneW = Math.min(rightPanelW, Math.max(1, usableW - leftPaneW));
+        } else if (rightPanelW <= halfW) {
+          rightPaneW = rightPanelW;
+          leftPaneW = Math.min(leftPanelW, Math.max(1, usableW - rightPaneW));
+        } else {
+          leftPaneW = halfW;
+          rightPaneW = Math.max(1, usableW - halfW);
+        }
+      }
+      const leftPaneH = Math.min(leftPanelH, Math.max(1, contentH));
+      const rightPaneH = Math.min(rightPanelH, Math.max(1, contentH));
+      return { extraLeftPaneW, leftPaneW, leftPaneH, rightPaneW, rightPaneH };
+    };
+    let panes;
+    for (let pass = 0; pass < 3; pass += 1) {
+      const contentW = Math.max(20, safeAvailW - (needY ? slot : 0));
+      const contentH = Math.max(20, safeAvailH - (needX ? slot : 0));
+      panes = computePanes(contentW, contentH);
+      needX = (hasExtraLeft && leftPanelW > panes.extraLeftPaneW)
+        || leftPanelW > panes.leftPaneW
+        || rightPanelW > panes.rightPaneW;
+      needY = leftPanelH > panes.leftPaneH || rightPanelH > panes.rightPaneH;
+    }
+    const extraLeftMaxOffsetX = hasExtraLeft
+      ? Math.max(0, leftPanelW - panes.extraLeftPaneW)
+      : 0;
+    const leftMaxOffsetX = Math.max(0, leftPanelW - panes.leftPaneW);
+    const rightMaxOffsetX = Math.max(0, rightPanelW - panes.rightPaneW);
+    const leftMaxOffsetY = Math.max(0, leftPanelH - panes.leftPaneH);
+    const rightMaxOffsetY = Math.max(0, rightPanelH - panes.rightPaneH);
+    return {
+      paneW: Math.max(panes.extraLeftPaneW, panes.leftPaneW, panes.rightPaneW),
+      paneH: Math.max(panes.leftPaneH, panes.rightPaneH),
+      extraLeftPaneW: panes.extraLeftPaneW,
+      leftPaneW: panes.leftPaneW,
+      leftPaneH: panes.leftPaneH,
+      rightPaneW: panes.rightPaneW,
+      rightPaneH: panes.rightPaneH,
+      extraLeftMaxOffsetX,
+      leftMaxOffsetX,
+      rightMaxOffsetX,
+      leftMaxOffsetY,
+      rightMaxOffsetY,
+      maxOffsetX: Math.max(extraLeftMaxOffsetX, leftMaxOffsetX, rightMaxOffsetX),
+      maxOffsetY: Math.max(leftMaxOffsetY, rightMaxOffsetY),
+      totalDividerW,
+      needX,
+      needY,
+      scrollbarSize: sb,
+    };
+  }
+
+  function createDualPaneScrollbars() {
+    const scrollY = document.createElement("div");
+    scrollY.className = "side-by-side-scrollbar-y";
+    scrollY.hidden = true;
+    const spacerY = document.createElement("div");
+    spacerY.className = "side-by-side-scrollbar-y-spacer";
+    scrollY.append(spacerY);
+
+    const scrollX = document.createElement("div");
+    scrollX.className = "side-by-side-scrollbar-x";
+    scrollX.hidden = true;
+    const spacerX = document.createElement("div");
+    spacerX.className = "side-by-side-scrollbar-x-spacer";
+    scrollX.append(spacerX);
+
+    return { scrollX, spacerX, scrollY, spacerY };
+  }
+
+  function offsetFromFocusedPan(pan, maxOffset, focusOffset) {
+    if (maxOffset <= 0) {
+      return 0;
+    }
+    const p = clamp01(pan);
+    const f = Math.min(maxOffset, Math.max(0, focusOffset));
+    if (p <= 0.5) {
+      return Math.round(f * (p * 2));
+    }
+    return Math.round(f + (maxOffset - f) * ((p - 0.5) * 2));
+  }
+
+  function focusedPanFromOffset(offset, maxOffset, focusOffset) {
+    if (maxOffset <= 0) {
+      return 0.5;
+    }
+    const clamped = Math.min(maxOffset, Math.max(0, offset));
+    const f = Math.min(maxOffset, Math.max(0, focusOffset));
+    if (clamped <= f) {
+      return f > 0 ? 0.5 * (clamped / f) : 0.5;
+    }
+    const tail = maxOffset - f;
+    return tail > 0 ? 0.5 + 0.5 * ((clamped - f) / tail) : 1;
+  }
+
+  function attachDualPaneSync({
+    stage,
+    extraLeftPane = null,
+    extraLeftSurface = null,
+    extraLeftDivider = null,
+    leftPane,
+    rightPane,
+    leftSurface,
+    rightSurface,
+    divider,
+    scrollX,
+    spacerX,
+    scrollY,
+    spacerY,
+    getPan,
+    setPan,
+    onCtrlWheel,
+  }) {
+    const hasExtraLeft = Boolean(extraLeftPane && extraLeftSurface);
+    const syncState = {
+      paneW: 1,
+      paneH: 1,
+      leftPaneH: 1,
+      rightPaneH: 1,
+      panelW: 1,
+      panelH: 1,
+      extraLeftMaxOffsetX: 0,
+      leftMaxOffsetX: 0,
+      rightMaxOffsetX: 0,
+      leftMaxOffsetY: 0,
+      rightMaxOffsetY: 0,
+      extraLeftFocusOffsetX: 0,
+      leftFocusOffsetX: 0,
+      rightFocusOffsetX: 0,
+      leftFocusOffsetY: 0,
+      rightFocusOffsetY: 0,
+      leftFocusY: 0,
+      rightFocusY: 0,
+      alignFocusY: false,
+      focusOffsetX: 0,
+      focusOffsetY: 0,
+      maxOffsetX: 0,
+      maxOffsetY: 0,
+      panX: 0.5,
+      panY: 0.5,
+      offsetX: 0,
+      offsetY: 0,
+      lastBarScrollX: -1,
+      lastBarScrollY: -1,
+    };
+
+    const applyTransform = () => {
+      const leftX = offsetFromFocusedPan(
+        syncState.panX,
+        syncState.leftMaxOffsetX,
+        syncState.leftFocusOffsetX
+      );
+      const leftY = offsetFromFocusedPan(
+        syncState.panY,
+        syncState.leftMaxOffsetY,
+        syncState.leftFocusOffsetY
+      );
+      const rightX = offsetFromFocusedPan(
+        syncState.panX,
+        syncState.rightMaxOffsetX,
+        syncState.rightFocusOffsetX
+      );
+      const rightY = offsetFromFocusedPan(
+        syncState.panY,
+        syncState.rightMaxOffsetY,
+        syncState.rightFocusOffsetY
+      );
+      if (hasExtraLeft) {
+        const extraLeftX = offsetFromFocusedPan(
+          syncState.panX,
+          syncState.extraLeftMaxOffsetX,
+          syncState.extraLeftFocusOffsetX
+        );
+        extraLeftSurface.style.transform = `translate(${-extraLeftX}px, ${-leftY}px)`;
+      }
+      leftSurface.style.transform = `translate(${-leftX}px, ${-leftY}px)`;
+      rightSurface.style.transform = `translate(${-rightX}px, ${-rightY}px)`;
+
+      if (syncState.alignFocusY) {
+        const visibleLeftY = syncState.leftFocusY - leftY;
+        const visibleRightY = syncState.rightFocusY - rightY;
+        let leftMarginTop = 0;
+        let rightMarginTop = 0;
+        if (syncState.leftMaxOffsetY === 0 && syncState.rightMaxOffsetY === 0) {
+          const topReach = Math.max(visibleLeftY, visibleRightY);
+          leftMarginTop = Math.max(0, Math.round(topReach - visibleLeftY));
+          rightMarginTop = Math.max(0, Math.round(topReach - visibleRightY));
+        } else if (syncState.leftPaneH < syncState.rightPaneH) {
+          leftMarginTop = Math.min(
+            syncState.rightPaneH - syncState.leftPaneH,
+            Math.max(0, Math.round(visibleRightY - visibleLeftY))
+          );
+        } else if (syncState.rightPaneH < syncState.leftPaneH) {
+          rightMarginTop = Math.min(
+            syncState.leftPaneH - syncState.rightPaneH,
+            Math.max(0, Math.round(visibleLeftY - visibleRightY))
+          );
+        }
+        if (hasExtraLeft) {
+          extraLeftPane.style.marginTop = leftMarginTop > 0 ? `${leftMarginTop}px` : "";
+        }
+        leftPane.style.marginTop = leftMarginTop > 0 ? `${leftMarginTop}px` : "";
+        rightPane.style.marginTop = rightMarginTop > 0 ? `${rightMarginTop}px` : "";
+      } else {
+        if (hasExtraLeft) {
+          extraLeftPane.style.marginTop = "";
+        }
+        leftPane.style.marginTop = "";
+        rightPane.style.marginTop = "";
+      }
+    };
+
+    const syncBarsFromOffset = () => {
+      if (!scrollX.hidden) {
+        const maxBarX = Math.max(0, scrollX.scrollWidth - scrollX.clientWidth);
+        const targetX = syncState.maxOffsetX > 0
+          ? Math.round((syncState.offsetX / syncState.maxOffsetX) * maxBarX)
+          : 0;
+        if (scrollX.scrollLeft !== targetX) {
+          syncState.lastBarScrollX = targetX;
+          scrollX.scrollLeft = targetX;
+        }
+      }
+      if (!scrollY.hidden) {
+        const maxBarY = Math.max(0, scrollY.scrollHeight - scrollY.clientHeight);
+        const targetY = syncState.maxOffsetY > 0
+          ? Math.round((syncState.offsetY / syncState.maxOffsetY) * maxBarY)
+          : 0;
+        if (scrollY.scrollTop !== targetY) {
+          syncState.lastBarScrollY = targetY;
+          scrollY.scrollTop = targetY;
+        }
+      }
+    };
+
+    const setOffset = (nextX, nextY, syncBars = true) => {
+      syncState.offsetX = Math.min(
+        syncState.maxOffsetX,
+        Math.max(0, Math.round(nextX))
+      );
+      syncState.offsetY = Math.min(
+        syncState.maxOffsetY,
+        Math.max(0, Math.round(nextY))
+      );
+      const prevPan = getPan();
+      syncState.panX = syncState.maxOffsetX > 0
+        ? focusedPanFromOffset(
+          syncState.offsetX,
+          syncState.maxOffsetX,
+          syncState.focusOffsetX
+        )
+        : clamp01(prevPan.x);
+      syncState.panY = syncState.maxOffsetY > 0
+        ? focusedPanFromOffset(
+          syncState.offsetY,
+          syncState.maxOffsetY,
+          syncState.focusOffsetY
+        )
+        : clamp01(prevPan.y);
+      setPan(syncState.panX, syncState.panY);
+      applyTransform();
+      if (syncBars) {
+        syncBarsFromOffset();
+      }
+    };
+
+    const layout = (availW, availH, panelW, panelH, options = {}) => {
+      const rightPanelW = options.rightPanelW || panelW;
+      const rightPanelH = options.rightPanelH || panelH;
+      const dividerW = options.gapW ?? (divider ? 2 : 0);
+      const metrics = computeDualPaneLayout(
+        availW,
+        availH,
+        panelW,
+        panelH,
+        dividerW,
+        rightPanelW,
+        rightPanelH,
+        hasExtraLeft
+      );
+      const leftFocusX = options.leftFocusX ?? panelW / 2;
+      const leftFocusY = options.leftFocusY ?? panelH / 2;
+      const rightFocusX = options.rightFocusX ?? rightPanelW / 2;
+      const rightFocusY = options.rightFocusY ?? rightPanelH / 2;
+
+      syncState.paneW = metrics.paneW;
+      syncState.paneH = metrics.paneH;
+      syncState.leftPaneH = metrics.leftPaneH;
+      syncState.rightPaneH = metrics.rightPaneH;
+      syncState.panelW = Math.max(panelW, rightPanelW);
+      syncState.panelH = Math.max(panelH, rightPanelH);
+      syncState.extraLeftMaxOffsetX = metrics.extraLeftMaxOffsetX;
+      syncState.leftMaxOffsetX = metrics.leftMaxOffsetX;
+      syncState.rightMaxOffsetX = metrics.rightMaxOffsetX;
+      syncState.leftMaxOffsetY = metrics.leftMaxOffsetY;
+      syncState.rightMaxOffsetY = metrics.rightMaxOffsetY;
+      syncState.extraLeftFocusOffsetX = hasExtraLeft
+        ? Math.min(
+          metrics.extraLeftMaxOffsetX,
+          Math.max(0, Math.round(leftFocusX - metrics.extraLeftPaneW / 2))
+        )
+        : 0;
+      syncState.leftFocusOffsetX = Math.min(
+        metrics.leftMaxOffsetX,
+        Math.max(0, Math.round(leftFocusX - metrics.leftPaneW / 2))
+      );
+      syncState.rightFocusOffsetX = Math.min(
+        metrics.rightMaxOffsetX,
+        Math.max(0, Math.round(rightFocusX - metrics.rightPaneW / 2))
+      );
+      syncState.leftFocusOffsetY = Math.min(
+        metrics.leftMaxOffsetY,
+        Math.max(0, Math.round(leftFocusY - metrics.leftPaneH / 2))
+      );
+      syncState.rightFocusOffsetY = Math.min(
+        metrics.rightMaxOffsetY,
+        Math.max(0, Math.round(rightFocusY - metrics.rightPaneH / 2))
+      );
+      syncState.leftFocusY = leftFocusY;
+      syncState.rightFocusY = rightFocusY;
+      syncState.alignFocusY = Boolean(options.alignFocusY);
+      syncState.maxOffsetX = metrics.maxOffsetX;
+      syncState.maxOffsetY = metrics.maxOffsetY;
+      if (
+        metrics.rightMaxOffsetX >= metrics.leftMaxOffsetX
+        && metrics.rightMaxOffsetX >= metrics.extraLeftMaxOffsetX
+      ) {
+        syncState.focusOffsetX = syncState.rightFocusOffsetX;
+      } else if (metrics.extraLeftMaxOffsetX > metrics.leftMaxOffsetX) {
+        syncState.focusOffsetX = syncState.extraLeftFocusOffsetX;
+      } else {
+        syncState.focusOffsetX = syncState.leftFocusOffsetX;
+      }
+      syncState.focusOffsetY =
+        metrics.rightMaxOffsetY >= metrics.leftMaxOffsetY
+          ? syncState.rightFocusOffsetY
+          : syncState.leftFocusOffsetY;
+
+      if (hasExtraLeft) {
+        extraLeftPane.style.width = `${metrics.extraLeftPaneW}px`;
+        extraLeftPane.style.height = `${metrics.leftPaneH}px`;
+        extraLeftSurface.style.width = `${panelW}px`;
+        extraLeftSurface.style.height = `${panelH}px`;
+      }
+      if (extraLeftDivider) {
+        extraLeftDivider.style.height = `${metrics.paneH}px`;
+      }
+      leftPane.style.width = `${metrics.leftPaneW}px`;
+      leftPane.style.height = `${metrics.leftPaneH}px`;
+      rightPane.style.width = `${metrics.rightPaneW}px`;
+      rightPane.style.height = `${metrics.rightPaneH}px`;
+      leftSurface.style.width = `${panelW}px`;
+      leftSurface.style.height = `${panelH}px`;
+      rightSurface.style.width = `${rightPanelW}px`;
+      rightSurface.style.height = `${rightPanelH}px`;
+      if (divider) {
+        divider.style.height = `${metrics.paneH}px`;
+      }
+
+      const pannable = metrics.needX || metrics.needY;
+      stage.classList.toggle("is-pannable", pannable);
+
+      const pan = getPan();
+      syncState.panX = clamp01(pan.x);
+      syncState.panY = clamp01(pan.y);
+      syncState.offsetX = offsetFromFocusedPan(
+        syncState.panX,
+        syncState.maxOffsetX,
+        syncState.focusOffsetX
+      );
+      syncState.offsetY = offsetFromFocusedPan(
+        syncState.panY,
+        syncState.maxOffsetY,
+        syncState.focusOffsetY
+      );
+      applyTransform();
+
+      const barW =
+        metrics.extraLeftPaneW
+        + metrics.leftPaneW
+        + metrics.rightPaneW
+        + metrics.totalDividerW;
+      if (metrics.needX) {
+        scrollX.hidden = false;
+        scrollX.style.width = `${barW}px`;
+        scrollX.style.height = `${metrics.scrollbarSize}px`;
+        const widthRatio = Math.max(
+          hasExtraLeft ? panelW / Math.max(1, metrics.extraLeftPaneW) : 0,
+          panelW / Math.max(1, metrics.leftPaneW),
+          rightPanelW / Math.max(1, metrics.rightPaneW)
+        );
+        spacerX.style.width = `${Math.max(
+          barW + 1,
+          Math.round(barW * widthRatio)
+        )}px`;
+      } else {
+        scrollX.hidden = true;
+      }
+
+      if (metrics.needY) {
+        scrollY.hidden = false;
+        scrollY.style.width = `${metrics.scrollbarSize}px`;
+        scrollY.style.height = `${metrics.paneH}px`;
+        spacerY.style.height = `${Math.max(
+          metrics.paneH + 1,
+          panelH,
+          rightPanelH
+        )}px`;
+      } else {
+        scrollY.hidden = true;
+      }
+
+      syncBarsFromOffset();
+      return metrics;
+    };
+
+    scrollX.addEventListener("scroll", () => {
+      if (
+        syncState.lastBarScrollX >= 0
+        && scrollX.scrollLeft === syncState.lastBarScrollX
+      ) {
+        syncState.lastBarScrollX = -1;
+        return;
+      }
+      syncState.lastBarScrollX = -1;
+      const maxBarX = Math.max(0, scrollX.scrollWidth - scrollX.clientWidth);
+      if (maxBarX <= 0 || syncState.maxOffsetX <= 0) {
+        return;
+      }
+      const ratio = clamp01(scrollX.scrollLeft / maxBarX);
+      syncState.offsetX = Math.round(ratio * syncState.maxOffsetX);
+      syncState.panX = focusedPanFromOffset(
+        syncState.offsetX,
+        syncState.maxOffsetX,
+        syncState.focusOffsetX
+      );
+      setPan(syncState.panX, getPan().y);
+      applyTransform();
+    });
+
+    scrollY.addEventListener("scroll", () => {
+      if (
+        syncState.lastBarScrollY >= 0
+        && scrollY.scrollTop === syncState.lastBarScrollY
+      ) {
+        syncState.lastBarScrollY = -1;
+        return;
+      }
+      syncState.lastBarScrollY = -1;
+      const maxBarY = Math.max(0, scrollY.scrollHeight - scrollY.clientHeight);
+      if (maxBarY <= 0 || syncState.maxOffsetY <= 0) {
+        return;
+      }
+      const ratio = clamp01(scrollY.scrollTop / maxBarY);
+      syncState.offsetY = Math.round(ratio * syncState.maxOffsetY);
+      syncState.panY = focusedPanFromOffset(
+        syncState.offsetY,
+        syncState.maxOffsetY,
+        syncState.focusOffsetY
+      );
+      setPan(getPan().x, syncState.panY);
+      applyTransform();
+    });
+
+    let drag = null;
+    stage.addEventListener("pointerdown", (event) => {
+      if (
+        event.button !== 0
+        || (syncState.maxOffsetX <= 0 && syncState.maxOffsetY <= 0)
+      ) {
+        return;
+      }
+      event.stopPropagation();
+      drag = {
+        x: event.clientX,
+        y: event.clientY,
+        offsetX: syncState.offsetX,
+        offsetY: syncState.offsetY,
+      };
+      stage.classList.add("dragging");
+      stage.setPointerCapture(event.pointerId);
+    });
+    stage.addEventListener("pointermove", (event) => {
+      if (!drag) {
+        return;
+      }
+      event.stopPropagation();
+      setOffset(
+        drag.offsetX - (event.clientX - drag.x),
+        drag.offsetY - (event.clientY - drag.y)
+      );
+    });
+    const finishDrag = (event) => {
+      if (!drag) {
+        return;
+      }
+      drag = null;
+      stage.classList.remove("dragging");
+      if (stage.hasPointerCapture(event.pointerId)) {
+        stage.releasePointerCapture(event.pointerId);
+      }
+    };
+    stage.addEventListener("pointerup", finishDrag);
+    stage.addEventListener("pointercancel", finishDrag);
+
+    stage.addEventListener("wheel", (event) => {
+      if (event.ctrlKey) {
+        if (typeof onCtrlWheel === "function") {
+          onCtrlWheel(event);
+        }
+        return;
+      }
+      if (syncState.maxOffsetX <= 0 && syncState.maxOffsetY <= 0) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      let dx = event.deltaX;
+      let dy = event.deltaY;
+      if (syncState.maxOffsetY <= 0 && syncState.maxOffsetX > 0 && dx === 0) {
+        dx = dy;
+        dy = 0;
+      } else if (event.shiftKey && dx === 0) {
+        dx = dy;
+        dy = 0;
+      }
+      setOffset(syncState.offsetX + dx, syncState.offsetY + dy);
+    }, { passive: false });
+
+    return { layout, setOffset, state: syncState };
+  }
+
+  function mappingPreviewFigure(
+    source,
+    caption,
+    className = "",
+    fit = "fill",
+    { unmapped = false, unmappedText = t("mapping.unmapped") } = {}
+  ) {
+    const figure = document.createElement("figure");
+    figure.className = `mapping-preview-item ${className}`.trim();
+    figure.classList.toggle("is-unmapped", unmapped);
+    const canvas = document.createElement("div");
+    canvas.className = "mapping-preview-canvas";
+    const surface = document.createElement("div");
+    surface.className = "mapping-preview-surface";
+    if (unmapped) {
+      const placeholder = document.createElement("div");
+      placeholder.className = "mapping-preview-unmapped";
+      placeholder.textContent = unmappedText;
+      surface.append(placeholder);
+    } else {
+      const image = document.createElement("img");
+      image.src = source;
+      image.alt = caption;
+      image.dataset.fit = fit;
+      surface.append(image);
+    }
+    canvas.append(surface);
+    figure.append(canvas);
+    const captionItem = document.createElement("div");
+    captionItem.className = `mapping-comparison-caption-item ${className}-caption`.trim();
+    const captionText = document.createElement("span");
+    captionText.className = "mapping-preview-caption";
+    captionText.textContent = caption;
+    captionText.title = caption;
+    const resolution = document.createElement("span");
+    resolution.className = "mapping-preview-resolution";
+    captionItem.append(captionText, resolution);
+    figure._captionElement = captionItem;
+    figure._resolutionElement = resolution;
+    return figure;
+  }
+
+  function disconnectMappingPreviewObserver() {
+    if (state.mappingPreviewResizeObserver) {
+      state.mappingPreviewResizeObserver.disconnect();
+      state.mappingPreviewResizeObserver = null;
+    }
+    if (state.mappingPreviewProcessUrl) {
+      URL.revokeObjectURL(state.mappingPreviewProcessUrl);
+      state.mappingPreviewProcessUrl = "";
+    }
+    state.mappingPreviewFit = null;
+    elements.mappingPreviewStage.classList.remove("is-zoomed");
+  }
+
+  function mappingImageDimensions(image) {
+    if (image.complete) {
+      return Promise.resolve(
+        image.naturalWidth && image.naturalHeight
+          ? { width: image.naturalWidth, height: image.naturalHeight }
+          : null
+      );
+    }
+    return new Promise((resolve) => {
+      const finish = () => {
+        image.removeEventListener("load", finish);
+        image.removeEventListener("error", finish);
+        resolve(
+          image.naturalWidth && image.naturalHeight
+            ? { width: image.naturalWidth, height: image.naturalHeight }
+            : null
+        );
+      };
+      image.addEventListener("load", finish);
+      image.addEventListener("error", finish);
+    });
+  }
+
+  function setMappingPreviewResolution(
+    figure,
+    width,
+    height,
+    original = null
+  ) {
+    const resolutionWidth = Math.max(0, Math.trunc(Number(width) || 0));
+    const resolutionHeight = Math.max(0, Math.trunc(Number(height) || 0));
+    if (!resolutionWidth || !resolutionHeight) {
+      return;
+    }
+    figure.dataset.resolutionWidth = String(resolutionWidth);
+    figure.dataset.resolutionHeight = String(resolutionHeight);
+    const resolution = figure._resolutionElement
+      || figure.querySelector(".mapping-preview-resolution");
+    if (!resolution) {
+      return;
+    }
+    const hdLabel = figure.dataset.hdResolutionLabel || "";
+    resolution.textContent = hdLabel
+      ? `${resolutionWidth} × ${resolutionHeight} px · ${hdLabel}`
+      : `${resolutionWidth} × ${resolutionHeight} px`;
+    const wasCropped = Boolean(
+      original
+      && (
+        original.originalWidth !== resolutionWidth
+        || original.originalHeight !== resolutionHeight
+      )
+    );
+    const baseTitle = wasCropped
+      ? `Cropped from ${original.originalWidth} × ${original.originalHeight} px`
+      : `${resolutionWidth} × ${resolutionHeight} pixels`;
+    resolution.title = hdLabel ? `${baseTitle} | ${hdLabel}` : baseTitle;
+  }
+
+  function fitMappingSideBySidePreview(
+    viewport,
+    comparison,
+    dualSync,
+    note,
+    leftFigure,
+    rightFigure,
+    sourceFit,
+    reuseCachedBounds = false,
+    cropOverlay = null,
+    hasHdPane = false
+  ) {
+    const leftImage = leftFigure.querySelector("img");
+    const rightImage = rightFigure.querySelector("img");
+    if (!leftImage || !note || !dualSync) {
+      return;
+    }
+    const measureAvailable = () => {
+      const viewportStyle = getComputedStyle(viewport);
+      const horizontalPadding =
+        (Number.parseFloat(viewportStyle.paddingLeft) || 0)
+        + (Number.parseFloat(viewportStyle.paddingRight) || 0);
+      const verticalPadding =
+        (Number.parseFloat(viewportStyle.paddingTop) || 0)
+        + (Number.parseFloat(viewportStyle.paddingBottom) || 0);
+      return {
+        availableWidth: Math.max(
+          100,
+          viewport.clientWidth - horizontalPadding - 2
+        ),
+        availableHeight: Math.max(
+          80,
+          viewport.clientHeight - verticalPadding - 2
+        ),
+      };
+    };
+    const resetRightImageRect = () => {
+      if (!rightImage) {
+        return;
+      }
+      rightImage.style.left = "";
+      rightImage.style.top = "";
+      rightImage.style.right = "";
+      rightImage.style.bottom = "";
+      rightImage.style.width = "";
+      rightImage.style.height = "";
+    };
+    const cachedBounds = state.mappingPreviewBounds;
+    if (reuseCachedBounds && cachedBounds.width > 0 && cachedBounds.height > 0) {
+      const { availableWidth, availableHeight } = measureAvailable();
+      const cachedCrop = Boolean(cropOverlay && cachedBounds.hasCoverCrop);
+      if (cropOverlay) {
+        cropOverlay.stage.classList.toggle("has-cover-crop", cachedCrop);
+        cropOverlay.window.hidden = !cachedCrop;
+        if (cachedCrop && cachedBounds.cropRect) {
+          cropOverlay.window.style.left = `${cachedBounds.cropRect.left}px`;
+          cropOverlay.window.style.top = `${cachedBounds.cropRect.top}px`;
+          cropOverlay.window.style.width = `${cachedBounds.cropRect.width}px`;
+          cropOverlay.window.style.height = `${cachedBounds.cropRect.height}px`;
+        }
+      }
+      dualSync.layout(
+        availableWidth,
+        availableHeight,
+        cachedBounds.width,
+        cachedBounds.height,
+        {
+          rightPanelW: cachedBounds.rightWidth || cachedBounds.width,
+          rightPanelH: cachedBounds.rightHeight || cachedBounds.height,
+          leftFocusX: cachedBounds.width / 2,
+          leftFocusY: cachedBounds.height / 2,
+          rightFocusX: cachedBounds.rightFocusX,
+          rightFocusY: cachedBounds.rightFocusY,
+          alignFocusY: cachedCrop,
+          gapW: cachedCrop ? 2 : undefined,
+        }
+      );
+    }
+    const update = () => {
+      const leftWidth = leftImage.naturalWidth;
+      const leftHeight = leftImage.naturalHeight;
+      const rightWidth = rightImage?.naturalWidth || 0;
+      const rightHeight = rightImage?.naturalHeight || 0;
+      if (!leftWidth || !leftHeight) {
+        return;
+      }
+      setMappingPreviewResolution(leftFigure, leftWidth, leftHeight);
+
+      const overlay = cropOverlay && rightImage
+        ? resolveMappingSourceOverlay(
+          cropOverlay.pair,
+          leftImage,
+          rightImage,
+          cropOverlay.asyncAdventureTransform
+        )
+        : null;
+      const showCropWindow = Boolean(
+        cropOverlay && rightImage && overlay?.showCropWindow && overlay.crop
+      );
+      if (rightImage) {
+        rightImage.classList.toggle("is-flipped-x", Boolean(overlay?.flipX));
+        rightImage.dataset.fit = showCropWindow ? "fill" : sourceFit.mode;
+      }
+
+      if (rightWidth > 0 && rightHeight > 0) {
+        setMappingPreviewResolution(rightFigure, rightWidth, rightHeight);
+        if (overlay?.cropResolution) {
+          const resolution = rightFigure._resolutionElement
+            || rightFigure.querySelector(".mapping-preview-resolution");
+          if (resolution) {
+            resolution.title =
+              `Crop ${overlay.cropResolution.width} × ${overlay.cropResolution.height} px`
+              + ` from ${rightWidth} × ${rightHeight} px`;
+          }
+        }
+      }
+
+      const leftAspect = leftWidth / leftHeight;
+      let surfaceMinX = 0;
+      let surfaceMinY = 0;
+      let rightBaseWidth = leftWidth;
+      let rightBaseHeight = leftHeight;
+      let imgBaseWidth = leftWidth;
+      let imgBaseHeight = leftHeight;
+      let cropBaseLeft = 0;
+      let cropBaseTop = 0;
+      let cropBaseWidth = leftWidth;
+      let cropBaseHeight = leftHeight;
+      let alignedBaseHeight = leftHeight;
+
+      if (showCropWindow) {
+        imgBaseWidth = rightWidth * overlay.sourceScaleX;
+        imgBaseHeight = rightHeight * overlay.sourceScaleY;
+        const rawCropLeft = overlay.crop.x * overlay.sourceScaleX;
+        const rawCropTop = overlay.crop.y * overlay.sourceScaleY;
+        cropBaseWidth = overlay.crop.width * overlay.sourceScaleX;
+        cropBaseHeight = overlay.crop.height * overlay.sourceScaleY;
+        surfaceMinX = Math.min(0, rawCropLeft);
+        surfaceMinY = Math.min(0, rawCropTop);
+        const surfaceMaxX = Math.max(imgBaseWidth, rawCropLeft + cropBaseWidth);
+        const surfaceMaxY = Math.max(imgBaseHeight, rawCropTop + cropBaseHeight);
+        rightBaseWidth = Math.max(1, surfaceMaxX - surfaceMinX);
+        rightBaseHeight = Math.max(1, surfaceMaxY - surfaceMinY);
+        cropBaseLeft = rawCropLeft - surfaceMinX;
+        cropBaseTop = rawCropTop - surfaceMinY;
+        const rightFocusBaseY = cropBaseTop + cropBaseHeight / 2;
+        alignedBaseHeight =
+          Math.max(leftHeight / 2, rightFocusBaseY)
+          + Math.max(leftHeight / 2, rightBaseHeight - rightFocusBaseY);
+      }
+
+      const { availableWidth, availableHeight } = measureAvailable();
+      const totalBaseWidth = hasHdPane
+        ? leftWidth * 2 + rightBaseWidth
+        : leftWidth + rightBaseWidth;
+      if (!state.mappingPreviewZoomManual) {
+        setMappingPreviewZoom(
+          autoMappingPreviewZoom(
+            totalBaseWidth,
+            Math.max(leftHeight, rightBaseHeight, alignedBaseHeight),
+            availableWidth,
+            availableHeight
+          )
+        );
+      }
+
+      const scale = state.mappingPreviewZoom / 100;
+      const displayWidth = Math.max(1, Math.round(leftWidth * scale));
+      const displayHeight = Math.max(1, Math.round(leftHeight * scale));
+      let rightDisplayPanelWidth = displayWidth;
+      let rightDisplayPanelHeight = displayHeight;
+      let rightFocusX = displayWidth / 2;
+      let rightFocusY = displayHeight / 2;
+      let cropRect = null;
+
+      if (showCropWindow) {
+        rightDisplayPanelWidth = Math.max(
+          1,
+          Math.round(rightBaseWidth * scale)
+        );
+        rightDisplayPanelHeight = Math.max(
+          1,
+          Math.round(rightBaseHeight * scale)
+        );
+        const imgOffsetX = Math.round(-surfaceMinX * scale);
+        const imgOffsetY = Math.round(-surfaceMinY * scale);
+        const imgDisplayW = Math.max(1, Math.round(imgBaseWidth * scale));
+        const imgDisplayH = Math.max(1, Math.round(imgBaseHeight * scale));
+        if (
+          imgOffsetX !== 0
+          || imgOffsetY !== 0
+          || imgDisplayW !== rightDisplayPanelWidth
+          || imgDisplayH !== rightDisplayPanelHeight
+        ) {
+          rightImage.style.left = `${imgOffsetX}px`;
+          rightImage.style.top = `${imgOffsetY}px`;
+          rightImage.style.right = "auto";
+          rightImage.style.bottom = "auto";
+          rightImage.style.width = `${imgDisplayW}px`;
+          rightImage.style.height = `${imgDisplayH}px`;
+        } else {
+          resetRightImageRect();
+        }
+        const cropLeft = Math.round(cropBaseLeft * scale);
+        const cropTop = Math.round(cropBaseTop * scale);
+        const cropW = Math.max(1, Math.round(cropBaseWidth * scale));
+        const cropH = Math.max(1, Math.round(cropBaseHeight * scale));
+        cropRect = {
+          left: cropLeft,
+          top: cropTop,
+          width: cropW,
+          height: cropH,
+        };
+        rightFocusX = cropLeft + cropW / 2;
+        rightFocusY = cropTop + cropH / 2;
+        cropOverlay.stage.classList.toggle("has-cover-crop", true);
+        cropOverlay.window.hidden = false;
+        cropOverlay.window.style.left = `${cropLeft}px`;
+        cropOverlay.window.style.top = `${cropTop}px`;
+        cropOverlay.window.style.width = `${cropW}px`;
+        cropOverlay.window.style.height = `${cropH}px`;
+      } else {
+        resetRightImageRect();
+        if (cropOverlay) {
+          cropOverlay.stage.classList.toggle("has-cover-crop", false);
+          cropOverlay.window.hidden = true;
+        }
+      }
+      updateMappingBlackBorderOverlay(
+        rightFigure.querySelector(".mapping-preview-surface"),
+        cropOverlay,
+        showCropWindow,
+        leftImage
+      );
+
+      state.mappingPreviewBounds = {
+        width: displayWidth,
+        height: displayHeight,
+        rightWidth: rightDisplayPanelWidth,
+        rightHeight: rightDisplayPanelHeight,
+        rightFocusX,
+        rightFocusY,
+        cropRect,
+        hasCoverCrop: showCropWindow,
+      };
+      const metrics = dualSync.layout(
+        availableWidth,
+        availableHeight,
+        displayWidth,
+        displayHeight,
+        {
+          rightPanelW: rightDisplayPanelWidth,
+          rightPanelH: rightDisplayPanelHeight,
+          leftFocusX: displayWidth / 2,
+          leftFocusY: displayHeight / 2,
+          rightFocusX,
+          rightFocusY,
+          alignFocusY: showCropWindow,
+          gapW: showCropWindow ? 2 : undefined,
+        }
+      );
+
+      let appliedScaleX = 0;
+      let appliedScaleY = 0;
+      if (showCropWindow && overlay.sourceScaleX > 0 && overlay.sourceScaleY > 0) {
+        appliedScaleX = overlay.sourceScaleX;
+        appliedScaleY = overlay.sourceScaleY;
+      } else if (rightWidth > 0 && rightHeight > 0) {
+        if (sourceFit.mode === "fill") {
+          appliedScaleX = leftWidth / rightWidth;
+          appliedScaleY = leftHeight / rightHeight;
+        } else if (sourceFit.mode === "width-fit") {
+          appliedScaleX = leftWidth / rightWidth;
+          appliedScaleY = Math.min(leftHeight / rightHeight, appliedScaleX);
+        } else if (sourceFit.mode === "cover") {
+          const uniform = Math.max(
+            leftWidth / rightWidth,
+            leftHeight / rightHeight
+          );
+          appliedScaleX = uniform;
+          appliedScaleY = uniform;
+        } else {
+          const uniform = Math.min(
+            leftWidth / rightWidth,
+            leftHeight / rightHeight
+          );
+          appliedScaleX = uniform;
+          appliedScaleY = uniform;
+        }
+      }
+      if (!rightImage) {
+        note.textContent = `Frame ${leftAspect.toFixed(2)}:1 | ${sourceFit.label || t("mapping.unmapped")}`;
+        note.title = note.textContent;
+        note.hidden = false;
+      } else if (rightFigure.dataset.uniformScale) {
+        note.textContent =
+          `Frame ${leftAspect.toFixed(2)}:1 | `
+          + `${sourceFit.label} | Scale ${rightFigure.dataset.uniformScale}x`;
+        note.title = note.textContent;
+        note.hidden = false;
+      } else if (appliedScaleX > 0 && appliedScaleY > 0) {
+        const xRatio = 1 / appliedScaleX;
+        const yRatio = 1 / appliedScaleY;
+        const isUniform =
+          Math.abs(appliedScaleX - appliedScaleY)
+          / Math.max(appliedScaleX, appliedScaleY) < 0.005;
+        if (isUniform) {
+          const uniformRatio = (xRatio + yRatio) / 2;
+          const uniformScale = (appliedScaleX + appliedScaleY) / 2;
+          note.textContent =
+            `Frame ${leftAspect.toFixed(2)}:1 | `
+            + `${sourceFit.label} | Scale ${uniformRatio.toFixed(2)}x`;
+          note.title =
+            `${note.textContent} (XY ${uniformScale.toFixed(2)}x)`;
+        } else {
+          note.textContent =
+            `Frame ${leftAspect.toFixed(2)}:1 | `
+            + `${sourceFit.label} | Scale X ${xRatio.toFixed(2)}x / Y ${yRatio.toFixed(2)}x`
+            + t("mapping.scaleNoteXy", {
+              x: appliedScaleX.toFixed(2),
+              y: appliedScaleY.toFixed(2),
+            });
+          note.title =
+            `${note.textContent}`
+            + ` (X ${(appliedScaleX * 100).toFixed(1)}% / Y ${(appliedScaleY * 100).toFixed(1)}%)`;
+        }
+        note.hidden = false;
+      } else {
+        note.textContent = "";
+        note.title = "";
+        note.hidden = true;
+      }
+      elements.mappingPreviewStage.classList.toggle(
+        "is-zoomed",
+        metrics.needX || metrics.needY
+      );
+    };
+    state.mappingPreviewFit = update;
+    state.mappingPreviewResizeObserver = new ResizeObserver(update);
+    state.mappingPreviewResizeObserver.observe(viewport);
+    mappingImageDimensions(leftImage).then(update);
+    if (rightImage) {
+      mappingImageDimensions(rightImage).then(update);
+    }
+  }
+
+  async function renderMappingPreview() {
+    const renderToken = ++state.mappingPreviewRenderToken;
+    const pair = selectedMappingPair();
+    const unmapped = isMappingPairUnmapped(pair);
+    const left = pair ? mappingItem("left", pair.leftId) : null;
+    const right = pair && !unmapped ? mappingItem("right", pair.rightId) : null;
+    const cutoutMode = String(pair?.cutoutMode || "none").toLowerCase();
+    const hasCutout =
+      !unmapped
+      && Boolean(pair?.hasCutout)
+      && cutoutMode !== "none"
+      && cutoutMode !== "builtin";
+    state.mappingPreviewMode = hasCutout
+      ? persisted.preferredMappingPreviewMode
+      : "original";
+    if (elements.mappingPreviewCutoutToggle) {
+      elements.mappingPreviewCutoutToggle.hidden = !hasCutout;
+    }
+    if (elements.mappingPreviewCutout) {
+      elements.mappingPreviewCutout.checked =
+        hasCutout && state.mappingPreviewMode === "cutout";
+      elements.mappingPreviewCutout.disabled = !hasCutout;
+    }
+    if (!pair || !left || (!unmapped && !right)) {
+      disconnectMappingPreviewObserver();
+      state.mappingPreviewPairKey = "";
+      state.mappingPreviewZoomManual = false;
+      state.mappingPreviewBounds = { width: 0, height: 0 };
+      if (elements.mappingPreviewHdModes) {
+        elements.mappingPreviewHdModes.hidden = true;
+      }
+      elements.mappingPreviewStage.replaceChildren();
+      elements.mappingPreviewTitle.textContent = t("mapping.previewNoneSelected");
+      elements.mappingPreviewDetail.textContent = "";
+      elements.mappingPreviewProcess.textContent = "";
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = state.mappingData
+        ? t("mapping.previewEmpty")
+        : t("mapping.previewEmptyNoMapping");
+      elements.mappingPreviewStage.append(empty);
+      return;
+    }
+
+    const previewMode = state.mappingPreviewMode;
+    const external = pair.externalMapping
+      || externalMappingForFrame(pair.leftId, pair.leftFrameIndex);
+    const externalNames = externalMappingNames(external);
+    const isExternalOnly = unmapped && Boolean(external);
+    const leftLabel = `${left.name} ${mappingFrameLabel(left, pair.leftFrameIndex)}`;
+    const rightLabel = isExternalOnly
+      ? t("mapping.mappedBySource", {
+        names: externalNames,
+        source: external.sourceName || external.source || "-",
+      })
+      : unmapped
+        ? t("mapping.unmapped")
+        : `${right.name} ${mappingFrameLabel(right, pair.rightFrameIndex)}`;
+    const rightDisplayLabel = !unmapped && previewMode === "cutout"
+      ? `${rightLabel} | cutout`
+      : rightLabel;
+    const sourceFit = isExternalOnly
+      ? { mode: "fill", label: t("mapping.mappedBy", { names: externalNames }) }
+      : unmapped
+        ? { mode: "fill", label: t("mapping.unmapped") }
+        : mappingPreviewFit(pair);
+    const [leftSource, rightSource, targetHdInfo] = await Promise.all([
+      cachedMappingPreviewImage(
+        mappingPreviewUrl("original", left, pair.leftFrameIndex)
+      ),
+      unmapped
+        ? Promise.resolve("")
+        : cachedMappingPreviewImage(
+          mappingPreviewUrl(
+            previewMode === "cutout" ? "cutout" : "original",
+            right,
+            pair.rightFrameIndex
+          )
+        ),
+      fetchMappingHdInfo(left, pair.leftFrameIndex),
+    ]);
+    if (renderToken !== state.mappingPreviewRenderToken) {
+      return;
+    }
+    const hasTargetHd = Boolean(targetHdInfo.available);
+    const activeHdMode = hasTargetHd
+      ? (persisted.preferredMappingPreviewHdMode || "split")
+      : "original";
+    syncMappingHdModeButtons(hasTargetHd, activeHdMode);
+    const targetHdSource = hasTargetHd && activeHdMode !== "original"
+      ? await cachedMappingPreviewImage(
+        imageApiUrl(left, pair.leftFrameIndex, {
+          variant: "hd",
+          scale: targetHdInfo.scale || undefined,
+          v: targetHdInfo.updatedAt || undefined,
+        })
+      )
+      : "";
+    if (renderToken !== state.mappingPreviewRenderToken) {
+      return;
+    }
+    disconnectMappingPreviewObserver();
+    elements.mappingPreviewStage.replaceChildren();
+    const hasHdSideBySide =
+      hasTargetHd && activeHdMode === "side-by-side" && Boolean(targetHdSource);
+    const scaleSuffix = targetHdInfo.scale ? ` ${targetHdInfo.scale}x` : "";
+    const leftDisplayLabel = hasTargetHd && activeHdMode !== "original"
+      ? hasHdSideBySide
+        ? t("mapping.captionOrig", { label: leftLabel })
+        : activeHdMode === "split"
+          ? t("mapping.captionSplit", { label: leftLabel, scale: scaleSuffix })
+          : t("mapping.captionHd", { label: leftLabel, scale: scaleSuffix })
+      : leftLabel;
+    const hdFigure = hasHdSideBySide
+      ? mappingPreviewFigure(
+        targetHdSource,
+        t("mapping.captionHd", { label: leftLabel, scale: scaleSuffix }),
+        "mapping-preview-hd",
+        "fill"
+      )
+      : null;
+    if (hdFigure) {
+      const hdImage = hdFigure.querySelector("img");
+      if (hdImage) {
+        hdImage.classList.add("mapping-preview-hd-image");
+        hdImage.draggable = false;
+        const updateHdResolution = () => {
+          if (hdImage.naturalWidth && hdImage.naturalHeight) {
+            setMappingPreviewResolution(
+              hdFigure,
+              hdImage.naturalWidth,
+              hdImage.naturalHeight
+            );
+          }
+        };
+        if (hdImage.complete) {
+          updateHdResolution();
+        } else {
+          hdImage.addEventListener("load", updateHdResolution, { once: true });
+        }
+      }
+      const hdCanvas = hdFigure.querySelector(".mapping-preview-canvas");
+      if (hdCanvas) {
+        hdCanvas.addEventListener("dblclick", () => {
+          openStandaloneImagePopup(targetHdSource, `${leftLabel} HD`);
+        });
+      }
+    }
+    const leftFigure = mappingPreviewFigure(
+      leftSource,
+      leftDisplayLabel,
+      "mapping-preview-low",
+      "fill"
+    );
+    attachMappingTargetHdOverlay({
+      leftFigure,
+      leftLabel,
+      targetHdInfo,
+      targetHdSource,
+      hdMode: activeHdMode,
+    });
+    const rightFigure = mappingPreviewFigure(
+      rightSource,
+      rightDisplayLabel,
+      "mapping-preview-high",
+      sourceFit.mode,
+      {
+        unmapped,
+        unmappedText: isExternalOnly
+          ? t("mapping.mappedBy", { names: externalNames })
+          : t("mapping.unmapped"),
+      }
+    );
+    const cropWindow = document.createElement("div");
+    cropWindow.className = "mapping-cover-crop-window";
+    cropWindow.hidden = true;
+    cropWindow.setAttribute("aria-hidden", "true");
+    rightFigure
+      .querySelector(".mapping-preview-surface")
+      .append(cropWindow);
+    const needsAsyncAdventureFrame = !unmapped
+      && pair?.process?.algorithm === "special.adventure-frame"
+      && !mappingExplicitCrop(pair.process, true);
+    rightFigure.classList.toggle("is-processing", needsAsyncAdventureFrame);
+    const currentPairKey = mappingPairKey(pair);
+    const pendingPreview = persisted.pendingMapping;
+    let isSamePair = currentPairKey === state.mappingPreviewPairKey;
+    if (
+      pendingPreview
+      && (!pendingPreview.mappingName
+        || pendingPreview.mappingName === state.mappingLoadedName)
+      && pendingPreview.pairKey === currentPairKey
+    ) {
+      persisted.pendingMapping = null;
+      state.mappingPreviewPairKey = currentPairKey;
+      state.mappingPreviewZoomManual = Boolean(pendingPreview.zoomManual);
+      if (state.mappingPreviewZoomManual && pendingPreview.zoom !== null) {
+        setMappingPreviewZoom(pendingPreview.zoom);
+      }
+      state.mappingPreviewPanX = pendingPreview.panX !== null
+        ? clamp01(pendingPreview.panX)
+        : 0.5;
+      state.mappingPreviewPanY = pendingPreview.panY !== null
+        ? clamp01(pendingPreview.panY)
+        : 0.5;
+      state.mappingPreviewBounds = { width: 0, height: 0 };
+      isSamePair = true;
+    } else if (!isSamePair) {
+      state.mappingPreviewPairKey = currentPairKey;
+      state.mappingPreviewZoomManual = false;
+      state.mappingPreviewPanX = 0.5;
+      state.mappingPreviewPanY = 0.5;
+      state.mappingPreviewBounds = { width: 0, height: 0 };
+    }
+    const viewport = document.createElement("div");
+    viewport.className = "mapping-comparison-viewport";
+    const comparison = document.createElement("div");
+    comparison.className = "mapping-comparison side-by-side";
+    const stage = document.createElement("div");
+    stage.className = "mapping-comparison-stage";
+    const divider = document.createElement("span");
+    divider.className = "mapping-comparison-divider";
+    divider.setAttribute("aria-hidden", "true");
+    let hdDivider = null;
+    if (hdFigure) {
+      hdDivider = document.createElement("span");
+      hdDivider.className = "mapping-comparison-divider";
+      hdDivider.setAttribute("aria-hidden", "true");
+      stage.append(hdFigure, hdDivider, leftFigure, divider, rightFigure);
+    } else {
+      stage.append(leftFigure, divider, rightFigure);
+    }
+    const { scrollX, spacerX, scrollY, spacerY } = createDualPaneScrollbars();
+    comparison.append(stage, scrollY, scrollX);
+    viewport.append(comparison);
+
+    const dualSync = attachDualPaneSync({
+      stage,
+      extraLeftPane: hdFigure?.querySelector(".mapping-preview-canvas") || null,
+      extraLeftSurface: hdFigure?.querySelector(".mapping-preview-surface") || null,
+      extraLeftDivider: hdDivider,
+      leftPane: leftFigure.querySelector(".mapping-preview-canvas"),
+      rightPane: rightFigure.querySelector(".mapping-preview-canvas"),
+      leftSurface: leftFigure.querySelector(".mapping-preview-surface"),
+      rightSurface: rightFigure.querySelector(".mapping-preview-surface"),
+      divider,
+      scrollX,
+      spacerX,
+      scrollY,
+      spacerY,
+      getPan: () => ({
+        x: state.mappingPreviewPanX,
+        y: state.mappingPreviewPanY,
+      }),
+      setPan: (x, y) => {
+        state.mappingPreviewPanX = x;
+        state.mappingPreviewPanY = y;
+        scheduleViewStateSave();
+      },
+      onCtrlWheel: (event) => {
+        event.preventDefault();
+        const currentIndex = MAPPING_PREVIEW_ZOOM_LEVELS.indexOf(
+          normalizeMappingPreviewZoom(state.mappingPreviewZoom)
+        );
+        const baseIndex = currentIndex >= 0 ? currentIndex : 2;
+        const nextIndex = Math.min(
+          MAPPING_PREVIEW_ZOOM_LEVELS.length - 1,
+          Math.max(0, baseIndex + (event.deltaY < 0 ? 1 : -1))
+        );
+        state.mappingPreviewZoomManual = true;
+        setMappingPreviewZoom(MAPPING_PREVIEW_ZOOM_LEVELS[nextIndex]);
+        state.mappingPreviewFit?.();
+        scheduleViewStateSave();
+      },
+    });
+
+    const footer = document.createElement("div");
+    footer.className = "mapping-comparison-footer";
+    const captions = document.createElement("div");
+    captions.className = "mapping-comparison-captions";
+    if (hdFigure) {
+      captions.classList.add("is-triple");
+      captions.append(
+        hdFigure._captionElement,
+        leftFigure._captionElement,
+        rightFigure._captionElement
+      );
+    } else {
+      const footerDivider = document.createElement("span");
+      footerDivider.className = "mapping-comparison-divider";
+      footerDivider.setAttribute("aria-hidden", "true");
+      captions.append(
+        leftFigure._captionElement,
+        rightFigure._captionElement,
+        footerDivider
+      );
+    }
+    const note = document.createElement("div");
+    note.className = "mapping-scale-note";
+    note.hidden = true;
+    footer.append(captions, note);
+
+    const cropOverlay = {
+      pair,
+      stage,
+      window: cropWindow,
+      asyncAdventureTransform: null,
+    };
+    elements.mappingPreviewStage.append(viewport, footer);
+    fitMappingSideBySidePreview(
+      viewport,
+      comparison,
+      dualSync,
+      note,
+      leftFigure,
+      rightFigure,
+      sourceFit,
+      isSamePair,
+      unmapped ? null : cropOverlay,
+      Boolean(hdFigure)
+    );
+    if (!unmapped) {
+      void applyMappingProcessPreview(
+        pair,
+        leftFigure,
+        rightFigure,
+        renderToken,
+        cropOverlay
+      );
+    }
+    elements.mappingPreviewTitle.textContent =
+      `${leftLabel} -> ${rightDisplayLabel}`;
+    elements.mappingPreviewDetail.textContent = isExternalOnly
+      ? t("mapping.detailExternal", {
+        names: externalNames,
+        mapping: state.mappingData.mappingName || "",
+      })
+      : unmapped
+        ? t("mapping.detailUnmapped", {
+          mapping: state.mappingData.mappingName || "",
+        })
+        : external
+          ? t("mapping.detailConflict", {
+            names: externalNames,
+            mode: mappingModeLabel(pair),
+            mapping: state.mappingData.mappingName || "",
+          })
+          : t("mapping.detailNormal", {
+            mode: mappingModeLabel(pair),
+            mapping: state.mappingData.mappingName || "",
+            revision: state.mappingData.maskRevision || 0,
+          });
+    const process = isExternalOnly
+      ? t("mapping.processExternal", {
+        source: external.source || external.sourceName || "-",
+        names: externalNames,
+      })
+      : unmapped
+        ? t("mapping.unmapped")
+        : pair.process && Object.keys(pair.process).length
+          ? Object.entries(pair.process)
+            .map(([key, value]) => (
+              `${key}=`
+              + (value && typeof value === "object"
+                ? JSON.stringify(value)
+                : value)
+            ))
+            .join(", ")
+          : t("mapping.processNone");
+    elements.mappingPreviewProcess.textContent = process;
+  }
+
+
+  const _origSyncHd = syncMappingHdModeButtons;
+  const _origRender = renderMappingPreview;
+
+  async function render() {
+    await _origRender();
+    onControlsUpdated?.();
+    onMetaUpdated?.();
+  }
+
+  return {
+    renderMappingPreview: render,
+    mappingPreviewFit,
+    setMappingPreviewZoom,
+    normalizeMappingPreviewZoom,
+    disconnectMappingPreviewObserver,
+    MAPPING_PREVIEW_ZOOM_LEVELS,
+    clearImageCache() {
+      for (const entry of state.mappingPreviewImageCache.values()) {
+        if (entry.url && entry.url.startsWith("blob:")) {
+          URL.revokeObjectURL(entry.url);
+        }
+      }
+      state.mappingPreviewImageCache.clear();
+      state.adventureFrameTransformCache.clear();
+    },
+  };
+}

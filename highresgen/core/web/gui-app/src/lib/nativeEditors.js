@@ -1,13 +1,11 @@
-(() => {
-  "use strict";
+import { t } from "./i18n.js";
+
 
   const assetCache = new Map();
   const scriptLoadedCache = new Map();
   let defPairingModulePromise = null;
 
-  const t = (key, params) => (
-    window.VcmiHighresI18n ? window.VcmiHighresI18n.t(key, params) : key
-  );
+
 
   function fetchTextCached(url) {
     if (!assetCache.has(url)) {
@@ -60,7 +58,8 @@
 
   function loadDefPairingModule() {
     if (!defPairingModulePromise) {
-      defPairingModulePromise = import("/mapping/def-pairing/app.js").then(
+      const defPairingUrl = "/mapping/def-pairing/app.js";
+      defPairingModulePromise = import(/* @vite-ignore */ defPairingUrl).then(
         (mod) => {
           if (typeof window.VcmiDefPairing?.mount === "function") {
             return window.VcmiDefPairing;
@@ -1121,13 +1120,14 @@
     "cutout-boundary": mountCutoutBoundary,
   };
 
-  window.VcmiNativeEditors = {
-    async mount(kind, hostEl, context) {
-      const adapter = ADAPTERS[kind];
-      if (!adapter) {
-        throw new Error(t("editors.unsupportedKind", { kind }));
-      }
-      return adapter(hostEl, context);
-    },
-  };
-})();
+export async function mountNativeEditor(kind, hostEl, context) {
+  const adapter = ADAPTERS[kind];
+  if (!adapter) {
+    throw new Error(t("editors.unsupportedKind", { kind }));
+  }
+  return adapter(hostEl, context);
+}
+
+if (typeof window !== "undefined") {
+  window.VcmiNativeEditors = { mount: mountNativeEditor };
+}

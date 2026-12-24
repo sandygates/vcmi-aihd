@@ -1,0 +1,98 @@
+<script setup>
+import { computed } from "vue";
+import { t } from "../../lib/i18n.js";
+import {
+  artworkState,
+  formatPreviewDetailLine,
+} from "../../stores/artworkStore.js";
+import StudioPanel from "../common/StudioPanel.vue";
+import AiConfigSection from "./AiConfigSection.vue";
+
+const currentResource = computed(() => {
+  void artworkState.filesVersion;
+  if (artworkState.preview.multiple || !artworkState.preview.id) {
+    return null;
+  }
+  return artworkState.resources.get(artworkState.preview.id) || null;
+});
+
+const previewName = computed(() => {
+  if (artworkState.preview.multiple) {
+    const count =
+      artworkState.preview.multiCount || artworkState.selectedRowIds.size;
+    return t("preview.multiSelectedName", { count });
+  }
+  if (!artworkState.preview.id) {
+    return t("preview.noneSelected");
+  }
+  return (
+    artworkState.preview.detail?.name
+    || currentResource.value?.fileName
+    || artworkState.preview.id
+  );
+});
+
+const previewPath = computed(() => {
+  if (artworkState.preview.multiple) {
+    const count =
+      artworkState.preview.multiCount || artworkState.selectedRowIds.size;
+    return t("preview.multiSelectedPath", { count });
+  }
+  if (!artworkState.preview.id) {
+    return "";
+  }
+  return artworkState.preview.detail?.path || currentResource.value?.path || "";
+});
+
+const previewDetail = computed(() => {
+  if (artworkState.preview.multiple) {
+    return t("preview.multiSelectedDetail");
+  }
+  if (!artworkState.preview.id) {
+    return "";
+  }
+  if (artworkState.preview.error) {
+    return artworkState.preview.error;
+  }
+  if (artworkState.preview.detail) {
+    return formatPreviewDetailLine(artworkState.preview.detail);
+  }
+  return t("preview.loadingInfo");
+});
+
+const previewSource = computed(() => {
+  if (artworkState.preview.multiple || !artworkState.preview.id) {
+    return "";
+  }
+  const detail = artworkState.preview.detail;
+  if (detail) {
+    return detail.sourcePath
+      ? `${detail.sourcePath} | ${detail.sourceEntry || "-"}${
+        detail.reference ? ` | ${detail.reference}` : ""
+      }`
+      : detail.reference || "";
+  }
+  const res = currentResource.value;
+  return res?.sourcePath
+    ? `${res.sourcePath} | ${res.sourceEntry || "-"}`
+    : "";
+});
+</script>
+
+<template>
+  <StudioPanel
+    panel-class="properties-panel"
+    :title="t('properties.heading')"
+    :aria-label="t('properties.heading')"
+  >
+    <div class="properties-body">
+      <div class="preview-meta">
+        <strong id="preview-name">{{ previewName }}</strong>
+        <span id="preview-path">{{ previewPath }}</span>
+        <span id="preview-detail">{{ previewDetail }}</span>
+        <span id="preview-source">{{ previewSource }}</span>
+      </div>
+      <AiConfigSection />
+    </div>
+  </StudioPanel>
+</template>
