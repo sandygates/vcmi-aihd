@@ -1,28 +1,28 @@
 :root {
   color-scheme: light;
-  --bg: #f3f4f6;
+  --bg: #eef1f4;
   --surface: #ffffff;
-  --surface-muted: #f8f9fb;
-  --surface-strong: #eef1f5;
-  --line: #d9dde4;
-  --line-strong: #c5cbd4;
-  --text: #1f2933;
-  --text-muted: #657182;
-  --text-faint: #8b95a3;
+  --surface-muted: #f5f7f9;
+  --surface-strong: #edf1f5;
+  --line: #d5dbe2;
+  --line-strong: #b7c1cc;
+  --text: #26313d;
+  --text-muted: #617080;
+  --text-faint: #84909d;
   --primary: #1f6f68;
-  --primary-strong: #175a54;
-  --primary-soft: #e4f2f0;
-  --choice: #2563eb;
-  --choice-strong: #1d4ed8;
-  --choice-soft: #dbeafe;
-  --accent: #b97318;
+  --primary-strong: #185e58;
+  --primary-soft: #e5f2f0;
+  --choice: #1f6f68;
+  --choice-strong: #185e58;
+  --choice-soft: #e5f2f0;
+  --accent: #a56b16;
   --accent-soft: #fff2df;
-  --danger: #b33b35;
+  --danger: #a93d38;
   --danger-soft: #fbe9e7;
   --success: #28794f;
   --success-soft: #e7f4ec;
   --shadow: 0 8px 26px rgba(28, 38, 52, 0.08);
-  --radius: 7px;
+  --radius: 6px;
 }
 
 * {
@@ -39,7 +39,7 @@ body {
   overflow: hidden;
   background: var(--bg);
   color: var(--text);
-  font: 13px/1.45 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  font: 12px/1.4 "Segoe UI", "Microsoft YaHei UI", sans-serif;
 }
 
 button,
@@ -79,7 +79,7 @@ button {
 .button,
 .icon-button,
 .segmented button {
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   background: var(--surface);
   cursor: pointer;
   transition:
@@ -90,22 +90,23 @@ button {
 }
 
 .button {
-  min-height: 34px;
+  min-height: 30px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  padding: 0 12px;
-  border-radius: 6px;
-  font-weight: 650;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: 5px;
+  font-weight: 500;
   white-space: nowrap;
 }
 
 .button svg,
 .icon-button svg,
 .search-field svg {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
+  flex: none;
 }
 
 .button:hover:not(:disabled),
@@ -165,8 +166,8 @@ input:focus-visible {
   height: calc(100vh - 122px);
   display: grid;
   grid-template-columns: 232px minmax(560px, 1fr) minmax(440px, 520px);
-  gap: 10px;
-  padding: 10px;
+  gap: 0;
+  padding: 8px;
 }
 
 .pane {
@@ -176,7 +177,6 @@ input:focus-visible {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: 0 2px 10px rgba(28, 38, 52, 0.035);
 }
 
 .source-pane {
@@ -269,10 +269,11 @@ input:focus-visible {
 
 .segmented {
   display: inline-flex;
-  padding: 2px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface-muted);
+  align-items: stretch;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
 }
 
 .source-tools .segmented {
@@ -281,26 +282,41 @@ input:focus-visible {
 }
 
 .segmented button {
-  min-height: 26px;
+  min-height: 27px;
   flex: 1;
   padding: 0 8px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-muted);
+  border: 1px solid var(--line-strong);
+  border-right-width: 0;
+  border-radius: 0;
+  background: var(--surface);
+  color: inherit;
   font-size: 11px;
-  font-weight: 650;
+  font-weight: 500;
   white-space: nowrap;
 }
 
+.segmented button:first-child {
+  border-radius: 5px 0 0 5px;
+}
+
+.segmented button:last-child {
+  border-right-width: 1px;
+  border-radius: 0 5px 5px 0;
+}
+
 .segmented button.is-active {
-  background: var(--choice);
+  border-color: var(--primary);
+  background: var(--primary);
   color: #fff;
-  box-shadow: 0 1px 4px rgba(37, 99, 235, 0.28);
+  box-shadow: none;
+}
+
+.segmented button.is-active + button {
+  border-left-color: var(--primary);
 }
 
 .segmented button.is-active:hover:not(:disabled) {
-  background: var(--choice-strong);
+  background: var(--primary);
 }
 
 .atlas-thumb {

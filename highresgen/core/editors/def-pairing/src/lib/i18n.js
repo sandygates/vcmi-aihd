@@ -66,6 +66,7 @@ const MESSAGES = {
     saving: "保存中",
 
     // CandidatePanel
+    search: "搜索",
     candidateHeading: "待选",
     autoMap: "自动映射",
     autoMapTitle: "按当前文件、帧和相似度重新生成自动映射",
@@ -253,6 +254,7 @@ const MESSAGES = {
     saveAndApply: "Save & Apply",
     saving: "Saving...",
 
+    search: "Search",
     candidateHeading: "Candidates",
     autoMap: "Auto-map",
     autoMapTitle: "Regenerate auto-mapping from current files, frames and similarity",

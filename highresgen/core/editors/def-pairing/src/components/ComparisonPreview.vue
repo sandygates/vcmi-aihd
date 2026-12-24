@@ -2541,132 +2541,134 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="preview-content">
-    <div class="wire-heading preview-wire-heading">
-      <strong>{{ t("compareHeading") }}</strong>
-      <div class="preview-top-actions">
-        <div class="segmented preview-control-group">
-          <button
-            v-for="option in [
-              ['side', t('modeSide')],
-              ['overlay', t('modeOverlay')],
-              ['diff', t('modeDiff')],
-            ]"
-            :key="option[0]"
-            type="button"
-            :class="{ 'is-active': mode === option[0] }"
-            @click="selectMode(option[0])"
-          >
-            {{ option[1] }}
-          </button>
-        </div>
-        <label
-          v-if="mode !== 'diff'"
-          class="preview-zoom-control preview-control-group"
-          :title="t('zoomTitle')"
-        >
-          <span>Zoom</span>
-          <input
-            v-model.number="zoom"
-            type="range"
-            min="25"
-            max="400"
-            step="25"
-            :aria-label="t('zoomTitle')"
-          >
-          <output>{{ zoom }}%</output>
-        </label>
+    <div class="panel-heading">
+      <div>
+        <strong>{{ t("compareHeading") }}</strong>
+      </div>
+    </div>
+    <div class="preview-toolbar">
+      <div class="segmented preview-control-group">
         <button
-          v-if="mode !== 'diff'"
-          class="preview-position-reset preview-control-group"
+          v-for="option in [
+            ['side', t('modeSide')],
+            ['overlay', t('modeOverlay')],
+            ['diff', t('modeDiff')],
+          ]"
+          :key="option[0]"
           type="button"
-          :title="t('resetPosTitle')"
-          @click="resetPan"
+          :class="{ 'is-active': mode === option[0] }"
+          @click="selectMode(option[0])"
         >
-          <LocateFixed />
-          {{ t("resetPos") }}
-        </button>
-        <div
-          v-if="showSourceFitControls && mode !== 'diff'"
-          class="source-fit-toolbar preview-control-group"
-          role="group"
-          :aria-label="t('fitModeAria')"
-        >
-          <button
-            v-for="option in visibleSourceFitModes"
-            :key="option.value"
-            type="button"
-            :disabled="option.value === 'manual' && !pair"
-            :class="{ 'is-active': sourceFit === option.value }"
-            :title="option.title"
-            @click="selectSourceFit(option.value)"
-          >
-            {{ option.label }}
-          </button>
-        </div>
-        <button
-          v-if="mode !== 'diff'"
-          class="preview-position-reset preview-control-group"
-          :class="{ 'is-active': savedFlipX }"
-          type="button"
-          :disabled="!pair"
-          :aria-pressed="savedFlipX"
-          :title="t('flipXTitle')"
-          @click="toggleFlipX"
-        >
-          <FlipHorizontal2 />
-          {{ t("partFlipX") }}
-        </button>
-        <button
-          v-if="mode !== 'diff'"
-          class="preview-position-reset preview-control-group"
-          :class="{ 'is-active': savedKeepBlackBorder }"
-          type="button"
-          :disabled="!pair"
-          :aria-pressed="savedKeepBlackBorder"
-          :title="keepBlackBorderButtonTitle"
-          @click="toggleKeepBlackBorder"
-        >
-          <Frame />
-          {{ t("partKeepBlackBorder") }}
-        </button>
-        <div
-          class="segmented preview-control-group"
-          role="group"
-          :aria-label="t('cutoutModeAria')"
-        >
-          <button
-            v-for="option in visibleCutoutModes"
-            :key="option.value"
-            type="button"
-            :disabled="!pair"
-            :class="{ 'is-active': activeCutoutMode === option.value }"
-            :title="option.title || option.label"
-            @click="selectCutoutMode(option.value)"
-          >
-            {{ option.label }}
-          </button>
-        </div>
-        <button
-          class="preview-position-reset preview-control-group"
-          type="button"
-          :disabled="!pair"
-          :title="t('copyConfigTitle')"
-          @click="emit('copy-config')"
-        >
-          <Copy />
-          {{ t("copyConfig") }}
-        </button>
-        <button
-          class="preview-position-reset preview-control-group"
-          type="button"
-          :disabled="!pair || !copiedConfig"
-          :title="pasteConfigButtonTitle"
-          @click="handlePasteConfig"
-        >
-          <ClipboardPaste />
-          {{ t("pasteConfig") }}
+          {{ option[1] }}
         </button>
       </div>
+      <label
+        v-if="mode !== 'diff'"
+        class="preview-zoom-control preview-control-group"
+        :title="t('zoomTitle')"
+      >
+        <span>Zoom</span>
+        <input
+          v-model.number="zoom"
+          type="range"
+          min="25"
+          max="400"
+          step="25"
+          :aria-label="t('zoomTitle')"
+        >
+        <output>{{ zoom }}%</output>
+      </label>
+      <button
+        v-if="mode !== 'diff'"
+        class="preview-position-reset preview-control-group"
+        type="button"
+        :title="t('resetPosTitle')"
+        @click="resetPan"
+      >
+        <LocateFixed />
+        {{ t("resetPos") }}
+      </button>
+      <div
+        v-if="showSourceFitControls && mode !== 'diff'"
+        class="source-fit-toolbar preview-control-group"
+        role="group"
+        :aria-label="t('fitModeAria')"
+      >
+        <button
+          v-for="option in visibleSourceFitModes"
+          :key="option.value"
+          type="button"
+          :disabled="option.value === 'manual' && !pair"
+          :class="{ 'is-active': sourceFit === option.value }"
+          :title="option.title"
+          @click="selectSourceFit(option.value)"
+        >
+          {{ option.label }}
+        </button>
+      </div>
+      <button
+        v-if="mode !== 'diff'"
+        class="preview-position-reset preview-control-group"
+        :class="{ 'is-active': savedFlipX }"
+        type="button"
+        :disabled="!pair"
+        :aria-pressed="savedFlipX"
+        :title="t('flipXTitle')"
+        @click="toggleFlipX"
+      >
+        <FlipHorizontal2 />
+        {{ t("partFlipX") }}
+      </button>
+      <button
+        v-if="mode !== 'diff'"
+        class="preview-position-reset preview-control-group"
+        :class="{ 'is-active': savedKeepBlackBorder }"
+        type="button"
+        :disabled="!pair"
+        :aria-pressed="savedKeepBlackBorder"
+        :title="keepBlackBorderButtonTitle"
+        @click="toggleKeepBlackBorder"
+      >
+        <Frame />
+        {{ t("partKeepBlackBorder") }}
+      </button>
+      <div
+        class="segmented preview-control-group"
+        role="group"
+        :aria-label="t('cutoutModeAria')"
+      >
+        <button
+          v-for="option in visibleCutoutModes"
+          :key="option.value"
+          type="button"
+          :disabled="!pair"
+          :class="{ 'is-active': activeCutoutMode === option.value }"
+          :title="option.title || option.label"
+          @click="selectCutoutMode(option.value)"
+        >
+          {{ option.label }}
+        </button>
+      </div>
+      <button
+        class="preview-position-reset preview-control-group"
+        type="button"
+        :disabled="!pair"
+        :title="t('copyConfigTitle')"
+        @click="emit('copy-config')"
+      >
+        <Copy />
+        {{ t("copyConfig") }}
+      </button>
+      <button
+        class="preview-position-reset preview-control-group"
+        type="button"
+        :disabled="!pair || !copiedConfig"
+        :title="pasteConfigButtonTitle"
+        @click="handlePasteConfig"
+      >
+        <ClipboardPaste />
+        {{ t("pasteConfig") }}
+      </button>
     </div>
 
     <div

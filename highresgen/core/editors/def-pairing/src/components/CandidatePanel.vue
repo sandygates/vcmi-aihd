@@ -7,7 +7,7 @@ import {
   ref,
   watch,
 } from "vue";
-import { Link2, Plus, Search, WandSparkles } from "@lucide/vue";
+import { Link2, Plus, WandSparkles } from "@lucide/vue";
 import { t } from "../lib/i18n.js";
 import {
   frameLabel,
@@ -339,6 +339,16 @@ const visibleRows = computed(() => {
   return flatRows.value.slice(viewportStart.value, viewportEnd.value);
 });
 
+const visibleFrameCount = computed(() => {
+  let count = 0;
+  for (const row of flatRows.value) {
+    if (row.kind === "frame") {
+      count += 1;
+    }
+  }
+  return count;
+});
+
 const topSpacerHeight = computed(() => viewportStart.value * ROW_HEIGHT);
 const bottomSpacerHeight = computed(() => {
   return Math.max(
@@ -457,9 +467,23 @@ function selectCandidate(candidate) {
 
 <template>
   <section class="pane candidate-pane" :aria-label="t('candidateHeading')">
-    <div class="wire-heading">
-      <strong>{{ t("candidateHeading") }}</strong>
-      <div class="wire-heading-actions">
+    <div class="panel-heading">
+      <div>
+        <strong>{{ t("candidateHeading") }}</strong>
+        <span class="panel-count">{{ t("frameCountLabel", { count: visibleFrameCount }) }}</span>
+      </div>
+    </div>
+
+    <div class="panel-controls candidate-toolbar">
+      <label class="search-box">
+        <span>{{ t("search") }}</span>
+        <input
+          v-model="search"
+          type="search"
+          placeholder="path"
+        >
+      </label>
+      <div class="panel-toolbar">
         <button
           class="button button-secondary compact-button"
           type="button"
@@ -468,7 +492,7 @@ function selectCandidate(candidate) {
           @click="emit('auto-map')"
         >
           <WandSparkles />
-          {{ t("autoMap") }}
+          <span>{{ t("autoMap") }}</span>
         </button>
         <button
           class="button button-secondary compact-button"
@@ -476,10 +500,10 @@ function selectCandidate(candidate) {
           @click="emit('add')"
         >
           <Plus />
-          {{ t("add") }}
+          <span>{{ t("add") }}</span>
         </button>
         <button
-          class="button button-secondary compact-button"
+          class="button button-primary compact-button"
           type="button"
           :disabled="!leftItem || selectedCandidateId === null || Boolean(externalPair)"
           :title="externalPair
@@ -490,45 +514,34 @@ function selectCandidate(candidate) {
           @click="emit('bind', selectedCandidateId)"
         >
           <Link2 />
-          {{ t("bind") }}
+          <span>{{ t("bind") }}</span>
         </button>
+        <div class="segmented">
+          <button
+            v-for="option in [
+              ['all', t('filterAll')],
+              ['unmapped', t('filterUnmapped')],
+              ['mapped', t('filterMapped')],
+            ]"
+            :key="option[0]"
+            type="button"
+            :class="{ 'is-active': mappedFilter === option[0] }"
+            @click="selectMappedFilter(option[0])"
+          >
+            {{ option[1] }}
+          </button>
+        </div>
+        <label
+          class="dedupe-toggle"
+          :title="t('dedupeTitle')"
+        >
+          <input
+            v-model="deduplicateFrames"
+            type="checkbox"
+          >
+          <span>{{ t("dedupe") }}</span>
+        </label>
       </div>
-    </div>
-
-    <div class="mapping-toolbar candidate-toolbar">
-      <label class="search-field">
-        <Search />
-        <input
-          v-model="search"
-          type="search"
-          placeholder="path"
-        >
-      </label>
-      <div class="segmented">
-        <button
-          v-for="option in [
-            ['all', t('filterAll')],
-            ['unmapped', t('filterUnmapped')],
-            ['mapped', t('filterMapped')],
-          ]"
-          :key="option[0]"
-          type="button"
-          :class="{ 'is-active': mappedFilter === option[0] }"
-          @click="selectMappedFilter(option[0])"
-        >
-          {{ option[1] }}
-        </button>
-      </div>
-      <label
-        class="dedupe-toggle"
-        :title="t('dedupeTitle')"
-      >
-        <input
-          v-model="deduplicateFrames"
-          type="checkbox"
-        >
-        <span>{{ t("dedupe") }}</span>
-      </label>
     </div>
 
     <div

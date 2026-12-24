@@ -13,9 +13,10 @@ const MAPPING_PANEL_STYLE = `
     height: 100%;
     flex-direction: column;
     overflow: hidden;
-    color: var(--text, #1f272a);
-    background: var(--panel, #f8f9f8);
+    color: var(--text, #26313d);
+    background: var(--surface, #ffffff);
     font-family: "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+    font-size: 12px;
   }
 
   * {
@@ -46,150 +47,226 @@ const MAPPING_PANEL_STYLE = `
 
   .heading {
     display: flex;
-    min-height: 34px;
+    min-height: 36px;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 8px 10px 6px;
+    padding: 5px 8px;
+    border-bottom: 1px solid var(--line, #d5dbe2);
+    background: var(--surface-muted, #f5f7f9);
+  }
+
+  .heading-title {
+    min-width: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
   }
 
   .title {
     font-size: 12px;
-    font-weight: 750;
+    font-weight: 700;
+    white-space: nowrap;
   }
 
-  .heading-actions {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-  }
-
-  .count,
-  .save-status {
-    color: var(--text-faint, #677378);
-    font-size: 10px;
+  .count {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text-muted, #617080);
+    font-size: 11px;
     font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .save-status {
-    max-width: 62px;
+    flex: none;
+    max-width: 90px;
     overflow: hidden;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--surface-strong, #edf1f5);
+    color: var(--text-muted, #617080);
+    font-size: 10px;
+    font-weight: 600;
     text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .save-status.is-error {
-    color: #b42d20;
+    background: #fbe9e7;
+    color: var(--danger, #a93d38);
   }
 
   .save-status.is-saving {
-    color: #a15a24;
+    background: #fff2df;
+    color: var(--accent, #a56b16);
   }
 
   .save-status.is-saved {
-    color: #24735d;
+    background: #e7f4ec;
+    color: var(--success, #28794f);
+  }
+
+  .toolbar {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 8px;
+    border-bottom: 1px solid var(--line, #d5dbe2);
+    background: var(--surface-muted, #f5f7f9);
+  }
+
+  .panel-actions {
+    flex: 0 1 auto;
+    max-width: 100%;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
   }
 
   .action-button {
     min-height: 27px;
-    padding: 3px 7px;
-    border: 1px solid var(--line-strong, #98a5a9);
-    border-radius: 4px;
-    color: var(--text, #1f272a);
-    background: #fff;
-    font-size: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 0 8px;
+    border: 1px solid var(--line-strong, #b7c1cc);
+    border-radius: 5px;
+    color: var(--text, #26313d);
+    background: var(--surface, #ffffff);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .action-button svg {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
 
   .action-button:hover:not(:disabled) {
-    border-color: var(--text, #1f272a);
+    background: var(--surface-muted, #f5f7f9);
+  }
+
+  .action-button.clear:not(:disabled) {
+    border-color: #d5aaa7;
+    color: var(--danger, #a93d38);
   }
 
   .action-button:disabled {
     cursor: default;
-    opacity: 0.45;
-  }
-
-  .toolbar {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 0 10px 7px;
+    opacity: 0.42;
   }
 
   .search-field {
-    display: grid;
-    min-width: 0;
-    flex: 1 1 0;
-    grid-template-columns: auto minmax(0, 1fr);
+    min-width: 140px;
+    flex: 1 1 140px;
+    display: flex;
     align-items: center;
     gap: 6px;
-    color: var(--text-faint, #677378);
+    padding: 0 7px;
+    border: 1px solid var(--line, #d5dbe2);
+    border-radius: 4px;
+    background: var(--surface, #ffffff);
+    color: var(--text-faint, #84909d);
     font-size: 10px;
+  }
+
+  .search-field:focus-within {
+    border-color: var(--primary, #1f6f68);
   }
 
   .search-field input {
     min-width: 0;
-    height: 28px;
-    padding: 4px 7px;
-    border: 1px solid var(--line-strong, #98a5a9);
-    border-radius: 4px;
-    color: var(--text, #1f272a);
-    background: #fff;
+    height: 27px;
+    flex: 1;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    color: var(--text, #26313d);
+    background: transparent;
+    font-size: 12px;
   }
 
   .filters {
-    display: grid;
+    display: inline-flex;
     flex: 0 0 auto;
-    grid-template-columns: repeat(3, auto);
-    gap: 4px;
+    align-items: stretch;
   }
 
   .filter-button {
-    min-width: 44px;
-    min-height: 28px;
-    padding: 4px 7px;
-    border: 1px solid var(--line, #c9d0d2);
-    border-radius: 4px;
-    color: var(--text-muted, #677378);
-    background: #fff;
-    font-size: 10px;
+    min-height: 27px;
+    padding: 0 7px;
+    border: 1px solid var(--line-strong, #b7c1cc);
+    border-right-width: 0;
+    border-radius: 0;
+    color: var(--text, #26313d);
+    background: var(--surface, #ffffff);
+    font-size: 11px;
     white-space: nowrap;
+  }
+
+  .filter-button:first-child {
+    border-radius: 5px 0 0 5px;
+  }
+
+  .filter-button:last-child {
+    border-right-width: 1px;
+    border-radius: 0 5px 5px 0;
+  }
+
+  .filter-button:hover:not(.is-active) {
+    background: var(--surface-muted, #f5f7f9);
   }
 
   .filter-button.is-active {
     color: #fff;
-    border-color: var(--primary, #24735d);
-    background: var(--primary, #24735d);
+    border-color: var(--primary, #1f6f68);
+    background: var(--primary, #1f6f68);
+  }
+
+  .filter-button.is-active + .filter-button {
+    border-left-color: var(--primary, #1f6f68);
   }
 
   .dedupe-toggle {
     display: inline-flex;
-    min-height: 28px;
+    min-height: 27px;
     flex: 0 0 auto;
     align-items: center;
     gap: 4px;
-    padding: 0 6px;
-    border: 1px solid var(--line, #c9d0d2);
-    border-radius: 4px;
-    color: var(--text-muted, #677378);
-    background: #fff;
-    font-size: 10px;
+    padding: 0 7px;
+    border: 1px solid var(--line-strong, #b7c1cc);
+    border-radius: 5px;
+    color: var(--text-muted, #617080);
+    background: var(--surface, #ffffff);
+    font-size: 11px;
     white-space: nowrap;
+    cursor: pointer;
   }
 
   .dedupe-toggle input {
     width: 13px;
     height: 13px;
     margin: 0;
-    accent-color: var(--primary, #24735d);
+    accent-color: var(--primary, #1f6f68);
   }
 
   .table-wrap {
     min-height: 0;
     flex: 1;
     overflow: auto;
-    border-top: 1px solid var(--line, #c9d0d2);
-    scrollbar-color: var(--line-strong, #98a5a9) transparent;
+    scrollbar-color: var(--line-strong, #b7c1cc) transparent;
     scrollbar-width: thin;
   }
 
@@ -224,8 +301,9 @@ const MAPPING_PANEL_STYLE = `
     top: 0;
     z-index: 3;
     height: 27px;
-    color: var(--text-muted, #677378);
-    background: #edf1f1;
+    border-bottom-color: var(--line-strong, #b7c1cc);
+    color: var(--text-muted, #617080);
+    background: var(--surface-muted, #f5f7f9);
     font-weight: 650;
   }
 
@@ -492,9 +570,9 @@ const MP_MESSAGES = {
     mapped: "已映射",
     title: "映射",
     editJsonTitle: "直接编辑映射配置 JSON",
-    animation: "动画",
-    animationTitle: "进入动画帧映射",
-    animationSingleTitle: "进入单帧动画帧映射（在对应源 DEF 中选帧）",
+    animation: "动画对帧",
+    animationTitle: "进入动画对帧",
+    animationSingleTitle: "进入单帧动画对帧（在对应源 DEF 中选帧）",
     add: "添加",
     clear: "解绑",
     clearTarget: "解绑 {id}:{frame}",
@@ -526,9 +604,9 @@ const MP_MESSAGES = {
     mapped: "Mapped",
     title: "Mappings",
     editJsonTitle: "Edit mapping config JSON",
-    animation: "Anim",
-    animationTitle: "Open animation frame mapping",
-    animationSingleTitle: "Open single-frame animation mapping",
+    animation: "Frames",
+    animationTitle: "Open Frame Match",
+    animationSingleTitle: "Open single-frame Frame Match",
     add: "Add",
     clear: "Unbind",
     clearTarget: "Unbind {id}:{frame}",
@@ -662,26 +740,40 @@ class MappingPanel extends HTMLElement {
       <style>${MAPPING_PANEL_STYLE}</style>
       <section class="panel">
         <div class="heading">
-          <strong class="title">${mpT("title")}</strong>
-          <div class="heading-actions">
+          <div class="heading-title">
+            <strong class="title">${mpT("title")}</strong>
             <span class="count"></span>
-            <span class="save-status" hidden></span>
-            <button class="action-button edit-config" type="button" title="${mpT("editJsonTitle")}">JSON</button>
-            <button class="action-button animation" type="button" title="${mpT("animationTitle")}" hidden>${mpT("animation")}</button>
-            <button class="action-button add" type="button">${mpT("add")}</button>
-            <button class="action-button clear" type="button">${mpT("clear")}</button>
           </div>
+          <span class="save-status" hidden></span>
         </div>
         <div class="toolbar">
           <label class="search-field">
             <span class="search-label">${mpT("search")}</span>
             <input type="search" placeholder="path">
           </label>
+          <div class="panel-actions">
+            <button class="action-button edit-config" type="button" title="${mpT("editJsonTitle")}">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg>
+              <span class="btn-label">JSON</span>
+            </button>
+            <button class="action-button animation" type="button" title="${mpT("animationTitle")}" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M3 7.5h4"/><path d="M3 12h18"/><path d="M3 16.5h4"/><path d="M17 3v18"/><path d="M17 7.5h4"/><path d="M17 16.5h4"/></svg>
+              <span class="btn-label">${mpT("animation")}</span>
+            </button>
+            <button class="action-button add" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+              <span class="btn-label">${mpT("add")}</span>
+            </button>
+            <button class="action-button clear" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"/><line x1="8" x2="8" y1="2" y2="5"/><line x1="2" x2="5" y1="8" y2="8"/><line x1="16" x2="16" y1="19" y2="22"/><line x1="19" x2="22" y1="16" y2="16"/></svg>
+              <span class="btn-label">${mpT("clear")}</span>
+            </button>
+          </div>
+          <div class="filters"></div>
           <label class="dedupe-toggle" title="${mpT("dedupeTitle")}">
             <input class="dedupe-toggle-input" type="checkbox">
             <span class="dedupe-label">${mpT("dedupe")}</span>
           </label>
-          <div class="filters"></div>
         </div>
         <div class="table-wrap">
           <table>
@@ -705,10 +797,14 @@ class MappingPanel extends HTMLElement {
     this.dedupeToggleElement = this.shadow.querySelector(".dedupe-toggle");
     this.countElement = this.shadow.querySelector(".count");
     this.saveStatusElement = this.shadow.querySelector(".save-status");
+    this.panelActionsElement = this.shadow.querySelector(".panel-actions");
     this.editConfigButton = this.shadow.querySelector(".edit-config");
     this.animationButton = this.shadow.querySelector(".animation");
     this.addButton = this.shadow.querySelector(".add");
     this.clearButton = this.shadow.querySelector(".clear");
+    this.animationLabelElement = this.animationButton.querySelector(".btn-label");
+    this.addLabelElement = this.addButton.querySelector(".btn-label");
+    this.clearLabelElement = this.clearButton.querySelector(".btn-label");
     this.searchInput = this.shadow.querySelector("input");
     this.dedupeInput = this.shadow.querySelector(".dedupe-toggle-input");
     this.filtersElement = this.shadow.querySelector(".filters");
@@ -757,9 +853,9 @@ class MappingPanel extends HTMLElement {
   applyLocalizedChrome() {
     if (this.titleElement) this.titleElement.textContent = mpT("title");
     if (this.editConfigButton) this.editConfigButton.title = mpT("editJsonTitle");
-    if (this.animationButton) this.animationButton.textContent = mpT("animation");
-    if (this.addButton) this.addButton.textContent = mpT("add");
-    if (this.clearButton) this.clearButton.textContent = mpT("clear");
+    if (this.animationLabelElement) this.animationLabelElement.textContent = mpT("animation");
+    if (this.addLabelElement) this.addLabelElement.textContent = mpT("add");
+    if (this.clearLabelElement) this.clearLabelElement.textContent = mpT("clear");
     if (this.searchLabelElement) this.searchLabelElement.textContent = mpT("search");
     if (this.dedupeLabelElement) this.dedupeLabelElement.textContent = mpT("dedupe");
     if (this.dedupeToggleElement) this.dedupeToggleElement.title = mpT("dedupeTitle");
@@ -1604,6 +1700,7 @@ class MappingPanel extends HTMLElement {
     }
 
     const showActions = this.state.showActions;
+    if (this.panelActionsElement) this.panelActionsElement.hidden = !showActions;
     this.editConfigButton.hidden = !showActions;
     const animation = this.selectedAnimationPair();
     this.animationButton.hidden = !showActions || !animation;
