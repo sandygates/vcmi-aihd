@@ -100,30 +100,43 @@
       </aside>
 
       <main class="stage-col">
-        <div class="stage-header">
-          <div class="stage-title-wrap">
-            <div class="stage-title" id="stage-title">—</div>
-            <div class="stage-sub" id="stage-sub">—</div>
+        <div class="compare-panel" id="compare-panel">
+          <div class="stage-header">
+            <div class="stage-title-wrap">
+              <div class="stage-title" id="stage-title">—</div>
+              <div class="stage-sub" id="stage-sub">—</div>
+            </div>
+            <div class="stage-header-right">
+              <div id="mode-extra-controls" class="mode-extra"></div>
+              <div class="fs-only-controls">
+                <button type="button" class="btn btn-xs active" id="btn-fs-orig" title="快捷键 O：显示/隐藏原图参考">原图：开</button>
+                <button type="button" class="btn btn-xs" id="btn-fs-fit" title="适应窗口">适应</button>
+                <button type="button" class="btn btn-xs" id="btn-fs-100" title="100% 原始尺寸">100%</button>
+                <button type="button" class="btn btn-xs" id="btn-prev-fs" title="上一项 (←)">←</button>
+                <span class="fs-nav-counter" id="nav-counter-fs">0 / 0</span>
+                <button type="button" class="btn btn-xs" id="btn-next-fs" title="下一项 (→)">→</button>
+              </div>
+              <button type="button" class="btn" id="btn-viewport-fullscreen" title="快捷键 F：对比区全屏 / 退出全屏">⛶ 全屏</button>
+            </div>
           </div>
-          <div id="mode-extra-controls" class="mode-extra"></div>
-        </div>
 
-        <div class="anim-toolbar hidden" id="anim-toolbar">
-          <button type="button" class="btn active" id="btn-anim-play" title="快捷键 P">暂停</button>
-          <button type="button" class="btn" id="btn-anim-prev" title="快捷键 ,">上一帧</button>
-          <button type="button" class="btn" id="btn-anim-next" title="快捷键 .">下一帧</button>
-          <input type="range" id="anim-slider" min="0" max="1" value="0">
-          <span id="anim-frame-label">1 / 1</span>
-          <select class="select-input" id="anim-fps-select">
-            <option value="2">2 FPS</option>
-            <option value="4">4 FPS</option>
-            <option value="8" selected>8 FPS</option>
-            <option value="10">10 FPS</option>
-            <option value="15">15 FPS</option>
-          </select>
-        </div>
+          <div class="anim-toolbar hidden" id="anim-toolbar">
+            <button type="button" class="btn active" id="btn-anim-play" title="快捷键 P">暂停</button>
+            <button type="button" class="btn" id="btn-anim-prev" title="快捷键 ,">上一帧</button>
+            <button type="button" class="btn" id="btn-anim-next" title="快捷键 .">下一帧</button>
+            <input type="range" id="anim-slider" min="0" max="1" value="0">
+            <span id="anim-frame-label">1 / 1</span>
+            <select class="select-input" id="anim-fps-select">
+              <option value="2">2 FPS</option>
+              <option value="4">4 FPS</option>
+              <option value="8" selected>8 FPS</option>
+              <option value="10">10 FPS</option>
+              <option value="15">15 FPS</option>
+            </select>
+          </div>
 
-        <div class="viewport-area" id="viewport-area"></div>
+          <div class="viewport-area" id="viewport-area"></div>
+        </div>
 
         <div class="bottom-collapse-bar" id="bottom-collapse-bar">
           <button type="button" class="bottom-collapse-toggle" id="btn-toggle-bottom" aria-expanded="true" title="快捷键 D：折叠/展开下方诊断与复核区">

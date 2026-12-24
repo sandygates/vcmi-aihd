@@ -66,6 +66,7 @@
     visibleCandidates: loadVisibleCandidates(),
     algoPopoverOpen: false,
     bottomCollapsed: loadBottomCollapsed(),
+    viewportFullscreen: false,
     mode: "side", // side | wipe | flicker | diff
     zoomMode: "fit",
     scale: 1,
@@ -423,11 +424,60 @@
     requestAnimationFrame(() => applyTransformAll(currentItem()));
   }
 
+  function syncFullscreenUI() {
+    const panel = document.getElementById("compare-panel");
+    const btn = document.getElementById("btn-viewport-fullscreen");
+    const isNative = Boolean(panel && document.fullscreenElement === panel);
+    const active = isNative || state.viewportFullscreen;
+    if (panel) panel.classList.toggle("is-fullscreen", active && !isNative);
+    if (btn) {
+      btn.classList.toggle("active", active);
+      btn.textContent = active ? "✕ 退出全屏" : "⛶ 全屏";
+    }
+    requestAnimationFrame(() => applyTransformAll(currentItem()));
+    setTimeout(() => applyTransformAll(currentItem()), 80);
+  }
+
+  function toggleViewportFullscreen() {
+    const panel = document.getElementById("compare-panel");
+    if (!panel) return;
+    if (document.fullscreenElement === panel) {
+      state.viewportFullscreen = false;
+      if (document.exitFullscreen) {
+        document.exitFullscreen().catch(() => syncFullscreenUI());
+      } else {
+        syncFullscreenUI();
+      }
+      return;
+    }
+    if (state.viewportFullscreen) {
+      state.viewportFullscreen = false;
+      syncFullscreenUI();
+      return;
+    }
+    if (panel.requestFullscreen) {
+      panel.requestFullscreen()
+        .then(() => {
+          state.viewportFullscreen = true;
+          syncFullscreenUI();
+        })
+        .catch(() => {
+          state.viewportFullscreen = true;
+          syncFullscreenUI();
+        });
+    } else {
+      state.viewportFullscreen = true;
+      syncFullscreenUI();
+    }
+  }
+
   function setNavCounterText(text) {
     const el = document.getElementById("nav-counter");
     if (el) el.textContent = text;
     const mini = document.getElementById("nav-counter-mini");
     if (mini) mini.textContent = text;
+    const fs = document.getElementById("nav-counter-fs");
+    if (fs) fs.textContent = text;
   }
 
   function renderSidebar() {
@@ -1018,9 +1068,32 @@
   function bindGlobalEvents() {
     document.getElementById("btn-toggle-orig").addEventListener("click", (e) => {
       state.showOrig = !state.showOrig;
+      const origLabel = `原图：${state.showOrig ? "开" : "关"}`;
       e.target.classList.toggle("active", state.showOrig);
-      e.target.textContent = `原图：${state.showOrig ? "开" : "关"}`;
+      e.target.textContent = origLabel;
+      const fsOrig = document.getElementById("btn-fs-orig");
+      if (fsOrig) {
+        fsOrig.classList.toggle("active", state.showOrig);
+        fsOrig.textContent = origLabel;
+      }
       renderViewport(currentItem());
+    });
+    document.getElementById("btn-fs-orig")?.addEventListener("click", () => {
+      document.getElementById("btn-toggle-orig")?.click();
+    });
+    document.getElementById("btn-fs-fit")?.addEventListener("click", () => {
+      document.querySelector('#zoom-group .btn[data-zoom="fit"]')?.click();
+    });
+    document.getElementById("btn-fs-100")?.addEventListener("click", () => {
+      document.querySelector('#zoom-group .btn[data-zoom="1"]')?.click();
+    });
+    document.getElementById("btn-prev-fs")?.addEventListener("click", () => stepItem(-1));
+    document.getElementById("btn-next-fs")?.addEventListener("click", () => stepItem(1));
+    document.getElementById("btn-viewport-fullscreen")?.addEventListener("click", () => toggleViewportFullscreen());
+    document.addEventListener("fullscreenchange", () => {
+      const panel = document.getElementById("compare-panel");
+      state.viewportFullscreen = Boolean(panel && document.fullscreenElement === panel);
+      syncFullscreenUI();
     });
     document.getElementById("btn-orig-pixel").addEventListener("click", (e) => {
       state.origPixelated = !state.origPixelated;
@@ -1221,6 +1294,10 @@
       if (e.key === "Escape") {
         if (state.algoPopoverOpen) setAlgoPopoverOpen(false);
         document.getElementById("summary-modal")?.classList.add("hidden");
+        if (state.viewportFullscreen && !document.fullscreenElement) {
+          state.viewportFullscreen = false;
+          syncFullscreenUI();
+        }
         return;
       }
       if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") return;
@@ -1230,6 +1307,7 @@
       else if (e.key === "ArrowRight") stepItem(1);
       else if (e.key.toLowerCase() === "o") document.getElementById("btn-toggle-orig").click();
       else if (e.key.toLowerCase() === "d") document.getElementById("btn-toggle-bottom")?.click();
+      else if (e.key.toLowerCase() === "f") toggleViewportFullscreen();
       else if (e.key.toLowerCase() === "p" && item.is_animation) document.getElementById("btn-anim-play").click();
       else if (e.key === "," && item.is_animation) document.getElementById("btn-anim-prev").click();
       else if (e.key === "." && item.is_animation) document.getElementById("btn-anim-next").click();

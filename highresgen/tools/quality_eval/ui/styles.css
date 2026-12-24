@@ -370,6 +370,29 @@ html, body {
   flex-direction: column;
 }
 
+.compare-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  background: #0c0e13;
+}
+
+.compare-panel.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  width: 100vw;
+  height: 100vh;
+}
+
+.compare-panel:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  background: #0c0e13;
+}
+
 .stage-header {
   display: flex;
   justify-content: space-between;
@@ -378,6 +401,32 @@ html, body {
   padding: 8px 14px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.stage-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.fs-only-controls {
+  display: none;
+  align-items: center;
+  gap: 5px;
+}
+
+.compare-panel.is-fullscreen .fs-only-controls,
+.compare-panel:fullscreen .fs-only-controls {
+  display: inline-flex;
+}
+
+.fs-nav-counter {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 .stage-title { font-weight: 700; font-size: 14px; }
