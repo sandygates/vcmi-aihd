@@ -23,50 +23,6 @@
             "target": "DATA/H3SPRITE.LOD|PSKIL32.DEF:0:3"
         },
         {
-            "process": {
-                "algorithm": "precomposed",
-                "background": "clean-target",
-                "canvas": "",
-                "cutout": "MANUAL",
-                "fit": "ASPECT_FIT",
-                "placements": [
-                    {
-                        "height": 21,
-                        "width": 30,
-                        "x": 1,
-                        "y": 0
-                    }
-                ],
-                "sourceRole": "source",
-                "targetRole": "background",
-                "trim": 16
-            },
-            "source": "DATA/H3SPRITE.LOD|PSKILL.DEF:0:4",
-            "target": "DATA/H3SPRITE.LOD|PSKIL32.DEF:0:4"
-        },
-        {
-            "process": {
-                "algorithm": "precomposed",
-                "background": "clean-target",
-                "canvas": "",
-                "cutout": "MANUAL",
-                "fit": "ASPECT_FIT",
-                "placements": [
-                    {
-                        "height": 21,
-                        "width": 30,
-                        "x": 1,
-                        "y": 0
-                    }
-                ],
-                "sourceRole": "source",
-                "targetRole": "background",
-                "trim": 16
-            },
-            "source": "DATA/H3SPRITE.LOD|PSKILL.DEF:0:5",
-            "target": "DATA/H3SPRITE.LOD|PSKIL32.DEF:0:5"
-        },
-        {
             "source": "DATA/H3SPRITE.LOD|PSKILL.DEF:0:0",
             "target": "DATA/H3SPRITE.LOD|PSKIL42.DEF:0:0"
         },
@@ -106,9 +62,5 @@
             "source": "DATA/H3SPRITE.LOD|PSKILL.DEF:0:3",
             "target": "DATA/H3SPRITE.LOD|PSKILBON.DEF:0:3"
         }
-    ],
-    "masks": {
-        "DATA/H3SPRITE.LOD|PSKILL.DEF:0:4": "mask/DATA/H3SPRITE.LOD/PSKILL.DEF/0_4.PNG",
-        "DATA/H3SPRITE.LOD|PSKILL.DEF:0:5": "mask/DATA/H3SPRITE.LOD/PSKILL.DEF/0_5.PNG"
-    }
+    ]
 }
