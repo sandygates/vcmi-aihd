@@ -700,6 +700,7 @@ export function openContourEditor() {
   const leftItem = pair ? mappingItem("left", pair.leftId) : null;
   const frame = pair ? Number(pair.leftFrameIndex || 0) : 0;
   const target = leftItem?.resourcePath || "";
+  const pairKey = pair ? `${pair.leftId}:${pair.leftFrameIndex}` : "";
   openDynamicTab({
     kind: "contour",
     key: `contour:${studioState.mod}:${studioState.config}:${artReplaceState.selectedMappingName}`,
@@ -710,6 +711,7 @@ export function openContourEditor() {
       config: studioState.config || "Real-ESRGAN",
       mapping: artReplaceState.selectedMappingName,
       mappingShort: artReplaceState.selectedMappingName,
+      pair: pairKey,
       frame,
       target,
     },

@@ -751,6 +751,11 @@ import { t } from "./i18n.js";
       isActive: context.isActive,
       windowOverrides: {
         CPRSMALL_CONTOUR_DATA: dataCopy,
+        __vcmiContourShellBridge: {
+          onDirtyChange(dirty) {
+            context.setMeta({ dirty: Boolean(dirty) });
+          },
+        },
       },
       onUrlChange(nextUrl) {
         const hashParams = new URLSearchParams(nextUrl.hash.replace(/^#/, ""));
@@ -813,25 +818,22 @@ import { t } from "./i18n.js";
     );
 
     contourSaveButton = shadowRoot.getElementById("saveButton");
-    const statusEl = shadowRoot.getElementById("status");
-    const observer = statusEl
-      ? new MutationObserver(() => {
-          const text = statusEl.textContent || "";
-          const lower = text.toLowerCase();
-          if (
-            text.includes("未保存")
-            || text.includes("已修改")
-            || lower.includes("unsaved")
-            || lower.includes("modified")
-          ) {
-            context.setMeta({ dirty: true });
-          } else if (text.includes("已保存") || lower.includes("saved")) {
-            context.setMeta({ dirty: false });
-          }
-        })
+    const syncDirtyFromButton = () => {
+      if (!contourSaveButton) return;
+      const flag = contourSaveButton.dataset?.dirty;
+      if (flag === "true" || flag === "false") {
+        context.setMeta({ dirty: flag === "true" });
+      }
+    };
+    const observer = contourSaveButton
+      ? new MutationObserver(syncDirtyFromButton)
       : null;
-    if (observer && statusEl) {
-      observer.observe(statusEl, { childList: true, characterData: true, subtree: true });
+    if (observer && contourSaveButton) {
+      observer.observe(contourSaveButton, {
+        attributes: true,
+        attributeFilter: ["data-dirty"],
+      });
+      syncDirtyFromButton();
     }
 
     const mappingPanelEl = shadowRoot.querySelector("mapping-panel");
@@ -857,12 +859,19 @@ import { t } from "./i18n.js";
       },
       deactivate() {},
       async save() {
+        if (typeof runtime.window.__vcmiContourApi?.save === "function") {
+          const ok = await runtime.window.__vcmiContourApi.save();
+          if (ok) {
+            context.setMeta({ dirty: false });
+          }
+          return Boolean(ok);
+        }
         if (contourSaveButton && !contourSaveButton.disabled) {
           contourSaveButton.click();
           await new Promise((resolve) => setTimeout(resolve, 250));
         }
-        context.setMeta({ dirty: false });
-        return true;
+        syncDirtyFromButton();
+        return contourSaveButton?.dataset?.dirty !== "true";
       },
       unmount() {
         observer?.disconnect();

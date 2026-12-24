@@ -63,13 +63,22 @@ def main(argv: list[str] | None = None) -> int:
     sam2 = Sam2Runner(build_root=args.build_root) if args.mode == "vlm-sam2" else None
 
     try:
+        # Run CUDA BiRefNet before starting Qwen3-VL-8B (~6 GB VRAM) and free GPU memory first.
+        precomputed_birefnet: dict[str, Image.Image] = {}
+        for variant in ("portrait", "general"):
+            mask = birefnet.predict(source, variant)
+            if mask is not None:
+                precomputed_birefnet[variant] = mask
+        birefnet.release()
+
         with ManagedLocalVlmServer(vlm_config):
             if args.mode == "vlm-select":
                 res = run_vlm_select(
                     source=source,
                     vlm_config=vlm_config,
-                    birefnet=birefnet,
+                    birefnet=None,
                     extra_candidates=extra_candidates,
+                    precomputed_birefnet=precomputed_birefnet,
                 )
             else:
                 assert sam2 is not None
@@ -77,8 +86,9 @@ def main(argv: list[str] | None = None) -> int:
                     source=source,
                     vlm_config=vlm_config,
                     sam2=sam2,
-                    birefnet=birefnet,
+                    birefnet=None,
                     max_rounds=args.max_rounds,
+                    precomputed_birefnet=precomputed_birefnet,
                 )
     finally:
         birefnet.release()

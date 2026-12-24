@@ -269,6 +269,25 @@
 > 3. **Windows `safetensors 0.8.0` 大文件 mmap 崩溃**：在 Windows 上对 >16 GB 的单文件 `.safetensors`（如 `Step1X-Edit` 24.9 GB、`BAGEL` 29.2 GB）调用 `safe_open` / `load_file` 会触发 `torch/storage.py` 访问冲突（access violation）。实测通过纯 Python 顺序文件读取并离线流式转为 FP8 权重（13.0 GB / 15.8 GB），配合逐块 BF16 流式上卡（并设 `TORCHDYNAMO_DISABLE=1` 绕过 Windows 缺失 Triton），即可将 19B `Step1X-Edit` 与 14B `BAGEL` 的峰值显存分别压到 **4.0–5.3 GB** 与 **4.7–5.2 GB**。
 > 4. **最终精修选型决策（9 模型横评定案）**：彻底移除非商用的 `Qwen-Image-2.1 Turbo`；`Step1X-Edit v1.1`、`HiDream-E1.1`、`BAGEL-7B-MoT`、`LongCat-Turbo`、`OmniGen2` 均在速度、画风保真或空间一致性上明显弱于现有冠亚军，全部不予纳入；日常与大场景精修默认锁定 **`FLUX.2-Klein 4B`（Apache-2.0）**，人物/魔物高精度局部修补按需可选 **`Qwen-Image-Edit-2511 + Lightning 8s`（Apache-2.0）**。
 
+### 5.5 双图跨帧参考重绘评测（`AVWPIKE 0:0` 轮廓锁定 + `SeedVR2(CPKMAN 2:0)` 质感搬运，7 套模型 / 10 组变体）
+
+针对“大地图低清兵种帧（`AVWPIKE.DEF 0:0`, `64×64`）精确锁死轮廓姿态 + 搬运高清战斗帧（`SeedVR2(CPKMAN 2:0)`）1999 预渲染 3D 质感”的跨视角双图任务，在 RTX 4060 8 GB 上对 7 套模型（含 `FLUX.2-Klein 4B` 低 `denoise`、`FLUX.1-Fill Q4_0 + ACE++ Subject/Local LoRA`、`Ada-RefSR`、`flux-3-image-klein`、`FireRed-1.1 Q4`、`Qwen-Edit-2511 Q4` 与 `Qwen-Image-2.1-Turbo` 基线）统一经 `BiRefNet` 抠图回缩 `256×256` 同口径实测（产物与 `quality_eval` 报告位于 `E:\VCMI\tmp\dual-image-bench\`）：
+
+| 模型与参数变体 | 协议 | 单图耗时 (8 GB) | 前景 IoU ↑ | 实际视觉与结构表现 | 选型结论 |
+| --- | :---: | ---: | ---: | --- | --- |
+| **`FLUX.2-Klein 4B` (`SeedVR2(AVWPIKE)` + `denoise=0.75` + `ReferenceLatent`)** | **Apache-2.0** | **9.1 s** | **0.918** | **全场综合冠军**：1 像素级锁死 `AVWPIKE` 姿态与斜枪轮廓（bbox `[104,29,249,256]` vs 原图 `[104,28,248,256]`），笔直木枪杆与银色单耳枪头、白袍蓝日徽、蓝黄条纹全部准确无锯齿；`multi-model` 质检 VLM 给 **98 分**（0 畸变）；唯一轻微不足是表面略偏平滑，且相对原始灰枪 `AVWPIKE` 的回投 Lab ΔE 偏高（属预期纠色） | **入选首选（商用安全 + 极速 + 零新依赖）** |
+| **`FLUX.2-Klein 4B`（原图 `AVWPIKE` + `denoise=0.65`）** | **Apache-2.0** | 10.8 s | 0.875 | 轮廓紧贴，但直接用近邻放大像素原图做 `latent` 初值会残留枪头与靴底锯齿，明显弱于先过 `SeedVR2(AVWPIKE)` 再精修 | 仅作对比，不推荐直输近邻像素图 |
+| **`Qwen-Image-2.1-Turbo`（原图 + `CPKMAN` 基线）** | **非商用 (`qwen-research`)** | 29.0 s | 0.892 | 1999 预渲染 3D 金属/布料旧质感最贴近 `CPKMAN`，`multi-model` 0 VETO（WARN `63.6`）；但不可商用且耗时为 Klein 4B 的 3.2× | 非商用参考基线，**商用禁用** |
+| **`FireRed-Image-Edit-1.1 Q4 + Lightning 8s`（`512×512` 匹配 + `denoise=0.80`）** | **Apache-2.0** | 88.4 s | 0.835 | 轮廓干净、长枪笔直无锯齿，但画风偏现代扁平/卡通 3D，缺少 1999 预渲染 3D 质感，且耗时约 Klein 4B 的 10× | 可商用备选，性价比低于 Klein 4B |
+| **`FLUX.1-Fill Q4_0 + ACE++ Local / Subject LoRA`**（`1024×512` 并排 Mask 硬锁） | **非商用 (`FLUX.1-dev`)** | 73–177 s | 0.828 / 0.693 | 虽成功搬运 1999 质感，但长枪受 Mask 与参考图锯齿影响出现严重疙瘩断节，头盔护面出现黑块伪影、胸口日徽糊化，且 `Subject LoRA` 人物偏小 | **淘汰**（视觉伪影重 + 慢 + 非商用） |
+| **`flux-3-image-klein Q4_K_M`**（`denoise=0.75` / `1.0`） | 待核查 | 14–19 s | 0.738 / 0.168 | `d1.0` 彻底跑飞；`d0.75` 长枪呈严重锯齿状且面部重影 | **淘汰** |
+| **`Qwen-Image-Edit-2511 Q4 + Lightning 8s`**（`512×512` 匹配 + `denoise=0.80` / `1.0`） | Apache-2.0 | 115–136 s | 0.643 / 0.169 | 即使修复 `reference_latents` 分辨率匹配，双图注意力仍被更清晰的 `CPKMAN` 吸走姿态，发生明显偏移与长枪锯齿 | **不适合跨视角双图**（仅限单图精修） |
+| **`Ada-RefSR`（S3Diff + SD-Turbo + AICG）** | **非商用 (`sd-turbo`)** | 21.1 s *(10.87 GB 溢出)* | 0.971 *(伪高分)* | **典型“高 IoU/PSNR 陷阱”**：即使移出 RAM/DAPE 仍飙至 **10.87 GB** 峰值显存溢出 8 GB 卡；面对 `64×64` 像素精灵与跨视角参考图，AICG 门控几乎拒绝搬运 `CPKMAN` 纹理，直接残留原图马赛克或 `SeedVR2` 灰断枪（VLM 仅 68 分、面部严重畸变） | **淘汰**（无法跨视角迁移 + 显存溢出 + 非商用） |
+
+> **双图跨帧关键发现**：
+> - `FLUX.2-Klein 4B` 此前在 `EmptyLatent`（`denoise=1.0`）下 IoU 仅 `0.197`，但改为 **`SeedVR2(AVWPIKE)` 预消除像素锯齿 → `VAEEncode` 初值（`denoise=0.75`）+ 双 `ReferenceLatent`** 后，IoU 一举跃升至 **`0.918`**、单张仅 **`9.1 s`**，在速度、轮廓锁死和商用合规（Apache-2.0）三方面同时全面反超 `Qwen-Image-2.1-Turbo`、`FLUX.1-Fill + ACE++` 与 `Ada-RefSR`。
+> - 实测同时暴露 `8B` 量化 VLM 在 6 格小图拼图上偶发标签错位（同一批图在 `multi-model` 与 `mapping` 两次审计中胜出标签波动），以及像素回投指标对“未修改原图”的 `Ada-RefSR` 给出虚假高分——高价值决策必须以“客观指标 + VLM + 实图目视”三方交叉核验为准。
+
 ---
 
 ## 6. 人脸专项修复模型对比（2 套）
@@ -296,9 +315,9 @@
 
 | 模型 / 权重 | 位置 / 格式 | 实测定位与结论 |
 | --- | --- | --- |
-| **SAM 2.1 Hiera-Small (`sam2.1-hiera-small`)** | `build/ai-matting-models/sam2.1-hiera-small/`（Safetensors, 175.8 MB, **Apache-2.0**） | 通过 `transformers.Sam2Model` 运行，支持框选+正负点提示式分割；CUDA FP16 仅占 **253 MB 显存**（加载 `0.68 s` / 推理 `0.87 s` / 预测 IoU `0.906`），**8 线程 CPU 仅需加载 `0.20 s` / 推理 `1.46 s`（0 MB 显存，与 `Qwen3-VL-8B` 零显存争抢）**；**入选 `VLM+SAM2 闭环精抠` 与批处理自动流水线** |
-| **BiRefNet Portrait (`birefnet-portrait-fp16.onnx`)** | 进程内 C++ ONNX CPU（`ORT_ENABLE_BASIC` + 禁用 Arena/MemPattern）& Python ORT 1.32（MIT） | 对人型/肖像前景边缘贴合极佳；注意 ORT 1.18 DirectML 在 FP16 Swin-L 图上会触发 `DmlFusedNode` 异常，且启用 CPU Arena/MemPattern 会在多会话切换/二次推理时导致内存暴涨或 NaN，已改为单会话 CPU 稳定推理 |
-| **BiRefNet General (`birefnet-general-fp16.onnx`)** | 进程内 C++ ONNX CPU & Python ORT 1.32（MIT） | 对非人型怪物（龙、狮鹫、元素、武器等）覆盖稳健，与 `portrait` 联合并集（`BiRefNet 联合`）**入选轮廓编辑器一键抠图与 `VLM+SAM2` 细边融合** |
+| **SAM 2.1 Hiera-Small (`sam2.1-hiera-small`)** | `build/ai-matting-models/sam2.1-hiera-small/`（Safetensors, 175.8 MB, **Apache-2.0**） | 通过 `transformers.Sam2Model` 运行，支持框选+正负点提示式分割；交互点选常驻 Worker 默认走 **CUDA FP16**（显存仅增 **~143–380 MB**，热编码 **`79 ms`** / 点选解码 **`20–174 ms`** / 边缘图 **`27 ms`**）；与 `Qwen3-VL-8B` 共驻时自动切回 CPU（`0 MB` 显存，加载 `0.20 s` / 推理 `1.46 s`）；**入选交互智能点选、`VLM+SAM2 闭环精抠` 与批处理自动流水线** |
+| **BiRefNet Portrait (`birefnet-portrait-fp16.onnx`)** | 常驻 Worker `onnxruntime-gpu 1.23.2` CUDA EP（`cudnn_conv_use_max_workspace=0` + `memory.enable_memory_arena_shrinkage=gpu:0`，MIT）+ 进程内 C++ ORT CPU 兜底（双会话缓存） | 对人型/肖像前景边缘贴合极佳；**RTX 4060 CUDA 实测**：冷加载+首推 `4.0 s`、稳态 **`0.60 s`**（较原 CPU `15–17 s` 提速 **~28×**），开启 Arena Shrinkage 后单会话常驻显存仅 **`+582–669 MB`**（未开启时高达 `7.1 GB`）；无 Python/CUDA 环境时自动回退 C++ ONNX CPU |
+| **BiRefNet General (`birefnet-general-fp16.onnx`)** | 常驻 Worker `onnxruntime-gpu 1.23.2` CUDA EP（MIT）+ 进程内 C++ ORT CPU 兜底 | 对非人型怪物（龙、狮鹫、元素、武器等）覆盖稳健；与 `portrait` 双会话共驻 CUDA 显存总增量仅 **`~1.25 GB`**，**`BiRefNet 联合` 热推仅 `1.21 s`（同帧缓存命中 `1–3 ms`）**，较原 CPU 反复卸载/重载（`~42 s`）提速 **~35×**；**入选轮廓编辑器一键抠图与 `VLM+SAM2` 细边融合** |
 | **BiRefNet General Lite (`birefnet-general-lite.onnx`)** | ONNX | 轻量版对比，精细边缘不如完整版 |
 | **BiRefNet DIS (`birefnet-dis-fp16.onnx`)** | ONNX | 二分细粒度分割分支对比，部分复杂游戏背景误检高于 `portrait + general` 组合 |
 | **BiRefNet (`birefnet.safetensors`, 424 MiB)** | ComfyUI 共享运行时 | GPU 推理 `<1 s/图`，保留细长武器（如长枪）轮廓且无阶梯锯齿，**入选 Qt 运行时 AI Matting 方案** |
@@ -377,7 +396,7 @@
 | --- | --- | --- |
 | **`Qwen-Image-2.1 Turbo`**（主模型与 VAE） | **Qwen Research License (`qwen-research`)**：仅限非商业科研/评估，禁止商用（仅配套的 `Qwen3-VL-8B` 为 Apache-2.0）。 | `highresgen/gui/schemes/HighResSchemeManager.cpp:1060` **存在协议误标**（误写为 `Apache-2.0`）；现行配置均未启用，商用前应直接移除或替换为 `Qwen-Image-Edit-2511`（Apache-2.0）。 |
 | **`GFPGANv1.4`** | 主仓库 Apache-2.0 明确排除第三方组件，`highresgen/core/GFPGAN-LICENSE.txt` 内含 **StyleGAN2（NVIDIA 非商用协议第 3.3 条）** 与 **DFDNet（CC BY-NC-SA 4.0）**，商业合规普遍判定不可商用。 | `config/aihd/data/Real-ESRGAN/category.json` 中仍有 4 处引用，其余主力方案未用；商用前应禁用/移除，并可一并移除配套的 `DirectML.dll`。 |
-| *历史调研已排除的非商用模型* | `CodeFormer`（S-Lab 非商用）、`FLUX.2-dev` / `FLUX.1-dev` / `FLUX.1-Kontext-dev`（FLUX 非商用）、`RMBG-2.0`（商业受限）。 | 严禁重新引入商用管线。 |
+| *历史调研已排除的非商用模型* | `CodeFormer`（S-Lab 非商用）、`FLUX.2-dev` / `FLUX.1-dev` / `FLUX.1-Fill-dev` / `FLUX.1-Kontext-dev`（FLUX 非商用）、`Ada-RefSR`（依赖 `stabilityai/sd-turbo` 非商用社区许可）、`RMBG-2.0`（商业受限）。 | 严禁重新引入商用管线。 |
 
 ### 10.2 黄灯：允许商用，但受 Copyleft（强开源传染）或专有分发条款约束
 

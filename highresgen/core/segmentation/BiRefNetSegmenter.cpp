@@ -64,6 +64,7 @@ constexpr std::array<float, 3> imageNetStd{0.229f, 0.224f, 0.225f};
 
 struct CachedSession
 {
+	QString cacheKey;
 	std::unique_ptr<Ort::Session> session;
 	std::string inputName;
 	std::string outputName;
@@ -77,10 +78,10 @@ struct CachedSession
 struct BiRefNetSegmenter::Impl
 {
 #if defined(VCMI_INPROCESS_BIREFNET)
+	static constexpr size_t maxCachedSessions = 2;
 	std::mutex mutex;
-	// Keep at most one BiRefNet session resident at a time so switching models releases RAM.
-	QString activeCacheKey;
-	std::shared_ptr<CachedSession> activeSession;
+	// Keep portrait and general resident together so BiRefNet Union avoids reloading 490 MB every click.
+	std::vector<std::shared_ptr<CachedSession>> cachedSessions;
 	Ort::MemoryInfo memoryInfo = Ort::MemoryInfo::CreateCpu(
 		OrtDeviceAllocator,
 		OrtMemTypeDefault
@@ -109,7 +110,7 @@ struct BiRefNetSegmenter::Impl
 		// buffers and alias overlapping buffers on subsequent calls (producing NaN outputs).
 		options.DisableCpuMemArena();
 		options.DisableMemPattern();
-		options.SetIntraOpNumThreads(std::clamp(QThread::idealThreadCount() / 2, 4, 8));
+		options.SetIntraOpNumThreads(std::clamp(QThread::idealThreadCount() / 2, 4, 16));
 		options.SetInterOpNumThreads(1);
 		options.SetLogSeverityLevel(ORT_LOGGING_LEVEL_ERROR);
 
@@ -167,12 +168,20 @@ struct BiRefNetSegmenter::Impl
 	{
 		const QString cacheKey = (forceCpu ? QStringLiteral("cpu:") : QStringLiteral("auto:"))
 			+ QFileInfo(modelPath).canonicalFilePath();
-		if(activeSession && activeCacheKey == cacheKey)
-			return activeSession;
+		for(auto it = cachedSessions.begin(); it != cachedSessions.end(); ++it)
+		{
+			if((*it)->cacheKey == cacheKey)
+			{
+				auto hit = *it;
+				// Move hit to back (MRU) so switching between portrait and general stays cached.
+				cachedSessions.erase(it);
+				cachedSessions.push_back(hit);
+				return hit;
+			}
+		}
 
-		// Release the previous model before loading a new one to keep memory bounded.
-		activeSession.reset();
-		activeCacheKey.clear();
+		while(cachedSessions.size() >= maxCachedSessions)
+			cachedSessions.erase(cachedSessions.begin());
 
 		if(!QFileInfo(modelPath).isFile())
 		{
@@ -228,10 +237,25 @@ struct BiRefNetSegmenter::Impl
 
 		if(loaded)
 		{
-			activeCacheKey = cacheKey;
-			activeSession = loaded;
+			loaded->cacheKey = cacheKey;
+			cachedSessions.push_back(loaded);
 		}
 		return loaded;
+	}
+
+	void evictSession(const QString & cacheKey)
+	{
+		cachedSessions.erase(
+			std::remove_if(
+				cachedSessions.begin(),
+				cachedSessions.end(),
+				[&cacheKey](const std::shared_ptr<CachedSession> & item)
+				{
+					return item->cacheKey == cacheKey;
+				}
+			),
+			cachedSessions.end()
+		);
 	}
 
 	QImage runSession(
@@ -462,8 +486,7 @@ QImage BiRefNetSegmenter::predictAlpha(
 			return {};
 		}
 		// Retry on CPU if DirectML fails on this model/driver.
-		impl->activeSession.reset();
-		impl->activeCacheKey.clear();
+		impl->evictSession(entry->cacheKey);
 		entry = impl->getOrLoadSession(modelPath, true, error);
 		if(!entry)
 			return {};

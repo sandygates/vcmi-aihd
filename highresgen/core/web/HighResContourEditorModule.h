@@ -48,6 +48,20 @@ public:
 	) override;
 
 private:
+	struct MappingQuery
+	{
+		QString mod;
+		QString config;
+		QString mapping;
+		QString target;
+		QString source;
+
+		QString scopeKey() const
+		{
+			return mod + QLatin1Char('|') + config + QLatin1Char('|') + mapping;
+		}
+	};
+
 	struct MappingPairContext
 	{
 		QString mappingPath;
@@ -62,6 +76,8 @@ private:
 		int sourceFrame = -1;
 	};
 
+	static MappingQuery parseMappingQuery(const QString & query);
+	QString resolveMappingFile(const MappingQuery & mq) const;
 	QByteArray editorPage();
 	QJsonObject nativeBundle(QString & error);
 	QByteArray originalSourceAtlas(QString & error) const;
@@ -75,40 +91,62 @@ private:
 	HighResUpscale::CacheRequest highResRequest(
 		const QString & pairKey,
 		int frame,
+		const MappingQuery & mq,
 		QString & error
 	) const;
-	QStringList mappingPairKeys() const;
+	QStringList mappingPairKeys(const MappingQuery & mq) const;
 	QJsonObject cacheEntryJson(const HighResUpscale::CacheEntry & entry) const;
 	QJsonObject mappingList() const;
-	QJsonObject highResStatuses() const;
+	QJsonObject highResStatuses(const MappingQuery & mq) const;
 	MappingPairContext mappingPairContext(
 		const QString & pairKey,
+		const MappingQuery & mq,
 		QString & error
+	) const;
+	void getMappingPairSource(
+		const QString & pairKey,
+		int frame,
+		const MappingQuery & mq,
+		HighResWebResponse & response
+	) const;
+	void getMappingPairTarget(
+		const QString & pairKey,
+		int frame,
+		const MappingQuery & mq,
+		HighResWebResponse & response
 	) const;
 	void getMappingPairMask(
 		const QString & pairKey,
 		int frame,
+		const MappingQuery & mq,
 		HighResWebResponse & response
 	) const;
 	void getMappingPairContour(
 		const QString & pairKey,
 		int frame,
+		const MappingQuery & mq,
 		HighResWebResponse & response
 	) const;
 	void getHighResStatus(
 		const QString & pairKey,
 		int frame,
+		const MappingQuery & mq,
 		HighResWebResponse & response
 	) const;
 	void generateHighRes(
 		const QString & pairKey,
 		int frame,
+		const MappingQuery & mq,
 		HighResWebResponse & response
 	);
-	void generateAllHighRes(HighResWebResponse & response);
+	void generateAllHighRes(
+		const MappingQuery & mq,
+		HighResWebResponse & response
+	);
 	void getHighResImage(
 		const QString & pairKey,
 		int frame,
+		const MappingQuery & mq,
 		HighResWebResponse & response
 	) const;
 	void getHighResJob(
@@ -119,30 +157,35 @@ private:
 	void runAutoCutout(
 		const QString & pairKey,
 		int frame,
+		const MappingQuery & mq,
 		const QByteArray & body,
 		HighResWebResponse & response
 	);
 	void prewarmSam2Interactive(
 		const QString & pairKey,
 		int frame,
+		const MappingQuery & mq,
 		const QByteArray & body,
 		HighResWebResponse & response
 	);
 	void runSam2Interactive(
 		const QString & pairKey,
 		int frame,
+		const MappingQuery & mq,
 		const QByteArray & body,
 		HighResWebResponse & response
 	);
 	void getAiEdgeMap(
 		const QString & pairKey,
 		int frame,
+		const MappingQuery & mq,
 		const QByteArray & body,
 		HighResWebResponse & response
 	);
 	void saveMappingPair(
 		const QString & pairKey,
 		int frame,
+		const MappingQuery & mq,
 		const QByteArray & body,
 		HighResWebResponse & response
 	);

@@ -1,7 +1,7 @@
 (() => {
   const CW_MESSAGES = {
     "zh-CN": {
-      pageTitle: "TwCrPort 轮廓编辑",
+      pageTitle: "抠图",
       traceMode: "画线",
       traceModeTitle: "点击边缘显示引导线，拖动时沿引导线画线",
       mappingLoadFailed: "映射列表载入失败：{error}",
@@ -59,10 +59,25 @@
       svgNotSvg: "轮廓文件不是 SVG。",
       svgNoClosed: "SVG 中没有完整闭合轮廓。",
       needOneContour: "至少需要绘制一条完整轮廓。",
+      saveBtnLabel: "保存",
+      saveBtnDirtyLabel: "保存 *",
+      saveBtnSavingLabel: "保存中...",
+      saveBtnSavedLabel: "已保存 ✓",
+      saveTitleDirty: "当前轮廓有未保存修改（Ctrl+S 保存）",
+      saveTitleClean: "当前轮廓已保存（点击可重新保存）",
+      saveTitleSaving: "正在保存轮廓与蒙版...",
+      saveBadgeDirty: "未保存",
+      saveBadgeSaving: "保存中...",
+      saveBadgeSaved: "已保存",
+      saveBadgeSavedAt: "已保存 {time}",
+      saveBadgeEmpty: "未保存过",
+      saveBadgeError: "保存失败",
+      toastSavedSvg: "已保存第 {frame} 帧（SVG 轮廓 + PNG mask）",
+      toastSavedOpen: "已保存第 {frame} 帧（仅 PNG mask，轮廓未闭合）",
       savedSvgMask: "完整闭合轮廓已保存为 SVG，并更新 PNG mask。",
       savedOpenMask: "轮廓未完整闭合，已保存 PNG mask{reason}。",
-      frameSilentSaved: "第 {frame} 帧：{summary}",
-      frameSaved: "已保存第 {frame} 帧：{summary}",
+      frameSilentSaved: "第 {frame} 帧（{time}）：{summary}",
+      frameSaved: "已保存第 {frame} 帧（{time}）：{summary}",
       saveFailed: "保存失败：{error}",
       schemePortrait: "BiRefNet 肖像",
       schemePortraitTitle: "BiRefNet 肖像：人像/发丝与头肩轮廓优先（MIT）",
@@ -94,7 +109,7 @@
       cutoutFailedStatus: "自动抠图失败（{label}）：{error}",
     },
     en: {
-      pageTitle: "Contour Editor",
+      pageTitle: "Cutout",
       traceMode: "Trace",
       traceModeTitle: "Click edge to preview guide line; drag to trace along it",
       mappingLoadFailed: "Failed to load mapping list: {error}",
@@ -152,10 +167,25 @@
       svgNotSvg: "Contour file is not an SVG.",
       svgNoClosed: "No closed contour found in SVG.",
       needOneContour: "Draw at least one complete contour.",
+      saveBtnLabel: "Save",
+      saveBtnDirtyLabel: "Save *",
+      saveBtnSavingLabel: "Saving...",
+      saveBtnSavedLabel: "Saved ✓",
+      saveTitleDirty: "Unsaved contour changes (Ctrl+S to save)",
+      saveTitleClean: "Contour is saved (click to save again)",
+      saveTitleSaving: "Saving contour and mask...",
+      saveBadgeDirty: "Unsaved",
+      saveBadgeSaving: "Saving...",
+      saveBadgeSaved: "Saved",
+      saveBadgeSavedAt: "Saved {time}",
+      saveBadgeEmpty: "Not saved",
+      saveBadgeError: "Save failed",
+      toastSavedSvg: "Saved frame {frame} (SVG contour + PNG mask)",
+      toastSavedOpen: "Saved frame {frame} (PNG mask only; contour open)",
       savedSvgMask: "Closed contour saved as SVG and PNG mask updated.",
       savedOpenMask: "Contour not fully closed; saved PNG mask{reason}.",
-      frameSilentSaved: "Frame {frame}: {summary}",
-      frameSaved: "Saved frame {frame}: {summary}",
+      frameSilentSaved: "Frame {frame} ({time}): {summary}",
+      frameSaved: "Saved frame {frame} ({time}): {summary}",
       saveFailed: "Save failed: {error}",
       schemePortrait: "BiRefNet Portrait",
       schemePortraitTitle: "BiRefNet Portrait: prioritizes hair and head/shoulder edges (MIT)",
@@ -377,6 +407,126 @@
     return new URLSearchParams(location.search).get("mapping") || "";
   }
 
+  function requestedModId() {
+    const explicit = new URLSearchParams(location.search).get("mod");
+    if (explicit) return explicit.trim();
+    const parts = requestedMappingName().split("/").filter(Boolean);
+    return parts.length >= 3 ? parts[0] : "data";
+  }
+
+  function requestedConfigName() {
+    const explicit = new URLSearchParams(location.search).get("config");
+    if (explicit) return explicit.trim();
+    const parts = requestedMappingName().split("/").filter(Boolean);
+    return parts.length >= 3 ? parts[1] : "";
+  }
+
+  function isPortraitMapping() {
+    const requested = requestedMappingName().toLowerCase();
+    if (!requested) {
+      return true;
+    }
+    if (requested.includes("creature small portraits") || requested.includes("cprsmall")) {
+      return true;
+    }
+    const pair = mappingPairs.get(activePairKey);
+    const leftItem = pair ? mappingLeftById.get(Number(pair.leftId)) : null;
+    const rightItem = pair ? mappingRightById.get(Number(pair.rightId)) : null;
+    const leftName = String(leftItem?.name || "").toLowerCase();
+    const rightName = String(rightItem?.name || "").toLowerCase();
+    return leftName.includes("cprsmall") || rightName.includes("twcrport");
+  }
+
+  function appendQuery(baseUrl, params) {
+    const search = new URLSearchParams();
+    for (const [k, v] of Object.entries(params || {})) {
+      if (v !== undefined && v !== null && v !== "") {
+        search.set(k, String(v));
+      }
+    }
+    const qs = search.toString();
+    if (!qs) {
+      return baseUrl;
+    }
+    return baseUrl.includes("?") ? `${baseUrl}&${qs}` : `${baseUrl}?${qs}`;
+  }
+
+  function targetReferenceForPair(pair) {
+    if (!pair) {
+      return "";
+    }
+    const leftItem = mappingLeftById.get(Number(pair.leftId));
+    if (!leftItem) {
+      return "";
+    }
+    const ref = frameReference(leftItem, Number(pair.leftFrameIndex));
+    const sourcePath = String(leftItem.sourcePath || "").trim();
+    const name = String(leftItem.name || "").trim();
+    if (sourcePath && name) {
+      return `${sourcePath}|${name}:${ref.group}:${ref.frame}`;
+    }
+    return name || "";
+  }
+
+  function activeMappingQueryParams(pairKeyOverride = "") {
+    const params = {};
+    const mod = requestedModId();
+    const config = requestedConfigName();
+    const mapping = requestedMappingName().trim();
+    if (mod) params.mod = mod;
+    if (config) params.config = config;
+    if (mapping) params.mapping = mapping;
+    const key = pairKeyOverride || activePairKey || "";
+    const pair = key ? mappingPairs.get(key) : null;
+    const targetRef = targetReferenceForPair(pair);
+    if (targetRef) {
+      params.target = targetRef;
+    }
+    return params;
+  }
+
+  function scopedApiUrl(path, pairKeyOverride = "", extra = null) {
+    const params = activeMappingQueryParams(pairKeyOverride);
+    if (extra && typeof extra === "object") {
+      Object.assign(params, extra);
+    }
+    return appendQuery(path, params);
+  }
+
+  const legacyMappingPairUrl = mappingPairUrl;
+  mappingPairUrl = function mappingPairUrlWithScope(kind, pairKeyValue, frameValue) {
+    return scopedApiUrl(
+      legacyMappingPairUrl(kind, pairKeyValue, frameValue),
+      pairKeyValue
+    );
+  };
+
+  const legacyResolvePairKey = resolvePairKey;
+  resolvePairKey = async function resolveActivePairKey() {
+    if (activePairKey && mappingPairs.has(activePairKey)) {
+      return activePairKey;
+    }
+    const direct = viewStateParameter("pair");
+    if (direct && mappingPairs.has(direct)) {
+      return direct;
+    }
+    return legacyResolvePairKey();
+  };
+
+  const legacyMaskFrameFor = maskFrameFor;
+  maskFrameFor = function maskFrameForActivePair(frameValue) {
+    if (activePairKey && mappingPairs.has(activePairKey)) {
+      const pair = mappingPairs.get(activePairKey);
+      const leftItem = mappingLeftById.get(Number(pair.leftId));
+      const ref = frameReference(leftItem, Number(pair.leftFrameIndex));
+      return Number(ref.frame);
+    }
+    if (requestedMappingName()) {
+      return frameValue;
+    }
+    return legacyMaskFrameFor(frameValue);
+  };
+
   function frameReference(item, frameIndex) {
     const reference = item?.frames?.[frameIndex];
     return {
@@ -499,6 +649,14 @@
     return canvas;
   }
 
+  function frameImageResolverForPanel(kind, item, frameIndex) {
+    if (item?.resourcePath) {
+      const mod = requestedModId() || "data";
+      return `/api/images/${encodeURIComponent(mod)}/${encodeURIComponent(item.resourcePath)}?variant=atlas&tile=24&columns=16`;
+    }
+    return atlasThumb(kind, item, frameIndex);
+  }
+
   function syncMappingPanel() {
     const pair = mappingPairForCurrentFrame();
     mappingPanel.setData({
@@ -524,13 +682,26 @@
     if (!pair) {
       return;
     }
-    activePairKey = pairKey(pair);
+    const nextPairKey = pairKey(pair);
+    const samePair = nextPairKey === activePairKey;
+    const nextFrame = Number(pair.rightFrameIndex);
+    if (!samePair && hasUnsavedChanges()) {
+      if (
+        !window.confirm(
+          `第 ${frame} 帧有未保存的轮廓修改。切换后会丢失这些修改，继续吗？`
+        )
+      ) {
+        syncMappingPanel();
+        return;
+      }
+    }
+    activePairKey = nextPairKey;
     updateViewState({
       pair: activePairKey,
-      frame: Number(pair.rightFrameIndex),
+      frame: nextFrame,
     });
-    if (Number(pair.rightFrameIndex) !== Number(frame)) {
-      await changeFrame(pair.rightFrameIndex);
+    if (!samePair || nextFrame !== Number(frame)) {
+      await loadFrame(nextFrame);
     }
     syncMappingPanel();
     saveWorkbenchState();
@@ -538,6 +709,10 @@
 
   mappingPanel.addEventListener("select", (event) => {
     const leftId = Number(event.detail.id);
+    const currentPair = activePairKey ? mappingPairs.get(activePairKey) : null;
+    if (currentPair && Number(currentPair.leftId) === leftId) {
+      return;
+    }
     const pair = Array.from(mappingPairs.values()).find(
       (candidate) => Number(candidate.leftId) === leftId
     );
@@ -604,13 +779,18 @@
         : null;
       if (pair) {
         activePairKey = pairKey(pair);
+      } else {
+        const firstPair = mappingPairs.values().next().value || null;
+        if (firstPair) {
+          activePairKey = pairKey(firstPair);
+        }
       }
     }
     const pair = mappingPairs.get(activePairKey);
-    if (pair && Number(pair.rightFrameIndex) !== Number(frame)) {
-      void changeFrame(Number(pair.rightFrameIndex));
-    }
     syncMappingPanel();
+    if (pair && sourceImage && lowImage) {
+      void loadFrame(Number(pair.rightFrameIndex));
+    }
     void refreshAllAiStatuses();
   }
 
@@ -624,6 +804,10 @@
         url.searchParams.set("config", parts[1]);
         url.searchParams.set("mapping", parts.slice(2).join("/"));
       } else {
+        const mod = requestedModId();
+        const config = requestedConfigName();
+        if (mod) url.searchParams.set("mod", mod);
+        if (config) url.searchParams.set("config", config);
         url.searchParams.set("mapping", requested);
       }
     }
@@ -753,7 +937,10 @@
   }
 
   function highResApiUrl(kind, pair, frameValue) {
-    return `api/highres-${kind}/${encodeURIComponent(pair)}/${frameValue}`;
+    return scopedApiUrl(
+      `api/highres-${kind}/${encodeURIComponent(pair)}/${frameValue}`,
+      pair
+    );
   }
 
   function syncAiControls() {
@@ -824,7 +1011,7 @@
     }
     aiStatusesLoading = true;
     try {
-      const response = await fetch("api/highres-statuses", {
+      const response = await fetch(scopedApiUrl("api/highres-statuses"), {
         cache: "no-store",
       });
       const data = await response.json();
@@ -893,7 +1080,7 @@
     aiStatusMessage = cwT("genAllSubmitting");
     syncAiControls();
     try {
-      const response = await fetch("api/highres-generate-all", {
+      const response = await fetch(scopedApiUrl("api/highres-generate-all"), {
         method: "POST",
       });
       const data = await response.json();
@@ -946,7 +1133,10 @@
       syncAiControls();
       render();
     }, { once: true });
-    image.src = `${highResApiUrl("image", pair, frameValue)}?t=${Date.now()}`;
+    image.src = appendQuery(
+      highResApiUrl("image", pair, frameValue),
+      { t: Date.now() }
+    );
   }
 
   async function refreshAiStatus({ autoGenerate = false } = {}) {
@@ -1175,11 +1365,346 @@
     syncAiContext();
   };
 
+  const pairImageCache = new Map();
+  let pairImageLoadSeq = 0;
+  let activePairSourceImage = null;
+  let activePairTargetImage = null;
+  let activePairImageKey = "";
+
+  function loadCachedPairImage(url) {
+    if (!url) {
+      return Promise.resolve(null);
+    }
+    const cached = pairImageCache.get(url);
+    if (cached) {
+      return cached;
+    }
+    const promise = loadImage(url).catch(() => {
+      pairImageCache.delete(url);
+      return null;
+    });
+    pairImageCache.set(url, promise);
+    return promise;
+  }
+
+  function syncFactionReferenceVisibility() {
+    const showFaction = isPortraitMapping();
+    const factionPanel = elements.factionBackgroundCanvas?.closest(".reference-panel");
+    if (factionPanel) {
+      factionPanel.hidden = !showFaction;
+    }
+    if (!showFaction) {
+      factionBackgroundContext.clearRect(0, 0, WIDTH, HEIGHT);
+      factionBackgroundPixels = new Uint8ClampedArray(WIDTH * HEIGHT * 4);
+      if (elements.showFactionOverlay) {
+        elements.showFactionOverlay.checked = false;
+      }
+    }
+  }
+
+  const legacyExtractTile = extractTile;
+  extractTile = function extractTileForActivePair(image) {
+    if (activePairKey && mappingPairs.has(activePairKey)) {
+      sourceContext.clearRect(0, 0, WIDTH, HEIGHT);
+      if (activePairImageKey === activePairKey && activePairSourceImage) {
+        sourceContext.imageSmoothingEnabled = false;
+        sourceContext.drawImage(activePairSourceImage, 0, 0, WIDTH, HEIGHT);
+        return sourceContext.getImageData(0, 0, WIDTH, HEIGHT).data;
+      }
+      if (!isPortraitMapping()) {
+        return sourceContext.getImageData(0, 0, WIDTH, HEIGHT).data;
+      }
+    }
+    return legacyExtractTile(image);
+  };
+
+  const legacyExtractLowReference = extractLowReference;
+  extractLowReference = function extractLowReferenceForActivePair() {
+    const lowTitleEl = document.querySelector("#lowReferenceTitle");
+    if (activePairKey && mappingPairs.has(activePairKey)) {
+      lowScaledContext.clearRect(0, 0, WIDTH, HEIGHT);
+      lowContext.clearRect(0, 0, WIDTH, HEIGHT);
+      if (activePairImageKey === activePairKey && activePairTargetImage) {
+        const srcW = Math.max(
+          1,
+          activePairTargetImage.naturalWidth || activePairTargetImage.width || WIDTH
+        );
+        const srcH = Math.max(
+          1,
+          activePairTargetImage.naturalHeight || activePairTargetImage.height || HEIGHT
+        );
+        const scale = Math.min(WIDTH / srcW, HEIGHT / srcH);
+        const drawW = Math.max(1, Math.round(srcW * scale));
+        const drawH = Math.max(1, Math.round(srcH * scale));
+        const drawX = Math.floor((WIDTH - drawW) / 2);
+        const drawY = Math.floor((HEIGHT - drawH) / 2);
+        lowScaledContext.imageSmoothingEnabled = false;
+        lowScaledContext.drawImage(
+          activePairTargetImage,
+          0,
+          0,
+          srcW,
+          srcH,
+          drawX,
+          drawY,
+          drawW,
+          drawH
+        );
+        lowContext.imageSmoothingEnabled = false;
+        lowContext.drawImage(lowScaledCanvas, 0, 0);
+        if (lowTitleEl) {
+          lowTitleEl.textContent = cwLang() === "en"
+            ? `Low-res Reference ${srcW} × ${srcH}`
+            : `低清参考图 ${srcW} × ${srcH}`;
+        }
+        const lowPixels = lowScaledContext.getImageData(0, 0, WIDTH, HEIGHT).data;
+        lowMask = new Uint8ClampedArray(WIDTH * HEIGHT);
+        for (let i = 0; i < lowMask.length; i += 1) {
+          lowMask[i] = lowPixels[i * 4 + 3];
+        }
+        return;
+      }
+      if (!isPortraitMapping()) {
+        lowMask = new Uint8ClampedArray(WIDTH * HEIGHT);
+        return;
+      }
+    }
+    return legacyExtractLowReference();
+  };
+
+  const legacyExtractFactionBackground = extractFactionBackground;
+  extractFactionBackground = function extractFactionBackgroundForActivePair() {
+    syncFactionReferenceVisibility();
+    if (!isPortraitMapping()) {
+      return;
+    }
+    return legacyExtractFactionBackground();
+  };
+
+  function nativeTargetImageUrl(pairKeyValue) {
+    const pair = pairKeyValue ? mappingPairs.get(pairKeyValue) : null;
+    const leftItem = pair ? mappingLeftById.get(Number(pair.leftId)) : null;
+    if (!leftItem?.resourcePath) {
+      return "";
+    }
+    const mod = requestedModId() || "data";
+    const config = requestedConfigName();
+    const isMultiFrame = Boolean(
+      leftItem.animation
+      || Number(leftItem.sourceFrameCount || 1) > 1
+      || (Array.isArray(leftItem.frames) && leftItem.frames.length > 0)
+      || String(leftItem.name || "").toLowerCase().endsWith(".def")
+    );
+    let resource = leftItem.resourcePath;
+    if (isMultiFrame) {
+      const ref = frameReference(leftItem, Number(pair.leftFrameIndex));
+      resource = `${leftItem.resourcePath}*${ref.group}_${ref.frame}`;
+    }
+    return appendQuery(
+      `/api/images/${encodeURIComponent(mod)}/${encodeURIComponent(resource)}`,
+      { config, variant: "original" }
+    );
+  }
+
+  async function ensurePairImagesLoaded(pairKeyValue, frameValue) {
+    if (!pairKeyValue || !mappingPairs.has(pairKeyValue)) {
+      activePairSourceImage = null;
+      activePairTargetImage = null;
+      activePairImageKey = "";
+      syncFactionReferenceVisibility();
+      return false;
+    }
+    const seq = ++pairImageLoadSeq;
+    const apiFrame = maskFrameFor(frameValue);
+    const sourceUrl = mappingPairUrl("source", pairKeyValue, apiFrame);
+    const targetUrl =
+      nativeTargetImageUrl(pairKeyValue)
+      || mappingPairUrl("target", pairKeyValue, apiFrame);
+    const [srcImg, tgtImg] = await Promise.all([
+      loadCachedPairImage(sourceUrl),
+      loadCachedPairImage(targetUrl),
+    ]);
+    if (seq !== pairImageLoadSeq || pairKeyValue !== activePairKey) {
+      return false;
+    }
+    activePairSourceImage = srcImg;
+    activePairTargetImage = tgtImg;
+    activePairImageKey = pairKeyValue;
+    return true;
+  }
+
   const legacyLoadManualContour = loadManualContour;
   const legacyLoadFrame = loadFrame;
+  let frameHasSavedContour = false;
+  let lastSavedTimeText = "";
+  let saveErrorActive = false;
+  let justSavedActive = false;
+  let justSavedTimer = null;
+  let toastTimer = null;
+  let lastKnownEditRevision = -1;
+
+  function formatSaveClock(date = new Date()) {
+    const locale = cwLang() === "en" ? "en-US" : "zh-CN";
+    return date.toLocaleTimeString(locale, {
+      hour12: false,
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+  }
+
+  function ensureSaveStateBadge() {
+    let badge = document.querySelector("#saveStateBadge");
+    if (!badge) {
+      const heading = document.querySelector(".edit-panel .panel-heading");
+      const h2 = heading?.querySelector("h2");
+      if (heading && h2) {
+        let titleWrap = heading.querySelector(".panel-heading-title");
+        if (!titleWrap) {
+          titleWrap = document.createElement("div");
+          titleWrap.className = "panel-heading-title";
+          h2.parentNode.insertBefore(titleWrap, h2);
+          titleWrap.append(h2);
+        }
+        badge = document.createElement("span");
+        badge.id = "saveStateBadge";
+        badge.className = "save-state-badge";
+        badge.setAttribute("role", "status");
+        badge.setAttribute("aria-live", "polite");
+        titleWrap.append(badge);
+      }
+    }
+    return badge;
+  }
+
+  function ensureContourToast() {
+    let toastEl = document.querySelector("#contourToast");
+    if (!toastEl) {
+      const host = elements.workspace || document.querySelector("main") || document.body;
+      if (host) {
+        toastEl = document.createElement("div");
+        toastEl.id = "contourToast";
+        toastEl.className = "contour-toast";
+        toastEl.setAttribute("role", "status");
+        toastEl.setAttribute("aria-live", "polite");
+        host.append(toastEl);
+      }
+    }
+    return toastEl;
+  }
+
+  function showContourToast(message, kind = "saved") {
+    const toastEl = ensureContourToast();
+    if (!toastEl) {
+      return;
+    }
+    clearTimeout(toastTimer);
+    toastEl.textContent = String(message || "");
+    toastEl.dataset.kind = kind;
+    toastEl.classList.add("is-visible");
+    const duration = kind === "error" ? 3600 : 2400;
+    toastTimer = setTimeout(() => {
+      toastEl.classList.remove("is-visible");
+    }, duration);
+  }
+
+  function setSaveButtonLabel(text) {
+    const labelSpan = elements.saveButton?.querySelector("span");
+    if (labelSpan) {
+      labelSpan.textContent = text;
+    } else if (elements.saveButton) {
+      elements.saveButton.textContent = text;
+    }
+  }
+
+  updateSaveButton = function updateWorkbenchSaveButton() {
+    if (editRevision !== lastKnownEditRevision) {
+      lastKnownEditRevision = editRevision;
+      saveErrorActive = false;
+      if (dirty) {
+        justSavedActive = false;
+        clearTimeout(justSavedTimer);
+        justSavedTimer = null;
+      }
+    }
+    const isDirty = Boolean(dirty);
+    const isSaving = Boolean(saving);
+    if (elements.saveButton) {
+      elements.saveButton.disabled = isSaving;
+      elements.saveButton.dataset.dirty = String(isDirty);
+      elements.saveButton.dataset.saving = String(isSaving);
+      elements.saveButton.classList.toggle("has-unsaved", isDirty && !isSaving);
+      elements.saveButton.classList.toggle("is-saving", isSaving);
+      elements.saveButton.classList.toggle(
+        "is-just-saved",
+        justSavedActive && !isDirty && !isSaving
+      );
+      elements.saveButton.classList.toggle(
+        "is-clean",
+        !isDirty && !isSaving && !justSavedActive
+      );
+      if (isSaving) {
+        setSaveButtonLabel(cwT("saveBtnSavingLabel"));
+        elements.saveButton.title = cwT("saveTitleSaving");
+      } else if (isDirty) {
+        setSaveButtonLabel(cwT("saveBtnDirtyLabel"));
+        elements.saveButton.title = cwT("saveTitleDirty");
+      } else if (justSavedActive) {
+        setSaveButtonLabel(cwT("saveBtnSavedLabel"));
+        elements.saveButton.title = cwT("saveTitleClean");
+      } else {
+        setSaveButtonLabel(cwT("saveBtnLabel"));
+        elements.saveButton.title = cwT("saveTitleClean");
+      }
+    }
+
+    const badge = ensureSaveStateBadge();
+    if (badge) {
+      if (isSaving) {
+        badge.textContent = cwT("saveBadgeSaving");
+        badge.dataset.state = "saving";
+      } else if (saveErrorActive) {
+        badge.textContent = cwT("saveBadgeError");
+        badge.dataset.state = "error";
+      } else if (isDirty) {
+        badge.textContent = cwT("saveBadgeDirty");
+        badge.dataset.state = "dirty";
+      } else if (lastSavedTimeText) {
+        badge.textContent = cwT("saveBadgeSavedAt", { time: lastSavedTimeText });
+        badge.dataset.state = "saved";
+      } else if (frameHasSavedContour) {
+        badge.textContent = cwT("saveBadgeSaved");
+        badge.dataset.state = "saved";
+      } else {
+        badge.textContent = cwT("saveBadgeEmpty");
+        badge.dataset.state = "empty";
+      }
+    }
+
+    document.title = isDirty ? `* ${cwT("pageTitle")}` : cwT("pageTitle");
+    window.__vcmiContourShellBridge?.onDirtyChange?.(isDirty);
+  };
+
   loadFrame = async function loadFrameWithoutStaleAiPreview(frameValue) {
     aiPreviewImage = null;
-    return legacyLoadFrame(frameValue);
+    frameHasSavedContour = false;
+    lastSavedTimeText = "";
+    saveErrorActive = false;
+    justSavedActive = false;
+    clearTimeout(justSavedTimer);
+    justSavedTimer = null;
+    const currentKey = activePairKey;
+    const pair = currentKey ? mappingPairs.get(currentKey) : null;
+    const effectiveFrame = pair ? Number(pair.rightFrameIndex) : frameValue;
+    if (currentKey && mappingPairs.has(currentKey)) {
+      const ok = await ensurePairImagesLoaded(currentKey, effectiveFrame);
+      if (!ok || currentKey !== activePairKey) {
+        return;
+      }
+    } else {
+      syncFactionReferenceVisibility();
+    }
+    return legacyLoadFrame(effectiveFrame);
   };
 
   function quantizedContour(input) {
@@ -1481,40 +2006,58 @@
   loadManualContour = async function loadManualContourSvg(frameValue) {
     const pairKey = await resolvePairKey();
     const response = await fetch(
-      `${mappingPairUrl("contour", pairKey, frameValue)}?t=${Date.now()}`,
+      appendQuery(mappingPairUrl("contour", pairKey, frameValue), { t: Date.now() }),
       { cache: "no-store" }
     );
     if (!response.ok) {
+      frameHasSavedContour = false;
       return false;
     }
     const text = await response.text();
     if (!text.trim()) {
+      frameHasSavedContour = false;
       return false;
     }
     if (text.trimStart().startsWith("<")) {
       applySvgContours(parseSvgContour(text));
+      frameHasSavedContour = true;
       return true;
     }
-    return legacyLoadManualContour(frameValue);
+    const loaded = await legacyLoadManualContour(frameValue);
+    frameHasSavedContour = Boolean(loaded);
+    return loaded;
   };
 
   saveAll = async function saveSvgContour(silent = false) {
     const contourState = currentClosedContourState();
     if (!contourState.complete && points.length < 3) {
-      setStatus(cwT("needOneContour"), "error");
-      return;
+      const errMsg = cwT("needOneContour");
+      saveErrorActive = true;
+      setStatus(errMsg, "error");
+      updateSaveButton();
+      if (!silent) {
+        showContourToast(errMsg, "error");
+      }
+      return false;
     }
     if (saving) {
       pendingSave = true;
-      return;
+      return false;
     }
 
     saving = true;
     pendingSave = false;
+    saveErrorActive = false;
+    justSavedActive = false;
+    clearTimeout(justSavedTimer);
+    justSavedTimer = null;
+    updateSaveButton();
+
     const displayFrame = frame;
     const saveFrame = maskFrameFor(displayFrame);
     const saveRevision = editRevision;
     updateMaskFromContour();
+    let ok = false;
     try {
       const maskPixels = maskContext.createImageData(WIDTH, HEIGHT);
       for (let index = 0; index < contourMask.length; ++index) {
@@ -1544,16 +2087,26 @@
       if (!response.ok) {
         throw new Error(result.error || `HTTP ${response.status}`);
       }
+      ok = true;
+      const savedTime = formatSaveClock();
       if (displayFrame === frame && saveRevision === editRevision) {
         savedRevision = saveRevision;
         savedStateSignature = contourStateSignature();
         dirty = false;
+        frameHasSavedContour = true;
+        lastSavedTimeText = savedTime;
+        justSavedActive = true;
+        clearTimeout(justSavedTimer);
+        justSavedTimer = setTimeout(() => {
+          justSavedActive = false;
+          updateSaveButton();
+        }, 2200);
         undoStack = [];
         redoStack = [];
         updateHistoryButtons();
       }
-      updateSaveButton();
-      const summary = result.contourFormat === "SVG"
+      const isSvg = result.contourFormat === "SVG";
+      const summary = isSvg
         ? cwT("savedSvgMask")
         : cwT("savedOpenMask", {
           reason: contourState.reason
@@ -1562,18 +2115,39 @@
         });
       setStatus(
         silent
-          ? cwT("frameSilentSaved", { frame: displayFrame, summary })
-          : cwT("frameSaved", { frame: displayFrame, summary }),
+          ? cwT("frameSilentSaved", { frame: displayFrame, time: savedTime, summary })
+          : cwT("frameSaved", { frame: displayFrame, time: savedTime, summary }),
         "saved"
       );
+      if (!silent) {
+        showContourToast(
+          isSvg
+            ? cwT("toastSavedSvg", { frame: displayFrame })
+            : cwT("toastSavedOpen", { frame: displayFrame }),
+          isSvg ? "saved" : "warn"
+        );
+      }
     } catch (error) {
       pendingSave = false;
-      setStatus(cwT("saveFailed", { error: error.message }), "error");
+      saveErrorActive = true;
+      const errMsg = cwT("saveFailed", { error: error.message });
+      setStatus(errMsg, "error");
+      if (!silent) {
+        showContourToast(errMsg, "error");
+      }
     } finally {
       saving = false;
       pendingSave = false;
+      updateSaveButton();
     }
+    return ok;
   };
+
+  window.__vcmiContourApi = {
+    save: () => saveAll(false),
+    isDirty: () => hasUnsavedChanges(),
+  };
+  updateSaveButton();
 
   const svgNamespace = "http://www.w3.org/2000/svg";
   const contourSvg = document.createElementNS(svgNamespace, "svg");
@@ -1951,6 +2525,7 @@
     eraserCursor.classList.add("is-visible");
   }
 
+  let onSamModeChanged = null;
   const originalSetMode = setMode;
   setMode = (nextMode) => {
     if (nextMode === "sam") {
@@ -2072,7 +2647,6 @@
       updateEraserCursorSize();
     }
   });
-  restoreWorkbenchControls();
 
   const summary = elements.frameSummary;
   new MutationObserver(() => {
@@ -2086,7 +2660,7 @@
   });
   window.addEventListener("focus", syncMappingPanel);
 
-  mappingPanel.setFrameImageResolver(atlasThumb);
+  mappingPanel.setFrameImageResolver(frameImageResolverForPanel);
 
   const AUTO_CUTOUT_SCHEMES = [
     {
@@ -2270,7 +2844,7 @@
 
     try {
       const response = await fetch(
-        `api/auto-cutout/${encodeURIComponent(pairKey)}/${apiFrame}`,
+        scopedApiUrl(`api/auto-cutout/${encodeURIComponent(pairKey)}/${apiFrame}`, pairKey),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -2560,7 +3134,7 @@
     setSamStatus("正在预热 SAM 2.1 图像特征...", "running");
     try {
       const resp = await fetch(
-        `api/sam2-interactive/prewarm/${encodeURIComponent(pairKey)}/${apiFrame}`,
+        scopedApiUrl(`api/sam2-interactive/prewarm/${encodeURIComponent(pairKey)}/${apiFrame}`, pairKey),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -2582,13 +3156,13 @@
     }
   }
 
-  function onSamModeChanged(active) {
+  onSamModeChanged = function handleSamModeChanged(active) {
     renderSamOverlay();
     if (active) {
       updateSamSubModeUi();
       void prewarmSam2ForCurrentFrame();
     }
-  }
+  };
 
   async function invokeSam2Segment({ op, points, labels, bbox }) {
     if (samRequestBusy) {
@@ -2619,7 +3193,7 @@
     setSamStatus(op === "add" ? "正在并入局部..." : op === "subtract" ? "正在挖除区域..." : "正在实时分割...", "running");
     try {
       const response = await fetch(
-        `api/sam2-interactive/${encodeURIComponent(pairKey)}/${apiFrame}`,
+        scopedApiUrl(`api/sam2-interactive/${encodeURIComponent(pairKey)}/${apiFrame}`, pairKey),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -2885,7 +3459,7 @@
     setAiMagneticStatus("正在计算 AI 语义边缘图...", "running");
     try {
       const resp = await fetch(
-        `api/ai-edge-map/${encodeURIComponent(pairKey)}/${apiFrame}`,
+        scopedApiUrl(`api/ai-edge-map/${encodeURIComponent(pairKey)}/${apiFrame}`, pairKey),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -2933,6 +3507,7 @@
     }
   });
 
+  restoreWorkbenchControls();
   void refreshAutoCutoutSchemes();
 
   pollingMappingData();

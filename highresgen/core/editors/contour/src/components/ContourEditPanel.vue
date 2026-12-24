@@ -6,14 +6,22 @@ import { t } from "../lib/i18n.js";
 <template>
   <section class="panel edit-panel">
     <div class="panel-heading">
-      <h2>{{ t("editHeading") }}</h2>
+      <div class="panel-heading-title">
+        <h2>{{ t("editHeading") }}</h2>
+        <span
+          id="saveStateBadge"
+          class="save-state-badge"
+          role="status"
+          aria-live="polite"
+        />
+      </div>
       <button
         id="saveButton"
         class="button button-primary save-contour"
         type="button"
       >
         <Save :size="14" aria-hidden="true" style="vertical-align: -2px; margin-right: 4px" />
-        <span>{{ t("save") }}</span>
+        <span class="save-button-label">{{ t("save") }}</span>
       </button>
     </div>
 

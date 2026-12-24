@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import gc
 import importlib.util
 import io
 import json
@@ -11,6 +12,7 @@ import re
 import sys
 import urllib.error
 import urllib.request
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -22,18 +24,172 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 
 def _load_vlm_judge_module():
     vlm_judge_path = REPO_ROOT / "highresgen" / "tools" / "quality_eval" / "algo" / "vlm_judge.py"
-    spec = importlib.util.spec_from_file_location("_vcmi_vlm_judge", vlm_judge_path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    if not vlm_judge_path.is_file():
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("_vcmi_vlm_judge", vlm_judge_path)
+        if spec is None or spec.loader is None:
+            return None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        return module
+    except Exception:
+        sys.modules.pop("_vcmi_vlm_judge", None)
+        return None
 
 
 _vlm_judge = _load_vlm_judge_module()
-ManagedLocalVlmServer = _vlm_judge.ManagedLocalVlmServer
-VlmConfig = _vlm_judge.VlmConfig
-resolve_default_vlm_config = _vlm_judge.resolve_default_vlm_config
+if _vlm_judge is not None:
+    ManagedLocalVlmServer = _vlm_judge.ManagedLocalVlmServer
+    VlmConfig = _vlm_judge.VlmConfig
+    resolve_default_vlm_config = _vlm_judge.resolve_default_vlm_config
+else:
+    import subprocess
+    import time
+    from dataclasses import dataclass, field
+
+    _DEFAULT_LOCAL_VLM_CONFIG = Path(r"D:\AI\local-vlm\vlm_config.json")
+
+    @dataclass
+    class VlmConfig:  # type: ignore[no-redef]
+        base_url: str = ""
+        model: str = ""
+        api_key: str = ""
+        timeout_sec: int = 120
+        temperature: float = 0.0
+        server_exe: str = ""
+        model_path: str = ""
+        mmproj_path: str = ""
+        host: str = "127.0.0.1"
+        port: int = 8795
+        n_gpu_layers: int = 99
+        ctx_size: int = 6144
+        extra_args: list[str] = field(default_factory=list)
+
+        @property
+        def is_configured(self) -> bool:
+            return bool(self.base_url and self.model)
+
+        @property
+        def can_auto_start(self) -> bool:
+            return bool(
+                self.server_exe
+                and self.model_path
+                and self.mmproj_path
+                and Path(self.server_exe).is_file()
+                and Path(self.model_path).is_file()
+                and Path(self.mmproj_path).is_file()
+            )
+
+    def _probe_vlm_ready(base_url: str, timeout: float = 2.0) -> bool:
+        clean = base_url.rstrip("/")
+        health = (clean[:-3] if clean.endswith("/v1") else clean) + "/health"
+        for url in (health, clean + "/models"):
+            try:
+                with urllib.request.urlopen(url, timeout=timeout) as resp:
+                    if resp.status == 200:
+                        return True
+            except Exception:
+                continue
+        return False
+
+    def resolve_default_vlm_config(config_path: Path | str | None = None) -> VlmConfig | None:  # type: ignore[no-redef]
+        env_url = os.environ.get("VLM_BASE_URL", "").strip()
+        env_model = os.environ.get("VLM_MODEL", "").strip()
+        if env_url and env_model:
+            return VlmConfig(
+                base_url=env_url,
+                model=env_model,
+                api_key=os.environ.get("VLM_API_KEY") or os.environ.get("OPENAI_API_KEY") or "",
+            )
+        candidates: list[Path] = []
+        if config_path:
+            candidates.append(Path(config_path))
+        env_cfg = os.environ.get("VCMI_LOCAL_VLM_CONFIG", "").strip()
+        if env_cfg:
+            candidates.append(Path(env_cfg))
+        candidates.append(_DEFAULT_LOCAL_VLM_CONFIG)
+        for path in candidates:
+            if not path.is_file():
+                continue
+            data = json.loads(path.read_text(encoding="utf-8"))
+            cfg = VlmConfig(
+                base_url=data.get("base_url", f"http://{data.get('host', '127.0.0.1')}:{data.get('port', 8795)}/v1"),
+                model=data.get("model", "local-vlm"),
+                api_key=data.get("api_key", ""),
+                server_exe=data.get("server_exe", ""),
+                model_path=data.get("model_path", ""),
+                mmproj_path=data.get("mmproj_path", ""),
+                host=data.get("host", "127.0.0.1"),
+                port=int(data.get("port", 8795)),
+                n_gpu_layers=int(data.get("n_gpu_layers", 99)),
+                ctx_size=int(data.get("ctx_size", 6144)),
+                extra_args=list(data.get("extra_args") or []),
+            )
+            if cfg.can_auto_start or _probe_vlm_ready(cfg.base_url, timeout=1.5):
+                return cfg
+        return None
+
+    class ManagedLocalVlmServer:  # type: ignore[no-redef]
+        def __init__(self, config: VlmConfig, startup_timeout_sec: int = 120, log_path: Path | None = None) -> None:
+            self.config = config
+            self.startup_timeout_sec = startup_timeout_sec
+            self.log_path = log_path
+            self._proc: subprocess.Popen[bytes] | None = None
+            self._log_fh = None
+
+        def __enter__(self) -> "ManagedLocalVlmServer":
+            if _probe_vlm_ready(self.config.base_url, timeout=2.0) or not self.config.can_auto_start:
+                return self
+            cmd = [
+                self.config.server_exe,
+                "-m", self.config.model_path,
+                "--mmproj", self.config.mmproj_path,
+                "--host", self.config.host,
+                "--port", str(self.config.port),
+                "-ngl", str(self.config.n_gpu_layers),
+                "-c", str(self.config.ctx_size),
+                "--alias", self.config.model,
+                *self.config.extra_args,
+            ]
+            stdout_dst = subprocess.DEVNULL
+            if self.log_path is not None:
+                self.log_path.parent.mkdir(parents=True, exist_ok=True)
+                self._log_fh = self.log_path.open("wb")
+                stdout_dst = self._log_fh
+            kwargs: dict[str, Any] = {"stdout": stdout_dst, "stderr": subprocess.STDOUT}
+            if os.name == "nt":
+                kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            self._proc = subprocess.Popen(cmd, **kwargs)
+            deadline = time.monotonic() + self.startup_timeout_sec
+            while time.monotonic() < deadline:
+                if self._proc.poll() is not None:
+                    raise RuntimeError(f"Local VLM server exited early with code {self._proc.returncode}")
+                if _probe_vlm_ready(self.config.base_url, timeout=1.5):
+                    return self
+                time.sleep(0.5)
+            self.__exit__(None, None, None)
+            raise TimeoutError(f"Local VLM server failed to become ready within {self.startup_timeout_sec}s")
+
+        def __exit__(self, exc_type, exc, tb) -> None:
+            if self._proc is not None:
+                try:
+                    self._proc.terminate()
+                    self._proc.wait(timeout=10)
+                except Exception:
+                    try:
+                        self._proc.kill()
+                        self._proc.wait(timeout=5)
+                    except Exception:
+                        pass
+                self._proc = None
+            if self._log_fh is not None:
+                try:
+                    self._log_fh.close()
+                except Exception:
+                    pass
+                self._log_fh = None
 DEFAULT_MATTING_MODEL_DIRS = (
     Path(os.environ["VCMI_HD_MATTING_MODELS_DIR"])
     if os.environ.get("VCMI_HD_MATTING_MODELS_DIR")
@@ -46,7 +202,47 @@ EXTRA_ORT_SITE_PACKAGES = (
 )
 
 
+_DLL_DIR_HANDLES: list[Any] = []
+_CUDA_DLLS_PREPARED = False
+
+
+def _ensure_cuda_dll_paths() -> None:
+    """Expose bundled PyTorch CUDA 12 / cuDNN 9 DLLs to onnxruntime-gpu on Windows without importing torch."""
+    global _CUDA_DLLS_PREPARED
+    if _CUDA_DLLS_PREPARED or sys.platform != "win32":
+        return
+    _CUDA_DLLS_PREPARED = True
+
+    candidate_dirs: list[Path] = []
+    try:
+        spec = importlib.util.find_spec("torch")
+        if spec is not None and spec.origin:
+            candidate_dirs.append(Path(spec.origin).resolve().parent / "lib")
+    except Exception:
+        pass
+    candidate_dirs.append(Path(sys.prefix) / "Lib" / "site-packages" / "torch" / "lib")
+
+    current_path = os.environ.get("PATH", "")
+    path_entries = [p.lower() for p in current_path.split(os.pathsep) if p]
+    prepend: list[str] = []
+    for d in candidate_dirs:
+        if not d.is_dir():
+            continue
+        resolved = str(d.resolve())
+        if hasattr(os, "add_dll_directory"):
+            try:
+                _DLL_DIR_HANDLES.append(os.add_dll_directory(resolved))
+            except OSError:
+                pass
+        if resolved.lower() not in path_entries:
+            prepend.append(resolved)
+            path_entries.append(resolved.lower())
+    if prepend:
+        os.environ["PATH"] = os.pathsep.join(prepend) + (os.pathsep + current_path if current_path else "")
+
+
 def _ensure_onnxruntime():
+    _ensure_cuda_dll_paths()
     try:
         import onnxruntime as ort  # type: ignore
 
@@ -113,62 +309,133 @@ def find_sam2_model_dir(build_root: Path | None = None) -> Path | None:
 
 
 class BiRefNetRunner:
-    """Single-active-session ONNX Runtime BiRefNet runner with bounded memory."""
+    """ONNX Runtime BiRefNet runner preferring CUDA (when available) with multi-session LRU caching."""
 
     MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(3, 1, 1)
     STD = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(3, 1, 1)
 
-    def __init__(self, build_root: Path | None = None) -> None:
+    def __init__(
+        self,
+        build_root: Path | None = None,
+        max_sessions: int = 2,
+        prefer_gpu: bool = True,
+    ) -> None:
         self.build_root = build_root
-        self._active_path: Path | None = None
-        self._session = None
-        self._input_name: str = ""
-        self._input_hw: tuple[int, int] = (1024, 1024)
+        self.max_sessions = max(1, int(max_sessions))
+        self.prefer_gpu = bool(prefer_gpu)
+        self._sessions: OrderedDict[tuple[Path, str], dict[str, Any]] = OrderedDict()
+        self._last_provider: str = "CPU"
 
-    def _get_session(self, model_path: Path):
-        resolved = model_path.resolve()
-        if self._session is not None and self._active_path == resolved:
-            return self._session
-        self._session = None
-        self._active_path = None
+    @property
+    def last_provider(self) -> str:
+        return self._last_provider
 
+    def _want_cuda(self, force_cpu: bool) -> bool:
+        if force_cpu or not self.prefer_gpu:
+            return False
+        env_dev = os.environ.get("VCMI_HD_MATTING_DEVICE", "auto").strip().lower()
+        if env_dev == "cpu":
+            return False
+        ort = _ensure_onnxruntime()
+        return "CUDAExecutionProvider" in ort.get_available_providers()
+
+    def _create_session(self, resolved: Path, use_cuda: bool) -> dict[str, Any]:
         ort = _ensure_onnxruntime()
         so = ort.SessionOptions()
-        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
-        so.enable_cpu_mem_arena = False
-        so.enable_mem_pattern = False
-        so.intra_op_num_threads = max(4, min(10, (os.cpu_count() or 8) // 2))
-        so.inter_op_num_threads = 1
         so.log_severity_level = 3
 
-        sess = ort.InferenceSession(str(resolved), sess_options=so, providers=["CPUExecutionProvider"])
+        if use_cuda:
+            so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+            so.enable_mem_pattern = True
+            cuda_opts = {
+                "device_id": 0,
+                "arena_extend_strategy": "kSameAsRequested",
+                "cudnn_conv_algo_search": "HEURISTIC",
+                "cudnn_conv_use_max_workspace": "0",
+            }
+            sess = ort.InferenceSession(
+                str(resolved),
+                sess_options=so,
+                providers=[("CUDAExecutionProvider", cuda_opts), "CPUExecutionProvider"],
+            )
+            provider = "CUDA" if "CUDAExecutionProvider" in sess.get_providers() else "CPU"
+            run_options = ort.RunOptions()
+            if provider == "CUDA":
+                # Shrink GPU BFC arena after each run so each resident session holds ~580 MB instead of ~7 GB.
+                run_options.add_run_config_entry("memory.enable_memory_arena_shrinkage", "gpu:0")
+        else:
+            so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
+            so.enable_cpu_mem_arena = False
+            so.enable_mem_pattern = False
+            so.intra_op_num_threads = max(4, min(16, (os.cpu_count() or 8) // 2))
+            so.inter_op_num_threads = 1
+            sess = ort.InferenceSession(
+                str(resolved),
+                sess_options=so,
+                providers=["CPUExecutionProvider"],
+            )
+            provider = "CPU"
+            run_options = None
+
         inp = sess.get_inputs()[0]
-        self._input_name = inp.name
         shape = inp.shape
         if len(shape) == 4 and isinstance(shape[2], int) and isinstance(shape[3], int):
-            self._input_hw = (shape[2], shape[3])
+            input_hw = (shape[2], shape[3])
         else:
-            self._input_hw = (1024, 1024)
-        self._session = sess
-        self._active_path = resolved
-        return sess
+            input_hw = (1024, 1024)
+        return {
+            "session": sess,
+            "input_name": inp.name,
+            "input_hw": input_hw,
+            "provider": provider,
+            "run_options": run_options,
+        }
 
-    def predict(self, image: Image.Image, variant: str) -> Image.Image | None:
-        model_path = find_birefnet_model(variant, self.build_root)
-        if model_path is None:
-            return None
-        sess = self._get_session(model_path)
-        rgb = image.convert("RGB")
-        h, w = self._input_hw
-        resized = rgb.resize((w, h), Image.Resampling.BILINEAR)
+    def _get_session(self, model_path: Path, force_cpu: bool = False) -> dict[str, Any]:
+        resolved = model_path.resolve()
+        use_cuda = self._want_cuda(force_cpu)
+        mode_tag = "cuda" if use_cuda else "cpu"
+        cache_key = (resolved, mode_tag)
+
+        if cache_key in self._sessions:
+            self._sessions.move_to_end(cache_key)
+            return self._sessions[cache_key]
+
+        while len(self._sessions) >= self.max_sessions:
+            self._sessions.popitem(last=False)
+            gc.collect()
+
+        try:
+            entry = self._create_session(resolved, use_cuda)
+        except Exception:
+            if not use_cuda:
+                raise
+            # Fallback cleanly to CPU when CUDA EP initialization fails (e.g. OOM or driver error).
+            gc.collect()
+            entry = self._create_session(resolved, False)
+            cache_key = (resolved, "cpu")
+
+        self._sessions[cache_key] = entry
+        return entry
+
+    def _run_entry(self, entry: dict[str, Any], rgb: Image.Image) -> Image.Image:
+        h, w = entry["input_hw"]
+        resized = rgb if rgb.size == (w, h) else rgb.resize((w, h), Image.Resampling.BILINEAR)
         arr = np.asarray(resized, dtype=np.float32) / 255.0
         chw = np.transpose(arr, (2, 0, 1))
         norm = (chw - self.MEAN) / self.STD
         tensor = np.expand_dims(norm, axis=0).astype(np.float32)
 
-        logits = sess.run(None, {self._input_name: tensor})[0]
+        logits = entry["session"].run(
+            None,
+            {entry["input_name"]: tensor},
+            run_options=entry.get("run_options"),
+        )[0]
         logits = np.squeeze(logits).astype(np.float32)
-        logits = np.where(np.isfinite(logits), logits, -60.0)
+        finite_mask = np.isfinite(logits)
+        if not np.any(finite_mask):
+            raise RuntimeError("BiRefNet produced non-finite output.")
+        logits = np.where(finite_mask, logits, -60.0)
         logits = np.clip(logits, -60.0, 60.0)
         probs = 1.0 / (1.0 + np.exp(-logits))
         p_min = float(probs.min())
@@ -181,9 +448,43 @@ class BiRefNetRunner:
             mask_im = mask_im.resize(rgb.size, Image.Resampling.LANCZOS)
         return mask_im
 
+    def predict(
+        self,
+        image: Image.Image,
+        variant: str,
+        *,
+        force_cpu: bool = False,
+    ) -> Image.Image | None:
+        model_path = find_birefnet_model(variant, self.build_root)
+        if model_path is None:
+            return None
+        rgb = image.convert("RGB")
+        entry = self._get_session(model_path, force_cpu=force_cpu)
+        try:
+            mask_im = self._run_entry(entry, rgb)
+            self._last_provider = entry["provider"]
+            return mask_im
+        except Exception:
+            if entry["provider"] != "CUDA":
+                raise
+            # Evict failing CUDA session and retry once on CPU.
+            self._sessions.pop((model_path.resolve(), "cuda"), None)
+            gc.collect()
+            cpu_entry = self._get_session(model_path, force_cpu=True)
+            mask_im = self._run_entry(cpu_entry, rgb)
+            self._last_provider = cpu_entry["provider"]
+            return mask_im
+
     def release(self) -> None:
-        self._session = None
-        self._active_path = None
+        self._sessions.clear()
+        gc.collect()
+        if "torch" in sys.modules:
+            try:
+                torch = sys.modules["torch"]
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
 
 
 class Sam2Runner:

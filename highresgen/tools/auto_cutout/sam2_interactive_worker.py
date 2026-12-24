@@ -1,11 +1,14 @@
-"""Persistent stdio JSON-line SAM 2.1 worker with embedding cache, Focal-SAM2 ROI, and AI edge map."""
+"""Persistent stdio JSON-line cutout worker: CUDA BiRefNet, SAM 2.1 interactive/edge-map, and warm VLM pipelines."""
 
 from __future__ import annotations
 
 import argparse
+import atexit
+import gc
 import json
 import os
 import sys
+import threading
 import time
 from collections import OrderedDict
 from pathlib import Path
@@ -14,7 +17,14 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageFilter
 
-from .models import find_sam2_model_dir
+from .models import (
+    BiRefNetRunner,
+    ManagedLocalVlmServer,
+    Sam2Runner,
+    find_sam2_model_dir,
+    resolve_default_vlm_config,
+)
+from .pipeline import _max_combine, run_vlm_sam2_loop, run_vlm_select
 
 
 def _sobel_edge_u8(prob_01: np.ndarray) -> np.ndarray:
@@ -60,18 +70,31 @@ class InteractiveSam2Engine:
         import torch  # type: ignore
         from transformers import Sam2Model, Sam2Processor  # type: ignore
 
-        req_dev = os.environ.get("VCMI_HD_SAM2_DEVICE", "cpu").strip().lower()
-        if req_dev == "cuda" and torch.cuda.is_available():
+        req_dev = os.environ.get("VCMI_HD_SAM2_DEVICE", "auto").strip().lower()
+        if req_dev in ("auto", "cuda", "gpu") and torch.cuda.is_available():
             self._device = "cuda"
             dtype = torch.float16
         else:
             self._device = "cpu"
             dtype = torch.float32
-            torch.set_num_threads(max(4, min(10, (os.cpu_count() or 8) // 2)))
+            torch.set_num_threads(max(4, min(16, (os.cpu_count() or 8) // 2)))
 
         self._processor = Sam2Processor.from_pretrained(str(model_dir))
         self._model = Sam2Model.from_pretrained(str(model_dir), dtype=dtype).to(self._device).eval()
         self._model_name = model_dir.name
+
+    def release(self) -> None:
+        self._embed_cache.clear()
+        self._model = None
+        self._processor = None
+        gc.collect()
+        if "torch" in sys.modules:
+            try:
+                torch = sys.modules["torch"]
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
 
     def _get_embeddings(self, image_key: str, image_path: Path) -> tuple[dict[str, Any], bool, int]:
         self.ensure_loaded()
@@ -404,64 +427,325 @@ class InteractiveSam2Engine:
         }
 
 
+class UnifiedCutoutWorker:
+    """Keeps CUDA BiRefNet, SAM 2.1, and optional local VLM warm while enforcing 8 GB VRAM hygiene."""
+
+    def __init__(self, build_root: Path | None = None, mask_cache_size: int = 24) -> None:
+        self.build_root = build_root
+        self.sam2 = InteractiveSam2Engine(build_root=build_root)
+        self.birefnet = BiRefNetRunner(build_root=build_root, max_sessions=2, prefer_gpu=True)
+        self._vlm_sam2: Sam2Runner | None = None
+        self._vlm_server: ManagedLocalVlmServer | None = None
+        self._vlm_config_key: str = ""
+        self._mask_cache: OrderedDict[str, Image.Image] = OrderedDict()
+        self._mask_cache_size = max(4, int(mask_cache_size))
+        self._lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._last_activity = time.monotonic()
+        try:
+            self._idle_sec = max(0.0, float(os.environ.get("VCMI_HD_CUTOUT_IDLE_SEC", "180")))
+        except ValueError:
+            self._idle_sec = 180.0
+        self._reaper = threading.Thread(target=self._reaper_loop, daemon=True)
+        self._reaper.start()
+
+    def _reaper_loop(self) -> None:
+        while not self._stop_event.wait(15.0):
+            if self._idle_sec <= 0.0:
+                continue
+            if time.monotonic() - self._last_activity < self._idle_sec:
+                continue
+            if self._lock.acquire(blocking=False):
+                try:
+                    if time.monotonic() - self._last_activity >= self._idle_sec:
+                        self._release_gpu_and_vlm_locked()
+                finally:
+                    self._lock.release()
+
+    def _stop_vlm_locked(self) -> None:
+        if self._vlm_server is not None:
+            try:
+                self._vlm_server.__exit__(None, None, None)
+            except Exception:
+                pass
+            self._vlm_server = None
+            self._vlm_config_key = ""
+
+    def _release_gpu_and_vlm_locked(self) -> None:
+        self._stop_vlm_locked()
+        self.birefnet.release()
+        self.sam2.release()
+        if self._vlm_sam2 is not None:
+            self._vlm_sam2.release()
+            self._vlm_sam2 = None
+
+    def _ensure_vlm_locked(self, vlm_config) -> None:
+        cfg_key = f"{vlm_config.base_url}|{vlm_config.model}"
+        if self._vlm_server is not None and self._vlm_config_key == cfg_key:
+            return
+        self._stop_vlm_locked()
+        srv = ManagedLocalVlmServer(vlm_config)
+        srv.__enter__()
+        self._vlm_server = srv
+        self._vlm_config_key = cfg_key
+
+    def _mask_cache_id(self, image_key: str, image_path: Path, variant: str) -> str:
+        stat = image_path.stat()
+        return f"{image_key}|{stat.st_size}|{stat.st_mtime_ns}|{variant}"
+
+    def _get_cached_mask_locked(self, cache_id: str) -> Image.Image | None:
+        if cache_id in self._mask_cache:
+            self._mask_cache.move_to_end(cache_id)
+            return self._mask_cache[cache_id]
+        return None
+
+    def _put_cached_mask_locked(self, cache_id: str, mask: Image.Image) -> None:
+        self._mask_cache[cache_id] = mask
+        self._mask_cache.move_to_end(cache_id)
+        while len(self._mask_cache) > self._mask_cache_size:
+            self._mask_cache.popitem(last=False)
+
+    def _predict_birefnet_variant_locked(
+        self,
+        rgb: Image.Image,
+        image_key: str,
+        image_path: Path,
+        variant: str,
+        *,
+        force_cpu: bool = False,
+    ) -> tuple[Image.Image | None, bool, str]:
+        cid = self._mask_cache_id(image_key, image_path, variant)
+        cached = self._get_cached_mask_locked(cid)
+        if cached is not None:
+            return cached, True, "Cache"
+        mask = self.birefnet.predict(rgb, variant, force_cpu=force_cpu)
+        if mask is None:
+            return None, False, ""
+        self._put_cached_mask_locked(cid, mask)
+        return mask, False, self.birefnet.last_provider
+
+    def _handle_birefnet_locked(self, req: dict[str, Any]) -> dict[str, Any]:
+        variant = str(req.get("variant", "union")).strip().lower()
+        image_key = str(req.get("imageKey", ""))
+        image_path = Path(str(req["imagePath"]))
+        output_mask_path = Path(str(req["outputMaskPath"]))
+        if variant not in ("portrait", "general", "union"):
+            return {"ok": False, "error": f"Unknown BiRefNet variant: {variant}"}
+
+        t0 = time.monotonic()
+        rgb = Image.open(image_path).convert("RGB")
+
+        needed = ("portrait", "general") if variant == "union" else (variant,)
+        all_cached = all(
+            self._get_cached_mask_locked(self._mask_cache_id(image_key, image_path, v)) is not None
+            for v in needed
+        )
+        # Reclaim VLM VRAM when running fresh CUDA BiRefNet so 8 GB VRAM never spills to WDDM RAM.
+        if not all_cached and self._vlm_server is not None:
+            self._stop_vlm_locked()
+
+        if variant == "union":
+            m_p, hit_p, prov_p = self._predict_birefnet_variant_locked(rgb, image_key, image_path, "portrait")
+            if m_p is None:
+                return {"ok": False, "error": "未找到 birefnet-portrait ONNX 模型文件。"}
+            m_g, hit_g, prov_g = self._predict_birefnet_variant_locked(rgb, image_key, image_path, "general")
+            if m_g is None:
+                return {"ok": False, "error": "未找到 birefnet-general ONNX 模型文件。"}
+            final_mask = _max_combine(m_p, m_g)
+            cache_hit = hit_p and hit_g
+            if cache_hit:
+                provider = "CUDA(Cache)" if self.birefnet.last_provider == "CUDA" else "Cache"
+            else:
+                providers = [p for p in (prov_p, prov_g) if p and p != "Cache"]
+                provider = "+".join(dict.fromkeys(providers)) or self.birefnet.last_provider
+        else:
+            final_mask, cache_hit, provider = self._predict_birefnet_variant_locked(
+                rgb, image_key, image_path, variant
+            )
+            if final_mask is None:
+                return {"ok": False, "error": f"未找到 birefnet-{variant} ONNX 模型文件。"}
+            if cache_hit and self.birefnet.last_provider == "CUDA":
+                provider = "CUDA(Cache)"
+
+        output_mask_path.parent.mkdir(parents=True, exist_ok=True)
+        final_mask.convert("L").save(output_mask_path)
+        return {
+            "ok": True,
+            "provider": provider,
+            "cacheHit": cache_hit,
+            "elapsedMs": int((time.monotonic() - t0) * 1000),
+        }
+
+    def _handle_vlm_cutout_locked(self, req: dict[str, Any]) -> dict[str, Any]:
+        mode = str(req.get("mode", "")).strip().lower()
+        if mode not in ("vlm-select", "vlm-sam2"):
+            return {"ok": False, "error": f"Unsupported VLM cutout mode: {mode}"}
+
+        image_key = str(req.get("imageKey", ""))
+        image_path = Path(str(req["imagePath"]))
+        output_mask_path = Path(str(req["outputMaskPath"]))
+        vlm_cfg_raw = str(req.get("vlmConfig", "")).strip()
+        max_rounds = int(req.get("maxRounds", 2))
+
+        vlm_config = resolve_default_vlm_config(vlm_cfg_raw or None)
+        if vlm_config is None:
+            return {"ok": False, "error": "未找到本地 VLM 配置文件（D:/AI/local-vlm/vlm_config.json）。"}
+
+        rgb = Image.open(image_path).convert("RGB")
+        extra_candidates: dict[str, Image.Image] = {}
+        raw_extras = req.get("extraCandidates") or {}
+        if isinstance(raw_extras, dict):
+            for k, p_str in raw_extras.items():
+                p = Path(str(p_str))
+                if p.is_file():
+                    extra_candidates[str(k)] = Image.open(p).convert("L")
+
+        # Compute/reuse BiRefNet portrait & general masks on CUDA first, then free GPU VRAM for Qwen3-VL-8B.
+        precomputed: dict[str, Image.Image] = {}
+        missing = [
+            v
+            for v in ("portrait", "general")
+            if self._get_cached_mask_locked(self._mask_cache_id(image_key, image_path, v)) is None
+        ]
+        if missing and self._vlm_server is not None:
+            # Running BiRefNet on CPU takes ~35s vs ~0.5s on CUDA + ~4s VLM reload; prefer freeing VLM first.
+            self._stop_vlm_locked()
+
+        for v in ("portrait", "general"):
+            mask, _, _ = self._predict_birefnet_variant_locked(rgb, image_key, image_path, v)
+            if mask is not None:
+                precomputed[v] = mask
+
+        # Release CUDA models before VLM (~6 GB VRAM) runs so RTX 4060 8 GB never spills to shared RAM.
+        self.birefnet.release()
+        self.sam2.release()
+        self._ensure_vlm_locked(vlm_config)
+
+        if mode == "vlm-select":
+            res = run_vlm_select(
+                source=rgb,
+                vlm_config=vlm_config,
+                birefnet=None,
+                extra_candidates=extra_candidates,
+                precomputed_birefnet=precomputed,
+            )
+        else:
+            if self._vlm_sam2 is None:
+                self._vlm_sam2 = Sam2Runner(build_root=self.build_root)
+            res = run_vlm_sam2_loop(
+                source=rgb,
+                vlm_config=vlm_config,
+                sam2=self._vlm_sam2,
+                birefnet=None,
+                max_rounds=max_rounds,
+                precomputed_birefnet=precomputed,
+            )
+
+        output_mask_path.parent.mkdir(parents=True, exist_ok=True)
+        res.mask.convert("L").save(output_mask_path)
+        return {
+            "ok": True,
+            "mode": res.mode,
+            "selectedScheme": res.selected_scheme,
+            "provider": res.provider,
+            "verdict": res.verdict,
+            "score": res.score,
+            "rounds": res.rounds,
+            "reason": res.reason,
+            "defects": res.defects,
+            "details": res.details,
+            "elapsedMs": res.elapsed_ms,
+        }
+
+    def handle(self, req: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+        cmd = str(req.get("cmd", "")).strip().lower()
+        with self._lock:
+            self._last_activity = time.monotonic()
+            if cmd == "quit":
+                self._release_gpu_and_vlm_locked()
+                return {"ok": True, "bye": True}, True
+            if cmd == "ping":
+                self.sam2.ensure_loaded()
+                return {"ok": True, "device": self.sam2._device, "model": self.sam2._model_name}, False
+            if cmd == "birefnet":
+                return self._handle_birefnet_locked(req), False
+            if cmd == "vlm_cutout":
+                return self._handle_vlm_cutout_locked(req), False
+            if cmd in ("prewarm", "edge_map", "segment"):
+                if self._vlm_server is not None and self.sam2._model is None:
+                    self._stop_vlm_locked()
+                if cmd == "prewarm":
+                    return (
+                        self.sam2.prewarm(
+                            image_key=str(req.get("imageKey", "")),
+                            image_path=Path(str(req["imagePath"])),
+                        ),
+                        False,
+                    )
+                if cmd == "edge_map":
+                    return (
+                        self.sam2.edge_map(
+                            image_key=str(req.get("imageKey", "")),
+                            image_path=Path(str(req["imagePath"])),
+                            output_edge_path=Path(str(req["outputEdgePath"])),
+                        ),
+                        False,
+                    )
+                base_raw = req.get("baseMaskPath")
+                return (
+                    self.sam2.segment(
+                        image_key=str(req.get("imageKey", "")),
+                        image_path=Path(str(req["imagePath"])),
+                        points=list(req.get("points") or []),
+                        labels=list(req.get("labels") or []),
+                        bbox=req.get("bbox"),
+                        granularity=str(req.get("granularity", "auto")),
+                        op=str(req.get("op", "replace")),
+                        focal=bool(req.get("focal", False)),
+                        base_mask_path=Path(str(base_raw)) if base_raw else None,
+                        output_mask_path=Path(str(req["outputMaskPath"])),
+                    ),
+                    False,
+                )
+            return {"ok": False, "error": f"Unknown command: {cmd}"}, False
+
+    def shutdown(self) -> None:
+        self._stop_event.set()
+        with self._lock:
+            self._release_gpu_and_vlm_locked()
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Persistent interactive SAM 2.1 JSON-line worker.")
+    parser = argparse.ArgumentParser(description="Persistent interactive cutout JSON-line worker.")
     parser.add_argument("--build-root", type=Path, default=None)
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    engine = InteractiveSam2Engine(build_root=args.build_root)
+    worker = UnifiedCutoutWorker(build_root=args.build_root)
+    atexit.register(worker.shutdown)
     sys.stdout.write(json.dumps({"ok": True, "ready": True}) + "\n")
     sys.stdout.flush()
 
-    for raw_line in sys.stdin:
-        line = raw_line.strip()
-        if not line:
-            continue
-        try:
-            req = json.loads(line)
-            cmd = str(req.get("cmd", "")).strip().lower()
-            if cmd == "quit":
-                sys.stdout.write(json.dumps({"ok": True, "bye": True}) + "\n")
-                sys.stdout.flush()
-                return 0
-            if cmd == "ping":
-                engine.ensure_loaded()
-                resp = {"ok": True, "device": engine._device, "model": engine._model_name}
-            elif cmd == "prewarm":
-                resp = engine.prewarm(
-                    image_key=str(req.get("imageKey", "")),
-                    image_path=Path(str(req["imagePath"])),
-                )
-            elif cmd == "edge_map":
-                resp = engine.edge_map(
-                    image_key=str(req.get("imageKey", "")),
-                    image_path=Path(str(req["imagePath"])),
-                    output_edge_path=Path(str(req["outputEdgePath"])),
-                )
-            elif cmd == "segment":
-                base_raw = req.get("baseMaskPath")
-                resp = engine.segment(
-                    image_key=str(req.get("imageKey", "")),
-                    image_path=Path(str(req["imagePath"])),
-                    points=list(req.get("points") or []),
-                    labels=list(req.get("labels") or []),
-                    bbox=req.get("bbox"),
-                    granularity=str(req.get("granularity", "auto")),
-                    op=str(req.get("op", "replace")),
-                    focal=bool(req.get("focal", False)),
-                    base_mask_path=Path(str(base_raw)) if base_raw else None,
-                    output_mask_path=Path(str(req["outputMaskPath"])),
-                )
-            else:
-                resp = {"ok": False, "error": f"Unknown command: {cmd}"}
-        except Exception as exc:
-            resp = {"ok": False, "error": str(exc)}
+    try:
+        for raw_line in sys.stdin:
+            line = raw_line.strip()
+            if not line:
+                continue
+            should_exit = False
+            try:
+                req = json.loads(line)
+                resp, should_exit = worker.handle(req)
+            except Exception as exc:
+                resp = {"ok": False, "error": str(exc)}
 
-        sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
-        sys.stdout.flush()
+            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+            if should_exit:
+                return 0
+    finally:
+        worker.shutdown()
     return 0
 
 
