@@ -1346,10 +1346,14 @@ void DefPairingEditorServer::handleRequest(
 	{
 		QMutexLocker locker(&requestMutex);
 		const QUrlQuery queryItems(query);
-		const QString requestedModId =
-			queryItems.queryItemValue(QStringLiteral("mod"));
-		const QString requestedConfigName =
-			queryItems.queryItemValue(QStringLiteral("config"));
+		const QString requestedModId = queryItems.queryItemValue(
+			QStringLiteral("mod"),
+			QUrl::FullyDecoded
+		);
+		const QString requestedConfigName = queryItems.queryItemValue(
+			QStringLiteral("config"),
+			QUrl::FullyDecoded
+		);
 		if(!requestedModId.isEmpty() || !requestedConfigName.isEmpty())
 		{
 			setActiveModIdLocked(
@@ -1359,8 +1363,9 @@ void DefPairingEditorServer::handleRequest(
 					: requestedConfigName
 			);
 		}
-		const QString requestedMapping =
-			queryItems.queryItemValue(QStringLiteral("mapping")).trimmed();
+		const QString requestedMapping = queryItems
+			.queryItemValue(QStringLiteral("mapping"), QUrl::FullyDecoded)
+			.trimmed();
 		const bool isMappingScopedApi =
 			path.startsWith(QStringLiteral("api/"))
 			&& path != QStringLiteral("api/mappings")
@@ -4558,7 +4563,10 @@ void DefPairingEditorServer::handleImageRequest(
 		const bool extractFile = variant != QStringLiteral("hd-info");
 		const auto lookup = lookupGeneratedImageFrame(
 			modId,
-			parameters.queryItemValue(QStringLiteral("config")),
+			parameters.queryItemValue(
+				QStringLiteral("config"),
+				QUrl::FullyDecoded
+			),
 			imageResource.entry,
 			imageResource.group,
 			imageResource.frame,
@@ -4734,7 +4742,10 @@ void DefPairingEditorServer::handleImageRequest(
 
 	const QString maskPath = maskPathForImageResource(
 		modId,
-		parameters.queryItemValue(QStringLiteral("config")),
+		parameters.queryItemValue(
+			QStringLiteral("config"),
+			QUrl::FullyDecoded
+		),
 		imageResource.physicalPath,
 		imageResource.entry,
 		imageResource.group,

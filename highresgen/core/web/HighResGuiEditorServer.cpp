@@ -271,7 +271,8 @@ void HighResGuiEditorServer::handleRequest(
 		if(queryItems.hasQueryItem(QStringLiteral("config")))
 		{
 			payload["config"] = queryItems.queryItemValue(
-				QStringLiteral("config")
+				QStringLiteral("config"),
+				QUrl::FullyDecoded
 			);
 		}
 		if(queryItems.hasQueryItem(QStringLiteral("scale")))

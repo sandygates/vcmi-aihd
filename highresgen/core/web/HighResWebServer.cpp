@@ -215,16 +215,19 @@ bool HighResWebServer::start(QString & error)
 		}
 
 		ActiveRequestGuard active(activeRequests);
-		const QString decodedTarget = QUrl::fromPercentEncoding(
-			QByteArray::fromStdString(request.target)
-		);
-		const int queryStart = decodedTarget.indexOf(QLatin1Char('?'));
-		path = queryStart < 0
-			? decodedTarget
-			: decodedTarget.left(queryStart);
-		const QString query = queryStart < 0
-			? QString()
-			: decodedTarget.mid(queryStart + 1);
+		const QByteArray rawTargetBytes =
+			QByteArray::fromStdString(request.target);
+		const int queryStart = rawTargetBytes.indexOf('?');
+		const QByteArray rawPathBytes = queryStart < 0
+			? rawTargetBytes
+			: rawTargetBytes.left(queryStart);
+		QByteArray rawQueryBytes = queryStart < 0
+			? QByteArray()
+			: rawTargetBytes.mid(queryStart + 1);
+		// Browser URLSearchParams encodes spaces as '+', which QUrlQuery does not decode.
+		rawQueryBytes.replace('+', "%20");
+		path = QUrl::fromPercentEncoding(rawPathBytes);
+		const QString query = QString::fromUtf8(rawQueryBytes);
 		const QByteArray method = QByteArray::fromStdString(request.method);
 		const QByteArray body(
 			request.body.data(),

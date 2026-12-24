@@ -336,7 +336,7 @@ highres_realesrgan_core.exe --manifest path/to/job.json
 - `special.menu-keying`：在 X4 推理前按配置菜单背景对 `config/mainmenu.json` 布局项执行抠像。
 - `special.crop-upscaled`：对共享源图执行 X4 超分并裁剪目标矩形，用于共享背景 `GAMSELBK -> MAINMENU`。
 - `special.un-specialty`：将生物战斗动画帧居中裁切后合成在 `TWCRPORT` 背景方框上，执行 X4 超分并按目标画布缩放到所选倍率，用于 `UN32` 与 `UN44` 生物特长图标。
-- `special.adventure-frame`：以目标冒险地图动画为引导，按同一生物的参考帧主体尺寸与所有映射帧联合边界计算统一缩放比例与底部居中锚点，对战斗帧执行 X4 超分并按固定变换渲染到目标画布（支持 `flipX` 与显式 `crop` 截取框覆盖），用于 `ADVENTURE_FRAME_MAPPINGS`。
+- `special.adventure-frame`：以目标冒险地图动画为引导，按同一生物的参考帧主体尺寸与所有映射帧联合边界计算统一缩放比例与底部居中锚点，对战斗帧执行 X4 超分并按固定变换渲染到目标画布（支持 `flipX` 与显式 `crop` 截取框覆盖），用于 `Adventure Frame Mappings`。
 
 特化映射依赖启用 Qt 的运行时。独立的非 Qt 构建会明确报错，而不是静默回退到通用处理。
 
