@@ -726,15 +726,23 @@ input:focus-visible,
 .panel-controls {
   flex: none;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   padding: 7px 8px;
   border-bottom: 1px solid var(--line);
   background: var(--surface-muted);
 }
 
+.panel-controls > .search-box {
+  flex: 1 1 160px;
+  min-width: 160px;
+}
+
 .panel-toolbar {
-  flex: none;
+  flex: 0 1 auto;
+  max-width: 100%;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -750,7 +758,8 @@ input:focus-visible,
 }
 
 .tree-search-field {
-  flex: none;
+  flex: 1 1 140px;
+  min-width: 140px;
   margin: 0;
 }
 
@@ -1058,7 +1067,8 @@ input:focus-visible,
 }
 
 .mapping-search {
-  width: 100%;
+  flex: 1 1 180px;
+  min-width: 180px;
 }
 
 .mapping-frame-table {
@@ -1783,8 +1793,9 @@ input:focus-visible,
 
 .file-toolbar {
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   padding: 7px 8px;
   border-bottom: 1px solid var(--line);
@@ -1792,8 +1803,8 @@ input:focus-visible,
 }
 
 .file-toolbar > .search-box {
-  min-width: 0;
-  width: 100%;
+  flex: 1 1 180px;
+  min-width: 180px;
 }
 
 .file-toolbar-actions {
@@ -1802,7 +1813,8 @@ input:focus-visible,
   justify-content: flex-start;
   flex-wrap: wrap;
   gap: 6px;
-  flex: none;
+  flex: 0 1 auto;
+  max-width: 100%;
 }
 
 .file-status-filter {
