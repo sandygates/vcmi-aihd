@@ -18,6 +18,7 @@ from highresgen.tools.quality_eval.algo import (
     infer_category,
     load_standards,
 )
+from highresgen.tools.quality_eval.algo.vlm_judge import _normalize_vlm_result
 from highresgen.tools.quality_eval.runner import run_evaluation
 
 
@@ -148,8 +149,86 @@ class QualityEvalTest(unittest.TestCase):
         }
         ev = evaluate_item("portrait", {"CandA": m}, self.standards, eval_mode="multi-model", vlm_result=vlm_res)
         self.assertEqual(ev["candidates"]["CandA"]["status"], "VETO")
+        self.assertLessEqual(ev["candidates"]["CandA"]["final_score"], 20.0)
         self.assertTrue(any("人脸/五官畸变" in r for r in ev["candidates"]["CandA"]["veto_reasons"]))
         self.assertTrue(any("材质语义错乱" in r for r in ev["candidates"]["CandA"]["veto_reasons"]))
+
+    def test_text_hallucination_and_face_anomaly_heavy_penalties(self) -> None:
+        clean_x4 = _make_portrait(256)
+        orig = clean_x4.resize((64, 64), Image.Resampling.BOX)
+        m = compute_basic_metrics(orig, clean_x4)
+
+        vlm_res = _normalize_vlm_result(
+            {
+                "winner": "ImageSR-2-<flash>",
+                "summary": "SeedVR2 右侧岩石出现伪文字条带幻觉",
+                "candidates": {
+                    "ImageSR-2-<flash>": {
+                        "face_anomaly": 0,
+                        "text_hallucination": 0,
+                        "material_hallucination": 0,
+                        "artifact_severity": 0,
+                        "visual_score": 92,
+                    },
+                    "MildText": {
+                        "face_anomaly": 0,
+                        "text_hallucination": 1,
+                        "material_hallucination": 0,
+                        "artifact_severity": 0,
+                        "visual_score": 88,
+                    },
+                    "Seedr2-3B": {
+                        "face_anomaly": 0,
+                        "text_hallucination": 2,
+                        "material_hallucination": 1,
+                        "artifact_severity": 1,
+                        "visual_score": 45,
+                    },
+                },
+            },
+            ["ImageSR-2-Flash", "MildText", "SeedVR2-3B"],
+        )
+        self.assertIn("ImageSR-2-Flash", vlm_res["candidates"])
+        self.assertIn("SeedVR2-3B", vlm_res["candidates"])
+        self.assertEqual(vlm_res["winner"], "ImageSR-2-Flash")
+
+        ev = evaluate_item(
+            "scene_bg",
+            {"ImageSR-2-Flash": m, "MildText": m, "SeedVR2-3B": m},
+            self.standards,
+            eval_mode="multi-model",
+            vlm_result=vlm_res,
+        )
+        self.assertEqual(ev["auto_winner"], "ImageSR-2-Flash")
+        self.assertEqual(ev["candidates"]["MildText"]["status"], "WARN")
+        self.assertGreater(
+            ev["candidates"]["ImageSR-2-Flash"]["final_score"],
+            ev["candidates"]["MildText"]["final_score"] + 15.0,
+        )
+        self.assertEqual(ev["candidates"]["SeedVR2-3B"]["status"], "VETO")
+        self.assertLessEqual(ev["candidates"]["SeedVR2-3B"]["final_score"], 20.0)
+        self.assertTrue(any("伪文字/乱码/文字条带幻觉" in r for r in ev["candidates"]["SeedVR2-3B"]["veto_reasons"]))
+
+    def test_detailed_texture_beats_blurred_smear_upscale(self) -> None:
+        # High-frequency textured tile (stone/grass pattern) downsampled to 1x,
+        # compared against crisp ground-truth 4x vs blurred/smeared 4x.
+        y, x = np.mgrid[0:256, 0:256].astype(np.float32)
+        base = 120.0 + 28.0 * np.sin(x * 0.12) * np.cos(y * 0.12)
+        fine = 18.0 * np.sin(x * 0.85 + y * 0.35) + 12.0 * np.cos(y * 0.95 - x * 0.25)
+        img_f = np.clip(base + fine, 20, 235)
+        rgb = np.stack([img_f, np.clip(img_f * 0.95, 0, 255), np.clip(img_f * 0.85, 0, 255)], axis=2).astype(np.uint8)
+        crisp_x4 = Image.fromarray(rgb, "RGB").convert("RGBA")
+        orig = crisp_x4.resize((64, 64), Image.Resampling.BOX)
+        blurred_x4 = orig.resize((256, 256), Image.Resampling.BICUBIC)
+
+        m_crisp = compute_basic_metrics(orig, crisp_x4)
+        m_blur = compute_basic_metrics(orig, blurred_x4)
+        self.assertTrue(m_crisp["has_texture_zone"])
+        self.assertGreater(m_crisp["hf_texture_gain"], m_blur["hf_texture_gain"] + 0.8)
+
+        ev = evaluate_item("scene_bg", {"Crisp": m_crisp, "Blurred": m_blur}, self.standards, eval_mode="multi-model")
+        self.assertEqual(ev["auto_winner"], "Crisp")
+        self.assertGreater(ev["candidates"]["Crisp"]["final_score"], ev["candidates"]["Blurred"]["final_score"] + 15.0)
 
     def test_end_to_end_runner_generates_ui_and_reports(self) -> None:
         with tempfile.TemporaryDirectory() as td:

@@ -898,10 +898,13 @@
         ["Lab ΔE p95", m.lab_delta_e_p95],
         ["GMSD 结构", m.backproj_gmsd],
         ["SSIM", m.backproj_ssim],
-        ["细节增益", m.detail_gain != null ? `${m.detail_gain}x` : "-"],
+        ["边缘细节", m.detail_gain != null ? `${m.detail_gain}x` : "-"],
         ["平坦噪声σ", m.flat_noise_sigma],
         ["振铃过冲", m.ringing_overshoot],
       ];
+      if (m.has_texture_zone) {
+        cells.splice(4, 0, ["4x微纹理", m.hf_texture_gain != null ? `${m.hf_texture_gain}x` : "-"]);
+      }
       if (m.has_alpha) {
         cells.push(["黑边暗化", m.alpha_edge_darkening], ["Alpha IoU", m.alpha_iou]);
       }

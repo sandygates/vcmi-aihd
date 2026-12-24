@@ -38,7 +38,8 @@ TARGET_SPECIAL = (
     (0, 0, 0, 64),
 )
 
-LOD_PRIORITY = ("H3ab_bmp.lod", "H3ab_spr.lod", "H3bitmap.lod", "H3sprite.lod")
+# Matches config/filesystem.json override order: SoD/Complete (H3bitmap/H3sprite) overrides AB (H3ab_*).
+LOD_PRIORITY = ("H3pbitma.lod", "H3bitmap.lod", "H3sprite.lod", "h3abp_bm.lod", "H3ab_bmp.lod", "h3abp_sp.lod", "H3ab_spr.lod")
 
 
 def _read_lod_index(lod_path: Path) -> tuple[Any, mmap.mmap, dict[str, tuple[int, int, int]]]:

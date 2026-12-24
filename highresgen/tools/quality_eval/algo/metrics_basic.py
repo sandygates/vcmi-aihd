@@ -99,6 +99,9 @@ def _detail_noise_ringing(
             return {
                 "sharpness_laplacian": 0.0,
                 "detail_gain": 1.0,
+                "texture_detail_gain": 1.0,
+                "hf_texture_gain": 1.0,
+                "has_texture_zone": False,
                 "flat_noise_sigma": 0.0,
                 "ringing_overshoot": 0.0,
             }
@@ -126,6 +129,9 @@ def _detail_noise_ringing(
         return {
             "sharpness_laplacian": 0.0,
             "detail_gain": 1.0,
+            "texture_detail_gain": 1.0,
+            "hf_texture_gain": 1.0,
+            "has_texture_zone": False,
             "flat_noise_sigma": 0.0,
             "ringing_overshoot": 0.0,
         }
@@ -144,12 +150,15 @@ def _detail_noise_ringing(
     orig_lap = np.abs(cv2.Laplacian(orig_luma, cv2.CV_32F, ksize=3))
     sharpness_laplacian = float(np.mean(cand_lap[interior]))
 
-    # Partition interior into edge/texture zone vs flat zone using original image gradients.
+    # Partition interior into true flat zone, mid-frequency texture zone, and strong edge zone.
+    # Cap flat_thresh at 14.0 so heavily textured sprites (e.g. stone walls) are never misclassified as flat.
     grad_vals = orig_grad[interior]
-    flat_thresh = max(8.0, float(np.percentile(grad_vals, 35)))
+    flat_thresh = min(14.0, max(8.0, float(np.percentile(grad_vals, 35))))
+    median_grad = float(np.percentile(grad_vals, 50))
     edge_thresh = max(20.0, float(np.percentile(grad_vals, 75)))
     flat_zone = interior & (orig_grad <= flat_thresh)
     edge_zone = interior & (orig_grad >= edge_thresh)
+    texture_zone = interior & (~flat_zone) & (~edge_zone)
 
     if np.count_nonzero(edge_zone) >= 16:
         base_edge_lap = float(np.mean(orig_lap[edge_zone]))
@@ -158,9 +167,29 @@ def _detail_noise_ringing(
     else:
         detail_gain = sharpness_laplacian / max(1.0, float(np.mean(orig_lap[interior])))
 
-    # Robust noise std (Donoho-Johnstone on 3x3 Laplacian) inside flat zones:
+    # Measure 4x fine micro-detail reconstruction inside genuinely textured surfaces (grass, stone, wood, armor).
+    # Require median interior gradient >= 6.0 and >= 18% texture coverage so pure flat-color vector/UI shapes
+    # (whose only mid-gradient pixels are the 2px bicubic blur shoulder around their outline) are excluded.
+    interior_count = int(np.count_nonzero(interior))
+    tex_count = int(np.count_nonzero(texture_zone))
+    has_texture_zone = False
+    texture_detail_gain = detail_gain
+    hf_texture_gain = 1.0
+    if median_grad >= 6.0 and tex_count >= max(48, int(0.18 * interior_count)):
+        orig_hf = np.abs(orig_luma - cv2.GaussianBlur(orig_luma, (0, 0), 1.8))
+        base_hf = float(np.mean(orig_hf[texture_zone]))
+        if base_hf >= 0.5:
+            has_texture_zone = True
+            base_tex_lap = float(np.mean(orig_lap[texture_zone]))
+            cand_tex_lap = float(np.mean(cand_lap[texture_zone]))
+            texture_detail_gain = cand_tex_lap / max(1.0, base_tex_lap)
+
+            cand_hf = np.abs(cand_luma - cv2.GaussianBlur(cand_luma, (0, 0), 1.8))
+            hf_texture_gain = float(np.mean(cand_hf[texture_zone])) / max(0.5, base_hf)
+
+    # Robust noise std (Donoho-Johnstone on 3x3 Laplacian) inside genuinely flat zones:
     # separates ugly high-frequency grain/noise from smooth micro-texture or valid edges.
-    if np.count_nonzero(flat_zone) >= 16:
+    if np.count_nonzero(flat_zone) >= 24:
         lap_kernel = np.array([[1, -2, 1], [-2, 4, -2], [1, -2, 1]], dtype=np.float32)
         imm_noise = np.abs(cv2.filter2D(cand_luma, cv2.CV_32F, lap_kernel))
         sigma_factor = math.sqrt(math.pi / 2.0) / 6.0
@@ -184,6 +213,9 @@ def _detail_noise_ringing(
     return {
         "sharpness_laplacian": round(sharpness_laplacian, 2),
         "detail_gain": round(detail_gain, 3),
+        "texture_detail_gain": round(texture_detail_gain, 3),
+        "hf_texture_gain": round(hf_texture_gain, 3),
+        "has_texture_zone": has_texture_zone,
         "flat_noise_sigma": round(flat_noise_sigma, 2),
         "ringing_overshoot": round(ringing_overshoot, 4),
     }

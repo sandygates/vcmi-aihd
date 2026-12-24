@@ -17,9 +17,12 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
+import cv2
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 DEFAULT_LOCAL_VLM_CONFIG = Path(r"D:\AI\local-vlm\vlm_config.json")
@@ -225,18 +228,83 @@ def _fit_panel(im: Image.Image, box_size: tuple[int, int], nearest: bool = False
     return canvas.convert("RGB")
 
 
+def _find_disagreement_hotspot_roi(
+    orig_im: Image.Image,
+    candidates: list[tuple[str, Image.Image]],
+) -> dict[str, float] | None:
+    """Locate the highest inter-candidate local disagreement/overshoot crop for zoomed VLM inspection."""
+    if len(candidates) < 2:
+        return None
+    w, h = candidates[0][1].size
+    if max(w, h) < 360:
+        return None
+    try:
+        orig_rgba = np.asarray(orig_im.convert("RGBA"), dtype=np.float32)
+        orig_up = cv2.resize(orig_rgba, (w, h), interpolation=cv2.INTER_CUBIC)
+        orig_luma = 0.2126 * orig_up[:, :, 0] + 0.7152 * orig_up[:, :, 1] + 0.0722 * orig_up[:, :, 2]
+        k5 = np.ones((5, 5), dtype=np.uint8)
+        lmax, lmin = cv2.dilate(orig_luma, k5), cv2.erode(orig_luma, k5)
+
+        lumas: list[np.ndarray] = []
+        overs: list[np.ndarray] = []
+        for _, im in candidates:
+            arr = np.asarray(im.convert("RGBA"), dtype=np.float32)
+            if arr.shape[1] != w or arr.shape[0] != h:
+                arr = cv2.resize(arr, (w, h), interpolation=cv2.INTER_AREA)
+            lu = 0.2126 * arr[:, :, 0] + 0.7152 * arr[:, :, 1] + 0.0722 * arr[:, :, 2]
+            lumas.append(lu)
+            ov = np.maximum(0.0, lu - lmax - 5.0) + np.maximum(0.0, lmin - lu - 5.0)
+            overs.append(ov)
+
+        stack_l = np.stack(lumas, axis=0)
+        stack_o = np.stack(overs, axis=0)
+        spread_l = np.max(stack_l, axis=0) - np.min(stack_l, axis=0)
+        spread_o = np.max(stack_o, axis=0) - np.min(stack_o, axis=0)
+        heat = cv2.GaussianBlur(spread_l * 0.5 + spread_o * 1.4, (0, 0), 16.0)
+        alpha_mask = (orig_up[:, :, 3] > 64).astype(np.float32)
+        heat *= alpha_mask
+
+        win = max(128, int(min(w, h) * 0.42))
+        win = min(win, w, h)
+        step = max(16, win // 8)
+        best_val = -1.0
+        best_xy = (0, 0)
+        for y in range(0, max(1, h - win + 1), step):
+            for x in range(0, max(1, w - win + 1), step):
+                v = float(np.mean(heat[y : y + win, x : x + win]))
+                if v > best_val:
+                    best_val = v
+                    best_xy = (x, y)
+        if best_val <= 1.0:
+            return None
+        bx, by = best_xy
+        return {
+            "x": bx / max(1.0, float(w)),
+            "y": by / max(1.0, float(h)),
+            "w": win / max(1.0, float(w)),
+            "h": win / max(1.0, float(h)),
+        }
+    except Exception:
+        return None
+
+
 def build_vlm_audit_sheet(
     orig_im: Image.Image,
     candidates: list[tuple[str, Image.Image]],
     title: str,
     face_roi: dict[str, Any] | None = None,
 ) -> Image.Image:
-    """Compose a labeled multi-column audit sheet (Original 4x Nearest + Candidates + optional Face Crop)."""
+    """Compose a labeled multi-column audit sheet (Original 4x Nearest + Candidates + Face/Hotspot Zoom)."""
     cols = 1 + len(candidates)
-    cell_w, cell_h = 300, 300
+    cell_w, cell_h = 360, 360
     header_h = 40
     label_h = 24
-    has_zoom_row = face_roi is not None
+    zoom_roi = face_roi
+    zoom_tag = "Face ROI Zoom"
+    if zoom_roi is None:
+        zoom_roi = _find_disagreement_hotspot_roi(orig_im, candidates)
+        zoom_tag = "Detail Hotspot Zoom"
+    has_zoom_row = zoom_roi is not None
     rows = 2 if has_zoom_row else 1
     margin = 10
     total_w = margin * (cols + 1) + cols * cell_w
@@ -258,14 +326,14 @@ def build_vlm_audit_sheet(
         tile = _fit_panel(im, (cell_w, cell_h), nearest=is_orig)
         sheet.paste(tile, (x0, y0 + label_h))
 
-        if has_zoom_row and face_roi:
+        if has_zoom_row and zoom_roi:
             y1 = header_h + label_h + cell_h + margin
-            draw.text((x0, y1 + 4), f"{label} [Face ROI Zoom]", fill=(255, 205, 112), font=font)
+            draw.text((x0, y1 + 4), f"{label} [{zoom_tag}]", fill=(255, 205, 112), font=font)
             w, h = im.size
-            cx0 = max(0, int(round(face_roi["x"] * w)))
-            cy0 = max(0, int(round(face_roi["y"] * h)))
-            cx1 = max(cx0 + 1, min(w, int(round((face_roi["x"] + face_roi["w"]) * w))))
-            cy1 = max(cy0 + 1, min(h, int(round((face_roi["y"] + face_roi["h"]) * h))))
+            cx0 = max(0, int(round(zoom_roi["x"] * w)))
+            cy0 = max(0, int(round(zoom_roi["y"] * h)))
+            cx1 = max(cx0 + 1, min(w, int(round((zoom_roi["x"] + zoom_roi["w"]) * w))))
+            cy1 = max(cy0 + 1, min(h, int(round((zoom_roi["y"] + zoom_roi["h"]) * h))))
             crop = im.crop((cx0, cy0, cx1, cy1))
             zoom_tile = _fit_panel(crop, (cell_w, cell_h), nearest=is_orig)
             sheet.paste(zoom_tile, (x0, y1 + label_h))
@@ -295,17 +363,65 @@ def _extract_json(text: str) -> dict[str, Any]:
     return json.loads(text)
 
 
+def _normalize_vlm_result(parsed: dict[str, Any], candidate_names: list[str]) -> dict[str, Any]:
+    """Repair minor VLM typos in candidate names (e.g. 'Seedr2-3B' or 'ImageSR-2-<flash>')."""
+    if not isinstance(parsed, dict):
+        return {}
+
+    def _clean(s: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", s.lower())
+
+    def _match_name(raw_key: str) -> str | None:
+        if raw_key in candidate_names:
+            return raw_key
+        ck = _clean(raw_key)
+        if not ck:
+            return None
+        for cn in candidate_names:
+            if _clean(cn) == ck:
+                return cn
+        best_cn = None
+        best_ratio = 0.0
+        for cn in candidate_names:
+            ratio = SequenceMatcher(None, ck, _clean(cn)).ratio()
+            if ratio > best_ratio:
+                best_ratio = ratio
+                best_cn = cn
+        return best_cn if best_ratio >= 0.65 else None
+
+    raw_cands = parsed.get("candidates")
+    if isinstance(raw_cands, dict):
+        norm_cands: dict[str, Any] = {}
+        for k, v in raw_cands.items():
+            matched = _match_name(str(k))
+            if matched and matched not in norm_cands:
+                norm_cands[matched] = v
+        parsed["candidates"] = norm_cands
+
+    win = parsed.get("winner")
+    if isinstance(win, str) and win not in ("tie", "none_acceptable"):
+        matched_win = _match_name(win)
+        if matched_win:
+            parsed["winner"] = matched_win
+
+    return parsed
+
+
 SYSTEM_PROMPT_MULTI = (
     "你是资深游戏美术质检专家，专门对比《英雄无敌3》像素素材经不同 AI 模型 4x 高清化后的画质优劣。"
-    "请严格按视觉事实横向对比候选方案，拉开差距打分（0~100），尤其对人脸/五官畸变、材质语义错乱"
-    "（如羽毛变皮肤、建筑窗格融化）、涂抹糊化、颗粒噪点、透明边缘黑边保持极高敏感度和低容忍度。"
+    "请严格按视觉事实横向对比候选方案，拉开差距打分（0~100）。"
+    "人眼对【人脸/五官】与【文字/字符条带】极其敏感，一旦出现极度违和，请给予最高权重严厉扣分："
+    "1) 人脸/五官畸变或怪脸幻觉（face_anomaly）：包括肖像五官错位/融化，以及在乱石、树木、盔甲上意外长出诡异人脸/眼睛；"
+    "2) 伪文字/乱码/文字条带幻觉（text_hallucination）：包括把乱石、裂纹、树叶、墙砖、云彩等非文字区域脑补成类似文字、阿拉伯文/拉丁字母/汉字笔画、书法条带或符文乱码，或把原有文字画成扭曲乱码；"
+    "3) 材质语义错乱（material_hallucination，如羽毛变皮肤、建筑窗格融化）、涂抹糊化、过锐颗粒噪点、透明边缘黑边。"
     "只输出合法 JSON，不要输出多余说明。"
 )
 
 SYSTEM_PROMPT_MAPPING = (
     "你是资深游戏美术质检专家，专门评估《英雄无敌3》低清素材【原图直出高清】与【用更清晰源图映射替换后高清】的效果优劣。"
     "请严格按视觉事实打分（0~100），重点检查：1) 映射后是否保持原角色身份、朝向、姿态与画风协调；"
-    "2) 映射后五官与装备细节是否比原图直出更清晰自然；3) 是否存在人脸畸变、材质错乱、黑边或错位。"
+    "2) 映射后五官与装备细节是否比原图直出更清晰自然；"
+    "3) 人眼极敏感红线：是否存在人脸/五官畸变（face_anomaly）或伪文字/乱码/文字条带幻觉（text_hallucination），以及材质错乱、黑边或错位。"
     "只输出合法 JSON，不要输出多余说明。"
 )
 
@@ -322,7 +438,7 @@ def _build_user_prompt(
         else "这是一次【多模型 X4 高清横评】，请横向对比各候选模型相对左一原图的真实细节提升与视觉缺陷，不要给所有模型打相同分数。"
     )
     cand_template = ",\n".join(
-        f'    "{name}": {{"face_anomaly": <0-3>, "material_hallucination": <0-3>, "mapping_mismatch": <0-3>, "artifact_severity": <0-3>, "visual_score": <0-100>, "pros": ["<具体提升点>"], "cons": ["<具体缺陷点>"]}}'
+        f'    "{name}": {{"face_anomaly": <0-3>, "text_hallucination": <0-3>, "material_hallucination": <0-3>, "mapping_mismatch": <0-3>, "artifact_severity": <0-3>, "visual_score": <0-100>, "pros": ["<具体提升点>"], "cons": ["<具体缺陷点>"]}}'
         for name in candidate_names
     )
     return (
@@ -330,7 +446,8 @@ def _build_user_prompt(
         f"素材类别：{category}\n"
         f"{mode_desc}\n"
         f"图中从左到右分别是 ORIGINAL 以及候选方案：{', '.join(candidate_names)}。\n"
-        "严重度定义：0=无问题，1=轻微可接受，2=明显影响观感（触发红线否决），3=严重不可接受。\n"
+        "严重度定义：0=无问题，1=轻微可疑/局部违和（大幅扣分），2=明显违和（如清晰可见的怪脸/五官变形，或把岩石/纹饰画成文字条带/伪字符，触发强红线否决），3=严重不可接受。\n"
+        "特别提醒：请逐一仔细检查所有岩石、建筑、地面、阴影和边缘，若某方案把乱石/纹理画成类似字母、书法笔画或文字条带，必须将 text_hallucination 标为 2 或 3，并大幅压低 visual_score！\n"
         "严格按照下面 JSON 结构返回真实数值（不要保留尖括号占位符，不要修改候选键名，不要输出额外文本）：\n"
         "{\n"
         '  "winner": "<最优候选名称或 tie>",\n'
@@ -406,6 +523,6 @@ class VlmJudge:
         content = raw["choices"][0]["message"]["content"]
         if isinstance(content, list):
             content = "\n".join(part.get("text", "") for part in content if isinstance(part, dict))
-        parsed = _extract_json(str(content))
+        parsed = _normalize_vlm_result(_extract_json(str(content)), names)
         parsed["model"] = self.config.model
         return parsed

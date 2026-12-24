@@ -124,6 +124,7 @@ def _collect_from_manifest(manifest_path: Path) -> tuple[list[str], list[dict[st
                 {
                     "id": entry.get("id") or f"item-{idx + 1:04d}",
                     "title": entry.get("title") or entry.get("id") or f"Animation {idx + 1}",
+                    "folder": entry.get("folder", ""),
                     "category": entry.get("category"),
                     "domain_hint": entry.get("domain", ""),
                     "is_animation": True,
@@ -139,6 +140,7 @@ def _collect_from_manifest(manifest_path: Path) -> tuple[list[str], list[dict[st
                 {
                     "id": entry.get("id") or f"item-{idx + 1:04d}",
                     "title": entry.get("title") or entry.get("id") or f"Item {idx + 1}",
+                    "folder": entry.get("folder", ""),
                     "category": entry.get("category"),
                     "domain_hint": entry.get("domain", ""),
                     "is_animation": False,
@@ -172,9 +174,27 @@ def _collect_from_legacy_dataset(dataset_path: Path, limit: int | None = None) -
     for idx, it in enumerate(items_src):
         is_anim = bool(it.get("is_animation") and it.get("frames"))
         hint = f"{it.get('domain', '')} {it.get('domain_name', '')} {it.get('group', '')} {it.get('category', '')} {it.get('resource', '')}"
+        folder = (
+            it.get("folder")
+            or (f"{it['group_zh']} ({it['group']})" if it.get("group_zh") and it.get("group") else "")
+            or it.get("domain_name")
+            or it.get("group")
+            or ""
+        )
+        base_title = it.get("title") or it.get("resource") or (f"Anim {idx + 1}" if is_anim else f"Item {idx + 1}")
+        src_label = (it.get("source_label") or "").strip()
+        if is_mapping and src_label and src_label != "—" and src_label not in base_title:
+            item_title = f"{base_title} ← {src_label}"
+        else:
+            item_title = base_title
         if is_anim:
+            src_frames = it["frames"]
+            if any("unique" in fr for fr in src_frames):
+                uniq_frames = [fr for fr in src_frames if fr.get("unique")]
+                if uniq_frames:
+                    src_frames = uniq_frames
             frames = []
-            for fr in it["frames"]:
+            for fr in src_frames:
                 fc: dict[str, Path] = {}
                 if is_mapping:
                     if fr.get("direct"):
@@ -195,7 +215,8 @@ def _collect_from_legacy_dataset(dataset_path: Path, limit: int | None = None) -
             raw_items.append(
                 {
                     "id": it.get("id") or f"anim-{idx + 1:04d}",
-                    "title": it.get("title") or it.get("resource") or f"Anim {idx + 1}",
+                    "title": item_title,
+                    "folder": folder,
                     "category": None,
                     "domain_hint": hint,
                     "is_animation": True,
@@ -224,7 +245,8 @@ def _collect_from_legacy_dataset(dataset_path: Path, limit: int | None = None) -
             raw_items.append(
                 {
                     "id": it.get("id") or f"item-{idx + 1:04d}",
-                    "title": it.get("title") or it.get("resource") or f"Item {idx + 1}",
+                    "title": item_title,
+                    "folder": folder,
                     "category": None,
                     "domain_hint": hint,
                     "is_animation": False,
@@ -328,6 +350,7 @@ def run_evaluation(
                 {
                     "id": item_id,
                     "title": raw["title"],
+                    "folder": raw.get("folder", ""),
                     "is_animation": True,
                     "orig_w": orig0.width,
                     "orig_h": orig0.height,
@@ -378,6 +401,7 @@ def run_evaluation(
                 {
                     "id": item_id,
                     "title": raw["title"],
+                    "folder": raw.get("folder", ""),
                     "is_animation": False,
                     "orig_w": orig_im.width,
                     "orig_h": orig_im.height,
@@ -402,7 +426,32 @@ def run_evaluation(
     if vlm_mode != "off" and effective_vlm and effective_vlm.is_configured:
         ranked_for_vlm = sorted(evaluated_items, key=lambda x: x["evaluation"]["risk_score"], reverse=True)
         if vlm_mode == "auto":
-            ranked_for_vlm = ranked_for_vlm[: max(0, vlm_limit)]
+            limit_n = max(0, vlm_limit)
+            # Spread VLM audits across distinct folders/groups first so multi-group reports get broad coverage.
+            folders_present = {x.get("folder") for x in ranked_for_vlm if x.get("folder")}
+            if len(folders_present) > 1 and limit_n > 0:
+                per_folder_cap = max(2, (limit_n + len(folders_present) - 1) // len(folders_present))
+                picked: list[dict[str, Any]] = []
+                seen_ids: set[str] = set()
+                folder_counts: dict[str, int] = {}
+                for it in ranked_for_vlm:
+                    f = it.get("folder") or it["evaluation"]["category"]
+                    if folder_counts.get(f, 0) < per_folder_cap:
+                        picked.append(it)
+                        seen_ids.add(it["id"])
+                        folder_counts[f] = folder_counts.get(f, 0) + 1
+                    if len(picked) >= limit_n:
+                        break
+                if len(picked) < limit_n:
+                    for it in ranked_for_vlm:
+                        if it["id"] not in seen_ids:
+                            picked.append(it)
+                            seen_ids.add(it["id"])
+                        if len(picked) >= limit_n:
+                            break
+                ranked_for_vlm = picked
+            else:
+                ranked_for_vlm = ranked_for_vlm[:limit_n]
         if ranked_for_vlm:
             vlm_model_used = effective_vlm.model
             judge = VlmJudge(effective_vlm)
@@ -414,15 +463,19 @@ def run_evaluation(
                     orig_im = Image.open(refs["orig"]).convert("RGBA")
                     cands = [(n, Image.open(refs["candidates"][n]).convert("RGBA")) for n in cand_names if n in refs["candidates"]]
                     print(f"  [VLM {idx_v}/{len(ranked_for_vlm)}] Auditing {it['title']} ({effective_vlm.model})...", flush=True)
-                    vlm_res = judge.audit(
-                        orig_im=orig_im,
-                        candidates=cands,
-                        title=it["title"],
-                        category=it["evaluation"]["category"],
-                        eval_mode=eval_mode,
-                        face_roi=it["face_roi"],
-                        save_sheet_path=sheet_dir / f"{_safe_fs_name(it['id'])}.png",
-                    )
+                    try:
+                        vlm_res = judge.audit(
+                            orig_im=orig_im,
+                            candidates=cands,
+                            title=it["title"],
+                            category=it["evaluation"]["category"],
+                            eval_mode=eval_mode,
+                            face_roi=it["face_roi"],
+                            save_sheet_path=sheet_dir / f"{_safe_fs_name(it['id'])}.png",
+                        )
+                    except (RuntimeError, TimeoutError, OSError) as exc:
+                        print(f"  [VLM {idx_v}/{len(ranked_for_vlm)}] Skipped due to error: {exc}", flush=True)
+                        continue
                     it["vlm_audit"] = vlm_res
                     it["evaluation"] = evaluate_item(
                         category=it["evaluation"]["category"],
@@ -434,6 +487,11 @@ def run_evaluation(
                     vlm_ran += 1
 
     summary = aggregate_summary(evaluated_items, cand_names)
+    by_folder: dict[str, list[dict[str, Any]]] = {}
+    for it in evaluated_items:
+        if it.get("folder"):
+            by_folder.setdefault(it["folder"], []).append(it)
+    folder_summary = {f: aggregate_summary(flist, cand_names) for f, flist in sorted(by_folder.items())}
     report_id = hashlib.sha1(f"{title}:{eval_mode}:{','.join(cand_names)}".encode("utf-8")).hexdigest()[:12]
     report = {
         "report_id": report_id,
@@ -448,6 +506,7 @@ def run_evaluation(
         "category_labels": {k: v["label"] for k, v in standards["categories"].items()},
         "veto_tags": standards.get("veto_tags", []),
         "summary": summary,
+        "folder_summary": folder_summary,
         "items": evaluated_items,
     }
 
@@ -460,13 +519,13 @@ def run_evaluation(
 
     with (out_dir / "summary.csv").open("w", encoding="utf-8-sig", newline="") as fh:
         writer = csv.writer(fh)
-        header = ["id", "title", "category", "is_animation", "auto_winner", "risk_score", "score_spread"]
+        header = ["id", "title", "folder", "category", "is_animation", "auto_winner", "risk_score", "score_spread"]
         for c in cand_names:
             header.extend([f"{c}_status", f"{c}_score", f"{c}_veto_reasons"])
         writer.writerow(header)
         for it in evaluated_items:
             ev = it["evaluation"]
-            row = [it["id"], it["title"], ev["category"], int(it["is_animation"]), ev["auto_winner"], ev["risk_score"], ev["score_spread"]]
+            row = [it["id"], it["title"], it.get("folder", ""), ev["category"], int(it["is_animation"]), ev["auto_winner"], ev["risk_score"], ev["score_spread"]]
             for c in cand_names:
                 ce = ev["candidates"].get(c)
                 if ce:
