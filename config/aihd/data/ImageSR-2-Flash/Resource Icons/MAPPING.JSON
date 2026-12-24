@@ -7,86 +7,50 @@
     ],
     "mapping": [
         {
-            "process": {
-                "fit": "COVER"
-            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
             "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:0"
         },
         {
-            "process": {
-                "fit": "COVER"
-            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1",
             "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:1"
         },
         {
-            "process": {
-                "fit": "COVER"
-            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2",
             "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:2"
         },
         {
-            "process": {
-                "fit": "COVER"
-            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
             "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:3"
         },
         {
-            "process": {
-                "fit": "COVER"
-            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:4",
             "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:4"
         },
         {
-            "process": {
-                "fit": "COVER"
-            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5",
             "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:5"
         },
         {
-            "process": {
-                "fit": "COVER"
-            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
             "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:0"
         },
         {
-            "process": {
-                "fit": "COVER"
-            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:1",
             "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:1"
         },
         {
-            "process": {
-                "fit": "COVER"
-            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:2",
             "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:2"
         },
         {
-            "process": {
-                "fit": "COVER"
-            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
             "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:3"
         },
         {
-            "process": {
-                "fit": "COVER"
-            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:4",
             "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:4"
         },
         {
-            "process": {
-                "fit": "COVER"
-            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:5",
             "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:5"
         },
