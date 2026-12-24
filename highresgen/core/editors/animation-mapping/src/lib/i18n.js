@@ -4,9 +4,9 @@ const STORAGE_KEY = "aihd.studio.lang.v1";
 
 const MESSAGES = {
   "zh-CN": {
-    pageTitle: "AVW 帧映射审查",
-    eyebrow: "AVW FRAME REVIEW",
-    heading: "帧映射审查",
+    pageTitle: "动画对帧",
+    eyebrow: "FRAME MATCH",
+    heading: "动画对帧",
     ruleHint: "先扫描，再拖拽调整；更改即时保存到工程配置",
     statusSaved: "已保存",
     statusSavedAt: "已保存 {time}",
@@ -83,9 +83,9 @@ const MESSAGES = {
     errMappingConfigRead: "映射配置读取失败：{status}",
   },
   en: {
-    pageTitle: "AVW Frame Mapping Review",
-    eyebrow: "AVW FRAME REVIEW",
-    heading: "Frame Mapping Review",
+    pageTitle: "Frame Match",
+    eyebrow: "FRAME MATCH",
+    heading: "Frame Match",
     ruleHint: "Scan first, then drag to adjust; changes save immediately to project config",
     statusSaved: "Saved",
     statusSavedAt: "Saved {time}",

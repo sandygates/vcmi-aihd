@@ -12,7 +12,7 @@
 
 主工作区挂载在 `/main/<source-id>/`（例如 `/main/data/`）。主页面的静态资源使用绝对路径 `/main/...`，业务接口则使用位于 `/main/api/<source-id>/...` 下的显式 HTTP 方法与路径路由。
 
-主页面的信息架构、数据流与扩展边界详见 [`MAIN_PAGE_DESIGN.md`](MAIN_PAGE_DESIGN.md)。
+主工作区与全部 5 个 Vue 3.5 Web 编辑器的完整架构、UI 面板规范、多语言联动、构建产物映射与扩展指南，请统一查阅 [`../../docs/web-workspace.md`](../../docs/web-workspace.md)。
 
 `/api/system/status` 用于返回当前运行的服务状态与已挂载模块。各模块的业务逻辑仍保留在对应的编辑器或 Web 模块内部；服务器本身只负责传输层、路由分发、静态资源服务以及通用响应类型。
 

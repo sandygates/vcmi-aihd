@@ -45,9 +45,9 @@
   },
   "tabs": {
     "kind": {
-      "def-pairing": "配对",
+      "def-pairing": "配图编辑",
       "contour": "轮廓",
-      "animation-mapping": "动画",
+      "animation-mapping": "动画对帧",
       "cutout-boundary": "边界"
     },
     "overflowTitle": "已启动的动态页面与批量关闭",
@@ -381,7 +381,7 @@
     "add": "新增",
     "load": "加载",
     "edit": "编辑",
-    "editTitle": "在动态标签页中打开 DEF 配对编辑器",
+    "editTitle": "在动态标签页中打开配图编辑",
     "contour": "轮廓",
     "contourTitle": "在动态标签页中打开手工轮廓编辑器",
     "delete": "删除",

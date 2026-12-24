@@ -45,9 +45,9 @@
   },
   "tabs": {
     "kind": {
-      "def-pairing": "Pairing",
+      "def-pairing": "Art Edit",
       "contour": "Contour",
-      "animation-mapping": "Animation",
+      "animation-mapping": "Frame Match",
       "cutout-boundary": "Boundary"
     },
     "overflowTitle": "Open dynamic tabs and batch close",
@@ -381,7 +381,7 @@
     "add": "Add",
     "load": "Load",
     "edit": "Edit",
-    "editTitle": "Open DEF Pairing editor in a dynamic tab",
+    "editTitle": "Open Art Edit in a dynamic tab",
     "contour": "Contour",
     "contourTitle": "Open Manual Contour editor in a dynamic tab",
     "delete": "Delete",
