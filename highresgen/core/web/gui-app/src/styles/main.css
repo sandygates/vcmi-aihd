@@ -136,14 +136,15 @@ input:focus-visible,
 }
 
 .dynamic-tab {
-  flex: 0 0 auto;
-  max-width: 220px;
-  min-width: 96px;
+  flex: 0 1 auto;
+  min-width: 128px;
+  max-width: 100%;
   height: 30px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   padding: 0 4px 0 8px;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 5px;
   background: var(--surface-muted);
@@ -193,18 +194,23 @@ input:focus-visible,
   flex: none;
   font-size: 11px;
   color: var(--text-muted);
+  white-space: nowrap;
 }
 
-.dynamic-tab-title {
+.dynamic-tab-label {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.dynamic-tab-title {
   font-weight: 600;
 }
 
 .dynamic-tab-subtitle {
-  flex: none;
+  margin-left: 5px;
   font-size: 11px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;

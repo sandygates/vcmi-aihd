@@ -192,8 +192,10 @@ onBeforeUnmount(() => {
       >
         <span class="dynamic-tab-dot" />
         <span class="dynamic-tab-badge">{{ tabKindLabel(tab.kind) }}</span>
-        <span class="dynamic-tab-title">{{ tab.title }}</span>
-        <span v-if="tab.subtitle" class="dynamic-tab-subtitle">{{ tab.subtitle }}</span>
+        <span class="dynamic-tab-label">
+          <span class="dynamic-tab-title">{{ tab.title }}</span>
+          <span v-if="tab.subtitle" class="dynamic-tab-subtitle">{{ tab.subtitle }}</span>
+        </span>
         <span
           v-if="tab.dirty"
           class="dynamic-tab-dirty"
