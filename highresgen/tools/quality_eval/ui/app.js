@@ -670,7 +670,7 @@
       document.getElementById("diff-a-sel").addEventListener("change", (e) => { state.diffA = e.target.value; renderViewport(item); });
       document.getElementById("diff-b-sel").addEventListener("change", (e) => { state.diffB = e.target.value; renderViewport(item); });
     } else {
-      extra.innerHTML = `<span style="color:var(--muted);font-size:11px;">滚轮缩放 · 拖拽同步平移 · 0~9 瞬切 · ←/→ 切换条目</span>`;
+      extra.innerHTML = `<span style="color:var(--muted);font-size:11px;">滚轮缩放 · 拖拽同步平移 · 0~9 瞬切 · ↑/↓/←/→ 切换条目</span>`;
     }
   }
 
@@ -1000,6 +1000,7 @@
     state.page = Math.floor(nextIdx / state.pageSize);
     state.animFrameIdx = 0;
     renderSidebar();
+    document.querySelector("#item-list .item-row.active")?.scrollIntoView({ block: "nearest" });
     renderStage();
   }
 
@@ -1300,12 +1301,19 @@
         }
         return;
       }
-      if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") return;
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      if (!document.getElementById("summary-modal")?.classList.contains("hidden")) return;
+      const tag = e.target?.tagName;
+      if (tag === "TEXTAREA" || tag === "SELECT" || (tag === "INPUT" && e.target.type !== "checkbox")) return;
       const item = currentItem();
       if (!item) return;
-      if (e.key === "ArrowLeft") stepItem(-1);
-      else if (e.key === "ArrowRight") stepItem(1);
-      else if (e.key.toLowerCase() === "o") document.getElementById("btn-toggle-orig").click();
+      if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+        e.preventDefault();
+        stepItem(-1);
+      } else if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+        e.preventDefault();
+        stepItem(1);
+      } else if (e.key.toLowerCase() === "o") document.getElementById("btn-toggle-orig").click();
       else if (e.key.toLowerCase() === "d") document.getElementById("btn-toggle-bottom")?.click();
       else if (e.key.toLowerCase() === "f") toggleViewportFullscreen();
       else if (e.key.toLowerCase() === "p" && item.is_animation) document.getElementById("btn-anim-play").click();
