@@ -14,6 +14,8 @@
 
 #include "../../composition/FlagPortMaskBuilder.h"
 
+#include <QCryptographicHash>
+#include <QHash>
 #include <QImage>
 #include <QVector>
 
@@ -825,6 +827,137 @@ bool inspectDefAnimationFrameSizes(
 	{
 		error = QStringLiteral("DEF contains no frame sizes");
 		return false;
+	}
+	return true;
+}
+
+bool inspectDefAnimationMetadata(
+	const QByteArray & data,
+	DefAnimationMetadata & metadata,
+	QString & error
+)
+{
+	metadata = DefAnimationMetadata();
+	if(!hasBytes(data, 0, 16 + 256 * 3))
+	{
+		error = QStringLiteral("DEF header is truncated");
+		return false;
+	}
+
+	const auto * bytes = reinterpret_cast<const uchar *>(data.constData());
+	const quint32 totalBlocks = readUInt32LE(bytes + 12);
+	qint64 position = 16 + 256 * 3;
+	QHash<quint32, QByteArray> hashByOffset;
+	struct GroupFrames
+	{
+		std::vector<QByteArray> hashes;
+	};
+	std::map<size_t, GroupFrames> groups;
+	QSize largestSize;
+
+	for(quint32 block = 0; block < totalBlocks; ++block)
+	{
+		if(!hasBytes(data, position, 16))
+		{
+			error = QStringLiteral("DEF group header is truncated");
+			return false;
+		}
+
+		const size_t group = readUInt32LE(bytes + position);
+		const quint32 entries = readUInt32LE(bytes + position + 4);
+		position += 16;
+		if(!hasBytes(data, position, static_cast<qint64>(entries) * 13)
+			|| !hasBytes(data, position + static_cast<qint64>(entries) * 13, static_cast<qint64>(entries) * 4))
+		{
+			error = QStringLiteral("DEF group data is truncated");
+			return false;
+		}
+
+		const qint64 frameOffsets = position + static_cast<qint64>(entries) * 13;
+		auto & groupEntry = groups[group];
+		groupEntry.hashes.reserve(groupEntry.hashes.size() + entries);
+
+		for(quint32 frameIndex = 0; frameIndex < entries; ++frameIndex)
+		{
+			const quint32 frameOffset = readUInt32LE(
+				bytes + frameOffsets + static_cast<qint64>(frameIndex) * 4
+			);
+			if(!hasBytes(data, frameOffset, 32))
+			{
+				error = QStringLiteral("DEF frame header is truncated");
+				return false;
+			}
+
+			const auto * frame = bytes + frameOffset;
+			const quint32 dataSize = readUInt32LE(frame);
+			const quint32 format = readUInt32LE(frame + 4);
+			const quint32 fullWidth = readUInt32LE(frame + 8);
+			const quint32 fullHeight = readUInt32LE(frame + 12);
+			const quint32 width = readUInt32LE(frame + 16);
+			const quint32 height = readUInt32LE(frame + 20);
+			constexpr quint32 maxDimension = 8192;
+			constexpr quint64 maxPixels = 16ull * 1024 * 1024;
+			if(format > 3
+				|| fullWidth == 0
+				|| fullHeight == 0
+				|| fullWidth > maxDimension
+				|| fullHeight > maxDimension
+				|| width == 0
+				|| height == 0
+				|| static_cast<quint64>(fullWidth) * fullHeight > maxPixels)
+			{
+				error = QStringLiteral("DEF frame has invalid dimensions");
+				return false;
+			}
+
+			largestSize = largestSize.expandedTo(QSize(
+				static_cast<int>(fullWidth),
+				static_cast<int>(fullHeight)
+			));
+
+			auto hashIt = hashByOffset.constFind(frameOffset);
+			if(hashIt == hashByOffset.constEnd())
+			{
+				const qint64 headerBytes = (format == 1 && width > fullWidth && height > fullHeight) ? 16 : 32;
+				const qint64 remaining = static_cast<qint64>(data.size()) - static_cast<qint64>(frameOffset);
+				const qint64 sliceLength = std::min(
+					remaining,
+					headerBytes + static_cast<qint64>(dataSize)
+				);
+				const QByteArray hash = QCryptographicHash::hash(
+					QByteArray::fromRawData(
+						reinterpret_cast<const char *>(frame),
+						static_cast<int>(std::max<qint64>(0, sliceLength))
+					),
+					QCryptographicHash::Sha256
+				);
+				hashIt = hashByOffset.insert(frameOffset, hash);
+			}
+			groupEntry.hashes.push_back(hashIt.value());
+		}
+
+		position = frameOffsets + static_cast<qint64>(entries) * 4;
+	}
+
+	size_t totalFrames = 0;
+	for(const auto & [group, groupEntry] : groups)
+		totalFrames += groupEntry.hashes.size();
+	if(totalFrames == 0)
+	{
+		error = QStringLiteral("DEF contains no displayable frames.");
+		return false;
+	}
+
+	metadata.largestSize = largestSize;
+	metadata.frameReferences.reserve(totalFrames);
+	metadata.frameHashes.reserve(totalFrames);
+	for(auto & [group, groupEntry] : groups)
+	{
+		for(size_t frameIndex = 0; frameIndex < groupEntry.hashes.size(); ++frameIndex)
+		{
+			metadata.frameReferences.emplace_back(group, frameIndex);
+			metadata.frameHashes.push_back(std::move(groupEntry.hashes[frameIndex]));
+		}
 	}
 	return true;
 }

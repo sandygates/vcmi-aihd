@@ -247,7 +247,7 @@ private:
 	QJsonArray buildExternalPairsArray(const QString & excludeMappingName) const;
 	QJsonObject pairingsDocument() const;
 	QJsonObject mappingsDocument() const;
-	QJsonObject buildData() const;
+	QJsonObject buildData(bool includeFrameHashes = true) const;
 	QJsonObject resourcePickerFileJson(const ResourcePath & resource) const;
 	QJsonObject resourcePickerDetailJson(
 		const ResourcePath & resource
@@ -329,6 +329,8 @@ private:
 	QString resourcePickerError;
 	mutable QJsonObject pairingDataCache;
 	mutable bool pairingDataCacheValid = false;
+	mutable QJsonObject pairingDataCacheLite;
+	mutable bool pairingDataCacheLiteValid = false;
 	mutable QString pairingDataExternalStamp;
 	qint64 activeMappingFileMtimeMs = 0;
 	qint64 activeMappingFileSize = -1;

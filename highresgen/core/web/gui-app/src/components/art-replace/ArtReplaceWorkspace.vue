@@ -9,7 +9,14 @@ import ReplacementPreviewPanel from "./ReplacementPreviewPanel.vue";
 
 const emit = defineEmits(["layout-save"]);
 const workspaceRef = ref(null);
+const framesPanelRef = ref(null);
 let dragState = null;
+
+function scrollPairIntoView(pairKey, block = "nearest") {
+  framesPanelRef.value?.scrollPairIntoView?.(pairKey, block);
+}
+
+defineExpose({ scrollPairIntoView });
 
 const workspaceStyle = computed(() => {
   const style = {};
@@ -89,7 +96,7 @@ function stepResize(side, delta) {
       @drag-end="endResize"
       @keyboard-step="stepResize('left', $event)"
     />
-    <ReplacementFramesPanel @layout-save="emit('layout-save')" />
+    <ReplacementFramesPanel ref="framesPanelRef" @layout-save="emit('layout-save')" />
     <PanelResizer
       resizer-class="mapping-panel-resizer"
       :aria-label="t('mapping.resizePreviewPanel')"

@@ -1188,13 +1188,38 @@ input:focus-visible,
   min-height: 0;
   flex: 1;
   overflow: auto;
+  position: relative;
+}
+
+.mapping-sticky-overlay {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.mapping-sticky-overlay > .mapping-frame-group {
+  pointer-events: auto;
+}
+
+.mapping-virtual-spacer {
+  position: relative;
+  width: 100%;
+}
+
+.mapping-virtual-slice {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  will-change: transform;
 }
 
 .mapping-frame-group {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  min-height: 29px;
+  height: 29px;
+  box-sizing: border-box;
   border-bottom: 1px solid var(--line-strong);
   background: #e8edef;
   color: var(--text-muted);
@@ -1205,7 +1230,8 @@ input:focus-visible,
 
 .mapping-frame-row {
   width: 100%;
-  min-height: 32px;
+  height: 32px;
+  box-sizing: border-box;
   padding: 0;
   border: 0;
   border-bottom: 1px solid var(--line);

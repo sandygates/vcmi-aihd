@@ -123,10 +123,19 @@ export function mappingPairKey(pair) {
 }
 
 export function mappingItem(side, id) {
-  const items = side === "left"
-    ? artReplaceState.mappingData?.leftItems
-    : artReplaceState.mappingData?.rightItems;
-  return (items || []).find((item) => Number(item.id) === Number(id));
+  const data = artReplaceState.mappingData;
+  if (!data) return undefined;
+  const key = side === "left" ? "_leftById" : "_rightById";
+  let map = data[key];
+  if (!map) {
+    map = new Map();
+    const items = side === "left" ? data.leftItems : data.rightItems;
+    for (const item of items || []) {
+      map.set(Number(item.id), item);
+    }
+    data[key] = map;
+  }
+  return map.get(Number(id));
 }
 
 export function mappingFrameLabel(item, frameIndex) {
@@ -164,6 +173,7 @@ export function externalMappingForFrame(leftId, frameIndex) {
 export function allMappingPairs() {
   const data = artReplaceState.mappingData;
   if (!data) return [];
+  if (Array.isArray(data._allPairs)) return data._allPairs;
   const leftItems = Array.isArray(data.leftItems) ? data.leftItems : [];
   const pairs = Array.isArray(data.pairs) ? data.pairs : [];
   const leftOrder = new Map(leftItems.map((item, idx) => [Number(item.id), idx]));
@@ -223,6 +233,7 @@ export function allMappingPairs() {
       || Number(left.rightFrameIndex) - Number(right.rightFrameIndex)
     ));
   result.push(...extraPairs);
+  data._allPairs = result;
   return result;
 }
 
@@ -337,7 +348,17 @@ export function groupedMappingPairs(pairs) {
   return groups;
 }
 
+let atlasBumpFrame = 0;
+function scheduleAtlasVersionBump() {
+  if (atlasBumpFrame) return;
+  atlasBumpFrame = requestAnimationFrame(() => {
+    atlasBumpFrame = 0;
+    artReplaceState.atlasVersion += 1;
+  });
+}
+
 export function ensureMappingAtlas(atlasUrl) {
+  if (!atlasUrl) return null;
   const cached = artReplaceState.mappingAtlasCache.get(atlasUrl);
   if (cached) return cached;
   const entry = { url: "", failed: false, loading: true };
@@ -354,7 +375,7 @@ export function ensureMappingAtlas(atlasUrl) {
         return;
       }
       entry.url = URL.createObjectURL(blob);
-      artReplaceState.atlasVersion += 1;
+      scheduleAtlasVersionBump();
     })
     .catch(() => {
       entry.loading = false;
@@ -523,16 +544,33 @@ export async function loadMappingData(
     void renderMappingPreview();
     return;
   }
+  const desiredPairKey =
+    (artReplaceState.mappingLoadedName === name && artReplaceState.selectedPairKey)
+      ? artReplaceState.selectedPairKey
+      : artReplacePersisted.selectedPairByMapping[name]
+        || (!artReplaceState.mappingLoadedName && artReplaceState.selectedMappingName === name
+          ? artReplaceState.selectedPairKey
+          : "");
   const revision = ++artReplaceState.mappingLoadRevision;
   artReplaceState.mappingLoading = true;
+  artReplaceState.selectedMappingName = name;
+  artReplaceState.mappingLoadedName = "";
+  artReplaceState.mappingData = null;
+  artReplaceState.selectedPairKey = "";
   clearMappingAtlasCache();
   previewEngine?.clearImageCache?.();
   void renderMappingPreview();
   try {
-    const data = await requestJson(
-      defPairingApiUrl("/mapping/def-pairing/api/bootstrap", { mapping: name })
+    const result = await requestJson(
+      defPairingApiUrl("/mapping/def-pairing/api/select-mapping"),
+      {
+        method: "POST",
+        body: JSON.stringify({ name, includeFrameHashes: false }),
+      }
     );
     if (revision !== artReplaceState.mappingLoadRevision) return;
+    const data = result.data || {};
+    data.mappingName = data.mappingName || result.mapping || name;
     artReplaceState.mappingData = data;
     artReplaceState.mappingLoadedName = data.mappingName || name;
     artReplaceState.selectedMappingName = artReplaceState.mappingLoadedName;
@@ -540,7 +578,7 @@ export async function loadMappingData(
     const pairs = filteredMappingPairs(allPairs);
     const savedKey =
       artReplacePersisted.selectedPairByMapping[artReplaceState.mappingLoadedName] || "";
-    const preferredKey = artReplaceState.selectedPairKey || savedKey;
+    const preferredKey = desiredPairKey || savedKey;
     if (pairs.some((pair) => mappingPairKey(pair) === preferredKey)) {
       artReplaceState.selectedPairKey = preferredKey;
     } else if (allPairs.some((pair) => mappingPairKey(pair) === preferredKey)) {

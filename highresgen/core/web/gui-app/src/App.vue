@@ -453,10 +453,7 @@ onMounted(async () => {
         preferredFrame,
         activateMappingTab: () => activateTab("mapping", true, false),
         scrollPair: (pairKey) => {
-          const row = document.querySelector(
-            `[data-pair-key="${CSS.escape(pairKey)}"]`
-          );
-          row?.scrollIntoView({ block: "center" });
+          artReplaceWorkspaceRef.value?.scrollPairIntoView?.(pairKey, "center");
         },
       });
     },

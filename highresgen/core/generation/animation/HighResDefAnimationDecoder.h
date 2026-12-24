@@ -40,6 +40,18 @@ bool inspectDefAnimationFrameReferences(
 	std::vector<std::pair<size_t, size_t>> & references,
 	QString & error
 );
+struct DefAnimationMetadata
+{
+	QSize largestSize;
+	std::vector<std::pair<size_t, size_t>> frameReferences;
+	std::vector<QByteArray> frameHashes;
+};
+
+bool inspectDefAnimationMetadata(
+	const QByteArray & data,
+	DefAnimationMetadata & metadata,
+	QString & error
+);
 bool inspectDefAnimationFrameSizes(
 	const QByteArray & data,
 	std::map<size_t, std::vector<QSize>> & sizes,

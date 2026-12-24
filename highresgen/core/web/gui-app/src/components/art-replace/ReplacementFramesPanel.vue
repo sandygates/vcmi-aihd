@@ -10,10 +10,10 @@ import {
   externalMappingNames,
   filteredMappingPairs,
   groupedMappingPairs,
+  imageApiUrl,
   isMappingPairUnmapped,
   jumpToMappingItem,
   loadMappingData,
-  mappingAtlasInfo,
   mappingFrameLabel,
   mappingItem,
   mappingModeLabel,
@@ -23,11 +23,19 @@ import {
 import StudioPanel from "../common/StudioPanel.vue";
 import SearchBox from "../common/SearchBox.vue";
 
+const GROUP_ROW_HEIGHT = 29;
+const FRAME_ROW_HEIGHT = 32;
+const OVERSCAN_ROWS = 12;
+const ATLAS_TILE = 24;
+const ATLAS_COLUMNS = 16;
+
 const emit = defineEmits(["layout-save"]);
 
 const tableRef = ref(null);
 const listRef = ref(null);
-let atlasObserver = null;
+const scrollTop = ref(0);
+const viewportHeight = ref(600);
+let listResizeObserver = null;
 
 const activeTitle = computed(() => (
   artReplaceState.mappingData?.mappingName
@@ -80,7 +88,26 @@ const columnStyle = computed(() => {
   };
 });
 
-function rowMeta(pair) {
+function atlasSpecForItem(item, frameIndex, urlCache) {
+  if (!item) return null;
+  const itemKey = `${item.resourcePath || ""}:${item.id}`;
+  let atlasUrl = urlCache.get(itemKey);
+  if (atlasUrl === undefined) {
+    atlasUrl = imageApiUrl(item, null, {
+      variant: "atlas",
+      tile: ATLAS_TILE,
+      columns: ATLAS_COLUMNS,
+    });
+    urlCache.set(itemKey, atlasUrl);
+  }
+  const idx = Number(frameIndex);
+  return {
+    atlasUrl,
+    bgPos: `-${(idx % ATLAS_COLUMNS) * ATLAS_TILE}px -${Math.floor(idx / ATLAS_COLUMNS) * ATLAS_TILE}px`,
+  };
+}
+
+function buildRowMeta(pair, urlCache) {
   const left = mappingItem("left", pair.leftId);
   const unmapped = isMappingPairUnmapped(pair);
   const right = unmapped ? null : mappingItem("right", pair.rightId);
@@ -103,6 +130,10 @@ function rowMeta(pair) {
     key: mappingPairKey(pair),
     left,
     right,
+    leftFrameLabel: mappingFrameLabel(left, pair.leftFrameIndex),
+    rightFrameLabel: unmapped ? "" : mappingFrameLabel(right, pair.rightFrameIndex),
+    leftAtlas: atlasSpecForItem(left, pair.leftFrameIndex, urlCache),
+    rightAtlas: unmapped ? null : atlasSpecForItem(right, pair.rightFrameIndex, urlCache),
     unmapped,
     external,
     externalNames,
@@ -138,33 +169,187 @@ function groupCountLabel(group) {
   });
 }
 
+const flatList = computed(() => {
+  const entries = [];
+  const pairIndexByKey = new Map();
+  const urlCache = new Map();
+  let top = 0;
+
+  for (const group of groups.value) {
+    if (group.kind === "def") {
+      const groupEntry = {
+        kind: "group",
+        key: group.key,
+        top,
+        height: GROUP_ROW_HEIGHT,
+        targetName: group.left?.name || "",
+        sourceLabel: groupSourceLabel(group),
+        sourceTitle: group.sourceNames.length
+          ? group.sourceNames.join(", ")
+          : t("mapping.unmapped"),
+        countLabel: groupCountLabel(group),
+      };
+      entries.push(groupEntry);
+      top += GROUP_ROW_HEIGHT;
+
+      for (const pair of group.pairs) {
+        const meta = buildRowMeta(pair, urlCache);
+        const index = entries.length;
+        pairIndexByKey.set(meta.key, index);
+        entries.push({
+          kind: "pair",
+          isImagePair: false,
+          key: meta.key,
+          top,
+          height: FRAME_ROW_HEIGHT,
+          pair,
+          meta,
+          groupEntry,
+        });
+        top += FRAME_ROW_HEIGHT;
+      }
+    } else {
+      const meta = buildRowMeta(group.pair, urlCache);
+      const index = entries.length;
+      pairIndexByKey.set(meta.key, index);
+      entries.push({
+        kind: "pair",
+        isImagePair: true,
+        key: meta.key,
+        top,
+        height: FRAME_ROW_HEIGHT,
+        pair: group.pair,
+        meta,
+        groupEntry: null,
+      });
+      top += FRAME_ROW_HEIGHT;
+    }
+  }
+
+  return { entries, totalHeight: top, pairIndexByKey };
+});
+
+function findEntryIndexAtOffset(entries, offset) {
+  let lo = 0;
+  let hi = entries.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const entry = entries[mid];
+    if (entry.top + entry.height <= offset) {
+      lo = mid + 1;
+    } else if (entry.top > offset) {
+      hi = mid - 1;
+    } else {
+      return mid;
+    }
+  }
+  return Math.min(lo, entries.length);
+}
+
+const virtualWindow = computed(() => {
+  const { entries, totalHeight } = flatList.value;
+  if (!entries.length) {
+    return { items: [], offsetY: 0, totalHeight: 0, stickyGroup: null };
+  }
+  const viewTop = Math.max(0, scrollTop.value);
+  const viewBottom = viewTop + Math.max(200, viewportHeight.value);
+
+  const firstVisible = findEntryIndexAtOffset(entries, viewTop);
+  const lastVisible = findEntryIndexAtOffset(entries, viewBottom);
+
+  const start = Math.max(0, firstVisible - OVERSCAN_ROWS);
+  const end = Math.min(entries.length, lastVisible + 1 + OVERSCAN_ROWS);
+  const items = entries.slice(start, end);
+  const offsetY = items.length ? items[0].top : 0;
+
+  let stickyGroup = null;
+  if (firstVisible < entries.length) {
+    const topEntry = entries[firstVisible];
+    if (
+      topEntry.kind === "pair"
+      && topEntry.groupEntry
+      && topEntry.groupEntry.top < viewTop
+    ) {
+      stickyGroup = topEntry.groupEntry;
+    }
+  }
+
+  return { items, offsetY, totalHeight, stickyGroup };
+});
+
+function atlasThumbStyle(atlasSpec) {
+  void artReplaceState.atlasVersion;
+  if (!atlasSpec?.atlasUrl) return {};
+  const cached = artReplaceState.mappingAtlasCache.get(atlasSpec.atlasUrl);
+  return {
+    backgroundImage: cached?.url ? `url("${cached.url}")` : "none",
+    backgroundPosition: atlasSpec.bgPos,
+  };
+}
+
+function loadVisibleAtlases(items) {
+  for (const entry of items) {
+    if (entry.kind !== "pair") continue;
+    const leftUrl = entry.meta.leftAtlas?.atlasUrl;
+    if (leftUrl) ensureMappingAtlas(leftUrl);
+    const rightUrl = entry.meta.rightAtlas?.atlasUrl;
+    if (rightUrl) ensureMappingAtlas(rightUrl);
+  }
+}
+
+function updateViewportMetrics() {
+  if (!listRef.value) return;
+  const h = listRef.value.clientHeight;
+  if (h > 0) viewportHeight.value = h;
+  syncScrollbar();
+}
+
 function syncScrollbar() {
   if (!tableRef.value || !listRef.value) return;
   const width = Math.max(0, listRef.value.offsetWidth - listRef.value.clientWidth);
   tableRef.value.style.setProperty("--mapping-scrollbar-width", `${width}px`);
 }
 
-function observeAtlasThumbnails() {
-  atlasObserver?.disconnect();
-  atlasObserver = null;
+function onListScroll() {
   if (!listRef.value) return;
-  const thumbs = [...listRef.value.querySelectorAll(".mapping-atlas-thumb[data-atlas-url]")].filter(
-    (el) => {
-      const entry = artReplaceState.mappingAtlasCache.get(el.dataset.atlasUrl);
-      return !entry || (!entry.url && !entry.loading && !entry.failed);
-    }
-  );
-  if (!thumbs.length) return;
-  atlasObserver = new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
-      atlasObserver.unobserve(entry.target);
-      const url = entry.target.dataset.atlasUrl;
-      if (url) ensureMappingAtlas(url);
-    }
-  }, { root: listRef.value, rootMargin: "0px", threshold: 0 });
-  for (const el of thumbs) atlasObserver.observe(el);
+  scrollTop.value = listRef.value.scrollTop;
 }
+
+function scrollPairIntoView(key, block = "nearest") {
+  if (!key || !listRef.value) return;
+  const { entries, pairIndexByKey } = flatList.value;
+  const index = pairIndexByKey.get(key);
+  if (index === undefined) return;
+  const entry = entries[index];
+  const el = listRef.value;
+  const viewH = el.clientHeight || viewportHeight.value || 400;
+  const stickyOffset = entry.groupEntry ? GROUP_ROW_HEIGHT : 0;
+
+  let targetTop = el.scrollTop;
+  if (block === "center") {
+    targetTop = Math.max(0, entry.top - Math.max(stickyOffset, (viewH - entry.height) / 2));
+  } else {
+    if (entry.top < el.scrollTop + stickyOffset) {
+      targetTop = Math.max(0, entry.top - stickyOffset);
+    } else if (entry.top + entry.height > el.scrollTop + viewH) {
+      targetTop = Math.max(0, entry.top + entry.height - viewH);
+    }
+  }
+  if (Math.abs(targetTop - el.scrollTop) >= 1) {
+    el.scrollTop = targetTop;
+    scrollTop.value = el.scrollTop;
+  }
+}
+
+defineExpose({ scrollPairIntoView });
+
+watch(
+  () => virtualWindow.value.items,
+  (items) => {
+    loadVisibleAtlases(items);
+  },
+  { immediate: true }
+);
 
 watch(
   () => [
@@ -174,20 +359,23 @@ watch(
   ],
   async () => {
     await nextTick();
-    observeAtlasThumbnails();
-    requestAnimationFrame(syncScrollbar);
+    if (listRef.value) {
+      const maxScroll = Math.max(0, flatList.value.totalHeight - listRef.value.clientHeight);
+      if (listRef.value.scrollTop > maxScroll) {
+        listRef.value.scrollTop = 0;
+      }
+      scrollTop.value = listRef.value.scrollTop;
+    }
+    requestAnimationFrame(updateViewportMetrics);
   }
 );
 
 watch(
   () => artReplaceState.selectedPairKey,
   async (key) => {
-    if (!key || !listRef.value) return;
+    if (!key) return;
     await nextTick();
-    const row = listRef.value.querySelector(
-      `.mapping-frame-row[data-pair-key="${CSS.escape(key)}"]`
-    );
-    row?.scrollIntoView({ block: "nearest" });
+    scrollPairIntoView(key, "nearest");
   }
 );
 
@@ -272,12 +460,16 @@ function endColResize(event) {
 }
 
 onMounted(() => {
-  observeAtlasThumbnails();
-  requestAnimationFrame(syncScrollbar);
+  if (listRef.value && typeof ResizeObserver === "function") {
+    listResizeObserver = new ResizeObserver(updateViewportMetrics);
+    listResizeObserver.observe(listRef.value);
+  }
+  requestAnimationFrame(updateViewportMetrics);
 });
 
 onBeforeUnmount(() => {
-  atlasObserver?.disconnect();
+  listResizeObserver?.disconnect();
+  listResizeObserver = null;
 });
 </script>
 
@@ -394,7 +586,7 @@ onBeforeUnmount(() => {
         </span>
       </div>
 
-      <div ref="listRef" class="mapping-frame-list">
+      <div ref="listRef" class="mapping-frame-list" @scroll.passive="onListScroll">
         <div v-if="artReplaceState.mappingLoading" class="empty-state">
           {{ t("mapping.loadingFrames") }}
         </div>
@@ -405,65 +597,90 @@ onBeforeUnmount(() => {
           {{ artReplaceState.mappingSearch ? t("mapping.noSearchMatch") : t("mapping.noPairs") }}
         </div>
         <template v-else>
-          <template v-for="group in groups" :key="group.key">
-            <template v-if="group.kind === 'def'">
-              <div class="mapping-frame-group def">
-                <span
-                  class="mapping-table-cell path-span target-path mapping-group-path"
-                  :title="group.left?.name || ''"
-                >
-                  {{ group.left?.name || "" }}
-                </span>
-                <span
-                  class="mapping-table-cell path-span source-path mapping-group-path"
-                  :title="group.sourceNames.length ? group.sourceNames.join(', ') : t('mapping.unmapped')"
-                >
-                  {{ groupSourceLabel(group) }}
-                </span>
-                <span class="mapping-table-cell mode mapping-group-count">
-                  {{ groupCountLabel(group) }}
-                </span>
-              </div>
-              <template v-for="pair in group.pairs" :key="mappingPairKey(pair)">
+          <div v-if="virtualWindow.stickyGroup" class="mapping-sticky-overlay">
+            <div class="mapping-frame-group def">
+              <span
+                class="mapping-table-cell path-span target-path mapping-group-path"
+                :title="virtualWindow.stickyGroup.targetName"
+              >
+                {{ virtualWindow.stickyGroup.targetName }}
+              </span>
+              <span
+                class="mapping-table-cell path-span source-path mapping-group-path"
+                :title="virtualWindow.stickyGroup.sourceTitle"
+              >
+                {{ virtualWindow.stickyGroup.sourceLabel }}
+              </span>
+              <span class="mapping-table-cell mode mapping-group-count">
+                {{ virtualWindow.stickyGroup.countLabel }}
+              </span>
+            </div>
+          </div>
+
+          <div
+            class="mapping-virtual-spacer"
+            :style="{ height: `${virtualWindow.totalHeight}px` }"
+          >
+            <div
+              class="mapping-virtual-slice"
+              :style="{ transform: `translateY(${virtualWindow.offsetY}px)` }"
+            >
+              <template v-for="entry in virtualWindow.items" :key="entry.key">
+                <div v-if="entry.kind === 'group'" class="mapping-frame-group def">
+                  <span
+                    class="mapping-table-cell path-span target-path mapping-group-path"
+                    :title="entry.targetName"
+                  >
+                    {{ entry.targetName }}
+                  </span>
+                  <span
+                    class="mapping-table-cell path-span source-path mapping-group-path"
+                    :title="entry.sourceTitle"
+                  >
+                    {{ entry.sourceLabel }}
+                  </span>
+                  <span class="mapping-table-cell mode mapping-group-count">
+                    {{ entry.countLabel }}
+                  </span>
+                </div>
+
                 <button
-                  v-for="meta in [rowMeta(pair)]"
-                  :key="meta.key"
+                  v-else-if="!entry.isImagePair"
                   type="button"
                   class="mapping-frame-row"
                   :class="{
-                    unmapped: meta.unmapped && !meta.isExternalOnly,
-                    'external-mapped': meta.isExternalOnly,
-                    'mapping-conflict': meta.isConflict,
-                    active: meta.key === artReplaceState.selectedPairKey,
+                    unmapped: entry.meta.unmapped && !entry.meta.isExternalOnly,
+                    'external-mapped': entry.meta.isExternalOnly,
+                    'mapping-conflict': entry.meta.isConflict,
+                    active: entry.meta.key === artReplaceState.selectedPairKey,
                   }"
-                  :data-pair-key="meta.key"
-                  @click="selectMappingPair(pair)"
-                  @dblclick="onRowDblClick(pair, meta, $event)"
+                  :data-pair-key="entry.meta.key"
+                  @click="selectMappingPair(entry.pair)"
+                  @dblclick="onRowDblClick(entry.pair, entry.meta, $event)"
                 >
                   <span class="mapping-table-cell target-path" />
                   <span
                     class="mapping-table-cell target-frame"
-                    :title="mappingFrameLabel(meta.left, pair.leftFrameIndex)"
+                    :title="entry.meta.leftFrameLabel"
                   >
-                    {{ mappingFrameLabel(meta.left, pair.leftFrameIndex) }}
+                    {{ entry.meta.leftFrameLabel }}
                   </span>
                   <span class="mapping-table-cell mapping-pic-cell target-pic">
                     <span
-                      v-if="meta.left"
+                      v-if="entry.meta.leftAtlas"
                       class="mapping-atlas-thumb"
-                      :data-atlas-url="mappingAtlasInfo(meta.left, pair.leftFrameIndex).atlasUrl"
-                      :style="mappingAtlasInfo(meta.left, pair.leftFrameIndex).style"
+                      :style="atlasThumbStyle(entry.meta.leftAtlas)"
                     />
                   </span>
                   <span
-                    v-if="meta.isExternalOnly"
+                    v-if="entry.meta.isExternalOnly"
                     class="mapping-table-cell path-span source-path mapping-external-cell"
-                    :title="meta.externalTitle"
+                    :title="entry.meta.externalTitle"
                   >
-                    {{ t("mapping.mappedBy", { names: meta.externalNames }) }}
+                    {{ t("mapping.mappedBy", { names: entry.meta.externalNames }) }}
                   </span>
                   <span
-                    v-else-if="meta.unmapped"
+                    v-else-if="entry.meta.unmapped"
                     class="mapping-table-cell path-span source-path mapping-unmapped-cell"
                   >
                     {{ t("mapping.unmapped") }}
@@ -472,107 +689,101 @@ onBeforeUnmount(() => {
                     <span class="mapping-table-cell source-path" />
                     <span
                       class="mapping-table-cell source-frame"
-                      :title="mappingFrameLabel(meta.right, pair.rightFrameIndex)"
+                      :title="entry.meta.rightFrameLabel"
                     >
-                      {{ mappingFrameLabel(meta.right, pair.rightFrameIndex) }}
+                      {{ entry.meta.rightFrameLabel }}
                     </span>
                     <span class="mapping-table-cell mapping-pic-cell source-pic">
                       <span
-                        v-if="meta.right"
+                        v-if="entry.meta.rightAtlas"
                         class="mapping-atlas-thumb"
-                        :data-atlas-url="mappingAtlasInfo(meta.right, pair.rightFrameIndex).atlasUrl"
-                        :style="mappingAtlasInfo(meta.right, pair.rightFrameIndex).style"
+                        :style="atlasThumbStyle(entry.meta.rightAtlas)"
                       />
                     </span>
                   </template>
                   <span
                     class="mapping-table-cell mode mapping-mode-cell"
                     :class="{
-                      'mapping-conflict-cell': meta.isConflict,
-                      'mapping-external-cell': meta.isExternalOnly,
-                      'mapping-unmapped-cell': meta.unmapped && !meta.isExternalOnly,
+                      'mapping-conflict-cell': entry.meta.isConflict,
+                      'mapping-external-cell': entry.meta.isExternalOnly,
+                      'mapping-unmapped-cell': entry.meta.unmapped && !entry.meta.isExternalOnly,
                     }"
-                    :title="meta.modeText"
+                    :title="entry.meta.modeText"
                   >
-                    {{ meta.modeText }}
+                    {{ entry.meta.modeText }}
+                  </span>
+                </button>
+
+                <button
+                  v-else
+                  type="button"
+                  class="mapping-frame-row image-pair"
+                  :class="{
+                    unmapped: entry.meta.unmapped && !entry.meta.isExternalOnly,
+                    'external-mapped': entry.meta.isExternalOnly,
+                    'mapping-conflict': entry.meta.isConflict,
+                    active: entry.meta.key === artReplaceState.selectedPairKey,
+                  }"
+                  :data-pair-key="entry.meta.key"
+                  @click="selectMappingPair(entry.pair)"
+                  @dblclick="onRowDblClick(entry.pair, entry.meta, $event)"
+                >
+                  <span
+                    class="mapping-table-cell path-frame-span target-path"
+                    :title="entry.meta.left?.name || ''"
+                  >
+                    {{ entry.meta.left?.name || "" }}
+                  </span>
+                  <span class="mapping-table-cell mapping-pic-cell target-pic">
+                    <span
+                      v-if="entry.meta.leftAtlas"
+                      class="mapping-atlas-thumb"
+                      :style="atlasThumbStyle(entry.meta.leftAtlas)"
+                    />
+                  </span>
+                  <span
+                    v-if="entry.meta.isExternalOnly"
+                    class="mapping-table-cell path-span source-path mapping-external-cell"
+                    :title="entry.meta.externalTitle"
+                  >
+                    {{ t("mapping.mappedBy", { names: entry.meta.externalNames }) }}
+                  </span>
+                  <span
+                    v-else-if="entry.meta.unmapped"
+                    class="mapping-table-cell path-span source-path mapping-unmapped-cell"
+                  >
+                    {{ t("mapping.unmapped") }}
+                  </span>
+                  <template v-else>
+                    <span
+                      class="mapping-table-cell path-frame-span source-path"
+                      :title="entry.meta.right?.name || ''"
+                    >
+                      {{ entry.meta.right?.name || "" }}
+                    </span>
+                    <span class="mapping-table-cell mapping-pic-cell source-pic">
+                      <span
+                        v-if="entry.meta.rightAtlas"
+                        class="mapping-atlas-thumb"
+                        :style="atlasThumbStyle(entry.meta.rightAtlas)"
+                      />
+                    </span>
+                  </template>
+                  <span
+                    class="mapping-table-cell mode mapping-mode-cell"
+                    :class="{
+                      'mapping-conflict-cell': entry.meta.isConflict,
+                      'mapping-external-cell': entry.meta.isExternalOnly,
+                      'mapping-unmapped-cell': entry.meta.unmapped && !entry.meta.isExternalOnly,
+                    }"
+                    :title="entry.meta.modeText"
+                  >
+                    {{ entry.meta.modeText }}
                   </span>
                 </button>
               </template>
-            </template>
-
-            <template v-else>
-              <button
-                v-for="meta in [rowMeta(group.pair)]"
-                :key="meta.key"
-                type="button"
-                class="mapping-frame-row image-pair"
-                :class="{
-                  unmapped: meta.unmapped && !meta.isExternalOnly,
-                  'external-mapped': meta.isExternalOnly,
-                  'mapping-conflict': meta.isConflict,
-                  active: meta.key === artReplaceState.selectedPairKey,
-                }"
-                :data-pair-key="meta.key"
-                @click="selectMappingPair(group.pair)"
-                @dblclick="onRowDblClick(group.pair, meta, $event)"
-              >
-                <span
-                  class="mapping-table-cell path-frame-span target-path"
-                  :title="meta.left?.name || ''"
-                >
-                  {{ meta.left?.name || "" }}
-                </span>
-                <span class="mapping-table-cell mapping-pic-cell target-pic">
-                  <span
-                    v-if="meta.left"
-                    class="mapping-atlas-thumb"
-                    :data-atlas-url="mappingAtlasInfo(meta.left, group.pair.leftFrameIndex).atlasUrl"
-                    :style="mappingAtlasInfo(meta.left, group.pair.leftFrameIndex).style"
-                  />
-                </span>
-                <span
-                  v-if="meta.isExternalOnly"
-                  class="mapping-table-cell path-span source-path mapping-external-cell"
-                  :title="meta.externalTitle"
-                >
-                  {{ t("mapping.mappedBy", { names: meta.externalNames }) }}
-                </span>
-                <span
-                  v-else-if="meta.unmapped"
-                  class="mapping-table-cell path-span source-path mapping-unmapped-cell"
-                >
-                  {{ t("mapping.unmapped") }}
-                </span>
-                <template v-else>
-                  <span
-                    class="mapping-table-cell path-frame-span source-path"
-                    :title="meta.right?.name || ''"
-                  >
-                    {{ meta.right?.name || "" }}
-                  </span>
-                  <span class="mapping-table-cell mapping-pic-cell source-pic">
-                    <span
-                      v-if="meta.right"
-                      class="mapping-atlas-thumb"
-                      :data-atlas-url="mappingAtlasInfo(meta.right, group.pair.rightFrameIndex).atlasUrl"
-                      :style="mappingAtlasInfo(meta.right, group.pair.rightFrameIndex).style"
-                    />
-                  </span>
-                </template>
-                <span
-                  class="mapping-table-cell mode mapping-mode-cell"
-                  :class="{
-                    'mapping-conflict-cell': meta.isConflict,
-                    'mapping-external-cell': meta.isExternalOnly,
-                    'mapping-unmapped-cell': meta.unmapped && !meta.isExternalOnly,
-                  }"
-                  :title="meta.modeText"
-                >
-                  {{ meta.modeText }}
-                </span>
-              </button>
-            </template>
-          </template>
+            </div>
+          </div>
         </template>
       </div>
     </div>

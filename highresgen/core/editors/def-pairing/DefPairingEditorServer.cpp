@@ -846,6 +846,141 @@ bool loadArchiveVisual(
 	);
 }
 
+bool loadArchiveVisualMetadata(
+	const QString & physicalPath,
+	const QString & entry,
+	LoadedVisual & visual,
+	QString & resolvedPath,
+	QString & error
+)
+{
+	const ResourcePath resource(entry.toStdString());
+	if(resource.getType() != EResType::ANIMATION)
+		return loadArchiveVisual(physicalPath, entry, visual, resolvedPath, error, false);
+
+	const QString providerSourcePath = resourceSourcePath(resource);
+	const QString providerPath = localResourcePath(resource);
+	const bool useProvider =
+		!providerPath.isEmpty()
+		&& normalizedMappingPart(providerSourcePath)
+			== normalizedMappingPart(physicalPath);
+	resolvedPath = useProvider ? providerPath : resolvePhysicalPath(physicalPath);
+	if(resolvedPath.isEmpty())
+	{
+		error = QStringLiteral("Mapping source file was not found: %1")
+			.arg(physicalPath);
+		return false;
+	}
+
+	QByteArray rawBytes;
+	try
+	{
+		if(useProvider)
+		{
+			const ISimpleResourceLoader * loader =
+				CResourceHandler::get(ModScope::scopeBuiltin());
+			if(!loader)
+			{
+				error = QStringLiteral("Resource loader is unavailable.");
+				return false;
+			}
+			const auto stream = loader->load(resource);
+			if(!stream)
+			{
+				error = QStringLiteral("Unable to load %1 from %2.")
+					.arg(entry, QDir::toNativeSeparators(resolvedPath));
+				return false;
+			}
+			const auto rawData = stream->readAll();
+			if(rawData.second <= 0 || rawData.second > std::numeric_limits<int>::max())
+			{
+				error = QStringLiteral("Unable to read %1 from %2.")
+					.arg(entry, QDir::toNativeSeparators(resolvedPath));
+				return false;
+			}
+			rawBytes = QByteArray(
+				reinterpret_cast<const char *>(rawData.first.get()),
+				static_cast<int>(rawData.second)
+			);
+		}
+		else
+		{
+			const QFileInfo fileInfo(resolvedPath);
+			const QString suffix = fileInfo.suffix().toLower();
+			if(suffix == QStringLiteral("zip"))
+			{
+				const CZipLoader loader(
+					std::string(),
+					boost::filesystem::path(resolvedPath.toStdWString())
+				);
+				if(!loader.existsResource(resource))
+					return false;
+				const auto stream = loader.load(resource);
+				if(!stream)
+					return false;
+				const auto rawData = stream->readAll();
+				if(rawData.second <= 0 || rawData.second > std::numeric_limits<int>::max())
+					return false;
+				rawBytes = QByteArray(
+					reinterpret_cast<const char *>(rawData.first.get()),
+					static_cast<int>(rawData.second)
+				);
+			}
+			else if(suffix == QStringLiteral("lod") || suffix == QStringLiteral("pac"))
+			{
+				const CArchiveLoader loader(
+					std::string(),
+					boost::filesystem::path(resolvedPath.toStdWString())
+				);
+				if(!loader.existsResource(resource))
+					return false;
+				const auto stream = loader.load(resource);
+				if(!stream)
+					return false;
+				const auto rawData = stream->readAll();
+				if(rawData.second <= 0 || rawData.second > std::numeric_limits<int>::max())
+					return false;
+				rawBytes = QByteArray(
+					reinterpret_cast<const char *>(rawData.first.get()),
+					static_cast<int>(rawData.second)
+				);
+			}
+			else
+			{
+				QFile file(resolvedPath);
+				if(!file.open(QIODevice::ReadOnly))
+				{
+					error = QStringLiteral("Unable to open %1.")
+						.arg(QDir::toNativeSeparators(resolvedPath));
+					return false;
+				}
+				rawBytes = file.readAll();
+			}
+		}
+	}
+	catch(const std::exception & exception)
+	{
+		error = QString::fromUtf8(exception.what());
+		return false;
+	}
+
+	HighResGenerationInternal::DefAnimationMetadata meta;
+	if(!HighResGenerationInternal::inspectDefAnimationMetadata(rawBytes, meta, error))
+		return loadArchiveVisual(physicalPath, entry, visual, resolvedPath, error, false);
+
+	visual = LoadedVisual();
+	visual.sourceSize = meta.largestSize;
+	visual.sourceFrameCount = static_cast<int>(meta.frameReferences.size());
+	visual.animation = true;
+	visual.frameReferences.reserve(visual.sourceFrameCount);
+	for(const auto & [group, frame] : meta.frameReferences)
+		visual.frameReferences.push_back({static_cast<int>(group), static_cast<int>(frame)});
+	visual.frameHashes.reserve(static_cast<int>(meta.frameHashes.size()));
+	for(QByteArray & hash : meta.frameHashes)
+		visual.frameHashes.push_back(std::move(hash));
+	return true;
+}
+
 bool loadArchiveGroups(
 	const QString & physicalPath,
 	const QString & entry,
@@ -1900,7 +2035,7 @@ bool DefPairingEditorServer::activateMapping(
 	const qint64 mappingSize = mappingFileInfo.size();
 	if(
 		requestedName.compare(activeMappingName, Qt::CaseInsensitive) == 0
-		&& pairingDataCacheValid
+		&& (pairingDataCacheValid || pairingDataCacheLiteValid)
 		&& !scanning
 		&& !leftItems.isEmpty()
 		&& !rightItems.isEmpty()
@@ -1978,106 +2113,105 @@ bool DefPairingEditorServer::activateMapping(
 		references.push_back({physicalPath, entry, key});
 	};
 
-	const auto loadReferences = [this](
-		const QVector<MappingReference> & references
+	const auto preloadUncached = [this](
+		const QVector<MappingReference> & first,
+		const QVector<MappingReference> & second
 	)
 	{
-		std::vector<LoadResult> results(references.size());
-		std::vector<size_t> pending;
-		pending.reserve(references.size());
-		for(int index = 0; index < references.size(); ++index)
+		QVector<MappingReference> pendingRefs;
+		QSet<QString> pendingKeys;
+		const auto collect = [&](const QVector<MappingReference> & refs)
 		{
-			const MappingReference & reference = references.at(index);
-			LoadResult & result = results[index];
+			for(const MappingReference & reference : refs)
+			{
+				if(
+					decodedItemCache.contains(reference.key)
+					|| pendingKeys.contains(reference.key)
+				)
+					continue;
+				pendingKeys.insert(reference.key);
+				pendingRefs.push_back(reference);
+			}
+		};
+		collect(first);
+		collect(second);
+		if(pendingRefs.isEmpty())
+			return;
+
+		std::vector<LoadResult> results(static_cast<size_t>(pendingRefs.size()));
+		const auto loadOne = [&](size_t resultIndex)
+		{
+			const MappingReference & reference =
+				pendingRefs.at(static_cast<int>(resultIndex));
+			LoadResult & result = results[resultIndex];
 			result.key = reference.key;
-			const auto cached = decodedItemCache.constFind(reference.key);
-			if(cached == decodedItemCache.constEnd())
-			{
-				pending.push_back(index);
-				continue;
-			}
-			result.item = cached.value();
+			LoadedVisual visual;
+			QString resolvedPath;
+			if(!loadArchiveVisualMetadata(
+				reference.physicalPath,
+				reference.entry,
+				visual,
+				resolvedPath,
+				result.error
+			))
+				return;
+
+			result.item.fileName = QFileInfo(reference.entry).fileName();
+			result.item.extension =
+				QFileInfo(reference.entry).suffix().toLower();
+			result.item.fileSize = QFileInfo(resolvedPath).size();
+			result.item.resource =
+				ResourcePath(reference.entry.toStdString());
+			result.item.localPath = resolvedPath;
+			result.item.sourcePath = reference.physicalPath;
+			result.item.sourceEntry = reference.entry;
+			result.item.sourceSize = visual.sourceSize;
+			result.item.sourceFrameCount = visual.sourceFrameCount;
+			result.item.animation = visual.animation;
+			result.item.thumbnailPngs =
+				std::move(visual.frameThumbnails);
+			result.item.previewFrames =
+				std::move(visual.previewFrames);
+			result.item.frameReferences =
+				std::move(visual.frameReferences);
+			result.item.fingerprints =
+				std::move(visual.fingerprints);
+			result.item.frameHashes =
+				std::move(visual.frameHashes);
+			for(const QImage & preview : visual.previews)
+				result.item.previewPngs.push_back(encodePng(preview));
 			result.ok = true;
-		}
+		};
 
-		if(!pending.empty())
+		const unsigned int availableThreads = std::max(
+			1u,
+			std::thread::hardware_concurrency()
+		);
+		const int threadCount = std::min<int>(
+			pendingRefs.size(),
+			std::min<unsigned int>(8, availableThreads)
+		);
+		std::atomic<size_t> next {0};
+		std::vector<std::thread> workers;
+		workers.reserve(threadCount);
+		for(int worker = 0; worker < threadCount; ++worker)
 		{
-			const auto loadOne = [&](size_t resultIndex)
-			{
-				const MappingReference & reference =
-					references.at(static_cast<int>(resultIndex));
-				LoadResult & result = results[resultIndex];
-				LoadedVisual visual;
-				QString resolvedPath;
-				if(!loadArchiveVisual(
-					reference.physicalPath,
-					reference.entry,
-					visual,
-					resolvedPath,
-					result.error,
-					false
-				))
-					return;
-
-				result.item.fileName = QFileInfo(reference.entry).fileName();
-				result.item.extension =
-					QFileInfo(reference.entry).suffix().toLower();
-				result.item.fileSize = QFileInfo(resolvedPath).size();
-				result.item.resource =
-					ResourcePath(reference.entry.toStdString());
-				result.item.localPath = resolvedPath;
-				result.item.sourcePath = reference.physicalPath;
-				result.item.sourceEntry = reference.entry;
-				result.item.sourceSize = visual.sourceSize;
-				result.item.sourceFrameCount = visual.sourceFrameCount;
-				result.item.animation = visual.animation;
-				result.item.thumbnailPngs =
-					std::move(visual.frameThumbnails);
-				result.item.previewFrames =
-					std::move(visual.previewFrames);
-				result.item.frameReferences =
-					std::move(visual.frameReferences);
-				result.item.fingerprints =
-					std::move(visual.fingerprints);
-				result.item.frameHashes =
-					std::move(visual.frameHashes);
-				for(const QImage & preview : visual.previews)
-					result.item.previewPngs.push_back(encodePng(preview));
-				result.ok = true;
-			};
-
-			const unsigned int availableThreads = std::max(
-				1u,
-				std::thread::hardware_concurrency()
-			);
-			const int threadCount = std::min<int>(
-				pending.size(),
-				std::min<unsigned int>(6, availableThreads)
-			);
-			std::atomic<size_t> next {0};
-			std::vector<std::thread> workers;
-			workers.reserve(threadCount);
-			for(int worker = 0; worker < threadCount; ++worker)
-			{
-				workers.emplace_back(
-					[&]()
+			workers.emplace_back(
+				[&]()
+				{
+					while(true)
 					{
-						while(true)
-						{
-							const size_t index = next.fetch_add(1);
-							if(index >= pending.size())
-								break;
-							loadOne(pending[index]);
-						}
+						const size_t index = next.fetch_add(1);
+						if(index >= results.size())
+							break;
+						loadOne(index);
 					}
-				);
-			}
-			for(std::thread & worker : workers)
-				worker.join();
+				}
+			);
 		}
+		for(std::thread & worker : workers)
+			worker.join();
 
-		QVector<PairingItem> items;
-		items.reserve(static_cast<int>(results.size()));
 		QString errors;
 		for(LoadResult & result : results)
 		{
@@ -2088,9 +2222,7 @@ bool DefPairingEditorServer::activateMapping(
 				errors += result.error;
 				continue;
 			}
-			result.item.id = items.size();
-			decodedItemCache.insert(result.key, result.item);
-			items.push_back(std::move(result.item));
+			decodedItemCache.insert(result.key, std::move(result.item));
 		}
 		if(!errors.isEmpty())
 		{
@@ -2098,17 +2230,41 @@ bool DefPairingEditorServer::activateMapping(
 				scanError += QLatin1Char(' ');
 			scanError += errors;
 		}
+	};
+
+	const auto materializeReferences = [this](
+		const QVector<MappingReference> & references
+	)
+	{
+		QVector<PairingItem> items;
+		items.reserve(references.size());
+		for(const MappingReference & reference : references)
+		{
+			const auto cached = decodedItemCache.constFind(reference.key);
+			if(cached == decodedItemCache.constEnd())
+				continue;
+			PairingItem item = cached.value();
+			item.id = items.size();
+			items.push_back(std::move(item));
+		}
 		return items;
 	};
 
+	QJsonObject parsedMappingObject;
+	bool hasParsedMappingObject = false;
 	QFile mappingFile(mappingPath);
 	if(mappingFile.open(QIODevice::ReadOnly))
 	{
 		const QJsonDocument mappingDocument = QJsonDocument::fromJson(
 			mappingFile.readAll()
 		);
+		if(mappingDocument.isObject())
+		{
+			parsedMappingObject = mappingDocument.object();
+			hasParsedMappingObject = true;
+		}
 		for(const QJsonValue & value :
-			mappingDocument.object().value("mapping").toArray())
+			parsedMappingObject.value("mapping").toArray())
 		{
 			const QJsonObject mapping = value.toObject();
 			QString targetPhysical;
@@ -2177,7 +2333,7 @@ bool DefPairingEditorServer::activateMapping(
 				);
 		};
 		for(const QJsonValue & value :
-			mappingDocument.object().value("animations").toArray())
+			parsedMappingObject.value("animations").toArray())
 		{
 			const QJsonObject animation = value.toObject();
 			addAnimationReference(
@@ -2190,8 +2346,9 @@ bool DefPairingEditorServer::activateMapping(
 			);
 		}
 	}
-	directLeftItems = loadReferences(leftReferences);
-	directRightItems = loadReferences(rightReferences);
+	preloadUncached(leftReferences, rightReferences);
+	directLeftItems = materializeReferences(leftReferences);
+	directRightItems = materializeReferences(rightReferences);
 
 	if(!directLeftItems.isEmpty() && !directRightItems.isEmpty())
 	{
@@ -2205,7 +2362,10 @@ bool DefPairingEditorServer::activateMapping(
 		scanError.clear();
 		scanning = false;
 		scanProgress.store(100);
-		applySavedPairings();
+		if(hasParsedMappingObject)
+			applyMappingsDocument(parsedMappingObject);
+		else
+			applySavedPairings();
 		const auto addCandidate = [](
 			QVector<QVector<QPair<int, double>>> & values,
 			int sourceId,
@@ -2293,13 +2453,16 @@ void DefPairingEditorServer::selectMapping(
 		return;
 	}
 
+	const bool includeFrameHashes = document.object()
+		.value("includeFrameHashes")
+		.toBool(true);
 	sendJson(
 		response,
 		scanning ? 202 : 200,
 		{
 			{"ok", true},
 			{"mapping", activeMappingName},
-			{"data", buildData()},
+			{"data", buildData(includeFrameHashes)},
 		}
 	);
 }
@@ -5624,31 +5787,46 @@ void DefPairingEditorServer::invalidatePairingData()
 	++pairingDataRevision;
 	pairingDataCacheValid = false;
 	pairingDataCache = {};
+	pairingDataCacheLiteValid = false;
+	pairingDataCacheLite = {};
 	pairingDataExternalStamp.clear();
 }
 
-QJsonObject DefPairingEditorServer::buildData() const
+QJsonObject DefPairingEditorServer::buildData(bool includeFrameHashes) const
 {
 	const QString mappingName = effectiveActiveMappingName();
 	const QString externalStamp = externalMappingsStamp(mappingName);
-	if(pairingDataCacheValid && !scanning)
+	if(!scanning)
 	{
-		if(pairingDataExternalStamp != externalStamp)
+		if(includeFrameHashes && pairingDataCacheValid)
 		{
-			pairingDataCache["externalPairs"] = buildExternalPairsArray(
-				mappingName
-			);
-			pairingDataExternalStamp = externalStamp;
+			if(pairingDataExternalStamp != externalStamp)
+			{
+				const QJsonArray externalPairs = buildExternalPairsArray(mappingName);
+				pairingDataCache["externalPairs"] = externalPairs;
+				if(pairingDataCacheLiteValid)
+					pairingDataCacheLite["externalPairs"] = externalPairs;
+				pairingDataExternalStamp = externalStamp;
+			}
+			return pairingDataCache;
 		}
-		return pairingDataCache;
+		if(!includeFrameHashes && pairingDataCacheLiteValid)
+		{
+			if(pairingDataExternalStamp != externalStamp)
+			{
+				const QJsonArray externalPairs = buildExternalPairsArray(mappingName);
+				pairingDataCacheLite["externalPairs"] = externalPairs;
+				if(pairingDataCacheValid)
+					pairingDataCache["externalPairs"] = externalPairs;
+				pairingDataExternalStamp = externalStamp;
+			}
+			return pairingDataCacheLite;
+		}
 	}
 
-	auto itemJson = [](const PairingItem & item)
+	auto itemJson = [includeFrameHashes](const PairingItem & item)
 	{
-		QJsonArray frameHashes;
-		for(const QByteArray & hash : item.frameHashes)
-			frameHashes.append(QString::fromLatin1(hash.toHex()));
-		return QJsonObject{
+		QJsonObject obj{
 			{"id", item.id},
 			{"name", item.fileName},
 			{"extension", item.extension},
@@ -5673,9 +5851,16 @@ QJsonObject DefPairingEditorServer::buildData() const
 				}()
 			)},
 			{"frames", frameReferenceArray(item.frameReferences)},
-			{"frameHashes", frameHashes},
 			{"animation", item.animation}
 		};
+		if(includeFrameHashes)
+		{
+			QJsonArray frameHashes;
+			for(const QByteArray & hash : item.frameHashes)
+				frameHashes.append(QString::fromLatin1(hash.toHex()));
+			obj.insert(QStringLiteral("frameHashes"), frameHashes);
+		}
+		return obj;
 	};
 
 	auto candidateArray = [](
@@ -5722,6 +5907,65 @@ QJsonObject DefPairingEditorServer::buildData() const
 		rightArray.append(object);
 	}
 
+	const QString mappingRoot = QFileInfo(mappingsPath()).absolutePath();
+	QSet<QString> existingMaskFiles;
+	const auto collectMaskDir = [&existingMaskFiles](const QString & dirPath)
+	{
+		if(!QDir(dirPath).exists())
+			return;
+		QDirIterator it(
+			dirPath,
+			QDir::Files,
+			QDirIterator::Subdirectories
+		);
+		while(it.hasNext())
+			existingMaskFiles.insert(QDir::cleanPath(it.next()).toLower());
+	};
+	collectMaskDir(QDir(mappingRoot).filePath(QStringLiteral("mask")));
+	collectMaskDir(QDir(mappingRoot).filePath(QStringLiteral("MASK")));
+	for(auto it = maskPaths.constBegin(); it != maskPaths.constEnd(); ++it)
+	{
+		const QString value = normalizedMaskPath(it.value());
+		const QFileInfo info(value);
+		const QString resolved = info.isAbsolute()
+			? QDir::cleanPath(value)
+			: QDir::cleanPath(QDir(mappingRoot).filePath(value));
+		const QString key = resolved.toLower();
+		if(!existingMaskFiles.contains(key) && QFileInfo(resolved).isFile())
+			existingMaskFiles.insert(key);
+	}
+	const auto fastItemHasCutout = [&](
+		const PairingItem & item,
+		int frameIndex
+	) -> bool
+	{
+		if(existingMaskFiles.isEmpty())
+			return false;
+		const QString reference = referenceForItem(item, frameIndex);
+		if(reference.isEmpty())
+			return false;
+		const QString configured = maskPaths.value(
+			reference,
+			defaultMaskPath(reference)
+		);
+		if(configured.isEmpty())
+			return false;
+		const QString normalized = normalizedMaskPath(configured);
+		const auto resolvePath = [&mappingRoot](const QString & value)
+		{
+			const QFileInfo pathInfo(value);
+			return pathInfo.isAbsolute()
+				? QDir::cleanPath(value)
+				: QDir::cleanPath(QDir(mappingRoot).filePath(value));
+		};
+		if(existingMaskFiles.contains(resolvePath(normalized).toLower()))
+			return true;
+		QString legacy = normalized;
+		if(legacy.startsWith(QStringLiteral("mask/"), Qt::CaseInsensitive))
+			legacy.replace(0, 5, QStringLiteral("MASK/"));
+		return existingMaskFiles.contains(resolvePath(legacy).toLower());
+	};
+
 	QJsonArray pairArray;
 	for(const Pairing & pairing : pairs)
 	{
@@ -5747,7 +5991,7 @@ QJsonObject DefPairingEditorServer::buildData() const
 			{"process", pairing.process},
 			{
 				"hasCutout",
-				itemHasCutout(
+				fastItemHasCutout(
 					rightItems.at(pairing.rightId),
 					pairing.rightFrame
 				)
@@ -5801,9 +6045,17 @@ QJsonObject DefPairingEditorServer::buildData() const
 	};
 	if(!scanning)
 	{
-		pairingDataCache = result;
+		if(includeFrameHashes)
+		{
+			pairingDataCache = result;
+			pairingDataCacheValid = true;
+		}
+		else
+		{
+			pairingDataCacheLite = result;
+			pairingDataCacheLiteValid = true;
+		}
 		pairingDataExternalStamp = externalStamp;
-		pairingDataCacheValid = true;
 	}
 	return result;
 }
@@ -5841,24 +6093,62 @@ bool DefPairingEditorServer::applyMappingsDocument(const QJsonObject & object)
 	const QJsonObject defaultProcess = object.value("process").toObject();
 	documentProcess = defaultProcess;
 
-	const auto findItem = [](
-		const QVector<PairingItem> & items,
-		const QString & entry
-	)
+	const auto buildFileNameIndex = [](const QVector<PairingItem> & items)
 	{
-		const QString fileName = QFileInfo(entry).fileName();
-		return std::find_if(
-			items.begin(),
-			items.end(),
-			[&fileName](const PairingItem & item)
+		QHash<QString, int> index;
+		index.reserve(items.size() * 2);
+		for(int i = 0; i < items.size(); ++i)
+		{
+			const PairingItem & item = items.at(i);
+			const QString nameKey = item.fileName.toLower();
+			if(!nameKey.isEmpty() && !index.contains(nameKey))
+				index.insert(nameKey, i);
+			const QString entryNameKey = QFileInfo(item.sourceEntry).fileName().toLower();
+			if(!entryNameKey.isEmpty() && !index.contains(entryNameKey))
+				index.insert(entryNameKey, i);
+		}
+		return index;
+	};
+	const QHash<QString, int> leftByFileName = buildFileNameIndex(leftItems);
+	const QHash<QString, int> rightByFileName = buildFileNameIndex(rightItems);
+
+	const auto buildFrameIndexMaps = [](const QVector<PairingItem> & items)
+	{
+		QVector<QHash<quint64, int>> maps(items.size());
+		for(int i = 0; i < items.size(); ++i)
+		{
+			const auto & refs = items.at(i).frameReferences;
+			auto & map = maps[i];
+			map.reserve(refs.size());
+			for(int f = 0; f < refs.size(); ++f)
 			{
-				return item.fileName.compare(fileName, Qt::CaseInsensitive) == 0
-					|| QFileInfo(item.sourceEntry).fileName().compare(
-						fileName,
-						Qt::CaseInsensitive
-					) == 0;
+				const quint64 key = (static_cast<quint64>(static_cast<quint32>(refs.at(f).first)) << 32)
+					| static_cast<quint32>(refs.at(f).second);
+				if(!map.contains(key))
+					map.insert(key, f);
 			}
-		);
+		}
+		return maps;
+	};
+	const QVector<QHash<quint64, int>> leftFrameMaps = buildFrameIndexMaps(leftItems);
+	const QVector<QHash<quint64, int>> rightFrameMaps = buildFrameIndexMaps(rightItems);
+	const auto fastFrameIndex = [](
+		const PairingItem & item,
+		const QHash<quint64, int> & frameMap,
+		int group,
+		int frame
+	) -> int
+	{
+		if(!frameMap.isEmpty())
+		{
+			const quint64 key = (static_cast<quint64>(static_cast<quint32>(group)) << 32)
+				| static_cast<quint32>(frame);
+			const auto it = frameMap.constFind(key);
+			return it != frameMap.constEnd() ? it.value() : -1;
+		}
+		return group == 0 && frame >= 0 && frame < item.sourceFrameCount
+			? frame
+			: -1;
 	};
 	const auto parseReference = [](
 		const QString & value,
@@ -5899,9 +6189,18 @@ bool DefPairingEditorServer::applyMappingsDocument(const QJsonObject & object)
 		return true;
 	};
 
+	const auto extractFileNameLower = [](const QString & entry)
+	{
+		const int slash = std::max(entry.lastIndexOf(QLatin1Char('/')), entry.lastIndexOf(QLatin1Char('\\')));
+		return (slash >= 0 ? entry.mid(slash + 1) : entry).toLower();
+	};
+
+	const QJsonArray mappingArray = mappingValue.toArray();
 	QVector<Pairing> loadedPairs;
-	QSet<QString> usedLeft;
-	for(const QJsonValue & value : mappingValue.toArray())
+	loadedPairs.reserve(mappingArray.size());
+	QSet<quint64> usedLeft;
+	usedLeft.reserve(mappingArray.size());
+	for(const QJsonValue & value : mappingArray)
 	{
 		const QJsonObject mapping = value.toObject();
 		QString targetEntry;
@@ -5926,38 +6225,43 @@ bool DefPairingEditorServer::applyMappingsDocument(const QJsonObject & object)
 		)
 			continue;
 
-		const auto left = findItem(leftItems, targetEntry);
-		const auto right = findItem(rightItems, sourceEntry);
-		if(left == leftItems.end() || right == rightItems.end())
+		const auto leftIt = leftByFileName.constFind(extractFileNameLower(targetEntry));
+		const auto rightIt = rightByFileName.constFind(extractFileNameLower(sourceEntry));
+		if(leftIt == leftByFileName.constEnd() || rightIt == rightByFileName.constEnd())
 			continue;
-		if(isSamePairingItem(*left, *right))
+		const PairingItem & left = leftItems.at(leftIt.value());
+		const PairingItem & right = rightItems.at(rightIt.value());
+		if(isSamePairingItem(left, right))
 			continue;
-		const int leftFrame = frameIndexForReference(
-			*left,
+		const int leftFrame = fastFrameIndex(
+			left,
+			leftFrameMaps.at(leftIt.value()),
 			targetGroup,
 			targetFrame
 		);
-		const int rightFrame = frameIndexForReference(
-			*right,
+		const int rightFrame = fastFrameIndex(
+			right,
+			rightFrameMaps.at(rightIt.value()),
 			sourceGroup,
 			sourceFrame
 		);
 		if(leftFrame < 0 || rightFrame < 0)
 			continue;
-		const QString leftKey =
-			QString::number(left->id) + QLatin1Char(':') + QString::number(leftFrame);
-		QJsonObject process = defaultProcess;
-		const QJsonObject override = mapping.value("process").toObject();
-		for(auto it = override.begin(); it != override.end(); ++it)
-			process[it.key()] = it.value();
+		const quint64 leftKey = (static_cast<quint64>(static_cast<quint32>(left.id)) << 32)
+			| static_cast<quint32>(leftFrame);
 		if(usedLeft.contains(leftKey))
 			continue;
 		usedLeft.insert(leftKey);
 
+		QJsonObject process = defaultProcess;
+		const QJsonObject override = mapping.value("process").toObject();
+		for(auto it = override.begin(); it != override.end(); ++it)
+			process[it.key()] = it.value();
+
 		loadedPairs.push_back({
-			left->id,
+			left.id,
 			leftFrame,
-			right->id,
+			right.id,
 			rightFrame,
 			100.0,
 			false,
