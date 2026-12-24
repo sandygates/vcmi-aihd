@@ -236,8 +236,30 @@ QString HighResModDialog::startGenerationInternal(
 	QStringList unsupportedAlgorithms;
 	QStringList missingSchemes;
 	std::set<HighResModGenerator::EAlgorithm> targetAlgorithms;
-	bool needsRealEsrganModel = false;
 	QSet<QString> requiredRefineSchemes;
+	const auto appendMissingWithDeps = [&](const QString & schemeId, const QString & fallbackName)
+	{
+		const auto * scheme = schemeManager->schemeById(schemeId);
+		const QString label = scheme != nullptr ? scheme->name : fallbackName;
+		const QStringList missingDeps = schemeManager->missingDependencies(schemeId);
+		if(!missingDeps.isEmpty())
+		{
+			QStringList depNames;
+			for(const QString & depId : missingDeps)
+			{
+				const auto * dep = schemeManager->schemeById(depId);
+				depNames.push_back(dep != nullptr ? dep->name : depId);
+			}
+			missingSchemes.push_back(
+				tr("%1 (missing dependencies: %2)")
+					.arg(label, depNames.join(QStringLiteral(", ")))
+			);
+		}
+		else
+		{
+			missingSchemes.push_back(label);
+		}
+	};
 	const auto collectRefineSchemes = [&requiredRefineSchemes](
 		const HighResGeneration::ResourceRefineConfig & refine
 	)
@@ -260,16 +282,20 @@ QString HighResModDialog::startGenerationInternal(
 			unsupportedAlgorithms.push_back(HighResUi::algorithmDisplayName(algorithm));
 			continue;
 		}
-		if(schemeManager->schemeForAlgorithm(algorithm) == nullptr)
+		const auto * algorithmScheme = schemeManager->schemeForAlgorithm(algorithm);
+		if(algorithmScheme == nullptr)
 		{
 			unsupportedAlgorithms.push_back(HighResUi::algorithmDisplayName(algorithm));
 			continue;
 		}
 		targetAlgorithms.insert(algorithm);
-		if(algorithm == HighResModGenerator::EAlgorithm::GFPGAN)
-			needsRealEsrganModel = true;
 		if(!schemeManager->isReady(algorithm))
-			missingSchemes.push_back(HighResUi::algorithmDisplayName(algorithm));
+		{
+			appendMissingWithDeps(
+				algorithmScheme->id,
+				HighResUi::algorithmDisplayName(algorithm)
+			);
+		}
 		const auto refineIt = selectedRefines.find(resource);
 		if(refineIt != selectedRefines.end() && !refineIt->second.empty())
 		{
@@ -290,24 +316,10 @@ QString HighResModDialog::startGenerationInternal(
 				unsupportedAlgorithms.join(QStringLiteral(", "))
 			)
 		);
-	if(needsRealEsrganModel
-		&& !schemeManager->isReady(
-			HighResModGenerator::EAlgorithm::REALESRGAN
-		))
-	{
-		missingSchemes.push_back(
-			tr("Real-ESRGAN x4plus (required by GFPGAN)")
-		);
-	}
 	for(const QString & schemeId : requiredRefineSchemes)
 	{
 		if(!schemeManager->isSchemeReady(schemeId))
-		{
-			const auto * refineScheme = schemeManager->schemeById(schemeId);
-			missingSchemes.push_back(
-				refineScheme != nullptr ? refineScheme->name : schemeId
-			);
-		}
+			appendMissingWithDeps(schemeId, schemeId);
 	}
 	missingSchemes.removeDuplicates();
 	if(!missingSchemes.isEmpty())

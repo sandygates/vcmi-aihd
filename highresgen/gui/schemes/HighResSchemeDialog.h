@@ -32,6 +32,7 @@ public:
 
 private:
 	void refresh();
+	void applyInitialColumnWidths();
 	void updateDetails();
 	void updateProgress(const QString & id, qint64 received, qint64 total);
 	void installScheme(const QString & id);
@@ -43,6 +44,7 @@ private:
 
 	HighResSchemeManager * manager;
 	QTableWidget * table;
+	bool initialColumnWidthsApplied = false;
 	QLabel * storageLabel;
 	QLabel * summaryLabel;
 	QLabel * locationLabel;

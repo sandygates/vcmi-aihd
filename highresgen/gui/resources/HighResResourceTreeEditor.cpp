@@ -86,7 +86,7 @@ void HighResModDialog::showResourceTreeContextMenu(const QPoint & position)
 			algorithmGroup->addAction(skipGenerationAction);
 			for(const auto & status : schemeManager->statuses())
 			{
-				if(status.scheme.isRefineAddon)
+				if(!status.scheme.isUpscaleScheme())
 					continue;
 				const bool ready =
 					status.state == HighResSchemeManager::EState::BUILT_IN

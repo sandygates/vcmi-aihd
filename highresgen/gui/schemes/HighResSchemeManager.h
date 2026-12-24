@@ -27,6 +27,14 @@ class HighResSchemeManager final : public QObject
 	Q_OBJECT
 
 public:
+	enum class EKind
+	{
+		ENVIRONMENT,
+		RUNTIME,
+		UPSCALE,
+		REFINE,
+	};
+
 	enum class EState
 	{
 		BUILT_IN,
@@ -48,7 +56,9 @@ public:
 
 	struct Scheme
 	{
-		HighResModGenerator::EAlgorithm algorithm;
+		EKind kind = EKind::UPSCALE;
+		HighResModGenerator::EAlgorithm algorithm =
+			HighResModGenerator::EAlgorithm::REALESRGAN;
 		QString id;
 		QString name;
 		QString summary;
@@ -61,10 +71,14 @@ public:
 		QString sourceUrl;
 		QString licenseNote;
 		bool builtIn = false;
-		bool isRefineAddon = false;
+		bool systemRequirement = false;
+		qint64 estimatedRuntimeBytes = 0;
+		QStringList dependencies;
 		QVector<SchemeFile> files;
 
 		qint64 downloadBytes() const;
+		bool isUpscaleScheme() const;
+		bool isRefineAddon() const;
 	};
 
 	struct Status
@@ -76,6 +90,10 @@ public:
 		qint64 installedBytes = 0;
 		qint64 downloadBytes = 0;
 		int progress = -1;
+		bool canInstall = false;
+		bool canRemove = false;
+		bool installStandaloneAction = false;
+		QStringList missingDependencies;
 		QString message;
 	};
 
@@ -91,14 +109,23 @@ public:
 	bool isReady(HighResModGenerator::EAlgorithm algorithm) const;
 	bool isSchemeReady(const QString & schemeId) const;
 
+	static QString nvidiaDriverSchemeId();
+	static QString pythonRuntimeSchemeId();
+	static QString comfyRuntimeSchemeId();
 	static QString flux2SchemeId();
 	static QString qwen21SchemeId();
 	static QString birefnetSchemeId();
 	static bool usesComfyRuntime(const Scheme & scheme);
 	bool hasAnyComfySchemeReady() const;
 
+	QStringList missingDependencies(const QString & schemeId) const;
+	QStringList directDependents(const QString & schemeId) const;
+	QStringList installedDependents(const QString & schemeId) const;
+	void refreshSystemRequirements();
+
 	QString modelDirectoryFor(HighResModGenerator::EAlgorithm algorithm) const;
 	QString modelDirectoryForScheme(const QString & schemeId) const;
+	QString pythonRuntimeExecutable() const;
 	QString flux2ModelsDirectory() const;
 	QString flux2ComfyDirectory() const;
 	QString flux2PythonExecutable() const;
@@ -119,16 +146,45 @@ signals:
 	void downloadFailed(const QString & id, const QString & error);
 
 private:
+	struct SystemGpuProbe
+	{
+		bool checked = false;
+		bool available = false;
+		bool driverSupported = false;
+		QString gpuName;
+		QString driverVersion;
+		QString vramText;
+	};
+
+	struct SystemPythonProbe
+	{
+		bool checked = false;
+		bool available = false;
+		QString executable;
+		QString version;
+	};
+
 	void buildCatalog();
 	void refreshBundledSchemeState();
+	void probeSystemRequirements();
 	QString builtInModelDirectory(HighResModGenerator::EAlgorithm algorithm) const;
 	static QString defaultModelDirectory();
+	bool ownComponentsReady(const Scheme & scheme) const;
+	bool hasInstalledContent(const Scheme & scheme) const;
+	QStringList resolveInstallOrder(const QString & schemeId) const;
 	Status computeStatus(const Scheme & scheme) const;
-	bool checkDiskSpace(const Scheme & scheme, QString & error) const;
+	bool checkDiskSpaceForPlan(const QStringList & plan, QString & error) const;
+	bool beginInstallSingle(const QString & schemeId, QString & error);
 	void startFileRequest();
 	void finishProcess(QProcess * process, int exitCode, bool normalExit);
 	void completeFile();
 	void finishSchemeInstall();
+	bool startPythonStandaloneExtract(const Scheme & scheme);
+	bool finishPythonStandaloneExtract(
+		int exitCode,
+		bool normalExit,
+		const QString & errorOutput
+	);
 	bool startPythonRuntimeSetup(const Scheme & scheme);
 	void appendPythonRuntimeOutput();
 	void finishPythonRuntimeSetup(
@@ -139,6 +195,7 @@ private:
 	void failActiveDownload(const QString & error);
 	void abortActiveDownload();
 	void updateActiveProgress();
+	bool managedPythonRuntimeReady() const;
 	bool seedVr2RuntimeReady() const;
 	bool kandinskyRuntimeReady() const;
 	bool flux2RuntimeReady() const;
@@ -153,15 +210,19 @@ private:
 	QVector<Scheme> catalog;
 	QString modelsDirectory;
 	QHash<QString, QString> errors;
+	SystemGpuProbe gpuProbe;
+	SystemPythonProbe pythonProbe;
 	QProcess * activeProcess = nullptr;
 	QTimer * progressTimer = nullptr;
 	QString activeId;
+	QStringList pendingInstallQueue;
 	int activeFileIndex = -1;
 	int activeUrlAttempt = 0;
 	qint64 activeCompletedBytes = 0;
 	qint64 activeCurrentBytes = 0;
 	qint64 activeTotalBytes = 0;
 	bool installingRuntime = false;
+	bool extractingPython = false;
 	QString runtimeStatusMessage;
 	QString runtimeStdoutBuffer;
 };

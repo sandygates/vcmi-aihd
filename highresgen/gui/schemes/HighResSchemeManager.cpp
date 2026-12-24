@@ -20,12 +20,14 @@
 #include <QFileInfo>
 #include <QLocale>
 #include <QProcess>
+#include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QTimer>
 
 #include <algorithm>
+#include <functional>
 
 namespace
 {
@@ -89,6 +91,112 @@ HighResSchemeManager::SchemeFile faceEnhancementFile()
 	};
 }
 
+HighResSchemeManager::SchemeFile pythonStandaloneFile()
+{
+	return {
+		QStringLiteral("python-runtime/cpython-3.12.16-windows-x86_64.tar.gz"),
+		QUrl(QStringLiteral(
+			"https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz"
+		)),
+		{},
+		QStringLiteral("51ce1061f62891598a63d3adefd55d4e6381ac82f2d2dbc7fe352511789831da"),
+		22404750ll,
+	};
+}
+
+QString findTarExecutable()
+{
+	QString tarExecutable = QStandardPaths::findExecutable(QStringLiteral("tar.exe"));
+	if(tarExecutable.isEmpty())
+	{
+		const QString systemRoot = qEnvironmentVariable(
+			"SystemRoot",
+			QStringLiteral("C:\\Windows")
+		);
+		const QString candidate = QDir(systemRoot).filePath(
+			QStringLiteral("System32/tar.exe")
+		);
+		if(QFileInfo(candidate).isFile())
+			tarExecutable = QFileInfo(candidate).absoluteFilePath();
+	}
+	return tarExecutable;
+}
+
+QString findNvidiaSmiExecutable()
+{
+	const QString resolved = QStandardPaths::findExecutable(QStringLiteral("nvidia-smi.exe"));
+	if(!resolved.isEmpty())
+		return resolved;
+	const QString systemRoot = qEnvironmentVariable(
+		"SystemRoot",
+		QStringLiteral("C:\\Windows")
+	);
+	const QString programFiles = qEnvironmentVariable(
+		"ProgramFiles",
+		QStringLiteral("C:\\Program Files")
+	);
+	for(const QString & candidate :
+		{
+			QDir(systemRoot).filePath(QStringLiteral("System32/nvidia-smi.exe")),
+			QDir(programFiles).filePath(
+				QStringLiteral("NVIDIA Corporation/NVSMI/nvidia-smi.exe")
+			),
+		})
+	{
+		if(QFileInfo(candidate).isFile())
+			return QFileInfo(candidate).absoluteFilePath();
+	}
+	return {};
+}
+
+bool probePythonExecutableVersion(const QString & executable, QString & versionOut)
+{
+	if(executable.isEmpty() || !QFileInfo(executable).isFile())
+		return false;
+	if(executable.contains(QStringLiteral("WindowsApps"), Qt::CaseInsensitive))
+		return false;
+	QProcess process;
+	process.start(
+		executable,
+		{
+			QStringLiteral("-c"),
+			QStringLiteral("import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')"),
+		}
+	);
+	if(!process.waitForFinished(3000)
+		|| process.exitStatus() != QProcess::NormalExit
+		|| process.exitCode() != 0)
+	{
+		return false;
+	}
+	const QString output = QString::fromUtf8(process.readAllStandardOutput()).trimmed();
+	const QStringList parts = output.split(QLatin1Char('.'));
+	if(parts.size() < 2)
+		return false;
+	bool majorOk = false;
+	bool minorOk = false;
+	const int major = parts.at(0).toInt(&majorOk);
+	const int minor = parts.at(1).toInt(&minorOk);
+	if(!majorOk || !minorOk || major != 3 || minor < 11)
+		return false;
+	versionOut = output;
+	return true;
+}
+
+QString managedPythonExecutablePath(const QString & modelsDirectory)
+{
+	return QDir::cleanPath(
+		QDir(modelsDirectory).filePath(QStringLiteral("python-runtime/python/python.exe"))
+	);
+}
+
+bool managedPythonRuntimeDirectoryReady(const QString & modelsDirectory)
+{
+	const QDir runtimeDirectory(QDir(modelsDirectory).filePath(QStringLiteral("python-runtime")));
+	return QFileInfo(runtimeDirectory.filePath(QStringLiteral("ready.json"))).isFile()
+		&& QFileInfo(runtimeDirectory.filePath(QStringLiteral("python/python.exe"))).isFile();
+}
+
 bool prepareWritableDirectory(const QString & path)
 {
 	QDir directory(path);
@@ -103,22 +211,16 @@ bool prepareWritableDirectory(const QString & path)
 	return true;
 }
 
-QString findPythonExecutable()
+QString findSystemPythonExecutable(QString & versionOut)
 {
+	QStringList candidates;
 	const QString environmentPython = qEnvironmentVariable("VCMI_PYTHON").trimmed();
-	if(QFileInfo(environmentPython).isFile())
-		return QFileInfo(environmentPython).absoluteFilePath();
+	if(!environmentPython.isEmpty())
+		candidates.push_back(QFileInfo(environmentPython).absoluteFilePath());
 
 	const QDir applicationDir(QCoreApplication::applicationDirPath());
-	for(const QString & executable :
-		{
-			applicationDir.filePath(QStringLiteral("python.exe")),
-			applicationDir.filePath(QStringLiteral("python3.exe")),
-		})
-	{
-		if(QFileInfo(executable).isFile())
-			return QFileInfo(executable).absoluteFilePath();
-	}
+	candidates.push_back(applicationDir.filePath(QStringLiteral("python.exe")));
+	candidates.push_back(applicationDir.filePath(QStringLiteral("python3.exe")));
 
 	const QDir localPrograms(
 		qEnvironmentVariable("LOCALAPPDATA") + QStringLiteral("/Programs/Python")
@@ -130,9 +232,7 @@ QString findPythonExecutable()
 			QStringLiteral("Python311"),
 		})
 	{
-		const QString executable = localPrograms.filePath(version + QStringLiteral("/python.exe"));
-		if(QFileInfo(executable).isFile())
-			return QFileInfo(executable).absoluteFilePath();
+		candidates.push_back(localPrograms.filePath(version + QStringLiteral("/python.exe")));
 	}
 
 	for(const QString & executable :
@@ -143,9 +243,23 @@ QString findPythonExecutable()
 	{
 		const QString resolved = QStandardPaths::findExecutable(executable);
 		if(!resolved.isEmpty())
-			return resolved;
+			candidates.push_back(resolved);
+	}
+
+	for(const QString & candidate : candidates)
+	{
+		if(probePythonExecutableVersion(candidate, versionOut))
+			return QFileInfo(candidate).absoluteFilePath();
 	}
 	return {};
+}
+
+QString findPythonExecutable(const QString & modelsDirectory)
+{
+	if(managedPythonRuntimeDirectoryReady(modelsDirectory))
+		return managedPythonExecutablePath(modelsDirectory);
+	QString version;
+	return findSystemPythonExecutable(version);
 }
 
 QString findSeedVr2WorkerScript()
@@ -818,6 +932,16 @@ qint64 HighResSchemeManager::Scheme::downloadBytes() const
 	return result;
 }
 
+bool HighResSchemeManager::Scheme::isUpscaleScheme() const
+{
+	return kind == EKind::UPSCALE;
+}
+
+bool HighResSchemeManager::Scheme::isRefineAddon() const
+{
+	return kind == EKind::REFINE;
+}
+
 HighResSchemeManager::HighResSchemeManager(QObject * parent)
 	: QObject(parent)
 	, progressTimer(new QTimer(this))
@@ -842,6 +966,7 @@ HighResSchemeManager::HighResSchemeManager(QObject * parent)
 	prepareWritableDirectory(configured);
 	modelsDirectory = QDir::cleanPath(QDir(configured).absolutePath());
 	refreshBundledSchemeState();
+	probeSystemRequirements();
 }
 
 HighResSchemeManager::~HighResSchemeManager()
@@ -857,9 +982,64 @@ void HighResSchemeManager::retranslateCatalog()
 	emit schemesChanged();
 }
 
+void HighResSchemeManager::probeSystemRequirements()
+{
+	gpuProbe = {};
+	gpuProbe.checked = true;
+	const QString nvidiaSmi = findNvidiaSmiExecutable();
+	if(!nvidiaSmi.isEmpty())
+	{
+		QProcess process;
+		process.start(
+			nvidiaSmi,
+			{
+				QStringLiteral("--query-gpu=name,driver_version,memory.total"),
+				QStringLiteral("--format=csv,noheader"),
+			}
+		);
+		if(process.waitForFinished(3000)
+			&& process.exitStatus() == QProcess::NormalExit
+			&& process.exitCode() == 0)
+		{
+			const QString output = QString::fromUtf8(process.readAllStandardOutput()).trimmed();
+			const QString firstLine = output.split(QLatin1Char('\n'), Qt::SkipEmptyParts).value(0).trimmed();
+			const QStringList parts = firstLine.split(QLatin1Char(','));
+			if(parts.size() >= 2)
+			{
+				gpuProbe.available = true;
+				gpuProbe.gpuName = parts.at(0).trimmed();
+				gpuProbe.driverVersion = parts.at(1).trimmed();
+				if(parts.size() >= 3)
+					gpuProbe.vramText = parts.at(2).trimmed();
+				bool majorOk = false;
+				const int major = gpuProbe.driverVersion.section(QLatin1Char('.'), 0, 0).toInt(&majorOk);
+				gpuProbe.driverSupported = majorOk && major >= 560;
+			}
+		}
+	}
+
+	pythonProbe = {};
+	pythonProbe.checked = true;
+	QString detectedVersion;
+	const QString systemPython = findSystemPythonExecutable(detectedVersion);
+	if(!systemPython.isEmpty())
+	{
+		pythonProbe.available = true;
+		pythonProbe.executable = systemPython;
+		pythonProbe.version = detectedVersion;
+	}
+}
+
+void HighResSchemeManager::refreshSystemRequirements()
+{
+	probeSystemRequirements();
+	emit schemesChanged();
+}
+
 void HighResSchemeManager::buildCatalog()
 {
 	auto addScheme = [this](
+		EKind kind,
 		HighResModGenerator::EAlgorithm algorithm,
 		const QString & id,
 		const QString & name,
@@ -872,12 +1052,15 @@ void HighResSchemeManager::buildCatalog()
 	) -> Scheme &
 	{
 		Scheme scheme;
+		scheme.kind = kind;
 		scheme.algorithm = algorithm;
 		scheme.id = id;
 		scheme.name = name;
 		scheme.summary = summary;
 		scheme.tags = tags;
-		scheme.modelName = HighResGeneration::algorithmModelName(algorithm);
+		scheme.modelName = kind == EKind::UPSCALE
+			? HighResGeneration::algorithmModelName(algorithm)
+			: id;
 		scheme.sourceUrl = sourceUrl;
 		scheme.licenseNote = licenseNote;
 		scheme.builtIn = builtIn;
@@ -886,8 +1069,67 @@ void HighResSchemeManager::buildCatalog()
 		return catalog.back();
 	};
 
+	Scheme & nvidiaDriver = addScheme(
+		EKind::ENVIRONMENT,
+		HighResModGenerator::EAlgorithm::REALESRGAN,
+		nvidiaDriverSchemeId(),
+		tr("NVIDIA GPU & CUDA 12.6 Driver"),
+		tr("System hardware and display driver prerequisite for CUDA-accelerated diffusion models."),
+		tr("System check | GPU prerequisite"),
+		QStringLiteral("https://www.nvidia.com/drivers"),
+		tr("Proprietary NVIDIA Display Driver (CUDA Toolkit not required)"),
+		false,
+		{}
+	);
+	nvidiaDriver.systemRequirement = true;
+	nvidiaDriver.modelName = QStringLiteral("CUDA 12.6 (Driver >= 560)");
+	nvidiaDriver.requirements = tr("Requires a CUDA-capable NVIDIA GPU with display driver version 560 or newer. Separate CUDA Toolkit installation is not needed.");
+	nvidiaDriver.features = tr("Provides GPU acceleration for SeedVR2-3B, Kandinsky-ImageSR-2.0 Flash, and the shared ComfyUI CUDA runtime.");
+	nvidiaDriver.speed = tr("Verified locally via nvidia-smi.");
+	nvidiaDriver.quality = tr("Required for all diffusion upscaling, AI refine, and AI matting pipelines.");
+
+	Scheme & pythonRuntime = addScheme(
+		EKind::ENVIRONMENT,
+		HighResModGenerator::EAlgorithm::REALESRGAN,
+		pythonRuntimeSchemeId(),
+		tr("Python 3.12 Runtime"),
+		tr("Standalone Python 3.12 interpreter (or detected system Python 3.11+) used to create isolated AI environments."),
+		tr("Base runtime | Standalone or System"),
+		QStringLiteral("https://github.com/astral-sh/python-build-standalone"),
+		tr("PSF-2.0 (CPython); packaged by Astral python-build-standalone"),
+		false,
+		{pythonStandaloneFile()}
+	);
+	pythonRuntime.modelName = QStringLiteral("CPython 3.12.16 (x86_64)");
+	pythonRuntime.estimatedRuntimeBytes = 80ll * 1024 * 1024;
+	pythonRuntime.requirements = tr("About 21.4 MiB download (~80 MiB extracted). Automatically skipped if a compatible system Python 3.11+ is already installed, or install standalone for full isolation.");
+	pythonRuntime.features = tr("Self-contained CPython with pip, venv, and SSL support; eliminates manual Python installation on fresh Windows systems.");
+	pythonRuntime.speed = tr("Fast one-time setup (typically under 15 seconds).");
+	pythonRuntime.quality = tr("Required base interpreter for SeedVR2, Kandinsky, and ComfyUI runtimes.");
+
+	Scheme & comfyRuntime = addScheme(
+		EKind::RUNTIME,
+		HighResModGenerator::EAlgorithm::SEEDVR2_3B,
+		comfyRuntimeSchemeId(),
+		tr("ComfyUI + GGUF CUDA Runtime"),
+		tr("Shared Python CUDA runtime with ComfyUI and ComfyUI-GGUF used by FLUX.2, Qwen-Image-2.1, and BiRefNet."),
+		tr("Shared runtime | CUDA PyTorch"),
+		QStringLiteral("https://github.com/comfyanonymous/ComfyUI"),
+		tr("GPL-3.0 (ComfyUI); Apache-2.0 (ComfyUI-GGUF); BSD-3-Clause (PyTorch)"),
+		false,
+		{}
+	);
+	comfyRuntime.modelName = QStringLiteral("ComfyUI + ComfyUI-GGUF + PyTorch 2.9.1+cu126");
+	comfyRuntime.estimatedRuntimeBytes = 6ll * 1024 * 1024 * 1024;
+	comfyRuntime.dependencies = QStringList{nvidiaDriverSchemeId(), pythonRuntimeSchemeId()};
+	comfyRuntime.requirements = tr("Requires NVIDIA CUDA 12.6 Driver and Python 3.12 Runtime. Installs an isolated virtual environment (~6 GiB) shared by all ComfyUI-based refine and matting models.");
+	comfyRuntime.features = tr("Provides one shared ComfyUI + GGUF CUDA backend so FLUX.2-Klein 4B, Qwen-Image-2.1 Turbo, and BiRefNet do not duplicate PyTorch or ComfyUI.");
+	comfyRuntime.speed = tr("One-time install (several minutes depending on pip download speed); reused across all ComfyUI models.");
+	comfyRuntime.quality = tr("Verified with CUDA and node import checks before completion.");
+
 	const QString realEsrganSource = QStringLiteral("https://github.com/xinntao/Real-ESRGAN");
 	Scheme & realEsrgan = addScheme(
+		EKind::UPSCALE,
 		HighResModGenerator::EAlgorithm::REALESRGAN,
 		QStringLiteral("realesrgan"),
 		tr("Real-ESRGAN x4plus"),
@@ -904,6 +1146,7 @@ void HighResSchemeManager::buildCatalog()
 	realEsrgan.quality = tr("Good, balanced quality. Clean shapes and edges; very fine texture may stay softer than SeedVR2.");
 
 	Scheme & terrainSeam = addScheme(
+		EKind::UPSCALE,
 		HighResModGenerator::EAlgorithm::TERRAIN_SEAM_HD,
 		QStringLiteral("terrain-seam-hd"),
 		tr("Terrain Seam HD"),
@@ -920,6 +1163,7 @@ void HighResSchemeManager::buildCatalog()
 	terrainSeam.quality = tr("Produces HD Edition-like fine grain while preserving the original palette and reducing visible tile seams.");
 
 	Scheme & gfpgan = addScheme(
+		EKind::UPSCALE,
 		HighResModGenerator::EAlgorithm::GFPGAN,
 		QStringLiteral("gfpgan"),
 		tr("GFPGAN"),
@@ -930,6 +1174,7 @@ void HighResSchemeManager::buildCatalog()
 		false,
 		{faceEnhancementFile()}
 	);
+	gfpgan.dependencies = QStringList{QStringLiteral("realesrgan")};
 	gfpgan.requirements = tr("Built in when bundled. Requires Real-ESRGAN x4plus; uses DirectML GPU when available with CPU fallback.");
 	gfpgan.features = tr("Face-only restoration pass. Improves eyes, mouths, and facial structure; non-face areas stay as Real-ESRGAN output and alpha is preserved.");
 	gfpgan.speed = tr("Fast on DirectML GPU, slower on CPU. Face detection runs on every image; restoration runs only when faces are found.");
@@ -937,6 +1182,7 @@ void HighResSchemeManager::buildCatalog()
 
 	const QString seedVr2Source = QStringLiteral("https://github.com/ByteDance-Seed/SeedVR");
 	Scheme & seedVr2 = addScheme(
+		EKind::UPSCALE,
 		HighResModGenerator::EAlgorithm::SEEDVR2_3B,
 		QStringLiteral("seedvr2-3b"),
 		tr("SeedVR2-3B INT8"),
@@ -960,13 +1206,16 @@ void HighResSchemeManager::buildCatalog()
 			),
 		}
 	);
-	seedVr2.requirements = tr("Installs a local Python runtime with CUDA PyTorch, the SeedVR2 backend sources, and about 3.69 GiB of model weights. Requires a compatible NVIDIA GPU.");
+	seedVr2.dependencies = QStringList{nvidiaDriverSchemeId(), pythonRuntimeSchemeId()};
+	seedVr2.estimatedRuntimeBytes = 6ll * 1024 * 1024 * 1024;
+	seedVr2.requirements = tr("Requires NVIDIA CUDA 12.6 Driver and Python 3.12 Runtime. Installs the isolated SeedVR2 Python CUDA environment and about 3.69 GiB of model weights.");
 	seedVr2.features = tr("One-step diffusion reconstruction that generates natural texture and structure instead of only sharpening edges.");
 	seedVr2.speed = tr("Slowest available scheme; best for small, high-value batches.");
 	seedVr2.quality = tr("Highest detail and texture recovery; strongest for buildings, maps, and portraits.");
 
 	const QString kandinskySource = QStringLiteral("https://github.com/kandinskylab/kandinsky-image-sr");
 	Scheme & kandinskyFlash = addScheme(
+		EKind::UPSCALE,
 		HighResModGenerator::EAlgorithm::KANDINSKY_IMAGESR_20_FLASH,
 		QStringLiteral("kandinsky-imagesr-2.0-flash"),
 		tr("Kandinsky-ImageSR-2.0 Flash"),
@@ -1013,17 +1262,20 @@ void HighResSchemeManager::buildCatalog()
 			),
 		}
 	);
-	kandinskyFlash.requirements = tr("Installs a local Python CUDA runtime with Diffusers >= 0.41, GGUF, and about 2.20 GiB of model weights (2B Q8_0 transformer + FLUX VAE). Fits fully inside 8 GiB VRAM without shared-memory spill.");
+	kandinskyFlash.dependencies = QStringList{nvidiaDriverSchemeId(), pythonRuntimeSchemeId()};
+	kandinskyFlash.estimatedRuntimeBytes = 6ll * 1024 * 1024 * 1024;
+	kandinskyFlash.requirements = tr("Requires NVIDIA CUDA 12.6 Driver and Python 3.12 Runtime. Installs the isolated Kandinsky Python CUDA environment (Diffusers >= 0.41, GGUF) and about 2.20 GiB of model weights.");
 	kandinskyFlash.features = tr("Prompt-free one-step 2B diffusion upscaler with shared latent grid and wavelet low-frequency color preservation.");
 	kandinskyFlash.speed = tr("2-3x faster than SeedVR2-3B on 8 GiB GPUs (about 0.6s per sprite/portrait, 14s per 3200x1496 town background).");
 	kandinskyFlash.quality = tr("Top overall quality: sharp architecture, faithful hero/creature portraits, and clean battle sprites without facial artifacts.");
 
 	Scheme & flux2 = addScheme(
+		EKind::REFINE,
 		HighResModGenerator::EAlgorithm::SEEDVR2_3B,
 		flux2SchemeId(),
 		tr("FLUX.2-Klein 4B (AI Refine)"),
 		tr("Post-upscale semantic refinement for full images or polygon-masked regions with automatic tiling."),
-		tr("Download | AI Refine | Python worker"),
+		tr("Download | AI Refine | Uses ComfyUI runtime"),
 		QStringLiteral("https://huggingface.co/black-forest-labs/FLUX.2-klein-4B"),
 		tr("Apache-2.0 (FLUX.2-Klein 4B, Qwen3-4B); GGUF by Unsloth; ComfyUI GPL-3.0"),
 		false,
@@ -1051,21 +1303,22 @@ void HighResSchemeManager::buildCatalog()
 			),
 		}
 	);
-	flux2.isRefineAddon = true;
+	flux2.dependencies = QStringList{comfyRuntimeSchemeId()};
 	flux2.modelName = QStringLiteral("flux-2-klein-4b-Q4_K_M");
-	flux2.requirements = tr("Installs or shares the local Python CUDA runtime (ComfyUI + ComfyUI-GGUF) and about 7.98 GiB of model weights (FLUX.2-Klein 4B Q4_K_M, Qwen3-4B FP8 text encoder, FLUX.2 VAE). Requires a compatible NVIDIA GPU.");
+	flux2.requirements = tr("Requires ComfyUI + GGUF CUDA Runtime (auto-installed if missing) and about 7.98 GiB of model weights (FLUX.2-Klein 4B Q4_K_M, Qwen3-4B FP8 text encoder, FLUX.2 VAE).");
 	flux2.features = tr("Semantic post-processing pass on full images or polygon-masked contours with automatic tiling and feathered blending.");
 	flux2.speed = tr("Runs after upscaling only for resources with refine rules; typically 4-15s per tile on a compatible NVIDIA GPU.");
 	flux2.quality = tr("Repairs localized upscaling artifacts such as distorted vegetation or dithering patterns while preserving surrounding pixels.");
 
 	Scheme & qwen21 = addScheme(
+		EKind::REFINE,
 		HighResModGenerator::EAlgorithm::SEEDVR2_3B,
 		qwen21SchemeId(),
 		tr("Qwen-Image-2.1 Turbo (AI Refine)"),
 		tr("Multi-reference and single-image semantic editing model with strong silhouette alignment and texture transfer."),
-		tr("Download | AI Refine | Shared ComfyUI runtime"),
+		tr("Download | AI Refine | Uses ComfyUI runtime"),
 		QStringLiteral("https://huggingface.co/Comfy-Org/Qwen-Image-2.1"),
-		tr("Apache-2.0 (Qwen-Image-2.1, Qwen3-VL); GGUF by Unsloth; ComfyUI GPL-3.0"),
+		tr("qwen-research (non-commercial research); GGUF by Unsloth; ComfyUI GPL-3.0"),
 		false,
 		{
 			modelMirrorFile(
@@ -1091,19 +1344,20 @@ void HighResSchemeManager::buildCatalog()
 			),
 		}
 	);
-	qwen21.isRefineAddon = true;
+	qwen21.dependencies = QStringList{comfyRuntimeSchemeId()};
 	qwen21.modelName = QStringLiteral("qwen-image-2.1-turbo-Q4_K_M");
-	qwen21.requirements = tr("Shares the local ComfyUI + ComfyUI-GGUF CUDA Python runtime with FLUX.2-Klein 4B and installs about 10.42 GiB of model weights (Qwen-Image-2.1 Turbo Q4_K_M, Qwen3-VL 8B W4A8 text encoder, Qwen-Image-2.1 VAE). Requires a compatible NVIDIA GPU.");
+	qwen21.requirements = tr("Requires ComfyUI + GGUF CUDA Runtime (auto-installed if missing) and about 10.42 GiB of model weights (Qwen-Image-2.1 Turbo Q4_K_M, Qwen3-VL 8B W4A8 text encoder, Qwen-Image-2.1 VAE).");
 	qwen21.features = tr("8-step semantic refine and dual-reference texture transfer (locks target silhouette/pose while transferring high-res reference appearance).");
 	qwen21.speed = tr("Typically 25-35s per 512x512 image (warm) on an 8 GiB NVIDIA GPU after model load.");
 	qwen21.quality = tr("High silhouette fidelity and material transfer across adventure sprites, creatures, and complex scene edits.");
 
 	Scheme & birefnet = addScheme(
+		EKind::REFINE,
 		HighResModGenerator::EAlgorithm::SEEDVR2_3B,
 		birefnetSchemeId(),
 		tr("BiRefNet (AI Matting)"),
 		tr("High-resolution foreground alpha matting model for clean cutout edges after AI refinement."),
-		tr("Download | AI Matting | Shared ComfyUI runtime"),
+		tr("Download | AI Matting | Uses ComfyUI runtime"),
 		QStringLiteral("https://huggingface.co/Comfy-Org/BiRefNet"),
 		tr("MIT (BiRefNet); Comfy-Org safetensors conversion"),
 		false,
@@ -1117,9 +1371,9 @@ void HighResSchemeManager::buildCatalog()
 			),
 		}
 	);
-	birefnet.isRefineAddon = true;
+	birefnet.dependencies = QStringList{comfyRuntimeSchemeId()};
 	birefnet.modelName = QStringLiteral("birefnet.safetensors");
-	birefnet.requirements = tr("Shares the local ComfyUI CUDA Python runtime with FLUX.2-Klein 4B and Qwen-Image-2.1 Turbo, and downloads about 424 MiB of BiRefNet weights.");
+	birefnet.requirements = tr("Requires ComfyUI + GGUF CUDA Runtime (auto-installed if missing) and about 424 MiB of BiRefNet weights.");
 	birefnet.features = tr("Extracts clean anti-aliased foreground masks for refined sprites and transparent assets.");
 	birefnet.speed = tr("Fast post-processing pass, typically under 1 second per image on GPU.");
 	birefnet.quality = tr("Preserves thin weapon silhouettes and crisp edges without stair-stepped low-res alpha masks.");
@@ -1136,7 +1390,7 @@ const HighResSchemeManager::Scheme * HighResSchemeManager::schemeForAlgorithm(
 {
 	for(const Scheme & scheme : catalog)
 	{
-		if(!scheme.isRefineAddon && scheme.algorithm == algorithm)
+		if(scheme.isUpscaleScheme() && scheme.algorithm == algorithm)
 			return &scheme;
 	}
 	return nullptr;
@@ -1158,7 +1412,8 @@ void HighResSchemeManager::refreshBundledSchemeState()
 {
 	for(Scheme & scheme : catalog)
 	{
-		if(scheme.algorithm != HighResModGenerator::EAlgorithm::GFPGAN)
+		if(!scheme.isUpscaleScheme()
+			|| scheme.algorithm != HighResModGenerator::EAlgorithm::GFPGAN)
 			continue;
 		const QDir directory(builtInModelDirectory(scheme.algorithm));
 		scheme.builtIn = !scheme.files.empty()
@@ -1254,6 +1509,142 @@ bool HighResSchemeManager::fileMatches(
 	return file.bytes <= 0 || info.size() == file.bytes;
 }
 
+bool HighResSchemeManager::ownComponentsReady(const Scheme & scheme) const
+{
+	if(scheme.id == nvidiaDriverSchemeId())
+		return gpuProbe.available && gpuProbe.driverSupported;
+	if(scheme.id == pythonRuntimeSchemeId())
+		return managedPythonRuntimeReady() || pythonProbe.available;
+	if(scheme.id == comfyRuntimeSchemeId())
+		return flux2RuntimeReady();
+
+	const QDir directory(
+		scheme.builtIn
+			? builtInModelDirectory(scheme.algorithm)
+			: modelsDirectory
+	);
+	const bool filesReady = std::all_of(
+		scheme.files.begin(),
+		scheme.files.end(),
+		[&directory](const SchemeFile & file)
+		{
+			return fileMatches(directory.filePath(file.fileName), file);
+		}
+	);
+	if(!filesReady)
+		return false;
+	if(requiresPythonRuntime(scheme) && !runtimeReadyFor(scheme))
+		return false;
+	return true;
+}
+
+bool HighResSchemeManager::hasInstalledContent(const Scheme & scheme) const
+{
+	if(scheme.builtIn || scheme.systemRequirement)
+		return false;
+	if(scheme.id == pythonRuntimeSchemeId())
+		return managedPythonRuntimeReady();
+	if(scheme.id == comfyRuntimeSchemeId())
+		return flux2RuntimeReady();
+	for(const SchemeFile & file : scheme.files)
+	{
+		if(QFileInfo(QDir(modelsDirectory).filePath(file.fileName)).isFile())
+			return true;
+	}
+	return requiresPythonRuntime(scheme) && runtimeReadyFor(scheme);
+}
+
+QStringList HighResSchemeManager::missingDependencies(
+	const QString & schemeId
+) const
+{
+	QStringList result;
+	QSet<QString> visited;
+	std::function<void(const QString &)> visitDeps = [&](const QString & id)
+	{
+		const Scheme * scheme = schemeById(id);
+		if(scheme == nullptr)
+			return;
+		for(const QString & depId : scheme->dependencies)
+		{
+			if(visited.contains(depId))
+				continue;
+			visited.insert(depId);
+			visitDeps(depId);
+			const Scheme * dep = schemeById(depId);
+			if(dep != nullptr && !ownComponentsReady(*dep))
+				result.push_back(depId);
+		}
+	};
+	visitDeps(schemeId);
+	return result;
+}
+
+QStringList HighResSchemeManager::resolveInstallOrder(
+	const QString & schemeId
+) const
+{
+	QStringList plan = missingDependencies(schemeId);
+	const Scheme * scheme = schemeById(schemeId);
+	if(scheme != nullptr)
+	{
+		const bool needsSelf = !ownComponentsReady(*scheme)
+			|| (scheme->id == pythonRuntimeSchemeId() && !managedPythonRuntimeReady());
+		if(needsSelf && !plan.contains(schemeId))
+			plan.push_back(schemeId);
+	}
+	return plan;
+}
+
+QStringList HighResSchemeManager::directDependents(
+	const QString & schemeId
+) const
+{
+	QStringList result;
+	for(const Scheme & other : catalog)
+	{
+		if(other.dependencies.contains(schemeId))
+			result.push_back(other.id);
+	}
+	return result;
+}
+
+QStringList HighResSchemeManager::installedDependents(
+	const QString & schemeId
+) const
+{
+	QStringList result;
+	QSet<QString> visited;
+	std::function<bool(const QString &, const QString &)> dependsOn =
+		[&](const QString & candidateId, const QString & targetId) -> bool
+	{
+		const Scheme * candidate = schemeById(candidateId);
+		if(candidate == nullptr)
+			return false;
+		for(const QString & depId : candidate->dependencies)
+		{
+			if(depId == targetId)
+				return true;
+			if(!visited.contains(depId))
+			{
+				visited.insert(depId);
+				if(dependsOn(depId, targetId))
+					return true;
+			}
+		}
+		return false;
+	};
+	for(const Scheme & other : catalog)
+	{
+		if(other.id == schemeId || !hasInstalledContent(other))
+			continue;
+		visited.clear();
+		if(dependsOn(other.id, schemeId))
+			result.push_back(other.id);
+	}
+	return result;
+}
+
 HighResSchemeManager::Status HighResSchemeManager::computeStatus(
 	const Scheme & scheme
 ) const
@@ -1262,6 +1653,95 @@ HighResSchemeManager::Status HighResSchemeManager::computeStatus(
 	status.scheme = scheme;
 	status.totalFiles = static_cast<int>(scheme.files.size());
 	status.downloadBytes = scheme.downloadBytes();
+	status.missingDependencies = missingDependencies(scheme.id);
+
+	if(scheme.id == nvidiaDriverSchemeId())
+	{
+		if(gpuProbe.available && gpuProbe.driverSupported)
+		{
+			status.state = EState::READY;
+			status.message = gpuProbe.vramText.isEmpty()
+				? tr("Ready (%1, driver %2)").arg(gpuProbe.gpuName, gpuProbe.driverVersion)
+				: tr("Ready (%1, driver %2, %3)")
+					.arg(gpuProbe.gpuName, gpuProbe.driverVersion, gpuProbe.vramText);
+		}
+		else if(gpuProbe.available)
+		{
+			status.state = EState::ERROR;
+			status.message = tr("Driver %1 too old (requires >= 560 for CUDA 12.6)")
+				.arg(gpuProbe.driverVersion);
+		}
+		else
+		{
+			status.state = EState::NOT_INSTALLED;
+			status.message = tr("NVIDIA GPU / driver not detected");
+		}
+		return status;
+	}
+
+	if(activeId == scheme.id)
+	{
+		status.state = EState::DOWNLOADING;
+		status.progress = !installingRuntime && activeTotalBytes > 0
+			? static_cast<int>(
+				std::clamp(
+					(activeCompletedBytes + activeCurrentBytes) * 100 / activeTotalBytes,
+					0LL,
+					100LL
+				)
+			)
+			: installingRuntime ? -1 : 0;
+		status.message = installingRuntime && !runtimeStatusMessage.isEmpty()
+			? runtimeStatusMessage
+			: tr("Downloading (%1%)").arg(std::max(0, status.progress));
+		return status;
+	}
+
+	if(pendingInstallQueue.contains(scheme.id))
+	{
+		status.state = EState::DOWNLOADING;
+		status.progress = -1;
+		const Scheme * activeScheme = schemeById(activeId);
+		status.message = tr("Queued (waiting for %1)")
+			.arg(activeScheme != nullptr ? activeScheme->name : activeId);
+		return status;
+	}
+
+	if(errors.contains(scheme.id))
+	{
+		status.state = EState::ERROR;
+		status.message = errors.value(scheme.id);
+		status.canInstall = !scheme.builtIn && !scheme.systemRequirement;
+		status.canRemove = hasInstalledContent(scheme);
+		return status;
+	}
+
+	if(scheme.id == pythonRuntimeSchemeId())
+	{
+		if(managedPythonRuntimeReady())
+		{
+			status.state = EState::READY;
+			status.installedFiles = status.totalFiles;
+			status.installedBytes = status.downloadBytes;
+			status.canRemove = true;
+			status.message = tr("Ready (Managed Python 3.12.16)");
+		}
+		else if(pythonProbe.available)
+		{
+			status.state = EState::READY;
+			status.canInstall = true;
+			status.installStandaloneAction = true;
+			status.message = tr("Ready (System Python %1)").arg(pythonProbe.version);
+		}
+		else
+		{
+			status.state = EState::NOT_INSTALLED;
+			status.canInstall = true;
+			status.message = tr("Not installed (Python 3.11+ required)");
+		}
+		return status;
+	}
+
 	const QDir directory(
 		scheme.builtIn
 			? builtInModelDirectory(scheme.algorithm)
@@ -1288,51 +1768,71 @@ HighResSchemeManager::Status HighResSchemeManager::computeStatus(
 		return status;
 	}
 
-	if(activeId == scheme.id)
+	auto missingDepNames = [this, &status]() -> QString
 	{
-		status.state = EState::DOWNLOADING;
-		status.progress = !installingRuntime && activeTotalBytes > 0
-			? static_cast<int>(
-				std::clamp(
-					(activeCompletedBytes + activeCurrentBytes) * 100 / activeTotalBytes,
-				0LL,
-					100LL
-				)
-			)
-			: installingRuntime ? -1 : 0;
-		status.message = installingRuntime && !runtimeStatusMessage.isEmpty()
-			? runtimeStatusMessage
-			: tr("Downloading (%1%)").arg(std::max(0, status.progress));
-		return status;
-	}
+		QStringList names;
+		for(const QString & depId : status.missingDependencies)
+		{
+			const Scheme * dep = schemeById(depId);
+			names.push_back(dep != nullptr ? dep->name : depId);
+		}
+		return names.join(QStringLiteral(", "));
+	};
 
-	if(errors.contains(scheme.id))
-	{
-		status.state = EState::ERROR;
-		status.message = errors.value(scheme.id);
-		return status;
-	}
+	const bool ownReady = ownComponentsReady(scheme);
+	status.canRemove = hasInstalledContent(scheme);
 
-	if(requiresPythonRuntime(scheme)
-		&& status.installedFiles == status.totalFiles
-		&& !runtimeReadyFor(scheme))
-	{
-		status.state = EState::NOT_INSTALLED;
-		status.message = tr("Model files installed; Python environment missing");
-	}
-	else if(status.installedFiles == status.totalFiles)
+	if(ownReady && status.missingDependencies.isEmpty())
 	{
 		status.state = EState::READY;
 		status.message = tr("Ready");
 	}
+	else if(ownReady && !status.missingDependencies.isEmpty())
+	{
+		status.state = EState::NOT_INSTALLED;
+		status.canInstall = true;
+		status.message = tr("Missing dependency: %1").arg(missingDepNames());
+	}
+	else if(requiresPythonRuntime(scheme)
+		&& status.installedFiles == status.totalFiles
+		&& !runtimeReadyFor(scheme))
+	{
+		status.state = EState::NOT_INSTALLED;
+		status.canInstall = true;
+		status.message = status.totalFiles > 0
+			? tr("Model files installed; Python environment missing")
+			: status.missingDependencies.isEmpty()
+				? tr("Not installed")
+				: tr("Not installed (needs %1)").arg(missingDepNames());
+	}
 	else
 	{
 		status.state = EState::NOT_INSTALLED;
-		status.message = status.installedFiles > 0
-			? tr("Incomplete (%1/%2 files)").arg(status.installedFiles).arg(status.totalFiles)
-			: tr("Not installed");
+		status.canInstall = true;
+		if(status.installedFiles > 0)
+		{
+			status.message = status.missingDependencies.isEmpty()
+				? tr("Incomplete (%1/%2 files)")
+					.arg(status.installedFiles)
+					.arg(status.totalFiles)
+				: tr("Incomplete (%1/%2 files); needs %3")
+					.arg(status.installedFiles)
+					.arg(status.totalFiles)
+					.arg(missingDepNames());
+		}
+		else
+		{
+			status.message = status.missingDependencies.isEmpty()
+				? tr("Not installed")
+				: tr("Not installed (needs %1)").arg(missingDepNames());
+		}
 	}
 	return status;
+}
+
+bool HighResSchemeManager::managedPythonRuntimeReady() const
+{
+	return managedPythonRuntimeDirectoryReady(modelsDirectory);
 }
 
 bool HighResSchemeManager::seedVr2RuntimeReady() const
@@ -1352,7 +1852,8 @@ bool HighResSchemeManager::flux2RuntimeReady() const
 
 bool HighResSchemeManager::usesComfyRuntime(const Scheme & scheme)
 {
-	return scheme.id == flux2SchemeId()
+	return scheme.id == comfyRuntimeSchemeId()
+		|| scheme.id == flux2SchemeId()
 		|| scheme.id == qwen21SchemeId()
 		|| scheme.id == birefnetSchemeId();
 }
@@ -1366,8 +1867,8 @@ bool HighResSchemeManager::hasAnyComfySchemeReady() const
 
 bool HighResSchemeManager::requiresPythonRuntime(const Scheme & scheme)
 {
-	return usesComfyRuntime(scheme)
-		|| (!scheme.isRefineAddon
+	return scheme.id == comfyRuntimeSchemeId()
+		|| (scheme.isUpscaleScheme()
 			&& (scheme.algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B
 				|| scheme.algorithm
 					== HighResModGenerator::EAlgorithm::KANDINSKY_IMAGESR_20_FLASH));
@@ -1375,9 +1876,11 @@ bool HighResSchemeManager::requiresPythonRuntime(const Scheme & scheme)
 
 QString HighResSchemeManager::runtimeDirectoryName(const Scheme & scheme)
 {
+	if(scheme.id == pythonRuntimeSchemeId())
+		return QStringLiteral("python-runtime");
 	if(usesComfyRuntime(scheme))
 		return QStringLiteral("flux2-runtime");
-	if(!scheme.isRefineAddon
+	if(scheme.isUpscaleScheme()
 		&& scheme.algorithm
 			== HighResModGenerator::EAlgorithm::KANDINSKY_IMAGESR_20_FLASH)
 	{
@@ -1388,15 +1891,17 @@ QString HighResSchemeManager::runtimeDirectoryName(const Scheme & scheme)
 
 bool HighResSchemeManager::runtimeReadyFor(const Scheme & scheme) const
 {
-	if(usesComfyRuntime(scheme))
+	if(scheme.id == pythonRuntimeSchemeId())
+		return managedPythonRuntimeReady();
+	if(scheme.id == comfyRuntimeSchemeId())
 		return flux2RuntimeReady();
-	if(!scheme.isRefineAddon
+	if(scheme.isUpscaleScheme()
 		&& scheme.algorithm
 			== HighResModGenerator::EAlgorithm::KANDINSKY_IMAGESR_20_FLASH)
 	{
 		return kandinskyRuntimeReady();
 	}
-	if(!scheme.isRefineAddon
+	if(scheme.isUpscaleScheme()
 		&& scheme.algorithm == HighResModGenerator::EAlgorithm::SEEDVR2_3B)
 	{
 		return seedVr2RuntimeReady();
@@ -1455,6 +1960,21 @@ bool HighResSchemeManager::isSchemeReady(const QString & schemeId) const
 	return status.state == EState::BUILT_IN || status.state == EState::READY;
 }
 
+QString HighResSchemeManager::nvidiaDriverSchemeId()
+{
+	return QStringLiteral("nvidia-cuda-driver");
+}
+
+QString HighResSchemeManager::pythonRuntimeSchemeId()
+{
+	return QStringLiteral("python-runtime");
+}
+
+QString HighResSchemeManager::comfyRuntimeSchemeId()
+{
+	return QStringLiteral("comfyui-runtime");
+}
+
 QString HighResSchemeManager::flux2SchemeId()
 {
 	return QStringLiteral("flux2-klein-4b");
@@ -1468,6 +1988,13 @@ QString HighResSchemeManager::qwen21SchemeId()
 QString HighResSchemeManager::birefnetSchemeId()
 {
 	return QStringLiteral("birefnet");
+}
+
+QString HighResSchemeManager::pythonRuntimeExecutable() const
+{
+	if(managedPythonRuntimeReady())
+		return managedPythonExecutablePath(modelsDirectory);
+	return pythonProbe.available ? pythonProbe.executable : QString();
 }
 
 QString HighResSchemeManager::modelDirectoryFor(
@@ -1547,8 +2074,8 @@ bool HighResSchemeManager::setModelDirectory(
 	return true;
 }
 
-bool HighResSchemeManager::checkDiskSpace(
-	const Scheme & scheme,
+bool HighResSchemeManager::checkDiskSpaceForPlan(
+	const QStringList & plan,
 	QString & error
 ) const
 {
@@ -1558,10 +2085,24 @@ bool HighResSchemeManager::checkDiskSpace(
 	if(!storage.isValid() || !storage.isReady())
 		return true;
 
-	qint64 required = scheme.downloadBytes() + storageReserveBytes;
-	if(requiresPythonRuntime(scheme) && !runtimeReadyFor(scheme))
+	qint64 required = storageReserveBytes;
+	for(const QString & id : plan)
 	{
-		required += 8ll * 1024 * 1024 * 1024;
+		const Scheme * scheme = schemeById(id);
+		if(scheme == nullptr)
+			continue;
+		for(const SchemeFile & file : scheme->files)
+		{
+			if(!fileMatches(QDir(modelsDirectory).filePath(file.fileName), file))
+				required += std::max<qint64>(0, file.bytes);
+		}
+		if(scheme->estimatedRuntimeBytes > 0
+			&& (scheme->id == pythonRuntimeSchemeId()
+				? !managedPythonRuntimeReady()
+				: !runtimeReadyFor(*scheme)))
+		{
+			required += scheme->estimatedRuntimeBytes;
+		}
 	}
 	if(storage.bytesAvailable() >= required)
 		return true;
@@ -1614,29 +2155,64 @@ bool HighResSchemeManager::install(const QString & schemeId, QString & error)
 		error = tr("This scheme is bundled with the application.");
 		return false;
 	}
+	if(scheme->systemRequirement)
+	{
+		error = tr("This is a system requirement and must be installed at the OS/driver level.");
+		return false;
+	}
 	if(!prepareWritableDirectory(modelsDirectory))
 	{
 		error = tr("The model folder is not writable: %1").arg(modelsDirectory);
 		return false;
 	}
-	if(!checkDiskSpace(*scheme, error))
-		return false;
 
-	const bool modelsInstalled = std::all_of(
-		scheme->files.begin(),
-		scheme->files.end(),
-		[this](const SchemeFile & file)
-		{
-			return fileMatches(
-				QDir(modelsDirectory).filePath(file.fileName),
-				file
-			);
-		}
-	);
-	if(modelsInstalled
-		&& (!requiresPythonRuntime(*scheme) || runtimeReadyFor(*scheme)))
+	probeSystemRequirements();
+	const QStringList plan = resolveInstallOrder(schemeId);
+	if(plan.isEmpty())
 	{
 		error = tr("This scheme is already installed.");
+		return false;
+	}
+	for(const QString & stepId : plan)
+	{
+		const Scheme * stepScheme = schemeById(stepId);
+		if(stepScheme == nullptr)
+			continue;
+		if(stepScheme->systemRequirement)
+		{
+			const Status stepStatus = computeStatus(*stepScheme);
+			error = tr("Cannot install %1: missing system requirement %2 (%3).")
+				.arg(scheme->name, stepScheme->name, stepStatus.message);
+			return false;
+		}
+		if(stepScheme->builtIn)
+		{
+			error = tr("Cannot install %1: bundled component %2 is missing. Reinstall the application.")
+				.arg(scheme->name, stepScheme->name);
+			return false;
+		}
+	}
+	if(!checkDiskSpaceForPlan(plan, error))
+		return false;
+
+	pendingInstallQueue = plan.mid(1);
+	if(!beginInstallSingle(plan.first(), error))
+	{
+		pendingInstallQueue.clear();
+		return false;
+	}
+	return true;
+}
+
+bool HighResSchemeManager::beginInstallSingle(
+	const QString & schemeId,
+	QString & error
+)
+{
+	const Scheme * scheme = schemeById(schemeId);
+	if(scheme == nullptr)
+	{
+		error = tr("The selected scheme was not found.");
 		return false;
 	}
 
@@ -1648,6 +2224,7 @@ bool HighResSchemeManager::install(const QString & schemeId, QString & error)
 	activeCurrentBytes = 0;
 	activeTotalBytes = 0;
 	installingRuntime = false;
+	extractingPython = false;
 	runtimeStatusMessage.clear();
 	runtimeStdoutBuffer.clear();
 	for(const SchemeFile & file : scheme->files)
@@ -1667,6 +2244,14 @@ bool HighResSchemeManager::install(const QString & schemeId, QString & error)
 	emit schemesChanged();
 	if(activeFileIndex >= scheme->files.size())
 	{
+		if(scheme->id == pythonRuntimeSchemeId())
+		{
+			if(!managedPythonRuntimeReady() && startPythonStandaloneExtract(*scheme))
+				return true;
+			if(activeId == schemeId)
+				finishSchemeInstall();
+			return true;
+		}
 		if(requiresPythonRuntime(*scheme)
 			&& !runtimeReadyFor(*scheme)
 			&& startPythonRuntimeSetup(*scheme))
@@ -1818,6 +2403,16 @@ void HighResSchemeManager::finishProcess(
 	progressTimer->stop();
 	if(installingRuntime)
 	{
+		if(extractingPython)
+		{
+			const QString errorOutput = QString::fromLocal8Bit(
+				process->readAllStandardError()
+			).trimmed();
+			activeProcess = nullptr;
+			process->deleteLater();
+			finishPythonStandaloneExtract(exitCode, normalExit, errorOutput);
+			return;
+		}
 		appendPythonRuntimeOutput();
 		const QString errorOutput = QString::fromLocal8Bit(
 			process->readAllStandardError()
@@ -1924,6 +2519,13 @@ void HighResSchemeManager::completeFile()
 	++activeFileIndex;
 	if(activeFileIndex >= scheme->files.size())
 	{
+		if(scheme->id == pythonRuntimeSchemeId() && !managedPythonRuntimeReady())
+		{
+			emit downloadProgress(activeId, activeCompletedBytes, activeTotalBytes);
+			if(!startPythonStandaloneExtract(*scheme) && activeId == scheme->id)
+				finishSchemeInstall();
+			return;
+		}
 		if(requiresPythonRuntime(*scheme) && !runtimeReadyFor(*scheme))
 		{
 			emit downloadProgress(activeId, activeCompletedBytes, activeTotalBytes);
@@ -1948,27 +2550,210 @@ void HighResSchemeManager::finishSchemeInstall()
 	activeCurrentBytes = 0;
 	activeTotalBytes = 0;
 	installingRuntime = false;
+	extractingPython = false;
 	runtimeStatusMessage.clear();
 	runtimeStdoutBuffer.clear();
 	emit schemesChanged();
 	if(!completedId.isEmpty())
 		emit downloadFinished(completedId);
+
+	while(!pendingInstallQueue.isEmpty())
+	{
+		const QString nextId = pendingInstallQueue.takeFirst();
+		const Scheme * nextScheme = schemeById(nextId);
+		if(nextScheme == nullptr)
+			continue;
+		if(ownComponentsReady(*nextScheme)
+			&& nextScheme->id != pythonRuntimeSchemeId())
+		{
+			continue;
+		}
+		QString nextError;
+		if(!beginInstallSingle(nextId, nextError))
+		{
+			pendingInstallQueue.clear();
+			errors.insert(nextId, nextError);
+			emit downloadFailed(nextId, nextError);
+			emit schemesChanged();
+		}
+		break;
+	}
 }
 
-bool HighResSchemeManager::startPythonRuntimeSetup(const Scheme & scheme)
+bool HighResSchemeManager::startPythonStandaloneExtract(const Scheme & scheme)
 {
-	const QString pythonExecutable = findPythonExecutable();
-	if(pythonExecutable.isEmpty())
+	if(scheme.files.isEmpty())
+	{
+		failActiveDownload(tr("Python runtime archive definition is missing."));
+		return false;
+	}
+	const QString tarExecutable = findTarExecutable();
+	if(tarExecutable.isEmpty())
 	{
 		failActiveDownload(
-			tr("Python 3 was not found. Install Python 3.11 or newer and try again.")
+			tr("Windows tar.exe was not found; unable to extract standalone Python.")
 		);
 		return false;
 	}
 
-	const bool isComfyRuntime = usesComfyRuntime(scheme);
+	const QDir runtimeDirectory(
+		QDir(modelsDirectory).filePath(QStringLiteral("python-runtime"))
+	);
+	if(!QDir().mkpath(runtimeDirectory.absolutePath()))
+	{
+		failActiveDownload(
+			tr("Failed to create the Python runtime directory: %1")
+				.arg(runtimeDirectory.absolutePath())
+		);
+		return false;
+	}
+	QDir oldPythonDir(runtimeDirectory.filePath(QStringLiteral("python")));
+	if(oldPythonDir.exists())
+		oldPythonDir.removeRecursively();
+	QFile::remove(runtimeDirectory.filePath(QStringLiteral("ready.json")));
+
+	const QString archivePath =
+		QDir(modelsDirectory).filePath(scheme.files.first().fileName);
+	installingRuntime = true;
+	extractingPython = true;
+	runtimeStatusMessage = tr("Extracting Python 3.12 runtime...");
+	runtimeStdoutBuffer.clear();
+	activeCompletedBytes = 0;
+	activeCurrentBytes = 0;
+	activeTotalBytes = 0;
+	emit schemesChanged();
+
+	auto * process = new QProcess(this);
+	process->setProcessChannelMode(QProcess::SeparateChannels);
+	process->setWorkingDirectory(runtimeDirectory.absolutePath());
+	activeProcess = process;
+	connect(
+		process,
+		QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+		this,
+		[this, process](int exitCode, QProcess::ExitStatus exitStatus)
+		{
+			finishProcess(
+				process,
+				exitCode,
+				exitStatus == QProcess::NormalExit
+			);
+		}
+	);
+	connect(
+		process,
+		&QProcess::errorOccurred,
+		this,
+		[this, process](QProcess::ProcessError processError)
+		{
+			if(processError == QProcess::FailedToStart)
+				finishProcess(process, -1, false);
+		}
+	);
+	process->start(
+		tarExecutable,
+		{
+			QStringLiteral("-xzf"),
+			archivePath,
+			QStringLiteral("-C"),
+			runtimeDirectory.absolutePath(),
+		}
+	);
+	if(!process->waitForStarted(5000))
+	{
+		if(activeProcess == process)
+			finishProcess(process, -1, false);
+		return false;
+	}
+	return true;
+}
+
+bool HighResSchemeManager::finishPythonStandaloneExtract(
+	int exitCode,
+	bool normalExit,
+	const QString & errorOutput
+)
+{
+	if(!normalExit || exitCode != 0)
+	{
+		failActiveDownload(
+			errorOutput.isEmpty()
+				? tr("Extracting standalone Python failed with exit code %1.").arg(exitCode)
+				: tr("Extracting standalone Python failed: %1").arg(errorOutput)
+		);
+		return false;
+	}
+
+	const QString pythonExe = managedPythonExecutablePath(modelsDirectory);
+	if(!QFileInfo(pythonExe).isFile())
+	{
+		failActiveDownload(
+			tr("Standalone Python extraction completed, but python.exe was not found.")
+		);
+		return false;
+	}
+
+	QProcess verify;
+	verify.start(
+		pythonExe,
+		{
+			QStringLiteral("-c"),
+			QStringLiteral("import sys, venv, pip, ssl; print(sys.version)"),
+		}
+	);
+	if(!verify.waitForFinished(10000)
+		|| verify.exitStatus() != QProcess::NormalExit
+		|| verify.exitCode() != 0)
+	{
+		const QString verifyErr = QString::fromUtf8(verify.readAllStandardError()).trimmed();
+		failActiveDownload(
+			verifyErr.isEmpty()
+				? tr("Standalone Python verification failed.")
+				: tr("Standalone Python verification failed: %1").arg(verifyErr)
+		);
+		return false;
+	}
+
+	const QDir runtimeDirectory(
+		QDir(modelsDirectory).filePath(QStringLiteral("python-runtime"))
+	);
+	QFile readyFile(runtimeDirectory.filePath(QStringLiteral("ready.json")));
+	if(!readyFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
+	{
+		failActiveDownload(
+			tr("Unable to write Python runtime marker: %1").arg(readyFile.fileName())
+		);
+		return false;
+	}
+	readyFile.write("{\n  \"version\": \"3.12.16\",\n  \"release\": \"20261215\"\n}\n");
+	readyFile.close();
+
+	const Scheme * scheme = schemeById(pythonRuntimeSchemeId());
+	if(scheme != nullptr)
+	{
+		for(const SchemeFile & file : scheme->files)
+			QFile::remove(QDir(modelsDirectory).filePath(file.fileName));
+	}
+
+	probeSystemRequirements();
+	finishSchemeInstall();
+	return true;
+}
+
+bool HighResSchemeManager::startPythonRuntimeSetup(const Scheme & scheme)
+{
+	const QString pythonExecutable = findPythonExecutable(modelsDirectory);
+	if(pythonExecutable.isEmpty())
+	{
+		failActiveDownload(
+			tr("Python 3.11+ was not found. Install Python 3.12 Runtime from Required software and try again.")
+		);
+		return false;
+	}
+
+	const bool isComfyRuntime = scheme.id == comfyRuntimeSchemeId();
 	const bool isKandinskyRuntime = !isComfyRuntime
-		&& !scheme.isRefineAddon
+		&& scheme.isUpscaleScheme()
 		&& scheme.algorithm
 			== HighResModGenerator::EAlgorithm::KANDINSKY_IMAGESR_20_FLASH;
 	const QString runtimeName = runtimeDirectoryName(scheme);
@@ -2168,22 +2953,28 @@ void HighResSchemeManager::abortActiveDownload()
 		}
 	}
 	activeId.clear();
+	pendingInstallQueue.clear();
 	activeFileIndex = -1;
 	activeUrlAttempt = 0;
 	activeCompletedBytes = 0;
 	activeCurrentBytes = 0;
 	activeTotalBytes = 0;
 	installingRuntime = false;
+	extractingPython = false;
 	runtimeStatusMessage.clear();
 	runtimeStdoutBuffer.clear();
 }
 
 void HighResSchemeManager::cancel(const QString & schemeId)
 {
-	if(activeId != schemeId)
+	if(activeId == schemeId)
+	{
+		abortActiveDownload();
+		emit schemesChanged();
 		return;
-	abortActiveDownload();
-	emit schemesChanged();
+	}
+	if(pendingInstallQueue.removeAll(schemeId) > 0)
+		emit schemesChanged();
 }
 
 bool HighResSchemeManager::remove(const QString & schemeId, QString & error)
@@ -2194,52 +2985,62 @@ bool HighResSchemeManager::remove(const QString & schemeId, QString & error)
 		return false;
 	}
 	const Scheme * scheme = schemeById(schemeId);
-	if(scheme == nullptr || scheme->builtIn)
+	if(scheme == nullptr || scheme->builtIn || scheme->systemRequirement)
 	{
-		error = tr("Built-in schemes cannot be removed.");
+		error = tr("Built-in or system requirements cannot be removed.");
+		return false;
+	}
+	const QStringList dependents = installedDependents(schemeId);
+	if(!dependents.isEmpty())
+	{
+		QStringList names;
+		for(const QString & depId : dependents)
+		{
+			const Scheme * dep = schemeById(depId);
+			names.push_back(dep != nullptr ? dep->name : depId);
+		}
+		error = tr("Cannot remove %1 while dependent software is still installed: %2. Remove them first.")
+			.arg(scheme->name, names.join(QStringLiteral(", ")));
 		return false;
 	}
 	for(const SchemeFile & file : scheme->files)
 		QFile::remove(QDir(modelsDirectory).filePath(file.fileName));
-	if(usesComfyRuntime(*scheme))
+	if(scheme->id == pythonRuntimeSchemeId())
 	{
-		// Only remove shared ComfyUI directories when no other ComfyUI scheme keeps installed files.
-		const bool otherComfySchemeInstalled = std::any_of(
-			catalog.begin(),
-			catalog.end(),
-			[this, &schemeId](const Scheme & other)
-			{
-				if(other.id == schemeId || !usesComfyRuntime(other))
-					return false;
-				return std::any_of(
-					other.files.begin(),
-					other.files.end(),
-					[this](const SchemeFile & file)
-					{
-						return QFileInfo(QDir(modelsDirectory).filePath(file.fileName)).isFile();
-					}
-				);
-			}
+		QDir runtimeDirectory(
+			QDir(modelsDirectory).filePath(QStringLiteral("python-runtime"))
 		);
-		if(!otherComfySchemeInstalled)
+		if(runtimeDirectory.exists()
+			&& !runtimeDirectory.removeRecursively())
 		{
-			QDir flux2Directory(flux2ModelsDirectory());
-			if(flux2Directory.exists())
-				flux2Directory.removeRecursively();
-			QDir runtimeDirectory(
-				QDir(modelsDirectory).filePath(runtimeDirectoryName(*scheme))
-			);
-			if(runtimeDirectory.exists()
-				&& !runtimeDirectory.removeRecursively())
-			{
-				error = tr("Failed to remove the %1 runtime: %2")
-					.arg(scheme->name, runtimeDirectory.absolutePath());
-				return false;
-			}
+			error = tr("Failed to remove the %1 runtime: %2")
+				.arg(scheme->name, runtimeDirectory.absolutePath());
+			return false;
+		}
+	}
+	else if(scheme->id == comfyRuntimeSchemeId())
+	{
+		QDir runtimeDirectory(
+			QDir(modelsDirectory).filePath(QStringLiteral("flux2-runtime"))
+		);
+		if(runtimeDirectory.exists()
+			&& !runtimeDirectory.removeRecursively())
+		{
+			error = tr("Failed to remove the %1 runtime: %2")
+				.arg(scheme->name, runtimeDirectory.absolutePath());
+			return false;
 		}
 	}
 	else if(requiresPythonRuntime(*scheme))
 	{
+		if(scheme->algorithm == HighResModGenerator::EAlgorithm::KANDINSKY_IMAGESR_20_FLASH)
+		{
+			QDir weightsDir(
+				QDir(modelsDirectory).filePath(QStringLiteral("kandinsky-imagesr-2.0-flash"))
+			);
+			if(weightsDir.exists())
+				weightsDir.removeRecursively();
+		}
 		QDir runtimeDirectory(
 			QDir(modelsDirectory).filePath(runtimeDirectoryName(*scheme))
 		);

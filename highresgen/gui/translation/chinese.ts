@@ -486,6 +486,22 @@
         <translation>编辑配置</translation>
     </message>
     <message>
+        <source>Full Screen</source>
+        <translation>全屏</translation>
+    </message>
+    <message>
+        <source>Exit Full Screen</source>
+        <translation>退出全屏</translation>
+    </message>
+    <message>
+        <source>Toggle full-screen mode (F11).</source>
+        <translation>切换全屏模式（F11）。</translation>
+    </message>
+    <message>
+        <source>Exit full-screen mode (F11 or Esc).</source>
+        <translation>退出全屏模式（F11 或 Esc）。</translation>
+    </message>
+    <message>
         <location filename="../dialog/HighResModDialog.cpp" line="150" />
         <location filename="../dialog/HighResModDialog.cpp" line="1536" />
         <source>Advanced</source>
@@ -2367,8 +2383,43 @@ Source: %4</source>
     </message>
     <message>
         <location filename="../schemes/HighResSchemeDialog.cpp" line="95" />
-        <source>Real-ESRGAN x4plus is built in. Additional schemes are SHA-256 verified; SeedVR2 installs its own Python CUDA runtime, while FLUX.2-Klein 4B, Qwen-Image-2.1 Turbo, and BiRefNet share one local ComfyUI Python CUDA runtime.</source>
-        <translation>Real-ESRGAN x4plus 已内置。其他方案均经 SHA-256 校验；SeedVR2 会安装独立的 Python CUDA 运行环境，而 FLUX.2-Klein 4B、Qwen-Image-2.1 Turbo 与 BiRefNet 共用同一本地 ComfyUI Python CUDA 运行环境。</translation>
+        <source>Base environments, shared runtimes, and AI models are listed with their dependencies. Installing a model automatically installs missing software prerequisites in order; all downloads are SHA-256 verified.</source>
+        <translation>基础环境、共享运行时与 AI 模型均按依赖关系列出。安装模型时会自动按顺序补齐缺失的软件依赖，所有下载均经 SHA-256 校验。</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="102" />
+        <source>Software</source>
+        <translation>软件 / 模型</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="102" />
+        <source>Type</source>
+        <translation>类型</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="102" />
+        <source>Depends on</source>
+        <translation>依赖</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="102" />
+        <source>Environment</source>
+        <translation>基础环境</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="102" />
+        <source>Runtime</source>
+        <translation>共享运行时</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="102" />
+        <source>Upscale</source>
+        <translation>超分方案</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="102" />
+        <source>AI Refine</source>
+        <translation>AI 精修</translation>
     </message>
     <message>
         <location filename="../schemes/HighResSchemeDialog.cpp" line="102" />
@@ -2414,6 +2465,71 @@ Source: %4</source>
         <location filename="../schemes/HighResSchemeDialog.cpp" line="240" />
         <source>Downloading %p%</source>
         <translation>正在下载 %p%</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="261" />
+        <source>System</source>
+        <translation>系统环境</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="261" />
+        <source>~%1 (runtime)</source>
+        <translation>约 %1（运行环境）</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="261" />
+        <source>Re-check</source>
+        <translation>重新检测</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="261" />
+        <source>Driver...</source>
+        <translation>下载驱动...</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="261" />
+        <source>Re-checked system environment.</source>
+        <translation>已重新检测系统环境。</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="261" />
+        <source>Install standalone</source>
+        <translation>安装独立版</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="261" />
+        <source>System driver</source>
+        <translation>系统驱动</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="261" />
+        <source>Ready</source>
+        <translation>就绪</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="261" />
+        <source>Missing</source>
+        <translation>缺失</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="261" />
+        <source>None</source>
+        <translation>无</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="261" />
+        <source>Depends on: %1</source>
+        <translation>依赖于：%1</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="261" />
+        <source>Required by: %1</source>
+        <translation>被以下项依赖：%1</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="261" />
+        <source>Remove %1? Dependent AI models will require reinstalling it before use.</source>
+        <translation>确定移除 %1 吗？依赖它的 AI 模型在使用前需要重新安装。</translation>
     </message>
     <message>
         <location filename="../schemes/HighResSchemeDialog.cpp" line="261" />
@@ -2544,6 +2660,91 @@ Source: %4</source>
 </context>
 <context>
     <name>HighResSchemeManager</name>
+    <message>
+        <location filename="../schemes/HighResSchemeManager.cpp" line="893" />
+        <source>NVIDIA GPU &amp; CUDA 12.6 Driver</source>
+        <translation>NVIDIA 显卡与 CUDA 12.6 驱动</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeManager.cpp" line="893" />
+        <source>Python 3.12 Runtime</source>
+        <translation>Python 3.12 运行环境</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeManager.cpp" line="893" />
+        <source>ComfyUI + GGUF CUDA Runtime</source>
+        <translation>ComfyUI + GGUF CUDA 运行时</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeManager.cpp" line="893" />
+        <source>Ready (%1, driver %2)</source>
+        <translation>就绪（%1，驱动 %2）</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeManager.cpp" line="893" />
+        <source>Ready (%1, driver %2, %3)</source>
+        <translation>就绪（%1，驱动 %2，%3）</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeManager.cpp" line="893" />
+        <source>Driver %1 too old (requires &gt;= 560 for CUDA 12.6)</source>
+        <translation>驱动版本 %1 过旧（CUDA 12.6 需要 &gt;= 560）</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeManager.cpp" line="893" />
+        <source>NVIDIA GPU / driver not detected</source>
+        <translation>未检测到 NVIDIA 显卡或驱动</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeManager.cpp" line="893" />
+        <source>Ready (Managed Python 3.12.16)</source>
+        <translation>就绪（独立 Python 3.12.16）</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeManager.cpp" line="893" />
+        <source>Ready (System Python %1)</source>
+        <translation>就绪（系统 Python %1）</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeManager.cpp" line="893" />
+        <source>Not installed (Python 3.11+ required)</source>
+        <translation>未安装（需要 Python 3.11+）</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeManager.cpp" line="893" />
+        <source>Queued (waiting for %1)</source>
+        <translation>排队中（等待 %1 完成）</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeManager.cpp" line="893" />
+        <source>Missing dependency: %1</source>
+        <translation>缺少依赖：%1</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeManager.cpp" line="893" />
+        <source>Not installed (needs %1)</source>
+        <translation>未安装（需要 %1）</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeManager.cpp" line="893" />
+        <source>Incomplete (%1/%2 files); needs %3</source>
+        <translation>不完整（%1/%2 个文件）；需要 %3</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeManager.cpp" line="893" />
+        <source>Extracting Python 3.12 runtime...</source>
+        <translation>正在解压 Python 3.12 运行环境...</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeManager.cpp" line="893" />
+        <source>Cannot remove %1 while dependent software is still installed: %2. Remove them first.</source>
+        <translation>无法移除 %1，因为以下依赖组件仍处于已安装状态：%2。请先移除它们。</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeManager.cpp" line="893" />
+        <source>Cannot install %1: missing system requirement %2 (%3).</source>
+        <translation>无法安装 %1：缺少系统前置条件 %2（%3）。</translation>
+    </message>
     <message>
         <location filename="../schemes/HighResSchemeManager.cpp" line="893" />
         <source>Real-ESRGAN x4plus</source>
