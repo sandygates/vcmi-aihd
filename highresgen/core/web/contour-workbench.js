@@ -1,4 +1,225 @@
 (() => {
+  const CW_MESSAGES = {
+    "zh-CN": {
+      pageTitle: "TwCrPort 轮廓编辑",
+      traceMode: "画线",
+      traceModeTitle: "点击边缘显示引导线，拖动时沿引导线画线",
+      mappingLoadFailed: "映射列表载入失败：{error}",
+      imageSourceLabel: "图像来源",
+      origSource: "原始 source",
+      genAiHd: "生成 AI 高清",
+      aiHd: "AI 高清",
+      generating: "生成中...",
+      retryAiHd: "重试 AI 高清",
+      genAll: "生成全部",
+      genAllBusy: "生成中 {ready}/{total}",
+      genAllNoneTitle: "没有可生成的映射",
+      genAllTitle: "为 {total} 个已映射帧生成 AI 高清",
+      genAllDone: "全部生成完成：{ready}/{total}",
+      genAllIncomplete: "全部生成未完成：{ready}/{total}，失败 {failed}",
+      genAllRunning: "正在生成全部 AI 高清：{ready}/{total}",
+      genAllStatusErr: "全部生成状态查询失败：{error}",
+      genAllSubmitting: "正在提交全部 AI 高清任务...",
+      genAllReady: "AI 高清已全部就绪：{ready}/{total}",
+      genAllSubmitted: "已提交 {submitted} 个 AI 高清任务...",
+      genAllSubmitErr: "全部生成任务提交失败：{error}",
+      aiLoading: "正在载入 AI 高清...",
+      aiCacheReady: "AI 高清缓存已就绪",
+      aiImgReadErr: "AI 高清图片读取失败",
+      noMappingYet: "尚未找到映射",
+      aiCoreRunning: "core 正在生成 AI 高清...",
+      aiQueued: "AI 高清任务已排队...",
+      showingOrigSource: "当前显示原始 source",
+      aiStatusErr: "AI 高清状态读取失败：{error}",
+      aiDoneLoading: "AI 高清生成完成，正在载入...",
+      aiGenFailed: "AI 高清生成失败",
+      aiWaitingCore: "等待 core 生成任务...",
+      aiJobErr: "AI 高清任务查询失败：{error}",
+      aiAutoGen: "未找到 AI 缓存，正在自动生成...",
+      aiSubmitting: "正在提交 AI 高清任务...",
+      aiCacheLoading: "AI 高清缓存已就绪，正在载入...",
+      aiAutoRunning: "未找到缓存，core 正在自动生成 AI 高清...",
+      aiStarted: "core 已开始生成 AI 高清...",
+      aiGenErr: "AI 高清生成失败：{error}",
+      aiCheckingCache: "正在检查 AI 高清缓存...",
+      openContours: "{count} 处轮廓尚未闭合",
+      noContourSave: "没有可保存的轮廓",
+      tooFewNodes: "闭合轮廓不足 3 个有效整数节点",
+      noClosedContour: "没有可保存的闭合轮廓",
+      svgCoordIncomplete: "SVG 轮廓坐标不完整。",
+      svgCoordInvalid: "SVG 轮廓坐标无效。",
+      svgCmdOrder: "SVG 轮廓命令顺序无效。",
+      svgOnePerPath: "每个 SVG path 只能包含一条轮廓。",
+      svgMustStartM: "SVG 轮廓必须以 M 开始。",
+      svgAfterZ: "SVG 轮廓在 Z 后仍包含数据。",
+      svgUnsupportedCmd: "不支持的 SVG 轮廓命令：{cmd}",
+      svgMustClose: "SVG 轮廓必须是完整闭合曲线。",
+      svgMinNodes: "SVG 轮廓至少需要 3 个节点。",
+      svgInvalidFormat: "SVG 轮廓文件格式无效。",
+      svgNotSvg: "轮廓文件不是 SVG。",
+      svgNoClosed: "SVG 中没有完整闭合轮廓。",
+      needOneContour: "至少需要绘制一条完整轮廓。",
+      savedSvgMask: "完整闭合轮廓已保存为 SVG，并更新 PNG mask。",
+      savedOpenMask: "轮廓未完整闭合，已保存 PNG mask{reason}。",
+      frameSilentSaved: "第 {frame} 帧：{summary}",
+      frameSaved: "已保存第 {frame} 帧：{summary}",
+      saveFailed: "保存失败：{error}",
+      schemePortrait: "BiRefNet 肖像",
+      schemePortraitTitle: "BiRefNet 肖像：人像/发丝与头肩轮廓优先（MIT）",
+      schemeGeneral: "BiRefNet 通用",
+      schemeGeneralTitle: "BiRefNet 通用：通用生物/武器/道具轮廓（MIT）",
+      schemeUnion: "BiRefNet 联合",
+      schemeUnionTitle: "BiRefNet 联合：肖像与通用并集，减少配饰漏抠（MIT）",
+      schemeProjection: "投影抠图",
+      schemeProjectionTitle: "投影抠图：内置 C++ 投影与背景分离（零显存）",
+      schemeGrabcut: "GrabCut",
+      schemeGrabcutTitle: "GrabCut：内置 C++ 图割前景分离（零显存）",
+      schemeVlmSelect: "AI 智能优选",
+      schemeVlmSelectTitle: "AI 智能优选：Qwen3-VL-8B 自动对比多路抠图并择优（Apache-2.0/MIT）",
+      schemeVlmSam2: "VLM+SAM2 闭环精抠",
+      schemeVlmSam2Title: "VLM+SAM2 闭环：Qwen3-VL-8B 定位 + SAM 2.1 分割 + BiRefNet 细边 + VLM 自检修补（Apache-2.0/MIT）",
+      autoCutoutLabel: "自动抠图",
+      autoCutoutAria: "自动抠图方案",
+      schemeUnavailable: "{label} 不可用：{reason}",
+      missingModel: "缺少模型",
+      noMappingForCutout: "当前帧尚未找到映射配置。",
+      noMappingForCutoutStatus: "当前帧尚未找到映射配置，无法执行自动抠图。",
+      runningScheme: "正在运行 {label}...",
+      runningSchemeStatus: "正在使用 {label} 生成自动轮廓...",
+      scoreUnit: " {score}分",
+      roundsUnit: " · {rounds}轮",
+      cutoutDoneShort: "{label}{verdict}{chosen}：{paths} 曲线 / {points} 节点（{seconds}s{provider}）{reason}",
+      cutoutDoneStatus: "已生成 {label}{verdict} 轮廓（{paths} 条曲线，{points} 节点，未保存）{reason}",
+      cutoutFailedShort: "{label} 失败：{error}",
+      cutoutFailedStatus: "自动抠图失败（{label}）：{error}",
+    },
+    en: {
+      pageTitle: "Contour Editor",
+      traceMode: "Trace",
+      traceModeTitle: "Click edge to preview guide line; drag to trace along it",
+      mappingLoadFailed: "Failed to load mapping list: {error}",
+      imageSourceLabel: "Image source",
+      origSource: "Original source",
+      genAiHd: "Generate AI HD",
+      aiHd: "AI HD",
+      generating: "Generating...",
+      retryAiHd: "Retry AI HD",
+      genAll: "Generate all",
+      genAllBusy: "Generating {ready}/{total}",
+      genAllNoneTitle: "No mappings available to generate",
+      genAllTitle: "Generate AI HD for {total} mapped frames",
+      genAllDone: "All generated: {ready}/{total}",
+      genAllIncomplete: "Incomplete: {ready}/{total}, failed {failed}",
+      genAllRunning: "Generating all AI HD: {ready}/{total}",
+      genAllStatusErr: "Failed to poll batch status: {error}",
+      genAllSubmitting: "Submitting batch AI HD jobs...",
+      genAllReady: "All AI HD ready: {ready}/{total}",
+      genAllSubmitted: "Submitted {submitted} AI HD jobs...",
+      genAllSubmitErr: "Failed to submit batch jobs: {error}",
+      aiLoading: "Loading AI HD...",
+      aiCacheReady: "AI HD cache ready",
+      aiImgReadErr: "Failed to read AI HD image",
+      noMappingYet: "Mapping not found",
+      aiCoreRunning: "Worker generating AI HD...",
+      aiQueued: "AI HD job queued...",
+      showingOrigSource: "Showing original source",
+      aiStatusErr: "Failed to read AI HD status: {error}",
+      aiDoneLoading: "AI HD finished, loading...",
+      aiGenFailed: "AI HD generation failed",
+      aiWaitingCore: "Waiting for worker...",
+      aiJobErr: "Failed to query AI HD job: {error}",
+      aiAutoGen: "AI cache missing, auto-generating...",
+      aiSubmitting: "Submitting AI HD job...",
+      aiCacheLoading: "AI HD cache ready, loading...",
+      aiAutoRunning: "Cache missing, worker auto-generating AI HD...",
+      aiStarted: "Worker started AI HD generation...",
+      aiGenErr: "AI HD generation failed: {error}",
+      aiCheckingCache: "Checking AI HD cache...",
+      openContours: "{count} contour(s) still open",
+      noContourSave: "No contour to save",
+      tooFewNodes: "Closed contour has fewer than 3 valid integer nodes",
+      noClosedContour: "No closed contour to save",
+      svgCoordIncomplete: "Incomplete SVG contour coordinates.",
+      svgCoordInvalid: "Invalid SVG contour coordinates.",
+      svgCmdOrder: "Invalid SVG contour command sequence.",
+      svgOnePerPath: "Each SVG path may only contain one contour.",
+      svgMustStartM: "SVG contour must start with M.",
+      svgAfterZ: "SVG contour has trailing data after Z.",
+      svgUnsupportedCmd: "Unsupported SVG contour command: {cmd}",
+      svgMustClose: "SVG contour must be a closed path.",
+      svgMinNodes: "SVG contour requires at least 3 nodes.",
+      svgInvalidFormat: "Invalid SVG contour file format.",
+      svgNotSvg: "Contour file is not an SVG.",
+      svgNoClosed: "No closed contour found in SVG.",
+      needOneContour: "Draw at least one complete contour.",
+      savedSvgMask: "Closed contour saved as SVG and PNG mask updated.",
+      savedOpenMask: "Contour not fully closed; saved PNG mask{reason}.",
+      frameSilentSaved: "Frame {frame}: {summary}",
+      frameSaved: "Saved frame {frame}: {summary}",
+      saveFailed: "Save failed: {error}",
+      schemePortrait: "BiRefNet Portrait",
+      schemePortraitTitle: "BiRefNet Portrait: prioritizes hair and head/shoulder edges (MIT)",
+      schemeGeneral: "BiRefNet General",
+      schemeGeneralTitle: "BiRefNet General: general creatures, weapons, and props (MIT)",
+      schemeUnion: "BiRefNet Union",
+      schemeUnionTitle: "BiRefNet Union: union of Portrait & General to retain accessories (MIT)",
+      schemeProjection: "Projection",
+      schemeProjectionTitle: "Projection: built-in C++ foreground/background separation (0 VRAM)",
+      schemeGrabcut: "GrabCut",
+      schemeGrabcutTitle: "GrabCut: built-in C++ graph-cut segmentation (0 VRAM)",
+      schemeVlmSelect: "AI Best Pick",
+      schemeVlmSelectTitle: "AI Best Pick: Qwen3-VL-8B compares multiple cutout candidates (Apache-2.0/MIT)",
+      schemeVlmSam2: "VLM+SAM2 Closed-Loop",
+      schemeVlmSam2Title: "VLM+SAM2: Qwen3-VL-8B locate + SAM 2.1 segment + BiRefNet refine + VLM check (Apache-2.0/MIT)",
+      autoCutoutLabel: "Auto Cutout",
+      autoCutoutAria: "Auto cutout schemes",
+      schemeUnavailable: "{label} unavailable: {reason}",
+      missingModel: "missing model",
+      noMappingForCutout: "Mapping config not found for current frame.",
+      noMappingForCutoutStatus: "Mapping config not found; cannot run auto cutout.",
+      runningScheme: "Running {label}...",
+      runningSchemeStatus: "Generating auto contour with {label}...",
+      scoreUnit: " {score}pts",
+      roundsUnit: " · {rounds}r",
+      cutoutDoneShort: "{label}{verdict}{chosen}: {paths} path(s) / {points} nodes ({seconds}s{provider}){reason}",
+      cutoutDoneStatus: "Generated {label}{verdict} contour ({paths} path(s), {points} nodes, unsaved){reason}",
+      cutoutFailedShort: "{label} failed: {error}",
+      cutoutFailedStatus: "Auto cutout failed ({label}): {error}",
+    },
+  };
+
+  function cwLang() {
+    const norm = (raw) => {
+      const s = String(raw || "").trim().toLowerCase();
+      if (s === "en" || s.startsWith("en-") || s === "english") return "en";
+      if (s === "zh" || s.startsWith("zh-") || s === "chinese") return "zh-CN";
+      return "";
+    };
+    const fromShell = norm(window.VcmiHighresI18n?.getLang?.());
+    if (fromShell) return fromShell;
+    const fromUrl = norm(new URLSearchParams(location.search).get("lang"));
+    if (fromUrl) return fromUrl;
+    try {
+      const fromStore = norm(localStorage.getItem("aihd.studio.lang.v1"));
+      if (fromStore) return fromStore;
+    } catch {
+      // ignore
+    }
+    const nav = norm(navigator.language);
+    return nav || "zh-CN";
+  }
+
+  function cwT(key, vars = null) {
+    const lang = cwLang();
+    let str = CW_MESSAGES[lang]?.[key] ?? CW_MESSAGES["zh-CN"]?.[key] ?? key;
+    if (vars) {
+      for (const [k, v] of Object.entries(vars)) {
+        str = str.replaceAll(`{${k}}`, String(v ?? ""));
+      }
+    }
+    return str;
+  }
+
   const MAPPING_BASE = "/mapping/def-pairing/";
   const MAPPING_DATA_URL = `${MAPPING_BASE}api/data`;
   const PERSISTED_MAPPING_URL = "api/mapping-list";
@@ -8,11 +229,16 @@
     return;
   }
 
-  document.title = "TwCrPort 轮廓编辑";
+  document.title = cwT("pageTitle");
   document.querySelector(".topbar")?.setAttribute("hidden", "");
 
-  elements.traceModeButton.textContent = "画线";
-  elements.traceModeButton.title = "点击边缘显示引导线，拖动时沿引导线画线";
+  const traceLabelSpan = elements.traceModeButton.querySelector("span");
+  if (traceLabelSpan) {
+    traceLabelSpan.textContent = cwT("traceMode");
+  } else {
+    elements.traceModeButton.textContent = cwT("traceMode");
+  }
+  elements.traceModeButton.title = cwT("traceModeTitle");
   elements.drawModeButton.hidden = true;
   elements.dragModeButton.hidden = true;
   elements.deleteNodeButton.hidden = true;
@@ -440,7 +666,7 @@
         }
         applyMappingData(applied);
       } catch (error) {
-        createEmptyMapping(`映射列表载入失败：${error.message}`);
+        createEmptyMapping(cwT("mappingLoadFailed", { error: error.message }));
       }
     };
     void load();
@@ -449,13 +675,13 @@
   const sourceImagePanel = document.createElement("div");
   sourceImagePanel.className = "field ai-source-field";
   sourceImagePanel.innerHTML = `
-    <span class="field-label">图像来源</span>
-    <div class="view-tabs ai-source-tabs" role="group" aria-label="图像来源">
-      <button id="sourceImageViewButton" type="button" class="is-active" aria-pressed="true">原始 source</button>
-      <button id="aiImageViewButton" type="button" aria-pressed="false">生成 AI 高清</button>
+    <span class="field-label">${cwT("imageSourceLabel")}</span>
+    <div class="view-tabs ai-source-tabs" role="group" aria-label="${cwT("imageSourceLabel")}">
+      <button id="sourceImageViewButton" type="button" class="is-active" aria-pressed="true">${cwT("origSource")}</button>
+      <button id="aiImageViewButton" type="button" aria-pressed="false">${cwT("genAiHd")}</button>
     </div>
     <div class="ai-source-actions">
-      <button id="generateAllAiButton" type="button">生成全部</button>
+      <button id="generateAllAiButton" type="button">${cwT("genAll")}</button>
     </div>
     <div id="aiImageStatus" class="ai-source-status" role="status"></div>
   `;
@@ -510,14 +736,14 @@
     generateAllAiButton.dataset.busy = String(aiGenerateAllActive);
     if (aiGenerateAllActive) {
       generateAllAiButton.textContent =
-        `生成中 ${ready}/${total}`
+        cwT("genAllBusy", { ready, total })
         + (pending > 0 ? "..." : "");
     } else {
-      generateAllAiButton.textContent = "生成全部";
+      generateAllAiButton.textContent = cwT("genAll");
     }
     generateAllAiButton.title = total === 0
-      ? "没有可生成的映射"
-      : `为 ${total} 个已映射帧生成 AI 高清`;
+      ? cwT("genAllNoneTitle")
+      : cwT("genAllTitle", { total });
   }
 
   function currentAiPairKey() {
@@ -544,12 +770,12 @@
     aiImageViewButton.dataset.busy = String(busy);
     aiImageViewButton.disabled = busy;
     aiImageViewButton.textContent = aiState === "ready"
-      ? "AI 高清"
+      ? cwT("aiHd")
       : busy
-        ? "生成中..."
+        ? cwT("generating")
         : aiState === "failed"
-          ? "重试 AI 高清"
-          : "生成 AI 高清";
+          ? cwT("retryAiHd")
+          : cwT("genAiHd");
     aiImageStatus.textContent = aiStatusMessage;
     aiImageStatus.dataset.state = aiState;
     if (canvasStage) {
@@ -621,14 +847,14 @@
         const ready = aiStatusCount("ready");
         const failed = aiStatusCount("failed");
         if (ready === total) {
-          finishGenerateAll(true, `全部生成完成：${ready}/${total}`);
+          finishGenerateAll(true, cwT("genAllDone", { ready, total }));
         } else if (failed > 0 && ready + failed === total) {
           finishGenerateAll(
             false,
-            `全部生成未完成：${ready}/${total}，失败 ${failed}`
+            cwT("genAllIncomplete", { ready, total, failed })
           );
         } else {
-          aiStatusMessage = `正在生成全部 AI 高清：${ready}/${total}`;
+          aiStatusMessage = cwT("genAllRunning", { ready, total });
           syncAiControls();
           scheduleGenerateAllPolling();
         }
@@ -638,7 +864,7 @@
         if (Date.now() - aiGenerateAllStartedAt > 10 * 60 * 1000) {
           finishGenerateAll(
             false,
-            `全部生成状态查询失败：${error.message}`
+            cwT("genAllStatusErr", { error: error.message })
           );
         } else {
           scheduleGenerateAllPolling();
@@ -664,7 +890,7 @@
       showAiStatus: true,
       aiStatusByKey,
     });
-    aiStatusMessage = "正在提交全部 AI 高清任务...";
+    aiStatusMessage = cwT("genAllSubmitting");
     syncAiControls();
     try {
       const response = await fetch("api/highres-generate-all", {
@@ -679,25 +905,25 @@
       const submitted = Number(data.submitted ?? 0);
       const failed = Number(data.failed ?? 0);
       if (ready === total && submitted === 0) {
-        finishGenerateAll(true, `AI 高清已全部就绪：${ready}/${total}`);
+        finishGenerateAll(true, cwT("genAllReady", { ready, total }));
       } else if (failed > 0 && ready + failed === total && submitted === 0) {
         finishGenerateAll(
           false,
-          `全部生成未完成：${ready}/${total}，失败 ${failed}`
+          cwT("genAllIncomplete", { ready, total, failed })
         );
       } else {
-        aiStatusMessage = `已提交 ${submitted} 个 AI 高清任务...`;
+        aiStatusMessage = cwT("genAllSubmitted", { submitted });
         syncAiControls();
         scheduleGenerateAllPolling();
       }
     } catch (error) {
-      finishGenerateAll(false, `全部生成任务提交失败：${error.message}`);
+      finishGenerateAll(false, cwT("genAllSubmitErr", { error: error.message }));
     }
   }
 
   function loadAiPreview(pair, frameValue) {
     aiState = "loading";
-    aiStatusMessage = "正在载入 AI 高清...";
+    aiStatusMessage = cwT("aiLoading");
     syncAiControls();
     const image = new Image();
     image.addEventListener("load", () => {
@@ -706,7 +932,7 @@
       }
       aiPreviewImage = image;
       aiState = "ready";
-      aiStatusMessage = "AI 高清缓存已就绪";
+      aiStatusMessage = cwT("aiCacheReady");
       setAiStatus(pair, "ready");
       syncAiControls();
       if (aiViewActive) {
@@ -715,7 +941,7 @@
     }, { once: true });
     image.addEventListener("error", () => {
       aiState = "failed";
-      aiStatusMessage = "AI 高清图片读取失败";
+      aiStatusMessage = cwT("aiImgReadErr");
       setAiStatus(pair, "failed");
       syncAiControls();
       render();
@@ -727,7 +953,7 @@
     const pair = currentAiPairKey();
     if (!pair) {
       aiState = aiViewActive ? "failed" : "missing";
-      aiStatusMessage = "尚未找到映射";
+      aiStatusMessage = cwT("noMappingYet");
       syncAiControls();
       return;
     }
@@ -749,21 +975,21 @@
       } else if (["queued", "running"].includes(data.state)) {
         aiState = data.state;
         aiStatusMessage = data.state === "running"
-          ? "core 正在生成 AI 高清..."
-          : "AI 高清任务已排队...";
+          ? cwT("aiCoreRunning")
+          : cwT("aiQueued");
         setAiStatus(pair, data.state);
         syncAiControls();
       } else if (autoGenerate && aiViewActive) {
         await startAiGeneration({ automatic: true });
       } else {
         aiState = "missing";
-        aiStatusMessage = "当前显示原始 source";
+        aiStatusMessage = cwT("showingOrigSource");
         setAiStatus(pair, "missing");
         syncAiControls();
       }
     } catch (error) {
       aiState = "failed";
-      aiStatusMessage = `AI 高清状态读取失败：${error.message}`;
+      aiStatusMessage = cwT("aiStatusErr", { error: error.message });
       setAiStatus(pair, "failed");
       syncAiControls();
     }
@@ -790,7 +1016,7 @@
       if (data.state === "ready") {
         aiJobId = "";
         aiState = "loading";
-        aiStatusMessage = "AI 高清生成完成，正在载入...";
+        aiStatusMessage = cwT("aiDoneLoading");
         syncAiControls();
         await refreshAiStatus({ autoGenerate: false });
         return;
@@ -798,7 +1024,7 @@
       if (data.state === "failed") {
         aiJobId = "";
         aiState = "failed";
-        aiStatusMessage = data.error || "AI 高清生成失败";
+        aiStatusMessage = data.error || cwT("aiGenFailed");
         setAiStatus(
           jobContextKey.slice(0, jobContextKey.lastIndexOf(":")),
           "failed"
@@ -808,8 +1034,8 @@
       }
       aiState = data.state;
       aiStatusMessage = data.state === "running"
-        ? "core 正在生成 AI 高清..."
-        : "等待 core 生成任务...";
+        ? cwT("aiCoreRunning")
+        : cwT("aiWaitingCore");
       setAiStatus(
         jobContextKey.slice(0, jobContextKey.lastIndexOf(":")),
         data.state
@@ -821,7 +1047,7 @@
         return;
       }
       aiState = "failed";
-      aiStatusMessage = `AI 高清任务查询失败：${error.message}`;
+      aiStatusMessage = cwT("aiJobErr", { error: error.message });
       syncAiControls();
     }
   }
@@ -829,7 +1055,7 @@
   async function startAiGeneration({ automatic = false } = {}) {
     const pair = currentAiPairKey();
     if (!pair) {
-      aiStatusMessage = "尚未找到映射";
+      aiStatusMessage = cwT("noMappingYet");
       syncAiControls();
       return;
     }
@@ -839,8 +1065,8 @@
     aiViewActive = true;
     aiState = "checking";
     aiStatusMessage = automatic
-      ? "未找到 AI 缓存，正在自动生成..."
-      : "正在提交 AI 高清任务...";
+      ? cwT("aiAutoGen")
+      : cwT("aiSubmitting");
     setAiStatus(pair, "queued");
     syncAiControls();
     render();
@@ -860,10 +1086,10 @@
       aiState = data.state || "queued";
       setAiStatus(pair, aiState);
       aiStatusMessage = aiState === "ready"
-        ? "AI 高清缓存已就绪，正在载入..."
+        ? cwT("aiCacheLoading")
         : automatic
-          ? "未找到缓存，core 正在自动生成 AI 高清..."
-          : "core 已开始生成 AI 高清...";
+          ? cwT("aiAutoRunning")
+          : cwT("aiStarted");
       syncAiControls();
       if (aiState === "ready") {
         await refreshAiStatus({ autoGenerate: false });
@@ -872,7 +1098,7 @@
       }
     } catch (error) {
       aiState = "failed";
-      aiStatusMessage = `AI 高清生成失败：${error.message}`;
+      aiStatusMessage = cwT("aiGenErr", { error: error.message });
       setAiStatus(pair, "failed");
       syncAiControls();
     }
@@ -890,8 +1116,8 @@
     aiPreviewImage = null;
     aiState = aiViewActive ? "checking" : "missing";
     aiStatusMessage = aiViewActive
-      ? "正在检查 AI 高清缓存..."
-      : "当前显示原始 source";
+      ? cwT("aiCheckingCache")
+      : cwT("showingOrigSource");
     syncAiControls();
     render();
     void refreshAiStatus({ autoGenerate: aiViewActive });
@@ -997,8 +1223,8 @@
           complete: false,
           paths: [],
           reason: openComponents.length > 0
-            ? `${openComponents.length} 处轮廓尚未闭合`
-            : "没有可保存的轮廓",
+            ? cwT("openContours", { count: openComponents.length })
+            : cwT("noContourSave"),
         };
       }
       const paths = components.map((component) =>
@@ -1008,7 +1234,7 @@
         return {
           complete: false,
           paths: [],
-          reason: "闭合轮廓不足 3 个有效整数节点",
+          reason: cwT("tooFewNodes"),
         };
       }
       return { complete: true, paths, reason: "" };
@@ -1020,7 +1246,7 @@
       : {
           complete: false,
           paths: [],
-          reason: "没有可保存的闭合轮廓",
+          reason: cwT("noClosedContour"),
         };
   }
 
@@ -1111,11 +1337,11 @@
     let start = { x: 0, y: 0 };
     const readNumber = () => {
       if (index >= tokens.length || /^[a-z]$/i.test(tokens[index])) {
-        throw new Error("SVG 轮廓坐标不完整。");
+        throw new Error(cwT("svgCoordIncomplete"));
       }
       const value = Number(tokens[index++]);
       if (!Number.isFinite(value)) {
-        throw new Error("SVG 轮廓坐标无效。");
+        throw new Error(cwT("svgCoordInvalid"));
       }
       return value;
     };
@@ -1131,13 +1357,13 @@
 
     while (index < tokens.length) {
       if (!/^[a-z]$/i.test(tokens[index])) {
-        throw new Error("SVG 轮廓命令顺序无效。");
+        throw new Error(cwT("svgCmdOrder"));
       }
       const command = tokens[index++];
       const relative = command === command.toLowerCase();
       if (command.toLowerCase() === "m") {
         if (points.length > 0) {
-          throw new Error("每个 SVG path 只能包含一条轮廓。");
+          throw new Error(cwT("svgOnePerPath"));
         }
         const x = readNumber() + (relative ? current.x : 0);
         const y = readNumber() + (relative ? current.y : 0);
@@ -1151,7 +1377,7 @@
         }
       } else if (command.toLowerCase() === "l") {
         if (points.length === 0) {
-          throw new Error("SVG 轮廓必须以 M 开始。");
+          throw new Error(cwT("svgMustStartM"));
         }
         while (hasNumber()) {
           const x = readNumber() + (relative ? current.x : 0);
@@ -1160,7 +1386,7 @@
         }
       } else if (command.toLowerCase() === "h") {
         if (points.length === 0) {
-          throw new Error("SVG 轮廓必须以 M 开始。");
+          throw new Error(cwT("svgMustStartM"));
         }
         while (hasNumber()) {
           const x = readNumber() + (relative ? current.x : 0);
@@ -1168,7 +1394,7 @@
         }
       } else if (command.toLowerCase() === "v") {
         if (points.length === 0) {
-          throw new Error("SVG 轮廓必须以 M 开始。");
+          throw new Error(cwT("svgMustStartM"));
         }
         while (hasNumber()) {
           const y = readNumber() + (relative ? current.y : 0);
@@ -1177,16 +1403,16 @@
       } else if (command.toLowerCase() === "z") {
         closed = true;
         if (index !== tokens.length) {
-          throw new Error("SVG 轮廓在 Z 后仍包含数据。");
+          throw new Error(cwT("svgAfterZ"));
         }
         break;
       } else {
-        throw new Error(`不支持的 SVG 轮廓命令：${command}`);
+        throw new Error(cwT("svgUnsupportedCmd", { cmd: command }));
       }
     }
 
     if (!closed) {
-      throw new Error("SVG 轮廓必须是完整闭合曲线。");
+      throw new Error(cwT("svgMustClose"));
     }
     if (
       points.length > 1
@@ -1196,7 +1422,7 @@
       points.pop();
     }
     if (points.length < 3) {
-      throw new Error("SVG 轮廓至少需要 3 个节点。");
+      throw new Error(cwT("svgMinNodes"));
     }
     return points;
   }
@@ -1204,16 +1430,16 @@
   function parseSvgContour(text) {
     const document = new DOMParser().parseFromString(text, "image/svg+xml");
     if (document.querySelector("parsererror")) {
-      throw new Error("SVG 轮廓文件格式无效。");
+      throw new Error(cwT("svgInvalidFormat"));
     }
     const root = document.documentElement;
     if (!root || root.localName !== "svg") {
-      throw new Error("轮廓文件不是 SVG。");
+      throw new Error(cwT("svgNotSvg"));
     }
     const paths = Array.from(document.querySelectorAll("path"))
       .map((path) => parseSvgPathData(path.getAttribute("d") ?? ""));
     if (paths.length === 0) {
-      throw new Error("SVG 中没有完整闭合轮廓。");
+      throw new Error(cwT("svgNoClosed"));
     }
     return paths;
   }
@@ -1275,7 +1501,7 @@
   saveAll = async function saveSvgContour(silent = false) {
     const contourState = currentClosedContourState();
     if (!contourState.complete && points.length < 3) {
-      setStatus("至少需要绘制一条完整轮廓。", "error");
+      setStatus(cwT("needOneContour"), "error");
       return;
     }
     if (saving) {
@@ -1328,19 +1554,21 @@
       }
       updateSaveButton();
       const summary = result.contourFormat === "SVG"
-        ? "完整闭合轮廓已保存为 SVG，并更新 PNG mask。"
-        : `轮廓未完整闭合，已保存 PNG mask${contourState.reason
-          ? `（${contourState.reason}）`
-          : ""}。`;
+        ? cwT("savedSvgMask")
+        : cwT("savedOpenMask", {
+          reason: contourState.reason
+            ? (cwLang() === "en" ? ` (${contourState.reason})` : `（${contourState.reason}）`)
+            : "",
+        });
       setStatus(
         silent
-          ? `第 ${displayFrame} 帧：${summary}`
-          : `已保存第 ${displayFrame} 帧：${summary}`,
+          ? cwT("frameSilentSaved", { frame: displayFrame, summary })
+          : cwT("frameSaved", { frame: displayFrame, summary }),
         "saved"
       );
     } catch (error) {
       pendingSave = false;
-      setStatus(`保存失败：${error.message}`, "error");
+      setStatus(cwT("saveFailed", { error: error.message }), "error");
     } finally {
       saving = false;
       pendingSave = false;
@@ -1837,39 +2065,39 @@
   const AUTO_CUTOUT_SCHEMES = [
     {
       id: "birefnet-portrait",
-      label: "BiRefNet 肖像",
-      title: "BiRefNet 肖像：人像/发丝与头肩轮廓优先（MIT）",
+      labelKey: "schemePortrait",
+      titleKey: "schemePortraitTitle",
     },
     {
       id: "birefnet-general",
-      label: "BiRefNet 通用",
-      title: "BiRefNet 通用：通用生物/武器/道具轮廓（MIT）",
+      labelKey: "schemeGeneral",
+      titleKey: "schemeGeneralTitle",
     },
     {
       id: "birefnet-union",
-      label: "BiRefNet 联合",
-      title: "BiRefNet 联合：肖像与通用并集，减少配饰漏抠（MIT）",
+      labelKey: "schemeUnion",
+      titleKey: "schemeUnionTitle",
     },
     {
       id: "projection",
-      label: "投影抠图",
-      title: "投影抠图：内置 C++ 投影与背景分离（零显存）",
+      labelKey: "schemeProjection",
+      titleKey: "schemeProjectionTitle",
     },
     {
       id: "grabcut",
-      label: "GrabCut",
-      title: "GrabCut：内置 C++ 图割前景分离（零显存）",
+      labelKey: "schemeGrabcut",
+      titleKey: "schemeGrabcutTitle",
     },
     {
       id: "vlm-select",
-      label: "AI 智能优选",
-      title: "AI 智能优选：Qwen3-VL-8B 自动对比多路抠图并择优（Apache-2.0/MIT）",
+      labelKey: "schemeVlmSelect",
+      titleKey: "schemeVlmSelectTitle",
       extraClass: "auto-cutout-ai",
     },
     {
       id: "vlm-sam2",
-      label: "VLM+SAM2 闭环精抠",
-      title: "VLM+SAM2 闭环：Qwen3-VL-8B 定位 + SAM 2.1 分割 + BiRefNet 细边 + VLM 自检修补（Apache-2.0/MIT）",
+      labelKey: "schemeVlmSam2",
+      titleKey: "schemeVlmSam2Title",
       extraClass: "auto-cutout-ai auto-cutout-span",
     },
   ];
@@ -1884,16 +2112,16 @@
         const wrapper = document.createElement("div");
         wrapper.className = "field auto-cutout-field";
         wrapper.innerHTML = `
-          <span class="field-label">自动抠图</span>
-          <div class="auto-cutout-grid" id="autoCutoutGroup" role="group" aria-label="自动抠图方案">
+          <span class="field-label">${cwT("autoCutoutLabel")}</span>
+          <div class="auto-cutout-grid" id="autoCutoutGroup" role="group" aria-label="${cwT("autoCutoutAria")}">
             ${AUTO_CUTOUT_SCHEMES.map(
               (scheme) => `
                 <button
                   class="button button-secondary auto-cutout-button ${scheme.extraClass || ""}"
                   type="button"
                   data-cutout-scheme="${scheme.id}"
-                  title="${scheme.title}"
-                >${scheme.label}</button>
+                  title="${cwT(scheme.titleKey)}"
+                >${cwT(scheme.labelKey)}</button>
               `
             ).join("")}
           </div>
@@ -1910,8 +2138,8 @@
           btn.type = "button";
           btn.className = `button button-secondary auto-cutout-button ${scheme.extraClass || ""}`.trim();
           btn.dataset.cutoutScheme = scheme.id;
-          btn.title = scheme.title;
-          btn.textContent = scheme.label;
+          btn.title = cwT(scheme.titleKey);
+          btn.textContent = cwT(scheme.labelKey);
           group.append(btn);
         }
       }
@@ -1953,7 +2181,10 @@
       if (meta) {
         button.title = available
           ? (meta.description || button.title)
-          : `${meta.label || schemeId} 不可用：${meta.reason || "缺少模型"}`;
+          : cwT("schemeUnavailable", {
+            label: meta.label || schemeId,
+            reason: meta.reason || cwT("missingModel"),
+          });
       }
     }
   }
@@ -1987,12 +2218,12 @@
     }
     const meta = autoCutoutAvailability.get(schemeId);
     const fallbackMeta = AUTO_CUTOUT_SCHEMES.find((s) => s.id === schemeId);
-    const label = meta?.label || fallbackMeta?.label || schemeId;
+    const label = meta?.label || (fallbackMeta ? cwT(fallbackMeta.labelKey) : schemeId);
 
     const pairKey = await resolvePairKey();
     if (!pairKey) {
-      setAutoCutoutStatus("当前帧尚未找到映射配置。", "error");
-      setStatus("当前帧尚未找到映射配置，无法执行自动抠图。", "error");
+      setAutoCutoutStatus(cwT("noMappingForCutout"), "error");
+      setStatus(cwT("noMappingForCutoutStatus"), "error");
       return;
     }
 
@@ -2002,8 +2233,8 @@
     autoCutoutBusy = true;
     autoCutoutBusyScheme = schemeId;
     syncAutoCutoutButtons();
-    setAutoCutoutStatus(`正在运行 ${label}...`, "running");
-    setStatus(`正在使用 ${label} 生成自动轮廓...`);
+    setAutoCutoutStatus(cwT("runningScheme", { label }), "running");
+    setStatus(cwT("runningSchemeStatus", { label }));
 
     try {
       const response = await fetch(
@@ -2042,26 +2273,43 @@
       const pointCount = Number(result.pointCount || 0);
       const verdict = String(result.verdict || "");
       const score = Number.isFinite(Number(result.score)) && Number(result.score) > 0
-        ? ` ${Number(result.score)}分`
+        ? cwT("scoreUnit", { score: Number(result.score) })
         : "";
-      const rounds = Number(result.rounds || 0) > 1 ? ` · ${Number(result.rounds)}轮` : "";
+      const rounds = Number(result.rounds || 0) > 1
+        ? cwT("roundsUnit", { rounds: Number(result.rounds) })
+        : "";
       const chosenNote = result.selectedScheme && result.selectedScheme !== schemeId
         ? ` → ${result.selectedScheme}`
         : "";
-      const reasonNote = result.reason ? `｜${result.reason}` : "";
+      const reasonNote = result.reason ? ` | ${result.reason}` : "";
       const verdictTag = verdict ? ` [${verdict}${score}${rounds}]` : "";
       const statusState = verdict && verdict !== "PASS" ? "warn" : "ready";
       setAutoCutoutStatus(
-        `${label}${verdictTag}${chosenNote}：${pathCount} 曲线 / ${pointCount} 节点（${seconds}s${providerText}）${reasonNote}`,
+        cwT("cutoutDoneShort", {
+          label,
+          verdict: verdictTag,
+          chosen: chosenNote,
+          paths: pathCount,
+          points: pointCount,
+          seconds,
+          provider: providerText,
+          reason: reasonNote,
+        }),
         statusState
       );
       setStatus(
-        `已生成 ${label}${verdictTag} 轮廓（${pathCount} 条曲线，${pointCount} 节点，未保存）${reasonNote}`
+        cwT("cutoutDoneStatus", {
+          label,
+          verdict: verdictTag,
+          paths: pathCount,
+          points: pointCount,
+          reason: reasonNote,
+        })
       );
     } catch (error) {
       if (frame === targetFrame) {
-        setAutoCutoutStatus(`${label} 失败：${error.message}`, "error");
-        setStatus(`自动抠图失败（${label}）：${error.message}`, "error");
+        setAutoCutoutStatus(cwT("cutoutFailedShort", { label, error: error.message }), "error");
+        setStatus(cwT("cutoutFailedStatus", { label, error: error.message }), "error");
       }
     } finally {
       autoCutoutBusy = false;

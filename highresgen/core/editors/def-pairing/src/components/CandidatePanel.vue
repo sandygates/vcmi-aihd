@@ -8,6 +8,7 @@ import {
   watch,
 } from "vue";
 import { Link2, Plus, Search, WandSparkles } from "@lucide/vue";
+import { t } from "../lib/i18n.js";
 import {
   frameLabel,
   framePairKey,
@@ -455,19 +456,19 @@ function selectCandidate(candidate) {
 </script>
 
 <template>
-  <section class="pane candidate-pane" aria-label="待选">
+  <section class="pane candidate-pane" :aria-label="t('candidateHeading')">
     <div class="wire-heading">
-      <strong>待选</strong>
+      <strong>{{ t("candidateHeading") }}</strong>
       <div class="wire-heading-actions">
         <button
           class="button button-secondary compact-button"
           type="button"
           :disabled="!leftItem"
-          title="按当前文件、帧和相似度重新生成自动映射"
+          :title="t('autoMapTitle')"
           @click="emit('auto-map')"
         >
           <WandSparkles />
-          自动映射
+          {{ t("autoMap") }}
         </button>
         <button
           class="button button-secondary compact-button"
@@ -475,19 +476,21 @@ function selectCandidate(candidate) {
           @click="emit('add')"
         >
           <Plus />
-          添加
+          {{ t("add") }}
         </button>
         <button
           class="button button-secondary compact-button"
           type="button"
           :disabled="!leftItem || selectedCandidateId === null || Boolean(externalPair)"
           :title="externalPair
-            ? `当前目标帧已在其他映射 (${(externalPair.mappingNames || [externalPair.mappingName]).filter(Boolean).join(', ')}) 中映射，无法重复绑定`
-            : '将当前选中的目标帧绑定到所选源帧'"
+            ? t('bindDisabledExternal', {
+              names: (externalPair.mappingNames || [externalPair.mappingName]).filter(Boolean).join(', '),
+            })
+            : t('bindTitle')"
           @click="emit('bind', selectedCandidateId)"
         >
           <Link2 />
-          绑定
+          {{ t("bind") }}
         </button>
       </div>
     </div>
@@ -504,9 +507,9 @@ function selectCandidate(candidate) {
       <div class="segmented">
         <button
           v-for="option in [
-            ['all', '全部'],
-            ['unmapped', '未映射'],
-            ['mapped', '已映射'],
+            ['all', t('filterAll')],
+            ['unmapped', t('filterUnmapped')],
+            ['mapped', t('filterMapped')],
           ]"
           :key="option[0]"
           type="button"
@@ -518,13 +521,13 @@ function selectCandidate(candidate) {
       </div>
       <label
         class="dedupe-toggle"
-        title="删除重复图片，每个文件只保留相同图片中的一帧"
+        :title="t('dedupeTitle')"
       >
         <input
           v-model="deduplicateFrames"
           type="checkbox"
         >
-        <span>去重</span>
+        <span>{{ t("dedupe") }}</span>
       </label>
     </div>
 
@@ -607,7 +610,7 @@ function selectCandidate(candidate) {
                 <span
                   v-if="row.boundCount > 1"
                   class="frame-bind-count"
-                  :title="`已绑定 ${row.boundCount} 个目标帧`"
+                  :title="t('boundCountTitle', { count: row.boundCount })"
                 >
                   ×{{ row.boundCount }}
                 </span>
@@ -639,7 +642,7 @@ function selectCandidate(candidate) {
             />
           </tr>
           <tr v-if="flatRows.length === 0">
-            <td colspan="3" class="table-empty">没有匹配文件</td>
+            <td colspan="3" class="table-empty">{{ t("noMatchingFiles") }}</td>
           </tr>
         </tbody>
       </table>

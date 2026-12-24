@@ -32,6 +32,19 @@ body {
   font-size: 14px;
 }
 
+#app {
+  width: 100%;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-header.is-embedded {
+  min-height: 36px;
+  padding: 4px 12px;
+  justify-content: flex-end;
+}
+
 button,
 select,
 input {

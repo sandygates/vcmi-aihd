@@ -485,10 +485,116 @@ const MAPPING_PANEL_STYLE = `
   }
 `;
 
+const MP_MESSAGES = {
+  "zh-CN": {
+    all: "全部",
+    unpaired: "未映射",
+    mapped: "已映射",
+    title: "映射",
+    editJsonTitle: "直接编辑映射配置 JSON",
+    animation: "动画",
+    animationTitle: "进入动画帧映射",
+    animationSingleTitle: "进入单帧动画帧映射（在对应源 DEF 中选帧）",
+    add: "添加",
+    clear: "解绑",
+    clearTarget: "解绑 {id}:{frame}",
+    clearSelected: "解绑选中的映射",
+    search: "搜索",
+    dedupe: "去重",
+    dedupeTitle: "删除重复图片，每个文件只保留相同图片中的一帧",
+    statusCol: "状态",
+    emptyText: "没有符合条件的映射",
+    otherMapping: "其他映射",
+    aiReady: "有",
+    aiGenerating: "生成中",
+    aiFailed: "失败",
+    aiNone: "无",
+    groupCountTitle: "当前映射 {mapped} 帧，其他映射 {external} 帧，共 {total} 帧",
+    aiSummaryPending: "{ready} / {total} 生成中",
+    conflictBadge: "重复: {names}",
+    conflictTitle: "重复映射冲突：该目标帧同时在 {names} 中存在映射",
+    externalBadge: "已被 {names} 映射",
+    externalSourceTitle: "已在其他映射 {names} 中映射到 {source}",
+    externalTitle: "已在其他映射 {names} 中映射",
+    savePathTitle: "保存至 {path}",
+    saveCurrentTitle: "保存当前配对",
+    framesCount: "{count} 帧",
+  },
+  en: {
+    all: "All",
+    unpaired: "Unmapped",
+    mapped: "Mapped",
+    title: "Mappings",
+    editJsonTitle: "Edit mapping config JSON",
+    animation: "Anim",
+    animationTitle: "Open animation frame mapping",
+    animationSingleTitle: "Open single-frame animation mapping",
+    add: "Add",
+    clear: "Unbind",
+    clearTarget: "Unbind {id}:{frame}",
+    clearSelected: "Unbind selected mapping",
+    search: "Search",
+    dedupe: "Dedupe",
+    dedupeTitle: "Keep only one frame per identical image within each file",
+    statusCol: "Status",
+    emptyText: "No matching mappings",
+    otherMapping: "other mapping",
+    aiReady: "HD",
+    aiGenerating: "Gen...",
+    aiFailed: "Failed",
+    aiNone: "None",
+    groupCountTitle: "{mapped} mapped here, {external} in other mappings, {total} total",
+    aiSummaryPending: "{ready} / {total} gen...",
+    conflictBadge: "Dup: {names}",
+    conflictTitle: "Duplicate conflict: target frame is also mapped in {names}",
+    externalBadge: "Mapped by {names}",
+    externalSourceTitle: "Mapped in {names} to {source}",
+    externalTitle: "Mapped in {names}",
+    savePathTitle: "Save to {path}",
+    saveCurrentTitle: "Save current pairings",
+    framesCount: "{count} frames",
+  },
+};
+
+function mpLang() {
+  const norm = (raw) => {
+    const s = String(raw || "").trim().toLowerCase();
+    if (s === "en" || s.startsWith("en-") || s === "english") return "en";
+    if (s === "zh" || s.startsWith("zh-") || s === "chinese") return "zh-CN";
+    return "";
+  };
+  if (typeof window !== "undefined") {
+    const fromShell = norm(window.VcmiHighresI18n?.getLang?.());
+    if (fromShell) return fromShell;
+    const fromUrl = norm(new URLSearchParams(window.location.search).get("lang"));
+    if (fromUrl) return fromUrl;
+    try {
+      const fromStore = norm(localStorage.getItem("aihd.studio.lang.v1"));
+      if (fromStore) return fromStore;
+    } catch {
+      // ignore
+    }
+    const nav = norm(navigator.language);
+    if (nav) return nav;
+  }
+  return "zh-CN";
+}
+
+function mpT(key, vars = null) {
+  const lang = mpLang();
+  let str = MP_MESSAGES[lang]?.[key] ?? MP_MESSAGES["zh-CN"]?.[key] ?? key;
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      str = str.replaceAll(`{${k}}`, String(v ?? ""));
+    }
+  }
+  return str;
+}
+
 const FILTERS = [
-  ["all", "全部"],
-  ["unpaired", "未映射"],
-  ["mapped", "已映射"],
+  ["all", "all"],
+  ["unpaired", "unpaired"],
+  ["mapped", "mapped"],
 ];
 
 function pairKey(leftId, leftFrame) {
@@ -536,7 +642,7 @@ class MappingPanel extends HTMLElement {
       aiStatusByKey: new Map(),
       showAiStatus: false,
       frameImageResolver: null,
-      emptyText: "没有符合条件的映射",
+      emptyText: "",
     };
     this.visibleRows = [];
     this.modelRows = [];
@@ -556,24 +662,24 @@ class MappingPanel extends HTMLElement {
       <style>${MAPPING_PANEL_STYLE}</style>
       <section class="panel">
         <div class="heading">
-          <strong class="title">映射</strong>
+          <strong class="title">${mpT("title")}</strong>
           <div class="heading-actions">
             <span class="count"></span>
             <span class="save-status" hidden></span>
-            <button class="action-button edit-config" type="button" title="直接编辑映射配置 JSON">JSON</button>
-            <button class="action-button animation" type="button" title="进入动画帧映射" hidden>动画</button>
-            <button class="action-button add" type="button">添加</button>
-            <button class="action-button clear" type="button">解绑</button>
+            <button class="action-button edit-config" type="button" title="${mpT("editJsonTitle")}">JSON</button>
+            <button class="action-button animation" type="button" title="${mpT("animationTitle")}" hidden>${mpT("animation")}</button>
+            <button class="action-button add" type="button">${mpT("add")}</button>
+            <button class="action-button clear" type="button">${mpT("clear")}</button>
           </div>
         </div>
         <div class="toolbar">
           <label class="search-field">
-            <span>搜索</span>
+            <span class="search-label">${mpT("search")}</span>
             <input type="search" placeholder="path">
           </label>
-          <label class="dedupe-toggle" title="删除重复图片，每个文件只保留相同图片中的一帧">
+          <label class="dedupe-toggle" title="${mpT("dedupeTitle")}">
             <input class="dedupe-toggle-input" type="checkbox">
-            <span>去重</span>
+            <span class="dedupe-label">${mpT("dedupe")}</span>
           </label>
           <div class="filters"></div>
         </div>
@@ -585,7 +691,7 @@ class MappingPanel extends HTMLElement {
                 <th class="frame-column">frame</th>
                 <th class="pic-column">pic</th>
                 <th class="source-column">source</th>
-                <th class="ai-status-column" hidden>状态</th>
+                <th class="ai-status-column" hidden>${mpT("statusCol")}</th>
               </tr>
             </thead>
             <tbody></tbody>
@@ -593,6 +699,10 @@ class MappingPanel extends HTMLElement {
         </div>
       </section>
     `;
+    this.titleElement = this.shadow.querySelector(".title");
+    this.searchLabelElement = this.shadow.querySelector(".search-label");
+    this.dedupeLabelElement = this.shadow.querySelector(".dedupe-label");
+    this.dedupeToggleElement = this.shadow.querySelector(".dedupe-toggle");
     this.countElement = this.shadow.querySelector(".count");
     this.saveStatusElement = this.shadow.querySelector(".save-status");
     this.editConfigButton = this.shadow.querySelector(".edit-config");
@@ -627,12 +737,38 @@ class MappingPanel extends HTMLElement {
       );
       this.resizeObserver.observe(this.tableWrap);
     }
+    if (!this._unsubLang && window.VcmiHighresI18n?.onChange) {
+      this._unsubLang = window.VcmiHighresI18n.onChange(() => {
+        this.applyLocalizedChrome();
+        this.render({ force: true });
+      });
+    }
+    this.applyLocalizedChrome();
     this.render({ force: true });
   }
 
   disconnectedCallback() {
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
+    this._unsubLang?.();
+    this._unsubLang = null;
+  }
+
+  applyLocalizedChrome() {
+    if (this.titleElement) this.titleElement.textContent = mpT("title");
+    if (this.editConfigButton) this.editConfigButton.title = mpT("editJsonTitle");
+    if (this.animationButton) this.animationButton.textContent = mpT("animation");
+    if (this.addButton) this.addButton.textContent = mpT("add");
+    if (this.clearButton) this.clearButton.textContent = mpT("clear");
+    if (this.searchLabelElement) this.searchLabelElement.textContent = mpT("search");
+    if (this.dedupeLabelElement) this.dedupeLabelElement.textContent = mpT("dedupe");
+    if (this.dedupeToggleElement) this.dedupeToggleElement.title = mpT("dedupeTitle");
+    if (this.aiStatusHeader) this.aiStatusHeader.textContent = mpT("statusCol");
+    if (this.filterButtons) {
+      for (const [value, button] of this.filterButtons) {
+        button.textContent = mpT(value);
+      }
+    }
   }
 
   setData(data) {
@@ -783,7 +919,7 @@ class MappingPanel extends HTMLElement {
     if (Array.isArray(externalPair.mappingNames) && externalPair.mappingNames.length) {
       return externalPair.mappingNames.join(", ");
     }
-    return String(externalPair.mappingName || "其他映射");
+    return String(externalPair.mappingName || mpT("otherMapping"));
   }
 
   aiStatusFor(leftId, leftFrame, pair) {
@@ -801,14 +937,14 @@ class MappingPanel extends HTMLElement {
   aiStatusLabel(status) {
     switch (status) {
       case "ready":
-        return "有";
+        return mpT("aiReady");
       case "queued":
       case "running":
-        return "生成中";
+        return mpT("aiGenerating");
       case "failed":
-        return "失败";
+        return mpT("aiFailed");
       default:
-        return "无";
+        return mpT("aiNone");
     }
   }
 
@@ -1242,7 +1378,11 @@ class MappingPanel extends HTMLElement {
       ? `${mappedCount} (+${externalCount}) / ${totalFrames}`
       : `${mappedCount} / ${totalFrames}`;
     if (externalCount > 0) {
-      badge.title = `当前映射 ${mappedCount} 帧，其他映射 ${externalCount} 帧，共 ${totalFrames} 帧`;
+      badge.title = mpT("groupCountTitle", {
+        mapped: mappedCount,
+        external: externalCount,
+        total: totalFrames,
+      });
     }
     count.append(badge);
     group.append(path, count);
@@ -1252,7 +1392,7 @@ class MappingPanel extends HTMLElement {
       const summary = this.aiStatusSummary(item, frames);
       const statusBadge = this.createAiStatusBadge(summary.status);
       statusBadge.textContent = summary.pending > 0
-        ? `${summary.ready} / ${summary.total} 生成中`
+        ? mpT("aiSummaryPending", { ready: summary.ready, total: summary.total })
         : `${summary.ready} / ${summary.total}`;
       statusCell.append(statusBadge);
       group.append(statusCell);
@@ -1332,8 +1472,8 @@ class MappingPanel extends HTMLElement {
         const externalNames = this.externalMappingNames(externalPair);
         const conflictBadge = document.createElement("span");
         conflictBadge.className = "conflict-mapping-badge";
-        conflictBadge.textContent = `重复: ${externalNames}`;
-        conflictBadge.title = `重复映射冲突：该目标帧同时在 ${externalNames} 中存在映射`;
+        conflictBadge.textContent = mpT("conflictBadge", { names: externalNames });
+        conflictBadge.title = mpT("conflictTitle", { names: externalNames });
         summary.append(conflictBadge);
       }
       sourceCell.append(summary);
@@ -1341,10 +1481,10 @@ class MappingPanel extends HTMLElement {
       const externalNames = this.externalMappingNames(externalPair);
       const badge = document.createElement("span");
       badge.className = "external-mapping-badge";
-      badge.textContent = `已被 ${externalNames} 映射`;
+      badge.textContent = mpT("externalBadge", { names: externalNames });
       badge.title = externalPair.sourceName
-        ? `已在其他映射 ${externalNames} 中映射到 ${externalPair.sourceName}`
-        : `已在其他映射 ${externalNames} 中映射`;
+        ? mpT("externalSourceTitle", { names: externalNames, source: externalPair.sourceName })
+        : mpT("externalTitle", { names: externalNames });
       sourceCell.append(badge);
     } else {
       sourceCell.textContent = "-";
@@ -1396,7 +1536,7 @@ class MappingPanel extends HTMLElement {
       emptyRow.className = "empty-row";
       const emptyCell = document.createElement("td");
       emptyCell.colSpan = columns;
-      emptyCell.textContent = this.state.emptyText;
+      emptyCell.textContent = this.state.emptyText || mpT("emptyText");
       emptyRow.append(emptyCell);
       this.tbody.replaceChildren(emptyRow);
       this.renderedStart = 0;
@@ -1469,8 +1609,8 @@ class MappingPanel extends HTMLElement {
     this.animationButton.hidden = !showActions || !animation;
     this.animationButton.disabled = !animation;
     this.animationButton.title = animation?.singleFrame
-      ? "进入单帧动画帧映射（在对应源 DEF 中选帧）"
-      : "进入动画帧映射";
+      ? mpT("animationSingleTitle")
+      : mpT("animationTitle");
     this.addButton.hidden = !showActions;
     this.clearButton.hidden = !showActions;
     this.aiStatusHeader.hidden = !this.state.showAiStatus;
@@ -1478,8 +1618,8 @@ class MappingPanel extends HTMLElement {
     const selectedPair = this.selectedPair();
     this.clearButton.disabled = !selectedPair;
     this.clearButton.title = selectedPair
-      ? `解绑 ${this.state.selectedId}:${this.state.selectedFrame}`
-      : "解绑选中的映射";
+      ? mpT("clearTarget", { id: this.state.selectedId, frame: this.state.selectedFrame })
+      : mpT("clearSelected");
 
     const status = this.state.saveStatus || {};
     this.saveStatusElement.hidden =
@@ -1489,10 +1629,10 @@ class MappingPanel extends HTMLElement {
       status.kind ? `is-${status.kind}` : ""
     }`.trim();
     this.saveStatusElement.title = this.state.pairingsPath
-      ? `保存至 ${this.state.pairingsPath}`
-      : "保存当前配对";
+      ? mpT("savePathTitle", { path: this.state.pairingsPath })
+      : mpT("saveCurrentTitle");
 
-    this.countElement.textContent = `${this.visibleRows.length} 帧`;
+    this.countElement.textContent = mpT("framesCount", { count: this.visibleRows.length });
     const maximumScroll = Math.max(
       0,
       HEADER_HEIGHT + this.modelRows.length * ROW_HEIGHT

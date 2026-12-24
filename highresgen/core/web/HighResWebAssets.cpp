@@ -179,10 +179,10 @@ QString resolveFromSourceTree(
 		sourceSubdir = QStringLiteral("web/gui");
 		break;
 	case HighResWebAssetGroup::AnimationMapping:
-		sourceSubdir = QStringLiteral("editors/animation-mapping");
+		sourceSubdir = QStringLiteral("editors/animation-mapping/web");
 		break;
 	case HighResWebAssetGroup::CutoutBoundary:
-		sourceSubdir = QStringLiteral("editors/cutout-boundary");
+		sourceSubdir = QStringLiteral("editors/cutout-boundary/web");
 		break;
 	case HighResWebAssetGroup::Contour:
 		sourceSubdir = QStringLiteral("editors/contour/web");

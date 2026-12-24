@@ -151,15 +151,11 @@ function(highresgen_attach_gui_runtime target)
 		COMMAND "${CMAKE_COMMAND}" -E copy_directory
 			"${HIGH_RES_GENERATOR_CORE_DIR}/web/gui"
 			"$<TARGET_FILE_DIR:${target}>/highres/web/main"
-		COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/animation-mapping/index.html"
-			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/animation-mapping/app.js"
-			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/animation-mapping/styles.css"
+		COMMAND "${CMAKE_COMMAND}" -E copy_directory
+			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/animation-mapping/web"
 			"$<TARGET_FILE_DIR:${target}>/highres/web/animation-mapping"
-		COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/cutout-boundary/index.html"
-			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/cutout-boundary/app.js"
-			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/cutout-boundary/styles.css"
+		COMMAND "${CMAKE_COMMAND}" -E copy_directory
+			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/cutout-boundary/web"
 			"$<TARGET_FILE_DIR:${target}>/highres/web/cutout-boundary"
 		COMMAND "${CMAKE_COMMAND}" -E copy_directory
 			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/contour/web"
@@ -215,17 +211,11 @@ function(highresgen_install_runtime)
 		DESTINATION "${BIN_DIR}/highres/web/main"
 	)
 	install(
-		FILES
-			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/animation-mapping/index.html"
-			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/animation-mapping/app.js"
-			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/animation-mapping/styles.css"
+		DIRECTORY "${HIGH_RES_GENERATOR_CORE_DIR}/editors/animation-mapping/web/"
 		DESTINATION "${BIN_DIR}/highres/web/animation-mapping"
 	)
 	install(
-		FILES
-			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/cutout-boundary/index.html"
-			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/cutout-boundary/app.js"
-			"${HIGH_RES_GENERATOR_CORE_DIR}/editors/cutout-boundary/styles.css"
+		DIRECTORY "${HIGH_RES_GENERATOR_CORE_DIR}/editors/cutout-boundary/web/"
 		DESTINATION "${BIN_DIR}/highres/web/cutout-boundary"
 	)
 	install(

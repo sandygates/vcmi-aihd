@@ -18,6 +18,7 @@ import {
   X,
 } from "@lucide/vue";
 import { formatBytes, useDefPairingApi } from "../lib/api";
+import { t } from "../lib/i18n.js";
 
 const api = useDefPairingApi();
 
@@ -58,12 +59,12 @@ let previewRequest = 0;
 
 const title = computed(() => {
   return props.side === "left"
-    ? "添加映射目标文件"
-    : "添加映射源文件";
+    ? t("pickerAddTarget")
+    : t("pickerAddSource");
 });
 
 const targetLabel = computed(() => {
-  return props.side === "left" ? "映射目标" : "映射源";
+  return props.side === "left" ? t("pickerSideTarget") : t("pickerSideSource");
 });
 
 const allNodes = computed(() => {
@@ -313,13 +314,13 @@ onBeforeUnmount(() => {
           <strong>{{ title }}</strong>
           <span>
             {{ sourceLabel ? `${sourceLabel} · ` : "" }}{{ targetLabel }}
-            · 可选择一个或多个资源文件
+            {{ t("pickerHint") }}
           </span>
         </div>
         <button
           class="icon-button"
           type="button"
-          title="关闭"
+          :title="t('close')"
           :disabled="busy"
           @click="close"
         >
@@ -330,7 +331,7 @@ onBeforeUnmount(() => {
       <div class="resource-picker-body">
         <aside class="resource-picker-tree-pane">
           <div class="resource-picker-pane-heading">
-            <strong>类别</strong>
+            <strong>{{ t("pickerCategories") }}</strong>
             <span v-if="loadingTree">
               <Loader2 class="spin" />
             </span>
@@ -361,14 +362,14 @@ onBeforeUnmount(() => {
               </span>
             </button>
             <div v-if="!loadingTree && !flatTree.length" class="picker-empty">
-              没有可用类别
+              {{ t("pickerNoCategories") }}
             </div>
           </div>
         </aside>
 
         <section class="resource-picker-files-pane">
           <div class="resource-picker-pane-heading">
-            <strong>文件</strong>
+            <strong>{{ t("pickerFiles") }}</strong>
             <span v-if="selectedNode?.path">{{ selectedNode.path }}</span>
           </div>
           <div class="resource-file-toolbar">
@@ -377,7 +378,7 @@ onBeforeUnmount(() => {
               <input
                 v-model="search"
                 type="search"
-                placeholder="搜索全部资源"
+                :placeholder="t('pickerSearchPlaceholder')"
               >
             </label>
             <button
@@ -386,7 +387,7 @@ onBeforeUnmount(() => {
               :disabled="!files.length"
               @click="selectAllVisible"
             >
-              全选
+              {{ t("pickerSelectAll") }}
             </button>
             <button
               class="button button-secondary compact-button"
@@ -394,15 +395,15 @@ onBeforeUnmount(() => {
               :disabled="!selectedCount"
               @click="clearSelection"
             >
-              清除
+              {{ t("pickerClear") }}
             </button>
           </div>
           <div class="resource-file-list">
             <div class="resource-file-list-heading">
               <span />
-              <span>文件</span>
-              <span>路径</span>
-              <span>类型</span>
+              <span>{{ t("pickerColFile") }}</span>
+              <span>{{ t("pickerColPath") }}</span>
+              <span>{{ t("pickerColType") }}</span>
             </div>
             <button
               v-for="file in files"
@@ -440,26 +441,26 @@ onBeforeUnmount(() => {
               class="picker-loading"
             >
               <Loader2 class="spin" />
-              正在读取文件
+              {{ t("pickerLoadingFiles") }}
             </div>
             <div
               v-else-if="!files.length"
               class="picker-empty"
             >
-              {{ search ? "没有匹配文件" : "该分类下没有直接文件" }}
+              {{ search ? t("noMatchingFiles") : t("pickerNoDirectFiles") }}
             </div>
           </div>
         </section>
 
         <aside class="resource-picker-preview-pane">
           <div class="resource-picker-pane-heading">
-            <strong>预览</strong>
+            <strong>{{ t("pickerPreview") }}</strong>
             <span v-if="previewDetail?.name">{{ previewDetail.name }}</span>
           </div>
           <div class="resource-preview-stage">
             <div v-if="loadingPreview" class="picker-loading">
               <Loader2 class="spin" />
-              正在载入预览
+              {{ t("pickerLoadingPreview") }}
             </div>
             <img
               v-else-if="previewDetail?.preview"
@@ -467,7 +468,7 @@ onBeforeUnmount(() => {
               :alt="previewDetail.name"
             >
             <div v-else class="picker-empty">
-              选择文件查看预览
+              {{ t("pickerSelectToPreview") }}
             </div>
           </div>
           <div v-if="previewDetail" class="resource-preview-meta">
@@ -476,7 +477,7 @@ onBeforeUnmount(() => {
             </strong>
             <span>
               {{ previewDetail.width }}×{{ previewDetail.height }}
-              · {{ previewDetail.frameCount }} 帧
+              {{ t("pickerFramesSuffix", { count: previewDetail.frameCount }) }}
               · {{ formatBytes(previewDetail.size) }}
             </span>
           </div>
@@ -488,7 +489,7 @@ onBeforeUnmount(() => {
           {{ error || loadError }}
         </span>
         <span v-else class="resource-picker-selection">
-          已选择 {{ selectedCount }} 个文件
+          {{ t("pickerSelectedCount", { count: selectedCount }) }}
         </span>
         <button
           class="button button-secondary compact-button"
@@ -496,7 +497,7 @@ onBeforeUnmount(() => {
           :disabled="busy"
           @click="close"
         >
-          取消
+          {{ t("cancel") }}
         </button>
         <button
           class="button button-primary compact-button"
@@ -506,7 +507,7 @@ onBeforeUnmount(() => {
         >
           <Loader2 v-if="busy" class="spin" />
           <Check v-else />
-          {{ busy ? "添加中" : "确认添加" }}
+          {{ busy ? t("pickerAdding") : t("pickerConfirmAdd") }}
         </button>
       </footer>
     </section>

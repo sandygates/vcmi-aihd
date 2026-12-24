@@ -4,73 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AVW 帧映射审查</title>
-  <link rel="stylesheet" href="styles.css?20261221-1">
-  <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js" defer></script>
-  <script src="app.js?20261221-1" defer></script>
 </head>
 <body>
-  <header class="app-header">
-    <div class="title-block">
-      <span class="eyebrow">AVW FRAME REVIEW</span>
-      <h1>帧映射审查</h1>
-      <span class="save-status is-saved" id="save-status" aria-live="polite">已保存</span>
-      <span class="save-path" id="save-path">文件：等待自动保存</span>
-      <span class="mapping-rule">先扫描，再拖拽调整；更改即时保存到工程配置</span>
-    </div>
-    <div class="toolbar">
-      <label class="field">
-        <span>生物</span>
-        <select id="creature-select"></select>
-      </label>
-      <div class="navigation-buttons">
-        <button class="button button-secondary" id="previous-button" type="button" disabled>
-          <i data-lucide="chevron-left" aria-hidden="true"></i>
-          上一个
-        </button>
-        <button class="button button-secondary" id="next-button" type="button" disabled>
-          下一个
-          <i data-lucide="chevron-right" aria-hidden="true"></i>
-        </button>
-      </div>
-      <button class="button button-primary" id="scan-button" type="button">
-        <i data-lucide="scan-search" aria-hidden="true"></i>
-        自动扫描
-      </button>
-      <button class="button button-secondary" id="reset-button" type="button">
-        <i data-lucide="rotate-ccw" aria-hidden="true"></i>
-        重置
-      </button>
-      <button class="button button-secondary" id="pattern-button" type="button">
-        <i data-lucide="list-plus" aria-hidden="true"></i>
-        全量规律
-      </button>
-      <button class="button button-primary" id="export-button" type="button">
-        <i data-lucide="save" aria-hidden="true"></i>
-        保存到配置
-      </button>
-    </div>
-  </header>
-
-  <main>
-    <section class="creature-summary" id="creature-summary" aria-live="polite"></section>
-
-    <section class="review-section">
-      <div class="section-heading">
-        <h2>地图帧与当前映射</h2>
-        <span class="section-meta" id="mapping-count"></span>
-      </div>
-      <div class="mapping-strip" id="mapping-strip"></div>
-    </section>
-
-    <section class="review-section candidate-section">
-      <div class="section-heading">
-        <h2>候选战斗帧</h2>
-        <span class="section-meta" id="candidate-count"></span>
-      </div>
-      <div id="candidate-groups"></div>
-    </section>
-  </main>
-
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div id="app"></div>
+  <script type="module" src="/src/main.js"></script>
 </body>
 </html>

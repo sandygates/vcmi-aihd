@@ -1,4 +1,5 @@
 import { inject } from "vue";
+import { t } from "./i18n.js";
 
 export const DEF_PAIRING_API_KEY = Symbol("vcmiDefPairingApi");
 
@@ -78,10 +79,10 @@ export function formatBytes(bytes) {
 export function itemMeta(item) {
   const dimensions = item?.width && item?.height
     ? `${item.width}×${item.height}`
-    : "未知尺寸";
+    : t("unknownSize");
   const frames = item?.animation
-    ? `${item.sourceFrameCount} 帧`
-    : "图片";
+    ? t("frameCountLabel", { count: item.sourceFrameCount })
+    : t("imageTypeLabel");
   return `${frames} · ${dimensions} · ${formatBytes(item?.size)}`;
 }
 

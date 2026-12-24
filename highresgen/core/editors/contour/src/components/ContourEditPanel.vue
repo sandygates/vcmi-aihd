@@ -1,0 +1,144 @@
+<script setup>
+import { Eraser, Pencil, Redo2, Save, Undo2 } from "@lucide/vue";
+import { t } from "../lib/i18n.js";
+</script>
+
+<template>
+  <section class="panel edit-panel">
+    <div class="panel-heading">
+      <h2>{{ t("editHeading") }}</h2>
+      <button
+        id="saveButton"
+        class="button button-primary save-contour"
+        type="button"
+      >
+        <Save :size="14" aria-hidden="true" style="vertical-align: -2px; margin-right: 4px" />
+        <span>{{ t("save") }}</span>
+      </button>
+    </div>
+
+    <div
+      class="segmented"
+      role="radiogroup"
+      :aria-label="t('drawToolsAria')"
+    >
+      <button
+        id="traceModeButton"
+        class="is-active"
+        type="button"
+        role="radio"
+        aria-checked="true"
+        :title="t('traceModeTitle')"
+      >
+        <Pencil :size="14" aria-hidden="true" style="vertical-align: -2px; margin-right: 4px" />
+        <span>{{ t("traceMode") }}</span>
+      </button>
+      <button
+        id="eraserModeButton"
+        type="button"
+        role="radio"
+        aria-checked="false"
+      >
+        <Eraser :size="14" aria-hidden="true" style="vertical-align: -2px; margin-right: 4px" />
+        <span>{{ t("eraserMode") }}</span>
+      </button>
+    </div>
+
+    <div class="button-grid">
+      <button
+        id="undoTraceButton"
+        class="button button-secondary"
+        type="button"
+        :title="t('undoTitle')"
+      >
+        <Undo2 :size="14" aria-hidden="true" style="vertical-align: -2px; margin-right: 4px" />
+        <span>{{ t("undo") }}</span>
+      </button>
+      <button
+        id="redoButton"
+        class="button button-secondary"
+        type="button"
+        :title="t('redoTitle')"
+      >
+        <Redo2 :size="14" aria-hidden="true" style="vertical-align: -2px; margin-right: 4px" />
+        <span>{{ t("redo") }}</span>
+      </button>
+    </div>
+
+    <div class="field auto-cutout-field">
+      <span class="field-label">{{ t("autoCutoutLabel") }}</span>
+      <div
+        id="autoCutoutGroup"
+        class="auto-cutout-grid"
+        role="group"
+        :aria-label="t('autoCutoutAria')"
+      >
+        <button
+          class="button button-secondary auto-cutout-button"
+          type="button"
+          data-cutout-scheme="birefnet-portrait"
+          :title="t('schemePortraitTitle')"
+        >
+          {{ t("schemePortrait") }}
+        </button>
+        <button
+          class="button button-secondary auto-cutout-button"
+          type="button"
+          data-cutout-scheme="birefnet-general"
+          :title="t('schemeGeneralTitle')"
+        >
+          {{ t("schemeGeneral") }}
+        </button>
+        <button
+          class="button button-secondary auto-cutout-button"
+          type="button"
+          data-cutout-scheme="birefnet-union"
+          :title="t('schemeUnionTitle')"
+        >
+          {{ t("schemeUnion") }}
+        </button>
+        <button
+          class="button button-secondary auto-cutout-button"
+          type="button"
+          data-cutout-scheme="projection"
+          :title="t('schemeProjectionTitle')"
+        >
+          {{ t("schemeProjection") }}
+        </button>
+        <button
+          class="button button-secondary auto-cutout-button"
+          type="button"
+          data-cutout-scheme="grabcut"
+          :title="t('schemeGrabcutTitle')"
+        >
+          {{ t("schemeGrabcut") }}
+        </button>
+        <button
+          class="button button-secondary auto-cutout-button auto-cutout-ai"
+          type="button"
+          data-cutout-scheme="vlm-select"
+          :title="t('schemeVlmSelectTitle')"
+        >
+          {{ t("schemeVlmSelect") }}
+        </button>
+        <button
+          class="button button-secondary auto-cutout-button auto-cutout-ai auto-cutout-span"
+          type="button"
+          data-cutout-scheme="vlm-sam2"
+          :title="t('schemeVlmSam2Title')"
+        >
+          {{ t("schemeVlmSam2") }}
+        </button>
+      </div>
+      <div id="autoCutoutStatus" class="auto-cutout-status" role="status" />
+    </div>
+
+    <div class="contour-legend" aria-hidden="true">
+      <span><i class="legend-guide" />{{ t("legendGuide") }}</span>
+      <span><i class="legend-open" />{{ t("legendOpen") }}</span>
+      <span><i class="legend-closed" />{{ t("legendClosed") }}</span>
+      <span><i class="legend-node pending" />{{ t("legendPendingNode") }}</span>
+      <span><i class="legend-node connected" />{{ t("legendConnectedNode") }}</span>
+    </div>
+  </section>
+</template>

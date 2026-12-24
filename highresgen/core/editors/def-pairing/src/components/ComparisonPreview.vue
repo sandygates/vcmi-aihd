@@ -17,6 +17,7 @@ import {
 import {
   useDefPairingApi,
 } from "../lib/api";
+import { t } from "../lib/i18n.js";
 
 const api = useDefPairingApi();
 
@@ -127,38 +128,38 @@ const DEFAULT_TRIM_THRESHOLD = 16;
 const sourceFitModes = [
   {
     value: "original",
-    label: "原始",
-    title: "按原始像素尺寸显示，不缩放",
+    labelKey: "fitOriginal",
+    titleKey: "fitOriginalTitle",
   },
   {
     value: "contain",
-    label: "填充适配",
-    title: "Aspect Fit：等比缩放至能放入目标矩形内的最大图片，不裁剪",
+    labelKey: "fitAspect",
+    titleKey: "fitAspectTitle",
   },
   {
     value: "width-fit",
-    label: "宽满适配",
-    title: "Width Fit：填满目标宽度，高度按比例缩放且不超过目标高度（允许纵向压扁，绝不纵向拉伸）",
+    labelKey: "fitWidth",
+    titleKey: "fitWidthTitle",
   },
   {
     value: "fill",
-    label: "拉伸",
-    title: "Stretch：忽略原始宽高比，强制缩放到指定宽高",
+    labelKey: "fitStretch",
+    titleKey: "fitStretchTitle",
   },
   {
     value: "trim-fit",
-    label: "前景填满",
-    title: "Trim Fit：去掉透明背景（process.trim=16）后，前景图等比缩放填满目标区域，不裁剪",
+    labelKey: "fitTrim",
+    titleKey: "fitTrimTitle",
   },
   {
     value: "cover",
-    label: "裁剪适配",
-    title: "Cover：等比缩放覆盖目标区域，再居中裁剪至精确尺寸",
+    labelKey: "fitCover",
+    titleKey: "fitCoverTitle",
   },
   {
     value: "manual",
-    label: "手动适配",
-    title: "在源图上手动调整截取框 (process.crop)，编辑后需手动点击保存或取消",
+    labelKey: "fitManual",
+    titleKey: "fitManualTitle",
   },
 ];
 
@@ -171,9 +172,9 @@ const PROCESS_FIT_BY_MODE = {
 };
 
 const cutoutModes = [
-  { value: "none", label: "不抠图", title: "不执行抠图" },
-  { value: "auto", label: "自动抠图", title: "使用自动背景抠图" },
-  { value: "manual", label: "手工抠图", title: "使用手工遮罩抠图并打开轮廓编辑器" },
+  { value: "none", labelKey: "cutoutNone", titleKey: "cutoutNoneTitle" },
+  { value: "auto", labelKey: "cutoutAuto", titleKey: "cutoutAutoTitle" },
+  { value: "manual", labelKey: "cutoutManual", titleKey: "cutoutManualTitle" },
 ];
 
 const externalMappingNames = computed(() => {
@@ -183,7 +184,7 @@ const externalMappingNames = computed(() => {
   if (Array.isArray(props.externalPair.mappingNames) && props.externalPair.mappingNames.length) {
     return props.externalPair.mappingNames.join(", ");
   }
-  return String(props.externalPair.mappingName || "其他映射");
+  return String(props.externalPair.mappingName || t("otherMapping"));
 });
 
 const builtinAlgorithm = computed(() => {
@@ -199,12 +200,16 @@ const builtinAlgorithm = computed(() => {
 });
 
 const visibleCutoutModes = computed(() => {
-  const modes = [...cutoutModes];
+  const modes = cutoutModes.map((item) => ({
+    value: item.value,
+    label: t(item.labelKey),
+    title: t(item.titleKey),
+  }));
   if (builtinAlgorithm.value) {
     modes.push({
       value: "builtin",
-      label: "内置抠图",
-      title: `使用内置处理模式 (${builtinAlgorithm.value})`,
+      label: t("cutoutBuiltinLabel"),
+      title: t("cutoutBuiltinTitle", { algorithm: builtinAlgorithm.value }),
     });
   }
   return modes;
@@ -355,18 +360,23 @@ const savedKeepBlackBorder = computed(() => {
 const keepBlackBorderButtonTitle = computed(() => {
   const border = detectedTargetBlackBorder.value;
   if (border?.hasBorder) {
-    return `自动识别左图原图直线黑边并合成到右图生成结果 (process.keepBlackBorder，当前检测：上${border.top} 下${border.bottom} 左${border.left} 右${border.right})`;
+    return t("keepBlackBorderDetected", {
+      top: border.top,
+      bottom: border.bottom,
+      left: border.left,
+      right: border.right,
+    });
   }
-  return "自动识别左图原图直线黑边并合成到右图生成结果 (process.keepBlackBorder)";
+  return t("keepBlackBorderDefault");
 });
 
 const pasteConfigButtonTitle = computed(() => {
   if (!props.copiedConfig) {
-    return "请先复制一个映射的处理配置";
+    return t("pasteConfigEmptyTitle");
   }
-  const source = props.copiedConfig.sourceLabel || "已复制项";
-  const summary = props.copiedConfig.summary || "默认配置";
-  return `将 ${source} 的配置（${summary}）粘贴到当前帧`;
+  const source = props.copiedConfig.sourceLabel || t("copiedItemFallback");
+  const summary = props.copiedConfig.summary || t("defaultConfig");
+  return t("pasteConfigTitle", { source, summary });
 });
 
 const blackBorderPreviewStrips = computed(() => {
@@ -713,12 +723,12 @@ const showTargetHdOverlay = computed(() => {
 
 const targetHdModeLabel = computed(() => {
   if (effectiveTargetHdMode.value === "split") {
-    return "卷帘";
+    return t("hdModeSplit");
   }
   if (effectiveTargetHdMode.value === "side-by-side") {
-    return "并排";
+    return t("hdModeSideBySide");
   }
-  return "高清";
+  return t("hdModeHd");
 });
 
 const showTargetSplitDivider = computed(() => {
@@ -916,8 +926,8 @@ const showSourceFitControls = computed(() => {
 });
 
 const visibleSourceFitModes = computed(() => {
-  if (aspectRatiosMatch.value) {
-    return sourceFitModes.filter(
+  const list = aspectRatiosMatch.value
+    ? sourceFitModes.filter(
       (option) => (
         option.value === "original"
         || option.value === "trim-fit"
@@ -925,9 +935,13 @@ const visibleSourceFitModes = computed(() => {
         || option.value === sourceFit.value
         || option.value === configuredSourceFit.value
       )
-    );
-  }
-  return sourceFitModes;
+    )
+    : sourceFitModes;
+  return list.map((option) => ({
+    value: option.value,
+    label: t(option.labelKey),
+    title: t(option.titleKey),
+  }));
 });
 
 const previewScale = computed(() => {
@@ -1783,12 +1797,17 @@ function toggleKeepBlackBorder() {
   syncTargetBlackBorder();
   const nextValue = !savedKeepBlackBorder.value;
   const border = detectedTargetBlackBorder.value;
-  let toastMessage = "已关闭保留黑边";
+  let toastMessage = t("toastBlackBorderOff");
   if (nextValue) {
     if (border?.hasBorder) {
-      toastMessage = `已开启保留黑边（上${border.top} 下${border.bottom} 左${border.left} 右${border.right}）`;
+      toastMessage = t("toastBlackBorderOn", {
+        top: border.top,
+        bottom: border.bottom,
+        left: border.left,
+        right: border.right,
+      });
     } else {
-      toastMessage = "已开启保留黑边（当前目标图未检测到直线黑边）";
+      toastMessage = t("toastBlackBorderNone");
     }
   }
   emit("update-process", {
@@ -1827,11 +1846,11 @@ function saveManualCrop(applyToAnimation = false) {
     applyToAnimation,
     toastMessage: applyToAnimation
       ? (cropToSave
-        ? "已保存截取框到同动画 {count} 帧"
-        : "已清除同动画 {count} 帧的截取框")
+        ? t("toastCropSavedAnim")
+        : t("toastCropClearedAnim"))
       : (cropToSave
-        ? "已保存当前帧截取框"
-        : "已清除当前帧截取框"),
+        ? t("toastCropSaved")
+        : t("toastCropCleared")),
   });
   void nextTick(updateCropPreviewCanvas);
 }
@@ -2091,7 +2110,7 @@ function selectSourceFit(fit) {
       fit: processFit,
       trim: nextTrim,
       crop: null,
-      toastMessage: option ? `已切换为${option.label}` : "",
+      toastMessage: option ? t("toastSwitchedMode", { label: t(option.labelKey) }) : "",
     });
   }
 }
@@ -2523,14 +2542,14 @@ onBeforeUnmount(() => {
 <template>
   <div class="preview-content">
     <div class="wire-heading preview-wire-heading">
-      <strong>对比</strong>
+      <strong>{{ t("compareHeading") }}</strong>
       <div class="preview-top-actions">
         <div class="segmented preview-control-group">
           <button
             v-for="option in [
-              ['side', '并排'],
-              ['overlay', '叠加'],
-              ['diff', '差分'],
+              ['side', t('modeSide')],
+              ['overlay', t('modeOverlay')],
+              ['diff', t('modeDiff')],
             ]"
             :key="option[0]"
             type="button"
@@ -2543,7 +2562,7 @@ onBeforeUnmount(() => {
         <label
           v-if="mode !== 'diff'"
           class="preview-zoom-control preview-control-group"
-          title="对比图缩放比例"
+          :title="t('zoomTitle')"
         >
           <span>Zoom</span>
           <input
@@ -2552,7 +2571,7 @@ onBeforeUnmount(() => {
             min="25"
             max="400"
             step="25"
-            aria-label="对比图缩放比例"
+            :aria-label="t('zoomTitle')"
           >
           <output>{{ zoom }}%</output>
         </label>
@@ -2560,17 +2579,17 @@ onBeforeUnmount(() => {
           v-if="mode !== 'diff'"
           class="preview-position-reset preview-control-group"
           type="button"
-          title="恢复对比图默认位置"
+          :title="t('resetPosTitle')"
           @click="resetPan"
         >
           <LocateFixed />
-          复位位置
+          {{ t("resetPos") }}
         </button>
         <div
           v-if="showSourceFitControls && mode !== 'diff'"
           class="source-fit-toolbar preview-control-group"
           role="group"
-          aria-label="source 图片适配方式"
+          :aria-label="t('fitModeAria')"
         >
           <button
             v-for="option in visibleSourceFitModes"
@@ -2591,11 +2610,11 @@ onBeforeUnmount(() => {
           type="button"
           :disabled="!pair"
           :aria-pressed="savedFlipX"
-          title="水平翻转源图 (process.flipX)"
+          :title="t('flipXTitle')"
           @click="toggleFlipX"
         >
           <FlipHorizontal2 />
-          水平翻转
+          {{ t("partFlipX") }}
         </button>
         <button
           v-if="mode !== 'diff'"
@@ -2608,12 +2627,12 @@ onBeforeUnmount(() => {
           @click="toggleKeepBlackBorder"
         >
           <Frame />
-          保留黑边
+          {{ t("partKeepBlackBorder") }}
         </button>
         <div
           class="segmented preview-control-group"
           role="group"
-          aria-label="抠图方式"
+          :aria-label="t('cutoutModeAria')"
         >
           <button
             v-for="option in visibleCutoutModes"
@@ -2631,11 +2650,11 @@ onBeforeUnmount(() => {
           class="preview-position-reset preview-control-group"
           type="button"
           :disabled="!pair"
-          title="复制当前映射的处理配置（适配方式、裁剪框、翻转、黑边、抠图等）"
+          :title="t('copyConfigTitle')"
           @click="emit('copy-config')"
         >
           <Copy />
-          复制配置
+          {{ t("copyConfig") }}
         </button>
         <button
           class="preview-position-reset preview-control-group"
@@ -2645,7 +2664,7 @@ onBeforeUnmount(() => {
           @click="handlePasteConfig"
         >
           <ClipboardPaste />
-          粘贴配置
+          {{ t("pasteConfig") }}
         </button>
       </div>
     </div>
@@ -2658,16 +2677,16 @@ onBeforeUnmount(() => {
     >
       <span class="external-mapping-banner-text">
         <template v-if="pair">
-          重复映射冲突：当前目标帧同时在本映射和
+          {{ t("externalConflictPrefix") }}
           <strong>{{ externalMappingNames }}</strong>
-          中存在映射（{{ externalPair.sourceName || externalPair.source || "已映射" }}），请解绑其中之一以保证唯一映射。
+          {{ t("externalConflictSuffix", { source: externalPair.sourceName || externalPair.source || t("externalMappedFallback") }) }}
         </template>
         <template v-else>
-          当前目标帧已在其他映射
+          {{ t("externalMappedPrefix") }}
           <strong>{{ externalMappingNames }}</strong>
-          中映射到
+          {{ t("externalMappedMiddle") }}
           <code>{{ externalPair.sourceName || externalPair.source || "-" }}</code>
-          ，为保证唯一映射当前不可重复绑定。
+          {{ t("externalMappedSuffix") }}
         </template>
       </span>
       <button
@@ -2676,7 +2695,7 @@ onBeforeUnmount(() => {
         type="button"
         @click="emit('open-external-mapping', externalPair)"
       >
-        打开 {{ externalPair.mappingName }}
+        {{ t("openExternalMapping", { name: externalPair.mappingName }) }}
       </button>
     </div>
 
@@ -2716,80 +2735,80 @@ onBeforeUnmount(() => {
             @change="updateCropField('height', $event.target.value)"
           >
         </label>
-        <label class="crop-check-field" title="拖动或修改宽高时保持目标宽高比（自动识别已有截取框比例）">
+        <label class="crop-check-field" :title="t('cropKeepAspectTitle')">
           <input v-model="lockCropAspect" type="checkbox">
-          <span>保持比例</span>
+          <span>{{ t("partPreserveAspect") }}</span>
         </label>
         <span
           v-if="cropScaleInfo"
           class="crop-scale-badge"
           :title="cropScaleInfo.nonUniform
-            ? `非等比缩放：X ${(cropScaleInfo.x * 100).toFixed(1)}% / Y ${(cropScaleInfo.y * 100).toFixed(1)}%`
-            : `等比缩放：${(cropScaleInfo.x * 100).toFixed(1)}%`"
+            ? t('cropScaleNonUniformTitle', { x: (cropScaleInfo.x * 100).toFixed(1), y: (cropScaleInfo.y * 100).toFixed(1) })
+            : t('cropScaleUniformTitle', { x: (cropScaleInfo.x * 100).toFixed(1) })"
         >
           {{ cropScaleInfo.nonUniform
-            ? `倍率 X ${cropScaleInfo.x.toFixed(2)}x / Y ${cropScaleInfo.y.toFixed(2)}x`
-            : `倍率 ${((cropScaleInfo.x + cropScaleInfo.y) / 2).toFixed(2)}x` }}
+            ? t('cropScaleNonUniform', { x: cropScaleInfo.x.toFixed(2), y: cropScaleInfo.y.toFixed(2) })
+            : t('cropScaleUniform', { v: ((cropScaleInfo.x + cropScaleInfo.y) / 2).toFixed(2) }) }}
         </span>
         <span v-if="hasPendingManualChanges" class="crop-dirty-badge">
-          未保存
+          {{ t("unsaved") }}
         </span>
       </div>
       <div class="crop-actions-group">
-        <label class="crop-check-field" title="在目标图上叠加显示截取结果">
+        <label class="crop-check-field" :title="t('cropOverlayTargetTitle')">
           <input v-model="overlayCropOnTarget" type="checkbox">
-          <span>叠目标</span>
+          <span>{{ t("cropOverlayTarget") }}</span>
         </label>
         <button
           class="preview-image-toggle"
           type="button"
-          title="按目标原图生物大小自动计算截取框"
+          :title="t('cropAutoFitTitle')"
           @click="autoFitCrop"
         >
-          自动适配
+          {{ t("cropAutoFit") }}
         </button>
         <button
           v-if="activeCrop"
           class="preview-image-toggle"
           type="button"
-          title="清空草稿截取框（点保存后生效）"
+          :title="t('cropClearTitle')"
           @click="clearDraftCrop"
         >
-          清除框
+          {{ t("cropClear") }}
         </button>
         <button
           class="preview-image-toggle is-active"
           type="button"
           :disabled="!hasPendingManualChanges"
-          title="保存截取框到当前帧"
+          :title="t('cropSaveTitle')"
           @click="saveManualCrop(false)"
         >
-          保存
+          {{ t("save") }}
         </button>
         <button
           v-if="animationPairCount > 1"
           class="preview-image-toggle"
           type="button"
           :disabled="!hasPendingManualChanges && !activeCrop"
-          title="将当前截取框和翻转设置保存到同动画全部映射帧"
+          :title="t('cropSaveAnimTitle')"
           @click="saveManualCrop(true)"
         >
-          保存到同动画({{ animationPairCount }})
+          {{ t("cropSaveAnim", { count: animationPairCount }) }}
         </button>
         <button
           class="preview-image-toggle"
           type="button"
-          title="放弃未保存的修改"
+          :title="t('cropCancelTitle')"
           @click="cancelManualCrop"
         >
-          取消
+          {{ t("cancel") }}
         </button>
       </div>
     </div>
 
     <div v-if="hasCutout || hasTargetHd" class="preview-image-toolbar">
       <template v-if="hasCutout">
-        <span class="preview-image-status">抠图文件可用</span>
+        <span class="preview-image-status">{{ t("cutoutAvailable") }}</span>
         <button
           class="preview-image-toggle"
           :class="{ 'is-active': showCutout }"
@@ -2797,7 +2816,7 @@ onBeforeUnmount(() => {
           :aria-pressed="showCutout"
           @click="toggleShowCutout"
         >
-          抠图结果
+          {{ t("cutoutResult") }}
         </button>
         <button
           class="preview-image-toggle"
@@ -2806,25 +2825,25 @@ onBeforeUnmount(() => {
           :aria-pressed="showEdges"
           @click="toggleShowEdges"
         >
-          显示边缘
+          {{ t("showEdge") }}
         </button>
       </template>
       <template v-if="hasTargetHd">
-        <span v-if="!hasCutout" class="preview-image-status">Target 高清图可用</span>
+        <span v-if="!hasCutout" class="preview-image-status">{{ t("targetHdAvailable") }}</span>
         <span v-if="leftHdInfo.scale" class="hd-toolbar-badge">
           {{ leftHdInfo.scale }}x
         </span>
         <div
           class="segmented preview-control-group"
           role="group"
-          aria-label="Target 高清显示方式"
+          :aria-label="t('targetHdModeAria')"
         >
           <button
             v-for="option in [
-              ['original', '原图', '仅显示 Target 原图'],
-              ['split', '卷帘', 'Target 原图(左)与高清图(右)卷帘对比'],
-              ['hd', '高清', '仅显示 Target 最终高清图'],
-              ['side-by-side', '并排', 'Target 高清图与原图并排显示（高清图在原图左侧）'],
+              ['original', t('hdModeOriginal'), t('hdModeOriginalTitle')],
+              ['split', t('hdModeSplit'), t('hdModeSplitTitle')],
+              ['hd', t('hdModeHd'), t('hdModeHdTitle')],
+              ['side-by-side', t('hdModeSideBySide'), t('hdModeSideBySideTitle')],
             ]"
             :key="option[0]"
             type="button"
@@ -2838,10 +2857,10 @@ onBeforeUnmount(() => {
         <button
           class="preview-image-toggle"
           type="button"
-          title="在新窗口打开原尺寸 Target 高清图"
+          :title="t('fullImageTitle')"
           @click="openHdPopup(leftHdSource, `${previewLeft?.name || 'target'} HD`)"
         >
-          大图
+          {{ t("fullImage") }}
         </button>
       </template>
     </div>
@@ -2850,7 +2869,7 @@ onBeforeUnmount(() => {
       <div class="comparison-side screenshot-side">
         <div class="comparison-label image-caption">
           <span class="caption-kind">target.pic</span>
-          <span class="caption-name">{{ previewLeft?.name || "未选择" }}</span>
+          <span class="caption-name">{{ previewLeft?.name || t("unselected") }}</span>
           <span class="caption-meta">
             frame {{ leftFrameCount ? displayLeftFrame + 1 : 0 }} / {{ leftFrameCount }}
           </span>
@@ -2882,7 +2901,7 @@ onBeforeUnmount(() => {
             v-if="isTargetHdSideOverflow"
             class="image-well screenshot-well target-hd-side-well"
             :class="{ 'is-panning': panningSide === 'left' }"
-            title="Target 高清图（按住拖动位置，双击查看大图）"
+            :title="t('targetHdWellTitle')"
             @pointerdown="startPan('left', $event)"
             @pointermove="movePan"
             @pointerup="stopPan"
@@ -2890,12 +2909,12 @@ onBeforeUnmount(() => {
             @lostpointercapture="stopPan"
             @dragstart.prevent
           >
-            <span class="target-well-tag is-hd" aria-hidden="true">高清</span>
+            <span class="target-well-tag is-hd" aria-hidden="true">{{ t("hdModeHd") }}</span>
             <div
               v-if="leftHdSource"
               class="target-preview-box target-hd-side-box"
               :style="targetHdSideBoxStyle"
-              title="Target 高清图（双击查看大图）"
+              :title="t('targetHdImgTitle')"
               @dblclick.stop="openHdPopup(leftHdSource, `${previewLeft?.name || 'target'} HD`)"
             >
               <img
@@ -2912,7 +2931,7 @@ onBeforeUnmount(() => {
             ref="leftWell"
             class="image-well screenshot-well"
             :class="{ 'is-panning': panningSide === 'left' }"
-            title="按住拖动图片位置"
+            :title="t('dragImageTitle')"
             @pointerdown="startPan('left', $event)"
             @pointermove="movePan"
             @pointerup="stopPan"
@@ -2925,13 +2944,13 @@ onBeforeUnmount(() => {
               class="target-well-tag"
               aria-hidden="true"
             >
-              原图
+              {{ t("hdModeOriginal") }}
             </span>
             <div
               v-if="showTargetHdSideBySide && !isTargetHdSideOverflow && leftHdSource"
               class="target-preview-box target-hd-side-box is-inline-left"
               :style="targetHdSideBoxStyle"
-              title="Target 高清图（双击查看大图）"
+              :title="t('targetHdImgTitle')"
               @dblclick.stop="openHdPopup(leftHdSource, `${previewLeft?.name || 'target'} HD`)"
             >
               <img
@@ -2981,11 +3000,11 @@ onBeforeUnmount(() => {
                 :style="targetSplitDividerStyle"
                 role="slider"
                 tabindex="0"
-                aria-label="Target 原图与高清图卷帘分割位置"
+                :aria-label="t('splitSliderAria')"
                 aria-valuemin="0"
                 aria-valuemax="100"
                 :aria-valuenow="Math.round(targetSplitPercent)"
-                title="左右拖动对比原图(左)与高清图(右)，双击重置到 50%"
+                :title="t('splitSliderTitle')"
                 @pointerdown="startTargetSplitDrag"
                 @pointermove="moveTargetSplitDrag"
                 @pointerup="stopTargetSplitDrag"
@@ -3002,7 +3021,7 @@ onBeforeUnmount(() => {
       <div class="comparison-side screenshot-side">
         <div class="comparison-label image-caption">
           <span class="caption-kind">source.pic</span>
-          <span class="caption-name">{{ previewRight?.name || "未选择" }}</span>
+          <span class="caption-name">{{ previewRight?.name || t("unselected") }}</span>
           <span class="caption-meta">
             frame {{ rightFrameCount ? displayRightFrame + 1 : 0 }} / {{ rightFrameCount }}
           </span>
@@ -3017,7 +3036,7 @@ onBeforeUnmount(() => {
           ref="rightWell"
           class="image-well screenshot-well"
           :class="{ 'is-panning': panningSide === 'right' }"
-          title="按住拖动图片位置"
+          :title="t('dragImageTitle')"
           @pointerdown="startPan('right', $event)"
           @pointermove="movePan"
           @pointerup="stopPan"

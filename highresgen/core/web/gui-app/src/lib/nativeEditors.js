@@ -4,6 +4,8 @@ import { t } from "./i18n.js";
   const assetCache = new Map();
   const scriptLoadedCache = new Map();
   let defPairingModulePromise = null;
+  let animationMappingModulePromise = null;
+  let cutoutBoundaryModulePromise = null;
 
 
 
@@ -72,6 +74,42 @@ import { t } from "./i18n.js";
       );
     }
     return defPairingModulePromise;
+  }
+
+  function loadAnimationMappingModule() {
+    if (!animationMappingModulePromise) {
+      const url = "/mapping/animation/app.js";
+      animationMappingModulePromise = import(/* @vite-ignore */ url).then(
+        (mod) => {
+          if (typeof window.VcmiAnimationMapping?.mount === "function") {
+            return window.VcmiAnimationMapping;
+          }
+          if (typeof mod?.mountAnimationMapping === "function") {
+            return { mount: mod.mountAnimationMapping };
+          }
+          throw new Error(t("editors.defPairingNoMount"));
+        }
+      );
+    }
+    return animationMappingModulePromise;
+  }
+
+  function loadCutoutBoundaryModule() {
+    if (!cutoutBoundaryModulePromise) {
+      const url = "/cutout/boundary/app.js";
+      cutoutBoundaryModulePromise = import(/* @vite-ignore */ url).then(
+        (mod) => {
+          if (typeof window.VcmiCutoutBoundary?.mount === "function") {
+            return window.VcmiCutoutBoundary;
+          }
+          if (typeof mod?.mountCutoutBoundary === "function") {
+            return { mount: mod.mountCutoutBoundary };
+          }
+          throw new Error(t("editors.defPairingNoMount"));
+        }
+      );
+    }
+    return cutoutBoundaryModulePromise;
   }
 
   function rewriteCssForShadow(cssText) {
@@ -779,9 +817,15 @@ import { t } from "./i18n.js";
     const observer = statusEl
       ? new MutationObserver(() => {
           const text = statusEl.textContent || "";
-          if (text.includes("未保存") || text.includes("已修改")) {
+          const lower = text.toLowerCase();
+          if (
+            text.includes("未保存")
+            || text.includes("已修改")
+            || lower.includes("unsaved")
+            || lower.includes("modified")
+          ) {
             context.setMeta({ dirty: true });
-          } else if (text.includes("已保存")) {
+          } else if (text.includes("已保存") || lower.includes("saved")) {
             context.setMeta({ dirty: false });
           }
         })
@@ -830,285 +874,123 @@ import { t } from "./i18n.js";
 
   // ==================== 3. Animation Mapping 原生挂载 ====================
   async function mountAnimationMapping(hostEl, context) {
-    const [htmlText, cssText, scriptText] = await Promise.all([
-      fetchTextCached("/mapping/animation/index.html"),
+    const [mod, stylesCss] = await Promise.all([
+      loadAnimationMappingModule(),
       fetchTextCached("/mapping/animation/styles.css"),
-      fetchTextCached("/mapping/animation/app.js"),
     ]);
 
     const extraCss = `
       .shadow-body {
         height: 100%;
         overflow: auto;
-        background: var(--bg, #f3f4f6);
-        color: var(--text, #1f2933);
+        background: var(--background, #15171b);
+        color: var(--foreground, #eef1f5);
       }
-      .app-header .eyebrow,
-      .app-header h1,
-      .app-header .mapping-rule {
-        display: none;
-      }
-      .app-header {
-        padding: 8px 14px;
+      #app {
+        width: 100%;
+        min-height: 100%;
+        display: flex;
+        flex-direction: column;
       }
     `;
-    const { shadowRoot, bodyEl } = createShadowContainer(hostEl, [cssText], extraCss);
-    bodyEl.innerHTML = extractBodyHtml(htmlText);
+    const { bodyEl } = createShadowContainer(hostEl, [stylesCss], extraCss);
+    const appMount = document.createElement("div");
+    appMount.id = "app";
+    bodyEl.appendChild(appMount);
 
-    const url = new URL("/mapping/animation/", location.origin);
-    url.searchParams.set("mod", context.params.mod || "data");
-    if (context.params.config) url.searchParams.set("config", context.params.config);
-    if (context.params.mapping) url.searchParams.set("mapping", context.params.mapping);
-    if (context.params.leftId !== undefined && context.params.leftId !== null) {
-      url.searchParams.set("leftId", String(context.params.leftId));
-    }
-    if (context.params.rightId !== undefined && context.params.rightId !== null) {
-      url.searchParams.set("rightId", String(context.params.rightId));
-    }
-    const leftName = context.params.leftName || context.title || "";
-    if (leftName) {
-      url.searchParams.set("leftName", String(leftName));
-    }
-    if (context.params.rightName) {
-      url.searchParams.set("rightName", String(context.params.rightName));
-    }
-    if (
-      context.params.leftFrameIndex !== undefined
-      && context.params.leftFrameIndex !== null
-      && context.params.leftFrameIndex !== ""
-    ) {
-      url.searchParams.set("leftFrameIndex", String(context.params.leftFrameIndex));
-    }
-
-    const runtime = createScopedRuntime({
-      shadowRoot,
-      bodyEl,
-      baseUrl: "/mapping/animation/",
-      initialUrl: url.href,
+    const handle = mod.mount(appMount, {
+      embedded: true,
+      title: context.title || "",
+      params: { ...context.params },
       isActive: context.isActive,
-      onFetchComplete({ url: reqUrl, method, ok }) {
-        if (ok && method === "POST" && (reqUrl.includes("api/mappings") || reqUrl.includes("api/pairs"))) {
-          context.setMeta({ dirty: false });
-          context.notifyDataChanged({
-            scope: "mapping",
-            mapping: context.params.mapping || "",
-          });
-        }
-      },
+      onMetaChange: context.setMeta,
+      onDataChanged: context.notifyDataChanged,
+      onCloseSelf: context.closeSelf,
     });
-
-    const runner = new Function(
-      "window",
-      "self",
-      "document",
-      "location",
-      "history",
-      "fetch",
-      "Image",
-      "setTimeout",
-      "clearTimeout",
-      "setInterval",
-      "clearInterval",
-      "requestAnimationFrame",
-      "cancelAnimationFrame",
-      scriptText
-    );
-    runner(
-      runtime.window,
-      runtime.window,
-      runtime.document,
-      runtime.location,
-      runtime.history,
-      runtime.fetch,
-      runtime.Image,
-      runtime.window.setTimeout,
-      runtime.window.clearTimeout,
-      runtime.window.setInterval,
-      runtime.window.clearInterval,
-      runtime.window.requestAnimationFrame,
-      runtime.window.cancelAnimationFrame
-    );
-
-    const saveStatusEl = shadowRoot.getElementById("save-status");
-    const exportBtn = shadowRoot.getElementById("export-button");
-    const observer = saveStatusEl
-      ? new MutationObserver(() => {
-          const dirty = saveStatusEl.classList.contains("is-dirty")
-            || (saveStatusEl.textContent || "").includes("未保存");
-          context.setMeta({ dirty });
-        })
-      : null;
-    if (observer && saveStatusEl) {
-      observer.observe(saveStatusEl, { attributes: true, childList: true, characterData: true, subtree: true });
-    }
 
     return {
       updateParams(nextParams) {
-        if (typeof runtime.window.__vcmiReloadAnimationMapping === "function") {
-          void runtime.window.__vcmiReloadAnimationMapping(nextParams || {});
-        }
+        return handle?.updateParams?.(nextParams || {});
       },
       activate(info) {
-        runtime.dispatchVirtualResize();
-        if (info?.stale && typeof runtime.window.__vcmiReloadAnimationMapping === "function") {
-          void runtime.window.__vcmiReloadAnimationMapping(info);
-        }
+        handle?.activate?.(info);
       },
-      deactivate() {},
+      deactivate() {
+        handle?.deactivate?.();
+      },
       async save() {
-        if (typeof runtime.window.__vcmiSaveAnimationMapping === "function") {
-          const ok = await runtime.window.__vcmiSaveAnimationMapping();
-          if (ok) {
-            context.setMeta({ dirty: false });
-          }
-          return ok;
+        if (typeof handle?.save === "function") {
+          return handle.save();
         }
-        if (exportBtn && !exportBtn.disabled) {
-          exportBtn.click();
-          await new Promise((resolve) => setTimeout(resolve, 250));
-        }
-        context.setMeta({ dirty: false });
         return true;
       },
       unmount() {
-        observer?.disconnect();
-        runtime.destroy();
+        handle?.unmount?.();
       },
     };
   }
 
   // ==================== 4. Cutout Boundary 原生挂载 ====================
   async function mountCutoutBoundary(hostEl, context) {
-    const [htmlText, cssText, scriptText] = await Promise.all([
-      fetchTextCached("/cutout/boundary/index.html"),
+    const [mod, stylesCss] = await Promise.all([
+      loadCutoutBoundaryModule(),
       fetchTextCached("/cutout/boundary/styles.css"),
-      fetchTextCached("/cutout/boundary/app.js"),
     ]);
 
     const extraCss = `
       .shadow-body {
         height: 100%;
         overflow: hidden;
-        background: var(--bg, #f3f4f6);
-        color: var(--text, #1f2933);
+        background: var(--background, #191c20);
+        color: var(--foreground, #f0eee8);
       }
-      .app-header {
-        min-height: 36px;
-        padding: 4px 12px;
-      }
-      .app-header .eyebrow,
-      .app-header h1 {
-        display: none;
+      #app {
+        width: 100%;
+        height: 100%;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
       }
       .workspace {
         flex: 1 1 auto;
-        min-height: 0;
+        min-height: 0 !important;
         height: auto !important;
       }
     `;
-    const { shadowRoot, bodyEl } = createShadowContainer(hostEl, [cssText], extraCss);
-    bodyEl.innerHTML = extractBodyHtml(htmlText);
+    const { bodyEl } = createShadowContainer(hostEl, [stylesCss], extraCss);
+    const appMount = document.createElement("div");
+    appMount.id = "app";
+    bodyEl.appendChild(appMount);
 
-    const url = new URL("/cutout/boundary/", location.origin);
-    const frame = Number.isInteger(Number(context.params.frame))
-      ? Number(context.params.frame)
-      : 0;
-    url.searchParams.set("frame", String(frame));
-    const hashParams = new URLSearchParams();
-    if (context.params.source) {
-      hashParams.set("source", context.params.source);
-    }
-    hashParams.set("frame", String(frame));
-    url.hash = `#${hashParams.toString()}`;
-
-    const runtime = createScopedRuntime({
-      shadowRoot,
-      bodyEl,
-      baseUrl: "/cutout/boundary/",
-      initialUrl: url.href,
+    const handle = mod.mount(appMount, {
+      embedded: true,
+      title: context.title || "",
+      params: { ...context.params },
       isActive: context.isActive,
-      onUrlChange(nextUrl) {
-        const hp = new URLSearchParams(nextUrl.hash.replace(/^#/, ""));
-        const nextFrame = hp.get("frame");
-        if (nextFrame !== null && nextFrame !== "") {
-          context.setMeta({ subtitle: `#${nextFrame}` });
-        }
-      },
-      onFetchComplete({ url: reqUrl, method, ok }) {
-        if (ok && method === "POST" && reqUrl.includes("api/boundaries")) {
-          context.setMeta({ dirty: false });
-          context.notifyDataChanged({
-            scope: "boundary",
-            source: context.params.source || "",
-          });
-        }
-      },
+      onMetaChange: context.setMeta,
+      onDataChanged: context.notifyDataChanged,
+      onCloseSelf: context.closeSelf,
     });
-
-    const runner = new Function(
-      "window",
-      "self",
-      "document",
-      "location",
-      "history",
-      "fetch",
-      "Image",
-      "setTimeout",
-      "clearTimeout",
-      "setInterval",
-      "clearInterval",
-      "requestAnimationFrame",
-      "cancelAnimationFrame",
-      scriptText
-    );
-    runner(
-      runtime.window,
-      runtime.window,
-      runtime.document,
-      runtime.location,
-      runtime.history,
-      runtime.fetch,
-      runtime.Image,
-      runtime.window.setTimeout,
-      runtime.window.clearTimeout,
-      runtime.window.setInterval,
-      runtime.window.clearInterval,
-      runtime.window.requestAnimationFrame,
-      runtime.window.cancelAnimationFrame
-    );
-
-    const saveStatusEl = shadowRoot.getElementById("save-status");
-    const frameSelect = shadowRoot.getElementById("frame-select");
-    const observer = saveStatusEl
-      ? new MutationObserver(() => {
-          const text = saveStatusEl.textContent || "";
-          context.setMeta({
-            dirty: saveStatusEl.classList.contains("is-saving") || text.includes("保存中") || text.includes("未保存"),
-          });
-        })
-      : null;
-    if (observer && saveStatusEl) {
-      observer.observe(saveStatusEl, { attributes: true, childList: true, characterData: true, subtree: true });
-    }
 
     return {
       updateParams(nextParams) {
-        if (frameSelect && Number.isInteger(Number(nextParams.frame))) {
-          frameSelect.value = String(Number(nextParams.frame));
-          frameSelect.dispatchEvent(new Event("change"));
-        }
+        return handle?.updateParams?.(nextParams || {});
       },
-      activate() {
-        runtime.dispatchVirtualResize();
+      activate(info) {
+        handle?.activate?.(info);
       },
-      deactivate() {},
+      deactivate() {
+        handle?.deactivate?.();
+      },
       async save() {
-        context.setMeta({ dirty: false });
+        if (typeof handle?.save === "function") {
+          return handle.save();
+        }
         return true;
       },
       unmount() {
-        observer?.disconnect();
-        runtime.destroy();
+        handle?.unmount?.();
       },
     };
   }

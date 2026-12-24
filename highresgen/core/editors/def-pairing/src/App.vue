@@ -7,11 +7,12 @@ import {
   provide,
   ref,
 } from "vue";
-import { Save, X } from "@lucide/vue";
 import CandidatePanel from "./components/CandidatePanel.vue";
 import ComparisonPreview from "./components/ComparisonPreview.vue";
+import ConfigJsonModal from "./components/ConfigJsonModal.vue";
 import PairingTable from "./components/PairingTable.vue";
 import ResourcePickerDialog from "./components/ResourcePickerDialog.vue";
+import { t } from "./lib/i18n.js";
 import {
   DEF_PAIRING_API_KEY,
   createDefPairingApi,
@@ -80,7 +81,7 @@ const activeMappingName = ref(mappingNameFromLocation());
 const scanning = ref(false);
 const saveStatus = ref({
   kind: "",
-  text: "等待扫描",
+  text: t("statusWaitingScan"),
 });
 const pairingsPath = ref("");
 const copiedPairConfig = ref(null);
@@ -420,7 +421,7 @@ function assignPair(
     return;
   }
   if (isSameResource(left, right)) {
-    showToast("不能将资源映射到自身", true);
+    showToast(t("errMapToSelf"), true);
     return;
   }
   leftFrame = Number(leftFrame);
@@ -438,9 +439,9 @@ function assignPair(
   if (external) {
     const names = Array.isArray(external.mappingNames) && external.mappingNames.length
       ? external.mappingNames.join(", ")
-      : (external.mappingName || "其他映射");
+      : (external.mappingName || t("otherMapping"));
     showToast(
-      `该目标帧已在其他映射 (${names}) 中映射，不能重复绑定；请先在 ${names} 中解绑`,
+      t("errExternalConflict", { names }),
       true
     );
     return;
@@ -503,7 +504,7 @@ function clearPair(leftId, leftFrame) {
   pairs.value = next;
   const left = leftItems.value.find((item) => item.id === leftId);
   if (left) {
-    showToast(`已解绑 ${left.name} 帧 ${Number(leftFrame) + 1}`);
+    showToast(t("toastUnbound", { name: left.name, frame: Number(leftFrame) + 1 }));
   }
   markDirty();
 }
@@ -511,7 +512,7 @@ function clearPair(leftId, leftFrame) {
 async function setCutoutMode(mode) {
   const pair = currentPair.value;
   if (!pair || selectedLeftId.value === null) {
-    showToast("请先选择一个已映射的帧", true);
+    showToast(t("errSelectMappedFrame"), true);
     return;
   }
   const docProcess = documentProcess.value || {};
@@ -630,7 +631,7 @@ async function setCutoutMode(mode) {
 function updatePairProcess(patch) {
   const pair = currentPair.value;
   if (!pair || selectedLeftId.value === null || !patch) {
-    showToast("请先选择一个已映射的帧", true);
+    showToast(t("errSelectMappedFrame"), true);
     return;
   }
   const applyProcessPatch = (existing) => {
@@ -729,8 +730,12 @@ function describePairConfig(process, cutoutMode) {
     && Number.isFinite(Number(crop.height))
   ) {
     parts.push(
-      `裁剪 ${Math.round(Number(crop.x) || 0)},${Math.round(Number(crop.y) || 0)} `
-      + `${Math.round(Number(crop.width))}×${Math.round(Number(crop.height))}`
+      t("cropPart", {
+        x: Math.round(Number(crop.x) || 0),
+        y: Math.round(Number(crop.y) || 0),
+        w: Math.round(Number(crop.width)),
+        h: Math.round(Number(crop.height)),
+      })
     );
   } else {
     const hasNumericTrim =
@@ -745,17 +750,17 @@ function describePairConfig(process, cutoutMode) {
         .replaceAll("-", "_")
         .replaceAll(" ", "_");
       const fitLabels = {
-        ASPECT_FIT: "填充适配",
-        WIDTH_FIT: "宽满适配",
-        FIT_WIDTH: "宽满适配",
-        STRETCH: "拉伸",
-        FILL: "拉伸",
-        COVER: "裁剪适配",
-        CROP: "裁剪适配",
-        CROP_FIT: "裁剪适配",
+        ASPECT_FIT: t("fitAspect"),
+        WIDTH_FIT: t("fitWidth"),
+        FIT_WIDTH: t("fitWidth"),
+        STRETCH: t("fitStretch"),
+        FILL: t("fitStretch"),
+        COVER: t("fitCover"),
+        CROP: t("fitCover"),
+        CROP_FIT: t("fitCover"),
       };
       if (hasNumericTrim && (normalizedFit === "ASPECT_FIT" || normalizedFit === "CONTAIN")) {
-        parts.push("前景填满");
+        parts.push(t("fitTrim"));
       } else {
         parts.push(fitLabels[normalizedFit] || process.fit.trim());
         if (hasNumericTrim) {
@@ -763,30 +768,30 @@ function describePairConfig(process, cutoutMode) {
         }
       }
     } else if (hasNumericTrim) {
-      parts.push("前景填满");
+      parts.push(t("fitTrim"));
     }
   }
   if (process?.flipX === true) {
-    parts.push("水平翻转");
+    parts.push(t("partFlipX"));
   }
   if (process?.keepBlackBorder === true) {
-    parts.push("保留黑边");
+    parts.push(t("partKeepBlackBorder"));
   } else if (process?.keepBlackBorder === false) {
-    parts.push("不保留黑边");
+    parts.push(t("partNoBlackBorder"));
   }
   if (process?.metadata?.preserveAspectRatio === true) {
-    parts.push("保持比例");
+    parts.push(t("partPreserveAspect"));
   }
   if (cutoutMode === "builtin") {
-    parts.push("内置算法");
+    parts.push(t("cutoutBuiltin"));
   } else if (cutoutMode === "auto") {
-    parts.push("自动抠图");
+    parts.push(t("cutoutAuto"));
   } else if (cutoutMode === "manual") {
-    parts.push("手工抠图");
+    parts.push(t("cutoutManual"));
   } else if (cutoutMode === "none" && String(process?.algorithm || "") === "precomposed") {
-    parts.push("不抠图");
+    parts.push(t("cutoutNone"));
   }
-  return parts.length ? parts.join(" / ") : "默认配置";
+  return parts.length ? parts.join(" / ") : t("defaultConfig");
 }
 
 function loadCopiedPairConfig() {
@@ -822,7 +827,7 @@ function copyPairConfig() {
   const pair = currentPair.value;
   const left = selectedLeft.value;
   if (!pair || !left) {
-    showToast("请先选择一个已映射的帧", true);
+    showToast(t("errSelectMappedFrame"), true);
     return;
   }
   const process = cloneJson(pair.process || {});
@@ -842,7 +847,7 @@ function copyPairConfig() {
   } catch {
     // Ignore storage failures.
   }
-  showToast(`已复制 ${label} 的配置（${summary}）`);
+  showToast(t("toastCopiedConfig", { label, summary }));
 }
 
 function pastePairConfig() {
@@ -850,11 +855,11 @@ function pastePairConfig() {
   const left = selectedLeft.value;
   const copied = copiedPairConfig.value;
   if (!pair || !left) {
-    showToast("请先选择一个已映射的帧", true);
+    showToast(t("errSelectMappedFrame"), true);
     return;
   }
   if (!copied || !copied.process || typeof copied.process !== "object") {
-    showToast("请先复制一个映射的配置", true);
+    showToast(t("errCopyConfigFirst"), true);
     return;
   }
   let nextProcess;
@@ -893,7 +898,7 @@ function pastePairConfig() {
   markDirty();
   const targetLabel = `${left.name} ${frameLabel(left, pair.leftFrameIndex)}`;
   const summary = describePairConfig(nextProcess, nextCutoutMode);
-  showToast(`已粘贴配置到 ${targetLabel}（${summary}）`);
+  showToast(t("toastPastedConfig", { target: targetLabel, summary }));
 }
 
 function revealRowInScroller(row, scroller) {
@@ -1220,8 +1225,8 @@ async function confirmResourcePicker({ side, ids }) {
     const failures = payload.failures?.length || 0;
     showToast(
       failures
-        ? `已添加 ${payload.itemIds.length} 个文件，${failures} 个失败`
-        : `已添加 ${payload.itemIds.length} 个文件`
+        ? t("toastAddedFilesWithFailures", { count: payload.itemIds.length, failures })
+        : t("toastAddedFiles", { count: payload.itemIds.length })
     );
   } catch (error) {
     resourcePicker.value.error = error.message;
@@ -1231,13 +1236,13 @@ async function confirmResourcePicker({ side, ids }) {
 }
 
 async function autoMap() {
-  setSaveStatus("saving", "自动映射中");
+  setSaveStatus("saving", t("statusAutoMapping"));
   try {
     applyData(await request("api/auto-map", { method: "POST" }));
     await savePairs(true);
-    showToast("自动映射已生成并保存");
+    showToast(t("toastAutoMapped"));
   } catch (error) {
-    setSaveStatus("error", "自动映射失败");
+    setSaveStatus("error", t("statusAutoMapFailed"));
     showToast(error.message, true);
   }
 }
@@ -1275,7 +1280,7 @@ async function savePairs(silent = true) {
   if (!leftItems.value.length) {
     return true;
   }
-  setSaveStatus("saving", "保存中");
+  setSaveStatus("saving", t("statusSaving"));
   try {
     const payload = await request("api/pairs", {
       method: "POST",
@@ -1285,25 +1290,25 @@ async function savePairs(silent = true) {
       }),
     });
     pairingsPath.value = payload.path || pairingsPath.value;
-    setSaveStatus("saved", "已自动保存");
+    setSaveStatus("saved", t("statusAutoSaved"));
     props.shellContext?.onMetaChange?.({ dirty: false });
     props.shellContext?.onDataChanged?.({
       scope: "mapping",
       mapping: activeMappingName.value || mappingNameFromLocation(),
     });
     if (!silent) {
-      showToast(`已保存 ${payload.count} 组配对`);
+      showToast(t("toastSavedPairs", { count: payload.count }));
     }
     return true;
   } catch (error) {
-    setSaveStatus("error", "保存失败");
+    setSaveStatus("error", t("statusSaveFailed"));
     showToast(error.message, true);
     return false;
   }
 }
 
 function markDirty() {
-  setSaveStatus("saving", "待保存");
+  setSaveStatus("saving", t("statusPendingSave"));
   props.shellContext?.onMetaChange?.({ dirty: true });
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
@@ -1316,11 +1321,11 @@ async function refreshScanStatus() {
     const status = await request("api/status");
     if (status.scanning) {
       scanning.value = true;
-      setSaveStatus("", "正在扫描");
+      setSaveStatus("", t("statusScanning"));
       void pollScan();
     } else if (status.error) {
       scanning.value = false;
-      setSaveStatus("error", "扫描失败");
+      setSaveStatus("error", t("statusScanFailed"));
     }
   } catch {
     // Status polling is best-effort while the editor starts.
@@ -1337,15 +1342,15 @@ async function pollScan() {
     }
     scanning.value = false;
     if (status.error) {
-      setSaveStatus("error", "扫描失败");
+      setSaveStatus("error", t("statusScanFailed"));
       showToast(status.error, true);
       return;
     }
     await loadData();
-    showToast("扫描和自动配对完成");
+    showToast(t("toastScanDone"));
   } catch (error) {
     scanning.value = false;
-    setSaveStatus("error", "扫描失败");
+    setSaveStatus("error", t("statusScanFailed"));
     showToast(error.message, true);
   }
 }
@@ -1431,12 +1436,12 @@ function applyData(data) {
   }
   if (data.scanning) {
     scanning.value = true;
-    setSaveStatus("", "正在扫描");
+    setSaveStatus("", t("statusScanning"));
     scanTimer = setTimeout(() => void pollScan(), 320);
   } else if (data.error) {
-    setSaveStatus("error", "扫描失败");
+    setSaveStatus("error", t("statusScanFailed"));
   } else if (leftItems.value.length) {
-    setSaveStatus("saved", "已载入");
+    setSaveStatus("saved", t("statusLoaded"));
   }
 }
 
@@ -1454,7 +1459,7 @@ async function loadData() {
     }
   } catch (error) {
     showToast(error.message, true);
-    setSaveStatus("error", "载入失败");
+    setSaveStatus("error", t("statusLoadFailed"));
   }
 }
 
@@ -1701,7 +1706,7 @@ function openInMain(detail) {
 
   const targetWindow = window.open(url.toString(), MAIN_WINDOW_NAME);
   if (!targetWindow) {
-    showToast("浏览器拦截了 Main 页面跳转，请允许弹出窗口", true);
+    showToast(t("errPopupBlocked"), true);
     return;
   }
   mainWindowRef = targetWindow;
@@ -1738,7 +1743,7 @@ async function saveConfigEditor() {
       scope: "mapping",
       mapping: activeMappingName.value || mappingNameFromLocation(),
     });
-    showToast("映射 JSON 已保存并应用");
+    showToast(t("toastJsonSaved"));
   } catch (error) {
     configEditorError.value = error.message;
   } finally {
@@ -1892,8 +1897,8 @@ defineExpose({
       :class="{ 'is-active': resizingPane === 'left' }"
       role="separator"
       aria-orientation="vertical"
-      aria-label="调整映射列和待选列宽度"
-      title="拖动调整宽度，双击恢复默认"
+      :aria-label="t('resizeLeftMiddleAria')"
+      :title="t('resizeTitle')"
       @pointerdown="startPaneResize('left', $event)"
       @dblclick="resetPaneWidths"
     />
@@ -1926,13 +1931,13 @@ defineExpose({
       :class="{ 'is-active': resizingPane === 'middle' }"
       role="separator"
       aria-orientation="vertical"
-      aria-label="调整待选列和对比列宽度"
-      title="拖动调整宽度，双击恢复默认"
+      :aria-label="t('resizeMiddlePreviewAria')"
+      :title="t('resizeTitle')"
       @pointerdown="startPaneResize('middle', $event)"
       @dblclick="resetPaneWidths"
     />
 
-    <aside class="pane preview-pane" aria-label="固定对比预览">
+    <aside class="pane preview-pane" :aria-label="t('previewPaneAria')">
       <ComparisonPreview
         ref="comparisonPreview"
         :left-item="selectedLeft"
@@ -1966,59 +1971,15 @@ defineExpose({
     {{ toast.message }}
   </div>
 
-  <div
-    v-if="configEditorOpen"
-    class="config-editor-backdrop"
-    @click.self="configEditorOpen = false"
-  >
-    <section
-      class="config-editor"
-      role="dialog"
-      aria-modal="true"
-      aria-label="映射配置 JSON"
-    >
-      <header class="config-editor-heading">
-        <div>
-          <strong>映射配置 JSON</strong>
-          <span :title="configEditorPath">{{ configEditorPath }}</span>
-        </div>
-        <button
-          class="icon-button"
-          type="button"
-          title="关闭"
-          @click="configEditorOpen = false"
-        >
-          <X />
-        </button>
-      </header>
-      <textarea
-        v-model="configEditorText"
-        class="config-editor-text"
-        spellcheck="false"
-      />
-      <footer class="config-editor-footer">
-        <span v-if="configEditorError" class="config-editor-error">
-          {{ configEditorError }}
-        </span>
-        <button
-          class="button button-secondary compact-button"
-          type="button"
-          @click="configEditorOpen = false"
-        >
-          取消
-        </button>
-        <button
-          class="button button-primary compact-button"
-          type="button"
-          :disabled="configEditorSaving"
-          @click="saveConfigEditor"
-        >
-          <Save />
-          {{ configEditorSaving ? "保存中" : "保存并应用" }}
-        </button>
-      </footer>
-    </section>
-  </div>
+  <ConfigJsonModal
+    :open="configEditorOpen"
+    v-model="configEditorText"
+    :path="configEditorPath"
+    :error="configEditorError"
+    :saving="configEditorSaving"
+    @close="configEditorOpen = false"
+    @save="saveConfigEditor"
+  />
 
   <ResourcePickerDialog
     v-if="resourcePicker.open"
