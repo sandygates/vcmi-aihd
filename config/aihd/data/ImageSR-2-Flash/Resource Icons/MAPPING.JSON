@@ -52,13 +52,6 @@
             "process": {
                 "fit": "COVER"
             },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|RESOURCE.DEF:0:6"
-        },
-        {
-            "process": {
-                "fit": "COVER"
-            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:0",
             "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:0"
         },
@@ -99,31 +92,6 @@
         },
         {
             "process": {
-                "fit": "COVER"
-            },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:6"
-        },
-        {
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:15"
-        },
-        {
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:18"
-        },
-        {
-            "process": {
                 "cutout": "NONE",
                 "fit": "COVER",
                 "trim": false
@@ -137,53 +105,8 @@
                 "fit": "COVER",
                 "trim": false
             },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:47"
-        },
-        {
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:52"
-        },
-        {
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
             "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:60"
-        },
-        {
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:70"
-        },
-        {
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:79"
-        },
-        {
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:84"
         },
         {
             "process": {
@@ -209,25 +132,7 @@
                 "fit": "COVER",
                 "trim": false
             },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:142"
-        },
-        {
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:143"
-        },
-        {
-            "process": {
-                "cutout": "NONE",
-                "fit": "COVER",
-                "trim": false
-            },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "source": "DATA/H3SPRITE.LOD|UN44.DEF:0:15",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:15"
         },
         {
@@ -236,7 +141,7 @@
                 "fit": "COVER",
                 "trim": false
             },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "source": "DATA/H3SPRITE.LOD|UN44.DEF:0:18",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:18"
         },
         {
@@ -254,7 +159,7 @@
                 "fit": "COVER",
                 "trim": false
             },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "source": "DATA/H3SPRITE.LOD|UN44.DEF:0:47",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:47"
         },
         {
@@ -263,7 +168,7 @@
                 "fit": "COVER",
                 "trim": false
             },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "source": "DATA/H3SPRITE.LOD|UN44.DEF:0:52",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:52"
         },
         {
@@ -281,7 +186,7 @@
                 "fit": "COVER",
                 "trim": false
             },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "source": "DATA/H3SPRITE.LOD|UN44.DEF:0:70",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:70"
         },
         {
@@ -290,7 +195,7 @@
                 "fit": "COVER",
                 "trim": false
             },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "source": "DATA/H3SPRITE.LOD|UN44.DEF:0:79",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:79"
         },
         {
@@ -299,7 +204,7 @@
                 "fit": "COVER",
                 "trim": false
             },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "source": "DATA/H3SPRITE.LOD|UN44.DEF:0:84",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:84"
         },
         {
@@ -326,7 +231,7 @@
                 "fit": "COVER",
                 "trim": false
             },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "source": "DATA/H3SPRITE.LOD|UN44.DEF:0:142",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:142"
         },
         {
@@ -335,7 +240,7 @@
                 "fit": "COVER",
                 "trim": false
             },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "source": "DATA/H3SPRITE.LOD|UN44.DEF:0:143",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:143"
         },
         {
@@ -433,21 +338,6 @@
                 "background": "clean-target",
                 "placements": [
                     {
-                        "height": 32,
-                        "width": 32,
-                        "x": 13,
-                        "y": 16
-                    }
-                ]
-            },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|BORES.DEF:0:6"
-        },
-        {
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
                         "height": 28,
                         "width": 32,
                         "x": 8,
@@ -502,21 +392,6 @@
             },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
             "target": "DATA/H3SPRITE.LOD|SCNRSTAR.DEF:0:5"
-        },
-        {
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "height": 26,
-                        "width": 32,
-                        "x": 8,
-                        "y": 3
-                    }
-                ]
-            },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|SCNRSTAR.DEF:0:8"
         },
         {
             "process": {
@@ -583,21 +458,6 @@
             },
             "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:3",
             "target": "DATA/H3SPRITE.LOD|CAMPSTAR.DEF:0:5"
-        },
-        {
-            "process": {
-                "background": "clean-target",
-                "placements": [
-                    {
-                        "height": 36,
-                        "width": 39,
-                        "x": 11,
-                        "y": 6
-                    }
-                ]
-            },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
-            "target": "DATA/H3SPRITE.LOD|CAMPSTAR.DEF:0:8"
         },
         {
             "process": {
@@ -728,22 +588,17 @@
         {
             "process": {
                 "background": "clean-target",
-                "crop": {
-                    "height": 72,
-                    "width": 106,
-                    "x": -11,
-                    "y": 10
-                },
+                "cutout": "NONE",
                 "placements": [
                     {
-                        "height": 15,
-                        "width": 20,
-                        "x": 1,
-                        "y": 0
+                        "height": 13,
+                        "width": 13,
+                        "x": 4,
+                        "y": 1
                     }
                 ]
             },
-            "source": "DATA/H3SPRITE.LOD|RESOUR82.DEF:0:6",
+            "source": "DATA/H3SPRITE.LOD|SMALRES.DEF:0:6",
             "target": "DATA/H3SPRITE.LOD|TSRESOUR.DEF:0:6"
         }
     ],
