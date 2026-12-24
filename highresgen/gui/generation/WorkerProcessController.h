@@ -99,7 +99,8 @@ private:
 	void beginBatchEtaTracking(
 		std::unordered_map<std::string, BatchEtaAssetState> assetEta,
 		qint64 batchWeightUs,
-		qint64 remainingBatchesWeightUs
+		const HighResModGenerator::Options::BatchEtaOverhead & batchOverhead,
+		qint64 remainingBatchesEstimatedMs
 	);
 	void recordEtaEvent(const std::string & requestId, bool skipped);
 	qint64 computeWeightedRemainingMs(
@@ -129,8 +130,12 @@ private:
 	qint64 currentBatchTotalWeightUs = 0;
 	qint64 currentBatchCompletedGeneratedWeightUs = 0;
 	qint64 currentBatchSkippedWeightUs = 0;
-	qint64 currentBatchSkipPhaseElapsedMs = 0;
-	qint64 futureBatchesWeightUs = 0;
+	qint64 currentBatchFirstGeneratedElapsedMs = -1;
+	qint64 currentBatchFirstGeneratedWeightUs = 0;
+	qint64 currentBatchStartupMs = 0;
+	qint64 currentBatchZipMs = 0;
+	qint64 currentBatchRefineMs = 0;
+	qint64 futureBatchesEstimatedMs = 0;
 	QElapsedTimer currentBatchTimer;
 	std::set<std::string> completedResourceIds;
 };

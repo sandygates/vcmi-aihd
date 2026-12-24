@@ -452,6 +452,7 @@ QString HighResModDialog::startGenerationInternal(
 	options.totalWorkload = generationController->state.currentTotalWorkload;
 	options.resourceWorkloads = generationController->state.currentResourceWorkloads;
 	options.resourceUnits = generationController->state.currentResourceUnits;
+	options.algorithmEtaOverheads = generationController->state.currentAlgorithmEtaOverheads;
 	generationController->workerProcess->setExecutablePath(generationController->state.workerExecutablePath);
 	generationController->workerProcess->setMappings(mappings);
 	QString error;

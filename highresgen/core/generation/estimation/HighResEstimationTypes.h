@@ -86,6 +86,7 @@ struct PhysicalModel
 	bool supportsBatchedAnimations = true;
 	double referenceGpuTimeScale = 1.0;
 	double batchStartupMs = 0.0;
+	double mappingBatchStartupMs = -1.0;
 	double zipOverheadMs = 50.0;
 	double zipMsPerMb = 28.0;
 	double refineStartupMs = 0.0;

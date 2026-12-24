@@ -1591,6 +1591,7 @@ bool WorkerProcessController::start(
 				HighResMvp::GenerationJob job;
 				HighResMvp::GenerationRunOptions runOptions;
 				qint64 totalWeightUs = 0;
+				HighResModGenerator::Options::BatchEtaOverhead overhead;
 				std::unordered_map<std::string, BatchEtaAssetState> assetEta;
 			};
 			std::vector<PreparedGenerationRun> runs;
@@ -1644,11 +1645,17 @@ bool WorkerProcessController::start(
 						: HighResGeneration::algorithmModelName(algorithm)
 							.toStdWString();
 				}
+				const auto overheadIt = options.algorithmEtaOverheads.find(algorithm);
+				const HighResModGenerator::Options::BatchEtaOverhead batchOverhead =
+					overheadIt != options.algorithmEtaOverheads.end()
+						? overheadIt->second
+						: HighResModGenerator::Options::BatchEtaOverhead{};
 				runs.push_back(PreparedGenerationRun{
 					algorithm,
 					std::move(job),
 					std::move(runOptions),
 					batchWeightUs,
+					batchOverhead,
 					std::move(assetEta),
 				});
 			}
@@ -1677,13 +1684,20 @@ bool WorkerProcessController::start(
 				auto & run = runs[runIndex];
 				if(cancellation->isCancelled())
 					break;
-				qint64 futureWeightUs = 0;
+				qint64 futureEstimatedMs = 0;
 				for(size_t nextIndex = runIndex + 1; nextIndex < runs.size(); ++nextIndex)
-					futureWeightUs += runs[nextIndex].totalWeightUs;
+				{
+					const auto & nextRun = runs[nextIndex];
+					futureEstimatedMs += (nextRun.totalWeightUs + 500) / 1000
+						+ std::max<qint64>(0, nextRun.overhead.startupMs)
+						+ std::max<qint64>(0, nextRun.overhead.zipMs)
+						+ std::max<qint64>(0, nextRun.overhead.refineMs);
+				}
 				beginBatchEtaTracking(
 					std::move(run.assetEta),
 					run.totalWeightUs,
-					futureWeightUs
+					run.overhead,
+					futureEstimatedMs
 				);
 
 				const auto packPathForCategory = [
@@ -1949,7 +1963,8 @@ void WorkerProcessController::dispatchEvent(const HighResMvp::GenerationEvent & 
 void WorkerProcessController::beginBatchEtaTracking(
 	std::unordered_map<std::string, BatchEtaAssetState> assetEta,
 	qint64 batchWeightUs,
-	qint64 remainingBatchesWeightUs
+	const HighResModGenerator::Options::BatchEtaOverhead & batchOverhead,
+	qint64 remainingBatchesEstimatedMs
 )
 {
 	std::lock_guard<std::mutex> lock(etaMutex);
@@ -1957,8 +1972,12 @@ void WorkerProcessController::beginBatchEtaTracking(
 	currentBatchTotalWeightUs = std::max<qint64>(0, batchWeightUs);
 	currentBatchCompletedGeneratedWeightUs = 0;
 	currentBatchSkippedWeightUs = 0;
-	currentBatchSkipPhaseElapsedMs = 0;
-	futureBatchesWeightUs = std::max<qint64>(0, remainingBatchesWeightUs);
+	currentBatchFirstGeneratedElapsedMs = -1;
+	currentBatchFirstGeneratedWeightUs = 0;
+	currentBatchStartupMs = std::max<qint64>(0, batchOverhead.startupMs);
+	currentBatchZipMs = std::max<qint64>(0, batchOverhead.zipMs);
+	currentBatchRefineMs = std::max<qint64>(0, batchOverhead.refineMs);
+	futureBatchesEstimatedMs = std::max<qint64>(0, remainingBatchesEstimatedMs);
 	currentBatchTimer.start();
 }
 
@@ -2007,11 +2026,14 @@ void WorkerProcessController::recordEtaEvent(
 			currentBatchTotalWeightUs,
 			currentBatchSkippedWeightUs + delta
 		);
-		if(currentBatchCompletedGeneratedWeightUs == 0 && currentBatchTimer.isValid())
-			currentBatchSkipPhaseElapsedMs = currentBatchTimer.elapsed();
 	}
 	else
 	{
+		if(currentBatchFirstGeneratedElapsedMs < 0 && currentBatchTimer.isValid())
+		{
+			currentBatchFirstGeneratedElapsedMs = currentBatchTimer.elapsed();
+			currentBatchFirstGeneratedWeightUs = delta;
+		}
 		currentBatchCompletedGeneratedWeightUs = std::min(
 			currentBatchTotalWeightUs,
 			currentBatchCompletedGeneratedWeightUs + delta
@@ -2028,7 +2050,7 @@ qint64 WorkerProcessController::computeWeightedRemainingMs(
 	if(currentBatchTotalWeightUs <= 0)
 		return fallbackMs.value_or(-1);
 
-	const double futureMs = static_cast<double>(futureBatchesWeightUs) / 1000.0;
+	const double futureMs = static_cast<double>(futureBatchesEstimatedMs);
 	if(batchCompleted)
 		return std::max<qint64>(0, std::llround(futureMs));
 
@@ -2040,29 +2062,52 @@ qint64 WorkerProcessController::computeWeightedRemainingMs(
 		0,
 		currentBatchTotalWeightUs - accountedUs
 	);
-	if(remainingBatchUs <= 0)
-		return std::max<qint64>(0, std::llround(futureMs));
-
+	const double totalBatchMs = static_cast<double>(currentBatchTotalWeightUs) / 1000.0;
 	const double remainingBatchMs = static_cast<double>(remainingBatchUs) / 1000.0;
-	if(!currentBatchTimer.isValid() || currentBatchCompletedGeneratedWeightUs <= 0)
-		return std::max<qint64>(0, std::llround(remainingBatchMs + futureMs));
+	const double remainingZipMs = totalBatchMs > 0.0
+		? static_cast<double>(currentBatchZipMs) * (remainingBatchMs / totalBatchMs)
+		: 0.0;
+	const double refineMs = static_cast<double>(currentBatchRefineMs);
+	if(remainingBatchUs <= 0)
+		return std::max<qint64>(0, std::llround(refineMs + futureMs));
 
-	// Bayesian-smoothed speed ratio over generated (non-skipped) outputs only:
-	// 30s prior prevents early single-asset jitter while converging smoothly to
-	// actual hardware throughput without resume-skipping skew.
-	constexpr double priorMs = 30000.0;
-	const double activeElapsedMs = std::max(
+	const double elapsedMs = currentBatchTimer.isValid()
+		? static_cast<double>(currentBatchTimer.elapsed())
+		: 0.0;
+	if(!currentBatchTimer.isValid() || currentBatchFirstGeneratedElapsedMs < 0)
+	{
+		const double remainingStartupMs = std::max(
+			0.0,
+			static_cast<double>(currentBatchStartupMs) - elapsedMs
+		);
+		return std::max<qint64>(
+			0,
+			std::llround(remainingStartupMs + remainingBatchMs + remainingZipMs + refineMs + futureMs)
+		);
+	}
+
+	// Measure throughput strictly after model startup and skip-phase completion so
+	// initial Python/model load latency does not inflate speedRatio early in a batch.
+	const double priorMs = std::clamp(totalBatchMs * 0.03, 30000.0, 180000.0);
+	const double genElapsedMs = std::max(
 		0.0,
-		static_cast<double>(currentBatchTimer.elapsed() - currentBatchSkipPhaseElapsedMs)
+		elapsedMs - static_cast<double>(currentBatchFirstGeneratedElapsedMs)
 	);
-	const double completedWeightMs =
-		static_cast<double>(currentBatchCompletedGeneratedWeightUs) / 1000.0;
+	const double genWeightMs = std::max(
+		0.0,
+		static_cast<double>(
+			currentBatchCompletedGeneratedWeightUs - currentBatchFirstGeneratedWeightUs
+		) / 1000.0
+	);
 	const double speedRatio = std::clamp(
-		(priorMs + activeElapsedMs) / (priorMs + completedWeightMs),
+		(priorMs + genElapsedMs) / (priorMs + genWeightMs),
 		0.1,
 		10.0
 	);
-	return std::max<qint64>(0, std::llround(speedRatio * remainingBatchMs + futureMs));
+	return std::max<qint64>(
+		0,
+		std::llround(speedRatio * (remainingBatchMs + remainingZipMs) + refineMs + futureMs)
+	);
 }
 
 void WorkerProcessController::markResourceProgress(
@@ -2148,8 +2193,12 @@ void WorkerProcessController::resetSession()
 		currentBatchTotalWeightUs = 0;
 		currentBatchCompletedGeneratedWeightUs = 0;
 		currentBatchSkippedWeightUs = 0;
-		currentBatchSkipPhaseElapsedMs = 0;
-		futureBatchesWeightUs = 0;
+		currentBatchFirstGeneratedElapsedMs = -1;
+		currentBatchFirstGeneratedWeightUs = 0;
+		currentBatchStartupMs = 0;
+		currentBatchZipMs = 0;
+		currentBatchRefineMs = 0;
+		futureBatchesEstimatedMs = 0;
 		currentBatchTimer.invalidate();
 	}
 	generatedOutputs.store(0, std::memory_order_release);

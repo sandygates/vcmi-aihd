@@ -257,10 +257,18 @@ struct Options
 	std::set<QString> sourceModOutputDirectories;
 	std::map<ResourcePath, EAlgorithm> resourceAlgorithms;
 	std::vector<int> scales = {2};
+	struct BatchEtaOverhead
+	{
+		qint64 startupMs = 0;
+		qint64 zipMs = 0;
+		qint64 refineMs = 0;
+	};
+
 	qint64 expectedDurationMs = -1;
 	Workload totalWorkload;
 	std::map<ResourcePath, Workload> resourceWorkloads;
 	std::map<ResourcePath, qint64> resourceUnits;
+	std::map<EAlgorithm, BatchEtaOverhead> algorithmEtaOverheads;
 	bool multithreaded = false;
 	bool faceRestoration = false;
 	EFaceRestorationDevice faceRestorationDevice = EFaceRestorationDevice::AUTO;
@@ -305,6 +313,9 @@ struct GenerationEstimate
 {
 	qint64 estimatedBytes = 0;
 	qint64 estimatedMs = 0;
+	qint64 estimatedStartupMs = 0;
+	qint64 estimatedZipMs = 0;
+	qint64 estimatedRefineMs = 0;
 	qint64 taskCount = 0;
 	qint64 sourceUnits = 0;
 	int selectedResources = 0;

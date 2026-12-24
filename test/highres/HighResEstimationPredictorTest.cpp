@@ -198,3 +198,64 @@ TEST(HighResEstimationPredictorTest, PhysicalModelMatchesMappingProfilesOnlyForM
 	EXPECT_EQ(directEst.fallbackResources, 1);
 	EXPECT_EQ(directEst.estimatedMs, 500);
 }
+
+TEST(HighResEstimationPredictorTest, PhysicalModelUsesMappingOnlyStartupAndReportsOverheads)
+{
+	Cache cache;
+	auto & pm = cache.model.physicalModel;
+	pm.enabled = true;
+	pm.referenceScale = 4;
+	pm.applyBenchmarkGpuScale = false;
+	pm.batchStartupMs = 45000.0;
+	pm.mappingBatchStartupMs = 16000.0;
+	pm.zipOverheadMs = 50.0;
+	pm.zipMsPerMb = 64.0;
+	pm.refineStartupMs = 40000.0;
+	pm.refineImageMs = 40000.0;
+	pm.refineFrameMs = 20000.0;
+	pm.imageCoef = {1000.0, 0.0, 0.0};
+	pm.mappingCoef = {2000.0, 0.0, 0.0};
+
+	const ResourcePath mapped("SPRITES/AVWPHX", EResType::ANIMATION);
+	const ResourcePath img("DATA/TBCSBACK", EResType::IMAGE);
+	cache.model.resourceProfiles.insert(
+		QStringLiteral("SPRITES/AVWPHX|2"),
+		{4096, 8, 32768, -1, 2500, 1, 2, 1048576}
+	);
+	cache.model.resourceProfiles.insert(
+		QStringLiteral("DATA/TBCSBACK|8"),
+		{480000, 1, 1920000, -1, 22000, 1, 0, 2097152}
+	);
+
+	const Predictor predictor(cache, {4}, {1.0, 1.0, 1.0});
+	std::set<ResourcePath> mappingTargets = {mapped};
+
+	HighResGeneration::EstimateContext mappingOnlyCtx;
+	mappingOnlyCtx.mappingTargets = &mappingTargets;
+	mappingOnlyCtx.packedCategoryCount = 1;
+	const GenerationEstimate mapOnlyEst = predictor.estimateResources(
+		{mapped},
+		EAlgorithm::KANDINSKY_IMAGESR_20_FLASH,
+		false,
+		mappingOnlyCtx
+	);
+	EXPECT_EQ(mapOnlyEst.estimatedStartupMs, 16000);
+	EXPECT_EQ(mapOnlyEst.estimatedZipMs, 50 + 64);
+	EXPECT_EQ(mapOnlyEst.estimatedRefineMs, 0);
+	EXPECT_EQ(mapOnlyEst.estimatedMs, 2500 + 16000 + 50 + 64);
+
+	HighResGeneration::EstimateContext mixedCtx;
+	mixedCtx.mappingTargets = &mappingTargets;
+	mixedCtx.packedCategoryCount = 2;
+	mixedCtx.refineImageCount = 1;
+	const GenerationEstimate mixedEst = predictor.estimateResources(
+		{mapped, img},
+		EAlgorithm::KANDINSKY_IMAGESR_20_FLASH,
+		false,
+		mixedCtx
+	);
+	EXPECT_EQ(mixedEst.estimatedStartupMs, 45000);
+	EXPECT_EQ(mixedEst.estimatedZipMs, 100 + 3 * 64);
+	EXPECT_EQ(mixedEst.estimatedRefineMs, 80000);
+	EXPECT_EQ(mixedEst.estimatedMs, 2500 + 22000 + 45000 + 100 + 3 * 64 + 80000);
+}

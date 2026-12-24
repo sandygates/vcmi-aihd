@@ -49,6 +49,7 @@ public:
 		HighResModGenerator::Workload currentTotalWorkload;
 		std::map<ResourcePath, HighResModGenerator::Workload> currentResourceWorkloads;
 		std::map<ResourcePath, qint64> currentResourceUnits;
+		std::map<HighResModGenerator::EAlgorithm, HighResModGenerator::Options::BatchEtaOverhead> currentAlgorithmEtaOverheads;
 		qint64 frozenEstimateBytes = 0;
 		qint64 frozenEstimateMs = 0;
 		qint64 lastRunDurationMs = -1;

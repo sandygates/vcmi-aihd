@@ -577,6 +577,7 @@ HighResGeneration::GenerationEstimate Predictor::estimateResourcesPhysical(
 	HighResGeneration::GenerationEstimate result;
 	result.modelProfiles = cache.model.resourceProfiles.size();
 	double totalResourceMs = 0.0;
+	bool hasNonMappingResource = false;
 
 	for(const ResourcePath & resource : selectedResources)
 	{
@@ -594,6 +595,8 @@ HighResGeneration::GenerationEstimate Predictor::estimateResourcesPhysical(
 		const bool isAnimationType = resource.getType() == EResType::ANIMATION;
 		const bool isMapping = context.mappingTargets != nullptr
 			&& context.mappingTargets->contains(resource);
+		if(!isMapping)
+			hasNonMappingResource = true;
 
 		qint64 pixels = 0;
 		int frames = 1;
@@ -760,14 +763,19 @@ HighResGeneration::GenerationEstimate Predictor::estimateResourcesPhysical(
 		const double estimatedMb = static_cast<double>(result.estimatedBytes) / (1024.0 * 1024.0);
 		const qint64 refineImages = std::max<qint64>(0, context.refineImageCount);
 		const qint64 refineFrames = std::max<qint64>(0, context.refineFrameCount);
+		const double startupMs = (!hasNonMappingResource && pm.mappingBatchStartupMs >= 0.0)
+			? pm.mappingBatchStartupMs
+			: pm.batchStartupMs;
+		const double zipMs =
+			static_cast<double>(std::max<qint64>(0, context.packedCategoryCount)) * pm.zipOverheadMs
+			+ estimatedMb * pm.zipMsPerMb;
 		const double refineMs = (refineImages + refineFrames > 0 ? pm.refineStartupMs : 0.0)
 			+ static_cast<double>(refineImages) * pm.refineImageMs
 			+ static_cast<double>(refineFrames) * pm.refineFrameMs;
-		const double overheadMs = pm.batchStartupMs
-			+ static_cast<double>(std::max<qint64>(0, context.packedCategoryCount)) * pm.zipOverheadMs
-			+ estimatedMb * pm.zipMsPerMb
-			+ refineMs;
-		result.estimatedMs = std::max<qint64>(1, std::llround(totalResourceMs + overheadMs));
+		result.estimatedStartupMs = std::max<qint64>(0, std::llround(startupMs));
+		result.estimatedZipMs = std::max<qint64>(0, std::llround(zipMs));
+		result.estimatedRefineMs = std::max<qint64>(0, std::llround(refineMs));
+		result.estimatedMs = std::max<qint64>(1, std::llround(totalResourceMs + startupMs + zipMs + refineMs));
 	}
 	return result;
 }

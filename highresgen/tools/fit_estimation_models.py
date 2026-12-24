@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Fit v6 physical estimation models for VCMI highresgen from generation CSV logs.
 
-Uses timestamp-ordered inter-completion wall-clock deltas (de-queued attribution)
-to avoid thread mutex queue-wait inflation in `upscale_us` and capture batched
-animation contact-sheet inference gaps. Uses non-negative ridge regression (NNLS)
-so extrapolated timings remain monotonic and never turn negative, reads `total_us`
-directly for zip rows so large archives are not clipped by the idle-gap limit,
-and aligns animation batching regimes with category.json and algorithm capability.
+Uses GPU-completion-ordered inter-completion wall-clock deltas (subtracting
+post-GPU CPU stages so PNG encoding cannot overtake smaller tasks) plus
+wall-time-conserving batched-gap de-stealing (returning contact-sheet inference
+wait gaps stolen by single-frame neighbors back to the following batched
+animation). Fits non-negative ridge regression (with dedup-aware Huber-IRLS on
+animSingle so heavily deduplicated cache-hit sprites do not distort unseen
+single-frame slopes), reads `total_us` directly for zip rows, aligns animation
+batching regimes with category.json and algorithm capability, and preserves
+genuine multi-frame/batched/mapping profiles while filtering single-frame
+burst glitches.
 """
 
 from __future__ import annotations
@@ -85,26 +89,91 @@ def load_csv_segments(csv_path: pathlib.Path) -> list[list[dict[str, str]]]:
     return [rows[bounds[i]:bounds[i + 1]] for i in range(len(bounds) - 1)]
 
 
+def _post_gpu_seconds(row: dict[str, str]) -> float:
+    post_us = (
+        max(0, int(row.get("reconstruct_us", "0") or 0))
+        + max(0, int(row.get("postprocess_us", "0") or 0))
+        + max(0, int(row.get("downscale_us", "0") or 0))
+        + max(0, int(row.get("encode_us", "0") or 0))
+        + max(0, int(row.get("commit_us", "0") or 0))
+    )
+    return post_us / 1_000_000.0
+
+
 def extract_segment_records(
     segment: list[dict[str, str]],
     supports_batched_animations: bool = True,
     animation_flags: dict[str, bool] | None = None,
 ) -> tuple[list[dict[str, Any]], float, float, int, int, int]:
     """Return (records, total_wall_s, zip_wall_s, zip_bytes, zip_count, dominant_scale)."""
-    timed: list[tuple[float, int, dict[str, str]]] = []
+    timed: list[tuple[float, float, int, dict[str, str]]] = []
     for idx, row in enumerate(segment):
         ts = row.get("timestamp", "")
         if not ts:
             continue
         try:
-            t = parse_timestamp(ts)
+            t_end = parse_timestamp(ts)
         except ValueError:
             continue
-        timed.append((t, idx, row))
+        rtype = row.get("type", "") or row.get("kind", "")
+        # Order GPU-upscaled tasks by their GPU-completion timestamp so large
+        # PNG encodings do not get overtaken by smaller tasks in wall-delta attribution.
+        t_sort = t_end if rtype in ("zip", "animation") else (t_end - _post_gpu_seconds(row))
+        timed.append((t_sort, t_end, idx, row))
     if len(timed) < 2:
         return [], 0.0, 0.0, 0, 0, 4
-    timed.sort(key=lambda item: (item[0], item[1]))
-    total_wall_s = timed[-1][0] - timed[0][0]
+    timed.sort(key=lambda item: (item[0], item[2]))
+    raw_ends = [item[1] for item in timed]
+    total_wall_s = max(raw_ends) - min(raw_ends)
+
+    dts = [0.0] * len(timed)
+    for i in range(1, len(timed)):
+        dts[i] = timed[i][0] - timed[i - 1][0]
+
+    # Wall-time-conserving batched-gap de-stealing: when a non-batched task
+    # waits behind a batched animation's contact-sheet GPU pass and commits
+    # right before the batched frames dump out, transfer the excess wait gap
+    # back to the following batched animation.
+    if supports_batched_animations:
+        res_dts: dict[str, list[float]] = defaultdict(list)
+        for i in range(1, len(timed)):
+            row = timed[i][3]
+            if (row.get("type", "") or row.get("kind", "")) != "zip" and 0.0 <= dts[i] <= IDLE_GAP_LIMIT_S:
+                res_dts[row.get("resource", "")].append(dts[i])
+        res_med = {k: statistics.median(v) for k, v in res_dts.items() if len(v) >= 3}
+
+        for i in range(1, len(timed) - 1):
+            row = timed[i][3]
+            nxt = timed[i + 1][3]
+            rtype = row.get("type", "") or row.get("kind", "")
+            nxt_type = nxt.get("type", "") or nxt.get("kind", "")
+            if rtype in ("zip", "animation") or nxt_type != "animation_frame":
+                continue
+            if row.get("resource", "") == nxt.get("resource", ""):
+                continue
+            up_us = int(row.get("upscale_us", "0") or 0)
+            nxt_up_us = int(nxt.get("upscale_us", "0") or 0)
+            if nxt_up_us > SINGLE_FRAME_UPSCALE_THRESHOLD_US or dts[i] <= 5.0 or dts[i + 1] >= 2.0:
+                continue
+            r_key = normalize_resource_key(row.get("resource", ""))
+            nxt_key = normalize_resource_key(nxt.get("resource", ""))
+            r_is_batched = rtype == "animation_frame" and (
+                (animation_flags is not None and animation_flags.get(r_key, False))
+                or up_us <= SINGLE_FRAME_UPSCALE_THRESHOLD_US
+            )
+            nxt_is_batched = (
+                (animation_flags is not None and animation_flags.get(nxt_key, False))
+                or nxt_up_us <= SINGLE_FRAME_UPSCALE_THRESHOLD_US
+            )
+            if r_is_batched or not nxt_is_batched:
+                continue
+            px = max(1, int(row.get("width", "0") or 0) * int(row.get("height", "0") or 0))
+            est_own = res_med.get(row.get("resource", ""), 0.5 + 3.5 * (px / 1e5))
+            if dts[i] > max(5.0, est_own * 3.0):
+                keep = min(dts[i], max(0.5, est_own))
+                transfer = dts[i] - keep
+                dts[i] = keep
+                dts[i + 1] += transfer
 
     by_key: dict[tuple[str, str], dict[str, Any]] = defaultdict(
         lambda: {
@@ -120,6 +189,7 @@ def extract_segment_records(
             "scale": 0,
             "batched_frames": 0,
             "single_frames": 0,
+            "unique_hashes": set(),
         }
     )
     zip_wall_s = 0.0
@@ -128,8 +198,8 @@ def extract_segment_records(
     scale_counts: dict[int, int] = defaultdict(int)
 
     for i in range(1, len(timed)):
-        dt = timed[i][0] - timed[i - 1][0]
-        row = timed[i][2]
+        dt = dts[i]
+        row = timed[i][3]
         rtype = row.get("type", "") or row.get("kind", "")
         if rtype == "zip":
             total_us = int(row.get("total_us", "0") or 0)
@@ -165,6 +235,9 @@ def extract_segment_records(
         entry["type"] = rtype
         entry["category"] = row.get("category", "")
         entry["scale"] = scale if scale > 0 else entry["scale"]
+        content_hash = row.get("content_hash", "")
+        if content_hash:
+            entry["unique_hashes"].add(content_hash)
         if rtype == "animation_frame":
             up_us = int(row.get("upscale_us", "0") or 0)
             if up_us > SINGLE_FRAME_UPSCALE_THRESHOLD_US:
@@ -214,6 +287,7 @@ def extract_segment_records(
                 "groups": groups,
                 "source_bytes": entry["source_bytes"],
                 "out_bytes": entry["out_bytes"],
+                "unique_hashes": len(entry["unique_hashes"]),
             }
         )
     return records, total_wall_s, zip_wall_s, zip_bytes, zip_count, dominant_scale
@@ -234,25 +308,16 @@ def feature_vector(regime: str, rec: dict[str, Any]) -> list[float]:
     return [1.0, f, f * px5]
 
 
-def fit_nnls_ridge(records: list[dict[str, Any]], regime: str) -> list[float]:
-    """Fit non-negative ridge regression with sum-preserving calibration."""
-    dim = len(feature_vector(regime, {"px": 1000, "frames": 1, "groups": 1, "source_bytes": 1000}))
-    if not records:
-        return [0.0] * dim
-    if len(records) < dim + 2:
-        mean_ms = max(0.0, statistics.mean(r["wall_ms"] for r in records))
-        out = [0.0] * dim
-        out[0] = round(mean_ms, 4)
-        return out
-
-    X = np.array([feature_vector(regime, r) for r in records], dtype=float)
-    y = np.array([max(0.0, r["wall_ms"]) for r in records], dtype=float)
+def _solve_weighted_nnls(X: np.ndarray, y: np.ndarray, sqrt_weights: np.ndarray) -> np.ndarray:
+    dim = X.shape[1]
+    Xw = X * sqrt_weights[:, None]
+    yw = y * sqrt_weights
     diag = np.zeros(dim, dtype=float)
     for j in range(1, dim):
-        col_energy = float(X[:, j] @ X[:, j])
+        col_energy = float(Xw[:, j] @ Xw[:, j])
         diag[j] = 1e-3 * max(1.0, col_energy)
-    A = X.T @ X + np.diag(diag)
-    b = X.T @ y
+    A = Xw.T @ Xw + np.diag(diag)
+    b = Xw.T @ yw
 
     # Coordinate descent for convex NNLS QP: min 0.5 w^T A w - b^T w  s.t. w >= 0
     w = np.zeros(dim, dtype=float)
@@ -269,8 +334,51 @@ def fit_nnls_ridge(records: list[dict[str, Any]], regime: str) -> list[float]:
             w[j] = new_wj
         if max_diff < 1e-9:
             break
+    return w
 
-    # Preserve unbiased regime sum when the non-negative intercept binds at 0.
+
+def fit_nnls_ridge(records: list[dict[str, Any]], regime: str) -> list[float]:
+    """Fit non-negative ridge regression with dedup-aware Huber-IRLS on animSingle."""
+    dim = len(feature_vector(regime, {"px": 1000, "frames": 1, "groups": 1, "source_bytes": 1000}))
+    if not records:
+        return [0.0] * dim
+
+    # Exclude heavily content-hash-deduplicated animations (e.g. ARROW: 236 frames,
+    # 2 unique hashes) when fitting the unseen animSingle per-frame slope; their
+    # exact observedWallMs is still preserved in resourceProfiles.
+    fit_recs = records
+    if regime == "animSingle":
+        non_dedup = [
+            r for r in records
+            if not (r["frames"] >= 10 and 0 < r.get("unique_hashes", r["frames"]) < r["frames"] * 0.5)
+        ]
+        if len(non_dedup) >= dim + 2:
+            fit_recs = non_dedup
+
+    if len(fit_recs) < dim + 2:
+        mean_ms = max(0.0, statistics.mean(r["wall_ms"] for r in fit_recs))
+        out = [0.0] * dim
+        out[0] = round(mean_ms, 4)
+        return out
+
+    X = np.array([feature_vector(regime, r) for r in fit_recs], dtype=float)
+    y = np.array([max(0.0, r["wall_ms"]) for r in fit_recs], dtype=float)
+    sqrt_w = np.ones(len(fit_recs), dtype=float)
+    w = _solve_weighted_nnls(X, y, sqrt_w)
+
+    # Huber-IRLS for animSingle prevents remaining cache-hit or extreme-aspect
+    # outliers from dragging the per-frame slope off the true physical median.
+    if regime == "animSingle" and len(fit_recs) >= 20:
+        for _ in range(8):
+            resid = y - X @ w
+            mad = float(np.median(np.abs(resid)))
+            scale = max(500.0, 1.4826 * mad)
+            delta = 2.0 * scale
+            abs_r = np.abs(resid)
+            huber_w = np.where(abs_r <= delta, 1.0, delta / np.maximum(abs_r, 1e-9))
+            w = _solve_weighted_nnls(X, y, np.sqrt(huber_w))
+
+    # Preserve unbiased regime sum on the fitted sample.
     pred_sum = float(np.sum(X @ w))
     actual_sum = float(np.sum(y))
     if pred_sum > 1e-6 and actual_sum > 0.0:
@@ -339,6 +447,7 @@ def build_physical_model(
     scale_multipliers: dict[str, float],
     scale_bytes_multipliers: dict[str, float],
     source_name: str,
+    mapping_batch_startup_ms: float | None = None,
     refine_startup_ms: float = 40000.0,
     refine_image_ms: float = 40000.0,
     refine_frame_ms: float = 20000.0,
@@ -379,19 +488,25 @@ def build_physical_model(
         zip_ms_per_mb = max(0.0, (zip_wall_s * 1000.0 - zip_overhead_ms * zip_count) / total_zip_mb)
     else:
         zip_overhead_ms = 50.0
-        zip_ms_per_mb = 75.0
+        zip_ms_per_mb = 65.0
 
     cv = cross_validate(records)
 
-    # First pass: guard against burst leader/follower dt outliers in stored observedWallMs,
-    # then compute a mild per-regime scale factor on kept observations so the hybrid
-    # (kept obs + fallback pred) sum matches the actual regime wall time without burst inflation.
+    # Guard only against single-frame burst glitches: multi-frame animations,
+    # batched sprites, and mappings have genuine physical variance (union-crop
+    # size, content_hash deduplication, mapping reuse) that is 93-99.99%
+    # reproducible across runs and must not be discarded as outliers.
     kept_flags: list[bool] = []
     preds: list[float] = []
     for rec in records:
-        pred = max(1.0, predict_ms(coeffs[rec["regime"]], rec["regime"], rec))
+        reg = rec["regime"]
+        pred = max(1.0, predict_ms(coeffs[reg], reg, rec))
         obs = rec["wall_ms"]
-        is_outlier = pred > 50.0 and (obs < pred * 0.35 or obs > pred * 2.8)
+        is_outlier = False
+        if reg == "image":
+            is_outlier = max(obs, pred) > 3000.0 and (obs < pred * 0.25 or obs > pred * 4.0)
+        elif reg == "animSingle" and rec["frames"] <= 1:
+            is_outlier = max(obs, pred) > 3000.0 and (obs < pred * 0.20 or obs > pred * 5.0)
         kept_flags.append(not is_outlier and obs > 0.0)
         preds.append(pred)
 
@@ -412,35 +527,59 @@ def build_physical_model(
         else:
             kept_scale_by_regime[reg] = 1.0
 
+    # Group records by normalized resource key so partially-mapped animations
+    # (which emit both `animation` mapping rows and `animation_frame` rows, e.g.
+    # SECSKILL and UN44) merge their total frames, wall_ms, and out_bytes into
+    # one accurate profile.
+    grouped_for_profiles: dict[str, list[tuple[dict[str, Any], bool]]] = defaultdict(list)
+    for rec, kept in zip(records, kept_flags):
+        key = f"{normalize_resource_key(rec['resource'])}|{rec['res_type']}"
+        grouped_for_profiles[key].append((rec, kept))
+
     # Compact resource profiles:
     # [pixels, frames, sourceBytes, observedWallMs, groups, profileRegime, observedBytes]
     # profileRegime: 0 = image/animSingle, 1 = animBatched, 2 = mapping
     profiles: dict[str, list[Any]] = {}
-    for rec, kept in zip(records, kept_flags):
-        key = f"{normalize_resource_key(rec['resource'])}|{rec['res_type']}"
-        reg = rec["regime"]
-        if kept:
-            stored_ms = max(1, int(round(rec["wall_ms"] * kept_scale_by_regime[reg])))
+    for key, items in grouped_for_profiles.items():
+        if len(items) == 1:
+            rec, kept = items[0]
+            reg = rec["regime"]
+            stored_ms = max(1, int(round(rec["wall_ms"] * kept_scale_by_regime[reg]))) if kept else -1
+            profile_regime = 2 if reg == "mapping" else (1 if reg == "animBatched" else 0)
+            profiles[key] = [
+                int(rec["px"]),
+                int(rec["frames"]),
+                int(rec["source_bytes"]),
+                stored_ms,
+                int(rec["groups"]),
+                profile_regime,
+                int(rec["out_bytes"]),
+            ]
         else:
-            stored_ms = -1
-        if reg == "mapping":
-            profile_regime = 2
-        elif reg == "animBatched":
-            profile_regime = 1
-        else:
-            profile_regime = 0
-        # Keep the larger frame count if both animation_frame and mapping exist
-        if key in profiles and profiles[key][1] > rec["frames"]:
-            continue
-        profiles[key] = [
-            int(rec["px"]),
-            int(rec["frames"]),
-            int(rec["source_bytes"]),
-            stored_ms,
-            int(rec["groups"]),
-            profile_regime,
-            int(rec["out_bytes"]),
-        ]
+            # Merge partial-mapping + unmapped frames of the same resource.
+            has_mapping = any(r["regime"] == "mapping" for r, _ in items)
+            has_batched = any(r["regime"] == "animBatched" for r, _ in items)
+            profile_regime = 2 if has_mapping else (1 if has_batched else 0)
+            px = max(int(r["px"]) for r, _ in items)
+            frames = sum(int(r["frames"]) for r, _ in items)
+            source_bytes = sum(int(r["source_bytes"]) for r, _ in items)
+            groups = max(int(r["groups"]) for r, _ in items)
+            out_bytes = sum(int(r["out_bytes"]) for r, _ in items)
+            all_kept = all(k for _, k in items)
+            if all_kept:
+                wall_ms = sum(r["wall_ms"] * kept_scale_by_regime[r["regime"]] for r, _ in items)
+                stored_ms = max(1, int(round(wall_ms)))
+            else:
+                stored_ms = -1
+            profiles[key] = [
+                px,
+                frames,
+                source_bytes,
+                stored_ms,
+                groups,
+                profile_regime,
+                out_bytes,
+            ]
 
     physical_model = {
         "source": source_name,
@@ -449,6 +588,9 @@ def build_physical_model(
         "supportsBatchedAnimations": supports_batched_animations,
         "referenceGpuTimeScale": reference_gpu_time_scale,
         "batchStartupMs": batch_startup_ms,
+        "mappingBatchStartupMs": (
+            mapping_batch_startup_ms if mapping_batch_startup_ms is not None else batch_startup_ms
+        ),
         "zipOverheadMs": round(zip_overhead_ms, 2),
         "zipMsPerMb": round(zip_ms_per_mb, 3),
         "refineStartupMs": refine_startup_ms,
@@ -492,11 +634,24 @@ def write_model_json(
 ) -> None:
     if preserve_existing_path and preserve_existing_path.is_file():
         doc = json.loads(preserve_existing_path.read_text(encoding="utf-8"))
+        old_ref_scale = doc.get("physicalModel", {}).get("referenceScale", -1)
+        new_ref_scale = physical_model.get("referenceScale", 4)
+        scale_changed = old_ref_scale != new_ref_scale
         doc["version"] = 6
         doc["algorithm"] = algorithm
         doc["physicalModel"] = physical_model
-        # Merge observed profiles into existing resourceProfiles without losing legacy entries
+        # Preserve geometry metadata for legacy resources not present in the new
+        # run; if referenceScale changed, clear stale observedWallMs/observedBytes
+        # so C++ uses the calibrated regression at the new reference scale.
         existing_profiles = doc.get("resourceProfiles", {})
+        if scale_changed:
+            for k, v in list(existing_profiles.items()):
+                if k not in profiles and isinstance(v, list) and len(v) >= 6:
+                    cleared = list(v[:7])
+                    cleared[3] = -1
+                    if len(cleared) >= 7:
+                        cleared[6] = -1
+                    existing_profiles[k] = cleared
         for k, v in profiles.items():
             existing_profiles[k] = v
         doc["resourceProfiles"] = existing_profiles
@@ -549,7 +704,7 @@ def main() -> None:
     parser.add_argument(
         "--kandinsky-csv",
         type=pathlib.Path,
-        default=pathlib.Path(r"D:\vcmi\logs\highres-generation\generation-20261222-012905-861.csv"),
+        default=pathlib.Path(r"D:\vcmi\logs\highres-generation\generation-20261224-012244-498.csv"),
     )
     parser.add_argument(
         "--seedvr2-csv",
@@ -557,23 +712,30 @@ def main() -> None:
         default=pathlib.Path(r"D:\vcmi\logs\highres-generation\generation-20261223-023729-578.csv"),
     )
     parser.add_argument(
-        "--realesrgan-csv",
+        "--realesrgan-csvs",
         type=pathlib.Path,
-        default=pathlib.Path(r"D:\vcmi\logs\highres-generation\generation-20261214-180020-009.csv"),
+        nargs="+",
+        default=[
+            pathlib.Path(r"D:\vcmi\logs\highres-generation\generation-20261219-125802-261.csv"),
+            pathlib.Path(r"D:\vcmi\logs\highres-generation\generation-20261219-134110-796.csv"),
+            pathlib.Path(r"D:\vcmi\logs\highres-generation\generation-20261219-174625-611.csv"),
+            pathlib.Path(r"D:\vcmi\logs\highres-generation\generation-20261224-012244-498.csv"),
+        ],
     )
     parser.add_argument(
         "--reference-gpu-time-scale",
         type=float,
-        default=0.77,
+        default=0.67,
         help="Median gpuTimeScale on the reference machine (1 / median benchmark gpu_speed).",
     )
     args = parser.parse_args()
 
-    # Empirically measured PNG bytes-per-output-pixel scale curve (normalized to x4 = 1.0)
+    # Empirically measured PNG bytes-per-output-pixel scale curves (normalized to x4 = 1.0)
     default_scale_bytes_mult = {"2": 1.25, "3": 1.06, "4": 1.0}
+    realesrgan_scale_bytes_mult = {"2": 1.72, "3": 1.28, "4": 1.0}
 
-    # 1. TerrainSeamHD (prefer newest SeedVR2 CSV seg1, fallback to Kandinsky CSV seg1)
-    terrain_source_csv = args.seedvr2_csv if args.seedvr2_csv.is_file() else args.kandinsky_csv
+    # 1. TerrainSeamHD (prefer newest full run seg1)
+    terrain_source_csv = args.kandinsky_csv if args.kandinsky_csv.is_file() else args.seedvr2_csv
     if terrain_source_csv.is_file():
         segs_t = load_csv_segments(terrain_source_csv)
         if len(segs_t) >= 2:
@@ -588,7 +750,8 @@ def main() -> None:
                 zip_bytes=zb_t,
                 zip_count=zc_t,
                 dominant_scale=sc_t,
-                batch_startup_ms=700.0,
+                batch_startup_ms=800.0,
+                mapping_batch_startup_ms=800.0,
                 apply_benchmark_gpu_scale=True,
                 supports_batched_animations=False,
                 reference_gpu_time_scale=args.reference_gpu_time_scale,
@@ -619,7 +782,8 @@ def main() -> None:
                 zip_bytes=zb_k,
                 zip_count=zc_k,
                 dominant_scale=sc_k,
-                batch_startup_ms=35000.0,
+                batch_startup_ms=45000.0,
+                mapping_batch_startup_ms=16000.0,
                 apply_benchmark_gpu_scale=False,
                 supports_batched_animations=True,
                 reference_gpu_time_scale=args.reference_gpu_time_scale,
@@ -649,38 +813,59 @@ def main() -> None:
             zip_bytes=zb_s,
             zip_count=zc_s,
             dominant_scale=sc_s,
-            batch_startup_ms=30000.0,
+            batch_startup_ms=45000.0,
+            mapping_batch_startup_ms=16000.0,
             apply_benchmark_gpu_scale=False,
             supports_batched_animations=True,
             reference_gpu_time_scale=args.reference_gpu_time_scale,
             scale_multipliers={"2": 0.55, "3": 0.80, "4": 1.0},
             scale_bytes_multipliers=default_scale_bytes_mult,
-            source_name=args.seedvr2_csv.stem,
+            source_name=f"{args.seedvr2_csv.stem}#seg{len(segs_s) - 1}",
         )
         out_s = args.config_dir / "estimation-model-seedvr2-3b.json"
         write_model_json(out_s, "seedvr2-3b", pm_s, prof_s)
         print(f"[seedvr2-3b] wrote {out_s} | wall={wall_s:.1f}s | CV={cv_s}")
 
-    # 4. Real-ESRGAN (merge ALL segments of the full run; preserve benchmark & legacy buckets)
-    if args.realesrgan_csv.is_file():
-        segs_r = load_csv_segments(args.realesrgan_csv)
-        recs_r: list[dict[str, Any]] = []
-        wall_r = 0.0
-        zw_r = 0.0
-        zb_r = 0
-        zc_r = 0
-        sc_r = 2
-        for seg in segs_r:
+    # 4. Real-ESRGAN (merge post-optimization x4 segments; newest run wins on overlap,
+    #    skip non-realesrgan segments like terrain-seam-hd or diffusion batches)
+    re_by_key: dict[tuple[str, int, str], dict[str, Any]] = {}
+    wall_r = 0.0
+    zw_r = 0.0
+    zb_r = 0
+    zc_r = 0
+    sc_r = 4
+    re_sources: list[str] = []
+    for csv_path in args.realesrgan_csvs:
+        if not csv_path.is_file():
+            continue
+        segs_r = load_csv_segments(csv_path)
+        for seg_idx, seg in enumerate(segs_r):
+            if not seg:
+                continue
+            algos = {r.get("algorithm", "") for r in seg if r.get("algorithm")}
+            if algos and "realesrgan" not in algos:
+                continue
+            # Filter out terrain-only segments in older logs lacking an algorithm column
+            cats = {r.get("category", "") for r in seg if r.get("category")}
+            if not algos and cats == {"本体 / 地图 / 地表地块"}:
+                continue
             r_seg, w_seg, zw_seg, zb_seg, zc_seg, sc_seg = extract_segment_records(
                 seg,
                 supports_batched_animations=False,
             )
-            recs_r.extend(r_seg)
+            if not r_seg:
+                continue
+            for rec in r_seg:
+                rk = (normalize_resource_key(rec["resource"]), rec["res_type"], rec["regime"])
+                re_by_key[rk] = rec
             wall_r += w_seg
             zw_r += zw_seg
             zb_r += zb_seg
             zc_r += zc_seg
             sc_r = sc_seg
+            re_sources.append(f"{csv_path.stem}#seg{seg_idx}")
+    recs_r = list(re_by_key.values())
+    if recs_r:
         pm_r, prof_r, cv_r = build_physical_model(
             algorithm="realesrgan",
             records=recs_r,
@@ -688,13 +873,14 @@ def main() -> None:
             zip_bytes=zb_r,
             zip_count=zc_r,
             dominant_scale=sc_r,
-            batch_startup_ms=4000.0,
+            batch_startup_ms=5300.0,
+            mapping_batch_startup_ms=5300.0,
             apply_benchmark_gpu_scale=True,
             supports_batched_animations=False,
             reference_gpu_time_scale=args.reference_gpu_time_scale,
-            scale_multipliers={"2": 1.0, "3": 1.03, "4": 1.08},
-            scale_bytes_multipliers=default_scale_bytes_mult,
-            source_name=args.realesrgan_csv.stem,
+            scale_multipliers={"2": 0.92, "3": 0.96, "4": 1.0},
+            scale_bytes_multipliers=realesrgan_scale_bytes_mult,
+            source_name="+".join(re_sources),
         )
         out_r = args.config_dir / "estimation-model-realesrgan.json"
         write_model_json(

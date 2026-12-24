@@ -124,6 +124,8 @@ bool loadPhysicalModel(const QJsonObject & object, PhysicalModel & target)
 	target.supportsBatchedAnimations = object.value("supportsBatchedAnimations").toBool(true);
 	target.referenceGpuTimeScale = std::clamp(object.value("referenceGpuTimeScale").toDouble(1.0), 0.05, 10.0);
 	target.batchStartupMs = std::max(0.0, object.value("batchStartupMs").toDouble(0.0));
+	const double rawMappingStartupMs = object.value("mappingBatchStartupMs").toDouble(-1.0);
+	target.mappingBatchStartupMs = rawMappingStartupMs >= 0.0 ? rawMappingStartupMs : -1.0;
 	target.zipOverheadMs = std::max(0.0, object.value("zipOverheadMs").toDouble(50.0));
 	target.zipMsPerMb = std::max(0.0, object.value("zipMsPerMb").toDouble(28.0));
 	target.refineStartupMs = std::max(0.0, object.value("refineStartupMs").toDouble(0.0));

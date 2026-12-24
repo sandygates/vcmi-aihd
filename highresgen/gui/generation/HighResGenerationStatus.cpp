@@ -1236,6 +1236,7 @@ void HighResModDialog::updateEstimate()
 		generationController->state.currentResourceUnits.clear();
 		generationController->state.currentTotalWorkload = {};
 		generationController->state.currentResourceWorkloads.clear();
+		generationController->state.currentAlgorithmEtaOverheads.clear();
 		estimateLabel->setText(
 			tr("Resources %1 | Mappings %2 | Outputs %3 | Size %4 | Time %5")
 				.arg(0)
@@ -1391,6 +1392,10 @@ void HighResModDialog::updateEstimate()
 				return;
 
 			HighResModGenerator::GenerationEstimate estimate;
+			std::map<
+				HighResModGenerator::EAlgorithm,
+				HighResModGenerator::Options::BatchEtaOverhead
+			> algorithmEtaOverheads;
 			for(const auto & [algorithm, algorithmResources] : resourcesByAlgorithm)
 			{
 				HighResModGenerator::EstimateContext context;
@@ -1420,8 +1425,16 @@ void HighResModDialog::updateEstimate()
 					loader,
 					context
 				);
+				algorithmEtaOverheads[algorithm] = {
+					algorithmEstimate.estimatedStartupMs,
+					algorithmEstimate.estimatedZipMs,
+					algorithmEstimate.estimatedRefineMs,
+				};
 				estimate.estimatedBytes += algorithmEstimate.estimatedBytes;
 				estimate.estimatedMs += algorithmEstimate.estimatedMs;
+				estimate.estimatedStartupMs += algorithmEstimate.estimatedStartupMs;
+				estimate.estimatedZipMs += algorithmEstimate.estimatedZipMs;
+				estimate.estimatedRefineMs += algorithmEstimate.estimatedRefineMs;
 				estimate.taskCount += algorithmEstimate.taskCount;
 				estimate.sourceUnits += algorithmEstimate.sourceUnits;
 				estimate.selectedResources += algorithmEstimate.selectedResources;
@@ -1460,6 +1473,7 @@ void HighResModDialog::updateEstimate()
 					generation,
 					expectedContextKey,
 					estimate = std::move(estimate),
+					algorithmEtaOverheads = std::move(algorithmEtaOverheads),
 					scales,
 					mappingCount
 				]()
@@ -1491,6 +1505,7 @@ void HighResModDialog::updateEstimate()
 					generationController->state.currentResourceUnits = estimate.resourceUnits;
 					generationController->state.currentTotalWorkload = estimate.totalWorkload;
 					generationController->state.currentResourceWorkloads = estimate.resourceWorkloads;
+					generationController->state.currentAlgorithmEtaOverheads = algorithmEtaOverheads;
 					estimateUpToDate = true;
 					QStringList scaleLabels;
 					for(int scale : scales)
@@ -1552,6 +1567,7 @@ void HighResModDialog::updateEstimateSync()
 		generationController->state.currentResourceUnits.clear();
 		generationController->state.currentTotalWorkload = {};
 		generationController->state.currentResourceWorkloads.clear();
+		generationController->state.currentAlgorithmEtaOverheads.clear();
 		estimateLabel->setText(
 			tr("Resources %1 | Mappings %2 | Outputs %3 | Size %4 | Time %5")
 				.arg(0)
@@ -1667,6 +1683,10 @@ void HighResModDialog::updateEstimateSync()
 	}
 
 	HighResModGenerator::GenerationEstimate estimate;
+	std::map<
+		HighResModGenerator::EAlgorithm,
+		HighResModGenerator::Options::BatchEtaOverhead
+	> algorithmEtaOverheads;
 	for(const auto & [algorithm, algorithmResources] : resourcesByAlgorithm)
 	{
 		HighResModGenerator::EstimateContext context;
@@ -1696,8 +1716,16 @@ void HighResModDialog::updateEstimateSync()
 			nullptr,
 			context
 		);
+		algorithmEtaOverheads[algorithm] = {
+			algorithmEstimate.estimatedStartupMs,
+			algorithmEstimate.estimatedZipMs,
+			algorithmEstimate.estimatedRefineMs,
+		};
 		estimate.estimatedBytes += algorithmEstimate.estimatedBytes;
 		estimate.estimatedMs += algorithmEstimate.estimatedMs;
+		estimate.estimatedStartupMs += algorithmEstimate.estimatedStartupMs;
+		estimate.estimatedZipMs += algorithmEstimate.estimatedZipMs;
+		estimate.estimatedRefineMs += algorithmEstimate.estimatedRefineMs;
 		estimate.taskCount += algorithmEstimate.taskCount;
 		estimate.sourceUnits += algorithmEstimate.sourceUnits;
 		estimate.selectedResources += algorithmEstimate.selectedResources;
@@ -1733,6 +1761,7 @@ void HighResModDialog::updateEstimateSync()
 	generationController->state.currentResourceUnits = estimate.resourceUnits;
 	generationController->state.currentTotalWorkload = estimate.totalWorkload;
 	generationController->state.currentResourceWorkloads = estimate.resourceWorkloads;
+	generationController->state.currentAlgorithmEtaOverheads = std::move(algorithmEtaOverheads);
 	estimateUpToDate = true;
 	QStringList scaleLabels;
 	for(int scale : selectedScales())
