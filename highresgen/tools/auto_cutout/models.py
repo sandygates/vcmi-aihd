@@ -231,6 +231,7 @@ class Sam2Runner:
         bbox: list[float] | None = None,
         positive_points: list[list[float]] | None = None,
         negative_points: list[list[float]] | None = None,
+        prefer_whole_object: bool = True,
     ) -> tuple[Image.Image, float]:
         self._ensure_loaded()
         import torch  # type: ignore
@@ -265,7 +266,23 @@ class Sam2Runner:
             inputs["original_sizes"],
         )[0]
         scores = outputs.iou_scores.cpu().numpy()[0, 0]
-        best_idx = int(np.argmax(scores))
+        if prefer_whole_object and len(scores) >= 3:
+            # SAM 2.1 multimask outputs [sub-part, part, whole-object]; avoid picking a tiny face/helmet
+            # sub-mask when a larger whole-object mask has comparable predicted IoU.
+            max_score = float(np.max(scores))
+            best_idx = int(np.argmax(scores))
+            best_area = -1
+            for cand_idx in range(len(scores)):
+                if float(scores[cand_idx]) < max_score - 0.14:
+                    continue
+                cand_bin = masks[0, cand_idx].numpy() > 0.5
+                area = int(cand_bin.sum())
+                cov = area / max(1, cand_bin.size)
+                if cov <= 0.94 and area > best_area:
+                    best_area = area
+                    best_idx = cand_idx
+        else:
+            best_idx = int(np.argmax(scores))
         best_score = float(scores[best_idx])
         binary = (masks[0, best_idx].numpy() > 0.5).astype(np.uint8) * 255
         return Image.fromarray(binary, mode="L"), best_score

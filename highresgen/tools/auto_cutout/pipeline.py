@@ -236,21 +236,24 @@ def _norm_to_px_box(box: Any, width: int, height: int) -> list[float] | None:
 def run_vlm_select(
     source: Image.Image,
     vlm_config: VlmConfig,
-    birefnet: BiRefNetRunner,
+    birefnet: BiRefNetRunner | None,
     extra_candidates: dict[str, Image.Image] | None = None,
+    precomputed_birefnet: dict[str, Image.Image] | None = None,
 ) -> AutoCutoutResult:
     """Scheme 1: Generate multi-algorithm candidates and use Qwen3-VL-8B to pick the best cutout."""
     t0 = time.monotonic()
     raw_candidates: list[tuple[str, str, Image.Image]] = []
 
-    m_portrait = birefnet.predict(source, "portrait")
-    m_general = birefnet.predict(source, "general")
-    if m_portrait is not None:
-        raw_candidates.append(("birefnet-portrait", "BiRefNet肖像", m_portrait))
-    if m_general is not None:
-        raw_candidates.append(("birefnet-general", "BiRefNet通用", m_general))
+    pre = precomputed_birefnet or {}
+    m_portrait = pre.get("portrait") if "portrait" in pre else (birefnet.predict(source, "portrait") if birefnet else None)
+    m_general = pre.get("general") if "general" in pre else (birefnet.predict(source, "general") if birefnet else None)
+    # Put BiRefNet-Union first as the recall-preserving default anchor.
     if m_portrait is not None and m_general is not None:
         raw_candidates.append(("birefnet-union", "BiRefNet联合", _max_combine(m_portrait, m_general)))
+    if m_general is not None:
+        raw_candidates.append(("birefnet-general", "BiRefNet通用", m_general))
+    if m_portrait is not None:
+        raw_candidates.append(("birefnet-portrait", "BiRefNet肖像", m_portrait))
 
     label_map = {"grabcut": "GrabCut", "projection": "投影抠图"}
     for key, mask in (extra_candidates or {}).items():
@@ -293,9 +296,9 @@ def run_vlm_select(
         "图片第一列是原图(ORIGINAL)，后面每一列是一个抠图候选（上排是透明棋盘格抠图效果，下排是原图叠青绿色轮廓线）。\n"
         f"候选列表：\n{options_text}\n\n"
         "请按以下红线标准评选最佳候选：\n"
-        "1. 主体完整（最重要）：头部、脸、角、翅膀、武器、披风、肩甲不能被切掉或出现大缺口；\n"
-        "2. 背景干净：不能残留大片背景天空/墙壁/边框；\n"
-        "3. 边缘贴合：轮廓紧贴角色主体，无大片误连。\n\n"
+        "1. 主体完整（最高优先级）：头部、脸、角、翅膀、武器、披风、暗色肩甲绝不能被切掉；若两个候选相近，优先选更完整（BiRefNet联合）而不是切掉暗部衣角的单模型；\n"
+        "2. 背景干净：仅当某候选残留明显大片背景/边框时才淘汰它；\n"
+        "3. 极端漏抠救场：若 BiRefNet 前景占比异常偏低（主体大面积缺失），优先改选更完整的 GrabCut 或其他候选。\n\n"
         "输出严格 JSON：\n"
         '{"winner": "A", "verdict": "PASS或WARN或NEEDS_MANUAL", "score": 0到100整数, '
         '"defects": ["主要瑕疵，无则空数组"], "reason": "一句简短中文结论(不超过45字)"}'
@@ -346,6 +349,7 @@ def run_vlm_sam2_loop(
     sam2: Sam2Runner,
     birefnet: BiRefNetRunner | None = None,
     max_rounds: int = 2,
+    precomputed_birefnet: dict[str, Image.Image] | None = None,
 ) -> AutoCutoutResult:
     """Scheme 2+3: Qwen3-VL-8B grounding -> SAM 2.1 CUDA -> BiRefNet edge fusion -> VLM self-correction loop."""
     t0 = time.monotonic()
@@ -386,11 +390,14 @@ def run_vlm_sam2_loop(
     if not pos_pts:
         pos_pts = [[(bbox[0] + bbox[2]) * 0.5, (bbox[1] + bbox[3]) * 0.5]]
 
-    # Precompute one BiRefNet edge-refinement mask (0 VRAM, runs on CPU ORT 1.32)
+    # Build a strong BiRefNet-Union reference mask when available so VLM+SAM2 never loses body recall.
     birefnet_ref: Image.Image | None = None
-    if birefnet is not None:
-        variant = "portrait" if subject_type == "portrait" else "general"
-        birefnet_ref = birefnet.predict(source, variant)
+    m_p = precomputed_birefnet.get("portrait") if precomputed_birefnet else (birefnet.predict(source, "portrait") if birefnet else None)
+    m_g = precomputed_birefnet.get("general") if precomputed_birefnet else (birefnet.predict(source, "general") if birefnet else None)
+    if m_p is not None and m_g is not None:
+        birefnet_ref = _max_combine(m_p, m_g)
+    else:
+        birefnet_ref = m_g or m_p
 
     best_mask: Image.Image | None = None
     best_score = -1
@@ -413,8 +420,22 @@ def run_vlm_sam2_loop(
             bbox=bbox,
             positive_points=pos_pts,
             negative_points=neg_pts,
+            prefer_whole_object=True,
         )
-        candidate_mask = _fuse_sam2_with_birefnet(sam_mask, birefnet_ref)
+        # Anchor on BiRefNet-Union when healthy (>=15% cov) and use SAM 2.1 to rescue collapsed BiRefNet
+        # frames (like dark creatures) or add missing semantic parts without shrinking the body.
+        if birefnet_ref is not None:
+            bi_cov = _mask_coverage(birefnet_ref)
+            sam_cov = _mask_coverage(sam_mask)
+            if bi_cov < 0.15 and sam_cov >= 0.15:
+                candidate_mask = sam_mask
+            elif sam_cov < bi_cov * 0.65:
+                # SAM 2.1 only grabbed a sub-part (e.g. head/helmet); preserve BiRefNet-Union body + SAM2 union.
+                candidate_mask = _max_combine(birefnet_ref, sam_mask)
+            else:
+                candidate_mask = _fuse_sam2_with_birefnet(sam_mask, birefnet_ref)
+        else:
+            candidate_mask = sam_mask
         cov = _mask_coverage(candidate_mask)
 
         audit_sheet = _compose_audit_sheet(source, candidate_mask, round_idx)
