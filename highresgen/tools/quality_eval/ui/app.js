@@ -8,6 +8,48 @@
   const CANDIDATES = DATA.candidates || [];
   const VETO_TAGS = DATA.veto_tags || [];
   const STORAGE_KEY = `vcmi_quality_eval_reviews_${DATA.report_id || "default"}`;
+  const VISIBLE_STORAGE_KEY = `vcmi_quality_eval_visible_${DATA.report_id || "default"}`;
+  const BOTTOM_COLLAPSED_KEY = "vcmi_quality_eval_bottom_collapsed";
+
+  function loadBottomCollapsed() {
+    try {
+      return localStorage.getItem(BOTTOM_COLLAPSED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  function saveBottomCollapsed(collapsed) {
+    try {
+      localStorage.setItem(BOTTOM_COLLAPSED_KEY, collapsed ? "1" : "0");
+    } catch {
+      // Ignore storage quota errors in restricted file:// contexts.
+    }
+  }
+
+  function loadVisibleCandidates() {
+    try {
+      const raw = localStorage.getItem(VISIBLE_STORAGE_KEY);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) {
+          const valid = arr.filter((name) => CANDIDATES.includes(name));
+          if (valid.length > 0) return new Set(valid);
+        }
+      }
+    } catch {
+      // Fallback to showing all candidates.
+    }
+    return new Set(CANDIDATES);
+  }
+
+  function saveVisibleCandidates() {
+    try {
+      localStorage.setItem(VISIBLE_STORAGE_KEY, JSON.stringify([...state.visibleCandidates]));
+    } catch {
+      // Ignore storage quota errors in restricted file:// contexts.
+    }
+  }
 
   const state = {
     filter: "all",
@@ -21,6 +63,9 @@
     showOrig: true,
     origPixelated: true,
     showFaceBox: true,
+    visibleCandidates: loadVisibleCandidates(),
+    algoPopoverOpen: false,
+    bottomCollapsed: loadBottomCollapsed(),
     mode: "side", // side | wipe | flicker | diff
     zoomMode: "fit",
     scale: 1,
@@ -106,16 +151,127 @@
     return state.blindOrders[itemId];
   }
 
-  function displayName(key, itemId) {
-    if (key === "orig") return "原图 (Original)";
-    if (!state.blind) return key;
-    const order = getBlindOrder(itemId);
-    const idx = order.indexOf(key);
-    return idx >= 0 ? `方案 ${String.fromCharCode(65 + idx)}` : key;
+  function getVisibleCandidates() {
+    return CANDIDATES.filter((c) => state.visibleCandidates.has(c));
   }
 
   function getOrderedCandidates(itemId) {
-    return state.blind ? getBlindOrder(itemId) : CANDIDATES;
+    const base = state.blind ? getBlindOrder(itemId) : CANDIDATES;
+    return base.filter((c) => state.visibleCandidates.has(c));
+  }
+
+  function displayName(key, itemId) {
+    if (key === "orig") return "原图 (Original)";
+    if (!state.blind) return key;
+    const order = getOrderedCandidates(itemId);
+    const idx = order.indexOf(key);
+    if (idx >= 0) return `方案 ${String.fromCharCode(65 + idx)}`;
+    const fullIdx = getBlindOrder(itemId).indexOf(key);
+    return fullIdx >= 0 ? `隐藏方案 ${fullIdx + 1}` : key;
+  }
+
+  function syncActiveModeKeys(item) {
+    const ordered = item ? getOrderedCandidates(item.id) : getVisibleCandidates();
+    const allowed = new Set(["orig", ...ordered]);
+    if (!allowed.has(state.wipeLeft)) {
+      state.wipeLeft = ordered[0] || "orig";
+    }
+    if (!allowed.has(state.wipeRight)) {
+      state.wipeRight = ordered.find((k) => k !== state.wipeLeft) || (state.wipeLeft !== "orig" ? "orig" : (ordered[0] || "orig"));
+    }
+    if (!allowed.has(state.flickerKey)) {
+      state.flickerKey = ordered[0] || "orig";
+    }
+    if (!allowed.has(state.diffA)) {
+      state.diffA = "orig";
+    }
+    if (!allowed.has(state.diffB)) {
+      state.diffB = ordered.find((k) => k !== state.diffA) || ordered[0] || "orig";
+    }
+  }
+
+  function applyCandidateVisibilityChange() {
+    saveVisibleCandidates();
+    syncActiveModeKeys(currentItem());
+    renderAlgoPicker();
+    renderHeaderAndLeaderboard();
+    renderStage();
+  }
+
+  function toggleCandidate(name) {
+    if (state.visibleCandidates.has(name)) {
+      state.visibleCandidates.delete(name);
+    } else {
+      state.visibleCandidates.add(name);
+    }
+    applyCandidateVisibilityChange();
+  }
+
+  function soloCandidate(name) {
+    state.visibleCandidates = new Set([name]);
+    applyCandidateVisibilityChange();
+  }
+
+  function setAlgoPopoverOpen(open) {
+    state.algoPopoverOpen = Boolean(open) && !state.blind;
+    const pop = document.getElementById("algo-popover");
+    const btn = document.getElementById("btn-algo-picker");
+    if (pop) pop.classList.toggle("hidden", !state.algoPopoverOpen);
+    if (btn) {
+      btn.setAttribute("aria-expanded", String(state.algoPopoverOpen));
+      btn.classList.toggle("active", !state.blind && (state.visibleCandidates.size < CANDIDATES.length || state.algoPopoverOpen));
+    }
+  }
+
+  function renderAlgoPicker() {
+    const btn = document.getElementById("btn-algo-picker");
+    const pop = document.getElementById("algo-popover");
+    const list = document.getElementById("algo-popover-list");
+    if (!btn || !pop || !list) return;
+
+    const total = CANDIDATES.length;
+    const vis = state.visibleCandidates.size;
+    if (state.blind) {
+      state.algoPopoverOpen = false;
+      pop.classList.add("hidden");
+      btn.disabled = true;
+      btn.classList.remove("active");
+      btn.setAttribute("aria-expanded", "false");
+      btn.textContent = `算法：${vis}/${total} (盲测)`;
+      return;
+    }
+
+    btn.disabled = false;
+    btn.textContent = vis === total ? `算法：全部 (${total}) ▾` : `算法：${vis}/${total} ▾`;
+    btn.classList.toggle("active", vis < total || state.algoPopoverOpen);
+    pop.classList.toggle("hidden", !state.algoPopoverOpen);
+    btn.setAttribute("aria-expanded", String(state.algoPopoverOpen));
+
+    const summaryCands = DATA.summary?.candidates || {};
+    list.innerHTML = CANDIDATES.map((name) => {
+      const checked = state.visibleCandidates.has(name);
+      const avg = summaryCands[name]?.avg_score;
+      return `
+        <div class="algo-option">
+          <label class="algo-option-label" title="${escapeHtml(name)}">
+            <input type="checkbox" data-algo-check="${escapeHtml(name)}" ${checked ? "checked" : ""}>
+            <span class="algo-option-name">${escapeHtml(name)}</span>
+            ${avg != null ? `<span class="algo-option-score">${avg}</span>` : ""}
+          </label>
+          <button type="button" class="algo-only-btn" data-algo-solo="${escapeHtml(name)}" title="仅显示该算法">仅看</button>
+        </div>
+      `;
+    }).join("");
+
+    list.querySelectorAll("[data-algo-check]").forEach((chk) => {
+      chk.addEventListener("change", () => toggleCandidate(chk.dataset.algoCheck));
+    });
+    list.querySelectorAll("[data-algo-solo]").forEach((soloBtn) => {
+      soloBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        soloCandidate(soloBtn.dataset.algoSolo);
+      });
+    });
   }
 
   function filteredItems() {
@@ -174,7 +330,7 @@
 
     const lb = document.getElementById("leaderboard-strip");
     if (state.blind) {
-      lb.innerHTML = `<div class="lb-card"><span class="lb-name">盲测模式已开启</span><span class="lb-stat">总览榜与模型名已隐藏，关闭盲测后恢复显示</span></div>`;
+      lb.innerHTML = `<div class="lb-card"><span class="lb-name">盲测模式已开启</span><span class="lb-stat">当前对比 ${state.visibleCandidates.size}/${CANDIDATES.length} 个方案 · 总览榜与模型名已隐藏，关闭盲测后恢复显示</span></div>`;
       return;
     }
 
@@ -183,10 +339,16 @@
       if (r?.winner) humanWins[r.winner] = (humanWins[r.winner] || 0) + 1;
     }
 
-    lb.innerHTML = CANDIDATES.map((name) => {
+    const showAllHtml = state.visibleCandidates.size < CANDIDATES.length
+      ? `<button type="button" class="btn btn-xs active lb-show-all" id="btn-lb-show-all" title="显示全部算法">显示全部 (${state.visibleCandidates.size}/${CANDIDATES.length})</button>`
+      : "";
+
+    lb.innerHTML = showAllHtml + CANDIDATES.map((name) => {
       const cs = s.candidates[name] || {};
+      const visible = state.visibleCandidates.has(name);
       return `
-        <div class="lb-card">
+        <div class="lb-card lb-toggle ${visible ? "" : "lb-hidden"}" data-lb-cand="${escapeHtml(name)}" title="点击${visible ? "隐藏" : "显示"}「${escapeHtml(name)}」">
+          <input type="checkbox" class="lb-check" ${visible ? "checked" : ""} aria-label="显示 ${escapeHtml(name)}">
           <span class="lb-name">${escapeHtml(name)}</span>
           <span class="lb-score">均分 ${cs.avg_score ?? "-"}</span>
           <span class="lb-stat">通过 <strong>${cs.pass_count ?? 0}</strong></span>
@@ -197,6 +359,20 @@
         </div>
       `;
     }).join("");
+
+    lb.querySelector("#btn-lb-show-all")?.addEventListener("click", () => {
+      state.visibleCandidates = new Set(CANDIDATES);
+      applyCandidateVisibilityChange();
+    });
+    lb.querySelectorAll("[data-lb-cand]").forEach((card) => {
+      const name = card.dataset.lbCand;
+      const chk = card.querySelector(".lb-check");
+      card.addEventListener("click", (e) => {
+        if (e.target === chk) return;
+        toggleCandidate(name);
+      });
+      chk?.addEventListener("change", () => toggleCandidate(name));
+    });
   }
 
   function renderCategoryPills() {
@@ -232,13 +408,35 @@
       folders.map((f) => `<option value="${escapeHtml(f)}" ${f === state.folder ? "selected" : ""}>${escapeHtml(f)} (${counts[f]})</option>`).join("");
   }
 
+  function syncBottomCollapseUI() {
+    const content = document.getElementById("bottom-content");
+    const btn = document.getElementById("btn-toggle-bottom");
+    const arrow = document.getElementById("bottom-collapse-arrow");
+    const label = document.getElementById("bottom-collapse-label");
+    const miniNav = document.getElementById("bottom-collapse-nav");
+    if (!content) return;
+    content.classList.toggle("hidden", state.bottomCollapsed);
+    if (btn) btn.setAttribute("aria-expanded", String(!state.bottomCollapsed));
+    if (arrow) arrow.textContent = state.bottomCollapsed ? "▸" : "▾";
+    if (label) label.textContent = state.bottomCollapsed ? "展开诊断与复核区" : "收起诊断与复核区";
+    if (miniNav) miniNav.classList.toggle("hidden", !state.bottomCollapsed);
+    requestAnimationFrame(() => applyTransformAll(currentItem()));
+  }
+
+  function setNavCounterText(text) {
+    const el = document.getElementById("nav-counter");
+    if (el) el.textContent = text;
+    const mini = document.getElementById("nav-counter-mini");
+    if (mini) mini.textContent = text;
+  }
+
   function renderSidebar() {
     const items = filteredItems();
     const listEl = document.getElementById("item-list");
     const pagerEl = document.getElementById("sidebar-pager");
     if (!items.length) {
       listEl.innerHTML = `<div style="padding:16px;color:var(--muted);text-align:center;">无匹配项</div>`;
-      document.getElementById("nav-counter").textContent = "0 / 0";
+      setNavCounterText("0 / 0");
       if (pagerEl) pagerEl.classList.add("hidden");
       return;
     }
@@ -290,7 +488,7 @@
       });
     });
 
-    document.getElementById("nav-counter").textContent = `${idx + 1} / ${items.length}`;
+    setNavCounterText(`${idx + 1} / ${items.length}`);
   }
 
   function stopAnim() {
@@ -495,6 +693,19 @@
 
     if (state.mode === "side") {
       const keys = (state.showOrig ? ["orig"] : []).concat(ordered);
+      if (!keys.length) {
+        vp.innerHTML = `
+          <div class="empty-viewport-hint">
+            <div>当前未选择任何要显示的算法（原图参考也已关闭）</div>
+            <button type="button" class="btn active" id="btn-restore-algos">显示全部算法</button>
+          </div>
+        `;
+        vp.querySelector("#btn-restore-algos")?.addEventListener("click", () => {
+          state.visibleCandidates = new Set(CANDIDATES);
+          applyCandidateVisibilityChange();
+        });
+        return;
+      }
       const cols = keys.length <= 3 ? keys.length : Math.ceil(keys.length / 2);
       const rows = keys.length <= 3 ? 1 : 2;
       vp.innerHTML = `<div class="side-grid" style="grid-template-columns:repeat(${cols},minmax(0,1fr));grid-template-rows:repeat(${rows},minmax(0,1fr));">` +
@@ -618,6 +829,10 @@
     const panel = document.getElementById("diagnosis-panel");
     if (!item) { panel.innerHTML = ""; return; }
     const ordered = getOrderedCandidates(item.id);
+    if (!ordered.length) {
+      panel.innerHTML = `<div class="diag-empty">当前未选择显示任何算法，请在顶部「算法」菜单或总览栏中勾选要显示的算法。</div>`;
+      return;
+    }
     panel.innerHTML = ordered.map((name) => {
       const ev = item.evaluation.candidates[name];
       const m = item.metrics[name] || {};
@@ -681,9 +896,14 @@
       { id: "none_acceptable", label: "都不可接受 [X]", cls: "vote-bad" },
     ];
 
+    const hiddenVoteHtml =
+      rev.winner && rev.winner !== "tie" && rev.winner !== "none_acceptable" && !ordered.includes(rev.winner)
+        ? `<span class="badge badge-cat" title="当前已投票给被隐藏的算法">已投隐藏项：${escapeHtml(displayName(rev.winner, item.id))}</span>`
+        : "";
+
     voteWrap.innerHTML = voteOpts.map((o) =>
       `<button type="button" class="vote-btn ${o.cls} ${rev.winner === o.id ? "selected" : ""}" data-vote="${escapeHtml(o.id)}">${escapeHtml(o.label)}</button>`
-    ).join("");
+    ).join("") + hiddenVoteHtml;
 
     voteWrap.querySelectorAll(".vote-btn").forEach((b) => {
       b.addEventListener("click", () => setVote(item, b.dataset.vote));
@@ -746,6 +966,7 @@
     document.getElementById("stage-title").textContent = item.title;
     document.getElementById("stage-sub").textContent =
       `类别: ${ev.category_label} · 原始 ${item.orig_w}×${item.orig_h} → 高清 ${item.cand_w}×${item.cand_h} · 风险分 ${ev.risk_score} · 分歧度 ${ev.score_spread}${ev.vlm_summary ? " · VLM: " + ev.vlm_summary : ""}`;
+    syncActiveModeKeys(item);
     syncAnimTimer(item);
     renderModeExtra(item);
     renderViewport(item);
@@ -769,7 +990,8 @@
         <tbody>
           ${CANDIDATES.map((c) => {
             const cs = s.candidates[c] || {};
-            return `<tr><td><strong>${escapeHtml(c)}</strong></td><td>${cs.avg_score}</td><td>${cs.pass_count} (${cs.pass_rate_pct}%)</td><td>${cs.warn_count}</td><td>${cs.veto_count}</td><td>${cs.win_count}</td><td>${humanWins[c] || 0}</td></tr>`;
+            const hiddenTag = state.visibleCandidates.has(c) ? "" : ` <span class="badge badge-cat">已隐藏</span>`;
+            return `<tr><td><strong>${escapeHtml(c)}</strong>${hiddenTag}</td><td>${cs.avg_score}</td><td>${cs.pass_count} (${cs.pass_rate_pct}%)</td><td>${cs.warn_count}</td><td>${cs.veto_count}</td><td>${cs.win_count}</td><td>${humanWins[c] || 0}</td></tr>`;
           }).join("")}
         </tbody>
       </table>
@@ -811,6 +1033,36 @@
       e.target.classList.toggle("active", state.showFaceBox);
       e.target.textContent = `人脸框：${state.showFaceBox ? "开" : "关"}`;
       renderViewport(currentItem());
+    });
+    document.getElementById("btn-algo-picker")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setAlgoPopoverOpen(!state.algoPopoverOpen);
+    });
+    document.getElementById("algo-popover")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+    });
+    document.getElementById("btn-algo-all")?.addEventListener("click", () => {
+      state.visibleCandidates = new Set(CANDIDATES);
+      applyCandidateVisibilityChange();
+    });
+    document.getElementById("btn-algo-invert")?.addEventListener("click", () => {
+      const next = new Set();
+      for (const c of CANDIDATES) {
+        if (!state.visibleCandidates.has(c)) next.add(c);
+      }
+      state.visibleCandidates = next;
+      applyCandidateVisibilityChange();
+    });
+    document.getElementById("btn-algo-none")?.addEventListener("click", () => {
+      state.visibleCandidates = new Set();
+      applyCandidateVisibilityChange();
+    });
+    document.addEventListener("click", (e) => {
+      if (!state.algoPopoverOpen) return;
+      const wrap = document.getElementById("algo-picker-wrap");
+      if (wrap && !wrap.contains(e.target)) {
+        setAlgoPopoverOpen(false);
+      }
     });
     document.querySelectorAll("#mode-group .btn").forEach((b) => {
       b.addEventListener("click", () => {
@@ -877,6 +1129,14 @@
     });
     document.getElementById("btn-prev").addEventListener("click", () => stepItem(-1));
     document.getElementById("btn-next").addEventListener("click", () => stepItem(1));
+    document.getElementById("btn-prev-mini")?.addEventListener("click", () => stepItem(-1));
+    document.getElementById("btn-next-mini")?.addEventListener("click", () => stepItem(1));
+    document.getElementById("btn-toggle-bottom")?.addEventListener("click", () => {
+      state.bottomCollapsed = !state.bottomCollapsed;
+      saveBottomCollapsed(state.bottomCollapsed);
+      syncBottomCollapseUI();
+    });
+    window.addEventListener("resize", () => applyTransformAll(currentItem()));
     document.getElementById("note-input").addEventListener("input", (e) => {
       const item = currentItem();
       if (!item) return;
@@ -958,12 +1218,18 @@
     });
 
     window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        if (state.algoPopoverOpen) setAlgoPopoverOpen(false);
+        document.getElementById("summary-modal")?.classList.add("hidden");
+        return;
+      }
       if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") return;
       const item = currentItem();
       if (!item) return;
       if (e.key === "ArrowLeft") stepItem(-1);
       else if (e.key === "ArrowRight") stepItem(1);
       else if (e.key.toLowerCase() === "o") document.getElementById("btn-toggle-orig").click();
+      else if (e.key.toLowerCase() === "d") document.getElementById("btn-toggle-bottom")?.click();
       else if (e.key.toLowerCase() === "p" && item.is_animation) document.getElementById("btn-anim-play").click();
       else if (e.key === "," && item.is_animation) document.getElementById("btn-anim-prev").click();
       else if (e.key === "." && item.is_animation) document.getElementById("btn-anim-next").click();
@@ -987,6 +1253,9 @@
   }
 
   function renderAll() {
+    syncActiveModeKeys(currentItem());
+    syncBottomCollapseUI();
+    renderAlgoPicker();
     renderHeaderAndLeaderboard();
     renderFolderSelect();
     renderCategoryPills();

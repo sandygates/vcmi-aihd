@@ -22,6 +22,21 @@
         <button type="button" class="btn active" id="btn-orig-pixel" title="原图以像素原貌（Nearest）或平滑显示">原图：像素</button>
         <button type="button" class="btn active" id="btn-face-box" title="显示人脸高敏感 ROI 框">人脸框：开</button>
 
+        <div class="algo-picker-wrap" id="algo-picker-wrap">
+          <button type="button" class="btn" id="btn-algo-picker" aria-haspopup="true" aria-expanded="false" title="选择要显示参与对比的算法">算法：全部 ▾</button>
+          <div class="algo-popover hidden" id="algo-popover" role="menu">
+            <div class="algo-popover-head">
+              <strong>显示算法</strong>
+              <div class="algo-popover-actions">
+                <button type="button" class="btn btn-xs" id="btn-algo-all">全选</button>
+                <button type="button" class="btn btn-xs" id="btn-algo-invert">反选</button>
+                <button type="button" class="btn btn-xs" id="btn-algo-none">清空</button>
+              </div>
+            </div>
+            <div class="algo-popover-list" id="algo-popover-list"></div>
+          </div>
+        </div>
+
         <div class="control-group" id="mode-group" role="tablist" aria-label="对比模式">
           <button type="button" class="btn active" data-mode="side">并排</button>
           <button type="button" class="btn" data-mode="wipe">A/B 卷帘</button>
@@ -110,28 +125,42 @@
 
         <div class="viewport-area" id="viewport-area"></div>
 
-        <section class="diagnosis-panel" id="diagnosis-panel"></section>
+        <div class="bottom-collapse-bar" id="bottom-collapse-bar">
+          <button type="button" class="bottom-collapse-toggle" id="btn-toggle-bottom" aria-expanded="true" title="快捷键 D：折叠/展开下方诊断与复核区">
+            <span id="bottom-collapse-arrow">▾</span>
+            <span id="bottom-collapse-label">收起诊断与复核区</span>
+          </button>
+          <div class="bottom-collapse-nav hidden" id="bottom-collapse-nav">
+            <button type="button" class="btn btn-xs" id="btn-prev-mini">← 上一项</button>
+            <span id="nav-counter-mini">0 / 0</span>
+            <button type="button" class="btn btn-xs" id="btn-next-mini">下一项 →</button>
+          </div>
+        </div>
 
-        <footer class="review-dock">
-          <div class="review-row">
-            <div class="vote-buttons" id="vote-buttons"></div>
-            <div class="nav-wrap">
-              <span class="save-badge" id="save-badge">本地存储</span>
-              <button type="button" class="btn" id="btn-prev">← 上一项</button>
-              <span id="nav-counter">0 / 0</span>
-              <button type="button" class="btn" id="btn-next">下一项 →</button>
+        <div class="bottom-content" id="bottom-content">
+          <section class="diagnosis-panel" id="diagnosis-panel"></section>
+
+          <footer class="review-dock">
+            <div class="review-row">
+              <div class="vote-buttons" id="vote-buttons"></div>
+              <div class="nav-wrap">
+                <span class="save-badge" id="save-badge">本地存储</span>
+                <button type="button" class="btn" id="btn-prev">← 上一项</button>
+                <span id="nav-counter">0 / 0</span>
+                <button type="button" class="btn" id="btn-next">下一项 →</button>
+              </div>
             </div>
-          </div>
-          <div class="review-row review-tags-row">
-            <div class="veto-tags" id="veto-tags"></div>
-            <div class="note-wrap">
-              <input type="text" id="note-input" class="search-input" placeholder="人工复核备注（自动保存）...">
-              <label class="auto-next-label">
-                <input type="checkbox" id="chk-auto-next" checked> 投票后下一项
-              </label>
+            <div class="review-row review-tags-row">
+              <div class="veto-tags" id="veto-tags"></div>
+              <div class="note-wrap">
+                <input type="text" id="note-input" class="search-input" placeholder="人工复核备注（自动保存）...">
+                <label class="auto-next-label">
+                  <input type="checkbox" id="chk-auto-next" checked> 投票后下一项
+                </label>
+              </div>
             </div>
-          </div>
-        </footer>
+          </footer>
+        </div>
       </main>
     </div>
   </div>
