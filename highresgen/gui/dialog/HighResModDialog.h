@@ -288,6 +288,8 @@ private:
 	void setPreviewPlaying(bool playing);
 	void updatePreviewPlaybackControls();
 	void updateElapsedTime();
+	void scheduleProgressUiFlush();
+	void flushProgressUi();
 	void updateEstimateLabel();
 	void updateResourceRow(int row, const HighResModGenerator::ResourceInfo & info);
 	void scheduleEstimate();
@@ -592,9 +594,15 @@ private:
 	QTimer * selectionPreviewTimer;
 	QTimer * resourcePreviewTimer;
 	QTimer * uiLogFlushTimer;
+	QTimer * progressUiFlushTimer;
 	HighResGuiLogTarget * guiLogTargetPtr = nullptr;
 	QTreeWidgetItem * allResourcesRoot = nullptr;
 	bool selectionLocked = false;
+	bool uiLogViewDirty = false;
+	bool pendingPackStatusRefresh = false;
+	int pendingProgressPercent = 0;
+	QString pendingProgressStatus;
+	bool pendingProgressHasStatus = false;
 	std::atomic_bool deletionRunning{false};
 	bool sourceLoading = false;
 	bool initialCatalogLoaded = false;

@@ -1137,6 +1137,8 @@ void HighResModDialog::openAdvancedGui()
 
 void HighResModDialog::updateEstimateLabel()
 {
+	if(estimateLabel == nullptr || estimateLabel->isHidden())
+		return;
 	if(generationController->state.showLastRunSummary && generationController->state.lastRunDurationMs >= 0 && generationController->state.lastRunSizeBytes >= 0)
 	{
 		estimateLabel->setText(
@@ -1293,17 +1295,24 @@ void HighResModDialog::flushUiLogs()
 	if(batch.isEmpty())
 		return;
 
+	const bool logVisible = logView != nullptr && logView->isVisible();
 	QStringList visible;
-	visible.reserve(batch.size());
+	if(logVisible)
+		visible.reserve(batch.size());
 	for(const auto & entry : batch)
 	{
 		uiLogEntries.push_back({entry.level, entry.message});
-		if(entry.level >= uiLogLevelThreshold)
+		if(logVisible && entry.level >= uiLogLevelThreshold)
 			visible.push_back(entry.message);
 	}
 	constexpr int maxBufferedEntries = 5000;
 	if(uiLogEntries.size() > maxBufferedEntries)
 		uiLogEntries.remove(0, uiLogEntries.size() - maxBufferedEntries);
+	if(!logVisible)
+	{
+		uiLogViewDirty = true;
+		return;
+	}
 	if(!visible.isEmpty())
 		appendPlainTextPreservingScroll(logView, visible.join(QLatin1Char('\n')));
 }

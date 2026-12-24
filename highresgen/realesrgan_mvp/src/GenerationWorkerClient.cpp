@@ -588,7 +588,7 @@ GenerationRunSummary GenerationWorkerClient::runImpl(
 		nullptr,
 		nullptr,
 		TRUE,
-		CREATE_NO_WINDOW,
+		CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS,
 		nullptr,
 		job.baseDirectory.c_str(),
 		&startup,

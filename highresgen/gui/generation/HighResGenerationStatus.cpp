@@ -384,7 +384,21 @@ void HighResModDialog::resourcePackGenerated()
 		}
 	}
 	resourceModel->generatedScaleCacheComplete = false;
-	treeRefreshTimer->start();
+	if(
+		selectionLocked
+		&& (
+			advancedPanel == nullptr
+			|| !advancedPanel->isVisible()
+			|| diagnosticTabs->currentWidget() != generationScopePanel
+		)
+	)
+	{
+		pendingPackStatusRefresh = true;
+		return;
+	}
+	pendingPackStatusRefresh = false;
+	if(!treeRefreshTimer->isActive())
+		treeRefreshTimer->start();
 }
 
 
@@ -542,7 +556,12 @@ void HighResModDialog::refreshGenerationStatus()
 		}
 	}
 	if(selectionLocked)
-		setSelectionLocked(true);
+	{
+		updateTreeSelectionStates();
+		if(!resourceTable->isHidden())
+			updateResourceTableHeaderState();
+		return;
+	}
 	updateCategoryTreeWidth();
 	updateTreeSelectionStates();
 	rebuildMappingScopeTree();
@@ -555,37 +574,61 @@ void HighResModDialog::refreshGenerationStatus()
 
 void HighResModDialog::refreshDiagnostics()
 {
-	const int algorithmValue = static_cast<int>(selectedAlgorithm());
-	if(generationController->state.diagnosticAlgorithm != algorithmValue)
-	{
-		generationController->state.diagnosticAlgorithm = algorithmValue;
-		generationController->state.lastLogSize = -1;
-		generationController->state.lastCsvSize = -1;
-	}
+	if(advancedPanel == nullptr || !advancedPanel->isVisible())
+		return;
 
 	const QWidget * activeDiagnostic = diagnosticTabs->currentWidget();
+	if(
+		activeDiagnostic != pipelineLogPanel
+		&& activeDiagnostic != speedStatsTable
+		&& activeDiagnostic != httpAccessTable
+		&& activeDiagnostic != csvTable
+	)
+	{
+		return;
+	}
+
 	if(activeDiagnostic == pipelineLogPanel)
 	{
 		const QFileInfo logInfo(generationController->state.sessionLogPath);
-		if(logInfo.size() != generationController->state.lastLogSize
+		const qint64 currentSize = logInfo.exists() ? logInfo.size() : -1;
+		if(currentSize != generationController->state.lastLogSize
 			&& !pipelineLogView->textCursor().hasSelection())
 		{
-			generationController->state.lastLogSize = logInfo.size();
+			const qint64 previousSize = generationController->state.lastLogSize;
+			generationController->state.lastLogSize = currentSize;
 			QFile logFile(logInfo.absoluteFilePath());
 			if(logFile.open(QIODevice::ReadOnly))
 			{
 				constexpr qint64 maxBytes = 512 * 1024;
-				if(logFile.size() > maxBytes)
-					logFile.seek(logFile.size() - maxBytes);
-				QStringList lines = QString::fromUtf8(logFile.readAll()).split('\n', Qt::SkipEmptyParts);
-				if(logFile.pos() > maxBytes && !lines.empty())
-					lines.removeFirst();
-				while(lines.size() > 400)
-					lines.removeFirst();
-				setPlainTextPreservingScroll(
-					pipelineLogView,
-					lines.join('\n')
-				);
+				constexpr qint64 incrementalLimit = 256 * 1024;
+				if(
+					previousSize > 0
+					&& currentSize > previousSize
+					&& (currentSize - previousSize) <= incrementalLimit
+				)
+				{
+					logFile.seek(previousSize);
+					QString appended = QString::fromUtf8(logFile.readAll());
+					while(appended.endsWith(QLatin1Char('\n')) || appended.endsWith(QLatin1Char('\r')))
+						appended.chop(1);
+					if(!appended.isEmpty())
+						appendPlainTextPreservingScroll(pipelineLogView, appended);
+				}
+				else
+				{
+					if(logFile.size() > maxBytes)
+						logFile.seek(logFile.size() - maxBytes);
+					QStringList lines = QString::fromUtf8(logFile.readAll()).split('\n', Qt::SkipEmptyParts);
+					if(logFile.pos() > maxBytes && !lines.empty())
+						lines.removeFirst();
+					while(lines.size() > 400)
+						lines.removeFirst();
+					setPlainTextPreservingScroll(
+						pipelineLogView,
+						lines.join('\n')
+					);
+				}
 			}
 			else
 			{

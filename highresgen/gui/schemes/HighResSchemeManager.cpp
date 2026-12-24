@@ -1194,12 +1194,29 @@ QString HighResSchemeManager::defaultModelDirectory()
 
 	const QString systemDrive = qEnvironmentVariable("SystemDrive").toUpper()
 		+ QStringLiteral("/");
+	QString existingPopulatedDir;
+	int existingEntryCount = 0;
 	QStorageInfo selected;
 	qint64 selectedScore = -1;
 	for(const QStorageInfo & storage : QStorageInfo::mountedVolumes())
 	{
 		if(!storage.isValid() || !storage.isReady() || storage.isReadOnly())
 			continue;
+		const QString candidate = QDir::cleanPath(
+			QDir(storage.rootPath()).filePath(QStringLiteral("VCMI/highresgen/models"))
+		);
+		const QDir candidateDir(candidate);
+		if(candidateDir.exists())
+		{
+			const int count = candidateDir.entryList(
+				QDir::NoDotAndDotDot | QDir::Files | QDir::Dirs
+			).size();
+			if(count > existingEntryCount)
+			{
+				existingEntryCount = count;
+				existingPopulatedDir = candidate;
+			}
+		}
 		if(storage.bytesAvailable() < 512ll * 1024 * 1024)
 			continue;
 		const QString root = QDir::fromNativeSeparators(storage.rootPath());
@@ -1212,6 +1229,8 @@ QString HighResSchemeManager::defaultModelDirectory()
 			selectedScore = score;
 		}
 	}
+	if(!existingPopulatedDir.isEmpty())
+		return existingPopulatedDir;
 	if(selected.isValid())
 	{
 		return QDir::cleanPath(

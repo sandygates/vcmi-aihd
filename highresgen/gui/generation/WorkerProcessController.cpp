@@ -357,21 +357,6 @@ WorkerProcessController::~WorkerProcessController()
 
 QString WorkerProcessController::discoverExecutable()
 {
-	QSettings settings(QStringLiteral("VCMI"), QStringLiteral("HighResGenerator"));
-	const QString configured = settings.value(QStringLiteral("coreExecutable")).toString();
-	if(QFileInfo(configured).isFile())
-		return QFileInfo(configured).absoluteFilePath();
-
-	const QString legacyConfigured = settings.value(QStringLiteral("workerExecutable")).toString();
-	if(QFileInfo(legacyConfigured).fileName().compare(
-		   QStringLiteral("highres_realesrgan_core.exe"),
-		   Qt::CaseInsensitive
-	   ) == 0
-		&& QFileInfo(legacyConfigured).isFile())
-	{
-		return QFileInfo(legacyConfigured).absoluteFilePath();
-	}
-
 	const QString environmentPath = qEnvironmentVariable("VCMI_HIGH_RES_REALESRGAN_CORE").trimmed();
 	if(QFileInfo(environmentPath).isFile())
 		return QFileInfo(environmentPath).absoluteFilePath();
@@ -385,6 +370,21 @@ QString WorkerProcessController::discoverExecutable()
 	{
 		if(QFileInfo(candidate).isFile())
 			return QFileInfo(candidate).absoluteFilePath();
+	}
+
+	QSettings settings(QStringLiteral("VCMI"), QStringLiteral("HighResGenerator"));
+	const QString configured = settings.value(QStringLiteral("coreExecutable")).toString();
+	if(QFileInfo(configured).isFile())
+		return QFileInfo(configured).absoluteFilePath();
+
+	const QString legacyConfigured = settings.value(QStringLiteral("workerExecutable")).toString();
+	if(QFileInfo(legacyConfigured).fileName().compare(
+		   QStringLiteral("highres_realesrgan_core.exe"),
+		   Qt::CaseInsensitive
+	   ) == 0
+		&& QFileInfo(legacyConfigured).isFile())
+	{
+		return QFileInfo(legacyConfigured).absoluteFilePath();
 	}
 	return {};
 }

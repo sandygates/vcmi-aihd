@@ -770,7 +770,15 @@ private:
 			QStringLiteral("PYTORCH_CUDA_ALLOC_CONF"),
 			QStringLiteral("backend:cudaMallocAsync")
 		);
+		environment.insert(QStringLiteral("OMP_NUM_THREADS"), QStringLiteral("4"));
+		environment.insert(QStringLiteral("MKL_NUM_THREADS"), QStringLiteral("4"));
 		process->setProcessEnvironment(environment);
+		process->setCreateProcessArgumentsModifier(
+			[](QProcess::CreateProcessArguments * arguments)
+			{
+				arguments->flags |= CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS;
+			}
+		);
 		process->setWorkingDirectory(backendPath);
 		process->setProcessChannelMode(QProcess::SeparateChannels);
 		const std::filesystem::path readyPath = temporaryDirectory / L"worker-ready.json";
@@ -1537,7 +1545,15 @@ private:
 		environment.insert(QStringLiteral("PYTHONUNBUFFERED"), QStringLiteral("1"));
 		environment.insert(QStringLiteral("PYTHONUTF8"), QStringLiteral("1"));
 		environment.insert(QStringLiteral("PYTHONIOENCODING"), QStringLiteral("utf-8"));
+		environment.insert(QStringLiteral("OMP_NUM_THREADS"), QStringLiteral("4"));
+		environment.insert(QStringLiteral("MKL_NUM_THREADS"), QStringLiteral("4"));
 		process->setProcessEnvironment(environment);
+		process->setCreateProcessArgumentsModifier(
+			[](QProcess::CreateProcessArguments * arguments)
+			{
+				arguments->flags |= CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS;
+			}
+		);
 		process->setWorkingDirectory(QString::fromStdWString(comfyDirectory.wstring()));
 		process->setProcessChannelMode(QProcess::SeparateChannels);
 

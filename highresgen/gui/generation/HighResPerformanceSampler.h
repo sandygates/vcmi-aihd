@@ -14,8 +14,10 @@
 #include <QObject>
 #include <QString>
 
-class QProcess;
-class QTimer;
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 
 /// Combined host, GPU, and SeedVR2 worker metrics for one sampling interval.
 struct HighResPerformanceSnapshot
@@ -44,7 +46,7 @@ struct HighResPerformanceSnapshot
 	double vaeDecodeSeconds = -1.0;
 };
 
-/// Samples system resource usage continuously in the GUI process.
+/// Samples system resource usage continuously on a background thread.
 class HighResPerformanceSampler final : public QObject
 {
 	Q_OBJECT
@@ -60,16 +62,29 @@ signals:
 	void sampleReady(const HighResPerformanceSnapshot & snapshot);
 
 private:
-	void sampleNext();
-	void finishGpuQuery();
-	void emitSample(const HighResMvp::GpuStatus & gpu);
+	void samplerLoop();
+	HighResPerformanceSnapshot collectSnapshot(
+		HighResMvp::CpuTimes & previousCpuTimes,
+		bool & hasPreviousCpuTimes
+	);
 	void readWorkerTelemetry(HighResPerformanceSnapshot & snapshot) const;
+	bool initNvml();
+	void shutdownNvml();
+	bool queryNvmlGpuStatus(HighResMvp::GpuStatus & gpu);
+	HighResMvp::GpuStatus queryNvidiaSmiFallback();
 
-	QTimer * timer = nullptr;
-	QProcess * gpuQuery = nullptr;
 	QString telemetryFilePath;
-	HighResMvp::CpuTimes previousCpuTimes;
-	HighResMvp::SystemMetrics pendingSystemMetrics;
-	bool hasPreviousCpuTimes = false;
-	bool gpuQueryPending = false;
+	std::mutex stateMutex;
+	std::condition_variable stopCondition;
+	bool stopRequested = false;
+	std::atomic<bool> started{false};
+	std::thread samplerThread;
+	bool nvmlInitialized = false;
+	void * nvmlModule = nullptr;
+	void * nvmlDevice = nullptr;
+	void * nvmlUtilFn = nullptr;
+	void * nvmlMemFn = nullptr;
+	void * nvmlPowerFn = nullptr;
+	void * nvmlPowerLimitFn = nullptr;
+	void * nvmlTempFn = nullptr;
 };

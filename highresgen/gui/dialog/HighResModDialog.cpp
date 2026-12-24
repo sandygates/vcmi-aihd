@@ -198,15 +198,19 @@ HighResModDialog::HighResModDialog(
 	, selectionPreviewTimer(new QTimer(this))
 	, resourcePreviewTimer(new QTimer(this))
 	, uiLogFlushTimer(new QTimer(this))
+	, progressUiFlushTimer(new QTimer(this))
 {
 	QElapsedTimer constructionTimer;
 	constructionTimer.start();
 	logGlobal->debug("Qt GUI main window construction started");
 	generationController->beginUiSession(HighResUi::coreLogPath());
 	asyncTasksPool.setMaxThreadCount(2);
-	uiLogFlushTimer->setInterval(60);
+	uiLogFlushTimer->setInterval(120);
 	uiLogFlushTimer->setSingleShot(true);
 	connect(uiLogFlushTimer, &QTimer::timeout, this, &HighResModDialog::flushUiLogs);
+	progressUiFlushTimer->setInterval(100);
+	progressUiFlushTimer->setSingleShot(true);
+	connect(progressUiFlushTimer, &QTimer::timeout, this, &HighResModDialog::flushProgressUi);
 	auto guiLogTarget = std::make_unique<HighResGuiLogTarget>();
 	guiLogTargetPtr = guiLogTarget.get();
 	connect(
@@ -244,7 +248,7 @@ HighResModDialog::HighResModDialog(
 				std::max(0, completed);
 			generationController->state.currentResourceTotal =
 				std::max(0, total);
-			updateElapsedTime();
+			scheduleProgressUiFlush();
 		}
 	);
 	connect(
@@ -732,6 +736,19 @@ HighResModDialog::HighResModDialog(
 		this,
 		[this](int)
 		{
+			if(diagnosticTabs->currentWidget() == logPanel && uiLogViewDirty)
+			{
+				uiLogViewDirty = false;
+				rebuildUiLogView();
+			}
+			else if(
+				diagnosticTabs->currentWidget() == generationScopePanel
+				&& pendingPackStatusRefresh
+			)
+			{
+				pendingPackStatusRefresh = false;
+				refreshGenerationStatusAsync();
+			}
 			refreshDiagnostics();
 		}
 	);
@@ -739,10 +756,10 @@ HighResModDialog::HighResModDialog(
 	previewLabel->installEventFilter(this);
 	resourceInfoTimer->setInterval(10);
 	previewTimer->setInterval(previewPlaybackControls->intervalSpin->value());
-	monitorTimer->setInterval(750);
+	monitorTimer->setInterval(1000);
 	estimateTimer->setInterval(250);
 	estimateTimer->setSingleShot(true);
-	treeRefreshTimer->setInterval(200);
+	treeRefreshTimer->setInterval(3000);
 	treeRefreshTimer->setSingleShot(true);
 	searchTimer->setInterval(150);
 	searchTimer->setSingleShot(true);
@@ -1902,6 +1919,19 @@ void HighResModDialog::setAdvancedPanelVisible(bool visible)
 				if(newX != frame.left() || newY != frame.top())
 					move(newX, newY);
 			}
+		}
+		if(diagnosticTabs->currentWidget() == logPanel && uiLogViewDirty)
+		{
+			uiLogViewDirty = false;
+			rebuildUiLogView();
+		}
+		else if(
+			diagnosticTabs->currentWidget() == generationScopePanel
+			&& pendingPackStatusRefresh
+		)
+		{
+			pendingPackStatusRefresh = false;
+			refreshGenerationStatusAsync();
 		}
 		refreshDiagnostics();
 	}

@@ -29,7 +29,7 @@ public:
 	/// State shared by generation, diagnostics, and progress presentation.
 	struct State
 	{
-		bool benchmarkRunning = true;
+		bool benchmarkRunning = false;
 		bool benchmarkSucceeded = false;
 		bool benchmarkFailed = false;
 		QString lastEstimateLogKey;

@@ -483,26 +483,49 @@ void HighResModDialog::cancelGeneration()
 }
 
 
-void HighResModDialog::updateProgress(int percent, const QString & status)
+void HighResModDialog::scheduleProgressUiFlush()
+{
+	if(progressUiFlushTimer != nullptr && !progressUiFlushTimer->isActive())
+		progressUiFlushTimer->start();
+}
+
+
+void HighResModDialog::flushProgressUi()
 {
 	if(generationController->state.currentTotal > 0)
 	{
-		progressBar->setRange(0, generationController->state.currentTotal);
-		progressBar->setValue(
-			std::clamp(
-				generationController->state.currentCompleted,
-				0,
-				generationController->state.currentTotal
-			)
+		const int total = std::max(1, generationController->state.currentTotal);
+		const int value = std::clamp(
+			generationController->state.currentCompleted,
+			0,
+			total
 		);
+		if(progressBar->minimum() != 0 || progressBar->maximum() != total)
+			progressBar->setRange(0, total);
+		if(progressBar->value() != value)
+			progressBar->setValue(value);
 	}
 	else
 	{
-		progressBar->setRange(0, 100);
-		progressBar->setValue(std::clamp(percent, 0, 100));
+		const int value = std::clamp(pendingProgressPercent, 0, 100);
+		if(progressBar->minimum() != 0 || progressBar->maximum() != 100)
+			progressBar->setRange(0, 100);
+		if(progressBar->value() != value)
+			progressBar->setValue(value);
 	}
-	setStatusText(status);
+	if(pendingProgressHasStatus)
+		setStatusText(pendingProgressStatus);
 	updateElapsedTime();
+	updateEstimateLabel();
+}
+
+
+void HighResModDialog::updateProgress(int percent, const QString & status)
+{
+	pendingProgressPercent = std::clamp(percent, 0, 100);
+	pendingProgressStatus = status;
+	pendingProgressHasStatus = true;
+	scheduleProgressUiFlush();
 }
 
 
@@ -510,14 +533,6 @@ void HighResModDialog::updateProgressDetails(int completed, int total, qint64 re
 {
 	generationController->state.currentCompleted = std::max(0, completed);
 	generationController->state.currentTotal = std::max(0, total);
-	progressBar->setRange(0, std::max(1, generationController->state.currentTotal));
-	progressBar->setValue(
-		std::clamp(
-			generationController->state.currentCompleted,
-			0,
-			generationController->state.currentTotal
-		)
-	);
 	generationController->state.currentAcceleration = acceleration;
 	if(remainingMs >= 0)
 		generationController->state.expectedFinishAt = QDateTime::currentDateTime().addMSecs(remainingMs);
@@ -525,8 +540,7 @@ void HighResModDialog::updateProgressDetails(int completed, int total, qint64 re
 		generationController->state.expectedFinishAt = QDateTime::currentDateTime();
 	else
 		generationController->state.expectedFinishAt = QDateTime();
-	updateElapsedTime();
-	updateEstimateLabel();
+	scheduleProgressUiFlush();
 }
 
 
@@ -534,6 +548,10 @@ void HighResModDialog::generationFinished(const QString & modId)
 {
 	treeRefreshTimer->stop();
 	estimateTimer->stop();
+	if(progressUiFlushTimer != nullptr)
+		progressUiFlushTimer->stop();
+	pendingPackStatusRefresh = false;
+	pendingProgressHasStatus = false;
 	invalidateGuiPreviewSnapshots();
 	const qint64 durationMs = generationController->state.runStartedAt.isValid()
 		? std::max<qint64>(

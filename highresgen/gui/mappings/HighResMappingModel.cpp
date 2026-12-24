@@ -441,27 +441,51 @@ std::string resourceMatchName(const ResourcePath & resource)
 	return name;
 }
 
-const ResourcePath * findSelectedResource(
-	const ResourcePath & target,
-	const std::vector<ResourcePath> & resources
-)
+struct SelectedResourceIndex
 {
-	const ResourcePath * nameAndTypeMatch = nullptr;
-	const ResourcePath * nameMatch = nullptr;
-	const std::string targetMatchName = resourceMatchName(target);
-	for(const ResourcePath & resource : resources)
+	std::unordered_map<std::string, const ResourcePath *> exactByKey;
+	std::unordered_map<std::string, const ResourcePath *> byMatchNameAndType;
+	std::unordered_map<std::string, const ResourcePath *> byMatchName;
+
+	explicit SelectedResourceIndex(const std::vector<ResourcePath> & resources)
 	{
-		if(resource == target)
-			return &resource;
-		if(resourceMatchName(resource) != targetMatchName)
-			continue;
-		if(resource.getType() == target.getType())
-			nameAndTypeMatch = &resource;
-		else if(nameMatch == nullptr)
-			nameMatch = &resource;
+		exactByKey.reserve(resources.size());
+		byMatchNameAndType.reserve(resources.size());
+		byMatchName.reserve(resources.size());
+		for(const ResourcePath & resource : resources)
+		{
+			const std::string typeSuffix =
+				"|" + std::to_string(static_cast<int>(resource.getType()));
+			exactByKey.try_emplace(resource.getName() + typeSuffix, &resource);
+			const std::string matchName = resourceMatchName(resource);
+			byMatchNameAndType[matchName + typeSuffix] = &resource;
+			byMatchName.try_emplace(matchName, &resource);
+		}
 	}
-	return nameAndTypeMatch != nullptr ? nameAndTypeMatch : nameMatch;
-}
+
+	const ResourcePath * find(const ResourcePath & target) const
+	{
+		const std::string typeSuffix =
+			"|" + std::to_string(static_cast<int>(target.getType()));
+		if(const auto it = exactByKey.find(target.getName() + typeSuffix);
+			it != exactByKey.end())
+		{
+			return it->second;
+		}
+		const std::string matchName = resourceMatchName(target);
+		if(const auto it = byMatchNameAndType.find(matchName + typeSuffix);
+			it != byMatchNameAndType.end())
+		{
+			return it->second;
+		}
+		if(const auto it = byMatchName.find(matchName);
+			it != byMatchName.end())
+		{
+			return it->second;
+		}
+		return nullptr;
+	}
+};
 
 HighResUi::HighResMappingDefinition mappedDefinition(
 	const HighResUi::HighResMappingDefinition & definition,
@@ -786,16 +810,16 @@ HighResMappingModel::selectedMappingsForResources(
 ) const
 {
 	std::vector<HighResMappingDefinition> result;
+	if(resources.empty())
+		return result;
+	const SelectedResourceIndex index(resources);
 	for(const HighResMappingGroup & group : mappingGroups)
 	{
 		if(!group.selectable || !group.selected)
 			continue;
 		for(const HighResMappingDefinition & definition : group.mappings)
 		{
-			if(const ResourcePath * target = findSelectedResource(
-				   definition.target,
-				   resources
-			   ))
+			if(const ResourcePath * target = index.find(definition.target))
 				result.push_back(mappedDefinition(definition, *target));
 		}
 	}
@@ -806,7 +830,21 @@ size_t HighResMappingModel::selectedRuleCountForResources(
 	const std::vector<ResourcePath> & resources
 ) const
 {
-	return selectedMappingsForResources(resources).size();
+	if(resources.empty())
+		return 0;
+	const SelectedResourceIndex index(resources);
+	size_t count = 0;
+	for(const HighResMappingGroup & group : mappingGroups)
+	{
+		if(!group.selectable || !group.selected)
+			continue;
+		for(const HighResMappingDefinition & definition : group.mappings)
+		{
+			if(index.find(definition.target) != nullptr)
+				++count;
+		}
+	}
+	return count;
 }
 
 size_t HighResMappingModel::selectedGroupCount() const
@@ -824,6 +862,9 @@ size_t HighResMappingModel::selectedGroupCountForResources(
 	const std::vector<ResourcePath> & resources
 ) const
 {
+	if(resources.empty())
+		return 0;
+	const SelectedResourceIndex index(resources);
 	size_t result = 0;
 	for(const HighResMappingGroup & group : mappingGroups)
 	{
@@ -832,12 +873,9 @@ size_t HighResMappingModel::selectedGroupCountForResources(
 		const auto mapping = std::find_if(
 			group.mappings.begin(),
 			group.mappings.end(),
-			[&resources](const HighResMappingDefinition & definition)
+			[&index](const HighResMappingDefinition & definition)
 			{
-				return findSelectedResource(
-					definition.target,
-					resources
-				) != nullptr;
+				return index.find(definition.target) != nullptr;
 			}
 		);
 		if(mapping != group.mappings.end())

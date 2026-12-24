@@ -2,6 +2,7 @@
 """Persistent Kandinsky-ImageSR-2.0 Flash worker used by the VCMI generator core."""
 
 import argparse
+import ctypes
 import json
 import os
 import sys
@@ -11,6 +12,104 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+
+
+def lower_process_priority():
+    if os.name != "nt":
+        return
+    try:
+        kernel32 = ctypes.windll.kernel32
+        BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+        kernel32.SetPriorityClass(
+            kernel32.GetCurrentProcess(),
+            BELOW_NORMAL_PRIORITY_CLASS,
+        )
+    except Exception:
+        pass
+
+
+class _GpuDisplayPacer:
+    """Periodic CUDA sync + brief sleep so Windows DWM can composite smoothly on shared display GPUs."""
+
+    def __init__(self, torch_module, device):
+        self._torch = torch_module
+        self._device = device
+        default_interval = 60.0 if os.name == "nt" else 0.0
+        default_sleep = 18.0 if os.name == "nt" else 0.0
+        try:
+            interval_ms = float(
+                os.environ.get("VCMI_GPU_YIELD_INTERVAL_MS", str(default_interval))
+            )
+        except ValueError:
+            interval_ms = default_interval
+        try:
+            sleep_ms = float(
+                os.environ.get("VCMI_GPU_YIELD_SLEEP_MS", str(default_sleep))
+            )
+        except ValueError:
+            sleep_ms = default_sleep
+        self._interval_s = max(0.0, interval_ms) / 1000.0
+        self._sleep_s = max(0.0, sleep_ms) / 1000.0
+        self._enabled = self._interval_s > 0.0 and self._sleep_s > 0.0
+        self._last_yield = time.perf_counter()
+
+    def reset(self):
+        self._last_yield = time.perf_counter()
+
+    def maybe_yield(self, *, force=False, sync_before_check=False):
+        if not self._enabled:
+            return
+        if sync_before_check:
+            self._torch.cuda.synchronize(self._device)
+        now = time.perf_counter()
+        if not force and (now - self._last_yield) < self._interval_s:
+            return
+        if not sync_before_check:
+            self._torch.cuda.synchronize(self._device)
+        time.sleep(self._sleep_s)
+        self._last_yield = time.perf_counter()
+
+    def attach_to_pipeline(self, pipe):
+        if not self._enabled:
+            return
+
+        def _ff_hook(_module, inputs, _output):
+            # Synchronize mid-image only on large token grids so async CUDA launches
+            # cannot queue seconds of unbroken work ahead of Windows DWM.
+            large_grid = False
+            if inputs and hasattr(inputs[0], "ndim") and inputs[0].ndim >= 2:
+                large_grid = inputs[0].shape[1] >= 2048
+            self.maybe_yield(force=False, sync_before_check=large_grid)
+
+        def _vae_hook(_module, _inputs, _output):
+            self.maybe_yield(force=False, sync_before_check=True)
+
+        blocks = getattr(getattr(pipe, "transformer", None), "visual_transformer_blocks", None)
+        if blocks is not None:
+            for index, block in enumerate(blocks):
+                if index % 6 == 5:
+                    ff = getattr(block, "feed_forward", None)
+                    if ff is not None:
+                        ff.register_forward_hook(_ff_hook)
+        vae = getattr(pipe, "vae", None)
+        if vae is not None:
+            for submodule_name in ("encoder", "decoder"):
+                submodule = getattr(vae, submodule_name, None)
+                if submodule is not None:
+                    submodule.register_forward_hook(_vae_hook)
+
+
+def reclaim_vram_if_pressured(torch_module, device):
+    try:
+        free_bytes, _total_bytes = torch_module.cuda.mem_get_info(device)
+        allocated_bytes = torch_module.cuda.memory_allocated(device)
+        reserved_bytes = torch_module.cuda.memory_reserved(device)
+        free_mb = free_bytes / (1024.0 * 1024.0)
+        cached_unused_mb = max(0.0, (reserved_bytes - allocated_bytes) / (1024.0 * 1024.0))
+        if free_mb < 1024.0 or cached_unused_mb > 512.0:
+            torch_module.cuda.empty_cache()
+    except Exception:
+        pass
 
 
 def emit_protocol(stream, payload):
@@ -25,7 +124,6 @@ def write_json_atomic(path, payload):
     with open(temporary_path, "w", encoding="utf-8") as output:
         json.dump(payload, output, ensure_ascii=False)
         output.flush()
-        os.fsync(output.fileno())
     os.replace(temporary_path, path)
 
 
@@ -109,6 +207,7 @@ def write_telemetry(path, torch_module, *, active, oom_count, batch_size, last_s
 
 
 def main():
+    lower_process_priority()
     args = parse_args()
     backend_dir = Path(args.backend)
     if str(backend_dir) not in sys.path:
@@ -116,6 +215,8 @@ def main():
 
     import torch
     from kandinsky_image_sr.quantization import load_quantized_pipeline
+
+    torch.set_num_threads(max(1, min(4, os.cpu_count() or 4)))
 
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA GPU is required for Kandinsky-ImageSR-2.0 Flash.")
@@ -133,6 +234,9 @@ def main():
     pipe = load_quantized_pipeline(str(bundle_dir), weights_path, device)
     pipe.enable_acceleration()
 
+    pacer = _GpuDisplayPacer(torch, device)
+    pacer.attach_to_pipeline(pipe)
+
     # Warm up CUDA kernels so steady-state frame timing is smooth.
     warm_source = Image.fromarray(
         np.full((64, 64, 3), 127, dtype=np.uint8),
@@ -142,6 +246,7 @@ def main():
         _ = pipe(warm_source, upscale_factor=4, creativity=creativity)
     torch.cuda.synchronize(device)
     torch.cuda.empty_cache()
+    pacer.reset()
 
     oom_count = 0
     write_telemetry(
@@ -209,6 +314,8 @@ def main():
                             creativity=req_creativity,
                         ).images[0]
                 write_output_image(result, dst_path, output_format, out_w, out_h)
+                reclaim_vram_if_pressured(torch, device)
+                pacer.maybe_yield(force=False)
 
             torch.cuda.synchronize(device)
             elapsed_ms = (time.perf_counter() - step_started) * 1000.0
@@ -221,6 +328,7 @@ def main():
                 last_step_ms=elapsed_ms,
             )
             emit_response(sys.stdout, {"ok": True}, response_path)
+            pacer.maybe_yield(force=False)
         except Exception as exc:
             traceback.print_exc(file=sys.stderr)
             sys.stderr.flush()

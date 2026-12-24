@@ -888,7 +888,7 @@ void PerformanceChartWidget::retranslateUi()
 			tr("Each range stores up to 120 points. Longer ranges aggregate samples into equal buckets.")
 		);
 	}
-	if(canvas != nullptr)
+	if(canvas != nullptr && canvas->isVisible())
 		canvas->update();
 }
 
@@ -998,7 +998,7 @@ void PerformanceChartWidget::addSample(const PerformanceChartSample & sample)
 		bucket.cpuDecodeCount = maxAt(3);
 		bucket.batchSize = maxAt(4);
 	}
-	if(canvas != nullptr)
+	if(canvas != nullptr && canvas->isVisible())
 		canvas->update();
 }
 
@@ -1017,7 +1017,7 @@ void PerformanceChartWidget::clear()
 		range.lastGpuPowerLimitWatts = -1.0;
 		range.buckets.clear();
 	}
-	if(canvas != nullptr)
+	if(canvas != nullptr && canvas->isVisible())
 		canvas->update();
 }
 
@@ -1060,7 +1060,7 @@ void PerformanceChartWidget::applySeriesVisibilityPreset(
 	saveSeriesVisibility();
 	updateSeriesButtonLabel();
 	updateCanvasSize();
-	if(canvas != nullptr)
+	if(canvas != nullptr && canvas->isVisible())
 		canvas->update();
 }
 
@@ -1765,6 +1765,8 @@ ProgressBar::ProgressBar(QWidget * parent)
 
 void ProgressBar::setStatusText(const QString & status)
 {
+	if(statusText == status)
+		return;
 	statusText = status;
 	update();
 }
@@ -1775,6 +1777,15 @@ void ProgressBar::setGenerationMetrics(
 	const QString & remaining
 )
 {
+	if(
+		metricsVisible
+		&& elapsedText == elapsed
+		&& centerText == center
+		&& remainingText == remaining
+	)
+	{
+		return;
+	}
 	elapsedText = elapsed;
 	centerText = center;
 	remainingText = remaining;
@@ -1784,6 +1795,8 @@ void ProgressBar::setGenerationMetrics(
 
 void ProgressBar::clearGenerationMetrics()
 {
+	if(!metricsVisible && elapsedText.isEmpty() && centerText.isEmpty() && remainingText.isEmpty())
+		return;
 	elapsedText.clear();
 	centerText.clear();
 	remainingText.clear();
