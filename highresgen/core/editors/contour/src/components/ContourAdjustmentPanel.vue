@@ -26,5 +26,12 @@ import { t } from "../lib/i18n.js";
         <span id="snapBiasValue" class="readout">4</span>
       </div>
     </div>
+    <div class="field ai-magnetic-field">
+      <label class="ai-magnetic-toggle" :title="t('aiMagneticSnapTitle')">
+        <input id="aiMagneticSnapToggle" type="checkbox">
+        <span>{{ t("aiMagneticSnap") }}</span>
+      </label>
+      <div id="aiMagneticSnapStatus" class="ai-magnetic-status" role="status" />
+    </div>
   </section>
 </template>

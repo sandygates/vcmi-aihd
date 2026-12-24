@@ -1,5 +1,5 @@
 <script setup>
-import { Eraser, Pencil, Redo2, Save, Undo2 } from "@lucide/vue";
+import { Crosshair, Eraser, Pencil, Redo2, Save, Undo2 } from "@lucide/vue";
 import { t } from "../lib/i18n.js";
 </script>
 
@@ -18,7 +18,7 @@ import { t } from "../lib/i18n.js";
     </div>
 
     <div
-      class="segmented"
+      class="segmented segmented-3"
       role="radiogroup"
       :aria-label="t('drawToolsAria')"
     >
@@ -42,6 +42,53 @@ import { t } from "../lib/i18n.js";
         <Eraser :size="14" aria-hidden="true" style="vertical-align: -2px; margin-right: 4px" />
         <span>{{ t("eraserMode") }}</span>
       </button>
+      <button
+        id="samPointModeButton"
+        type="button"
+        role="radio"
+        aria-checked="false"
+        :title="t('samPointModeTitle')"
+      >
+        <Crosshair :size="14" aria-hidden="true" style="vertical-align: -2px; margin-right: 4px" />
+        <span>{{ t("samPointMode") }}</span>
+      </button>
+    </div>
+
+    <div id="samPointPanel" class="sam-point-panel" hidden>
+      <div class="sam-point-row">
+        <div class="sam-submode-tabs" role="group" :aria-label="t('samSubModeAria')">
+          <button
+            id="samOpReplaceButton"
+            class="button button-secondary is-active"
+            type="button"
+            data-sam-op="replace"
+            :title="t('samOpReplaceTitle')"
+          >
+            {{ t("samOpReplace") }}
+          </button>
+          <button
+            id="samOpPatchButton"
+            class="button button-secondary"
+            type="button"
+            data-sam-op="patch"
+            :title="t('samOpPatchTitle')"
+          >
+            {{ t("samOpPatch") }}
+          </button>
+        </div>
+        <button
+          id="samClearPointsButton"
+          class="button button-secondary"
+          type="button"
+          :title="t('samClearPointsTitle')"
+        >
+          {{ t("samClearPoints") }}
+        </button>
+      </div>
+      <div id="samPointHint" class="sam-point-hint">
+        {{ t("samPointHintDefault") }}
+      </div>
+      <div id="samPointStatus" class="sam-point-status" role="status" />
     </div>
 
     <div class="button-grid">

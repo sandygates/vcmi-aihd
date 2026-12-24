@@ -1953,13 +1953,39 @@
 
   const originalSetMode = setMode;
   setMode = (nextMode) => {
-    originalSetMode(nextMode);
+    if (nextMode === "sam") {
+      mode = "sam";
+      elements.traceModeButton?.setAttribute("aria-checked", "false");
+      elements.traceModeButton?.classList.remove("is-active");
+      elements.eraserModeButton?.setAttribute("aria-checked", "false");
+      elements.eraserModeButton?.classList.remove("is-active");
+      elements.drawModeButton?.setAttribute("aria-checked", "false");
+      elements.drawModeButton?.classList.remove("is-active");
+    } else {
+      originalSetMode(nextMode);
+    }
+    const samBtn = document.querySelector("#samPointModeButton");
+    const samPanel = document.querySelector("#samPointPanel");
+    if (samBtn) {
+      samBtn.classList.toggle("is-active", nextMode === "sam");
+      samBtn.setAttribute("aria-checked", String(nextMode === "sam"));
+    }
+    if (samPanel) {
+      samPanel.hidden = nextMode !== "sam";
+    }
     elements.overlayCanvas.classList.toggle(
       "is-eraser-mode",
       nextMode === "eraser"
     );
+    elements.overlayCanvas.classList.toggle(
+      "is-sam-mode",
+      nextMode === "sam"
+    );
     if (nextMode !== "eraser") {
       eraserCursor.classList.remove("is-visible");
+    }
+    if (typeof onSamModeChanged === "function") {
+      onSamModeChanged(nextMode === "sam");
     }
     saveWorkbenchState();
   };
@@ -2206,6 +2232,12 @@
           autoCutoutAvailability.set(String(item.id), item);
         }
       }
+      if (typeof payload.interactiveSam2Available === "boolean") {
+        setSamInteractiveAvailability(
+          payload.interactiveSam2Available,
+          payload.interactiveSam2Reason || ""
+        );
+      }
       syncAutoCutoutButtons();
     } catch {
       // Keep default button states when scheme discovery fails.
@@ -2306,6 +2338,9 @@
           reason: reasonNote,
         })
       );
+      if (aiMagneticEnabled && (schemeId.startsWith("birefnet") || schemeId.startsWith("vlm-"))) {
+        void loadAiEdgeMapForCurrentFrame({ force: true });
+      }
     } catch (error) {
       if (frame === targetFrame) {
         setAutoCutoutStatus(cwT("cutoutFailedShort", { label, error: error.message }), "error");
@@ -2332,8 +2367,572 @@
       autoCutoutFrameContext = frame;
       setAutoCutoutStatus("", "");
       syncAutoCutoutButtons();
+      clearSamPromptState({ silent: true });
+      if (mode === "sam") {
+        void prewarmSam2ForCurrentFrame();
+      }
+      aiEdgeValues = null;
+      aiEdgeFrameKey = "";
+      if (aiMagneticEnabled) {
+        void loadAiEdgeMapForCurrentFrame();
+      }
     }
   };
+
+  // ==================== SAM 2.1 半自动智能点选工具 ====================
+  function ensureSamPointControls() {
+    const segmented = document.querySelector(".edit-panel .segmented");
+    let samBtn = document.querySelector("#samPointModeButton");
+    if (segmented && !samBtn) {
+      segmented.classList.add("segmented-3");
+      samBtn = document.createElement("button");
+      samBtn.id = "samPointModeButton";
+      samBtn.type = "button";
+      samBtn.setAttribute("role", "radio");
+      samBtn.setAttribute("aria-checked", "false");
+      samBtn.title = "SAM 2.1 半自动智能点选：左键加前景、右键去背景、拖拽框选";
+      samBtn.textContent = "智能点选";
+      segmented.append(samBtn);
+    }
+    let panel = document.querySelector("#samPointPanel");
+    if (segmented && !panel) {
+      panel = document.createElement("div");
+      panel.id = "samPointPanel";
+      panel.className = "sam-point-panel";
+      panel.hidden = true;
+      panel.innerHTML = `
+        <div class="sam-point-row">
+          <div class="sam-submode-tabs" role="group" aria-label="点选方式">
+            <button class="button button-secondary is-active" id="samOpReplaceButton" type="button" data-sam-op="replace">重选主体</button>
+            <button class="button button-secondary" id="samOpPatchButton" type="button" data-sam-op="patch">增补/挖除</button>
+          </div>
+          <button class="button button-secondary" id="samClearPointsButton" type="button">清点</button>
+        </div>
+        <div class="sam-point-hint" id="samPointHint">左键前景(+) · 右键背景(−) · 拖拽框选</div>
+        <div class="sam-point-status" id="samPointStatus" role="status"></div>
+      `;
+      segmented.insertAdjacentElement("afterend", panel);
+    }
+    return {
+      samBtn,
+      panel,
+      replaceBtn: document.querySelector("#samOpReplaceButton"),
+      patchBtn: document.querySelector("#samOpPatchButton"),
+      clearBtn: document.querySelector("#samClearPointsButton"),
+      hintEl: document.querySelector("#samPointHint"),
+      statusEl: document.querySelector("#samPointStatus"),
+    };
+  }
+
+  const samUi = ensureSamPointControls();
+  let samInteractiveAvailable = true;
+  let samSubMode = "replace"; // "replace" | "patch"
+  let samPoints = []; // [{ x, y, label: 1|0 }]
+  let samBbox = null; // [x1, y1, x2, y2] | null
+  let samDragStart = null;
+  let samDragCurrent = null;
+  let samRequestBusy = false;
+  let samPrewarmKey = "";
+
+  const samOverlayGroup = document.createElementNS(svgNamespace, "g");
+  samOverlayGroup.id = "samPromptOverlayGroup";
+  contourSvg.append(samOverlayGroup);
+
+  function setSamStatus(message, state = "") {
+    if (!samUi.statusEl) {
+      return;
+    }
+    samUi.statusEl.textContent = message;
+    samUi.statusEl.dataset.state = state;
+  }
+
+  function setSamInteractiveAvailability(available, reason) {
+    samInteractiveAvailable = Boolean(available);
+    if (samUi.samBtn) {
+      samUi.samBtn.disabled = !samInteractiveAvailable;
+      if (!samInteractiveAvailable && reason) {
+        samUi.samBtn.title = `智能点选不可用：${reason}`;
+      }
+    }
+  }
+
+  function updateSamSubModeUi() {
+    samUi.replaceBtn?.classList.toggle("is-active", samSubMode === "replace");
+    samUi.patchBtn?.classList.toggle("is-active", samSubMode === "patch");
+    if (samUi.hintEl) {
+      samUi.hintEl.textContent = samSubMode === "replace"
+        ? "左键前景(+) · 右键背景(−) · 拖拽框选（自动重选主体）"
+        : "左键点击局部并入当前轮廓(+) · 右键点击背景块挖除(−)";
+    }
+  }
+
+  function renderSamOverlay() {
+    samOverlayGroup.replaceChildren();
+    if (mode !== "sam") {
+      return;
+    }
+    const activeBox = samDragStart && samDragCurrent
+      ? [
+          Math.min(samDragStart.x, samDragCurrent.x),
+          Math.min(samDragStart.y, samDragCurrent.y),
+          Math.max(samDragStart.x, samDragCurrent.x),
+          Math.max(samDragStart.y, samDragCurrent.y),
+        ]
+      : samBbox;
+    if (activeBox && activeBox[2] - activeBox[0] >= 4 && activeBox[3] - activeBox[1] >= 4) {
+      const rect = document.createElementNS(svgNamespace, "rect");
+      rect.setAttribute("x", String(activeBox[0]));
+      rect.setAttribute("y", String(activeBox[1]));
+      rect.setAttribute("width", String(activeBox[2] - activeBox[0]));
+      rect.setAttribute("height", String(activeBox[3] - activeBox[1]));
+      rect.setAttribute("fill", "rgba(56, 189, 248, 0.12)");
+      rect.setAttribute("stroke", "#0284c7");
+      rect.setAttribute("stroke-width", "1.4");
+      rect.setAttribute("stroke-dasharray", "4 3");
+      samOverlayGroup.append(rect);
+    }
+    for (const pt of samPoints) {
+      const isPos = pt.label > 0;
+      const circle = document.createElementNS(svgNamespace, "circle");
+      circle.setAttribute("cx", String(pt.x));
+      circle.setAttribute("cy", String(pt.y));
+      circle.setAttribute("r", "3.8");
+      circle.setAttribute("fill", isPos ? "#16a34a" : "#dc2626");
+      circle.setAttribute("stroke", "#ffffff");
+      circle.setAttribute("stroke-width", "1.3");
+      samOverlayGroup.append(circle);
+    }
+  }
+
+  // Keep SAM prompt overlay on top after every contour overlay re-render.
+  const originalRenderOverlayForSam = renderOverlay;
+  renderOverlay = function renderOverlayWithSamPrompts() {
+    originalRenderOverlayForSam();
+    if (samOverlayGroup.parentNode !== contourSvg) {
+      contourSvg.append(samOverlayGroup);
+    } else {
+      contourSvg.appendChild(samOverlayGroup);
+    }
+    renderSamOverlay();
+  };
+
+  function clearSamPromptState({ silent = false } = {}) {
+    samPoints = [];
+    samBbox = null;
+    samDragStart = null;
+    samDragCurrent = null;
+    renderSamOverlay();
+    if (!silent) {
+      setSamStatus("已清空点位，可重新左键/右键点击或框选。");
+    }
+  }
+
+  function currentMaskBase64Png() {
+    updateMaskFromContour();
+    const maskPixels = maskContext.createImageData(WIDTH, HEIGHT);
+    for (let index = 0; index < contourMask.length; ++index) {
+      const target = index * 4;
+      const v = contourMask[index];
+      maskPixels.data[target] = v;
+      maskPixels.data[target + 1] = v;
+      maskPixels.data[target + 2] = v;
+      maskPixels.data[target + 3] = 255;
+    }
+    maskContext.putImageData(maskPixels, 0, 0);
+    return maskCanvas.toDataURL("image/png");
+  }
+
+  async function prewarmSam2ForCurrentFrame() {
+    if (!samInteractiveAvailable) {
+      return;
+    }
+    const pairKey = await resolvePairKey();
+    if (!pairKey) {
+      return;
+    }
+    const apiFrame = maskFrameFor(frame);
+    const useHighRes = Boolean(aiViewActive && aiState === "ready");
+    const key = `${pairKey}:${apiFrame}:${useHighRes}`;
+    if (samPrewarmKey === key) {
+      return;
+    }
+    samPrewarmKey = key;
+    setSamStatus("正在预热 SAM 2.1 图像特征...", "running");
+    try {
+      const resp = await fetch(
+        `api/sam2-interactive/prewarm/${encodeURIComponent(pairKey)}/${apiFrame}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ useHighRes }),
+        }
+      );
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok && data.ok) {
+        const ms = Number(data.encodeMs || 0);
+        setSamStatus(
+          data.cacheHit
+            ? "特征已缓存，点击画布即可毫秒级响应。"
+            : `特征已就绪（${(ms / 1000).toFixed(2)}s），后续点击约 25ms。`,
+          "ready"
+        );
+      }
+    } catch {
+      samPrewarmKey = "";
+    }
+  }
+
+  function onSamModeChanged(active) {
+    renderSamOverlay();
+    if (active) {
+      updateSamSubModeUi();
+      void prewarmSam2ForCurrentFrame();
+    }
+  }
+
+  async function invokeSam2Segment({ op, points, labels, bbox }) {
+    if (samRequestBusy) {
+      return;
+    }
+    const pairKey = await resolvePairKey();
+    if (!pairKey) {
+      setSamStatus("尚未找到当前帧映射配置。", "error");
+      return;
+    }
+    const targetFrame = frame;
+    const apiFrame = maskFrameFor(targetFrame);
+    const useHighRes = Boolean(aiViewActive && aiState === "ready");
+    const body = {
+      useHighRes,
+      op,
+      granularity: op === "replace" ? "whole" : "part",
+      focal: op === "add" || op === "subtract",
+      points,
+      labels,
+      bbox: bbox || null,
+    };
+    if (op === "add" || op === "subtract") {
+      body.baseMaskPngBase64 = currentMaskBase64Png();
+    }
+
+    samRequestBusy = true;
+    setSamStatus(op === "add" ? "正在并入局部..." : op === "subtract" ? "正在挖除区域..." : "正在实时分割...", "running");
+    try {
+      const response = await fetch(
+        `api/sam2-interactive/${encodeURIComponent(pairKey)}/${apiFrame}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      );
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.contourSvg) {
+        throw new Error(result.error || `HTTP ${response.status}`);
+      }
+      if (frame !== targetFrame) {
+        return;
+      }
+      const paths = parseSvgContour(result.contourSvg);
+      pushUndo();
+      applySvgContours(paths);
+      updateMaskFromContour();
+      editRevision += 1;
+      dirty = contourStateSignature() !== savedStateSignature;
+      updateSaveButton();
+      updateHistoryButtons();
+      render();
+
+      const decodeMs = Number(result.decodeMs || result.elapsedMs || 0);
+      const encodeMs = Number(result.encodeMs || 0);
+      const timing = encodeMs > 0
+        ? `编码 ${encodeMs}ms + 分割 ${decodeMs}ms`
+        : `${decodeMs}ms`;
+      const actionLabel = op === "add"
+        ? (result.focal ? "局部聚焦增补" : "局部增补")
+        : op === "subtract"
+          ? (result.focal ? "局部聚焦挖除" : "局部挖除")
+          : "智能点选";
+      setSamStatus(
+        `${actionLabel}完成：${result.pathCount} 曲线 / ${result.pointCount} 节点（${timing}）`,
+        "ready"
+      );
+      setStatus(
+        `SAM 2.1 ${actionLabel}已更新轮廓（${result.pathCount} 条曲线，${result.pointCount} 节点，未保存），可继续点选或切回画线/橡皮微调。`
+      );
+    } catch (error) {
+      if (frame === targetFrame) {
+        setSamStatus(`点选失败：${error.message}`, "error");
+        setStatus(`SAM 2.1 点选失败：${error.message}`, "error");
+      }
+    } finally {
+      samRequestBusy = false;
+    }
+  }
+
+  function overlayEventToCanvasPoint(event) {
+    const rect = elements.overlayCanvas.getBoundingClientRect();
+    const ox = ((event.clientX - rect.left) / Math.max(1, rect.width)) * OVERLAY_WIDTH - OUTLINE_RING;
+    const oy = ((event.clientY - rect.top) / Math.max(1, rect.height)) * OVERLAY_HEIGHT - OUTLINE_RING;
+    return {
+      x: Math.max(0, Math.min(WIDTH - 1, Math.round(ox))),
+      y: Math.max(0, Math.min(HEIGHT - 1, Math.round(oy))),
+    };
+  }
+
+  samUi.samBtn?.addEventListener("click", () => {
+    if (!samInteractiveAvailable) {
+      return;
+    }
+    setMode("sam");
+  });
+  samUi.replaceBtn?.addEventListener("click", () => {
+    samSubMode = "replace";
+    updateSamSubModeUi();
+    renderSamOverlay();
+  });
+  samUi.patchBtn?.addEventListener("click", () => {
+    samSubMode = "patch";
+    clearSamPromptState({ silent: true });
+    updateSamSubModeUi();
+    setSamStatus("增补/挖除模式：左键点击把漏抠部件并入，右键点击把多余背景挖除。", "ready");
+  });
+  samUi.clearBtn?.addEventListener("click", () => {
+    clearSamPromptState();
+  });
+
+  elements.overlayCanvas.addEventListener("contextmenu", (event) => {
+    if (mode !== "sam") {
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+
+  elements.overlayCanvas.addEventListener("pointerdown", (event) => {
+    if (mode !== "sam") {
+      return;
+    }
+    if (event.button !== 0 && event.button !== 2) {
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const pt = overlayEventToCanvasPoint(event);
+    if (event.button === 2) {
+      if (samSubMode === "replace") {
+        samPoints.push({ x: pt.x, y: pt.y, label: 0 });
+        renderSamOverlay();
+        void invokeSam2Segment({
+          op: "replace",
+          points: samPoints.map((p) => [p.x, p.y]),
+          labels: samPoints.map((p) => p.label),
+          bbox: samBbox,
+        });
+      } else {
+        // Patch mode right-click: segment the clicked background object and subtract from current mask.
+        void invokeSam2Segment({
+          op: "subtract",
+          points: [[pt.x, pt.y]],
+          labels: [1],
+          bbox: null,
+        });
+      }
+      return;
+    }
+    samDragStart = pt;
+    samDragCurrent = pt;
+    renderSamOverlay();
+  }, true);
+
+  elements.overlayCanvas.addEventListener("pointermove", (event) => {
+    if (mode !== "sam" || !samDragStart) {
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    samDragCurrent = overlayEventToCanvasPoint(event);
+    renderSamOverlay();
+  }, true);
+
+  elements.overlayCanvas.addEventListener("pointerup", (event) => {
+    if (mode !== "sam" || !samDragStart || event.button !== 0) {
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const start = samDragStart;
+    const end = overlayEventToCanvasPoint(event);
+    samDragStart = null;
+    samDragCurrent = null;
+    const dist = Math.hypot(end.x - start.x, end.y - start.y);
+
+    if (samSubMode === "replace") {
+      if (dist >= 6) {
+        samBbox = [
+          Math.min(start.x, end.x),
+          Math.min(start.y, end.y),
+          Math.max(start.x, end.x),
+          Math.max(start.y, end.y),
+        ];
+      } else {
+        samPoints.push({ x: end.x, y: end.y, label: 1 });
+      }
+      renderSamOverlay();
+      void invokeSam2Segment({
+        op: "replace",
+        points: samPoints.map((p) => [p.x, p.y]),
+        labels: samPoints.map((p) => p.label),
+        bbox: samBbox,
+      });
+    } else {
+      // Patch mode left-click / drag: segment the missed part and union onto current contour.
+      const patchBox = dist >= 6
+        ? [
+            Math.min(start.x, end.x),
+            Math.min(start.y, end.y),
+            Math.max(start.x, end.x),
+            Math.max(start.y, end.y),
+          ]
+        : null;
+      const patchPts = patchBox ? [] : [[end.x, end.y]];
+      const patchLbls = patchBox ? [] : [1];
+      renderSamOverlay();
+      void invokeSam2Segment({
+        op: "add",
+        points: patchPts,
+        labels: patchLbls,
+        bbox: patchBox,
+      });
+    }
+  }, true);
+
+  // ==================== AI 语义边缘增强画线磁力吸附 ====================
+  function ensureAiMagneticControls() {
+    let toggle = document.querySelector("#aiMagneticSnapToggle");
+    let statusEl = document.querySelector("#aiMagneticSnapStatus");
+    if (!toggle) {
+      const panel = document.querySelector(".adjustment-panel");
+      if (panel) {
+        const div = document.createElement("div");
+        div.className = "field ai-magnetic-field";
+        div.innerHTML = `
+          <label class="ai-magnetic-toggle" title="将 BiRefNet / SAM 2.1 语义边界融合进画线磁力吸附，暗边粘连处也能自动贴边走">
+            <input id="aiMagneticSnapToggle" type="checkbox">
+            <span>AI 磁力吸附（语义边缘增强）</span>
+          </label>
+          <div id="aiMagneticSnapStatus" class="ai-magnetic-status" role="status"></div>
+        `;
+        panel.append(div);
+        toggle = div.querySelector("#aiMagneticSnapToggle");
+        statusEl = div.querySelector("#aiMagneticSnapStatus");
+      }
+    }
+    return { toggle, statusEl };
+  }
+
+  const aiMagneticUi = ensureAiMagneticControls();
+  let rgbEdgeMapSnapshot = new Float32Array(edgeMap);
+  let aiEdgeValues = null;
+  let aiEdgeFrameKey = "";
+  let aiMagneticEnabled = Boolean(aiMagneticUi.toggle?.checked);
+
+  function setAiMagneticStatus(msg, state = "") {
+    if (!aiMagneticUi.statusEl) {
+      return;
+    }
+    aiMagneticUi.statusEl.textContent = msg;
+    aiMagneticUi.statusEl.dataset.state = state;
+  }
+
+  function applyBlendedEdgeMap() {
+    if (!rgbEdgeMapSnapshot || rgbEdgeMapSnapshot.length !== WIDTH * HEIGHT) {
+      return;
+    }
+    if (!aiMagneticEnabled || !aiEdgeValues || aiEdgeValues.length !== WIDTH * HEIGHT) {
+      edgeMap.set(rgbEdgeMapSnapshot);
+      return;
+    }
+    for (let i = 0; i < WIDTH * HEIGHT; ++i) {
+      // Suppress noisy internal texture gradients while creating a strong ridge along AI semantic boundaries.
+      edgeMap[i] = rgbEdgeMapSnapshot[i] * 0.45 + aiEdgeValues[i] * 1.15;
+    }
+  }
+
+  const originalBuildEdgeMapForAi = buildEdgeMap;
+  buildEdgeMap = function buildEdgeMapWithAiSemanticSnap() {
+    originalBuildEdgeMapForAi();
+    rgbEdgeMapSnapshot = new Float32Array(edgeMap);
+    applyBlendedEdgeMap();
+  };
+
+  async function loadAiEdgeMapForCurrentFrame({ force = false } = {}) {
+    if (!aiMagneticEnabled) {
+      return;
+    }
+    const pairKey = await resolvePairKey();
+    if (!pairKey) {
+      return;
+    }
+    const targetFrame = frame;
+    const apiFrame = maskFrameFor(targetFrame);
+    const useHighRes = Boolean(aiViewActive && aiState === "ready");
+    const key = `${pairKey}:${apiFrame}:${useHighRes}`;
+    if (!force && aiEdgeFrameKey === key && aiEdgeValues) {
+      applyBlendedEdgeMap();
+      return;
+    }
+    setAiMagneticStatus("正在计算 AI 语义边缘图...", "running");
+    try {
+      const resp = await fetch(
+        `api/ai-edge-map/${encodeURIComponent(pairKey)}/${apiFrame}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ useHighRes }),
+        }
+      );
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.error || `HTTP ${resp.status}`);
+      }
+      const blob = await resp.blob();
+      const bitmap = await createImageBitmap(blob);
+      const canvas = document.createElement("canvas");
+      canvas.width = WIDTH;
+      canvas.height = HEIGHT;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(bitmap, 0, 0, WIDTH, HEIGHT);
+      bitmap.close?.();
+      const pixels = ctx.getImageData(0, 0, WIDTH, HEIGHT).data;
+      const values = new Uint8Array(WIDTH * HEIGHT);
+      for (let i = 0; i < WIDTH * HEIGHT; ++i) {
+        values[i] = pixels[i * 4];
+      }
+      if (frame !== targetFrame) {
+        return;
+      }
+      aiEdgeValues = values;
+      aiEdgeFrameKey = key;
+      applyBlendedEdgeMap();
+      setAiMagneticStatus("AI 语义磁力吸附已激活（画线时自动沿主体边缘贴合）", "ready");
+    } catch (error) {
+      if (frame === targetFrame) {
+        setAiMagneticStatus(`AI 边缘图加载失败：${error.message}`, "error");
+      }
+    }
+  }
+
+  aiMagneticUi.toggle?.addEventListener("change", () => {
+    aiMagneticEnabled = Boolean(aiMagneticUi.toggle.checked);
+    if (aiMagneticEnabled) {
+      void loadAiEdgeMapForCurrentFrame();
+    } else {
+      applyBlendedEdgeMap();
+      setAiMagneticStatus("已切换回原图颜色梯度吸附");
+    }
+  });
+
   void refreshAutoCutoutSchemes();
 
   pollingMappingData();

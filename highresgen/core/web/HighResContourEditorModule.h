@@ -122,6 +122,24 @@ private:
 		const QByteArray & body,
 		HighResWebResponse & response
 	);
+	void prewarmSam2Interactive(
+		const QString & pairKey,
+		int frame,
+		const QByteArray & body,
+		HighResWebResponse & response
+	);
+	void runSam2Interactive(
+		const QString & pairKey,
+		int frame,
+		const QByteArray & body,
+		HighResWebResponse & response
+	);
+	void getAiEdgeMap(
+		const QString & pairKey,
+		int frame,
+		const QByteArray & body,
+		HighResWebResponse & response
+	);
 	void saveMappingPair(
 		const QString & pairKey,
 		int frame,
@@ -173,7 +191,10 @@ private:
 	mutable std::mutex saveMutex;
 	mutable QByteArray cachedOriginalSourceAtlas;
 	mutable QHash<QString, QImage> cachedSourceFrames;
+	mutable QHash<QString, QByteArray> cachedAiEdgeMaps;
+	struct Sam2InteractiveSession;
 	QHash<QString, QString> aiBatchJobs;
 	std::unique_ptr<HighResUpscaleService> upscaleService;
 	std::unique_ptr<BiRefNetSegmenter> biRefNetSegmenter;
+	std::unique_ptr<Sam2InteractiveSession> sam2Session;
 };

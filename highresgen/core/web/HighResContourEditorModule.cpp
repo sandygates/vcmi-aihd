@@ -763,6 +763,7 @@ HighResContourEditorModule::HighResContourEditorModule(
 		std::make_unique<HighResUpscaleService>(this->modelDirectory)
 	)
 	, biRefNetSegmenter(std::make_unique<BiRefNetSegmenter>())
+	, sam2Session(std::make_unique<Sam2InteractiveSession>())
 {
 }
 
@@ -1065,6 +1066,36 @@ void HighResContourEditorModule::handleRequest(
 		))
 		{
 			runAutoCutout(pairKey, frame, body, response);
+			return;
+		}
+		if(parsePairResourcePath(
+			path,
+			QStringLiteral("api/sam2-interactive/prewarm/"),
+			pairKey,
+			frame
+		))
+		{
+			prewarmSam2Interactive(pairKey, frame, body, response);
+			return;
+		}
+		if(parsePairResourcePath(
+			path,
+			QStringLiteral("api/sam2-interactive/"),
+			pairKey,
+			frame
+		))
+		{
+			runSam2Interactive(pairKey, frame, body, response);
+			return;
+		}
+		if(parsePairResourcePath(
+			path,
+			QStringLiteral("api/ai-edge-map/"),
+			pairKey,
+			frame
+		))
+		{
+			getAiEdgeMap(pairKey, frame, body, response);
 			return;
 		}
 		if(parseFramePath(path, QStringLiteral("api/manual-contours/"), frame))
@@ -3078,7 +3109,256 @@ QImage runVlmAutoCutoutProcess(
 	}
 	return mask.convertToFormat(QImage::Format_Grayscale8);
 }
+
+QImage decodeBase64PngImage(const QString & encoded)
+{
+	QString trimmed = encoded.trimmed();
+	if(trimmed.isEmpty())
+		return {};
+	const int commaIndex = trimmed.indexOf(QLatin1Char(','));
+	if(trimmed.startsWith(QStringLiteral("data:"), Qt::CaseInsensitive) && commaIndex >= 0)
+		trimmed = trimmed.mid(commaIndex + 1);
+	const QByteArray bytes = QByteArray::fromBase64(trimmed.toLatin1());
+	if(bytes.isEmpty())
+		return {};
+	QImage image;
+	if(!image.loadFromData(bytes, "PNG"))
+		return {};
+	return image;
 }
+
+QImage computeSobelEdgeMap(const QImage & softAlpha)
+{
+	if(softAlpha.isNull())
+		return {};
+	const QImage gray = softAlpha.convertToFormat(QImage::Format_Grayscale8);
+	const int w = gray.width();
+	const int h = gray.height();
+	std::vector<float> mag(static_cast<size_t>(w) * h, 0.0f);
+	float maxVal = 0.0f;
+	for(int y = 1; y < h - 1; ++y)
+	{
+		const uchar * r0 = gray.constScanLine(y - 1);
+		const uchar * r1 = gray.constScanLine(y);
+		const uchar * r2 = gray.constScanLine(y + 1);
+		for(int x = 1; x < w - 1; ++x)
+		{
+			const float gx = static_cast<float>(
+				-r0[x - 1] + r0[x + 1]
+				- 2 * r1[x - 1] + 2 * r1[x + 1]
+				- r2[x - 1] + r2[x + 1]
+			);
+			const float gy = static_cast<float>(
+				-r0[x - 1] - 2 * r0[x] - r0[x + 1]
+				+ r2[x - 1] + 2 * r2[x] + r2[x + 1]
+			);
+			const float v = std::hypot(gx, gy);
+			mag[static_cast<size_t>(y) * w + x] = v;
+			maxVal = std::max(maxVal, v);
+		}
+	}
+	QImage out(w, h, QImage::Format_Grayscale8);
+	out.fill(0);
+	const float denom = std::max(90.0f, maxVal);
+	for(int y = 1; y < h - 1; ++y)
+	{
+		uchar * dst = out.scanLine(y);
+		for(int x = 1; x < w - 1; ++x)
+		{
+			// 3x3 light smoothing so trace snapping has a smooth magnetic valley.
+			float sum = 0.0f;
+			float wt = 0.0f;
+			for(int dy = -1; dy <= 1; ++dy)
+			{
+				for(int dx = -1; dx <= 1; ++dx)
+				{
+					const float k = (dx == 0 ? 2.0f : 1.0f) * (dy == 0 ? 2.0f : 1.0f);
+					sum += mag[static_cast<size_t>(y + dy) * w + (x + dx)] * k;
+					wt += k;
+				}
+			}
+			const float norm = (sum / wt) / denom * 255.0f;
+			dst[x] = static_cast<uchar>(std::clamp(std::lround(norm), 0L, 255L));
+		}
+	}
+	return out;
+}
+}
+
+struct HighResContourEditorModule::Sam2InteractiveSession
+{
+	std::mutex mutex;
+	std::unique_ptr<QProcess> process;
+	QTemporaryDir workDir;
+	QByteArray readBuffer;
+	int outputSeq = 0;
+
+	~Sam2InteractiveSession()
+	{
+		stop();
+	}
+
+	void stop()
+	{
+		if(!process)
+			return;
+		if(process->state() == QProcess::Running)
+		{
+			process->write("{\"cmd\":\"quit\"}\n");
+			process->waitForBytesWritten(500);
+			if(!process->waitForFinished(1500))
+			{
+				process->kill();
+				process->waitForFinished(1500);
+			}
+		}
+		process.reset();
+		readBuffer.clear();
+	}
+
+	bool readLine(QByteArray & lineOut, int timeoutMs)
+	{
+		QElapsedTimer timer;
+		timer.start();
+		while(true)
+		{
+			const int nl = readBuffer.indexOf('\n');
+			if(nl >= 0)
+			{
+				lineOut = readBuffer.left(nl).trimmed();
+				readBuffer.remove(0, nl + 1);
+				return true;
+			}
+			const int remaining = timeoutMs - static_cast<int>(timer.elapsed());
+			if(remaining <= 0)
+				return false;
+			if(!process || process->state() != QProcess::Running)
+				return false;
+			if(!process->waitForReadyRead(std::min(remaining, 1000)))
+			{
+				if(process->state() != QProcess::Running)
+					return false;
+			}
+			readBuffer.append(process->readAllStandardOutput());
+		}
+	}
+
+	bool ensureStarted(const QString & buildRoot, QString & error)
+	{
+		if(process && process->state() == QProcess::Running)
+			return true;
+		stop();
+
+		if(!workDir.isValid())
+		{
+			error = QStringLiteral("无法创建 SAM 2.1 交互临时目录。");
+			return false;
+		}
+		const QString repoRoot = findRepoRootForAutoCutout(buildRoot);
+		if(repoRoot.isEmpty())
+		{
+			error = QStringLiteral("未找到 highresgen/tools/auto_cutout 路径。");
+			return false;
+		}
+		if(findSam2ModelDir(buildRoot).isEmpty())
+		{
+			error = QStringLiteral("未找到 SAM 2.1 模型（build/ai-matting-models/sam2.1-hiera-small）。");
+			return false;
+		}
+		const QString pythonExe = findAutoCutoutPython();
+
+		auto candidate = std::make_unique<QProcess>();
+		candidate->setWorkingDirectory(repoRoot);
+		QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+		const QString existingPyPath = env.value(QStringLiteral("PYTHONPATH"));
+		env.insert(
+			QStringLiteral("PYTHONPATH"),
+			existingPyPath.isEmpty()
+				? repoRoot
+				: (repoRoot + QLatin1Char(';') + existingPyPath)
+		);
+		env.insert(QStringLiteral("PYTHONIOENCODING"), QStringLiteral("utf-8"));
+		candidate->setProcessEnvironment(env);
+
+		QStringList args{
+			QStringLiteral("-m"),
+			QStringLiteral("highresgen.tools.auto_cutout.sam2_interactive_worker"),
+		};
+		if(!buildRoot.isEmpty())
+			args << QStringLiteral("--build-root") << buildRoot;
+
+		candidate->start(pythonExe, args);
+		if(!candidate->waitForStarted(15000))
+		{
+			error = QStringLiteral("无法启动 SAM 2.1 交互进程：%1").arg(pythonExe);
+			return false;
+		}
+		process = std::move(candidate);
+		readBuffer.clear();
+
+		QByteArray readyLine;
+		if(!readLine(readyLine, 90000))
+		{
+			const QString errOut = process
+				? QString::fromUtf8(process->readAllStandardError()).trimmed().right(300)
+				: QString();
+			stop();
+			error = QStringLiteral("SAM 2.1 交互进程启动超时：%1").arg(errOut);
+			return false;
+		}
+		const QJsonDocument doc = QJsonDocument::fromJson(readyLine);
+		if(!doc.isObject() || !doc.object().value("ok").toBool())
+		{
+			stop();
+			error = QStringLiteral("SAM 2.1 交互进程初始化失败。");
+			return false;
+		}
+		return true;
+	}
+
+	bool request(
+		const QString & buildRoot,
+		const QJsonObject & payload,
+		QJsonObject & responseOut,
+		QString & error,
+		int timeoutMs = 120000
+	)
+	{
+		if(!ensureStarted(buildRoot, error))
+			return false;
+
+		const QByteArray wire = QJsonDocument(payload).toJson(QJsonDocument::Compact) + "\n";
+		if(process->write(wire) != wire.size() || !process->waitForBytesWritten(5000))
+		{
+			stop();
+			error = QStringLiteral("向 SAM 2.1 交互进程发送请求失败。");
+			return false;
+		}
+		QByteArray replyLine;
+		if(!readLine(replyLine, timeoutMs))
+		{
+			const QString errOut = process
+				? QString::fromUtf8(process->readAllStandardError()).trimmed().right(300)
+				: QString();
+			stop();
+			error = QStringLiteral("SAM 2.1 交互响应超时：%1").arg(errOut);
+			return false;
+		}
+		const QJsonDocument doc = QJsonDocument::fromJson(replyLine);
+		if(!doc.isObject())
+		{
+			error = QStringLiteral("SAM 2.1 交互返回格式无效。");
+			return false;
+		}
+		responseOut = doc.object();
+		if(!responseOut.value("ok").toBool())
+		{
+			error = responseOut.value("error").toString(QStringLiteral("SAM 2.1 分割失败。"));
+			return false;
+		}
+		return true;
+	}
+};
 
 QJsonObject HighResContourEditorModule::autoCutoutSchemes() const
 {
@@ -3163,6 +3443,7 @@ QJsonObject HighResContourEditorModule::autoCutoutSchemes() const
 	const QString repoRoot = findRepoRootForAutoCutout(buildRoot);
 	const QString vlmCfg = findLocalVlmConfigPath();
 	const QString sam2Dir = findSam2ModelDir(buildRoot);
+	const bool sam2Ready = !repoRoot.isEmpty() && !sam2Dir.isEmpty();
 	const bool vlmSelectReady = !repoRoot.isEmpty() && !vlmCfg.isEmpty();
 	const bool vlmSam2Ready = vlmSelectReady && !sam2Dir.isEmpty();
 	const QString vlmMissingReason = repoRoot.isEmpty()
@@ -3190,6 +3471,8 @@ QJsonObject HighResContourEditorModule::autoCutoutSchemes() const
 	return {
 		{"ok", true},
 		{"schemes", schemes},
+		{"interactiveSam2Available", sam2Ready},
+		{"interactiveSam2Reason", sam2Ready ? QString() : QStringLiteral("未找到 SAM 2.1 模型（build/ai-matting-models/sam2.1-hiera-small）")},
 	};
 }
 
@@ -3443,6 +3726,18 @@ void HighResContourEditorModule::runAutoCutout(
 				Qt::SmoothTransformation
 			).convertToFormat(QImage::Format_Grayscale8);
 
+	// Cache semantic AI edge map immediately so magnetic trace snapping has <2ms access on this frame.
+	if(scheme.startsWith(QStringLiteral("birefnet")) || scheme.startsWith(QStringLiteral("vlm-")))
+	{
+		const QByteArray edgePng = pngBytes(computeSobelEdgeMap(mask232x256));
+		if(!edgePng.isEmpty())
+		{
+			const QString edgeKey = pairKey + QLatin1Char('|') + QString::number(frame) + QLatin1Char('|') + sourceKind;
+			const std::lock_guard lock(cacheMutex);
+			cachedAiEdgeMaps.insert(edgeKey, edgePng);
+		}
+	}
+
 	const HighResMaskContourExtractor::Result extracted =
 		HighResMaskContourExtractor::extractSvgContours(mask232x256);
 	if(extracted.svg.isEmpty() || extracted.paths.isEmpty())
@@ -3488,4 +3783,386 @@ void HighResContourEditorModule::runAutoCutout(
 		responsePayload["defects"] = vlmMeta.value("defects").toArray();
 	}
 	setHighResWebJson(response, 200, responsePayload);
+}
+
+void HighResContourEditorModule::prewarmSam2Interactive(
+	const QString & pairKey,
+	int frame,
+	const QByteArray & body,
+	HighResWebResponse & response
+)
+{
+	QJsonParseError parseError;
+	const QJsonDocument document = body.trimmed().isEmpty()
+		? QJsonDocument(QJsonObject{})
+		: QJsonDocument::fromJson(body, &parseError);
+	const bool useHighRes = document.isObject()
+		&& document.object().value("useHighRes").toBool(false);
+
+	QString error;
+	const HighResUpscale::CacheRequest request = highResRequest(pairKey, frame, error);
+	if(request.source.isNull())
+	{
+		setHighResWebJson(response, 404, {{"error", error}});
+		return;
+	}
+
+	QImage inferenceInput;
+	QString sourceKind = QStringLiteral("original");
+	if(useHighRes)
+	{
+		if(const auto entry = upscaleService->lookup(request))
+		{
+			const QImage cachedHighRes(entry->nativePath);
+			if(!cachedHighRes.isNull())
+			{
+				inferenceInput = cachedHighRes;
+				sourceKind = QStringLiteral("ai-highres");
+			}
+		}
+	}
+	if(inferenceInput.isNull())
+		inferenceInput = fitToContourCanvas(request.source, false);
+
+	const std::lock_guard lock(sam2Session->mutex);
+	if(!sam2Session->ensureStarted(buildRoot, error))
+	{
+		setHighResWebJson(response, 503, {{"error", error}});
+		return;
+	}
+
+	QString safeKey = pairKey + QLatin1Char('_') + QString::number(frame) + QLatin1Char('_') + sourceKind;
+	safeKey.replace(QRegularExpression(QStringLiteral(R"([^A-Za-z0-9_-])")), QStringLiteral("_"));
+	const QString imgPath = sam2Session->workDir.filePath(QStringLiteral("in_%1.png").arg(safeKey));
+	if(!QFileInfo::exists(imgPath) && !inferenceInput.save(imgPath, "PNG"))
+	{
+		setHighResWebJson(response, 500, {{"error", QStringLiteral("无法写入 SAM 2.1 缓存图像。")}});
+		return;
+	}
+
+	QJsonObject workerResp;
+	if(!sam2Session->request(
+		buildRoot,
+		{
+			{"cmd", QStringLiteral("prewarm")},
+			{"imageKey", safeKey},
+			{"imagePath", imgPath},
+		},
+		workerResp,
+		error
+	))
+	{
+		setHighResWebJson(response, 500, {{"error", error}});
+		return;
+	}
+
+	setHighResWebJson(response, 200, workerResp);
+}
+
+void HighResContourEditorModule::runSam2Interactive(
+	const QString & pairKey,
+	int frame,
+	const QByteArray & body,
+	HighResWebResponse & response
+)
+{
+	QJsonParseError parseError;
+	const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
+	if(parseError.error != QJsonParseError::NoError || !document.isObject())
+	{
+		setHighResWebJson(response, 400, {{"error", QStringLiteral("Invalid SAM 2.1 interactive payload.")}});
+		return;
+	}
+	const QJsonObject payload = document.object();
+	const bool useHighRes = payload.value("useHighRes").toBool(false);
+	const QString op = payload.value("op").toString(QStringLiteral("replace")).trimmed().toLower();
+	const QString granularity = payload.value("granularity").toString(QStringLiteral("auto")).trimmed().toLower();
+	const bool focal = payload.value("focal").toBool(op == QStringLiteral("add") || op == QStringLiteral("subtract"));
+
+	QString error;
+	const HighResUpscale::CacheRequest request = highResRequest(pairKey, frame, error);
+	if(request.source.isNull())
+	{
+		setHighResWebJson(response, 404, {{"error", error}});
+		return;
+	}
+
+	QImage inferenceInput;
+	QString sourceKind = QStringLiteral("original");
+	if(useHighRes)
+	{
+		if(const auto entry = upscaleService->lookup(request))
+		{
+			const QImage cachedHighRes(entry->nativePath);
+			if(!cachedHighRes.isNull())
+			{
+				inferenceInput = cachedHighRes;
+				sourceKind = QStringLiteral("ai-highres");
+			}
+		}
+	}
+	if(inferenceInput.isNull())
+		inferenceInput = fitToContourCanvas(request.source, false);
+
+	const double scaleX = static_cast<double>(inferenceInput.width()) / contourCanvasWidth;
+	const double scaleY = static_cast<double>(inferenceInput.height()) / contourCanvasHeight;
+
+	QJsonArray scaledPoints;
+	for(const QJsonValue & val : payload.value("points").toArray())
+	{
+		const QJsonArray pair = val.toArray();
+		if(pair.size() >= 2)
+		{
+			scaledPoints.append(QJsonArray{
+				pair.at(0).toDouble() * scaleX,
+				pair.at(1).toDouble() * scaleY,
+			});
+		}
+	}
+	const QJsonArray labels = payload.value("labels").toArray();
+
+	QJsonValue scaledBbox = QJsonValue::Null;
+	if(payload.value("bbox").isArray())
+	{
+		const QJsonArray b = payload.value("bbox").toArray();
+		if(b.size() == 4)
+		{
+			scaledBbox = QJsonArray{
+				b.at(0).toDouble() * scaleX,
+				b.at(1).toDouble() * scaleY,
+				b.at(2).toDouble() * scaleX,
+				b.at(3).toDouble() * scaleY,
+			};
+		}
+	}
+
+	QElapsedTimer timer;
+	timer.start();
+
+	const std::lock_guard lock(sam2Session->mutex);
+	if(!sam2Session->ensureStarted(buildRoot, error))
+	{
+		setHighResWebJson(response, 503, {{"error", error}});
+		return;
+	}
+
+	QString safeKey = pairKey + QLatin1Char('_') + QString::number(frame) + QLatin1Char('_') + sourceKind;
+	safeKey.replace(QRegularExpression(QStringLiteral(R"([^A-Za-z0-9_-])")), QStringLiteral("_"));
+	const QString imgPath = sam2Session->workDir.filePath(QStringLiteral("in_%1.png").arg(safeKey));
+	if(!QFileInfo::exists(imgPath) && !inferenceInput.save(imgPath, "PNG"))
+	{
+		setHighResWebJson(response, 500, {{"error", QStringLiteral("无法写入 SAM 2.1 输入图像。")}});
+		return;
+	}
+
+	QString baseMaskPath;
+	if(op == QStringLiteral("add") || op == QStringLiteral("subtract"))
+	{
+		const QImage baseImg = decodeBase64PngImage(payload.value("baseMaskPngBase64").toString());
+		if(!baseImg.isNull())
+		{
+			baseMaskPath = sam2Session->workDir.filePath(QStringLiteral("base_mask.png"));
+			baseImg.convertToFormat(QImage::Format_Grayscale8).save(baseMaskPath, "PNG");
+		}
+	}
+
+	const QString outMaskPath = sam2Session->workDir.filePath(
+		QStringLiteral("out_%1.png").arg(++sam2Session->outputSeq)
+	);
+	QJsonObject workerReq{
+		{"cmd", QStringLiteral("segment")},
+		{"imageKey", safeKey},
+		{"imagePath", imgPath},
+		{"points", scaledPoints},
+		{"labels", labels},
+		{"bbox", scaledBbox},
+		{"granularity", granularity},
+		{"op", op},
+		{"focal", focal},
+		{"outputMaskPath", outMaskPath},
+	};
+	if(!baseMaskPath.isEmpty())
+		workerReq["baseMaskPath"] = baseMaskPath;
+
+	QJsonObject workerResp;
+	if(!sam2Session->request(buildRoot, workerReq, workerResp, error))
+	{
+		setHighResWebJson(response, 500, {{"error", error}});
+		return;
+	}
+
+	const QImage rawMask(outMaskPath);
+	QFile::remove(outMaskPath);
+	if(rawMask.isNull())
+	{
+		setHighResWebJson(response, 500, {{"error", QStringLiteral("SAM 2.1 未返回有效蒙版。")}});
+		return;
+	}
+
+	const QImage mask232x256 = rawMask.size() == QSize(contourCanvasWidth, contourCanvasHeight)
+		? rawMask.convertToFormat(QImage::Format_Grayscale8)
+		: rawMask.scaled(
+			contourCanvasWidth,
+			contourCanvasHeight,
+			Qt::IgnoreAspectRatio,
+			Qt::SmoothTransformation
+		).convertToFormat(QImage::Format_Grayscale8);
+
+	const HighResMaskContourExtractor::Result extracted =
+		HighResMaskContourExtractor::extractSvgContours(mask232x256);
+	if(extracted.svg.isEmpty() || extracted.paths.isEmpty())
+	{
+		setHighResWebJson(
+			response,
+			422,
+			{{"error", QStringLiteral("当前点选未形成有效前景轮廓，请调整点击位置或清空重试。")}}
+		);
+		return;
+	}
+
+	QString svgError;
+	if(!validateSvgContour(extracted.svg.toUtf8(), svgError))
+	{
+		setHighResWebJson(
+			response,
+			500,
+			{{"error", QStringLiteral("生成的 SVG 轮廓校验失败：%1").arg(svgError)}}
+		);
+		return;
+	}
+
+	setHighResWebJson(
+		response,
+		200,
+		{
+			{"ok", true},
+			{"contourSvg", extracted.svg},
+			{"pathCount", static_cast<int>(extracted.paths.size())},
+			{"pointCount", extracted.pointCount},
+			{"foregroundCoverage", extracted.foregroundCoverage},
+			{"device", workerResp.value("device").toString()},
+			{"cacheHit", workerResp.value("cacheHit").toBool()},
+			{"encodeMs", workerResp.value("encodeMs").toInt()},
+			{"decodeMs", workerResp.value("decodeMs").toInt()},
+			{"iouScore", workerResp.value("iouScore").toDouble()},
+			{"op", op},
+			{"granularity", workerResp.value("granularity").toString()},
+			{"focal", workerResp.value("focal").toBool()},
+			{"elapsedMs", static_cast<qint64>(timer.elapsed())},
+		}
+	);
+}
+
+void HighResContourEditorModule::getAiEdgeMap(
+	const QString & pairKey,
+	int frame,
+	const QByteArray & body,
+	HighResWebResponse & response
+)
+{
+	QJsonParseError parseError;
+	const QJsonDocument document = body.trimmed().isEmpty()
+		? QJsonDocument(QJsonObject{})
+		: QJsonDocument::fromJson(body, &parseError);
+	const bool useHighRes = document.isObject()
+		&& document.object().value("useHighRes").toBool(false);
+
+	QString error;
+	const HighResUpscale::CacheRequest request = highResRequest(pairKey, frame, error);
+	if(request.source.isNull())
+	{
+		setHighResWebJson(response, 404, {{"error", error}});
+		return;
+	}
+
+	QImage inferenceInput;
+	QString sourceKind = QStringLiteral("original");
+	if(useHighRes)
+	{
+		if(const auto entry = upscaleService->lookup(request))
+		{
+			const QImage cachedHighRes(entry->nativePath);
+			if(!cachedHighRes.isNull())
+			{
+				inferenceInput = cachedHighRes;
+				sourceKind = QStringLiteral("ai-highres");
+			}
+		}
+	}
+	if(inferenceInput.isNull())
+		inferenceInput = fitToContourCanvas(request.source, false);
+
+	const QString edgeKey = pairKey + QLatin1Char('|') + QString::number(frame) + QLatin1Char('|') + sourceKind;
+	{
+		const std::lock_guard lock(cacheMutex);
+		if(const auto it = cachedAiEdgeMaps.constFind(edgeKey); it != cachedAiEdgeMaps.constEnd())
+		{
+			setHighResWebBytes(response, 200, it.value(), "image/png");
+			return;
+		}
+	}
+
+	// Fast fallback: compute continuous semantic boundary strength via persistent SAM 2.1 (~1s, 0 VRAM).
+	const std::lock_guard lock(sam2Session->mutex);
+	if(!sam2Session->ensureStarted(buildRoot, error))
+	{
+		setHighResWebJson(response, 503, {{"error", error}});
+		return;
+	}
+
+	QString safeKey = pairKey + QLatin1Char('_') + QString::number(frame) + QLatin1Char('_') + sourceKind;
+	safeKey.replace(QRegularExpression(QStringLiteral(R"([^A-Za-z0-9_-])")), QStringLiteral("_"));
+	const QString imgPath = sam2Session->workDir.filePath(QStringLiteral("in_%1.png").arg(safeKey));
+	if(!QFileInfo::exists(imgPath) && !inferenceInput.save(imgPath, "PNG"))
+	{
+		setHighResWebJson(response, 500, {{"error", QStringLiteral("无法写入 AI 边缘图输入图像。")}});
+		return;
+	}
+	const QString outEdgePath = sam2Session->workDir.filePath(
+		QStringLiteral("edge_%1.png").arg(++sam2Session->outputSeq)
+	);
+	QJsonObject workerResp;
+	if(!sam2Session->request(
+		buildRoot,
+		{
+			{"cmd", QStringLiteral("edge_map")},
+			{"imageKey", safeKey},
+			{"imagePath", imgPath},
+			{"outputEdgePath", outEdgePath},
+		},
+		workerResp,
+		error
+	))
+	{
+		setHighResWebJson(response, 500, {{"error", error}});
+		return;
+	}
+
+	const QImage rawEdge(outEdgePath);
+	QFile::remove(outEdgePath);
+	if(rawEdge.isNull())
+	{
+		setHighResWebJson(response, 500, {{"error", QStringLiteral("AI 边缘图生成失败。")}});
+		return;
+	}
+
+	const QImage edge232x256 = rawEdge.size() == QSize(contourCanvasWidth, contourCanvasHeight)
+		? rawEdge.convertToFormat(QImage::Format_Grayscale8)
+		: rawEdge.scaled(
+			contourCanvasWidth,
+			contourCanvasHeight,
+			Qt::IgnoreAspectRatio,
+			Qt::SmoothTransformation
+		).convertToFormat(QImage::Format_Grayscale8);
+	const QByteArray edgePng = pngBytes(edge232x256);
+	if(edgePng.isEmpty())
+	{
+		setHighResWebJson(response, 500, {{"error", QStringLiteral("无法编码 AI 边缘图。")}});
+		return;
+	}
+	{
+		const std::lock_guard cacheLock(cacheMutex);
+		cachedAiEdgeMaps.insert(edgeKey, edgePng);
+	}
+	setHighResWebBytes(response, 200, edgePng, "image/png");
 }
