@@ -48,16 +48,7 @@ onBeforeUnmount(() => {
 <template>
   <section class="panel edit-panel toolbar-strip">
     <div class="edit-toolbar-row">
-      <div class="panel-heading">
-        <div class="panel-heading-title">
-          <h2>{{ t("editHeading") }}</h2>
-          <span
-            id="saveStateBadge"
-            class="save-state-badge"
-            role="status"
-            aria-live="polite"
-          />
-        </div>
+      <div class="toolbar-save-group">
         <button
           id="saveButton"
           class="button button-primary save-contour"
@@ -105,6 +96,39 @@ onBeforeUnmount(() => {
           <Crosshair :size="14" aria-hidden="true" style="vertical-align: -2px; margin-right: 4px" />
           <span>{{ t("samPointMode") }}</span>
         </button>
+      </div>
+
+      <div id="samPointPanel" class="sam-point-panel" hidden>
+        <div class="sam-point-row">
+          <div class="sam-submode-tabs" role="group" :aria-label="t('samSubModeAria')">
+            <button
+              id="samOpReplaceButton"
+              class="button button-secondary is-active"
+              type="button"
+              data-sam-op="replace"
+              :title="t('samOpReplaceTitle')"
+            >
+              {{ t("samOpReplace") }}
+            </button>
+            <button
+              id="samOpPatchButton"
+              class="button button-secondary"
+              type="button"
+              data-sam-op="patch"
+              :title="t('samOpPatchTitle')"
+            >
+              {{ t("samOpPatch") }}
+            </button>
+          </div>
+          <button
+            id="samClearPointsButton"
+            class="button button-secondary"
+            type="button"
+            :title="t('samClearPointsTitle')"
+          >
+            {{ t("samClearPoints") }}
+          </button>
+        </div>
       </div>
 
       <div class="button-grid">
@@ -219,53 +243,7 @@ onBeforeUnmount(() => {
             {{ t("schemeVlmSam2") }}
           </button>
         </div>
-        <div id="autoCutoutStatus" class="auto-cutout-status" role="status" />
       </div>
-    </div>
-
-    <div id="samPointPanel" class="sam-point-panel" hidden>
-      <div class="sam-point-row">
-        <div class="sam-submode-tabs" role="group" :aria-label="t('samSubModeAria')">
-          <button
-            id="samOpReplaceButton"
-            class="button button-secondary is-active"
-            type="button"
-            data-sam-op="replace"
-            :title="t('samOpReplaceTitle')"
-          >
-            {{ t("samOpReplace") }}
-          </button>
-          <button
-            id="samOpPatchButton"
-            class="button button-secondary"
-            type="button"
-            data-sam-op="patch"
-            :title="t('samOpPatchTitle')"
-          >
-            {{ t("samOpPatch") }}
-          </button>
-        </div>
-        <button
-          id="samClearPointsButton"
-          class="button button-secondary"
-          type="button"
-          :title="t('samClearPointsTitle')"
-        >
-          {{ t("samClearPoints") }}
-        </button>
-      </div>
-      <div id="samPointHint" class="sam-point-hint">
-        {{ t("samPointHintDefault") }}
-      </div>
-      <div id="samPointStatus" class="sam-point-status" role="status" />
-    </div>
-
-    <div class="contour-legend" aria-hidden="true">
-      <span><i class="legend-guide" />{{ t("legendGuide") }}</span>
-      <span><i class="legend-open" />{{ t("legendOpen") }}</span>
-      <span><i class="legend-closed" />{{ t("legendClosed") }}</span>
-      <span><i class="legend-node pending" />{{ t("legendPendingNode") }}</span>
-      <span><i class="legend-node connected" />{{ t("legendConnectedNode") }}</span>
     </div>
   </section>
 </template>

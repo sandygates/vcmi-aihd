@@ -292,6 +292,7 @@
   let mappingPairs = new Map();
   let mappingLeftById = new Map();
   let mappingRightById = new Map();
+  let mappingDocumentProcess = {};
   let activePairKey = "";
   let mappingSearch = "";
   let mappingDeduplicateFrames = false;
@@ -749,6 +750,8 @@
   }
 
   function applyMappingData(data) {
+    mappingDocumentProcess =
+      data.process && typeof data.process === "object" ? { ...data.process } : {};
     mappingLeftById = new Map(
       (data.leftItems ?? []).map((item) => [Number(item.id), item])
     );
@@ -837,6 +840,7 @@
           leftItems: Array.isArray(data.leftItems) ? data.leftItems : [],
           rightItems: Array.isArray(data.rightItems) ? data.rightItems : [],
           pairs: Array.isArray(data.pairs) ? data.pairs : [],
+          process: data.process && typeof data.process === "object" ? data.process : {},
         };
         if (applied.pairs.length === 0) {
           const persistedResponse = await fetch(PERSISTED_MAPPING_URL, {
@@ -858,6 +862,7 @@
 
   const sourceImagePanel = document.createElement("div");
   sourceImagePanel.className = "field ai-source-field";
+  const existingFooterAiStatus = document.querySelector("#aiImageStatus");
   sourceImagePanel.innerHTML = `
     <span class="field-label">${cwT("imageSourceLabel")}</span>
     <div class="view-tabs ai-source-tabs" role="group" aria-label="${cwT("imageSourceLabel")}">
@@ -867,7 +872,7 @@
     <div class="ai-source-actions">
       <button id="generateAllAiButton" type="button">${cwT("genAll")}</button>
     </div>
-    <div id="aiImageStatus" class="ai-source-status" role="status"></div>
+    ${existingFooterAiStatus ? "" : '<div id="aiImageStatus" class="ai-source-status" role="status"></div>'}
   `;
   const viewTabs = document.querySelector(".display-panel .view-tabs");
   viewTabs?.insertAdjacentElement("afterend", sourceImagePanel);
@@ -880,7 +885,8 @@
   const generateAllAiButton = sourceImagePanel.querySelector(
     "#generateAllAiButton"
   );
-  const aiImageStatus = sourceImagePanel.querySelector("#aiImageStatus");
+  const aiImageStatus = existingFooterAiStatus
+    || sourceImagePanel.querySelector("#aiImageStatus");
   const canvasStage = document.querySelector("#canvasStage");
   let aiPreviewImage = null;
   let aiViewActive = Boolean(savedWorkbenchState?.aiViewActive);
@@ -1429,6 +1435,268 @@
   let activePairSourceImage = null;
   let activePairTargetImage = null;
   let activePairImageKey = "";
+  let activePairTrimCacheKey = "";
+  let activePairTrimRect = null;
+
+  function effectivePairProcess(pair) {
+    const doc = mappingDocumentProcess && typeof mappingDocumentProcess === "object"
+      ? mappingDocumentProcess
+      : {};
+    const own = pair?.process && typeof pair.process === "object"
+      ? pair.process
+      : {};
+    return { ...doc, ...own };
+  }
+
+  function resolvePairFitSpec(process) {
+    const algorithm = String(process?.algorithm || "").trim();
+    const cutout = String(process?.cutout || "").trim().toUpperCase();
+    const explicitFit = String(process?.fit || "").trim();
+    if (algorithm === "special.adventure-frame") {
+      return { mode: "fill", label: "ADVENTURE FIT" };
+    }
+    if (!explicitFit && algorithm === "special.upscale-crop-fit") {
+      return { mode: "cover", label: "CROP FIT" };
+    }
+    if (!explicitFit && process?.crop && typeof process.crop === "object") {
+      return { mode: "crop", label: "CROP" };
+    }
+    if (!explicitFit && algorithm === "special.foreground" && cutout !== "MANUAL") {
+      const rule = String(process?.metadata?.rule || "").trim().toLowerCase();
+      if (rule === "imrl" || rule === "ilck") {
+        if (process?.metadata?.preserveAspectRatio === true) {
+          return { mode: "contain", label: "ASPECT FIT" };
+        }
+        return { mode: "width-fit", label: "WIDTH FIT" };
+      }
+    }
+    const configured = explicitFit || "ASPECT_FIT";
+    const normalized = configured
+      .toUpperCase()
+      .replaceAll("-", "_")
+      .replaceAll(" ", "_");
+    if (normalized === "STRETCH" || normalized === "FILL") {
+      return { mode: "fill", label: "STRETCH" };
+    }
+    if (normalized === "WIDTH_FIT" || normalized === "FIT_WIDTH") {
+      return { mode: "width-fit", label: "WIDTH FIT" };
+    }
+    if (
+      normalized === "COVER"
+      || normalized === "CROP"
+      || normalized === "CROP_FIT"
+    ) {
+      return { mode: "cover", label: "COVER" };
+    }
+    if (
+      typeof process?.trim === "number"
+      && Number.isInteger(process.trim)
+      && process.trim >= 0
+      && process.trim <= 255
+    ) {
+      return { mode: "trim-contain", label: "TRIM FIT" };
+    }
+    return { mode: "contain", label: "ASPECT FIT" };
+  }
+
+  function computeSourceTrimBounds(image, threshold) {
+    const width = Math.max(1, image.naturalWidth || image.width || 1);
+    const height = Math.max(1, image.naturalHeight || image.height || 1);
+    const cacheKey = `${activePairImageKey}:${width}x${height}:${threshold}`;
+    if (activePairTrimCacheKey === cacheKey && activePairTrimRect) {
+      return activePairTrimRect;
+    }
+    try {
+      const probe = document.createElement("canvas");
+      probe.width = width;
+      probe.height = height;
+      const ctx = probe.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(image, 0, 0);
+      const pixels = ctx.getImageData(0, 0, width, height).data;
+      let left = width;
+      let top = height;
+      let right = -1;
+      let bottom = -1;
+      for (let y = 0; y < height; ++y) {
+        for (let x = 0; x < width; ++x) {
+          if (pixels[(y * width + x) * 4 + 3] <= threshold) {
+            continue;
+          }
+          if (x < left) left = x;
+          if (y < top) top = y;
+          if (x > right) right = x;
+          if (y > bottom) bottom = y;
+        }
+      }
+      if (right >= left && bottom >= top) {
+        activePairTrimCacheKey = cacheKey;
+        activePairTrimRect = {
+          x: left,
+          y: top,
+          width: right - left + 1,
+          height: bottom - top + 1,
+        };
+        return activePairTrimRect;
+      }
+    } catch {
+      // Ignore canvas readback failures.
+    }
+    return { x: 0, y: 0, width, height };
+  }
+
+  function activePairGeometry() {
+    if (
+      !activePairKey
+      || !mappingPairs.has(activePairKey)
+      || activePairImageKey !== activePairKey
+      || !activePairSourceImage
+      || !activePairTargetImage
+    ) {
+      return null;
+    }
+    const pair = mappingPairs.get(activePairKey);
+    const proc = effectivePairProcess(pair);
+    const srcW = Math.max(
+      1,
+      activePairSourceImage.naturalWidth || activePairSourceImage.width || WIDTH
+    );
+    const srcH = Math.max(
+      1,
+      activePairSourceImage.naturalHeight || activePairSourceImage.height || HEIGHT
+    );
+    const tgtW = Math.max(
+      1,
+      activePairTargetImage.naturalWidth || activePairTargetImage.width || WIDTH
+    );
+    const tgtH = Math.max(
+      1,
+      activePairTargetImage.naturalHeight || activePairTargetImage.height || HEIGHT
+    );
+
+    const rawCrop = proc?.crop;
+    if (
+      rawCrop
+      && typeof rawCrop === "object"
+      && Number.isFinite(Number(rawCrop.width))
+      && Number.isFinite(Number(rawCrop.height))
+      && Number(rawCrop.width) > 0
+      && Number(rawCrop.height) > 0
+    ) {
+      const cx = Number(rawCrop.x) || 0;
+      const cy = Number(rawCrop.y) || 0;
+      const cw = Number(rawCrop.width);
+      const ch = Number(rawCrop.height);
+      const boxNorm = {
+        x: cx / srcW,
+        y: cy / srcH,
+        w: cw / srcW,
+        h: ch / srcH,
+      };
+      return {
+        srcW,
+        srcH,
+        tgtW,
+        tgtH,
+        mode: "crop",
+        label: `CROP ${Math.round(cw)}×${Math.round(ch)}`,
+        boxNorm,
+        targetScaleW: cw / srcW,
+        targetScaleH: ch / srcH,
+        isCropped:
+          boxNorm.x > 0.002
+          || boxNorm.y > 0.002
+          || boxNorm.x + boxNorm.w < 0.998
+          || boxNorm.y + boxNorm.h < 0.998,
+      };
+    }
+
+    const fit = resolvePairFitSpec(proc);
+    let boxNorm = { x: 0, y: 0, w: 1, h: 1 };
+    let targetScaleW = 1;
+    let targetScaleH = 1;
+
+    if (fit.mode === "cover") {
+      const s = Math.max(tgtW / srcW, tgtH / srcH);
+      const visW = tgtW / s;
+      const visH = tgtH / s;
+      boxNorm = {
+        x: (1 - visW / srcW) / 2,
+        y: (1 - visH / srcH) / 2,
+        w: visW / srcW,
+        h: visH / srcH,
+      };
+      targetScaleW = boxNorm.w;
+      targetScaleH = boxNorm.h;
+    } else if (fit.mode === "trim-contain") {
+      const threshold = Math.max(0, Math.min(255, Math.trunc(Number(proc.trim))));
+      const trim = computeSourceTrimBounds(activePairSourceImage, threshold);
+      const s = Math.min(tgtW / trim.width, tgtH / trim.height);
+      const visW = tgtW / s;
+      const visH = tgtH / s;
+      const centerX = trim.x + trim.width / 2;
+      const centerY = trim.y + trim.height / 2;
+      boxNorm = {
+        x: (centerX - visW / 2) / srcW,
+        y: (centerY - visH / 2) / srcH,
+        w: visW / srcW,
+        h: visH / srcH,
+      };
+      targetScaleW = boxNorm.w;
+      targetScaleH = boxNorm.h;
+    } else if (fit.mode === "width-fit") {
+      const sx = tgtW / srcW;
+      if (srcH * sx <= tgtH + 0.001) {
+        const visH = tgtH / sx;
+        boxNorm = {
+          x: 0,
+          y: (1 - visH / srcH) / 2,
+          w: 1,
+          h: visH / srcH,
+        };
+        targetScaleW = 1;
+        targetScaleH = boxNorm.h;
+      } else {
+        boxNorm = { x: 0, y: 0, w: 1, h: 1 };
+        targetScaleW = 1;
+        targetScaleH = (tgtH / tgtW) * (srcW / srcH);
+      }
+    } else if (fit.mode === "fill") {
+      boxNorm = { x: 0, y: 0, w: 1, h: 1 };
+      const s = Math.min(srcW / tgtW, srcH / tgtH);
+      targetScaleW = (tgtW * s) / srcW;
+      targetScaleH = (tgtH * s) / srcH;
+    } else {
+      // ASPECT_FIT / contain
+      const s = Math.min(tgtW / srcW, tgtH / srcH);
+      const visW = tgtW / s;
+      const visH = tgtH / s;
+      boxNorm = {
+        x: (1 - visW / srcW) / 2,
+        y: (1 - visH / srcH) / 2,
+        w: visW / srcW,
+        h: visH / srcH,
+      };
+      targetScaleW = boxNorm.w;
+      targetScaleH = boxNorm.h;
+    }
+
+    return {
+      srcW,
+      srcH,
+      tgtW,
+      tgtH,
+      mode: fit.mode,
+      label: fit.label,
+      boxNorm,
+      targetScaleW,
+      targetScaleH,
+      isCropped:
+        boxNorm.x > 0.002
+        || boxNorm.y > 0.002
+        || boxNorm.x + boxNorm.w < 0.998
+        || boxNorm.y + boxNorm.h < 0.998,
+    };
+  }
 
   function loadCachedPairImage(url) {
     if (!url) {
@@ -1452,6 +1720,7 @@
     if (factionPanel) {
       factionPanel.hidden = !showFaction;
     }
+    requestAnimationFrame(() => updateZoom());
     if (!showFaction) {
       factionBackgroundContext.clearRect(0, 0, WIDTH, HEIGHT);
       factionBackgroundPixels = new Uint8ClampedArray(WIDTH * HEIGHT * 4);
@@ -1486,8 +1755,8 @@
     const lowTitleEl = document.querySelector("#lowReferenceTitle");
     if (activePairKey && mappingPairs.has(activePairKey)) {
       lowScaledContext.clearRect(0, 0, WIDTH, HEIGHT);
-      lowContext.clearRect(0, 0, WIDTH, HEIGHT);
       if (activePairImageKey === activePairKey && activePairTargetImage) {
+        const geom = activePairGeometry();
         const srcW = Math.max(
           1,
           activePairTargetImage.naturalWidth || activePairTargetImage.width || WIDTH
@@ -1496,11 +1765,12 @@
           1,
           activePairTargetImage.naturalHeight || activePairTargetImage.height || HEIGHT
         );
-        const scale = Math.min(WIDTH / srcW, HEIGHT / srcH);
-        const drawW = Math.max(1, Math.round(srcW * scale));
-        const drawH = Math.max(1, Math.round(srcH * scale));
-        const drawX = Math.floor((WIDTH - drawW) / 2);
-        const drawY = Math.floor((HEIGHT - drawH) / 2);
+        const box = geom?.boxNorm || { x: 0, y: 0, w: 1, h: 1 };
+        const drawX = box.x * WIDTH;
+        const drawY = box.y * HEIGHT;
+        const drawW = Math.max(1, box.w * WIDTH);
+        const drawH = Math.max(1, box.h * HEIGHT);
+
         lowScaledContext.imageSmoothingEnabled = false;
         lowScaledContext.drawImage(
           activePairTargetImage,
@@ -1513,41 +1783,46 @@
           drawW,
           drawH
         );
+
+        if (elements.lowCanvas.width !== srcW) {
+          elements.lowCanvas.width = srcW;
+        }
+        if (elements.lowCanvas.height !== srcH) {
+          elements.lowCanvas.height = srcH;
+        }
+        lowContext.clearRect(0, 0, srcW, srcH);
         const smoothLow = previewRenderingMode === "smooth";
         lowContext.imageSmoothingEnabled = smoothLow;
         if (smoothLow) {
           lowContext.imageSmoothingQuality = "high";
-          lowContext.drawImage(
-            activePairTargetImage,
-            0,
-            0,
-            srcW,
-            srcH,
-            drawX,
-            drawY,
-            drawW,
-            drawH
-          );
-        } else {
-          lowContext.drawImage(lowScaledCanvas, 0, 0);
         }
+        lowContext.drawImage(activePairTargetImage, 0, 0, srcW, srcH);
+
         if (lowTitleEl) {
+          const modeSuffix = geom?.label ? ` · ${geom.label}` : "";
           lowTitleEl.textContent = cwLang() === "en"
-            ? `Low-res Reference ${srcW} × ${srcH}`
-            : `低清参考图 ${srcW} × ${srcH}`;
+            ? `Low-res Reference ${srcW} × ${srcH}${modeSuffix}`
+            : `低清参考图 ${srcW} × ${srcH}${modeSuffix}`;
         }
         const lowPixels = lowScaledContext.getImageData(0, 0, WIDTH, HEIGHT).data;
         lowMask = new Uint8ClampedArray(WIDTH * HEIGHT);
         for (let i = 0; i < lowMask.length; i += 1) {
           lowMask[i] = lowPixels[i * 4 + 3];
         }
+        requestAnimationFrame(() => updateZoom());
         return;
       }
       if (!isPortraitMapping()) {
+        if (elements.lowCanvas.width !== WIDTH) elements.lowCanvas.width = WIDTH;
+        if (elements.lowCanvas.height !== HEIGHT) elements.lowCanvas.height = HEIGHT;
+        lowContext.clearRect(0, 0, WIDTH, HEIGHT);
         lowMask = new Uint8ClampedArray(WIDTH * HEIGHT);
         return;
       }
     }
+    if (elements.lowCanvas.width !== WIDTH) elements.lowCanvas.width = WIDTH;
+    if (elements.lowCanvas.height !== HEIGHT) elements.lowCanvas.height = HEIGHT;
+    lowContext.clearRect(0, 0, WIDTH, HEIGHT);
     return legacyExtractLowReference();
   };
 
@@ -2523,19 +2798,154 @@
     ...document.querySelectorAll(".reference-preview"),
   ];
 
-  function fitPreviewLayout() {
-    const boxes = previewBoxes().filter(
-      (box) => box.clientWidth > 0 && box.clientHeight > 0
-    );
-    if (boxes.length === 0) {
+  function ensureTargetRegionOverlay() {
+    let overlay = elements.stage?.querySelector("#targetRegionOverlay");
+    if (!overlay && elements.stage) {
+      overlay = document.createElement("div");
+      overlay.id = "targetRegionOverlay";
+      overlay.className = "target-region-overlay";
+      overlay.setAttribute("aria-hidden", "true");
+      overlay.innerHTML = `
+        <svg class="target-region-dim-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
+          <path class="target-region-dim-path" fill-rule="evenodd" d=""></path>
+        </svg>
+        <div class="target-region-box">
+          <span class="target-region-corner tl"></span>
+          <span class="target-region-corner tr"></span>
+          <span class="target-region-corner bl"></span>
+          <span class="target-region-corner br"></span>
+        </div>
+      `;
+      if (elements.imageCanvas && elements.imageCanvas.parentElement === elements.stage) {
+        elements.imageCanvas.insertAdjacentElement("afterend", overlay);
+      } else {
+        elements.stage.append(overlay);
+      }
+    }
+    return overlay;
+  }
+
+  function updateTargetRegionOverlay(geom, marginX, marginY, imageWidth, imageHeight) {
+    const overlay = ensureTargetRegionOverlay();
+    if (!overlay) {
       return;
     }
-    const widthLimit = Math.min(
-      ...boxes.map((box) => Math.max(1, box.clientWidth - 10))
-    );
-    const heightLimit = Math.min(
-      ...boxes.map((box) => Math.max(1, box.clientHeight - 10))
-    );
+    if (!geom || !geom.boxNorm) {
+      overlay.hidden = true;
+      return;
+    }
+    overlay.hidden = false;
+    overlay.style.left = `${marginX}px`;
+    overlay.style.top = `${marginY}px`;
+    overlay.style.width = `${imageWidth}px`;
+    overlay.style.height = `${imageHeight}px`;
+
+    const box = geom.boxNorm;
+    const boxLeft = box.x * imageWidth;
+    const boxTop = box.y * imageHeight;
+    const boxW = Math.max(1, box.w * imageWidth);
+    const boxH = Math.max(1, box.h * imageHeight);
+
+    const boxEl = overlay.querySelector(".target-region-box");
+    if (boxEl) {
+      boxEl.style.left = `${boxLeft}px`;
+      boxEl.style.top = `${boxTop}px`;
+      boxEl.style.width = `${boxW}px`;
+      boxEl.style.height = `${boxH}px`;
+      boxEl.classList.toggle("is-cropped", Boolean(geom.isCropped));
+    }
+
+    const dimPath = overlay.querySelector(".target-region-dim-path");
+    if (dimPath) {
+      if (geom.isCropped) {
+        const x1 = Math.max(0, Math.min(100, box.x * 100));
+        const y1 = Math.max(0, Math.min(100, box.y * 100));
+        const x2 = Math.max(x1, Math.min(100, (box.x + box.w) * 100));
+        const y2 = Math.max(y1, Math.min(100, (box.y + box.h) * 100));
+        dimPath.setAttribute(
+          "d",
+          `M0 0 H100 V100 H0 Z M${x1.toFixed(3)} ${y1.toFixed(3)} H${x2.toFixed(3)} V${y2.toFixed(3)} H${x1.toFixed(3)} Z`
+        );
+      } else {
+        dimPath.setAttribute("d", "");
+      }
+    }
+  }
+
+  function fitPreviewLayout() {
+    if (!(canvasViewport.clientWidth > 0 && canvasViewport.clientHeight > 0)) {
+      return;
+    }
+    const geom = activePairGeometry();
+    const lowPreviewBox = elements.lowCanvas?.closest(".reference-preview") || null;
+
+    if (geom) {
+      const baseSrcW = geom.srcW;
+      const baseSrcH = geom.srcH;
+      const padLeftX = 34;
+      const padLeftY = 28;
+      const box = geom.boxNorm;
+
+      const extentMinX = Math.min(0, box.x);
+      const extentMaxX = Math.max(1, box.x + box.w);
+      const extentMinY = Math.min(0, box.y);
+      const extentMaxY = Math.max(1, box.y + box.h);
+      const leftSpanW = baseSrcW * (extentMaxX - extentMinX);
+      const leftSpanH = baseSrcH * (extentMaxY - extentMinY);
+
+      const leftAvailW = Math.max(1, canvasViewport.clientWidth - padLeftX);
+      const leftAvailH = Math.max(1, canvasViewport.clientHeight - padLeftY);
+      const ringRatioX = (OUTLINE_RING * 2) / WIDTH;
+      const ringRatioY = (OUTLINE_RING * 2) / HEIGHT;
+      let unitScale = Math.min(
+        leftAvailW / (leftSpanW + baseSrcW * ringRatioX),
+        leftAvailH / (leftSpanH + baseSrcH * ringRatioY)
+      );
+
+      const rightUnscaledW = Math.max(1, baseSrcW * geom.targetScaleW);
+      const rightUnscaledH = Math.max(1, baseSrcH * geom.targetScaleH);
+      if (lowPreviewBox && lowPreviewBox.clientWidth > 0 && lowPreviewBox.clientHeight > 0) {
+        const rightAvailW = Math.max(1, lowPreviewBox.clientWidth - 34);
+        const rightAvailH = Math.max(1, lowPreviewBox.clientHeight - 28);
+        unitScale = Math.min(
+          unitScale,
+          rightAvailW / rightUnscaledW,
+          rightAvailH / rightUnscaledH
+        );
+      }
+
+      const zoomCap = zoom * Math.max(WIDTH / baseSrcW, HEIGHT / baseSrcH);
+      const finalScale = Math.max(0.15, Math.min(zoomCap, unitScale));
+
+      const imageWidth = Math.max(1, baseSrcW * finalScale);
+      const imageHeight = Math.max(1, baseSrcH * finalScale);
+      const marginX = OUTLINE_RING * (imageWidth / WIDTH);
+      const marginY = OUTLINE_RING * (imageHeight / HEIGHT);
+      const stageWidth = imageWidth + marginX * 2;
+      const stageHeight = imageHeight + marginY * 2;
+
+      elements.stage.style.width = `${stageWidth}px`;
+      elements.stage.style.height = `${stageHeight}px`;
+      elements.imageCanvas.style.width = `${imageWidth}px`;
+      elements.imageCanvas.style.height = `${imageHeight}px`;
+      elements.imageCanvas.style.left = `${marginX}px`;
+      elements.imageCanvas.style.top = `${marginY}px`;
+      elements.overlayCanvas.style.width = `${stageWidth}px`;
+      elements.overlayCanvas.style.height = `${stageHeight}px`;
+
+      const rightDisplayW = Math.max(1, rightUnscaledW * finalScale);
+      const rightDisplayH = Math.max(1, rightUnscaledH * finalScale);
+      elements.lowCanvas.style.width = `${rightDisplayW}px`;
+      elements.lowCanvas.style.height = `${rightDisplayH}px`;
+      elements.factionBackgroundCanvas.style.width = `${imageWidth}px`;
+      elements.factionBackgroundCanvas.style.height = `${imageHeight}px`;
+
+      updateTargetRegionOverlay(geom, marginX, marginY, imageWidth, imageHeight);
+      return;
+    }
+
+    const widthLimit = Math.max(1, canvasViewport.clientWidth - 12);
+    const heightLimit = Math.max(1, canvasViewport.clientHeight - 12);
     const fitScale = Math.min(
       widthLimit / OVERLAY_WIDTH,
       heightLimit / OVERLAY_HEIGHT
@@ -2561,6 +2971,7 @@
       canvas.style.width = `${imageWidth}px`;
       canvas.style.height = `${imageHeight}px`;
     }
+    updateTargetRegionOverlay(null, margin, margin, imageWidth, imageHeight);
   }
 
   updateZoom = fitPreviewLayout;
@@ -2956,7 +3367,11 @@
         return;
       }
       const paths = parseSvgContour(result.contourSvg);
-      pushUndo();
+      // "replace" already pushed the pre-click snapshot (with previous contour & SAM prompts)
+      // when the user placed the point/box; "add"/"subtract" push history right before applying.
+      if (op !== "replace") {
+        pushUndo();
+      }
       applySvgContours(paths);
       updateMaskFromContour();
       editRevision += 1;
@@ -3100,18 +3515,166 @@
   let samDragStart = null;
   let samDragCurrent = null;
   let samRequestBusy = false;
+  let samPrewarmInFlight = false;
   let samPrewarmKey = "";
+  let samPendingReplace = false;
+  let samPendingPatchQueue = [];
+  let samSessionToken = 0;
+  let samBusyStartedAt = 0;
+  let samBusyPhase = ""; // "prewarm" | "replace" | "add" | "subtract"
+  let samElapsedTimer = null;
+  let samBannerHideTimer = null;
+
+  const SAM_PREWARM_TIMEOUT_MS = 105000;
+  const SAM_SEGMENT_TIMEOUT_MS = 130000;
 
   const samOverlayGroup = document.createElementNS(svgNamespace, "g");
   samOverlayGroup.id = "samPromptOverlayGroup";
   contourSvg.append(samOverlayGroup);
 
-  function setSamStatus(message, state = "") {
-    if (!samUi.statusEl) {
+  function ensureSamCanvasBanner() {
+    let banner = document.querySelector("#samCanvasBanner");
+    if (!banner) {
+      const host = document.querySelector("#viewport") || document.querySelector("#workspace");
+      if (host) {
+        if (getComputedStyle(host).position === "static") {
+          host.style.position = "relative";
+        }
+        banner = document.createElement("div");
+        banner.id = "samCanvasBanner";
+        banner.className = "sam-canvas-banner";
+        banner.setAttribute("role", "status");
+        banner.setAttribute("aria-live", "polite");
+        banner.innerHTML = `<span class="sam-canvas-banner-dot" aria-hidden="true"></span><span class="sam-canvas-banner-text"></span>`;
+        host.append(banner);
+      }
+    }
+    return banner;
+  }
+
+  function hideSamCanvasBanner() {
+    clearTimeout(samBannerHideTimer);
+    samBannerHideTimer = null;
+    const banner = document.querySelector("#samCanvasBanner");
+    if (banner) {
+      banner.classList.remove("is-visible");
+    }
+  }
+
+  function setSamStatus(message, state = "", { banner = true, autoHideMs = 0 } = {}) {
+    if (samUi.statusEl) {
+      samUi.statusEl.textContent = message;
+      samUi.statusEl.dataset.state = state;
+    }
+    clearTimeout(samBannerHideTimer);
+    samBannerHideTimer = null;
+    if (!banner || mode !== "sam" || !message) {
+      if (!message || mode !== "sam") {
+        hideSamCanvasBanner();
+      }
       return;
     }
-    samUi.statusEl.textContent = message;
-    samUi.statusEl.dataset.state = state;
+    const bannerEl = ensureSamCanvasBanner();
+    if (!bannerEl) {
+      return;
+    }
+    const textEl = bannerEl.querySelector(".sam-canvas-banner-text");
+    if (textEl) {
+      textEl.textContent = message;
+    } else {
+      bannerEl.textContent = message;
+    }
+    bannerEl.dataset.state = state || "info";
+    bannerEl.classList.add("is-visible");
+    if (autoHideMs > 0) {
+      samBannerHideTimer = setTimeout(() => {
+        bannerEl.classList.remove("is-visible");
+      }, autoHideMs);
+    }
+  }
+
+  function describeSamPendingPrompts() {
+    const parts = [];
+    if (samPendingReplace) {
+      if (samPoints.length > 0) {
+        parts.push(`${samPoints.length} 个点位`);
+      }
+      if (samBbox) {
+        parts.push("框选区域");
+      }
+    }
+    if (samPendingPatchQueue.length > 0) {
+      parts.push(`${samPendingPatchQueue.length} 项局部修补`);
+    }
+    return parts.join(" + ");
+  }
+
+  function formatSamBusyMessage() {
+    const elapsedSec = Math.max(0, (Date.now() - samBusyStartedAt) / 1000);
+    const elapsedText = elapsedSec >= 1 ? `已耗时 ${elapsedSec.toFixed(0)}s` : "";
+    const pendingDesc = describeSamPendingPrompts();
+
+    if (samBusyPhase === "prewarm") {
+      if (pendingDesc) {
+        return elapsedText
+          ? `SAM 2.1 正在冷启动/预热（${elapsedText}），已记录 ${pendingDesc}，就绪后自动分割...`
+          : `SAM 2.1 正在预热，已记录 ${pendingDesc}，就绪后自动分割...`;
+      }
+      if (elapsedSec >= 2) {
+        return `正在预热 SAM 2.1 模型（首次约 20–50 秒，${elapsedText}）...`;
+      }
+      return "正在预热 SAM 2.1 图像特征...";
+    }
+
+    const opLabel = samBusyPhase === "add"
+      ? "正在并入局部"
+      : samBusyPhase === "subtract"
+        ? "正在挖除区域"
+        : "正在实时分割";
+    if (pendingDesc) {
+      return elapsedText
+        ? `${opLabel}（${elapsedText}），已记录新操作（${pendingDesc}），完成后自动更新...`
+        : `${opLabel}，已记录新操作（${pendingDesc}），完成后自动更新...`;
+    }
+    return elapsedText ? `${opLabel}（${elapsedText}）...` : `${opLabel}...`;
+  }
+
+  function startSamBusyTimer(phase) {
+    samBusyPhase = phase;
+    samBusyStartedAt = Date.now();
+    clearInterval(samElapsedTimer);
+    setSamStatus(formatSamBusyMessage(), "running");
+    samElapsedTimer = setInterval(() => {
+      if (!samPrewarmInFlight && !samRequestBusy) {
+        clearInterval(samElapsedTimer);
+        samElapsedTimer = null;
+        return;
+      }
+      setSamStatus(formatSamBusyMessage(), "running");
+    }, 500);
+  }
+
+  function stopSamBusyTimer() {
+    clearInterval(samElapsedTimer);
+    samElapsedTimer = null;
+    samBusyPhase = "";
+  }
+
+  async function fetchJsonWithTimeout(url, options, timeoutMs) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, { ...options, signal: controller.signal });
+      const data = await response.json().catch(() => ({}));
+      return { response, data };
+    } catch (error) {
+      if (error && error.name === "AbortError") {
+        throw new Error(`请求超时（超过 ${Math.round(timeoutMs / 1000)} 秒），请重试或检查后端服务状态`);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   function setSamInteractiveAvailability(available, reason) {
@@ -3184,14 +3747,70 @@
     renderSamOverlay();
   };
 
-  function clearSamPromptState({ silent = false } = {}) {
+  // Include SAM prompt dots/box in the global undo/redo history so every
+  // "重选主体" click, box drag, and "清点" can be undone and redone cleanly.
+  const originalCaptureContourStateForSam = captureContourState;
+  captureContourState = function captureContourStateWithSam() {
+    const state = originalCaptureContourStateForSam();
+    state.samPoints = samPoints.map((pt) => ({ x: pt.x, y: pt.y, label: pt.label }));
+    state.samBbox = samBbox ? [...samBbox] : null;
+    state.samSubMode = samSubMode;
+    return state;
+  };
+
+  const originalRestoreContourStateForSam = restoreContourState;
+  restoreContourState = function restoreContourStateWithSam(state) {
+    samSessionToken += 1;
+    samDragStart = null;
+    samDragCurrent = null;
+    samPendingReplace = false;
+    samPendingPatchQueue = [];
+    samPoints = Array.isArray(state?.samPoints)
+      ? state.samPoints.map((pt) => ({ x: pt.x, y: pt.y, label: pt.label }))
+      : [];
+    samBbox = Array.isArray(state?.samBbox) && state.samBbox.length === 4
+      ? [...state.samBbox]
+      : null;
+    if (mode === "sam" && (state?.samSubMode === "replace" || state?.samSubMode === "patch")) {
+      samSubMode = state.samSubMode;
+      updateSamSubModeUi();
+    }
+    originalRestoreContourStateForSam(state);
+    renderSamOverlay();
+    if (samPrewarmInFlight) {
+      setSamStatus(formatSamBusyMessage(), "running", { banner: true });
+    } else if (!samRequestBusy) {
+      stopSamBusyTimer();
+      hideSamCanvasBanner();
+    }
+  };
+
+  function clearSamPromptState({ silent = false, recordUndo = false } = {}) {
+    const hadPrompts = samPoints.length > 0 || samBbox !== null;
+    if (recordUndo && hadPrompts) {
+      pushUndo();
+    }
+    samSessionToken += 1;
     samPoints = [];
     samBbox = null;
     samDragStart = null;
     samDragCurrent = null;
+    samPendingReplace = false;
+    samPendingPatchQueue = [];
     renderSamOverlay();
     if (!silent) {
-      setSamStatus("已清空点位，可重新左键/右键点击或框选。");
+      setSamStatus(
+        hadPrompts
+          ? "已清空点位（可按 Ctrl+Z 撤销），可重新左键/右键点击或框选。"
+          : "当前没有可清空的点位。",
+        "ready",
+        {
+          banner: true,
+          autoHideMs: 1800,
+        }
+      );
+    } else if (!samPrewarmInFlight) {
+      hideSamCanvasBanner();
     }
   }
 
@@ -3218,35 +3837,64 @@
     if (!pairKey) {
       return;
     }
-    const apiFrame = maskFrameFor(frame);
+    const targetFrame = frame;
+    const apiFrame = maskFrameFor(targetFrame);
     const useHighRes = Boolean(aiViewActive && aiState === "ready");
     const key = `${pairKey}:${apiFrame}:${useHighRes}`;
-    if (samPrewarmKey === key) {
+    if (samPrewarmKey === key || samPrewarmInFlight) {
       return;
     }
     samPrewarmKey = key;
-    setSamStatus("正在预热 SAM 2.1 图像特征...", "running");
+    samPrewarmInFlight = true;
+    startSamBusyTimer("prewarm");
+    let prewarmSucceeded = false;
     try {
-      const resp = await fetch(
+      const { response: resp, data } = await fetchJsonWithTimeout(
         scopedApiUrl(`api/sam2-interactive/prewarm/${encodeURIComponent(pairKey)}/${apiFrame}`, pairKey),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ useHighRes }),
-        }
+        },
+        SAM_PREWARM_TIMEOUT_MS
       );
-      const data = await resp.json().catch(() => ({}));
-      if (resp.ok && data.ok) {
-        const ms = Number(data.encodeMs || 0);
-        setSamStatus(
-          data.cacheHit
-            ? "特征已缓存，点击画布即可毫秒级响应。"
-            : `特征已就绪（${(ms / 1000).toFixed(2)}s），后续点击约 25ms。`,
-          "ready"
-        );
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || `HTTP ${resp.status}`);
       }
-    } catch {
+      prewarmSucceeded = true;
+      if (frame === targetFrame) {
+        const ms = Number(data.encodeMs || 0);
+        const readyMsg = data.cacheHit
+          ? "SAM 2.1 特征已缓存，点击画布即可毫秒级响应。"
+          : `SAM 2.1 特征已就绪（${(ms / 1000).toFixed(2)}s），后续点击约 25ms。`;
+        stopSamBusyTimer();
+        setSamStatus(readyMsg, "ready", {
+          banner: !(samPendingReplace || samPendingPatchQueue.length > 0),
+          autoHideMs: 2200,
+        });
+      }
+    } catch (error) {
       samPrewarmKey = "";
+      stopSamBusyTimer();
+      if (frame === targetFrame) {
+        const errMsg = `SAM 2.1 预热失败：${error.message}`;
+        setSamStatus(errMsg, "error", { banner: true });
+        setStatus(errMsg, "error");
+        showContourToast(errMsg, "error");
+      }
+    } finally {
+      samPrewarmInFlight = false;
+      if (!samRequestBusy) {
+        stopSamBusyTimer();
+      }
+      if (prewarmSucceeded && frame === targetFrame && mode === "sam") {
+        void drainSamPendingWork();
+      } else if (frame !== targetFrame && mode === "sam") {
+        void prewarmSam2ForCurrentFrame();
+      } else if (!prewarmSucceeded) {
+        samPendingReplace = false;
+        samPendingPatchQueue = [];
+      }
     }
   }
 
@@ -3255,19 +3903,84 @@
     if (active) {
       updateSamSubModeUi();
       void prewarmSam2ForCurrentFrame();
+    } else {
+      samPendingReplace = false;
+      samPendingPatchQueue = [];
+      if (!samRequestBusy && !samPrewarmInFlight) {
+        stopSamBusyTimer();
+      }
+      hideSamCanvasBanner();
     }
   };
 
+  async function drainSamPendingWork() {
+    if (samRequestBusy || samPrewarmInFlight || mode !== "sam") {
+      return;
+    }
+    if (samPendingReplace) {
+      samPendingReplace = false;
+      if (samPoints.length > 0 || samBbox) {
+        await invokeSam2Segment({
+          op: "replace",
+          points: samPoints.map((p) => [p.x, p.y]),
+          labels: samPoints.map((p) => p.label),
+          bbox: samBbox,
+        });
+      }
+      return;
+    }
+    if (samPendingPatchQueue.length > 0) {
+      const nextPatch = samPendingPatchQueue.shift();
+      if (nextPatch) {
+        await invokeSam2Segment(nextPatch);
+      }
+    }
+  }
+
+  function queueSamReplaceOrRun() {
+    if (samPrewarmInFlight || samRequestBusy) {
+      samPendingReplace = true;
+      setSamStatus(formatSamBusyMessage(), "running", { banner: true });
+      return;
+    }
+    void invokeSam2Segment({
+      op: "replace",
+      points: samPoints.map((p) => [p.x, p.y]),
+      labels: samPoints.map((p) => p.label),
+      bbox: samBbox,
+    });
+  }
+
+  function queueSamPatchOrRun(job) {
+    if (samPrewarmInFlight || samRequestBusy) {
+      if (samPendingPatchQueue.length < 8) {
+        samPendingPatchQueue.push(job);
+      } else {
+        samPendingPatchQueue[samPendingPatchQueue.length - 1] = job;
+      }
+      setSamStatus(formatSamBusyMessage(), "running", { banner: true });
+      return;
+    }
+    void invokeSam2Segment(job);
+  }
+
   async function invokeSam2Segment({ op, points, labels, bbox }) {
     if (samRequestBusy) {
+      if (op === "replace") {
+        samPendingReplace = true;
+      } else if (samPendingPatchQueue.length < 8) {
+        samPendingPatchQueue.push({ op, points, labels, bbox });
+      }
+      setSamStatus(formatSamBusyMessage(), "running", { banner: true });
       return;
     }
     const pairKey = await resolvePairKey();
     if (!pairKey) {
-      setSamStatus("尚未找到当前帧映射配置。", "error");
+      setSamStatus("尚未找到当前帧映射配置。", "error", { banner: true });
       return;
     }
     const targetFrame = frame;
+    const tokenAtStart = samSessionToken;
     const apiFrame = maskFrameFor(targetFrame);
     const useHighRes = Boolean(aiViewActive && aiState === "ready");
     const body = {
@@ -3284,25 +3997,29 @@
     }
 
     samRequestBusy = true;
-    setSamStatus(op === "add" ? "正在并入局部..." : op === "subtract" ? "正在挖除区域..." : "正在实时分割...", "running");
+    startSamBusyTimer(op);
     try {
-      const response = await fetch(
+      const { response, data: result } = await fetchJsonWithTimeout(
         scopedApiUrl(`api/sam2-interactive/${encodeURIComponent(pairKey)}/${apiFrame}`, pairKey),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
-        }
+        },
+        SAM_SEGMENT_TIMEOUT_MS
       );
-      const result = await response.json().catch(() => ({}));
       if (!response.ok || !result.contourSvg) {
         throw new Error(result.error || `HTTP ${response.status}`);
       }
-      if (frame !== targetFrame) {
+      if (frame !== targetFrame || samSessionToken !== tokenAtStart) {
         return;
       }
       const paths = parseSvgContour(result.contourSvg);
-      pushUndo();
+      // "replace" already pushed the pre-click snapshot (with previous contour & SAM prompts)
+      // when the user placed the point/box; "add"/"subtract" push history right before applying.
+      if (op !== "replace") {
+        pushUndo();
+      }
       applySvgContours(paths);
       updateMaskFromContour();
       editRevision += 1;
@@ -3321,20 +4038,32 @@
         : op === "subtract"
           ? (result.focal ? "局部聚焦挖除" : "局部挖除")
           : "智能点选";
+      const hasMorePending = samPendingReplace || samPendingPatchQueue.length > 0;
+      stopSamBusyTimer();
       setSamStatus(
         `${actionLabel}完成：${result.pathCount} 曲线 / ${result.pointCount} 节点（${timing}）`,
-        "ready"
+        "ready",
+        { banner: !hasMorePending, autoHideMs: 2000 }
       );
       setStatus(
         `SAM 2.1 ${actionLabel}已更新轮廓（${result.pathCount} 条曲线，${result.pointCount} 节点，未保存），可继续点选或切回画线/橡皮微调。`
       );
     } catch (error) {
-      if (frame === targetFrame) {
-        setSamStatus(`点选失败：${error.message}`, "error");
-        setStatus(`SAM 2.1 点选失败：${error.message}`, "error");
+      stopSamBusyTimer();
+      if (frame === targetFrame && samSessionToken === tokenAtStart) {
+        const errMsg = `SAM 2.1 点选失败：${error.message}`;
+        setSamStatus(errMsg, "error", { banner: true });
+        setStatus(errMsg, "error");
+        showContourToast(errMsg, "error");
       }
     } finally {
       samRequestBusy = false;
+      if (!samPrewarmInFlight) {
+        stopSamBusyTimer();
+      }
+      if (frame === targetFrame && mode === "sam" && (samPendingReplace || samPendingPatchQueue.length > 0)) {
+        void drainSamPendingWork();
+      }
     }
   }
 
@@ -3356,17 +4085,34 @@
   });
   samUi.replaceBtn?.addEventListener("click", () => {
     samSubMode = "replace";
+    samPendingPatchQueue = [];
     updateSamSubModeUi();
     renderSamOverlay();
   });
   samUi.patchBtn?.addEventListener("click", () => {
+    const switchingFromReplace = samSubMode !== "patch";
+    if (switchingFromReplace && (samPoints.length > 0 || samBbox !== null)) {
+      pushUndo();
+    }
     samSubMode = "patch";
-    clearSamPromptState({ silent: true });
+    clearSamPromptState({ silent: true, recordUndo: false });
     updateSamSubModeUi();
-    setSamStatus("增补/挖除模式：左键点击把漏抠部件并入，右键点击把多余背景挖除。", "ready");
+    setSamStatus("增补/挖除模式：左键点击把漏抠部件并入，右键点击把多余背景挖除。", "ready", {
+      banner: true,
+      autoHideMs: 2400,
+    });
   });
   samUi.clearBtn?.addEventListener("click", () => {
-    clearSamPromptState();
+    clearSamPromptState({ recordUndo: true });
+  });
+
+  window.addEventListener("keydown", (event) => {
+    if (mode === "sam" && event.key === "Escape" && samDragStart) {
+      event.preventDefault();
+      samDragStart = null;
+      samDragCurrent = null;
+      renderSamOverlay();
+    }
   });
 
   elements.overlayCanvas.addEventListener("contextmenu", (event) => {
@@ -3389,17 +4135,13 @@
     const pt = overlayEventToCanvasPoint(event);
     if (event.button === 2) {
       if (samSubMode === "replace") {
+        pushUndo();
         samPoints.push({ x: pt.x, y: pt.y, label: 0 });
         renderSamOverlay();
-        void invokeSam2Segment({
-          op: "replace",
-          points: samPoints.map((p) => [p.x, p.y]),
-          labels: samPoints.map((p) => p.label),
-          bbox: samBbox,
-        });
+        queueSamReplaceOrRun();
       } else {
         // Patch mode right-click: segment the clicked background object and subtract from current mask.
-        void invokeSam2Segment({
+        queueSamPatchOrRun({
           op: "subtract",
           points: [[pt.x, pt.y]],
           labels: [1],
@@ -3436,6 +4178,7 @@
     const dist = Math.hypot(end.x - start.x, end.y - start.y);
 
     if (samSubMode === "replace") {
+      pushUndo();
       if (dist >= 6) {
         samBbox = [
           Math.min(start.x, end.x),
@@ -3447,12 +4190,7 @@
         samPoints.push({ x: end.x, y: end.y, label: 1 });
       }
       renderSamOverlay();
-      void invokeSam2Segment({
-        op: "replace",
-        points: samPoints.map((p) => [p.x, p.y]),
-        labels: samPoints.map((p) => p.label),
-        bbox: samBbox,
-      });
+      queueSamReplaceOrRun();
     } else {
       // Patch mode left-click / drag: segment the missed part and union onto current contour.
       const patchBox = dist >= 6
@@ -3466,7 +4204,7 @@
       const patchPts = patchBox ? [] : [[end.x, end.y]];
       const patchLbls = patchBox ? [] : [1];
       renderSamOverlay();
-      void invokeSam2Segment({
+      queueSamPatchOrRun({
         op: "add",
         points: patchPts,
         labels: patchLbls,

@@ -5,6 +5,7 @@ const STORAGE_KEY = "aihd.studio.lang.v1";
 const MESSAGES = {
   "zh-CN": {
     listHeading: "列表",
+    workspaceHeading: "轮廓编辑",
     editHeading: "抠图工具",
     save: "保存",
     drawToolsAria: "绘制工具",
@@ -83,6 +84,7 @@ const MESSAGES = {
   },
   en: {
     listHeading: "List",
+    workspaceHeading: "Contour Editing",
     editHeading: "Cutout Tools",
     save: "Save",
     drawToolsAria: "Drawing tools",

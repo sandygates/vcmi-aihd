@@ -40,12 +40,15 @@
 #include <QSaveFile>
 #include <QSet>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QUrl>
 #include <QUrlQuery>
 #include <QXmlStreamReader>
 
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <condition_variable>
 
 namespace
 {
@@ -3640,59 +3643,347 @@ QString makeWorkerImageKey(
 struct HighResContourEditorModule::Sam2InteractiveSession
 {
 	std::mutex mutex;
-	std::unique_ptr<QProcess> process;
 	QTemporaryDir workDir;
-	QByteArray readBuffer;
 	int outputSeq = 0;
+
+	// Dedicated QThread that owns QProcess exclusively; calling QProcess I/O or
+	// destructors from arbitrary httplib worker threads can deadlock on Windows Qt.
+	class WorkerThread final : public QThread
+	{
+	public:
+		enum class TaskKind
+		{
+			EnsureStarted,
+			Request,
+		};
+
+		struct Task
+		{
+			TaskKind kind = TaskKind::EnsureStarted;
+			QString buildRoot;
+			QJsonObject payload;
+			int timeoutMs = 120000;
+			bool requireSam2 = true;
+			QJsonObject responseOut;
+			QString errorOut;
+			bool ok = false;
+			bool done = false;
+		};
+
+		explicit WorkerThread(QTemporaryDir & workDirRef)
+			: workDir(workDirRef)
+		{
+		}
+
+		~WorkerThread() override
+		{
+			shutdown();
+		}
+
+		bool execute(Task & task)
+		{
+			{
+				std::lock_guard lock(queueMutex);
+				if(stopping)
+				{
+					task.errorOut = QStringLiteral("SAM 2.1 交互服务正在关闭。");
+					return false;
+				}
+				if(!isRunning())
+					start();
+				activeTask = &task;
+			}
+			wakeCv.notify_one();
+
+			std::unique_lock lock(queueMutex);
+			doneCv.wait(lock, [&] { return task.done; });
+			return task.ok;
+		}
+
+		void shutdown()
+		{
+			bool shouldWait = false;
+			{
+				std::lock_guard lock(queueMutex);
+				stopping = true;
+				stopRequested.store(true);
+				shouldWait = isRunning();
+			}
+			wakeCv.notify_all();
+			if(shouldWait)
+				wait();
+		}
+
+	protected:
+		void run() override
+		{
+			std::unique_ptr<QProcess> process;
+			QByteArray readBuffer;
+			QByteArray stderrTail;
+
+			auto drainStderr = [&]()
+			{
+				if(!process)
+					return;
+				const QByteArray chunk = process->readAllStandardError();
+				if(!chunk.isEmpty())
+				{
+					stderrTail.append(chunk);
+					if(stderrTail.size() > 4096)
+						stderrTail = stderrTail.right(4096);
+				}
+			};
+
+			auto stopProcess = [&]()
+			{
+				if(!process)
+					return;
+				if(process->state() == QProcess::Running)
+				{
+					process->write("{\"cmd\":\"quit\"}\n");
+					process->waitForBytesWritten(500);
+					if(!process->waitForFinished(1500))
+					{
+						process->kill();
+						process->waitForFinished(1500);
+					}
+				}
+				process.reset();
+				readBuffer.clear();
+				stderrTail.clear();
+			};
+
+			auto readJsonLine = [&](QJsonObject & jsonOut, int timeoutMs) -> bool
+			{
+				QElapsedTimer timer;
+				timer.start();
+				while(true)
+				{
+					drainStderr();
+					int nl = readBuffer.indexOf('\n');
+					while(nl >= 0)
+					{
+						const QByteArray line = readBuffer.left(nl).trimmed();
+						readBuffer.remove(0, nl + 1);
+						if(line.startsWith('{'))
+						{
+							const QJsonDocument doc = QJsonDocument::fromJson(line);
+							if(doc.isObject())
+							{
+								jsonOut = doc.object();
+								return true;
+							}
+						}
+						nl = readBuffer.indexOf('\n');
+					}
+					if(stopRequested.load())
+						return false;
+					const int remaining = timeoutMs - static_cast<int>(timer.elapsed());
+					if(remaining <= 0)
+						return false;
+					if(!process)
+						return false;
+					const bool running = process->state() == QProcess::Running;
+					if(running)
+						process->waitForReadyRead(std::min(remaining, 250));
+					readBuffer.append(process->readAllStandardOutput());
+					drainStderr();
+					if(readBuffer.indexOf('\n') >= 0)
+						continue;
+					if(!running || process->state() != QProcess::Running)
+						return false;
+				}
+			};
+
+			auto ensureStarted = [&](
+				const QString & buildRoot,
+				QString & error,
+				bool requireSam2
+			) -> bool
+			{
+				if(process && process->state() == QProcess::Running)
+				{
+					drainStderr();
+					return true;
+				}
+				stopProcess();
+
+				if(!workDir.isValid())
+				{
+					error = QStringLiteral("无法创建 AI 抠图交互临时目录。");
+					return false;
+				}
+				const QString repoRoot = findRepoRootForAutoCutout(buildRoot);
+				if(repoRoot.isEmpty())
+				{
+					error = QStringLiteral("未找到 highresgen/tools/auto_cutout 路径。");
+					return false;
+				}
+				if(requireSam2 && findSam2ModelDir(buildRoot).isEmpty())
+				{
+					error = QStringLiteral("未找到 SAM 2.1 模型（build/ai-matting-models/sam2.1-hiera-small）。");
+					return false;
+				}
+				const QString pythonExe = findAutoCutoutPython();
+
+				auto candidate = std::make_unique<QProcess>();
+				candidate->setWorkingDirectory(repoRoot);
+				QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+				const QString existingPyPath = env.value(QStringLiteral("PYTHONPATH"));
+				env.insert(
+					QStringLiteral("PYTHONPATH"),
+					existingPyPath.isEmpty()
+						? repoRoot
+						: (repoRoot + QLatin1Char(';') + existingPyPath)
+				);
+				env.insert(QStringLiteral("PYTHONIOENCODING"), QStringLiteral("utf-8"));
+				env.insert(QStringLiteral("TQDM_DISABLE"), QStringLiteral("1"));
+				env.insert(QStringLiteral("HF_HUB_DISABLE_PROGRESS_BARS"), QStringLiteral("1"));
+				candidate->setProcessEnvironment(env);
+
+				QStringList args{
+					QStringLiteral("-m"),
+					QStringLiteral("highresgen.tools.auto_cutout.sam2_interactive_worker"),
+				};
+				if(!buildRoot.isEmpty())
+					args << QStringLiteral("--build-root") << buildRoot;
+
+				candidate->start(pythonExe, args);
+				if(!candidate->waitForStarted(15000))
+				{
+					error = QStringLiteral("无法启动 SAM 2.1 交互进程：%1").arg(pythonExe);
+					return false;
+				}
+				process = std::move(candidate);
+				readBuffer.clear();
+				stderrTail.clear();
+
+				QJsonObject readyObj;
+				if(!readJsonLine(readyObj, 90000))
+				{
+					drainStderr();
+					const QString errOut = QString::fromUtf8(stderrTail).trimmed().right(400);
+					stopProcess();
+					error = errOut.isEmpty()
+						? QStringLiteral("SAM 2.1 交互进程启动超时。")
+						: QStringLiteral("SAM 2.1 交互进程启动失败：%1").arg(errOut);
+					logGlobal->warn("SAM 2.1 worker startup failed: %s", error.toStdString());
+					return false;
+				}
+				if(!readyObj.value("ok").toBool())
+				{
+					stopProcess();
+					error = QStringLiteral("SAM 2.1 交互进程初始化失败。");
+					logGlobal->warn("SAM 2.1 worker handshake failed.");
+					return false;
+				}
+				return true;
+			};
+
+			auto handleRequest = [&](
+				const QString & buildRoot,
+				const QJsonObject & payload,
+				QJsonObject & responseOut,
+				QString & error,
+				int timeoutMs,
+				bool requireSam2
+			) -> bool
+			{
+				if(!ensureStarted(buildRoot, error, requireSam2))
+					return false;
+
+				stderrTail.clear();
+				const QByteArray wire = QJsonDocument(payload).toJson(QJsonDocument::Compact) + "\n";
+				if(process->write(wire) != wire.size() || !process->waitForBytesWritten(5000))
+				{
+					drainStderr();
+					const QString errOut = QString::fromUtf8(stderrTail).trimmed().right(400);
+					stopProcess();
+					error = errOut.isEmpty()
+						? QStringLiteral("向 SAM 2.1 交互进程发送请求失败。")
+						: QStringLiteral("向 SAM 2.1 交互进程发送请求失败：%1").arg(errOut);
+					logGlobal->warn("SAM 2.1 worker write failed: %s", error.toStdString());
+					return false;
+				}
+				QJsonObject replyObj;
+				if(!readJsonLine(replyObj, timeoutMs))
+				{
+					drainStderr();
+					const QString errOut = QString::fromUtf8(stderrTail).trimmed().right(400);
+					const bool exited = !process || process->state() != QProcess::Running;
+					stopProcess();
+					if(stopRequested.load())
+						error = QStringLiteral("SAM 2.1 交互服务正在关闭。");
+					else if(exited)
+						error = errOut.isEmpty()
+							? QStringLiteral("SAM 2.1 交互进程异常退出。")
+							: QStringLiteral("SAM 2.1 交互进程异常退出：%1").arg(errOut);
+					else
+						error = errOut.isEmpty()
+							? QStringLiteral("SAM 2.1 交互响应超时（%1s）。").arg(timeoutMs / 1000)
+							: QStringLiteral("SAM 2.1 交互响应超时（%1s）：%2").arg(timeoutMs / 1000).arg(errOut);
+					logGlobal->warn("SAM 2.1 worker read failed: %s", error.toStdString());
+					return false;
+				}
+				responseOut = std::move(replyObj);
+				if(!responseOut.value("ok").toBool())
+				{
+					error = responseOut.value("error").toString(QStringLiteral("SAM 2.1 分割失败。"));
+					return false;
+				}
+				return true;
+			};
+
+			while(true)
+			{
+				Task * task = nullptr;
+				{
+					std::unique_lock lock(queueMutex);
+					wakeCv.wait(lock, [&] { return stopping || activeTask != nullptr; });
+					if(stopping && activeTask == nullptr)
+						break;
+					task = activeTask;
+					activeTask = nullptr;
+				}
+				if(task)
+				{
+					if(task->kind == TaskKind::EnsureStarted)
+						task->ok = ensureStarted(task->buildRoot, task->errorOut, task->requireSam2);
+					else
+						task->ok = handleRequest(
+							task->buildRoot,
+							task->payload,
+							task->responseOut,
+							task->errorOut,
+							task->timeoutMs,
+							task->requireSam2
+						);
+					{
+						std::lock_guard lock(queueMutex);
+						task->done = true;
+					}
+					doneCv.notify_all();
+				}
+			}
+
+			stopProcess();
+		}
+
+	private:
+		QTemporaryDir & workDir;
+		std::mutex queueMutex;
+		std::condition_variable wakeCv;
+		std::condition_variable doneCv;
+		Task * activeTask = nullptr;
+		bool stopping = false;
+		std::atomic<bool> stopRequested{false};
+	};
+
+	WorkerThread worker{workDir};
 
 	~Sam2InteractiveSession()
 	{
-		stop();
-	}
-
-	void stop()
-	{
-		if(!process)
-			return;
-		if(process->state() == QProcess::Running)
-		{
-			process->write("{\"cmd\":\"quit\"}\n");
-			process->waitForBytesWritten(500);
-			if(!process->waitForFinished(1500))
-			{
-				process->kill();
-				process->waitForFinished(1500);
-			}
-		}
-		process.reset();
-		readBuffer.clear();
-	}
-
-	bool readLine(QByteArray & lineOut, int timeoutMs)
-	{
-		QElapsedTimer timer;
-		timer.start();
-		while(true)
-		{
-			const int nl = readBuffer.indexOf('\n');
-			if(nl >= 0)
-			{
-				lineOut = readBuffer.left(nl).trimmed();
-				readBuffer.remove(0, nl + 1);
-				return true;
-			}
-			const int remaining = timeoutMs - static_cast<int>(timer.elapsed());
-			if(remaining <= 0)
-				return false;
-			if(!process || process->state() != QProcess::Running)
-				return false;
-			if(!process->waitForReadyRead(std::min(remaining, 1000)))
-			{
-				if(process->state() != QProcess::Running)
-					return false;
-			}
-			readBuffer.append(process->readAllStandardOutput());
-		}
+		worker.shutdown();
 	}
 
 	bool ensureStarted(
@@ -3701,75 +3992,14 @@ struct HighResContourEditorModule::Sam2InteractiveSession
 		bool requireSam2 = true
 	)
 	{
-		if(process && process->state() == QProcess::Running)
-			return true;
-		stop();
-
-		if(!workDir.isValid())
-		{
-			error = QStringLiteral("无法创建 AI 抠图交互临时目录。");
-			return false;
-		}
-		const QString repoRoot = findRepoRootForAutoCutout(buildRoot);
-		if(repoRoot.isEmpty())
-		{
-			error = QStringLiteral("未找到 highresgen/tools/auto_cutout 路径。");
-			return false;
-		}
-		if(requireSam2 && findSam2ModelDir(buildRoot).isEmpty())
-		{
-			error = QStringLiteral("未找到 SAM 2.1 模型（build/ai-matting-models/sam2.1-hiera-small）。");
-			return false;
-		}
-		const QString pythonExe = findAutoCutoutPython();
-
-		auto candidate = std::make_unique<QProcess>();
-		candidate->setWorkingDirectory(repoRoot);
-		QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-		const QString existingPyPath = env.value(QStringLiteral("PYTHONPATH"));
-		env.insert(
-			QStringLiteral("PYTHONPATH"),
-			existingPyPath.isEmpty()
-				? repoRoot
-				: (repoRoot + QLatin1Char(';') + existingPyPath)
-		);
-		env.insert(QStringLiteral("PYTHONIOENCODING"), QStringLiteral("utf-8"));
-		candidate->setProcessEnvironment(env);
-
-		QStringList args{
-			QStringLiteral("-m"),
-			QStringLiteral("highresgen.tools.auto_cutout.sam2_interactive_worker"),
-		};
-		if(!buildRoot.isEmpty())
-			args << QStringLiteral("--build-root") << buildRoot;
-
-		candidate->start(pythonExe, args);
-		if(!candidate->waitForStarted(15000))
-		{
-			error = QStringLiteral("无法启动 SAM 2.1 交互进程：%1").arg(pythonExe);
-			return false;
-		}
-		process = std::move(candidate);
-		readBuffer.clear();
-
-		QByteArray readyLine;
-		if(!readLine(readyLine, 90000))
-		{
-			const QString errOut = process
-				? QString::fromUtf8(process->readAllStandardError()).trimmed().right(300)
-				: QString();
-			stop();
-			error = QStringLiteral("SAM 2.1 交互进程启动超时：%1").arg(errOut);
-			return false;
-		}
-		const QJsonDocument doc = QJsonDocument::fromJson(readyLine);
-		if(!doc.isObject() || !doc.object().value("ok").toBool())
-		{
-			stop();
-			error = QStringLiteral("SAM 2.1 交互进程初始化失败。");
-			return false;
-		}
-		return true;
+		WorkerThread::Task task;
+		task.kind = WorkerThread::TaskKind::EnsureStarted;
+		task.buildRoot = buildRoot;
+		task.requireSam2 = requireSam2;
+		const bool ok = worker.execute(task);
+		if(!ok)
+			error = task.errorOut;
+		return ok;
 	}
 
 	bool request(
@@ -3781,39 +4011,18 @@ struct HighResContourEditorModule::Sam2InteractiveSession
 		bool requireSam2 = true
 	)
 	{
-		if(!ensureStarted(buildRoot, error, requireSam2))
-			return false;
-
-		const QByteArray wire = QJsonDocument(payload).toJson(QJsonDocument::Compact) + "\n";
-		if(process->write(wire) != wire.size() || !process->waitForBytesWritten(5000))
-		{
-			stop();
-			error = QStringLiteral("向 SAM 2.1 交互进程发送请求失败。");
-			return false;
-		}
-		QByteArray replyLine;
-		if(!readLine(replyLine, timeoutMs))
-		{
-			const QString errOut = process
-				? QString::fromUtf8(process->readAllStandardError()).trimmed().right(300)
-				: QString();
-			stop();
-			error = QStringLiteral("SAM 2.1 交互响应超时：%1").arg(errOut);
-			return false;
-		}
-		const QJsonDocument doc = QJsonDocument::fromJson(replyLine);
-		if(!doc.isObject())
-		{
-			error = QStringLiteral("SAM 2.1 交互返回格式无效。");
-			return false;
-		}
-		responseOut = doc.object();
-		if(!responseOut.value("ok").toBool())
-		{
-			error = responseOut.value("error").toString(QStringLiteral("SAM 2.1 分割失败。"));
-			return false;
-		}
-		return true;
+		WorkerThread::Task task;
+		task.kind = WorkerThread::TaskKind::Request;
+		task.buildRoot = buildRoot;
+		task.payload = payload;
+		task.timeoutMs = timeoutMs;
+		task.requireSam2 = requireSam2;
+		const bool ok = worker.execute(task);
+		if(ok)
+			responseOut = std::move(task.responseOut);
+		else
+			error = task.errorOut;
+		return ok;
 	}
 };
 
