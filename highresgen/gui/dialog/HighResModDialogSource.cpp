@@ -27,6 +27,7 @@
 #include "../../../vcmiqt/convpathqstring.h"
 
 #include <QComboBox>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -39,6 +40,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <limits>
 #include <thread>
 
@@ -157,6 +159,334 @@ HighResGeneration::ResourceSourceLocation sourceLocation(
 	if(const auto path = loader.getResourceName(resource))
 		return {absolutePath(*path), {}, outputDirectory};
 	return {};
+}
+
+QString relativeDisplayPath(const boost::filesystem::path & value)
+{
+	const QString absolute = QDir::fromNativeSeparators(pathToQString(value));
+	if(!QDir::isAbsolutePath(absolute))
+		return QDir::cleanPath(absolute);
+
+	const auto relativeTo = [&absolute](const boost::filesystem::path & basePath)
+	{
+		const QString base = QDir::fromNativeSeparators(pathToQString(basePath));
+		const QString relative = QDir::fromNativeSeparators(
+			QDir(base).relativeFilePath(absolute)
+		);
+		if(
+			!QDir::isAbsolutePath(relative)
+			&& !relative.startsWith(QStringLiteral("../"))
+			&& relative != QStringLiteral("..")
+		)
+		{
+			return QDir::cleanPath(relative);
+		}
+		return QString();
+	};
+
+	QString relative = relativeTo(VCMIDirs::get().userDataPath());
+	if(!relative.isEmpty())
+		return relative;
+	for(const boost::filesystem::path & dataPath : VCMIDirs::get().dataPaths())
+	{
+		relative = relativeTo(dataPath);
+		if(!relative.isEmpty())
+			return relative;
+	}
+	return QDir::cleanPath(absolute);
+}
+
+QString formatDisplaySourcePath(const QString & relativePath, const QString & entry)
+{
+	const QString normalizedPath = QDir::cleanPath(QDir::fromNativeSeparators(relativePath));
+	const QString normalizedEntry = QDir::fromNativeSeparators(entry).trimmed();
+	if(normalizedEntry.isEmpty() || normalizedEntry == QStringLiteral("-"))
+		return normalizedPath;
+	if(normalizedPath.isEmpty() || normalizedPath == QStringLiteral("."))
+		return normalizedEntry;
+	return normalizedPath + QLatin1Char('/') + normalizedEntry;
+}
+
+struct ProviderLocation
+{
+	QString absPath;
+	QString relPath;
+	QString entry;
+	QString displayPath;
+	QString dedupKey;
+};
+
+std::optional<ProviderLocation> resolveProviderLocation(
+	const ISimpleResourceLoader & loader,
+	const ResourcePath & resource
+)
+{
+	ProviderLocation location;
+	if(const auto * archive = dynamic_cast<const CArchiveLoader *>(&loader))
+	{
+		const auto & archivePath = archive->getArchivePath();
+		location.absPath = QFileInfo(pathToQString(archivePath)).absoluteFilePath();
+		location.relPath = relativeDisplayPath(archivePath);
+		const auto entry = archive->getEntries().find(resource);
+		location.entry = entry == archive->getEntries().end()
+			? QString::fromStdString(resource.getOriginalName())
+			: QString::fromStdString(entry->second.name);
+	}
+	else if(const auto * zip = dynamic_cast<const CZipLoader *>(&loader))
+	{
+		const auto & archivePath = zip->getArchivePath();
+		location.absPath = QFileInfo(pathToQString(archivePath)).absoluteFilePath();
+		location.relPath = relativeDisplayPath(archivePath);
+		location.entry = QString::fromStdString(zip->getEntryName(resource));
+	}
+	else if(const auto path = loader.getResourceName(resource))
+	{
+		location.absPath = QFileInfo(pathToQString(*path)).absoluteFilePath();
+		location.relPath = relativeDisplayPath(*path);
+	}
+	else
+	{
+		return std::nullopt;
+	}
+
+	if(location.absPath.isEmpty())
+		return std::nullopt;
+
+	location.displayPath = formatDisplaySourcePath(location.relPath, location.entry);
+	location.dedupKey = QDir::cleanPath(QDir::fromNativeSeparators(location.absPath)).toCaseFolded()
+		+ QLatin1Char('|')
+		+ QDir::fromNativeSeparators(location.entry).toCaseFolded();
+	return location;
+}
+
+QByteArray readProviderBytes(
+	const ISimpleResourceLoader * provider,
+	const ResourcePath & resource
+)
+{
+	if(provider == nullptr)
+		return {};
+	try
+	{
+		const auto stream = provider->load(resource);
+		if(!stream)
+			return {};
+		const auto raw = stream->readAll();
+		if(raw.second <= 0 || raw.second > std::numeric_limits<int>::max())
+			return {};
+		return QByteArray(
+			reinterpret_cast<const char *>(raw.first.get()),
+			static_cast<int>(raw.second)
+		);
+	}
+	catch(const std::exception &)
+	{
+		return {};
+	}
+}
+
+std::vector<HighResResourceModel::DuplicateResource> scanDuplicateResources(
+	const std::map<HighResModGenerator::EResourceCategory, std::vector<ResourcePath>> & catalog,
+	const ISimpleResourceLoader * loader,
+	const std::shared_ptr<std::atomic<bool>> & alive
+)
+{
+	std::vector<HighResResourceModel::DuplicateResource> result;
+	if(loader == nullptr)
+		return result;
+
+	struct PendingVisualCompare
+	{
+		size_t entryIndex = 0;
+		ResourcePath resource;
+		QByteArray candidateBytes;
+		QByteArray effectiveBytes;
+	};
+	std::vector<PendingVisualCompare> pendingCompare;
+
+	QSet<QString> seenResources;
+	for(const auto & [category, resources] : catalog)
+	{
+		Q_UNUSED(category);
+		for(const ResourcePath & resource : resources)
+		{
+			if(alive && !alive->load(std::memory_order_acquire))
+				return {};
+			const QString key = resourceCacheKey(resource);
+			if(seenResources.contains(key))
+				continue;
+			seenResources.insert(key);
+
+			const auto providers = loader->getResourcesWithName(resource);
+			if(providers.size() < 2)
+				continue;
+
+			struct ResolvedProvider
+			{
+				const ISimpleResourceLoader * loader = nullptr;
+				ProviderLocation location;
+			};
+			std::vector<ResolvedProvider> resolved;
+			resolved.reserve(providers.size());
+			for(const ISimpleResourceLoader * provider : providers)
+			{
+				if(provider == nullptr)
+					continue;
+				if(auto location = resolveProviderLocation(*provider, resource))
+					resolved.push_back({provider, std::move(*location)});
+			}
+			if(resolved.size() < 2)
+				continue;
+
+			// VCMI default resolution: the last mounted provider wins.
+			const ResolvedProvider & effective = resolved.back();
+			const QString effectiveId = resourceWebId(resource);
+			QSet<QString> seenShadowed;
+			seenShadowed.insert(effective.location.dedupKey);
+
+			bool effectiveBytesLoaded = false;
+			QByteArray effectiveBytes;
+
+			for(size_t index = 0; index + 1 < resolved.size(); ++index)
+			{
+				const ResolvedProvider & candidate = resolved[index];
+				if(seenShadowed.contains(candidate.location.dedupKey))
+					continue;
+				seenShadowed.insert(candidate.location.dedupKey);
+
+				if(!effectiveBytesLoaded)
+				{
+					effectiveBytes = readProviderBytes(effective.loader, resource);
+					effectiveBytesLoaded = true;
+				}
+				QByteArray candidateBytes = readProviderBytes(candidate.loader, resource);
+
+				const QByteArray digest = QCryptographicHash::hash(
+					(key + QLatin1Char('|') + candidate.location.dedupKey).toUtf8(),
+					QCryptographicHash::Sha1
+				).toHex();
+
+				HighResResourceModel::DuplicateResource entry;
+				entry.id = QStringLiteral("dup-") + QString::fromLatin1(digest.left(16));
+				entry.resource = resource;
+				entry.fileName = candidate.location.entry.isEmpty()
+					? QFileInfo(candidate.location.displayPath).fileName()
+					: QFileInfo(candidate.location.entry).fileName();
+				entry.sourcePath = candidate.location.absPath;
+				entry.displayPath = candidate.location.displayPath;
+				entry.sourceEntry = candidate.location.entry;
+				entry.conflictPath = effective.location.displayPath;
+				entry.conflictSourcePath = effective.location.absPath;
+				entry.conflictEntry = effective.location.entry;
+				entry.conflictResourceId = effectiveId;
+
+				if(candidateBytes.isEmpty() || effectiveBytes.isEmpty())
+				{
+					entry.diffLevel = HighResModGenerator::EDuplicateDiffLevel::UNKNOWN;
+					result.push_back(std::move(entry));
+				}
+				else if(
+					candidateBytes.size() == effectiveBytes.size()
+					&& std::memcmp(
+						candidateBytes.constData(),
+						effectiveBytes.constData(),
+						static_cast<size_t>(candidateBytes.size())
+					) == 0
+				)
+				{
+					entry.diffLevel = HighResModGenerator::EDuplicateDiffLevel::IDENTICAL;
+					result.push_back(std::move(entry));
+				}
+				else
+				{
+					const size_t entryIndex = result.size();
+					result.push_back(std::move(entry));
+					pendingCompare.push_back({
+						entryIndex,
+						resource,
+						std::move(candidateBytes),
+						effectiveBytes,
+					});
+				}
+			}
+		}
+	}
+
+	if(!pendingCompare.empty())
+	{
+		const size_t hardwareThreads = std::max<size_t>(
+			1,
+			std::min<size_t>(std::thread::hardware_concurrency(), 8)
+		);
+		const size_t workerCount = std::min(hardwareThreads, pendingCompare.size());
+		if(workerCount <= 1)
+		{
+			for(const PendingVisualCompare & task : pendingCompare)
+			{
+				if(alive && !alive->load(std::memory_order_acquire))
+					return {};
+				result[task.entryIndex].diffLevel =
+					HighResModGenerator::compareResourceCopyBytes(
+						task.resource,
+						task.candidateBytes,
+						task.effectiveBytes
+					);
+			}
+		}
+		else
+		{
+			std::atomic<size_t> nextIndex{0};
+			std::vector<std::thread> workers;
+			workers.reserve(workerCount);
+			for(size_t worker = 0; worker < workerCount; ++worker)
+			{
+				workers.emplace_back([&pendingCompare, &result, &nextIndex, &alive]()
+				{
+					while(true)
+					{
+						if(alive && !alive->load(std::memory_order_acquire))
+							return;
+						const size_t taskIndex = nextIndex.fetch_add(1);
+						if(taskIndex >= pendingCompare.size())
+							break;
+						const PendingVisualCompare & task = pendingCompare[taskIndex];
+						result[task.entryIndex].diffLevel =
+							HighResModGenerator::compareResourceCopyBytes(
+								task.resource,
+								task.candidateBytes,
+								task.effectiveBytes
+							);
+					}
+				});
+			}
+			for(std::thread & worker : workers)
+				worker.join();
+		}
+	}
+
+	std::sort(
+		result.begin(),
+		result.end(),
+		[](
+			const HighResResourceModel::DuplicateResource & left,
+			const HighResResourceModel::DuplicateResource & right
+		)
+		{
+			const int pathOrder = QString::compare(
+				left.displayPath,
+				right.displayPath,
+				Qt::CaseInsensitive
+			);
+			if(pathOrder != 0)
+				return pathOrder < 0;
+			return QString::compare(
+				left.conflictPath,
+				right.conflictPath,
+				Qt::CaseInsensitive
+			) < 0;
+		}
+	);
+	return result;
 }
 }
 
@@ -896,6 +1226,9 @@ void HighResModDialog::clearResourceSourceState(bool keepSourceLocations)
 		resourceModel->resourceOutputDirectories.clear();
 		resourceModel->resourceSources.clear();
 	}
+	resourceModel->duplicateResources.clear();
+	resourceModel->duplicateResourceLookup.clear();
+	resourceModel->duplicateInfoCache.clear();
 	resourceModel->selectedResourceKeys.clear();
 	resourceModel->generatedResourceKeys.clear();
 	resourceModel->generationExcludedResourceKeys.clear();
@@ -1047,6 +1380,14 @@ void HighResModDialog::reloadResourceCatalog()
 			if(!alive->load(std::memory_order_acquire))
 				return;
 
+			QElapsedTimer dupTimer;
+			dupTimer.start();
+			auto duplicateResources = scanDuplicateResources(catalog, loader, alive);
+			const qint64 dupElapsedMs = dupTimer.elapsed();
+
+			if(!alive->load(std::memory_order_acquire))
+				return;
+
 			QMetaObject::invokeMethod(
 				this,
 				[
@@ -1056,7 +1397,9 @@ void HighResModDialog::reloadResourceCatalog()
 					catalogTimer,
 					progressBase,
 					cleanupError,
-					catalog = std::move(catalog)
+					catalog = std::move(catalog),
+					duplicateResources = std::move(duplicateResources),
+					dupElapsedMs
 				]() mutable
 				{
 					if(!alive->load(std::memory_order_acquire) || generation != sourceLoadGeneration)
@@ -1072,6 +1415,34 @@ void HighResModDialog::reloadResourceCatalog()
 					}
 
 					resourceModel->resourceCatalog = std::move(catalog);
+					resourceModel->duplicateResources = std::move(duplicateResources);
+					resourceModel->duplicateResourceLookup.clear();
+					resourceModel->duplicateInfoCache.clear();
+					int dupVisualDiff = 0;
+					int dupPixelEqual = 0;
+					int dupIdentical = 0;
+					for(int index = 0; index < static_cast<int>(resourceModel->duplicateResources.size()); ++index)
+					{
+						const auto & dup = resourceModel->duplicateResources[static_cast<size_t>(index)];
+						resourceModel->duplicateResourceLookup.insert(dup.id, index);
+						if(dup.diffLevel == HighResModGenerator::EDuplicateDiffLevel::VISUAL_DIFF)
+							++dupVisualDiff;
+						else if(dup.diffLevel == HighResModGenerator::EDuplicateDiffLevel::PIXEL_EQUAL)
+							++dupPixelEqual;
+						else if(dup.diffLevel == HighResModGenerator::EDuplicateDiffLevel::IDENTICAL)
+							++dupIdentical;
+					}
+					logGlobal->info(
+						"Duplicate resource scan completed in %lld ms: source=%s total=%d visual_diff=%d pixel_equal=%d identical=%d",
+						dupElapsedMs,
+						selectedSourceModId().isEmpty()
+							? "data"
+							: selectedSourceModId().toStdString(),
+						static_cast<int>(resourceModel->duplicateResources.size()),
+						dupVisualDiff,
+						dupPixelEqual,
+						dupIdentical
+					);
 					std::map<HighResModGenerator::EResourceCategory, int> counts;
 					int totalResources = 0;
 					int imageResources = 0;

@@ -124,6 +124,30 @@ struct ResourceSourceLocation
 	QString outputDirectory;
 };
 
+enum class EDuplicateDiffLevel
+{
+	UNKNOWN,
+	IDENTICAL,
+	PIXEL_EQUAL,
+	VISUAL_DIFF
+};
+
+inline QString duplicateDiffLevelKey(EDuplicateDiffLevel level)
+{
+	switch(level)
+	{
+		case EDuplicateDiffLevel::IDENTICAL:
+			return QStringLiteral("identical");
+		case EDuplicateDiffLevel::PIXEL_EQUAL:
+			return QStringLiteral("pixel-equal");
+		case EDuplicateDiffLevel::VISUAL_DIFF:
+			return QStringLiteral("visual-diff");
+		case EDuplicateDiffLevel::UNKNOWN:
+		default:
+			return QStringLiteral("unknown");
+	}
+}
+
 struct ResourceGenerationStatusQuery
 {
 	ResourcePath resource;

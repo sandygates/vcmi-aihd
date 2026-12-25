@@ -47,6 +47,23 @@ public:
 		HighResModGenerator::EAlgorithm algorithm = HighResModGenerator::EAlgorithm::REALESRGAN;
 	};
 
+	/// Shadowed duplicate resource copy overridden by a higher-priority VCMI source.
+	struct DuplicateResource
+	{
+		QString id;
+		ResourcePath resource;
+		QString fileName;
+		QString sourcePath;
+		QString displayPath;
+		QString sourceEntry;
+		QString conflictPath;
+		QString conflictSourcePath;
+		QString conflictEntry;
+		QString conflictResourceId;
+		HighResModGenerator::EDuplicateDiffLevel diffLevel =
+			HighResModGenerator::EDuplicateDiffLevel::UNKNOWN;
+	};
+
 	std::vector<ResourcePath> selectedResources() const;
 	std::vector<ResourcePath> availableResources() const;
 	std::map<ResourcePath, HighResGeneration::ResourceCategoryPath> selectedResourceCategoryPaths() const;
@@ -98,6 +115,10 @@ public:
 	std::map<ResourcePath, QString> resourceOutputDirectories;
 	/// Keeps every mounted submod copy even when multiple copies share one ResourcePath.
 	std::map<ResourcePath, std::vector<HighResGeneration::ResourceSourceLocation>> resourceSources;
+	/// Duplicate resource copies shadowed under VCMI default resolution rules.
+	std::vector<DuplicateResource> duplicateResources;
+	QHash<QString, int> duplicateResourceLookup;
+	QHash<QString, HighResModGenerator::ResourceInfo> duplicateInfoCache;
 	QHash<QString, quint8> generatedScaleMasks;
 	QHash<QString, qint64> generatedUpdatedAtMs;
 	bool generatedScaleCacheComplete = false;

@@ -59,6 +59,7 @@ class HighResModGenerator : public QObject, private HighResGenerationRuntimeStat
 
 public:
 	using EAlgorithm = HighResGeneration::EAlgorithm;
+	using EDuplicateDiffLevel = HighResGeneration::EDuplicateDiffLevel;
 	using EFaceRestorationDevice = HighResGeneration::EFaceRestorationDevice;
 	using EResourceCategory = HighResGeneration::EResourceCategory;
 	using Workload = HighResGeneration::Workload;
@@ -113,6 +114,16 @@ public:
 		const ResourcePath & resource,
 		ResourceInfo & info,
 		const ISimpleResourceLoader * loader = nullptr
+	);
+	static EDuplicateDiffLevel compareResourceCopyBytes(
+		const ResourcePath & resource,
+		const QByteArray & candidateData,
+		const QByteArray & effectiveData
+	);
+	static EDuplicateDiffLevel compareResourceCopies(
+		const ResourcePath & resource,
+		const ISimpleResourceLoader * candidateLoader,
+		const ISimpleResourceLoader * effectiveLoader
 	);
 	static bool resourceFrameReferences(
 		const ResourcePath & resource,

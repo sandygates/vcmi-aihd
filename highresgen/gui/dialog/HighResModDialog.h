@@ -428,7 +428,8 @@ private:
 		const QImage & firstFrame,
 		int frameCount,
 		const QStringList & generatedPaths,
-		std::shared_ptr<GuiPreviewSnapshot> * published = nullptr
+		std::shared_ptr<GuiPreviewSnapshot> * published = nullptr,
+		const QString & resourceIdOverride = {}
 	);
 	QString publishCurrentGuiPreviewSnapshot(
 		const ResourcePath & resource,

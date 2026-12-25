@@ -30,9 +30,179 @@
 #include <QMutexLocker>
 
 #include <algorithm>
+#include <cstring>
 #include <set>
 
 using namespace HighResGenerationInternal;
+
+namespace
+{
+bool imagesPixelEqual(const QImage & lhs, const QImage & rhs)
+{
+	if(lhs.size() != rhs.size())
+		return false;
+
+	const QImage a = lhs.format() == QImage::Format_RGBA8888
+		? lhs
+		: lhs.convertToFormat(QImage::Format_RGBA8888);
+	const QImage b = rhs.format() == QImage::Format_RGBA8888
+		? rhs
+		: rhs.convertToFormat(QImage::Format_RGBA8888);
+	const int width = a.width();
+	const int height = a.height();
+	const size_t rowBytes = static_cast<size_t>(width) * 4;
+	for(int y = 0; y < height; ++y)
+	{
+		const uchar * rowA = a.constScanLine(y);
+		const uchar * rowB = b.constScanLine(y);
+		if(std::memcmp(rowA, rowB, rowBytes) == 0)
+			continue;
+		for(int x = 0; x < width; ++x)
+		{
+			const uchar alphaA = rowA[x * 4 + 3];
+			const uchar alphaB = rowB[x * 4 + 3];
+			if(alphaA == 0 && alphaB == 0)
+				continue;
+			if(
+				alphaA != alphaB
+				|| rowA[x * 4] != rowB[x * 4]
+				|| rowA[x * 4 + 1] != rowB[x * 4 + 1]
+				|| rowA[x * 4 + 2] != rowB[x * 4 + 2]
+			)
+			{
+				return false;
+			}
+		}
+	}
+	return true;
+}
+}
+
+HighResModGenerator::EDuplicateDiffLevel HighResModGenerator::compareResourceCopyBytes(
+	const ResourcePath & resource,
+	const QByteArray & candidateData,
+	const QByteArray & effectiveData
+)
+{
+	if(candidateData.isEmpty() || effectiveData.isEmpty())
+		return EDuplicateDiffLevel::UNKNOWN;
+
+	if(
+		candidateData.size() == effectiveData.size()
+		&& std::memcmp(
+			candidateData.constData(),
+			effectiveData.constData(),
+			static_cast<size_t>(candidateData.size())
+		) == 0
+	)
+	{
+		return EDuplicateDiffLevel::IDENTICAL;
+	}
+
+	try
+	{
+		std::map<size_t, std::vector<QImage>> candFrames;
+		std::map<size_t, std::vector<QImage>> effFrames;
+		ResourceInfo candInfo;
+		ResourceInfo effInfo;
+		const bool candDecoded = decodeResourceFramesData(
+			candidateData,
+			resource,
+			candidateData.size(),
+			candFrames,
+			candInfo
+		);
+		const bool effDecoded = decodeResourceFramesData(
+			effectiveData,
+			resource,
+			effectiveData.size(),
+			effFrames,
+			effInfo
+		);
+		if(!candDecoded && !effDecoded)
+			return EDuplicateDiffLevel::UNKNOWN;
+		if(candDecoded != effDecoded)
+			return EDuplicateDiffLevel::VISUAL_DIFF;
+		if(candFrames.size() != effFrames.size())
+			return EDuplicateDiffLevel::VISUAL_DIFF;
+
+		auto candIt = candFrames.cbegin();
+		auto effIt = effFrames.cbegin();
+		for(; candIt != candFrames.cend(); ++candIt, ++effIt)
+		{
+			if(candIt->first != effIt->first)
+				return EDuplicateDiffLevel::VISUAL_DIFF;
+			const auto & candGroup = candIt->second;
+			const auto & effGroup = effIt->second;
+			if(candGroup.size() != effGroup.size())
+				return EDuplicateDiffLevel::VISUAL_DIFF;
+			for(size_t frameIdx = 0; frameIdx < candGroup.size(); ++frameIdx)
+			{
+				if(!imagesPixelEqual(candGroup[frameIdx], effGroup[frameIdx]))
+					return EDuplicateDiffLevel::VISUAL_DIFF;
+			}
+		}
+		return EDuplicateDiffLevel::PIXEL_EQUAL;
+	}
+	catch(const std::exception & exception)
+	{
+		logGlobal->warn(
+			"HD mod generation: failed to compare duplicate copies for %s: %s",
+			resource.getName(),
+			exception.what()
+		);
+		return EDuplicateDiffLevel::UNKNOWN;
+	}
+}
+
+HighResModGenerator::EDuplicateDiffLevel HighResModGenerator::compareResourceCopies(
+	const ResourcePath & resource,
+	const ISimpleResourceLoader * candidateLoader,
+	const ISimpleResourceLoader * effectiveLoader
+)
+{
+	if(candidateLoader == nullptr || effectiveLoader == nullptr)
+		return EDuplicateDiffLevel::UNKNOWN;
+
+	try
+	{
+		const auto candStream = candidateLoader->load(resource);
+		const auto effStream = effectiveLoader->load(resource);
+		if(!candStream || !effStream)
+			return EDuplicateDiffLevel::UNKNOWN;
+
+		const auto candRaw = candStream->readAll();
+		const auto effRaw = effStream->readAll();
+		if(
+			candRaw.second <= 0
+			|| effRaw.second <= 0
+			|| candRaw.second > std::numeric_limits<int>::max()
+			|| effRaw.second > std::numeric_limits<int>::max()
+		)
+		{
+			return EDuplicateDiffLevel::UNKNOWN;
+		}
+
+		const QByteArray candData(
+			reinterpret_cast<const char *>(candRaw.first.get()),
+			static_cast<int>(candRaw.second)
+		);
+		const QByteArray effData(
+			reinterpret_cast<const char *>(effRaw.first.get()),
+			static_cast<int>(effRaw.second)
+		);
+		return compareResourceCopyBytes(resource, candData, effData);
+	}
+	catch(const std::exception & exception)
+	{
+		logGlobal->warn(
+			"HD mod generation: failed to compare duplicate copies for %s: %s",
+			resource.getName(),
+			exception.what()
+		);
+		return EDuplicateDiffLevel::UNKNOWN;
+	}
+}
 
 bool HighResModGenerator::isTerrainResource(const ResourcePath & resource)
 {

@@ -23,6 +23,7 @@
 #include "../../../client/filters/xBRZ/xbrz.h"
 #include "../../../lib/VCMIDirs.h"
 #include "../../../lib/filesystem/CArchiveLoader.h"
+#include "../../../lib/filesystem/CZipLoader.h"
 #include "../../../lib/filesystem/Filesystem.h"
 #include "../../../lib/modding/ModScope.h"
 #include "../../../vcmiqt/convpathqstring.h"
@@ -258,6 +259,67 @@ QString sourcePathForResource(
 	if(entry)
 		*entry = found->second.back().entry;
 	return found->second.back().path;
+}
+
+const ISimpleResourceLoader * findProviderForSource(
+	const ISimpleResourceLoader * loader,
+	const ResourcePath & resource,
+	const QString & sourcePath,
+	const QString & sourceEntry
+)
+{
+	if(loader == nullptr || sourcePath.isEmpty())
+		return nullptr;
+
+	const QString targetPath = QDir::cleanPath(
+		QDir::fromNativeSeparators(sourcePath)
+	);
+	const QString targetEntry = QDir::fromNativeSeparators(sourceEntry).trimmed();
+
+	const auto providers = loader->getResourcesWithName(resource);
+	for(const ISimpleResourceLoader * provider : providers)
+	{
+		if(provider == nullptr)
+			continue;
+
+		QString providerPath;
+		QString providerEntry;
+		if(const auto * archive = dynamic_cast<const CArchiveLoader *>(provider))
+		{
+			providerPath = QFileInfo(pathToQString(archive->getArchivePath())).absoluteFilePath();
+			const auto found = archive->getEntries().find(resource);
+			providerEntry = found == archive->getEntries().end()
+				? QString::fromStdString(resource.getOriginalName())
+				: QString::fromStdString(found->second.name);
+		}
+		else if(const auto * zip = dynamic_cast<const CZipLoader *>(provider))
+		{
+			providerPath = QFileInfo(pathToQString(zip->getArchivePath())).absoluteFilePath();
+			providerEntry = QString::fromStdString(zip->getEntryName(resource));
+		}
+		else if(const auto file = provider->getResourceName(resource))
+		{
+			providerPath = QFileInfo(pathToQString(*file)).absoluteFilePath();
+		}
+		else
+		{
+			continue;
+		}
+
+		const QString normalizedPath = QDir::cleanPath(
+			QDir::fromNativeSeparators(providerPath)
+		);
+		const QString normalizedEntry =
+			QDir::fromNativeSeparators(providerEntry).trimmed();
+		if(
+			normalizedPath.compare(targetPath, Qt::CaseInsensitive) == 0
+			&& normalizedEntry.compare(targetEntry, Qt::CaseInsensitive) == 0
+		)
+		{
+			return provider;
+		}
+	}
+	return nullptr;
 }
 
 QString normalizedGuiSourceId(const QString & modId)
@@ -1159,10 +1221,13 @@ QString HighResModDialog::publishGuiPreviewSnapshot(
 	const QImage & firstFrame,
 	int frameCount,
 	const QStringList & generatedPaths,
-	std::shared_ptr<GuiPreviewSnapshot> * published
+	std::shared_ptr<GuiPreviewSnapshot> * published,
+	const QString & resourceIdOverride
 )
 {
-	const QString id = resourceWebId(resource);
+	const QString id = resourceIdOverride.isEmpty()
+		? resourceWebId(resource)
+		: resourceIdOverride;
 	const QString version = buildPreviewVersion(
 		generatedFactor,
 		generatedPaths,
@@ -1326,6 +1391,8 @@ QJsonObject HighResModDialog::guiResourceDetailOffThread(
 	{
 		bool foundContext = false;
 		bool foundResource = false;
+		bool isDuplicate = false;
+		HighResResourceModel::DuplicateResource duplicate;
 		QString currentSourceId;
 		QString currentConfigName;
 		QString resolvedMod;
@@ -1419,7 +1486,26 @@ QJsonObject HighResModDialog::guiResourceDetailOffThread(
 				break;
 		}
 		if(!snap.foundResource)
+		{
+			const auto dupIt = model->duplicateResourceLookup.constFind(requestedId);
+			if(
+				dupIt != model->duplicateResourceLookup.constEnd()
+				&& dupIt.value() >= 0
+				&& dupIt.value() < static_cast<int>(model->duplicateResources.size())
+			)
+			{
+				snap.foundResource = true;
+				snap.isDuplicate = true;
+				snap.duplicate = model->duplicateResources[static_cast<size_t>(dupIt.value())];
+				snap.resource = snap.duplicate.resource;
+				snap.id = snap.duplicate.id;
+				snap.key = snap.duplicate.id;
+				snap.cachedInfo = model->duplicateInfoCache.value(snap.id);
+				snap.animation = model->animationForResource(snap.resource);
+				snap.excluded = true;
+			}
 			return;
+		}
 
 		snap.id = resourceWebId(snap.resource);
 		snap.key = resourceCacheKey(snap.resource);
@@ -1505,6 +1591,14 @@ QJsonObject HighResModDialog::guiResourceDetailOffThread(
 	}
 	else
 	{
+		const ISimpleResourceLoader * effectiveLoader = snap.isDuplicate
+			? findProviderForSource(
+				snap.loader,
+				snap.resource,
+				snap.duplicate.sourcePath,
+				snap.duplicate.sourceEntry
+			)
+			: snap.loader;
 		HighResModGenerator::ResourceInfo snapshotInfo;
 		if(HighResModGenerator::loadResourcePreviewSnapshot(
 			   snap.resource,
@@ -1512,7 +1606,7 @@ QJsonObject HighResModDialog::guiResourceDetailOffThread(
 			   snapshotInfo,
 			   frameReferences,
 			   firstFrame,
-			   snap.loader
+			   effectiveLoader
 		   ))
 		{
 			info = snapshotInfo;
@@ -1531,7 +1625,7 @@ QJsonObject HighResModDialog::guiResourceDetailOffThread(
 			if(HighResModGenerator::inspectResource(
 				   snap.resource,
 				   inspected,
-				   snap.loader
+				   effectiveLoader
 			   ))
 			{
 				info = inspected;
@@ -1545,79 +1639,99 @@ QJsonObject HighResModDialog::guiResourceDetailOffThread(
 	quint8 generatedMask = 0;
 	qint64 generatedMaskUpdatedAt = snap.cachedGeneratedUpdatedAt;
 	bool maskComputed = false;
-	if(snap.cachedGeneratedMask.has_value())
-	{
-		generatedMask = *snap.cachedGeneratedMask;
-	}
-	else
-	{
-		HighResModGenerator::ResourceGenerationStatusQuery query;
-		query.resource = snap.resource;
-		query.outputModPath = snap.outputModPath;
-		query.algorithm = snap.algorithm;
-		query.sourceLocations = snap.sourceLocations;
-		const std::vector<int> supportedScales(
-			HighResModGenerator::supportedScales.begin(),
-			HighResModGenerator::supportedScales.end()
-		);
-		const auto statuses = HighResModGenerator::generatedResourceStatuses(
-			{query},
-			supportedScales
-		);
-		const auto computed = statuses.find(snap.resource);
-		if(computed != statuses.end())
-		{
-			generatedMask = computed->second.scaleMask;
-			generatedMaskUpdatedAt = computed->second.updatedAtMs;
-		}
-		maskComputed = true;
-	}
-
 	std::vector<int> generatedScales;
 	QJsonArray generatedScaleArray;
-	for(const int scale : HighResModGenerator::supportedScales)
-	{
-		if(generatedMask & (1u << scale))
-		{
-			generatedScales.push_back(scale);
-			generatedScaleArray.append(scale);
-		}
-	}
-	const auto generated = HighResModGenerator::generatedResourceInfo(
-		snap.resource,
-		snap.algorithm,
-		generatedScales,
-		true,
-		snap.outputModPath
-	);
-	const QStringList generatedPaths = generatedPreviewPaths(
-		snap.resource,
-		generated,
-		&frameReferences
-	);
+	HighResModGenerator::GeneratedResourceInfo generated;
+	QStringList generatedPaths;
 	QSize firstGeneratedSize;
 	int generatedFactor = 1;
-	for(const QString & path : generatedPaths)
+	HighResModGenerator::ResourceInfo conflictInfo;
+	if(snap.isDuplicate)
 	{
-		if(path.isEmpty())
-			continue;
-		const QSize generatedSize = readImageSizeFromPath(path);
-		if(generatedSize.isValid())
-			firstGeneratedSize = generatedSize;
-		if(
-			generatedSize.width() > 0
-			&& info.dimensions.width() > 0
-		)
+		const ISimpleResourceLoader * conflictLoader = findProviderForSource(
+			snap.loader,
+			snap.resource,
+			snap.duplicate.conflictSourcePath,
+			snap.duplicate.conflictEntry
+		);
+		HighResModGenerator::inspectResource(
+			snap.resource,
+			conflictInfo,
+			conflictLoader != nullptr ? conflictLoader : snap.loader
+		);
+	}
+	if(!snap.isDuplicate)
+	{
+		if(snap.cachedGeneratedMask.has_value())
 		{
-			generatedFactor = std::max(
-				2,
-				qRound(
-					static_cast<double>(generatedSize.width())
-					/ info.dimensions.width()
-				)
-			);
+			generatedMask = *snap.cachedGeneratedMask;
 		}
-		break;
+		else
+		{
+			HighResModGenerator::ResourceGenerationStatusQuery query;
+			query.resource = snap.resource;
+			query.outputModPath = snap.outputModPath;
+			query.algorithm = snap.algorithm;
+			query.sourceLocations = snap.sourceLocations;
+			const std::vector<int> supportedScales(
+				HighResModGenerator::supportedScales.begin(),
+				HighResModGenerator::supportedScales.end()
+			);
+			const auto statuses = HighResModGenerator::generatedResourceStatuses(
+				{query},
+				supportedScales
+			);
+			const auto computed = statuses.find(snap.resource);
+			if(computed != statuses.end())
+			{
+				generatedMask = computed->second.scaleMask;
+				generatedMaskUpdatedAt = computed->second.updatedAtMs;
+			}
+			maskComputed = true;
+		}
+
+		for(const int scale : HighResModGenerator::supportedScales)
+		{
+			if(generatedMask & (1u << scale))
+			{
+				generatedScales.push_back(scale);
+				generatedScaleArray.append(scale);
+			}
+		}
+		generated = HighResModGenerator::generatedResourceInfo(
+			snap.resource,
+			snap.algorithm,
+			generatedScales,
+			true,
+			snap.outputModPath
+		);
+		generatedPaths = generatedPreviewPaths(
+			snap.resource,
+			generated,
+			&frameReferences
+		);
+		for(const QString & path : generatedPaths)
+		{
+			if(path.isEmpty())
+				continue;
+			const QSize generatedSize = readImageSizeFromPath(path);
+			if(generatedSize.isValid())
+				firstGeneratedSize = generatedSize;
+			if(
+				generatedSize.width() > 0
+				&& info.dimensions.width() > 0
+			)
+			{
+				generatedFactor = std::max(
+					2,
+					qRound(
+						static_cast<double>(generatedSize.width())
+						/ info.dimensions.width()
+					)
+				);
+			}
+			break;
+		}
 	}
 
 	const QString previewVersion = publishGuiPreviewSnapshot(
@@ -1631,7 +1745,8 @@ QJsonObject HighResModDialog::guiResourceDetailOffThread(
 		firstFrame,
 		frameCount,
 		generatedPaths,
-		publishedSnapshot
+		publishedSnapshot,
+		snap.id
 	);
 
 	if(infoUpdated || maskComputed)
@@ -1643,6 +1758,7 @@ QJsonObject HighResModDialog::guiResourceDetailOffThread(
 				resolvedMod = snap.resolvedMod,
 				resolvedConfig = snap.resolvedConfig,
 				key = snap.key,
+				isDuplicate = snap.isDuplicate,
 				info,
 				infoUpdated,
 				maskComputed,
@@ -1671,8 +1787,13 @@ QJsonObject HighResModDialog::guiResourceDetailOffThread(
 				if(targetModel == nullptr)
 					return;
 				if(infoUpdated)
-					targetModel->resourceInfoCache.insert(key, info);
-				if(maskComputed && !targetModel->generatedScaleMasks.contains(key))
+				{
+					if(isDuplicate)
+						targetModel->duplicateInfoCache.insert(key, info);
+					else
+						targetModel->resourceInfoCache.insert(key, info);
+				}
+				if(!isDuplicate && maskComputed && !targetModel->generatedScaleMasks.contains(key))
 				{
 					targetModel->generatedScaleMasks.insert(key, generatedMask);
 					if(generatedMaskUpdatedAt > 0)
@@ -1684,16 +1805,27 @@ QJsonObject HighResModDialog::guiResourceDetailOffThread(
 	}
 
 	QString sourceEntry;
-	std::map<ResourcePath, std::vector<HighResGeneration::ResourceSourceLocation>> singleSource;
-	if(!snap.sourceLocations.empty())
-		singleSource.emplace(snap.resource, snap.sourceLocations);
-	const QString sourcePath = sourcePathForResource(
-		singleSource,
-		snap.resource,
-		snap.sourceModId.isEmpty(),
-		&sourceEntry,
-		snap.loader
-	);
+	QString sourcePath;
+	if(snap.isDuplicate)
+	{
+		sourcePath = snap.duplicate.displayPath;
+		sourceEntry = snap.duplicate.sourceEntry.isEmpty()
+			? QStringLiteral("-")
+			: snap.duplicate.sourceEntry;
+	}
+	else
+	{
+		std::map<ResourcePath, std::vector<HighResGeneration::ResourceSourceLocation>> singleSource;
+		if(!snap.sourceLocations.empty())
+			singleSource.emplace(snap.resource, snap.sourceLocations);
+		sourcePath = sourcePathForResource(
+			singleSource,
+			snap.resource,
+			snap.sourceModId.isEmpty(),
+			&sourceEntry,
+			snap.loader
+		);
+	}
 	const int effectiveFrameCount = std::max<int>(
 		1,
 		info.frameCount > 0 ? info.frameCount : frameCount
@@ -1706,10 +1838,34 @@ QJsonObject HighResModDialog::guiResourceDetailOffThread(
 	QJsonObject response{
 		{"ok", true},
 		{"id", snap.id},
-		{"name", QFileInfo(QString::fromStdString(
-			snap.resource.getOriginalName()
-		)).fileName()},
-		{"path", QString::fromStdString(snap.resource.getOriginalName())},
+		{
+			"name",
+			snap.isDuplicate
+				? snap.duplicate.fileName
+				: QFileInfo(QString::fromStdString(
+					  snap.resource.getOriginalName()
+				  )).fileName()
+		},
+		{
+			"path",
+			snap.isDuplicate
+				? snap.duplicate.displayPath
+				: QString::fromStdString(snap.resource.getOriginalName())
+		},
+		{"resourcePath", QString::fromStdString(snap.resource.getOriginalName())},
+		{"duplicate", snap.isDuplicate},
+		{
+			"diffLevel",
+			snap.isDuplicate
+				? HighResGeneration::duplicateDiffLevelKey(snap.duplicate.diffLevel)
+				: QString()
+		},
+		{"conflictPath", snap.isDuplicate ? snap.duplicate.conflictPath : QString()},
+		{"conflictResourceId", snap.isDuplicate ? snap.duplicate.conflictResourceId : QString()},
+		{"conflictWidth", snap.isDuplicate && conflictInfo.dimensions.isValid() ? conflictInfo.dimensions.width() : 0},
+		{"conflictHeight", snap.isDuplicate && conflictInfo.dimensions.isValid() ? conflictInfo.dimensions.height() : 0},
+		{"conflictFrameCount", snap.isDuplicate ? std::max(1, conflictInfo.frameCount) : 0},
+		{"conflictSize", snap.isDuplicate ? static_cast<double>(conflictInfo.byteSize) : 0.0},
 		{"width", info.dimensions.width()},
 		{"height", info.dimensions.height()},
 		{"frameCount", effectiveFrameCount},
@@ -1766,6 +1922,9 @@ QJsonObject HighResModDialog::guiResourceMetadataOffThread(
 		QString id;
 		QString key;
 		ResourcePath resource;
+		bool isDuplicate = false;
+		QString sourcePath;
+		QString sourceEntry;
 		HighResModGenerator::ResourceInfo info;
 		bool cached = false;
 	};
@@ -1841,20 +2000,46 @@ QJsonObject HighResModDialog::guiResourceMetadataOffThread(
 			if(id.isEmpty() || seen.contains(id))
 				continue;
 			const auto found = lookup.constFind(id);
-			if(found == lookup.constEnd())
-				continue;
-			seen.insert(id);
-			MetadataRequestItem item;
-			item.id = id;
-			item.resource = found.value();
-			item.key = resourceCacheKey(item.resource);
-			const auto cached = model->resourceInfoCache.constFind(item.key);
-			if(cached != model->resourceInfoCache.constEnd())
+			if(found != lookup.constEnd())
 			{
-				item.info = cached.value();
-				item.cached = true;
+				seen.insert(id);
+				MetadataRequestItem item;
+				item.id = id;
+				item.resource = found.value();
+				item.key = resourceCacheKey(item.resource);
+				const auto cached = model->resourceInfoCache.constFind(item.key);
+				if(cached != model->resourceInfoCache.constEnd())
+				{
+					item.info = cached.value();
+					item.cached = true;
+				}
+				snap.items.push_back(std::move(item));
+				continue;
 			}
-			snap.items.push_back(std::move(item));
+			const auto dupFound = model->duplicateResourceLookup.constFind(id);
+			if(
+				dupFound != model->duplicateResourceLookup.constEnd()
+				&& dupFound.value() >= 0
+				&& dupFound.value() < static_cast<int>(model->duplicateResources.size())
+			)
+			{
+				seen.insert(id);
+				const auto & dup = model->duplicateResources[static_cast<size_t>(dupFound.value())];
+				MetadataRequestItem item;
+				item.id = id;
+				item.key = dup.id;
+				item.resource = dup.resource;
+				item.isDuplicate = true;
+				item.sourcePath = dup.sourcePath;
+				item.sourceEntry = dup.sourceEntry;
+				const auto cached = model->duplicateInfoCache.constFind(item.key);
+				if(cached != model->duplicateInfoCache.constEnd())
+				{
+					item.info = cached.value();
+					item.cached = true;
+				}
+				snap.items.push_back(std::move(item));
+			}
 		}
 	}))
 	{
@@ -1873,21 +2058,35 @@ QJsonObject HighResModDialog::guiResourceMetadataOffThread(
 		};
 	}
 
-	QVector<QPair<QString, HighResModGenerator::ResourceInfo>> newlyInspected;
+	struct NewlyInspectedMetadata
+	{
+		QString key;
+		bool isDuplicate = false;
+		HighResModGenerator::ResourceInfo info;
+	};
+	QVector<NewlyInspectedMetadata> newlyInspected;
 	QJsonArray result;
 	for(MetadataRequestItem & item : snap.items)
 	{
 		if(!item.cached)
 		{
+			const ISimpleResourceLoader * itemLoader = item.isDuplicate
+				? findProviderForSource(
+					snap.loader,
+					item.resource,
+					item.sourcePath,
+					item.sourceEntry
+				)
+				: snap.loader;
 			HighResModGenerator::ResourceInfo inspected;
 			if(HighResModGenerator::inspectResource(
 				   item.resource,
 				   inspected,
-				   snap.loader
+				   itemLoader
 			   ))
 			{
 				item.info = inspected;
-				newlyInspected.push_back({item.key, inspected});
+				newlyInspected.push_back({item.key, item.isDuplicate, inspected});
 			}
 		}
 		const bool available = item.info.dimensions.isValid();
@@ -1931,8 +2130,13 @@ QJsonObject HighResModDialog::guiResourceMetadataOffThread(
 				}
 				if(targetModel == nullptr)
 					return;
-				for(const auto & [key, info] : newlyInspected)
-					targetModel->resourceInfoCache.insert(key, info);
+				for(const auto & entry : newlyInspected)
+				{
+					if(entry.isDuplicate)
+						targetModel->duplicateInfoCache.insert(entry.key, entry.info);
+					else
+						targetModel->resourceInfoCache.insert(entry.key, entry.info);
+				}
 			},
 			Qt::QueuedConnection
 		);
@@ -2526,6 +2730,8 @@ QJsonObject HighResModDialog::guiBootstrapOffThread(
 		QHash<QString, quint8> generatedScaleMasks;
 		QHash<QString, qint64> generatedUpdatedAtMs;
 		std::map<ResourcePath, std::vector<HighResGeneration::ResourceSourceLocation>> resourceSources;
+		std::vector<HighResResourceModel::DuplicateResource> duplicateResources;
+		QHash<QString, HighResModGenerator::ResourceInfo> duplicateInfoCache;
 		QHash<QString, QString> resourceReferences;
 		QHash<QString, HighResModGenerator::ResourceInfo> resourceInfoCache;
 		std::map<ResourcePath, HighResModGenerator::EAlgorithm> resourceAlgorithms;
@@ -2608,6 +2814,8 @@ QJsonObject HighResModDialog::guiBootstrapOffThread(
 		snap.generatedScaleMasks = model->generatedScaleMasks;
 		snap.generatedUpdatedAtMs = model->generatedUpdatedAtMs;
 		snap.resourceSources = model->resourceSources;
+		snap.duplicateResources = model->duplicateResources;
+		snap.duplicateInfoCache = model->duplicateInfoCache;
 		snap.resourceReferences = model->resourceReferences;
 		snap.resourceInfoCache = model->resourceInfoCache;
 		snap.resourceAlgorithms = model->resourceAlgorithms;
@@ -2774,6 +2982,113 @@ QJsonObject HighResModDialog::guiBootstrapOffThread(
 			);
 			counts.add(child.counts);
 			children.append(child.json);
+		}
+		if(group.virtualGroup)
+		{
+			QJsonArray visualDiffIds;
+			QJsonArray pixelEqualIds;
+			QJsonArray identicalIds;
+			QJsonArray unknownIds;
+			for(const auto & dup : snap.duplicateResources)
+			{
+				switch(dup.diffLevel)
+				{
+					case HighResModGenerator::EDuplicateDiffLevel::VISUAL_DIFF:
+						visualDiffIds.append(dup.id);
+						break;
+					case HighResModGenerator::EDuplicateDiffLevel::PIXEL_EQUAL:
+						pixelEqualIds.append(dup.id);
+						break;
+					case HighResModGenerator::EDuplicateDiffLevel::IDENTICAL:
+						identicalIds.append(dup.id);
+						break;
+					case HighResModGenerator::EDuplicateDiffLevel::UNKNOWN:
+					default:
+						unknownIds.append(dup.id);
+						break;
+				}
+			}
+
+			const auto makeDuplicateTierNode = [groupIndex](
+				const QString & suffix,
+				const QString & name,
+				const QString & diffLevelKey,
+				const QJsonArray & ids
+			)
+			{
+				const int count = static_cast<int>(ids.size());
+				return QJsonObject{
+					{"id", QStringLiteral("g%1-duplicates-%2").arg(groupIndex).arg(suffix)},
+					{"name", name},
+					{"groupIndex", groupIndex},
+					{"path", QJsonArray()},
+					{"fileIds", ids},
+					{"totalCount", count},
+					{"generatedCount", 0},
+					{"selectedCount", 0},
+					{"selectableCount", 0},
+					{"excludedCount", count},
+					{"unavailableCount", 0},
+					{"algorithm", QStringLiteral("none")},
+					{"skipGeneration", true},
+					{"virtualGroup", true},
+					{"duplicateNode", true},
+					{"duplicateDiffLevel", diffLevelKey},
+					{"marked", false},
+					{"children", QJsonArray()},
+				};
+			};
+
+			QJsonArray duplicateTierChildren;
+			duplicateTierChildren.append(makeDuplicateTierNode(
+				QStringLiteral("visual-diff"),
+				QStringLiteral("画面不同"),
+				QStringLiteral("visual-diff"),
+				visualDiffIds
+			));
+			duplicateTierChildren.append(makeDuplicateTierNode(
+				QStringLiteral("pixel-equal"),
+				QStringLiteral("视觉等价"),
+				QStringLiteral("pixel-equal"),
+				pixelEqualIds
+			));
+			duplicateTierChildren.append(makeDuplicateTierNode(
+				QStringLiteral("identical"),
+				QStringLiteral("完全一致"),
+				QStringLiteral("identical"),
+				identicalIds
+			));
+			if(!unknownIds.isEmpty())
+			{
+				duplicateTierChildren.append(makeDuplicateTierNode(
+					QStringLiteral("unknown"),
+					QStringLiteral("无法比对"),
+					QStringLiteral("unknown"),
+					unknownIds
+				));
+			}
+
+			const int totalDuplicates = static_cast<int>(snap.duplicateResources.size());
+			children.append(QJsonObject{
+				{"id", QStringLiteral("g%1-duplicates").arg(groupIndex)},
+				{"name", QStringLiteral("重复素材")},
+				{"groupIndex", groupIndex},
+				{"path", QJsonArray()},
+				{"fileIds", QJsonArray()},
+				{"totalCount", totalDuplicates},
+				{"generatedCount", 0},
+				{"selectedCount", 0},
+				{"selectableCount", 0},
+				{"excludedCount", totalDuplicates},
+				{"unavailableCount", 0},
+				{"algorithm", QStringLiteral("none")},
+				{"skipGeneration", true},
+				{"virtualGroup", true},
+				{"duplicateNode", true},
+				{"duplicateGroup", true},
+				{"marked", false},
+				{"children", duplicateTierChildren},
+			});
 		}
 		groups.append(QJsonObject{
 			{"id", QStringLiteral("g%1").arg(groupIndex)},
@@ -3000,6 +3315,53 @@ QJsonObject HighResModDialog::guiBootstrapOffThread(
 		});
 	}
 
+	QJsonArray duplicateResourceArray;
+	for(const auto & dup : snap.duplicateResources)
+	{
+		const auto animOverride = snap.resourceAnimationOverrides.find(dup.resource);
+		const bool isAnimation = animOverride != snap.resourceAnimationOverrides.end()
+			? animOverride->second
+			: dup.resource.getType() == EResType::ANIMATION;
+		QJsonObject dupObject{
+			{"id", dup.id},
+			{"name", dup.fileName},
+			{"fileName", dup.fileName},
+			{"path", dup.displayPath},
+			{"resourcePath", QString::fromStdString(dup.resource.getOriginalName())},
+			{"type", static_cast<int>(dup.resource.getType())},
+			{"isDef", dup.resource.getType() == EResType::ANIMATION},
+			{"animation", isAnimation},
+			{"duplicate", true},
+			{"selected", false},
+			{"generated", false},
+			{"hasGeneratedFiles", false},
+			{"generatedUpdatedAt", QJsonValue(QJsonValue::Null)},
+			{"excluded", true},
+			{"unavailable", false},
+			{"selectable", false},
+			{"sourcePath", dup.displayPath},
+			{"sourceEntry", dup.sourceEntry.isEmpty() ? QStringLiteral("-") : dup.sourceEntry},
+			{"diffLevel", HighResGeneration::duplicateDiffLevelKey(dup.diffLevel)},
+			{"conflictPath", dup.conflictPath},
+			{"conflictResourceId", dup.conflictResourceId},
+			{"reference", QString()},
+			{"algorithm", QStringLiteral("none")},
+			{"mappingNames", QJsonArray()},
+		};
+		const auto cachedInfo = snap.duplicateInfoCache.constFind(dup.id);
+		if(cachedInfo != snap.duplicateInfoCache.constEnd())
+		{
+			const bool available = cachedInfo->dimensions.isValid();
+			dupObject["width"] = available ? cachedInfo->dimensions.width() : 0;
+			dupObject["height"] = available ? cachedInfo->dimensions.height() : 0;
+			dupObject["frameCount"] = available
+				? std::max(1, cachedInfo->frameCount)
+				: 0;
+			dupObject["metadataAvailable"] = available;
+		}
+		duplicateResourceArray.append(dupObject);
+	}
+
 	QJsonObject result{
 		{"ok", true},
 		{"sourceId", snap.sourceId},
@@ -3015,6 +3377,7 @@ QJsonObject HighResModDialog::guiBootstrapOffThread(
 		{"fileIds", rootFileIds},
 	};
 	result["resources"] = resourceArray;
+	result["duplicateResources"] = duplicateResourceArray;
 	result["scales"] = scalesArray;
 	result["defaultSeed"] = HighResGeneration::defaultSeedVr2Seed;
 	result["generation"] = snap.generationState;
