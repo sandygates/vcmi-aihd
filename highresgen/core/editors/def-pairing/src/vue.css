@@ -1024,6 +1024,24 @@ body.is-resizing-panes {
   pointer-events: none;
 }
 
+.comparison-stage[data-preview-rendering="pixelated"] .screenshot-well .target-preview-image,
+.comparison-stage[data-preview-rendering="pixelated"] .screenshot-well .target-hd-overlay-image,
+.comparison-stage[data-preview-rendering="pixelated"] .screenshot-well .source-fit-image,
+.comparison-stage[data-preview-rendering="pixelated"] .screenshot-well .cutout-edge-image,
+.comparison-stage[data-preview-rendering="pixelated"] .crop-target-overlay,
+.comparison-stage[data-preview-rendering="pixelated"] > canvas {
+  image-rendering: pixelated;
+}
+
+.comparison-stage[data-preview-rendering="smooth"] .screenshot-well .target-preview-image,
+.comparison-stage[data-preview-rendering="smooth"] .screenshot-well .target-hd-overlay-image,
+.comparison-stage[data-preview-rendering="smooth"] .screenshot-well .source-fit-image,
+.comparison-stage[data-preview-rendering="smooth"] .screenshot-well .cutout-edge-image,
+.comparison-stage[data-preview-rendering="smooth"] .crop-target-overlay,
+.comparison-stage[data-preview-rendering="smooth"] > canvas {
+  image-rendering: auto;
+}
+
 .target-split-divider {
   position: absolute;
   top: 0;
@@ -1895,6 +1913,40 @@ body.is-resizing-panes {
   min-height: 220px;
   object-fit: contain;
   image-rendering: auto;
+}
+
+.resource-preview-stage[data-preview-rendering="pixelated"] > img {
+  image-rendering: pixelated;
+}
+
+.resource-preview-stage[data-preview-rendering="smooth"] > img {
+  image-rendering: auto;
+}
+
+.resource-preview-heading-right {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.resource-preview-heading-right > span {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-rendering-toggle.is-compact {
+  flex: none;
+}
+
+.preview-rendering-toggle.is-compact button {
+  min-height: 22px;
+  padding: 0 6px;
+  font-size: 10px;
 }
 
 .resource-preview-meta {

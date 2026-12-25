@@ -26,6 +26,7 @@ defineProps({
   showPattern: { type: Boolean, default: true },
   patternDisabled: { type: Boolean, default: true },
   exportDisabled: { type: Boolean, default: true },
+  previewRendering: { type: String, default: "pixelated" },
 });
 
 const emit = defineEmits([
@@ -36,6 +37,7 @@ const emit = defineEmits([
   "reset",
   "pattern",
   "export",
+  "update:previewRendering",
 ]);
 </script>
 
@@ -141,6 +143,33 @@ const emit = defineEmits([
         <Save :size="16" aria-hidden="true" />
         <span>{{ t("saveToConfig") }}</span>
       </button>
+
+      <div
+        class="rendering-segmented"
+        role="group"
+        :aria-label="t('renderingAria')"
+      >
+        <button
+          class="rendering-segment"
+          :class="{ 'is-active': previewRendering === 'pixelated' }"
+          type="button"
+          :aria-pressed="String(previewRendering === 'pixelated')"
+          :title="t('renderingPixelatedTitle')"
+          @click="emit('update:previewRendering', 'pixelated')"
+        >
+          {{ t("renderingPixelated") }}
+        </button>
+        <button
+          class="rendering-segment"
+          :class="{ 'is-active': previewRendering === 'smooth' }"
+          type="button"
+          :aria-pressed="String(previewRendering === 'smooth')"
+          :title="t('renderingSmoothTitle')"
+          @click="emit('update:previewRendering', 'smooth')"
+        >
+          {{ t("renderingSmooth") }}
+        </button>
+      </div>
     </div>
   </header>
 </template>

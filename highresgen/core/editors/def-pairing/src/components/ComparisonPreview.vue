@@ -18,6 +18,12 @@ import {
   useDefPairingApi,
 } from "../lib/api";
 import { t } from "../lib/i18n.js";
+import {
+  isSmoothPreviewRendering,
+  previewCssImageRendering,
+  previewRendering,
+  setPreviewRendering,
+} from "../lib/previewRendering.js";
 
 const api = useDefPairingApi();
 
@@ -891,7 +897,7 @@ function openHdPopup(src, title) {
   previewWindow.document.title = title || "HD Preview";
   const style = previewWindow.document.createElement("style");
   style.textContent =
-    "html,body{margin:0;height:100%;background:#20262d}body{display:flex;overflow:auto}img{display:block;flex:none;margin:auto;max-width:none;image-rendering:auto;outline:1px solid rgba(255,255,255,0.35)}";
+    `html,body{margin:0;height:100%;background:#20262d}body{display:flex;overflow:auto}img{display:block;flex:none;margin:auto;max-width:none;image-rendering:${previewCssImageRendering()};outline:1px solid rgba(255,255,255,0.35)}`;
   previewWindow.document.head.append(style);
   const popupImage = previewWindow.document.createElement("img");
   popupImage.src = src;
@@ -2087,7 +2093,11 @@ function updateCropPreviewCanvas() {
   canvas.height = tgtH;
   const context = canvas.getContext("2d");
   context.clearRect(0, 0, tgtW, tgtH);
-  context.imageSmoothingEnabled = true;
+  const smooth = isSmoothPreviewRendering();
+  context.imageSmoothingEnabled = smooth;
+  if (smooth) {
+    context.imageSmoothingQuality = "high";
+  }
 
   const flipX = cropFlipX.value;
   const orientedCropX = flipX ? srcW - (crop.x + crop.width) : crop.x;
@@ -2238,6 +2248,11 @@ function drawContained(context, image, size, flipX = false) {
   const width = image.naturalWidth * scale;
   const height = image.naturalHeight * scale;
   context.save();
+  const smooth = isSmoothPreviewRendering();
+  context.imageSmoothingEnabled = smooth;
+  if (smooth) {
+    context.imageSmoothingQuality = "high";
+  }
   if (flipX) {
     context.translate(size, 0);
     context.scale(-1, 1);
@@ -2542,6 +2557,13 @@ watch(overlayCropOnTarget, () => {
   savePreviewPrefs();
 });
 
+watch(previewRendering, () => {
+  void nextTick(() => {
+    updateCropPreviewCanvas();
+    updateDiff();
+  });
+});
+
 watch(hasCutout, (available) => {
   if (!available) {
     showCutout.value = false;
@@ -2659,6 +2681,30 @@ onBeforeUnmount(() => {
           @click="selectMode(option[0])"
         >
           {{ option[1] }}
+        </button>
+      </div>
+      <div
+        class="segmented preview-control-group preview-rendering-toggle"
+        role="group"
+        :aria-label="t('renderingAria')"
+      >
+        <button
+          type="button"
+          :class="{ 'is-active': previewRendering === 'pixelated' }"
+          :aria-pressed="String(previewRendering === 'pixelated')"
+          :title="t('renderingPixelatedTitle')"
+          @click="setPreviewRendering('pixelated')"
+        >
+          {{ t("renderingPixelated") }}
+        </button>
+        <button
+          type="button"
+          :class="{ 'is-active': previewRendering === 'smooth' }"
+          :aria-pressed="String(previewRendering === 'smooth')"
+          :title="t('renderingSmoothTitle')"
+          @click="setPreviewRendering('smooth')"
+        >
+          {{ t("renderingSmooth") }}
         </button>
       </div>
       <label
@@ -2966,7 +3012,11 @@ onBeforeUnmount(() => {
       </template>
     </div>
 
-    <div class="comparison-stage screenshot-stage" :data-mode="mode">
+    <div
+      class="comparison-stage screenshot-stage"
+      :data-mode="mode"
+      :data-preview-rendering="previewRendering"
+    >
       <div class="comparison-side screenshot-side">
         <div class="comparison-label image-caption">
           <span class="caption-kind">target.pic</span>

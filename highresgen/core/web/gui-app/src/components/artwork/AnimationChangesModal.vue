@@ -11,6 +11,10 @@ import {
   X,
 } from "@lucide/vue";
 import { t } from "../../lib/i18n.js";
+import {
+  previewRendering,
+  setPreviewRendering,
+} from "../../lib/previewRendering.js";
 import { formatBytes } from "../../lib/format.js";
 import {
   ALL_NODE_ID,
@@ -533,6 +537,32 @@ onBeforeUnmount(() => {
             <strong>{{ t("animationChanges.previewHeading") }}</strong>
             <div class="resource-preview-heading-right">
               <span v-if="currentChange">{{ currentChange.fileName }}</span>
+              <div
+                class="segmented preview-rendering-toggle is-compact"
+                role="group"
+                :aria-label="t('preview.renderingAria')"
+              >
+                <button
+                  class="segment"
+                  :class="{ active: previewRendering === 'pixelated' }"
+                  type="button"
+                  :aria-pressed="String(previewRendering === 'pixelated')"
+                  :title="t('preview.renderingPixelatedTitle')"
+                  @click="setPreviewRendering('pixelated')"
+                >
+                  <span>{{ t("preview.renderingPixelated") }}</span>
+                </button>
+                <button
+                  class="segment"
+                  :class="{ active: previewRendering === 'smooth' }"
+                  type="button"
+                  :aria-pressed="String(previewRendering === 'smooth')"
+                  :title="t('preview.renderingSmoothTitle')"
+                  @click="setPreviewRendering('smooth')"
+                >
+                  <span>{{ t("preview.renderingSmooth") }}</span>
+                </button>
+              </div>
               <button
                 v-if="currentChange"
                 class="button secondary compact resource-locate-button"
@@ -545,7 +575,10 @@ onBeforeUnmount(() => {
               </button>
             </div>
           </div>
-          <div class="resource-preview-stage">
+          <div
+            class="resource-preview-stage"
+            :data-preview-rendering="previewRendering"
+          >
             <div v-if="state.loadingPreview" class="picker-loading">
               {{ t("animationChanges.loadingPreview") }}
             </div>

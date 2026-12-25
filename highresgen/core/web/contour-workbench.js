@@ -1339,12 +1339,71 @@
   generateAllAiButton.addEventListener("click", () => {
     void startGenerateAll();
   });
+  const PREVIEW_RENDERING_STORAGE_KEY = "aihd.studio.previewRendering.v1";
+  const PREVIEW_RENDERING_EVENT = "vcmi-preview-rendering-change";
+
+  function normalizePreviewRendering(value) {
+    return value === "smooth" ? "smooth" : "pixelated";
+  }
+
+  let previewRenderingMode = "pixelated";
+  try {
+    previewRenderingMode = normalizePreviewRendering(
+      localStorage.getItem(PREVIEW_RENDERING_STORAGE_KEY)
+    );
+  } catch {
+    previewRenderingMode = "pixelated";
+  }
+
+  function applyPreviewRenderingUi() {
+    const workspaceEl = document.querySelector("#workspace");
+    if (workspaceEl) {
+      workspaceEl.dataset.previewRendering = previewRenderingMode;
+    }
+    for (const btn of document.querySelectorAll(".rendering-group button[data-rendering]")) {
+      const active = btn.dataset.rendering === previewRenderingMode;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+  }
+
+  function setPreviewRenderingMode(nextMode, { broadcast = true, rerender = true } = {}) {
+    const normalized = normalizePreviewRendering(nextMode);
+    const changed = previewRenderingMode !== normalized;
+    previewRenderingMode = normalized;
+    applyPreviewRenderingUi();
+    if (broadcast && changed) {
+      try {
+        localStorage.setItem(PREVIEW_RENDERING_STORAGE_KEY, normalized);
+      } catch {
+        // Ignore storage errors.
+      }
+      try {
+        window.dispatchEvent(
+          new CustomEvent(PREVIEW_RENDERING_EVENT, {
+            detail: { mode: normalized },
+          })
+        );
+      } catch {
+        // Ignore event dispatch errors.
+      }
+    }
+    if (rerender && changed) {
+      extractLowReference();
+      render();
+    }
+  }
+
   const originalRenderImage = renderImage;
   renderImage = function renderImageWithAiPreview() {
     originalRenderImage();
     if (aiViewActive && aiPreviewImage && imageView !== "mask") {
       imageContext.clearRect(0, 0, WIDTH, HEIGHT);
-      imageContext.imageSmoothingEnabled = false;
+      const smooth = previewRenderingMode === "smooth";
+      imageContext.imageSmoothingEnabled = smooth;
+      if (smooth) {
+        imageContext.imageSmoothingQuality = "high";
+      }
       imageContext.drawImage(aiPreviewImage, 0, 0, WIDTH, HEIGHT);
       if (imageView === "cutout") {
         const output = imageContext.getImageData(0, 0, WIDTH, HEIGHT);
@@ -1407,7 +1466,11 @@
     if (activePairKey && mappingPairs.has(activePairKey)) {
       sourceContext.clearRect(0, 0, WIDTH, HEIGHT);
       if (activePairImageKey === activePairKey && activePairSourceImage) {
-        sourceContext.imageSmoothingEnabled = false;
+        const smooth = previewRenderingMode === "smooth";
+        sourceContext.imageSmoothingEnabled = smooth;
+        if (smooth) {
+          sourceContext.imageSmoothingQuality = "high";
+        }
         sourceContext.drawImage(activePairSourceImage, 0, 0, WIDTH, HEIGHT);
         return sourceContext.getImageData(0, 0, WIDTH, HEIGHT).data;
       }
@@ -1450,8 +1513,24 @@
           drawW,
           drawH
         );
-        lowContext.imageSmoothingEnabled = false;
-        lowContext.drawImage(lowScaledCanvas, 0, 0);
+        const smoothLow = previewRenderingMode === "smooth";
+        lowContext.imageSmoothingEnabled = smoothLow;
+        if (smoothLow) {
+          lowContext.imageSmoothingQuality = "high";
+          lowContext.drawImage(
+            activePairTargetImage,
+            0,
+            0,
+            srcW,
+            srcH,
+            drawX,
+            drawY,
+            drawW,
+            drawH
+          );
+        } else {
+          lowContext.drawImage(lowScaledCanvas, 0, 0);
+        }
         if (lowTitleEl) {
           lowTitleEl.textContent = cwLang() === "en"
             ? `Low-res Reference ${srcW} × ${srcH}`
@@ -2628,6 +2707,21 @@
       });
     }
   }
+  for (const button of document.querySelectorAll(".rendering-group button[data-rendering]")) {
+    button.addEventListener("click", () => {
+      setPreviewRenderingMode(button.dataset.rendering, { broadcast: true, rerender: true });
+    });
+  }
+  window.addEventListener(PREVIEW_RENDERING_EVENT, (event) => {
+    setPreviewRenderingMode(event?.detail?.mode, { broadcast: false, rerender: true });
+  });
+  window.addEventListener("storage", (event) => {
+    if (event.key === PREVIEW_RENDERING_STORAGE_KEY) {
+      setPreviewRenderingMode(event.newValue, { broadcast: false, rerender: true });
+    }
+  });
+  applyPreviewRenderingUi();
+
   for (const selector of ["#eraserRadius", "#snapRadius", "#snapBias"]) {
     document.querySelector(selector)?.addEventListener("input", saveWorkbenchState);
   }

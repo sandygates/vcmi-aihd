@@ -31,5 +31,34 @@ import { t } from "../lib/i18n.js";
         <button data-zoom="4" type="button" aria-pressed="false">4×</button>
       </div>
     </div>
+
+    <div class="field">
+      <span class="field-label">{{ t("renderingLabel") }}</span>
+      <div
+        class="rendering-group"
+        role="group"
+        :aria-label="t('renderingAria')"
+      >
+        <button
+          id="renderPixelatedButton"
+          class="is-active"
+          data-rendering="pixelated"
+          type="button"
+          aria-pressed="true"
+          :title="t('renderingPixelatedTitle')"
+        >
+          {{ t("renderingPixelated") }}
+        </button>
+        <button
+          id="renderSmoothButton"
+          data-rendering="smooth"
+          type="button"
+          aria-pressed="false"
+          :title="t('renderingSmoothTitle')"
+        >
+          {{ t("renderingSmooth") }}
+        </button>
+      </div>
+    </div>
   </section>
 </template>

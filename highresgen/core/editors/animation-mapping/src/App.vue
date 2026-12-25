@@ -2,6 +2,10 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { currentLang, t } from "./lib/i18n.js";
 import {
+  previewRendering,
+  setPreviewRendering,
+} from "./lib/previewRendering.js";
+import {
   computeMapDisplayScale,
   computeMappedCombatDisplayScale,
   cropGenericCreatureFrames,
@@ -1409,7 +1413,11 @@ defineExpose({
 </script>
 
 <template>
-  <div ref="rootElRef" class="animation-review-root">
+  <div
+    ref="rootElRef"
+    class="animation-review-root"
+    :data-preview-rendering="previewRendering"
+  >
     <ReviewHeader
       :embedded="embedded"
       :save-status-text="saveStatusText"
@@ -1427,6 +1435,7 @@ defineExpose({
       :show-pattern="!currentCreature?.singleFrame"
       :pattern-disabled="!currentCreature || Boolean(currentCreature?.singleFrame)"
       :export-disabled="!currentCreature"
+      :preview-rendering="previewRendering"
       @select-change="onSelectChange"
       @previous="navigateCreature(-1)"
       @next="navigateCreature(1)"
@@ -1434,6 +1443,7 @@ defineExpose({
       @reset="onReset"
       @pattern="applyPatternToAll"
       @export="exportMappings"
+      @update:preview-rendering="setPreviewRendering($event)"
     />
 
     <main>

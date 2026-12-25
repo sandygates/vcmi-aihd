@@ -19,6 +19,10 @@ import {
 } from "@lucide/vue";
 import { formatBytes, useDefPairingApi } from "../lib/api";
 import { t } from "../lib/i18n.js";
+import {
+  previewRendering,
+  setPreviewRendering,
+} from "../lib/previewRendering.js";
 
 const api = useDefPairingApi();
 
@@ -455,9 +459,38 @@ onBeforeUnmount(() => {
         <aside class="resource-picker-preview-pane">
           <div class="resource-picker-pane-heading">
             <strong>{{ t("pickerPreview") }}</strong>
-            <span v-if="previewDetail?.name">{{ previewDetail.name }}</span>
+            <div class="resource-preview-heading-right">
+              <span v-if="previewDetail?.name">{{ previewDetail.name }}</span>
+              <div
+                class="segmented preview-rendering-toggle is-compact"
+                role="group"
+                :aria-label="t('renderingAria')"
+              >
+                <button
+                  type="button"
+                  :class="{ 'is-active': previewRendering === 'pixelated' }"
+                  :aria-pressed="String(previewRendering === 'pixelated')"
+                  :title="t('renderingPixelatedTitle')"
+                  @click="setPreviewRendering('pixelated')"
+                >
+                  {{ t("renderingPixelated") }}
+                </button>
+                <button
+                  type="button"
+                  :class="{ 'is-active': previewRendering === 'smooth' }"
+                  :aria-pressed="String(previewRendering === 'smooth')"
+                  :title="t('renderingSmoothTitle')"
+                  @click="setPreviewRendering('smooth')"
+                >
+                  {{ t("renderingSmooth") }}
+                </button>
+              </div>
+            </div>
           </div>
-          <div class="resource-preview-stage">
+          <div
+            class="resource-preview-stage"
+            :data-preview-rendering="previewRendering"
+          >
             <div v-if="loadingPreview" class="picker-loading">
               <Loader2 class="spin" />
               {{ t("pickerLoadingPreview") }}

@@ -375,6 +375,24 @@ button:disabled {
   white-space: nowrap;
 }
 
+.canvas-toolbar-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.rendering-toggle {
+  padding: 2px;
+  gap: 2px;
+}
+
+.rendering-toggle .segment {
+  min-height: 24px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
 .overlay-toggle {
   display: inline-flex;
   align-items: center;
@@ -408,6 +426,14 @@ button:disabled {
   cursor: crosshair;
   image-rendering: auto;
   touch-action: none;
+}
+
+.canvas-stage[data-preview-rendering="pixelated"] #editor-canvas {
+  image-rendering: pixelated;
+}
+
+.canvas-stage[data-preview-rendering="smooth"] #editor-canvas {
+  image-rendering: auto;
 }
 
 .canvas-empty {

@@ -13,6 +13,12 @@ import {
   Square,
 } from "@lucide/vue";
 import { t } from "../../lib/i18n.js";
+import {
+  isSmoothPreviewRendering,
+  previewCssImageRendering,
+  previewRendering,
+  setPreviewRendering,
+} from "../../lib/previewRendering.js";
 import { clamp01 } from "../../lib/format.js";
 import {
   attachDualPaneSync,
@@ -68,6 +74,7 @@ let resizeObserver = null;
 let lastProgrammaticScrollLeft = -1;
 let lastProgrammaticScrollTop = -1;
 let stageDrag = null;
+let lastPreparedFrame = null;
 
 const isPlayingOrPending = computed(() =>
   artworkState.preview.playing
@@ -256,8 +263,7 @@ function applyPreviewScale() {
       Math.round((artworkState.preview.panelHeight || artworkState.preview.height) * scale)
     );
     for (const surface of sideBySideView.querySelectorAll("canvas")) {
-      surface.style.imageRendering =
-        artworkState.preview.zoom >= 200 ? "pixelated" : "auto";
+      surface.style.imageRendering = previewCssImageRendering();
     }
     const available = previewStageAvailableSize();
     sideBySideView._dualSync?.layout(
@@ -275,8 +281,7 @@ function applyPreviewScale() {
     for (const surface of splitView.querySelectorAll("canvas, img")) {
       surface.style.width = `${scaledWidth}px`;
       surface.style.height = `${scaledHeight}px`;
-      surface.style.imageRendering =
-        artworkState.preview.zoom >= 200 ? "pixelated" : "auto";
+      surface.style.imageRendering = previewCssImageRendering();
     }
     updateSplitPositionDom();
     syncPreviewStageScroll();
@@ -287,8 +292,7 @@ function applyPreviewScale() {
   if (canvas) {
     canvas.style.width = `${scaledWidth}px`;
     canvas.style.height = `${scaledHeight}px`;
-    canvas.style.imageRendering =
-      artworkState.preview.zoom >= 200 ? "pixelated" : "auto";
+    canvas.style.imageRendering = previewCssImageRendering();
     syncPreviewStageScroll();
     renderRefineContourOverlay();
     return;
@@ -300,8 +304,7 @@ function applyPreviewScale() {
   }
   image.style.width = `${scaledWidth}px`;
   image.style.height = `${scaledHeight}px`;
-  image.style.imageRendering =
-    artworkState.preview.zoom >= 200 ? "pixelated" : "auto";
+  image.style.imageRendering = previewCssImageRendering();
   syncPreviewStageScroll();
   renderRefineContourOverlay();
 }
@@ -353,7 +356,11 @@ function drawCanvasFrame(canvas, image, width, height) {
   const context = canvas.getContext("2d");
   if (!context) return;
   context.clearRect(0, 0, width, height);
-  context.imageSmoothingEnabled = false;
+  const smooth = isSmoothPreviewRendering();
+  context.imageSmoothingEnabled = smooth;
+  if (smooth) {
+    context.imageSmoothingQuality = "high";
+  }
   context.drawImage(image, 0, 0, width, height);
 }
 
@@ -365,8 +372,12 @@ function drawCanvasContainedFrame(canvas, image, width, height) {
   context.clearRect(0, 0, width, height);
   const srcWidth = Math.max(1, Number(image.naturalWidth || width));
   const srcHeight = Math.max(1, Number(image.naturalHeight || height));
+  const smooth = isSmoothPreviewRendering();
   if (srcWidth === width && srcHeight === height) {
-    context.imageSmoothingEnabled = false;
+    context.imageSmoothingEnabled = smooth;
+    if (smooth) {
+      context.imageSmoothingQuality = "high";
+    }
     context.drawImage(image, 0, 0, width, height);
     return;
   }
@@ -375,7 +386,10 @@ function drawCanvasContainedFrame(canvas, image, width, height) {
   const drawHeight = Math.max(1, Math.round(srcHeight * scale));
   const drawX = Math.floor((width - drawWidth) / 2);
   const drawY = Math.floor((height - drawHeight) / 2);
-  context.imageSmoothingEnabled = true;
+  context.imageSmoothingEnabled = smooth;
+  if (smooth) {
+    context.imageSmoothingQuality = "high";
+  }
   context.drawImage(image, drawX, drawY, drawWidth, drawHeight);
 }
 
@@ -497,6 +511,7 @@ function ensureSideBySideView() {
 function applyPreparedPreview(frame, renderToken) {
   const stage = stageRef.value;
   if (!stage || renderToken !== previewRenderToken) return;
+  lastPreparedFrame = frame;
   const width = Math.max(1, Math.round(Number(frame.width || 1)));
   const height = Math.max(1, Math.round(Number(frame.height || 1)));
   artworkState.preview.width = width;
@@ -977,6 +992,7 @@ function queueThumbnailLoad(card, image, resource, revision) {
 function renderMultiResourcePreview(resources) {
   const stage = stageRef.value;
   if (!stage) return;
+  lastPreparedFrame = null;
   cancelMultiPreviewLoading();
   artworkState.preview.loading = false;
   pausePlaybackTimer();
@@ -1072,6 +1088,7 @@ function renderMultiResourcePreview(resources) {
 
 function clearPreview() {
   const stage = stageRef.value;
+  lastPreparedFrame = null;
   cancelMultiPreviewLoading();
   artworkState.preview.loading = false;
   artworkState.preview.detail = null;
@@ -1578,7 +1595,7 @@ function onStageDblClick(event) {
     artworkState.preview.detail?.name || res?.fileName || t("preview.popoutTitle");
   const style = previewWindow.document.createElement("style");
   style.textContent =
-    "html,body{margin:0;height:100%;background:#20262d}body{display:flex;overflow:auto}img{display:block;flex:none;margin:auto;max-width:none;image-rendering:auto;outline:1px solid rgba(255,255,255,0.35)}";
+    `html,body{margin:0;height:100%;background:#20262d}body{display:flex;overflow:auto}img{display:block;flex:none;margin:auto;max-width:none;image-rendering:${previewCssImageRendering()};outline:1px solid rgba(255,255,255,0.35)}`;
   previewWindow.document.head.append(style);
   const popupImage = previewWindow.document.createElement("img");
   popupImage.src = popupDataUrl;
@@ -1746,6 +1763,14 @@ watch(
   }
 );
 
+watch(previewRendering, () => {
+  if (lastPreparedFrame && !artworkState.preview.multiple) {
+    applyPreparedPreview(lastPreparedFrame, previewRenderToken);
+  } else {
+    applyPreviewScale();
+  }
+});
+
 onMounted(() => {
   registerArtworkPreviewBridge({
     loadPreview,
@@ -1853,6 +1878,33 @@ onBeforeUnmount(() => {
             <span>{{ t("preview.modeSideBySide") }}</span>
           </button>
         </div>
+
+        <div
+          class="segmented preview-rendering-toggle"
+          role="group"
+          :aria-label="t('preview.renderingAria')"
+        >
+          <button
+            class="segment"
+            :class="{ active: previewRendering === 'pixelated' }"
+            type="button"
+            :aria-pressed="String(previewRendering === 'pixelated')"
+            :title="t('preview.renderingPixelatedTitle')"
+            @click="setPreviewRendering('pixelated')"
+          >
+            <span>{{ t("preview.renderingPixelated") }}</span>
+          </button>
+          <button
+            class="segment"
+            :class="{ active: previewRendering === 'smooth' }"
+            type="button"
+            :aria-pressed="String(previewRendering === 'smooth')"
+            :title="t('preview.renderingSmoothTitle')"
+            @click="setPreviewRendering('smooth')"
+          >
+            <span>{{ t("preview.renderingSmooth") }}</span>
+          </button>
+        </div>
       </div>
     </template>
 
@@ -1860,6 +1912,7 @@ onBeforeUnmount(() => {
       id="preview-stage"
       ref="stageRef"
       class="preview-stage"
+      :data-preview-rendering="previewRendering"
       @wheel="onStageWheel"
       @dblclick="onStageDblClick"
       @scroll="onStageScroll"

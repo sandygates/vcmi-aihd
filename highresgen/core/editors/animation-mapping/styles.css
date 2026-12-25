@@ -146,6 +146,40 @@ h2 {
   gap: 8px;
 }
 
+.rendering-segmented {
+  display: inline-flex;
+  align-items: stretch;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--background);
+}
+
+.rendering-segment {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rendering-segment:hover {
+  color: var(--foreground);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.rendering-segment.is-active {
+  background: var(--primary);
+  color: var(--primary-foreground, #11151b);
+}
+
 .field {
   display: grid;
   gap: 5px;
@@ -638,6 +672,20 @@ body.is-pointer-dragging * {
   filter:
     drop-shadow(0 0 1px rgba(238, 241, 245, 0.58))
     drop-shadow(0 0 2px rgba(0, 0, 0, 0.88));
+}
+
+.animation-review-root[data-preview-rendering="smooth"] .frame-card img,
+.animation-review-root[data-preview-rendering="smooth"] .drop-slot img,
+.animation-review-root[data-preview-rendering="smooth"] .candidate-image img,
+.animation-review-root[data-preview-rendering="smooth"] .candidate-drag-preview-image {
+  image-rendering: auto;
+}
+
+.animation-review-root[data-preview-rendering="pixelated"] .frame-card img,
+.animation-review-root[data-preview-rendering="pixelated"] .drop-slot img,
+.animation-review-root[data-preview-rendering="pixelated"] .candidate-image img,
+.animation-review-root[data-preview-rendering="pixelated"] .candidate-drag-preview-image {
+  image-rendering: pixelated;
 }
 
 .sprite-placeholder {

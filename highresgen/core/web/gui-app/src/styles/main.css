@@ -1700,6 +1700,18 @@ input:focus-visible,
   image-rendering: auto;
 }
 
+.mapping-preview-stage[data-preview-rendering="pixelated"] .mapping-preview-surface img,
+.mapping-preview-stage[data-preview-rendering="pixelated"] .mapping-preview-surface img.mapping-preview-hd-image,
+.mapping-preview-stage[data-preview-rendering="pixelated"] .mapping-preview-canvas img {
+  image-rendering: pixelated;
+}
+
+.mapping-preview-stage[data-preview-rendering="smooth"] .mapping-preview-surface img,
+.mapping-preview-stage[data-preview-rendering="smooth"] .mapping-preview-surface img.mapping-preview-hd-image,
+.mapping-preview-stage[data-preview-rendering="smooth"] .mapping-preview-canvas img {
+  image-rendering: auto;
+}
+
 .mapping-target-split-divider {
   position: absolute;
   top: 0;
@@ -2319,6 +2331,24 @@ body.mapping-panel-resizing {
   max-height: 100%;
   object-fit: contain;
   image-rendering: pixelated;
+}
+
+.preview-stage[data-preview-rendering="smooth"] .multi-preview-image {
+  image-rendering: auto;
+}
+
+.preview-stage[data-preview-rendering="pixelated"] .multi-preview-image {
+  image-rendering: pixelated;
+}
+
+.preview-rendering-toggle {
+  flex: none;
+}
+
+.preview-rendering-toggle.is-compact .segment {
+  min-height: 22px;
+  padding: 0 6px;
+  font-size: 10px;
 }
 
 .multi-preview-image.loading {
@@ -3614,6 +3644,14 @@ body.column-resizing {
   image-rendering: auto;
   outline: 1px solid var(--preview-frame, #6e7882);
   box-shadow: 0 1px 4px rgba(31, 42, 54, 0.14);
+}
+
+.resource-preview-stage[data-preview-rendering="pixelated"] > img {
+  image-rendering: pixelated;
+}
+
+.resource-preview-stage[data-preview-rendering="smooth"] > img {
+  image-rendering: auto;
 }
 
 .resource-preview-controls {

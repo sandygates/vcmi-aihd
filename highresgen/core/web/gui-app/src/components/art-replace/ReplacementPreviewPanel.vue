@@ -3,6 +3,10 @@ import { onBeforeUnmount, onMounted, ref } from "vue";
 import { Columns2, Image as ImageIcon, LayoutPanelLeft, Sparkles } from "@lucide/vue";
 import { t } from "../../lib/i18n.js";
 import {
+  previewRendering,
+  setPreviewRendering,
+} from "../../lib/previewRendering.js";
+import {
   MAPPING_PREVIEW_ZOOM_LEVELS,
   artReplaceState,
   attachMappingPreviewElements,
@@ -138,11 +142,41 @@ onBeforeUnmount(() => {
             >
             <output ref="zoomValueRef">100%</output>
           </label>
+          <div
+            class="segmented preview-rendering-toggle"
+            role="group"
+            :aria-label="t('preview.renderingAria')"
+          >
+            <button
+              class="segment"
+              :class="{ active: previewRendering === 'pixelated' }"
+              type="button"
+              :aria-pressed="String(previewRendering === 'pixelated')"
+              :title="t('preview.renderingPixelatedTitle')"
+              @click="setPreviewRendering('pixelated')"
+            >
+              <span>{{ t("preview.renderingPixelated") }}</span>
+            </button>
+            <button
+              class="segment"
+              :class="{ active: previewRendering === 'smooth' }"
+              type="button"
+              :aria-pressed="String(previewRendering === 'smooth')"
+              :title="t('preview.renderingSmoothTitle')"
+              @click="setPreviewRendering('smooth')"
+            >
+              <span>{{ t("preview.renderingSmooth") }}</span>
+            </button>
+          </div>
         </div>
       </div>
     </template>
 
-    <div ref="stageRef" class="mapping-preview-stage">
+    <div
+      ref="stageRef"
+      class="mapping-preview-stage"
+      :data-preview-rendering="previewRendering"
+    >
       <div class="empty-state">{{ t("mapping.previewEmpty") }}</div>
     </div>
     <div class="mapping-preview-meta">

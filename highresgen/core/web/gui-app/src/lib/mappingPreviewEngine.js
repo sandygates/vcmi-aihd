@@ -1,4 +1,5 @@
 import { t } from "./i18n.js";
+import { previewCssImageRendering } from "./previewRendering.js";
 
 export function createMappingPreviewEngine(ctx) {
   const {
@@ -60,7 +61,7 @@ export function createMappingPreviewEngine(ctx) {
     previewWindow.document.title = title || t("preview.hdPopoutTitle");
     const style = previewWindow.document.createElement("style");
     style.textContent =
-      "html,body{margin:0;height:100%;background:#20262d}body{display:flex;overflow:auto}img{display:block;flex:none;margin:auto;max-width:none;image-rendering:auto;outline:1px solid rgba(255,255,255,0.35)}";
+      `html,body{margin:0;height:100%;background:#20262d}body{display:flex;overflow:auto}img{display:block;flex:none;margin:auto;max-width:none;image-rendering:${previewCssImageRendering()};outline:1px solid rgba(255,255,255,0.35)}`;
     previewWindow.document.head.append(style);
     const popupImage = previewWindow.document.createElement("img");
     popupImage.src = src;

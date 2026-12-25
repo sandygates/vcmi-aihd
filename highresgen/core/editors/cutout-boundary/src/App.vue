@@ -2,6 +2,10 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { currentLang, t } from "./lib/i18n.js";
 import {
+  previewRendering,
+  setPreviewRendering,
+} from "./lib/previewRendering.js";
+import {
   distance,
   nearestNode,
   nearestSegment,
@@ -455,6 +459,11 @@ function draw() {
   if (!ctx) return;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (!currentImage) return;
+  const smooth = previewRendering.value === "smooth";
+  ctx.imageSmoothingEnabled = smooth;
+  if (smooth) {
+    ctx.imageSmoothingQuality = "high";
+  }
   ctx.drawImage(currentImage, 0, 0);
   if (!overlayVisible.value) return;
 
@@ -753,6 +762,10 @@ watch(overlayVisible, () => {
   scheduleUiStateSave();
 });
 
+watch(previewRendering, () => {
+  draw();
+});
+
 watch(currentLang, () => {
   updateImageMeta();
   if (!embedded.value) {
@@ -937,10 +950,12 @@ defineExpose({
       ref="canvasPanelRef"
       :image-meta="imageMeta"
       :overlay-visible="overlayVisible"
+      :preview-rendering="previewRendering"
       :empty-visible="emptyVisible"
       :empty-text="emptyText"
       :cursor-style="cursorStyle"
       @update:overlay-visible="overlayVisible = $event"
+      @update:preview-rendering="setPreviewRendering($event)"
       @stage-scroll="scheduleUiStateSave"
       @canvas-pointerdown="onCanvasPointerDown"
       @canvas-pointermove="onCanvasPointerMove"
