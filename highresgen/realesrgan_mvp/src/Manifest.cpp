@@ -462,6 +462,66 @@ HighResMvp::ManifestRefine parseRefine(
 	return result;
 }
 
+HighResMvp::ManifestEdgeFeather parseEdgeFeather(
+	const Value & value,
+	const std::string & context
+)
+{
+	ensureAllowedKeys(
+		requireObject(value, context),
+		{"width", "contours"},
+		context
+	);
+	HighResMvp::ManifestEdgeFeather result;
+	if(const Value * width = value.get("width"))
+	{
+		if(!width->is_number())
+			fail(context + ".width", "must be a number.");
+		const double parsedWidth = width->dbl();
+		if(!std::isfinite(parsedWidth) || parsedWidth < 0.5 || parsedWidth > 32.0)
+			fail(context + ".width", "must be between 0.5 and 32.");
+		result.width = parsedWidth;
+	}
+	if(const Value * contours = value.get("contours"))
+	{
+		const std::string contoursContext = context + ".contours";
+		for(const Value & contourValue : requireArray(*contours, contoursContext).arr())
+		{
+			ensureAllowedKeys(
+				requireObject(contourValue, contoursContext),
+				{"include", "points"},
+				contoursContext
+			);
+			HighResMvp::ManifestRefineContour contour;
+			contour.include = getBoolean(contourValue, "include", true);
+			const Value * points = contourValue.get("points");
+			if(points == nullptr)
+				fail(contoursContext, "missing required field 'points'.");
+			const auto & pointValues = requireArray(*points, contoursContext + ".points").arr();
+			if(pointValues.size() < 3)
+				fail(contoursContext + ".points", "must contain at least 3 points.");
+			contour.points.reserve(pointValues.size());
+			for(const Value & pointValue : pointValues)
+			{
+				const Value & point = requireArray(pointValue, contoursContext + ".points");
+				if(point.arr().size() != 2
+					|| !point.arr().at(0).is_number()
+					|| !point.arr().at(1).is_number())
+				{
+					fail(contoursContext + ".points", "each point must be a [x, y] numeric pair.");
+				}
+				const double x = point.arr().at(0).dbl();
+				const double y = point.arr().at(1).dbl();
+				if(!std::isfinite(x) || !std::isfinite(y))
+					fail(contoursContext + ".points", "point coordinates must be finite.");
+				contour.points.push_back(HighResMvp::ManifestRefineContourPoint{x, y});
+			}
+			result.contours.push_back(std::move(contour));
+		}
+	}
+	return result;
+}
+
 int parseOneBasedFrameKey(const std::string & key, const std::string & context)
 {
 	if(key.empty())
@@ -502,6 +562,8 @@ HighResMvp::ManifestInput parseInput(const Value & value, size_t index)
 			"frameSeeds",
 			"refine",
 			"frameRefines",
+			"edgeFeather",
+			"frameEdgeFeathers",
 			"recursive",
 			"include",
 			"exclude",
@@ -617,6 +679,29 @@ HighResMvp::ManifestInput parseInput(const Value & value, size_t index)
 			);
 			if(!parsed.empty())
 				result.frameRefines.insert_or_assign(frameNumber, std::move(parsed));
+		}
+	}
+	if(const Value * edgeFeather = value.get("edgeFeather"))
+	{
+		HighResMvp::ManifestEdgeFeather parsed = parseEdgeFeather(
+			*edgeFeather,
+			context + ".edgeFeather"
+		);
+		if(!parsed.empty())
+			result.edgeFeather = std::move(parsed);
+	}
+	if(const Value * frameEdgeFeathers = value.get("frameEdgeFeathers"))
+	{
+		const std::string frameEdgeFeathersContext = context + ".frameEdgeFeathers";
+		for(const auto & [frameKey, featherValue] : requireObject(*frameEdgeFeathers, frameEdgeFeathersContext).obj())
+		{
+			const int frameNumber = parseOneBasedFrameKey(frameKey, frameEdgeFeathersContext);
+			HighResMvp::ManifestEdgeFeather parsed = parseEdgeFeather(
+				featherValue,
+				frameEdgeFeathersContext + "." + frameKey
+			);
+			if(!parsed.empty())
+				result.frameEdgeFeathers.insert_or_assign(frameNumber, std::move(parsed));
 		}
 	}
 	result.recursive = getBoolean(value, "recursive", false);

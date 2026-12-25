@@ -375,6 +375,91 @@ QJsonObject serializeRefineObject(const HighResGeneration::ResourceRefineConfig 
 	}
 	return object;
 }
+
+bool parseEdgeFeatherObject(
+	const QJsonObject & object,
+	HighResGeneration::ResourceEdgeFeatherConfig & featherOut
+)
+{
+	featherOut = {};
+	if(object.contains(QStringLiteral("width")) && object.value(QStringLiteral("width")).isDouble())
+	{
+		const double width = object.value(QStringLiteral("width")).toDouble(2.0);
+		if(std::isfinite(width) && width >= 0.5 && width <= 32.0)
+			featherOut.width = width;
+	}
+	if(object.contains(QStringLiteral("background")))
+	{
+		const QString background = object.value(QStringLiteral("background")).toString().trimmed();
+		if(!background.isEmpty())
+			featherOut.background = background;
+	}
+	if(object.contains(QStringLiteral("offsetX")) && object.value(QStringLiteral("offsetX")).isDouble())
+		featherOut.offsetX = object.value(QStringLiteral("offsetX")).toInt();
+	if(object.contains(QStringLiteral("offsetY")) && object.value(QStringLiteral("offsetY")).isDouble())
+		featherOut.offsetY = object.value(QStringLiteral("offsetY")).toInt();
+	if(object.contains(QStringLiteral("contours")) && object.value(QStringLiteral("contours")).isArray())
+	{
+		for(const QJsonValue & contourValue : object.value(QStringLiteral("contours")).toArray())
+		{
+			if(!contourValue.isObject())
+				continue;
+			const QJsonObject contourObj = contourValue.toObject();
+			const QJsonArray pointsArray = contourObj.value(QStringLiteral("points")).toArray();
+			HighResGeneration::RefineContour contour;
+			contour.include = contourObj.value(QStringLiteral("include")).toBool(true);
+			contour.points.reserve(static_cast<size_t>(pointsArray.size()));
+			for(const QJsonValue & pointValue : pointsArray)
+			{
+				if(!pointValue.isArray())
+					continue;
+				const QJsonArray pair = pointValue.toArray();
+				if(pair.size() != 2 || !pair.at(0).isDouble() || !pair.at(1).isDouble())
+					continue;
+				const double x = pair.at(0).toDouble();
+				const double y = pair.at(1).toDouble();
+				if(std::isfinite(x) && std::isfinite(y))
+					contour.points.push_back(HighResGeneration::RefineContourPoint{x, y});
+			}
+			if(contour.points.size() >= 3)
+				featherOut.contours.push_back(std::move(contour));
+		}
+	}
+	return !featherOut.empty();
+}
+
+QJsonObject serializeEdgeFeatherObject(
+	const HighResGeneration::ResourceEdgeFeatherConfig & feather
+)
+{
+	QJsonObject object;
+	object.insert(QStringLiteral("width"), feather.width);
+	if(!feather.background.isEmpty())
+		object.insert(QStringLiteral("background"), feather.background);
+	if(feather.offsetX.has_value())
+		object.insert(QStringLiteral("offsetX"), *feather.offsetX);
+	if(feather.offsetY.has_value())
+		object.insert(QStringLiteral("offsetY"), *feather.offsetY);
+	if(!feather.contours.empty())
+	{
+		QJsonArray contoursArray;
+		for(const HighResGeneration::RefineContour & contour : feather.contours)
+		{
+			if(contour.points.size() < 3)
+				continue;
+			QJsonArray pointsArray;
+			for(const HighResGeneration::RefineContourPoint & point : contour.points)
+				pointsArray.append(QJsonArray{point.x, point.y});
+			contoursArray.append(QJsonObject{
+				{QStringLiteral("include"), contour.include},
+				{QStringLiteral("points"), pointsArray},
+			});
+		}
+		if(!contoursArray.isEmpty())
+			object.insert(QStringLiteral("contours"), contoursArray);
+	}
+	return object;
+}
 }
 
 QString HighResModDialog::resourceTreePath() const
@@ -393,6 +478,7 @@ bool HighResModDialog::loadResourceTree()
 	resourceModel->resourceAnimationOverrides.clear();
 	resourceModel->resourceSeedOverrides.clear();
 	resourceModel->resourceRefineOverrides.clear();
+	resourceModel->resourceEdgeFeatherOverrides.clear();
 	const QString path = resourceTreePath();
 	QFile file(path);
 	QString legacyPath;
@@ -600,6 +686,55 @@ bool HighResModDialog::loadResourceTree()
 				resourceModel->resourceRefineOverrides.insert_or_assign(
 					resource.value(),
 					std::move(refineConfig)
+				);
+			}
+			HighResGeneration::ResourceEdgeFeatherOverrides edgeFeatherConfig;
+			if(fileObject.value(QStringLiteral("edgeFeather")).isObject())
+			{
+				HighResGeneration::ResourceEdgeFeatherConfig parsedFeather;
+				if(parseEdgeFeatherObject(fileObject.value(QStringLiteral("edgeFeather")).toObject(), parsedFeather))
+				{
+					edgeFeatherConfig.edgeFeather = std::move(parsedFeather);
+				}
+				else
+				{
+					logGlobal->warn(
+						"HD resource tree: ignored invalid edgeFeather for %s in %s",
+						resourceName.toStdString(),
+						ownerName.toStdString()
+					);
+				}
+			}
+			if(fileObject.value(QStringLiteral("frameEdgeFeathers")).isObject())
+			{
+				const QJsonObject frameFeathersObject =
+					fileObject.value(QStringLiteral("frameEdgeFeathers")).toObject();
+				for(auto it = frameFeathersObject.constBegin(); it != frameFeathersObject.constEnd(); ++it)
+				{
+					int frameNumber = 0;
+					HighResGeneration::ResourceEdgeFeatherConfig parsedFeather;
+					if(parseOneBasedFrameKey(it.key(), frameNumber)
+						&& it.value().isObject()
+						&& parseEdgeFeatherObject(it.value().toObject(), parsedFeather))
+					{
+						edgeFeatherConfig.frameEdgeFeathers[frameNumber] = std::move(parsedFeather);
+					}
+					else
+					{
+						logGlobal->warn(
+							"HD resource tree: ignored invalid frameEdgeFeathers[%s] for %s in %s",
+							it.key().toStdString(),
+							resourceName.toStdString(),
+							ownerName.toStdString()
+						);
+					}
+				}
+			}
+			if(!edgeFeatherConfig.empty())
+			{
+				resourceModel->resourceEdgeFeatherOverrides.insert_or_assign(
+					resource.value(),
+					std::move(edgeFeatherConfig)
 				);
 			}
 			files.push_back(resource.value());
@@ -1380,6 +1515,33 @@ bool HighResModDialog::writeResourceTree(QString & error)
 					}
 					if(!frameRefinesObject.isEmpty())
 						fileObject.insert(QStringLiteral("frameRefines"), frameRefinesObject);
+				}
+			}
+			if(const auto * edgeFeatherConfig = resourceModel->edgeFeatherConfigForResource(resource))
+			{
+				if(edgeFeatherConfig->edgeFeather.has_value()
+					&& !edgeFeatherConfig->edgeFeather->empty())
+				{
+					fileObject.insert(
+						QStringLiteral("edgeFeather"),
+						serializeEdgeFeatherObject(*edgeFeatherConfig->edgeFeather)
+					);
+				}
+				if(!edgeFeatherConfig->frameEdgeFeathers.empty())
+				{
+					QJsonObject frameFeathersObject;
+					for(const auto & [frameNumber, frameFeather] : edgeFeatherConfig->frameEdgeFeathers)
+					{
+						if(frameNumber >= 1 && !frameFeather.empty())
+						{
+							frameFeathersObject.insert(
+								QString::number(frameNumber),
+								serializeEdgeFeatherObject(frameFeather)
+							);
+						}
+					}
+					if(!frameFeathersObject.isEmpty())
+						fileObject.insert(QStringLiteral("frameEdgeFeathers"), frameFeathersObject);
 				}
 			}
 			files.push_back(fileObject);

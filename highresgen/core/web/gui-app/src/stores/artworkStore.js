@@ -11,12 +11,16 @@ import {
 } from "../lib/format.js";
 import {
   cloneRefineContours,
+  fixedFrameEdgeFeatherEntries,
   fixedFrameRefineEntries,
   fixedFrameSeedEntries,
   hasFixedSeedValue,
+  normalizedResourceFrameEdgeFeathers,
   normalizedResourceFrameRefines,
   normalizedResourceFrameSeeds,
+  normalizedSingleEdgeFeather,
   normalizedSingleRefine,
+  parseFloatInRange,
   parseIntInRange,
   parseSeedInputText,
 } from "../lib/refineContour.js";
@@ -118,6 +122,25 @@ export const artworkState = reactive({
       contextPadding: "",
       matting: false,
       preserveColor: false,
+    },
+  },
+  featherEditor: {
+    editing: false,
+    mode: "include",
+    visible: true,
+    autoDetecting: false,
+    batchDetecting: false,
+    contours: [],
+    draftPoints: [],
+    selectedIndex: -1,
+    dragging: null,
+    contextKey: "",
+    background: "",
+    offsetX: null,
+    offsetY: null,
+    form: {
+      width: "2",
+      threshold: "24",
     },
   },
   layout: {
@@ -1254,7 +1277,56 @@ export function syncRefineEditorContext(force = false) {
   artworkState.refineEditor.form.preserveColor = Boolean(
     activeRefine?.preserveColor
   );
+  syncFeatherEditorContext(force);
   renderRefineContourOverlay();
+}
+
+export function syncFeatherEditorContext(force = false) {
+  const resource = !artworkState.preview.multiple && artworkState.preview.id
+    ? artworkState.resources.get(artworkState.preview.id)
+    : null;
+  if (!resource) {
+    return;
+  }
+  const isMultiFrame = artworkState.preview.count > 1;
+  const frameNumber = isMultiFrame ? artworkState.preview.frame + 1 : 0;
+  const nextContextKey = `${resource.id}|${frameNumber}`;
+  if (!force && artworkState.featherEditor.contextKey === nextContextKey) {
+    return;
+  }
+  const frameFeathers = normalizedResourceFrameEdgeFeathers(resource);
+  const activeFeather = isMultiFrame
+    ? frameFeathers[String(frameNumber)] || normalizedSingleEdgeFeather(resource.edgeFeather)
+    : normalizedSingleEdgeFeather(resource.edgeFeather);
+  artworkState.featherEditor.contextKey = nextContextKey;
+  artworkState.featherEditor.contours = cloneRefineContours(
+    activeFeather?.contours || []
+  );
+  artworkState.featherEditor.draftPoints = [];
+  artworkState.featherEditor.selectedIndex = -1;
+  artworkState.featherEditor.dragging = null;
+  artworkState.featherEditor.background = activeFeather?.background || "";
+  artworkState.featherEditor.offsetX = activeFeather?.offsetX ?? null;
+  artworkState.featherEditor.offsetY = activeFeather?.offsetY ?? null;
+  artworkState.featherEditor.form.width = activeFeather
+    ? String(activeFeather.width)
+    : "2";
+  renderRefineContourOverlay();
+}
+
+export function finishFeatherDraftContour() {
+  const ed = artworkState.featherEditor;
+  if (ed.draftPoints.length < 3) {
+    return false;
+  }
+  ed.contours.push({
+    include: ed.mode !== "exclude",
+    points: ed.draftPoints.map(([x, y]) => [x, y]),
+  });
+  ed.selectedIndex = ed.contours.length - 1;
+  ed.draftPoints = [];
+  renderRefineContourOverlay();
+  return true;
 }
 
 export function finishRefineDraftContour() {
@@ -1396,6 +1468,170 @@ export async function submitCurrentRefineForm() {
     contours: cloneRefineContours(artworkState.refineEditor.contours),
   };
   await saveRefineConfig(id, frameNumber, refinePayload);
+}
+
+function applyEdgeFeatherUpdateResponse(result) {
+  const updated = result?.updated;
+  if (updated && typeof updated === "object") {
+    for (const [id, entry] of Object.entries(updated)) {
+      const resource = artworkState.resources.get(id);
+      if (!resource || !entry || typeof entry !== "object") {
+        continue;
+      }
+      resource.edgeFeather = normalizedSingleEdgeFeather(entry.edgeFeather);
+      resource.frameEdgeFeathers = normalizedResourceFrameEdgeFeathers(entry);
+      if (id === artworkState.preview.id) {
+        syncFeatherEditorContext(true);
+      }
+    }
+  }
+  artworkState.filesVersion += 1;
+}
+
+export async function saveEdgeFeatherConfig(id, frameNumber, edgeFeather) {
+  const payload = { id, edgeFeather };
+  if (frameNumber !== null && frameNumber >= 1) {
+    payload.frameNumber = frameNumber;
+  }
+  const result = await apiJson("PUT", "resource-tree/feathers", payload);
+  applyEdgeFeatherUpdateResponse(result);
+  const scope = frameNumber !== null
+    ? t("aiConfig.refineScopeFrame", { frame: frameNumber })
+    : t("aiConfig.refineScopeImage");
+  showTemporaryNotice(
+    edgeFeather === null
+      ? t("aiConfig.noticeFeatherCleared", { scope })
+      : t("aiConfig.noticeFeatherSaved", {
+        scope,
+        width: edgeFeather.width,
+        count: edgeFeather.contours.length,
+      })
+  );
+}
+
+export async function submitCurrentFeatherForm() {
+  const id = artworkState.preview.id;
+  if (!id || artworkState.preview.multiple) {
+    return;
+  }
+  if (artworkState.featherEditor.draftPoints.length >= 3) {
+    finishFeatherDraftContour();
+  }
+  const ed = artworkState.featherEditor;
+  const frameNumber = artworkState.preview.count > 1
+    ? artworkState.preview.frame + 1
+    : null;
+  const contours = cloneRefineContours(ed.contours);
+  if (!contours.some((c) => c.include)) {
+    await saveEdgeFeatherConfig(id, frameNumber, null);
+    return;
+  }
+  const width = parseFloatInRange(ed.form.width, 2.0, 0.5, 32.0);
+  const featherPayload = {
+    width,
+    contours,
+  };
+  if (ed.background) {
+    featherPayload.background = ed.background;
+  }
+  if (Number.isInteger(ed.offsetX)) {
+    featherPayload.offsetX = ed.offsetX;
+  }
+  if (Number.isInteger(ed.offsetY)) {
+    featherPayload.offsetY = ed.offsetY;
+  }
+  await saveEdgeFeatherConfig(id, frameNumber, featherPayload);
+}
+
+export async function autoDetectCurrentFeatherFromBackground() {
+  const id = artworkState.preview.id;
+  if (!id || artworkState.preview.multiple || artworkState.featherEditor.autoDetecting) {
+    return;
+  }
+  const ed = artworkState.featherEditor;
+  ed.autoDetecting = true;
+  try {
+    const width = parseFloatInRange(ed.form.width, 2.0, 0.5, 32.0);
+    const threshold = parseFloatInRange(ed.form.threshold, 24.0, 4.0, 96.0);
+    const payload = {
+      id,
+      frameIndex: artworkState.preview.count > 1 ? artworkState.preview.frame : 0,
+      width,
+      threshold,
+      save: false,
+    };
+    const result = await apiJson("POST", "resource-tree/feathers/auto-detect", payload);
+    const detected = normalizedSingleEdgeFeather(result?.edgeFeather);
+    ed.background = String(result?.background || "");
+    ed.offsetX = Number.isInteger(result?.offsetX) ? result.offsetX : null;
+    ed.offsetY = Number.isInteger(result?.offsetY) ? result.offsetY : null;
+    ed.draftPoints = [];
+    ed.selectedIndex = -1;
+    if (detected && detected.contours.length > 0) {
+      ed.contours = cloneRefineContours(detected.contours);
+      ed.visible = true;
+      artworkState.refineEditor.editing = false;
+      if (artworkState.preview.mode === "side-by-side") {
+        void switchArtworkPreviewMode(
+          artworkState.preview.generatedAvailable ? "ai" : "original"
+        );
+      }
+      renderRefineContourOverlay();
+      showTemporaryNotice(
+        t("aiConfig.noticeFeatherAutoDetected", {
+          background: ed.background || "-",
+          count: ed.contours.length,
+        })
+      );
+    } else {
+      ed.contours = [];
+      renderRefineContourOverlay();
+      showTemporaryNotice(
+        t("aiConfig.noticeFeatherAutoEmpty", {
+          background: ed.background || "-",
+        })
+      );
+    }
+  } finally {
+    ed.autoDetecting = false;
+  }
+}
+
+export async function batchAutoDetectFeathersFromBackground() {
+  const ed = artworkState.featherEditor;
+  if (ed.batchDetecting) {
+    return;
+  }
+  const width = parseFloatInRange(ed.form.width, 2.0, 0.5, 32.0);
+  const threshold = parseFloatInRange(ed.form.threshold, 24.0, 4.0, 96.0);
+  const confirmed = await dialogs.confirm({
+    title: t("aiConfig.dialogBatchFeatherTitle"),
+    message: t("aiConfig.dialogBatchFeatherMessage", { width, threshold }),
+    confirmText: t("aiConfig.featherBatchRun"),
+    busyText: t("aiConfig.featherBatchRunning"),
+  });
+  if (!confirmed) {
+    return;
+  }
+  ed.batchDetecting = true;
+  try {
+    const result = await apiJson("POST", "resource-tree/feathers/auto-detect", {
+      batch: true,
+      overwrite: false,
+      width,
+      threshold,
+    });
+    applyEdgeFeatherUpdateResponse(result);
+    showTemporaryNotice(
+      t("aiConfig.noticeFeatherBatchDone", {
+        updated: Number(result?.updatedCount || 0),
+        processed: Number(result?.processedCount || 0),
+        skipped: Number(result?.skippedCount || 0),
+      })
+    );
+  } finally {
+    ed.batchDetecting = false;
+  }
 }
 
 export async function promptResourceSeed(targets) {

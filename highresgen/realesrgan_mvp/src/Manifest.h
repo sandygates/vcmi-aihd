@@ -241,6 +241,23 @@ struct ManifestRefine
 	}
 };
 
+struct ManifestEdgeFeather
+{
+	/// Feather width in 1x source pixels (multiplied by output scale).
+	double width = 2.0;
+	std::vector<ManifestRefineContour> contours;
+
+	bool empty() const
+	{
+		for(const ManifestRefineContour & contour : contours)
+		{
+			if(contour.include && contour.points.size() >= 3)
+				return false;
+		}
+		return true;
+	}
+};
+
 struct ManifestInput
 {
 	std::string id;
@@ -254,6 +271,9 @@ struct ManifestInput
 	std::optional<ManifestRefine> refine;
 	/// 1-based frame index -> per-frame post-processing refine configuration.
 	std::map<int, ManifestRefine> frameRefines;
+	std::optional<ManifestEdgeFeather> edgeFeather;
+	/// 1-based frame index -> per-frame boundary feather configuration.
+	std::map<int, ManifestEdgeFeather> frameEdgeFeathers;
 	bool recursive = false;
 	std::vector<std::string> include;
 	std::vector<std::string> exclude;

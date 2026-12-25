@@ -269,6 +269,39 @@ Value encodeRefine(const HighResMvp::ManifestRefine & refine)
 	return result;
 }
 
+Value encodeEdgeFeather(const HighResMvp::ManifestEdgeFeather & edgeFeather)
+{
+	Value result;
+	result.set_object();
+	auto & object = result.obj();
+	object["width"] = numberValue(edgeFeather.width);
+	Value contours;
+	contours.set_array();
+	for(const HighResMvp::ManifestRefineContour & contour : edgeFeather.contours)
+	{
+		if(contour.points.size() < 3)
+			continue;
+		Value contourValue;
+		contourValue.set_object();
+		contourValue.obj()["include"] = booleanValue(contour.include);
+		Value points;
+		points.set_array();
+		for(const HighResMvp::ManifestRefineContourPoint & point : contour.points)
+		{
+			Value pair;
+			pair.set_array();
+			pair.arr().push_back(numberValue(point.x));
+			pair.arr().push_back(numberValue(point.y));
+			points.arr().push_back(std::move(pair));
+		}
+		contourValue.obj()["points"] = std::move(points);
+		contours.arr().push_back(std::move(contourValue));
+	}
+	if(!contours.arr().empty())
+		object["contours"] = std::move(contours);
+	return result;
+}
+
 Value encodeInput(const HighResMvp::ManifestInput & input)
 {
 	Value result;
@@ -312,6 +345,20 @@ Value encodeInput(const HighResMvp::ManifestInput & input)
 		}
 		if(!frameRefines.obj().empty())
 			object["frameRefines"] = std::move(frameRefines);
+	}
+	if(input.edgeFeather && !input.edgeFeather->empty())
+		object["edgeFeather"] = encodeEdgeFeather(*input.edgeFeather);
+	if(!input.frameEdgeFeathers.empty())
+	{
+		Value frameEdgeFeathers;
+		frameEdgeFeathers.set_object();
+		for(const auto & [frameNumber, frameEdgeFeather] : input.frameEdgeFeathers)
+		{
+			if(frameNumber >= 1 && !frameEdgeFeather.empty())
+				frameEdgeFeathers.obj()[std::to_string(frameNumber)] = encodeEdgeFeather(frameEdgeFeather);
+		}
+		if(!frameEdgeFeathers.obj().empty())
+			object["frameEdgeFeathers"] = std::move(frameEdgeFeathers);
 	}
 	object["recursive"] = booleanValue(input.recursive);
 	if(!input.include.empty())

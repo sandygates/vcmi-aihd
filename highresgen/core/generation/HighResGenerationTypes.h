@@ -82,6 +82,41 @@ struct ResourceSeedConfig
 	}
 };
 
+struct ResourceEdgeFeatherConfig
+{
+	/// Feather width in 1x source pixels (multiplied by output scale).
+	double width = 2.0;
+	/// Optional background reference name (for UI/reference only).
+	QString background;
+	std::optional<int> offsetX;
+	std::optional<int> offsetY;
+	/// Regions in 1x source pixel coordinates where sprite outer boundaries feather inward.
+	std::vector<RefineContour> contours;
+
+	bool empty() const
+	{
+		for(const RefineContour & contour : contours)
+		{
+			if(contour.include && contour.points.size() >= 3)
+				return false;
+		}
+		return true;
+	}
+};
+
+struct ResourceEdgeFeatherOverrides
+{
+	std::optional<ResourceEdgeFeatherConfig> edgeFeather;
+	/// 1-based frame index -> per-frame edge feather configuration.
+	std::map<int, ResourceEdgeFeatherConfig> frameEdgeFeathers;
+
+	bool empty() const
+	{
+		return (!edgeFeather.has_value() || edgeFeather->empty())
+			&& frameEdgeFeathers.empty();
+	}
+};
+
 struct ResourcePostRefineConfig
 {
 	std::optional<ResourceRefineConfig> refine;
@@ -272,6 +307,7 @@ struct Options
 	std::map<ResourcePath, bool> resourceAnimations;
 	std::map<ResourcePath, ResourceSeedConfig> resourceSeeds;
 	std::map<ResourcePath, ResourcePostRefineConfig> resourceRefines;
+	std::map<ResourcePath, ResourceEdgeFeatherOverrides> resourceEdgeFeathers;
 	QString imageRefineComfyDirectory;
 	QString imageRefinePythonExecutable;
 	QString imageRefineModelsDirectory;

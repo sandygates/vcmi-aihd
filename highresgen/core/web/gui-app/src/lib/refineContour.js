@@ -145,6 +145,59 @@ export function fixedFrameRefineEntries(resource, defaultRefineSeed = 42) {
     .sort((a, b) => a[0] - b[0]);
 }
 
+export function parseFloatInRange(rawValue, fallback, minVal, maxVal) {
+  const text = String(rawValue ?? "").trim();
+  if (!text) {
+    return fallback;
+  }
+  const numeric = Number(text);
+  if (!Number.isFinite(numeric)) {
+    return fallback;
+  }
+  return Math.round(Math.max(minVal, Math.min(maxVal, numeric)) * 100) / 100;
+}
+
+export function normalizedSingleEdgeFeather(raw) {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const contours = normalizeRefineContours(raw.contours);
+  if (!contours.some((c) => c.include)) {
+    return null;
+  }
+  const width = parseFloatInRange(raw.width, 2.0, 0.5, 32.0);
+  return {
+    width,
+    background: String(raw.background || ""),
+    offsetX: Number.isInteger(raw.offsetX) ? raw.offsetX : null,
+    offsetY: Number.isInteger(raw.offsetY) ? raw.offsetY : null,
+    contours,
+  };
+}
+
+export function normalizedResourceFrameEdgeFeathers(resource) {
+  const raw = resource?.frameEdgeFeathers;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {};
+  }
+  const result = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const frameNumber = Number(key);
+    const parsed = normalizedSingleEdgeFeather(value);
+    if (Number.isInteger(frameNumber) && frameNumber >= 1 && parsed) {
+      result[String(frameNumber)] = parsed;
+    }
+  }
+  return result;
+}
+
+export function fixedFrameEdgeFeatherEntries(resource) {
+  const map = normalizedResourceFrameEdgeFeathers(resource);
+  return Object.entries(map)
+    .map(([key, value]) => [Number(key), value])
+    .sort((a, b) => a[0] - b[0]);
+}
+
 function computeRefineAxisSpans(start, length, resolution, overlap) {
   const maxTile = Math.max(64, Math.round(resolution * 1.15));
   if (length <= maxTile) {

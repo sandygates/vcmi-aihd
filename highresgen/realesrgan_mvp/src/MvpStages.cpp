@@ -63,102 +63,111 @@ namespace
 constexpr int maxDenoiseRadius = 8;
 constexpr int denoiseColorDistanceMax = 4 * 255 * 255;
 
-void featherClippedFrameEdges(DecodedImage & image, int scale)
+void rasterizePolygon(
+	const std::vector<ManifestRefineContourPoint> & points,
+	double scale,
+	uint32_t width,
+	uint32_t height,
+	uint8_t value,
+	std::vector<uint8_t> & mask
+)
 {
-	if(image.width == 0 || image.height == 0
-		|| image.pixels.size()
-			!= static_cast<size_t>(image.width) * image.height * 4)
-	{
+	if(points.size() < 3 || width == 0 || height == 0)
 		return;
+	double minY = points.front().y * scale;
+	double maxY = minY;
+	for(const ManifestRefineContourPoint & point : points)
+	{
+		const double sy = point.y * scale;
+		minY = std::min(minY, sy);
+		maxY = std::max(maxY, sy);
 	}
-
-	bool hasTransparent = false;
-	bool hasVisible = false;
-	for(size_t offset = 3; offset < image.pixels.size(); offset += 4)
-	{
-		if(image.pixels[offset] == 0)
-			hasTransparent = true;
-		else
-			hasVisible = true;
-	}
-	if(!hasTransparent || !hasVisible)
-		return;
-
-	const auto alphaAt = [&image](uint32_t x, uint32_t y)
-	{
-		return image.pixels[
-			(static_cast<size_t>(y) * image.width + x) * 4 + 3
-		];
-	};
-	const auto hasAlphaOnEdge = [&image, &alphaAt](bool horizontal, uint32_t fixed)
-	{
-		if(horizontal)
-		{
-			for(uint32_t x = 0; x < image.width; ++x)
-			{
-				if(alphaAt(x, fixed) != 0)
-					return true;
-			}
-			return false;
-		}
-		for(uint32_t y = 0; y < image.height; ++y)
-		{
-			if(alphaAt(fixed, y) != 0)
-				return true;
-		}
-		return false;
-	};
-
-	const bool fadeLeft = hasAlphaOnEdge(false, 0);
-	const bool fadeRight = hasAlphaOnEdge(false, image.width - 1);
-	const bool fadeTop = hasAlphaOnEdge(true, 0);
-	const bool fadeBottom = hasAlphaOnEdge(true, image.height - 1);
-	if(!fadeLeft && !fadeRight && !fadeTop && !fadeBottom)
-		return;
-
-	const uint32_t feather = static_cast<uint32_t>(
-		std::max(4, scale * 2)
+	const int yStart = std::max(0, static_cast<int>(std::floor(minY)));
+	const int yEnd = std::min(
+		static_cast<int>(height) - 1,
+		static_cast<int>(std::ceil(maxY))
 	);
-	const uint32_t featherX = std::min(feather, image.width);
-	const uint32_t featherY = std::min(feather, image.height);
-	for(uint32_t y = 0; y < image.height; ++y)
+	if(yStart > yEnd)
+		return;
+
+	std::vector<double> intersections;
+	intersections.reserve(points.size());
+	const size_t n = points.size();
+	for(int y = yStart; y <= yEnd; ++y)
 	{
-		float factorY = 1.0f;
-		if(fadeTop && y < featherY)
-			factorY = (static_cast<float>(y) + 0.5f) / featherY;
-		if(fadeBottom && y >= image.height - featherY)
+		const double sampleY = static_cast<double>(y) + 0.5;
+		intersections.clear();
+		for(size_t i = 0; i < n; ++i)
 		{
-			factorY = std::min(
-				factorY,
-				(static_cast<float>(image.height - 1 - y) + 0.5f) / featherY
-			);
+			const size_t j = (i + 1) % n;
+			const double y0 = points[i].y * scale;
+			const double y1 = points[j].y * scale;
+			if((y0 <= sampleY && y1 > sampleY) || (y1 <= sampleY && y0 > sampleY))
+			{
+				const double x0 = points[i].x * scale;
+				const double x1 = points[j].x * scale;
+				const double t = (sampleY - y0) / (y1 - y0);
+				intersections.push_back(x0 + t * (x1 - x0));
+			}
 		}
-		for(uint32_t x = 0; x < image.width; ++x)
+		std::sort(intersections.begin(), intersections.end());
+		const size_t rowOffset = static_cast<size_t>(y) * width;
+		for(size_t k = 0; k + 1 < intersections.size(); k += 2)
 		{
-			const size_t offset =
-				(static_cast<size_t>(y) * image.width + x) * 4;
-			if(image.pixels[offset + 3] == 0)
-				continue;
-			float factorX = 1.0f;
-			if(fadeLeft && x < featherX)
-				factorX = (static_cast<float>(x) + 0.5f) / featherX;
-			if(fadeRight && x >= image.width - featherX)
-			{
-				factorX = std::min(
-					factorX,
-					(static_cast<float>(image.width - 1 - x) + 0.5f)
-						/ featherX
-				);
-			}
-			const float factor = std::min(factorX, factorY);
-			if(factor < 1.0f)
-			{
-				image.pixels[offset + 3] = static_cast<unsigned char>(std::clamp(
-					std::lround(image.pixels[offset + 3] * factor),
-					0L,
-					255L
-				));
-			}
+			const int x0 = std::max(
+				0,
+				static_cast<int>(std::ceil(intersections[k] - 0.5))
+			);
+			const int x1 = std::min(
+				static_cast<int>(width) - 1,
+				static_cast<int>(std::floor(intersections[k + 1] - 0.5))
+			);
+			for(int x = x0; x <= x1; ++x)
+				mask[rowOffset + static_cast<size_t>(x)] = value;
+		}
+	}
+}
+
+void boxBlurSeparable(
+	std::vector<float> & data,
+	uint32_t width,
+	uint32_t height,
+	int radius
+)
+{
+	if(radius <= 0 || width == 0 || height == 0)
+		return;
+	std::vector<float> temp(data.size(), 0.0f);
+	const int w = static_cast<int>(width);
+	const int h = static_cast<int>(height);
+	const float denom = static_cast<float>(2 * radius + 1);
+	for(int y = 0; y < h; ++y)
+	{
+		const size_t row = static_cast<size_t>(y) * width;
+		float sum = 0.0f;
+		for(int dx = -radius; dx <= radius; ++dx)
+			sum += data[row + static_cast<size_t>(std::clamp(dx, 0, w - 1))];
+		for(int x = 0; x < w; ++x)
+		{
+			temp[row + static_cast<size_t>(x)] = sum / denom;
+			const int removeX = std::clamp(x - radius, 0, w - 1);
+			const int addX = std::clamp(x + radius + 1, 0, w - 1);
+			sum += data[row + static_cast<size_t>(addX)]
+				- data[row + static_cast<size_t>(removeX)];
+		}
+	}
+	for(int x = 0; x < w; ++x)
+	{
+		float sum = 0.0f;
+		for(int dy = -radius; dy <= radius; ++dy)
+			sum += temp[static_cast<size_t>(std::clamp(dy, 0, h - 1)) * width + static_cast<size_t>(x)];
+		for(int y = 0; y < h; ++y)
+		{
+			data[static_cast<size_t>(y) * width + static_cast<size_t>(x)] = sum / denom;
+			const int removeY = std::clamp(y - radius, 0, h - 1);
+			const int addY = std::clamp(y + radius + 1, 0, h - 1);
+			sum += temp[static_cast<size_t>(addY) * width + static_cast<size_t>(x)]
+				- temp[static_cast<size_t>(removeY) * width + static_cast<size_t>(x)];
 		}
 	}
 }
@@ -1178,8 +1187,6 @@ std::future<HighResPipeline::Result<HighResPipeline::AssetPayload>> SeedVr2Stage
 				payload.attributes["alphaPrecomputedAtScale"] =
 					std::to_string(outputScale);
 			}
-			if(config.featherFrameEdges)
-				payload.attributes["featherFrameEdges"] = "1";
 			context.progress.report(HighResPipeline::ProgressEvent{
 				name(),
 				payload.id,
@@ -1663,6 +1670,152 @@ void DenoiseStage::cancel()
 	cancelled.store(true, std::memory_order_release);
 }
 
+void applyEdgeFeatherRegions(
+	DecodedImage & image,
+	int scale,
+	const ManifestEdgeFeather & edgeFeather
+)
+{
+	if(image.width == 0 || image.height == 0
+		|| scale < 1
+		|| edgeFeather.empty()
+		|| image.pixels.size()
+			!= static_cast<size_t>(image.width) * image.height * 4)
+	{
+		return;
+	}
+
+	const uint32_t width = image.width;
+	const uint32_t height = image.height;
+	const size_t pixelCount = static_cast<size_t>(width) * height;
+	std::vector<uint8_t> regionMask(pixelCount, 0);
+	const double scaleD = static_cast<double>(scale);
+	for(const ManifestRefineContour & contour : edgeFeather.contours)
+	{
+		if(contour.include)
+			rasterizePolygon(contour.points, scaleD, width, height, 1, regionMask);
+	}
+	for(const ManifestRefineContour & contour : edgeFeather.contours)
+	{
+		if(!contour.include)
+			rasterizePolygon(contour.points, scaleD, width, height, 0, regionMask);
+	}
+
+	bool anyRegionPixel = false;
+	for(const uint8_t value : regionMask)
+	{
+		if(value != 0)
+		{
+			anyRegionPixel = true;
+			break;
+		}
+	}
+	if(!anyRegionPixel)
+		return;
+
+	std::vector<float> regionWeight(pixelCount, 0.0f);
+	for(size_t i = 0; i < pixelCount; ++i)
+		regionWeight[i] = regionMask[i] != 0 ? 1.0f : 0.0f;
+	const int blurRadius = std::max(1, scale / 2);
+	boxBlurSeparable(regionWeight, width, height, blurRadius);
+	boxBlurSeparable(regionWeight, width, height, blurRadius);
+
+	// Distance from outside the sprite (alpha == 0 or just beyond the 4 image borders).
+	constexpr float outsideDistance = 1e9f;
+	constexpr float diagonal = 1.41421356f;
+	std::vector<float> distance(pixelCount, outsideDistance);
+	for(uint32_t y = 0; y < height; ++y)
+	{
+		const size_t rowOffset = static_cast<size_t>(y) * width;
+		const bool onBorderY = (y == 0 || y + 1 == height);
+		for(uint32_t x = 0; x < width; ++x)
+		{
+			const size_t idx = rowOffset + x;
+			if(image.pixels[idx * 4 + 3] == 0)
+				distance[idx] = 0.0f;
+			else if(onBorderY || x == 0 || x + 1 == width)
+				distance[idx] = 1.0f;
+		}
+	}
+	for(uint32_t y = 0; y < height; ++y)
+	{
+		const size_t rowOffset = static_cast<size_t>(y) * width;
+		for(uint32_t x = 0; x < width; ++x)
+		{
+			const size_t idx = rowOffset + x;
+			float best = distance[idx];
+			if(best == 0.0f)
+				continue;
+			if(x > 0)
+				best = std::min(best, distance[idx - 1] + 1.0f);
+			if(y > 0)
+			{
+				const size_t prevRow = idx - width;
+				best = std::min(best, distance[prevRow] + 1.0f);
+				if(x > 0)
+					best = std::min(best, distance[prevRow - 1] + diagonal);
+				if(x + 1 < width)
+					best = std::min(best, distance[prevRow + 1] + diagonal);
+			}
+			distance[idx] = best;
+		}
+	}
+	for(uint32_t y = height; y-- > 0;)
+	{
+		const size_t rowOffset = static_cast<size_t>(y) * width;
+		for(uint32_t x = width; x-- > 0;)
+		{
+			const size_t idx = rowOffset + x;
+			float best = distance[idx];
+			if(best == 0.0f)
+				continue;
+			if(x + 1 < width)
+				best = std::min(best, distance[idx + 1] + 1.0f);
+			if(y + 1 < height)
+			{
+				const size_t nextRow = idx + width;
+				best = std::min(best, distance[nextRow] + 1.0f);
+				if(x > 0)
+					best = std::min(best, distance[nextRow - 1] + diagonal);
+				if(x + 1 < width)
+					best = std::min(best, distance[nextRow + 1] + diagonal);
+			}
+			distance[idx] = best;
+		}
+	}
+
+	const float widthPx = static_cast<float>(
+		std::max(1.0, std::clamp(edgeFeather.width, 0.5, 32.0) * scaleD)
+	);
+	for(size_t idx = 0; idx < pixelCount; ++idx)
+	{
+		const unsigned char alpha = image.pixels[idx * 4 + 3];
+		if(alpha == 0)
+			continue;
+		const float weight = regionWeight[idx];
+		if(weight <= 0.0f)
+			continue;
+		const float distFactor = std::clamp(
+			(distance[idx] - 0.5f) / widthPx,
+			0.0f,
+			1.0f
+		);
+		const float factor = 1.0f - weight * (1.0f - distFactor);
+		if(factor < 1.0f)
+		{
+			image.pixels[idx * 4 + 3] = static_cast<unsigned char>(std::clamp(
+				std::lround(static_cast<double>(alpha) * factor),
+				0L,
+				255L
+			));
+		}
+	}
+}
+
+FinalizeScaleStage::FinalizeScaleStage(MvpConfig config)
+	: config(std::move(config))
+{}
+
 std::string FinalizeScaleStage::name() const
 {
 	return "Downscale";
@@ -1795,16 +1948,12 @@ std::future<HighResPipeline::Result<HighResPipeline::ScaledAsset>> FinalizeScale
 					}
 				}
 			}
-			const auto featherAttribute =
-				payload.attributes.find("featherFrameEdges");
-			if(
-				featherAttribute != payload.attributes.end()
-				&& featherAttribute->second == "1"
-			)
+			if(config.edgeFeather.has_value() && !config.edgeFeather->empty())
 			{
-				featherClippedFrameEdges(
+				applyEdgeFeatherRegions(
 					target,
-					std::max(1, payload.targetScale)
+					std::max(1, payload.targetScale),
+					*config.edgeFeather
 				);
 			}
 			if(isCancelled(context, cancelled))

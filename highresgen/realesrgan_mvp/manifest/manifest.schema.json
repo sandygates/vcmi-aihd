@@ -331,6 +331,48 @@
             "type": "object"
           }
         },
+        "edgeFeather": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "width": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 32
+            },
+            "contours": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["points"],
+                "properties": {
+                  "include": {
+                    "type": "boolean"
+                  },
+                  "points": {
+                    "type": "array",
+                    "minItems": 3,
+                    "items": {
+                      "type": "array",
+                      "minItems": 2,
+                      "maxItems": 2,
+                      "items": {
+                        "type": "number"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "frameEdgeFeathers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object"
+          }
+        },
         "recursive": {
           "type": "boolean"
         },

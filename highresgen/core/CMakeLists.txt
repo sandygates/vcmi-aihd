@@ -180,6 +180,8 @@ set(VCMI_HIGH_RES_GENERATION_SOURCES
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/estimation/HighResEstimationTypes.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResAlgorithmCatalog.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResAlgorithmCatalog.h"
+	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResEdgeFeatherDetector.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResEdgeFeatherDetector.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationState.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationRuntimeState.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationTypes.h"

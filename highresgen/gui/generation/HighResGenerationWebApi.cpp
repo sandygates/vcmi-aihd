@@ -18,6 +18,7 @@
 
 #include "DefAnimationClassifier.h"
 #include "../../core/generation/HighResAlgorithmCatalog.h"
+#include "../../core/generation/HighResEdgeFeatherDetector.h"
 #include "../../core/web/HighResWebTypes.h"
 
 #include "../../../client/filters/xBRZ/xbrz.h"
@@ -519,6 +520,74 @@ QJsonObject serializeResourceRefineConfig(
 		{"frameRefines", frameRefinesObject},
 	};
 }
+
+constexpr double defaultEdgeFeatherWidthValue = 2.0;
+
+QJsonObject serializeSingleEdgeFeatherConfig(
+	const HighResGeneration::ResourceEdgeFeatherConfig & feather
+)
+{
+	QJsonArray contoursArray;
+	for(const HighResGeneration::RefineContour & contour : feather.contours)
+	{
+		if(contour.points.size() < 3)
+			continue;
+		QJsonArray pointsArray;
+		for(const HighResGeneration::RefineContourPoint & point : contour.points)
+			pointsArray.append(QJsonArray{point.x, point.y});
+		contoursArray.append(QJsonObject{
+			{"include", contour.include},
+			{"points", pointsArray},
+		});
+	}
+	QJsonObject obj{
+		{"width", feather.width},
+		{"contours", contoursArray},
+	};
+	if(!feather.background.isEmpty())
+		obj.insert("background", feather.background);
+	if(feather.offsetX.has_value())
+		obj.insert("offsetX", *feather.offsetX);
+	if(feather.offsetY.has_value())
+		obj.insert("offsetY", *feather.offsetY);
+	return obj;
+}
+
+QJsonObject serializeResourceEdgeFeatherConfig(
+	const HighResGeneration::ResourceEdgeFeatherOverrides * config
+)
+{
+	QJsonObject frameFeathersObject;
+	if(config != nullptr)
+	{
+		for(const auto & [frameNumber, frameFeather] : config->frameEdgeFeathers)
+		{
+			if(frameNumber >= 1 && !frameFeather.empty())
+			{
+				frameFeathersObject.insert(
+					QString::number(frameNumber),
+					serializeSingleEdgeFeatherConfig(frameFeather)
+				);
+			}
+		}
+	}
+	return {
+		{
+			"edgeFeather",
+			config != nullptr && config->edgeFeather.has_value() && !config->edgeFeather->empty()
+				? QJsonValue(serializeSingleEdgeFeatherConfig(*config->edgeFeather))
+				: QJsonValue(QJsonValue::Null)
+		},
+		{"frameEdgeFeathers", frameFeathersObject},
+	};
+}
+
+QString resourceUpperStemForWeb(const ResourcePath & resource)
+{
+	QString name = QString::fromStdString(resource.getOriginalName());
+	name.replace(QLatin1Char('\\'), QLatin1Char('/'));
+	return name.section(QLatin1Char('/'), -1).section(QLatin1Char('.'), 0, 0).toUpper();
+}
 }
 
 std::optional<ResourcePath> HighResModDialog::guiResourceById(
@@ -785,6 +854,8 @@ QJsonObject HighResModDialog::guiResourceDetail(
 	const QJsonObject seedState = serializeResourceSeedConfig(seedConfig);
 	const auto * refineConfig = resourceModel->refineConfigForResource(*resource);
 	const QJsonObject refineState = serializeResourceRefineConfig(refineConfig);
+	const auto * edgeFeatherConfig = resourceModel->edgeFeatherConfigForResource(*resource);
+	const QJsonObject edgeFeatherState = serializeResourceEdgeFeatherConfig(edgeFeatherConfig);
 	const qint64 generatedUpdatedAt = generated.updatedAtMs > 0
 		? generated.updatedAtMs
 		: (generatedMask != 0 ? generatedUpdatedAtForResource(*resource) : 0);
@@ -809,6 +880,8 @@ QJsonObject HighResModDialog::guiResourceDetail(
 		{"defaultRefineSeed", defaultRefineSeedValue},
 		{"refine", refineState.value("refine")},
 		{"frameRefines", refineState.value("frameRefines")},
+		{"edgeFeather", edgeFeatherState.value("edgeFeather")},
+		{"frameEdgeFeathers", edgeFeatherState.value("frameEdgeFeathers")},
 		{"sourcePath", sourcePath},
 		{"sourceEntry", sourceEntry},
 		{"reference", resourceModel->resourceReferences.value(key)},
@@ -1413,6 +1486,7 @@ QJsonObject HighResModDialog::guiResourceDetailOffThread(
 		bool animation = false;
 		QJsonObject seedState;
 		QJsonObject refineState;
+		QJsonObject edgeFeatherState;
 		QString reference;
 		bool selected = false;
 		bool excluded = false;
@@ -1533,6 +1607,9 @@ QJsonObject HighResModDialog::guiResourceDetailOffThread(
 		);
 		snap.refineState = serializeResourceRefineConfig(
 			model->refineConfigForResource(snap.resource)
+		);
+		snap.edgeFeatherState = serializeResourceEdgeFeatherConfig(
+			model->edgeFeatherConfigForResource(snap.resource)
 		);
 		snap.reference = model->resourceReferences.value(snap.key);
 		snap.selected = model->selectedResourceKeys.contains(snap.key);
@@ -1878,6 +1955,8 @@ QJsonObject HighResModDialog::guiResourceDetailOffThread(
 		{"defaultRefineSeed", defaultRefineSeedValue},
 		{"refine", snap.refineState.value("refine")},
 		{"frameRefines", snap.refineState.value("frameRefines")},
+		{"edgeFeather", snap.edgeFeatherState.value("edgeFeather")},
+		{"frameEdgeFeathers", snap.edgeFeatherState.value("frameEdgeFeathers")},
 		{"sourcePath", sourcePath},
 		{"sourceEntry", sourceEntry},
 		{"reference", snap.reference},
@@ -2738,6 +2817,7 @@ QJsonObject HighResModDialog::guiBootstrapOffThread(
 		std::map<ResourcePath, bool> resourceAnimationOverrides;
 		std::map<ResourcePath, HighResGeneration::ResourceSeedConfig> resourceSeedOverrides;
 		std::map<ResourcePath, HighResGeneration::ResourcePostRefineConfig> resourceRefineOverrides;
+		std::map<ResourcePath, HighResGeneration::ResourceEdgeFeatherOverrides> resourceEdgeFeatherOverrides;
 		QHash<QString, QSet<QString>> mappingNamesByResource;
 		std::vector<int> scales;
 		QJsonObject generationState;
@@ -2822,6 +2902,7 @@ QJsonObject HighResModDialog::guiBootstrapOffThread(
 		snap.resourceAnimationOverrides = model->resourceAnimationOverrides;
 		snap.resourceSeedOverrides = model->resourceSeedOverrides;
 		snap.resourceRefineOverrides = model->resourceRefineOverrides;
+		snap.resourceEdgeFeatherOverrides = model->resourceEdgeFeatherOverrides;
 		if(mappings != nullptr)
 		{
 			for(const HighResMappingGroup & group : mappings->groups())
@@ -3285,6 +3366,16 @@ QJsonObject HighResModDialog::guiBootstrapOffThread(
 				if(!frameRefinesObject.isEmpty())
 					resourceObject["frameRefines"] = frameRefinesObject;
 			}
+		}
+		const auto featherIt = snap.resourceEdgeFeatherOverrides.find(resource);
+		if(featherIt != snap.resourceEdgeFeatherOverrides.end())
+		{
+			const QJsonObject serializedFeather =
+				serializeResourceEdgeFeatherConfig(&featherIt->second);
+			if(!serializedFeather.value("edgeFeather").isNull())
+				resourceObject["edgeFeather"] = serializedFeather.value("edgeFeather");
+			if(!serializedFeather.value("frameEdgeFeathers").toObject().isEmpty())
+				resourceObject["frameEdgeFeathers"] = serializedFeather.value("frameEdgeFeathers");
 		}
 		resourceObject["mappingNames"] = QJsonArray::fromStringList(mappingNames);
 		resourceArray.append(resourceObject);
@@ -4302,6 +4393,498 @@ QJsonObject HighResModDialog::guiTreeRequest(
 			{"defaultRefineSeed", defaultRefineSeedValue},
 			{"updated", updatedById},
 		};
+	}
+	if(operation == QStringLiteral("feather"))
+	{
+		std::vector<ResourcePath> resources;
+		if(payload.contains(QStringLiteral("ids")))
+			resources = guiResourcesByIds(payload.value(QStringLiteral("ids")).toArray());
+		else if(const auto single = guiResourceById(payload.value(QStringLiteral("id")).toString()))
+			resources.push_back(*single);
+
+		if(resources.empty())
+		{
+			status = 404;
+			return {
+				{"ok", false},
+				{"error", tr("Resources were not found.")},
+			};
+		}
+
+		const bool hasFrameNumber = payload.contains(QStringLiteral("frameNumber"))
+			&& !payload.value(QStringLiteral("frameNumber")).isNull();
+		const bool hasFrameIndex = !hasFrameNumber
+			&& payload.contains(QStringLiteral("frameIndex"))
+			&& !payload.value(QStringLiteral("frameIndex")).isNull();
+		const bool perFrame = hasFrameNumber || hasFrameIndex;
+		int frameNumber = 0;
+		if(hasFrameNumber)
+		{
+			if(!parseNonNegativeSeedJsonValue(payload.value(QStringLiteral("frameNumber")), frameNumber)
+				|| frameNumber < 1)
+			{
+				status = 400;
+				return {
+					{"ok", false},
+					{"error", tr("Invalid 1-based frame number.")},
+				};
+			}
+		}
+		else if(hasFrameIndex)
+		{
+			int frameIndex = -1;
+			if(!parseNonNegativeSeedJsonValue(payload.value(QStringLiteral("frameIndex")), frameIndex))
+			{
+				status = 400;
+				return {
+					{"ok", false},
+					{"error", tr("Invalid frame index.")},
+				};
+			}
+			frameNumber = frameIndex + 1;
+		}
+
+		const bool clearFrameFeathers =
+			payload.value(QStringLiteral("clearFrameEdgeFeathers")).toBool(false);
+		std::optional<HighResGeneration::ResourceEdgeFeatherConfig> parsedFeather;
+		if(payload.contains(QStringLiteral("edgeFeather")))
+		{
+			const QJsonValue featherValue = payload.value(QStringLiteral("edgeFeather"));
+			if(!featherValue.isNull() && !featherValue.isUndefined())
+			{
+				if(!featherValue.isObject())
+				{
+					status = 400;
+					return {
+						{"ok", false},
+						{"error", tr("Edge feather config must be an object or null.")},
+					};
+				}
+				const QJsonObject obj = featherValue.toObject();
+				HighResGeneration::ResourceEdgeFeatherConfig cfg;
+				if(obj.contains(QStringLiteral("width")) && obj.value(QStringLiteral("width")).isDouble())
+				{
+					const double width = obj.value(QStringLiteral("width")).toDouble(defaultEdgeFeatherWidthValue);
+					if(std::isfinite(width))
+						cfg.width = std::clamp(width, 0.5, 32.0);
+				}
+				if(obj.contains(QStringLiteral("background")))
+					cfg.background = obj.value(QStringLiteral("background")).toString().trimmed();
+				if(obj.contains(QStringLiteral("offsetX")) && obj.value(QStringLiteral("offsetX")).isDouble())
+					cfg.offsetX = obj.value(QStringLiteral("offsetX")).toInt();
+				if(obj.contains(QStringLiteral("offsetY")) && obj.value(QStringLiteral("offsetY")).isDouble())
+					cfg.offsetY = obj.value(QStringLiteral("offsetY")).toInt();
+				if(obj.contains(QStringLiteral("contours")) && obj.value(QStringLiteral("contours")).isArray())
+				{
+					for(const QJsonValue & contourValue : obj.value(QStringLiteral("contours")).toArray())
+					{
+						if(!contourValue.isObject())
+							continue;
+						const QJsonObject contourObj = contourValue.toObject();
+						const QJsonArray pointsArray = contourObj.value(QStringLiteral("points")).toArray();
+						HighResGeneration::RefineContour contour;
+						contour.include = contourObj.value(QStringLiteral("include")).toBool(true);
+						contour.points.reserve(static_cast<size_t>(pointsArray.size()));
+						for(const QJsonValue & pointValue : pointsArray)
+						{
+							if(!pointValue.isArray())
+								continue;
+							const QJsonArray pair = pointValue.toArray();
+							if(pair.size() != 2 || !pair.at(0).isDouble() || !pair.at(1).isDouble())
+								continue;
+							const double x = pair.at(0).toDouble();
+							const double y = pair.at(1).toDouble();
+							if(std::isfinite(x) && std::isfinite(y))
+								contour.points.push_back(HighResGeneration::RefineContourPoint{x, y});
+						}
+						if(contour.points.size() >= 3)
+							cfg.contours.push_back(std::move(contour));
+					}
+				}
+				if(!cfg.empty())
+					parsedFeather = std::move(cfg);
+			}
+		}
+
+		QJsonObject updatedById;
+		for(const ResourcePath & resource : resources)
+		{
+			auto it = resourceModel->resourceEdgeFeatherOverrides.find(resource);
+			HighResGeneration::ResourceEdgeFeatherOverrides config =
+				it == resourceModel->resourceEdgeFeatherOverrides.end()
+					? HighResGeneration::ResourceEdgeFeatherOverrides{}
+					: it->second;
+			if(perFrame)
+			{
+				if(parsedFeather.has_value())
+					config.frameEdgeFeathers[frameNumber] = *parsedFeather;
+				else
+					config.frameEdgeFeathers.erase(frameNumber);
+			}
+			else
+			{
+				if(payload.contains(QStringLiteral("edgeFeather")))
+					config.edgeFeather = parsedFeather;
+				if(clearFrameFeathers)
+					config.frameEdgeFeathers.clear();
+			}
+
+			if(config.empty())
+				resourceModel->resourceEdgeFeatherOverrides.erase(resource);
+			else
+				resourceModel->resourceEdgeFeatherOverrides.insert_or_assign(resource, std::move(config));
+
+			updatedById.insert(
+				resourceWebId(resource),
+				serializeResourceEdgeFeatherConfig(
+					resourceModel->edgeFeatherConfigForResource(resource)
+				)
+			);
+		}
+
+		QString saveError;
+		if(!writeResourceTree(saveError))
+		{
+			logGlobal->error(
+				"Failed to save resource tree: %s",
+				saveError.toStdString()
+			);
+			status = 500;
+			return {
+				{"ok", false},
+				{"error", tr("Failed to save resource tree: %1").arg(saveError)},
+			};
+		}
+		generationOptionsChanged();
+		status = 200;
+		return {
+			{"ok", true},
+			{"updated", updatedById},
+		};
+	}
+	if(operation == QStringLiteral("auto-detect-feather"))
+	{
+		const ISimpleResourceLoader * loader =
+			sourceFilesystem
+				? sourceFilesystem->getLoader(ModScope::scopeBuiltin())
+				: CResourceHandler::get(ModScope::scopeBuiltin());
+		const auto placements =
+			HighResGeneration::loadTownBuildingBackgroundPlacements(loader);
+
+		HighResGeneration::EdgeFeatherAutoDetectOptions detectOptions;
+		if(payload.contains(QStringLiteral("width")) && payload.value(QStringLiteral("width")).isDouble())
+		{
+			const double w = payload.value(QStringLiteral("width")).toDouble(defaultEdgeFeatherWidthValue);
+			if(std::isfinite(w))
+				detectOptions.width = std::clamp(w, 0.5, 32.0);
+		}
+		if(payload.contains(QStringLiteral("threshold")) && payload.value(QStringLiteral("threshold")).isDouble())
+		{
+			const double th = payload.value(QStringLiteral("threshold")).toDouble(24.0);
+			if(std::isfinite(th))
+				detectOptions.threshold = std::clamp(th, 4.0, 96.0);
+		}
+
+		const auto decodeResourceAtFrame = [loader](
+			const ResourcePath & resource,
+			int frameIndex,
+			QImage & outImage,
+			int & outFrameCount
+		) -> bool
+		{
+			QByteArray sourceData;
+			HighResModGenerator::ResourceInfo info;
+			std::vector<HighResModGenerator::ResourceFrameReference> refs;
+			QImage firstFrame;
+			if(!HighResModGenerator::loadResourcePreviewSnapshot(
+				resource,
+				sourceData,
+				info,
+				refs,
+				firstFrame,
+				loader
+			))
+			{
+				return false;
+			}
+			outFrameCount = std::max(1, std::max(info.frameCount, static_cast<int>(refs.size())));
+			if(frameIndex > 0 && frameIndex < static_cast<int>(refs.size()) && !sourceData.isEmpty())
+			{
+				QImage loaded;
+				if(HighResModGenerator::decodeResourceFrame(sourceData, refs.at(frameIndex), loaded)
+					&& !loaded.isNull())
+				{
+					outImage = std::move(loaded);
+					return true;
+				}
+			}
+			outImage = std::move(firstFrame);
+			return !outImage.isNull();
+		};
+
+		const bool isBatch = payload.value(QStringLiteral("batch")).toBool(false);
+		if(isBatch)
+		{
+			const bool overwrite = payload.value(QStringLiteral("overwrite")).toBool(false);
+			std::vector<ResourcePath> candidates;
+			if(payload.contains(QStringLiteral("ids")) && payload.value(QStringLiteral("ids")).isArray())
+				candidates = guiResourcesByIds(payload.value(QStringLiteral("ids")).toArray());
+			else
+				candidates = resourceModel->availableResources();
+
+			std::map<ResourcePath, QImage> backgroundCache;
+			QJsonObject updatedById;
+			int processedCount = 0;
+			int updatedCount = 0;
+			int skippedCount = 0;
+			int emptyCount = 0;
+
+			for(const ResourcePath & resource : candidates)
+			{
+				const QString stem = resourceUpperStemForWeb(resource);
+				const auto placementIt = placements.find(stem);
+				if(placementIt == placements.end())
+					continue;
+				++processedCount;
+				if(!overwrite && resourceModel->edgeFeatherConfigForResource(resource) != nullptr)
+				{
+					++skippedCount;
+					continue;
+				}
+				const auto & placement = placementIt->second;
+				QImage bgImage;
+				auto bgIt = backgroundCache.find(placement.backgroundResource);
+				if(bgIt != backgroundCache.end())
+				{
+					bgImage = bgIt->second;
+				}
+				else
+				{
+					int bgFrames = 1;
+					if(decodeResourceAtFrame(placement.backgroundResource, 0, bgImage, bgFrames))
+						backgroundCache.emplace(placement.backgroundResource, bgImage);
+					else
+						backgroundCache.emplace(placement.backgroundResource, QImage());
+				}
+				if(bgImage.isNull())
+				{
+					++skippedCount;
+					continue;
+				}
+				QImage spriteImage;
+				int frameCount = 1;
+				if(!decodeResourceAtFrame(resource, 0, spriteImage, frameCount))
+				{
+					++skippedCount;
+					continue;
+				}
+				const auto detected = HighResGeneration::detectBackgroundEdgeFeatherRegions(
+					spriteImage,
+					bgImage,
+					placement.offsetX,
+					placement.offsetY,
+					detectOptions
+				);
+				if(detected.contours.empty())
+				{
+					++emptyCount;
+					continue;
+				}
+				HighResGeneration::ResourceEdgeFeatherConfig cfg;
+				cfg.width = detectOptions.width;
+				cfg.background = placement.backgroundName;
+				cfg.offsetX = placement.offsetX;
+				cfg.offsetY = placement.offsetY;
+				cfg.contours = detected.contours;
+
+				auto existingIt = resourceModel->resourceEdgeFeatherOverrides.find(resource);
+				HighResGeneration::ResourceEdgeFeatherOverrides overrides =
+					existingIt == resourceModel->resourceEdgeFeatherOverrides.end()
+						? HighResGeneration::ResourceEdgeFeatherOverrides{}
+						: existingIt->second;
+				if(frameCount > 1)
+					overrides.frameEdgeFeathers[1] = std::move(cfg);
+				else
+					overrides.edgeFeather = std::move(cfg);
+				resourceModel->resourceEdgeFeatherOverrides.insert_or_assign(
+					resource,
+					std::move(overrides)
+				);
+				updatedById.insert(
+					resourceWebId(resource),
+					serializeResourceEdgeFeatherConfig(
+						resourceModel->edgeFeatherConfigForResource(resource)
+					)
+				);
+				++updatedCount;
+			}
+
+			if(updatedCount > 0)
+			{
+				QString saveError;
+				if(!writeResourceTree(saveError))
+				{
+					status = 500;
+					return {
+						{"ok", false},
+						{"error", tr("Failed to save resource tree: %1").arg(saveError)},
+					};
+				}
+				generationOptionsChanged();
+			}
+			status = 200;
+			return {
+				{"ok", true},
+				{"batch", true},
+				{"processedCount", processedCount},
+				{"updatedCount", updatedCount},
+				{"skippedCount", skippedCount},
+				{"emptyCount", emptyCount},
+				{"updated", updatedById},
+			};
+		}
+
+		// Single-resource auto-detect
+		const auto single = guiResourceById(payload.value(QStringLiteral("id")).toString());
+		if(!single.has_value())
+		{
+			status = 404;
+			return {
+				{"ok", false},
+				{"error", tr("Resources were not found.")},
+			};
+		}
+
+		int frameIndex = 0;
+		if(payload.contains(QStringLiteral("frameIndex")) && payload.value(QStringLiteral("frameIndex")).isDouble())
+			frameIndex = std::max(0, payload.value(QStringLiteral("frameIndex")).toInt(0));
+		else if(payload.contains(QStringLiteral("frameNumber")) && payload.value(QStringLiteral("frameNumber")).isDouble())
+			frameIndex = std::max(0, payload.value(QStringLiteral("frameNumber")).toInt(1) - 1);
+
+		const QString stem = resourceUpperStemForWeb(*single);
+		const auto placementIt = placements.find(stem);
+		ResourcePath backgroundResource;
+		QString backgroundName;
+		int offsetX = 0;
+		int offsetY = 0;
+		if(placementIt != placements.end())
+		{
+			backgroundResource = placementIt->second.backgroundResource;
+			backgroundName = placementIt->second.backgroundName;
+			offsetX = placementIt->second.offsetX;
+			offsetY = placementIt->second.offsetY;
+		}
+		if(payload.contains(QStringLiteral("background")))
+		{
+			const QString customBg = payload.value(QStringLiteral("background")).toString().trimmed();
+			if(!customBg.isEmpty())
+			{
+				backgroundName = customBg;
+				QString normalized = customBg;
+				normalized.replace(QLatin1Char('\\'), QLatin1Char('/'));
+				const QString bgStem = normalized.section(QLatin1Char('/'), -1).section(QLatin1Char('.'), 0, 0);
+				backgroundResource = ResourcePath(
+					(QStringLiteral("DATA/") + bgStem).toStdString(),
+					EResType::IMAGE
+				);
+			}
+		}
+		if(payload.contains(QStringLiteral("offsetX")) && payload.value(QStringLiteral("offsetX")).isDouble())
+			offsetX = payload.value(QStringLiteral("offsetX")).toInt(offsetX);
+		if(payload.contains(QStringLiteral("offsetY")) && payload.value(QStringLiteral("offsetY")).isDouble())
+			offsetY = payload.value(QStringLiteral("offsetY")).toInt(offsetY);
+
+		if(backgroundName.isEmpty())
+		{
+			status = 404;
+			return {
+				{"ok", false},
+				{"error", tr("No town background placement was found for this resource.")},
+			};
+		}
+
+		QImage spriteImage;
+		QImage bgImage;
+		int frameCount = 1;
+		int bgFrameCount = 1;
+		if(!decodeResourceAtFrame(*single, frameIndex, spriteImage, frameCount))
+		{
+			status = 500;
+			return {
+				{"ok", false},
+				{"error", tr("Failed to decode source frame for edge feather detection.")},
+			};
+		}
+		if(!decodeResourceAtFrame(backgroundResource, 0, bgImage, bgFrameCount))
+		{
+			status = 404;
+			return {
+				{"ok", false},
+				{"error", tr("Failed to decode town background image: %1").arg(backgroundName)},
+			};
+		}
+
+		const auto detected = HighResGeneration::detectBackgroundEdgeFeatherRegions(
+			spriteImage,
+			bgImage,
+			offsetX,
+			offsetY,
+			detectOptions
+		);
+
+		HighResGeneration::ResourceEdgeFeatherConfig cfg;
+		cfg.width = detectOptions.width;
+		cfg.background = backgroundName;
+		cfg.offsetX = offsetX;
+		cfg.offsetY = offsetY;
+		cfg.contours = detected.contours;
+
+		QJsonObject response{
+			{"ok", true},
+			{"background", backgroundName},
+			{"backgroundId", resourceWebId(backgroundResource)},
+			{"offsetX", offsetX},
+			{"offsetY", offsetY},
+			{"width", cfg.width},
+			{"seamPixelCount", detected.seamPixelCount},
+			{"edgeFeather", serializeSingleEdgeFeatherConfig(cfg)},
+		};
+		if(payload.value(QStringLiteral("save")).toBool(false) && !cfg.empty())
+		{
+			auto existingIt = resourceModel->resourceEdgeFeatherOverrides.find(*single);
+			HighResGeneration::ResourceEdgeFeatherOverrides overrides =
+				existingIt == resourceModel->resourceEdgeFeatherOverrides.end()
+					? HighResGeneration::ResourceEdgeFeatherOverrides{}
+					: existingIt->second;
+			if(frameCount > 1)
+				overrides.frameEdgeFeathers[frameIndex + 1] = cfg;
+			else
+				overrides.edgeFeather = cfg;
+			resourceModel->resourceEdgeFeatherOverrides.insert_or_assign(
+				*single,
+				std::move(overrides)
+			);
+			QString saveError;
+			if(!writeResourceTree(saveError))
+			{
+				status = 500;
+				return {
+					{"ok", false},
+					{"error", tr("Failed to save resource tree: %1").arg(saveError)},
+				};
+			}
+			generationOptionsChanged();
+			QJsonObject updatedById;
+			updatedById.insert(
+				resourceWebId(*single),
+				serializeResourceEdgeFeatherConfig(
+					resourceModel->edgeFeatherConfigForResource(*single)
+				)
+			);
+			response.insert("updated", updatedById);
+		}
+		status = 200;
+		return response;
 	}
 	if(operation == QStringLiteral("auto-detect-animations"))
 	{

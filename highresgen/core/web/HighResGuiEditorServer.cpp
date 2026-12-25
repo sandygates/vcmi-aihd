@@ -55,6 +55,8 @@ const QVector<Route> & routes()
 		{"POST", "{mod}/resource-tree/animations/auto-detect", "tree", "auto-detect-animations", false, true, true},
 		{"PUT", "{mod}/resource-tree/seeds", "tree", "seed", false, false, true},
 		{"PUT", "{mod}/resource-tree/refines", "tree", "refine", false, false, true},
+		{"PUT", "{mod}/resource-tree/feathers", "tree", "feather", false, false, true},
+		{"POST", "{mod}/resource-tree/feathers/auto-detect", "tree", "auto-detect-feather", false, false, true},
 		{"PUT", "{mod}/resource-tree/algorithms", "tree", "algorithm", false, false, true},
 		{"PUT", "{mod}/resource-tree/marks", "tree", "mark", false, false, true},
 		{"POST", "{mod}/resource-tree/node-moves", "tree", "move-node", false, false, true},

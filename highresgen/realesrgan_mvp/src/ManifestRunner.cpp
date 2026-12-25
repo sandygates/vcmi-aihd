@@ -2253,7 +2253,10 @@ GenerationRunSummary runGenerationJob(
 	);
 	registry.registerDownscale(
 		"downscale.area",
-		[]() { return std::make_shared<FinalizeScaleStage>(); }
+		[currentConfig]()
+		{
+			return std::make_shared<FinalizeScaleStage>(*currentConfig);
+		}
 	);
 	registry.registerEncode(
 		"encode.png",
@@ -2758,7 +2761,8 @@ GenerationRunSummary runGenerationJob(
 		bool terrainTile,
 		std::shared_ptr<const HighResMvp::TerrainTileFamily> terrainFamily,
 		uint32_t terrainFrameIndex,
-		std::optional<int> seedVr2Seed = std::nullopt
+		std::optional<int> seedVr2Seed = std::nullopt,
+		std::optional<ManifestEdgeFeather> edgeFeather = std::nullopt
 	)
 	{
 		const auto assetStarted = std::chrono::steady_clock::now();
@@ -2776,10 +2780,10 @@ GenerationRunSummary runGenerationJob(
 			currentConfig->seedVr2Seed = seedVr2Seed;
 			currentConfig->quantizationBits = bits;
 			currentConfig->terrainTile = terrainTile;
-			currentConfig->featherFrameEdges =
-				!terrainTile
-				&& resourceType == "animation_frame"
-				&& isTownBuildingResource(resourcePath);
+			currentConfig->edgeFeather =
+				!terrainTile && edgeFeather.has_value() && !edgeFeather->empty()
+					? std::move(edgeFeather)
+					: std::nullopt;
 			currentConfig->preserveMineDetail =
 				!terrainTile && isOreMineSpriteResource(resourcePath);
 			currentConfig->restoreCutoutEdgeColors =
@@ -5609,7 +5613,8 @@ GenerationRunSummary runGenerationJob(
 							plan = categoryPlan,
 							terrainTile,
 							seedVr2Seed = asset.definition->seed,
-							assetRefine
+							assetRefine,
+							assetEdgeFeather = asset.definition->edgeFeather
 						]()
 						{
 							if(assetRefine.has_value())
@@ -5647,7 +5652,8 @@ GenerationRunSummary runGenerationJob(
 								terrainTile,
 								nullptr,
 								0,
-								seedVr2Seed
+								seedVr2Seed,
+								assetEdgeFeather
 							);
 							if(!generatedOk
 								&& assetRefine.has_value()
@@ -5814,6 +5820,25 @@ GenerationRunSummary runGenerationJob(
 							const auto it = frameRefines.find(frameNumber);
 							if(it != frameRefines.end() && !it->second.prompt.empty())
 								return it->second;
+						}
+						return std::nullopt;
+					};
+					const auto resolveFrameEdgeFeather = [&](
+						size_t flatIdx
+					) -> std::optional<ManifestEdgeFeather>
+					{
+						if(asset.definition != nullptr)
+						{
+							const int frameNumber = static_cast<int>(flatIdx) + 1;
+							const auto & frameFeathers = asset.definition->frameEdgeFeathers;
+							const auto it = frameFeathers.find(frameNumber);
+							if(it != frameFeathers.end() && !it->second.empty())
+								return it->second;
+							if(asset.definition->edgeFeather.has_value()
+								&& !asset.definition->edgeFeather->empty())
+							{
+								return asset.definition->edgeFeather;
+							}
 						}
 						return std::nullopt;
 					};
@@ -6325,7 +6350,10 @@ GenerationRunSummary runGenerationJob(
 										seedVr2Seed = resolveFrameSeed(
 											currentGroupOffset + frameIndex
 										),
-										frameRefine
+										frameRefine,
+										frameEdgeFeather = resolveFrameEdgeFeather(
+											currentGroupOffset + frameIndex
+										)
 									]()
 									{
 										if(frameRefine.has_value())
@@ -6363,7 +6391,8 @@ GenerationRunSummary runGenerationJob(
 											terrainTile,
 											terrainFamilyPtr,
 											terrainFrameIndex,
-											seedVr2Seed
+											seedVr2Seed,
+											frameEdgeFeather
 										);
 										if(!generatedOk
 											&& frameRefine.has_value()

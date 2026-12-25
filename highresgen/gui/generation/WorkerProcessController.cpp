@@ -1152,6 +1152,49 @@ bool WorkerProcessController::start(
 								}
 							}
 						}
+						if(const auto featherIt = options.resourceEdgeFeathers.find(resource);
+							featherIt != options.resourceEdgeFeathers.end())
+						{
+							const auto toManifestEdgeFeather = [](
+								const HighResGeneration::ResourceEdgeFeatherConfig & src
+							)
+							{
+								HighResMvp::ManifestEdgeFeather dst;
+								dst.width = std::clamp(src.width, 0.5, 32.0);
+								dst.contours.reserve(src.contours.size());
+								for(const HighResGeneration::RefineContour & contour : src.contours)
+								{
+									if(contour.points.size() < 3)
+										continue;
+									HighResMvp::ManifestRefineContour manifestContour;
+									manifestContour.include = contour.include;
+									manifestContour.points.reserve(contour.points.size());
+									for(const HighResGeneration::RefineContourPoint & point : contour.points)
+									{
+										manifestContour.points.push_back(
+											HighResMvp::ManifestRefineContourPoint{point.x, point.y}
+										);
+									}
+									dst.contours.push_back(std::move(manifestContour));
+								}
+								return dst;
+							};
+							if(featherIt->second.edgeFeather.has_value()
+								&& !featherIt->second.edgeFeather->empty())
+							{
+								inputDefinition.edgeFeather =
+									toManifestEdgeFeather(*featherIt->second.edgeFeather);
+							}
+							for(const auto & [frameNumber, frameFeather] :
+								featherIt->second.frameEdgeFeathers)
+							{
+								if(frameNumber >= 1 && !frameFeather.empty())
+								{
+									inputDefinition.frameEdgeFeathers[frameNumber] =
+										toManifestEdgeFeather(frameFeather);
+								}
+							}
+						}
 						inputDefinition.output =
 							outputPathForResource(resource, type)
 								.toUtf8()

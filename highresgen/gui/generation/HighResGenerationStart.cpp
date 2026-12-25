@@ -451,6 +451,8 @@ QString HighResModDialog::startGenerationInternal(
 	options.resourceSeeds =
 		resourceModel->resourceSeedsFor(selection.allTargetResources);
 	options.resourceRefines = selectedRefines;
+	options.resourceEdgeFeathers =
+		resourceModel->resourceEdgeFeathersFor(selection.allTargetResources);
 	if(!selectedRefines.empty() && schemeManager->hasAnyComfySchemeReady())
 	{
 		options.imageRefineComfyDirectory = schemeManager->flux2ComfyDirectory();

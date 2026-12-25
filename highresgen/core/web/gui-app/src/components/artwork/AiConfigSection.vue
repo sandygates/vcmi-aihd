@@ -3,36 +3,46 @@ import { computed, ref, watch } from "vue";
 import {
   Check,
   Eraser,
+  Layers,
   Pencil,
   RotateCcw,
   Save,
   Trash2,
   Undo2,
+  Wand2,
   X,
 } from "@lucide/vue";
 import { t } from "../../lib/i18n.js";
 import {
   computeRefinePreviewTiles,
+  fixedFrameEdgeFeatherEntries,
   fixedFrameRefineEntries,
   fixedFrameSeedEntries,
   hasFixedSeedValue,
+  normalizedResourceFrameEdgeFeathers,
   normalizedResourceFrameRefines,
   normalizedResourceFrameSeeds,
+  normalizedSingleEdgeFeather,
   normalizedSingleRefine,
   parseSeedInputText,
 } from "../../lib/refineContour.js";
 import { handleApiError } from "../../stores/studioStore.js";
 import {
   artworkState,
+  autoDetectCurrentFeatherFromBackground,
+  batchAutoDetectFeathersFromBackground,
+  finishFeatherDraftContour,
   finishRefineDraftContour,
   loadArtworkPreviewFrame,
   refreshArtworkPreviewLayout,
   renderRefineContourOverlay,
   resolveEffectiveSeed,
+  saveEdgeFeatherConfig,
   saveFrameSeed,
   saveRefineConfig,
   saveResourceSeed,
   stopArtworkPlayback,
+  submitCurrentFeatherForm,
   submitCurrentRefineForm,
   switchArtworkPreviewMode,
 } from "../../stores/artworkStore.js";
@@ -143,6 +153,57 @@ const frameRefineEntries = computed(() =>
     ? fixedFrameRefineEntries(currentResource.value, artworkState.defaultRefineSeed)
     : []
 );
+
+const activeFeather = computed(() => {
+  if (!currentResource.value) return null;
+  if (isMultiFrame.value) {
+    const map = normalizedResourceFrameEdgeFeathers(currentResource.value);
+    return map[String(frameNumber.value)] || normalizedSingleEdgeFeather(currentResource.value.edgeFeather);
+  }
+  return normalizedSingleEdgeFeather(currentResource.value.edgeFeather);
+});
+
+const featherPartsText = computed(() => {
+  const cfg = activeFeather.value;
+  if (!cfg) return "";
+  return `${cfg.width}px · ${t("aiConfig.refinePartRegions", { count: cfg.contours.length })}`;
+});
+
+const featherStatusText = computed(() =>
+  activeFeather.value
+    ? t("aiConfig.featherStatusEnabled", { parts: featherPartsText.value })
+    : t("aiConfig.featherStatusDisabled")
+);
+
+const featherSummaryText = computed(() =>
+  activeFeather.value
+    ? t("aiConfig.featherSummaryEnabled", { parts: featherPartsText.value })
+    : t("aiConfig.featherSummaryDisabled")
+);
+
+const frameFeatherEntries = computed(() =>
+  currentResource.value
+    ? fixedFrameEdgeFeatherEntries(currentResource.value)
+    : []
+);
+
+const featherContourSummaryText = computed(() => {
+  const ed = artworkState.featherEditor;
+  const parts = [];
+  if (ed.background) {
+    const offsetText = Number.isInteger(ed.offsetX) && Number.isInteger(ed.offsetY)
+      ? ` (${ed.offsetX}, ${ed.offsetY})`
+      : "";
+    parts.push(`${ed.background}${offsetText}`);
+  }
+  if (ed.contours.length > 0) {
+    parts.push(t("aiConfig.contourSummaryRegions", { count: ed.contours.length }));
+  }
+  if (ed.draftPoints.length > 0) {
+    parts.push(t("aiConfig.contourSummaryDraft", { count: ed.draftPoints.length }));
+  }
+  return parts.join(" · ");
+});
 
 const contourSummaryText = computed(() => {
   const ed = artworkState.refineEditor;
@@ -280,6 +341,7 @@ function onToggleContourEdit() {
   }
   ed.editing = next;
   if (next) {
+    artworkState.featherEditor.editing = false;
     ed.visible = true;
     if (artworkState.preview.mode === "side-by-side") {
       void switchArtworkPreviewMode(
@@ -317,6 +379,91 @@ function onClearContours() {
 function onParamChanged() {
   renderRefineContourOverlay();
 }
+
+async function onSubmitFeather() {
+  try {
+    await submitCurrentFeatherForm();
+  } catch (error) {
+    handleApiError(error);
+  }
+}
+
+function onClearFeather() {
+  const res = currentResource.value;
+  if (!res) return;
+  const fNum = isMultiFrame.value ? frameNumber.value : null;
+  artworkState.featherEditor.contours = [];
+  artworkState.featherEditor.draftPoints = [];
+  artworkState.featherEditor.selectedIndex = -1;
+  artworkState.featherEditor.editing = false;
+  renderRefineContourOverlay();
+  void saveEdgeFeatherConfig(res.id, fNum, null).catch(handleApiError);
+}
+
+function removeFrameFeather(fNum) {
+  const res = currentResource.value;
+  if (!res) return;
+  void saveEdgeFeatherConfig(res.id, fNum, null).catch(handleApiError);
+}
+
+function onToggleFeatherEdit() {
+  const ed = artworkState.featherEditor;
+  const next = !ed.editing;
+  if (!next && ed.draftPoints.length >= 3) {
+    finishFeatherDraftContour();
+  }
+  ed.editing = next;
+  if (next) {
+    artworkState.refineEditor.editing = false;
+    ed.visible = true;
+    if (artworkState.preview.mode === "side-by-side") {
+      void switchArtworkPreviewMode(
+        artworkState.preview.generatedAvailable ? "ai" : "original"
+      );
+    }
+  }
+  renderRefineContourOverlay();
+}
+
+function onUndoFeatherPoint() {
+  if (artworkState.featherEditor.draftPoints.length > 0) {
+    artworkState.featherEditor.draftPoints.pop();
+    renderRefineContourOverlay();
+  }
+}
+
+function onDeleteSelectedFeatherContour() {
+  const ed = artworkState.featherEditor;
+  if (ed.selectedIndex >= 0 && ed.selectedIndex < ed.contours.length) {
+    ed.contours.splice(ed.selectedIndex, 1);
+    ed.selectedIndex = -1;
+    renderRefineContourOverlay();
+  }
+}
+
+function onClearFeatherContours() {
+  const ed = artworkState.featherEditor;
+  ed.contours = [];
+  ed.draftPoints = [];
+  ed.selectedIndex = -1;
+  renderRefineContourOverlay();
+}
+
+async function onAutoDetectFeather() {
+  try {
+    await autoDetectCurrentFeatherFromBackground();
+  } catch (error) {
+    handleApiError(error);
+  }
+}
+
+async function onBatchAutoDetectFeathers() {
+  try {
+    await batchAutoDetectFeathersFromBackground();
+  } catch (error) {
+    handleApiError(error);
+  }
+}
 </script>
 
 <template>
@@ -352,6 +499,12 @@ function onParamChanged() {
           :class="activeRefine ? 'is-refine' : 'is-default'"
         >
           {{ refineSummaryText }}
+        </span>
+        <span
+          class="seed-effective-badge"
+          :class="activeFeather ? 'is-feather' : 'is-default'"
+        >
+          {{ featherSummaryText }}
         </span>
       </span>
     </button>
@@ -761,6 +914,234 @@ function onParamChanged() {
               class="frame-seed-chip-remove"
               :title="t('aiConfig.frameRefineChipRemoveTitle', { frame: fNum })"
               @click.stop="removeFrameRefine(fNum)"
+            >
+              ×
+            </button>
+          </span>
+        </div>
+      </div>
+
+      <div id="preview-feather-bar" class="preview-seed-bar preview-feather-bar">
+        <div class="seed-bar-header">
+          <strong>
+            {{
+              isMultiFrame
+                ? t("aiConfig.featherHeadingFrame", { frame: frameNumber })
+                : t("aiConfig.featherHeading")
+            }}
+          </strong>
+          <span
+            class="seed-effective-badge"
+            :class="activeFeather ? 'is-feather' : 'is-default'"
+          >
+            {{ featherStatusText }}
+          </span>
+        </div>
+
+        <div class="refine-params-row">
+          <label class="refine-mini-field" :title="t('aiConfig.featherWidthTitle')">
+            <span>{{ t("aiConfig.featherWidth") }}</span>
+            <input
+              v-model="artworkState.featherEditor.form.width"
+              type="number"
+              min="0.5"
+              max="32"
+              step="0.5"
+              placeholder="2"
+            >
+          </label>
+          <label class="refine-mini-field" :title="t('aiConfig.featherThresholdTitle')">
+            <span>{{ t("aiConfig.featherThreshold") }}</span>
+            <input
+              v-model="artworkState.featherEditor.form.threshold"
+              type="number"
+              min="4"
+              max="96"
+              step="2"
+              placeholder="24"
+            >
+          </label>
+          <button
+            class="button secondary compact"
+            type="button"
+            :disabled="artworkState.featherEditor.autoDetecting"
+            :title="t('aiConfig.featherAutoDetectTitle')"
+            @click="onAutoDetectFeather"
+          >
+            <Wand2 class="button-icon" :size="14" aria-hidden="true" />
+            <span>
+              {{
+                artworkState.featherEditor.autoDetecting
+                  ? t("aiConfig.featherAutoDetecting")
+                  : t("aiConfig.featherAutoDetect")
+              }}
+            </span>
+          </button>
+          <button
+            class="button secondary compact"
+            type="button"
+            :disabled="artworkState.featherEditor.batchDetecting"
+            :title="t('aiConfig.featherBatchTitle')"
+            @click="onBatchAutoDetectFeathers"
+          >
+            <Layers class="button-icon" :size="14" aria-hidden="true" />
+            <span>
+              {{
+                artworkState.featherEditor.batchDetecting
+                  ? t("aiConfig.featherBatchRunning")
+                  : t("aiConfig.featherBatch")
+              }}
+            </span>
+          </button>
+          <button class="button compact" type="button" @click="onSubmitFeather">
+            <Save class="button-icon" :size="14" aria-hidden="true" />
+            <span>{{ t("common.save") }}</span>
+          </button>
+          <button
+            class="button secondary compact"
+            type="button"
+            :disabled="!activeFeather"
+            :title="t('aiConfig.featherClearTitle')"
+            @click="onClearFeather"
+          >
+            <X class="button-icon" :size="14" aria-hidden="true" />
+            <span>{{ t("common.clear") }}</span>
+          </button>
+        </div>
+
+        <div class="refine-contour-row">
+          <button
+            class="button secondary compact"
+            :class="{ 'is-editing-feather': artworkState.featherEditor.editing }"
+            type="button"
+            :title="t('aiConfig.featherEditTitle')"
+            @click="onToggleFeatherEdit"
+          >
+            <Pencil class="button-icon" :size="14" aria-hidden="true" />
+            <span>
+              {{
+                artworkState.featherEditor.editing
+                  ? t("aiConfig.featherEditDone")
+                  : t("aiConfig.featherEdit")
+              }}
+            </span>
+          </button>
+          <div
+            class="refine-contour-mode-group"
+            role="group"
+            :aria-label="t('aiConfig.featherModeAria')"
+          >
+            <button
+              class="button compact"
+              :class="{
+                active: artworkState.featherEditor.mode === 'include',
+                secondary: artworkState.featherEditor.mode !== 'include',
+              }"
+              type="button"
+              :title="t('aiConfig.featherIncludeTitle')"
+              @click="artworkState.featherEditor.mode = 'include'"
+            >
+              {{ t("aiConfig.featherInclude") }}
+            </button>
+            <button
+              class="button compact"
+              :class="{
+                active: artworkState.featherEditor.mode === 'exclude',
+                secondary: artworkState.featherEditor.mode !== 'exclude',
+              }"
+              type="button"
+              :title="t('aiConfig.featherExcludeTitle')"
+              @click="artworkState.featherEditor.mode = 'exclude'"
+            >
+              {{ t("aiConfig.featherExclude") }}
+            </button>
+          </div>
+          <label
+            class="refine-check-field"
+            :title="t('aiConfig.featherVisibleTitle')"
+          >
+            <input
+              v-model="artworkState.featherEditor.visible"
+              type="checkbox"
+              @change="renderRefineContourOverlay"
+            >
+            <span>{{ t("common.show") }}</span>
+          </label>
+          <button
+            class="button secondary compact"
+            type="button"
+            :disabled="artworkState.featherEditor.draftPoints.length < 3"
+            :title="t('aiConfig.contourFinishTitle')"
+            @click="finishFeatherDraftContour"
+          >
+            <Check class="button-icon" :size="14" aria-hidden="true" />
+            <span>{{ t("aiConfig.contourFinish") }}</span>
+          </button>
+          <button
+            class="button secondary compact"
+            type="button"
+            :disabled="artworkState.featherEditor.draftPoints.length === 0"
+            :title="t('aiConfig.contourUndoTitle')"
+            @click="onUndoFeatherPoint"
+          >
+            <Undo2 class="button-icon" :size="14" aria-hidden="true" />
+            <span>{{ t("aiConfig.contourUndo") }}</span>
+          </button>
+          <button
+            class="button secondary compact"
+            type="button"
+            :disabled="
+              artworkState.featherEditor.selectedIndex < 0
+              || artworkState.featherEditor.selectedIndex >= artworkState.featherEditor.contours.length
+            "
+            :title="t('aiConfig.contourDeleteTitle')"
+            @click="onDeleteSelectedFeatherContour"
+          >
+            <Trash2 class="button-icon" :size="14" aria-hidden="true" />
+            <span>{{ t("aiConfig.contourDelete") }}</span>
+          </button>
+          <button
+            class="button secondary compact"
+            type="button"
+            :disabled="
+              artworkState.featherEditor.contours.length === 0
+              && artworkState.featherEditor.draftPoints.length === 0
+            "
+            :title="t('aiConfig.contourClearTitle')"
+            @click="onClearFeatherContours"
+          >
+            <Eraser class="button-icon" :size="14" aria-hidden="true" />
+            <span>{{ t("common.clear") }}</span>
+          </button>
+          <span class="refine-contour-summary">{{ featherContourSummaryText }}</span>
+        </div>
+
+        <div
+          v-if="isMultiFrame && frameFeatherEntries.length > 0"
+          class="frame-seed-chips"
+        >
+          <span
+            v-for="[fNum, cfg] in frameFeatherEntries"
+            :key="fNum"
+            class="frame-seed-chip is-feather"
+            :class="{ active: fNum === frameNumber }"
+            :title="
+              t('aiConfig.frameFeatherChipTitle', {
+                frame: fNum,
+                width: cfg.width,
+                count: cfg.contours.length,
+              })
+            "
+            @click="jumpToFrame(fNum)"
+          >
+            <span>
+              {{ t("aiConfig.frameFeatherChipLabel", { frame: fNum, width: cfg.width }) }}
+            </span>
+            <button
+              type="button"
+              class="frame-seed-chip-remove"
+              :title="t('aiConfig.frameFeatherChipRemoveTitle', { frame: fNum })"
+              @click.stop="removeFrameFeather(fNum)"
             >
               ×
             </button>

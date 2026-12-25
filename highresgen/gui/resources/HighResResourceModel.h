@@ -99,6 +99,11 @@ public:
 	) const;
 	std::map<ResourcePath, HighResGeneration::ResourcePostRefineConfig>
 		selectedResourceRefines() const;
+	const HighResGeneration::ResourceEdgeFeatherOverrides * edgeFeatherConfigForResource(
+		const ResourcePath & resource
+	) const;
+	std::map<ResourcePath, HighResGeneration::ResourceEdgeFeatherOverrides>
+		resourceEdgeFeathersFor(const std::vector<ResourcePath> & resources) const;
 	/// Clears caches that depend on the current generated mod contents.
 	void clearGeneratedState();
 
@@ -110,6 +115,7 @@ public:
 	std::map<ResourcePath, bool> resourceAnimationOverrides;
 	std::map<ResourcePath, HighResGeneration::ResourceSeedConfig> resourceSeedOverrides;
 	std::map<ResourcePath, HighResGeneration::ResourcePostRefineConfig> resourceRefineOverrides;
+	std::map<ResourcePath, HighResGeneration::ResourceEdgeFeatherOverrides> resourceEdgeFeatherOverrides;
 	/// Source group and output submod directory for each resource in the selected mod.
 	std::map<ResourcePath, QString> resourceSourceGroups;
 	std::map<ResourcePath, QString> resourceOutputDirectories;

@@ -808,6 +808,56 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 						resourceObject["frameRefines"] = frameRefinesObject;
 				}
 			}
+			if(const auto * edgeFeatherConfig = resourceModel->edgeFeatherConfigForResource(resource))
+			{
+				const auto encodeEdgeFeather = [](const HighResGeneration::ResourceEdgeFeatherConfig & feather)
+				{
+					QJsonObject obj{
+						{"width", feather.width},
+					};
+					if(!feather.background.isEmpty())
+						obj.insert("background", feather.background);
+					if(feather.offsetX.has_value())
+						obj.insert("offsetX", *feather.offsetX);
+					if(feather.offsetY.has_value())
+						obj.insert("offsetY", *feather.offsetY);
+					if(!feather.contours.empty())
+					{
+						QJsonArray contoursArray;
+						for(const HighResGeneration::RefineContour & contour : feather.contours)
+						{
+							if(contour.points.size() < 3)
+								continue;
+							QJsonArray pointsArray;
+							for(const HighResGeneration::RefineContourPoint & pt : contour.points)
+								pointsArray.append(QJsonArray{pt.x, pt.y});
+							contoursArray.append(QJsonObject{
+								{"include", contour.include},
+								{"points", pointsArray},
+							});
+						}
+						if(!contoursArray.isEmpty())
+							obj.insert("contours", contoursArray);
+					}
+					return obj;
+				};
+				if(edgeFeatherConfig->edgeFeather.has_value()
+					&& !edgeFeatherConfig->edgeFeather->empty())
+				{
+					resourceObject["edgeFeather"] = encodeEdgeFeather(*edgeFeatherConfig->edgeFeather);
+				}
+				if(!edgeFeatherConfig->frameEdgeFeathers.empty())
+				{
+					QJsonObject frameFeathersObject;
+					for(const auto & [frameNumber, frameFeather] : edgeFeatherConfig->frameEdgeFeathers)
+					{
+						if(frameNumber >= 1 && !frameFeather.empty())
+							frameFeathersObject.insert(QString::number(frameNumber), encodeEdgeFeather(frameFeather));
+					}
+					if(!frameFeathersObject.isEmpty())
+						resourceObject["frameEdgeFeathers"] = frameFeathersObject;
+				}
+			}
 			resourceObject["mappingNames"] =
 				QJsonArray::fromStringList(mappingNames);
 			resourceArray.append(resourceObject);

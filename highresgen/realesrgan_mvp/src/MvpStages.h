@@ -9,6 +9,7 @@
  */
 #pragma once
 
+#include "Manifest.h"
 #include "highresgen/pipeline/Stage.h"
 
 #include <atomic>
@@ -53,8 +54,15 @@ struct MvpConfig
 	bool terrainTile = false;
 	bool preserveMineDetail = false;
 	bool restoreCutoutEdgeColors = false;
-	bool featherFrameEdges = false;
+	std::optional<ManifestEdgeFeather> edgeFeather;
 };
+
+/// Feathers sprite outer alpha boundaries inward inside configured 1x contour regions.
+void applyEdgeFeatherRegions(
+	DecodedImage & image,
+	int scale,
+	const ManifestEdgeFeather & edgeFeather
+);
 
 std::string seedVr2CacheKey(
 	const std::wstring & model,
@@ -174,7 +182,7 @@ class FinalizeScaleStage final : public HighResPipeline::Stage<
 	HighResPipeline::ScaledAsset>
 {
 public:
-	FinalizeScaleStage() = default;
+	explicit FinalizeScaleStage(MvpConfig config = {});
 
 	std::string name() const override;
 	std::future<HighResPipeline::Result<HighResPipeline::ScaledAsset>> submit(
@@ -185,6 +193,7 @@ public:
 	void cancel() override;
 
 private:
+	MvpConfig config;
 	std::atomic_bool cancelled = false;
 };
 

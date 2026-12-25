@@ -27,8 +27,10 @@ import {
 import {
   computeRefinePreviewTiles,
   hasFixedSeedValue,
+  normalizedResourceFrameEdgeFeathers,
   normalizedResourceFrameRefines,
   normalizedResourceFrameSeeds,
+  normalizedSingleEdgeFeather,
   normalizedSingleRefine,
 } from "../../lib/refineContour.js";
 import {
@@ -40,6 +42,7 @@ import { isDynamicTabActive } from "../../stores/shellTabsStore.js";
 import {
   artworkPersisted,
   artworkState,
+  finishFeatherDraftContour,
   finishRefineDraftContour,
   getAnyResource,
   normalizePreviewZoom,
@@ -1343,6 +1346,8 @@ async function loadPreview(id, { frame = null } = {}) {
         detail,
         artworkState.defaultRefineSeed
       );
+      resource.edgeFeather = normalizedSingleEdgeFeather(detail.edgeFeather);
+      resource.frameEdgeFeathers = normalizedResourceFrameEdgeFeathers(detail);
       resource.sourcePath = detail.sourcePath || resource.sourcePath || "";
       resource.sourceEntry = detail.sourceEntry || resource.sourceEntry || "";
       resource.reference = detail.reference || resource.reference || "";
@@ -1488,21 +1493,29 @@ function clientPointToSource1x(svg, clientX, clientY) {
   return [Math.round(x * 4) / 4, Math.round(y * 4) / 4];
 }
 
-function renderRefineContourOverlay() {
-  const stage = stageRef.value;
-  if (!stage) return;
-  const existing = stage.querySelector(".refine-contour-overlay");
-  const ed = artworkState.refineEditor;
+function renderSingleContourOverlay(
+  stage,
+  target,
+  ed,
+  {
+    overlayClass,
+    includeClass,
+    excludeClass,
+    draftClass,
+    vertexClass,
+    finishDraft,
+    showTiles = false,
+  }
+) {
+  const existing = stage.querySelector(`.${overlayClass}`);
   const srcW = artworkState.preview.sourceWidth;
   const srcH = artworkState.preview.sourceHeight;
-  const showTiles = Boolean(ed.form.tiled);
   const shouldShow =
     !artworkState.preview.multiple
     && srcW > 0
     && srcH > 0
     && (ed.editing || (ed.visible && (ed.contours.length > 0 || showTiles)));
-  const target = shouldShow ? refinePreviewSurfaceTarget() : null;
-  if (!target) {
+  if (!shouldShow || !target) {
     existing?.remove();
     return;
   }
@@ -1512,35 +1525,35 @@ function renderRefineContourOverlay() {
   if (!svg || svg.parentElement !== target.host) {
     svg?.remove();
     svg = document.createElementNS(SVG_NS, "svg");
-    svg.classList.add("refine-contour-overlay");
+    svg.classList.add(overlayClass);
     target.host.append(svg);
 
     svg.addEventListener("contextmenu", (event) => {
-      if (!artworkState.refineEditor.editing) return;
+      if (!ed.editing) return;
       event.preventDefault();
       event.stopPropagation();
-      if (artworkState.refineEditor.draftPoints.length > 0) {
-        artworkState.refineEditor.draftPoints.pop();
+      if (ed.draftPoints.length > 0) {
+        ed.draftPoints.pop();
         renderRefineContourOverlay();
       }
     });
 
     svg.addEventListener("dblclick", (event) => {
-      if (!artworkState.refineEditor.editing) return;
+      if (!ed.editing) return;
       event.preventDefault();
       event.stopPropagation();
-      finishRefineDraftContour();
+      finishDraft();
     });
 
     svg.addEventListener("pointerdown", (event) => {
-      if (!artworkState.refineEditor.editing || event.button !== 0) return;
+      if (!ed.editing || event.button !== 0) return;
       event.stopPropagation();
       const targetEl = event.target;
       if (targetEl?.dataset?.vertexContour !== undefined) {
         const ci = Number(targetEl.dataset.vertexContour);
         const pi = Number(targetEl.dataset.vertexPoint);
-        artworkState.refineEditor.selectedIndex = ci;
-        artworkState.refineEditor.dragging = {
+        ed.selectedIndex = ci;
+        ed.dragging = {
           contourIndex: ci,
           pointIndex: pi,
           pointerId: event.pointerId,
@@ -1549,36 +1562,33 @@ function renderRefineContourOverlay() {
         renderRefineContourOverlay();
         return;
       }
-      if (
-        targetEl?.dataset?.draftStart === "1"
-        && artworkState.refineEditor.draftPoints.length >= 3
-      ) {
-        finishRefineDraftContour();
+      if (targetEl?.dataset?.draftStart === "1" && ed.draftPoints.length >= 3) {
+        finishDraft();
         return;
       }
       if (
         targetEl?.dataset?.contourIndex !== undefined
-        && artworkState.refineEditor.draftPoints.length === 0
+        && ed.draftPoints.length === 0
       ) {
         const ci = Number(targetEl.dataset.contourIndex);
-        if (artworkState.refineEditor.selectedIndex !== ci) {
-          artworkState.refineEditor.selectedIndex = ci;
+        if (ed.selectedIndex !== ci) {
+          ed.selectedIndex = ci;
           renderRefineContourOverlay();
           return;
         }
       }
       const pt = clientPointToSource1x(svg, event.clientX, event.clientY);
       if (!pt) return;
-      artworkState.refineEditor.draftPoints.push(pt);
+      ed.draftPoints.push(pt);
       renderRefineContourOverlay();
     });
 
     svg.addEventListener("pointermove", (event) => {
-      const drag = artworkState.refineEditor.dragging;
+      const drag = ed.dragging;
       if (!drag || drag.pointerId !== event.pointerId) return;
       event.stopPropagation();
       const pt = clientPointToSource1x(svg, event.clientX, event.clientY);
-      const contour = artworkState.refineEditor.contours[drag.contourIndex];
+      const contour = ed.contours[drag.contourIndex];
       if (pt && contour && contour.points[drag.pointIndex]) {
         contour.points[drag.pointIndex] = pt;
         renderRefineContourOverlay();
@@ -1586,8 +1596,8 @@ function renderRefineContourOverlay() {
     });
 
     const endDrag = (event) => {
-      if (artworkState.refineEditor.dragging?.pointerId === event.pointerId) {
-        artworkState.refineEditor.dragging = null;
+      if (ed.dragging?.pointerId === event.pointerId) {
+        ed.dragging = null;
       }
     };
     svg.addEventListener("pointerup", endDrag);
@@ -1643,7 +1653,7 @@ function renderRefineContourOverlay() {
     );
     poly.setAttribute(
       "class",
-      `${contour.include ? "refine-contour-poly-include" : "refine-contour-poly-exclude"}${
+      `${contour.include ? includeClass : excludeClass}${
         ci === ed.selectedIndex ? " is-selected" : ""
       }`
     );
@@ -1656,7 +1666,7 @@ function renderRefineContourOverlay() {
         handle.setAttribute("cx", String(x));
         handle.setAttribute("cy", String(y));
         handle.setAttribute("r", String(vertexR));
-        handle.setAttribute("class", "refine-contour-vertex");
+        handle.setAttribute("class", vertexClass);
         handle.dataset.vertexContour = String(ci);
         handle.dataset.vertexPoint = String(pi);
         svg.append(handle);
@@ -1673,7 +1683,7 @@ function renderRefineContourOverlay() {
       "points",
       ed.draftPoints.map(([x, y]) => `${x},${y}`).join(" ")
     );
-    draft.setAttribute("class", "refine-contour-draft");
+    draft.setAttribute("class", draftClass);
     svg.append(draft);
 
     ed.draftPoints.forEach(([x, y], idx) => {
@@ -1683,12 +1693,41 @@ function renderRefineContourOverlay() {
       dot.setAttribute("r", String(idx === 0 ? vertexR * 1.25 : vertexR));
       dot.setAttribute(
         "class",
-        `refine-contour-vertex${idx === 0 ? " is-start" : ""}`
+        `${vertexClass}${idx === 0 ? " is-start" : ""}`
       );
       if (idx === 0) dot.dataset.draftStart = "1";
       svg.append(dot);
     });
   }
+}
+
+function renderRefineContourOverlay() {
+  const stage = stageRef.value;
+  if (!stage) return;
+  const target = !artworkState.preview.multiple
+    && artworkState.preview.sourceWidth > 0
+    && artworkState.preview.sourceHeight > 0
+    ? refinePreviewSurfaceTarget()
+    : null;
+
+  renderSingleContourOverlay(stage, target, artworkState.refineEditor, {
+    overlayClass: "refine-contour-overlay",
+    includeClass: "refine-contour-poly-include",
+    excludeClass: "refine-contour-poly-exclude",
+    draftClass: "refine-contour-draft",
+    vertexClass: "refine-contour-vertex",
+    finishDraft: finishRefineDraftContour,
+    showTiles: Boolean(artworkState.refineEditor.form.tiled),
+  });
+  renderSingleContourOverlay(stage, target, artworkState.featherEditor, {
+    overlayClass: "feather-contour-overlay",
+    includeClass: "feather-contour-poly-include",
+    excludeClass: "feather-contour-poly-exclude",
+    draftClass: "feather-contour-draft",
+    vertexClass: "refine-contour-vertex",
+    finishDraft: finishFeatherDraftContour,
+    showTiles: false,
+  });
 }
 
 // Stage event handlers
@@ -1892,38 +1931,42 @@ function onSplitInput(event) {
 }
 
 function onDocumentKeyDown(event) {
-  if (isDynamicTabActive() || !artworkState.refineEditor.editing) return;
+  if (isDynamicTabActive()) return;
+  const activeEd = artworkState.featherEditor.editing
+    ? { ed: artworkState.featherEditor, finish: finishFeatherDraftContour }
+    : artworkState.refineEditor.editing
+      ? { ed: artworkState.refineEditor, finish: finishRefineDraftContour }
+      : null;
+  if (!activeEd) return;
   const tag = event.target?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-  if (event.key === "Enter" && artworkState.refineEditor.draftPoints.length >= 3) {
+  const { ed, finish } = activeEd;
+  if (event.key === "Enter" && ed.draftPoints.length >= 3) {
     event.preventDefault();
-    finishRefineDraftContour();
+    finish();
   } else if (
     event.key === "Backspace"
-    && artworkState.refineEditor.draftPoints.length > 0
+    && ed.draftPoints.length > 0
   ) {
     event.preventDefault();
-    artworkState.refineEditor.draftPoints.pop();
+    ed.draftPoints.pop();
     renderRefineContourOverlay();
   } else if (event.key === "Escape") {
     event.preventDefault();
-    if (artworkState.refineEditor.draftPoints.length > 0) {
-      artworkState.refineEditor.draftPoints = [];
+    if (ed.draftPoints.length > 0) {
+      ed.draftPoints = [];
     } else {
-      artworkState.refineEditor.editing = false;
+      ed.editing = false;
     }
     renderRefineContourOverlay();
   } else if (
     event.key === "Delete"
-    && artworkState.refineEditor.selectedIndex >= 0
-    && artworkState.refineEditor.selectedIndex < artworkState.refineEditor.contours.length
+    && ed.selectedIndex >= 0
+    && ed.selectedIndex < ed.contours.length
   ) {
     event.preventDefault();
-    artworkState.refineEditor.contours.splice(
-      artworkState.refineEditor.selectedIndex,
-      1
-    );
-    artworkState.refineEditor.selectedIndex = -1;
+    ed.contours.splice(ed.selectedIndex, 1);
+    ed.selectedIndex = -1;
     renderRefineContourOverlay();
   }
 }

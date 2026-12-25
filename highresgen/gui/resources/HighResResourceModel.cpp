@@ -326,6 +326,31 @@ HighResResourceModel::selectedResourceRefines() const
 	return result;
 }
 
+const HighResGeneration::ResourceEdgeFeatherOverrides *
+HighResResourceModel::edgeFeatherConfigForResource(
+	const ResourcePath & resource
+) const
+{
+	const auto found = resourceEdgeFeatherOverrides.find(resource);
+	if(found == resourceEdgeFeatherOverrides.end() || found->second.empty())
+		return nullptr;
+	return &found->second;
+}
+
+std::map<ResourcePath, HighResGeneration::ResourceEdgeFeatherOverrides>
+HighResResourceModel::resourceEdgeFeathersFor(
+	const std::vector<ResourcePath> & resources
+) const
+{
+	std::map<ResourcePath, HighResGeneration::ResourceEdgeFeatherOverrides> result;
+	for(const ResourcePath & resource : resources)
+	{
+		if(const auto * config = edgeFeatherConfigForResource(resource))
+			result.emplace(resource, *config);
+	}
+	return result;
+}
+
 void HighResResourceModel::clearGeneratedState()
 {
 	generatedScaleMasks.clear();

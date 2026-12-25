@@ -1220,6 +1220,7 @@ void HighResModDialog::clearResourceSourceState(bool keepSourceLocations)
 	resourceModel->resourceAnimationOverrides.clear();
 	resourceModel->resourceSeedOverrides.clear();
 	resourceModel->resourceRefineOverrides.clear();
+	resourceModel->resourceEdgeFeatherOverrides.clear();
 	if(!keepSourceLocations)
 	{
 		resourceModel->resourceSourceGroups.clear();

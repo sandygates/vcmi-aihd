@@ -5949,6 +5949,134 @@ void testRefineTiledAndContoursRoundTrip(const std::filesystem::path & directory
 	CHECK(reparsed.generation.imageRefine.defaultModel == "flux2-klein-4b");
 }
 
+void testEdgeFeatherManifestAndExecution(const std::filesystem::path & directory)
+{
+	const std::string manifestText = R"JSON({
+		"manifestVersion": 1,
+		"categories": [
+			{
+				"id": "town",
+				"algorithm": "seedvr2-3b",
+				"outputDirectory": "town",
+				"files": [
+					{
+						"id": "tbcs_hal4",
+						"source": { "path": "input/TBCSHAL4.DEF" },
+						"type": "animation",
+						"edgeFeather": {
+							"width": 2.5,
+							"contours": [
+								{ "include": true, "points": [[4, 14], [28, 14], [28, 20], [4, 20]] },
+								{ "include": false, "points": [[12, 14], [18, 14], [18, 20], [12, 20]] }
+							]
+						},
+						"frameEdgeFeathers": {
+							"1": {
+								"width": 2.0,
+								"contours": [
+									{ "include": true, "points": [[2, 15], [30, 15], [30, 20], [2, 20]] }
+								]
+							}
+						}
+					}
+				]
+			}
+		],
+		"output": {
+			"directory": "out"
+		},
+		"generation": {
+			"scales": [4]
+		}
+	})JSON";
+	const HighResMvp::GenerationJob parsed = HighResMvp::parseManifest(
+		manifestText,
+		directory / "edge-feather-manifest.json"
+	);
+	const auto & input = parsed.categories[0].files[0];
+	CHECK(input.edgeFeather.has_value());
+	CHECK(std::abs(input.edgeFeather->width - 2.5) < 1e-6);
+	CHECK(input.edgeFeather->contours.size() == 2);
+	CHECK(input.edgeFeather->contours[0].include);
+	CHECK(!input.edgeFeather->contours[1].include);
+	CHECK(input.frameEdgeFeathers.count(1) == 1);
+	CHECK(std::abs(input.frameEdgeFeathers.at(1).width - 2.0) < 1e-6);
+
+	const std::string encoded = HighResMvp::encodeGenerationJob(parsed);
+	const HighResMvp::GenerationJob reparsed = HighResMvp::decodeGenerationJob(
+		encoded,
+		directory / "edge-feather-manifest-roundtrip.json"
+	);
+	const auto & rt = reparsed.categories[0].files[0];
+	CHECK(rt.edgeFeather.has_value());
+	CHECK(std::abs(rt.edgeFeather->width - 2.5) < 1e-6);
+	CHECK(rt.edgeFeather->contours.size() == 2);
+	CHECK(rt.frameEdgeFeathers.count(1) == 1);
+	CHECK(std::abs(rt.frameEdgeFeathers.at(1).width - 2.0) < 1e-6);
+
+	// Test region-masked boundary feathering on a 4x (128x80) image (1x: 32x20):
+	// Top 10 rows (y=0..9) transparent, bottom 70 rows (y=10..79) solid opaque.
+	HighResMvp::DecodedImage image;
+	image.width = 128;
+	image.height = 80;
+	image.pixels.resize(static_cast<size_t>(image.width) * image.height * 4, 0);
+	for(uint32_t y = 10; y < image.height; ++y)
+	{
+		for(uint32_t x = 0; x < image.width; ++x)
+		{
+			const size_t idx = (static_cast<size_t>(y) * image.width + x) * 4;
+			image.pixels[idx + 0] = 180;
+			image.pixels[idx + 1] = 120;
+			image.pixels[idx + 2] = 80;
+			image.pixels[idx + 3] = 255;
+		}
+	}
+
+	// Feather polygon covers bottom edge x=[10..30] (4x: x=[40..120]) and top silhouette x=[10..20],
+	// with an exclude polygon over x=[14..18] (4x: x=[56..72]) at the bottom edge.
+	// Left edge x=0 is completely outside all feather polygons and must stay solid 255.
+	HighResMvp::ManifestEdgeFeather feather;
+	feather.width = 2.0; // 8px at 4x
+	feather.contours.push_back(HighResMvp::ManifestRefineContour{
+		true,
+		{{10.0, 12.0}, {30.0, 12.0}, {30.0, 20.0}, {10.0, 20.0}},
+	});
+	feather.contours.push_back(HighResMvp::ManifestRefineContour{
+		false,
+		{{14.0, 12.0}, {18.0, 12.0}, {18.0, 20.0}, {14.0, 20.0}},
+	});
+	feather.contours.push_back(HighResMvp::ManifestRefineContour{
+		true,
+		{{10.0, 1.0}, {20.0, 1.0}, {20.0, 7.0}, {10.0, 7.0}},
+	});
+
+	HighResMvp::applyEdgeFeatherRegions(image, 4, feather);
+
+	const auto alphaAt = [&image](uint32_t x, uint32_t y) -> unsigned char
+	{
+		return image.pixels[(static_cast<size_t>(y) * image.width + x) * 4 + 3];
+	};
+	// Left edge (outside polygon) remains untouched solid 255.
+	CHECK(alphaAt(0, 40) == 255);
+	CHECK(alphaAt(0, 79) == 255);
+	// Bottom edge inside include polygon (x=90, y=79 -> y=71) fades smoothly inward over 8px.
+	CHECK(alphaAt(90, 79) < 32);
+	CHECK(alphaAt(90, 75) > alphaAt(90, 79));
+	CHECK(alphaAt(90, 75) < 200);
+	CHECK(alphaAt(90, 70) == 255);
+	// Deep interior inside include polygon (x=90, y=55) remains untouched 255.
+	CHECK(alphaAt(90, 55) == 255);
+	// Bottom edge inside exclude polygon (x=64, y=79) stays completely solid 255.
+	CHECK(alphaAt(64, 79) == 255);
+	// Interior alpha==0 silhouette edge (y=10) inside include polygon (x=60) feathers smoothly.
+	CHECK(alphaAt(60, 10) < 32);
+	CHECK(alphaAt(60, 14) > alphaAt(60, 10));
+	CHECK(alphaAt(60, 14) < 200);
+	CHECK(alphaAt(60, 20) == 255);
+	// Interior silhouette edge outside include polygon (x=10, y=10) stays solid 255.
+	CHECK(alphaAt(10, 10) == 255);
+}
+
 void testParseNvidiaGpuStatus()
 {
 	const HighResMvp::GpuStatus full = HighResMvp::parseNvidiaGpuStatus(
@@ -6018,6 +6146,7 @@ int main(int argc, char ** argv)
 		testRemovedCacheDirectoryField(directory);
 		testManifestParsing(directory);
 		testRefineTiledAndContoursRoundTrip(directory);
+		testEdgeFeatherManifestAndExecution(directory);
 		testGenericMappingParsing(directory);
 		testTypedGenerationService(directory);
 		testArchiveInputWithoutDiskCache(directory);

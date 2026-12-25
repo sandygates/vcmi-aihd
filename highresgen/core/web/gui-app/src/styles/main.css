@@ -3035,6 +3035,23 @@ body.split-resizing {
   color: #fff;
 }
 
+.refine-contour-row button.is-editing-feather {
+  background: #0e7c86;
+  border-color: #0a5e66;
+  color: #fff;
+}
+
+.seed-effective-badge.is-feather {
+  background: rgba(0, 188, 212, 0.14);
+  border-color: rgba(0, 188, 212, 0.4);
+  color: #0b7285;
+}
+
+.frame-seed-chip.is-feather {
+  border-color: rgba(0, 188, 212, 0.45);
+  background: rgba(0, 188, 212, 0.12);
+}
+
 .refine-contour-summary {
   margin-left: auto;
   font-size: 11px;
@@ -3042,16 +3059,57 @@ body.split-resizing {
   white-space: nowrap;
 }
 
-.refine-contour-overlay {
+.refine-contour-overlay,
+.feather-contour-overlay {
   position: absolute;
   z-index: 6;
   pointer-events: none;
   overflow: visible;
 }
 
-.refine-contour-overlay.is-editing {
+.feather-contour-overlay {
+  z-index: 7;
+}
+
+.refine-contour-overlay.is-editing,
+.feather-contour-overlay.is-editing {
   pointer-events: auto;
   cursor: crosshair;
+}
+
+.feather-contour-poly-include {
+  fill: rgba(0, 188, 212, 0.24);
+  stroke: #00bcd4;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.feather-contour-poly-include.is-selected {
+  fill: rgba(0, 188, 212, 0.36);
+  stroke: #ffeb3b;
+  stroke-width: 2.5;
+}
+
+.feather-contour-poly-exclude {
+  fill: rgba(255, 152, 0, 0.24);
+  stroke: #ff9800;
+  stroke-width: 2;
+  stroke-dasharray: 5 3;
+  vector-effect: non-scaling-stroke;
+}
+
+.feather-contour-poly-exclude.is-selected {
+  fill: rgba(255, 152, 0, 0.36);
+  stroke: #ffeb3b;
+  stroke-width: 2.5;
+}
+
+.feather-contour-draft {
+  fill: rgba(0, 188, 212, 0.16);
+  stroke: #00e5ff;
+  stroke-width: 2;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
 }
 
 .refine-contour-poly-include {
