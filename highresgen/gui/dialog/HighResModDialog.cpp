@@ -62,7 +62,6 @@
 #include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
@@ -168,7 +167,6 @@ HighResModDialog::HighResModDialog(
 	, postProcessingScopeTree(new QTreeWidget(this))
 	, saveTreeButton(new QPushButton(tr("Save tree"), this))
 	, advancedButton(new QPushButton(tr("Edit Config"), this))
-	, fullscreenButton(new QPushButton(tr("Full Screen"), this))
 	, advancedToggleButton(new QPushButton(tr("Advanced"), this))
 	, advancedPanel(new QWidget(this))
 	, categoryTree(new SelectionTreeWidget(this))
@@ -364,26 +362,6 @@ HighResModDialog::HighResModDialog(
 	advancedButton->setToolTip(tr("Open the HTML resource tree, selection, and preview."));
 	advancedButton->setEnabled(false);
 	connect(advancedButton, &QPushButton::clicked, this, &HighResModDialog::openAdvancedGui);
-	fullscreenButton->setCheckable(true);
-	fullscreenButton->setChecked(false);
-	connect(
-		fullscreenButton,
-		&QPushButton::toggled,
-		this,
-		&HighResModDialog::setFullScreenMode
-	);
-	updateFullscreenButtonState();
-	auto * fullscreenShortcut = new QShortcut(QKeySequence(Qt::Key_F11), this);
-	connect(
-		fullscreenShortcut,
-		&QShortcut::activated,
-		this,
-		[this]()
-		{
-			if(advancedMode)
-				setFullScreenMode(!isFullScreen());
-		}
-	);
 	advancedToggleButton->setCheckable(true);
 	advancedToggleButton->setChecked(false);
 	advancedToggleButton->setIcon(style()->standardIcon(QStyle::SP_ArrowDown));
@@ -853,7 +831,6 @@ HighResModDialog::HighResModDialog(
 	generationToolbar->addWidget(advancedButton);
 	generationToolbar->addWidget(startButton);
 	generationToolbar->addWidget(cancelButton);
-	generationToolbar->addWidget(fullscreenButton);
 	generationToolbar->addWidget(advancedToggleButton);
 
 	previewPanel = new PreviewPanel(
@@ -1627,20 +1604,7 @@ void HighResModDialog::changeEvent(QEvent * event)
 {
 	if(event->type() == QEvent::LanguageChange)
 		retranslateUi();
-	else if(event->type() == QEvent::WindowStateChange)
-		updateFullscreenButtonState();
 	QDialog::changeEvent(event);
-}
-
-void HighResModDialog::keyPressEvent(QKeyEvent * event)
-{
-	if(event->key() == Qt::Key_Escape && isFullScreen())
-	{
-		setFullScreenMode(false);
-		event->accept();
-		return;
-	}
-	QDialog::keyPressEvent(event);
 }
 
 void HighResModDialog::populateLanguageCombo()
@@ -1694,7 +1658,6 @@ void HighResModDialog::retranslateUi()
 
 	advancedButton->setText(tr("Edit Config"));
 	advancedButton->setToolTip(tr("Open the HTML resource tree, selection, and preview."));
-	updateFullscreenButtonState();
 	advancedToggleButton->setText(advancedMode ? tr("Simple") : tr("Advanced"));
 	advancedToggleButton->setToolTip(
 		tr("Show or hide advanced options, generation scope, performance charts, and logs.")
@@ -1925,71 +1888,6 @@ void HighResModDialog::rebuildSourceControlsLayout(bool expanded)
 	}
 }
 
-void HighResModDialog::setFullScreenMode(bool fullScreen)
-{
-	if(!advancedMode)
-	{
-		if(isFullScreen())
-			showNormal();
-		wasMaximizedBeforeFullScreen = false;
-		updateFullscreenButtonState();
-		return;
-	}
-
-	if(fullScreen)
-	{
-		if(!isFullScreen())
-		{
-			wasMaximizedBeforeFullScreen = isMaximized();
-			if(!wasMaximizedBeforeFullScreen)
-			{
-				expandedWindowSize = QSize(
-					std::max(width(), 760),
-					std::max(height(), 480)
-				);
-			}
-			showFullScreen();
-		}
-	}
-	else if(isFullScreen())
-	{
-		const bool restoreMaximized = wasMaximizedBeforeFullScreen;
-		wasMaximizedBeforeFullScreen = false;
-		if(restoreMaximized)
-			showMaximized();
-		else
-			showNormal();
-		updateWindowResizeCapabilities(true);
-	}
-	updateFullscreenButtonState();
-}
-
-void HighResModDialog::updateFullscreenButtonState()
-{
-	if(fullscreenButton == nullptr)
-		return;
-
-	const bool fullScreen = isFullScreen();
-	if(fullscreenButton->isChecked() != fullScreen)
-	{
-		const QSignalBlocker blocker(fullscreenButton);
-		fullscreenButton->setChecked(fullScreen);
-	}
-	fullscreenButton->setText(
-		fullScreen ? tr("Exit Full Screen") : tr("Full Screen")
-	);
-	fullscreenButton->setIcon(
-		style()->standardIcon(
-			fullScreen ? QStyle::SP_TitleBarNormalButton : QStyle::SP_TitleBarMaxButton
-		)
-	);
-	fullscreenButton->setToolTip(
-		fullScreen
-			? tr("Exit full-screen mode (F11 or Esc).")
-			: tr("Toggle full-screen mode (F11).")
-	);
-}
-
 void HighResModDialog::updateWindowResizeCapabilities(bool resizable)
 {
 	Qt::WindowFlags flags = windowFlags() & ~Qt::WindowContextHelpButtonHint;
@@ -2055,7 +1953,7 @@ void HighResModDialog::setAdvancedPanelVisible(bool visible)
 		return;
 
 	const bool wasExpanded = advancedMode && advancedPanel->isVisible();
-	if(wasExpanded && !visible && !isMaximized() && !isFullScreen())
+	if(wasExpanded && !visible && !isMaximized())
 	{
 		expandedWindowSize = QSize(
 			std::max(width(), 760),
@@ -2081,18 +1979,16 @@ void HighResModDialog::setAdvancedPanelVisible(bool visible)
 		refreshSchemePresentation();
 
 	advancedButton->setVisible(visible);
-	fullscreenButton->setVisible(visible);
 	advancedPanel->setVisible(visible);
 	if(visible)
 	{
 		setSizeGripEnabled(true);
 		setMinimumSize(760, 480);
 		setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-		if(!isFullScreen())
-			updateWindowResizeCapabilities(true);
+		updateWindowResizeCapabilities(true);
 		if(layout() != nullptr)
 			layout()->activate();
-		if(!isMaximized() && !isFullScreen())
+		if(!isMaximized())
 		{
 			resize(
 				std::max(expandedWindowSize.width(), 1000),
@@ -2129,11 +2025,8 @@ void HighResModDialog::setAdvancedPanelVisible(bool visible)
 	}
 	else
 	{
-		if(isFullScreen() || isMaximized())
-		{
-			wasMaximizedBeforeFullScreen = false;
+		if(isMaximized())
 			showNormal();
-		}
 		setSizeGripEnabled(false);
 		setMinimumSize(0, 0);
 		setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
@@ -2150,7 +2043,6 @@ void HighResModDialog::setAdvancedPanelVisible(bool visible)
 		setFixedSize(compactWidth, compactHeight);
 		updateWindowResizeCapabilities(false);
 	}
-	updateFullscreenButtonState();
 }
 
 void HighResModDialog::closeEvent(QCloseEvent * event)

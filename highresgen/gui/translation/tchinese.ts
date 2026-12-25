@@ -486,22 +486,6 @@
         <translation>編輯設定</translation>
     </message>
     <message>
-        <source>Full Screen</source>
-        <translation>全螢幕</translation>
-    </message>
-    <message>
-        <source>Exit Full Screen</source>
-        <translation>退出全螢幕</translation>
-    </message>
-    <message>
-        <source>Toggle full-screen mode (F11).</source>
-        <translation>切換全螢幕模式（F11）。</translation>
-    </message>
-    <message>
-        <source>Exit full-screen mode (F11 or Esc).</source>
-        <translation>退出全螢幕模式（F11 或 Esc）。</translation>
-    </message>
-    <message>
         <location filename="../dialog/HighResModDialog.cpp" line="150" />
         <location filename="../dialog/HighResModDialog.cpp" line="1536" />
         <source>Advanced</source>

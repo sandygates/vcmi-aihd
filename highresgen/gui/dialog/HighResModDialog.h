@@ -94,7 +94,6 @@ public:
 protected:
 	void changeEvent(QEvent * event) override;
 	void closeEvent(QCloseEvent * event) override;
-	void keyPressEvent(QKeyEvent * event) override;
 	bool eventFilter(QObject * watched, QEvent * event) override;
 
 private slots:
@@ -480,8 +479,6 @@ private:
 	void retranslateUi();
 	void rebuildSourceControlsLayout(bool expanded);
 	void updateOutputScaleRecommendationTooltip();
-	void setFullScreenMode(bool fullScreen);
-	void updateFullscreenButtonState();
 	void updateWindowResizeCapabilities(bool resizable);
 
 	std::shared_ptr<CResourceHandler> sourceFilesystem;
@@ -518,7 +515,6 @@ private:
 	QTreeWidget * postProcessingScopeTree;
 	QPushButton * saveTreeButton;
 	QPushButton * advancedButton;
-	QPushButton * fullscreenButton;
 	QPushButton * advancedToggleButton;
 	QWidget * advancedPanel;
 	std::unique_ptr<AnimationMappingEditorServer> animationMappingServer;
@@ -646,6 +642,5 @@ private:
 	quint64 sourceLoadGeneration = 0;
 	bool estimateUpToDate = false;
 	bool advancedMode = false;
-	bool wasMaximizedBeforeFullScreen = false;
 	QSize expandedWindowSize{1000, 680};
 };
