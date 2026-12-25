@@ -109,7 +109,7 @@ flowchart TD
     RightCol --> PropPanel["PropertiesPanel.vue (属性面板 + AiConfigSection.vue)"]
 
     RepWS --> Schemes["ReplacementSchemesPanel.vue (替换方案 + 搜索)"]
-    RepWS --> Frames["ReplacementFramesPanel.vue (配对帧列表 + 图集)"]
+    RepWS --> Frames["ReplacementFramesPanel.vue (配对列表 + 图集)"]
     RepWS --> RepPrev["ReplacementPreviewPanel.vue (对比/抠图/边缘预览)"]
 
     DynHost --> E1["DEF Pairing (ESM mount)"]
