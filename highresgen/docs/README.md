@@ -7,7 +7,8 @@
 | 文档 | 内容范围 | 状态 |
 | --- | --- | --- |
 | [architecture.md](architecture.md) | **系统架构设计**：进程拓扑、CMake 分层依赖、跨进程协议、流水线与推理后端、配置与产物布局、演进边界 | 已完成 |
-| [model-comparison.md](model-comparison.md) | **高清化模型对比、选型与商用合规记录（单一事实来源）**：传统缩放、22+ 套 X4 超分模型、视频时序路线、精修/编辑模型全量实测（含 6 模型 Apache-2.0 替代横评）、人脸修复、抠图分割、SVG 探索、VLM 质检、最终路由策略与许可证/商用合规审计 | 已完成（持续维护） |
+| [model-product-matrix.md](model-product-matrix.md) | **AI 模型方案 × 产品方向对比推荐总表**：以「全部调研/实测模型方案 × 产品 10 大需求方向（D1–D10）× 模型自身擅长方向」呈现的全局二维矩阵、按方向反查推荐表、商用合规路线与持续维护记录 | 持续维护（与 `model-comparison.md` 同步） |
+| [model-comparison.md](model-comparison.md) | **高清化模型对比、选型与商用合规记录（单一事实来源）**：传统缩放、22+ 套 X4 超分模型、视频时序路线、精修/编辑模型全量实测（含 9 模型与 SD 全代际横评）、双图跨帧迁移、人脸修复、抠图分割、SVG 探索、VLM 质检、最终路由策略与许可证/商用合规审计 | 已完成（持续维护） |
 | [mapping-quality.md](mapping-quality.md) | **清晰源图映射（Mapping）画质提升评测记录**：各类映射分组相对原图直出的全量 `quality_eval` 量化数据、VLM 审计结论、目视提升与边缘短板清单（已收录 `Adventure Frame Mappings` 141 项全量实测） | 持续维护 |
 | `pipeline.md` | 新一代流水线核心设计（目前位于 [../pipeline_next/DESIGN.md](../pipeline_next/DESIGN.md)） | 待迁移整理 |
 | `pipeline-batching.md` | 批处理与远程推理适配器设计（目前位于 [../pipeline_next/batching/DESIGN.md](../pipeline_next/batching/DESIGN.md)） | 待迁移整理 |

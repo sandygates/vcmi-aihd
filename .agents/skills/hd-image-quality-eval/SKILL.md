@@ -59,3 +59,6 @@ Always use the project's unified evaluation toolbox at `highresgen/tools/quality
    - Always report per-candidate `avg_score`, `PASS / WARN / VETO` counts, and `auto_wins`.
    - Explicitly highlight **improvements**, **degradations**, and any **VETO redlines** (especially portrait face anomalies, material hallucinations, alpha edge darkening, animation flicker, and mapping misalignment).
    - Never rank models solely by raw PSNR or Laplacian energy.
+
+6. **Record new models / schemes into repository docs**:
+   - Whenever an evaluation introduces or compares a new AI model, algorithm, or parameter/processing scheme, persist the detailed findings to `highresgen/docs/model-comparison.md` and synchronously update the 2D summary matrix & changelog in `highresgen/docs/model-product-matrix.md`.
