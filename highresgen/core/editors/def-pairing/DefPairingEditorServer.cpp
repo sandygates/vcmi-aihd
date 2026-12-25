@@ -1463,6 +1463,19 @@ bool DefPairingEditorServer::canHandleRequestDirectly(
 	return true;
 }
 
+bool DefPairingEditorServer::isImportantRequest(
+	const QString & mountPoint,
+	const QString & path,
+	const QByteArray & method
+) const
+{
+	if(mountPoint == QStringLiteral("api/images"))
+		return false;
+	if(method == "POST" && path == QStringLiteral("api/resource-files"))
+		return false;
+	return HighResWebModule::isImportantRequest(mountPoint, path, method);
+}
+
 void DefPairingEditorServer::handleRequest(
 	const QString & mountPoint,
 	const QString & path,

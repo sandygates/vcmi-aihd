@@ -1422,8 +1422,17 @@ void HighResModDialog::openAnimationMappingEditor()
 		);
 		return;
 	}
-	if(!QDesktopServices::openUrl(webServer->url(QStringLiteral("mapping/animation"))))
+	const QUrl url = webServer->url(QStringLiteral("mapping/animation"));
+	logGlobal->info(
+		"Opening animation mapping editor in browser: %s",
+		url.toString().toStdString()
+	);
+	if(!QDesktopServices::openUrl(url))
 	{
+		logGlobal->warn(
+			"Failed to open animation mapping editor in browser: %s",
+			url.toString().toStdString()
+		);
 		QMessageBox::warning(
 			messageParent,
 			tr("Animation frame mapping"),
@@ -1479,6 +1488,10 @@ void HighResModDialog::openDefPairingEditor()
 	query.addQueryItem("mod", guiSourceId(selectedSourceModId()));
 	query.addQueryItem("config", selectedConfigName());
 	url.setQuery(query);
+	logGlobal->info(
+		"Opening DEF pairing editor in browser: %s",
+		url.toString().toStdString()
+	);
 	if(!QDesktopServices::openUrl(url))
 	{
 		logGlobal->warn(
@@ -1520,6 +1533,10 @@ QString HighResModDialog::openCutoutBoundaryEditor(
 		return {};
 	QUrl url = webServer->url(QStringLiteral("cutout/boundary"));
 	url.setQuery(QStringLiteral("frame=%1").arg(frame));
+	logGlobal->info(
+		"Opening cutout boundary editor in browser: %s",
+		url.toString().toStdString()
+	);
 	if(!QDesktopServices::openUrl(url))
 	{
 		const QString message = tr("Failed to open the cutout editor in the default browser.");
@@ -1565,6 +1582,10 @@ QString HighResModDialog::openManualContourEditor(
 	{
 		url.setFragment(QStringLiteral("frame=%1").arg(std::max(0, frame)));
 	}
+	logGlobal->info(
+		"Opening manual contour editor in browser: %s",
+		url.toString().toStdString()
+	);
 	if(!QDesktopServices::openUrl(url))
 	{
 		const QString message = tr("Failed to open the contour editor in the default browser.");

@@ -29,40 +29,41 @@ struct Route
 	QString operation;
 	bool binary = false;
 	bool direct = false;
+	bool important = false;
 };
 
 const QVector<Route> & routes()
 {
 	static const QVector<Route> value{
-		{"GET", "{mod}/bootstrap", "bootstrap", {}, false, true},
-		{"GET", "{mod}/generation/status", "generation-status", {}},
-		{"POST", "{mod}/generation/jobs", "generate", {}},
-		{"PUT", "{mod}/generation/selections", "select", {}},
-		{"PUT", "{mod}/generation/scales", "scales", {}},
-		{"GET", "{mod}/resources/{id}", "detail", {}, false, true},
-		{"POST", "{mod}/resource-metadata", "metadata", {}, false, true},
-		{"GET", "{mod}/resource-previews/{mode}/{frame}/{id}", "preview", {}, false, true},
-		{"GET", "{mod}/resource-preview-images/{variant}/{frame}/{id}", "preview-image", {}, true, true},
-		{"GET", "{mod}/animation-previews/{mode}/{id}", "preview-sequence", {}, false, true},
-		{"PUT", "{mod}/resource-tree", "tree", "save"},
-		{"POST", "{mod}/resource-tree/groups", "tree", "add-group"},
-		{"POST", "{mod}/resource-tree/folders", "tree", "add-folder"},
-		{"PUT", "{mod}/resource-tree/root", "tree", "rename-root"},
-		{"PUT", "{mod}/resource-tree/folders/name", "tree", "rename"},
-		{"DELETE", "{mod}/resource-tree/nodes", "tree", "delete"},
-		{"PUT", "{mod}/resource-tree/animations", "tree", "animation"},
-		{"POST", "{mod}/resource-tree/animations/auto-detect", "tree", "auto-detect-animations", false, true},
-		{"PUT", "{mod}/resource-tree/seeds", "tree", "seed"},
-		{"PUT", "{mod}/resource-tree/refines", "tree", "refine"},
-		{"PUT", "{mod}/resource-tree/algorithms", "tree", "algorithm"},
-		{"PUT", "{mod}/resource-tree/marks", "tree", "mark"},
-		{"POST", "{mod}/resource-tree/node-moves", "tree", "move-node"},
-		{"POST", "{mod}/resource-tree/resource-moves", "tree", "move-resources"},
-		{"POST", "{mod}/generated-file-deletions", "resource-action", "delete-generated"},
-		{"GET", "{mod}/generated-file-deletions/status", "deletion-status", {}},
-		{"POST", "{mod}/generated-directory-opens", "resource-action", "open-directory"},
-		{"POST", "{mod}/mapping-editor-opens", "resource-action", "mapping"},
-		{"POST", "{mod}/cutout-editor-opens", "resource-action", "cutout"},
+		{"GET", "{mod}/bootstrap", "bootstrap", {}, false, true, true},
+		{"GET", "{mod}/generation/status", "generation-status", {}, false, false, false},
+		{"POST", "{mod}/generation/jobs", "generate", {}, false, false, true},
+		{"PUT", "{mod}/generation/selections", "select", {}, false, false, true},
+		{"PUT", "{mod}/generation/scales", "scales", {}, false, false, true},
+		{"GET", "{mod}/resources/{id}", "detail", {}, false, true, false},
+		{"POST", "{mod}/resource-metadata", "metadata", {}, false, true, false},
+		{"GET", "{mod}/resource-previews/{mode}/{frame}/{id}", "preview", {}, false, true, false},
+		{"GET", "{mod}/resource-preview-images/{variant}/{frame}/{id}", "preview-image", {}, true, true, false},
+		{"GET", "{mod}/animation-previews/{mode}/{id}", "preview-sequence", {}, false, true, false},
+		{"PUT", "{mod}/resource-tree", "tree", "save", false, false, true},
+		{"POST", "{mod}/resource-tree/groups", "tree", "add-group", false, false, true},
+		{"POST", "{mod}/resource-tree/folders", "tree", "add-folder", false, false, true},
+		{"PUT", "{mod}/resource-tree/root", "tree", "rename-root", false, false, true},
+		{"PUT", "{mod}/resource-tree/folders/name", "tree", "rename", false, false, true},
+		{"DELETE", "{mod}/resource-tree/nodes", "tree", "delete", false, false, true},
+		{"PUT", "{mod}/resource-tree/animations", "tree", "animation", false, false, true},
+		{"POST", "{mod}/resource-tree/animations/auto-detect", "tree", "auto-detect-animations", false, true, true},
+		{"PUT", "{mod}/resource-tree/seeds", "tree", "seed", false, false, true},
+		{"PUT", "{mod}/resource-tree/refines", "tree", "refine", false, false, true},
+		{"PUT", "{mod}/resource-tree/algorithms", "tree", "algorithm", false, false, true},
+		{"PUT", "{mod}/resource-tree/marks", "tree", "mark", false, false, true},
+		{"POST", "{mod}/resource-tree/node-moves", "tree", "move-node", false, false, true},
+		{"POST", "{mod}/resource-tree/resource-moves", "tree", "move-resources", false, false, true},
+		{"POST", "{mod}/generated-file-deletions", "resource-action", "delete-generated", false, false, true},
+		{"GET", "{mod}/generated-file-deletions/status", "deletion-status", {}, false, false, false},
+		{"POST", "{mod}/generated-directory-opens", "resource-action", "open-directory", false, false, true},
+		{"POST", "{mod}/mapping-editor-opens", "resource-action", "mapping", false, false, true},
+		{"POST", "{mod}/cutout-editor-opens", "resource-action", "cutout", false, false, true},
 	};
 	return value;
 }
@@ -152,6 +153,7 @@ bool HighResGuiEditorServer::canHandleRequestDirectly(
 	QHash<QString, QString> params;
 	for(const Route & candidate : routes())
 	{
+		params.clear();
 		if(
 			candidate.direct
 			&& candidate.method == method
@@ -164,6 +166,31 @@ bool HighResGuiEditorServer::canHandleRequestDirectly(
 		}
 	}
 	return false;
+}
+
+bool HighResGuiEditorServer::isImportantRequest(
+	const QString & mountPoint,
+	const QString & path,
+	const QByteArray & method
+) const
+{
+	if(!path.startsWith(QStringLiteral("api/")))
+		return HighResWebModule::isImportantRequest(mountPoint, path, method);
+	const QString apiPath = path.mid(QStringLiteral("api/").size());
+	const QStringList segments = pathSegments(apiPath);
+	QHash<QString, QString> params;
+	for(const Route & candidate : routes())
+	{
+		params.clear();
+		if(
+			candidate.method == method
+			&& matchRoute(candidate.pattern, segments, params)
+		)
+		{
+			return candidate.important;
+		}
+	}
+	return HighResWebModule::isImportantRequest(mountPoint, path, method);
 }
 
 void HighResGuiEditorServer::handleRequest(

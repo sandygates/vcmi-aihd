@@ -40,6 +40,11 @@ public:
 		const QString & path,
 		const QByteArray & method
 	) const override;
+	bool isImportantRequest(
+		const QString & mountPoint,
+		const QString & path,
+		const QByteArray & method
+	) const override;
 	void handleRequest(
 		const QString & mountPoint,
 		const QString & path,

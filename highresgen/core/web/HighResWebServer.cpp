@@ -23,6 +23,7 @@
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QThread>
 #include <QUrl>
@@ -66,6 +67,34 @@ bool pathMatchesMount(const QString & path, const QString & mountPoint)
 {
 	return path == mountPoint
 		|| path.startsWith(mountPoint + QLatin1Char('/'));
+}
+
+QString normalizeRequestPath(const QString & path)
+{
+	QString normalized = QUrl::fromPercentEncoding(path.toUtf8());
+	while(normalized.startsWith(QLatin1Char('/')))
+		normalized.remove(0, 1);
+	return normalized;
+}
+
+bool isBenignNotFoundTarget(const QString & normalizedPath, const QByteArray & method)
+{
+	return (method == "GET" || method == "HEAD")
+		&& normalizedPath.compare(QStringLiteral("favicon.ico"), Qt::CaseInsensitive) == 0;
+}
+
+std::string extractJsonErrorMessage(const HighResWebResponse & response)
+{
+	if(!response.contentType.startsWith("application/json") || response.body.isEmpty())
+		return {};
+	const QJsonDocument document = QJsonDocument::fromJson(response.body);
+	if(!document.isObject())
+		return {};
+	return document.object()
+		.value(QStringLiteral("error"))
+		.toString()
+		.trimmed()
+		.toStdString();
 }
 }
 
@@ -155,7 +184,10 @@ bool HighResWebServer::start(QString & error)
 		const std::string methodName = request.method;
 		const QString methodText = QString::fromStdString(request.method);
 		const QString targetText = QString::fromStdString(rawTarget);
-		const auto recordAccess = [&](const HighResWebResponse & response)
+		const auto recordAccess = [&](
+			const HighResWebResponse & response,
+			qint64 elapsedMs
+		)
 		{
 			QString accessError;
 			if(!accessLog.write(
@@ -164,7 +196,7 @@ bool HighResWebServer::start(QString & error)
 				   targetText,
 				   response.status,
 				   response.body.size(),
-				   requestTimer.elapsed(),
+				   elapsedMs,
 				   accessError
 			   ))
 			{
@@ -175,7 +207,10 @@ bool HighResWebServer::start(QString & error)
 				);
 			}
 		};
-		const auto finishResponse = [&](const HighResWebResponse & response)
+		const auto finishResponse = [&](
+			const HighResWebResponse & response,
+			qint64 elapsedMs
+		)
 		{
 			httpResponse.status = response.status;
 			if(!response.contentType.isEmpty())
@@ -193,7 +228,7 @@ bool HighResWebServer::start(QString & error)
 			if(!hasCacheControl)
 				httpResponse.set_header("Cache-Control", "no-store");
 			httpResponse.body.assign(response.body.constData(), response.body.size());
-			recordAccess(response);
+			recordAccess(response, elapsedMs);
 		};
 
 		HighResWebResponse response;
@@ -210,7 +245,7 @@ bool HighResWebServer::start(QString & error)
 				methodName,
 				rawTarget
 			);
-			finishResponse(response);
+			finishResponse(response, requestTimer.elapsed());
 			return;
 		}
 
@@ -285,18 +320,79 @@ bool HighResWebServer::start(QString & error)
 				{{"ok", false}, {"error", QStringLiteral("Internal server error.")}}
 			);
 		}
-		if(response.status >= 500 && !exceptionLogged)
+		const qint64 elapsedMs = requestTimer.elapsed();
+		if(!exceptionLogged)
 		{
-			logGlobal->error(
-				"HTTP %d %s %s (%d bytes, %lld ms)",
-				response.status,
-				methodName,
-				rawTarget,
-				static_cast<int>(response.body.size()),
-				requestTimer.elapsed()
-			);
+			const int responseBytes = static_cast<int>(response.body.size());
+			const std::string errorDetail = response.status >= 400
+				? extractJsonErrorMessage(response)
+				: std::string();
+			const auto logWithLevel = [&](ELogLevel::ELogLevel level)
+			{
+				const auto dispatch = [&](const char * format, const auto & ... args)
+				{
+					switch(level)
+					{
+					case ELogLevel::DEBUG:
+						logGlobal->debug(format, args...);
+						break;
+					case ELogLevel::INFO:
+						logGlobal->info(format, args...);
+						break;
+					case ELogLevel::WARN:
+						logGlobal->warn(format, args...);
+						break;
+					default:
+						logGlobal->error(format, args...);
+						break;
+					}
+				};
+				if(errorDetail.empty())
+				{
+					dispatch(
+						"HTTP %d %s %s (%d bytes, %lld ms)",
+						response.status,
+						methodName,
+						rawTarget,
+						responseBytes,
+						elapsedMs
+					);
+				}
+				else
+				{
+					dispatch(
+						"HTTP %d %s %s (%d bytes, %lld ms) - %s",
+						response.status,
+						methodName,
+						rawTarget,
+						responseBytes,
+						elapsedMs,
+						errorDetail
+					);
+				}
+			};
+
+			if(response.status >= 500)
+			{
+				logWithLevel(stopping ? ELogLevel::WARN : ELogLevel::ERROR);
+			}
+			else if(response.status >= 400)
+			{
+				const QString normalizedPath = normalizeRequestPath(path);
+				const bool benignProbe = response.status == 404
+					&& isBenignNotFoundTarget(normalizedPath, method);
+				logWithLevel(benignProbe ? ELogLevel::DEBUG : ELogLevel::WARN);
+			}
+			else if(isImportantRequest(path, method))
+			{
+				logWithLevel(ELogLevel::INFO);
+			}
+			else
+			{
+				logWithLevel(ELogLevel::DEBUG);
+			}
 		}
-		finishResponse(response);
+		finishResponse(response, elapsedMs);
 	};
 	server->Get(R"(/.*)", handleHttp);
 	server->Post(R"(/.*)", handleHttp);
@@ -457,23 +553,15 @@ bool HighResWebServer::mount(HighResWebModule * module, QString & error)
 	return true;
 }
 
-bool HighResWebServer::canHandleRequestDirectly(
-	const QString & path,
-	const QByteArray & method
+HighResWebModule * HighResWebServer::resolveModule(
+	const QString & normalizedPath,
+	QString & selectedMount,
+	QString & relativePath
 ) const
 {
-	QString normalizedPath = QUrl::fromPercentEncoding(path.toUtf8());
-	while(normalizedPath.startsWith(QLatin1Char('/')))
-		normalizedPath.remove(0, 1);
-	if(normalizedPath.isEmpty()
-		|| normalizedPath == QStringLiteral("index.html")
-		|| normalizedPath == QStringLiteral("api/system/status"))
-	{
-		return true;
-	}
-
 	HighResWebModule * selected = nullptr;
-	QString selectedMount;
+	selectedMount.clear();
+	relativePath.clear();
 	for(HighResWebModule * module : modules)
 	{
 		for(const QString & point : module->mountPoints())
@@ -490,11 +578,61 @@ bool HighResWebServer::canHandleRequestDirectly(
 		}
 	}
 	if(selected == nullptr)
-		return false;
-	const QString relative = normalizedPath == selectedMount
+		return nullptr;
+	relativePath = normalizedPath == selectedMount
 		? QString()
 		: normalizedPath.mid(selectedMount.size() + 1);
+	return selected;
+}
+
+bool HighResWebServer::canHandleRequestDirectly(
+	const QString & path,
+	const QByteArray & method
+) const
+{
+	const QString normalizedPath = normalizeRequestPath(path);
+	if(normalizedPath.isEmpty()
+		|| normalizedPath == QStringLiteral("index.html")
+		|| normalizedPath == QStringLiteral("api/system/status"))
+	{
+		return true;
+	}
+
+	QString selectedMount;
+	QString relative;
+	HighResWebModule * selected = resolveModule(
+		normalizedPath,
+		selectedMount,
+		relative
+	);
+	if(selected == nullptr)
+		return false;
 	return selected->canHandleRequestDirectly(relative, method);
+}
+
+bool HighResWebServer::isImportantRequest(
+	const QString & path,
+	const QByteArray & method
+) const
+{
+	const QString normalizedPath = normalizeRequestPath(path);
+	if(normalizedPath.isEmpty()
+		|| normalizedPath == QStringLiteral("index.html")
+		|| normalizedPath == QStringLiteral("api/system/status"))
+	{
+		return method != "GET" && method != "HEAD" && method != "OPTIONS";
+	}
+
+	QString selectedMount;
+	QString relative;
+	HighResWebModule * selected = resolveModule(
+		normalizedPath,
+		selectedMount,
+		relative
+	);
+	if(selected == nullptr)
+		return method != "GET" && method != "HEAD" && method != "OPTIONS";
+	return selected->isImportantRequest(selectedMount, relative, method);
 }
 
 void HighResWebServer::handleRequest(
@@ -515,9 +653,7 @@ void HighResWebServer::handleRequest(
 		return;
 	}
 
-	QString path = QUrl::fromPercentEncoding(requestPath.toUtf8());
-	while(path.startsWith(QLatin1Char('/')))
-		path.remove(0, 1);
+	const QString path = normalizeRequestPath(requestPath);
 
 	if(path.isEmpty() || path == QStringLiteral("index.html"))
 	{
@@ -546,32 +682,19 @@ void HighResWebServer::handleRequest(
 		return;
 	}
 
-	HighResWebModule * selected = nullptr;
 	QString selectedMount;
-	for(HighResWebModule * module : modules)
-	{
-		for(const QString & point : module->mountPoints())
-		{
-			const QString normalized = normalizedMountPoint(point);
-			if(
-				pathMatchesMount(path, normalized)
-				&& normalized.size() > selectedMount.size()
-			)
-			{
-				selected = module;
-				selectedMount = normalized;
-			}
-		}
-	}
+	QString relative;
+	HighResWebModule * selected = resolveModule(
+		path,
+		selectedMount,
+		relative
+	);
 	if(selected == nullptr)
 	{
 		setHighResWebNotFound(response);
 		return;
 	}
 
-	QString relative = path == selectedMount
-		? QString()
-		: path.mid(selectedMount.size() + 1);
 	selected->handleRequest(
 		selectedMount,
 		relative,

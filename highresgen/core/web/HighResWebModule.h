@@ -31,6 +31,17 @@ public:
 		(void)method;
 		return false;
 	}
+	/// Returns true when the request mutates state or triggers an important operation.
+	virtual bool isImportantRequest(
+		const QString & mountPoint,
+		const QString & path,
+		const QByteArray & method
+	) const
+	{
+		(void)mountPoint;
+		(void)path;
+		return method != "GET" && method != "HEAD" && method != "OPTIONS";
+	}
 	virtual void handleRequest(
 		const QString & mountPoint,
 		const QString & path,

@@ -55,6 +55,15 @@ private:
 		const QString & path,
 		const QByteArray & method
 	) const;
+	bool isImportantRequest(
+		const QString & path,
+		const QByteArray & method
+	) const;
+	HighResWebModule * resolveModule(
+		const QString & normalizedPath,
+		QString & selectedMount,
+		QString & relativePath
+	) const;
 	QByteArray homePage() const;
 	QJsonObject systemStatus() const;
 
