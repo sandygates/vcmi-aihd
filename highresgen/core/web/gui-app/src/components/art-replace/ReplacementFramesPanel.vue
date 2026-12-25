@@ -37,11 +37,11 @@ const scrollTop = ref(0);
 const viewportHeight = ref(600);
 let listResizeObserver = null;
 
-const activeTitle = computed(() => (
+const activeSchemeName = computed(() => (
   artReplaceState.mappingData?.mappingName
   || artReplaceState.mappingLoadedName
   || artReplaceState.selectedMappingName
-  || t("mapping.framesHeading")
+  || ""
 ));
 
 const allPairs = computed(() => allMappingPairs());
@@ -476,8 +476,9 @@ onBeforeUnmount(() => {
 <template>
   <StudioPanel
     panel-class="mapping-frames-panel"
-    :title="activeTitle"
+    :title="t('mapping.framesHeading')"
     :count="pairCountText"
+    :subtle="activeSchemeName"
   >
     <template #controls>
       <div class="panel-controls mapping-frames-controls">

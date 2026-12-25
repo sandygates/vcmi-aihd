@@ -4,7 +4,7 @@ const STORAGE_KEY = "aihd.studio.lang.v1";
 
 const MESSAGES = {
   "zh-CN": {
-    pageTitle: "抠图边界编辑",
+    pageTitle: "前景边界",
     eyebrow: "CUTOUT BOUNDARY",
     statusSaved: "已保存",
     statusSavedAt: "已保存 {time}",
@@ -42,9 +42,11 @@ const MESSAGES = {
     loadingImage: "正在加载高分源图",
     loadImageFailed: "加载高分源图失败",
     imageMeta: "{resource} · 帧 {frame} · {width}×{height}",
+    resizeToolPanelAria: "调整工具栏与画布宽度",
+    resizeTitle: "拖动调整宽度，双击恢复默认",
   },
   en: {
-    pageTitle: "Cutout Boundary Editor",
+    pageTitle: "Foreground Boundaries",
     eyebrow: "CUTOUT BOUNDARY",
     statusSaved: "Saved",
     statusSavedAt: "Saved {time}",
@@ -82,6 +84,8 @@ const MESSAGES = {
     loadingImage: "Loading high-res source image",
     loadImageFailed: "Failed to load high-res source image",
     imageMeta: "{resource} · Frame {frame} · {width}×{height}",
+    resizeToolPanelAria: "Resize tool panel and canvas width",
+    resizeTitle: "Drag to resize width, double-click to reset",
   },
 };
 

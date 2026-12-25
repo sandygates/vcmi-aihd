@@ -48,6 +48,7 @@ export const artworkState = reactive({
   selectedNodeId: "",
   treeSearch: "",
   resources: new Map(),
+  duplicateResources: new Map(),
   schemes: [],
   defaultSeed: 42,
   defaultRefineSeed: 42,
@@ -88,6 +89,10 @@ export const artworkState = reactive({
     sourceHeight: 0,
     generatedAvailable: false,
     generatedFactor: 2,
+    isDuplicate: false,
+    conflictId: "",
+    selfFrameCount: 1,
+    conflictFrameCount: 1,
     previewVersion: "",
     detail: null,
     error: "",
@@ -118,6 +123,7 @@ export const artworkState = reactive({
   layout: {
     treeWidth: 0,
     previewWidth: 0,
+    propertiesHeight: 0,
   },
   treeColumns: {
     weights: {
@@ -139,11 +145,22 @@ export const artworkState = reactive({
       updated: 1.15,
     },
   },
+  duplicateFileColumns: {
+    weights: {
+      name: 1.5,
+      path: 2.3,
+      type: 0.85,
+      resolution: 0.72,
+      frames: 0.56,
+      conflictPath: 2.8,
+    },
+  },
 });
 
 export const artworkPersisted = reactive({
   resourcesHydrated: false,
   preferredPreviewMode: "ai",
+  preferredDuplicatePreviewMode: "side-by-side",
   pendingResources: null,
   pendingResourcesScroll: null,
   pendingPreview: null,
@@ -260,6 +277,79 @@ export function refreshArtworkPreviewLayout() {
   previewBridge.applyPreviewScale?.();
 }
 
+export function getAnyResource(id) {
+  if (!id) {
+    return null;
+  }
+  return (
+    artworkState.resources.get(id)
+    || artworkState.duplicateResources.get(id)
+    || null
+  );
+}
+
+export const isDuplicateNodeSelected = computed(() => {
+  void artworkState.treeVersion;
+  return Boolean(
+    artworkState.nodes.get(artworkState.selectedNodeId)?.duplicateNode
+  );
+});
+
+export function duplicateNodeDisplayName(node) {
+  if (!node?.duplicateNode) {
+    return node?.name || "";
+  }
+  if (node.duplicateDiffLevel === "visual-diff") {
+    return t("tree.duplicateVisualDiff");
+  }
+  if (node.duplicateDiffLevel === "pixel-equal") {
+    return t("tree.duplicatePixelEqual");
+  }
+  if (node.duplicateDiffLevel === "identical") {
+    return t("tree.duplicateIdentical");
+  }
+  if (node.duplicateDiffLevel === "unknown") {
+    return t("tree.duplicateUnknown");
+  }
+  return t("tree.duplicateResources");
+}
+
+export function formatDuplicateDiffMeta(diffLevel) {
+  if (diffLevel === "visual-diff") {
+    return {
+      label: t("files.diffVisualDiff"),
+      title: t("files.diffVisualDiffTitle"),
+      stateClass: "is-visual-diff",
+    };
+  }
+  if (diffLevel === "pixel-equal") {
+    return {
+      label: t("files.diffPixelEqual"),
+      title: t("files.diffPixelEqualTitle"),
+      stateClass: "is-pixel-equal",
+    };
+  }
+  if (diffLevel === "identical") {
+    return {
+      label: t("files.diffIdentical"),
+      title: t("files.diffIdenticalTitle"),
+      stateClass: "is-identical",
+    };
+  }
+  if (diffLevel === "unknown") {
+    return {
+      label: "-",
+      title: t("files.diffUnknownTitle"),
+      stateClass: "is-unknown",
+    };
+  }
+  return {
+    label: "…",
+    title: t("files.diffLoadingTitle"),
+    stateClass: "is-loading",
+  };
+}
+
 export function indexTree(groups) {
   artworkState.nodes.clear();
   artworkState.parents.clear();
@@ -267,6 +357,9 @@ export function indexTree(groups) {
   const append = (nodes, depth, parentId, inheritedVirtualGroup = false) => {
     for (const node of nodes || []) {
       node.virtualGroup = inheritedVirtualGroup || Boolean(node.virtualGroup);
+      node.duplicateNode = Boolean(node.duplicateNode);
+      node.duplicateGroup = Boolean(node.duplicateGroup);
+      node.duplicateDiffLevel = String(node.duplicateDiffLevel || "");
       artworkState.nodes.set(node.id, { ...node, depth });
       artworkState.parents.set(node.id, parentId);
       for (const fileId of node.fileIds || []) {
@@ -339,7 +432,7 @@ export function descendants(node) {
 
 export function directResources(node) {
   return (node?.fileIds || [])
-    .map((id) => artworkState.resources.get(id))
+    .map((id) => getAnyResource(id))
     .filter(Boolean);
 }
 
@@ -347,20 +440,26 @@ export function nodeResources(node, recursive = true) {
   const nodes = recursive ? descendants(node) : [node];
   const ids = new Set();
   for (const value of nodes) {
+    if (value.duplicateNode && !node?.duplicateNode) {
+      continue;
+    }
     for (const id of value.fileIds || []) {
       ids.add(id);
     }
   }
-  return [...ids].map((id) => artworkState.resources.get(id)).filter(Boolean);
+  return [...ids].map((id) => getAnyResource(id)).filter(Boolean);
 }
 
 export function firstResourceNode(nodes) {
   for (const node of nodes || []) {
-    if (node.fileIds?.length) {
+    if (!node.duplicateNode && node.fileIds?.length) {
       return node;
     }
   }
   for (const node of nodes || []) {
+    if (node.duplicateNode) {
+      continue;
+    }
     const child = firstResourceNode(node.children);
     if (child) {
       return child;
@@ -369,7 +468,32 @@ export function firstResourceNode(nodes) {
   return null;
 }
 
+function countDuplicateSubtree(node) {
+  let total = (node.fileIds || []).length;
+  for (const child of node.children || []) {
+    total += countDuplicateSubtree(child);
+  }
+  node.totalCount = total;
+  node.generatedCount = 0;
+  node.selectableCount = 0;
+  node.selectedCount = 0;
+  node.excludedCount = total;
+  node.unavailableCount = 0;
+  return total;
+}
+
 function countNode(node) {
+  if (node.duplicateNode) {
+    countDuplicateSubtree(node);
+    return {
+      total: 0,
+      generated: 0,
+      selectable: 0,
+      selected: 0,
+      excluded: 0,
+      unavailable: 0,
+    };
+  }
   const directItems = directResources(node);
   let total = 0;
   let generated = 0;
@@ -420,6 +544,9 @@ export function updateAllNodeCounts() {
 }
 
 export function schemeSummary(node) {
+  if (node.duplicateNode) {
+    return "-";
+  }
   const schemes = new Set();
   const schemeNames = new Map(
     (artworkState.schemes || []).map((scheme) => [scheme.algorithm, scheme.name])
@@ -429,6 +556,9 @@ export function schemeSummary(node) {
     return schemeNames.get(key) || key;
   };
   const collect = (value) => {
+    if (value.duplicateNode) {
+      return;
+    }
     if (value.fileIds?.length) {
       schemes.add(value.skipGeneration ? t("tree.schemeSkip") : schemeLabel(value));
     }
@@ -460,9 +590,11 @@ export function filteredTree() {
     return artworkState.tree;
   }
   const filterNode = (node, includeSubtree = false) => {
-    const nodeDisplayName = node.virtualGroup
-      ? t("tree.fileStructure")
-      : String(node.name || "");
+    const nodeDisplayName = node.duplicateNode
+      ? duplicateNodeDisplayName(node)
+      : node.virtualGroup
+        ? t("tree.fileStructure")
+        : String(node.name || "");
     const selfMatches = nodeDisplayName.toLocaleLowerCase().includes(query);
     const includeChildren = includeSubtree || selfMatches;
     const children = (node.children || [])
@@ -571,6 +703,21 @@ export function syncTreeToResource(resourceId, { scroll = true } = {}) {
 
 export function filteredResources() {
   const query = artworkState.search.trim().toLowerCase();
+  const selectedNode = artworkState.nodes.get(artworkState.selectedNodeId);
+  if (selectedNode?.duplicateNode) {
+    let resources = selectedNode.duplicateGroup
+      ? nodeResources(selectedNode, true)
+      : directResources(selectedNode);
+    if (query) {
+      resources = resources.filter((resource) => {
+        return resource.path.toLowerCase().includes(query)
+          || resource.fileName.toLowerCase().includes(query)
+          || (resource.conflictPath || "").toLowerCase().includes(query)
+          || (resource.resourcePath || "").toLowerCase().includes(query);
+      });
+    }
+    return resources.sort((left, right) => left.path.localeCompare(right.path));
+  }
   let resources;
   if (query) {
     resources = [...artworkState.resources.values()]
@@ -581,8 +728,7 @@ export function filteredResources() {
       })
       .sort((left, right) => left.path.localeCompare(right.path));
   } else {
-    const node = artworkState.nodes.get(artworkState.selectedNodeId);
-    resources = directResources(node)
+    resources = directResources(selectedNode)
       .sort((left, right) => left.path.localeCompare(right.path));
   }
   if (artworkState.fileStatusFilter === "generated") {
@@ -1016,6 +1162,27 @@ export function formatPreviewDetailLine(detail) {
   const dimensions = detail.width && detail.height
     ? `${detail.width}x${detail.height}`
     : t("preview.unknownSize");
+  if (detail.duplicate) {
+    const conflictDims = detail.conflictWidth && detail.conflictHeight
+      ? `${detail.conflictWidth}x${detail.conflictHeight}`
+      : "";
+    const conflictFrames = Number(detail.conflictFrameCount || 0);
+    const hasConflictDiffMeta = Boolean(
+      (conflictDims && conflictDims !== dimensions)
+      || (conflictFrames > 0 && conflictFrames !== Number(detail.frameCount || 0))
+    );
+    const conflictSuffix = hasConflictDiffMeta
+      ? t("preview.duplicateConflictMetaSuffix", {
+        dimensions: conflictDims || t("preview.unknownSize"),
+        frames: Math.max(1, conflictFrames || 1),
+      })
+      : "";
+    return t("preview.duplicateDetailLine", {
+      dimensions,
+      frames: detail.frameCount,
+      size: formatBytes(detail.size),
+    }) + conflictSuffix;
+  }
   const scales = (detail.generatedScales || []).join("/x");
   const generated = detail.generated
     ? t("preview.generatedScales", { scales })
@@ -1279,7 +1446,7 @@ async function pumpResourceMetadata() {
     const payload = await apiJson("POST", "resource-metadata", { ids });
     if (revision === metadataRevision && Array.isArray(payload.resources)) {
       for (const item of payload.resources) {
-        const resource = artworkState.resources.get(item.id);
+        const resource = getAnyResource(item.id);
         if (!resource) {
           continue;
         }
@@ -1294,7 +1461,7 @@ async function pumpResourceMetadata() {
   } catch {
     if (revision === metadataRevision) {
       for (const id of ids) {
-        const resource = artworkState.resources.get(id);
+        const resource = getAnyResource(id);
         if (!resource) {
           continue;
         }
@@ -1512,9 +1679,39 @@ export async function showDeleteResourcesDialog(resources) {
   });
 }
 
+async function copyTextToClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.append(textarea);
+    textarea.select();
+    document.execCommand("copy");
+    textarea.remove();
+  }
+}
+
 export async function runResourceCommand(resourceId, command, extra = {}) {
-  const resource = artworkState.resources.get(resourceId);
+  const resource = getAnyResource(resourceId);
   if (!resource) {
+    return;
+  }
+  if (command === "locate-conflict") {
+    if (resource.conflictResourceId) {
+      locateResourceInMainList(resource.conflictResourceId);
+    }
+    return;
+  }
+  if (command === "copy-conflict-path") {
+    const targetPath = String(resource.conflictPath || "");
+    if (!targetPath) {
+      return;
+    }
+    await copyTextToClipboard(targetPath);
+    showTemporaryNotice(t("files.noticeCopied", { path: targetPath }));
     return;
   }
   if (command === "jump-mapping") {
@@ -1533,18 +1730,7 @@ export async function runResourceCommand(resourceId, command, extra = {}) {
     return;
   }
   if (command === "copy-path") {
-    try {
-      await navigator.clipboard.writeText(resource.path);
-    } catch {
-      const textarea = document.createElement("textarea");
-      textarea.value = resource.path;
-      textarea.style.position = "fixed";
-      textarea.style.opacity = "0";
-      document.body.append(textarea);
-      textarea.select();
-      document.execCommand("copy");
-      textarea.remove();
-    }
+    await copyTextToClipboard(resource.path);
     showTemporaryNotice(t("files.noticeCopied", { path: resource.path }));
     return;
   }
@@ -1958,6 +2144,28 @@ export async function loadArtwork(preserveUi = false) {
         ];
       })
     );
+    artworkState.duplicateResources = new Map(
+      (data.duplicateResources || []).map((resource) => {
+        const path = String(resource.path || resource.name || "");
+        return [
+          resource.id,
+          {
+            ...resource,
+            duplicate: true,
+            path,
+            fileName: String(resource.fileName || path.split("/").pop() || path),
+            conflictPath: String(resource.conflictPath || ""),
+            conflictResourceId: String(resource.conflictResourceId || ""),
+            diffLevel: String(resource.diffLevel || ""),
+            metadataLoaded:
+              typeof resource.width === "number"
+              && typeof resource.height === "number"
+              && typeof resource.frameCount === "number",
+            metadataAvailable: Boolean(resource.metadataAvailable),
+          },
+        ];
+      })
+    );
     artworkState.selectedIds = new Set(
       (data.resources || [])
         .filter((resource) => resource.selected)
@@ -2007,7 +2215,7 @@ export async function loadArtwork(preserveUi = false) {
         }
       }
       artworkState.search = previousSearch;
-      artworkState.currentId = artworkState.resources.has(previousCurrentId)
+      artworkState.currentId = getAnyResource(previousCurrentId)
         ? previousCurrentId
         : "";
     } else if (restored) {
@@ -2024,7 +2232,7 @@ export async function loadArtwork(preserveUi = false) {
       }
       if (
         restored.currentId
-        && artworkState.resources.has(restored.currentId)
+        && getAnyResource(restored.currentId)
       ) {
         artworkState.currentId = restored.currentId;
       }

@@ -660,6 +660,36 @@ input:focus-visible,
   background: var(--primary);
 }
 
+.row-resizer {
+  position: relative;
+  height: 8px;
+  flex: 0 0 auto;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.row-resizer::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 3px;
+  height: 2px;
+  width: 46px;
+  border-radius: 999px;
+  background: var(--line-strong);
+  transform: translateX(-50%);
+}
+
+.row-resizer:hover::before,
+.row-resizer.dragging::before {
+  background: var(--primary);
+}
+
+body.row-resizing {
+  cursor: row-resize;
+  user-select: none;
+}
+
 .mapping-workspace {
   min-height: 0;
   flex: 1;
@@ -787,7 +817,7 @@ input:focus-visible,
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
 }
 
 .preview-column > .preview-panel {
@@ -799,6 +829,12 @@ input:focus-visible,
   flex: 0 1 auto;
   min-height: 112px;
   max-height: 48%;
+}
+
+.preview-column.has-custom-properties-height > .properties-panel {
+  flex: 0 0 var(--properties-height);
+  height: var(--properties-height);
+  max-height: none;
 }
 
 .properties-body {
@@ -1930,6 +1966,17 @@ input:focus-visible,
   column-gap: 0;
 }
 
+.file-table.is-duplicate-mode .file-header,
+.file-table.is-duplicate-mode .file-row {
+  grid-template-columns:
+    minmax(0, var(--dup-name-weight, 1.5fr))
+    minmax(0, var(--dup-path-weight, 2.3fr))
+    minmax(76px, var(--dup-type-weight, 0.85fr))
+    minmax(0, var(--dup-resolution-weight, 0.72fr))
+    minmax(52px, var(--dup-frames-weight, 0.56fr))
+    minmax(0, var(--dup-conflict-weight, 2.8fr));
+}
+
 .file-header {
   min-height: 28px;
   padding: 0 calc(8px + var(--file-scrollbar-width, 0px)) 0 8px;
@@ -1951,7 +1998,8 @@ input:focus-visible,
 .file-row > .file-seed,
 .file-row > .file-mapping,
 .file-row > .file-state,
-.file-row > .file-updated {
+.file-row > .file-updated,
+.file-row > .file-conflict-path {
   min-width: 0;
   align-self: stretch;
   display: flex;
@@ -1974,7 +2022,8 @@ input:focus-visible,
 .file-row > .file-seed,
 .file-row > .file-mapping,
 .file-row > .file-state,
-.file-row > .file-updated {
+.file-row > .file-updated,
+.file-row > .file-conflict-path {
   padding: 0 6px;
 }
 
@@ -2093,7 +2142,8 @@ body.mapping-panel-resizing {
 .file-type,
 .file-resolution,
 .file-frames,
-.file-mapping {
+.file-mapping,
+.file-conflict-path {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2126,9 +2176,14 @@ body.mapping-panel-resizing {
 .file-resolution,
 .file-frames,
 .file-state,
-.file-updated {
+.file-updated,
+.file-conflict-path {
   color: var(--text-faint);
   font-size: 10px;
+}
+
+.file-conflict-path {
+  color: var(--text-muted);
 }
 
 .file-row > .file-updated {
@@ -2522,6 +2577,38 @@ body.mapping-panel-resizing {
   user-select: none;
   pointer-events: none;
   will-change: transform;
+}
+
+.compare-pane-label {
+  position: absolute;
+  top: 6px;
+  z-index: 3;
+  max-width: calc(100% - 12px);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(18, 26, 36, 0.72);
+  color: #f4f7fb;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+}
+
+.compare-pane-label-left {
+  left: 6px;
+}
+
+.compare-pane-label-right {
+  right: 6px;
+}
+
+.side-by-side-pane-right .compare-pane-label-right {
+  left: 6px;
+  right: auto;
 }
 
 .side-by-side-divider {

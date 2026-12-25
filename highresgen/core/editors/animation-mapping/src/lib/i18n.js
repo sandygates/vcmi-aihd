@@ -4,9 +4,9 @@ const STORAGE_KEY = "aihd.studio.lang.v1";
 
 const MESSAGES = {
   "zh-CN": {
-    pageTitle: "动画对帧",
+    pageTitle: "选帧匹配",
     eyebrow: "FRAME MATCH",
-    heading: "动画对帧",
+    heading: "选帧匹配",
     ruleHint: "先扫描，再拖拽调整；更改即时保存到工程配置",
     statusSaved: "已保存",
     statusSavedAt: "已保存 {time}",

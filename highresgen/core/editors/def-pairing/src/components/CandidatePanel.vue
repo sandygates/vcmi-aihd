@@ -480,7 +480,7 @@ function selectCandidate(candidate) {
         <input
           v-model="search"
           type="search"
-          placeholder="path"
+          :placeholder="t('searchPlaceholder')"
         >
       </label>
       <div class="panel-toolbar">
@@ -552,9 +552,9 @@ function selectCandidate(candidate) {
       <table class="candidate-sheet">
         <thead>
           <tr>
-            <th class="path-column">path</th>
-            <th class="frame-column">frame</th>
-            <th class="pic-column">pic</th>
+            <th class="path-column">{{ t("colPath") }}</th>
+            <th class="frame-column">{{ t("colFrame") }}</th>
+            <th class="pic-column">{{ t("colPic") }}</th>
           </tr>
         </thead>
         <tbody>

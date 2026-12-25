@@ -19,7 +19,8 @@ main {
 .workbench {
   min-height: 0;
   flex: 1;
-  grid-template-columns: minmax(330px, 390px) minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width, 350px) 8px minmax(0, 1fr);
+  gap: 0;
   margin-top: 0;
   overflow: hidden;
 }
@@ -31,8 +32,57 @@ main {
   min-height: 0;
   max-height: 100%;
   flex-direction: column;
-  gap: 9px;
+  gap: 0;
   overflow: hidden;
+}
+
+.contour-resizer {
+  position: relative;
+  flex: 0 0 auto;
+  touch-action: none;
+  user-select: none;
+}
+
+.contour-resizer.is-vertical {
+  width: 8px;
+  cursor: col-resize;
+}
+
+.contour-resizer.is-vertical::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 2px;
+  height: 44px;
+  border-radius: 999px;
+  background: var(--line-strong);
+  transform: translateY(-50%);
+  transition: background 120ms ease;
+}
+
+.contour-resizer.is-horizontal {
+  height: 8px;
+  width: 100%;
+  cursor: row-resize;
+}
+
+.contour-resizer.is-horizontal::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 3px;
+  height: 2px;
+  width: 44px;
+  border-radius: 999px;
+  background: var(--line-strong);
+  transform: translateX(-50%);
+  transition: background 120ms ease;
+}
+
+.contour-resizer:hover::before,
+.contour-resizer.dragging::before {
+  background: var(--selected, #2563eb);
 }
 
 .sidebar .panel {
@@ -571,6 +621,300 @@ main {
   overflow: hidden;
 }
 
+.workspace > .workspace-toolbar {
+  position: relative;
+  z-index: 20;
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--surface-muted, #f5f7f9);
+  border-bottom: 1px solid var(--line);
+}
+
+.workspace-toolbar .toolbar-strip {
+  margin: 0;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.workspace-toolbar .toolbar-strip + .toolbar-strip {
+  border-top: 1px solid var(--line);
+}
+
+.toolbar-sep {
+  width: 1px;
+  height: 20px;
+  flex: 0 0 auto;
+  background: var(--line);
+}
+
+.workspace-toolbar .edit-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.workspace-toolbar .edit-panel .panel-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  margin: 0;
+  padding: 0;
+  border-bottom: 0;
+}
+
+.workspace-toolbar .edit-panel .panel-heading h2 {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.workspace-toolbar .edit-panel .panel-heading .button {
+  min-height: 25px;
+  padding: 0 8px;
+}
+
+.workspace-toolbar .edit-panel .segmented,
+.workspace-toolbar .edit-panel .segmented.segmented-3 {
+  display: inline-flex;
+  width: auto;
+  margin: 0;
+}
+
+.workspace-toolbar .edit-panel .segmented button {
+  min-height: 25px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+
+.workspace-toolbar .edit-panel .button-grid {
+  display: inline-flex;
+  width: auto;
+  gap: 4px;
+  margin: 0;
+}
+
+.workspace-toolbar .edit-panel .button-grid .button {
+  min-height: 25px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+
+.params-popover-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.workspace-toolbar .edit-panel .params-toggle-button {
+  min-height: 25px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+
+.workspace-toolbar .edit-panel .params-toggle-button.is-active {
+  color: #ffffff;
+  border-color: var(--selected);
+  background: var(--selected);
+}
+
+.params-popover {
+  position: absolute;
+  z-index: 60;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 280px;
+  max-width: min(320px, calc(100vw - 32px));
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--surface, #ffffff);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+}
+
+.params-popover .adjustment-panel {
+  margin: 0;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 7px;
+  box-shadow: none;
+  background: transparent;
+}
+
+.params-popover .adjustment-panel > h2 {
+  margin: 0 0 8px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.workspace-toolbar .edit-panel .auto-cutout-field {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 6px;
+  margin: 0;
+  padding: 0;
+  border-top: 0;
+}
+
+.workspace-toolbar .edit-panel .auto-cutout-field .field-label {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.workspace-toolbar .edit-panel .auto-cutout-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+}
+
+.workspace-toolbar .edit-panel .auto-cutout-grid .auto-cutout-button {
+  min-height: 24px;
+  padding: 0 7px;
+}
+
+.workspace-toolbar .edit-panel .auto-cutout-grid .auto-cutout-button.auto-cutout-span {
+  grid-column: auto;
+}
+
+.workspace-toolbar .edit-panel .auto-cutout-status {
+  min-height: 0;
+  margin: 0;
+}
+
+.workspace-toolbar .edit-panel .auto-cutout-status:empty {
+  display: none;
+}
+
+.workspace-toolbar .edit-panel .sam-point-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 6px;
+  padding: 5px 8px;
+}
+
+.workspace-toolbar .edit-panel .sam-point-panel[hidden] {
+  display: none;
+}
+
+.workspace-toolbar .edit-panel .sam-submode-tabs {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 4px;
+}
+
+.workspace-toolbar .edit-panel .sam-point-hint,
+.workspace-toolbar .edit-panel .sam-point-status {
+  min-height: 0;
+  margin-top: 0;
+}
+
+.workspace-toolbar .edit-panel .sam-point-status:empty {
+  display: none;
+}
+
+.workspace-toolbar .edit-panel .contour-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--line);
+}
+
+.workspace-toolbar .display-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.workspace-toolbar .display-panel > h2 {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 24px;
+  white-space: nowrap;
+}
+
+.workspace-toolbar .display-panel .view-tabs {
+  display: inline-flex;
+  width: auto;
+  gap: 4px;
+  margin: 0;
+}
+
+.workspace-toolbar .display-panel .view-tabs button,
+.workspace-toolbar .display-panel .zoom-group button,
+.workspace-toolbar .display-panel .rendering-group button {
+  min-height: 24px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+
+.workspace-toolbar .display-panel .field {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 6px;
+  margin: 0;
+}
+
+.workspace-toolbar .display-panel .field .field-label {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.workspace-toolbar .display-panel .zoom-group,
+.workspace-toolbar .display-panel .rendering-group {
+  display: inline-flex;
+  width: auto;
+  gap: 4px;
+  margin: 0;
+}
+
+.workspace-toolbar .display-panel .ai-source-field {
+  margin: 0;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+
+.workspace-toolbar .display-panel .ai-source-tabs {
+  display: inline-flex;
+  gap: 4px;
+  margin: 0;
+}
+
+.workspace-toolbar .display-panel .ai-source-actions {
+  margin: 0;
+}
+
+.workspace-toolbar .display-panel .ai-source-status {
+  min-height: 0;
+  margin: 0;
+}
+
+.workspace-toolbar .display-panel .ai-source-status:empty {
+  display: none;
+}
+
 .contour-toast {
   position: absolute;
   z-index: 40;
@@ -617,9 +961,14 @@ main {
   display: grid;
   min-height: 0;
   flex: 1;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns:
+    var(--canvas-w1, 1fr)
+    8px
+    var(--canvas-w2, 1fr)
+    8px
+    var(--canvas-w3, 1fr);
   align-items: stretch;
-  gap: 10px;
+  gap: 0;
   padding: 10px;
   overflow: hidden;
 }
@@ -832,11 +1181,16 @@ main {
 
 @media (max-width: 1100px) {
   .workbench {
-    grid-template-columns: minmax(300px, 350px) minmax(0, 1fr);
+    grid-template-columns: var(--sidebar-width, 320px) 8px minmax(0, 1fr);
   }
 
   .canvas-layout {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .canvas-resizer {
+    display: none;
   }
 
   .reference-panel:last-child {
@@ -859,11 +1213,17 @@ main {
   .workbench {
     height: auto;
     grid-template-columns: minmax(0, 1fr);
+    gap: 9px;
     overflow: visible;
+  }
+
+  .contour-resizer {
+    display: none;
   }
 
   .sidebar {
     max-height: none;
+    gap: 9px;
     overflow: visible;
   }
 

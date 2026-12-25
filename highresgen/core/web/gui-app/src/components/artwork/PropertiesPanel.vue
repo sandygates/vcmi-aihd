@@ -3,7 +3,9 @@ import { computed } from "vue";
 import { t } from "../../lib/i18n.js";
 import {
   artworkState,
+  formatDuplicateDiffMeta,
   formatPreviewDetailLine,
+  getAnyResource,
 } from "../../stores/artworkStore.js";
 import StudioPanel from "../common/StudioPanel.vue";
 import AiConfigSection from "./AiConfigSection.vue";
@@ -13,7 +15,7 @@ const currentResource = computed(() => {
   if (artworkState.preview.multiple || !artworkState.preview.id) {
     return null;
   }
-  return artworkState.resources.get(artworkState.preview.id) || null;
+  return getAnyResource(artworkState.preview.id);
 });
 
 const previewName = computed(() => {
@@ -65,6 +67,20 @@ const previewSource = computed(() => {
     return "";
   }
   const detail = artworkState.preview.detail;
+  const res = currentResource.value;
+  if (detail?.duplicate || res?.duplicate) {
+    const conflictPath = detail?.conflictPath || res?.conflictPath || "";
+    const diffLevel = detail?.diffLevel || res?.diffLevel || "";
+    const diffLabel = diffLevel ? formatDuplicateDiffMeta(diffLevel).label : "";
+    const parts = [];
+    if (diffLabel && diffLabel !== "-" && diffLabel !== "…") {
+      parts.push(t("properties.diffLevelLabel", { level: diffLabel }));
+    }
+    if (conflictPath) {
+      parts.push(t("properties.conflictPathLabel", { path: conflictPath }));
+    }
+    return parts.join(" | ");
+  }
   if (detail) {
     return detail.sourcePath
       ? `${detail.sourcePath} | ${detail.sourceEntry || "-"}${
@@ -72,7 +88,6 @@ const previewSource = computed(() => {
       }`
       : detail.reference || "";
   }
-  const res = currentResource.value;
   return res?.sourcePath
     ? `${res.sourcePath} | ${res.sourceEntry || "-"}`
     : "";
@@ -92,7 +107,7 @@ const previewSource = computed(() => {
         <span id="preview-detail">{{ previewDetail }}</span>
         <span id="preview-source">{{ previewSource }}</span>
       </div>
-      <AiConfigSection />
+      <AiConfigSection v-if="!currentResource?.duplicate" />
     </div>
   </StudioPanel>
 </template>

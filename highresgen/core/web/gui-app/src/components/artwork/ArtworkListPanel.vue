@@ -13,7 +13,9 @@ import { handleApiError, studioState } from "../../stores/studioStore.js";
 import {
   artworkState,
   clearSelectedResources,
+  duplicateNodeDisplayName,
   formatResourceSeedCell,
+  isDuplicateNodeSelected,
   queueResourceMetadata,
   resourceMappingNames,
   resourceStateLabel,
@@ -62,7 +64,25 @@ const FILE_MINS = {
   state: 50,
   updated: 92,
 };
+const DUP_FILE_COLS = [
+  "name",
+  "path",
+  "type",
+  "resolution",
+  "frames",
+  "conflictPath",
+];
+const DUP_FILE_MINS = {
+  name: 70,
+  path: 100,
+  type: 76,
+  resolution: 54,
+  frames: 52,
+  conflictPath: 120,
+};
 let colResize = null;
+
+const isDuplicateMode = computed(() => isDuplicateNodeSelected.value);
 
 const menu = reactive({
   open: false,
@@ -72,6 +92,17 @@ const menu = reactive({
 });
 
 const fileTableStyle = computed(() => {
+  if (isDuplicateMode.value) {
+    const w = artworkState.duplicateFileColumns.weights;
+    return {
+      "--dup-name-weight": `${w.name}fr`,
+      "--dup-path-weight": `${w.path}fr`,
+      "--dup-type-weight": `${w.type}fr`,
+      "--dup-resolution-weight": `${w.resolution}fr`,
+      "--dup-frames-weight": `${w.frames}fr`,
+      "--dup-conflict-weight": `${w.conflictPath}fr`,
+    };
+  }
   const w = artworkState.fileColumns.weights;
   return {
     "--file-name-weight": `${w.name}fr`,
@@ -96,16 +127,24 @@ const activeStatusLabel = computed(
   () => statusLabels.value[artworkState.fileStatusFilter] || ""
 );
 
-const fileCountText = computed(() =>
-  artworkState.fileStatusFilter === "all"
+const fileCountText = computed(() => {
+  if (isDuplicateMode.value) {
+    return t("files.countLabel", { count: visibleResources.value.length });
+  }
+  return artworkState.fileStatusFilter === "all"
     ? t("files.countLabel", { count: visibleResources.value.length })
     : t("files.countFilteredLabel", {
       count: visibleResources.value.length,
       status: activeStatusLabel.value,
-    })
-);
+    });
+});
 
 const selectionSummaryText = computed(() => {
+  if (isDuplicateMode.value) {
+    return t("files.duplicateCountSummary", {
+      count: visibleResources.value.length,
+    });
+  }
   const rowCount = artworkState.selectedRowIds.size;
   return rowCount > 1
     ? t("files.selectedSummaryWithRows", {
@@ -118,10 +157,19 @@ const selectionSummaryText = computed(() => {
 const subtleNodeLabel = computed(() => {
   const node = artworkState.nodes.get(artworkState.selectedNodeId);
   const nodeLabel = node
-    ? (node.virtualGroup ? t("tree.fileStructure") : node.name || "")
+    ? (
+      node.duplicateNode
+        ? duplicateNodeDisplayName(node)
+        : node.virtualGroup
+          ? t("tree.fileStructure")
+          : node.name || ""
+    )
     : "";
   if (artworkState.search) {
     return t("files.searchHeader", { query: artworkState.search });
+  }
+  if (isDuplicateMode.value) {
+    return nodeLabel;
   }
   return artworkState.fileStatusFilter === "all"
     ? nodeLabel
@@ -142,11 +190,24 @@ const emptyMessage = computed(() => {
   if (artworkState.search) {
     return t("files.emptySearch");
   }
+  if (isDuplicateMode.value) {
+    return t("files.emptyDuplicates");
+  }
   if (artworkState.fileStatusFilter === "all") {
     return t("files.emptyCategory");
   }
   return t("files.emptyFiltered", { status: activeStatusLabel.value });
 });
+
+function conflictPathTitle(resource) {
+  if (!resource?.conflictPath) {
+    return "";
+  }
+  return t("files.conflictPathTooltip", {
+    path: resource.conflictPath,
+    resourcePath: resource.resourcePath || "",
+  });
+}
 
 function fileCheckMeta(resource) {
   const selected = artworkState.selectedIds.has(resource.id);
@@ -262,6 +323,10 @@ function onRowClick(event, resource) {
 }
 
 function onRowDragStart(event, resource) {
+  if (isDuplicateMode.value || resource.duplicate) {
+    event.preventDefault();
+    return;
+  }
   const ids = artworkState.selectedRowIds.has(resource.id)
     ? selectedRowResources().map((candidate) => candidate.id)
     : [resource.id];
@@ -283,6 +348,36 @@ function openResourceMenu(event, resource) {
     artworkState.filesVersion += 1;
   } else {
     syncTreeToResource(resource.id, { scroll: false });
+  }
+
+  if (resource.duplicate) {
+    menu.x = event.clientX;
+    menu.y = event.clientY;
+    menu.items = [
+      {
+        key: "locate-conflict",
+        label: t("files.menuLocateEffective"),
+        disabled: !resource.conflictResourceId,
+        action: () =>
+          runResourceCommand(resource.id, "locate-conflict").catch(handleApiError),
+      },
+      { type: "separator", key: "sep-dup" },
+      {
+        key: "copy-path",
+        label: t("files.menuCopyPath"),
+        action: () =>
+          runResourceCommand(resource.id, "copy-path").catch(handleApiError),
+      },
+      {
+        key: "copy-conflict-path",
+        label: t("files.menuCopyConflictPath"),
+        disabled: !resource.conflictPath,
+        action: () =>
+          runResourceCommand(resource.id, "copy-conflict-path").catch(handleApiError),
+      },
+    ];
+    menu.open = true;
+    return;
   }
 
   const selectedRows = selectedRowResources();
@@ -465,33 +560,50 @@ function measureColWidths() {
   return result;
 }
 
+function activeColumnConfig() {
+  if (isDuplicateMode.value) {
+    return {
+      cols: DUP_FILE_COLS,
+      mins: DUP_FILE_MINS,
+      bucket: artworkState.duplicateFileColumns,
+    };
+  }
+  return {
+    cols: FILE_COLS,
+    mins: FILE_MINS,
+    bucket: artworkState.fileColumns,
+  };
+}
+
 function beginColResize(col, event) {
   if (event.button !== 0) return;
   event.preventDefault();
-  const idx = FILE_COLS.indexOf(col);
-  if (idx < 0 || idx + 1 >= FILE_COLS.length) return;
+  const { cols, bucket } = activeColumnConfig();
+  const idx = cols.indexOf(col);
+  if (idx < 0 || idx + 1 >= cols.length) return;
   const startWidths = measureColWidths();
-  colResize = { col, idx, startX: event.clientX, startWidths };
-  artworkState.fileColumns.weights = { ...startWidths };
+  colResize = { col, idx, startX: event.clientX, startWidths, cols, bucket };
+  bucket.weights = { ...startWidths };
   event.currentTarget.setPointerCapture(event.pointerId);
   document.body.classList.add("file-column-resizing");
 }
 
 function moveColResize(event) {
   if (!colResize) return;
-  const prev = FILE_COLS[colResize.idx];
-  const next = FILE_COLS[colResize.idx + 1];
+  const { mins } = activeColumnConfig();
+  const prev = colResize.cols[colResize.idx];
+  const next = colResize.cols[colResize.idx + 1];
   const combined = colResize.startWidths[prev] + colResize.startWidths[next];
-  if (combined < FILE_MINS[prev] + FILE_MINS[next]) return;
+  if (combined < mins[prev] + mins[next]) return;
   const nextPrev = Math.min(
-    combined - FILE_MINS[next],
+    combined - mins[next],
     Math.max(
-      FILE_MINS[prev],
+      mins[prev],
       colResize.startWidths[prev] + event.clientX - colResize.startX
     )
   );
-  artworkState.fileColumns.weights[prev] = nextPrev;
-  artworkState.fileColumns.weights[next] = combined - nextPrev;
+  colResize.bucket.weights[prev] = nextPrev;
+  colResize.bucket.weights[next] = combined - nextPrev;
 }
 
 function endColResize(event) {
@@ -507,21 +619,22 @@ function endColResize(event) {
 function keyResizeCol(col, event) {
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
   event.preventDefault();
-  const idx = FILE_COLS.indexOf(col);
-  if (idx < 0 || idx + 1 >= FILE_COLS.length) return;
-  const prev = FILE_COLS[idx];
-  const next = FILE_COLS[idx + 1];
+  const { cols, mins, bucket } = activeColumnConfig();
+  const idx = cols.indexOf(col);
+  if (idx < 0 || idx + 1 >= cols.length) return;
+  const prev = cols[idx];
+  const next = cols[idx + 1];
   const widths = measureColWidths();
   const delta = event.key === "ArrowRight" ? 16 : -16;
   const combined = widths[prev] + widths[next];
-  if (combined < FILE_MINS[prev] + FILE_MINS[next]) return;
+  if (combined < mins[prev] + mins[next]) return;
   const nextPrev = Math.min(
-    combined - FILE_MINS[next],
-    Math.max(FILE_MINS[prev], widths[prev] + delta)
+    combined - mins[next],
+    Math.max(mins[prev], widths[prev] + delta)
   );
-  artworkState.fileColumns.weights = { ...widths };
-  artworkState.fileColumns.weights[prev] = nextPrev;
-  artworkState.fileColumns.weights[next] = combined - nextPrev;
+  bucket.weights = { ...widths };
+  bucket.weights[prev] = nextPrev;
+  bucket.weights[next] = combined - nextPrev;
   emit("layout-save");
 }
 
@@ -595,7 +708,7 @@ defineExpose({
           :placeholder="t('files.searchPlaceholder')"
           @update:model-value="setSearchQuery"
         />
-        <div class="panel-toolbar file-toolbar-actions">
+        <div v-if="!isDuplicateMode" class="panel-toolbar file-toolbar-actions">
           <div
             id="file-status-filter"
             class="segmented file-status-filter"
@@ -671,10 +784,11 @@ defineExpose({
       id="file-table"
       ref="tableRef"
       class="file-table"
+      :class="{ 'is-duplicate-mode': isDuplicateMode }"
       :style="fileTableStyle"
     >
       <div class="file-header">
-        <span class="file-select-cell" aria-hidden="true" />
+        <span v-if="!isDuplicateMode" class="file-select-cell" aria-hidden="true" />
         <span class="file-header-cell" data-file-column="name">
           <span>{{ t("files.colFile") }}</span>
           <span
@@ -745,7 +859,7 @@ defineExpose({
             @keydown="keyResizeCol('frames', $event)"
           />
         </span>
-        <span class="file-header-cell" data-file-column="seed">
+        <span v-if="!isDuplicateMode" class="file-header-cell" data-file-column="seed">
           <span :title="t('files.colSeedTitle')">{{ t("files.colSeed") }}</span>
           <span
             class="file-column-resizer"
@@ -759,7 +873,7 @@ defineExpose({
             @keydown="keyResizeCol('seed', $event)"
           />
         </span>
-        <span class="file-header-cell" data-file-column="mapping">
+        <span v-if="!isDuplicateMode" class="file-header-cell" data-file-column="mapping">
           <span>{{ t("files.colMapping") }}</span>
           <span
             class="file-column-resizer"
@@ -773,7 +887,7 @@ defineExpose({
             @keydown="keyResizeCol('mapping', $event)"
           />
         </span>
-        <span class="file-header-cell" data-file-column="state">
+        <span v-if="!isDuplicateMode" class="file-header-cell" data-file-column="state">
           <span>{{ t("files.colState") }}</span>
           <span
             class="file-column-resizer"
@@ -787,8 +901,11 @@ defineExpose({
             @keydown="keyResizeCol('state', $event)"
           />
         </span>
-        <span class="file-header-cell" data-file-column="updated">
+        <span v-if="!isDuplicateMode" class="file-header-cell" data-file-column="updated">
           <span :title="t('files.colUpdatedTitle')">{{ t("files.colUpdated") }}</span>
+        </span>
+        <span v-if="isDuplicateMode" class="file-header-cell" data-file-column="conflictPath">
+          <span :title="t('files.colConflictPathTitle')">{{ t("files.colConflictPath") }}</span>
         </span>
       </div>
 
@@ -815,13 +932,13 @@ defineExpose({
           }"
           :aria-selected="String(artworkState.selectedRowIds.has(resource.id))"
           tabindex="-1"
-          draggable="true"
+          :draggable="!isDuplicateMode"
           :data-resource-id="resource.id"
           @dragstart="onRowDragStart($event, resource)"
           @click="onRowClick($event, resource)"
           @contextmenu.prevent.stop="openResourceMenu($event, resource)"
         >
-          <span class="file-select-cell">
+          <span v-if="!isDuplicateMode" class="file-select-cell">
             <input
               type="checkbox"
               class="file-check"
@@ -854,7 +971,7 @@ defineExpose({
           <span class="file-frames" :title="framesTitle(resource)">
             {{ formatFrames(resource) }}
           </span>
-          <span class="file-seed">
+          <span v-if="!isDuplicateMode" class="file-seed">
             <span
               class="file-seed-badge"
               :class="formatResourceSeedCell(resource).stateClass"
@@ -864,6 +981,7 @@ defineExpose({
             </span>
           </span>
           <span
+            v-if="!isDuplicateMode"
             class="file-mapping"
             :class="{ 'has-mapping': resourceMappingNames(resource).length > 0 }"
             :title="
@@ -883,6 +1001,7 @@ defineExpose({
             </span>
           </span>
           <span
+            v-if="!isDuplicateMode"
             class="file-state"
             :class="{
               generated: resource.generated,
@@ -893,11 +1012,19 @@ defineExpose({
             {{ resourceStateLabel(resource) }}
           </span>
           <span
+            v-if="!isDuplicateMode"
             class="file-updated"
             :class="{ 'has-updated': Boolean(formatUpdated(resource)) }"
             :title="updatedTitle(resource)"
           >
             {{ formatUpdated(resource) || "-" }}
+          </span>
+          <span
+            v-if="isDuplicateMode"
+            class="file-conflict-path"
+            :title="conflictPathTitle(resource)"
+          >
+            {{ resource.conflictPath || "-" }}
           </span>
         </div>
       </div>

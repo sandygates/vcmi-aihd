@@ -8,6 +8,12 @@ export const VALID_PREVIEW_MODES = new Set([
   "split",
   "side-by-side",
 ]);
+export const VALID_DUPLICATE_PREVIEW_MODES = new Set([
+  "original",
+  "conflict",
+  "split",
+  "side-by-side",
+]);
 export const VALID_MAPPING_PREVIEW_MODES = new Set(["original", "cutout"]);
 export const VALID_MAPPING_PREVIEW_HD_MODES = new Set([
   "original",

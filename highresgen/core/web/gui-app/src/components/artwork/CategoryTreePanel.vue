@@ -12,7 +12,9 @@ import { studioState } from "../../stores/studioStore.js";
 import {
   artworkState,
   collapseAllTreeNodes,
+  duplicateNodeDisplayName,
   expandAllTreeNodes,
+  formatDuplicateDiffMeta,
   promptAddGroup,
   promptTreeName,
   schemeSummary,
@@ -171,7 +173,17 @@ function nodeCheckMeta(node) {
 }
 
 function nodeDisplayName(node) {
+  if (node.duplicateNode) {
+    return duplicateNodeDisplayName(node);
+  }
   return node.virtualGroup ? t("tree.fileStructure") : node.name;
+}
+
+function nodeNameTooltip(node) {
+  if (node.duplicateNode && node.duplicateDiffLevel) {
+    return formatDuplicateDiffMeta(node.duplicateDiffLevel).title;
+  }
+  return node.virtualGroup ? t("tree.autoManagedTooltip") : node.name;
 }
 
 function onSearchInput(value) {
@@ -735,7 +747,7 @@ defineExpose({
             </span>
             <span
               class="tree-name"
-              :title="node.virtualGroup ? t('tree.autoManagedTooltip') : node.name"
+              :title="nodeNameTooltip(node)"
             >
               {{ nodeDisplayName(node) }}
             </span>
@@ -746,13 +758,21 @@ defineExpose({
           <span
             class="tree-attribute tree-number tree-cell"
             :title="
-              t('tree.totalTooltip', {
-                generated: node.generatedCount || 0,
-                total: node.totalCount || 0,
-              })
+              node.duplicateNode
+                ? t('tree.duplicateTotalTooltip', {
+                  total: node.totalCount || 0,
+                })
+                : t('tree.totalTooltip', {
+                  generated: node.generatedCount || 0,
+                  total: node.totalCount || 0,
+                })
             "
           >
-            {{ node.generatedCount || 0 }}/{{ node.totalCount || 0 }}
+            {{
+              node.duplicateNode
+                ? (node.totalCount || 0)
+                : `${node.generatedCount || 0}/${node.totalCount || 0}`
+            }}
           </span>
         </div>
 

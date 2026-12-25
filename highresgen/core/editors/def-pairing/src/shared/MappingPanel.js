@@ -566,68 +566,78 @@ const MAPPING_PANEL_STYLE = `
 const MP_MESSAGES = {
   "zh-CN": {
     all: "全部",
-    unpaired: "未映射",
-    mapped: "已映射",
-    title: "映射",
-    editJsonTitle: "直接编辑映射配置 JSON",
-    animation: "动画对帧",
-    animationTitle: "进入动画对帧",
-    animationSingleTitle: "进入单帧动画对帧（在对应源 DEF 中选帧）",
+    unpaired: "未配对",
+    mapped: "已配对",
+    title: "目标列表",
+    colPath: "路径",
+    colFrame: "帧",
+    colPic: "图",
+    colSource: "源图",
+    searchPlaceholder: "路径",
+    editJsonTitle: "直接编辑替换配置 JSON",
+    animation: "选帧匹配",
+    animationTitle: "进入选帧匹配",
+    animationSingleTitle: "进入单帧选帧匹配（在对应源 DEF 中选帧）",
     add: "添加",
     clear: "解绑",
     clearTarget: "解绑 {id}:{frame}",
-    clearSelected: "解绑选中的映射",
+    clearSelected: "解绑选中的配对",
     search: "搜索",
     dedupe: "去重",
     dedupeTitle: "删除重复图片，每个文件只保留相同图片中的一帧",
     statusCol: "状态",
-    emptyText: "没有符合条件的映射",
-    otherMapping: "其他映射",
+    emptyText: "没有符合条件的配对",
+    otherMapping: "其他方案",
     aiReady: "有",
     aiGenerating: "生成中",
     aiFailed: "失败",
     aiNone: "无",
-    groupCountTitle: "当前映射 {mapped} 帧，其他映射 {external} 帧，共 {total} 帧",
+    groupCountTitle: "当前方案 {mapped} 帧，其他方案 {external} 帧，共 {total} 帧",
     aiSummaryPending: "{ready} / {total} 生成中",
     conflictBadge: "重复: {names}",
-    conflictTitle: "重复映射冲突：该目标帧同时在 {names} 中存在映射",
-    externalBadge: "已被 {names} 映射",
-    externalSourceTitle: "已在其他映射 {names} 中映射到 {source}",
-    externalTitle: "已在其他映射 {names} 中映射",
+    conflictTitle: "重复配对冲突：该目标帧同时在 {names} 中存在配对",
+    externalBadge: "已被 {names} 配对",
+    externalSourceTitle: "已在其他方案 {names} 中配对到 {source}",
+    externalTitle: "已在其他方案 {names} 中配对",
     savePathTitle: "保存至 {path}",
     saveCurrentTitle: "保存当前配对",
     framesCount: "{count} 帧",
   },
   en: {
     all: "All",
-    unpaired: "Unmapped",
-    mapped: "Mapped",
-    title: "Mappings",
-    editJsonTitle: "Edit mapping config JSON",
+    unpaired: "Unpaired",
+    mapped: "Paired",
+    title: "Target List",
+    colPath: "Path",
+    colFrame: "Frame",
+    colPic: "Pic",
+    colSource: "Source",
+    searchPlaceholder: "Path",
+    editJsonTitle: "Edit replace config JSON",
     animation: "Frames",
     animationTitle: "Open Frame Match",
     animationSingleTitle: "Open single-frame Frame Match",
     add: "Add",
     clear: "Unbind",
     clearTarget: "Unbind {id}:{frame}",
-    clearSelected: "Unbind selected mapping",
+    clearSelected: "Unbind selected pairing",
     search: "Search",
     dedupe: "Dedupe",
     dedupeTitle: "Keep only one frame per identical image within each file",
     statusCol: "Status",
-    emptyText: "No matching mappings",
-    otherMapping: "other mapping",
+    emptyText: "No matching pairings",
+    otherMapping: "other scheme",
     aiReady: "HD",
     aiGenerating: "Gen...",
     aiFailed: "Failed",
     aiNone: "None",
-    groupCountTitle: "{mapped} mapped here, {external} in other mappings, {total} total",
+    groupCountTitle: "{mapped} paired here, {external} in other schemes, {total} total",
     aiSummaryPending: "{ready} / {total} gen...",
     conflictBadge: "Dup: {names}",
-    conflictTitle: "Duplicate conflict: target frame is also mapped in {names}",
-    externalBadge: "Mapped by {names}",
-    externalSourceTitle: "Mapped in {names} to {source}",
-    externalTitle: "Mapped in {names}",
+    conflictTitle: "Duplicate conflict: target frame is also paired in {names}",
+    externalBadge: "Paired by {names}",
+    externalSourceTitle: "Paired in {names} to {source}",
+    externalTitle: "Paired in {names}",
     savePathTitle: "Save to {path}",
     saveCurrentTitle: "Save current pairings",
     framesCount: "{count} frames",
@@ -697,6 +707,10 @@ function sourceLabel(item, frameIndex) {
 }
 
 class MappingPanel extends HTMLElement {
+  static get observedAttributes() {
+    return ["panel-title"];
+  }
+
   constructor() {
     super();
     this.state = {
@@ -749,7 +763,7 @@ class MappingPanel extends HTMLElement {
         <div class="toolbar">
           <label class="search-field">
             <span class="search-label">${mpT("search")}</span>
-            <input type="search" placeholder="path">
+            <input type="search" placeholder="${mpT("searchPlaceholder")}">
           </label>
           <div class="panel-actions">
             <button class="action-button edit-config" type="button" title="${mpT("editJsonTitle")}">
@@ -779,10 +793,10 @@ class MappingPanel extends HTMLElement {
           <table>
             <thead>
               <tr>
-                <th class="path-column">path</th>
-                <th class="frame-column">frame</th>
-                <th class="pic-column">pic</th>
-                <th class="source-column">source</th>
+                <th class="path-column">${mpT("colPath")}</th>
+                <th class="frame-column">${mpT("colFrame")}</th>
+                <th class="pic-column">${mpT("colPic")}</th>
+                <th class="source-column">${mpT("colSource")}</th>
                 <th class="ai-status-column" hidden>${mpT("statusCol")}</th>
               </tr>
             </thead>
@@ -810,6 +824,10 @@ class MappingPanel extends HTMLElement {
     this.filtersElement = this.shadow.querySelector(".filters");
     this.tableWrap = this.shadow.querySelector(".table-wrap");
     this.tbody = this.shadow.querySelector("tbody");
+    this.pathHeader = this.shadow.querySelector(".path-column");
+    this.frameHeader = this.shadow.querySelector(".frame-column");
+    this.picHeader = this.shadow.querySelector(".pic-column");
+    this.sourceHeader = this.shadow.querySelector(".source-column");
     this.aiStatusHeader = this.shadow.querySelector(".ai-status-column");
     this.buildFilters();
     this.bindEvents();
@@ -850,15 +868,27 @@ class MappingPanel extends HTMLElement {
     this._unsubLang = null;
   }
 
+  attributeChangedCallback(name) {
+    if (name === "panel-title") {
+      this.applyLocalizedChrome();
+    }
+  }
+
   applyLocalizedChrome() {
-    if (this.titleElement) this.titleElement.textContent = mpT("title");
+    const customTitle = this.getAttribute("panel-title") || this.state.panelTitle;
+    if (this.titleElement) this.titleElement.textContent = customTitle || mpT("title");
     if (this.editConfigButton) this.editConfigButton.title = mpT("editJsonTitle");
     if (this.animationLabelElement) this.animationLabelElement.textContent = mpT("animation");
     if (this.addLabelElement) this.addLabelElement.textContent = mpT("add");
     if (this.clearLabelElement) this.clearLabelElement.textContent = mpT("clear");
     if (this.searchLabelElement) this.searchLabelElement.textContent = mpT("search");
+    if (this.searchInput) this.searchInput.placeholder = mpT("searchPlaceholder");
     if (this.dedupeLabelElement) this.dedupeLabelElement.textContent = mpT("dedupe");
     if (this.dedupeToggleElement) this.dedupeToggleElement.title = mpT("dedupeTitle");
+    if (this.pathHeader) this.pathHeader.textContent = mpT("colPath");
+    if (this.frameHeader) this.frameHeader.textContent = mpT("colFrame");
+    if (this.picHeader) this.picHeader.textContent = mpT("colPic");
+    if (this.sourceHeader) this.sourceHeader.textContent = mpT("colSource");
     if (this.aiStatusHeader) this.aiStatusHeader.textContent = mpT("statusCol");
     if (this.filterButtons) {
       for (const [value, button] of this.filterButtons) {

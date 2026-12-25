@@ -25,8 +25,76 @@ const API_BASE = embedded.value
   : window.location.pathname.replace(/\/$/, "");
 const UI_STORAGE_KEY = `cutoutBoundary.state.v1:${API_BASE || "/"}`;
 const AUTOSAVE_DELAY_MS = 250;
+const DEFAULT_TOOL_PANEL_WIDTH = 270;
+const MIN_TOOL_PANEL_WIDTH = 200;
+const MAX_TOOL_PANEL_WIDTH = 520;
 
+const workspaceRef = ref(null);
 const canvasPanelRef = ref(null);
+const toolPanelWidth = ref(DEFAULT_TOOL_PANEL_WIDTH);
+const resizingPane = ref(false);
+let paneResizeState = null;
+
+const workspaceStyle = computed(() => ({
+  "--tool-panel-width": `${toolPanelWidth.value}px`,
+}));
+
+function clampToolPanelWidth(nextWidth) {
+  const total = workspaceRef.value?.clientWidth || 1000;
+  const maxWidth = Math.min(MAX_TOOL_PANEL_WIDTH, Math.max(MIN_TOOL_PANEL_WIDTH, total - 320));
+  return Math.min(maxWidth, Math.max(MIN_TOOL_PANEL_WIDTH, Math.round(nextWidth)));
+}
+
+function startPaneResize(event) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  paneResizeState = {
+    startX: event.clientX,
+    startWidth: toolPanelWidth.value,
+  };
+  resizingPane.value = true;
+  event.currentTarget.setPointerCapture(event.pointerId);
+}
+
+function movePaneResize(event) {
+  if (!paneResizeState) return;
+  toolPanelWidth.value = clampToolPanelWidth(
+    paneResizeState.startWidth + (event.clientX - paneResizeState.startX)
+  );
+  if (!zoomManual.value && currentImage) {
+    fitCanvas(false);
+  }
+}
+
+function endPaneResize(event) {
+  if (!paneResizeState) return;
+  if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+    event.currentTarget.releasePointerCapture(event.pointerId);
+  }
+  paneResizeState = null;
+  resizingPane.value = false;
+  scheduleUiStateSave();
+}
+
+function resetPaneWidth() {
+  toolPanelWidth.value = clampToolPanelWidth(DEFAULT_TOOL_PANEL_WIDTH);
+  if (!zoomManual.value && currentImage) {
+    fitCanvas(false);
+  }
+  scheduleUiStateSave();
+}
+
+function keyPaneResize(event) {
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  event.preventDefault();
+  toolPanelWidth.value = clampToolPanelWidth(
+    toolPanelWidth.value + (event.key === "ArrowRight" ? 24 : -24)
+  );
+  if (!zoomManual.value && currentImage) {
+    fitCanvas(false);
+  }
+  scheduleUiStateSave();
+}
 
 const sources = ref([]);
 const selectedSourceIndex = ref(0);
@@ -149,6 +217,7 @@ function saveUiState() {
         viewZoom: Number.isFinite(viewZoom.value) ? viewZoom.value : 1,
         stageScrollLeft: Math.max(0, Math.round(stage?.scrollLeft || 0)),
         stageScrollTop: Math.max(0, Math.round(stage?.scrollTop || 0)),
+        toolPanelWidth: toolPanelWidth.value,
       })
     );
   } catch {
@@ -834,6 +903,9 @@ async function initialize() {
       if (typeof saved.overlayVisible === "boolean") {
         overlayVisible.value = saved.overlayVisible;
       }
+      if (Number.isFinite(Number(saved.toolPanelWidth)) && Number(saved.toolPanelWidth) >= MIN_TOOL_PANEL_WIDTH) {
+        toolPanelWidth.value = Math.round(Number(saved.toolPanelWidth));
+      }
       pendingRestoredUi = saved;
     }
     uiStateHydrated = true;
@@ -913,7 +985,7 @@ defineExpose({
     </div>
   </header>
 
-  <main class="workspace">
+  <main ref="workspaceRef" class="workspace" :style="workspaceStyle">
     <BoundaryToolPanel
       :sources="sources"
       :selected-source-index="selectedSourceIndex"
@@ -944,6 +1016,22 @@ defineExpose({
       @zoom-out="setZoom(viewZoom / 1.25)"
       @zoom-fit="fitCanvas(true)"
       @zoom-in="setZoom(viewZoom * 1.25)"
+    />
+
+    <div
+      class="pane-resizer"
+      :class="{ dragging: resizingPane }"
+      role="separator"
+      aria-orientation="vertical"
+      tabindex="0"
+      :aria-label="t('resizeToolPanelAria')"
+      :title="t('resizeTitle')"
+      @pointerdown="startPaneResize"
+      @pointermove="movePaneResize"
+      @pointerup="endPaneResize"
+      @pointercancel="endPaneResize"
+      @dblclick="resetPaneWidth"
+      @keydown="keyPaneResize"
     />
 
     <BoundaryCanvasPanel

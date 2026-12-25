@@ -83,10 +83,12 @@ function savePersistedLayout() {
   writeStoredJson(LAYOUT_STORAGE_KEY, {
     resourcesTreeWidth: positiveFinite(artworkState.layout.treeWidth),
     resourcesPreviewWidth: positiveFinite(artworkState.layout.previewWidth),
+    resourcesPropertiesHeight: positiveFinite(artworkState.layout.propertiesHeight),
     mappingLeftWidth: positiveFinite(artReplaceState.layout.leftWidth),
     mappingRightWidth: positiveFinite(artReplaceState.layout.rightWidth),
     treeColumns: { ...artworkState.treeColumns.weights },
     fileColumns: { ...artworkState.fileColumns.weights },
+    duplicateFileColumns: { ...artworkState.duplicateFileColumns.weights },
     mappingColumns: { ...artReplaceState.columns.weights },
     previewMode: artworkPersisted.preferredPreviewMode,
     previewSplitPercent: artworkState.preview.splitPercent,
@@ -113,6 +115,10 @@ function loadPersistedLayout() {
     artworkState.layout.treeWidth = treeWidth;
     artworkState.layout.previewWidth = previewWidth;
   }
+  const propertiesHeight = positiveFinite(saved.resourcesPropertiesHeight);
+  if (propertiesHeight !== null) {
+    artworkState.layout.propertiesHeight = propertiesHeight;
+  }
   const leftWidth = positiveFinite(saved.mappingLeftWidth);
   const rightWidth = positiveFinite(saved.mappingRightWidth);
   if (leftWidth !== null && rightWidth !== null) {
@@ -121,6 +127,10 @@ function loadPersistedLayout() {
   }
   mergeColumnWeights(artworkState.treeColumns.weights, saved.treeColumns);
   mergeColumnWeights(artworkState.fileColumns.weights, saved.fileColumns);
+  mergeColumnWeights(
+    artworkState.duplicateFileColumns.weights,
+    saved.duplicateFileColumns
+  );
   mergeColumnWeights(artReplaceState.columns.weights, saved.mappingColumns);
   if (VALID_PREVIEW_MODES.has(saved.previewMode)) {
     artworkPersisted.preferredPreviewMode = saved.previewMode;

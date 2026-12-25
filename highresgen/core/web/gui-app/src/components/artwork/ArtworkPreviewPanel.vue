@@ -31,13 +31,17 @@ import {
   normalizedResourceFrameSeeds,
   normalizedSingleRefine,
 } from "../../lib/refineContour.js";
-import { VALID_PREVIEW_MODES } from "../../lib/persistence.js";
+import {
+  VALID_DUPLICATE_PREVIEW_MODES,
+  VALID_PREVIEW_MODES,
+} from "../../lib/persistence.js";
 import { apiGet, studioState } from "../../stores/studioStore.js";
 import { isDynamicTabActive } from "../../stores/shellTabsStore.js";
 import {
   artworkPersisted,
   artworkState,
   finishRefineDraftContour,
+  getAnyResource,
   normalizePreviewZoom,
   PREVIEW_ZOOM_LEVELS,
   previewImageUrl,
@@ -107,9 +111,18 @@ const showSplitControl = computed(
   () => !artworkState.preview.multiple && artworkState.preview.mode === "split"
 );
 
+const isDuplicatePreview = computed(() =>
+  !artworkState.preview.multiple
+  && Boolean(artworkState.preview.isDuplicate)
+  && Boolean(artworkState.preview.conflictId)
+);
+
 function modeDisabled(mode) {
   if (artworkState.preview.multiple) {
     return true;
+  }
+  if (isDuplicatePreview.value) {
+    return !["original", "conflict", "split", "side-by-side"].includes(mode);
   }
   if (["ai", "split", "side-by-side"].includes(mode)) {
     return !artworkState.preview.generatedAvailable;
@@ -456,7 +469,13 @@ function ensureSplitView() {
     setPreviewSplitPercent(next);
     updateSplitPositionDom();
   });
-  view.append(base, overlay, divider);
+  const leftLabel = document.createElement("span");
+  leftLabel.className = "compare-pane-label compare-pane-label-left";
+  leftLabel.hidden = true;
+  const rightLabel = document.createElement("span");
+  rightLabel.className = "compare-pane-label compare-pane-label-right";
+  rightLabel.hidden = true;
+  view.append(base, overlay, divider, leftLabel, rightLabel);
   replacePreviewContent(view);
   return view;
 }
@@ -472,7 +491,10 @@ function ensureSideBySideView() {
   leftPane.className = "side-by-side-pane side-by-side-pane-left";
   const left = document.createElement("canvas");
   left.className = "side-by-side-left";
-  leftPane.append(left);
+  const leftLabel = document.createElement("span");
+  leftLabel.className = "compare-pane-label compare-pane-label-left";
+  leftLabel.hidden = true;
+  leftPane.append(left, leftLabel);
   const divider = document.createElement("span");
   divider.className = "side-by-side-divider";
   divider.setAttribute("aria-hidden", "true");
@@ -480,7 +502,10 @@ function ensureSideBySideView() {
   rightPane.className = "side-by-side-pane side-by-side-pane-right";
   const right = document.createElement("canvas");
   right.className = "side-by-side-right";
-  rightPane.append(right);
+  const rightLabel = document.createElement("span");
+  rightLabel.className = "compare-pane-label compare-pane-label-right";
+  rightLabel.hidden = true;
+  rightPane.append(right, rightLabel);
   stage.append(leftPane, divider, rightPane);
   const { scrollX, spacerX, scrollY, spacerY } = createDualPaneScrollbars();
   view.append(stage, scrollY, scrollX);
@@ -508,6 +533,23 @@ function ensureSideBySideView() {
   return view;
 }
 
+function updateComparePaneLabels(container, labels) {
+  const leftEl = container?.querySelector(".compare-pane-label-left");
+  const rightEl = container?.querySelector(".compare-pane-label-right");
+  if (!leftEl || !rightEl) return;
+  if (labels && (labels.left || labels.right)) {
+    leftEl.textContent = labels.left || "";
+    leftEl.title = labels.leftTitle || "";
+    leftEl.hidden = !labels.left;
+    rightEl.textContent = labels.right || "";
+    rightEl.title = labels.rightTitle || "";
+    rightEl.hidden = !labels.right;
+  } else {
+    leftEl.hidden = true;
+    rightEl.hidden = true;
+  }
+}
+
 function applyPreparedPreview(frame, renderToken) {
   const stage = stageRef.value;
   if (!stage || renderToken !== previewRenderToken) return;
@@ -528,7 +570,12 @@ function applyPreparedPreview(frame, renderToken) {
     const view = ensureSideBySideView();
     const canvases = view.querySelectorAll("canvas");
     drawCanvasContainedFrame(canvases[0], frame.left, panelWidth, panelHeight);
-    drawCanvasFrame(canvases[1], frame.right, panelWidth, panelHeight);
+    if (frame.containRight) {
+      drawCanvasContainedFrame(canvases[1], frame.right, panelWidth, panelHeight);
+    } else {
+      drawCanvasFrame(canvases[1], frame.right, panelWidth, panelHeight);
+    }
+    updateComparePaneLabels(view, frame.compareLabels);
     updateAutoPreviewZoom();
     applyPreviewScale();
     return;
@@ -538,8 +585,14 @@ function applyPreparedPreview(frame, renderToken) {
   if (frame.kind === "split" && frame.left && frame.right) {
     const view = ensureSplitView();
     const canvases = view.querySelectorAll("canvas");
-    drawCanvasFrame(canvases[0], frame.left, width, height);
-    drawCanvasFrame(canvases[1], frame.right, width, height);
+    if (frame.containBoth) {
+      drawCanvasContainedFrame(canvases[0], frame.left, width, height);
+      drawCanvasContainedFrame(canvases[1], frame.right, width, height);
+    } else {
+      drawCanvasFrame(canvases[0], frame.left, width, height);
+      drawCanvasFrame(canvases[1], frame.right, width, height);
+    }
+    updateComparePaneLabels(view, frame.compareLabels);
     updateAutoPreviewZoom();
     applyPreviewScale();
     updateSplitPositionDom();
@@ -614,8 +667,69 @@ function fetchPreviewVariantImage(
 }
 
 async function fetchPreparedPreviewFrame(id, mode, frame) {
-  const scale = Math.max(2, Number(artworkState.preview.generatedFactor || 2));
   const version = artworkState.preview.previewVersion || "";
+  if (artworkState.preview.isDuplicate && artworkState.preview.conflictId) {
+    const conflictId = artworkState.preview.conflictId;
+    const dupFrame = Math.min(
+      frame,
+      Math.max(0, Number(artworkState.preview.selfFrameCount || 1) - 1)
+    );
+    const conflictFrame = Math.min(
+      frame,
+      Math.max(0, Number(artworkState.preview.conflictFrameCount || 1) - 1)
+    );
+    const effectiveMode = VALID_DUPLICATE_PREVIEW_MODES.has(mode)
+      ? mode
+      : "side-by-side";
+    if (effectiveMode === "split" || effectiveMode === "side-by-side") {
+      const [left, right] = await Promise.all([
+        fetchPreviewVariantImage(id, "original", dupFrame, { version }),
+        fetchPreviewVariantImage(conflictId, "original", conflictFrame),
+      ]);
+      const panelWidth = Math.max(1, left.naturalWidth || 1, right.naturalWidth || 1);
+      const panelHeight = Math.max(1, left.naturalHeight || 1, right.naturalHeight || 1);
+      const detail = artworkState.preview.detail;
+      const compareLabels = {
+        left: t("preview.duplicateCurrentLabel"),
+        right: t("preview.duplicateConflictLabel"),
+        leftTitle: detail?.path || "",
+        rightTitle: detail?.conflictPath || "",
+      };
+      if (effectiveMode === "side-by-side") {
+        return {
+          kind: "side-by-side",
+          left,
+          right,
+          containRight: true,
+          compareLabels,
+          panelWidth,
+          panelHeight,
+          width: panelWidth * 2 + 2,
+          height: panelHeight,
+        };
+      }
+      return {
+        kind: "split",
+        left,
+        right,
+        containBoth: true,
+        compareLabels,
+        width: panelWidth,
+        height: panelHeight,
+      };
+    }
+    const image = effectiveMode === "conflict"
+      ? await fetchPreviewVariantImage(conflictId, "original", conflictFrame)
+      : await fetchPreviewVariantImage(id, "original", dupFrame, { version });
+    return {
+      kind: "single",
+      image,
+      width: Math.max(1, image.naturalWidth || 1),
+      height: Math.max(1, image.naturalHeight || 1),
+    };
+  }
+
+  const scale = Math.max(2, Number(artworkState.preview.generatedFactor || 2));
   const hasGenerated = Boolean(artworkState.preview.generatedAvailable);
   const effectiveMode =
     !hasGenerated && ["ai", "split", "side-by-side"].includes(mode)
@@ -672,31 +786,57 @@ function scheduleAnimationPrefetch(id, mode, startFrame, count) {
   const token = ++previewPrefetchToken;
   const scale = Math.max(2, Number(artworkState.preview.generatedFactor || 2));
   const version = artworkState.preview.previewVersion || "";
-  const hasGenerated = Boolean(artworkState.preview.generatedAvailable);
-  const effectiveMode =
-    !hasGenerated && ["ai", "split", "side-by-side"].includes(mode)
-      ? "original"
-      : mode;
-  const variants =
-    effectiveMode === "split" || effectiveMode === "side-by-side"
-      ? ["ai", "scaled"]
-      : effectiveMode === "ai"
-        ? ["ai"]
-        : effectiveMode === "scaled"
-          ? ["scaled"]
-          : ["original"];
-
+  const queue = [];
   const maxAhead = Math.min(
     count - 1,
     artworkState.preview.playing ? count - 1 : 24
   );
-  const queue = [];
-  for (let offset = 1; offset <= maxAhead; offset += 1) {
-    const targetFrame = (startFrame + offset) % count;
-    for (const variant of variants) {
-      const key = previewImageCacheKey(id, variant, targetFrame, scale, version);
-      if (!previewImageCache.has(key) && !previewImageInflight.has(key)) {
-        queue.push({ frame: targetFrame, variant });
+
+  if (artworkState.preview.isDuplicate && artworkState.preview.conflictId) {
+    const conflictId = artworkState.preview.conflictId;
+    const selfCount = Math.max(1, Number(artworkState.preview.selfFrameCount || 1));
+    const conflictCount = Math.max(1, Number(artworkState.preview.conflictFrameCount || 1));
+    const needSelf = mode !== "conflict";
+    const needConflict = mode !== "original";
+    for (let offset = 1; offset <= maxAhead; offset += 1) {
+      const targetFrame = (startFrame + offset) % count;
+      if (needSelf) {
+        const dupFrame = Math.min(targetFrame, selfCount - 1);
+        const key = previewImageCacheKey(id, "original", dupFrame, 0, version);
+        if (!previewImageCache.has(key) && !previewImageInflight.has(key)) {
+          queue.push({ id, frame: dupFrame, variant: "original", scale: 0, version });
+        }
+      }
+      if (needConflict) {
+        const confFrame = Math.min(targetFrame, conflictCount - 1);
+        const key = previewImageCacheKey(conflictId, "original", confFrame, 0, "");
+        if (!previewImageCache.has(key) && !previewImageInflight.has(key)) {
+          queue.push({ id: conflictId, frame: confFrame, variant: "original", scale: 0, version: "" });
+        }
+      }
+    }
+  } else {
+    const hasGenerated = Boolean(artworkState.preview.generatedAvailable);
+    const effectiveMode =
+      !hasGenerated && ["ai", "split", "side-by-side"].includes(mode)
+        ? "original"
+        : mode;
+    const variants =
+      effectiveMode === "split" || effectiveMode === "side-by-side"
+        ? ["ai", "scaled"]
+        : effectiveMode === "ai"
+          ? ["ai"]
+          : effectiveMode === "scaled"
+            ? ["scaled"]
+            : ["original"];
+
+    for (let offset = 1; offset <= maxAhead; offset += 1) {
+      const targetFrame = (startFrame + offset) % count;
+      for (const variant of variants) {
+        const key = previewImageCacheKey(id, variant, targetFrame, scale, version);
+        if (!previewImageCache.has(key) && !previewImageInflight.has(key)) {
+          queue.push({ id, frame: targetFrame, variant, scale, version });
+        }
       }
     }
   }
@@ -717,9 +857,9 @@ function scheduleAnimationPrefetch(id, mode, startFrame, count) {
       }
       const task = queue[index++];
       try {
-        await fetchPreviewVariantImage(id, task.variant, task.frame, {
-          scale,
-          version,
+        await fetchPreviewVariantImage(task.id, task.variant, task.frame, {
+          scale: task.scale,
+          version: task.version,
         });
       } catch {
         return;
@@ -863,7 +1003,11 @@ async function loadPreviewFrame(frame, { playback = false } = {}) {
 async function switchPreviewMode(mode) {
   if (modeDisabled(mode)) return;
   artworkState.preview.mode = mode;
-  artworkPersisted.preferredPreviewMode = mode;
+  if (isDuplicatePreview.value) {
+    artworkPersisted.preferredDuplicatePreviewMode = mode;
+  } else {
+    artworkPersisted.preferredPreviewMode = mode;
+  }
   artworkState.preview.zoomManual = false;
   artworkState.preview.panX = 0.5;
   artworkState.preview.panY = 0.5;
@@ -1106,6 +1250,10 @@ function clearPreview() {
   artworkState.preview.frame = 0;
   artworkState.preview.count = 1;
   artworkState.preview.generatedAvailable = false;
+  artworkState.preview.isDuplicate = false;
+  artworkState.preview.conflictId = "";
+  artworkState.preview.selfFrameCount = 1;
+  artworkState.preview.conflictFrameCount = 1;
   artworkState.preview.previewVersion = "";
   artworkState.preview.zoomManual = false;
   artworkState.preview.panX = 0.5;
@@ -1143,7 +1291,7 @@ async function loadPreview(id, { frame = null } = {}) {
   if (explicitFrame !== null || restoredPreview) {
     artworkPersisted.pendingPreview = null;
   }
-  const resource = artworkState.resources.get(id);
+  const resource = getAnyResource(id);
   artworkState.preview.multiple = false;
   artworkState.preview.id = id;
   artworkState.preview.detail = null;
@@ -1198,6 +1346,9 @@ async function loadPreview(id, { frame = null } = {}) {
       resource.sourcePath = detail.sourcePath || resource.sourcePath || "";
       resource.sourceEntry = detail.sourceEntry || resource.sourceEntry || "";
       resource.reference = detail.reference || resource.reference || "";
+      if (resource.duplicate && typeof detail.diffLevel === "string" && detail.diffLevel) {
+        resource.diffLevel = detail.diffLevel;
+      }
       resource.generatedUpdatedAt =
         typeof detail.generatedUpdatedAt === "number" && detail.generatedUpdatedAt > 0
           ? detail.generatedUpdatedAt
@@ -1206,20 +1357,41 @@ async function loadPreview(id, { frame = null } = {}) {
     }
     artworkState.preview.generatedAvailable = Boolean(detail.generated);
     artworkState.preview.generatedFactor = Number(detail.generatedFactor || 2);
+    artworkState.preview.isDuplicate = Boolean(detail.duplicate);
+    artworkState.preview.conflictId = String(detail.conflictResourceId || "");
+    artworkState.preview.selfFrameCount = Math.max(1, Number(detail.frameCount || 1));
+    artworkState.preview.conflictFrameCount = detail.duplicate
+      ? Math.max(1, Number(detail.conflictFrameCount || detail.frameCount || 1))
+      : 1;
     artworkState.preview.sourceWidth = Math.max(0, Number(detail.width || 0));
     artworkState.preview.sourceHeight = Math.max(0, Number(detail.height || 0));
     artworkState.preview.previewVersion = String(detail.previewVersion || "");
-    if (
-      artworkState.preview.generatedAvailable
-      && VALID_PREVIEW_MODES.has(artworkPersisted.preferredPreviewMode)
-    ) {
-      artworkState.preview.mode = artworkPersisted.preferredPreviewMode;
-    }
-    if (
-      !artworkState.preview.generatedAvailable
-      && ["ai", "split", "side-by-side"].includes(artworkState.preview.mode)
-    ) {
-      artworkState.preview.mode = "original";
+    if (artworkState.preview.isDuplicate && artworkState.preview.conflictId) {
+      artworkState.preview.count = Math.max(
+        artworkState.preview.selfFrameCount,
+        artworkState.preview.conflictFrameCount
+      );
+      artworkState.preview.mode = VALID_DUPLICATE_PREVIEW_MODES.has(
+        artworkPersisted.preferredDuplicatePreviewMode
+      )
+        ? artworkPersisted.preferredDuplicatePreviewMode
+        : "side-by-side";
+    } else {
+      if (artworkState.preview.mode === "conflict") {
+        artworkState.preview.mode = "original";
+      }
+      if (
+        artworkState.preview.generatedAvailable
+        && VALID_PREVIEW_MODES.has(artworkPersisted.preferredPreviewMode)
+      ) {
+        artworkState.preview.mode = artworkPersisted.preferredPreviewMode;
+      }
+      if (
+        !artworkState.preview.generatedAvailable
+        && ["ai", "split", "side-by-side"].includes(artworkState.preview.mode)
+      ) {
+        artworkState.preview.mode = "original";
+      }
     }
     artworkState.preview.detail = detail;
     syncRefineEditorContext(true);
@@ -1590,7 +1762,7 @@ function onStageDblClick(event) {
   if (!popupDataUrl) return;
   const previewWindow = window.open("", "_blank");
   if (!previewWindow) return;
-  const res = artworkState.resources.get(artworkState.preview.id);
+  const res = getAnyResource(artworkState.preview.id);
   previewWindow.document.title =
     artworkState.preview.detail?.name || res?.fileName || t("preview.popoutTitle");
   const style = previewWindow.document.createElement("style");
@@ -1838,6 +2010,7 @@ onBeforeUnmount(() => {
             <span>{{ t("preview.modeOriginal") }}</span>
           </button>
           <button
+            v-if="!isDuplicatePreview"
             class="segment"
             :class="{ active: artworkState.preview.mode === 'scaled' }"
             type="button"
@@ -1848,6 +2021,7 @@ onBeforeUnmount(() => {
             <span>x{{ artworkState.preview.generatedFactor }}</span>
           </button>
           <button
+            v-if="!isDuplicatePreview"
             class="segment"
             :class="{ active: artworkState.preview.mode === 'ai' }"
             type="button"
@@ -1856,6 +2030,17 @@ onBeforeUnmount(() => {
           >
             <Sparkles class="button-icon" :size="14" aria-hidden="true" />
             <span>{{ t("preview.modeAi") }}</span>
+          </button>
+          <button
+            v-if="isDuplicatePreview"
+            class="segment"
+            :class="{ active: artworkState.preview.mode === 'conflict' }"
+            type="button"
+            :disabled="modeDisabled('conflict')"
+            @click="switchPreviewMode('conflict')"
+          >
+            <ImageIcon class="button-icon" :size="14" aria-hidden="true" />
+            <span>{{ t("preview.modeConflict") }}</span>
           </button>
           <button
             class="segment"

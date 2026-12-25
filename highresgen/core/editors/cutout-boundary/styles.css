@@ -137,7 +137,34 @@ h2 {
 .workspace {
   min-height: calc(100vh - 73px);
   display: grid;
-  grid-template-columns: 270px minmax(0, 1fr);
+  grid-template-columns: var(--tool-panel-width, 270px) 8px minmax(0, 1fr);
+}
+
+.pane-resizer {
+  position: relative;
+  width: 8px;
+  background: var(--bg);
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.pane-resizer::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 2px;
+  height: 44px;
+  border-radius: 999px;
+  background: var(--border);
+  transform: translateY(-50%);
+  transition: background 120ms ease;
+}
+
+.pane-resizer:hover::before,
+.pane-resizer.dragging::before {
+  background: var(--accent);
 }
 
 .tool-panel {
@@ -489,6 +516,10 @@ button:disabled {
   .workspace {
     min-height: auto;
     grid-template-columns: 1fr;
+  }
+
+  .pane-resizer {
+    display: none;
   }
 
   .tool-panel {

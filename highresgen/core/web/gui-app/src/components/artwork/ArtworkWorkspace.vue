@@ -1,7 +1,10 @@
 <script setup>
 import { computed, ref } from "vue";
 import { t } from "../../lib/i18n.js";
-import { artworkState } from "../../stores/artworkStore.js";
+import {
+  artworkState,
+  refreshArtworkPreviewLayout,
+} from "../../stores/artworkStore.js";
 import PanelResizer from "../common/PanelResizer.vue";
 import CategoryTreePanel from "./CategoryTreePanel.vue";
 import ArtworkListPanel from "./ArtworkListPanel.vue";
@@ -11,9 +14,11 @@ import PropertiesPanel from "./PropertiesPanel.vue";
 const emit = defineEmits(["layout-save", "view-state-save"]);
 
 const workspaceRef = ref(null);
+const previewColumnRef = ref(null);
 const treePanelRef = ref(null);
 const listPanelRef = ref(null);
 let dragState = null;
+let propDragState = null;
 
 const workspaceStyle = computed(() => {
   const style = {};
@@ -25,6 +30,64 @@ const workspaceStyle = computed(() => {
   }
   return style;
 });
+
+const previewColumnStyle = computed(() => (
+  artworkState.layout.propertiesHeight > 0
+    ? { "--properties-height": `${artworkState.layout.propertiesHeight}px` }
+    : {}
+));
+
+function setPropertiesHeight(height) {
+  const col = previewColumnRef.value;
+  if (!col || col.clientHeight <= 240) return;
+  const minProps = 112;
+  const minPreview = 220;
+  const maxProps = Math.max(minProps, col.clientHeight - minPreview - 8);
+  artworkState.layout.propertiesHeight = Math.min(
+    maxProps,
+    Math.max(minProps, Math.round(height))
+  );
+  requestAnimationFrame(refreshArtworkPreviewLayout);
+}
+
+function beginPropertiesResize(event) {
+  const col = previewColumnRef.value;
+  if (!col) return;
+  const propsEl = col.querySelector(".properties-panel");
+  propDragState = {
+    startY: event.clientY,
+    startHeight: propsEl?.getBoundingClientRect().height || 180,
+  };
+  document.body.classList.add("row-resizing");
+}
+
+function movePropertiesResize(event) {
+  if (!propDragState) return;
+  setPropertiesHeight(propDragState.startHeight - (event.clientY - propDragState.startY));
+}
+
+function endPropertiesResize() {
+  if (!propDragState) return;
+  propDragState = null;
+  document.body.classList.remove("row-resizing");
+  emit("layout-save");
+}
+
+function stepPropertiesResize(delta) {
+  const col = previewColumnRef.value;
+  if (!col) return;
+  const current = artworkState.layout.propertiesHeight > 0
+    ? artworkState.layout.propertiesHeight
+    : (col.querySelector(".properties-panel")?.getBoundingClientRect().height || 180);
+  setPropertiesHeight(current + delta);
+  emit("layout-save");
+}
+
+function resetPropertiesHeight() {
+  artworkState.layout.propertiesHeight = 0;
+  requestAnimationFrame(refreshArtworkPreviewLayout);
+  emit("layout-save");
+}
 
 function setColumnWidths(treeWidth, previewWidth) {
   const el = workspaceRef.value;
@@ -157,10 +220,25 @@ defineExpose({
       @drag-end="endResize"
       @keyboard-step="stepResize('preview', $event)"
     />
-    <div class="preview-column">
+    <div
+      ref="previewColumnRef"
+      class="preview-column"
+      :class="{ 'has-custom-properties-height': artworkState.layout.propertiesHeight > 0 }"
+      :style="previewColumnStyle"
+    >
       <ArtworkPreviewPanel
         @layout-save="emit('layout-save')"
         @view-state-save="emit('view-state-save')"
+      />
+      <PanelResizer
+        orientation="horizontal"
+        :aria-label="t('properties.resizePanel')"
+        :title="t('properties.resizeTitle')"
+        @drag-start="beginPropertiesResize"
+        @drag-move="movePropertiesResize"
+        @drag-end="endPropertiesResize"
+        @keyboard-step="stepPropertiesResize"
+        @reset="resetPropertiesHeight"
       />
       <PropertiesPanel />
     </div>
