@@ -127,6 +127,13 @@ private:
 		const MappingQuery & mq,
 		HighResWebResponse & response
 	) const;
+	/// Returns the on-disk files behind a mapping pair: source/target archives, mask, contour and mapping file.
+	void getMappingPairInfo(
+		const QString & pairKey,
+		int frame,
+		const MappingQuery & mq,
+		HighResWebResponse & response
+	) const;
 	void getHighResStatus(
 		const QString & pairKey,
 		int frame,

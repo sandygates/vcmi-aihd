@@ -1298,7 +1298,7 @@ class MappingPanel extends HTMLElement {
   emitFrameSelection(item, frameIndex, pair) {
     this.focusPairKey = pairKey(item.id, frameIndex);
     this.pendingScrollKey = this.focusPairKey;
-    this.emit("select", { id: Number(item.id) });
+    this.emit("select", { id: Number(item.id), fromFrame: true });
     this.emit("select-frame", {
       side: "left",
       leftId: Number(item.id),
@@ -1434,7 +1434,7 @@ class MappingPanel extends HTMLElement {
 
   moveSelection(delta) {
     if (this.visibleRows.length === 0) {
-      return;
+      return false;
     }
     const currentIndex = this.visibleRows.findIndex(
       (row) => row.key === pairKey(this.state.selectedId, this.state.selectedFrame)
@@ -1444,17 +1444,23 @@ class MappingPanel extends HTMLElement {
       0,
       Math.min(this.visibleRows.length - 1, baseIndex + delta)
     );
+    if (currentIndex >= 0 && nextIndex === currentIndex) {
+      return false;
+    }
     const row = this.visibleRows[nextIndex];
     this.focusPairKey = row.key;
     this.emitFrameSelection(row.item, row.frameIndex, row.pair);
+    return true;
   }
 
   rowKeydown(event, item, frameIndex, pair) {
     if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       event.preventDefault();
+      event.stopPropagation();
       this.moveSelection(event.key === "ArrowDown" ? 1 : -1);
     } else if (event.key === "Home" || event.key === "End") {
       event.preventDefault();
+      event.stopPropagation();
       const row = event.key === "Home"
         ? this.visibleRows[0]
         : this.visibleRows[this.visibleRows.length - 1];
@@ -1464,6 +1470,7 @@ class MappingPanel extends HTMLElement {
       }
     } else if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
+      event.stopPropagation();
       this.emitFrameSelection(item, frameIndex, pair);
     }
   }
@@ -1769,15 +1776,19 @@ class MappingPanel extends HTMLElement {
       this.tableWrap.scrollTop,
       maximumScroll
     );
+    const activeFocusedRow = this.shadowRoot?.activeElement?.closest?.(".frame-row");
+    const preservedFocusKey = activeFocusedRow?.dataset?.pairKey || "";
     const scrollKey = this.pendingScrollKey || this.focusPairKey;
-    const focusKey = this.focusPairKey;
+    const focusKey = this.focusPairKey || preservedFocusKey;
     if (scrollKey) {
       this.revealIndex(this.rowIndexByKey.get(scrollKey));
     }
     this.renderWindow(force);
     if (focusKey) {
-      const row = [...this.tbody.querySelectorAll(".frame-row")]
-        .find((candidate) => candidate.dataset.pairKey === focusKey);
+      const selectedKey = pairKey(this.state.selectedId, this.state.selectedFrame);
+      const rows = [...this.tbody.querySelectorAll(".frame-row")];
+      const row = rows.find((candidate) => candidate.dataset.pairKey === focusKey)
+        || (preservedFocusKey ? rows.find((candidate) => candidate.dataset.pairKey === selectedKey) : null);
       row?.focus({ preventScroll: true });
     }
     this.focusPairKey = "";

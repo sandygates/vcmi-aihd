@@ -1051,6 +1051,16 @@ void HighResContourEditorModule::handleRequest(
 			getMappingPairContour(pairKey, frame, mq, response);
 			return;
 		}
+		if(parsePairResourcePath(
+			path,
+			QStringLiteral("api/mapping-pair/info/"),
+			pairKey,
+			frame
+		))
+		{
+			getMappingPairInfo(pairKey, frame, mq, response);
+			return;
+		}
 		if(parseFramePath(path, QStringLiteral("api/manual-contours/"), frame))
 		{
 			getManualContour(frame, response);
@@ -2567,6 +2577,64 @@ void HighResContourEditorModule::getMappingPairContour(
 			data,
 			contentType
 		);
+}
+
+void HighResContourEditorModule::getMappingPairInfo(
+	const QString & pairKey,
+	int frame,
+	const MappingQuery & mq,
+	HighResWebResponse & response
+) const
+{
+	QString error;
+	const MappingPairContext context = mappingPairContext(pairKey, mq, error);
+	if(
+		context.mappingPath.isEmpty()
+		|| (context.targetFrame != frame && context.sourceFrame != frame)
+	)
+	{
+		setHighResWebJson(
+			response,
+			404,
+			{{"error", error.isEmpty()
+				? QStringLiteral("Mapping pair was not found.")
+				: error}}
+		);
+		return;
+	}
+
+	const auto referenceJson = [](const QString & text)
+	{
+		const MappingReference reference = parseMappingReference(text);
+		return QJsonObject{
+			{"reference", text},
+			{"file", QDir::toNativeSeparators(
+				resolvePhysicalSourcePath(reference.physicalPath)
+			)},
+			{"entry", reference.entry},
+			{"group", reference.group},
+			{"frame", reference.frame},
+		};
+	};
+	const bool hasSvgContour = QFileInfo(context.contourPath).isFile();
+	const QString contourPath = !hasSvgContour
+			&& QFileInfo(context.legacyContourPath).isFile()
+		? context.legacyContourPath
+		: context.contourPath;
+	setHighResWebJson(
+		response,
+		200,
+		{
+			{"ok", true},
+			{"mappingPath", QDir::toNativeSeparators(context.mappingPath)},
+			{"source", referenceJson(context.sourceReference)},
+			{"target", referenceJson(context.targetReference)},
+			{"maskPath", QDir::toNativeSeparators(context.maskPath)},
+			{"maskExists", QFileInfo(context.maskPath).isFile()},
+			{"contourPath", QDir::toNativeSeparators(contourPath)},
+			{"contourExists", QFileInfo(contourPath).isFile()},
+		}
+	);
 }
 
 void HighResContourEditorModule::saveMappingPair(

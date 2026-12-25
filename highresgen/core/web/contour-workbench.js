@@ -107,6 +107,15 @@
       cutoutDoneStatus: "已生成 {label}{verdict} 轮廓（{paths} 条曲线，{points} 节点，未保存）{reason}",
       cutoutFailedShort: "{label} 失败：{error}",
       cutoutFailedStatus: "自动抠图失败（{label}）：{error}",
+      filePathSource: "源图",
+      filePathContour: "轮廓",
+      filePathTarget: "目标",
+      filePathMask: "蒙版",
+      filePathMapping: "映射配置",
+      filePathNotCreated: "（尚未创建）",
+      filePathCopyTitle: "点击复制路径",
+      filePathCopied: "已复制：{path}",
+      filePathFailed: "文件路径读取失败：{error}",
     },
     en: {
       pageTitle: "Cutout",
@@ -215,6 +224,15 @@
       cutoutDoneStatus: "Generated {label}{verdict} contour ({paths} path(s), {points} nodes, unsaved){reason}",
       cutoutFailedShort: "{label} failed: {error}",
       cutoutFailedStatus: "Auto cutout failed ({label}): {error}",
+      filePathSource: "Source",
+      filePathContour: "Contour",
+      filePathTarget: "Target",
+      filePathMask: "Mask",
+      filePathMapping: "Mapping",
+      filePathNotCreated: " (not created yet)",
+      filePathCopyTitle: "Click to copy path",
+      filePathCopied: "Copied: {path}",
+      filePathFailed: "Failed to read file paths: {error}",
     },
   };
 
@@ -658,8 +676,8 @@
     return atlasThumb(kind, item, frameIndex);
   }
 
-  function syncMappingPanel() {
-    const pair = mappingPairForCurrentFrame();
+  function syncMappingPanel(pairOverride = null) {
+    const pair = pairOverride || mappingPairForCurrentFrame();
     mappingPanel.setData({
       items: Array.from(mappingLeftById.values()),
       rightById: mappingRightById,
@@ -701,14 +719,23 @@
       pair: activePairKey,
       frame: nextFrame,
     });
+    // Reflect the newly selected row in the sidebar immediately so rapid
+    // ArrowUp / ArrowDown navigation always advances from the latest selection.
+    syncMappingPanel(pair);
     if (!samePair || nextFrame !== Number(frame)) {
       await loadFrame(nextFrame);
     }
-    syncMappingPanel();
+    if (activePairKey !== nextPairKey) {
+      return;
+    }
+    syncMappingPanel(pair);
     saveWorkbenchState();
   }
 
   mappingPanel.addEventListener("select", (event) => {
+    if (event.detail?.fromFrame) {
+      return;
+    }
     const leftId = Number(event.detail.id);
     const currentPair = activePairKey ? mappingPairs.get(activePairKey) : null;
     if (currentPair && Number(currentPair.leftId) === leftId) {
@@ -731,6 +758,33 @@
   mappingPanel.addEventListener("dedupe-change", (event) => {
     mappingDeduplicateFrames = Boolean(event.detail?.deduplicateFrames);
     saveWorkbenchState();
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (
+      event.defaultPrevented
+      || event.ctrlKey
+      || event.metaKey
+      || event.altKey
+      || (event.key !== "ArrowUp" && event.key !== "ArrowDown")
+    ) {
+      return;
+    }
+    const origin = typeof event.composedPath === "function"
+      ? event.composedPath()[0]
+      : event.target;
+    if (
+      origin instanceof HTMLInputElement
+      || origin instanceof HTMLTextAreaElement
+      || origin instanceof HTMLSelectElement
+      || origin?.isContentEditable
+    ) {
+      return;
+    }
+    if (typeof mappingPanel.moveSelection === "function") {
+      event.preventDefault();
+      mappingPanel.moveSelection(event.key === "ArrowDown" ? 1 : -1);
+    }
   });
 
   function createEmptyMapping(message) {
@@ -1896,6 +1950,8 @@
   let justSavedTimer = null;
   let toastTimer = null;
   let lastKnownEditRevision = -1;
+  let workspaceFileTitle = "";
+  let workspaceFileSeq = 0;
 
   function formatSaveClock(date = new Date()) {
     const locale = cwLang() === "en" ? "en-US" : "zh-CN";
@@ -1929,6 +1985,119 @@
       }
     }
     return badge;
+  }
+
+  function ensureWorkspaceFilePath() {
+    let container = document.querySelector("#workspaceFilePath");
+    if (!container) {
+      const header = document.querySelector(".workspace-header");
+      if (!header) {
+        return null;
+      }
+      container = document.createElement("div");
+      container.id = "workspaceFilePath";
+      container.className = "workspace-file-path";
+      header.append(container);
+    }
+    return container;
+  }
+
+  function describeArchiveReference(reference) {
+    if (!reference) {
+      return "";
+    }
+    const location = `${reference.entry}:${reference.group}:${reference.frame}`;
+    return reference.file
+      ? `${reference.file} › ${location}`
+      : String(reference.reference || location);
+  }
+
+  function workspaceFileRow(label, path, missing = false) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "workspace-file-row";
+    row.dataset.missing = String(Boolean(missing));
+    row.title = cwT("filePathCopyTitle");
+    const labelEl = document.createElement("span");
+    labelEl.className = "workspace-file-label";
+    labelEl.textContent = label;
+    const valueEl = document.createElement("span");
+    valueEl.className = "workspace-file-value";
+    valueEl.textContent = missing ? `${path}${cwT("filePathNotCreated")}` : path;
+    row.append(labelEl, valueEl);
+    row.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(path);
+        showContourToast(cwT("filePathCopied", { path }));
+      } catch (error) {
+        showContourToast(error.message, "error");
+      }
+    });
+    return row;
+  }
+
+  function renderWorkspaceFilePath(info) {
+    const container = ensureWorkspaceFilePath();
+    if (!container) {
+      return;
+    }
+    if (!info) {
+      container.replaceChildren();
+      workspaceFileTitle = "";
+      updateSaveButton();
+      return;
+    }
+    const sourceText = describeArchiveReference(info.source);
+    container.replaceChildren(
+      workspaceFileRow(cwT("filePathSource"), sourceText),
+      workspaceFileRow(
+        cwT("filePathContour"),
+        String(info.contourPath || ""),
+        !info.contourExists
+      )
+    );
+    container.title = [
+      `${cwT("filePathSource")}: ${sourceText}`,
+      `${cwT("filePathTarget")}: ${describeArchiveReference(info.target)}`,
+      `${cwT("filePathContour")}: ${info.contourPath || ""}`,
+      `${cwT("filePathMask")}: ${info.maskPath || ""}`,
+      `${cwT("filePathMapping")}: ${info.mappingPath || ""}`,
+    ].join("\n");
+    workspaceFileTitle = String(info.source?.reference || "");
+    updateSaveButton();
+  }
+
+  async function refreshWorkspaceFilePath(pairKeyValue, frameValue) {
+    const seq = ++workspaceFileSeq;
+    if (!pairKeyValue || !mappingPairs.has(pairKeyValue)) {
+      renderWorkspaceFilePath(null);
+      return;
+    }
+    try {
+      const response = await fetch(
+        appendQuery(
+          mappingPairUrl("info", pairKeyValue, maskFrameFor(frameValue)),
+          { t: Date.now() }
+        ),
+        { cache: "no-store" }
+      );
+      const info = await response.json().catch(() => ({}));
+      if (seq !== workspaceFileSeq) {
+        return;
+      }
+      if (!response.ok) {
+        throw new Error(info.error || `HTTP ${response.status}`);
+      }
+      renderWorkspaceFilePath(info);
+    } catch (error) {
+      if (seq !== workspaceFileSeq) {
+        return;
+      }
+      const container = ensureWorkspaceFilePath();
+      if (container) {
+        container.textContent = cwT("filePathFailed", { error: error.message });
+      }
+    }
   }
 
   function ensureContourToast() {
@@ -2035,7 +2204,10 @@
       }
     }
 
-    document.title = isDirty ? `* ${cwT("pageTitle")}` : cwT("pageTitle");
+    const titleBase = workspaceFileTitle
+      ? `${cwT("pageTitle")} - ${workspaceFileTitle}`
+      : cwT("pageTitle");
+    document.title = isDirty ? `* ${titleBase}` : titleBase;
     window.__vcmiContourShellBridge?.onDirtyChange?.(isDirty);
   };
 
@@ -2050,6 +2222,7 @@
     const currentKey = activePairKey;
     const pair = currentKey ? mappingPairs.get(currentKey) : null;
     const effectiveFrame = pair ? Number(pair.rightFrameIndex) : frameValue;
+    void refreshWorkspaceFilePath(currentKey, effectiveFrame);
     if (currentKey && mappingPairs.has(currentKey)) {
       const ok = await ensurePairImagesLoaded(currentKey, effectiveFrame);
       if (!ok || currentKey !== activePairKey) {
@@ -2442,6 +2615,9 @@
         throw new Error(result.error || `HTTP ${response.status}`);
       }
       ok = true;
+      if (pairKey === activePairKey) {
+        void refreshWorkspaceFilePath(pairKey, displayFrame);
+      }
       const savedTime = formatSaveClock();
       if (displayFrame === frame && saveRevision === editRevision) {
         savedRevision = saveRevision;

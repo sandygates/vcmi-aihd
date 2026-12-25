@@ -721,6 +721,54 @@ main {
   white-space: nowrap;
 }
 
+.workspace-file-path {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.workspace-file-path:empty {
+  display: none;
+}
+
+.workspace-file-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted, #52606d);
+  font: 11px/1.4 Consolas, "Cascadia Mono", "Microsoft YaHei UI", monospace;
+  text-align: left;
+  cursor: copy;
+}
+
+.workspace-file-row:hover .workspace-file-value {
+  color: var(--text, #1f2933);
+  text-decoration: underline;
+}
+
+.workspace-file-label {
+  flex: 0 0 auto;
+  color: var(--text, #1f2933);
+  font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  font-weight: 600;
+}
+
+.workspace-file-value {
+  min-width: 0;
+  user-select: text;
+  word-break: break-all;
+}
+
+.workspace-file-row[data-missing="true"] .workspace-file-value {
+  color: #9a4a06;
+}
+
 .toolbar-save-group {
   display: inline-flex;
   align-items: center;
