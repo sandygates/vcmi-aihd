@@ -1173,6 +1173,8 @@ struct SourceArchiveCache
 	std::mutex mutex;
 	std::filesystem::path archive;
 	HighResMvp::ZipArchiveEntries entries;
+	std::atomic<int64_t> cachedFileCount{0};
+	std::atomic<int64_t> cachedBytes{0};
 };
 
 struct ResolvedAsset
@@ -1253,8 +1255,17 @@ bool ensureAssetBytes(const ResolvedAsset & asset, std::string & error)
 					+ pathToUtf8(asset.source) + "': " + error;
 				return false;
 			}
+			int64_t archiveBytes = 0;
+			for(const auto & [entryPath, entryData] : entries)
+			{
+				(void)entryPath;
+				archiveBytes += static_cast<int64_t>(entryData.size());
+			}
+			const int64_t archiveFiles = static_cast<int64_t>(entries.size());
 			asset.archiveCache->entries = std::move(entries);
 			asset.archiveCache->archive = asset.source;
+			asset.archiveCache->cachedFileCount.store(archiveFiles, std::memory_order_relaxed);
+			asset.archiveCache->cachedBytes.store(archiveBytes, std::memory_order_relaxed);
 		}
 
 		const std::string entry = pathToUtf8(
@@ -2878,9 +2889,111 @@ GenerationRunSummary runGenerationJob(
 	size_t completedUnits = 0;
 	const std::chrono::steady_clock::time_point runStarted =
 		std::chrono::steady_clock::now();
+	std::atomic<int64_t> specializedAnimCacheFiles{0};
+	std::atomic<int64_t> specializedAnimCacheBytes{0};
+	std::atomic<int64_t> loadedGeneratedPackFiles{0};
+	std::atomic<int64_t> loadedGeneratedPackBytes{0};
+	std::atomic<int64_t> lastCacheMetricsReportMs{-1000};
+	const auto reportCacheMetrics = [
+		&events,
+		&currentConfig,
+		&archiveCache,
+		&specializedAnimCacheFiles,
+		&specializedAnimCacheBytes,
+		&loadedGeneratedPackFiles,
+		&loadedGeneratedPackBytes,
+		&lastCacheMetricsReportMs,
+		runStarted
+	](bool force = false)
+	{
+		const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::steady_clock::now() - runStarted
+		).count();
+		if(!force)
+		{
+			int64_t previousMs = lastCacheMetricsReportMs.load(std::memory_order_relaxed);
+			if(nowMs - previousMs < 250)
+				return;
+			if(!lastCacheMetricsReportMs.compare_exchange_strong(
+				previousMs,
+				nowMs,
+				std::memory_order_relaxed
+			))
+			{
+				return;
+			}
+		}
+		else
+		{
+			lastCacheMetricsReportMs.store(nowMs, std::memory_order_relaxed);
+		}
+
+		int64_t totalFiles = 0;
+		int64_t totalBytes = 0;
+		if(currentConfig && currentConfig->cache)
+		{
+			const auto stats = currentConfig->cache->stats();
+			totalFiles += static_cast<int64_t>(stats.entryCount);
+			totalBytes += static_cast<int64_t>(stats.totalBytes);
+		}
+		if(currentConfig && currentConfig->seedVr2Precomputed)
+		{
+			const auto stats = currentConfig->seedVr2Precomputed->stats();
+			totalFiles += static_cast<int64_t>(stats.entryCount);
+			totalBytes += static_cast<int64_t>(stats.totalBytes);
+		}
+		totalFiles += std::max<int64_t>(
+			0,
+			specializedAnimCacheFiles.load(std::memory_order_relaxed)
+		);
+		totalBytes += std::max<int64_t>(
+			0,
+			specializedAnimCacheBytes.load(std::memory_order_relaxed)
+		);
+		totalFiles += std::max<int64_t>(
+			0,
+			loadedGeneratedPackFiles.load(std::memory_order_relaxed)
+		);
+		totalBytes += std::max<int64_t>(
+			0,
+			loadedGeneratedPackBytes.load(std::memory_order_relaxed)
+		);
+		if(archiveCache)
+		{
+			totalFiles += std::max<int64_t>(
+				0,
+				archiveCache->cachedFileCount.load(std::memory_order_relaxed)
+			);
+			totalBytes += std::max<int64_t>(
+				0,
+				archiveCache->cachedBytes.load(std::memory_order_relaxed)
+			);
+		}
+		GenerationEvent metricEvent;
+		metricEvent.kind = GenerationEventKind::METRICS;
+		metricEvent.stage = "Cache";
+		metricEvent.cacheFileCount = totalFiles;
+		metricEvent.cacheSizeBytes = totalBytes;
+		events.report(metricEvent);
+	};
+	struct CacheMetricsResetGuard
+	{
+		GenerationEventSink & events;
+		~CacheMetricsResetGuard()
+		{
+			GenerationEvent metricEvent;
+			metricEvent.kind = GenerationEventKind::METRICS;
+			metricEvent.stage = "Cache";
+			metricEvent.cacheFileCount = 0;
+			metricEvent.cacheSizeBytes = 0;
+			events.report(metricEvent);
+		}
+	} cacheMetricsResetGuard{events};
+	reportCacheMetrics(true);
 	const auto reportCompletedUnit = [
 		&events,
 		&completedUnits,
+		&reportCacheMetrics,
 		totalUnits,
 		runStarted
 	](const std::string & assetId, int scale, std::string stage = "Run")
@@ -2913,6 +3026,7 @@ GenerationRunSummary runGenerationJob(
 			scale,
 			remainingMs,
 		});
+		reportCacheMetrics(false);
 	};
 	if(totalUnits > 0)
 	{
@@ -3399,8 +3513,18 @@ GenerationRunSummary runGenerationJob(
 		const CategoryOutputContext * outputContext = nullptr;
 		bool changed = false;
 	};
+	struct CachedSpecializedAnimation
+	{
+		HighResMvp::MappingAnimationPtr animation;
+		int64_t bytes = 0;
+	};
+	struct AnimationFrameRequirement
+	{
+		bool allFrames = false;
+		std::set<FrameReference> frames;
+	};
 	std::map<std::string, MappingAnimationOutput> mappingAnimations;
-	std::map<std::string, SpecializedAnimation> specializedAnimations;
+	std::map<std::string, CachedSpecializedAnimation> specializedAnimations;
 	std::mutex specializedAnimationMutex;
 	std::mutex generatedPackMutex;
 	std::mutex faceRestorerMutex;
@@ -3408,12 +3532,313 @@ GenerationRunSummary runGenerationJob(
 	const std::filesystem::path noStageDirectory;
 	const HighResMvp::ZipArchiveEntries noArchiveEntries;
 
-	for(const ManifestMapping & mapping : manifest.mappings)
+	// Pre-analyze animation cache dependencies so each cached DEF is released
+	// immediately after its last dependent mapping completes, and pull forward
+	// subsequent mappings that share the same source animation cache key.
+	const auto isJsonInteger = [](const discord::json::Value * field) -> bool
 	{
+		if(field == nullptr || !field->is_number())
+			return false;
+		const double num = field->num();
+		return num == static_cast<double>(static_cast<int64_t>(num));
+	};
+	const auto hasValidAdventureCrop = [&](const discord::json::Value * metaObj) -> bool
+	{
+		if(metaObj == nullptr || !metaObj->is_object())
+			return false;
+		const discord::json::Value * crop = metaObj->get("crop");
+		if(crop == nullptr || !crop->is_object())
+			return false;
+		const discord::json::Value * x = crop->get("x");
+		const discord::json::Value * y = crop->get("y");
+		const discord::json::Value * w = crop->get("width");
+		const discord::json::Value * h = crop->get("height");
+		return isJsonInteger(x)
+			&& isJsonInteger(y)
+			&& isJsonInteger(w)
+			&& isJsonInteger(h)
+			&& static_cast<int64_t>(w->num()) > 0
+			&& static_cast<int64_t>(h->num()) > 0;
+	};
+
+	std::vector<size_t> activeMappings;
+	activeMappings.reserve(manifest.mappings.size());
+	std::vector<std::vector<std::string>> mappingAnimDeps(manifest.mappings.size());
+	std::vector<std::string> mappingPrimaryDepKey(manifest.mappings.size());
+	std::unordered_map<std::string, AnimationFrameRequirement> animFrameRequirements;
+	std::unordered_map<std::string, std::vector<size_t>> mappingsByPrimaryKey;
+
+	for(size_t mappingIndex = 0; mappingIndex < manifest.mappings.size(); ++mappingIndex)
+	{
+		const ManifestMapping & mapping = manifest.mappings[mappingIndex];
+		if(!mapping.generic || !mapping.enabled)
+			continue;
+		activeMappings.push_back(mappingIndex);
+
+		std::map<std::string, const ResolvedAsset *> roleAssets;
+		std::map<std::string, const ManifestMappingSource *> roleSources;
+		for(const ManifestMappingSource & source : mapping.sources)
+		{
+			const auto found = assetsById.find(std::pair{source.category, source.file});
+			if(found != assetsById.end())
+			{
+				roleAssets[source.role] = found->second;
+				roleSources[source.role] = &source;
+			}
+		}
+
+		discord::json::Value metaValue;
+		const discord::json::Value * metaObj = nullptr;
+		if(!mapping.metadataJson.empty())
+		{
+			discord::json::Parser parser;
+			if(parser.parse(mapping.metadataJson, metaValue) && metaValue.is_object())
+				metaObj = &metaValue;
+		}
+
+		const auto addAnimDep = [&](
+			const std::string & role,
+			bool allFrames,
+			const std::vector<FrameReference> & specificFrames,
+			bool preferPrimary
+		)
+		{
+			const auto assetIt = roleAssets.find(role);
+			if(assetIt == roleAssets.end()
+				|| assetIt->second == nullptr
+				|| assetIt->second->type != ManifestInputType::ANIMATION)
+			{
+				return;
+			}
+			const std::string & key = assetIt->second->runtimeId;
+			auto & deps = mappingAnimDeps[mappingIndex];
+			if(std::find(deps.begin(), deps.end(), key) == deps.end())
+				deps.push_back(key);
+			if(preferPrimary && mappingPrimaryDepKey[mappingIndex].empty())
+				mappingPrimaryDepKey[mappingIndex] = key;
+
+			auto & req = animFrameRequirements[key];
+			if(allFrames || specificFrames.empty())
+			{
+				req.allFrames = true;
+			}
+			else if(!req.allFrames)
+			{
+				for(const FrameReference & frameRef : specificFrames)
+					req.frames.insert(frameRef);
+			}
+		};
+
+		const std::string & alg = mapping.processing.algorithm;
+		if(alg == "special.adventure-frame")
+		{
+			if(!hasValidAdventureCrop(metaObj))
+			{
+				std::vector<FrameReference> srcFrames;
+				bool srcAll = false;
+				if(metaObj != nullptr)
+				{
+					const discord::json::Value * rg = metaObj->get("referenceSourceGroup");
+					const discord::json::Value * rf = metaObj->get("referenceSourceFrame");
+					if(isJsonInteger(rg) && isJsonInteger(rf)
+						&& rg->num() >= 0 && rf->num() >= 0)
+					{
+						srcFrames.emplace_back(
+							static_cast<size_t>(rg->num()),
+							static_cast<size_t>(rf->num())
+						);
+					}
+					const discord::json::Value * mapped = metaObj->get("mappedSourceFrames");
+					if(mapped != nullptr && mapped->is_array())
+					{
+						for(const discord::json::Value & entry : mapped->arr())
+						{
+							if(entry.is_array() && entry.arr().size() == 2
+								&& isJsonInteger(&entry.arr()[0])
+								&& isJsonInteger(&entry.arr()[1])
+								&& entry.arr()[0].num() >= 0
+								&& entry.arr()[1].num() >= 0)
+							{
+								srcFrames.emplace_back(
+									static_cast<size_t>(entry.arr()[0].num()),
+									static_cast<size_t>(entry.arr()[1].num())
+								);
+							}
+						}
+					}
+				}
+				if(srcFrames.empty())
+					srcAll = true;
+				addAnimDep("source", srcAll, srcFrames, true);
+
+				std::vector<FrameReference> guideFrames;
+				if(metaObj != nullptr)
+				{
+					const discord::json::Value * rg = metaObj->get("referenceTargetGroup");
+					const discord::json::Value * rf = metaObj->get("referenceTargetFrame");
+					if(isJsonInteger(rg) && isJsonInteger(rf)
+						&& rg->num() >= 0 && rf->num() >= 0)
+					{
+						guideFrames.emplace_back(
+							static_cast<size_t>(rg->num()),
+							static_cast<size_t>(rf->num())
+						);
+					}
+				}
+				addAnimDep("guide", guideFrames.empty(), guideFrames, false);
+			}
+		}
+		else if(alg == "special.spellint")
+		{
+			addAnimDep("source", true, {}, true);
+			addAnimDep("guide", true, {}, false);
+		}
+		else if(alg == "special.flagport")
+		{
+			std::vector<FrameReference> srcFrames;
+			const auto srcIt = roleSources.find("source");
+			if(srcIt != roleSources.end()
+				&& srcIt->second->groupIndex
+				&& srcIt->second->frameIndex)
+			{
+				srcFrames.emplace_back(
+					*srcIt->second->groupIndex,
+					*srcIt->second->frameIndex
+				);
+			}
+			else
+			{
+				srcFrames.emplace_back(0, 0);
+			}
+			addAnimDep("source", false, srcFrames, true);
+		}
+		else if(HighResMvp::isSpecializedMappingAlgorithm(alg))
+		{
+			if(metaObj != nullptr)
+			{
+				const discord::json::Value * bgMode = metaObj->get("backgroundMode");
+				if(bgMode != nullptr && bgMode->is_string()
+					&& lowerAscii(bgMode->str()) == "target")
+				{
+					addAnimDep("background", true, {}, true);
+				}
+			}
+		}
+		else
+		{
+			for(const ManifestMappingOperation & op : mapping.operations)
+			{
+				if(op.type == "clean-background" && !op.input.empty())
+					addAnimDep(op.input, true, {}, true);
+			}
+		}
+
+		if(mappingPrimaryDepKey[mappingIndex].empty()
+			&& !mappingAnimDeps[mappingIndex].empty())
+		{
+			mappingPrimaryDepKey[mappingIndex] = mappingAnimDeps[mappingIndex].front();
+		}
+		if(!mappingPrimaryDepKey[mappingIndex].empty())
+		{
+			mappingsByPrimaryKey[mappingPrimaryDepKey[mappingIndex]]
+				.push_back(mappingIndex);
+		}
+	}
+
+	// Preserve original order; when encountering a cached animation dependency,
+	// pull forward subsequent mappings that depend on the same cache key.
+	std::vector<size_t> executionOrder;
+	executionOrder.reserve(activeMappings.size());
+	std::vector<bool> scheduled(manifest.mappings.size(), false);
+	for(const size_t mappingIndex : activeMappings)
+	{
+		if(scheduled[mappingIndex])
+			continue;
+		const std::string & primaryKey = mappingPrimaryDepKey[mappingIndex];
+		if(primaryKey.empty())
+		{
+			scheduled[mappingIndex] = true;
+			executionOrder.push_back(mappingIndex);
+			continue;
+		}
+		const auto groupIt = mappingsByPrimaryKey.find(primaryKey);
+		if(groupIt != mappingsByPrimaryKey.end())
+		{
+			for(const size_t groupedIndex : groupIt->second)
+			{
+				if(!scheduled[groupedIndex])
+				{
+					scheduled[groupedIndex] = true;
+					executionOrder.push_back(groupedIndex);
+				}
+			}
+		}
+	}
+
+	std::unordered_map<std::string, size_t> remainingAnimUses;
+	for(const size_t mappingIndex : executionOrder)
+	{
+		for(const std::string & depKey : mappingAnimDeps[mappingIndex])
+			++remainingAnimUses[depKey];
+	}
+
+	for(const size_t mappingIndex : executionOrder)
+	{
+		const ManifestMapping & mapping = manifest.mappings[mappingIndex];
 		if(!mapping.generic || !mapping.enabled)
 			continue;
 		if(cancellation.isCancelled() || stopMappingsOnError)
 			break;
+		std::shared_ptr<void> depReleaseGuard;
+		if(!mappingAnimDeps[mappingIndex].empty())
+		{
+			auto deps = mappingAnimDeps[mappingIndex];
+			depReleaseGuard = std::shared_ptr<void>(
+				nullptr,
+				[
+					deps = std::move(deps),
+					&specializedAnimations,
+					&specializedAnimationMutex,
+					&remainingAnimUses,
+					&specializedAnimCacheFiles,
+					&specializedAnimCacheBytes,
+					&reportCacheMetrics
+				](void *)
+				{
+					bool evicted = false;
+					{
+						std::lock_guard lock(specializedAnimationMutex);
+						for(const std::string & depKey : deps)
+						{
+							const auto useIt = remainingAnimUses.find(depKey);
+							if(useIt == remainingAnimUses.end())
+								continue;
+							if(useIt->second > 0)
+								--useIt->second;
+							if(useIt->second == 0)
+							{
+								const auto cacheIt = specializedAnimations.find(depKey);
+								if(cacheIt != specializedAnimations.end())
+								{
+									specializedAnimCacheFiles.fetch_sub(
+										1,
+										std::memory_order_relaxed
+									);
+									specializedAnimCacheBytes.fetch_sub(
+										cacheIt->second.bytes,
+										std::memory_order_relaxed
+									);
+									specializedAnimations.erase(cacheIt);
+									evicted = true;
+								}
+							}
+						}
+					}
+					if(evicted)
+						reportCacheMetrics(true);
+				}
+			);
+		}
 		const auto markMappingFailure = [
 			&mapping,
 			&failedCategories
@@ -3593,10 +4018,14 @@ GenerationRunSummary runGenerationJob(
 		const auto loadSpecializedAnimation = [
 			sourcesByRole,
 			&specializedAnimations,
-			&specializedAnimationMutex
+			&specializedAnimationMutex,
+			&animFrameRequirements,
+			&specializedAnimCacheFiles,
+			&specializedAnimCacheBytes,
+			&reportCacheMetrics
 		](
 			const std::string & role,
-			const SpecializedAnimation *& animation,
+			HighResMvp::MappingAnimationPtr & animation,
 			std::string & error
 		)
 		{
@@ -3614,21 +4043,38 @@ GenerationRunSummary runGenerationJob(
 				return false;
 			}
 			const std::string & cacheKey = source->second->runtimeId;
-			std::lock_guard lock(specializedAnimationMutex);
-			const auto cached = specializedAnimations.find(cacheKey);
-			if(cached != specializedAnimations.end())
 			{
-				animation = &cached->second;
-				return true;
+				std::lock_guard lock(specializedAnimationMutex);
+				const auto cached = specializedAnimations.find(cacheKey);
+				if(cached != specializedAnimations.end())
+				{
+					animation = cached->second.animation;
+					return true;
+				}
 			}
+
 			DefAnimation decoded;
 			if(!decodeAssetAnimation(*source->second, decoded, error))
 				return false;
-			SpecializedAnimation decodedAnimation;
+
+			const AnimationFrameRequirement * frameReq = nullptr;
+			const auto reqIt = animFrameRequirements.find(cacheKey);
+			if(reqIt != animFrameRequirements.end()
+				&& !reqIt->second.allFrames
+				&& !reqIt->second.frames.empty())
+			{
+				frameReq = &reqIt->second;
+			}
+
+			auto decodedAnimation = std::make_shared<SpecializedAnimation>();
+			int64_t animBytes = 0;
 			for(const auto & [group, frames] : decoded.groups)
 			{
 				for(size_t frameIndex = 0; frameIndex < frames.size(); ++frameIndex)
 				{
+					const FrameReference frameRef{group, frameIndex};
+					if(frameReq != nullptr && !frameReq->frames.contains(frameRef))
+						continue;
 					const DefFrame & frame = frames[frameIndex];
 					MappingLayer layer;
 					layer.role = role;
@@ -3637,17 +4083,32 @@ GenerationRunSummary runGenerationJob(
 					layer.image.quantizationBits = 5;
 					layer.image.pixels = frame.pixels;
 					layer.paletteIndices = frame.paletteIndices;
-					decodedAnimation.emplace(
-						FrameReference{group, frameIndex},
+					animBytes += static_cast<int64_t>(
+						layer.image.pixels.size() + layer.paletteIndices.size()
+					);
+					decodedAnimation->emplace(
+						frameRef,
 						std::move(layer)
 					);
 				}
 			}
-			const auto inserted = specializedAnimations.emplace(
-				cacheKey,
-				std::move(decodedAnimation)
-			);
-			animation = &inserted.first->second;
+			{
+				std::lock_guard lock(specializedAnimationMutex);
+				const auto existing = specializedAnimations.find(cacheKey);
+				if(existing != specializedAnimations.end())
+				{
+					animation = existing->second.animation;
+					return true;
+				}
+				specializedAnimations.emplace(
+					cacheKey,
+					CachedSpecializedAnimation{decodedAnimation, animBytes}
+				);
+				specializedAnimCacheFiles.fetch_add(1, std::memory_order_relaxed);
+				specializedAnimCacheBytes.fetch_add(animBytes, std::memory_order_relaxed);
+			}
+			reportCacheMetrics(false);
+			animation = std::move(decodedAnimation);
 			return true;
 		};
 		const auto upscaleSpecialized = [
@@ -3999,7 +4460,10 @@ GenerationRunSummary runGenerationJob(
 					&pendingOverwriteRelativePaths,
 					&loadedGeneratedPacks,
 					&generatedPackMutex,
-					&reusedGeneratedSourceCount
+					&reusedGeneratedSourceCount,
+					&loadedGeneratedPackFiles,
+					&loadedGeneratedPackBytes,
+					&reportCacheMetrics
 				](
 					const std::string & role,
 					int & loadedScale,
@@ -4137,10 +4601,26 @@ GenerationRunSummary runGenerationJob(
 											zipError
 										))
 										{
+											int64_t packBytes = 0;
+											for(const auto & [entryKey, entryData] : entries)
+											{
+												(void)entryKey;
+												packBytes += static_cast<int64_t>(entryData.size());
+											}
+											const int64_t packFiles = static_cast<int64_t>(entries.size());
 											packIt = loadedGeneratedPacks.emplace(
 												packKey,
 												std::move(entries)
 											).first;
+											loadedGeneratedPackFiles.fetch_add(
+												packFiles,
+												std::memory_order_relaxed
+											);
+											loadedGeneratedPackBytes.fetch_add(
+												packBytes,
+												std::memory_order_relaxed
+											);
+											reportCacheMetrics(false);
 										}
 									}
 									if(packIt != loadedGeneratedPacks.end())
@@ -4354,6 +4834,7 @@ GenerationRunSummary runGenerationJob(
 						return mapped;
 					},
 					[
+						depReleaseGuard,
 						outcome,
 						output,
 						outputKey,
@@ -4483,10 +4964,15 @@ GenerationRunSummary runGenerationJob(
 	assetTasks.drain();
 	// Decoded mapping sources are not needed during category generation and packing.
 	specializedAnimations.clear();
+	specializedAnimCacheFiles.store(0, std::memory_order_relaxed);
+	specializedAnimCacheBytes.store(0, std::memory_order_relaxed);
 	mappingAssets.clear();
 	assetsById.clear();
 	loadedGeneratedPacks.clear();
+	loadedGeneratedPackFiles.store(0, std::memory_order_relaxed);
+	loadedGeneratedPackBytes.store(0, std::memory_order_relaxed);
 	generatedSourcesByRelativePath.clear();
+	reportCacheMetrics(true);
 	const size_t reusedCount =
 		reusedGeneratedSourceCount.load(std::memory_order_relaxed);
 	if(reusedCount > 0)
@@ -6056,6 +6542,9 @@ GenerationRunSummary runGenerationJob(
 			asset.sourceBytes.reset();
 		archiveCache->entries.clear();
 		archiveCache->archive.clear();
+		archiveCache->cachedFileCount.store(0, std::memory_order_relaxed);
+		archiveCache->cachedBytes.store(0, std::memory_order_relaxed);
+		reportCacheMetrics(false);
 	};
 
 	for(const DiscoveredCategory & discoveredCategory : discoveredCategories)

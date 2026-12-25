@@ -572,7 +572,7 @@ bool processMappingLayers(
 				}
 				else if(operation.type == "clean-background")
 				{
-					const MappingAnimation * animation = nullptr;
+					MappingAnimationPtr animation;
 					if(executionContext != nullptr
 						&& executionContext->loadAnimation)
 					{
@@ -585,7 +585,7 @@ bool processMappingLayers(
 					}
 					if(!reconstructCleanBackground(
 						requireLayer(images, inputRole),
-						animation,
+						animation.get(),
 						transformed,
 						error
 					))

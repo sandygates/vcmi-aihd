@@ -636,15 +636,18 @@ def write_model_json(
         doc = json.loads(preserve_existing_path.read_text(encoding="utf-8"))
         old_ref_scale = doc.get("physicalModel", {}).get("referenceScale", -1)
         new_ref_scale = physical_model.get("referenceScale", 4)
-        scale_changed = old_ref_scale != new_ref_scale
+        old_source = doc.get("physicalModel", {}).get("source", "")
+        new_source = physical_model.get("source", "")
+        clear_stale_observations = (old_ref_scale != new_ref_scale) or (old_source != new_source)
         doc["version"] = 6
         doc["algorithm"] = algorithm
+        doc["sourceSignature"] = new_source
         doc["physicalModel"] = physical_model
         # Preserve geometry metadata for legacy resources not present in the new
-        # run; if referenceScale changed, clear stale observedWallMs/observedBytes
-        # so C++ uses the calibrated regression at the new reference scale.
+        # run, while clearing stale observedWallMs/observedBytes whenever the
+        # fitted source or reference scale changed so C++ uses the new regression.
         existing_profiles = doc.get("resourceProfiles", {})
-        if scale_changed:
+        if clear_stale_observations:
             for k, v in list(existing_profiles.items()):
                 if k not in profiles and isinstance(v, list) and len(v) >= 6:
                     cleared = list(v[:7])
@@ -716,10 +719,7 @@ def main() -> None:
         type=pathlib.Path,
         nargs="+",
         default=[
-            pathlib.Path(r"D:\vcmi\logs\highres-generation\generation-20261219-125802-261.csv"),
-            pathlib.Path(r"D:\vcmi\logs\highres-generation\generation-20261219-134110-796.csv"),
-            pathlib.Path(r"D:\vcmi\logs\highres-generation\generation-20261219-174625-611.csv"),
-            pathlib.Path(r"D:\vcmi\logs\highres-generation\generation-20261224-012244-498.csv"),
+            pathlib.Path(r"D:\vcmi\logs\highres-generation\generation-20261225-113012-819.csv"),
         ],
     )
     parser.add_argument(
@@ -891,6 +891,61 @@ def main() -> None:
             preserve_existing_path=out_r,
         )
         print(f"[realesrgan] updated {out_r} | wall={wall_r:.1f}s | CV={cv_r}")
+
+    # 5. GFPGAN (from gfpgan segments in --realesrgan-csvs)
+    gfp_by_key: dict[tuple[str, int, str], dict[str, Any]] = {}
+    wall_g = 0.0
+    zw_g = 0.0
+    zb_g = 0
+    zc_g = 0
+    sc_g = 4
+    gfp_sources: list[str] = []
+    for csv_path in args.realesrgan_csvs:
+        if not csv_path.is_file():
+            continue
+        segs_g = load_csv_segments(csv_path)
+        for seg_idx, seg in enumerate(segs_g):
+            if not seg:
+                continue
+            algos = {r.get("algorithm", "") for r in seg if r.get("algorithm")}
+            if "gfpgan" not in algos:
+                continue
+            r_seg, w_seg, zw_seg, zb_seg, zc_seg, sc_seg = extract_segment_records(
+                seg,
+                supports_batched_animations=False,
+            )
+            if not r_seg:
+                continue
+            for rec in r_seg:
+                rk = (normalize_resource_key(rec["resource"]), rec["res_type"], rec["regime"])
+                gfp_by_key[rk] = rec
+            wall_g += w_seg
+            zw_g += zw_seg
+            zb_g += zb_seg
+            zc_g += zc_seg
+            sc_g = sc_seg
+            gfp_sources.append(f"{csv_path.stem}#seg{seg_idx}")
+    recs_g = list(gfp_by_key.values())
+    if recs_g:
+        pm_g, prof_g, cv_g = build_physical_model(
+            algorithm="gfpgan",
+            records=recs_g,
+            zip_wall_s=zw_g,
+            zip_bytes=zb_g,
+            zip_count=zc_g,
+            dominant_scale=sc_g,
+            batch_startup_ms=5300.0,
+            mapping_batch_startup_ms=5300.0,
+            apply_benchmark_gpu_scale=True,
+            supports_batched_animations=False,
+            reference_gpu_time_scale=args.reference_gpu_time_scale,
+            scale_multipliers={"2": 0.92, "3": 0.96, "4": 1.0},
+            scale_bytes_multipliers=realesrgan_scale_bytes_mult,
+            source_name="+".join(gfp_sources),
+        )
+        out_g = args.config_dir / "estimation-model-gfpgan.json"
+        write_model_json(out_g, "gfpgan", pm_g, prof_g)
+        print(f"[gfpgan] wrote {out_g} | wall={wall_g:.1f}s | CV={cv_g}")
 
 
 if __name__ == "__main__":

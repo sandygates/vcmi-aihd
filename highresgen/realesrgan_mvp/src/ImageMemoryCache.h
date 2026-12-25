@@ -26,6 +26,12 @@ namespace HighResMvp
 class ImageMemoryCache
 {
 public:
+	struct Stats
+	{
+		size_t entryCount = 0;
+		size_t totalBytes = 0;
+	};
+
 	explicit ImageMemoryCache(size_t maxBytes = 1024ull * 1024ull * 1024ull);
 
 	std::shared_ptr<const DecodedImage> get(const std::string & key);
@@ -41,6 +47,7 @@ public:
 	);
 	void put(const std::string & key, DecodedImage image);
 	void clear();
+	Stats stats() const;
 
 private:
 	struct Entry
@@ -62,7 +69,7 @@ private:
 	);
 	void erase(std::unordered_map<std::string, Entry>::iterator entry);
 
-	std::mutex mutex;
+	mutable std::mutex mutex;
 	std::unordered_map<std::string, Entry> entries;
 	std::unordered_map<std::string, std::shared_ptr<InFlight>> inFlight;
 	std::list<std::string> order;

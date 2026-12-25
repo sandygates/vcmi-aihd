@@ -212,6 +212,8 @@ HighResMvp::GenerationEvent eventFromJson(const discord::json::Value & value)
 	event.gpuUtilizationPercent = readOptionalDouble("gpuPercent");
 	event.gpuMemoryBandwidthUtilizationPercent =
 		readOptionalDouble("vramBandwidthPercent");
+	event.cacheFileCount = readOptionalInteger("cacheFiles");
+	event.cacheSizeBytes = readOptionalInteger("cacheBytes");
 	event.completed = static_cast<size_t>(
 		std::max<int64_t>(0, readInteger("completed"))
 	);

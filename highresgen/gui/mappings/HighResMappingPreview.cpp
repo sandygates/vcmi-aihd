@@ -457,18 +457,24 @@ void HighResMappingPreview::updateFrame(size_t index)
 		};
 		previewContext.loadAnimation = [&](
 			const std::string & role,
-			const HighResMvp::SpecializedAnimation *& animation,
+			HighResMvp::MappingAnimationPtr & animation,
 			std::string &
 		)
 		{
 			if(role == "source" && !sourceAnimation.empty())
 			{
-				animation = &sourceAnimation;
+				animation = HighResMvp::MappingAnimationPtr(
+					std::shared_ptr<void>{},
+					&sourceAnimation
+				);
 				return true;
 			}
 			if(role == "guide" && !guideAnimation.empty())
 			{
-				animation = &guideAnimation;
+				animation = HighResMvp::MappingAnimationPtr(
+					std::shared_ptr<void>{},
+					&guideAnimation
+				);
 				return true;
 			}
 			return false;

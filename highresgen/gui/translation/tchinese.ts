@@ -3154,6 +3154,22 @@ Source: %4</source>
         <translation>實時產生吞吐量（最近 30 秒滾動視窗内每分鐘完成的輸出數）。</translation>
     </message>
     <message>
+        <source>Cache files</source>
+        <translation>快取檔案數</translation>
+    </message>
+    <message>
+        <source>Number of files/entries currently held in the generator's in-memory caches (X4 image cache, decoded animation cache, and loaded archive/pack cache).</source>
+        <translation>產生器記憶體快取中目前持有的檔案/條目數量（含 X4 影像快取、已解碼動畫快取與已載入封存/資源包快取）。</translation>
+    </message>
+    <message>
+        <source>Cache size</source>
+        <translation>快取大小</translation>
+    </message>
+    <message>
+        <source>Total memory footprint (MB/GiB) of files currently held in the generator's in-memory caches. Drops indicate eviction after dependent tasks finish.</source>
+        <translation>產生器記憶體快取目前佔用的總記憶體大小（MB/GiB）。曲線回落表示相依任務完成後快取已即時釋放。</translation>
+    </message>
+    <message>
         <location filename="../widgets/HighResWidgetsStatus.cpp" line="175" />
         <source>OOM</source>
         <translation>顯示記憶體溢位</translation>

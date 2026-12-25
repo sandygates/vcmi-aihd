@@ -1236,13 +1236,13 @@ bool processMaskedForeground(
 	QImage canvas(canvasSize, QImage::Format_RGBA8888);
 	if(backgroundMode == QStringLiteral("target"))
 	{
-		const HighResMvp::SpecializedAnimation * backgroundAnimation = nullptr;
+		HighResMvp::MappingAnimationPtr backgroundAnimation;
 		std::string animError;
 		if(context.loadAnimation)
 			context.loadAnimation("background", backgroundAnimation, animError);
 		const QImage cleanBg = reconstructCleanBackground(
 			toQImage(guide.image),
-			backgroundAnimation
+			backgroundAnimation.get()
 		);
 		if(!upscaleImage(cleanBg, context, canvas, error))
 			return false;
@@ -1588,13 +1588,13 @@ bool processSpellInt(
 {
 	const HighResMvp::MappingLayer & source = requireLayer(layers, "source");
 	const HighResMvp::MappingLayer & guide = requireLayer(layers, "guide");
-	const HighResMvp::SpecializedAnimation * sourceAnimation = nullptr;
-	const HighResMvp::SpecializedAnimation * guideAnimation = nullptr;
+	HighResMvp::MappingAnimationPtr sourceAnimation;
+	HighResMvp::MappingAnimationPtr guideAnimation;
 	if(!context.loadAnimation
 		|| !context.loadAnimation("source", sourceAnimation, error)
 		|| !context.loadAnimation("guide", guideAnimation, error)
-		|| sourceAnimation == nullptr
-		|| guideAnimation == nullptr)
+		|| !sourceAnimation
+		|| !guideAnimation)
 		return false;
 	const std::vector<QImage> sourceFrames = orderedFrames(*sourceAnimation);
 	const std::vector<QImage> guideFrames = orderedFrames(*guideAnimation);
@@ -1675,10 +1675,10 @@ bool processFlagPort(
 )
 {
 	const HighResMvp::MappingLayer & guide = requireLayer(layers, "guide");
-	const HighResMvp::SpecializedAnimation * sourceAnimation = nullptr;
+	HighResMvp::MappingAnimationPtr sourceAnimation;
 	if(!context.loadAnimation
 		|| !context.loadAnimation("source", sourceAnimation, error)
-		|| sourceAnimation == nullptr)
+		|| !sourceAnimation)
 		return false;
 	HighResMvp::SpecializedFrame sourceFrame{0, 0};
 	const auto sourceDefinition = std::find_if(
@@ -2550,59 +2550,8 @@ bool processAdventureFrame(
 		data = metadata(mapping.metadataJson);
 	const bool flipX = data.value(QStringLiteral("flipX")).toBool(false);
 
-	const HighResMvp::SpecializedAnimation * sourceAnimation = nullptr;
-	const HighResMvp::SpecializedAnimation * guideAnimation = nullptr;
-	if(context.loadAnimation)
-	{
-		std::string ignoredError;
-		context.loadAnimation("source", sourceAnimation, ignoredError);
-		ignoredError.clear();
-		context.loadAnimation("guide", guideAnimation, ignoredError);
-	}
-
-	const HighResMvp::DecodedImage * rawRefSource = &source.image;
-	const HighResMvp::DecodedImage * rawRefGuide = &guide.image;
-	if(sourceAnimation != nullptr
-		&& data.contains(QStringLiteral("referenceSourceGroup"))
-		&& data.contains(QStringLiteral("referenceSourceFrame")))
-	{
-		const int refGroup =
-			data.value(QStringLiteral("referenceSourceGroup")).toInt(-1);
-		const int refFrame =
-			data.value(QStringLiteral("referenceSourceFrame")).toInt(-1);
-		if(refGroup >= 0 && refFrame >= 0)
-		{
-			const auto found = sourceAnimation->find({
-				static_cast<size_t>(refGroup),
-				static_cast<size_t>(refFrame),
-			});
-			if(found != sourceAnimation->end())
-				rawRefSource = &found->second.image;
-		}
-	}
-	if(guideAnimation != nullptr
-		&& data.contains(QStringLiteral("referenceTargetGroup"))
-		&& data.contains(QStringLiteral("referenceTargetFrame")))
-	{
-		const int refGroup =
-			data.value(QStringLiteral("referenceTargetGroup")).toInt(-1);
-		const int refFrame =
-			data.value(QStringLiteral("referenceTargetFrame")).toInt(-1);
-		if(refGroup >= 0 && refFrame >= 0)
-		{
-			const auto found = guideAnimation->find({
-				static_cast<size_t>(refGroup),
-				static_cast<size_t>(refFrame),
-			});
-			if(found != guideAnimation->end())
-				rawRefGuide = &found->second.image;
-		}
-	}
-
-	HighResMvp::DecodedImage refSource;
 	HighResMvp::DecodedImage currentSource;
-	if(!orientAdventureSource(*rawRefSource, flipX, refSource, error)
-		|| !orientAdventureSource(source.image, flipX, currentSource, error))
+	if(!orientAdventureSource(source.image, flipX, currentSource, error))
 		return false;
 
 	const uint32_t outputWidth =
@@ -2731,6 +2680,59 @@ bool processAdventureFrame(
 			return true;
 		}
 	}
+
+	HighResMvp::MappingAnimationPtr sourceAnimation;
+	HighResMvp::MappingAnimationPtr guideAnimation;
+	if(context.loadAnimation)
+	{
+		std::string ignoredError;
+		context.loadAnimation("source", sourceAnimation, ignoredError);
+		ignoredError.clear();
+		context.loadAnimation("guide", guideAnimation, ignoredError);
+	}
+
+	const HighResMvp::DecodedImage * rawRefSource = &source.image;
+	const HighResMvp::DecodedImage * rawRefGuide = &guide.image;
+	if(sourceAnimation
+		&& data.contains(QStringLiteral("referenceSourceGroup"))
+		&& data.contains(QStringLiteral("referenceSourceFrame")))
+	{
+		const int refGroup =
+			data.value(QStringLiteral("referenceSourceGroup")).toInt(-1);
+		const int refFrame =
+			data.value(QStringLiteral("referenceSourceFrame")).toInt(-1);
+		if(refGroup >= 0 && refFrame >= 0)
+		{
+			const auto found = sourceAnimation->find({
+				static_cast<size_t>(refGroup),
+				static_cast<size_t>(refFrame),
+			});
+			if(found != sourceAnimation->end())
+				rawRefSource = &found->second.image;
+		}
+	}
+	if(guideAnimation
+		&& data.contains(QStringLiteral("referenceTargetGroup"))
+		&& data.contains(QStringLiteral("referenceTargetFrame")))
+	{
+		const int refGroup =
+			data.value(QStringLiteral("referenceTargetGroup")).toInt(-1);
+		const int refFrame =
+			data.value(QStringLiteral("referenceTargetFrame")).toInt(-1);
+		if(refGroup >= 0 && refFrame >= 0)
+		{
+			const auto found = guideAnimation->find({
+				static_cast<size_t>(refGroup),
+				static_cast<size_t>(refFrame),
+			});
+			if(found != guideAnimation->end())
+				rawRefGuide = &found->second.image;
+		}
+	}
+
+	HighResMvp::DecodedImage refSource;
+	if(!orientAdventureSource(*rawRefSource, flipX, refSource, error))
+		return false;
 
 	const PixelRect visible = alphaBounds(currentSource, 0);
 	if(visible.empty())

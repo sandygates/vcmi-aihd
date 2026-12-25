@@ -58,6 +58,8 @@ enum class SeriesKind
 	SpeedPerMin,
 	Watts,
 	Celsius,
+	CountInstant,
+	Megabytes,
 	CountCumulative,
 	BlockSwap,
 	PercentWithCount,
@@ -80,7 +82,7 @@ struct PerformanceSeries
 	double PerformanceChartSample::* tertiary = nullptr;
 };
 
-constexpr int chartSeriesCount = 16;
+constexpr int chartSeriesCount = 18;
 
 std::array<PerformanceSeries, chartSeriesCount> buildPerformanceSeries()
 {
@@ -169,6 +171,26 @@ std::array<PerformanceSeries, chartSeriesCount> buildPerformanceSeries()
 			SeriesKind::SpeedPerMin,
 			0.0,
 			false
+		},
+		{
+			"cache_files",
+			PerformanceChartWidget::tr("Cache files"),
+			PerformanceChartWidget::tr("Number of files/entries currently held in the generator's in-memory caches (X4 image cache, decoded animation cache, and loaded archive/pack cache)."),
+			QColor(16, 185, 129),
+			&PerformanceChartSample::cacheFileCount,
+			SeriesKind::CountInstant,
+			0.0,
+			true
+		},
+		{
+			"cache_size",
+			PerformanceChartWidget::tr("Cache size"),
+			PerformanceChartWidget::tr("Total memory footprint (MB/GiB) of files currently held in the generator's in-memory caches. Drops indicate eviction after dependent tasks finish."),
+			QColor(236, 72, 153),
+			&PerformanceChartSample::cacheSizeMb,
+			SeriesKind::Megabytes,
+			0.0,
+			true
 		},
 		{
 			"oom",
@@ -343,6 +365,17 @@ QString formatSeconds(double seconds)
 	if(seconds >= 10.0)
 		return QString::number(seconds, 'f', 1) + QLatin1Char('s');
 	return QString::number(seconds, 'f', 2) + QLatin1Char('s');
+}
+
+QString formatMegabytes(double mb)
+{
+	if(mb < 0.0)
+		return QStringLiteral("--");
+	if(mb >= 1024.0)
+		return QString::number(mb / 1024.0, 'f', 2) + QLatin1Char('G');
+	if(mb >= 100.0)
+		return QString::number(mb, 'f', 0) + QLatin1Char('M');
+	return QString::number(mb, 'f', 1) + QLatin1Char('M');
 }
 
 QString formatAxisValue(double value)
@@ -756,19 +789,21 @@ PerformanceChartWidget::PerformanceChartWidget(QWidget * parent)
 	connect(hardwareSeriesButton, &QPushButton::clicked, this, [this]()
 	{
 		std::array<bool, chartSeriesCount> preset{};
-		for(size_t index = 0; index < 8; ++index)
+		for(size_t index = 0; index < 10; ++index)
 			preset[index] = true;
 		applySeriesVisibilityPreset(preset);
 	});
 	connect(seedvr2SeriesButton, &QPushButton::clicked, this, [this]()
 	{
 		std::array<bool, chartSeriesCount> preset{};
-		// Keep GPU/VRAM/RAM/Speed alongside all SeedVR2 scheduling and latency charts.
+		// Keep GPU/VRAM/RAM/Speed/Cache alongside all SeedVR2 scheduling and latency charts.
 		preset[1] = true;
 		preset[4] = true;
 		preset[5] = true;
 		preset[7] = true;
-		for(size_t index = 8; index < chartSeriesCount; ++index)
+		preset[8] = true;
+		preset[9] = true;
+		for(size_t index = 10; index < chartSeriesCount; ++index)
 			preset[index] = true;
 		applySeriesVisibilityPreset(preset);
 	});
@@ -915,12 +950,14 @@ void PerformanceChartWidget::addSample(const PerformanceChartSample & sample)
 		sample.stepSeconds,
 		sample.vaeDecodeSeconds,
 	}};
-	const std::array<double, 5> peakValues{{
+	const std::array<double, 7> peakValues{{
 		sample.oomCount,
 		sample.blocksToSwap,
 		sample.cpuDecodePercent,
 		sample.cpuDecodeCount,
 		sample.batchSize,
+		sample.cacheFileCount,
+		sample.cacheSizeMb,
 	}};
 	for(RangeAccumulator & range : averagedRanges)
 	{
@@ -997,6 +1034,8 @@ void PerformanceChartWidget::addSample(const PerformanceChartSample & sample)
 		bucket.cpuDecodePercent = maxAt(2);
 		bucket.cpuDecodeCount = maxAt(3);
 		bucket.batchSize = maxAt(4);
+		bucket.cacheFileCount = maxAt(5);
+		bucket.cacheSizeMb = maxAt(6);
 	}
 	if(canvas != nullptr && canvas->isVisible())
 		canvas->update();
@@ -1038,7 +1077,7 @@ void PerformanceChartWidget::resizeEvent(QResizeEvent * event)
 }
 
 void PerformanceChartWidget::applySeriesVisibilityPreset(
-	const std::array<bool, 16> & visibility
+	const std::array<bool, 18> & visibility
 )
 {
 	seriesVisible = visibility;
@@ -1311,6 +1350,13 @@ void PerformanceChartWidget::paintCanvas(
 			if(latest >= 0.0)
 				currentText = QString::number(latest, 'f', 0) + QStringLiteral("\u00B0C");
 			break;
+		case SeriesKind::CountInstant:
+			if(latest >= 0.0)
+				currentText = QString::number(static_cast<qint64>(std::llround(latest)));
+			break;
+		case SeriesKind::Megabytes:
+			currentText = formatMegabytes(latest);
+			break;
 		case SeriesKind::CountCumulative:
 			if(latest >= 0.0)
 				currentText = QString::number(static_cast<int>(std::llround(latest)));
@@ -1417,6 +1463,16 @@ void PerformanceChartWidget::paintCanvas(
 						.arg(QString::number(avg, 'f', 0))
 						.arg(QString::number(maximum, 'f', 0));
 					break;
+				case SeriesKind::CountInstant:
+					rawDetail = tr("avg %1  max %2")
+						.arg(QString::number(avg, 'f', 0))
+						.arg(static_cast<qint64>(std::llround(maximum)));
+					break;
+				case SeriesKind::Megabytes:
+					rawDetail = tr("avg %1  max %2")
+						.arg(formatMegabytes(avg))
+						.arg(formatMegabytes(maximum));
+					break;
 				case SeriesKind::CountCumulative:
 				{
 					const int windowDelta = std::max(
@@ -1494,6 +1550,12 @@ void PerformanceChartWidget::paintCanvas(
 					std::max(maximum, latestSecondary > 0.0 ? latestSecondary : 0.0),
 					50.0
 				);
+				break;
+			case SeriesKind::CountInstant:
+				yMax = niceAxisCeiling(maximum, 10.0);
+				break;
+			case SeriesKind::Megabytes:
+				yMax = niceAxisCeiling(maximum, 64.0);
 				break;
 			case SeriesKind::CountCumulative:
 				yMax = niceAxisCeiling(maximum, 4.0);

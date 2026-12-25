@@ -3339,6 +3339,22 @@ Source: %4</source>
         <translation>实时生成吞吐量（最近 30 秒滚动窗口内每分钟完成的输出数）。</translation>
     </message>
     <message>
+        <source>Cache files</source>
+        <translation>缓存文件数</translation>
+    </message>
+    <message>
+        <source>Number of files/entries currently held in the generator's in-memory caches (X4 image cache, decoded animation cache, and loaded archive/pack cache).</source>
+        <translation>生成器内存缓存中当前持有的文件/条目数量（含 X4 图像缓存、已解码动画缓存与已加载归档/资源包缓存）。</translation>
+    </message>
+    <message>
+        <source>Cache size</source>
+        <translation>缓存大小</translation>
+    </message>
+    <message>
+        <source>Total memory footprint (MB/GiB) of files currently held in the generator's in-memory caches. Drops indicate eviction after dependent tasks finish.</source>
+        <translation>生成器内存缓存当前占用的总内存大小（MB/GiB）。曲线回落表示依赖任务完成后缓存已即时释放。</translation>
+    </message>
+    <message>
         <location filename="../widgets/HighResWidgetsStatus.cpp" line="175" />
         <source>OOM</source>
         <translation>显存溢出</translation>

@@ -195,6 +195,10 @@ std::string generationEventToJson(const GenerationEvent & event)
 			"vramBandwidthPercent",
 			event.gpuMemoryBandwidthUtilizationPercent
 		);
+		if(event.cacheFileCount >= 0)
+			object["cacheFiles"] = integerValue(event.cacheFileCount);
+		if(event.cacheSizeBytes >= 0)
+			object["cacheBytes"] = integerValue(event.cacheSizeBytes);
 	}
 	return discord::json::stringify(root);
 }

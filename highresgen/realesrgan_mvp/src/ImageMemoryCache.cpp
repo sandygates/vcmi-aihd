@@ -177,6 +177,12 @@ void ImageMemoryCache::clear()
 	}
 }
 
+ImageMemoryCache::Stats ImageMemoryCache::stats() const
+{
+	std::lock_guard lock(mutex);
+	return Stats{entries.size(), currentBytes};
+}
+
 void ImageMemoryCache::erase(
 	std::unordered_map<std::string, Entry>::iterator entry
 )

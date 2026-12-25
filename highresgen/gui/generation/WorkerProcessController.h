@@ -48,6 +48,8 @@ public:
 	);
 	bool isRunning() const;
 	qint64 generatedOutputCount() const;
+	qint64 cacheFileCount() const;
+	qint64 cacheSizeBytes() const;
 	/// Builds a manifest job and starts the new core. Returns false on local setup failure.
 	bool start(
 		const HighResModGenerator::Options & options,
@@ -121,6 +123,8 @@ private:
 	std::atomic_bool running = false;
 	std::atomic_bool cancellationRequested = false;
 	std::atomic<qint64> generatedOutputs{0};
+	std::atomic<qint64> liveCacheFileCount{-1};
+	std::atomic<qint64> liveCacheSizeBytes{-1};
 	int lastPercent = 0;
 	int selectedScaleCount = 0;
 	qint64 completedResourceUnits = 0;

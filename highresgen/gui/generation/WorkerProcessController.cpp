@@ -424,6 +424,16 @@ qint64 WorkerProcessController::generatedOutputCount() const
 	return generatedOutputs.load(std::memory_order_relaxed);
 }
 
+qint64 WorkerProcessController::cacheFileCount() const
+{
+	return liveCacheFileCount.load(std::memory_order_relaxed);
+}
+
+qint64 WorkerProcessController::cacheSizeBytes() const
+{
+	return liveCacheSizeBytes.load(std::memory_order_relaxed);
+}
+
 bool WorkerProcessController::start(
 	const HighResModGenerator::Options & options,
 	const QString & outputDirectory,
@@ -455,6 +465,8 @@ bool WorkerProcessController::start(
 	completedResourceIds.clear();
 	completedResourceUnits = 0;
 	totalResourceUnits = 0;
+	liveCacheFileCount.store(0, std::memory_order_relaxed);
+	liveCacheSizeBytes.store(0, std::memory_order_relaxed);
 	std::optional<HighResMvp::GenerationProcessingConfig> processingConfig;
 	if(!options.configDirectory.trimmed().isEmpty())
 	{
@@ -1937,12 +1949,22 @@ void WorkerProcessController::dispatchEvent(const HighResMvp::GenerationEvent & 
 		markResourceProgress(event);
 		break;
 	case HighResMvp::GenerationEventKind::METRICS:
-		emit performanceUpdated(
-			event.cpuUtilizationPercent,
-			event.memoryUtilizationPercent,
-			event.gpuUtilizationPercent,
-			event.gpuMemoryBandwidthUtilizationPercent
-		);
+		if(event.cacheFileCount >= 0)
+			liveCacheFileCount.store(event.cacheFileCount, std::memory_order_relaxed);
+		if(event.cacheSizeBytes >= 0)
+			liveCacheSizeBytes.store(event.cacheSizeBytes, std::memory_order_relaxed);
+		if(event.cpuUtilizationPercent >= 0.0
+			|| event.memoryUtilizationPercent >= 0.0
+			|| event.gpuUtilizationPercent >= 0.0
+			|| event.gpuMemoryBandwidthUtilizationPercent >= 0.0)
+		{
+			emit performanceUpdated(
+				event.cpuUtilizationPercent,
+				event.memoryUtilizationPercent,
+				event.gpuUtilizationPercent,
+				event.gpuMemoryBandwidthUtilizationPercent
+			);
+		}
 		break;
 	case HighResMvp::GenerationEventKind::PACK_GENERATED:
 		emit resourcePackGenerated();
@@ -2138,6 +2160,8 @@ void WorkerProcessController::finishRun(
 )
 {
 	running.store(false, std::memory_order_release);
+	liveCacheFileCount.store(-1, std::memory_order_relaxed);
+	liveCacheSizeBytes.store(-1, std::memory_order_relaxed);
 	if(workerThread.joinable())
 		workerThread.join();
 
@@ -2187,6 +2211,8 @@ void WorkerProcessController::resetSession()
 	selectedScaleCount = 0;
 	completedResourceUnits = 0;
 	totalResourceUnits = 0;
+	liveCacheFileCount.store(0, std::memory_order_relaxed);
+	liveCacheSizeBytes.store(0, std::memory_order_relaxed);
 	{
 		std::lock_guard<std::mutex> lock(etaMutex);
 		currentBatchAssetEta.clear();

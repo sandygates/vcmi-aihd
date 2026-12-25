@@ -74,6 +74,8 @@ struct PerformanceChartSample
 	double vramUsedMb = -1.0;
 	double vramTotalMb = -1.0;
 	double generationSpeedPerMin = -1.0;
+	double cacheFileCount = -1.0;
+	double cacheSizeMb = -1.0;
 	double gpuPowerWatts = -1.0;
 	double gpuPowerLimitWatts = -1.0;
 	double gpuTempC = -1.0;
@@ -115,8 +117,8 @@ private:
 		qint64 currentBucketStart = -1;
 		std::array<double, 15> sums{};
 		std::array<int, 15> counts{};
-		std::array<double, 5> maxValues{};
-		std::array<bool, 5> hasMaxValues{};
+		std::array<double, 7> maxValues{};
+		std::array<bool, 7> hasMaxValues{};
 		double lastMemoryTotalMb = -1.0;
 		double lastVramTotalMb = -1.0;
 		double lastGpuPowerLimitWatts = -1.0;
@@ -135,7 +137,7 @@ private:
 	void paintCanvas(QPainter & painter, const QRect & bounds, int hoveredInfoIndex) const;
 	std::optional<InfoIconHit> infoIconAt(const QRect & bounds, const QPointF & position) const;
 	void updateCanvasSize();
-	void applySeriesVisibilityPreset(const std::array<bool, 16> & visibility);
+	void applySeriesVisibilityPreset(const std::array<bool, 18> & visibility);
 	void updateSeriesButtonLabel();
 	void saveSeriesVisibility() const;
 	void loadSeriesVisibility();
@@ -144,7 +146,7 @@ private:
 	static constexpr int maximumSamples = 120;
 	QVector<PerformanceChartSample> rawSamples;
 	std::array<RangeAccumulator, 3> averagedRanges;
-	std::array<bool, 16> seriesVisible{};
+	std::array<bool, 18> seriesVisible{};
 	QLabel * summaryLabel = nullptr;
 	QPushButton * allSeriesButton = nullptr;
 	QPushButton * hardwareSeriesButton = nullptr;

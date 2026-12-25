@@ -747,6 +747,19 @@ HighResModDialog::HighResModDialog(
 				? static_cast<double>(snapshot.vramTotalMb)
 				: -1.0;
 			sample.generationSpeedPerMin = sampleGenerationSpeedPerMin(nowMs);
+			if(generationController->workerProcess->isRunning())
+			{
+				const qint64 cacheFiles =
+					generationController->workerProcess->cacheFileCount();
+				const qint64 cacheBytes =
+					generationController->workerProcess->cacheSizeBytes();
+				sample.cacheFileCount = cacheFiles >= 0
+					? static_cast<double>(cacheFiles)
+					: -1.0;
+				sample.cacheSizeMb = cacheBytes >= 0
+					? static_cast<double>(cacheBytes) / (1024.0 * 1024.0)
+					: -1.0;
+			}
 			sample.gpuPowerWatts = snapshot.gpuPowerWatts;
 			sample.gpuPowerLimitWatts = snapshot.gpuPowerLimitWatts;
 			sample.gpuTempC = snapshot.gpuTempC;

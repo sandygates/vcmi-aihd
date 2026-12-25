@@ -67,6 +67,8 @@ struct GenerationEvent
 	double memoryUtilizationPercent = -1.0;
 	double gpuUtilizationPercent = -1.0;
 	double gpuMemoryBandwidthUtilizationPercent = -1.0;
+	int64_t cacheFileCount = -1;
+	int64_t cacheSizeBytes = -1;
 };
 
 class GenerationEventSink

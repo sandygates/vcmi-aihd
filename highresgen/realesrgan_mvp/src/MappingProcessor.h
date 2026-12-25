@@ -15,6 +15,7 @@
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -30,9 +31,10 @@ struct MappingLayer
 
 using MappingAnimationFrame = std::pair<size_t, size_t>;
 using MappingAnimation = std::map<MappingAnimationFrame, MappingLayer>;
+using MappingAnimationPtr = std::shared_ptr<const MappingAnimation>;
 using MappingAnimationLoader = std::function<bool(
 	const std::string &,
-	const MappingAnimation *&,
+	MappingAnimationPtr &,
 	std::string &
 )>;
 using MappingUpscaler = std::function<bool(

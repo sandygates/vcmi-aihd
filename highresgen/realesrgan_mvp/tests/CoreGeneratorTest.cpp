@@ -5320,13 +5320,16 @@ void testMaskedForegroundMapping()
 	};
 	context.loadAnimation = [&](
 		const std::string & role,
-		const HighResMvp::SpecializedAnimation *& animation,
+		HighResMvp::MappingAnimationPtr & animation,
 		std::string &
 	)
 	{
 		if(role == "background")
 		{
-			animation = &bgAnim;
+			animation = HighResMvp::MappingAnimationPtr(
+				std::shared_ptr<void>{},
+				&bgAnim
+			);
 			return true;
 		}
 		return false;
@@ -5790,13 +5793,16 @@ void testGenericUpscaledForegroundComposition()
 	};
 	ctx.loadAnimation = [&bgAnim](
 		const std::string & role,
-		const HighResMvp::MappingAnimation *& anim,
+		HighResMvp::MappingAnimationPtr & anim,
 		std::string &
 	)
 	{
 		if(role != "background")
 			return false;
-		anim = &bgAnim;
+		anim = HighResMvp::MappingAnimationPtr(
+			std::shared_ptr<void>{},
+			&bgAnim
+		);
 		return true;
 	};
 
