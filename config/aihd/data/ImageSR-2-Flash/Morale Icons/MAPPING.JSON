@@ -56,6 +56,7 @@
         },
         {
             "process": {
+                "cutout": "MANUAL",
                 "fit": "COVER"
             },
             "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:4",
@@ -68,7 +69,9 @@
                     "width": 82,
                     "x": 0,
                     "y": 17
-                }
+                },
+                "cutout": "MANUAL",
+                "fit": "ASPECT_FIT"
             },
             "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:5",
             "target": "DATA/H3SPRITE.LOD|IMRL30.DEF:0:5"
@@ -80,7 +83,9 @@
                     "width": 82,
                     "x": 0,
                     "y": 9
-                }
+                },
+                "cutout": "MANUAL",
+                "fit": "ASPECT_FIT"
             },
             "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:6",
             "target": "DATA/H3SPRITE.LOD|IMRL30.DEF:0:6"
@@ -559,7 +564,9 @@
         "DATA/H3SPRITE.LOD|IMRL82.DEF:0:1": "mask/DATA/H3SPRITE.LOD/IMRL82.DEF/0_1.PNG",
         "DATA/H3SPRITE.LOD|IMRL82.DEF:0:2": "mask/DATA/H3SPRITE.LOD/IMRL82.DEF/0_2.PNG",
         "DATA/H3SPRITE.LOD|IMRL82.DEF:0:3": "mask/DATA/H3SPRITE.LOD/IMRL82.DEF/0_3.PNG",
-        "DATA/H3SPRITE.LOD|IMRL82.DEF:0:4": "mask/DATA/H3SPRITE.LOD/IMRL82.DEF/0_4.PNG"
+        "DATA/H3SPRITE.LOD|IMRL82.DEF:0:4": "mask/DATA/H3SPRITE.LOD/IMRL82.DEF/0_4.PNG",
+        "DATA/H3SPRITE.LOD|IMRL82.DEF:0:5": "mask/DATA/H3SPRITE.LOD/IMRL82.DEF/0_5.PNG",
+        "DATA/H3SPRITE.LOD|IMRL82.DEF:0:6": "mask/DATA/H3SPRITE.LOD/IMRL82.DEF/0_6.PNG"
     },
     "process": {
         "cutout": "AUTO",
