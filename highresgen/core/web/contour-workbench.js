@@ -3,7 +3,7 @@
     "zh-CN": {
       pageTitle: "抠图",
       traceMode: "半自动画线",
-      traceModeTitle: "默认自由画线（沿原线往回滑撤销，按空格直线闭合）；靠近断点自动续画；Shift 拉直边；Ctrl 显引导线（滚轮/右键切换算法，空格瞬时提交）",
+      traceModeTitle: "默认自由画线（沿原线往回滑撤销，路过端点自动吸附并连通，按空格直线闭合）；靠近断点自动续画；Shift 拉直边；Ctrl 显引导线（滚轮/右键切换算法，空格瞬时提交）",
       mappingLoadFailed: "映射列表载入失败：{error}",
       imageSourceLabel: "图像来源",
       origSource: "原始 source",
@@ -124,7 +124,7 @@
     en: {
       pageTitle: "Cutout",
       traceMode: "Semi-Auto Trace",
-      traceModeTitle: "Freehand by default (retrace backward to undo, Space to close with straight line); click near open endpoint to continue; Shift for straight edge; Ctrl for guide (Wheel/Right-click switch algo, Space to commit)",
+      traceModeTitle: "Freehand by default (retrace backward to undo, auto-snaps & connects when passing endpoints, Space to close with straight line); click near open endpoint to continue; Shift for straight edge; Ctrl for guide (Wheel/Right-click switch algo, Space to commit)",
       mappingLoadFailed: "Failed to load mapping list: {error}",
       imageSourceLabel: "Image source",
       origSource: "Original source",
@@ -374,7 +374,8 @@
         toolMode: mode === "eraser" ? "eraser" : "trace",
         imageView: currentActiveImageView(),
         aiViewActive: Boolean(aiViewActive),
-        zoom: Number(zoom) || 2,
+        zoom: Math.max(MIN_CANVAS_ZOOM, Math.min(MAX_CANVAS_ZOOM, Number(zoom) || 2)),
+        showEndpoints: Boolean(showEndpoints),
         eraserRadius: Number(elements.eraserRadius?.value) || 8,
         snapRadius: Number(document.querySelector("#snapRadius")?.value) || 7,
         snapBias: Number(document.querySelector("#snapBias")?.value) || 4,
@@ -397,7 +398,15 @@
     }
   }
 
+  const MIN_CANVAS_ZOOM = 0.25;
+  const MAX_CANVAS_ZOOM = 10;
+  const CANVAS_ZOOM_WHEEL_PERCENTS = [
+    25, 50, 75, 100, 125, 150, 200, 250, 300, 400, 500, 600, 700, 800, 900, 1000,
+  ];
   savedWorkbenchState = loadWorkbenchState();
+  let showEndpoints = typeof savedWorkbenchState?.showEndpoints === "boolean"
+    ? savedWorkbenchState.showEndpoints
+    : true;
   if (savedWorkbenchState) {
     if (typeof savedWorkbenchState.mappingSearch === "string") {
       mappingSearch = savedWorkbenchState.mappingSearch;
@@ -2712,6 +2721,22 @@
   elements.stage.append(contourSvg);
   let contourSvgSignature = "";
 
+  function currentCanvasDisplayScale() {
+    const rect = elements.overlayCanvas?.getBoundingClientRect?.();
+    if (rect && rect.width > 0 && OVERLAY_WIDTH > 0) {
+      return rect.width / OVERLAY_WIDTH;
+    }
+    return Math.max(1, Number(zoom) || 2);
+  }
+
+  function svgVisualScaleFactor() {
+    const scale = currentCanvasDisplayScale();
+    if (scale < 1) {
+      return Math.min(1.5, 0.35 + 0.65 / Math.max(0.25, scale));
+    }
+    return Math.max(0.22, Math.min(1, 2.4 / Math.max(1, scale)));
+  }
+
   function svgCoordinate(point) {
     return {
       x: roundedSvgValue(point.x, 2),
@@ -2733,21 +2758,25 @@
     if (pathPoints.length < 2) {
       return;
     }
+    const factor = svgVisualScaleFactor();
     const data = compactSvgPathData(pathPoints, { closed });
     const line = document.createElementNS(svgNamespace, "path");
     line.setAttribute("d", data);
     line.setAttribute("fill", "none");
     line.setAttribute("stroke", color);
-    line.setAttribute("stroke-width", "1.5");
+    line.setAttribute("stroke-width", String(roundedSvgValue(1.5 * factor, 3)));
     line.setAttribute("stroke-linecap", "round");
     line.setAttribute("stroke-linejoin", "round");
     if (dashed) {
-      line.setAttribute("stroke-dasharray", "4 3");
+      line.setAttribute(
+        "stroke-dasharray",
+        `${roundedSvgValue(4 * factor, 2)} ${roundedSvgValue(3 * factor, 2)}`
+      );
     }
     if (className) {
       line.classList.add(...className.split(/\s+/).filter(Boolean));
     }
-    line.style.filter = `drop-shadow(0 0 0.9px ${haloColor})`;
+    line.style.filter = `drop-shadow(0 0 ${roundedSvgValue(0.9 * factor, 2)}px ${haloColor})`;
     group.append(line);
   }
 
@@ -2757,14 +2786,15 @@
     stroke,
     className = "",
   }) {
+    const factor = svgVisualScaleFactor();
     const coordinate = svgCoordinate(point);
     const circle = document.createElementNS(svgNamespace, "circle");
     circle.setAttribute("cx", String(coordinate.x));
     circle.setAttribute("cy", String(coordinate.y));
-    circle.setAttribute("r", String(radius));
+    circle.setAttribute("r", String(roundedSvgValue(radius * factor, 3)));
     circle.setAttribute("fill", fill);
     circle.setAttribute("stroke", stroke);
-    circle.setAttribute("stroke-width", "0.8");
+    circle.setAttribute("stroke-width", String(roundedSvgValue(0.8 * factor, 3)));
     if (className) {
       circle.classList.add(...className.split(/\s+/).filter(Boolean));
     }
@@ -2772,10 +2802,13 @@
   }
 
   function stableSvgSignature(closedEdges) {
+    const svgScale = roundedSvgValue(svgVisualScaleFactor(), 2);
     if (isTraceDisplayMode()) {
       return JSON.stringify({
         mode,
         frame,
+        showEndpoints: Boolean(showEndpoints),
+        svgScale,
         traceSegments,
         traceLinks,
         closedSegments: [...closedEdges.segmentIndices],
@@ -2784,6 +2817,8 @@
     }
     return JSON.stringify({
       mode,
+      showEndpoints: Boolean(showEndpoints),
+      svgScale,
       points,
       selectedIndex,
       snappedPoints,
@@ -2844,16 +2879,18 @@
           className: "contour-segment is-open",
         });
       }
-      for (const endpoint of traceEndpoints()) {
-        const connected = endpointIsConnected(endpoint);
-        appendSvgPoint(nodes, endpoint.point, {
-          radius: 2.4,
-          fill: connected
-            ? contourColors.connected
-            : contourColors.unconnected,
-          stroke: connected ? "#f3f5f7" : "#123b43",
-          className: `contour-endpoint ${connected ? "is-connected" : "is-pending"}`,
-        });
+      if (showEndpoints) {
+        for (const endpoint of traceEndpoints()) {
+          const connected = endpointIsConnected(endpoint);
+          appendSvgPoint(nodes, endpoint.point, {
+            radius: 2.4,
+            fill: connected
+              ? contourColors.connected
+              : contourColors.unconnected,
+            stroke: connected ? "#f3f5f7" : "#123b43",
+            className: `contour-endpoint ${connected ? "is-connected" : "is-pending"}`,
+          });
+        }
       }
       return;
     }
@@ -2873,14 +2910,16 @@
         className: "contour-primary is-points",
       });
     }
-    for (const [index, point] of points.entries()) {
-      const selected = index === selectedIndex;
-      appendSvgPoint(nodes, point, {
-        radius: selected ? 3 : 2,
-        fill: selected ? "#e0503a" : "#f0b429",
-        stroke: "#20272a",
-        className: `contour-node ${selected ? "is-selected" : ""}`,
-      });
+    if (showEndpoints) {
+      for (const [index, point] of points.entries()) {
+        const selected = index === selectedIndex;
+        appendSvgPoint(nodes, point, {
+          radius: selected ? 3 : 2,
+          fill: selected ? "#e0503a" : "#f0b429",
+          stroke: "#20272a",
+          className: `contour-node ${selected ? "is-selected" : ""}`,
+        });
+      }
     }
   }
 
@@ -2930,22 +2969,23 @@
     }
     if (isTraceDisplayMode() && !activeTraceStroke && traceHoverEndpoint) {
       const epPt = traceHoverEndpoint.point;
+      const ringFactor = Math.max(0.45, svgVisualScaleFactor());
       if (traceHoverCursor) {
         overlayContext.beginPath();
         overlayContext.moveTo(traceHoverCursor.x, traceHoverCursor.y);
         overlayContext.lineTo(epPt.x, epPt.y);
         overlayContext.setLineDash([3, 3]);
-        overlayContext.lineWidth = 1.2;
+        overlayContext.lineWidth = Math.max(0.8, 1.2 * ringFactor);
         overlayContext.strokeStyle = "#f59e0b";
         overlayContext.stroke();
         overlayContext.setLineDash([]);
       }
       overlayContext.beginPath();
-      overlayContext.arc(epPt.x, epPt.y, 5.5, 0, Math.PI * 2);
-      overlayContext.lineWidth = 3;
+      overlayContext.arc(epPt.x, epPt.y, Math.max(2.2, 5.5 * ringFactor), 0, Math.PI * 2);
+      overlayContext.lineWidth = Math.max(1.2, 3 * ringFactor);
       overlayContext.strokeStyle = "#123b43";
       overlayContext.stroke();
-      overlayContext.lineWidth = 1.8;
+      overlayContext.lineWidth = Math.max(0.8, 1.8 * ringFactor);
       overlayContext.strokeStyle = "#fbbf24";
       overlayContext.stroke();
     }
@@ -3001,14 +3041,31 @@
       }
       if (!autoPreview && activeTraceStroke.continuationSource) {
         const contPt = activeTraceStroke.continuationSource.point;
+        const ringFactor = Math.max(0.45, svgVisualScaleFactor());
         overlayContext.beginPath();
-        overlayContext.arc(contPt.x, contPt.y, 4.4, 0, Math.PI * 2);
-        overlayContext.lineWidth = 2.6;
+        overlayContext.arc(contPt.x, contPt.y, Math.max(2.0, 4.4 * ringFactor), 0, Math.PI * 2);
+        overlayContext.lineWidth = Math.max(1.2, 2.6 * ringFactor);
         overlayContext.strokeStyle = "#123b43";
         overlayContext.stroke();
-        overlayContext.lineWidth = 1.6;
+        overlayContext.lineWidth = Math.max(0.8, 1.6 * ringFactor);
         overlayContext.strokeStyle = "#22c55e";
         overlayContext.stroke();
+      }
+      if (!autoPreview && (activeTraceStroke.snappedTargetEndpoint || activeTraceStroke.selfCloseLoop)) {
+        const snapPt = activeTraceStroke.snappedTargetEndpoint
+          ? activeTraceStroke.snappedTargetEndpoint.point
+          : strokePoints[0];
+        if (snapPt) {
+          const ringFactor = Math.max(0.45, svgVisualScaleFactor());
+          overlayContext.beginPath();
+          overlayContext.arc(snapPt.x, snapPt.y, Math.max(2.4, 5.6 * ringFactor), 0, Math.PI * 2);
+          overlayContext.lineWidth = Math.max(1.3, 3.0 * ringFactor);
+          overlayContext.strokeStyle = "#123b43";
+          overlayContext.stroke();
+          overlayContext.lineWidth = Math.max(0.9, 1.9 * ringFactor);
+          overlayContext.strokeStyle = "#22c55e";
+          overlayContext.stroke();
+        }
       }
       if (!autoPreview && activeTraceStroke.straightAnchor) {
         const anchor = activeTraceStroke.straightAnchor;
@@ -4657,7 +4714,177 @@
   };
 
   function traceEndpointSnapRadius() {
-    return Math.max(11, Math.round(snapRadius * 1.4));
+    const scale = currentCanvasDisplayScale();
+    const base = Math.max(11, Math.round(snapRadius * 1.4));
+    return Math.max(2.5, Math.min(base, 20 / Math.max(1, scale)));
+  }
+
+  function tracePassEndpointSnapRadius() {
+    const scale = currentCanvasDisplayScale();
+    const base = Math.max(6, Math.round(snapRadius * 0.95));
+    return Math.max(2.0, Math.min(base, 14 / Math.max(1, scale)));
+  }
+
+  function segmentPointProjection(segStart, segEnd, target) {
+    const dx = segEnd.x - segStart.x;
+    const dy = segEnd.y - segStart.y;
+    const lenSq = dx * dx + dy * dy;
+    const t = lenSq > 1e-6
+      ? Math.max(0, Math.min(1, ((target.x - segStart.x) * dx + (target.y - segStart.y) * dy) / lenSq))
+      : 0;
+    const x = segStart.x + dx * t;
+    const y = segStart.y + dy * t;
+    return {
+      t,
+      x,
+      y,
+      distance: Math.hypot(target.x - x, target.y - y),
+    };
+  }
+
+  function recomputeStrokeMetrics(stroke) {
+    if (!stroke || !Array.isArray(stroke.points) || stroke.points.length === 0) {
+      return;
+    }
+    const pts = stroke.points;
+    const startPt = pts[0];
+    let arcLength = 0;
+    let maxDistFromStart = 0;
+    for (let i = 1; i < pts.length; i += 1) {
+      arcLength += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+      const fromStart = Math.hypot(pts[i].x - startPt.x, pts[i].y - startPt.y);
+      if (fromStart > maxDistFromStart) {
+        maxDistFromStart = fromStart;
+      }
+    }
+    stroke.arcLength = arcLength;
+    stroke.maxDistFromStart = maxDistFromStart;
+  }
+
+  function captureInitialNearbyEndpoints(startPoint, excludedKey = "") {
+    const nearby = new Map();
+    const guardRadius = tracePassEndpointSnapRadius() * 1.35;
+    for (const ep of traceEndpoints()) {
+      if (endpointIsConnected(ep)) {
+        continue;
+      }
+      const key = endpointKey(ep);
+      if (key === excludedKey) {
+        continue;
+      }
+      const dist = Math.hypot(ep.point.x - startPoint.x, ep.point.y - startPoint.y);
+      if (dist <= guardRadius) {
+        nearby.set(key, dist);
+      }
+    }
+    return nearby;
+  }
+
+  function findPassThroughEndpointHit(segStart, segEnd, stroke, radius = tracePassEndpointSnapRadius()) {
+    if (!stroke) {
+      return null;
+    }
+    const excludedKey = stroke.continuationSource
+      ? endpointKey(stroke.continuationSource)
+      : "";
+    const stepLen = Math.hypot(segEnd.x - segStart.x, segEnd.y - segStart.y);
+    const totalArc = (stroke.arcLength || 0) + stepLen;
+    let best = null;
+
+    for (const ep of traceEndpoints()) {
+      if (endpointIsConnected(ep)) {
+        continue;
+      }
+      const key = endpointKey(ep);
+      if (key === excludedKey) {
+        continue;
+      }
+      const proj = segmentPointProjection(segStart, segEnd, ep.point);
+      if (proj.distance > radius) {
+        continue;
+      }
+      const initialDist = stroke.initialNearbyEndpoints?.get(key);
+      if (initialDist !== undefined) {
+        const startDist = Math.hypot(segStart.x - ep.point.x, segStart.y - ep.point.y);
+        const endDist = Math.hypot(segEnd.x - ep.point.x, segEnd.y - ep.point.y);
+        const movedCloser = endDist < startDist - 0.1 || proj.distance <= Math.max(1.6, initialDist * 0.45);
+        const closeEnough = Math.min(endDist, proj.distance) <= Math.min(radius, Math.max(1.8, initialDist * 0.65));
+        if (!movedCloser || !closeEnough) {
+          continue;
+        }
+      } else if (totalArc < 1.5) {
+        continue;
+      }
+      if (
+        !best
+        || proj.t < best.proj.t - 0.05
+        || (Math.abs(proj.t - best.proj.t) <= 0.05 && proj.distance < best.proj.distance)
+      ) {
+        best = { kind: "endpoint", endpoint: ep, proj };
+      }
+    }
+
+    if (best) {
+      return best;
+    }
+
+    if (
+      !stroke.continuationSource
+      && stroke.points.length >= 6
+      && totalArc >= Math.max(18, radius * 3)
+      && (stroke.maxDistFromStart || 0) >= Math.max(8, radius * 1.8)
+    ) {
+      const startPt = stroke.points[0];
+      const proj = segmentPointProjection(segStart, segEnd, startPt);
+      if (proj.distance <= radius) {
+        return {
+          kind: "self",
+          point: { x: startPt.x, y: startPt.y },
+          proj,
+        };
+      }
+    }
+    return null;
+  }
+
+  function findStraightTargetEndpointHit(point, stroke, radius = tracePassEndpointSnapRadius()) {
+    if (!stroke) {
+      return null;
+    }
+    const excludedKey = stroke.continuationSource
+      ? endpointKey(stroke.continuationSource)
+      : "";
+    let best = null;
+    let bestDist = radius;
+    for (const ep of traceEndpoints()) {
+      if (endpointIsConnected(ep)) {
+        continue;
+      }
+      const key = endpointKey(ep);
+      if (key === excludedKey) {
+        continue;
+      }
+      const dist = Math.hypot(ep.point.x - point.x, ep.point.y - point.y);
+      if (dist <= bestDist) {
+        bestDist = dist;
+        best = { kind: "endpoint", endpoint: ep };
+      }
+    }
+    if (best) {
+      return best;
+    }
+    if (!stroke.continuationSource && stroke.points.length >= 3) {
+      const startPt = stroke.points[0];
+      const dist = Math.hypot(startPt.x - point.x, startPt.y - point.y);
+      const anchor = stroke.straightAnchor;
+      const anchorDist = anchor
+        ? Math.hypot(anchor.x - startPt.x, anchor.y - startPt.y)
+        : 0;
+      if (dist <= radius && anchorDist >= Math.max(6, radius * 1.2)) {
+        return { kind: "self", point: { x: startPt.x, y: startPt.y } };
+      }
+    }
+    return null;
   }
 
   function ensureTraceCanvasHint() {
@@ -4959,8 +5186,23 @@
     const anchor = activeTraceStroke.straightAnchor;
     const baseLen = Math.max(1, Number(activeTraceStroke.straightBaseLength || 1));
     activeTraceStroke.points.length = Math.min(activeTraceStroke.points.length, baseLen);
-    const dx = point.x - anchor.x;
-    const dy = point.y - anchor.y;
+    const snapHit = findStraightTargetEndpointHit(point, activeTraceStroke);
+    const targetPoint = snapHit
+      ? (snapHit.kind === "endpoint" ? snapHit.endpoint.point : snapHit.point)
+      : point;
+    activeTraceStroke.snappedTargetEndpoint = snapHit?.kind === "endpoint" ? snapHit.endpoint : null;
+    activeTraceStroke.selfCloseLoop = snapHit?.kind === "self";
+    if (snapHit) {
+      const isEn = cwLang() === "en";
+      showTraceCanvasHint(
+        isEn ? "Snapped to endpoint: release to connect" : "已吸附端点：松开即自动连通",
+        "connected"
+      );
+    } else if (!traceGuideModifierHeld) {
+      hideTraceCanvasHint();
+    }
+    const dx = targetPoint.x - anchor.x;
+    const dy = targetPoint.y - anchor.y;
     const dist = Math.hypot(dx, dy);
     if (dist >= 0.6) {
       const steps = Math.max(1, Math.ceil(dist / 1.5));
@@ -4969,10 +5211,17 @@
         activeTraceStroke.points.push({
           x: anchor.x + dx * ratio,
           y: anchor.y + dy * ratio,
-          snapped: false,
+          snapped: Boolean(snapHit && step === steps),
         });
       }
+    } else if (snapHit) {
+      activeTraceStroke.points.push({
+        x: targetPoint.x,
+        y: targetPoint.y,
+        snapped: true,
+      });
     }
+    recomputeStrokeMetrics(activeTraceStroke);
     activeTraceStroke.lastCursor = { ...point };
     renderOverlay();
   }
@@ -5014,6 +5263,9 @@
     if (bestIdx >= 0 && bestDist <= retractRadius && bestDist + 0.45 < distToTip) {
       cancelTraceLongPress();
       pts.length = bestIdx + 1;
+      activeTraceStroke.snappedTargetEndpoint = null;
+      activeTraceStroke.selfCloseLoop = false;
+      recomputeStrokeMetrics(activeTraceStroke);
       activeTraceStroke.lastCursor = { ...point };
       if (!activeTraceStroke.backtrackNotified) {
         activeTraceStroke.backtrackNotified = true;
@@ -5152,6 +5404,154 @@
     return false;
   }
 
+    const originalFinishTraceStroke = finishTraceStroke;
+    finishTraceStroke = function finishTraceStrokeWithEndpointSnap() {
+      cancelTraceLongPress();
+      if (!activeTraceStroke) {
+        return;
+      }
+      const stroke = activeTraceStroke;
+      let finalTarget = stroke.snappedTargetEndpoint || null;
+      const selfCloseLoop = Boolean(stroke.selfCloseLoop);
+
+      if (!finalTarget && !selfCloseLoop && stroke.points.length >= 2) {
+        const tip = stroke.points[stroke.points.length - 1];
+        const excludedKey = stroke.continuationSource
+          ? endpointKey(stroke.continuationSource)
+          : "";
+        let nearTarget = null;
+        let nearDist = tracePassEndpointSnapRadius();
+        for (const ep of traceEndpoints()) {
+          if (endpointIsConnected(ep) || endpointKey(ep) === excludedKey) {
+            continue;
+          }
+          const d = Math.hypot(ep.point.x - tip.x, ep.point.y - tip.y);
+          if (d <= nearDist) {
+            nearDist = d;
+            nearTarget = ep;
+          }
+        }
+        if (nearTarget) {
+          finalTarget = nearTarget;
+          if (Math.hypot(nearTarget.point.x - tip.x, nearTarget.point.y - tip.y) > 0.05) {
+            stroke.points.push({ x: nearTarget.point.x, y: nearTarget.point.y, snapped: true });
+          }
+        }
+      }
+
+      if (!finalTarget && !selfCloseLoop) {
+        originalFinishTraceStroke();
+        return;
+      }
+
+      activeTraceStroke = null;
+      if (stroke.points.length < 2) {
+        renderOverlay();
+        return;
+      }
+
+      pushTraceUndo();
+      if (traceSegments.length === 0) {
+        traceSegments = [];
+        traceLinks = [];
+        traceSegmentCount = 0;
+      }
+      const newSegmentIndex = traceSegments.length;
+      const smoothed = smoothTraceStroke(stroke.points);
+      if (finalTarget && smoothed.length >= 2) {
+        smoothed[smoothed.length - 1] = {
+          x: finalTarget.point.x,
+          y: finalTarget.point.y,
+          snapped: true,
+        };
+      } else if (selfCloseLoop && smoothed.length >= 2) {
+        smoothed[smoothed.length - 1] = {
+          x: smoothed[0].x,
+          y: smoothed[0].y,
+          snapped: true,
+        };
+      }
+      appendTraceStroke(smoothed);
+      const newSeg = traceSegments[newSegmentIndex];
+      const terminalIndex = newSeg.length - 1;
+
+      if (stroke.continuationSource) {
+        const src = stroke.continuationSource;
+        traceLinks.push({
+          kind: "direct",
+          source: {
+            segmentIndex: src.segmentIndex,
+            endIndex: src.endIndex,
+          },
+          target: {
+            segmentIndex: newSegmentIndex,
+            endIndex: 0,
+          },
+          points: [
+            { ...src.point },
+            { ...newSeg[0] },
+          ],
+        });
+      }
+
+      if (finalTarget && !endpointIsConnected(finalTarget)) {
+        traceLinks.push({
+          kind: "direct",
+          source: {
+            segmentIndex: newSegmentIndex,
+            endIndex: terminalIndex,
+          },
+          target: {
+            segmentIndex: finalTarget.segmentIndex,
+            endIndex: finalTarget.endIndex,
+          },
+          points: [
+            { ...newSeg[terminalIndex] },
+            { ...finalTarget.point },
+          ],
+          autoSnapped: true,
+        });
+      } else if (selfCloseLoop && !stroke.continuationSource) {
+        traceLinks.push({
+          kind: "direct",
+          source: {
+            segmentIndex: newSegmentIndex,
+            endIndex: terminalIndex,
+          },
+          target: {
+            segmentIndex: newSegmentIndex,
+            endIndex: 0,
+          },
+          points: [
+            { ...newSeg[terminalIndex] },
+            { ...newSeg[0] },
+          ],
+          autoSnapped: true,
+        });
+      }
+
+      autoConnectNearbyTraceEndpoints(newSegmentIndex);
+      tracePath = buildTraceDrawingPoints();
+      traceSegmentCount = traceSegments.length;
+      linkCycle = null;
+      points = simplifyPoints(tracePath, 0.9);
+      sourcePoints = [];
+      snappedPoints = [];
+      selectedIndex = -1;
+      traceHoverEndpoint = null;
+      updateMaskFromContour();
+      render();
+      scheduleSave();
+
+      const closedNow = closedTraceEdgeSets().segmentIndices.has(newSegmentIndex);
+      const isEn = cwLang() === "en";
+      const hintMsg = closedNow
+        ? (isEn ? "Snapped to endpoint & closed contour" : "已自动吸附端点并闭合轮廓")
+        : (isEn ? "Snapped to endpoint & connected" : "已自动吸附端点并连通");
+      showTraceCanvasHint(hintMsg, "connected", 2000);
+      setStatus(`${hintMsg}。`, "saved");
+    };
+
   // Base engine passes (event.ctrlKey || event.metaKey) as the 2nd parameter;
   // invert its meaning so freehand is the default and Ctrl enables guide-line mode.
   beginTraceStroke = function beginTraceStrokeFreehandDefault(point, ctrlHeld = false) {
@@ -5220,6 +5620,11 @@
       straightAnchor: startStraight ? { x: firstPoint.x, y: firstPoint.y } : null,
       straightBaseLength: startStraight ? 1 : 0,
       backtrackNotified: false,
+      arcLength: 0,
+      maxDistFromStart: 0,
+      snappedTargetEndpoint: null,
+      selfCloseLoop: false,
+      initialNearbyEndpoints: captureInitialNearbyEndpoints(firstPoint),
       points: [firstPoint],
     };
     renderOverlay();
@@ -5285,6 +5690,11 @@
       straightAnchor: startStraight ? { x: endpoint.point.x, y: endpoint.point.y } : null,
       straightBaseLength: startStraight ? 1 : 0,
       backtrackNotified: false,
+      arcLength: 0,
+      maxDistFromStart: 0,
+      snappedTargetEndpoint: null,
+      selfCloseLoop: false,
+      initialNearbyEndpoints: captureInitialNearbyEndpoints(endpoint.point, endpointKey(endpoint)),
       continuationSource: {
         segmentIndex: endpoint.segmentIndex,
         endIndex: endpoint.endIndex,
@@ -5520,8 +5930,57 @@
           ? { x: seed.x, y: seed.y, snapped: true }
           : { x: cursor.x, y: cursor.y, snapped: false };
       }
-      if (Math.hypot(candidate.x - previous.x, candidate.y - previous.y) >= 0.6) {
+      const passHit = findPassThroughEndpointHit(previous, candidate, activeTraceStroke);
+      if (passHit) {
+        const targetPt = passHit.kind === "endpoint"
+          ? passHit.endpoint.point
+          : passHit.point;
+        if (passHit.proj) {
+          const projDistFromPrev = Math.hypot(
+            passHit.proj.x - previous.x,
+            passHit.proj.y - previous.y
+          );
+          const projDistToTarget = Math.hypot(
+            targetPt.x - passHit.proj.x,
+            targetPt.y - passHit.proj.y
+          );
+          if (projDistFromPrev >= 0.6 && projDistToTarget >= 0.6) {
+            activeTraceStroke.points.push({
+              x: passHit.proj.x,
+              y: passHit.proj.y,
+              snapped: Boolean(candidate.snapped),
+            });
+          }
+        }
+        const latestTip = activeTraceStroke.points[activeTraceStroke.points.length - 1];
+        if (
+          Math.hypot(targetPt.x - latestTip.x, targetPt.y - latestTip.y) >= 0.05
+          || activeTraceStroke.points.length < 2
+        ) {
+          activeTraceStroke.points.push({
+            x: targetPt.x,
+            y: targetPt.y,
+            snapped: true,
+          });
+        }
+        activeTraceStroke.lastCursor = { x: targetPt.x, y: targetPt.y };
+        activeTraceStroke.snappedTargetEndpoint = passHit.kind === "endpoint"
+          ? passHit.endpoint
+          : null;
+        activeTraceStroke.selfCloseLoop = passHit.kind === "self";
+        finishTraceStroke();
+        elements.overlayCanvas.style.cursor = "crosshair";
+        return;
+      }
+      const stepDist = Math.hypot(candidate.x - previous.x, candidate.y - previous.y);
+      if (stepDist >= 0.6) {
         activeTraceStroke.points.push(candidate);
+        activeTraceStroke.arcLength = (activeTraceStroke.arcLength || 0) + stepDist;
+        const firstPt = activeTraceStroke.points[0];
+        const fromStart = Math.hypot(candidate.x - firstPt.x, candidate.y - firstPt.y);
+        if (fromStart > (activeTraceStroke.maxDistFromStart || 0)) {
+          activeTraceStroke.maxDistFromStart = fromStart;
+        }
       }
     }
     activeTraceStroke.lastCursor = { ...point };
@@ -5692,9 +6151,6 @@
   }, true);
 
   elements.viewport.addEventListener("wheel", (event) => {
-    if (mode !== "trace" || !ctrlWheelSwitchAlgo) {
-      return;
-    }
     if (!(event.ctrlKey || event.metaKey)) {
       return;
     }
@@ -5703,9 +6159,37 @@
     }
     event.preventDefault();
     event.stopImmediatePropagation();
-    traceGuideModifierHeld = true;
     const delta = event.deltaY !== 0 ? event.deltaY : event.deltaX;
-    cycleContourAlgo(delta > 0 ? 1 : -1);
+    if (mode === "trace" && ctrlWheelSwitchAlgo) {
+      traceGuideModifierHeld = true;
+      cycleContourAlgo(delta > 0 ? 1 : -1);
+      return;
+    }
+    const currentPercent = Math.round(
+      Math.max(MIN_CANVAS_ZOOM, Math.min(MAX_CANVAS_ZOOM, Number(zoom) || 2)) * 100
+    );
+    let nextPercent = currentPercent;
+    if (delta < 0) {
+      nextPercent = CANVAS_ZOOM_WHEEL_PERCENTS.find((p) => p > currentPercent)
+        ?? CANVAS_ZOOM_WHEEL_PERCENTS[CANVAS_ZOOM_WHEEL_PERCENTS.length - 1];
+    } else {
+      for (let i = CANVAS_ZOOM_WHEEL_PERCENTS.length - 1; i >= 0; i -= 1) {
+        if (CANVAS_ZOOM_WHEEL_PERCENTS[i] < currentPercent) {
+          nextPercent = CANVAS_ZOOM_WHEEL_PERCENTS[i];
+          break;
+        }
+      }
+      if (nextPercent === currentPercent) {
+        nextPercent = CANVAS_ZOOM_WHEEL_PERCENTS[0];
+      }
+    }
+    const nextZoom = nextPercent / 100;
+    if (Math.abs(nextZoom - zoom) > 1e-4) {
+      setZoom(nextZoom, {
+        anchorClientX: event.clientX,
+        anchorClientY: event.clientY,
+      });
+    }
   }, { capture: true, passive: false });
 
   elements.overlayCanvas.addEventListener("pointerleave", () => {
@@ -5797,10 +6281,18 @@
     if (event.key === "Shift") {
       traceStraightModifierHeld = Boolean(event.shiftKey);
       if (!traceStraightModifierHeld && activeTraceStroke?.straightAnchor) {
+        const shouldCommitSnap = Boolean(
+          activeTraceStroke.snappedTargetEndpoint || activeTraceStroke.selfCloseLoop
+        );
         activeTraceStroke.straightAnchor = null;
         activeTraceStroke.straightBaseLength = 0;
-        renderOverlay();
-        setStatus("已固定直线段，可继续自由画线（再按 Shift 接下一条直边，按 Ctrl 切引导线）。");
+        if (shouldCommitSnap) {
+          finishTraceStroke();
+          elements.overlayCanvas.style.cursor = "crosshair";
+        } else {
+          renderOverlay();
+          setStatus("已固定直线段，可继续自由画线（再按 Shift 接下一条直边，按 Ctrl 切引导线）。");
+        }
       }
       return;
     }
@@ -5924,12 +6416,58 @@
     }
   }
 
-  function fitPreviewLayout() {
+  function fitPreviewLayout(options = null) {
     if (!(canvasViewport.clientWidth > 0 && canvasViewport.clientHeight > 0)) {
       return;
     }
+    const opts = options
+      && typeof options === "object"
+      && !Array.isArray(options)
+      && !(options instanceof Event)
+      ? options
+      : null;
+
+    const prevVpRect = canvasViewport.getBoundingClientRect();
+    const prevStageRect = elements.stage.getBoundingClientRect();
+    const hasPrevStage = prevStageRect.width > 1 && prevStageRect.height > 1;
+    const anchorInVpX = Number.isFinite(opts?.anchorClientX)
+      ? opts.anchorClientX - prevVpRect.left
+      : canvasViewport.clientWidth / 2;
+    const anchorInVpY = Number.isFinite(opts?.anchorClientY)
+      ? opts.anchorClientY - prevVpRect.top
+      : canvasViewport.clientHeight / 2;
+    const relX = hasPrevStage
+      ? (prevVpRect.left + anchorInVpX - prevStageRect.left) / prevStageRect.width
+      : 0.5;
+    const relY = hasPrevStage
+      ? (prevVpRect.top + anchorInVpY - prevStageRect.top) / prevStageRect.height
+      : 0.5;
+
+    const restoreViewportAnchor = (stageWidth, stageHeight) => {
+      if (
+        !hasPrevStage
+        || (
+          Math.abs(prevStageRect.width - stageWidth) <= 0.5
+          && Math.abs(prevStageRect.height - stageHeight) <= 0.5
+        )
+      ) {
+        return;
+      }
+      const nextVpRect = canvasViewport.getBoundingClientRect();
+      const nextStageRect = elements.stage.getBoundingClientRect();
+      const stageOffsetX = nextStageRect.left - nextVpRect.left + canvasViewport.scrollLeft;
+      const stageOffsetY = nextStageRect.top - nextVpRect.top + canvasViewport.scrollTop;
+      const maxScrollLeft = Math.max(0, canvasViewport.scrollWidth - canvasViewport.clientWidth);
+      const maxScrollTop = Math.max(0, canvasViewport.scrollHeight - canvasViewport.clientHeight);
+      const targetScrollLeft = stageOffsetX + relX * nextStageRect.width - anchorInVpX;
+      const targetScrollTop = stageOffsetY + relY * nextStageRect.height - anchorInVpY;
+      canvasViewport.scrollLeft = Math.max(0, Math.min(maxScrollLeft, targetScrollLeft));
+      canvasViewport.scrollTop = Math.max(0, Math.min(maxScrollTop, targetScrollTop));
+    };
+
     const geom = activePairGeometry();
     const lowPreviewBox = elements.lowCanvas?.closest(".reference-preview") || null;
+    const factionPreviewBox = elements.factionBackgroundCanvas?.closest(".reference-preview") || null;
 
     if (geom) {
       const baseSrcW = geom.srcW;
@@ -5956,21 +6494,34 @@
 
       const rightUnscaledW = Math.max(1, baseSrcW * geom.targetScaleW);
       const rightUnscaledH = Math.max(1, baseSrcH * geom.targetScaleH);
+      let lowFitScale = unitScale;
       if (lowPreviewBox && lowPreviewBox.clientWidth > 0 && lowPreviewBox.clientHeight > 0) {
         const rightAvailW = Math.max(1, lowPreviewBox.clientWidth - 34);
         const rightAvailH = Math.max(1, lowPreviewBox.clientHeight - 28);
-        unitScale = Math.min(
-          unitScale,
+        lowFitScale = Math.min(
           rightAvailW / rightUnscaledW,
           rightAvailH / rightUnscaledH
         );
+        unitScale = Math.min(unitScale, lowFitScale);
       }
 
-      const zoomCap = zoom * Math.max(WIDTH / baseSrcW, HEIGHT / baseSrcH);
-      const finalScale = Math.max(0.15, Math.min(zoomCap, unitScale));
+      let factionFitScale = unitScale;
+      if (factionPreviewBox && factionPreviewBox.clientWidth > 0 && factionPreviewBox.clientHeight > 0) {
+        const factionAvailW = Math.max(1, factionPreviewBox.clientWidth - 34);
+        const factionAvailH = Math.max(1, factionPreviewBox.clientHeight - 28);
+        factionFitScale = Math.min(
+          factionAvailW / baseSrcW,
+          factionAvailH / baseSrcH
+        );
+      }
 
-      const imageWidth = Math.max(1, baseSrcW * finalScale);
-      const imageHeight = Math.max(1, baseSrcH * finalScale);
+      const zoomScale = zoom * Math.max(WIDTH / baseSrcW, HEIGHT / baseSrcH);
+      const mainScale = Math.max(0.15, zoomScale);
+      const lowRefScale = Math.max(0.15, Math.min(zoomScale, lowFitScale));
+      const factionRefScale = Math.max(0.15, Math.min(zoomScale, factionFitScale));
+
+      const imageWidth = Math.max(1, baseSrcW * mainScale);
+      const imageHeight = Math.max(1, baseSrcH * mainScale);
       const marginX = OUTLINE_RING * (imageWidth / WIDTH);
       const marginY = OUTLINE_RING * (imageHeight / HEIGHT);
       const stageWidth = imageWidth + marginX * 2;
@@ -5985,29 +6536,24 @@
       elements.overlayCanvas.style.width = `${stageWidth}px`;
       elements.overlayCanvas.style.height = `${stageHeight}px`;
 
-      const rightDisplayW = Math.max(1, rightUnscaledW * finalScale);
-      const rightDisplayH = Math.max(1, rightUnscaledH * finalScale);
+      const rightDisplayW = Math.max(1, rightUnscaledW * lowRefScale);
+      const rightDisplayH = Math.max(1, rightUnscaledH * lowRefScale);
       elements.lowCanvas.style.width = `${rightDisplayW}px`;
       elements.lowCanvas.style.height = `${rightDisplayH}px`;
-      elements.factionBackgroundCanvas.style.width = `${imageWidth}px`;
-      elements.factionBackgroundCanvas.style.height = `${imageHeight}px`;
+      elements.factionBackgroundCanvas.style.width = `${Math.max(1, baseSrcW * factionRefScale)}px`;
+      elements.factionBackgroundCanvas.style.height = `${Math.max(1, baseSrcH * factionRefScale)}px`;
 
       updateTargetRegionOverlay(geom, marginX, marginY, imageWidth, imageHeight);
+      restoreViewportAnchor(stageWidth, stageHeight);
       return;
     }
 
-    const widthLimit = Math.max(1, canvasViewport.clientWidth - 12);
-    const heightLimit = Math.max(1, canvasViewport.clientHeight - 12);
-    const fitScale = Math.min(
-      widthLimit / OVERLAY_WIDTH,
-      heightLimit / OVERLAY_HEIGHT
-    );
-    const previewScale = Math.max(0.2, Math.min(zoom, fitScale));
-    const stageWidth = OVERLAY_WIDTH * previewScale;
-    const stageHeight = OVERLAY_HEIGHT * previewScale;
-    const imageWidth = WIDTH * previewScale;
-    const imageHeight = HEIGHT * previewScale;
-    const margin = OUTLINE_RING * previewScale;
+    const mainScale = Math.max(0.2, zoom);
+    const stageWidth = OVERLAY_WIDTH * mainScale;
+    const stageHeight = OVERLAY_HEIGHT * mainScale;
+    const imageWidth = WIDTH * mainScale;
+    const imageHeight = HEIGHT * mainScale;
+    const margin = OUTLINE_RING * mainScale;
     elements.stage.style.width = `${stageWidth}px`;
     elements.stage.style.height = `${stageHeight}px`;
     elements.imageCanvas.style.width = `${imageWidth}px`;
@@ -6020,18 +6566,134 @@
       elements.lowCanvas,
       elements.factionBackgroundCanvas,
     ]) {
-      canvas.style.width = `${imageWidth}px`;
-      canvas.style.height = `${imageHeight}px`;
+      const box = canvas?.closest(".reference-preview");
+      const boxFitScale = box && box.clientWidth > 0 && box.clientHeight > 0
+        ? Math.min(
+          Math.max(1, box.clientWidth - 34) / WIDTH,
+          Math.max(1, box.clientHeight - 28) / HEIGHT
+        )
+        : mainScale;
+      const refScale = Math.max(0.2, Math.min(mainScale, boxFitScale));
+      canvas.style.width = `${WIDTH * refScale}px`;
+      canvas.style.height = `${HEIGHT * refScale}px`;
     }
     updateTargetRegionOverlay(null, margin, margin, imageWidth, imageHeight);
+    restoreViewportAnchor(stageWidth, stageHeight);
   }
 
-  updateZoom = fitPreviewLayout;
+  function normalizeCanvasZoom(value) {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) {
+      return 2;
+    }
+    const clamped = Math.max(MIN_CANVAS_ZOOM, Math.min(MAX_CANVAS_ZOOM, numeric));
+    return Math.round(clamped * 100) / 100;
+  }
+
+  function updateZoomControlsUi() {
+    const normalizedZoom = normalizeCanvasZoom(zoom);
+    const percent = Math.round(normalizedZoom * 100);
+    const slider = document.querySelector("#canvasZoomSlider");
+    if (slider && Number(slider.value) !== percent) {
+      slider.value = String(percent);
+    }
+    const readout = document.querySelector("#zoomValueReadout");
+    if (readout) {
+      readout.textContent = `${percent}%`;
+    }
+  }
+
+  function applyEndpointsVisibilityUi() {
+    for (const button of document.querySelectorAll(".endpoints-group button[data-show-endpoints]")) {
+      const active = (button.dataset.showEndpoints === "true") === Boolean(showEndpoints);
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", String(active));
+    }
+  }
+
+  function setShowEndpoints(nextVisible, { save = true, rerender = true } = {}) {
+    showEndpoints = Boolean(nextVisible);
+    applyEndpointsVisibilityUi();
+    if (rerender) {
+      renderOverlay();
+    }
+    if (save) {
+      saveWorkbenchState();
+    }
+  }
+
+  setZoom = function setCanvasZoomExtended(nextZoom, options = null) {
+    const numeric = Number(nextZoom);
+    if (!Number.isFinite(numeric)) {
+      return;
+    }
+    zoom = normalizeCanvasZoom(numeric);
+    updateZoomControlsUi();
+    fitPreviewLayout(options);
+    renderOverlay();
+    saveWorkbenchState();
+  };
+
+  let middlePanState = null;
+  canvasViewport.addEventListener("pointerdown", (event) => {
+    if (event.button !== 1) {
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    middlePanState = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      startScrollLeft: canvasViewport.scrollLeft,
+      startScrollTop: canvasViewport.scrollTop,
+    };
+    canvasViewport.classList.add("is-panning");
+    canvasViewport.setPointerCapture?.(event.pointerId);
+  }, true);
+
+  canvasViewport.addEventListener("pointermove", (event) => {
+    if (!middlePanState || event.pointerId !== middlePanState.pointerId) {
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    canvasViewport.scrollLeft = middlePanState.startScrollLeft - (event.clientX - middlePanState.startX);
+    canvasViewport.scrollTop = middlePanState.startScrollTop - (event.clientY - middlePanState.startY);
+  }, true);
+
+  function endMiddlePan(event) {
+    if (!middlePanState || (event && event.pointerId !== middlePanState.pointerId)) {
+      return;
+    }
+    const pid = middlePanState.pointerId;
+    middlePanState = null;
+    canvasViewport.classList.remove("is-panning");
+    if (canvasViewport.hasPointerCapture?.(pid)) {
+      canvasViewport.releasePointerCapture(pid);
+    }
+  }
+
+  canvasViewport.addEventListener("pointerup", endMiddlePan, true);
+  canvasViewport.addEventListener("pointercancel", endMiddlePan, true);
+  canvasViewport.addEventListener("auxclick", (event) => {
+    if (event.button === 1) {
+      event.preventDefault();
+    }
+  }, true);
+
+  updateZoom = () => {
+    updateZoomControlsUi();
+    fitPreviewLayout();
+    renderOverlay();
+  };
   window.addEventListener("resize", fitPreviewLayout);
   const previewObserver = new ResizeObserver(fitPreviewLayout);
   for (const box of previewBoxes()) {
     previewObserver.observe(box);
   }
+  updateZoomControlsUi();
+  applyEndpointsVisibilityUi();
   requestAnimationFrame(fitPreviewLayout);
 
   const eraserCursor = document.createElement("div");
@@ -6130,12 +6792,17 @@
       }
       const savedZoom = Number(savedWorkbenchState.zoom);
       if (Number.isFinite(savedZoom)) {
-        const zoomButton = document.querySelector(
-          `.zoom-group button[data-zoom="${savedZoom}"]`
-        );
-        if (zoomButton && !zoomButton.classList.contains("is-active")) {
-          zoomButton.click();
+        const clampedZoom = normalizeCanvasZoom(savedZoom);
+        if (Math.abs(clampedZoom - zoom) > 1e-4) {
+          setZoom(clampedZoom);
+        } else {
+          updateZoomControlsUi();
         }
+      }
+      if (typeof savedWorkbenchState.showEndpoints === "boolean") {
+        setShowEndpoints(savedWorkbenchState.showEndpoints, { save: false, rerender: false });
+      } else {
+        applyEndpointsVisibilityUi();
       }
       for (const [selector, key] of [
         ["#eraserRadius", "eraserRadius"],
@@ -6179,6 +6846,22 @@
         requestAnimationFrame(saveWorkbenchState);
       });
     }
+  }
+  const canvasZoomSlider = document.querySelector("#canvasZoomSlider");
+  canvasZoomSlider?.addEventListener("input", () => {
+    const percent = Number(canvasZoomSlider.value);
+    if (Number.isFinite(percent)) {
+      setZoom(percent / 100);
+    }
+  });
+  document.querySelector("#zoomValueReadout")?.addEventListener("dblclick", (event) => {
+    event.preventDefault();
+    setZoom(2);
+  });
+  for (const button of document.querySelectorAll(".endpoints-group button[data-show-endpoints]")) {
+    button.addEventListener("click", () => {
+      setShowEndpoints(button.dataset.showEndpoints === "true");
+    });
   }
   for (const button of document.querySelectorAll(".rendering-group button[data-rendering]")) {
     button.addEventListener("click", () => {
@@ -6870,6 +7553,7 @@
           Math.max(samDragStart.y, samDragCurrent.y),
         ]
       : samBbox;
+    const factor = Math.max(0.35, svgVisualScaleFactor());
     if (activeBox && activeBox[2] - activeBox[0] >= 4 && activeBox[3] - activeBox[1] >= 4) {
       const rect = document.createElementNS(svgNamespace, "rect");
       rect.setAttribute("x", String(activeBox[0]));
@@ -6878,8 +7562,11 @@
       rect.setAttribute("height", String(activeBox[3] - activeBox[1]));
       rect.setAttribute("fill", "rgba(56, 189, 248, 0.12)");
       rect.setAttribute("stroke", "#0284c7");
-      rect.setAttribute("stroke-width", "1.4");
-      rect.setAttribute("stroke-dasharray", "4 3");
+      rect.setAttribute("stroke-width", String(roundedSvgValue(1.4 * factor, 3)));
+      rect.setAttribute(
+        "stroke-dasharray",
+        `${roundedSvgValue(4 * factor, 2)} ${roundedSvgValue(3 * factor, 2)}`
+      );
       samOverlayGroup.append(rect);
     }
     for (const pt of samPoints) {
@@ -6887,10 +7574,10 @@
       const circle = document.createElementNS(svgNamespace, "circle");
       circle.setAttribute("cx", String(pt.x));
       circle.setAttribute("cy", String(pt.y));
-      circle.setAttribute("r", "3.8");
+      circle.setAttribute("r", String(roundedSvgValue(3.8 * factor, 3)));
       circle.setAttribute("fill", isPos ? "#16a34a" : "#dc2626");
       circle.setAttribute("stroke", "#ffffff");
-      circle.setAttribute("stroke-width", "1.3");
+      circle.setAttribute("stroke-width", String(roundedSvgValue(1.3 * factor, 3)));
       samOverlayGroup.append(circle);
     }
   }
@@ -7532,8 +8219,8 @@
         ? (isEn ? ` · Ctrl+Wheel/Right-click switch (${algoName})` : ` · Ctrl+滚轮/右键切算法（${algoName}）`)
         : (isEn ? ` · Ctrl+Right-click switch (${algoName})` : ` · Ctrl+右键切算法（${algoName}）`);
       el.textContent = isEn
-        ? `Semi-Auto Trace: Freehand · Retrace undo · Shift straight · Space close · Ctrl guide${wheelPart}`
-        : `半自动画线：自由画线 · 往回滑撤销 · 靠近断点续画 · Shift 直边 · 空格闭合 · Ctrl 引导线${wheelPart}`;
+        ? `Semi-Auto Trace: Freehand · Pass endpoint auto-snaps & connects · Retrace undo · Shift straight · Space close · Ctrl guide${wheelPart}`
+        : `半自动画线：自由画线 · 路过端点自动吸附连通 · 往回滑撤销 · Shift 直边 · 空格闭合 · Ctrl 引导线${wheelPart}`;
     } else if (mode === "eraser") {
       el.textContent = isEn
         ? "Drag to erase contour · Broken ends become yellow endpoints (switch to Semi-Auto Trace to continue)"
@@ -7561,8 +8248,8 @@
           <ul class="help-popover-list">
             <li><span class="help-key">Left Drag</span><span class="help-desc">Freehand draw along cursor</span></li>
             <li><span class="help-key">Retrace Back</span><span class="help-desc">Slide backward along current stroke to undo tail</span></li>
-            <li><span class="help-key">Near Endpoint</span><span class="help-desc">Highlights yellow endpoint; click to auto-continue</span></li>
-            <li><span class="help-key">Hold <kbd>Shift</kbd></span><span class="help-desc">Straight edge helper; release Shift to lock segment</span></li>
+            <li><span class="help-key">Near / Pass Endpoint</span><span class="help-desc">Click near open endpoint to continue; passing an endpoint while drawing auto-snaps &amp; connects</span></li>
+            <li><span class="help-key">Hold <kbd>Shift</kbd></span><span class="help-desc">Straight edge helper (snaps to endpoints); release Shift to lock/connect</span></li>
             <li><span class="help-key"><kbd>Space</kbd></span><span class="help-desc">Close current/open contour with a final straight line</span></li>
             <li><span class="help-key">Hold <kbd>Ctrl</kbd></span><span class="help-desc">Show contour guide line; release Ctrl to exit (repeatable)</span></li>
             <li><span class="help-key"><kbd>Ctrl</kbd>+Wheel / Right</span><span class="help-desc">Cycle contour algorithms: Ridge / LiveWire / Magic Wand / SLIC / GrabCut (hover or mid-stroke)</span></li>
@@ -7575,7 +8262,7 @@
             <li><span class="help-key"><kbd>↑</kbd> / <kbd>↓</kbd></span><span class="help-desc">Switch previous / next item in the left list</span></li>
             <li><span class="help-key"><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd></span><span class="help-desc">Undo / Redo (trace, eraser, and SAM prompts)</span></li>
             <li><span class="help-key"><kbd>Ctrl</kbd>+<kbd>S</kbd></span><span class="help-desc">Save contour SVG and cutout mask PNG</span></li>
-            <li><span class="help-key"><kbd>T</kbd> / <kbd>E</kbd> / <kbd>Ctrl</kbd>+Wheel</span><span class="help-desc">Switch Semi-Auto Trace / Eraser; zoom canvas</span></li>
+            <li><span class="help-key"><kbd>T</kbd> / <kbd>E</kbd> / <kbd>Ctrl</kbd>+Wheel</span><span class="help-desc">Switch Semi-Auto Trace / Eraser; zoom canvas (25%–1000%, middle-drag to pan)</span></li>
           </ul>
         </div>
       `;
@@ -7596,8 +8283,8 @@
         <ul class="help-popover-list">
           <li><span class="help-key">左键拖动</span><span class="help-desc">默认自由画线，完全跟随鼠标轨迹</span></li>
           <li><span class="help-key">沿线往回滑</span><span class="help-desc">无需按退格键，顺着刚画的线往回走自动撤销尾段</span></li>
-          <li><span class="help-key">靠近断点点击</span><span class="help-desc">悬停黄色未连接端点时高亮提示，点击自动接续原断点</span></li>
-          <li><span class="help-key">按住 <kbd>Shift</kbd></span><span class="help-desc">直边辅助：锁定起点拉出直线，松开 Shift 固定并继续</span></li>
+          <li><span class="help-key">靠近 / 路过端点</span><span class="help-desc">悬停黄色断点点击可自动续画；画线途中路过端点会自动吸附并连通</span></li>
+          <li><span class="help-key">按住 <kbd>Shift</kbd></span><span class="help-desc">直边辅助：锁定起点拉出直线（靠近端点自动吸附），松开 Shift 固定或连通</span></li>
           <li><span class="help-key">自由模式 <kbd>Space</kbd></span><span class="help-desc">最后一段用直线直接闭合当前或未闭合轮廓</span></li>
           <li><span class="help-key">按住 <kbd>Ctrl</kbd></span><span class="help-desc">显示轮廓引导线并沿边追踪，松开 Ctrl 立即退出，可反复切换</span></li>
           <li><span class="help-key"><kbd>Ctrl</kbd>+滚轮 / 右键</span><span class="help-desc">循环切换找轮廓算法：脊线追踪 / LiveWire / 颜色魔棒 / SLIC 超像素 / 交互式 GrabCut（悬停或画线中途按住 Ctrl 均可）</span></li>
@@ -7611,7 +8298,7 @@
           <li><span class="help-key"><kbd>↑</kbd> / <kbd>↓</kbd></span><span class="help-desc">上下切换左侧列表帧（自动滚动定位）</span></li>
           <li><span class="help-key"><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd></span><span class="help-desc">撤销 / 重做（覆盖半自动画线、橡皮、重选主体点位/蓝框与清点）</span></li>
           <li><span class="help-key"><kbd>Ctrl</kbd>+<kbd>S</kbd></span><span class="help-desc">保存当前帧轮廓 SVG 与透明蒙版 PNG</span></li>
-          <li><span class="help-key"><kbd>T</kbd> / <kbd>E</kbd> / <kbd>Ctrl</kbd>+滚轮</span><span class="help-desc">切换半自动画线 / 橡皮；缩放画布</span></li>
+          <li><span class="help-key"><kbd>T</kbd> / <kbd>E</kbd> / <kbd>Ctrl</kbd>+滚轮</span><span class="help-desc">切换半自动画线 / 橡皮；缩放画布（25%–1000%，按住鼠标中键可拖动画布）</span></li>
         </ul>
       </div>
     `;

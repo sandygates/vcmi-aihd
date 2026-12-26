@@ -492,7 +492,8 @@ main {
   color: #b42318;
 }
 
-.display-panel .rendering-group {
+.display-panel .rendering-group,
+.display-panel .endpoints-group {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 5px;
@@ -500,12 +501,41 @@ main {
 
 .display-panel .view-tabs button,
 .display-panel .zoom-group button,
-.display-panel .rendering-group button {
+.display-panel .rendering-group button,
+.display-panel .endpoints-group button {
   min-height: 24px;
   padding: 0 6px;
   font-size: 12px;
   font-weight: 650;
   line-height: 1.2;
+}
+
+.display-panel .zoom-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: default;
+}
+
+.display-panel .zoom-field input[type="range"] {
+  width: 108px;
+  margin: 0;
+  accent-color: var(--selected);
+  cursor: pointer;
+}
+
+.display-panel .zoom-readout {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 42px;
+  padding: 0 2px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  user-select: none;
 }
 
 .ai-source-field {
@@ -598,6 +628,8 @@ main {
 .display-panel .zoom-group button[aria-pressed="true"],
 .display-panel .rendering-group button.is-active,
 .display-panel .rendering-group button[aria-pressed="true"],
+.display-panel .endpoints-group button.is-active,
+.display-panel .endpoints-group button[aria-pressed="true"],
 .edit-panel .segmented button.is-active,
 .edit-panel .segmented button[aria-checked="true"] {
   color: #ffffff;
@@ -611,6 +643,8 @@ main {
 .display-panel .zoom-group button[aria-pressed="true"]:hover,
 .display-panel .rendering-group button.is-active:hover,
 .display-panel .rendering-group button[aria-pressed="true"]:hover,
+.display-panel .endpoints-group button.is-active:hover,
+.display-panel .endpoints-group button[aria-pressed="true"]:hover,
 .edit-panel .segmented button.is-active:hover,
 .edit-panel .segmented button[aria-checked="true"]:hover {
   border-color: var(--selected-strong);
@@ -1354,9 +1388,10 @@ main {
 
 .workspace-toolbar .display-panel .view-tabs button,
 .workspace-toolbar .display-panel .zoom-group button,
-.workspace-toolbar .display-panel .rendering-group button {
+.workspace-toolbar .display-panel .rendering-group button,
+.workspace-toolbar .display-panel .endpoints-group button {
   min-height: 24px;
-  padding: 0 8px;
+  padding: 0 7px;
   white-space: nowrap;
 }
 
@@ -1374,8 +1409,10 @@ main {
 }
 
 .workspace-toolbar .display-panel .zoom-group,
-.workspace-toolbar .display-panel .rendering-group {
+.workspace-toolbar .display-panel .rendering-group,
+.workspace-toolbar .display-panel .endpoints-group {
   display: inline-flex;
+  align-items: center;
   width: auto;
   gap: 4px;
   margin: 0;
@@ -1524,8 +1561,19 @@ main {
 }
 
 .canvas-viewport {
-  justify-content: flex-end;
+  align-items: flex-start;
+  justify-content: flex-start;
+  overflow: auto;
   padding: 12px 18px 12px 12px;
+}
+
+.canvas-viewport.is-panning,
+.canvas-viewport.is-panning * {
+  cursor: grabbing !important;
+}
+
+.canvas-viewport > .canvas-stage {
+  margin: auto 0 auto auto;
 }
 
 .reference-preview {

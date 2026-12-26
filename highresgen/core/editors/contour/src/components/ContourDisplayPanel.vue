@@ -21,15 +21,28 @@ import { t } from "../lib/i18n.js";
       </button>
     </div>
 
-    <div class="field toolbar-field">
+    <label
+      class="field toolbar-field zoom-field"
+      :title="t('canvasZoomTitle')"
+    >
       <span class="field-label">{{ t("canvasZoom") }}</span>
-      <div class="zoom-group" role="group" :aria-label="t('canvasZoom')">
-        <button data-zoom="1" type="button" aria-pressed="false">1×</button>
-        <button class="is-active" data-zoom="2" type="button" aria-pressed="true">2×</button>
-        <button data-zoom="3" type="button" aria-pressed="false">3×</button>
-        <button data-zoom="4" type="button" aria-pressed="false">4×</button>
-      </div>
-    </div>
+      <input
+        id="canvasZoomSlider"
+        type="range"
+        min="25"
+        max="1000"
+        step="5"
+        value="200"
+        :aria-label="t('canvasZoom')"
+      >
+      <output
+        id="zoomValueReadout"
+        class="zoom-readout"
+        :title="t('zoomResetTitle')"
+      >
+        200%
+      </output>
+    </label>
 
     <div class="field toolbar-field">
       <span class="field-label">{{ t("renderingLabel") }}</span>
@@ -56,6 +69,35 @@ import { t } from "../lib/i18n.js";
           :title="t('renderingSmoothTitle')"
         >
           {{ t("renderingSmooth") }}
+        </button>
+      </div>
+    </div>
+
+    <div class="field toolbar-field">
+      <span class="field-label">{{ t("endpointsLabel") }}</span>
+      <div
+        class="endpoints-group"
+        role="group"
+        :aria-label="t('endpointsAria')"
+      >
+        <button
+          id="showEndpointsButton"
+          class="is-active"
+          data-show-endpoints="true"
+          type="button"
+          aria-pressed="true"
+          :title="t('showEndpointsTitle')"
+        >
+          {{ t("endpointsShow") }}
+        </button>
+        <button
+          id="hideEndpointsButton"
+          data-show-endpoints="false"
+          type="button"
+          aria-pressed="false"
+          :title="t('hideEndpointsTitle')"
+        >
+          {{ t("endpointsHide") }}
         </button>
       </div>
     </div>
