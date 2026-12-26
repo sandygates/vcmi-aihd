@@ -25,6 +25,7 @@ const props = defineProps({
   paths: { type: Array, default: () => [] },
   selectedPathIndex: { type: Number, default: -1 },
   zoomPercent: { type: Number, default: 100 },
+  zoomFitActive: { type: Boolean, default: true },
 });
 
 const emit = defineEmits([
@@ -256,7 +257,9 @@ function onPathListKeyDown(event) {
       <button
         id="zoom-fit"
         class="button button-ghost"
+        :class="{ 'is-active': zoomFitActive }"
         type="button"
+        :aria-pressed="String(zoomFitActive)"
         @click="emit('zoom-fit')"
       >
         {{ t("zoomFit") }}

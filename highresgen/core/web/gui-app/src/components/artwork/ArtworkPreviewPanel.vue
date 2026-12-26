@@ -57,7 +57,10 @@ import {
   normalizePreviewZoom,
   openMoveResourcesModal,
   openProcessingModalForResources,
-  PREVIEW_ZOOM_LEVELS,
+  PREVIEW_ZOOM_MAX,
+  PREVIEW_ZOOM_MIN,
+  PREVIEW_ZOOM_STEP,
+  PREVIEW_ZOOM_WHEEL_LEVELS,
   previewImageUrl,
   registerArtworkPreviewBridge,
   runResourceCommand,
@@ -138,12 +141,14 @@ const playbackDisabled = computed(
   () => artworkState.preview.multiple || !isMultiFrame.value
 );
 
-const zoomIndex = computed(() => {
-  const idx = PREVIEW_ZOOM_LEVELS.indexOf(
-    normalizePreviewZoom(artworkState.preview.zoom)
-  );
-  return idx >= 0 ? idx : 1;
-});
+const sliderZoomValue = computed(() =>
+  Math.min(
+    PREVIEW_ZOOM_MAX,
+    Math.max(PREVIEW_ZOOM_MIN, Math.round(Number(artworkState.preview.zoom) || 100))
+  )
+);
+
+const isFitToWindow = computed(() => !artworkState.preview.zoomManual);
 
 const showSplitControl = computed(
   () => !artworkState.preview.multiple && artworkState.preview.mode === "split"
@@ -241,17 +246,11 @@ function autoPreviewZoom(contentWidth, contentHeight, extraWidth = 0) {
     return artworkState.preview.zoom || 100;
   }
   const available = previewStageAvailableSize();
-  let chosen = PREVIEW_ZOOM_LEVELS[0];
-  for (const zoom of PREVIEW_ZOOM_LEVELS) {
-    const scale = zoom / 100;
-    if (
-      contentWidth * scale + extraWidth <= available.width
-      && contentHeight * scale <= available.height
-    ) {
-      chosen = zoom;
-    }
-  }
-  return chosen;
+  const availWidth = Math.max(1, available.width - extraWidth);
+  const availHeight = Math.max(1, available.height);
+  const fitScale = Math.min(availWidth / contentWidth, availHeight / contentHeight);
+  const fitPercent = Math.floor(fitScale * 100);
+  return normalizePreviewZoom(fitPercent, { allowBelowMin: true });
 }
 
 function updateAutoPreviewZoom() {
@@ -273,12 +272,14 @@ function updateAutoPreviewZoom() {
         artworkState.preview.panelWidth * 2,
         artworkState.preview.panelHeight,
         2
-      )
+      ),
+      { allowBelowMin: true }
     );
     return;
   }
   setPreviewZoom(
-    autoPreviewZoom(artworkState.preview.width, artworkState.preview.height)
+    autoPreviewZoom(artworkState.preview.width, artworkState.preview.height),
+    { allowBelowMin: true }
   );
 }
 
@@ -2150,16 +2151,24 @@ function onStageWheel(event) {
     return;
   }
   event.preventDefault();
-  const currentIndex = PREVIEW_ZOOM_LEVELS.indexOf(
-    normalizePreviewZoom(artworkState.preview.zoom)
-  );
-  const baseIndex = currentIndex >= 0 ? currentIndex : 1;
-  const nextIndex = Math.min(
-    PREVIEW_ZOOM_LEVELS.length - 1,
-    Math.max(0, baseIndex + (event.deltaY < 0 ? 1 : -1))
-  );
+  const currentPercent = Math.round(Number(artworkState.preview.zoom) || 100);
+  let nextZoom = currentPercent;
+  if (event.deltaY < 0) {
+    nextZoom = PREVIEW_ZOOM_WHEEL_LEVELS.find((p) => p > currentPercent)
+      ?? PREVIEW_ZOOM_WHEEL_LEVELS[PREVIEW_ZOOM_WHEEL_LEVELS.length - 1];
+  } else {
+    for (let i = PREVIEW_ZOOM_WHEEL_LEVELS.length - 1; i >= 0; i -= 1) {
+      if (PREVIEW_ZOOM_WHEEL_LEVELS[i] < currentPercent) {
+        nextZoom = PREVIEW_ZOOM_WHEEL_LEVELS[i];
+        break;
+      }
+    }
+    if (nextZoom === currentPercent) {
+      nextZoom = PREVIEW_ZOOM_WHEEL_LEVELS[0];
+    }
+  }
   artworkState.preview.zoomManual = true;
-  setPreviewZoom(PREVIEW_ZOOM_LEVELS[nextIndex]);
+  setPreviewZoom(nextZoom);
   applyPreviewScale();
   emit("view-state-save");
 }
@@ -2325,10 +2334,34 @@ function onIntervalChange(event) {
 }
 
 function onZoomInput(event) {
-  const index = Math.trunc(Number(event.target.value));
-  const zoom = PREVIEW_ZOOM_LEVELS[index] ?? 100;
+  const zoom = Number(event.target.value);
+  if (!Number.isFinite(zoom)) return;
   artworkState.preview.zoomManual = true;
   setPreviewZoom(zoom);
+  applyPreviewScale();
+  emit("view-state-save");
+}
+
+function toggleFitPreviewZoom() {
+  if (!artworkState.preview.zoomManual) {
+    artworkState.preview.zoomManual = true;
+    setPreviewZoom(artworkState.preview.zoom);
+    applyPreviewScale();
+  } else {
+    artworkState.preview.zoomManual = false;
+    artworkState.preview.panX = 0.5;
+    artworkState.preview.panY = 0.5;
+    updateAutoPreviewZoom();
+    applyPreviewScale();
+  }
+  emit("view-state-save");
+}
+
+function resetFitPreviewZoom() {
+  artworkState.preview.zoomManual = false;
+  artworkState.preview.panX = 0.5;
+  artworkState.preview.panY = 0.5;
+  updateAutoPreviewZoom();
   applyPreviewScale();
   emit("view-state-save");
 }
@@ -2817,23 +2850,46 @@ onBeforeUnmount(() => {
         {{ t("preview.multiZoomHint") }}
       </span>
 
-      <label
+      <div
         v-if="!artworkState.preview.multiple"
-        class="zoom-field"
-        :title="t('preview.zoomTitle')"
+        class="preview-zoom-group"
       >
-        <span>{{ t("preview.zoomLabel") }}</span>
-        <input
-          id="preview-zoom"
-          type="range"
-          min="0"
-          max="3"
-          step="1"
-          :value="zoomIndex"
-          @input="onZoomInput"
+        <label
+          class="zoom-field"
+          :title="t('preview.zoomTitle')"
         >
-        <output id="zoom-value">{{ artworkState.preview.zoom }}%</output>
-      </label>
+          <span>{{ t("preview.zoomLabel") }}</span>
+          <input
+            id="preview-zoom"
+            type="range"
+            :min="PREVIEW_ZOOM_MIN"
+            :max="PREVIEW_ZOOM_MAX"
+            :step="PREVIEW_ZOOM_STEP"
+            :value="sliderZoomValue"
+            @input="onZoomInput"
+          >
+          <output
+            id="zoom-value"
+            class="zoom-output-reset"
+            :title="t('preview.fitToWindowTitle')"
+            @dblclick.prevent="resetFitPreviewZoom"
+          >
+            {{ artworkState.preview.zoom }}%
+          </output>
+        </label>
+        <button
+          id="preview-fit-button"
+          class="button secondary compact preview-fit-button"
+          :class="{ active: isFitToWindow }"
+          type="button"
+          :aria-pressed="String(isFitToWindow)"
+          :title="t('preview.fitToWindowTitle')"
+          @click="toggleFitPreviewZoom"
+        >
+          <Maximize2 class="button-icon" :size="12" aria-hidden="true" />
+          <span>{{ t("preview.fitToWindow") }}</span>
+        </button>
+      </div>
 
       <label
         v-else

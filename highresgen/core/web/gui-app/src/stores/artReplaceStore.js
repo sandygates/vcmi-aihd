@@ -22,7 +22,10 @@ import {
 import { dialogs } from "./dialogsStore.js";
 import { closeRelatedTabs, openDynamicTab } from "./shellTabsStore.js";
 
-export const MAPPING_PREVIEW_ZOOM_LEVELS = [50, 75, 100, 200, 400];
+export const MAPPING_PREVIEW_ZOOM_MIN = 25;
+export const MAPPING_PREVIEW_ZOOM_MAX = 1000;
+export const MAPPING_PREVIEW_ZOOM_STEP = 5;
+export const MAPPING_PREVIEW_ZOOM_AUTO_MIN = 5;
 
 export const artReplaceState = reactive({
   mappings: [],
@@ -451,10 +454,31 @@ export function renderMappingPreview() {
 export function setMappingPreviewZoom(zoom, manual = false) {
   if (manual) artReplaceState.mappingPreviewZoomManual = true;
   if (previewEngine) {
-    previewEngine.setMappingPreviewZoom(zoom);
+    previewEngine.setMappingPreviewZoom(zoom, { allowBelowMin: !manual });
   } else {
-    artReplaceState.mappingPreviewZoom = Number(zoom) || 100;
+    const numeric = Number(zoom);
+    const minZoom = manual ? MAPPING_PREVIEW_ZOOM_MIN : MAPPING_PREVIEW_ZOOM_AUTO_MIN;
+    artReplaceState.mappingPreviewZoom = Number.isFinite(numeric)
+      ? Math.min(MAPPING_PREVIEW_ZOOM_MAX, Math.max(minZoom, Math.round(numeric)))
+      : 100;
   }
+  artReplaceState.mappingPreviewFit?.();
+  onViewStateSave?.();
+}
+
+export function toggleMappingPreviewFit() {
+  if (!artReplaceState.mappingPreviewZoomManual) {
+    artReplaceState.mappingPreviewZoomManual = true;
+    setMappingPreviewZoom(artReplaceState.mappingPreviewZoom, true);
+    return;
+  }
+  resetMappingPreviewFit();
+}
+
+export function resetMappingPreviewFit() {
+  artReplaceState.mappingPreviewZoomManual = false;
+  artReplaceState.mappingPreviewPanX = 0.5;
+  artReplaceState.mappingPreviewPanY = 0.5;
   artReplaceState.mappingPreviewFit?.();
   onViewStateSave?.();
 }
@@ -462,6 +486,9 @@ export function setMappingPreviewZoom(zoom, manual = false) {
 export function setMappingHdMode(mode) {
   artReplacePersisted.preferredMappingPreviewHdMode = mode;
   artReplaceState.mappingPreviewHdMode = mode;
+  artReplaceState.mappingPreviewZoomManual = false;
+  artReplaceState.mappingPreviewPanX = 0.5;
+  artReplaceState.mappingPreviewPanY = 0.5;
   onLayoutSave?.();
   void renderMappingPreview();
 }

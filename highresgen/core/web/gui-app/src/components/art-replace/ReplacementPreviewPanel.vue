@@ -1,22 +1,26 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { Columns2, Image as ImageIcon, LayoutPanelLeft, Sparkles } from "@lucide/vue";
+import { Columns2, Image as ImageIcon, LayoutPanelLeft, Maximize2, Sparkles } from "@lucide/vue";
 import { t } from "../../lib/i18n.js";
 import {
   previewRendering,
   setPreviewRendering,
 } from "../../lib/previewRendering.js";
 import {
-  MAPPING_PREVIEW_ZOOM_LEVELS,
+  MAPPING_PREVIEW_ZOOM_MAX,
+  MAPPING_PREVIEW_ZOOM_MIN,
+  MAPPING_PREVIEW_ZOOM_STEP,
   artReplaceState,
   attachMappingPreviewElements,
   detachMappingPreviewElements,
   isMappingPairUnmapped,
   mappingItem,
+  resetMappingPreviewFit,
   selectedMappingPair,
   setMappingCutoutEnabled,
   setMappingHdMode,
   setMappingPreviewZoom,
+  toggleMappingPreviewFit,
 } from "../../stores/artReplaceStore.js";
 import StudioPanel from "../common/StudioPanel.vue";
 
@@ -57,10 +61,12 @@ const titleRef = ref(null);
 const detailRef = ref(null);
 const processRef = ref(null);
 
+const isFitToWindow = computed(() => !artReplaceState.mappingPreviewZoomManual);
+
 function onZoomInput(event) {
-  const index = Math.trunc(Number(event.target.value));
-  const level = MAPPING_PREVIEW_ZOOM_LEVELS[index] ?? 100;
-  setMappingPreviewZoom(level, true);
+  const value = Number(event.target.value);
+  if (!Number.isFinite(value)) return;
+  setMappingPreviewZoom(value, true);
 }
 
 onMounted(() => {
@@ -157,22 +163,42 @@ onBeforeUnmount(() => {
             >
             <span>{{ t("mapping.cutoutToggle") }}</span>
           </label>
-          <label
-            class="zoom-field mapping-preview-zoom"
-            :title="t('mapping.previewZoomTitle')"
-          >
-            <span>{{ t("preview.zoomLabel") }}</span>
-            <input
-              ref="zoomInputRef"
-              type="range"
-              min="0"
-              max="4"
-              step="1"
-              value="2"
-              @input="onZoomInput"
+          <div class="preview-zoom-group mapping-preview-zoom-group">
+            <label
+              class="zoom-field mapping-preview-zoom"
+              :title="t('mapping.previewZoomTitle')"
             >
-            <output ref="zoomValueRef">100%</output>
-          </label>
+              <span>{{ t("preview.zoomLabel") }}</span>
+              <input
+                ref="zoomInputRef"
+                type="range"
+                :min="MAPPING_PREVIEW_ZOOM_MIN"
+                :max="MAPPING_PREVIEW_ZOOM_MAX"
+                :step="MAPPING_PREVIEW_ZOOM_STEP"
+                value="100"
+                @input="onZoomInput"
+              >
+              <output
+                ref="zoomValueRef"
+                class="zoom-output-reset"
+                :title="t('preview.fitToWindowTitle')"
+                @dblclick.prevent="resetMappingPreviewFit"
+              >
+                100%
+              </output>
+            </label>
+            <button
+              class="button secondary compact preview-fit-button"
+              :class="{ active: isFitToWindow }"
+              type="button"
+              :aria-pressed="String(isFitToWindow)"
+              :title="t('preview.fitToWindowTitle')"
+              @click="toggleMappingPreviewFit"
+            >
+              <Maximize2 class="button-icon" :size="12" aria-hidden="true" />
+              <span>{{ t("preview.fitToWindow") }}</span>
+            </button>
+          </div>
           <div
             class="segmented preview-rendering-toggle"
             role="group"

@@ -702,6 +702,11 @@ QString normalizedMaskPath(QString value)
 	return value;
 }
 
+QString normalizedReferenceKey(const QString & reference)
+{
+	return QDir::fromNativeSeparators(reference).trimmed().toLower();
+}
+
 bool parsePairResourcePath(
 	const QString & path,
 	const QString & prefix,
@@ -827,10 +832,33 @@ QString HighResContourEditorModule::resolveMappingFile(
 	const QDir legacyRoot(applicationDir.absoluteFilePath(QStringLiteral("config/mappings")));
 
 	QStringList expectedRelative;
+	QString cleanMapping = QDir::fromNativeSeparators(mq.mapping.trimmed());
+	if(cleanMapping.startsWith(QStringLiteral("Mapping/"), Qt::CaseInsensitive))
+		cleanMapping = cleanMapping.mid(QStringLiteral("Mapping/").size());
 	if(!mq.mod.isEmpty() && !mq.config.isEmpty())
+	{
 		expectedRelative.push_back(
-			mq.mod + QLatin1Char('/') + mq.config + QLatin1Char('/') + mq.mapping
+			mq.mod + QLatin1Char('/') + mq.config + QStringLiteral("/Mapping/") + cleanMapping
 		);
+		expectedRelative.push_back(
+			mq.mod + QLatin1Char('/') + mq.config + QLatin1Char('/') + cleanMapping
+		);
+	}
+	const QStringList mappingSegments =
+		mq.mapping.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+	if(
+		mappingSegments.size() >= 3
+		&& mappingSegments[2].compare(QStringLiteral("Mapping"), Qt::CaseInsensitive) != 0
+	)
+	{
+		expectedRelative.push_back(
+			mappingSegments[0]
+			+ QLatin1Char('/')
+			+ mappingSegments[1]
+			+ QStringLiteral("/Mapping/")
+			+ mappingSegments.mid(2).join(QLatin1Char('/'))
+		);
+	}
 	expectedRelative.push_back(mq.mapping);
 
 	QString fallbackByShortName;
@@ -1666,9 +1694,13 @@ void HighResContourEditorModule::getHighResStatus(
 	}
 	QString batchJobId;
 	const QString jobKey = mq.scopeKey() + QLatin1Char('|') + pairKey;
+	const QString sourceJobKey =
+		mq.scopeKey() + QStringLiteral("|src|") + normalizedReferenceKey(request.sourceReference);
 	{
 		const std::lock_guard lock(jobsMutex);
-		batchJobId = aiBatchJobs.value(jobKey);
+		batchJobId = aiBatchJobs.value(sourceJobKey);
+		if(batchJobId.isEmpty())
+			batchJobId = aiBatchJobs.value(jobKey);
 		if(batchJobId.isEmpty())
 			batchJobId = aiBatchJobs.value(pairKey);
 	}
@@ -1728,9 +1760,12 @@ void HighResContourEditorModule::generateHighRes(
 		return;
 	}
 	const QString jobKey = mq.scopeKey() + QLatin1Char('|') + pairKey;
+	const QString sourceJobKey =
+		mq.scopeKey() + QStringLiteral("|src|") + normalizedReferenceKey(request.sourceReference);
 	{
 		const std::lock_guard lock(jobsMutex);
 		aiBatchJobs.insert(jobKey, jobId);
+		aiBatchJobs.insert(sourceJobKey, jobId);
 	}
 	const HighResUpscaleService::JobStatus status = upscaleService->status(
 		jobId
@@ -1761,6 +1796,9 @@ void HighResContourEditorModule::generateAllHighRes(
 			aiBatchJobs.clear();
 	}
 	QJsonObject errors;
+	QSet<QString> seenSources;
+	QHash<QString, QString> submittedBySource;
+	int total = 0;
 	int ready = 0;
 	int submitted = 0;
 	int failed = 0;
@@ -1771,6 +1809,7 @@ void HighResContourEditorModule::generateAllHighRes(
 		if(!parsePairKey(pairKey, group, frame))
 		{
 			errors.insert(pairKey, QStringLiteral("Invalid mapping pair key."));
+			++total;
 			++failed;
 			continue;
 		}
@@ -1785,9 +1824,25 @@ void HighResContourEditorModule::generateAllHighRes(
 		if(request.source.isNull())
 		{
 			errors.insert(pairKey, error);
+			++total;
 			++failed;
 			continue;
 		}
+		const QString sourceKey = normalizedReferenceKey(request.sourceReference);
+		const QString jobKey = mq.scopeKey() + QLatin1Char('|') + pairKey;
+		if(!sourceKey.isEmpty() && seenSources.contains(sourceKey))
+		{
+			const QString existingJobId = submittedBySource.value(sourceKey);
+			if(!existingJobId.isEmpty())
+			{
+				const std::lock_guard lock(jobsMutex);
+				aiBatchJobs.insert(jobKey, existingJobId);
+			}
+			continue;
+		}
+		if(!sourceKey.isEmpty())
+			seenSources.insert(sourceKey);
+		++total;
 		if(upscaleService->lookup(request))
 		{
 			++ready;
@@ -1807,17 +1862,22 @@ void HighResContourEditorModule::generateAllHighRes(
 			++failed;
 			continue;
 		}
-		const QString jobKey = mq.scopeKey() + QLatin1Char('|') + pairKey;
+		const QString sourceJobKey =
+			mq.scopeKey() + QStringLiteral("|src|") + sourceKey;
 		{
 			const std::lock_guard lock(jobsMutex);
 			aiBatchJobs.insert(jobKey, jobId);
+			if(!sourceKey.isEmpty())
+				aiBatchJobs.insert(sourceJobKey, jobId);
 		}
+		if(!sourceKey.isEmpty())
+			submittedBySource.insert(sourceKey, jobId);
 		++submitted;
 	}
 
 	const QJsonObject payload{
 		{"ok", failed == 0},
-		{"total", static_cast<int>(pairKeys.size())},
+		{"total", total},
 		{"ready", ready},
 		{"submitted", submitted},
 		{"failed", failed},
@@ -1960,16 +2020,28 @@ QJsonObject HighResContourEditorModule::mappingList() const
 		const QDir applicationDir(QCoreApplication::applicationDirPath());
 		QString mappingName = applicationDir
 			.absoluteFilePath(QStringLiteral("config/aihd"));
-		mappingName = QDir(mappingName).relativeFilePath(
-			mappingDirectory.absolutePath()
+		mappingName = QDir::fromNativeSeparators(
+			QDir(mappingName).relativeFilePath(mappingDirectory.absolutePath())
 		);
 		if(mappingName.startsWith(QStringLiteral("..")))
 		{
 			mappingName = applicationDir
 				.absoluteFilePath(QStringLiteral("config/mappings"));
-			mappingName = QDir(mappingName).relativeFilePath(
-				mappingDirectory.absolutePath()
+			mappingName = QDir::fromNativeSeparators(
+				QDir(mappingName).relativeFilePath(mappingDirectory.absolutePath())
 			);
+		}
+		else
+		{
+			QStringList parts = mappingName.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+			if(
+				parts.size() >= 4
+				&& parts[2].compare(QStringLiteral("Mapping"), Qt::CaseInsensitive) == 0
+			)
+			{
+				parts.removeAt(2);
+				mappingName = parts.join(QLatin1Char('/'));
+			}
 		}
 		groups.append(
 			QJsonObject{
@@ -2069,6 +2141,7 @@ QJsonObject HighResContourEditorModule::highResStatuses(
 		const std::lock_guard lock(jobsMutex);
 		batchJobsSnapshot = aiBatchJobs;
 	}
+	QHash<QString, QString> stateBySource;
 	for(const QString & pairKey : pairKeys)
 	{
 		int group = -1;
@@ -2089,11 +2162,32 @@ QJsonObject HighResContourEditorModule::highResStatuses(
 			error
 		);
 		const QString jobKey = mq.scopeKey() + QLatin1Char('|') + pairKey;
+		const QString sourceKey = normalizedReferenceKey(request.sourceReference);
+		const QString sourceJobKey =
+			mq.scopeKey() + QStringLiteral("|src|") + sourceKey;
 		QString state;
 		if(request.source.isNull())
 		{
 			state = QStringLiteral("failed");
 			errors.insert(pairKey, error);
+		}
+		else if(!sourceKey.isEmpty() && stateBySource.contains(sourceKey))
+		{
+			state = stateBySource.value(sourceKey);
+		}
+		else if(const auto sourceJob = !sourceKey.isEmpty()
+				? batchJobsSnapshot.constFind(sourceJobKey)
+				: batchJobsSnapshot.constEnd();
+			sourceJob != batchJobsSnapshot.constEnd())
+		{
+			const HighResUpscaleService::JobStatus jobStatus =
+				upscaleService->status(sourceJob.value());
+			if(jobStatus.jobId.isEmpty())
+				state = upscaleService->lookup(request)
+					? QStringLiteral("ready")
+					: QStringLiteral("missing");
+			else
+				state = upscaleStateName(jobStatus.state);
 		}
 		else if(const auto batchJob = batchJobsSnapshot.constFind(jobKey);
 			batchJob != batchJobsSnapshot.constEnd())
@@ -2101,7 +2195,9 @@ QJsonObject HighResContourEditorModule::highResStatuses(
 			const HighResUpscaleService::JobStatus jobStatus =
 				upscaleService->status(batchJob.value());
 			if(jobStatus.jobId.isEmpty())
-				state = QStringLiteral("missing");
+				state = upscaleService->lookup(request)
+					? QStringLiteral("ready")
+					: QStringLiteral("missing");
 			else
 				state = upscaleStateName(jobStatus.state);
 		}
@@ -2111,7 +2207,9 @@ QJsonObject HighResContourEditorModule::highResStatuses(
 			const HighResUpscaleService::JobStatus jobStatus =
 				upscaleService->status(legacyJob.value());
 			if(jobStatus.jobId.isEmpty())
-				state = QStringLiteral("missing");
+				state = upscaleService->lookup(request)
+					? QStringLiteral("ready")
+					: QStringLiteral("missing");
 			else
 				state = upscaleStateName(jobStatus.state);
 		}
@@ -2119,6 +2217,9 @@ QJsonObject HighResContourEditorModule::highResStatuses(
 			state = QStringLiteral("ready");
 		else
 			state = QStringLiteral("missing");
+
+		if(!sourceKey.isEmpty() && !stateBySource.contains(sourceKey))
+			stateBySource.insert(sourceKey, state);
 
 		statuses.insert(pairKey, state);
 		if(state == QStringLiteral("ready"))
@@ -2843,26 +2944,70 @@ void HighResContourEditorModule::saveMappingPair(
 	QJsonObject mappingObject = mappingDocument.object();
 	QJsonArray mappings = mappingObject.value("mapping").toArray();
 	QJsonObject rootProcess = mappingObject.value("process").toObject();
+	const QString normalizedContextSource = normalizedReferenceKey(context.sourceReference);
+	const QString normalizedContextTarget = normalizedReferenceKey(context.targetReference);
+	const bool rootIsManual =
+		rootProcess.value("cutout").toString().trimmed().compare(
+			QStringLiteral("MANUAL"),
+			Qt::CaseInsensitive
+		) == 0;
+	int sharedPairCount = 0;
+	int updatedPairCount = 0;
 	for(int index = 0; index < mappings.size(); ++index)
 	{
 		QJsonObject mapping = mappings.at(index).toObject();
 		if(
-			mapping.value("target").toString() != context.targetReference
-			|| mapping.value("source").toString() != context.sourceReference
+			normalizedReferenceKey(mapping.value("source").toString())
+				!= normalizedContextSource
 		)
 			continue;
 
+		const bool isPrimaryTarget =
+			normalizedReferenceKey(mapping.value("target").toString())
+				== normalizedContextTarget;
 		QJsonObject process = mapping.value("process").toObject();
-		if(!process.contains("fit") && rootProcess.contains("fit"))
-			process["fit"] = rootProcess.value("fit");
-		process["cutout"] = QStringLiteral("MANUAL");
-		mapping["process"] = process;
-		mappings[index] = mapping;
-		break;
+		const QString existingCutout =
+			process.value("cutout").toString().trimmed();
+		// Preserve explicit per-target cutout opt-outs (e.g. opaque square icons)
+		// unless that exact target was saved.
+		if(
+			!isPrimaryTarget
+			&& existingCutout.compare(
+				QStringLiteral("NONE"),
+				Qt::CaseInsensitive
+			) == 0
+		)
+			continue;
+
+		++sharedPairCount;
+		const bool alreadyInheritsManual =
+			rootIsManual && existingCutout.isEmpty();
+		if(
+			!alreadyInheritsManual
+			&& existingCutout.compare(
+				QStringLiteral("MANUAL"),
+				Qt::CaseInsensitive
+			) != 0
+		)
+		{
+			process["cutout"] = QStringLiteral("MANUAL");
+			mapping["process"] = process;
+			mappings[index] = mapping;
+			++updatedPairCount;
+		}
 	}
 	mappingObject["mapping"] = mappings;
 	QJsonObject masks = mappingObject.value("masks").toObject();
-	if(!masks.contains(context.sourceReference))
+	bool maskRegistered = false;
+	for(auto it = masks.constBegin(); it != masks.constEnd(); ++it)
+	{
+		if(normalizedReferenceKey(it.key()) == normalizedContextSource)
+		{
+			maskRegistered = true;
+			break;
+		}
+	}
+	if(!maskRegistered)
 	{
 		const QString relative = QDir(context.mappingDirectory).relativeFilePath(
 			context.maskPath
@@ -2884,6 +3029,8 @@ void HighResContourEditorModule::saveMappingPair(
 			{"saved", true},
 			{"pair", pairKey},
 			{"frame", frame},
+			{"sharedPairCount", sharedPairCount},
+			{"updatedPairCount", updatedPairCount},
 			{"maskPath", QDir::toNativeSeparators(context.maskPath)},
 			{"contourPath", contourOutputPath.isEmpty()
 				? QString()
@@ -3748,30 +3895,28 @@ QImage computeSobelEdgeMap(const QImage & softAlpha)
 }
 QString makeAiEdgeCacheKey(
 	const QString & sourceReference,
-	const QString & pairKey,
-	int frame,
+	const QString &,
+	int,
 	const QString & sourceKind
 )
 {
-	return sourceReference + QLatin1Char('|') + pairKey + QLatin1Char('|')
-		+ QString::number(frame) + QLatin1Char('|') + sourceKind;
+	return normalizedReferenceKey(sourceReference) + QLatin1Char('|') + sourceKind;
 }
 
 QString makeWorkerImageKey(
 	const QString & sourceReference,
-	const QString & pairKey,
-	int frame,
+	const QString &,
+	int,
 	const QString & sourceKind
 )
 {
 	const QString sourceHash = QString::fromLatin1(
 		QCryptographicHash::hash(
-			sourceReference.toUtf8(),
+			normalizedReferenceKey(sourceReference).toUtf8(),
 			QCryptographicHash::Sha1
-		).toHex().left(10)
+		).toHex().left(16)
 	);
-	QString safeKey = sourceHash + QLatin1Char('_') + pairKey + QLatin1Char('_')
-		+ QString::number(frame) + QLatin1Char('_') + sourceKind;
+	QString safeKey = sourceHash + QLatin1Char('_') + sourceKind;
 	safeKey.replace(
 		QRegularExpression(QStringLiteral(R"([^A-Za-z0-9_-])")),
 		QStringLiteral("_")
@@ -4990,14 +5135,12 @@ void HighResContourEditorModule::prewarmSam2Interactive(
 		return;
 	}
 
-	const QString sourceHash = QString::fromLatin1(
-		QCryptographicHash::hash(
-			request.sourceReference.toUtf8(),
-			QCryptographicHash::Sha1
-		).toHex().left(10)
+	const QString safeKey = makeWorkerImageKey(
+		request.sourceReference,
+		pairKey,
+		frame,
+		sourceKind
 	);
-	QString safeKey = sourceHash + QLatin1Char('_') + pairKey + QLatin1Char('_') + QString::number(frame) + QLatin1Char('_') + sourceKind;
-	safeKey.replace(QRegularExpression(QStringLiteral(R"([^A-Za-z0-9_-])")), QStringLiteral("_"));
 	const QString imgPath = sam2Session->workDir.filePath(QStringLiteral("in_%1.png").arg(safeKey));
 	if(!QFileInfo::exists(imgPath) && !inferenceInput.save(imgPath, "PNG"))
 	{
@@ -5112,14 +5255,12 @@ void HighResContourEditorModule::runSam2Interactive(
 		return;
 	}
 
-	const QString sourceHash = QString::fromLatin1(
-		QCryptographicHash::hash(
-			request.sourceReference.toUtf8(),
-			QCryptographicHash::Sha1
-		).toHex().left(10)
+	const QString safeKey = makeWorkerImageKey(
+		request.sourceReference,
+		pairKey,
+		frame,
+		sourceKind
 	);
-	QString safeKey = sourceHash + QLatin1Char('_') + pairKey + QLatin1Char('_') + QString::number(frame) + QLatin1Char('_') + sourceKind;
-	safeKey.replace(QRegularExpression(QStringLiteral(R"([^A-Za-z0-9_-])")), QStringLiteral("_"));
 	const QString imgPath = sam2Session->workDir.filePath(QStringLiteral("in_%1.png").arg(safeKey));
 	if(!QFileInfo::exists(imgPath) && !inferenceInput.save(imgPath, "PNG"))
 	{
@@ -5288,14 +5429,12 @@ void HighResContourEditorModule::getAiEdgeMap(
 		return;
 	}
 
-	const QString sourceHash = QString::fromLatin1(
-		QCryptographicHash::hash(
-			request.sourceReference.toUtf8(),
-			QCryptographicHash::Sha1
-		).toHex().left(10)
+	const QString safeKey = makeWorkerImageKey(
+		request.sourceReference,
+		pairKey,
+		frame,
+		sourceKind
 	);
-	QString safeKey = sourceHash + QLatin1Char('_') + pairKey + QLatin1Char('_') + QString::number(frame) + QLatin1Char('_') + sourceKind;
-	safeKey.replace(QRegularExpression(QStringLiteral(R"([^A-Za-z0-9_-])")), QStringLiteral("_"));
 	const QString imgPath = sam2Session->workDir.filePath(QStringLiteral("in_%1.png").arg(safeKey));
 	if(!QFileInfo::exists(imgPath) && !inferenceInput.save(imgPath, "PNG"))
 	{

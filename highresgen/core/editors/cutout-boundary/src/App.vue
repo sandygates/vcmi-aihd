@@ -592,6 +592,10 @@ function updateCanvasScale() {
   draw();
 }
 
+const MIN_FIT_ZOOM = 0.05;
+const MIN_MANUAL_ZOOM = 0.25;
+const MAX_ZOOM = 10;
+
 function fitCanvas(markAuto = true) {
   const stage = canvasPanelRef.value?.getStageEl?.();
   if (!currentImage || !stage) return;
@@ -601,7 +605,7 @@ function fitCanvas(markAuto = true) {
     availableWidth / currentImage.naturalWidth,
     availableHeight / currentImage.naturalHeight
   );
-  fitZoom = Math.max(0.1, Math.min(fitZoom, 4));
+  fitZoom = Math.max(MIN_FIT_ZOOM, Math.min(fitZoom, MAX_ZOOM));
   viewZoom.value = fitZoom;
   if (markAuto) {
     zoomManual.value = false;
@@ -612,7 +616,7 @@ function fitCanvas(markAuto = true) {
 
 function setZoom(nextZoom) {
   zoomManual.value = true;
-  viewZoom.value = Math.max(0.1, Math.min(8, nextZoom));
+  viewZoom.value = Math.max(MIN_MANUAL_ZOOM, Math.min(MAX_ZOOM, nextZoom));
   updateCanvasScale();
   scheduleUiStateSave();
 }
@@ -671,7 +675,7 @@ async function selectSourceFrame() {
       && restored.viewZoom > 0
     ) {
       zoomManual.value = true;
-      viewZoom.value = Math.max(0.1, Math.min(8, restored.viewZoom));
+      viewZoom.value = Math.max(MIN_MANUAL_ZOOM, Math.min(MAX_ZOOM, restored.viewZoom));
       updateCanvasScale();
     } else if (zoomManual.value && Number.isFinite(viewZoom.value) && viewZoom.value > 0) {
       updateCanvasScale();
@@ -1010,6 +1014,7 @@ defineExpose({
       :paths="currentPaths"
       :selected-path-index="selectedPathIndex"
       :zoom-percent="zoomPercent"
+      :zoom-fit-active="!zoomManual"
       @select-source="onSelectSource"
       @select-frame="onSelectFrame"
       @toggle-mode="onToggleMode"

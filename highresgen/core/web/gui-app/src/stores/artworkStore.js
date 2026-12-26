@@ -40,7 +40,13 @@ import { dialogs } from "./dialogsStore.js";
 import { openAnimationChangesPanel } from "./animationChangesStore.js";
 import { isDynamicTabActive } from "./shellTabsStore.js";
 
-export const PREVIEW_ZOOM_LEVELS = [50, 100, 200, 400];
+export const PREVIEW_ZOOM_MIN = 25;
+export const PREVIEW_ZOOM_MAX = 1000;
+export const PREVIEW_ZOOM_STEP = 5;
+export const PREVIEW_ZOOM_AUTO_MIN = 5;
+export const PREVIEW_ZOOM_WHEEL_LEVELS = [
+  25, 50, 75, 100, 125, 150, 200, 250, 300, 400, 500, 600, 700, 800, 900, 1000,
+];
 export const MULTI_PREVIEW_ZOOM_MIN = 50;
 export const MULTI_PREVIEW_ZOOM_MAX = 400;
 export const MULTI_PREVIEW_ZOOM_STEP = 25;
@@ -253,25 +259,17 @@ export function previewImageUrl(id, variant, frame = 0, scale = 0, version = "")
   );
 }
 
-export function normalizePreviewZoom(zoom) {
+export function normalizePreviewZoom(zoom, { allowBelowMin = false } = {}) {
   const numeric = Number(zoom);
   if (!Number.isFinite(numeric)) {
     return 100;
   }
-  let closest = PREVIEW_ZOOM_LEVELS[0];
-  let bestDistance = Math.abs(numeric - closest);
-  for (const level of PREVIEW_ZOOM_LEVELS) {
-    const distance = Math.abs(numeric - level);
-    if (distance < bestDistance) {
-      closest = level;
-      bestDistance = distance;
-    }
-  }
-  return closest;
+  const minZoom = allowBelowMin ? PREVIEW_ZOOM_AUTO_MIN : PREVIEW_ZOOM_MIN;
+  return Math.min(PREVIEW_ZOOM_MAX, Math.max(minZoom, Math.round(numeric)));
 }
 
-export function setPreviewZoom(zoom) {
-  const normalized = normalizePreviewZoom(zoom);
+export function setPreviewZoom(zoom, options = undefined) {
+  const normalized = normalizePreviewZoom(zoom, options);
   artworkState.preview.zoom = normalized;
   return normalized;
 }

@@ -14,7 +14,7 @@
       genAll: "生成全部",
       genAllBusy: "生成中 {ready}/{total}",
       genAllNoneTitle: "没有可生成的映射",
-      genAllTitle: "为 {total} 个已映射帧生成 AI 高清",
+      genAllTitle: "为 {total} 个源图帧生成 AI 高清",
       genAllDone: "全部生成完成：{ready}/{total}",
       genAllIncomplete: "全部生成未完成：{ready}/{total}，失败 {failed}",
       genAllRunning: "正在生成全部 AI 高清：{ready}/{total}",
@@ -73,9 +73,13 @@
       saveBadgeEmpty: "未保存过",
       saveBadgeError: "保存失败",
       toastSavedSvg: "已保存第 {frame} 帧（SVG 轮廓 + PNG mask）",
+      toastSavedSvgShared: "已保存第 {frame} 帧（SVG 轮廓 + PNG mask，已共用至 {count} 处配对）",
       toastSavedOpen: "已保存第 {frame} 帧（仅 PNG mask，轮廓未闭合）",
+      toastSavedOpenShared: "已保存第 {frame} 帧（仅 PNG mask，轮廓未闭合，已共用至 {count} 处配对）",
       savedSvgMask: "完整闭合轮廓已保存为 SVG，并更新 PNG mask。",
+      savedSvgMaskShared: "完整闭合轮廓已保存为 SVG，并更新 PNG mask（共用至 {count} 处配对）。",
       savedOpenMask: "轮廓未完整闭合，已保存 PNG mask{reason}。",
+      savedOpenMaskShared: "轮廓未完整闭合，已保存 PNG mask（共用至 {count} 处配对）{reason}。",
       frameSilentSaved: "第 {frame} 帧（{time}）：{summary}",
       frameSaved: "已保存第 {frame} 帧（{time}）：{summary}",
       saveFailed: "保存失败：{error}",
@@ -120,6 +124,15 @@
       filePathCopyTitle: "点击复制路径",
       filePathCopied: "已复制：{path}",
       filePathFailed: "文件路径读取失败：{error}",
+      colSource: "源图",
+      colPairedTarget: "配对目标",
+      sharedTargetsBadge: "共用 {count} 处配对",
+      sharedTargetsTooltip: "共用同一套抠图（{count} 处配对）：\n{list}",
+      sharedTargetsMore: "…等共 {count} 处",
+      sharedTargetSelectAria: "切换共用此源图抠图的低清参考目标",
+      sharedTargetPrevTitle: "上一个参考目标",
+      sharedTargetNextTitle: "下一个参考目标",
+      sharedTargetNoCutoutTag: "无抠图",
     },
     en: {
       pageTitle: "Cutout",
@@ -135,7 +148,7 @@
       genAll: "Generate all",
       genAllBusy: "Generating {ready}/{total}",
       genAllNoneTitle: "No mappings available to generate",
-      genAllTitle: "Generate AI HD for {total} mapped frames",
+      genAllTitle: "Generate AI HD for {total} unique source frames",
       genAllDone: "All generated: {ready}/{total}",
       genAllIncomplete: "Incomplete: {ready}/{total}, failed {failed}",
       genAllRunning: "Generating all AI HD: {ready}/{total}",
@@ -194,9 +207,13 @@
       saveBadgeEmpty: "Not saved",
       saveBadgeError: "Save failed",
       toastSavedSvg: "Saved frame {frame} (SVG contour + PNG mask)",
+      toastSavedSvgShared: "Saved frame {frame} (SVG contour + PNG mask, shared across {count} pairings)",
       toastSavedOpen: "Saved frame {frame} (PNG mask only; contour open)",
+      toastSavedOpenShared: "Saved frame {frame} (PNG mask only; contour open, shared across {count} pairings)",
       savedSvgMask: "Closed contour saved as SVG and PNG mask updated.",
+      savedSvgMaskShared: "Closed contour saved as SVG and PNG mask updated (shared across {count} pairings).",
       savedOpenMask: "Contour not fully closed; saved PNG mask{reason}.",
+      savedOpenMaskShared: "Contour not fully closed; saved PNG mask (shared across {count} pairings){reason}.",
       frameSilentSaved: "Frame {frame} ({time}): {summary}",
       frameSaved: "Saved frame {frame} ({time}): {summary}",
       saveFailed: "Save failed: {error}",
@@ -241,6 +258,15 @@
       filePathCopyTitle: "Click to copy path",
       filePathCopied: "Copied: {path}",
       filePathFailed: "Failed to read file paths: {error}",
+      colSource: "Source",
+      colPairedTarget: "Paired Target",
+      sharedTargetsBadge: "Shared ({count})",
+      sharedTargetsTooltip: "Shared cutout ({count} pairings):\n{list}",
+      sharedTargetsMore: "... ({count} total)",
+      sharedTargetSelectAria: "Switch low-res reference target sharing this source cutout",
+      sharedTargetPrevTitle: "Previous reference target",
+      sharedTargetNextTitle: "Next reference target",
+      sharedTargetNoCutoutTag: "no cutout",
     },
   };
 
@@ -318,6 +344,10 @@
   let mappingPairs = new Map();
   let mappingLeftById = new Map();
   let mappingRightById = new Map();
+  let sourceGroupByKey = new Map();
+  let pairKeyToSourceKey = new Map();
+  let panelSourceItems = [];
+  let panelSourcePairs = new Map();
   let mappingDocumentProcess = {};
   let activePairKey = "";
   let mappingSearch = "";
@@ -374,7 +404,8 @@
         toolMode: mode === "eraser" ? "eraser" : "trace",
         imageView: currentActiveImageView(),
         aiViewActive: Boolean(aiViewActive),
-        zoom: Math.max(MIN_CANVAS_ZOOM, Math.min(MAX_CANVAS_ZOOM, Number(zoom) || 2)),
+        zoom: Math.max(MIN_FIT_CANVAS_ZOOM, Math.min(MAX_CANVAS_ZOOM, Number(zoom) || 2)),
+        zoomAutoFit: Boolean(zoomAutoFit),
         showEndpoints: Boolean(showEndpoints),
         eraserRadius: Number(elements.eraserRadius?.value) || 8,
         snapRadius: Number(document.querySelector("#snapRadius")?.value) || 7,
@@ -398,12 +429,16 @@
     }
   }
 
+  const MIN_FIT_CANVAS_ZOOM = 0.05;
   const MIN_CANVAS_ZOOM = 0.25;
   const MAX_CANVAS_ZOOM = 10;
   const CANVAS_ZOOM_WHEEL_PERCENTS = [
     25, 50, 75, 100, 125, 150, 200, 250, 300, 400, 500, 600, 700, 800, 900, 1000,
   ];
   savedWorkbenchState = loadWorkbenchState();
+  let zoomAutoFit = typeof savedWorkbenchState?.zoomAutoFit === "boolean"
+    ? savedWorkbenchState.zoomAutoFit
+    : true;
   let showEndpoints = typeof savedWorkbenchState?.showEndpoints === "boolean"
     ? savedWorkbenchState.showEndpoints
     : true;
@@ -579,6 +614,121 @@
     };
   }
 
+  function describeTargetPair(pair) {
+    if (!pair) {
+      return "";
+    }
+    const leftItem = mappingLeftById.get(Number(pair.leftId));
+    const ref = frameReference(leftItem, Number(pair.leftFrameIndex));
+    const name = String(leftItem?.name || `#${pair.leftId}`);
+    return `${name} ${ref.group}:${ref.frame}`;
+  }
+
+  function canonicalSourceRefForPair(pair) {
+    const rightItem = mappingRightById.get(Number(pair.rightId));
+    const ref = frameReference(rightItem, Number(pair.rightFrameIndex));
+    const sourcePath = String(rightItem?.sourcePath || "").replaceAll("\\", "/").trim().toLowerCase();
+    const name = String(rightItem?.name || "").replaceAll("\\", "/").trim().toLowerCase();
+    if (sourcePath || name) {
+      return `${sourcePath}|${name}:${ref.group}:${ref.frame}`;
+    }
+    return `${Number(pair.rightId)}:${Number(pair.rightFrameIndex)}`;
+  }
+
+  function buildPanelPairForSourceGroup(group) {
+    const activeRaw = mappingPairs.get(group.activePairKey) || group.pairs[0];
+    const targetLabels = group.pairs.map((candidate) => describeTargetPair(candidate));
+    const maxListed = 12;
+    const listLines = targetLabels.slice(0, maxListed);
+    if (targetLabels.length > maxListed) {
+      listLines.push(cwT("sharedTargetsMore", { count: targetLabels.length }));
+    }
+    const sharedTooltip = group.pairs.length > 1
+      ? cwT("sharedTargetsTooltip", {
+        count: group.pairs.length,
+        list: listLines.join("\n"),
+      })
+      : "";
+    return {
+      leftId: group.rightId,
+      leftFrameIndex: group.rightFrameIndex,
+      rightId: Number(activeRaw.leftId),
+      rightFrameIndex: Number(activeRaw.leftFrameIndex),
+      rawPairKey: pairKey(activeRaw),
+      cutoutMode: activeRaw.cutoutMode,
+      sharedCount: group.pairs.length,
+      sharedTooltip,
+      searchText: targetLabels.join(" "),
+    };
+  }
+
+  function rebuildSharedSourceGroups() {
+    sourceGroupByKey = new Map();
+    pairKeyToSourceKey = new Map();
+    panelSourceItems = [];
+    panelSourcePairs = new Map();
+
+    const canonicalToSourceKey = new Map();
+    const usedRightIds = new Set();
+
+    for (const pair of mappingPairs.values()) {
+      const rawKey = pairKey(pair);
+      const canonical = canonicalSourceRefForPair(pair);
+      let sourceKey = canonicalToSourceKey.get(canonical);
+      if (!sourceKey) {
+        sourceKey = `${Number(pair.rightId)}:${Number(pair.rightFrameIndex)}`;
+        canonicalToSourceKey.set(canonical, sourceKey);
+        sourceGroupByKey.set(sourceKey, {
+          sourceKey,
+          rightId: Number(pair.rightId),
+          rightFrameIndex: Number(pair.rightFrameIndex),
+          canonicalRef: canonical,
+          pairs: [],
+          activePairKey: "",
+        });
+        usedRightIds.add(Number(pair.rightId));
+      }
+      const group = sourceGroupByKey.get(sourceKey);
+      group.pairs.push(pair);
+      pairKeyToSourceKey.set(rawKey, sourceKey);
+    }
+
+    for (const item of mappingRightById.values()) {
+      if (usedRightIds.has(Number(item.id))) {
+        panelSourceItems.push(item);
+      }
+    }
+
+    for (const group of sourceGroupByKey.values()) {
+      group.pairs.sort((a, b) =>
+        (Number(a.leftId) - Number(b.leftId))
+        || (Number(a.leftFrameIndex) - Number(b.leftFrameIndex))
+      );
+      const preferred = group.pairs.find(
+        (candidate) => String(candidate.cutoutMode || "").toLowerCase() !== "none"
+      ) || group.pairs[0];
+      group.activePairKey = preferred ? pairKey(preferred) : "";
+      panelSourcePairs.set(group.sourceKey, buildPanelPairForSourceGroup(group));
+    }
+  }
+
+  function sourceGroupForPairKey(rawKey) {
+    const sourceKey = rawKey ? pairKeyToSourceKey.get(rawKey) : "";
+    return sourceKey ? sourceGroupByKey.get(sourceKey) || null : null;
+  }
+
+  function setGroupActiveTargetPair(rawKey) {
+    const group = sourceGroupForPairKey(rawKey);
+    if (!group || !mappingPairs.has(rawKey)) {
+      return null;
+    }
+    if (group.activePairKey !== rawKey) {
+      group.activePairKey = rawKey;
+      panelSourcePairs.set(group.sourceKey, buildPanelPairForSourceGroup(group));
+    }
+    return group;
+  }
+
   function normalizePersistedMappings(data) {
     const leftItems = [];
     const rightItems = [];
@@ -698,17 +848,128 @@
       const mod = requestedModId() || "data";
       return `/api/images/${encodeURIComponent(mod)}/${encodeURIComponent(item.resourcePath)}?variant=atlas&tile=24&columns=16`;
     }
-    return atlasThumb(kind, item, frameIndex);
+    return atlasThumb(kind === "target" ? "source" : "target", item, frameIndex);
+  }
+
+  let sharedTargetBarEl = null;
+  let sharedTargetBadgeEl = null;
+  let sharedTargetSelectEl = null;
+  let sharedTargetPrevBtn = null;
+  let sharedTargetNextBtn = null;
+
+  function ensureSharedTargetBar() {
+    if (sharedTargetBarEl) {
+      return sharedTargetBarEl;
+    }
+    const lowTitle = document.querySelector("#lowReferenceTitle");
+    if (!lowTitle) {
+      return null;
+    }
+    const bar = document.createElement("div");
+    bar.id = "sharedTargetBar";
+    bar.className = "shared-target-bar";
+    bar.hidden = true;
+    bar.innerHTML = `
+      <div class="shared-target-meta">
+        <span id="sharedTargetBadge" class="shared-target-badge"></span>
+        <div class="shared-target-nav">
+          <button id="sharedTargetPrev" type="button" class="shared-target-nav-btn">‹</button>
+          <button id="sharedTargetNext" type="button" class="shared-target-nav-btn">›</button>
+        </div>
+      </div>
+      <select id="sharedTargetSelect" class="shared-target-select"></select>
+    `;
+    lowTitle.insertAdjacentElement("afterend", bar);
+    sharedTargetBarEl = bar;
+    sharedTargetBadgeEl = bar.querySelector("#sharedTargetBadge");
+    sharedTargetSelectEl = bar.querySelector("#sharedTargetSelect");
+    sharedTargetPrevBtn = bar.querySelector("#sharedTargetPrev");
+    sharedTargetNextBtn = bar.querySelector("#sharedTargetNext");
+
+    sharedTargetSelectEl.addEventListener("change", () => {
+      const nextKey = sharedTargetSelectEl.value;
+      if (nextKey && mappingPairs.has(nextKey)) {
+        void switchSharedReferenceTarget(nextKey);
+      }
+    });
+    const stepTarget = (delta) => {
+      const group = sourceGroupForPairKey(activePairKey);
+      if (!group || group.pairs.length < 2) {
+        return;
+      }
+      const idx = group.pairs.findIndex((p) => pairKey(p) === activePairKey);
+      const base = idx >= 0 ? idx : 0;
+      const nextIdx = (base + delta + group.pairs.length) % group.pairs.length;
+      const nextPair = group.pairs[nextIdx];
+      if (nextPair) {
+        void switchSharedReferenceTarget(pairKey(nextPair));
+      }
+    };
+    sharedTargetPrevBtn.addEventListener("click", () => stepTarget(-1));
+    sharedTargetNextBtn.addEventListener("click", () => stepTarget(1));
+    return bar;
+  }
+
+  function syncSharedTargetBar(pairOverride = null) {
+    const bar = ensureSharedTargetBar();
+    if (!bar) {
+      return;
+    }
+    const pair = pairOverride || mappingPairForCurrentFrame();
+    const rawKey = pair ? pairKey(pair) : activePairKey;
+    const group = sourceGroupForPairKey(rawKey);
+    const wasHidden = bar.hidden;
+    if (!group || group.pairs.length <= 1) {
+      bar.hidden = true;
+      if (!wasHidden) {
+        requestAnimationFrame(() => updateZoom());
+      }
+      return;
+    }
+    bar.hidden = false;
+    if (wasHidden) {
+      requestAnimationFrame(() => updateZoom());
+    }
+    sharedTargetBadgeEl.textContent = cwT("sharedTargetsBadge", {
+      count: group.pairs.length,
+    });
+    sharedTargetSelectEl.setAttribute("aria-label", cwT("sharedTargetSelectAria"));
+    sharedTargetPrevBtn.title = cwT("sharedTargetPrevTitle");
+    sharedTargetNextBtn.title = cwT("sharedTargetNextTitle");
+
+    const optionsSig = group.pairs
+      .map((p) => `${pairKey(p)}:${String(p.cutoutMode || "")}:${cwLang()}`)
+      .join("|");
+    if (sharedTargetSelectEl.dataset.sig !== optionsSig) {
+      sharedTargetSelectEl.dataset.sig = optionsSig;
+      const fragment = document.createDocumentFragment();
+      for (const candidate of group.pairs) {
+        const option = document.createElement("option");
+        const key = pairKey(candidate);
+        option.value = key;
+        const noCutout = String(candidate.cutoutMode || "").toLowerCase() === "none";
+        option.textContent = noCutout
+          ? `${describeTargetPair(candidate)} (${cwT("sharedTargetNoCutoutTag")})`
+          : describeTargetPair(candidate);
+        fragment.append(option);
+      }
+      sharedTargetSelectEl.replaceChildren(fragment);
+    }
+    if (sharedTargetSelectEl.value !== rawKey) {
+      sharedTargetSelectEl.value = rawKey;
+    }
   }
 
   function syncMappingPanel(pairOverride = null) {
     const pair = pairOverride || mappingPairForCurrentFrame();
+    const rawKey = pair ? pairKey(pair) : activePairKey;
+    const group = setGroupActiveTargetPair(rawKey) || sourceGroupForPairKey(rawKey);
     mappingPanel.setData({
-      items: Array.from(mappingLeftById.values()),
-      rightById: mappingRightById,
-      pairs: mappingPairs,
-      selectedId: pair ? Number(pair.leftId) : null,
-      selectedFrame: pair ? Number(pair.leftFrameIndex) : 0,
+      items: panelSourceItems,
+      rightById: mappingLeftById,
+      pairs: panelSourcePairs,
+      selectedId: group ? Number(group.rightId) : null,
+      selectedFrame: group ? Number(group.rightFrameIndex) : 0,
       filter: "mapped",
       search: mappingSearch,
       deduplicateFrames: mappingDeduplicateFrames,
@@ -719,7 +980,35 @@
       lowConfidence: 0,
       showAiStatus: true,
       aiStatusByKey,
+      groupCountMode: "visible",
+      columnLabels: {
+        path: cwT("colSource"),
+        source: cwT("colPairedTarget"),
+      },
     });
+    syncSharedTargetBar(pair);
+  }
+
+  async function switchSharedReferenceTarget(nextRawPairKey) {
+    const pair = nextRawPairKey ? mappingPairs.get(nextRawPairKey) : null;
+    if (!pair) {
+      return;
+    }
+    if (nextRawPairKey === activePairKey) {
+      syncMappingPanel(pair);
+      return;
+    }
+    activePairKey = nextRawPairKey;
+    setGroupActiveTargetPair(nextRawPairKey);
+    updateViewState({
+      pair: activePairKey,
+      frame: Number(pair.rightFrameIndex),
+    });
+    syncMappingPanel(pair);
+    saveWorkbenchState();
+    const effectiveFrame = Number(pair.rightFrameIndex);
+    void refreshWorkspaceFilePath(nextRawPairKey, effectiveFrame);
+    await reloadTargetReferenceOnly(nextRawPairKey, effectiveFrame);
   }
 
   async function selectPair(pair) {
@@ -727,6 +1016,14 @@
       return;
     }
     const nextPairKey = pairKey(pair);
+    const nextSourceKey = pairKeyToSourceKey.get(nextPairKey) || "";
+    const currentSourceKey = activePairKey
+      ? (pairKeyToSourceKey.get(activePairKey) || "")
+      : "";
+    if (nextSourceKey && nextSourceKey === currentSourceKey) {
+      await switchSharedReferenceTarget(nextPairKey);
+      return;
+    }
     const samePair = nextPairKey === activePairKey;
     const nextFrame = Number(pair.rightFrameIndex);
     if (!samePair && hasUnsavedChanges()) {
@@ -740,6 +1037,7 @@
       }
     }
     activePairKey = nextPairKey;
+    setGroupActiveTargetPair(nextPairKey);
     updateViewState({
       pair: activePairKey,
       frame: nextFrame,
@@ -761,20 +1059,39 @@
     if (event.detail?.fromFrame) {
       return;
     }
-    const leftId = Number(event.detail.id);
-    const currentPair = activePairKey ? mappingPairs.get(activePairKey) : null;
-    if (currentPair && Number(currentPair.leftId) === leftId) {
+    const rightId = Number(event.detail.id);
+    const currentGroup = sourceGroupForPairKey(activePairKey);
+    if (currentGroup && Number(currentGroup.rightId) === rightId) {
       return;
     }
-    const pair = Array.from(mappingPairs.values()).find(
-      (candidate) => Number(candidate.leftId) === leftId
+    const group = Array.from(sourceGroupByKey.values()).find(
+      (candidate) => Number(candidate.rightId) === rightId
     );
-    void selectPair(pair);
+    if (group) {
+      void selectPair(mappingPairs.get(group.activePairKey));
+    }
   });
   mappingPanel.addEventListener("select-frame", (event) => {
-    const leftId = Number(event.detail.leftId);
+    const id = Number(event.detail.leftId);
     const frameIndex = Number(event.detail.frameIndex);
-    void selectPair(mappingPairs.get(`${leftId}:${frameIndex}`));
+    const key = `${id}:${frameIndex}`;
+    if (event.detail?.pairKey) {
+      const group = sourceGroupByKey.get(key);
+      if (group) {
+        void selectPair(mappingPairs.get(group.activePairKey));
+      }
+      return;
+    }
+    // External callers (e.g. nativeEditors.updateParams) pass raw target pairKey.
+    const rawPair = mappingPairs.get(key);
+    if (rawPair) {
+      void selectPair(rawPair);
+      return;
+    }
+    const fallbackGroup = sourceGroupByKey.get(key);
+    if (fallbackGroup) {
+      void selectPair(mappingPairs.get(fallbackGroup.activePairKey));
+    }
   });
   mappingPanel.addEventListener("search-change", (event) => {
     mappingSearch = String(event.detail?.search || "");
@@ -841,6 +1158,7 @@
     for (const pair of data.pairs ?? []) {
       mappingPairs.set(pairKey(pair), pair);
     }
+    rebuildSharedSourceGroups();
     const requestedPair = viewStateParameter("pair");
     const savedPair = savedWorkbenchState?.lastPairByScope?.[workbenchScopeKey()] || "";
     if (requestedPair && mappingPairs.has(requestedPair)) {
@@ -862,12 +1180,18 @@
       if (pair) {
         activePairKey = pairKey(pair);
       } else {
-        const firstPair = mappingPairs.values().next().value || null;
-        if (firstPair) {
-          activePairKey = pairKey(firstPair);
+        const firstGroup = sourceGroupByKey.values().next().value || null;
+        if (firstGroup?.activePairKey) {
+          activePairKey = firstGroup.activePairKey;
+        } else {
+          const firstPair = mappingPairs.values().next().value || null;
+          if (firstPair) {
+            activePairKey = pairKey(firstPair);
+          }
         }
       }
     }
+    setGroupActiveTargetPair(activePairKey);
     const pair = mappingPairs.get(activePairKey);
     syncMappingPanel();
     if (pair && sourceImage && lowImage) {
@@ -919,7 +1243,9 @@
           leftItems: Array.isArray(data.leftItems) ? data.leftItems : [],
           rightItems: Array.isArray(data.rightItems) ? data.rightItems : [],
           pairs: Array.isArray(data.pairs) ? data.pairs : [],
-          process: data.process && typeof data.process === "object" ? data.process : {},
+          process: (data.documentProcess && typeof data.documentProcess === "object")
+            ? data.documentProcess
+            : (data.process && typeof data.process === "object" ? data.process : {}),
         };
         if (applied.pairs.length === 0) {
           const persistedResponse = await fetch(PERSISTED_MAPPING_URL, {
@@ -989,7 +1315,8 @@
     if (!pair) {
       return;
     }
-    aiStatusByKey.set(pair, state);
+    const statusKey = pairKeyToSourceKey.get(pair) || pair;
+    aiStatusByKey.set(statusKey, state);
     mappingPanel.setData({
       showAiStatus: true,
       aiStatusByKey,
@@ -998,7 +1325,7 @@
   }
 
   function syncGenerateAllButton() {
-    const total = mappingPairs.size;
+    const total = sourceGroupByKey.size || mappingPairs.size;
     const ready = aiStatusCount("ready");
     const pending = aiStatusCount("queued") + aiStatusCount("running");
     generateAllAiButton.disabled = total === 0 || aiGenerateAllActive;
@@ -1104,8 +1431,18 @@
         throw new Error(data.error || `HTTP ${response.status}`);
       }
       const statuses = new Map();
-      for (const key of mappingPairs.keys()) {
-        statuses.set(key, data.statuses?.[key] || "missing");
+      for (const [sourceKey, group] of sourceGroupByKey.entries()) {
+        let resolvedState = data.statuses?.[group.activePairKey];
+        if (!resolvedState) {
+          for (const candidate of group.pairs) {
+            const candidateState = data.statuses?.[pairKey(candidate)];
+            if (candidateState) {
+              resolvedState = candidateState;
+              break;
+            }
+          }
+        }
+        statuses.set(sourceKey, resolvedState || "missing");
       }
       aiStatusByKey = statuses;
       mappingPanel.setData({
@@ -1115,7 +1452,7 @@
       syncGenerateAllButton();
 
       if (aiGenerateAllActive) {
-        const total = mappingPairs.size;
+        const total = sourceGroupByKey.size || mappingPairs.size;
         const ready = aiStatusCount("ready");
         const failed = aiStatusCount("failed");
         if (ready === total) {
@@ -1172,7 +1509,7 @@
       if (!response.ok) {
         throw new Error(data.error || `HTTP ${response.status}`);
       }
-      const total = Number(data.total ?? mappingPairs.size);
+      const total = Number(data.total ?? (sourceGroupByKey.size || mappingPairs.size));
       const ready = Number(data.ready ?? 0);
       const submitted = Number(data.submitted ?? 0);
       const failed = Number(data.failed ?? 0);
@@ -1193,13 +1530,21 @@
     }
   }
 
+  function aiSourceContextKey(pairKeyValue, frameValue) {
+    const sourceKey = pairKeyValue
+      ? (pairKeyToSourceKey.get(pairKeyValue) || pairKeyValue)
+      : "";
+    return `${sourceKey}:${frameValue}`;
+  }
+
   function loadAiPreview(pair, frameValue) {
     aiState = "loading";
     aiStatusMessage = cwT("aiLoading");
     syncAiControls();
+    const expectedContextKey = aiSourceContextKey(pair, frameValue);
     const image = new Image();
     image.addEventListener("load", () => {
-      if (`${currentAiPairKey()}:${frame}` !== `${pair}:${frameValue}`) {
+      if (aiSourceContextKey(currentAiPairKey(), frame) !== expectedContextKey) {
         return;
       }
       aiPreviewImage = image;
@@ -1233,7 +1578,7 @@
       syncAiControls();
       return;
     }
-    const statusContextKey = `${pair}:${frame}`;
+    const statusContextKey = aiSourceContextKey(pair, frame);
     try {
       const response = await fetch(
         highResApiUrl("status", pair, frame),
@@ -1336,7 +1681,7 @@
       return;
     }
     stopAiPolling();
-    const generationContextKey = `${pair}:${frame}`;
+    const generationContextKey = aiSourceContextKey(pair, frame);
     aiJobId = "";
     aiViewActive = true;
     aiState = "checking";
@@ -1382,7 +1727,7 @@
 
   function syncAiContext() {
     const pair = currentAiPairKey();
-    const key = `${pair}:${frame}`;
+    const key = aiSourceContextKey(pair, frame);
     if (key === aiContextKey) {
       return;
     }
@@ -1507,8 +1852,8 @@
   };
   syncAiControls();
   const originalSyncMappingPanel = syncMappingPanel;
-  syncMappingPanel = function syncMappingPanelWithAiSource() {
-    originalSyncMappingPanel();
+  syncMappingPanel = function syncMappingPanelWithAiSource(pairOverride = null) {
+    originalSyncMappingPanel(pairOverride);
     syncAiContext();
   };
 
@@ -1940,6 +2285,34 @@
       `/api/images/${encodeURIComponent(mod)}/${encodeURIComponent(resource)}`,
       { config, variant: "original" }
     );
+  }
+
+  async function reloadTargetReferenceOnly(pairKeyValue, frameValue) {
+    if (!pairKeyValue || !mappingPairs.has(pairKeyValue)) {
+      return false;
+    }
+    if (!activePairSourceImage) {
+      const ok = await ensurePairImagesLoaded(pairKeyValue, frameValue);
+      if (ok) {
+        extractLowReference();
+        render();
+      }
+      return ok;
+    }
+    const seq = ++pairImageLoadSeq;
+    const apiFrame = maskFrameFor(frameValue);
+    const targetUrl =
+      nativeTargetImageUrl(pairKeyValue)
+      || mappingPairUrl("target", pairKeyValue, apiFrame);
+    const tgtImg = await loadCachedPairImage(targetUrl);
+    if (seq !== pairImageLoadSeq || pairKeyValue !== activePairKey) {
+      return false;
+    }
+    activePairTargetImage = tgtImg;
+    activePairImageKey = pairKeyValue;
+    extractLowReference();
+    render();
+    return true;
   }
 
   async function ensurePairImagesLoaded(pairKeyValue, frameValue) {
@@ -2624,9 +2997,9 @@
         maskPixels.data[target + 3] = 255;
       }
       maskContext.putImageData(maskPixels, 0, 0);
-      const pairKey = await resolvePairKey();
+      const savedPairKey = await resolvePairKey();
       const response = await fetch(
-        mappingPairUrl("save", pairKey, saveFrame),
+        mappingPairUrl("save", savedPairKey, saveFrame),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -2644,8 +3017,28 @@
         throw new Error(result.error || `HTTP ${response.status}`);
       }
       ok = true;
-      if (pairKey === activePairKey) {
-        void refreshWorkspaceFilePath(pairKey, displayFrame);
+      const savedGroup = sourceGroupForPairKey(savedPairKey);
+      const sharedCount = Number(
+        result.sharedPairCount
+        || savedGroup?.pairs?.length
+        || 1
+      );
+      if (savedGroup) {
+        for (const candidate of savedGroup.pairs) {
+          const isPrimary = pairKey(candidate) === savedPairKey;
+          const existingMode = String(candidate.cutoutMode || "").toLowerCase();
+          if (isPrimary || existingMode !== "none") {
+            candidate.cutoutMode = "manual";
+          }
+        }
+        panelSourcePairs.set(
+          savedGroup.sourceKey,
+          buildPanelPairForSourceGroup(savedGroup)
+        );
+      }
+      if (savedPairKey === activePairKey) {
+        void refreshWorkspaceFilePath(savedPairKey, displayFrame);
+        syncSharedTargetBar();
       }
       const savedTime = formatSaveClock();
       if (displayFrame === frame && saveRevision === editRevision) {
@@ -2665,13 +3058,16 @@
         updateHistoryButtons();
       }
       const isSvg = result.contourFormat === "SVG";
+      const reasonText = contourState.reason
+        ? (cwLang() === "en" ? ` (${contourState.reason})` : `（${contourState.reason}）`)
+        : "";
       const summary = isSvg
-        ? cwT("savedSvgMask")
-        : cwT("savedOpenMask", {
-          reason: contourState.reason
-            ? (cwLang() === "en" ? ` (${contourState.reason})` : `（${contourState.reason}）`)
-            : "",
-        });
+        ? (sharedCount > 1
+          ? cwT("savedSvgMaskShared", { count: sharedCount })
+          : cwT("savedSvgMask"))
+        : (sharedCount > 1
+          ? cwT("savedOpenMaskShared", { count: sharedCount, reason: reasonText })
+          : cwT("savedOpenMask", { reason: reasonText }));
       setStatus(
         silent
           ? cwT("frameSilentSaved", { frame: displayFrame, time: savedTime, summary })
@@ -2681,8 +3077,12 @@
       if (!silent) {
         showContourToast(
           isSvg
-            ? cwT("toastSavedSvg", { frame: displayFrame })
-            : cwT("toastSavedOpen", { frame: displayFrame }),
+            ? (sharedCount > 1
+              ? cwT("toastSavedSvgShared", { frame: displayFrame, count: sharedCount })
+              : cwT("toastSavedSvg", { frame: displayFrame }))
+            : (sharedCount > 1
+              ? cwT("toastSavedOpenShared", { frame: displayFrame, count: sharedCount })
+              : cwT("toastSavedOpen", { frame: displayFrame })),
           isSvg ? "saved" : "warn"
         );
       }
@@ -2716,17 +3116,32 @@
     "viewBox",
     `-${OUTLINE_RING} -${OUTLINE_RING} ${OVERLAY_WIDTH} ${OVERLAY_HEIGHT}`
   );
-  contourSvg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+  contourSvg.setAttribute("preserveAspectRatio", "none");
   contourSvg.setAttribute("aria-hidden", "true");
   elements.stage.append(contourSvg);
   let contourSvgSignature = "";
 
-  function currentCanvasDisplayScale() {
+  function currentCanvasDisplayScales() {
     const rect = elements.overlayCanvas?.getBoundingClientRect?.();
-    if (rect && rect.width > 0 && OVERLAY_WIDTH > 0) {
-      return rect.width / OVERLAY_WIDTH;
+    if (
+      rect
+      && rect.width > 0
+      && rect.height > 0
+      && OVERLAY_WIDTH > 0
+      && OVERLAY_HEIGHT > 0
+    ) {
+      return {
+        scaleX: rect.width / OVERLAY_WIDTH,
+        scaleY: rect.height / OVERLAY_HEIGHT,
+      };
     }
-    return Math.max(1, Number(zoom) || 2);
+    const fallback = Math.max(1, Number(zoom) || 2);
+    return { scaleX: fallback, scaleY: fallback };
+  }
+
+  function currentCanvasDisplayScale() {
+    const { scaleX, scaleY } = currentCanvasDisplayScales();
+    return Math.min(scaleX, scaleY);
   }
 
   function svgVisualScaleFactor() {
@@ -2759,18 +3174,20 @@
       return;
     }
     const factor = svgVisualScaleFactor();
+    const baseScale = Math.max(0.01, currentCanvasDisplayScale());
     const data = compactSvgPathData(pathPoints, { closed });
     const line = document.createElementNS(svgNamespace, "path");
     line.setAttribute("d", data);
     line.setAttribute("fill", "none");
     line.setAttribute("stroke", color);
-    line.setAttribute("stroke-width", String(roundedSvgValue(1.5 * factor, 3)));
+    line.setAttribute("stroke-width", String(roundedSvgValue(1.5 * factor * baseScale, 3)));
+    line.setAttribute("vector-effect", "non-scaling-stroke");
     line.setAttribute("stroke-linecap", "round");
     line.setAttribute("stroke-linejoin", "round");
     if (dashed) {
       line.setAttribute(
         "stroke-dasharray",
-        `${roundedSvgValue(4 * factor, 2)} ${roundedSvgValue(3 * factor, 2)}`
+        `${roundedSvgValue(4 * factor * baseScale, 2)} ${roundedSvgValue(3 * factor * baseScale, 2)}`
       );
     }
     if (className) {
@@ -2787,28 +3204,59 @@
     className = "",
   }) {
     const factor = svgVisualScaleFactor();
+    const { scaleX, scaleY } = currentCanvasDisplayScales();
+    const baseScale = Math.max(0.01, Math.min(scaleX, scaleY));
+    const screenRadius = radius * factor * baseScale;
     const coordinate = svgCoordinate(point);
-    const circle = document.createElementNS(svgNamespace, "circle");
-    circle.setAttribute("cx", String(coordinate.x));
-    circle.setAttribute("cy", String(coordinate.y));
-    circle.setAttribute("r", String(roundedSvgValue(radius * factor, 3)));
-    circle.setAttribute("fill", fill);
-    circle.setAttribute("stroke", stroke);
-    circle.setAttribute("stroke-width", String(roundedSvgValue(0.8 * factor, 3)));
+    const ellipse = document.createElementNS(svgNamespace, "ellipse");
+    ellipse.setAttribute("cx", String(coordinate.x));
+    ellipse.setAttribute("cy", String(coordinate.y));
+    ellipse.setAttribute("rx", String(roundedSvgValue(screenRadius / Math.max(0.01, scaleX), 3)));
+    ellipse.setAttribute("ry", String(roundedSvgValue(screenRadius / Math.max(0.01, scaleY), 3)));
+    ellipse.setAttribute("fill", fill);
+    ellipse.setAttribute("stroke", stroke);
+    ellipse.setAttribute("stroke-width", String(roundedSvgValue(0.8 * factor * baseScale, 3)));
+    ellipse.setAttribute("vector-effect", "non-scaling-stroke");
     if (className) {
-      circle.classList.add(...className.split(/\s+/).filter(Boolean));
+      ellipse.classList.add(...className.split(/\s+/).filter(Boolean));
     }
-    group.append(circle);
+    group.append(ellipse);
+  }
+
+  function activeTraceEndpointHighlights() {
+    const keys = [];
+    let selfClosePoint = null;
+    if (isTraceDisplayMode()) {
+      if (!activeTraceStroke && traceHoverEndpoint) {
+        keys.push(endpointKey(traceHoverEndpoint));
+      } else if (activeTraceStroke && !activeTraceStroke.autoPreview) {
+        if (activeTraceStroke.continuationSource) {
+          keys.push(endpointKey(activeTraceStroke.continuationSource));
+        }
+        if (activeTraceStroke.snappedTargetEndpoint) {
+          keys.push(endpointKey(activeTraceStroke.snappedTargetEndpoint));
+        } else if (activeTraceStroke.selfCloseLoop && activeTraceStroke.points?.length) {
+          selfClosePoint = activeTraceStroke.points[0];
+        }
+      }
+    }
+    return { keys, selfClosePoint };
   }
 
   function stableSvgSignature(closedEdges) {
     const svgScale = roundedSvgValue(svgVisualScaleFactor(), 2);
+    const { scaleX, scaleY } = currentCanvasDisplayScales();
+    const displayScales = [roundedSvgValue(scaleX, 2), roundedSvgValue(scaleY, 2)];
     if (isTraceDisplayMode()) {
+      const { keys, selfClosePoint } = activeTraceEndpointHighlights();
       return JSON.stringify({
         mode,
         frame,
         showEndpoints: Boolean(showEndpoints),
         svgScale,
+        displayScales,
+        highlightedEndpoints: keys,
+        selfClosePoint,
         traceSegments,
         traceLinks,
         closedSegments: [...closedEdges.segmentIndices],
@@ -2819,6 +3267,7 @@
       mode,
       showEndpoints: Boolean(showEndpoints),
       svgScale,
+      displayScales,
       points,
       selectedIndex,
       snappedPoints,
@@ -2879,18 +3328,44 @@
           className: "contour-segment is-open",
         });
       }
-      if (showEndpoints) {
+      const { keys, selfClosePoint } = activeTraceEndpointHighlights();
+      const highlightedKeySet = new Set(keys);
+      if (showEndpoints || highlightedKeySet.size > 0) {
         for (const endpoint of traceEndpoints()) {
           const connected = endpointIsConnected(endpoint);
+          const highlighted = highlightedKeySet.has(endpointKey(endpoint));
+          if (!showEndpoints && !highlighted) {
+            continue;
+          }
           appendSvgPoint(nodes, endpoint.point, {
             radius: 2.4,
-            fill: connected
-              ? contourColors.connected
-              : contourColors.unconnected,
-            stroke: connected ? "#f3f5f7" : "#123b43",
-            className: `contour-endpoint ${connected ? "is-connected" : "is-pending"}`,
+            fill: highlighted
+              ? "#22c55e"
+              : connected
+                ? contourColors.connected
+                : contourColors.unconnected,
+            stroke: highlighted
+              ? "#123b43"
+              : connected
+                ? "#f3f5f7"
+                : "#123b43",
+            className: `contour-endpoint ${
+              highlighted
+                ? "is-hovered"
+                : connected
+                  ? "is-connected"
+                  : "is-pending"
+            }`,
           });
         }
+      }
+      if (selfClosePoint) {
+        appendSvgPoint(nodes, selfClosePoint, {
+          radius: 2.4,
+          fill: "#22c55e",
+          stroke: "#123b43",
+          className: "contour-endpoint is-hovered",
+        });
       }
       return;
     }
@@ -2967,28 +3442,6 @@
       }
       overlayContext.restore();
     }
-    if (isTraceDisplayMode() && !activeTraceStroke && traceHoverEndpoint) {
-      const epPt = traceHoverEndpoint.point;
-      const ringFactor = Math.max(0.45, svgVisualScaleFactor());
-      if (traceHoverCursor) {
-        overlayContext.beginPath();
-        overlayContext.moveTo(traceHoverCursor.x, traceHoverCursor.y);
-        overlayContext.lineTo(epPt.x, epPt.y);
-        overlayContext.setLineDash([3, 3]);
-        overlayContext.lineWidth = Math.max(0.8, 1.2 * ringFactor);
-        overlayContext.strokeStyle = "#f59e0b";
-        overlayContext.stroke();
-        overlayContext.setLineDash([]);
-      }
-      overlayContext.beginPath();
-      overlayContext.arc(epPt.x, epPt.y, Math.max(2.2, 5.5 * ringFactor), 0, Math.PI * 2);
-      overlayContext.lineWidth = Math.max(1.2, 3 * ringFactor);
-      overlayContext.strokeStyle = "#123b43";
-      overlayContext.stroke();
-      overlayContext.lineWidth = Math.max(0.8, 1.8 * ringFactor);
-      overlayContext.strokeStyle = "#fbbf24";
-      overlayContext.stroke();
-    }
     if (isTraceDisplayMode() && !activeTraceStroke && traceHoverGuide?.referencePoints?.length >= 2) {
       const hoverPoints = traceHoverGuide.referencePoints;
       overlayContext.beginPath();
@@ -3036,34 +3489,6 @@
           overlayContext.stroke();
           overlayContext.lineWidth = 1.5;
           overlayContext.strokeStyle = contourColors.open;
-          overlayContext.stroke();
-        }
-      }
-      if (!autoPreview && activeTraceStroke.continuationSource) {
-        const contPt = activeTraceStroke.continuationSource.point;
-        const ringFactor = Math.max(0.45, svgVisualScaleFactor());
-        overlayContext.beginPath();
-        overlayContext.arc(contPt.x, contPt.y, Math.max(2.0, 4.4 * ringFactor), 0, Math.PI * 2);
-        overlayContext.lineWidth = Math.max(1.2, 2.6 * ringFactor);
-        overlayContext.strokeStyle = "#123b43";
-        overlayContext.stroke();
-        overlayContext.lineWidth = Math.max(0.8, 1.6 * ringFactor);
-        overlayContext.strokeStyle = "#22c55e";
-        overlayContext.stroke();
-      }
-      if (!autoPreview && (activeTraceStroke.snappedTargetEndpoint || activeTraceStroke.selfCloseLoop)) {
-        const snapPt = activeTraceStroke.snappedTargetEndpoint
-          ? activeTraceStroke.snappedTargetEndpoint.point
-          : strokePoints[0];
-        if (snapPt) {
-          const ringFactor = Math.max(0.45, svgVisualScaleFactor());
-          overlayContext.beginPath();
-          overlayContext.arc(snapPt.x, snapPt.y, Math.max(2.4, 5.6 * ringFactor), 0, Math.PI * 2);
-          overlayContext.lineWidth = Math.max(1.3, 3.0 * ringFactor);
-          overlayContext.strokeStyle = "#123b43";
-          overlayContext.stroke();
-          overlayContext.lineWidth = Math.max(0.9, 1.9 * ringFactor);
-          overlayContext.strokeStyle = "#22c55e";
           overlayContext.stroke();
         }
       }
@@ -6087,7 +6512,7 @@
     const prevKey = traceHoverEndpoint ? endpointKey(traceHoverEndpoint) : "";
     const nextKey = nextHoverEp ? endpointKey(nextHoverEp) : "";
     let needsRender = false;
-    if (prevKey !== nextKey || Boolean(nextHoverEp)) {
+    if (prevKey !== nextKey) {
       traceHoverEndpoint = nextHoverEp;
       needsRender = true;
     }
@@ -6166,7 +6591,7 @@
       return;
     }
     const currentPercent = Math.round(
-      Math.max(MIN_CANVAS_ZOOM, Math.min(MAX_CANVAS_ZOOM, Number(zoom) || 2)) * 100
+      Math.max(MIN_FIT_CANVAS_ZOOM, Math.min(MAX_CANVAS_ZOOM, Number(zoom) || 1)) * 100
     );
     let nextPercent = currentPercent;
     if (delta < 0) {
@@ -6487,10 +6912,11 @@
       const leftAvailH = Math.max(1, canvasViewport.clientHeight - padLeftY);
       const ringRatioX = (OUTLINE_RING * 2) / WIDTH;
       const ringRatioY = (OUTLINE_RING * 2) / HEIGHT;
-      let unitScale = Math.min(
+      const mainFitUnitScale = Math.min(
         leftAvailW / (leftSpanW + baseSrcW * ringRatioX),
         leftAvailH / (leftSpanH + baseSrcH * ringRatioY)
       );
+      let unitScale = mainFitUnitScale;
 
       const rightUnscaledW = Math.max(1, baseSrcW * geom.targetScaleW);
       const rightUnscaledH = Math.max(1, baseSrcH * geom.targetScaleH);
@@ -6515,10 +6941,20 @@
         );
       }
 
-      const zoomScale = zoom * Math.max(WIDTH / baseSrcW, HEIGHT / baseSrcH);
-      const mainScale = Math.max(0.15, zoomScale);
-      const lowRefScale = Math.max(0.15, Math.min(zoomScale, lowFitScale));
-      const factionRefScale = Math.max(0.15, Math.min(zoomScale, factionFitScale));
+      const geomFactor = Math.max(WIDTH / baseSrcW, HEIGHT / baseSrcH);
+      if (zoomAutoFit) {
+        const rawFitZoom = mainFitUnitScale / Math.max(1e-6, geomFactor);
+        const clampedFitZoom = Math.min(
+          MAX_CANVAS_ZOOM,
+          Math.max(MIN_FIT_CANVAS_ZOOM, rawFitZoom)
+        );
+        zoom = Math.max(MIN_FIT_CANVAS_ZOOM, Math.floor(clampedFitZoom * 100) / 100);
+        updateZoomControlsUi();
+      }
+      const zoomScale = zoom * geomFactor;
+      const mainScale = Math.max(MIN_FIT_CANVAS_ZOOM, zoomScale);
+      const lowRefScale = Math.max(MIN_FIT_CANVAS_ZOOM, Math.min(zoomScale, lowFitScale));
+      const factionRefScale = Math.max(MIN_FIT_CANVAS_ZOOM, Math.min(zoomScale, factionFitScale));
 
       const imageWidth = Math.max(1, baseSrcW * mainScale);
       const imageHeight = Math.max(1, baseSrcH * mainScale);
@@ -6548,7 +6984,19 @@
       return;
     }
 
-    const mainScale = Math.max(0.2, zoom);
+    if (zoomAutoFit) {
+      const rawFitZoom = Math.min(
+        Math.max(1, canvasViewport.clientWidth - 34) / Math.max(1, OVERLAY_WIDTH),
+        Math.max(1, canvasViewport.clientHeight - 28) / Math.max(1, OVERLAY_HEIGHT)
+      );
+      const clampedFitZoom = Math.min(
+        MAX_CANVAS_ZOOM,
+        Math.max(MIN_FIT_CANVAS_ZOOM, rawFitZoom)
+      );
+      zoom = Math.max(MIN_FIT_CANVAS_ZOOM, Math.floor(clampedFitZoom * 100) / 100);
+      updateZoomControlsUi();
+    }
+    const mainScale = Math.max(MIN_FIT_CANVAS_ZOOM, zoom);
     const stageWidth = OVERLAY_WIDTH * mainScale;
     const stageHeight = OVERLAY_HEIGHT * mainScale;
     const imageWidth = WIDTH * mainScale;
@@ -6581,25 +7029,35 @@
     restoreViewportAnchor(stageWidth, stageHeight);
   }
 
-  function normalizeCanvasZoom(value) {
+  function normalizeCanvasZoom(value, { allowBelowMin = false } = {}) {
     const numeric = Number(value);
     if (!Number.isFinite(numeric)) {
-      return 2;
+      return 1;
     }
-    const clamped = Math.max(MIN_CANVAS_ZOOM, Math.min(MAX_CANVAS_ZOOM, numeric));
+    const minZoom = allowBelowMin ? MIN_FIT_CANVAS_ZOOM : MIN_CANVAS_ZOOM;
+    const clamped = Math.max(minZoom, Math.min(MAX_CANVAS_ZOOM, numeric));
     return Math.round(clamped * 100) / 100;
   }
 
   function updateZoomControlsUi() {
-    const normalizedZoom = normalizeCanvasZoom(zoom);
+    const normalizedZoom = normalizeCanvasZoom(zoom, { allowBelowMin: zoomAutoFit });
     const percent = Math.round(normalizedZoom * 100);
+    const sliderPercent = Math.min(
+      Math.round(MAX_CANVAS_ZOOM * 100),
+      Math.max(Math.round(MIN_CANVAS_ZOOM * 100), percent)
+    );
     const slider = document.querySelector("#canvasZoomSlider");
-    if (slider && Number(slider.value) !== percent) {
-      slider.value = String(percent);
+    if (slider && Number(slider.value) !== sliderPercent) {
+      slider.value = String(sliderPercent);
     }
     const readout = document.querySelector("#zoomValueReadout");
     if (readout) {
       readout.textContent = `${percent}%`;
+    }
+    const fitBtn = document.querySelector("#zoomFitButton");
+    if (fitBtn) {
+      fitBtn.classList.toggle("is-active", zoomAutoFit);
+      fitBtn.setAttribute("aria-pressed", String(zoomAutoFit));
     }
   }
 
@@ -6627,12 +7085,26 @@
     if (!Number.isFinite(numeric)) {
       return;
     }
+    zoomAutoFit = false;
     zoom = normalizeCanvasZoom(numeric);
     updateZoomControlsUi();
     fitPreviewLayout(options);
     renderOverlay();
     saveWorkbenchState();
   };
+
+  function setZoomAutoFit(enabled, { save = true } = {}) {
+    zoomAutoFit = Boolean(enabled);
+    if (!zoomAutoFit) {
+      zoom = normalizeCanvasZoom(zoom);
+    }
+    updateZoomControlsUi();
+    fitPreviewLayout();
+    renderOverlay();
+    if (save) {
+      saveWorkbenchState();
+    }
+  }
 
   let middlePanState = null;
   canvasViewport.addEventListener("pointerdown", (event) => {
@@ -6682,19 +7154,22 @@
     }
   }, true);
 
-  updateZoom = () => {
-    updateZoomControlsUi();
+  const syncPreviewLayout = () => {
     fitPreviewLayout();
     renderOverlay();
   };
-  window.addEventListener("resize", fitPreviewLayout);
-  const previewObserver = new ResizeObserver(fitPreviewLayout);
+  updateZoom = () => {
+    updateZoomControlsUi();
+    syncPreviewLayout();
+  };
+  window.addEventListener("resize", syncPreviewLayout);
+  const previewObserver = new ResizeObserver(syncPreviewLayout);
   for (const box of previewBoxes()) {
     previewObserver.observe(box);
   }
   updateZoomControlsUi();
   applyEndpointsVisibilityUi();
-  requestAnimationFrame(fitPreviewLayout);
+  requestAnimationFrame(syncPreviewLayout);
 
   const eraserCursor = document.createElement("div");
   eraserCursor.className = "eraser-cursor";
@@ -6790,14 +7265,19 @@
       if (targetViewButton && !targetViewButton.classList.contains("is-active")) {
         targetViewButton.click();
       }
-      const savedZoom = Number(savedWorkbenchState.zoom);
-      if (Number.isFinite(savedZoom)) {
-        const clampedZoom = normalizeCanvasZoom(savedZoom);
-        if (Math.abs(clampedZoom - zoom) > 1e-4) {
-          setZoom(clampedZoom);
-        } else {
-          updateZoomControlsUi();
+      if (savedWorkbenchState.zoomAutoFit === false) {
+        const savedZoom = Number(savedWorkbenchState.zoom);
+        if (Number.isFinite(savedZoom)) {
+          const clampedZoom = normalizeCanvasZoom(savedZoom);
+          zoomAutoFit = false;
+          if (Math.abs(clampedZoom - zoom) > 1e-4) {
+            setZoom(clampedZoom);
+          } else {
+            updateZoomControlsUi();
+          }
         }
+      } else {
+        setZoomAutoFit(true, { save: false });
       }
       if (typeof savedWorkbenchState.showEndpoints === "boolean") {
         setShowEndpoints(savedWorkbenchState.showEndpoints, { save: false, rerender: false });
@@ -6856,7 +7336,10 @@
   });
   document.querySelector("#zoomValueReadout")?.addEventListener("dblclick", (event) => {
     event.preventDefault();
-    setZoom(2);
+    setZoomAutoFit(true);
+  });
+  document.querySelector("#zoomFitButton")?.addEventListener("click", () => {
+    setZoomAutoFit(!zoomAutoFit);
   });
   for (const button of document.querySelectorAll(".endpoints-group button[data-show-endpoints]")) {
     button.addEventListener("click", () => {
@@ -7554,6 +8037,8 @@
         ]
       : samBbox;
     const factor = Math.max(0.35, svgVisualScaleFactor());
+    const { scaleX, scaleY } = currentCanvasDisplayScales();
+    const baseScale = Math.max(0.01, Math.min(scaleX, scaleY));
     if (activeBox && activeBox[2] - activeBox[0] >= 4 && activeBox[3] - activeBox[1] >= 4) {
       const rect = document.createElementNS(svgNamespace, "rect");
       rect.setAttribute("x", String(activeBox[0]));
@@ -7562,23 +8047,30 @@
       rect.setAttribute("height", String(activeBox[3] - activeBox[1]));
       rect.setAttribute("fill", "rgba(56, 189, 248, 0.12)");
       rect.setAttribute("stroke", "#0284c7");
-      rect.setAttribute("stroke-width", String(roundedSvgValue(1.4 * factor, 3)));
+      rect.setAttribute("stroke-width", String(roundedSvgValue(1.4 * factor * baseScale, 3)));
+      rect.setAttribute("vector-effect", "non-scaling-stroke");
       rect.setAttribute(
         "stroke-dasharray",
-        `${roundedSvgValue(4 * factor, 2)} ${roundedSvgValue(3 * factor, 2)}`
+        `${roundedSvgValue(4 * factor * baseScale, 2)} ${roundedSvgValue(3 * factor * baseScale, 2)}`
       );
       samOverlayGroup.append(rect);
     }
+    const screenRadius = 3.8 * factor * baseScale;
+    const rx = String(roundedSvgValue(screenRadius / Math.max(0.01, scaleX), 3));
+    const ry = String(roundedSvgValue(screenRadius / Math.max(0.01, scaleY), 3));
+    const pointStrokeWidth = String(roundedSvgValue(1.3 * factor * baseScale, 3));
     for (const pt of samPoints) {
       const isPos = pt.label > 0;
-      const circle = document.createElementNS(svgNamespace, "circle");
-      circle.setAttribute("cx", String(pt.x));
-      circle.setAttribute("cy", String(pt.y));
-      circle.setAttribute("r", String(roundedSvgValue(3.8 * factor, 3)));
-      circle.setAttribute("fill", isPos ? "#16a34a" : "#dc2626");
-      circle.setAttribute("stroke", "#ffffff");
-      circle.setAttribute("stroke-width", String(roundedSvgValue(1.3 * factor, 3)));
-      samOverlayGroup.append(circle);
+      const ellipse = document.createElementNS(svgNamespace, "ellipse");
+      ellipse.setAttribute("cx", String(pt.x));
+      ellipse.setAttribute("cy", String(pt.y));
+      ellipse.setAttribute("rx", rx);
+      ellipse.setAttribute("ry", ry);
+      ellipse.setAttribute("fill", isPos ? "#16a34a" : "#dc2626");
+      ellipse.setAttribute("stroke", "#ffffff");
+      ellipse.setAttribute("stroke-width", pointStrokeWidth);
+      ellipse.setAttribute("vector-effect", "non-scaling-stroke");
+      samOverlayGroup.append(ellipse);
     }
   }
 

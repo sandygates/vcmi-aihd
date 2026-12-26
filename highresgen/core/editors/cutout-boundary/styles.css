@@ -373,6 +373,12 @@ button:disabled {
   flex: 1;
 }
 
+.zoom-row .button.is-active {
+  border-color: var(--accent, #2563eb);
+  background: var(--accent, #2563eb);
+  color: #fff;
+}
+
 .zoom-value {
   min-width: 54px;
   color: var(--muted);

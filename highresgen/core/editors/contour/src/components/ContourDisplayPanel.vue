@@ -21,28 +21,39 @@ import { t } from "../lib/i18n.js";
       </button>
     </div>
 
-    <label
-      class="field toolbar-field zoom-field"
-      :title="t('canvasZoomTitle')"
-    >
-      <span class="field-label">{{ t("canvasZoom") }}</span>
-      <input
-        id="canvasZoomSlider"
-        type="range"
-        min="25"
-        max="1000"
-        step="5"
-        value="200"
-        :aria-label="t('canvasZoom')"
+    <div class="field toolbar-field zoom-field">
+      <label
+        class="zoom-slider-label"
+        :title="t('canvasZoomTitle')"
       >
-      <output
-        id="zoomValueReadout"
-        class="zoom-readout"
-        :title="t('zoomResetTitle')"
+        <span class="field-label">{{ t("canvasZoom") }}</span>
+        <input
+          id="canvasZoomSlider"
+          type="range"
+          min="25"
+          max="1000"
+          step="5"
+          value="100"
+          :aria-label="t('canvasZoom')"
+        >
+        <output
+          id="zoomValueReadout"
+          class="zoom-readout"
+          :title="t('zoomResetTitle')"
+        >
+          100%
+        </output>
+      </label>
+      <button
+        id="zoomFitButton"
+        class="zoom-fit-button is-active"
+        type="button"
+        aria-pressed="true"
+        :title="t('zoomFitTitle')"
       >
-        200%
-      </output>
-    </label>
+        {{ t("zoomFit") }}
+      </button>
+    </div>
 
     <div class="field toolbar-field">
       <span class="field-label">{{ t("renderingLabel") }}</span>

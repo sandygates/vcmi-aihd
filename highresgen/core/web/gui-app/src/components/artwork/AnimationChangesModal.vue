@@ -25,9 +25,32 @@ import {
 } from "../../stores/animationChangesStore.js";
 
 const searchInputRef = ref(null);
+const previewStageRef = ref(null);
+const previewImgRef = ref(null);
+const previewImgStyle = ref({});
+let previewStageObserver = null;
 let previewRequest = 0;
 let playbackTimer = null;
 const frameCache = new Map();
+
+function updatePreviewImgFit() {
+  const stage = previewStageRef.value;
+  const img = previewImgRef.value;
+  if (!stage || !img || !img.naturalWidth || !img.naturalHeight) {
+    previewImgStyle.value = {};
+    return;
+  }
+  const style = getComputedStyle(stage);
+  const padX = (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0);
+  const padY = (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0);
+  const availW = Math.max(1, stage.clientWidth - padX - 2);
+  const availH = Math.max(1, stage.clientHeight - padY - 2);
+  const scale = Math.min(10, availW / img.naturalWidth, availH / img.naturalHeight);
+  previewImgStyle.value = {
+    width: `${Math.max(1, Math.floor(img.naturalWidth * scale))}px`,
+    height: `${Math.max(1, Math.floor(img.naturalHeight * scale))}px`,
+  };
+}
 
 function formatReason(reason) {
   if (!reason) return "";
@@ -341,13 +364,25 @@ watch(() => [state.open, state.currentFileId], ([open, id]) => {
 
 watch(() => state.open, (open) => {
   if (open) {
-    nextTick(() => searchInputRef.value?.focus());
+    nextTick(() => {
+      searchInputRef.value?.focus();
+      if (typeof ResizeObserver === "function" && previewStageRef.value) {
+        previewStageObserver?.disconnect();
+        previewStageObserver = new ResizeObserver(() => updatePreviewImgFit());
+        previewStageObserver.observe(previewStageRef.value);
+      }
+      updatePreviewImgFit();
+    });
+  } else {
+    previewStageObserver?.disconnect();
+    previewStageObserver = null;
   }
 });
 
 onMounted(() => document.addEventListener("keydown", onKeyDown, true));
 onBeforeUnmount(() => {
   clearPreviewState();
+  previewStageObserver?.disconnect();
   document.removeEventListener("keydown", onKeyDown, true);
 });
 </script>
@@ -579,6 +614,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div
+            ref="previewStageRef"
             class="resource-preview-stage"
             :data-preview-rendering="previewRendering"
           >
@@ -587,8 +623,11 @@ onBeforeUnmount(() => {
             </div>
             <img
               v-else-if="state.previewFrameSrc"
+              ref="previewImgRef"
               :src="state.previewFrameSrc"
               :alt="currentChange?.fileName || t('animationChanges.previewHeading')"
+              :style="previewImgStyle"
+              @load="updatePreviewImgFit"
             >
             <div v-else class="picker-empty">
               {{ t("animationChanges.selectToPreview") }}
