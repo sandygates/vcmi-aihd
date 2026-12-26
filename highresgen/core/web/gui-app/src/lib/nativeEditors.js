@@ -738,7 +738,12 @@ import { t } from "./i18n.js";
     }
     if (context.params.pair) {
       url.hash = `#pair=${encodeURIComponent(context.params.pair)}`;
-    } else if (Number.isInteger(Number(context.params.frame))) {
+    } else if (
+      context.params.frame !== ""
+      && context.params.frame !== null
+      && context.params.frame !== undefined
+      && Number.isInteger(Number(context.params.frame))
+    ) {
       url.hash = `#frame=${Number(context.params.frame)}`;
     }
 
@@ -761,8 +766,26 @@ import { t } from "./i18n.js";
         const hashParams = new URLSearchParams(nextUrl.hash.replace(/^#/, ""));
         const pair = hashParams.get("pair") || "";
         const frame = hashParams.get("frame") || (pair.includes(":") ? pair.split(":").pop() : "");
+        const nextMeta = {};
         if (frame !== "") {
-          context.setMeta({ subtitle: `#${frame}` });
+          nextMeta.subtitle = `#${frame}`;
+        }
+        const nextParams = {};
+        if (pair) {
+          nextParams.pair = pair;
+          const parsedFrame = Number(frame);
+          if (Number.isInteger(parsedFrame) && parsedFrame >= 0) {
+            nextParams.frame = parsedFrame;
+          }
+        } else if (frame !== "" && Number.isInteger(Number(frame))) {
+          nextParams.pair = "";
+          nextParams.frame = Number(frame);
+        }
+        if (Object.keys(nextParams).length) {
+          nextMeta.params = nextParams;
+        }
+        if (Object.keys(nextMeta).length) {
+          context.setMeta(nextMeta);
         }
       },
       onFetchComplete({ url: reqUrl, method, ok }) {
@@ -891,15 +914,17 @@ import { t } from "./i18n.js";
     const extraCss = `
       .shadow-body {
         height: 100%;
-        overflow: auto;
-        background: var(--background, #15171b);
-        color: var(--foreground, #eef1f5);
+        overflow: hidden;
+        background: var(--bg, #f3f4f6);
+        color: var(--text, #26313d);
       }
       #app {
         width: 100%;
-        min-height: 100%;
+        height: 100%;
+        min-height: 0;
         display: flex;
         flex-direction: column;
+        overflow: hidden;
       }
     `;
     const { bodyEl } = createShadowContainer(hostEl, [stylesCss], extraCss);

@@ -1,7 +1,10 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import {
+  Check,
+  CheckSquare,
   Columns2,
+  FolderInput,
   Image as ImageIcon,
   LayoutPanelLeft,
   Maximize2,
@@ -11,6 +14,7 @@ import {
   SkipForward,
   Sparkles,
   Square,
+  X,
 } from "@lucide/vue";
 import { t } from "../../lib/i18n.js";
 import {
@@ -37,28 +41,42 @@ import {
   VALID_DUPLICATE_PREVIEW_MODES,
   VALID_PREVIEW_MODES,
 } from "../../lib/persistence.js";
-import { apiGet, studioState } from "../../stores/studioStore.js";
+import { apiGet, handleApiError, studioState } from "../../stores/studioStore.js";
 import { isDynamicTabActive } from "../../stores/shellTabsStore.js";
 import {
   artworkPersisted,
   artworkState,
+  clearMultiPreviewSelection,
   finishFeatherDraftContour,
   finishRefineDraftContour,
   getAnyResource,
+  MULTI_PREVIEW_ZOOM_MAX,
+  MULTI_PREVIEW_ZOOM_MIN,
+  MULTI_PREVIEW_ZOOM_STEP,
+  normalizeMultiPreviewZoom,
   normalizePreviewZoom,
+  openMoveResourcesModal,
+  openProcessingModalForResources,
   PREVIEW_ZOOM_LEVELS,
   previewImageUrl,
   registerArtworkPreviewBridge,
+  runResourceCommand,
+  selectAllMultiPreviewCards,
+  selectedMultiPreviewResources,
   selectResourceRow,
+  setMultiPreviewSelection,
+  setMultiPreviewZoom,
   setPreviewSplitPercent,
   setPreviewZoom,
   syncRefineEditorContext,
 } from "../../stores/artworkStore.js";
 import StudioPanel from "../common/StudioPanel.vue";
+import ContextMenu from "../common/ContextMenu.vue";
 
 const emit = defineEmits(["layout-save", "view-state-save"]);
 
 const stageRef = ref(null);
+const multiStageRef = ref(null);
 const busyRef = ref(null);
 
 // Non-reactive internal image caches & tokens
@@ -66,9 +84,26 @@ const previewImageCache = new Map();
 const previewImageInflight = new Map();
 const thumbnailCache = new Map();
 const thumbnailQueue = [];
+const thumbnailVersion = ref(0);
 let thumbnailObserver = null;
 let thumbnailActive = 0;
 let multiPreviewRevision = 0;
+
+const multiDraggingIds = ref(new Set());
+const multiMenu = reactive({
+  open: false,
+  x: 0,
+  y: 0,
+  items: [],
+});
+const marqueeBox = reactive({
+  active: false,
+  left: 0,
+  top: 0,
+  width: 0,
+  height: 0,
+});
+let marqueeOrigin = null;
 
 let previewRequest = 0;
 let previewNavigation = 0;
@@ -1059,6 +1094,10 @@ function cancelMultiPreviewLoading() {
   thumbnailObserver?.disconnect();
   thumbnailObserver = null;
   thumbnailQueue.length = 0;
+  multiMenu.open = false;
+  multiDraggingIds.value = new Set();
+  marqueeBox.active = false;
+  marqueeOrigin = null;
 }
 
 function createThumbnailDataUrl(imageData) {
@@ -1067,11 +1106,11 @@ function createThumbnailDataUrl(imageData) {
     const image = new Image();
     image.onload = () => {
       const maxSide = Math.max(image.naturalWidth, image.naturalHeight);
-      if (maxSide <= 128) {
+      if (maxSide <= 384) {
         resolve(imageData);
         return;
       }
-      const scale = 128 / maxSide;
+      const scale = 384 / maxSide;
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
       canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
@@ -1089,6 +1128,391 @@ function createThumbnailDataUrl(imageData) {
   });
 }
 
+const MULTI_BASE_CARD_SIZE = 104;
+
+const multiZoomPercent = computed(() =>
+  normalizeMultiPreviewZoom(artworkState.preview.multiZoom)
+);
+
+const multiGridStyle = computed(() => ({
+  "--multi-card-size": `${Math.max(
+    48,
+    Math.round((MULTI_BASE_CARD_SIZE * multiZoomPercent.value) / 100)
+  )}px`,
+}));
+
+function onMultiZoomInput(event) {
+  setMultiPreviewZoom(Number(event.target.value));
+  emit("layout-save");
+}
+
+function resetMultiZoom() {
+  setMultiPreviewZoom(100);
+  emit("layout-save");
+}
+
+function onMultiStageWheel(event) {
+  if (!event.ctrlKey && !event.metaKey) return;
+  event.preventDefault();
+  const delta = event.deltaY < 0 ? MULTI_PREVIEW_ZOOM_STEP : -MULTI_PREVIEW_ZOOM_STEP;
+  setMultiPreviewZoom(multiZoomPercent.value + delta);
+  emit("layout-save");
+}
+
+const multiSelectedCount = computed(
+  () => artworkState.preview.multiSelectedIds.size
+);
+
+const multiMovableSelectedIds = computed(() =>
+  selectedMultiPreviewResources()
+    .filter((resource) => !resource.duplicate)
+    .map((resource) => resource.id)
+);
+
+const multiHasMovableResources = computed(() =>
+  (artworkState.preview.multiResources || []).some(
+    (resource) => !resource.duplicate
+  )
+);
+
+const marqueeStyle = computed(() => ({
+  left: `${marqueeBox.left}px`,
+  top: `${marqueeBox.top}px`,
+  width: `${marqueeBox.width}px`,
+  height: `${marqueeBox.height}px`,
+}));
+
+function multiThumbEntry(id) {
+  void thumbnailVersion.value;
+  if (!thumbnailCache.has(id)) {
+    return { loading: true, unavailable: false, src: "" };
+  }
+  const cached = thumbnailCache.get(id);
+  if (!cached) {
+    return { loading: false, unavailable: true, src: "" };
+  }
+  return { loading: false, unavailable: false, src: cached };
+}
+
+function isMultiCardSelected(id) {
+  return artworkState.preview.multiSelectedIds.has(id);
+}
+
+function toggleMultiCard(id) {
+  const next = new Set(artworkState.preview.multiSelectedIds);
+  if (next.has(id)) {
+    next.delete(id);
+  } else {
+    next.add(id);
+  }
+  setMultiPreviewSelection(next, id);
+  multiStageRef.value?.focus({ preventScroll: true });
+}
+
+function onMultiCardClick(event, resource) {
+  const resources = artworkState.preview.multiResources || [];
+  const ids = resources.map((item) => item.id);
+  const targetIndex = ids.indexOf(resource.id);
+  if (targetIndex < 0) return;
+
+  if (event.shiftKey) {
+    let anchorId = artworkState.preview.multiSelectionAnchorId;
+    let anchorIndex = ids.indexOf(anchorId);
+    if (anchorIndex < 0) {
+      anchorId = resource.id;
+      anchorIndex = targetIndex;
+    }
+    const start = Math.min(anchorIndex, targetIndex);
+    const end = Math.max(anchorIndex, targetIndex);
+    const rangeIds = ids.slice(start, end + 1);
+    const next = event.ctrlKey || event.metaKey
+      ? new Set([...artworkState.preview.multiSelectedIds, ...rangeIds])
+      : new Set(rangeIds);
+    setMultiPreviewSelection(next, anchorId);
+  } else if (event.ctrlKey || event.metaKey) {
+    const next = new Set(artworkState.preview.multiSelectedIds);
+    if (next.has(resource.id)) {
+      next.delete(resource.id);
+    } else {
+      next.add(resource.id);
+    }
+    setMultiPreviewSelection(next, resource.id);
+  } else {
+    setMultiPreviewSelection([resource.id], resource.id);
+  }
+  multiStageRef.value?.focus({ preventScroll: true });
+}
+
+function onMultiCardDblClick(event, resource) {
+  if (event.target instanceof Element && event.target.closest(".multi-preview-check")) {
+    return;
+  }
+  selectResourceRow(resource.id);
+}
+
+function createDragCountBadge(count, thumbSrc) {
+  const badge = document.createElement("div");
+  badge.className = "drag-count-badge";
+  if (thumbSrc) {
+    const img = document.createElement("img");
+    img.src = thumbSrc;
+    img.alt = "";
+    img.className = "drag-count-badge-thumb";
+    badge.append(img);
+  }
+  const label = document.createElement("span");
+  label.textContent = count > 1
+    ? t("preview.multiDragBadgeMulti", { count })
+    : t("preview.multiDragBadgeSingle");
+  badge.append(label);
+  document.body.append(badge);
+  return badge;
+}
+
+function onMultiCardDragStart(event, resource) {
+  if (resource.duplicate) {
+    event.preventDefault();
+    return;
+  }
+  let ids;
+  if (artworkState.preview.multiSelectedIds.has(resource.id)) {
+    ids = multiMovableSelectedIds.value;
+  } else {
+    setMultiPreviewSelection([resource.id], resource.id);
+    ids = [resource.id];
+  }
+  if (!ids.length) {
+    event.preventDefault();
+    return;
+  }
+  event.dataTransfer.effectAllowed = "move";
+  event.dataTransfer.setData("application/x-aihd-resources", JSON.stringify(ids));
+  multiDraggingIds.value = new Set(ids);
+
+  const badge = createDragCountBadge(
+    ids.length,
+    thumbnailCache.get(resource.id) || ""
+  );
+  event.dataTransfer.setDragImage(badge, 18, 18);
+  requestAnimationFrame(() => badge.remove());
+}
+
+function onMultiCardDragEnd() {
+  multiDraggingIds.value = new Set();
+}
+
+function openMultiCardMenu(event, resource) {
+  if (!artworkState.preview.multiSelectedIds.has(resource.id)) {
+    setMultiPreviewSelection([resource.id], resource.id);
+  }
+  const selected = selectedMultiPreviewResources();
+  const movable = selected.filter((item) => !item.duplicate);
+  const items = [];
+
+  if (movable.length > 0) {
+    items.push({
+      key: "move-to-category",
+      label: movable.length > 1
+        ? t("files.menuMoveToCategoryMulti", { count: movable.length })
+        : t("files.menuMoveToCategory"),
+      action: () => openMoveResourcesModal(movable.map((item) => item.id)),
+    });
+  }
+  items.push(
+    {
+      key: "open-single",
+      label: t("preview.multiMenuSinglePreview"),
+      action: () => selectResourceRow(resource.id),
+    },
+    { type: "separator", key: "sep-sel" },
+    {
+      key: "select-all",
+      label: t("preview.multiSelectAll"),
+      action: () => selectAllMultiPreviewCards(),
+    },
+    {
+      key: "clear-sel",
+      label: t("preview.multiClearSelection"),
+      disabled: selected.length === 0,
+      action: () => clearMultiPreviewSelection(),
+    }
+  );
+
+  if (movable.length > 0) {
+    const allAnimation = movable.every((item) => Boolean(item.animation));
+    const allImage = movable.every((item) => !item.animation);
+    items.push(
+      { type: "separator", key: "sep-type" },
+      { type: "label", key: "lbl-type", label: t("files.menuResourceType") },
+      {
+        key: "set-animation",
+        label: t("files.menuSetAnimation"),
+        active: allAnimation,
+        action: () =>
+          runResourceCommand(resource.id, "set-animation", { targets: movable })
+            .catch(handleApiError),
+      },
+      {
+        key: "set-image",
+        label: t("files.menuSetImage"),
+        active: allImage,
+        action: () =>
+          runResourceCommand(resource.id, "set-image", { targets: movable })
+            .catch(handleApiError),
+      },
+      {
+        key: "set-seed",
+        label: t("files.menuSetSeed"),
+        action: () =>
+          runResourceCommand(resource.id, "set-seed", { targets: movable })
+            .catch(handleApiError),
+      },
+      {
+        key: "set-processing",
+        label: movable.length > 1
+          ? t("processing.menuResourcesBatch", { count: movable.length })
+          : (resource.processing
+            ? t("processing.menuResourceActive")
+            : t("processing.menuResource")),
+        action: () => openProcessingModalForResources(movable),
+      },
+      { type: "separator", key: "sep-del" },
+      {
+        key: "delete-generated",
+        label: t("files.menuDeleteGenerated"),
+        danger: true,
+        disabled: !movable.some((item) => item.hasGeneratedFiles),
+        action: () =>
+          runResourceCommand(resource.id, "delete-generated", { targets: movable })
+            .catch(handleApiError),
+      }
+    );
+  }
+
+  multiMenu.x = event.clientX;
+  multiMenu.y = event.clientY;
+  multiMenu.items = items;
+  multiMenu.open = true;
+}
+
+function onMultiStagePointerDown(event) {
+  const stage = multiStageRef.value;
+  if (!stage || event.button !== 0) return;
+  if (event.target instanceof Element && event.target.closest(".multi-preview-card")) {
+    return;
+  }
+  const rect = stage.getBoundingClientRect();
+  if (
+    event.clientX - rect.left >= stage.clientWidth
+    || event.clientY - rect.top >= stage.clientHeight
+  ) {
+    return;
+  }
+  marqueeOrigin = {
+    pointerId: event.pointerId,
+    startX: event.clientX - rect.left + stage.scrollLeft,
+    startY: event.clientY - rect.top + stage.scrollTop,
+    additive: Boolean(event.ctrlKey || event.metaKey),
+    baseIds: new Set(artworkState.preview.multiSelectedIds),
+    moved: false,
+  };
+  stage.setPointerCapture(event.pointerId);
+  stage.focus({ preventScroll: true });
+}
+
+function updateMarqueeSelection(stage, left, top, right, bottom) {
+  const stageRect = stage.getBoundingClientRect();
+  const boxLeft = stageRect.left + left - stage.scrollLeft;
+  const boxTop = stageRect.top + top - stage.scrollTop;
+  const boxRight = stageRect.left + right - stage.scrollLeft;
+  const boxBottom = stageRect.top + bottom - stage.scrollTop;
+
+  const hitIds = [];
+  for (const card of stage.querySelectorAll(".multi-preview-card[data-resource-id]")) {
+    const r = card.getBoundingClientRect();
+    const intersects =
+      r.right >= boxLeft
+      && r.left <= boxRight
+      && r.bottom >= boxTop
+      && r.top <= boxBottom;
+    if (intersects && card.dataset.resourceId) {
+      hitIds.push(card.dataset.resourceId);
+    }
+  }
+  if (marqueeOrigin?.additive) {
+    const next = new Set(marqueeOrigin.baseIds);
+    for (const id of hitIds) {
+      if (marqueeOrigin.baseIds.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+    }
+    setMultiPreviewSelection(next, hitIds[hitIds.length - 1] || "");
+  } else {
+    setMultiPreviewSelection(hitIds, hitIds[hitIds.length - 1] || "");
+  }
+}
+
+function onMultiStagePointerMove(event) {
+  const stage = multiStageRef.value;
+  if (!stage || !marqueeOrigin || marqueeOrigin.pointerId !== event.pointerId) {
+    return;
+  }
+  const rect = stage.getBoundingClientRect();
+  const curX = Math.max(
+    0,
+    Math.min(stage.scrollWidth, event.clientX - rect.left + stage.scrollLeft)
+  );
+  const curY = Math.max(
+    0,
+    Math.min(stage.scrollHeight, event.clientY - rect.top + stage.scrollTop)
+  );
+  if (!marqueeOrigin.moved) {
+    if (Math.hypot(curX - marqueeOrigin.startX, curY - marqueeOrigin.startY) < 4) {
+      return;
+    }
+    marqueeOrigin.moved = true;
+  }
+  const left = Math.min(marqueeOrigin.startX, curX);
+  const top = Math.min(marqueeOrigin.startY, curY);
+  const right = Math.max(marqueeOrigin.startX, curX);
+  const bottom = Math.max(marqueeOrigin.startY, curY);
+  marqueeBox.active = true;
+  marqueeBox.left = left;
+  marqueeBox.top = top;
+  marqueeBox.width = right - left;
+  marqueeBox.height = bottom - top;
+  updateMarqueeSelection(stage, left, top, right, bottom);
+}
+
+function onMultiStagePointerUp(event) {
+  const stage = multiStageRef.value;
+  if (!marqueeOrigin || marqueeOrigin.pointerId !== event.pointerId) return;
+  const origin = marqueeOrigin;
+  marqueeOrigin = null;
+  marqueeBox.active = false;
+  if (stage?.hasPointerCapture?.(event.pointerId)) {
+    stage.releasePointerCapture(event.pointerId);
+  }
+  if (!origin.moved && !origin.additive) {
+    clearMultiPreviewSelection();
+  }
+}
+
+function onMultiStageKeyDown(event) {
+  const ctrl = event.ctrlKey || event.metaKey;
+  if (ctrl && event.key.toLowerCase() === "a") {
+    event.preventDefault();
+    selectAllMultiPreviewCards();
+    return;
+  }
+  if (event.key === "Escape" && artworkState.preview.multiSelectedIds.size > 0) {
+    event.preventDefault();
+    clearMultiPreviewSelection();
+  }
+}
+
 function pumpThumbnailQueue() {
   while (thumbnailActive < 1 && thumbnailQueue.length) {
     const task = thumbnailQueue.shift();
@@ -1096,32 +1520,21 @@ function pumpThumbnailQueue() {
     thumbnailActive += 1;
     void (async () => {
       try {
-        let preview = thumbnailCache.get(task.resource.id);
         if (!thumbnailCache.has(task.resource.id)) {
           const detail = await apiGet(
             `resources/${encodeURIComponent(task.resource.id)}`
           );
-          preview = await createThumbnailDataUrl(detail.preview || "");
+          const preview = await createThumbnailDataUrl(detail.preview || "");
           thumbnailCache.set(task.resource.id, preview);
-          if (thumbnailCache.size > 200) {
+          if (thumbnailCache.size > 400) {
             thumbnailCache.delete(thumbnailCache.keys().next().value);
           }
-        }
-        if (task.revision !== multiPreviewRevision || !task.image.isConnected) {
-          return;
-        }
-        if (preview) {
-          task.image.src = preview;
-          task.image.classList.remove("loading");
-          task.card.classList.remove("unavailable");
-        } else {
-          task.image.remove();
-          task.card.classList.add("unavailable");
+          thumbnailVersion.value += 1;
         }
       } catch {
-        if (task.revision === multiPreviewRevision && task.image.isConnected) {
-          task.image.remove();
-          task.card.classList.add("unavailable");
+        if (!thumbnailCache.has(task.resource.id)) {
+          thumbnailCache.set(task.resource.id, "");
+          thumbnailVersion.value += 1;
         }
       } finally {
         thumbnailActive = Math.max(0, thumbnailActive - 1);
@@ -1131,14 +1544,12 @@ function pumpThumbnailQueue() {
   }
 }
 
-function queueThumbnailLoad(card, image, resource, revision) {
-  thumbnailQueue.push({ card, image, resource, revision });
+function queueThumbnailLoad(resource, revision) {
+  thumbnailQueue.push({ resource, revision });
   pumpThumbnailQueue();
 }
 
 function renderMultiResourcePreview(resources) {
-  const stage = stageRef.value;
-  if (!stage) return;
   lastPreparedFrame = null;
   cancelMultiPreviewLoading();
   artworkState.preview.loading = false;
@@ -1148,6 +1559,16 @@ function renderMultiResourcePreview(resources) {
   ++previewRenderToken;
   ++previewPrefetchToken;
   previewImageInflight.clear();
+
+  const validIds = new Set(resources.map((item) => item.id));
+  const retainedSelected = new Set(
+    [...artworkState.preview.multiSelectedIds].filter((id) => validIds.has(id))
+  );
+  artworkState.preview.multiSelectedIds = retainedSelected;
+  if (!validIds.has(artworkState.preview.multiSelectionAnchorId)) {
+    artworkState.preview.multiSelectionAnchorId = [...retainedSelected][0] || "";
+  }
+
   artworkState.preview.multiple = true;
   artworkState.preview.id = "";
   artworkState.preview.frame = 0;
@@ -1155,82 +1576,52 @@ function renderMultiResourcePreview(resources) {
   artworkState.preview.detail = null;
   artworkState.preview.error = "";
   artworkState.preview.multiCount = resources.length;
-  stage.classList.remove("is-side-by-side");
-  stage.classList.add("multi-selection");
-  stage.replaceChildren();
+  artworkState.preview.multiResources = resources;
+  multiDraggingIds.value = new Set();
 
   const revision = multiPreviewRevision;
-  const grid = document.createElement("div");
-  grid.className = "multi-preview-grid";
-  const pending = [];
-  const pendingByCard = new Map();
-  for (const resource of resources) {
-    const card = document.createElement("button");
-    card.type = "button";
-    card.className = "multi-preview-card";
-    card.title = resource.path;
-
-    const thumb = document.createElement("span");
-    thumb.className = "multi-preview-thumb";
-    const fallback = document.createElement("span");
-    fallback.className = "multi-preview-placeholder";
-    fallback.textContent = resource.animation ? "DEF" : "IMG";
-    const image = document.createElement("img");
-    image.className = "multi-preview-image";
-    image.alt = "";
-    thumb.append(fallback, image);
-
-    const name = document.createElement("span");
-    name.className = "multi-preview-name";
-    name.textContent = resource.fileName;
-    name.title = resource.path;
-    card.append(thumb, name);
-
-    const cached = thumbnailCache.get(resource.id);
-    if (thumbnailCache.has(resource.id)) {
-      if (cached) {
-        image.src = cached;
-      } else {
-        image.remove();
-        card.classList.add("unavailable");
+  void nextTick(() => {
+    if (revision !== multiPreviewRevision || !artworkState.preview.multiple) {
+      return;
+    }
+    const stage = multiStageRef.value;
+    if (!stage) return;
+    const byId = new Map(resources.map((item) => [item.id, item]));
+    const uncached = [];
+    for (const card of stage.querySelectorAll(".multi-preview-card[data-resource-id]")) {
+      const id = card.dataset.resourceId;
+      if (!id || thumbnailCache.has(id)) continue;
+      const resource = byId.get(id);
+      if (resource) {
+        uncached.push({ card, resource });
+      }
+    }
+    if (!uncached.length) return;
+    if ("IntersectionObserver" in window) {
+      const cardMap = new Map(uncached.map((entry) => [entry.card, entry.resource]));
+      const observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            observer.unobserve(entry.target);
+            const resource = cardMap.get(entry.target);
+            if (resource) {
+              queueThumbnailLoad(resource, revision);
+            }
+          }
+        },
+        { root: stage, rootMargin: "120px" }
+      );
+      thumbnailObserver = observer;
+      for (const entry of uncached) {
+        observer.observe(entry.card);
       }
     } else {
-      image.classList.add("loading");
-      const task = { card, image, resource };
-      pending.push(task);
-      pendingByCard.set(card, task);
+      for (const entry of uncached) {
+        queueThumbnailLoad(entry.resource, revision);
+      }
     }
-    card.addEventListener("dblclick", () => {
-      selectResourceRow(resource.id);
-    });
-    grid.append(card);
-  }
-  stage.append(grid);
-  if (busyRef.value) stage.append(busyRef.value);
-
-  if (pending.length && "IntersectionObserver" in window) {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          observer.unobserve(entry.target);
-          const task = pendingByCard.get(entry.target);
-          if (task) {
-            queueThumbnailLoad(task.card, task.image, task.resource, revision);
-          }
-        }
-      },
-      { root: stage, rootMargin: "120px" }
-    );
-    thumbnailObserver = observer;
-    for (const task of pending) {
-      observer.observe(task.card);
-    }
-  } else {
-    for (const task of pending) {
-      queueThumbnailLoad(task.card, task.image, task.resource, revision);
-    }
-  }
+  });
 }
 
 function clearPreview() {
@@ -2136,7 +2527,155 @@ onBeforeUnmount(() => {
       </div>
     </template>
 
+    <div v-if="artworkState.preview.multiple" class="multi-preview-bar">
+      <span
+        class="multi-preview-bar-status"
+        :class="{ 'has-selection': multiSelectedCount > 0 }"
+      >
+        {{
+          multiSelectedCount > 0
+            ? t("preview.multiBarSelected", {
+              selected: multiSelectedCount,
+              total: artworkState.preview.multiCount,
+            })
+            : t("preview.multiBarHint", {
+              total: artworkState.preview.multiCount,
+            })
+        }}
+      </span>
+      <div class="multi-preview-bar-actions">
+        <button
+          class="button secondary compact"
+          type="button"
+          :disabled="multiSelectedCount >= artworkState.preview.multiCount"
+          :title="t('preview.multiSelectAllTitle')"
+          @click="selectAllMultiPreviewCards"
+        >
+          <CheckSquare class="button-icon" :size="13" aria-hidden="true" />
+          <span>{{ t("preview.multiSelectAll") }}</span>
+        </button>
+        <button
+          v-if="multiSelectedCount > 0"
+          class="button secondary compact"
+          type="button"
+          :title="t('preview.multiClearSelectionTitle')"
+          @click="clearMultiPreviewSelection"
+        >
+          <X class="button-icon" :size="13" aria-hidden="true" />
+          <span>{{ t("preview.multiClearSelection") }}</span>
+        </button>
+        <button
+          v-if="multiHasMovableResources"
+          class="button primary compact"
+          type="button"
+          :disabled="multiMovableSelectedIds.length === 0"
+          :title="
+            multiMovableSelectedIds.length > 0
+              ? t('preview.multiMoveButtonTitle', {
+                count: multiMovableSelectedIds.length,
+              })
+              : t('preview.multiMoveButtonDisabledTitle')
+          "
+          @click="openMoveResourcesModal(multiMovableSelectedIds)"
+        >
+          <FolderInput class="button-icon" :size="13" aria-hidden="true" />
+          <span>
+            {{
+              multiMovableSelectedIds.length > 0
+                ? t("preview.multiMoveButtonCount", {
+                  count: multiMovableSelectedIds.length,
+                })
+                : t("preview.multiMoveButton")
+            }}
+          </span>
+        </button>
+      </div>
+    </div>
+
     <div
+      v-if="artworkState.preview.multiple"
+      ref="multiStageRef"
+      class="preview-stage multi-selection"
+      role="listbox"
+      aria-multiselectable="true"
+      tabindex="0"
+      :data-preview-rendering="previewRendering"
+      @wheel="onMultiStageWheel"
+      @pointerdown="onMultiStagePointerDown"
+      @pointermove="onMultiStagePointerMove"
+      @pointerup="onMultiStagePointerUp"
+      @pointercancel="onMultiStagePointerUp"
+      @keydown="onMultiStageKeyDown"
+    >
+      <div
+        class="multi-preview-grid"
+        :class="{ 'is-compact-cards': multiZoomPercent <= 75 }"
+        :style="multiGridStyle"
+      >
+        <div
+          v-for="resource in artworkState.preview.multiResources"
+          :key="resource.id"
+          class="multi-preview-card"
+          :class="{
+            'is-selected': isMultiCardSelected(resource.id),
+            'is-dragging': multiDraggingIds.has(resource.id),
+            unavailable: multiThumbEntry(resource.id).unavailable,
+          }"
+          role="option"
+          :aria-selected="String(isMultiCardSelected(resource.id))"
+          tabindex="-1"
+          :draggable="!resource.duplicate"
+          :data-resource-id="resource.id"
+          :title="resource.path"
+          @click="onMultiCardClick($event, resource)"
+          @dblclick="onMultiCardDblClick($event, resource)"
+          @contextmenu.prevent.stop="openMultiCardMenu($event, resource)"
+          @dragstart="onMultiCardDragStart($event, resource)"
+          @dragend="onMultiCardDragEnd"
+        >
+          <button
+            type="button"
+            class="multi-preview-check"
+            :class="{ 'is-checked': isMultiCardSelected(resource.id) }"
+            :aria-label="t('preview.multiToggleCardAria', { name: resource.fileName })"
+            :title="t('preview.multiToggleCardTitle')"
+            @click.stop="toggleMultiCard(resource.id)"
+            @dblclick.stop
+            @mousedown.stop
+          >
+            <Check
+              v-if="isMultiCardSelected(resource.id)"
+              :size="11"
+              aria-hidden="true"
+            />
+          </button>
+          <span class="multi-preview-thumb">
+            <span class="multi-preview-placeholder">
+              {{ resource.animation ? "DEF" : "IMG" }}
+            </span>
+            <img
+              v-if="!multiThumbEntry(resource.id).unavailable"
+              class="multi-preview-image"
+              :class="{ loading: multiThumbEntry(resource.id).loading }"
+              :src="multiThumbEntry(resource.id).src || undefined"
+              alt=""
+              draggable="false"
+            >
+          </span>
+          <span class="multi-preview-name" :title="resource.path">
+            {{ resource.fileName }}
+          </span>
+        </div>
+      </div>
+      <div
+        v-if="marqueeBox.active"
+        class="multi-preview-marquee"
+        :style="marqueeStyle"
+      />
+    </div>
+
+    <div
+      v-show="!artworkState.preview.multiple"
       id="preview-stage"
       ref="stageRef"
       class="preview-stage"
@@ -2160,8 +2699,20 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <ContextMenu
+      :open="multiMenu.open"
+      :x="multiMenu.x"
+      :y="multiMenu.y"
+      :items="multiMenu.items"
+      @close="multiMenu.open = false"
+    />
+
     <div class="playback-bar">
-      <div class="playback-group" :title="t('preview.playbackTitle')">
+      <div
+        v-show="!artworkState.preview.multiple"
+        class="playback-group"
+        :title="t('preview.playbackTitle')"
+      >
         <button
           id="frame-previous"
           class="icon-button"
@@ -2241,7 +2792,18 @@ onBeforeUnmount(() => {
         </label>
       </div>
 
-      <label class="zoom-field" :title="t('preview.zoomTitle')">
+      <span
+        v-if="artworkState.preview.multiple"
+        class="multi-preview-zoom-hint"
+      >
+        {{ t("preview.multiZoomHint") }}
+      </span>
+
+      <label
+        v-if="!artworkState.preview.multiple"
+        class="zoom-field"
+        :title="t('preview.zoomTitle')"
+      >
         <span>{{ t("preview.zoomLabel") }}</span>
         <input
           id="preview-zoom"
@@ -2250,10 +2812,34 @@ onBeforeUnmount(() => {
           max="3"
           step="1"
           :value="zoomIndex"
-          :disabled="artworkState.preview.multiple"
           @input="onZoomInput"
         >
         <output id="zoom-value">{{ artworkState.preview.zoom }}%</output>
+      </label>
+
+      <label
+        v-else
+        class="zoom-field"
+        :title="t('preview.multiZoomTitle')"
+      >
+        <span>{{ t("preview.zoomLabel") }}</span>
+        <input
+          id="multi-preview-zoom"
+          type="range"
+          :min="MULTI_PREVIEW_ZOOM_MIN"
+          :max="MULTI_PREVIEW_ZOOM_MAX"
+          :step="MULTI_PREVIEW_ZOOM_STEP"
+          :value="multiZoomPercent"
+          @input="onMultiZoomInput"
+        >
+        <output
+          id="multi-zoom-value"
+          class="multi-zoom-output"
+          :title="t('preview.multiZoomResetTitle')"
+          @dblclick.prevent="resetMultiZoom"
+        >
+          {{ multiZoomPercent }}%
+        </output>
       </label>
 
       <label

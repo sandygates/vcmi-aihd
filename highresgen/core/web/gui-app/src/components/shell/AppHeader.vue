@@ -16,6 +16,7 @@ import ContextMenu from "../common/ContextMenu.vue";
 const stripRef = ref(null);
 const overflowOpen = ref(false);
 const tabMenu = ref({ open: false, x: 0, y: 0, tabId: null });
+const brandIconUrl = `${import.meta.env.BASE_URL}favicon.svg`;
 
 const hasDynamicTabs = computed(() => shellTabsState.dynamicTabs.length > 0);
 const activeFixed = computed(() => (
@@ -23,7 +24,7 @@ const activeFixed = computed(() => (
 ));
 
 function tabTooltip(tab, index) {
-  const shortcut = index < 7 ? ` · Alt+${index + 3}` : "";
+  const shortcut = index < 6 ? ` · Alt+${index + 4}` : "";
   return t("tabs.tabTooltip", {
     kind: tabKindLabel(tab.kind),
     title: tab.title,
@@ -163,6 +164,17 @@ onBeforeUnmount(() => {
       >
         {{ t("app.tabMapping") }}
       </button>
+      <button
+        class="main-tab"
+        :class="{ active: activeFixed === 'processing' }"
+        type="button"
+        role="tab"
+        :aria-selected="String(activeFixed === 'processing')"
+        :title="t('app.tabProcessingTitle')"
+        @click="switchToTabId('processing')"
+      >
+        {{ t("app.tabProcessing") }}
+      </button>
     </nav>
 
     <div v-if="hasDynamicTabs" class="shell-tab-divider" aria-hidden="true" />
@@ -260,6 +272,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="brand">
+      <img class="brand-icon" :src="brandIconUrl" alt="" width="18" height="18" aria-hidden="true">
       <strong>AIHD</strong>
       <span>{{ sourceDisplayLabel() }}</span>
     </div>

@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <clipPath id="tileClip">
+      <rect x="2" y="2" width="60" height="60" rx="14"/>
+    </clipPath>
+    <linearGradient id="bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#25847b"/>
+      <stop offset="52%" stop-color="#19615a"/>
+      <stop offset="100%" stop-color="#0f3c39"/>
+    </linearGradient>
+    <radialGradient id="topGlow" cx="46" cy="18" r="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4fd4c3" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#4fd4c3" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="starGlow" cx="41" cy="23" r="19" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffd966" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#ffd966" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.36"/>
+      <stop offset="48%" stop-color="#ffffff" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#061a18" stop-opacity="0.38"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="28" y1="9" x2="53" y2="37" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fff6c4"/>
+      <stop offset="46%" stop-color="#f6c445"/>
+      <stop offset="100%" stop-color="#d78416"/>
+    </linearGradient>
+    <linearGradient id="mintBright" x1="11" y1="42" x2="21" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f2fcfb"/>
+      <stop offset="100%" stop-color="#d2f0ec"/>
+    </linearGradient>
+  </defs>
+
+  <g clip-path="url(#tileClip)">
+    <!-- Rounded tile base -->
+    <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#bg)"/>
+    <!-- Soft HD radial illumination in upper-right -->
+    <circle cx="46" cy="18" r="32" fill="url(#topGlow)"/>
+    <!-- Warm ambient glow behind AI sparkle -->
+    <circle cx="41" cy="23" r="19" fill="url(#starGlow)"/>
+  </g>
+
+  <!-- Subtle inner bevel -->
+  <rect x="3" y="3" width="58" height="58" rx="13" fill="none" stroke="url(#rim)" stroke-width="1.5"/>
+
+  <!-- Lower-left retro pixel blocks on uniform 11.5px grid (classic sprite/tile motif) -->
+  <rect x="11" y="42.5" width="9.5" height="9.5" rx="2.1" fill="url(#mintBright)"/>
+  <rect x="22.5" y="42.5" width="9.5" height="9.5" rx="2.1" fill="#a8dfd8"/>
+  <rect x="11" y="31" width="9.5" height="9.5" rx="2.1" fill="#b4e4de"/>
+  <rect x="22.5" y="31" width="9.5" height="9.5" rx="2.1" fill="#77c3b9" fill-opacity="0.68"/>
+  <rect x="11" y="19.5" width="9.5" height="9.5" rx="2.1" fill="#77c3b9" fill-opacity="0.42"/>
+  <rect x="34" y="42.5" width="9.5" height="9.5" rx="2.1" fill="#77c3b9" fill-opacity="0.42"/>
+
+  <!-- Main golden AI 4-point sparkle (crisp silhouette, zero overlap) -->
+  <path d="M 41 8.5 C 42.1 17.8 46.2 21.9 55.5 23 C 46.2 24.1 42.1 28.2 41 37.5 C 39.9 28.2 35.8 24.1 26.5 23 C 35.8 21.9 39.9 17.8 41 8.5 Z" fill="url(#gold)"/>
+  <!-- Bright inner star core -->
+  <path d="M 41 15.2 C 41.6 19.9 44.1 22.4 48.8 23 C 44.1 23.6 41.6 26.1 41 30.8 C 40.4 26.1 37.9 23.6 33.2 23 C 37.9 22.4 40.4 19.9 41 15.2 Z" fill="#fffbe0" fill-opacity="0.78"/>
+
+  <!-- Secondary AI sparkles -->
+  <path d="M 24.5 11 C 25 14.7 26.8 16.5 30.5 17 C 26.8 17.5 25 19.3 24.5 23 C 24 19.3 22.2 17.5 18.5 17 C 22.2 16.5 24 14.7 24.5 11 Z" fill="#fff1b8"/>
+  <path d="M 49 35.5 C 49.3 38.1 50.6 39.4 53.2 39.7 C 50.6 40 49.3 41.3 49 43.9 C 48.7 41.3 47.4 40 44.8 39.7 C 47.4 39.4 48.7 38.1 49 35.5 Z" fill="#f7ce65" fill-opacity="0.95"/>
+</svg>

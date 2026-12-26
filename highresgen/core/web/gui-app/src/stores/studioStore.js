@@ -12,7 +12,12 @@ export const studioState = reactive({
   config: initialConfig,
   source: "",
   loaded: false,
-  activeFixedTab: window.location.hash === "#mapping" ? "mapping" : "resources",
+  activeFixedTab:
+    window.location.hash === "#mapping"
+      ? "mapping"
+      : window.location.hash === "#processing"
+        ? "processing"
+        : "resources",
   notice: {
     visible: false,
     message: "",
@@ -29,6 +34,12 @@ export const studioState = reactive({
     pollErrorShown: false,
   },
   mappingTabNeedsRefresh: false,
+  hasProcessingConfig: false,
+  planProcessingConfig: null,
+  processingDirectory: "",
+  defaultProcessingName: "",
+  processingProfiles: [],
+  processingTarget: null,
 });
 
 let noticeTimer = null;

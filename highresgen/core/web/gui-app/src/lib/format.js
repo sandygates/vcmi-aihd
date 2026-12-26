@@ -36,7 +36,12 @@ export function formatGeneratedUpdatedAt(timestampMs) {
 
 export function parseJumpTargetFromHash(rawHash) {
   const cleaned = String(rawHash || "").replace(/^#/, "");
-  if (!cleaned || cleaned === "mapping") {
+  if (
+    !cleaned
+    || cleaned === "mapping"
+    || cleaned === "processing"
+    || cleaned.startsWith("tab=")
+  ) {
     return null;
   }
   const params = new URLSearchParams(cleaned);
@@ -66,7 +71,12 @@ export function parseJumpTargetFromHash(rawHash) {
 
 export function clearJumpHashFromLocation() {
   const url = new URL(window.location.href);
-  if (!url.hash || url.hash === "#mapping") {
+  if (
+    !url.hash
+    || url.hash === "#mapping"
+    || url.hash === "#processing"
+    || url.hash.startsWith("#tab=")
+  ) {
     return;
   }
   url.hash = "";

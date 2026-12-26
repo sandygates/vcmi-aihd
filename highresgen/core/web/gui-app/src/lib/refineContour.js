@@ -103,7 +103,8 @@ export function normalizedSingleRefine(raw, defaultRefineSeed = 42) {
   }
   const seed = hasFixedSeedValue(raw.seed) ? raw.seed : defaultRefineSeed;
   const model = String(raw.model || "flux2-klein-4b");
-  const defaultSteps = model === "qwen-image-2.1-turbo" ? 8 : 4;
+  const defaultSteps =
+    model === "qwen-image-2.1-turbo" || model === "qwen-image-edit-2511" ? 8 : 4;
   return {
     prompt,
     seed,

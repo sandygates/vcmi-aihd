@@ -41,6 +41,9 @@ import { openAnimationChangesPanel } from "./animationChangesStore.js";
 import { isDynamicTabActive } from "./shellTabsStore.js";
 
 export const PREVIEW_ZOOM_LEVELS = [50, 100, 200, 400];
+export const MULTI_PREVIEW_ZOOM_MIN = 50;
+export const MULTI_PREVIEW_ZOOM_MAX = 400;
+export const MULTI_PREVIEW_ZOOM_STEP = 25;
 
 export const artworkState = reactive({
   data: null,
@@ -79,6 +82,9 @@ export const artworkState = reactive({
     multiple: false,
     multiCount: 0,
     multiResources: [],
+    multiSelectedIds: new Set(),
+    multiSelectionAnchorId: "",
+    multiZoom: 100,
     zoom: 100,
     zoomManual: false,
     panX: 0.5,
@@ -178,6 +184,10 @@ export const artworkState = reactive({
       conflictPath: 2.8,
     },
   },
+  moveResourcesDialog: {
+    open: false,
+    ids: [],
+  },
 });
 
 export const artworkPersisted = reactive({
@@ -263,6 +273,21 @@ export function normalizePreviewZoom(zoom) {
 export function setPreviewZoom(zoom) {
   const normalized = normalizePreviewZoom(zoom);
   artworkState.preview.zoom = normalized;
+  return normalized;
+}
+
+export function normalizeMultiPreviewZoom(zoom) {
+  const numeric = Number(zoom);
+  if (!Number.isFinite(numeric)) {
+    return 100;
+  }
+  const snapped = Math.round(numeric / MULTI_PREVIEW_ZOOM_STEP) * MULTI_PREVIEW_ZOOM_STEP;
+  return Math.min(MULTI_PREVIEW_ZOOM_MAX, Math.max(MULTI_PREVIEW_ZOOM_MIN, snapped));
+}
+
+export function setMultiPreviewZoom(zoom) {
+  const normalized = normalizeMultiPreviewZoom(zoom);
+  artworkState.preview.multiZoom = normalized;
   return normalized;
 }
 
@@ -819,6 +844,149 @@ export function resetRowSelectionForResources(resources, selectFirst = true) {
   artworkState.currentId = firstId;
 }
 
+export function selectedMultiPreviewResources() {
+  const resources = artworkState.preview.multiResources || [];
+  const selected = artworkState.preview.multiSelectedIds;
+  if (!selected || selected.size === 0) {
+    return [];
+  }
+  return resources.filter((resource) => selected.has(resource.id));
+}
+
+export function clearMultiPreviewSelection() {
+  artworkState.preview.multiSelectedIds = new Set();
+  artworkState.preview.multiSelectionAnchorId = "";
+}
+
+export function selectAllMultiPreviewCards() {
+  const resources = artworkState.preview.multiResources || [];
+  artworkState.preview.multiSelectedIds = new Set(resources.map((r) => r.id));
+  if (
+    !resources.some((r) => r.id === artworkState.preview.multiSelectionAnchorId)
+  ) {
+    artworkState.preview.multiSelectionAnchorId = resources[0]?.id || "";
+  }
+}
+
+export function setMultiPreviewSelection(ids, anchorId = "") {
+  const next = new Set(ids || []);
+  artworkState.preview.multiSelectedIds = next;
+  if (anchorId) {
+    artworkState.preview.multiSelectionAnchorId = anchorId;
+  } else if (
+    artworkState.preview.multiSelectionAnchorId
+    && !next.has(artworkState.preview.multiSelectionAnchorId)
+  ) {
+    artworkState.preview.multiSelectionAnchorId = [...next][0] || "";
+  }
+}
+
+export function openMoveResourcesModal(ids) {
+  const movableIds = (Array.isArray(ids) ? ids : [])
+    .filter((id) => {
+      const res = getAnyResource(id);
+      return Boolean(res && !res.duplicate);
+    });
+  if (!movableIds.length) {
+    return;
+  }
+  artworkState.moveResourcesDialog.ids = movableIds;
+  artworkState.moveResourcesDialog.open = true;
+}
+
+export function closeMoveResourcesModal() {
+  artworkState.moveResourcesDialog.open = false;
+  artworkState.moveResourcesDialog.ids = [];
+}
+
+export function getMovableCategoryNodes() {
+  void artworkState.treeVersion;
+  if (!artworkState.tree) {
+    return [];
+  }
+  const result = [];
+  const walk = (nodes, depth, ancestors) => {
+    for (const node of nodes || []) {
+      if (node.virtualGroup || node.duplicateNode) {
+        continue;
+      }
+      const displayName = node.configuredRoot
+        ? (node.name || t("tree.rootFallback"))
+        : (node.name || "");
+      const trail = node.configuredRoot
+        ? [displayName]
+        : [...ancestors, displayName];
+      result.push({
+        id: node.id,
+        name: displayName,
+        fullPath: trail.join(" / "),
+        depth,
+        totalCount: Number(node.totalCount || 0),
+        configuredRoot: Boolean(node.configuredRoot),
+        node,
+      });
+      walk(node.children, depth + 1, trail);
+    }
+  };
+  walk(artworkState.tree.children, 0, []);
+  return result;
+}
+
+export async function moveResourcesToCategoryNode(
+  ids,
+  targetNode,
+  { rethrow = false } = {}
+) {
+  if (!targetNode || targetNode.virtualGroup || targetNode.duplicateNode) {
+    return false;
+  }
+  const movableIds = [...new Set(Array.isArray(ids) ? ids : [])].filter((id) => {
+    const res = getAnyResource(id);
+    return Boolean(res && !res.duplicate);
+  });
+  if (!movableIds.length) {
+    return false;
+  }
+  const isRoot = Boolean(targetNode.virtualRoot || targetNode.configuredRoot);
+  try {
+    await treeOperation(
+      {
+        operation: "move-resources",
+        groupIndex: isRoot ? -1 : targetNode.groupIndex,
+        path: isRoot ? [] : (targetNode.path || []),
+        ids: movableIds,
+      },
+      { rethrow: true }
+    );
+  } catch (error) {
+    if (rethrow) {
+      throw error;
+    }
+    handleApiError(error);
+    return false;
+  }
+  if (artworkState.preview.multiSelectedIds.size > 0) {
+    const remaining = new Set(artworkState.preview.multiSelectedIds);
+    for (const id of movableIds) {
+      remaining.delete(id);
+    }
+    artworkState.preview.multiSelectedIds = remaining;
+    if (!remaining.has(artworkState.preview.multiSelectionAnchorId)) {
+      artworkState.preview.multiSelectionAnchorId = [...remaining][0] || "";
+    }
+  }
+  const targetName = isRoot
+    ? (targetNode.name || t("tree.rootFallback"))
+    : (targetNode.name || t("tree.rootFallback"));
+  showTemporaryNotice(
+    t("files.noticeMovedResources", {
+      count: movableIds.length,
+      target: targetName,
+    })
+  );
+  return true;
+}
+
 export function showRowSelectionPreview() {
   const selected = selectedRowResources();
   if (selected.length > 1) {
@@ -827,6 +995,7 @@ export function showRowSelectionPreview() {
     return;
   }
   artworkState.preview.multiResources = [];
+  clearMultiPreviewSelection();
   const id = selected[0]?.id || artworkState.currentId;
   if (id) {
     void previewBridge.loadPreview?.(id);
@@ -1452,7 +1621,8 @@ export async function submitCurrentRefineForm() {
   }
   const parsedSeed = parseSeedInputText(form.seed);
   const model = String(form.model || "flux2-klein-4b");
-  const defaultSteps = model === "qwen-image-2.1-turbo" ? 8 : 4;
+  const defaultSteps =
+    model === "qwen-image-2.1-turbo" || model === "qwen-image-edit-2511" ? 8 : 4;
   const refinePayload = {
     prompt,
     model,
@@ -1962,7 +2132,10 @@ export async function runResourceCommand(resourceId, command, extra = {}) {
     return;
   }
   if (command === "delete-generated") {
-    await showDeleteResourcesDialog(selectedRowResources());
+    const targets = Array.isArray(extra.targets) && extra.targets.length
+      ? extra.targets
+      : selectedRowResources();
+    await showDeleteResourcesDialog(targets);
     return;
   }
   if (command === "copy-path") {
@@ -1971,7 +2144,9 @@ export async function runResourceCommand(resourceId, command, extra = {}) {
     return;
   }
   if (command === "set-animation" || command === "set-image") {
-    const targets = selectedRowResources();
+    const targets = Array.isArray(extra.targets) && extra.targets.length
+      ? [...extra.targets]
+      : selectedRowResources();
     if (!targets.length) {
       targets.push(resource);
     }
@@ -1994,7 +2169,9 @@ export async function runResourceCommand(resourceId, command, extra = {}) {
     return;
   }
   if (command === "set-seed") {
-    const targets = selectedRowResources();
+    const targets = Array.isArray(extra.targets) && extra.targets.length
+      ? [...extra.targets]
+      : selectedRowResources();
     if (!targets.length) {
       targets.push(resource);
     }
@@ -2151,6 +2328,9 @@ export async function runAutoDetectAnimations() {
 export function findResourceForJump(target) {
   if (!target || !artworkState.resources.size) {
     return null;
+  }
+  if (target.resourceId && artworkState.resources.has(target.resourceId)) {
+    return artworkState.resources.get(target.resourceId);
   }
   const resourcePathParts = String(target.resourcePath || "")
     .split("*")
@@ -2345,6 +2525,15 @@ export async function loadArtwork(preserveUi = false) {
     }
     artworkState.data = data;
     studioState.source = data.source || "";
+    if (typeof data.processingDirectory === "string") {
+      studioState.processingDirectory = data.processingDirectory;
+    }
+    if (Array.isArray(data.processingProfiles)) {
+      studioState.processingProfiles = data.processingProfiles;
+      studioState.defaultProcessingName = String(data.defaultProcessingName || "");
+      studioState.hasProcessingConfig = Boolean(data.hasProcessingConfig);
+      studioState.planProcessingConfig = data.processingConfig || null;
+    }
     studioState.loaded = true;
     if (typeof data.defaultSeed === "number") {
       artworkState.defaultSeed = data.defaultSeed;
@@ -2574,4 +2763,253 @@ export function normalizeStoredPreviewMode(mode) {
 
 export function clampPan(value) {
   return clamp01(value);
+}
+
+function nodeFolderPathSegments(nodeId) {
+  const parts = [];
+  let cursor = nodeId;
+  while (cursor) {
+    const node = artworkState.nodes.get(cursor);
+    if (!node || node.virtualRoot || node.configuredRoot || node.virtualGroup || node.id === "root") {
+      break;
+    }
+    parts.unshift(node.name || "");
+    cursor = artworkState.parents.get(cursor);
+  }
+  return parts;
+}
+
+export function applyProcessingProfilesPayload(data) {
+  if (!data || typeof data !== "object") return;
+  if (typeof data.directory === "string") {
+    studioState.processingDirectory = data.directory;
+  }
+  const profiles = Array.isArray(data.profiles) ? data.profiles : [];
+  studioState.processingProfiles = profiles;
+  const defaultProfile =
+    profiles.find((p) => p && p.isDefault)
+    || (data.defaultName ? profiles.find((p) => p && p.name === data.defaultName) : null)
+    || null;
+  studioState.defaultProcessingName = defaultProfile ? defaultProfile.name : "";
+  studioState.hasProcessingConfig = Boolean(defaultProfile);
+  studioState.planProcessingConfig = defaultProfile
+    ? {
+        quantization: JSON.parse(JSON.stringify(defaultProfile.quantization || {})),
+        denoise: JSON.parse(JSON.stringify(defaultProfile.denoise || {})),
+      }
+    : null;
+
+  const folderMap = new Map();
+  const resourceMap = new Map();
+  for (const profile of profiles) {
+    const cfg = {
+      quantization: profile.quantization || { mode: "none", bits: 8 },
+      denoise: profile.denoise || { enabled: false, radius: 2, spatialSigma: 1.8, colorSigma: 18.0 },
+    };
+    for (const segs of profile.folders || []) {
+      if (Array.isArray(segs) && segs.length > 0) {
+        folderMap.set(JSON.stringify(segs), { name: profile.name, config: cfg });
+      }
+    }
+    for (const resId of profile.resourceIds || []) {
+      if (resId) {
+        resourceMap.set(resId, { name: profile.name, config: cfg });
+      }
+    }
+  }
+
+  for (const node of artworkState.nodes.values()) {
+    if (node.virtualRoot || node.configuredRoot || node.virtualGroup || node.id === "root") {
+      continue;
+    }
+    const key = JSON.stringify(nodeFolderPathSegments(node.id));
+    const hit = folderMap.get(key);
+    if (hit) {
+      node.processingProfile = hit.name;
+      node.processing = JSON.parse(JSON.stringify(hit.config));
+    } else {
+      delete node.processingProfile;
+      delete node.processing;
+    }
+  }
+
+  for (const res of artworkState.resources.values()) {
+    const hit = resourceMap.get(res.id);
+    if (hit) {
+      res.processingProfile = hit.name;
+      res.processing = JSON.parse(JSON.stringify(hit.config));
+    } else {
+      delete res.processingProfile;
+      delete res.processing;
+    }
+  }
+
+  artworkState.treeVersion += 1;
+  artworkState.filesVersion += 1;
+}
+
+export async function refreshProcessingProfiles() {
+  const data = await apiGet("processing");
+  applyProcessingProfilesPayload(data);
+  return data;
+}
+
+export async function createProcessingProfile(payload) {
+  const data = await apiJson("POST", "processing", payload);
+  applyProcessingProfilesPayload(data);
+  return data;
+}
+
+export async function saveProcessingProfile(payload) {
+  const data = await apiJson("PUT", "processing", payload);
+  applyProcessingProfilesPayload(data);
+  return data;
+}
+
+export async function deleteProcessingProfile(name) {
+  const data = await apiJson("DELETE", "processing", { name });
+  applyProcessingProfilesPayload(data);
+  return data;
+}
+
+export function resolveInheritedProcessingForNode(nodeId, includeSelf = false) {
+  let cursor = includeSelf ? nodeId : artworkState.parents.get(nodeId);
+  while (cursor) {
+    const node = artworkState.nodes.get(cursor);
+    if (node && !node.virtualRoot && !node.configuredRoot && node.processing) {
+      return {
+        processing: node.processing,
+        profileName: node.processingProfile || "",
+        sourceKind: "folder",
+        sourceName: node.name || "",
+      };
+    }
+    cursor = artworkState.parents.get(cursor);
+  }
+  if (studioState.hasProcessingConfig && studioState.planProcessingConfig) {
+    return {
+      processing: studioState.planProcessingConfig,
+      profileName: studioState.defaultProcessingName || "processing",
+      sourceKind: "plan",
+      sourceName: studioState.defaultProcessingName || "processing",
+    };
+  }
+  return {
+    processing: null,
+    profileName: "",
+    sourceKind: "default",
+    sourceName: "",
+  };
+}
+
+export function resolveInheritedProcessingForResource(resourceId) {
+  const folderId = artworkState.resourceNodeIds.get(resourceId) || "";
+  if (folderId) {
+    return resolveInheritedProcessingForNode(folderId, true);
+  }
+  if (studioState.hasProcessingConfig && studioState.planProcessingConfig) {
+    return {
+      processing: studioState.planProcessingConfig,
+      profileName: studioState.defaultProcessingName || "processing",
+      sourceKind: "plan",
+      sourceName: studioState.defaultProcessingName || "processing",
+    };
+  }
+  return {
+    processing: null,
+    profileName: "",
+    sourceKind: "default",
+    sourceName: "",
+  };
+}
+
+export function openProcessingModalForNode(node) {
+  if (!node || node.virtualRoot || node.configuredRoot || node.id === "root") {
+    studioState.processingTarget = {
+      kind: "plan",
+      label: studioState.defaultProcessingName || "processing",
+    };
+    return;
+  }
+  if (node.virtualGroup) {
+    return;
+  }
+  const inherited = resolveInheritedProcessingForNode(node.id, false);
+  studioState.processingTarget = {
+    kind: "folder",
+    nodeId: node.id,
+    name: node.name || "",
+    groupIndex: Number(node.groupIndex),
+    path: Array.isArray(node.path) ? [...node.path] : [],
+    currentProfileName: node.processingProfile || "",
+    currentProcessing: node.processing ? JSON.parse(JSON.stringify(node.processing)) : null,
+    inheritedProcessing: inherited.processing ? JSON.parse(JSON.stringify(inherited.processing)) : null,
+    inheritedProfileName: inherited.profileName || "",
+    inheritedSourceKind: inherited.sourceKind,
+    inheritedSourceName: inherited.sourceName,
+  };
+}
+
+export function openProcessingModalForResources(resources) {
+  const list = (Array.isArray(resources) ? resources : [resources])
+    .filter((item) => item && !item.duplicate && item.id);
+  if (list.length === 0) {
+    const selectedNode = artworkState.nodes.get(artworkState.selectedNodeId) || artworkState.tree;
+    openProcessingModalForNode(selectedNode);
+    return;
+  }
+  const first = list[0];
+  const firstProfile = first.processingProfile || "";
+  const mixed = list.some((item) => (item.processingProfile || "") !== firstProfile);
+  const inherited = resolveInheritedProcessingForResource(first.id);
+  studioState.processingTarget = {
+    kind: "resources",
+    ids: list.map((item) => item.id),
+    label: list.length === 1 ? (first.fileName || first.name || first.path) : "",
+    count: list.length,
+    mixed,
+    currentProfileName: mixed ? "" : firstProfile,
+    currentProcessing: !mixed && first.processing ? JSON.parse(JSON.stringify(first.processing)) : null,
+    inheritedProcessing: inherited.processing ? JSON.parse(JSON.stringify(inherited.processing)) : null,
+    inheritedProfileName: inherited.profileName || "",
+    inheritedSourceKind: inherited.sourceKind,
+    inheritedSourceName: inherited.sourceName,
+  };
+}
+
+export async function assignProcessingProfileForTarget(
+  target,
+  { profileName = "", clear = false, processing = null, updateProfile = false }
+) {
+  if (!target) return null;
+  if (target.kind === "folder") {
+    const body = {
+      groupIndex: target.groupIndex,
+      path: target.path,
+      profileName: clear ? "" : profileName,
+      clear: Boolean(clear || !profileName),
+    };
+    if (!clear && processing) {
+      body.processing = processing;
+      body.updateProfile = Boolean(updateProfile);
+    }
+    const data = await apiJson("PUT", "resource-tree/processings", body);
+    applyProcessingProfilesPayload(data);
+    return data;
+  }
+  if (target.kind === "resources") {
+    const body = {
+      ids: target.ids,
+      profileName: clear ? "" : profileName,
+      clear: Boolean(clear || !profileName),
+    };
+    if (!clear && processing) {
+      body.processing = processing;
+      body.updateProfile = Boolean(updateProfile);
+    }
+    const data = await apiJson("PUT", "resource-tree/processings", body);
+    applyProcessingProfilesPayload(data);
+    return data;
+  }
+  return null;
 }

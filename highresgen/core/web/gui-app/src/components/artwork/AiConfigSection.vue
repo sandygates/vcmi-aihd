@@ -125,7 +125,12 @@ const activeRefine = computed(() => {
 const refinePartsText = computed(() => {
   const cfg = activeRefine.value;
   if (!cfg) return "";
-  const modelTag = cfg.model === "qwen-image-2.1-turbo" ? "Qwen2.1" : "FLUX.2";
+  const modelTag =
+    cfg.model === "qwen-image-edit-2511"
+      ? "Qwen2511"
+      : cfg.model === "qwen-image-2.1-turbo"
+        ? "Qwen2.1"
+        : "FLUX.2";
   const parts = [modelTag, `s${cfg.seed}`, `${cfg.resolution}px`];
   if (cfg.tiled) parts.push(t("aiConfig.refinePartTiled"));
   if (cfg.matting) parts.push("BiRefNet");
@@ -684,6 +689,7 @@ async function onBatchAutoDetectFeathers() {
             <span>{{ t("aiConfig.refineModel") }}</span>
             <select v-model="artworkState.refineEditor.form.model">
               <option value="flux2-klein-4b">FLUX.2-Klein 4B</option>
+              <option value="qwen-image-edit-2511">Qwen-Image-Edit-2511</option>
               <option value="qwen-image-2.1-turbo">Qwen-Image-2.1 Turbo</option>
             </select>
           </label>
@@ -709,7 +715,8 @@ async function onBatchAutoDetectFeathers() {
               max="30"
               step="1"
               :placeholder="
-                artworkState.refineEditor.form.model === 'qwen-image-2.1-turbo'
+                artworkState.refineEditor.form.model === 'qwen-image-2.1-turbo' ||
+                artworkState.refineEditor.form.model === 'qwen-image-edit-2511'
                   ? '8'
                   : '4'
               "

@@ -36,9 +36,16 @@ const previewName = computed(() => {
 
 const previewPath = computed(() => {
   if (artworkState.preview.multiple) {
-    const count =
+    const total =
       artworkState.preview.multiCount || artworkState.selectedRowIds.size;
-    return t("preview.multiSelectedPath", { count });
+    const subSelected = artworkState.preview.multiSelectedIds.size;
+    if (subSelected > 0) {
+      return t("preview.multiSubSelectedPath", {
+        selected: subSelected,
+        total,
+      });
+    }
+    return t("preview.multiSelectedPath", { count: total });
   }
   if (!artworkState.preview.id) {
     return "";

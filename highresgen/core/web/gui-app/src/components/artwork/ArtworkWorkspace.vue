@@ -10,6 +10,7 @@ import CategoryTreePanel from "./CategoryTreePanel.vue";
 import ArtworkListPanel from "./ArtworkListPanel.vue";
 import ArtworkPreviewPanel from "./ArtworkPreviewPanel.vue";
 import PropertiesPanel from "./PropertiesPanel.vue";
+import MoveToCategoryModal from "./MoveToCategoryModal.vue";
 
 const emit = defineEmits(["layout-save", "view-state-save"]);
 
@@ -242,5 +243,6 @@ defineExpose({
       />
       <PropertiesPanel />
     </div>
+    <MoveToCategoryModal />
   </main>
 </template>

@@ -26,6 +26,11 @@ export const VALID_FILE_STATUS_FILTERS = new Set([
   "generated",
   "ungenerated",
 ]);
+export const VALID_PROCESSING_ASSET_FILTERS = new Set([
+  "scoped",
+  "direct",
+  "all",
+]);
 
 export function readStoredJson(key) {
   try {

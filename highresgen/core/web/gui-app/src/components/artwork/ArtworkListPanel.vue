@@ -6,6 +6,7 @@ import {
   Image as ImageIcon,
   Images,
   ListChecks,
+  SlidersHorizontal,
 } from "@lucide/vue";
 import { t } from "../../lib/i18n.js";
 import { formatGeneratedUpdatedAt } from "../../lib/format.js";
@@ -16,6 +17,8 @@ import {
   duplicateNodeDisplayName,
   formatResourceSeedCell,
   isDuplicateNodeSelected,
+  openMoveResourcesModal,
+  openProcessingModalForResources,
   queueResourceMetadata,
   resourceMappingNames,
   resourceStateLabel,
@@ -332,6 +335,14 @@ function onRowDragStart(event, resource) {
     : [resource.id];
   event.dataTransfer.effectAllowed = "move";
   event.dataTransfer.setData("application/x-aihd-resources", JSON.stringify(ids));
+  if (ids.length > 1) {
+    const badge = document.createElement("div");
+    badge.className = "drag-count-badge";
+    badge.textContent = t("preview.multiDragBadgeMulti", { count: ids.length });
+    document.body.append(badge);
+    event.dataTransfer.setDragImage(badge, 18, 18);
+    requestAnimationFrame(() => badge.remove());
+  }
 }
 
 function openResourceMenu(event, resource) {
@@ -427,6 +438,16 @@ function openResourceMenu(event, resource) {
     && selectedRows.every((candidate) => !candidate.animation);
 
   items.push(
+    { type: "separator", key: "sep-move" },
+    {
+      key: "move-to-category",
+      label: selectedRows.length > 1
+        ? t("files.menuMoveToCategoryMulti", { count: selectedRows.length })
+        : t("files.menuMoveToCategory"),
+      disabled: selectedRows.length === 0,
+      action: () =>
+        openMoveResourcesModal(selectedRows.map((candidate) => candidate.id)),
+    },
     { type: "separator", key: "sep-1" },
     { type: "label", key: "lbl-type", label: t("files.menuResourceType") },
     {
@@ -451,6 +472,16 @@ function openResourceMenu(event, resource) {
       disabled: selectedRows.length === 0,
       action: () =>
         runResourceCommand(resource.id, "set-seed").catch(handleApiError),
+    },
+    {
+      key: "set-processing",
+      label: selectedRows.length > 1
+        ? t("processing.menuResourcesBatch", { count: selectedRows.length })
+        : (resource.processing
+          ? t("processing.menuResourceActive")
+          : t("processing.menuResource")),
+      disabled: selectedRows.length === 0,
+      action: () => openProcessingModalForResources(selectedRows),
     },
     { type: "separator", key: "sep-2" },
     {
@@ -775,6 +806,16 @@ defineExpose({
                   : t("files.autoDetect")
               }}
             </span>
+          </button>
+          <button
+            id="list-processing-button"
+            class="button secondary compact"
+            type="button"
+            :title="t('processing.toolbarListTitle')"
+            @click="openProcessingModalForResources(selectedRowResources())"
+          >
+            <SlidersHorizontal class="button-icon" :size="14" aria-hidden="true" />
+            <span>{{ t("processing.openButton") }}</span>
           </button>
         </div>
       </div>

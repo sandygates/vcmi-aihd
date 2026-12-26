@@ -6,6 +6,7 @@ import {
   FolderPlus,
   Play,
   Save,
+  SlidersHorizontal,
 } from "@lucide/vue";
 import { t } from "../../lib/i18n.js";
 import { studioState } from "../../stores/studioStore.js";
@@ -15,6 +16,8 @@ import {
   duplicateNodeDisplayName,
   expandAllTreeNodes,
   formatDuplicateDiffMeta,
+  moveResourcesToCategoryNode,
+  openProcessingModalForNode,
   promptAddGroup,
   promptTreeName,
   schemeSummary,
@@ -44,6 +47,38 @@ const dragState = reactive({
   targetId: "",
   mode: "", // 'target' | 'before' | 'after'
 });
+let dragExpandTimer = null;
+let dragExpandNodeId = "";
+
+function clearDragExpandTimer() {
+  clearTimeout(dragExpandTimer);
+  dragExpandTimer = null;
+  dragExpandNodeId = "";
+}
+
+function scheduleDragExpand(node) {
+  if (
+    !node?.children?.length
+    || artworkState.expanded.has(node.id)
+    || treeSearchActive()
+  ) {
+    clearDragExpandTimer();
+    return;
+  }
+  if (dragExpandNodeId === node.id) {
+    return;
+  }
+  clearDragExpandTimer();
+  dragExpandNodeId = node.id;
+  dragExpandTimer = setTimeout(() => {
+    dragExpandTimer = null;
+    dragExpandNodeId = "";
+    if (dragState.targetId === node.id && !artworkState.expanded.has(node.id)) {
+      artworkState.expanded.add(node.id);
+      artworkState.treeVersion += 1;
+    }
+  }, 550);
+}
 
 const menu = reactive({
   open: false,
@@ -214,35 +249,42 @@ function onDragStart(event, node) {
 }
 
 function onDragOver(event, node) {
-  if (node.virtualGroup) {
+  if (node.virtualGroup || node.duplicateNode) {
     return;
   }
-  event.preventDefault();
   const types = event.dataTransfer.types;
   if (node.virtualRoot || node.configuredRoot) {
     if (types.includes("application/x-aihd-resources")) {
+      event.preventDefault();
       dragState.targetId = node.id;
       dragState.mode = "target";
       event.dataTransfer.dropEffect = "move";
+      scheduleDragExpand(node);
     }
     return;
   }
   if (types.includes("application/x-aihd-resources")) {
+    event.preventDefault();
     dragState.targetId = node.id;
     dragState.mode = "target";
+    event.dataTransfer.dropEffect = "move";
+    scheduleDragExpand(node);
   } else if (types.includes("application/x-aihd-tree")) {
+    event.preventDefault();
     const rect = event.currentTarget.getBoundingClientRect();
     dragState.targetId = node.id;
     dragState.mode =
       event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+    event.dataTransfer.dropEffect = "move";
+    clearDragExpandTimer();
   }
-  event.dataTransfer.dropEffect = "move";
 }
 
 function onDragLeave(node) {
   if (dragState.targetId === node.id) {
     dragState.targetId = "";
     dragState.mode = "";
+    clearDragExpandTimer();
   }
 }
 
@@ -251,7 +293,8 @@ async function onDrop(event, node) {
   const mode = dragState.targetId === node.id ? dragState.mode : "after";
   dragState.targetId = "";
   dragState.mode = "";
-  if (node.virtualGroup) {
+  clearDragExpandTimer();
+  if (node.virtualGroup || node.duplicateNode) {
     return;
   }
   const types = event.dataTransfer.types;
@@ -260,12 +303,7 @@ async function onDrop(event, node) {
       const ids = JSON.parse(
         event.dataTransfer.getData("application/x-aihd-resources")
       );
-      await treeOperation({
-        operation: "move-resources",
-        groupIndex: -1,
-        path: [],
-        ids,
-      });
+      await moveResourcesToCategoryNode(ids, node);
     }
     return;
   }
@@ -273,12 +311,7 @@ async function onDrop(event, node) {
     const ids = JSON.parse(
       event.dataTransfer.getData("application/x-aihd-resources")
     );
-    await treeOperation({
-      operation: "move-resources",
-      groupIndex: node.groupIndex,
-      path: node.path,
-      ids,
-    });
+    await moveResourcesToCategoryNode(ids, node);
   } else if (types.includes("application/x-aihd-tree")) {
     const source = JSON.parse(
       event.dataTransfer.getData("application/x-aihd-tree")
@@ -293,6 +326,19 @@ async function onDrop(event, node) {
     });
   }
 }
+
+function openSelectedNodeProcessing() {
+  const node = artworkState.nodes.get(artworkState.selectedNodeId) || artworkState.tree;
+  openProcessingModalForNode(node);
+}
+
+const selectedNodeHasProcessing = computed(() => {
+  const node = artworkState.nodes.get(artworkState.selectedNodeId) || artworkState.tree;
+  if (!node || node.virtualRoot || node.configuredRoot || node.id === "root") {
+    return studioState.hasProcessingConfig;
+  }
+  return Boolean(node.processing);
+});
 
 function openNodeMenu(event, node) {
   menu.x = event.clientX;
@@ -323,6 +369,14 @@ function openNodeMenu(event, node) {
             busyText: t("common.renaming"),
             payload: (name) => ({ operation: "rename-root", name }),
           }),
+      },
+      { type: "separator", key: "sep-root-proc" },
+      {
+        key: "root-processing",
+        label: studioState.hasProcessingConfig
+          ? t("processing.menuPlanActive")
+          : t("processing.menuPlan"),
+        action: () => openProcessingModalForNode(node),
       },
     ];
     menu.open = true;
@@ -415,6 +469,14 @@ function openNodeMenu(event, node) {
   }
 
   items.push(
+    { type: "separator", key: "sep-proc" },
+    {
+      key: "node-processing",
+      label: node.processing
+        ? t("processing.menuNodeActive")
+        : t("processing.menuNode"),
+      action: () => openProcessingModalForNode(node),
+    },
     { type: "separator", key: "sep-2" },
     {
       key: "delete",
@@ -561,6 +623,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  clearDragExpandTimer();
   window.removeEventListener("resize", syncScrollbar);
 });
 
@@ -644,6 +707,17 @@ defineExpose({
             @click="treeOperation({ operation: 'save' })"
           >
             <Save class="button-icon" :size="14" aria-hidden="true" />
+          </button>
+          <button
+            id="tree-processing-button"
+            class="icon-button"
+            :class="{ 'is-active': selectedNodeHasProcessing }"
+            type="button"
+            :title="t('processing.toolbarTreeTitle')"
+            :aria-label="t('processing.toolbarTreeTitle')"
+            @click="openSelectedNodeProcessing"
+          >
+            <SlidersHorizontal class="button-icon" :size="14" aria-hidden="true" />
           </button>
         </div>
       </div>

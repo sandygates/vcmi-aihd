@@ -20,6 +20,8 @@ import {
   mappingPairKey,
   selectMappingPair,
 } from "../../stores/artReplaceStore.js";
+import { studioState } from "../../stores/studioStore.js";
+import { isDynamicTabActive } from "../../stores/shellTabsStore.js";
 import StudioPanel from "../common/StudioPanel.vue";
 import SearchBox from "../common/SearchBox.vue";
 
@@ -171,6 +173,7 @@ function groupCountLabel(group) {
 
 const flatList = computed(() => {
   const entries = [];
+  const pairEntries = [];
   const pairIndexByKey = new Map();
   const urlCache = new Map();
   let top = 0;
@@ -196,7 +199,7 @@ const flatList = computed(() => {
         const meta = buildRowMeta(pair, urlCache);
         const index = entries.length;
         pairIndexByKey.set(meta.key, index);
-        entries.push({
+        const pairEntry = {
           kind: "pair",
           isImagePair: false,
           key: meta.key,
@@ -205,14 +208,16 @@ const flatList = computed(() => {
           pair,
           meta,
           groupEntry,
-        });
+        };
+        entries.push(pairEntry);
+        pairEntries.push(pairEntry);
         top += FRAME_ROW_HEIGHT;
       }
     } else {
       const meta = buildRowMeta(group.pair, urlCache);
       const index = entries.length;
       pairIndexByKey.set(meta.key, index);
-      entries.push({
+      const pairEntry = {
         kind: "pair",
         isImagePair: true,
         key: meta.key,
@@ -221,12 +226,14 @@ const flatList = computed(() => {
         pair: group.pair,
         meta,
         groupEntry: null,
-      });
+      };
+      entries.push(pairEntry);
+      pairEntries.push(pairEntry);
       top += FRAME_ROW_HEIGHT;
     }
   }
 
-  return { entries, totalHeight: top, pairIndexByKey };
+  return { entries, pairEntries, totalHeight: top, pairIndexByKey };
 });
 
 function findEntryIndexAtOffset(entries, offset) {
@@ -379,6 +386,11 @@ watch(
   }
 );
 
+function onRowClick(pair) {
+  selectMappingPair(pair);
+  listRef.value?.focus({ preventScroll: true });
+}
+
 function onRowDblClick(pair, meta, event) {
   const clickedSource = Boolean(
     event.target.closest(".source-path, .source-frame, .source-pic")
@@ -388,6 +400,87 @@ function onRowDblClick(pair, meta, event) {
   } else if (meta.left) {
     jumpToMappingItem(meta.left, pair.leftFrameIndex);
   }
+}
+
+const NAVIGATION_KEYS = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
+function handlePairNavigationKey(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey) return false;
+  const key = event.key;
+  if (!NAVIGATION_KEYS.has(key)) return false;
+  const pairEntries = flatList.value.pairEntries;
+  if (!pairEntries.length) return false;
+
+  event.preventDefault();
+  const currentIndex = pairEntries.findIndex(
+    (entry) => entry.key === artReplaceState.selectedPairKey
+  );
+  const pageSize = Math.max(
+    1,
+    Math.floor((listRef.value?.clientHeight || viewportHeight.value || 400) / FRAME_ROW_HEIGHT)
+  );
+  let nextIndex;
+  if (currentIndex < 0) {
+    nextIndex = key === "ArrowUp" || key === "End" ? pairEntries.length - 1 : 0;
+  } else if (key === "ArrowUp") {
+    nextIndex = Math.max(0, currentIndex - 1);
+  } else if (key === "ArrowDown") {
+    nextIndex = Math.min(pairEntries.length - 1, currentIndex + 1);
+  } else if (key === "Home") {
+    nextIndex = 0;
+  } else if (key === "End") {
+    nextIndex = pairEntries.length - 1;
+  } else if (key === "PageUp") {
+    nextIndex = Math.max(0, currentIndex - pageSize);
+  } else {
+    nextIndex = Math.min(pairEntries.length - 1, currentIndex + pageSize);
+  }
+
+  const target = pairEntries[nextIndex];
+  if (!target) return true;
+  if (target.key !== artReplaceState.selectedPairKey) {
+    selectMappingPair(target.pair);
+  }
+  scrollPairIntoView(target.key, "nearest");
+  listRef.value?.focus({ preventScroll: true });
+  return true;
+}
+
+function onListKeyDown(event) {
+  handlePairNavigationKey(event);
+}
+
+function onDocumentKeyDown(event) {
+  if (
+    event.defaultPrevented
+    || isDynamicTabActive()
+    || studioState.activeFixedTab !== "mapping"
+  ) {
+    return;
+  }
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") {
+    return;
+  }
+  const target = event.target instanceof Element ? event.target : null;
+  if (
+    target?.isContentEditable
+    || target?.closest(
+      "input, textarea, select, [role='dialog'], [aria-modal='true'], [role='separator'], .mapping-config-panel"
+    )
+  ) {
+    return;
+  }
+  if (document.querySelector('[aria-modal="true"]:not([hidden]), [role="dialog"]:not([hidden])')) {
+    return;
+  }
+  handlePairNavigationKey(event);
 }
 
 // Column resizing
@@ -464,10 +557,12 @@ onMounted(() => {
     listResizeObserver = new ResizeObserver(updateViewportMetrics);
     listResizeObserver.observe(listRef.value);
   }
+  document.addEventListener("keydown", onDocumentKeyDown);
   requestAnimationFrame(updateViewportMetrics);
 });
 
 onBeforeUnmount(() => {
+  document.removeEventListener("keydown", onDocumentKeyDown);
   listResizeObserver?.disconnect();
   listResizeObserver = null;
 });
@@ -587,7 +682,13 @@ onBeforeUnmount(() => {
         </span>
       </div>
 
-      <div ref="listRef" class="mapping-frame-list" @scroll.passive="onListScroll">
+      <div
+        ref="listRef"
+        class="mapping-frame-list"
+        tabindex="0"
+        @keydown="onListKeyDown"
+        @scroll.passive="onListScroll"
+      >
         <div v-if="artReplaceState.mappingLoading" class="empty-state">
           {{ t("mapping.loadingFrames") }}
         </div>
@@ -648,6 +749,7 @@ onBeforeUnmount(() => {
                 <button
                   v-else-if="!entry.isImagePair"
                   type="button"
+                  tabindex="-1"
                   class="mapping-frame-row"
                   :class="{
                     unmapped: entry.meta.unmapped && !entry.meta.isExternalOnly,
@@ -656,7 +758,7 @@ onBeforeUnmount(() => {
                     active: entry.meta.key === artReplaceState.selectedPairKey,
                   }"
                   :data-pair-key="entry.meta.key"
-                  @click="selectMappingPair(entry.pair)"
+                  @click="onRowClick(entry.pair)"
                   @dblclick="onRowDblClick(entry.pair, entry.meta, $event)"
                 >
                   <span class="mapping-table-cell target-path" />
@@ -718,6 +820,7 @@ onBeforeUnmount(() => {
                 <button
                   v-else
                   type="button"
+                  tabindex="-1"
                   class="mapping-frame-row image-pair"
                   :class="{
                     unmapped: entry.meta.unmapped && !entry.meta.isExternalOnly,
@@ -726,7 +829,7 @@ onBeforeUnmount(() => {
                     active: entry.meta.key === artReplaceState.selectedPairKey,
                   }"
                   :data-pair-key="entry.meta.key"
-                  @click="selectMappingPair(entry.pair)"
+                  @click="onRowClick(entry.pair)"
                   @dblclick="onRowDblClick(entry.pair, entry.meta, $event)"
                 >
                   <span

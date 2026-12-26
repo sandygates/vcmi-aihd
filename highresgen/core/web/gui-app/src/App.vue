@@ -26,10 +26,19 @@ import {
   syncGenerationPolling,
 } from "./stores/studioStore.js";
 import {
+  activateDynamicTab,
+  adoptExternalHistoryEntry,
+  canGoBackInApp,
+  goBackInApp,
+  handleBrowserHashChange,
+  handleBrowserPopState,
   handleShellKeydown,
   initShellTabs,
   isDynamicTabActive,
+  normalizeHistoryMode,
   notifyFixedTabActivated,
+  resolveInitialTab,
+  shellTabsState,
 } from "./stores/shellTabsStore.js";
 import {
   artReplacePersisted,
@@ -48,21 +57,26 @@ import {
   loadArtwork,
   pauseArtworkPlayback,
   refreshArtworkPreviewLayout,
+  setMultiPreviewZoom,
   setPreviewZoom,
 } from "./stores/artworkStore.js";
 import { animationChangesState } from "./stores/animationChangesStore.js";
+import { dialogs } from "./stores/dialogsStore.js";
 
 import AppHeader from "./components/shell/AppHeader.vue";
 import DynamicEditorHost from "./components/shell/DynamicEditorHost.vue";
 import DirtyCloseModal from "./components/shell/DirtyCloseModal.vue";
+import ProcessingConfigModal from "./components/shell/ProcessingConfigModal.vue";
 import ArtworkWorkspace from "./components/artwork/ArtworkWorkspace.vue";
 import AnimationChangesModal from "./components/artwork/AnimationChangesModal.vue";
 import ArtReplaceWorkspace from "./components/art-replace/ArtReplaceWorkspace.vue";
+import PostProcessWorkspace from "./components/processing/PostProcessWorkspace.vue";
 import NoticeBar from "./components/common/NoticeBar.vue";
 import DialogHost from "./components/common/DialogHost.vue";
 
 const artworkWorkspaceRef = ref(null);
 const artReplaceWorkspaceRef = ref(null);
+const postProcessWorkspaceRef = ref(null);
 
 const isDynamic = computed(() => isDynamicTabActive());
 const showResourcesTab = computed(
@@ -70,6 +84,9 @@ const showResourcesTab = computed(
 );
 const showMappingTab = computed(
   () => !isDynamic.value && studioState.activeFixedTab === "mapping"
+);
+const showProcessingTab = computed(
+  () => !isDynamic.value && studioState.activeFixedTab === "processing"
 );
 
 let layoutSaveTimer = null;
@@ -80,18 +97,22 @@ function savePersistedLayout() {
   clearTimeout(layoutSaveTimer);
   layoutSaveTimer = null;
   const interval = Number(artworkState.preview.frameInterval);
+  const processingLayout = postProcessWorkspaceRef.value?.getLayoutState?.();
   writeStoredJson(LAYOUT_STORAGE_KEY, {
     resourcesTreeWidth: positiveFinite(artworkState.layout.treeWidth),
     resourcesPreviewWidth: positiveFinite(artworkState.layout.previewWidth),
     resourcesPropertiesHeight: positiveFinite(artworkState.layout.propertiesHeight),
     mappingLeftWidth: positiveFinite(artReplaceState.layout.leftWidth),
     mappingRightWidth: positiveFinite(artReplaceState.layout.rightWidth),
+    processingLeftWidth: positiveFinite(processingLayout?.leftWidth),
+    processingRightWidth: positiveFinite(processingLayout?.rightWidth),
     treeColumns: { ...artworkState.treeColumns.weights },
     fileColumns: { ...artworkState.fileColumns.weights },
     duplicateFileColumns: { ...artworkState.duplicateFileColumns.weights },
     mappingColumns: { ...artReplaceState.columns.weights },
     previewMode: artworkPersisted.preferredPreviewMode,
     previewSplitPercent: artworkState.preview.splitPercent,
+    multiPreviewZoom: artworkState.preview.multiZoom,
     frameInterval: Number.isFinite(interval)
       ? Math.min(2000, Math.max(20, Math.round(interval)))
       : 120,
@@ -125,6 +146,10 @@ function loadPersistedLayout() {
     artReplaceState.layout.leftWidth = leftWidth;
     artReplaceState.layout.rightWidth = rightWidth;
   }
+  postProcessWorkspaceRef.value?.applyLayoutState?.({
+    leftWidth: positiveFinite(saved.processingLeftWidth),
+    rightWidth: positiveFinite(saved.processingRightWidth),
+  });
   mergeColumnWeights(artworkState.treeColumns.weights, saved.treeColumns);
   mergeColumnWeights(artworkState.fileColumns.weights, saved.fileColumns);
   mergeColumnWeights(
@@ -139,6 +164,10 @@ function loadPersistedLayout() {
   const split = nonNegativeFinite(saved.previewSplitPercent);
   if (split !== null) {
     artworkState.preview.splitPercent = Math.min(100, split);
+  }
+  const multiZoom = positiveFinite(saved.multiPreviewZoom);
+  if (multiZoom !== null) {
+    setMultiPreviewZoom(multiZoom);
   }
   const interval = positiveFinite(saved.frameInterval);
   if (interval !== null) {
@@ -238,6 +267,10 @@ function savePersistedViewState() {
         : 0.5,
     };
   }
+  const processingState = postProcessWorkspaceRef.value?.getViewState?.();
+  if (processingState) {
+    next.processing = processingState;
+  }
   writeStoredJson(key, next);
 }
 
@@ -324,18 +357,21 @@ function loadPersistedViewState() {
       panY: nonNegativeFinite(saved.mappingPreview.panY),
     };
   }
+  if (saved.processing && typeof saved.processing === "object") {
+    postProcessWorkspaceRef.value?.applyViewState?.(saved.processing);
+  }
 }
 
-function activateTab(tab, updateHash = true, autoLoadMapping = true) {
-  const nextTab = tab === "mapping" ? "mapping" : "resources";
+function activateTab(tab, historyModeOrUpdateHash = "push", autoLoadMapping = true) {
+  const nextTab =
+    tab === "mapping"
+      ? "mapping"
+      : tab === "processing"
+        ? "processing"
+        : "resources";
+  const historyMode = normalizeHistoryMode(historyModeOrUpdateHash, "push");
   studioState.activeFixedTab = nextTab;
-  notifyFixedTabActivated(nextTab);
-
-  if (updateHash) {
-    const url = new URL(window.location.href);
-    url.hash = nextTab === "mapping" ? "#mapping" : "";
-    window.history.replaceState(null, "", url);
-  }
+  notifyFixedTabActivated(nextTab, { historyMode });
 
   if (nextTab === "mapping") {
     pauseArtworkPlayback();
@@ -356,6 +392,11 @@ function activateTab(tab, updateHash = true, autoLoadMapping = true) {
         }
       }
     });
+  } else if (nextTab === "processing") {
+    pauseArtworkPlayback();
+    requestAnimationFrame(() => {
+      void postProcessWorkspaceRef.value?.refreshPlanProcessing?.();
+    });
   } else {
     requestAnimationFrame(() => {
       artworkWorkspaceRef.value?.syncScrollbars?.();
@@ -370,6 +411,116 @@ function activateTab(tab, updateHash = true, autoLoadMapping = true) {
   }
 }
 
+const NON_TEXT_INPUT_TYPES = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "hidden",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+]);
+
+const OPEN_MODAL_SELECTOR =
+  '[aria-modal="true"]:not([hidden]), [role="dialog"]:not([hidden]), dialog[open], .modal-backdrop:not([hidden])';
+
+function isEditableElement(el) {
+  if (!el || typeof el !== "object") return false;
+  const tag = String(el.tagName || "").toUpperCase();
+  if (tag === "TEXTAREA" || tag === "SELECT") {
+    return true;
+  }
+  if (tag === "INPUT") {
+    const type = String(el.type || "text").toLowerCase();
+    return !NON_TEXT_INPUT_TYPES.has(type);
+  }
+  return Boolean(el.isContentEditable);
+}
+
+function hasVisibleModal(root) {
+  if (!root || typeof root.querySelectorAll !== "function") return false;
+  for (const el of root.querySelectorAll(OPEN_MODAL_SELECTOR)) {
+    const style = window.getComputedStyle(el);
+    if (style.display !== "none" && style.visibility !== "hidden") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isAnyModalOpen() {
+  if (
+    shellTabsState.pendingClose
+    || animationChangesState.open
+    || dialogs.state.open
+    || Boolean(studioState.processingTarget)
+    || Boolean(artworkState.moveResourcesDialog?.open)
+  ) {
+    return true;
+  }
+  if (hasVisibleModal(document)) {
+    return true;
+  }
+  if (isDynamicTabActive()) {
+    const activeTab = shellTabsState.dynamicTabs.find(
+      (tab) => tab.id === shellTabsState.activeTabId
+    );
+    const shadow = activeTab?.paneEl?.shadowRoot;
+    if (hasVisibleModal(shadow)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function onWindowKeyDown(event) {
+  if (
+    event.key !== "Backspace"
+    || event.defaultPrevented
+    || event.repeat
+    || event.ctrlKey
+    || event.altKey
+    || event.metaKey
+    || event.shiftKey
+  ) {
+    return;
+  }
+  if (!canGoBackInApp()) {
+    return;
+  }
+  const path = typeof event.composedPath === "function"
+    ? event.composedPath()
+    : [event.target];
+  for (const node of path) {
+    if (isEditableElement(node)) {
+      return;
+    }
+  }
+  if (isEditableElement(document.activeElement) || isAnyModalOpen()) {
+    return;
+  }
+  if (
+    !isDynamicTabActive()
+    && studioState.activeFixedTab === "resources"
+    && (artworkState.featherEditor?.editing || artworkState.refineEditor?.editing)
+  ) {
+    return;
+  }
+  if (isDynamicTabActive()) {
+    const activeTab = shellTabsState.dynamicTabs.find(
+      (tab) => tab.id === shellTabsState.activeTabId
+    );
+    if (activeTab?.kind === "cutout-boundary") {
+      return;
+    }
+  }
+  event.preventDefault();
+  goBackInApp();
+}
+
 function onGlobalKeyDown(event) {
   handleShellKeydown(event);
   if (isDynamicTabActive()) return;
@@ -377,7 +528,11 @@ function onGlobalKeyDown(event) {
     if (animationChangesState.open) return;
     event.preventDefault();
     const selector =
-      studioState.activeFixedTab === "mapping" ? "#mapping-search" : "#search";
+      studioState.activeFixedTab === "mapping"
+        ? "#mapping-search"
+        : studioState.activeFixedTab === "processing"
+          ? "#processing-asset-search"
+          : "#search";
     const input = document.querySelector(selector);
     input?.focus();
     input?.select?.();
@@ -397,19 +552,30 @@ function onWindowMessage(event) {
   }
 }
 
-function onHashChange() {
+function handleJumpHashNavigation() {
   const jumpTarget = parseJumpTargetFromHash(window.location.hash);
-  if (jumpTarget) {
-    clearJumpHashFromLocation();
-    handleIncomingJumpTarget(jumpTarget);
+  if (!jumpTarget) {
+    return false;
+  }
+  adoptExternalHistoryEntry();
+  clearJumpHashFromLocation();
+  activateTab("resources", "replace", false);
+  handleIncomingJumpTarget(jumpTarget);
+  return true;
+}
+
+function onPopState(event) {
+  if (handleJumpHashNavigation()) {
     return;
   }
-  if (
-    window.location.hash === "#mapping"
-    && studioState.activeFixedTab !== "mapping"
-  ) {
-    activateTab("mapping", false);
+  handleBrowserPopState(event);
+}
+
+function onHashChange() {
+  if (handleJumpHashNavigation()) {
+    return;
   }
+  handleBrowserHashChange();
 }
 
 function onWindowResize() {
@@ -475,10 +641,11 @@ onMounted(async () => {
     onJumpToResource: (target) => handleIncomingJumpTarget(target),
   });
 
-  initShellTabs({
+  const restoredSession = initShellTabs({
     getMod: () => studioState.mod || "data",
     getConfig: () => studioState.config || "Real-ESRGAN",
-    onActivateFixed: (tabName) => activateTab(tabName, true),
+    onActivateFixed: (tabName, opts = {}) =>
+      activateTab(tabName, opts.historyMode ?? "push"),
     onDeactivateFixed: (tabName) => {
       if (tabName === "resources") {
         pauseArtworkPlayback();
@@ -496,17 +663,15 @@ onMounted(async () => {
   });
 
   const initialJump = parseJumpTargetFromHash(window.location.hash);
-  if (initialJump) {
-    clearJumpHashFromLocation();
-    handleIncomingJumpTarget(initialJump);
-  }
 
   unsubscribeI18n = onI18nChange(() => {
     void renderMappingPreview();
   });
 
   document.addEventListener("keydown", onGlobalKeyDown);
+  window.addEventListener("keydown", onWindowKeyDown);
   window.addEventListener("message", onWindowMessage);
+  window.addEventListener("popstate", onPopState);
   window.addEventListener("hashchange", onHashChange);
   window.addEventListener("resize", onWindowResize);
   window.addEventListener("focus", onWindowFocusOrVisible);
@@ -514,14 +679,28 @@ onMounted(async () => {
   window.addEventListener("pagehide", flushPersistedState);
   window.addEventListener("beforeunload", flushPersistedState);
 
-  activateTab(studioState.activeFixedTab, false);
+  if (initialJump) {
+    clearJumpHashFromLocation();
+    activateTab("resources", "replace");
+    handleIncomingJumpTarget(initialJump);
+  } else {
+    const initialTab = resolveInitialTab(restoredSession);
+    if (initialTab.kind === "dynamic") {
+      if (restoredSession?.activeFixedTab) {
+        studioState.activeFixedTab = restoredSession.activeFixedTab;
+      }
+      activateDynamicTab(initialTab.tabId, { historyMode: "replace" });
+    } else {
+      activateTab(initialTab.tabId, "replace");
+    }
+  }
 
   try {
     await i18nReady;
   } catch {
     // Fall back to default keys if locale preload fails.
   }
-  if (studioState.activeFixedTab !== "mapping") {
+  if (isDynamicTabActive() || studioState.activeFixedTab !== "mapping") {
     void loadMappings();
   }
   void loadArtwork();
@@ -531,7 +710,9 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   unsubscribeI18n?.();
   document.removeEventListener("keydown", onGlobalKeyDown);
+  window.removeEventListener("keydown", onWindowKeyDown);
   window.removeEventListener("message", onWindowMessage);
+  window.removeEventListener("popstate", onPopState);
   window.removeEventListener("hashchange", onHashChange);
   window.removeEventListener("resize", onWindowResize);
   window.removeEventListener("focus", onWindowFocusOrVisible);
@@ -571,9 +752,25 @@ onBeforeUnmount(() => {
     />
   </section>
 
+  <section
+    v-show="showProcessingTab"
+    id="processing-tab"
+    class="tab-view"
+    role="tabpanel"
+    :aria-label="t('app.tabProcessing')"
+  >
+    <PostProcessWorkspace
+      ref="postProcessWorkspaceRef"
+      @layout-save="scheduleLayoutSave"
+      @view-state-save="scheduleViewStateSave"
+      @jump-to-resource="handleIncomingJumpTarget"
+    />
+  </section>
+
   <DynamicEditorHost />
   <NoticeBar />
   <DirtyCloseModal />
+  <ProcessingConfigModal />
   <AnimationChangesModal />
   <DialogHost />
 </template>
