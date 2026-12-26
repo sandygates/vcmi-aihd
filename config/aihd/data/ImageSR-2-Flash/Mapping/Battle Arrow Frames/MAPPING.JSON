@@ -1,0 +1,657 @@
+{
+    "version": 1,
+    "process": {
+        "algorithm": "precomposed",
+        "sourceRole": "source"
+    },
+    "mapping": [
+        {
+            "source": "DATA/H3SPRITE.LOD|PELFX.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|PELFX.DEF:0:2",
+            "process": {
+                "operations": [
+                    {
+                        "type": "upscale",
+                        "input": "source"
+                    },
+                    {
+                        "type": "resize",
+                        "input": "source",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "rotate",
+                        "input": "source",
+                        "angle": 22.5
+                    },
+                    {
+                        "type": "blank",
+                        "output": "canvas",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "composite",
+                        "input": "source",
+                        "guide": "canvas",
+                        "output": "canvas",
+                        "anchor": "center"
+                    }
+                ]
+            }
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|PELFX.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|PELFX.DEF:0:3",
+            "process": {
+                "operations": [
+                    {
+                        "type": "upscale",
+                        "input": "source"
+                    },
+                    {
+                        "type": "resize",
+                        "input": "source",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "rotate",
+                        "input": "source",
+                        "angle": 39.0
+                    },
+                    {
+                        "type": "blank",
+                        "output": "canvas",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "composite",
+                        "input": "source",
+                        "guide": "canvas",
+                        "output": "canvas",
+                        "anchor": "center"
+                    }
+                ]
+            }
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|PELFX.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|PELFX.DEF:0:5",
+            "process": {
+                "operations": [
+                    {
+                        "type": "upscale",
+                        "input": "source"
+                    },
+                    {
+                        "type": "resize",
+                        "input": "source",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "rotate",
+                        "input": "source",
+                        "angle": 39.0
+                    },
+                    {
+                        "type": "flip",
+                        "input": "source",
+                        "vertical": true
+                    },
+                    {
+                        "type": "blank",
+                        "output": "canvas",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "composite",
+                        "input": "source",
+                        "guide": "canvas",
+                        "output": "canvas",
+                        "anchor": "center"
+                    }
+                ]
+            }
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|PELFX.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|PELFX.DEF:0:6",
+            "process": {
+                "operations": [
+                    {
+                        "type": "upscale",
+                        "input": "source"
+                    },
+                    {
+                        "type": "resize",
+                        "input": "source",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "rotate",
+                        "input": "source",
+                        "angle": 22.5
+                    },
+                    {
+                        "type": "flip",
+                        "input": "source",
+                        "vertical": true
+                    },
+                    {
+                        "type": "blank",
+                        "output": "canvas",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "composite",
+                        "input": "source",
+                        "guide": "canvas",
+                        "output": "canvas",
+                        "anchor": "center"
+                    }
+                ]
+            }
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|PLCBOWX.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|PLCBOWX.DEF:0:2",
+            "process": {
+                "operations": [
+                    {
+                        "type": "upscale",
+                        "input": "source"
+                    },
+                    {
+                        "type": "resize",
+                        "input": "source",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "rotate",
+                        "input": "source",
+                        "angle": 22.5
+                    },
+                    {
+                        "type": "blank",
+                        "output": "canvas",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "composite",
+                        "input": "source",
+                        "guide": "canvas",
+                        "output": "canvas",
+                        "anchor": "center"
+                    }
+                ]
+            }
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|PLCBOWX.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|PLCBOWX.DEF:0:3",
+            "process": {
+                "operations": [
+                    {
+                        "type": "upscale",
+                        "input": "source"
+                    },
+                    {
+                        "type": "resize",
+                        "input": "source",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "rotate",
+                        "input": "source",
+                        "angle": 39.0
+                    },
+                    {
+                        "type": "blank",
+                        "output": "canvas",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "composite",
+                        "input": "source",
+                        "guide": "canvas",
+                        "output": "canvas",
+                        "anchor": "center"
+                    }
+                ]
+            }
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|PLCBOWX.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|PLCBOWX.DEF:0:5",
+            "process": {
+                "operations": [
+                    {
+                        "type": "upscale",
+                        "input": "source"
+                    },
+                    {
+                        "type": "resize",
+                        "input": "source",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "rotate",
+                        "input": "source",
+                        "angle": 39.0
+                    },
+                    {
+                        "type": "flip",
+                        "input": "source",
+                        "vertical": true
+                    },
+                    {
+                        "type": "blank",
+                        "output": "canvas",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "composite",
+                        "input": "source",
+                        "guide": "canvas",
+                        "output": "canvas",
+                        "anchor": "center"
+                    }
+                ]
+            }
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|PLCBOWX.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|PLCBOWX.DEF:0:6",
+            "process": {
+                "operations": [
+                    {
+                        "type": "upscale",
+                        "input": "source"
+                    },
+                    {
+                        "type": "resize",
+                        "input": "source",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "rotate",
+                        "input": "source",
+                        "angle": 22.5
+                    },
+                    {
+                        "type": "flip",
+                        "input": "source",
+                        "vertical": true
+                    },
+                    {
+                        "type": "blank",
+                        "output": "canvas",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "composite",
+                        "input": "source",
+                        "guide": "canvas",
+                        "output": "canvas",
+                        "anchor": "center"
+                    }
+                ]
+            }
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|PMEDUSX.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|PMEDUSX.DEF:0:2",
+            "process": {
+                "operations": [
+                    {
+                        "type": "upscale",
+                        "input": "source"
+                    },
+                    {
+                        "type": "resize",
+                        "input": "source",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "rotate",
+                        "input": "source",
+                        "angle": 22.5
+                    },
+                    {
+                        "type": "blank",
+                        "output": "canvas",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "composite",
+                        "input": "source",
+                        "guide": "canvas",
+                        "output": "canvas",
+                        "anchor": "center"
+                    }
+                ]
+            }
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|PMEDUSX.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|PMEDUSX.DEF:0:3",
+            "process": {
+                "operations": [
+                    {
+                        "type": "upscale",
+                        "input": "source"
+                    },
+                    {
+                        "type": "resize",
+                        "input": "source",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "rotate",
+                        "input": "source",
+                        "angle": 39.0
+                    },
+                    {
+                        "type": "blank",
+                        "output": "canvas",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "composite",
+                        "input": "source",
+                        "guide": "canvas",
+                        "output": "canvas",
+                        "anchor": "center"
+                    }
+                ]
+            }
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|PMEDUSX.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|PMEDUSX.DEF:0:5",
+            "process": {
+                "operations": [
+                    {
+                        "type": "upscale",
+                        "input": "source"
+                    },
+                    {
+                        "type": "resize",
+                        "input": "source",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "rotate",
+                        "input": "source",
+                        "angle": 39.0
+                    },
+                    {
+                        "type": "flip",
+                        "input": "source",
+                        "vertical": true
+                    },
+                    {
+                        "type": "blank",
+                        "output": "canvas",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "composite",
+                        "input": "source",
+                        "guide": "canvas",
+                        "output": "canvas",
+                        "anchor": "center"
+                    }
+                ]
+            }
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|PMEDUSX.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|PMEDUSX.DEF:0:6",
+            "process": {
+                "operations": [
+                    {
+                        "type": "upscale",
+                        "input": "source"
+                    },
+                    {
+                        "type": "resize",
+                        "input": "source",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "rotate",
+                        "input": "source",
+                        "angle": 22.5
+                    },
+                    {
+                        "type": "flip",
+                        "input": "source",
+                        "vertical": true
+                    },
+                    {
+                        "type": "blank",
+                        "output": "canvas",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "composite",
+                        "input": "source",
+                        "guide": "canvas",
+                        "output": "canvas",
+                        "anchor": "center"
+                    }
+                ]
+            }
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|PPLIZAX.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|PPLIZAX.DEF:0:2",
+            "process": {
+                "operations": [
+                    {
+                        "type": "upscale",
+                        "input": "source"
+                    },
+                    {
+                        "type": "resize",
+                        "input": "source",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "rotate",
+                        "input": "source",
+                        "angle": 22.5
+                    },
+                    {
+                        "type": "blank",
+                        "output": "canvas",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "composite",
+                        "input": "source",
+                        "guide": "canvas",
+                        "output": "canvas",
+                        "anchor": "center"
+                    }
+                ]
+            }
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|PPLIZAX.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|PPLIZAX.DEF:0:3",
+            "process": {
+                "operations": [
+                    {
+                        "type": "upscale",
+                        "input": "source"
+                    },
+                    {
+                        "type": "resize",
+                        "input": "source",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "rotate",
+                        "input": "source",
+                        "angle": 39.0
+                    },
+                    {
+                        "type": "blank",
+                        "output": "canvas",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "composite",
+                        "input": "source",
+                        "guide": "canvas",
+                        "output": "canvas",
+                        "anchor": "center"
+                    }
+                ]
+            }
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|PPLIZAX.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|PPLIZAX.DEF:0:5",
+            "process": {
+                "operations": [
+                    {
+                        "type": "upscale",
+                        "input": "source"
+                    },
+                    {
+                        "type": "resize",
+                        "input": "source",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "rotate",
+                        "input": "source",
+                        "angle": 39.0
+                    },
+                    {
+                        "type": "flip",
+                        "input": "source",
+                        "vertical": true
+                    },
+                    {
+                        "type": "blank",
+                        "output": "canvas",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "composite",
+                        "input": "source",
+                        "guide": "canvas",
+                        "output": "canvas",
+                        "anchor": "center"
+                    }
+                ]
+            }
+        },
+        {
+            "source": "DATA/H3SPRITE.LOD|PPLIZAX.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|PPLIZAX.DEF:0:6",
+            "process": {
+                "operations": [
+                    {
+                        "type": "upscale",
+                        "input": "source"
+                    },
+                    {
+                        "type": "resize",
+                        "input": "source",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "rotate",
+                        "input": "source",
+                        "angle": 22.5
+                    },
+                    {
+                        "type": "flip",
+                        "input": "source",
+                        "vertical": true
+                    },
+                    {
+                        "type": "blank",
+                        "output": "canvas",
+                        "width": 30,
+                        "height": 30,
+                        "scaleWithOutput": true
+                    },
+                    {
+                        "type": "composite",
+                        "input": "source",
+                        "guide": "canvas",
+                        "output": "canvas",
+                        "anchor": "center"
+                    }
+                ]
+            }
+        }
+    ]
+}

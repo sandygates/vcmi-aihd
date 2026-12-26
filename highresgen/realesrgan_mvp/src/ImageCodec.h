@@ -143,6 +143,13 @@ bool flipImage(
 	std::string & error
 );
 
+bool rotateImage(
+	const DecodedImage & source,
+	double angleDegrees,
+	DecodedImage & target,
+	std::string & error
+);
+
 bool keyBackground(
 	const DecodedImage & source,
 	int threshold,
@@ -166,7 +173,8 @@ bool compositeImage(
 	int left,
 	int top,
 	DecodedImage & target,
-	std::string & error
+	std::string & error,
+	double opacity = 1.0
 );
 
 bool placeOnCanvas(

@@ -564,6 +564,8 @@ HighResMvp::ManifestInput parseInput(const Value & value, size_t index)
 			"frameRefines",
 			"edgeFeather",
 			"frameEdgeFeathers",
+			"quantization",
+			"denoise",
 			"recursive",
 			"include",
 			"exclude",
@@ -704,6 +706,20 @@ HighResMvp::ManifestInput parseInput(const Value & value, size_t index)
 				result.frameEdgeFeathers.insert_or_assign(frameNumber, std::move(parsed));
 		}
 	}
+	if(const Value * quantization = value.get("quantization"))
+	{
+		result.quantization = parseQuantization(
+			*quantization,
+			context + ".quantization"
+		);
+	}
+	if(const Value * denoise = value.get("denoise"))
+	{
+		result.denoise = parseDenoise(
+			*denoise,
+			context + ".denoise"
+		);
+	}
 	result.recursive = getBoolean(value, "recursive", false);
 	result.include = getStringArray(value, "include");
 	result.exclude = getStringArray(value, "exclude");
@@ -787,6 +803,7 @@ HighResMvp::ManifestMappingOperation parseMappingOperation(
 		{
 			"type",
 			"input",
+			"output",
 			"guide",
 			"fit",
 			"anchor",
@@ -796,6 +813,8 @@ HighResMvp::ManifestMappingOperation parseMappingOperation(
 			"height",
 			"left",
 			"top",
+			"opacity",
+			"angle",
 			"tolerance",
 			"threshold",
 			"sourceWidth",
@@ -811,17 +830,20 @@ HighResMvp::ManifestMappingOperation parseMappingOperation(
 	HighResMvp::ManifestMappingOperation result;
 	result.type = requireNonEmptyString(value, "type", context);
 	result.input = getString(value, "input");
+	result.output = getString(value, "output");
 	result.guide = getString(value, "guide");
 	result.fit = getString(value, "fit");
 	if(result.fit.empty())
 		result.fit = "contain";
 	result.anchor = getString(value, "anchor");
-	result.x = static_cast<int>(getInteger(value, "x", 0, -2147483647LL));
-	result.y = static_cast<int>(getInteger(value, "y", 0, -2147483647LL));
-	result.width = static_cast<int>(getInteger(value, "width", 0, 0));
-	result.height = static_cast<int>(getInteger(value, "height", 0, 0));
-	result.left = static_cast<int>(getInteger(value, "left", 0, -2147483647LL));
-	result.top = static_cast<int>(getInteger(value, "top", 0, -2147483647LL));
+	result.x = getNumber(value, "x", 0.0);
+	result.y = getNumber(value, "y", 0.0);
+	result.width = getNumber(value, "width", 0.0);
+	result.height = getNumber(value, "height", 0.0);
+	result.left = getNumber(value, "left", 0.0);
+	result.top = getNumber(value, "top", 0.0);
+	result.opacity = getNumber(value, "opacity", 1.0);
+	result.angle = getNumber(value, "angle", 0.0);
 	result.tolerance = static_cast<int>(
 		getInteger(value, "tolerance", 0, 0)
 	);
@@ -1308,7 +1330,7 @@ GenerationProcessingConfig parseProcessingConfig(
 	requireObject(root, "processing");
 	ensureAllowedKeys(
 		root,
-		{"quantization", "denoise"},
+		{"default", "quantization", "denoise", "folders", "resources"},
 		"processing"
 	);
 
@@ -1562,6 +1584,8 @@ void validateManifest(const GenerationJob & manifest)
 		"keep-black-border",
 		"upscale",
 		"clean-background",
+		"blank",
+		"rotate",
 	};
 	for(const ManifestMapping & mapping : manifest.mappings)
 	{
@@ -1643,8 +1667,9 @@ void validateManifest(const GenerationJob & manifest)
 						|| operation.type == "resize"
 						|| operation.type == "fit"
 						|| operation.type == "canvas"
+						|| operation.type == "blank"
 						|| operation.type == "crop-upscaled")
-					&& (operation.width <= 0 || operation.height <= 0))
+					&& (operation.width <= 0.0 || operation.height <= 0.0))
 				{
 					fail(
 						"mapping.operations",
@@ -1652,11 +1677,27 @@ void validateManifest(const GenerationJob & manifest)
 					);
 				}
 				if(operation.type == "crop-upscaled"
-					&& (operation.x < 0 || operation.y < 0))
+					&& (operation.x < 0.0 || operation.y < 0.0))
 				{
 					fail(
 						"mapping.operations",
 						operation.type + " requires non-negative x and y."
+					);
+				}
+				if(!std::isfinite(operation.opacity)
+					|| operation.opacity < 0.0
+					|| operation.opacity > 1.0)
+				{
+					fail(
+						"mapping.operations.opacity",
+						"opacity must be between 0 and 1."
+					);
+				}
+				if(!std::isfinite(operation.angle))
+				{
+					fail(
+						"mapping.operations.angle",
+						"angle must be finite."
 					);
 				}
 				if(operation.type == "fit"
@@ -1669,7 +1710,8 @@ void validateManifest(const GenerationJob & manifest)
 					&& operation.anchor != "bottom-center"
 					&& operation.anchor != "top-center"
 					&& operation.anchor != "center-left"
-					&& operation.anchor != "center-right")
+					&& operation.anchor != "center-right"
+					&& operation.anchor != "box-center")
 				{
 					fail(
 						"mapping.operations.anchor",
@@ -1706,7 +1748,8 @@ void validateManifest(const GenerationJob & manifest)
 							"contour requires at least one include path."
 						);
 				}
-				if(!operation.input.empty()
+				if(operation.type != "blank"
+					&& !operation.input.empty()
 					&& !roles.contains(operation.input))
 				{
 					fail(
@@ -1721,6 +1764,17 @@ void validateManifest(const GenerationJob & manifest)
 						"mapping.operations.guide",
 						"unknown guide layer '" + operation.guide + "'."
 					);
+				}
+				if(operation.type == "blank")
+				{
+					const std::string blankRole = !operation.output.empty()
+						? operation.output
+						: (!operation.input.empty() ? operation.input : std::string("background"));
+					roles.insert(blankRole);
+				}
+				else if(!operation.output.empty())
+				{
+					roles.insert(operation.output);
 				}
 			}
 			continue;

@@ -1706,9 +1706,18 @@ const HighResMvp::ManifestMapping * findFrameMapping(
 int quantizationBits(
 	const HighResMvp::Manifest & manifest,
 	int sourceBits,
-	bool seedVr2 = false
+	bool seedVr2 = false,
+	const std::optional<HighResMvp::ManifestQuantization> & fileQuantization = std::nullopt
 )
 {
+	if(fileQuantization.has_value())
+	{
+		if(fileQuantization->mode == HighResMvp::QuantizationMode::NONE)
+			return 8;
+		if(fileQuantization->mode == HighResMvp::QuantizationMode::FIXED)
+			return fileQuantization->bits;
+		return sourceBits;
+	}
 	if(seedVr2
 		|| manifest.generation.quantization.mode == QuantizationMode::NONE)
 		return 8;
@@ -2737,6 +2746,7 @@ GenerationRunSummary runGenerationJob(
 	};
 
 	const auto runAsset = [
+		&manifest,
 		&currentConfig,
 		&registry,
 		&context,
@@ -2762,7 +2772,8 @@ GenerationRunSummary runGenerationJob(
 		std::shared_ptr<const HighResMvp::TerrainTileFamily> terrainFamily,
 		uint32_t terrainFrameIndex,
 		std::optional<int> seedVr2Seed = std::nullopt,
-		std::optional<ManifestEdgeFeather> edgeFeather = std::nullopt
+		std::optional<ManifestEdgeFeather> edgeFeather = std::nullopt,
+		std::optional<ManifestDenoise> denoiseOverride = std::nullopt
 	)
 	{
 		const auto assetStarted = std::chrono::steady_clock::now();
@@ -2772,6 +2783,18 @@ GenerationRunSummary runGenerationJob(
 		Result<PipelineRecipe> built;
 		{
 			std::lock_guard lock(pipelineConfigMutex);
+			const ManifestDenoise & activeDenoise =
+				denoiseOverride.has_value()
+					? *denoiseOverride
+					: manifest.generation.denoise;
+			PipelinePlan effectivePlan = plan;
+			if(denoiseOverride.has_value())
+			{
+				effectivePlan.postprocess =
+					denoiseOverride->enabled.value_or(false)
+						? "postprocess.denoise"
+						: "postprocess.identity";
+			}
 			currentConfig->inputPath =
 				sourceImage ? std::filesystem::path{} : source;
 			currentConfig->inputImage = std::move(sourceImage);
@@ -2779,6 +2802,9 @@ GenerationRunSummary runGenerationJob(
 			currentConfig->scale = scale;
 			currentConfig->seedVr2Seed = seedVr2Seed;
 			currentConfig->quantizationBits = bits;
+			currentConfig->denoiseRadius = activeDenoise.radius;
+			currentConfig->denoiseSpatialSigma = activeDenoise.spatialSigma;
+			currentConfig->denoiseColorSigma = activeDenoise.colorSigma;
 			currentConfig->terrainTile = terrainTile;
 			currentConfig->edgeFeather =
 				!terrainTile && edgeFeather.has_value() && !edgeFeather->empty()
@@ -2790,7 +2816,7 @@ GenerationRunSummary runGenerationJob(
 				!terrainTile;
 			currentConfig->terrainFamily = std::move(terrainFamily);
 			currentConfig->terrainFrameIndex = terrainFrameIndex;
-			built = registry.build(plan);
+			built = registry.build(effectivePlan);
 		}
 		if(!built)
 		{
@@ -4134,8 +4160,12 @@ GenerationRunSummary runGenerationJob(
 			}
 			const bool useFaceRestoration =
 				mappingPlan.reconstruct == "reconstruct.gfpgan";
+			const bool useSeedVr2 =
+				currentConfig->seedVr2Backend != nullptr
+				&& (mappingPlan.upscale == "upscale.seedvr2"
+					|| currentConfig->realEsrganBackend == nullptr);
 			const std::string hash = hashImage(source);
-			const std::string cacheKey = currentConfig->seedVr2Backend != nullptr
+			const std::string cacheKey = useSeedVr2
 				? seedVr2CacheKey(
 					currentConfig->model,
 					4,
@@ -4186,7 +4216,8 @@ GenerationRunSummary runGenerationJob(
 			}
 			bool cancelled = false;
 			bool completed = false;
-			if(currentConfig->seedVr2Backend != nullptr)
+			bool restoreRealEsrganAlpha = false;
+			if(useSeedVr2)
 			{
 				const SeedVr2BackendStatus status =
 					currentConfig->seedVr2Backend->upscale(
@@ -4201,9 +4232,25 @@ GenerationRunSummary runGenerationJob(
 			}
 			else
 			{
+				for(size_t offset = 3; offset < source.pixels.size(); offset += 4)
+				{
+					if(source.pixels[offset] < 255)
+					{
+						restoreRealEsrganAlpha = true;
+						break;
+					}
+				}
+				DecodedImage bledSource;
+				const DecodedImage * upscaleInput = &source;
+				if(restoreRealEsrganAlpha)
+				{
+					bledSource = source;
+					HighResMvp::bleedTransparentColorsForOpaqueInference(bledSource);
+					upscaleInput = &bledSource;
+				}
 				const RealEsrganBackendStatus status =
 					currentConfig->realEsrganBackend->upscale(
-						source,
+						*upscaleInput,
 						output,
 						error,
 						context.cancellation
@@ -4225,6 +4272,31 @@ GenerationRunSummary runGenerationJob(
 			{
 				error = "The selected upscaler returned invalid X4 dimensions.";
 				return false;
+			}
+			if(restoreRealEsrganAlpha)
+			{
+				std::vector<unsigned char> alpha;
+				if(!HighResMvp::resizeAlphaXbrz(
+					source,
+					output.width,
+					output.height,
+					alpha,
+					error
+				))
+				{
+					return false;
+				}
+				for(size_t pixel = 0; pixel < alpha.size(); ++pixel)
+				{
+					const unsigned char a = alpha[pixel];
+					output.pixels[pixel * 4 + 3] = a;
+					if(a == 0)
+					{
+						output.pixels[pixel * 4 + 0] = 0;
+						output.pixels[pixel * 4 + 1] = 0;
+						output.pixels[pixel * 4 + 2] = 0;
+					}
+				}
 			}
 #if defined(HIGHRES_REALESRGAN_HAS_GFPGAN)
 			if(useFaceRestoration
@@ -5603,7 +5675,8 @@ GenerationRunSummary runGenerationJob(
 								: quantizationBits(
 									manifest,
 									sourceInfo.quantizationBits,
-									categoryPlan.upscale == "upscale.seedvr2"
+									categoryPlan.upscale == "upscale.seedvr2",
+									asset.definition->quantization
 								),
 							assetId,
 							resourcePath,
@@ -5614,7 +5687,8 @@ GenerationRunSummary runGenerationJob(
 							terrainTile,
 							seedVr2Seed = asset.definition->seed,
 							assetRefine,
-							assetEdgeFeather = asset.definition->edgeFeather
+							assetEdgeFeather = asset.definition->edgeFeather,
+							assetDenoise = asset.definition->denoise
 						]()
 						{
 							if(assetRefine.has_value())
@@ -5653,7 +5727,8 @@ GenerationRunSummary runGenerationJob(
 								nullptr,
 								0,
 								seedVr2Seed,
-								assetEdgeFeather
+								assetEdgeFeather,
+								assetDenoise
 							);
 							if(!generatedOk
 								&& assetRefine.has_value()
@@ -5920,7 +5995,8 @@ GenerationRunSummary runGenerationJob(
 								: quantizationBits(
 									manifest,
 									5,
-									categoryPlan.upscale == "upscale.seedvr2"
+									categoryPlan.upscale == "upscale.seedvr2",
+									asset.definition->quantization
 								);
 							frameImage->pixels = frame.pixels;
 							if(terrainFamily.valid && groupIndex == 0)
@@ -6335,7 +6411,8 @@ GenerationRunSummary runGenerationJob(
 											: quantizationBits(
 												manifest,
 												5,
-												categoryPlan.upscale == "upscale.seedvr2"
+												categoryPlan.upscale == "upscale.seedvr2",
+												asset.definition->quantization
 											),
 										assetId,
 										resourcePath,
@@ -6353,7 +6430,8 @@ GenerationRunSummary runGenerationJob(
 										frameRefine,
 										frameEdgeFeather = resolveFrameEdgeFeather(
 											currentGroupOffset + frameIndex
-										)
+										),
+										assetDenoise = asset.definition->denoise
 									]()
 									{
 										if(frameRefine.has_value())
@@ -6392,7 +6470,8 @@ GenerationRunSummary runGenerationJob(
 											terrainFamilyPtr,
 											terrainFrameIndex,
 											seedVr2Seed,
-											frameEdgeFeather
+											frameEdgeFeather,
+											assetDenoise
 										);
 										if(!generatedOk
 											&& frameRefine.has_value()
@@ -6817,7 +6896,10 @@ GenerationRunSummary runGenerationJob(
 					: task.refine.model;
 				request.seed = task.refine.seed.value_or(42);
 				const int defaultSteps =
-					request.model == "qwen-image-2.1-turbo" ? 8 : 4;
+					(request.model == "qwen-image-2.1-turbo"
+					 || request.model == "qwen-image-edit-2511")
+					? 8
+					: 4;
 				request.steps = task.refine.steps.value_or(defaultSteps);
 				request.cfg = task.refine.cfg.value_or(1.0);
 				request.resolution = task.refine.resolution.value_or(640);

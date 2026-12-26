@@ -6145,6 +6145,306 @@ void testParseNvidiaGpuStatus()
 	CHECK(legacy.temperatureC < 0);
 }
 
+void testDagReusePlacementsAndTransforms(const std::filesystem::path & directory)
+{
+	const auto makeImage = [](uint32_t w, uint32_t h)
+	{
+		HighResMvp::DecodedImage img;
+		img.width = w;
+		img.height = h;
+		img.pixels.assign(static_cast<size_t>(w) * h * 4, 0);
+		return img;
+	};
+	const auto fillRect = [](
+		HighResMvp::DecodedImage & img,
+		uint32_t x0,
+		uint32_t y0,
+		uint32_t w,
+		uint32_t h,
+		unsigned char r,
+		unsigned char g,
+		unsigned char b
+	)
+	{
+		for(uint32_t y = y0; y < y0 + h; ++y)
+		{
+			for(uint32_t x = x0; x < x0 + w; ++x)
+			{
+				const size_t o = (static_cast<size_t>(y) * img.width + x) * 4;
+				img.pixels[o + 0] = r;
+				img.pixels[o + 1] = g;
+				img.pixels[o + 2] = b;
+				img.pixels[o + 3] = 255;
+			}
+		}
+	};
+
+	// Source: 8x8 icon with left half red and right half blue, opaque center.
+	HighResMvp::DecodedImage src = makeImage(8, 8);
+	fillRect(src, 1, 1, 3, 6, 220, 30, 30);
+	fillRect(src, 4, 1, 3, 6, 30, 60, 230);
+
+	HighResMvp::ManifestMapping mapping;
+	mapping.generic = true;
+	mapping.mode = "replace";
+	mapping.scope = "frame";
+	mapping.processing.algorithm = "precomposed";
+
+	HighResMvp::ManifestMappingOperation blankBg;
+	blankBg.type = "blank";
+	blankBg.output = "canvas";
+	blankBg.width = 20;
+	blankBg.height = 10;
+	blankBg.scaleWithOutput = true;
+	mapping.operations.push_back(blankBg);
+
+	HighResMvp::ManifestMappingOperation upSrc;
+	upSrc.type = "upscale";
+	upSrc.input = "source";
+	upSrc.output = "part:main";
+	mapping.operations.push_back(upSrc);
+
+	HighResMvp::ManifestMappingOperation trimSrc;
+	trimSrc.type = "trim";
+	trimSrc.input = "part:main";
+	trimSrc.output = "part:main";
+	trimSrc.threshold = 16;
+	mapping.operations.push_back(trimSrc);
+
+	// Placement 0: left half normal at (0, 1), 8x8.
+	HighResMvp::ManifestMappingOperation fit0;
+	fit0.type = "fit";
+	fit0.input = "part:main";
+	fit0.output = "p0";
+	fit0.fit = "stretch";
+	fit0.width = 8;
+	fit0.height = 8;
+	fit0.scaleWithOutput = true;
+	mapping.operations.push_back(fit0);
+
+	HighResMvp::ManifestMappingOperation comp0;
+	comp0.type = "composite";
+	comp0.input = "p0";
+	comp0.guide = "canvas";
+	comp0.left = 0;
+	comp0.top = 1;
+	comp0.scaleWithOutput = true;
+	mapping.operations.push_back(comp0);
+
+	// Placement 1: flipped horizontally + half opacity at (10.5, 1), 8x8.
+	HighResMvp::ManifestMappingOperation fit1;
+	fit1.type = "fit";
+	fit1.input = "part:main";
+	fit1.output = "p1";
+	fit1.fit = "stretch";
+	fit1.width = 8;
+	fit1.height = 8;
+	fit1.scaleWithOutput = true;
+	mapping.operations.push_back(fit1);
+
+	HighResMvp::ManifestMappingOperation flip1;
+	flip1.type = "flip";
+	flip1.input = "p1";
+	flip1.output = "p1";
+	flip1.horizontal = true;
+	mapping.operations.push_back(flip1);
+
+	HighResMvp::ManifestMappingOperation comp1;
+	comp1.type = "composite";
+	comp1.input = "p1";
+	comp1.guide = "canvas";
+	comp1.left = 10.5;
+	comp1.top = 1;
+	comp1.opacity = 0.5;
+	comp1.scaleWithOutput = true;
+	mapping.operations.push_back(comp1);
+
+	// Placement 2: rotated 90 degrees over placement 0 with box-center anchor.
+	HighResMvp::ManifestMappingOperation fit2;
+	fit2.type = "fit";
+	fit2.input = "part:main";
+	fit2.output = "p2";
+	fit2.fit = "stretch";
+	fit2.width = 4;
+	fit2.height = 4;
+	fit2.scaleWithOutput = true;
+	mapping.operations.push_back(fit2);
+
+	HighResMvp::ManifestMappingOperation rot2;
+	rot2.type = "rotate";
+	rot2.input = "p2";
+	rot2.output = "p2";
+	rot2.angle = 90.0;
+	mapping.operations.push_back(rot2);
+
+	HighResMvp::ManifestMappingOperation comp2;
+	comp2.type = "composite";
+	comp2.input = "p2";
+	comp2.guide = "canvas";
+	comp2.left = 6;
+	comp2.top = 3;
+	comp2.width = 4;
+	comp2.height = 4;
+	comp2.anchor = "box-center";
+	comp2.scaleWithOutput = true;
+	mapping.operations.push_back(comp2);
+
+	int upscaleCalls = 0;
+	HighResMvp::MappingExecutionContext ctx;
+	ctx.outputScale = 2;
+	ctx.upscaleX4 = [&upscaleCalls](
+		const HighResMvp::DecodedImage & in,
+		HighResMvp::DecodedImage & out,
+		std::string & err
+	)
+	{
+		++upscaleCalls;
+		return HighResMvp::resizeArea(in, in.width * 4, in.height * 4, out, err);
+	};
+
+	HighResMvp::DecodedImage output;
+	std::string error;
+	CHECK(HighResMvp::processMappingLayers(
+		mapping,
+		{HighResMvp::MappingLayer{"source", src}},
+		output,
+		error,
+		2,
+		&ctx
+	));
+	// Shared part must be upscaled only once across all 3 placements.
+	CHECK(upscaleCalls == 1);
+	CHECK(output.width == 40);
+	CHECK(output.height == 20);
+	// Corner outside all placements remains transparent.
+	CHECK(output.pixels[(0 * output.width + 0) * 4 + 3] == 0);
+	// Placement 0 left side (x=2, y=10) is red (opaque).
+	const size_t p0Left = (10 * output.width + 2) * 4;
+	CHECK(output.pixels[p0Left + 3] == 255);
+	CHECK(output.pixels[p0Left + 0] > 180);
+	CHECK(output.pixels[p0Left + 2] < 80);
+	// Placement 1 starts at 10.5 * 2 = 21; flipped horizontally -> left side is blue with ~50% alpha.
+	const size_t p1Left = (10 * output.width + 22) * 4;
+	CHECK(output.pixels[p1Left + 3] >= 115 && output.pixels[p1Left + 3] <= 140);
+	CHECK(output.pixels[p1Left + 2] > 180);
+	CHECK(output.pixels[p1Left + 0] < 80);
+
+	// Round-trip manifest codec for new DAG operation fields.
+	const HighResMvp::GenerationJob parsed = HighResMvp::parseManifest(
+		R"({
+			"manifestVersion": 1,
+			"categories": [{
+				"id": "cat",
+				"files": [{
+					"id": "src1",
+					"source": {"path": "src.png"},
+					"type": "image",
+					"quantization": {"mode": "fixed", "bits": 6},
+					"denoise": {"enabled": true, "radius": 3, "spatialSigma": 2.2, "colorSigma": 20.5}
+				}]
+			}],
+			"output": {"directory": "out"},
+			"mappings": [{
+				"id": "dag-placement-test",
+				"action": "override",
+				"mode": "replace",
+				"scope": "frame",
+				"sources": [{"category": "cat", "file": "src1", "role": "source"}],
+				"target": {"category": "cat", "resourceId": "out1", "kind": "image", "groupIndex": 0, "frameIndex": 0},
+				"scales": [2],
+				"operations": [
+					{"type": "blank", "output": "canvas", "width": 20, "height": 10, "scaleWithOutput": true},
+					{"type": "upscale", "input": "source", "output": "part:main"},
+					{"type": "fit", "input": "part:main", "output": "p1", "fit": "stretch", "width": 8, "height": 8, "scaleWithOutput": true},
+					{"type": "rotate", "input": "p1", "output": "p1", "angle": 90},
+					{"type": "composite", "input": "p1", "guide": "canvas", "left": 10.5, "top": 1, "width": 8, "height": 8, "anchor": "box-center", "opacity": 0.5, "scaleWithOutput": true}
+				],
+				"processing": {"algorithm": "precomposed", "operations": []}
+			}],
+			"generation": {"scales": [2]}
+		})",
+		directory / "dag-manifest.json"
+	);
+	const HighResMvp::GenerationJob decoded = HighResMvp::decodeGenerationJob(
+		HighResMvp::encodeGenerationJob(parsed),
+		directory / "dag-manifest.json"
+	);
+	CHECK(decoded.mappings.size() == 1);
+	const auto & ops = decoded.mappings.front().operations;
+	CHECK(ops.size() == 5);
+	CHECK(ops.at(0).type == "blank");
+	CHECK(ops.at(0).output == "canvas");
+	CHECK(ops.at(1).output == "part:main");
+	CHECK(std::abs(ops.at(3).angle - 90.0) < 1e-6);
+	CHECK(std::abs(ops.at(4).left - 10.5) < 1e-6);
+	CHECK(std::abs(ops.at(4).opacity - 0.5) < 1e-6);
+	CHECK(ops.at(4).anchor == "box-center");
+	const auto & file0 = decoded.categories.front().files.front();
+	CHECK(file0.quantization.has_value());
+	CHECK(file0.quantization->mode == HighResMvp::QuantizationMode::FIXED);
+	CHECK(file0.quantization->bits == 6);
+	CHECK(file0.denoise.has_value());
+	CHECK(file0.denoise->enabled.value_or(false));
+	CHECK(file0.denoise->radius == 3);
+	CHECK(std::abs(file0.denoise->spatialSigma - 2.2f) < 1e-4f);
+	CHECK(std::abs(file0.denoise->colorSigma - 20.5f) < 1e-4f);
+
+	// Arbitrary-angle supersampled bicubic rotation + vertical flip centered onto a fixed canvas.
+	HighResMvp::DecodedImage diag;
+	diag.width = 30;
+	diag.height = 30;
+	diag.pixels.assign(30 * 30 * 4, 0);
+	for(uint32_t i = 5; i < 25; ++i)
+	{
+		for(int dy = -1; dy <= 1; ++dy)
+		{
+			const int py = static_cast<int>(29 - i) + dy;
+			if(py < 0 || py >= 30)
+				continue;
+			const size_t off = (static_cast<size_t>(py) * 30 + i) * 4;
+			diag.pixels[off + 0] = 200;
+			diag.pixels[off + 1] = 80;
+			diag.pixels[off + 2] = 40;
+			diag.pixels[off + 3] = 255;
+		}
+	}
+	HighResMvp::DecodedImage rotPos;
+	HighResMvp::DecodedImage rotFlipped;
+	CHECK(HighResMvp::rotateImage(diag, 22.5, rotPos, error));
+	CHECK(rotPos.width > diag.width && rotPos.height > diag.height);
+	CHECK(HighResMvp::flipImage(rotPos, false, true, rotFlipped, error));
+	HighResMvp::DecodedImage blankCanvas;
+	blankCanvas.width = 30;
+	blankCanvas.height = 30;
+	blankCanvas.pixels.assign(30 * 30 * 4, 0);
+	HighResMvp::DecodedImage centeredPos;
+	HighResMvp::DecodedImage centeredNeg;
+	CHECK(HighResMvp::compositeImage(
+		blankCanvas,
+		rotPos,
+		(static_cast<int>(blankCanvas.width) - static_cast<int>(rotPos.width)) / 2,
+		(static_cast<int>(blankCanvas.height) - static_cast<int>(rotPos.height)) / 2,
+		centeredPos,
+		error
+	));
+	CHECK(HighResMvp::compositeImage(
+		blankCanvas,
+		rotFlipped,
+		(static_cast<int>(blankCanvas.width) - static_cast<int>(rotFlipped.width)) / 2,
+		(static_cast<int>(blankCanvas.height) - static_cast<int>(rotFlipped.height)) / 2,
+		centeredNeg,
+		error
+	));
+	// Center pixel remains opaque warm brown; transparent corner stays clear.
+	const size_t midOff = (15 * 30 + 15) * 4;
+	CHECK(centeredPos.pixels[midOff + 3] > 200);
+	CHECK(centeredPos.pixels[midOff + 0] > 160);
+	CHECK(centeredPos.pixels[0 * 4 + 3] == 0);
+	CHECK(centeredNeg.pixels[(14 * 30 + 15) * 4 + 3] > 200);
+
+	std::cout << "[PASS] DAG reuse placements and transforms\n";
+}
+
 int main(int argc, char ** argv)
 {
 	const std::filesystem::path directory =
@@ -6218,6 +6518,7 @@ int main(int argc, char ** argv)
 		testGenericUpscaledForegroundComposition();
 		testCropUpscaledReusesGeneratedPackSource(directory);
 		testSpecializedCropUpscaledKeepBlackBorder();
+		testDagReusePlacementsAndTransforms(directory);
 		std::filesystem::remove_all(directory);
 		std::cout << "[PASS] core generator tests\n";
 		return 0;

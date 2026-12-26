@@ -1730,6 +1730,254 @@ bool flipImage(
 	return true;
 }
 
+bool rotateImage(
+	const DecodedImage & source,
+	double angleDegrees,
+	DecodedImage & target,
+	std::string & error
+)
+{
+	if(source.width == 0 || source.height == 0
+		|| source.pixels.size() != static_cast<size_t>(source.width) * source.height * 4)
+	{
+		error = "Cannot rotate an invalid image.";
+		return false;
+	}
+	if(!std::isfinite(angleDegrees))
+	{
+		error = "Rotation angle must be finite.";
+		return false;
+	}
+	double normalized = std::fmod(angleDegrees, 360.0);
+	if(normalized < 0.0)
+		normalized += 360.0;
+	if(normalized < 1e-4 || std::abs(normalized - 360.0) < 1e-4)
+	{
+		target = source;
+		return true;
+	}
+
+	const auto copyExactQuarterTurn = [&](int quarterTurns)
+	{
+		const uint32_t dstW = (quarterTurns % 2 == 0) ? source.width : source.height;
+		const uint32_t dstH = (quarterTurns % 2 == 0) ? source.height : source.width;
+		target.width = dstW;
+		target.height = dstH;
+		target.quantizationBits = source.quantizationBits;
+		target.pixels.resize(static_cast<size_t>(dstW) * dstH * 4);
+		for(uint32_t y = 0; y < dstH; ++y)
+		{
+			for(uint32_t x = 0; x < dstW; ++x)
+			{
+				uint32_t sx = 0;
+				uint32_t sy = 0;
+				if(quarterTurns == 1)
+				{
+					sx = y;
+					sy = source.height - 1 - x;
+				}
+				else if(quarterTurns == 2)
+				{
+					sx = source.width - 1 - x;
+					sy = source.height - 1 - y;
+				}
+				else
+				{
+					sx = source.width - 1 - y;
+					sy = x;
+				}
+				const size_t srcOffset =
+					(static_cast<size_t>(sy) * source.width + sx) * 4;
+				const size_t dstOffset =
+					(static_cast<size_t>(y) * dstW + x) * 4;
+				std::copy_n(
+					source.pixels.begin() + srcOffset,
+					4,
+					target.pixels.begin() + dstOffset
+				);
+			}
+		}
+	};
+	if(std::abs(normalized - 90.0) < 1e-4)
+	{
+		copyExactQuarterTurn(1);
+		return true;
+	}
+	if(std::abs(normalized - 180.0) < 1e-4)
+	{
+		copyExactQuarterTurn(2);
+		return true;
+	}
+	if(std::abs(normalized - 270.0) < 1e-4)
+	{
+		copyExactQuarterTurn(3);
+		return true;
+	}
+
+	constexpr double pi = 3.14159265358979323846;
+	const double radians = normalized * (pi / 180.0);
+	const double cosA = std::cos(radians);
+	const double sinA = std::sin(radians);
+	const double srcW = static_cast<double>(source.width);
+	const double srcH = static_cast<double>(source.height);
+	const uint32_t dstW = std::max<uint32_t>(
+		1,
+		static_cast<uint32_t>(std::ceil(std::abs(srcW * cosA) + std::abs(srcH * sinA)))
+	);
+	const uint32_t dstH = std::max<uint32_t>(
+		1,
+		static_cast<uint32_t>(std::ceil(std::abs(srcW * sinA) + std::abs(srcH * cosA)))
+	);
+
+	target.width = dstW;
+	target.height = dstH;
+	target.quantizationBits = source.quantizationBits;
+	target.pixels.assign(static_cast<size_t>(dstW) * dstH * 4, 0);
+
+	const int srcWidthInt = static_cast<int>(source.width);
+	const int srcHeightInt = static_cast<int>(source.height);
+	std::vector<float> premul(static_cast<size_t>(source.width) * source.height * 4);
+	for(size_t i = 0; i < static_cast<size_t>(source.width) * source.height; ++i)
+	{
+		const size_t offset = i * 4;
+		const float alpha = source.pixels[offset + 3] / 255.0f;
+		premul[offset + 0] = source.pixels[offset + 0] * alpha;
+		premul[offset + 1] = source.pixels[offset + 1] * alpha;
+		premul[offset + 2] = source.pixels[offset + 2] * alpha;
+		premul[offset + 3] = alpha;
+	}
+
+	const auto cubic = [](double value) -> double
+	{
+		constexpr double a = -0.5;
+		value = std::abs(value);
+		if(value <= 1.0)
+			return (a + 2.0) * value * value * value - (a + 3.0) * value * value + 1.0;
+		if(value < 2.0)
+			return a * value * value * value - 5.0 * a * value * value + 8.0 * a * value - 4.0 * a;
+		return 0.0;
+	};
+
+	const auto sampleBicubic = [&](double sx, double sy, double & outR, double & outG, double & outB, double & outA)
+	{
+		if(sx < -2.0 || sy < -2.0 || sx > srcW + 1.0 || sy > srcH + 1.0)
+		{
+			outR = outG = outB = outA = 0.0;
+			return;
+		}
+		const int baseX = static_cast<int>(std::floor(sx));
+		const int baseY = static_cast<int>(std::floor(sy));
+		double wx[4];
+		double wy[4];
+		for(int k = 0; k < 4; ++k)
+		{
+			wx[k] = cubic(sx - static_cast<double>(baseX - 1 + k));
+			wy[k] = cubic(sy - static_cast<double>(baseY - 1 + k));
+		}
+
+		double pr = 0.0;
+		double pg = 0.0;
+		double pb = 0.0;
+		double a = 0.0;
+		for(int ky = 0; ky < 4; ++ky)
+		{
+			const int py = baseY - 1 + ky;
+			if(py < 0 || py >= srcHeightInt)
+				continue;
+			const double weightY = wy[ky];
+			const size_t rowOffset = static_cast<size_t>(py) * source.width * 4;
+			for(int kx = 0; kx < 4; ++kx)
+			{
+				const int px = baseX - 1 + kx;
+				if(px < 0 || px >= srcWidthInt)
+					continue;
+				const double weight = weightY * wx[kx];
+				const size_t offset = rowOffset + static_cast<size_t>(px) * 4;
+				pr += premul[offset + 0] * weight;
+				pg += premul[offset + 1] * weight;
+				pb += premul[offset + 2] * weight;
+				a += premul[offset + 3] * weight;
+			}
+		}
+
+		outA = std::clamp(a, 0.0, 1.0);
+		if(outA <= 1e-6)
+		{
+			outR = outG = outB = outA = 0.0;
+			return;
+		}
+		const double maxPremul = 255.0 * outA;
+		outR = std::clamp(pr, 0.0, maxPremul);
+		outG = std::clamp(pg, 0.0, maxPremul);
+		outB = std::clamp(pb, 0.0, maxPremul);
+	};
+
+	const double srcCx = (srcW - 1.0) * 0.5;
+	const double srcCy = (srcH - 1.0) * 0.5;
+	const double dstCx = (static_cast<double>(dstW) - 1.0) * 0.5;
+	const double dstCy = (static_cast<double>(dstH) - 1.0) * 0.5;
+	constexpr double subOffsets[2] = {-0.25, 0.25};
+
+	for(uint32_t y = 0; y < dstH; ++y)
+	{
+		const double baseDy = static_cast<double>(y) - dstCy;
+		for(uint32_t x = 0; x < dstW; ++x)
+		{
+			const double baseDx = static_cast<double>(x) - dstCx;
+			const double centerSx = baseDx * cosA + baseDy * sinA + srcCx;
+			const double centerSy = -baseDx * sinA + baseDy * cosA + srcCy;
+			if(centerSx < -3.0 || centerSy < -3.0 || centerSx > srcW + 2.0 || centerSy > srcH + 2.0)
+				continue;
+
+			double sumR = 0.0;
+			double sumG = 0.0;
+			double sumB = 0.0;
+			double sumA = 0.0;
+			for(double oy : subOffsets)
+			{
+				const double dy = baseDy + oy;
+				for(double ox : subOffsets)
+				{
+					const double dx = baseDx + ox;
+					const double sx = dx * cosA + dy * sinA + srcCx;
+					const double sy = -dx * sinA + dy * cosA + srcCy;
+					double r = 0.0;
+					double g = 0.0;
+					double b = 0.0;
+					double a = 0.0;
+					sampleBicubic(sx, sy, r, g, b, a);
+					sumR += r;
+					sumG += g;
+					sumB += b;
+					sumA += a;
+				}
+			}
+
+			const double a = sumA * 0.25;
+			if(a <= 1e-6)
+				continue;
+			const double pr = sumR * 0.25;
+			const double pg = sumG * 0.25;
+			const double pb = sumB * 0.25;
+
+			const size_t dstOffset = (static_cast<size_t>(y) * dstW + x) * 4;
+			target.pixels[dstOffset + 0] = static_cast<unsigned char>(
+				std::clamp(std::lround(pr / a), 0L, 255L)
+			);
+			target.pixels[dstOffset + 1] = static_cast<unsigned char>(
+				std::clamp(std::lround(pg / a), 0L, 255L)
+			);
+			target.pixels[dstOffset + 2] = static_cast<unsigned char>(
+				std::clamp(std::lround(pb / a), 0L, 255L)
+			);
+			target.pixels[dstOffset + 3] = static_cast<unsigned char>(
+				std::clamp(std::lround(a * 255.0), 0L, 255L)
+			);
+		}
+	}
+	return true;
+}
+
 bool keyBackground(
 	const DecodedImage & source,
 	int threshold,
@@ -1906,7 +2154,8 @@ bool compositeImage(
 	int left,
 	int top,
 	DecodedImage & target,
-	std::string & error
+	std::string & error,
+	double opacity
 )
 {
 	if(background.width == 0 || background.height == 0
@@ -1919,7 +2168,12 @@ bool compositeImage(
 		error = "Cannot composite invalid images.";
 		return false;
 	}
+	const double clampedOpacity = std::clamp(opacity, 0.0, 1.0);
 	target = background;
+	if(target.quantizationBits == 0)
+		target.quantizationBits = foreground.quantizationBits;
+	if(clampedOpacity <= 0.0)
+		return true;
 	for(uint32_t y = 0; y < foreground.height; ++y)
 	{
 		const int targetY = top + static_cast<int>(y);
@@ -1936,7 +2190,7 @@ bool compositeImage(
 				(static_cast<size_t>(targetY) * target.width + targetX) * 4;
 
 			const double foregroundAlpha =
-				foreground.pixels[foregroundOffset + 3] / 255.0;
+				(foreground.pixels[foregroundOffset + 3] / 255.0) * clampedOpacity;
 			const double backgroundAlpha =
 				target.pixels[targetOffset + 3] / 255.0;
 			const double outputAlpha =

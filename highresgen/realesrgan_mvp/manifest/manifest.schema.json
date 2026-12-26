@@ -376,6 +376,42 @@
         "recursive": {
           "type": "boolean"
         },
+        "quantization": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "enum": ["source", "fixed", "none"]
+            },
+            "bits": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8
+            }
+          }
+        },
+        "denoise": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8
+            },
+            "spatialSigma": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "colorSigma": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        },
         "include": {
           "type": "array",
           "items": {
@@ -582,10 +618,15 @@
                   "crop-upscaled",
                   "keep-black-border",
                   "upscale",
-                  "clean-background"
+                  "clean-background",
+                  "blank",
+                  "rotate"
                 ]
               },
               "input": {
+                "type": "string"
+              },
+              "output": {
                 "type": "string"
               },
               "guide": {
@@ -604,28 +645,37 @@
                   "bottom-center",
                   "top-center",
                   "center-left",
-                  "center-right"
+                  "center-right",
+                  "box-center"
                 ]
               },
               "x": {
-                "type": "integer"
+                "type": "number"
               },
               "y": {
-                "type": "integer"
+                "type": "number"
               },
               "width": {
-                "type": "integer",
-                "minimum": 1
+                "type": "number",
+                "exclusiveMinimum": 0
               },
               "height": {
-                "type": "integer",
-                "minimum": 1
+                "type": "number",
+                "exclusiveMinimum": 0
               },
               "left": {
-                "type": "integer"
+                "type": "number"
               },
               "top": {
-                "type": "integer"
+                "type": "number"
+              },
+              "opacity": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "angle": {
+                "type": "number"
               },
               "tolerance": {
                 "type": "integer",

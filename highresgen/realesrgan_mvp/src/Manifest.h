@@ -274,6 +274,8 @@ struct ManifestInput
 	std::optional<ManifestEdgeFeather> edgeFeather;
 	/// 1-based frame index -> per-frame boundary feather configuration.
 	std::map<int, ManifestEdgeFeather> frameEdgeFeathers;
+	std::optional<ManifestQuantization> quantization;
+	std::optional<ManifestDenoise> denoise;
 	bool recursive = false;
 	std::vector<std::string> include;
 	std::vector<std::string> exclude;
@@ -348,15 +350,18 @@ struct ManifestMappingOperation
 {
 	std::string type;
 	std::string input;
+	std::string output;
 	std::string guide;
 	std::string fit = "contain";
 	std::string anchor;
-	int x = 0;
-	int y = 0;
-	int width = 0;
-	int height = 0;
-	int left = 0;
-	int top = 0;
+	double x = 0.0;
+	double y = 0.0;
+	double width = 0.0;
+	double height = 0.0;
+	double left = 0.0;
+	double top = 0.0;
+	double opacity = 1.0;
+	double angle = 0.0;
 	int tolerance = 0;
 	int threshold = 0;
 	int sourceWidth = 0;

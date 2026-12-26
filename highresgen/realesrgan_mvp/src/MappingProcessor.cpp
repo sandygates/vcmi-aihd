@@ -32,16 +32,16 @@ DecodedImage & requireLayer(
 	return layer->second;
 }
 
-int scaledGeometry(int value, int scale)
+int scaledGeometry(double value, int scale)
 {
-	if(value == 0 || scale == 1)
-		return value;
-	const int64_t result =
-		static_cast<int64_t>(value) * std::max(1, scale);
-	if(result > std::numeric_limits<int>::max()
-		|| result < std::numeric_limits<int>::min())
+	if(value == 0.0)
+		return 0;
+	const double result = value * static_cast<double>(std::max(1, scale));
+	if(!std::isfinite(result)
+		|| result > static_cast<double>(std::numeric_limits<int>::max())
+		|| result < static_cast<double>(std::numeric_limits<int>::min()))
 		throw std::invalid_argument("Scaled mapping geometry is out of range.");
-	return static_cast<int>(result);
+	return static_cast<int>(std::lround(result));
 }
 
 bool applyContourMask(
@@ -534,22 +534,55 @@ bool processMappingLayers(
 			{
 				const std::string inputRole =
 					operation.input.empty() ? currentRole : operation.input;
+				const std::string outputRole =
+					operation.output.empty() ? inputRole : operation.output;
+				const auto writeOutputLayer = [&](DecodedImage && image, int nextScale)
+				{
+					images[outputRole] = std::move(image);
+					layerScales[outputRole] = std::max(1, nextScale);
+					if(!operation.output.empty())
+						currentRole = outputRole;
+				};
 				const int geometryScale = operation.scaleWithOutput
 					? std::max(1, outputScale)
 					: 1;
-				if(inputRole == "mask"
+				if(operation.type != "blank"
+					&& inputRole == "mask"
 					&& !normalizeMask(
 						requireLayer(images, inputRole),
 						error
 					))
 					return false;
 				DecodedImage transformed;
-				if(operation.type == "upscale")
+				if(operation.type == "blank")
 				{
+					const std::string blankRole = !operation.output.empty()
+						? operation.output
+						: (!operation.input.empty() ? operation.input : std::string("background"));
+					const uint32_t canvasWidth = static_cast<uint32_t>(
+						std::max(1, scaledGeometry(operation.width, geometryScale))
+					);
+					const uint32_t canvasHeight = static_cast<uint32_t>(
+						std::max(1, scaledGeometry(operation.height, geometryScale))
+					);
+					transformed.width = canvasWidth;
+					transformed.height = canvasHeight;
+					transformed.quantizationBits = 0;
+					transformed.pixels.assign(
+						static_cast<size_t>(canvasWidth) * canvasHeight * 4,
+						0
+					);
+					images[blankRole] = std::move(transformed);
+					layerScales[blankRole] = 1;
+					currentRole = blankRole;
+				}
+				else if(operation.type == "upscale")
+				{
+					const DecodedImage & sourceLayer =
+						requireLayer(images, inputRole);
+					const int inputScale = std::max(1, layerScales[inputRole]);
 					if(executionContext != nullptr && executionContext->upscaleX4)
 					{
-						const DecodedImage & sourceLayer =
-							requireLayer(images, inputRole);
 						if(!executionContext->upscaleX4(
 							sourceLayer,
 							transformed,
@@ -564,10 +597,15 @@ bool processMappingLayers(
 									transformed.width / sourceLayer.width
 								)
 								: 4;
-						layerScales[inputRole] =
-							std::max(1, layerScales[inputRole])
-							* std::max(1, factor);
-						requireLayer(images, inputRole) = std::move(transformed);
+						writeOutputLayer(
+							std::move(transformed),
+							inputScale * std::max(1, factor)
+						);
+					}
+					else if(outputRole != inputRole)
+					{
+						DecodedImage copy = sourceLayer;
+						writeOutputLayer(std::move(copy), inputScale);
 					}
 				}
 				else if(operation.type == "clean-background")
@@ -590,7 +628,7 @@ bool processMappingLayers(
 						error
 					))
 						return false;
-					requireLayer(images, inputRole) = std::move(transformed);
+					writeOutputLayer(std::move(transformed), layerScales[inputRole]);
 				}
 				else if(operation.type == "crop" || operation.type == "crop-upscaled")
 				{
@@ -602,51 +640,49 @@ bool processMappingLayers(
 						scaledGeometry(operation.x, cropScale),
 						scaledGeometry(operation.y, cropScale),
 						static_cast<uint32_t>(
-							scaledGeometry(operation.width, cropScale)
+							std::max(1, scaledGeometry(operation.width, cropScale))
 						),
 						static_cast<uint32_t>(
-							scaledGeometry(operation.height, cropScale)
+							std::max(1, scaledGeometry(operation.height, cropScale))
 						),
 						transformed,
 						error
 					))
 						return false;
-					requireLayer(images, inputRole) = std::move(transformed);
+					writeOutputLayer(std::move(transformed), layerScales[inputRole]);
 				}
 				else if(operation.type == "resize")
 				{
 					if(!resizeArea(
 						requireLayer(images, inputRole),
 						static_cast<uint32_t>(
-							scaledGeometry(operation.width, geometryScale)
+							std::max(1, scaledGeometry(operation.width, geometryScale))
 						),
 						static_cast<uint32_t>(
-							scaledGeometry(operation.height, geometryScale)
+							std::max(1, scaledGeometry(operation.height, geometryScale))
 						),
 						transformed,
 						error
 					))
 						return false;
-					layerScales[inputRole] = 1;
-					requireLayer(images, inputRole) = std::move(transformed);
+					writeOutputLayer(std::move(transformed), 1);
 				}
 				else if(operation.type == "fit")
 				{
 					if(!fitImage(
 						requireLayer(images, inputRole),
 						static_cast<uint32_t>(
-							scaledGeometry(operation.width, geometryScale)
+							std::max(1, scaledGeometry(operation.width, geometryScale))
 						),
 						static_cast<uint32_t>(
-							scaledGeometry(operation.height, geometryScale)
+							std::max(1, scaledGeometry(operation.height, geometryScale))
 						),
 						operation.fit,
 						transformed,
 						error
 					))
 						return false;
-					layerScales[inputRole] = 1;
-					requireLayer(images, inputRole) = std::move(transformed);
+					writeOutputLayer(std::move(transformed), 1);
 				}
 				else if(operation.type == "trim")
 				{
@@ -657,7 +693,7 @@ bool processMappingLayers(
 						error
 					))
 						return false;
-					requireLayer(images, inputRole) = std::move(transformed);
+					writeOutputLayer(std::move(transformed), layerScales[inputRole]);
 				}
 				else if(operation.type == "flip")
 				{
@@ -669,7 +705,18 @@ bool processMappingLayers(
 						error
 					))
 						return false;
-					requireLayer(images, inputRole) = std::move(transformed);
+					writeOutputLayer(std::move(transformed), layerScales[inputRole]);
+				}
+				else if(operation.type == "rotate")
+				{
+					if(!rotateImage(
+						requireLayer(images, inputRole),
+						operation.angle,
+						transformed,
+						error
+					))
+						return false;
+					writeOutputLayer(std::move(transformed), layerScales[inputRole]);
 				}
 				else if(operation.type == "key" || operation.type == "cutout")
 				{
@@ -681,7 +728,7 @@ bool processMappingLayers(
 						error
 					))
 						return false;
-					requireLayer(images, inputRole) = std::move(transformed);
+					writeOutputLayer(std::move(transformed), layerScales[inputRole]);
 				}
 				else if(operation.type == "contour")
 				{
@@ -692,7 +739,7 @@ bool processMappingLayers(
 						error
 					))
 						return false;
-					requireLayer(images, inputRole) = std::move(transformed);
+					writeOutputLayer(std::move(transformed), layerScales[inputRole]);
 				}
 				else if(operation.type == "mask")
 				{
@@ -728,7 +775,7 @@ bool processMappingLayers(
 						error
 					))
 						return false;
-					requireLayer(images, inputRole) = std::move(transformed);
+					writeOutputLayer(std::move(transformed), layerScales[inputRole]);
 				}
 				else if(operation.type == "keep-black-border")
 				{
@@ -744,7 +791,7 @@ bool processMappingLayers(
 						error
 					))
 						return false;
-					requireLayer(images, inputRole) = std::move(transformed);
+					writeOutputLayer(std::move(transformed), layerScales[inputRole]);
 				}
 				else if(operation.type == "composite")
 				{
@@ -752,39 +799,57 @@ bool processMappingLayers(
 						operation.input.empty() ? "foreground" : operation.input;
 					const std::string backgroundRole =
 						operation.guide.empty() ? currentRole : operation.guide;
+					const std::string compositeOutput =
+						operation.output.empty() ? backgroundRole : operation.output;
 					const DecodedImage & background =
 						requireLayer(images, backgroundRole);
 					const DecodedImage & foreground =
 						requireLayer(images, foregroundRole);
 					int left = scaledGeometry(operation.left, geometryScale);
 					int top = scaledGeometry(operation.top, geometryScale);
-					if(operation.anchor == "center"
-						|| operation.anchor == "bottom-center"
-						|| operation.anchor == "top-center")
+					if(operation.anchor == "box-center"
+						&& operation.width > 0.0
+						&& operation.height > 0.0)
 					{
-						left = (
-							static_cast<int>(background.width)
-							- static_cast<int>(foreground.width)
-						) / 2;
+						left = scaledGeometry(
+							operation.left + operation.width * 0.5,
+							geometryScale
+						) - static_cast<int>(foreground.width) / 2;
+						top = scaledGeometry(
+							operation.top + operation.height * 0.5,
+							geometryScale
+						) - static_cast<int>(foreground.height) / 2;
 					}
-					else if(operation.anchor == "center-right")
+					else
 					{
-						left = static_cast<int>(background.width)
-							- static_cast<int>(foreground.width);
-					}
-					if(operation.anchor == "center"
-						|| operation.anchor == "center-left"
-						|| operation.anchor == "center-right")
-					{
-						top = (
-							static_cast<int>(background.height)
-							- static_cast<int>(foreground.height)
-						) / 2;
-					}
-					else if(operation.anchor == "bottom-center")
-					{
-						top = static_cast<int>(background.height)
-							- static_cast<int>(foreground.height);
+						if(operation.anchor == "center"
+							|| operation.anchor == "bottom-center"
+							|| operation.anchor == "top-center")
+						{
+							left = (
+								static_cast<int>(background.width)
+								- static_cast<int>(foreground.width)
+							) / 2;
+						}
+						else if(operation.anchor == "center-right")
+						{
+							left = static_cast<int>(background.width)
+								- static_cast<int>(foreground.width);
+						}
+						if(operation.anchor == "center"
+							|| operation.anchor == "center-left"
+							|| operation.anchor == "center-right")
+						{
+							top = (
+								static_cast<int>(background.height)
+								- static_cast<int>(foreground.height)
+							) / 2;
+						}
+						else if(operation.anchor == "bottom-center")
+						{
+							top = static_cast<int>(background.height)
+								- static_cast<int>(foreground.height);
+						}
 					}
 					if(!compositeImage(
 						background,
@@ -792,21 +857,24 @@ bool processMappingLayers(
 						left,
 						top,
 						transformed,
-						error
+						error,
+						operation.opacity
 					))
 						return false;
-					requireLayer(images, backgroundRole) = std::move(transformed);
-					currentRole = backgroundRole;
+					images[compositeOutput] = std::move(transformed);
+					layerScales[compositeOutput] =
+						std::max(1, layerScales[backgroundRole]);
+					currentRole = compositeOutput;
 				}
 				else if(operation.type == "canvas")
 				{
 					if(!placeOnCanvas(
 						requireLayer(images, inputRole),
 						static_cast<uint32_t>(
-							scaledGeometry(operation.width, geometryScale)
+							std::max(1, scaledGeometry(operation.width, geometryScale))
 						),
 						static_cast<uint32_t>(
-							scaledGeometry(operation.height, geometryScale)
+							std::max(1, scaledGeometry(operation.height, geometryScale))
 						),
 						scaledGeometry(operation.left, geometryScale),
 						scaledGeometry(operation.top, geometryScale),
@@ -814,7 +882,7 @@ bool processMappingLayers(
 						error
 					))
 						return false;
-					requireLayer(images, inputRole) = std::move(transformed);
+					writeOutputLayer(std::move(transformed), 1);
 				}
 				else
 				{
@@ -842,6 +910,8 @@ bool processMappingLayers(
 		}
 
 		output = requireLayer(images, currentRole);
+		if(output.quantizationBits == 0)
+			output.quantizationBits = 8;
 		if(mapping.target.canvas)
 		{
 			DecodedImage canvas;

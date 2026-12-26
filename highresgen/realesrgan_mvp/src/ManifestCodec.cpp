@@ -11,6 +11,7 @@
 
 #include "json.hpp"
 
+#include <cmath>
 #include <fstream>
 #include <stdexcept>
 #include <utility>
@@ -360,6 +361,27 @@ Value encodeInput(const HighResMvp::ManifestInput & input)
 		if(!frameEdgeFeathers.obj().empty())
 			object["frameEdgeFeathers"] = std::move(frameEdgeFeathers);
 	}
+	if(input.quantization)
+	{
+		Value quantization;
+		quantization.set_object();
+		quantization.obj()["mode"] = stringValue(
+			quantizationName(input.quantization->mode)
+		);
+		quantization.obj()["bits"] = integerValue(input.quantization->bits);
+		object["quantization"] = std::move(quantization);
+	}
+	if(input.denoise)
+	{
+		Value denoise;
+		denoise.set_object();
+		if(input.denoise->enabled)
+			denoise.obj()["enabled"] = booleanValue(*input.denoise->enabled);
+		denoise.obj()["radius"] = integerValue(input.denoise->radius);
+		denoise.obj()["spatialSigma"] = numberValue(input.denoise->spatialSigma);
+		denoise.obj()["colorSigma"] = numberValue(input.denoise->colorSigma);
+		object["denoise"] = std::move(denoise);
+	}
 	object["recursive"] = booleanValue(input.recursive);
 	if(!input.include.empty())
 		object["include"] = stringArray(input.include);
@@ -452,29 +474,42 @@ Value encodeMapping(const HighResMvp::ManifestMapping & mapping)
 		operations.set_array();
 		for(const HighResMvp::ManifestMappingOperation & operation : mapping.operations)
 		{
+			const auto geometryJsonValue = [](double number) -> Value
+			{
+				const double rounded = std::round(number);
+				if(std::abs(number - rounded) < 1e-6)
+					return integerValue(static_cast<int64_t>(rounded));
+				return numberValue(number);
+			};
 			Value value;
 			value.set_object();
 			value.obj()["type"] = stringValue(operation.type);
 			if(!operation.input.empty())
 				value.obj()["input"] = stringValue(operation.input);
+			if(!operation.output.empty())
+				value.obj()["output"] = stringValue(operation.output);
 			if(!operation.guide.empty())
 				value.obj()["guide"] = stringValue(operation.guide);
 			if(operation.fit != "contain")
 				value.obj()["fit"] = stringValue(operation.fit);
 			if(!operation.anchor.empty())
 				value.obj()["anchor"] = stringValue(operation.anchor);
-			if(operation.x != 0)
-				value.obj()["x"] = integerValue(operation.x);
-			if(operation.y != 0)
-				value.obj()["y"] = integerValue(operation.y);
-			if(operation.width != 0)
-				value.obj()["width"] = integerValue(operation.width);
-			if(operation.height != 0)
-				value.obj()["height"] = integerValue(operation.height);
-			if(operation.left != 0)
-				value.obj()["left"] = integerValue(operation.left);
-			if(operation.top != 0)
-				value.obj()["top"] = integerValue(operation.top);
+			if(operation.x != 0.0)
+				value.obj()["x"] = geometryJsonValue(operation.x);
+			if(operation.y != 0.0)
+				value.obj()["y"] = geometryJsonValue(operation.y);
+			if(operation.width != 0.0)
+				value.obj()["width"] = geometryJsonValue(operation.width);
+			if(operation.height != 0.0)
+				value.obj()["height"] = geometryJsonValue(operation.height);
+			if(operation.left != 0.0)
+				value.obj()["left"] = geometryJsonValue(operation.left);
+			if(operation.top != 0.0)
+				value.obj()["top"] = geometryJsonValue(operation.top);
+			if(std::abs(operation.opacity - 1.0) > 1e-6)
+				value.obj()["opacity"] = numberValue(operation.opacity);
+			if(std::abs(operation.angle) > 1e-6)
+				value.obj()["angle"] = numberValue(operation.angle);
 			if(operation.tolerance != 0)
 				value.obj()["tolerance"] = integerValue(operation.tolerance);
 			if(operation.threshold != 0)
