@@ -113,6 +113,7 @@ public:
 	static QString pythonRuntimeSchemeId();
 	static QString comfyRuntimeSchemeId();
 	static QString flux2SchemeId();
+	static QString qwenEdit2511SchemeId();
 	static QString qwen21SchemeId();
 	static QString birefnetSchemeId();
 	static bool usesComfyRuntime(const Scheme & scheme);

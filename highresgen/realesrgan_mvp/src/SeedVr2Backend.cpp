@@ -1152,9 +1152,9 @@ std::shared_ptr<ISeedVr2Backend> makeSeedVr2Backend(
 		{
 			if(!std::filesystem::is_regular_file(required))
 			{
-				error = "Kandinsky-ImageSR-2.0 Flash model file is missing: "
+				error = "ImageSR-2.0 Flash model file is missing: "
 					+ pathToUtf8(required)
-					+ ". Open Model schemes and install Kandinsky-ImageSR-2.0 Flash.";
+					+ ". Open Model schemes and install ImageSR-2.0 Flash.";
 				return {};
 			}
 		}
@@ -1170,7 +1170,7 @@ std::shared_ptr<ISeedVr2Backend> makeSeedVr2Backend(
 			   workerScript
 		   ))
 		{
-			error = "Kandinsky-ImageSR-2.0 Flash Python runtime is not installed. Open Model schemes and install Kandinsky-ImageSR-2.0 Flash.";
+			error = "ImageSR-2.0 Flash Python runtime is not installed. Open Model schemes and install ImageSR-2.0 Flash.";
 			return {};
 		}
 		return std::make_shared<SeedVr2Backend>(
@@ -1890,7 +1890,17 @@ std::shared_ptr<IImageRefineBackend> makeImageRefineBackend(
 		{
 			std::vector<std::filesystem::path> requiredWeights;
 			std::string schemeDisplayName;
-			if(modelId == "qwen-image-2.1-turbo")
+			if(modelId == "qwen-image-edit-2511")
+			{
+				schemeDisplayName = "Qwen-Image-Edit-2511 + Lightning 8s (AI Refine)";
+				requiredWeights = {
+					resolved.modelsDirectory / L"diffusion_models" / L"qwen-image-edit-2511-Q4_K_M.gguf",
+					resolved.modelsDirectory / L"loras" / L"Qwen-Image-Edit-2511-Lightning-8steps-V1.0-bf16.safetensors",
+					resolved.modelsDirectory / L"text_encoders" / L"qwen_2.5_vl_7b_fp8_scaled.safetensors",
+					resolved.modelsDirectory / L"vae" / L"qwen_image_vae.safetensors",
+				};
+			}
+			else if(modelId == "qwen-image-2.1-turbo")
 			{
 				schemeDisplayName = "Qwen-Image-2.1 Turbo (AI Refine)";
 				requiredWeights = {

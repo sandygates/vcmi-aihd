@@ -422,8 +422,8 @@
     <message>
         <location filename="../dialog/HighResModDialog.cpp" line="128" />
         <location filename="../dialog/HighResModDialog.cpp" line="1527" />
-        <source>Configure generation scope below; file editing and preview are available in Web Editor.</source>
-        <translation>在下方配置生成范围；文件编辑与预览请打开“网页编辑器”。</translation>
+        <source>Configure generation scope below; file editing and preview are available in AI HD Studio.</source>
+        <translation>在下方配置生成范围；文件编辑与预览请打开“AI 高清化工作台”。</translation>
     </message>
     <message>
         <location filename="../dialog/HighResModDialog.cpp" line="135" />
@@ -482,8 +482,8 @@
     <message>
         <location filename="../dialog/HighResModDialog.cpp" line="149" />
         <location filename="../dialog/HighResModDialog.cpp" line="1534" />
-        <source>Edit Config</source>
-        <translation>编辑配置</translation>
+        <source>AI HD Studio</source>
+        <translation>AI 高清化工作台</translation>
     </message>
     <message>
         <location filename="../dialog/HighResModDialog.cpp" line="150" />
@@ -636,8 +636,8 @@
     <message>
         <location filename="../dialog/HighResModDialog.cpp" line="289" />
         <location filename="../dialog/HighResModDialog.cpp" line="1535" />
-        <source>Open the HTML resource tree, selection, and preview.</source>
-        <translation>在浏览器中打开 HTML 资源树、选择与预览界面。</translation>
+        <source>Open AI HD Studio in the browser for resource tree, editing, and preview.</source>
+        <translation>在浏览器中打开 AI 高清化工作台（素材树、编辑与预览）。</translation>
     </message>
     <message>
         <location filename="../dialog/HighResModDialog.cpp" line="296" />
@@ -2771,8 +2771,8 @@ Source: %4</source>
     </message>
     <message>
         <location filename="../schemes/HighResSchemeManager.cpp" line="909" />
-        <source>Terrain Seam HD</source>
-        <translation>地形无缝高清 (Terrain Seam HD)</translation>
+        <source>Terrain Grain HD</source>
+        <translation>地形颗粒高清 (Terrain Grain HD)</translation>
     </message>
     <message>
         <location filename="../schemes/HighResSchemeManager.cpp" line="910" />
@@ -2891,8 +2891,8 @@ Source: %4</source>
     </message>
     <message>
         <location filename="../schemes/HighResSchemeManager.cpp" line="972" />
-        <source>Kandinsky-ImageSR-2.0 Flash</source>
-        <translation>Kandinsky-ImageSR-2.0 Flash</translation>
+        <source>ImageSR-2.0 Flash</source>
+        <translation>ImageSR-2.0 Flash</translation>
     </message>
     <message>
         <location filename="../schemes/HighResSchemeManager.cpp" line="973" />
@@ -3198,8 +3198,8 @@ Source: %4</source>
     </message>
     <message>
         <location filename="../schemes/HighResSchemeManager.cpp" line="1970" />
-        <source>Preparing Kandinsky-ImageSR-2.0 Flash Python environment...</source>
-        <translation>正在准备 Kandinsky-ImageSR-2.0 Flash Python 运行环境...</translation>
+        <source>Preparing ImageSR-2.0 Flash Python environment...</source>
+        <translation>正在准备 ImageSR-2.0 Flash Python 运行环境...</translation>
     </message>
     <message>
         <location filename="../schemes/HighResSchemeManager.cpp" line="1971" />

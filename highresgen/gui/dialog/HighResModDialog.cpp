@@ -142,7 +142,7 @@ HighResModDialog::HighResModDialog(
 	, configLabel(new QLabel(tr("HD Plan"), this))
 	, outputScalesLabel(new QLabel(tr("Output scales"), this))
 	, hintLabel(new QLabel(
-		  tr("Configure generation scope below; file editing and preview are available in Web Editor."),
+		  tr("Configure generation scope below; file editing and preview are available in AI HD Studio."),
 		  this
 	  ))
 	, logLevelLabel(nullptr)
@@ -166,7 +166,7 @@ HighResModDialog::HighResModDialog(
 	, mappingScopeTree(new QTreeWidget(this))
 	, postProcessingScopeTree(new QTreeWidget(this))
 	, saveTreeButton(new QPushButton(tr("Save tree"), this))
-	, advancedButton(new QPushButton(tr("Edit Config"), this))
+	, advancedButton(new QPushButton(tr("AI HD Studio"), this))
 	, advancedToggleButton(new QPushButton(tr("Advanced"), this))
 	, advancedPanel(new QWidget(this))
 	, categoryTree(new SelectionTreeWidget(this))
@@ -359,7 +359,7 @@ HighResModDialog::HighResModDialog(
 	saveTreeButton->setToolTip(tr("Save the resource tree to %1").arg(resourceTreePath()));
 	saveTreeButton->setEnabled(false);
 	advancedButton->setIcon(applicationIcon());
-	advancedButton->setToolTip(tr("Open the HTML resource tree, selection, and preview."));
+	advancedButton->setToolTip(tr("Open AI HD Studio in the browser for resource tree, editing, and preview."));
 	advancedButton->setEnabled(false);
 	connect(advancedButton, &QPushButton::clicked, this, &HighResModDialog::openAdvancedGui);
 	advancedToggleButton->setCheckable(true);
@@ -1651,13 +1651,13 @@ void HighResModDialog::retranslateUi()
 	configLabel->setText(tr("HD Plan"));
 	outputScalesLabel->setText(tr("Output scales"));
 	hintLabel->setText(
-		tr("Configure generation scope below; file editing and preview are available in Web Editor.")
+		tr("Configure generation scope below; file editing and preview are available in AI HD Studio.")
 	);
 	if(logLevelLabel != nullptr)
 		logLevelLabel->setText(tr("Level"));
 
-	advancedButton->setText(tr("Edit Config"));
-	advancedButton->setToolTip(tr("Open the HTML resource tree, selection, and preview."));
+	advancedButton->setText(tr("AI HD Studio"));
+	advancedButton->setToolTip(tr("Open AI HD Studio in the browser for resource tree, editing, and preview."));
 	advancedToggleButton->setText(advancedMode ? tr("Simple") : tr("Advanced"));
 	advancedToggleButton->setToolTip(
 		tr("Show or hide advanced options, generation scope, performance charts, and logs.")

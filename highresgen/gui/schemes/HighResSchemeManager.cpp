@@ -387,7 +387,7 @@ def main():
         emit("venv", "Creating Kandinsky Python virtual environment...")
         run_command(log_path, [sys.executable, "-m", "venv", str(venv_dir)])
 
-    emit("pytorch", "Installing CUDA PyTorch for Kandinsky-ImageSR-2.0 Flash...")
+    emit("pytorch", "Installing CUDA PyTorch for ImageSR-2.0 Flash...")
     run_command(
         log_path,
         [
@@ -421,7 +421,7 @@ def main():
         ],
     )
     if not (backend_dir / "kandinsky_image_sr" / "__init__.py").is_file():
-        emit("backend", "Downloading Kandinsky-ImageSR runtime sources...")
+        emit("backend", "Downloading ImageSR runtime sources...")
         archive = runtime_dir / "kandinsky-image-sr.zip"
         request = urllib.request.Request(
             BACKEND_URL,
@@ -443,7 +443,7 @@ def main():
         shutil.rmtree(extract_dir, ignore_errors=True)
         archive.unlink(missing_ok=True)
 
-    emit("verify", "Verifying Kandinsky-ImageSR-2.0 Flash CUDA runtime...")
+    emit("verify", "Verifying ImageSR-2.0 Flash CUDA runtime...")
     env = os.environ.copy()
     env["PYTHONPATH"] = str(backend_dir)
     check = subprocess.run(
@@ -462,7 +462,7 @@ def main():
         json.dumps({"ready": True, "timestamp": time.time()}, indent=2),
         encoding="utf-8",
     )
-    emit("done", "Kandinsky-ImageSR-2.0 Flash environment ready.")
+    emit("done", "ImageSR-2.0 Flash environment ready.")
 
 
 if __name__ == "__main__":
@@ -1084,7 +1084,7 @@ void HighResSchemeManager::buildCatalog()
 	nvidiaDriver.systemRequirement = true;
 	nvidiaDriver.modelName = QStringLiteral("CUDA 12.6 (Driver >= 560)");
 	nvidiaDriver.requirements = tr("Requires a CUDA-capable NVIDIA GPU with display driver version 560 or newer. Separate CUDA Toolkit installation is not needed.");
-	nvidiaDriver.features = tr("Provides GPU acceleration for SeedVR2-3B, Kandinsky-ImageSR-2.0 Flash, and the shared ComfyUI CUDA runtime.");
+	nvidiaDriver.features = tr("Provides GPU acceleration for SeedVR2-3B, ImageSR-2.0 Flash, and the shared ComfyUI CUDA runtime.");
 	nvidiaDriver.speed = tr("Verified locally via nvidia-smi.");
 	nvidiaDriver.quality = tr("Required for all diffusion upscaling, AI refine, and AI matting pipelines.");
 
@@ -1149,7 +1149,7 @@ void HighResSchemeManager::buildCatalog()
 		EKind::UPSCALE,
 		HighResModGenerator::EAlgorithm::TERRAIN_SEAM_HD,
 		QStringLiteral("terrain-seam-hd"),
-		tr("Terrain Seam HD"),
+		tr("Terrain Grain HD"),
 		tr("Built-in terrain-tile pipeline with xBRZ, fine grain, and edge seam blending."),
 		tr("Built-in | Terrain"),
 		QStringLiteral("https://github.com/vcmi/vcmi"),
@@ -1218,7 +1218,7 @@ void HighResSchemeManager::buildCatalog()
 		EKind::UPSCALE,
 		HighResModGenerator::EAlgorithm::KANDINSKY_IMAGESR_20_FLASH,
 		QStringLiteral("kandinsky-imagesr-2.0-flash"),
-		tr("Kandinsky-ImageSR-2.0 Flash"),
+		tr("ImageSR-2.0 Flash"),
 		tr("One-step 2B diffusion super-resolution with wavelet color preservation and low VRAM usage."),
 		tr("Download | Detailed & Fast | Python worker"),
 		kandinskySource,
@@ -1309,6 +1309,54 @@ void HighResSchemeManager::buildCatalog()
 	flux2.features = tr("Semantic post-processing pass on full images or polygon-masked contours with automatic tiling and feathered blending.");
 	flux2.speed = tr("Runs after upscaling only for resources with refine rules; typically 4-15s per tile on a compatible NVIDIA GPU.");
 	flux2.quality = tr("Repairs localized upscaling artifacts such as distorted vegetation or dithering patterns while preserving surrounding pixels.");
+
+	Scheme & qwenEdit2511 = addScheme(
+		EKind::REFINE,
+		HighResModGenerator::EAlgorithm::SEEDVR2_3B,
+		qwenEdit2511SchemeId(),
+		tr("Qwen-Image-Edit-2511 + Lightning 8s (AI Refine)"),
+		tr("High-detail commercial-safe single-image semantic editing model for portraits, creatures, and sparse vegetation sprites."),
+		tr("Download | AI Refine | Uses ComfyUI runtime"),
+		QStringLiteral("https://huggingface.co/Qwen/Qwen-Image-Edit-2511"),
+		tr("Apache-2.0 (Qwen-Image-Edit-2511, Lightning LoRA, Qwen2.5-VL 7B); GGUF by Unsloth; ComfyUI GPL-3.0"),
+		false,
+		{
+			modelMirrorFile(
+				QStringLiteral("flux2/diffusion_models/qwen-image-edit-2511-Q4_K_M.gguf"),
+				QStringLiteral("unsloth/Qwen-Image-Edit-2511-GGUF"),
+				QStringLiteral("qwen-image-edit-2511-Q4_K_M.gguf"),
+				12842830432ll,
+				QStringLiteral("07951f61941a81e236cbd4a9b6f250d49626b3ba518f260135bf2e01a87cf1c8")
+			),
+			modelMirrorFile(
+				QStringLiteral("flux2/loras/Qwen-Image-Edit-2511-Lightning-8steps-V1.0-bf16.safetensors"),
+				QStringLiteral("lightx2v/Qwen-Image-Edit-2511-Lightning"),
+				QStringLiteral("Qwen-Image-Edit-2511-Lightning-8steps-V1.0-bf16.safetensors"),
+				849608296ll,
+				QStringLiteral("a9e81a58a78f260f67b337a6f615e8fa4cd3bc79847c77b7d61a581b789b1ba8")
+			),
+			modelMirrorFile(
+				QStringLiteral("flux2/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors"),
+				QStringLiteral("Comfy-Org/Qwen-Image_ComfyUI"),
+				QStringLiteral("split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors"),
+				9384670680ll,
+				QStringLiteral("cb5636d852a0ea6a9075ab1bef496c0db7aef13c02350571e388aea959c5c0b4")
+			),
+			modelMirrorFile(
+				QStringLiteral("flux2/vae/qwen_image_vae.safetensors"),
+				QStringLiteral("Comfy-Org/Qwen-Image_ComfyUI"),
+				QStringLiteral("split_files/vae/qwen_image_vae.safetensors"),
+				253806246ll,
+				QStringLiteral("a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f")
+			),
+		}
+	);
+	qwenEdit2511.dependencies = QStringList{comfyRuntimeSchemeId()};
+	qwenEdit2511.modelName = QStringLiteral("qwen-image-edit-2511-Q4_K_M");
+	qwenEdit2511.requirements = tr("Requires ComfyUI + GGUF CUDA Runtime (auto-installed if missing) and about 21.7 GiB of model weights (Qwen-Image-Edit-2511 Q4_K_M, Lightning 8-step LoRA, Qwen2.5-VL 7B FP8, Qwen-Image VAE).");
+	qwenEdit2511.features = tr("8-step two-stage semantic refine with open-edge BiRefNet foliage rematting and color decontamination on 8 GiB GPUs.");
+	qwenEdit2511.speed = tr("Typically 90-110s per 1024px sprite on an 8 GiB NVIDIA GPU using two-stage CLIP/UNet offloading.");
+	qwenEdit2511.quality = tr("Top single-image micro-texture detail for sparse map trees, portraits, and creatures; matches or surpasses official HD Edition.");
 
 	Scheme & qwen21 = addScheme(
 		EKind::REFINE,
@@ -1854,6 +1902,7 @@ bool HighResSchemeManager::usesComfyRuntime(const Scheme & scheme)
 {
 	return scheme.id == comfyRuntimeSchemeId()
 		|| scheme.id == flux2SchemeId()
+		|| scheme.id == qwenEdit2511SchemeId()
 		|| scheme.id == qwen21SchemeId()
 		|| scheme.id == birefnetSchemeId();
 }
@@ -1861,6 +1910,7 @@ bool HighResSchemeManager::usesComfyRuntime(const Scheme & scheme)
 bool HighResSchemeManager::hasAnyComfySchemeReady() const
 {
 	return isSchemeReady(flux2SchemeId())
+		|| isSchemeReady(qwenEdit2511SchemeId())
 		|| isSchemeReady(qwen21SchemeId())
 		|| isSchemeReady(birefnetSchemeId());
 }
@@ -1978,6 +2028,11 @@ QString HighResSchemeManager::comfyRuntimeSchemeId()
 QString HighResSchemeManager::flux2SchemeId()
 {
 	return QStringLiteral("flux2-klein-4b");
+}
+
+QString HighResSchemeManager::qwenEdit2511SchemeId()
+{
+	return QStringLiteral("qwen-image-edit-2511");
 }
 
 QString HighResSchemeManager::qwen21SchemeId()
@@ -2771,7 +2826,7 @@ bool HighResSchemeManager::startPythonRuntimeSetup(const Scheme & scheme)
 	runtimeStatusMessage = isComfyRuntime
 		? tr("Preparing shared ComfyUI Python environment...")
 		: isKandinskyRuntime
-			? tr("Preparing Kandinsky-ImageSR-2.0 Flash Python environment...")
+			? tr("Preparing ImageSR-2.0 Flash Python environment...")
 			: tr("Preparing SeedVR2 Python environment...");
 	runtimeStdoutBuffer.clear();
 	activeCompletedBytes = 0;

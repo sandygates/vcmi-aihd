@@ -36,7 +36,7 @@ const std::vector<AlgorithmDefinition> & algorithmDefinitions()
 		{
 			EAlgorithm::KANDINSKY_IMAGESR_20_FLASH,
 			"kandinsky-imagesr-2.0-flash",
-			"Kandinsky-ImageSR-2.0 Flash",
+			"ImageSR-2.0 Flash",
 			"kandinsky_imagesr_20_flash",
 			"hd-kandinsky-imagesr-2.0-flash",
 			true,
@@ -148,7 +148,7 @@ const std::vector<AlgorithmDefinition> & algorithmDefinitions()
 		{
 			EAlgorithm::TERRAIN_SEAM_HD,
 			"terrain-seam-hd",
-			"Terrain Seam HD",
+			"Terrain Grain HD",
 			"xBRZ + fine grain + seam blend",
 			"hd-terrain-seam",
 			false,

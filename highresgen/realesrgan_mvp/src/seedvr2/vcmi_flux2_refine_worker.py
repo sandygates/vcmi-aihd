@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Persistent ComfyUI AI refine & matting worker (FLUX.2-Klein, Qwen-Image-2.1, BiRefNet)."""
+"""Persistent ComfyUI AI refine & matting worker (FLUX.2-Klein, Qwen-Image-Edit-2511, Qwen-Image-2.1, BiRefNet)."""
 
 import argparse
+from collections import deque
 import gc
 import json
 import math
@@ -48,6 +49,215 @@ def compute_work_size(orig_w, orig_h, target_resolution, allow_upscale=True):
     work_w = max(64, int(round((orig_w * scale) / 32.0)) * 32)
     work_h = max(64, int(round((orig_h * scale) / 32.0)) * 32)
     return work_w, work_h
+
+
+def compute_work_size_area(orig_w, orig_h, target_resolution, div=16):
+    resolution = max(256, min(1536, int(target_resolution or 1024)))
+    scale = math.sqrt((resolution * resolution) / float(max(orig_w * orig_h, 1)))
+    work_w = max(256, int(round((orig_w * scale) / float(div))) * div)
+    work_h = max(256, int(round((orig_h * scale) / float(div))) * div)
+    return work_w, work_h
+
+
+def move_tensors_to_cpu(obj, torch):
+    if torch.is_tensor(obj):
+        return obj.detach().cpu()
+    if isinstance(obj, dict):
+        return {k: move_tensors_to_cpu(v, torch) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [move_tensors_to_cpu(v, torch) for v in obj]
+    if isinstance(obj, tuple):
+        return tuple(move_tensors_to_cpu(v, torch) for v in obj)
+    return obj
+
+
+def remove_small_mask_components(binary_mask, min_area, np):
+    """Drop isolated tiny connected components (4-connected) without cropping legitimate foliage tips."""
+    h, w = binary_mask.shape
+    visited = np.zeros((h, w), dtype=np.bool_)
+    keep = np.zeros((h, w), dtype=np.bool_)
+    ys, xs = np.nonzero(binary_mask)
+    for y0, x0 in zip(ys.tolist(), xs.tolist()):
+        if visited[y0, x0]:
+            continue
+        q = deque([(y0, x0)])
+        visited[y0, x0] = True
+        comp = []
+        while q:
+            cy, cx = q.popleft()
+            comp.append((cy, cx))
+            if cy > 0 and binary_mask[cy - 1, cx] and not visited[cy - 1, cx]:
+                visited[cy - 1, cx] = True
+                q.append((cy - 1, cx))
+            if cy + 1 < h and binary_mask[cy + 1, cx] and not visited[cy + 1, cx]:
+                visited[cy + 1, cx] = True
+                q.append((cy + 1, cx))
+            if cx > 0 and binary_mask[cy, cx - 1] and not visited[cy, cx - 1]:
+                visited[cy, cx - 1] = True
+                q.append((cy, cx - 1))
+            if cx + 1 < w and binary_mask[cy, cx + 1] and not visited[cy, cx + 1]:
+                visited[cy, cx + 1] = True
+                q.append((cy, cx + 1))
+        if len(comp) >= min_area:
+            for cy, cx in comp:
+                keep[cy, cx] = True
+    return keep
+
+
+def pick_studio_backdrop(rgba_im, np):
+    """Pick a flat backdrop color that contrasts with the opaque foreground (slate-blue for snow, light gray otherwise)."""
+    arr = np.asarray(rgba_im, dtype=np.uint8)
+    opaque = arr[..., 3] >= 250
+    if int(np.count_nonzero(opaque)) < 16:
+        return (205, 210, 205)
+    rgb = arr[opaque, :3].astype(np.float32)
+    luma = 0.299 * rgb[:, 0] + 0.587 * rgb[:, 1] + 0.114 * rgb[:, 2]
+    if float(np.median(luma)) >= 155.0 or float(np.mean(luma >= 215.0)) >= 0.25:
+        return (110, 128, 146)
+    return (205, 210, 205)
+
+
+def extract_shadow_layer(rgba_im, Image, ImageFilter, np):
+    """Separate HoMM3 semi-transparent ground shadow (0 < alpha < 250) from opaque sprite body."""
+    arr = np.asarray(rgba_im, dtype=np.uint8)
+    alpha = arr[..., 3]
+    sh_raw = np.where((alpha > 0) & (alpha < 250), alpha, 0).astype(np.uint8)
+    if int(np.count_nonzero(sh_raw)) < 16:
+        return None
+    # Strip tiny isolated dust specks from shadow before softening.
+    sh_keep = remove_small_mask_components(sh_raw > 0, min_area=12, np=np)
+    sh_clean = np.where(sh_keep, sh_raw, 0).astype(np.uint8)
+    if int(np.count_nonzero(sh_clean)) < 16:
+        return None
+    sh_soft = Image.fromarray(sh_clean, mode="L").filter(ImageFilter.GaussianBlur(radius=1.4))
+    w, h = rgba_im.size
+    zero = Image.new("L", (w, h), 0)
+    return Image.merge("RGBA", (zero, zero, zero, sh_soft))
+
+
+def decontaminate_and_downsample_matte(
+    gen_rgb_hi,
+    matte_hi,
+    target_w,
+    target_h,
+    orig_body_4x,
+    orig_rgb_4x,
+    preserve_color,
+    Image,
+    ImageFilter,
+    np,
+):
+    """Color-decontaminate high-res BiRefNet matte, premultiply-downsample to target size, and optionally anchor hue."""
+    alpha_f = np.clip(matte_hi.astype(np.float32) / 255.0, 0.0, 1.0)
+    rgb_f = gen_rgb_hi.astype(np.float32)
+
+    bg_mask = alpha_f < 0.03
+    if int(np.count_nonzero(bg_mask)) >= 64:
+        c_bg = np.median(rgb_f[bg_mask], axis=0).astype(np.float32)
+    else:
+        border = np.concatenate([rgb_f[0, :, :], rgb_f[-1, :, :], rgb_f[:, 0, :], rgb_f[:, -1, :]], axis=0)
+        c_bg = np.median(border, axis=0).astype(np.float32)
+
+    # Propagate nearest opaque foreground color outward for fringe leaf tips.
+    solid = alpha_f >= 0.90
+    fg_prop = rgb_f.copy()
+    valid = solid.copy()
+    for _ in range(10):
+        if valid.all():
+            break
+        v_f = valid.astype(np.float32)
+        num = np.zeros_like(fg_prop)
+        den = np.zeros_like(v_f)
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                if dy == 0 and dx == 0:
+                    continue
+                sy0, sy1 = max(0, -dy), fg_prop.shape[0] - max(0, dy)
+                sx0, sx1 = max(0, -dx), fg_prop.shape[1] - max(0, dx)
+                ty0, ty1 = max(0, dy), fg_prop.shape[0] - max(0, -dy)
+                tx0, tx1 = max(0, dx), fg_prop.shape[1] - max(0, -dx)
+                w = v_f[sy0:sy1, sx0:sx1]
+                num[ty0:ty1, tx0:tx1] += fg_prop[sy0:sy1, sx0:sx1] * w[..., None]
+                den[ty0:ty1, tx0:tx1] += w
+        upd = (~valid) & (den > 0)
+        fg_prop[upd] = num[upd] / den[upd, None]
+        valid |= upd
+
+    unblend = np.clip(
+        (rgb_f - (1.0 - alpha_f[..., None]) * c_bg[None, None, :]) / np.maximum(alpha_f[..., None], 0.25),
+        0.0,
+        255.0,
+    )
+    blend_t = np.clip((alpha_f - 0.12) / 0.42, 0.0, 1.0)[..., None]
+    clean_fg = np.where(alpha_f[..., None] >= 0.97, rgb_f, unblend * blend_t + fg_prop * (1.0 - blend_t))
+
+    premul = clean_fg * alpha_f[..., None]
+    p_r = np.asarray(
+        Image.fromarray(np.clip(premul[..., 0], 0, 255).astype(np.uint8), "L").resize((target_w, target_h), Image.Resampling.LANCZOS),
+        dtype=np.float32,
+    )
+    p_g = np.asarray(
+        Image.fromarray(np.clip(premul[..., 1], 0, 255).astype(np.uint8), "L").resize((target_w, target_h), Image.Resampling.LANCZOS),
+        dtype=np.float32,
+    )
+    p_b = np.asarray(
+        Image.fromarray(np.clip(premul[..., 2], 0, 255).astype(np.uint8), "L").resize((target_w, target_h), Image.Resampling.LANCZOS),
+        dtype=np.float32,
+    )
+    a4 = np.asarray(
+        Image.fromarray(matte_hi, "L").resize((target_w, target_h), Image.Resampling.LANCZOS),
+        dtype=np.float32,
+    ) / 255.0
+    a4 = np.where(a4 < 0.025, 0.0, a4)
+
+    # Drop isolated floating background specks using connected-component area filtering (preserves feathery tips).
+    fg_total = int(np.count_nonzero(a4 >= 0.10))
+    if fg_total >= 64:
+        min_comp = max(12, int(fg_total * 0.004))
+        keep_cc = remove_small_mask_components(a4 >= 0.08, min_area=min_comp, np=np)
+        # Keep a 2px feather halo around retained components.
+        keep_soft = np.asarray(
+            Image.fromarray(np.where(keep_cc, 255, 0).astype(np.uint8), "L").filter(ImageFilter.MaxFilter(5)),
+            dtype=np.float32,
+        ) / 255.0
+        a4 = a4 * keep_soft
+
+    rgb4 = np.clip(np.stack([p_r, p_g, p_b], axis=-1) / np.maximum(a4[..., None], 1e-4), 0.0, 255.0)
+
+    if preserve_color:
+        rad = 12
+        ob_f = np.asarray(orig_body_4x, dtype=np.float32) / 255.0
+        org_f = np.asarray(orig_rgb_4x, dtype=np.float32)
+
+        def norm_blur(img_f, mask_f):
+            w_blur = np.asarray(
+                Image.fromarray(np.clip(mask_f * 255.0, 0, 255).astype(np.uint8), "L").filter(
+                    ImageFilter.GaussianBlur(radius=rad)
+                ),
+                dtype=np.float32,
+            ) / 255.0
+            out = np.zeros_like(img_f)
+            for c in range(3):
+                ch = Image.fromarray(np.clip(img_f[..., c] * mask_f, 0, 255).astype(np.uint8), "L").filter(
+                    ImageFilter.GaussianBlur(radius=rad)
+                )
+                out[..., c] = np.asarray(ch, dtype=np.float32) / np.maximum(w_blur, 0.08)
+            return out, w_blur
+
+        ref_low, _ = norm_blur(rgb4, a4)
+        org_low, org_w = norm_blur(org_f, ob_f)
+        anchor_w = np.clip(org_w * 1.4, 0.0, 1.0)[..., None] * 0.40
+        rgb4 = np.clip(rgb4 + (org_low - ref_low) * anchor_w, 0.0, 255.0)
+
+    return Image.merge(
+        "RGBA",
+        (
+            Image.fromarray(np.clip(rgb4[..., 0] + 0.5, 0, 255).astype(np.uint8), "L"),
+            Image.fromarray(np.clip(rgb4[..., 1] + 0.5, 0, 255).astype(np.uint8), "L"),
+            Image.fromarray(np.clip(rgb4[..., 2] + 0.5, 0, 255).astype(np.uint8), "L"),
+            Image.fromarray(np.clip(a4 * 255.0 + 0.5, 0, 255).astype(np.uint8), "L"),
+        ),
+    )
 
 
 def parse_contours(raw_contours, scale, orig_w, orig_h):
@@ -205,7 +415,7 @@ def main():
         sys.path.insert(0, comfy_dir)
 
     # ComfyUI reads sys.argv during module import; isolate from worker CLI flags.
-    sys.argv = ["main.py", "--lowvram"]
+    sys.argv = ["main.py", "--lowvram", "--reserve-vram", "1.2"]
 
     import comfy.options
     comfy.options.enable_args_parsing()
@@ -224,6 +434,7 @@ def main():
             ("diffusion_models", ("diffusion_models", "unet")),
             ("text_encoders", ("text_encoders", "clip")),
             ("vae", ("vae",)),
+            ("loras", ("loras",)),
             ("background_removal", ("background_removal",)),
         ):
             for subdir in subdirs:
@@ -243,7 +454,13 @@ def main():
         SamplerCustomAdvanced,
     )
     from comfy_extras.nodes_edit_model import ReferenceLatent
-    from comfy_extras.nodes_qwen import QwenImage21Cache, TextEncodeQwenImage21
+    from comfy_extras.nodes_qwen import (
+        QwenImage21Cache,
+        TextEncodeQwenImage21,
+        TextEncodeQwenImageEditPlus,
+    )
+    from comfy_extras.nodes_model_advanced import ModelSamplingAuraFlow
+    from comfy_extras.nodes_cfg import CFGNorm
     from comfy_extras.nodes_bg_removal import LoadBackgroundRemovalModel, RemoveBackground
 
     custom_nodes_dir = os.path.join(comfy_dir, "custom_nodes")
@@ -272,6 +489,10 @@ def main():
         active_bundle = None
         active_model_id = None
         release_vram()
+
+        if normalized == "qwen-image-edit-2511":
+            # 20B Qwen-Image-Edit-2511 uses two-stage CLIP -> UNet offloading per request to stay safe on 8 GB VRAM.
+            return (None, None, None)
 
         t0 = time.perf_counter()
         if normalized == "qwen-image-2.1-turbo":
@@ -328,12 +549,13 @@ def main():
         return np.clip(arr * 255.0 + 0.5, 0, 255).astype(np.uint8)
 
     def refine_file(request):
+        nonlocal active_model_id, active_bundle, birefnet_model
         input_path = request.get("input", "")
         output_path = request.get("output", "") or input_path
         prompt = (request.get("prompt") or "").strip()
         model_id = (request.get("model") or "flux2-klein-4b").strip()
         seed = int(request.get("seed", 42))
-        default_steps = 8 if model_id == "qwen-image-2.1-turbo" else 4
+        default_steps = 8 if model_id in ("qwen-image-2.1-turbo", "qwen-image-edit-2511") else 4
         steps = max(1, min(30, int(request.get("steps", default_steps))))
         cfg = float(request.get("cfg", 1.0))
         resolution = max(256, min(1536, int(request.get("resolution", 640))))
@@ -360,13 +582,30 @@ def main():
             rgba = src_im.convert("RGBA")
         orig_w, orig_h = rgba.size
         alpha = rgba.getchannel("A")
-        if matting:
-            # Composite transparent sprites onto neutral gray so generative refine & BiRefNet see clean edges.
+        contours = parse_contours(request.get("contours"), scale, orig_w, orig_h)
+        has_include_contours = any(c["include"] for c in contours)
+        open_edge_matting = matting and not contours and not tiled
+
+        shadow_layer = None
+        orig_body_mask = None
+        orig_body_rgb = rgba.convert("RGB")
+        if open_edge_matting:
+            # Strip semi-transparent ground shadow (0 < alpha < 250) and composite opaque body onto a high-contrast backdrop.
+            shadow_layer = extract_shadow_layer(rgba, Image, ImageFilter, np)
+            a_arr = np.asarray(alpha, dtype=np.uint8)
+            orig_body_mask = Image.fromarray(np.where(a_arr >= 250, 255, 0).astype(np.uint8), mode="L")
+            body_aa = orig_body_mask.filter(ImageFilter.GaussianBlur(radius=0.6))
+            body_rgba = Image.merge("RGBA", (*orig_body_rgb.split(), body_aa))
+            backdrop_rgb = pick_studio_backdrop(rgba, np)
+            studio_bg = Image.new("RGBA", (orig_w, orig_h), (*backdrop_rgb, 255))
+            studio_bg.alpha_composite(body_rgba)
+            rgb_im = studio_bg.convert("RGB")
+        elif matting:
             neutral_bg = Image.new("RGBA", (orig_w, orig_h), (200, 200, 200, 255))
             neutral_bg.alpha_composite(rgba)
             rgb_im = neutral_bg.convert("RGB")
         else:
-            rgb_im = rgba.convert("RGB")
+            rgb_im = orig_body_rgb
 
         ref_rgb_im = None
         if reference_path:
@@ -376,8 +615,6 @@ def main():
             ref_bg.alpha_composite(ref_rgba)
             ref_rgb_im = ref_bg.convert("RGB")
 
-        contours = parse_contours(request.get("contours"), scale, orig_w, orig_h)
-        has_include_contours = any(c["include"] for c in contours)
         roi_box = (
             compute_roi_box(contours, orig_w, orig_h, context_padding)
             if has_include_contours
@@ -393,14 +630,18 @@ def main():
                 pos_base = nodes.CLIPTextEncode().encode(clip, prompt)[0]
                 neg_base = nodes.CLIPTextEncode().encode(clip, "")[0]
 
-            def run_tile(tile_rgb_im):
+            def run_tile_raw(tile_rgb_im):
+                """Run diffusion on a tile and return raw high-resolution RGB uint8 at (work_w, work_h)."""
                 tw, th = tile_rgb_im.size
-                work_w, work_h = compute_work_size(
-                    tw,
-                    th,
-                    resolution,
-                    allow_upscale=allow_upscale,
-                )
+                if model_id == "qwen-image-edit-2511":
+                    work_w, work_h = compute_work_size_area(tw, th, resolution, div=16)
+                else:
+                    work_w, work_h = compute_work_size(
+                        tw,
+                        th,
+                        resolution,
+                        allow_upscale=allow_upscale,
+                    )
                 resized = np.array(
                     tile_rgb_im.resize((work_w, work_h), Image.Resampling.LANCZOS)
                 )
@@ -411,6 +652,42 @@ def main():
                         ref_rgb_im.resize((work_w, work_h), Image.Resampling.LANCZOS)
                     )
                     ref_t = np_to_comfy(ref_resized)
+
+                if model_id == "qwen-image-edit-2511":
+                    # Stage 1: encode with Qwen2.5-VL 7B + Qwen-Image VAE, then unload CLIP before loading 20B UNet.
+                    release_vram()
+                    q_clip = nodes.CLIPLoader().load_clip(
+                        "qwen_2.5_vl_7b_fp8_scaled.safetensors", type="qwen_image", device="default"
+                    )[0]
+                    q_vae = nodes.VAELoader().load_vae("qwen_image_vae.safetensors")[0]
+                    enc_kwargs = {"vae": q_vae, "image1": img_t}
+                    if ref_t is not None:
+                        enc_kwargs["image2"] = ref_t
+                    pos = TextEncodeQwenImageEditPlus.execute(q_clip, prompt, **enc_kwargs)[0]
+                    neg = pos if cfg <= 1.0 else TextEncodeQwenImageEditPlus.execute(q_clip, "", **enc_kwargs)[0]
+                    ref_lat = pos[0][1]["reference_latents"][0]
+                    latent = {"samples": torch.zeros_like(ref_lat)}
+                    pos = move_tensors_to_cpu(pos, torch)
+                    neg = move_tensors_to_cpu(neg, torch)
+                    latent = move_tensors_to_cpu(latent, torch)
+                    del q_clip
+                    release_vram()
+
+                    # Stage 2: load Qwen-Image-Edit-2511 Q4_K_M + Lightning 8-step LoRA and sample.
+                    raw_unet = unet_loader_cls().load_unet("qwen-image-edit-2511-Q4_K_M.gguf")[0]
+                    q_model = nodes.LoraLoaderModelOnly().load_lora_model_only(
+                        raw_unet, "Qwen-Image-Edit-2511-Lightning-8steps-V1.0-bf16.safetensors", 1.0
+                    )[0]
+                    q_model = ModelSamplingAuraFlow().patch_aura(q_model, 3.1)[0]
+                    q_model = CFGNorm.execute(q_model, 1.0)[0]
+                    sampled = nodes.common_ksampler(
+                        q_model, seed, steps, cfg, "euler", "simple", pos, neg, latent, denoise=1.0
+                    )[0]
+                    decoded = nodes.VAEDecode().decode(q_vae, sampled)[0]
+                    refined_work_rgb = comfy_to_np(decoded)
+                    del q_model, raw_unet, q_vae, pos, neg, latent, sampled, decoded
+                    release_vram()
+                    return refined_work_rgb
 
                 if model_id == "qwen-image-2.1-turbo":
                     images_arg = {"image_1": img_t}
@@ -461,8 +738,12 @@ def main():
                     )[0]
                     decoded = nodes.VAEDecode().decode(vae, sampled)[0]
 
-                refined_work_rgb = comfy_to_np(decoded)
-                if (work_w, work_h) == (tw, th):
+                return comfy_to_np(decoded)
+
+            def run_tile(tile_rgb_im):
+                tw, th = tile_rgb_im.size
+                refined_work_rgb = run_tile_raw(tile_rgb_im)
+                if (refined_work_rgb.shape[1], refined_work_rgb.shape[0]) == (tw, th):
                     return refined_work_rgb
                 return np.asarray(
                     Image.fromarray(refined_work_rgb, mode="RGB").resize(
@@ -474,59 +755,83 @@ def main():
             rx0, ry0, rx1, ry1 = roi_box
             rw = rx1 - rx0
             rh = ry1 - ry0
-            if len(tile_boxes) == 1:
-                tx0, ty0, tx1, ty1 = tile_boxes[0]
-                roi_refined = run_tile(rgb_im.crop((tx0, ty0, tx1, ty1))).astype(np.float32)
-            else:
-                acc = np.zeros((rh, rw, 3), dtype=np.float32)
-                wsum = np.zeros((rh, rw, 1), dtype=np.float32)
-                for tile_box in tile_boxes:
-                    tx0, ty0, tx1, ty1 = tile_box
-                    tile_out = run_tile(rgb_im.crop(tile_box)).astype(np.float32)
-                    weight = build_tile_weight(tile_box, roi_box, tile_overlap, np)[..., None]
-                    lx0, ly0 = tx0 - rx0, ty0 - ry0
-                    lx1, ly1 = tx1 - rx0, ty1 - ry0
-                    acc[ly0:ly1, lx0:lx1] += tile_out * weight
-                    wsum[ly0:ly1, lx0:lx1] += weight
-                roi_refined = acc / np.maximum(wsum, 1e-6)
-
-            orig_rgb_arr = np.asarray(rgb_im, dtype=np.float32)
-            if preserve_color:
-                roi_refined = apply_wavelet_color_preserve(
-                    roi_refined,
-                    orig_rgb_arr[ry0:ry1, rx0:rx1],
-                    scale,
-                    Image,
-                    ImageFilter,
-                    np,
-                )
-            if contours:
-                refined_full = orig_rgb_arr.copy()
-                refined_full[ry0:ry1, rx0:rx1] = roi_refined
-                mask = build_contour_mask(
-                    contours,
+            if open_edge_matting:
+                # Run BiRefNet at full generated work resolution, decontaminate backdrop color, downsample premultiplied, then restore shadow.
+                gen_rgb_hi = run_tile_raw(rgb_im)
+                bg_model = ensure_birefnet()
+                mask_t = RemoveBackground.execute(bg_model, np_to_comfy(gen_rgb_hi))[0]
+                matte_hi = np.clip(mask_t[0].detach().cpu().float().numpy() * 255.0 + 0.5, 0, 255).astype(np.uint8)
+                fg_rgba = decontaminate_and_downsample_matte(
+                    gen_rgb_hi,
+                    matte_hi,
                     orig_w,
                     orig_h,
-                    feather,
+                    orig_body_mask,
+                    orig_body_rgb,
+                    preserve_color,
                     Image,
-                    ImageDraw,
                     ImageFilter,
                     np,
                 )
-                blended = orig_rgb_arr * (1.0 - mask[..., None]) + refined_full * mask[..., None]
-                final_rgb_u8 = np.clip(blended + 0.5, 0, 255).astype(np.uint8)
+                if shadow_layer is not None:
+                    refined_rgba = shadow_layer.copy()
+                    refined_rgba.alpha_composite(fg_rgba)
+                else:
+                    refined_rgba = fg_rgba
             else:
-                final_rgb_u8 = np.clip(roi_refined + 0.5, 0, 255).astype(np.uint8)
+                if len(tile_boxes) == 1:
+                    tx0, ty0, tx1, ty1 = tile_boxes[0]
+                    roi_refined = run_tile(rgb_im.crop((tx0, ty0, tx1, ty1))).astype(np.float32)
+                else:
+                    acc = np.zeros((rh, rw, 3), dtype=np.float32)
+                    wsum = np.zeros((rh, rw, 1), dtype=np.float32)
+                    for tile_box in tile_boxes:
+                        tx0, ty0, tx1, ty1 = tile_box
+                        tile_out = run_tile(rgb_im.crop(tile_box)).astype(np.float32)
+                        weight = build_tile_weight(tile_box, roi_box, tile_overlap, np)[..., None]
+                        lx0, ly0 = tx0 - rx0, ty0 - ry0
+                        lx1, ly1 = tx1 - rx0, ty1 - ry0
+                        acc[ly0:ly1, lx0:lx1] += tile_out * weight
+                        wsum[ly0:ly1, lx0:lx1] += weight
+                    roi_refined = acc / np.maximum(wsum, 1e-6)
 
-            final_alpha = alpha
-            if matting:
-                bg_model = ensure_birefnet()
-                mask_t = RemoveBackground.execute(bg_model, np_to_comfy(final_rgb_u8))[0]
-                mask_np = np.clip(mask_t[0].detach().cpu().float().numpy() * 255.0 + 0.5, 0, 255).astype(np.uint8)
-                final_alpha = Image.fromarray(mask_np, mode="L")
+                orig_rgb_arr = np.asarray(rgb_im, dtype=np.float32)
+                if preserve_color:
+                    roi_refined = apply_wavelet_color_preserve(
+                        roi_refined,
+                        orig_rgb_arr[ry0:ry1, rx0:rx1],
+                        scale,
+                        Image,
+                        ImageFilter,
+                        np,
+                    )
+                if contours:
+                    refined_full = orig_rgb_arr.copy()
+                    refined_full[ry0:ry1, rx0:rx1] = roi_refined
+                    mask = build_contour_mask(
+                        contours,
+                        orig_w,
+                        orig_h,
+                        feather,
+                        Image,
+                        ImageDraw,
+                        ImageFilter,
+                        np,
+                    )
+                    blended = orig_rgb_arr * (1.0 - mask[..., None]) + refined_full * mask[..., None]
+                    final_rgb_u8 = np.clip(blended + 0.5, 0, 255).astype(np.uint8)
+                else:
+                    final_rgb_u8 = np.clip(roi_refined + 0.5, 0, 255).astype(np.uint8)
 
-        refined_rgb = Image.fromarray(final_rgb_u8, mode="RGB")
-        refined_rgba = Image.merge("RGBA", (*refined_rgb.split(), final_alpha))
+                final_alpha = alpha
+                if matting:
+                    bg_model = ensure_birefnet()
+                    mask_t = RemoveBackground.execute(bg_model, np_to_comfy(final_rgb_u8))[0]
+                    mask_np = np.clip(mask_t[0].detach().cpu().float().numpy() * 255.0 + 0.5, 0, 255).astype(np.uint8)
+                    final_alpha = Image.fromarray(mask_np, mode="L")
+
+                refined_rgb = Image.fromarray(final_rgb_u8, mode="RGB")
+                refined_rgba = Image.merge("RGBA", (*refined_rgb.split(), final_alpha))
 
         parent_dir = os.path.dirname(os.path.abspath(output_path))
         if parent_dir:
