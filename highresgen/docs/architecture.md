@@ -254,7 +254,7 @@ Decode -> Prepare -> Upscale -> Reconstruct -> Postprocess -> Downscale -> Encod
 | **地形无缝超分** | `TerrainTileUpscaler` | 针对 H3 地形/河流/道路图块提供专用路径：支持 xBRZ 细粒度纹理合成或 Real-ESRGAN 镜像填充 + 低频色彩锚定，避免接缝与帧间色偏。 |
 | **人脸修复（可选）** | `GFPGANFaceRestorer` + `libfacedetection` | 仅对英雄大头像等选定分类生效，检测人脸后通过 ONNX Runtime（优先 DirectML，回退 CPU）执行 GFPGANv1.4 并羽化融合。 |
 | **通用与特化映射** | `MappingProcessor`、`SpecializedMapping` | 通用映射支持 `crop` / `resize` / `fit` / `trim` / `flip` / `cutout` / `contour` / `mask` / `composite` / `canvas`；特化映射覆盖技能图集、法术插画、生物小头像（含 BiRefNet 轮廓图集）、FlagPort 巢穴、幸运/士气图标、英雄属性面板与主菜单抠像。 |
-| **后处理与输出** | `ImageDenoiser`、量化器、`ZipWriter` | 按所选配置目录的 `processing.json` 控制是否执行源色深量化与双边降噪（`Real-ESRGAN` 开启，`SeedVR2` 省略以输出完整 8-bit）；支持断点续传（`resume`）、原子落盘与确定性 DEFLATE ZIP 子 Mod 打包。 |
+| **后处理与输出** | `ImageDenoiser`、量化器、`ZipWriter` | 按所选配置目录的 `Processing/<配置名>.json`（每个独立 JSON 文件即一个命名后处理配置，支持设为方案默认或绑定目录/素材）控制源色深量化与双边降噪；支持断点续传（`resume`）、原子落盘与确定性 DEFLATE ZIP 子 Mod 打包。 |
 
 ---
 
@@ -265,13 +265,17 @@ Decode -> Prepare -> Upscale -> Reconstruct -> Postprocess -> Downscale -> Encod
 ```text
 config/aihd/
 └── <mod-id>/                          # 内置原版资源固定为 data；第三方 Mod 使用其目录/标识
-    └── <config-name>/                 # 例如 Real-ESRGAN、SeedVR2
+    └── <config-name>/                 # 例如 Optimal、Real-ESRGAN、SeedVR2、ImageSR-2-Flash
+        ├── plan.json                  # 方案摘要元数据
         ├── category.json              # 无限深度递归资源树 (name / dirs / files / marked / reference)
-        ├── processing.json            # 可选后处理配置（量化、双边降噪参数；SeedVR2 刻意省略）
-        ├── legacy-def-pairings.json   # 旧版配对兼容数据
-        └── <mapping-name>/
-            ├── MAPPING.JSON           # 物理引用映射表与 process 规则
-            └── mask/                  # 手工/审核遮罩 (PNG 实际输入 + SVG 闭合轮廓边车)
+        ├── Processing/                # 后处理配置专用目录（每个 .json 文件即一个命名配置，文件名即配置名）
+        │   ├── processing.json        # 示例：默认后处理配置（default: true + quantization / denoise）
+        │   └── <profile-name>.json    # 示例：其它命名后处理配置（可绑定 folders / resources）
+        └── Mapping/                   # 所有素材映射配置专用目录
+            ├── legacy-def-pairings.json
+            └── <mapping-name>/
+                ├── MAPPING.JSON       # 物理引用映射表与 process 规则
+                └── mask/              # 手工/审核遮罩 (PNG 实际输入 + SVG 闭合轮廓边车)
 ```
 
 - **物理资源引用约定**：配置文件中使用大写斜杠与 `|` / `:` 格式（如 `DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:2`）；在 Web URL 路径段中转义为 `*` 分隔（`DATA*H3SPRITE.LOD*TWCRPORT.DEF*0_2`）。
@@ -305,7 +309,7 @@ config/aihd/
 | --- | --- | --- |
 | **核心执行引擎** | `highres_realesrgan_core` + `pipeline_next` + `LocalGenerationService` | `core/generation/pipeline/HighResDirect*` 与 `vcmihighresgen_worker` |
 | **GUI ↔ 后端通信** | `WorkerProcessController` + `GenerationWorkerClient`（命名管道 `GenerationJob`） | 旧版临时文件/命令行参数驱动 `vcmihighresgen_worker` |
-| **配置与映射体系** | `config/aihd/<mod-id>/<config-name>/`（`category.json` + `MAPPING.JSON` + `mask/` + `processing.json`） | `config/highres-resource-tree.json`、`config/mappings/`、`config/highres-adventure-frame-mappings.json` |
+| **配置与映射体系** | `config/aihd/<mod-id>/<config-name>/`（`category.json` + `Mapping/<name>/MAPPING.JSON` + `Processing/`） | `config/highres-resource-tree.json`、`config/mappings/`、`config/highres-adventure-frame-mappings.json` |
 | **前端交互趋势** | 浏览器工作区 `/main/<source-id>/` 承载资源选择、预览与映射编辑；Qt 窗口聚焦任务控制、进度与诊断 | Qt 传统资源树/映射对话框（正逐步由 HTML 主页面替代） |
 
 ### 关键架构约束（新增功能时应遵守）
