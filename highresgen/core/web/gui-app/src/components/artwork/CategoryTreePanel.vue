@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import {
   ChevronsDown,
   ChevronsUp,
@@ -226,10 +226,91 @@ function onSearchInput(value) {
   emit("view-state-save");
 }
 
+const TREE_NAV_KEYS = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
+function focusTreeNodeRow(nodeId) {
+  if (!nodeId || !scrollRef.value) return;
+  scrollNodeIntoView(nodeId);
+  const row = scrollRef.value.querySelector(
+    `[data-node-id="${CSS.escape(nodeId)}"]`
+  );
+  row?.focus?.({ preventScroll: true });
+}
+
+function selectAndFocusTreeNode(nodeId) {
+  selectTreeNode(nodeId);
+  nextTick(() => focusTreeNodeRow(nodeId));
+}
+
 function onRowKeyDown(event, node) {
-  if (event.key === "Enter" || event.key === " ") {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const key = event.key;
+  if (key === "Enter" || key === " ") {
     event.preventDefault();
     selectTreeNode(node.id);
+    return;
+  }
+  if (!TREE_NAV_KEYS.has(key)) return;
+  const rows = visibleTreeRows.value;
+  if (!rows.length) return;
+  const currentIndex = rows.findIndex((entry) => entry.node.id === node.id);
+  if (currentIndex < 0) return;
+
+  if (key === "ArrowRight") {
+    event.preventDefault();
+    const hasChildren = Boolean(node.children?.length);
+    if (hasChildren && !searching.value && !artworkState.expanded.has(node.id)) {
+      toggleTreeNodeExpanded(node.id);
+      return;
+    }
+    if (hasChildren && currentIndex + 1 < rows.length && rows[currentIndex + 1].depth > rows[currentIndex].depth) {
+      selectAndFocusTreeNode(rows[currentIndex + 1].node.id);
+    }
+    return;
+  }
+
+  if (key === "ArrowLeft") {
+    event.preventDefault();
+    const hasChildren = Boolean(node.children?.length);
+    if (hasChildren && !searching.value && artworkState.expanded.has(node.id)) {
+      toggleTreeNodeExpanded(node.id);
+      return;
+    }
+    const currentDepth = rows[currentIndex].depth;
+    for (let i = currentIndex - 1; i >= 0; i -= 1) {
+      if (rows[i].depth < currentDepth) {
+        selectAndFocusTreeNode(rows[i].node.id);
+        return;
+      }
+    }
+    return;
+  }
+
+  event.preventDefault();
+  const pageSize = Math.max(
+    1,
+    Math.floor((scrollRef.value?.clientHeight || 340) / 28)
+  );
+  let nextIndex = currentIndex;
+  if (key === "ArrowUp") nextIndex = Math.max(0, currentIndex - 1);
+  else if (key === "ArrowDown") nextIndex = Math.min(rows.length - 1, currentIndex + 1);
+  else if (key === "Home") nextIndex = 0;
+  else if (key === "End") nextIndex = rows.length - 1;
+  else if (key === "PageUp") nextIndex = Math.max(0, currentIndex - pageSize);
+  else if (key === "PageDown") nextIndex = Math.min(rows.length - 1, currentIndex + pageSize);
+
+  const target = rows[nextIndex];
+  if (target) {
+    selectAndFocusTreeNode(target.node.id);
   }
 }
 

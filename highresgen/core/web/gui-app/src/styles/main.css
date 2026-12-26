@@ -1240,7 +1240,10 @@ body.row-resizing {
   position: relative;
 }
 
-.mapping-frame-list:focus:not(:focus-visible) {
+.mapping-frame-list:focus:not(:focus-visible),
+.mapping-list:focus:not(:focus-visible),
+.processing-scope-list:focus:not(:focus-visible),
+.processing-assets-body:focus:not(:focus-visible) {
   outline: none;
 }
 

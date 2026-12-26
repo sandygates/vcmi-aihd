@@ -1,6 +1,7 @@
 <script setup>
 import {
   computed,
+  nextTick,
   onBeforeUnmount,
   onMounted,
   ref,
@@ -259,6 +260,156 @@ function confirm() {
   }
 }
 
+const treeRef = ref(null);
+const fileListRef = ref(null);
+
+const PICKER_NAV_KEYS = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
+function onTreeNodeClick(node) {
+  void selectNode(node);
+  treeRef.value?.focus({ preventScroll: true });
+}
+
+function onFileRowClick(file) {
+  previewFile(file);
+  fileListRef.value?.focus({ preventScroll: true });
+}
+
+function scrollActiveTreeRowIntoView() {
+  const row = treeRef.value?.querySelector(".resource-tree-row.is-active");
+  row?.scrollIntoView({ block: "nearest" });
+}
+
+function scrollActiveFileRowIntoView() {
+  const row = fileListRef.value?.querySelector(".resource-file-row.is-active");
+  row?.scrollIntoView({ block: "nearest" });
+}
+
+function onTreeKeyDown(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const key = event.key;
+  const list = flatTree.value;
+  if (!list.length) return;
+  const currentIndex = list.findIndex((entry) => entry.node.id === selectedNodeId.value);
+
+  if (key === "ArrowRight") {
+    if (currentIndex < 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const { node, depth } = list[currentIndex];
+    if (node.children?.length && !expandedIds.value.has(node.id)) {
+      toggleExpanded(node);
+      return;
+    }
+    if (currentIndex + 1 < list.length && list[currentIndex + 1].depth > depth) {
+      void selectNode(list[currentIndex + 1].node);
+      void nextTick(scrollActiveTreeRowIntoView);
+    }
+    return;
+  }
+
+  if (key === "ArrowLeft") {
+    if (currentIndex < 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const { node, depth } = list[currentIndex];
+    if (node.children?.length && expandedIds.value.has(node.id)) {
+      toggleExpanded(node);
+      return;
+    }
+    for (let i = currentIndex - 1; i >= 0; i -= 1) {
+      if (list[i].depth < depth) {
+        void selectNode(list[i].node);
+        void nextTick(scrollActiveTreeRowIntoView);
+        return;
+      }
+    }
+    return;
+  }
+
+  if (!PICKER_NAV_KEYS.has(key)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const pageSize = Math.max(
+    1,
+    Math.floor((treeRef.value?.clientHeight || 300) / 28)
+  );
+  let nextIndex;
+  if (currentIndex < 0) {
+    nextIndex = key === "ArrowUp" || key === "End" ? list.length - 1 : 0;
+  } else if (key === "ArrowUp") {
+    nextIndex = Math.max(0, currentIndex - 1);
+  } else if (key === "ArrowDown") {
+    nextIndex = Math.min(list.length - 1, currentIndex + 1);
+  } else if (key === "Home") {
+    nextIndex = 0;
+  } else if (key === "End") {
+    nextIndex = list.length - 1;
+  } else if (key === "PageUp") {
+    nextIndex = Math.max(0, currentIndex - pageSize);
+  } else {
+    nextIndex = Math.min(list.length - 1, currentIndex + pageSize);
+  }
+  const target = list[nextIndex];
+  if (target && target.node.id !== selectedNodeId.value) {
+    void selectNode(target.node);
+  }
+  void nextTick(scrollActiveTreeRowIntoView);
+}
+
+function onFileListKeyDown(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const key = event.key;
+  const list = files.value;
+  if (!list.length) return;
+  const currentIndex = list.findIndex((file) => file.id === currentFileId.value);
+
+  if (key === " " || key === "Enter") {
+    const current = list[currentIndex >= 0 ? currentIndex : 0];
+    if (!current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    toggleFile(current);
+    return;
+  }
+
+  if (!PICKER_NAV_KEYS.has(key)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const pageSize = Math.max(
+    1,
+    Math.floor((fileListRef.value?.clientHeight || 300) / 30)
+  );
+  let nextIndex;
+  if (currentIndex < 0) {
+    nextIndex = key === "ArrowUp" || key === "End" ? list.length - 1 : 0;
+  } else if (key === "ArrowUp") {
+    nextIndex = Math.max(0, currentIndex - 1);
+  } else if (key === "ArrowDown") {
+    nextIndex = Math.min(list.length - 1, currentIndex + 1);
+  } else if (key === "Home") {
+    nextIndex = 0;
+  } else if (key === "End") {
+    nextIndex = list.length - 1;
+  } else if (key === "PageUp") {
+    nextIndex = Math.max(0, currentIndex - pageSize);
+  } else {
+    nextIndex = Math.min(list.length - 1, currentIndex + pageSize);
+  }
+  const target = list[nextIndex];
+  if (target) {
+    previewFile(target);
+    void nextTick(scrollActiveFileRowIntoView);
+  }
+}
+
 function onKeyDown(event) {
   if (event.key === "Escape") {
     close();
@@ -340,15 +491,21 @@ onBeforeUnmount(() => {
               <Loader2 class="spin" />
             </span>
           </div>
-          <div class="resource-picker-tree">
+          <div
+            ref="treeRef"
+            class="resource-picker-tree"
+            tabindex="0"
+            @keydown="onTreeKeyDown"
+          >
             <button
               v-for="{ node, depth } in flatTree"
               :key="node.id"
               class="resource-tree-row"
               :class="{ 'is-active': selectedNodeId === node.id }"
               type="button"
+              tabindex="-1"
               :style="{ paddingLeft: `${7 + depth * 16}px` }"
-              @click="selectNode(node)"
+              @click="onTreeNodeClick(node)"
             >
               <span
                 v-if="node.children?.length"
@@ -402,7 +559,12 @@ onBeforeUnmount(() => {
               {{ t("pickerClear") }}
             </button>
           </div>
-          <div class="resource-file-list">
+          <div
+            ref="fileListRef"
+            class="resource-file-list"
+            tabindex="0"
+            @keydown="onFileListKeyDown"
+          >
             <div class="resource-file-list-heading">
               <span />
               <span>{{ t("pickerColFile") }}</span>
@@ -418,7 +580,8 @@ onBeforeUnmount(() => {
                 'is-selected': selectedIds.has(file.id),
               }"
               type="button"
-              @click="previewFile(file)"
+              tabindex="-1"
+              @click="onFileRowClick(file)"
               @dblclick="toggleFile(file)"
             >
               <span

@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from "vue";
+import { computed, nextTick, ref } from "vue";
 import { FolderOpen, Pencil, Plus, Trash2, Waypoints } from "@lucide/vue";
 import { t } from "../../lib/i18n.js";
 import {
@@ -14,6 +14,7 @@ import {
 import StudioPanel from "../common/StudioPanel.vue";
 import SearchBox from "../common/SearchBox.vue";
 
+const listRef = ref(null);
 const hasSelection = computed(() => Boolean(artReplaceState.selectedMappingName));
 const countText = computed(() => {
   if (!artReplaceState.schemeSearch.trim()) {
@@ -22,9 +23,67 @@ const countText = computed(() => {
   return `${filteredMappings.value.length} / ${artReplaceState.mappings.length}`;
 });
 
+function scrollActiveSchemeIntoView() {
+  const el = listRef.value?.querySelector(".mapping-row.active");
+  el?.scrollIntoView({ block: "nearest" });
+}
+
 function selectMapping(name) {
   artReplaceState.selectedMappingName = name;
   void loadMappingData(name, true);
+  nextTick(scrollActiveSchemeIntoView);
+}
+
+function onRowClick(name) {
+  selectMapping(name);
+  listRef.value?.focus({ preventScroll: true });
+}
+
+const NAV_KEYS = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
+function onListKeyDown(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const key = event.key;
+  if (!NAV_KEYS.has(key)) return;
+  const list = filteredMappings.value;
+  if (!list.length) return;
+  event.preventDefault();
+  const currentIndex = list.findIndex(
+    (item) => item.name === artReplaceState.selectedMappingName
+  );
+  const pageSize = Math.max(
+    1,
+    Math.floor((listRef.value?.clientHeight || 320) / 34)
+  );
+  let nextIndex;
+  if (currentIndex < 0) {
+    nextIndex = key === "ArrowUp" || key === "End" ? list.length - 1 : 0;
+  } else if (key === "ArrowUp") {
+    nextIndex = Math.max(0, currentIndex - 1);
+  } else if (key === "ArrowDown") {
+    nextIndex = Math.min(list.length - 1, currentIndex + 1);
+  } else if (key === "Home") {
+    nextIndex = 0;
+  } else if (key === "End") {
+    nextIndex = list.length - 1;
+  } else if (key === "PageUp") {
+    nextIndex = Math.max(0, currentIndex - pageSize);
+  } else {
+    nextIndex = Math.min(list.length - 1, currentIndex + pageSize);
+  }
+  const target = list[nextIndex];
+  if (target && target.name !== artReplaceState.selectedMappingName) {
+    selectMapping(target.name);
+  } else {
+    scrollActiveSchemeIntoView();
+  }
 }
 </script>
 
@@ -95,7 +154,12 @@ function selectMapping(name) {
       </div>
     </template>
 
-    <div class="mapping-list">
+    <div
+      ref="listRef"
+      class="mapping-list"
+      tabindex="0"
+      @keydown="onListKeyDown"
+    >
       <div v-if="!artReplaceState.mappings.length" class="empty-state">
         {{ t("mapping.emptyList") }}
       </div>
@@ -106,10 +170,11 @@ function selectMapping(name) {
         v-for="mapping in filteredMappings"
         :key="mapping.name"
         type="button"
+        tabindex="-1"
         class="mapping-row"
         :class="{ active: mapping.name === artReplaceState.selectedMappingName }"
         :title="mapping.path || mapping.name"
-        @click="selectMapping(mapping.name)"
+        @click="onRowClick(mapping.name)"
       >
         <span class="mapping-name">{{ mapping.name }}</span>
         <span class="mapping-meta">{{ t("mapping.pairCount", { count: Number(mapping.pairCount || 0) }) }}</span>

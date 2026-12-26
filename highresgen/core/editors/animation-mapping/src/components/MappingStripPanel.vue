@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref } from "vue";
-import { ArrowDown, Pause, Play } from "@lucide/vue";
+import { ArrowDown } from "@lucide/vue";
 import { t } from "../lib/i18n.js";
 import { spriteImageStyle } from "../lib/spriteCrop.js";
 
@@ -12,12 +12,10 @@ const props = defineProps({
   combatScale: { type: Number, default: 1 },
   animFrames: { type: Array, default: () => [] },
   animFrameIndex: { type: Number, default: 0 },
-  animPlaying: { type: Boolean, default: false },
   pointerHoverSlotKey: { type: String, default: "" },
 });
 
 const emit = defineEmits([
-  "toggle-animation",
   "apply-mapping",
   "slot-click",
   "slot-hover",
@@ -204,20 +202,6 @@ defineExpose({
           <span class="animation-position">
             {{ animFrames.length ? `${animFrameIndex + 1} / ${animFrames.length}` : "0 / 0" }}
           </span>
-        </div>
-
-        <div class="animation-play-controls">
-          <button
-            type="button"
-            class="button button-primary animation-play-button"
-            :disabled="animFrames.length < 2"
-            :aria-label="animPlaying ? t('pauseAria') : t('playAria')"
-            @click="emit('toggle-animation')"
-          >
-            <Pause v-if="animPlaying" :size="16" aria-hidden="true" />
-            <Play v-else :size="16" aria-hidden="true" />
-            <span>{{ animPlaying ? t("pause") : t("play") }}</span>
-          </button>
         </div>
       </article>
 

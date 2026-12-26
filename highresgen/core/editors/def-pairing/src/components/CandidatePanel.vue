@@ -453,6 +453,7 @@ defineExpose({
 function selectFrame(candidate, frame) {
   emit("select-candidate", candidate.id);
   emit("select-frame", { side: "right", frame });
+  tableWrap.value?.focus({ preventScroll: true });
 }
 
 function selectCandidate(candidate) {
@@ -464,6 +465,70 @@ function selectCandidate(candidate) {
   if (frame !== undefined) {
     emit("select-frame", { side: "right", frame });
   }
+  tableWrap.value?.focus({ preventScroll: true });
+}
+
+const CANDIDATE_NAV_KEYS = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
+function onTableKeyDown(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey) {
+    return;
+  }
+  const key = event.key;
+  if (!CANDIDATE_NAV_KEYS.has(key)) {
+    return;
+  }
+  const frameRows = flatRows.value.filter((row) => row.kind === "frame");
+  if (!frameRows.length) {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+
+  let currentIndex = frameRows.findIndex((row) => {
+    return row.candidate.id === props.selectedCandidateId
+      && row.frameIndex === props.selectedFrame;
+  });
+  if (currentIndex < 0 && props.selectedCandidateId !== null) {
+    currentIndex = frameRows.findIndex(
+      (row) => row.candidate.id === props.selectedCandidateId
+    );
+  }
+  const pageSize = Math.max(
+    1,
+    Math.floor((viewportHeight.value || 400) / ROW_HEIGHT)
+  );
+  let nextIndex;
+  if (currentIndex < 0) {
+    nextIndex = key === "ArrowUp" || key === "End" ? frameRows.length - 1 : 0;
+  } else if (key === "ArrowUp") {
+    nextIndex = Math.max(0, currentIndex - 1);
+  } else if (key === "ArrowDown") {
+    nextIndex = Math.min(frameRows.length - 1, currentIndex + 1);
+  } else if (key === "Home") {
+    nextIndex = 0;
+  } else if (key === "End") {
+    nextIndex = frameRows.length - 1;
+  } else if (key === "PageUp") {
+    nextIndex = Math.max(0, currentIndex - pageSize);
+  } else {
+    nextIndex = Math.min(frameRows.length - 1, currentIndex + pageSize);
+  }
+  const target = frameRows[nextIndex];
+  if (!target) {
+    return;
+  }
+  emit("select-candidate", target.candidate.id);
+  emit("select-frame", { side: "right", frame: target.frameIndex });
+  revealFrame(target.candidate.id, target.frameIndex);
+  tableWrap.value?.focus({ preventScroll: true });
 }
 
 </script>
@@ -550,6 +615,8 @@ function selectCandidate(candidate) {
     <div
       ref="tableWrap"
       class="candidate-table-wrap"
+      tabindex="0"
+      @keydown="onTableKeyDown"
       @scroll.passive="handleScroll"
     >
       <table class="candidate-sheet">

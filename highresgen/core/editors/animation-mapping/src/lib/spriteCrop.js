@@ -251,59 +251,74 @@ export async function cropGenericCreatureFrames(creature) {
   }
 }
 
-export function computeMapDisplayScale(creature) {
-  let maxWidth = 1;
-  let maxHeight = 1;
+export function computeMapDisplayScale(
+  creature,
+  maxWidth = DISPLAY_MAX_WIDTH,
+  maxHeight = DISPLAY_MAX_HEIGHT
+) {
+  let maxW = 1;
+  let maxH = 1;
   for (const frame of creature?.mapFrames || []) {
-    maxWidth = Math.max(maxWidth, Number(frame.width) || 1);
-    maxHeight = Math.max(maxHeight, Number(frame.height) || 1);
+    maxW = Math.max(maxW, Number(frame.width) || 1);
+    maxH = Math.max(maxH, Number(frame.height) || 1);
   }
-  return Math.min(DISPLAY_MAX_WIDTH / maxWidth, DISPLAY_MAX_HEIGHT / maxHeight);
+  return Math.min(maxWidth / maxW, maxHeight / maxH);
 }
 
-export function computeDefaultCombatScale(creature) {
-  let maxWidth = 1;
-  let maxHeight = 1;
+export function computeDefaultCombatScale(
+  creature,
+  maxWidth = DISPLAY_MAX_WIDTH,
+  maxHeight = DISPLAY_MAX_HEIGHT
+) {
+  let maxW = 1;
+  let maxH = 1;
   const frames = [];
   for (const group of creature?.candidateGroups || []) {
     frames.push(...(group.frames || []));
   }
   if (frames.length === 0) frames.push(...(creature?.mapFrames || []));
   for (const frame of frames) {
-    maxWidth = Math.max(maxWidth, Number(frame.width) || 1);
-    maxHeight = Math.max(maxHeight, Number(frame.height) || 1);
+    maxW = Math.max(maxW, Number(frame.width) || 1);
+    maxH = Math.max(maxH, Number(frame.height) || 1);
   }
-  return Math.min(DISPLAY_MAX_WIDTH / maxWidth, DISPLAY_MAX_HEIGHT / maxHeight);
+  return Math.min(maxWidth / maxW, maxHeight / maxH);
 }
 
-export function computeMappedCombatDisplayScale(creature, lookup, effectiveMappingFn) {
-  let maxWidth = 0;
-  let maxHeight = 0;
+export function computeMappedCombatDisplayScale(
+  creature,
+  lookup,
+  effectiveMappingFn,
+  maxWidth = DISPLAY_MAX_WIDTH,
+  maxHeight = DISPLAY_MAX_HEIGHT
+) {
+  let maxW = 0;
+  let maxH = 0;
   for (const mapFrame of creature?.mapFrames || []) {
     const mapping = effectiveMappingFn(creature, mapFrame);
     if (!mapping) continue;
     const source = lookup.get(`${mapping.group}:${mapping.frame}`);
     if (!source) continue;
-    maxWidth = Math.max(maxWidth, Number(source.width) || 1);
-    maxHeight = Math.max(maxHeight, Number(source.height) || 1);
+    maxW = Math.max(maxW, Number(source.width) || 1);
+    maxH = Math.max(maxH, Number(source.height) || 1);
   }
-  if (maxWidth <= 0 || maxHeight <= 0) {
-    return computeDefaultCombatScale(creature);
+  if (maxW <= 0 || maxH <= 0) {
+    return computeDefaultCombatScale(creature, maxWidth, maxHeight);
   }
-  return Math.min(DISPLAY_MAX_WIDTH / maxWidth, DISPLAY_MAX_HEIGHT / maxHeight);
+  return Math.min(maxWidth / maxW, maxHeight / maxH);
 }
 
-export function computeCandidateGroupDisplayScale(group) {
-  let maxWidth = 1;
-  let maxHeight = 1;
+export function computeCandidateGroupDisplayScale(
+  group,
+  maxWidth = CANDIDATE_MAX_WIDTH,
+  maxHeight = CANDIDATE_MAX_HEIGHT
+) {
+  let maxW = 1;
+  let maxH = 1;
   for (const frame of group?.frames || []) {
-    maxWidth = Math.max(maxWidth, Number(frame.width) || 1);
-    maxHeight = Math.max(maxHeight, Number(frame.height) || 1);
+    maxW = Math.max(maxW, Number(frame.width) || 1);
+    maxH = Math.max(maxH, Number(frame.height) || 1);
   }
-  return Math.min(
-    CANDIDATE_MAX_WIDTH / maxWidth,
-    CANDIDATE_MAX_HEIGHT / maxHeight
-  );
+  return Math.min(maxWidth / maxW, maxHeight / maxH);
 }
 
 export function spriteImageStyle(frame, scale) {

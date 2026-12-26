@@ -184,7 +184,13 @@ function readUiState() {
 function updateLocationHashState() {
   const source = currentSource.value;
   if (!source) return;
-  props.shellContext?.onMetaChange?.({ subtitle: `#${selectedFrameIndex.value}` });
+  props.shellContext?.onMetaChange?.({
+    subtitle: `#${selectedFrameIndex.value}`,
+    params: {
+      source: source.resource,
+      frame: selectedFrameIndex.value,
+    },
+  });
   if (embedded.value) return;
   try {
     const url = new URL(window.location.href);

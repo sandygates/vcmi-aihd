@@ -16,6 +16,8 @@ const props = defineProps({
   pickedCandidate: { type: Object, default: null },
   draggingKey: { type: String, default: "" },
   groupTick: { type: Number, default: 0 },
+  boxWidth: { type: Number, default: 112 },
+  boxHeight: { type: Number, default: 86 },
 });
 
 const emit = defineEmits([
@@ -33,8 +35,57 @@ const candidateCountText = computed(() =>
   props.creature ? t("candidateCount", { count: totalCandidates.value }) : ""
 );
 
+function formatRatio(value) {
+  return value.toFixed(2).replace(/\.00$/, "").replace(/(\.\d)0$/, "$1");
+}
+
+const targetRatioBadge = computed(() => {
+  const creature = props.creature;
+  if (!creature || !props.groups.length) return null;
+  let tgtW = 0;
+  let tgtH = 0;
+  for (const frame of creature.mapFrames || []) {
+    tgtW = Math.max(tgtW, Number(frame.width) || 0);
+    tgtH = Math.max(tgtH, Number(frame.height) || 0);
+  }
+  if (tgtW <= 0 || tgtH <= 0) return null;
+
+  const groupMetrics = [];
+  for (const group of props.groups) {
+    let gw = 0;
+    let gh = 0;
+    for (const frame of group.frames || []) {
+      gw = Math.max(gw, Number(frame.width) || 0);
+      gh = Math.max(gh, Number(frame.height) || 0);
+    }
+    if (gw <= 0 || gh <= 0) continue;
+    const ratio = Math.sqrt((gw * gh) / (tgtW * tgtH));
+    groupMetrics.push({ gw, gh, ratio });
+  }
+  if (!groupMetrics.length) return null;
+
+  groupMetrics.sort((a, b) => a.ratio - b.ratio);
+  const median = groupMetrics[Math.floor(groupMetrics.length / 2)];
+  const ratioText = formatRatio(median.ratio);
+  const wRatio = formatRatio(median.gw / tgtW);
+  const hRatio = formatRatio(median.gh / tgtH);
+  return {
+    label: t("targetScaleBadge", { ratio: ratioText }),
+    cls: median.ratio < 1 ? "warn" : median.ratio >= 1.5 ? "good" : "",
+    title: t("targetScaleTitle", {
+      srcW: Math.round(median.gw),
+      srcH: Math.round(median.gh),
+      tgtW: Math.round(tgtW),
+      tgtH: Math.round(tgtH),
+      ratio: ratioText,
+      wRatio,
+      hRatio,
+    }),
+  };
+});
+
 function groupScale(group) {
-  return computeCandidateGroupDisplayScale(group);
+  return computeCandidateGroupDisplayScale(group, props.boxWidth, props.boxHeight);
 }
 
 function groupAnimFrame(group) {
@@ -46,7 +97,17 @@ function groupAnimFrame(group) {
 <template>
   <section class="review-section candidate-section">
     <div class="section-heading">
-      <h2>{{ t("candidateSectionHeading") }}</h2>
+      <div class="section-heading-main">
+        <h2>{{ t("candidateSectionHeading") }}</h2>
+        <span
+          v-if="targetRatioBadge"
+          class="badge"
+          :class="targetRatioBadge.cls"
+          :title="targetRatioBadge.title"
+        >
+          {{ targetRatioBadge.label }}
+        </span>
+      </div>
       <span id="candidate-count" class="section-meta">{{ candidateCountText }}</span>
     </div>
 
@@ -80,7 +141,8 @@ function groupAnimFrame(group) {
             :aria-label="t('applyGroupTitle', { group: group.group })"
             @click="emit('apply-group', group)"
           >
-            <ArrowRightToLine :size="15" aria-hidden="true" />
+            <ArrowRightToLine :size="14" aria-hidden="true" />
+            <span>{{ t("applyGroupLabel") }}</span>
           </button>
         </div>
 

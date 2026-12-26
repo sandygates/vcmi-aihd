@@ -2010,6 +2010,9 @@ function onKeyDown(event) {
     }
     return;
   }
+  if (event.defaultPrevented || resourcePicker.value.open || configEditorOpen.value) {
+    return;
+  }
   if (
     event.target instanceof HTMLInputElement
     || event.target instanceof HTMLTextAreaElement

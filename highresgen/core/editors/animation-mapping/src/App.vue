@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { Pause, Play } from "@lucide/vue";
 import { currentLang, t } from "./lib/i18n.js";
 import {
   previewRendering,
@@ -16,6 +17,7 @@ import {
   defPairingUrl,
   findGenericAnimation,
   findGenericSingleFrame,
+  listGenericSchemeEntries,
   syncGenericContextSelection,
 } from "./lib/genericPairing.js";
 import ReviewHeader from "./components/ReviewHeader.vue";
@@ -36,7 +38,21 @@ const STORAGE_KEY = "avw-frame-reviewer-v1";
 const BACKUP_STORAGE_KEY = `${STORAGE_KEY}-backup`;
 const CONFLICT_STORAGE_KEY = `${STORAGE_KEY}-conflict`;
 const UI_STORAGE_PREFIX = `${STORAGE_KEY}-ui:`;
-const ANIMATION_INTERVAL_MS = 160;
+const LAYOUT_STORAGE_KEY = "animationMapping.sidebarWidth.v1";
+const VIEW_PREFS_STORAGE_KEY = "animationMapping.viewPrefs.v1";
+const DEFAULT_SIDEBAR_WIDTH = 280;
+const MIN_SIDEBAR_WIDTH = 210;
+const MAX_SIDEBAR_WIDTH = 480;
+const DEFAULT_INTERVAL_MS = 160;
+const MIN_INTERVAL_MS = 20;
+const MAX_INTERVAL_MS = 1000;
+const DEFAULT_ZOOM = 100;
+const MIN_ZOOM = 50;
+const MAX_ZOOM = 200;
+const BASE_STRIP_COL_WIDTH = 136;
+const BASE_STRIP_BOX_HEIGHT = 106;
+const BASE_CAND_COL_WIDTH = 126;
+const BASE_CAND_IMG_HEIGHT = 96;
 const MAPPING_RULE = {
   version: 1,
   description: "扫描结果可由用户拖拽调整，并保存到工程配置。",
@@ -44,6 +60,231 @@ const MAPPING_RULE = {
 
 const rootElRef = ref(null);
 const mappingStripPanelRef = ref(null);
+const sidebarWidth = ref(DEFAULT_SIDEBAR_WIDTH);
+const resizingSidebar = ref(false);
+let sidebarDrag = null;
+
+const previewZoom = ref(DEFAULT_ZOOM);
+const frameIntervalMs = ref(DEFAULT_INTERVAL_MS);
+const globalPlaying = ref(true);
+const dedupeFrames = ref(true);
+
+function saveViewPrefs() {
+  try {
+    localStorage.setItem(
+      VIEW_PREFS_STORAGE_KEY,
+      JSON.stringify({
+        zoom: previewZoom.value,
+        intervalMs: frameIntervalMs.value,
+        playing: globalPlaying.value,
+        dedupe: dedupeFrames.value,
+      })
+    );
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function loadViewPrefs() {
+  try {
+    const raw = localStorage.getItem(VIEW_PREFS_STORAGE_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (Number.isFinite(Number(saved?.zoom))) {
+      previewZoom.value = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(Number(saved.zoom))));
+    }
+    if (Number.isFinite(Number(saved?.intervalMs))) {
+      frameIntervalMs.value = Math.min(
+        MAX_INTERVAL_MS,
+        Math.max(MIN_INTERVAL_MS, Number(saved.intervalMs))
+      );
+    }
+    if (typeof saved?.playing === "boolean") {
+      globalPlaying.value = saved.playing;
+    }
+    if (typeof saved?.dedupe === "boolean") {
+      dedupeFrames.value = saved.dedupe;
+    }
+  } catch {
+    // Ignore invalid storage.
+  }
+}
+
+loadViewPrefs();
+
+const zoomFactor = computed(() => previewZoom.value / 100);
+const stripColWidth = computed(() => Math.round(BASE_STRIP_COL_WIDTH * zoomFactor.value));
+const stripBoxHeight = computed(() => Math.round(BASE_STRIP_BOX_HEIGHT * zoomFactor.value));
+const candColWidth = computed(() => Math.round(BASE_CAND_COL_WIDTH * zoomFactor.value));
+const candImgHeight = computed(() => Math.round(BASE_CAND_IMG_HEIGHT * zoomFactor.value));
+const stripInnerWidth = computed(() => Math.max(32, stripColWidth.value - 12));
+const stripInnerHeight = computed(() => Math.max(32, stripBoxHeight.value - 12));
+const candInnerWidth = computed(() => Math.max(32, candColWidth.value - 16));
+const candInnerHeight = computed(() => Math.max(32, candImgHeight.value - 10));
+
+const MIN_FPS = 1000 / MAX_INTERVAL_MS;
+const MAX_FPS = 1000 / MIN_INTERVAL_MS;
+
+function formatFps(value) {
+  return String(Number(value.toFixed(1)));
+}
+
+const intervalInput = ref(String(Math.round(frameIntervalMs.value)));
+const fpsInput = ref(formatFps(1000 / Math.max(MIN_INTERVAL_MS, frameIntervalMs.value)));
+
+function onIntervalInput(raw) {
+  intervalInput.value = String(raw);
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < MIN_INTERVAL_MS || parsed > MAX_INTERVAL_MS) {
+    return;
+  }
+  frameIntervalMs.value = Math.round(parsed);
+  fpsInput.value = formatFps(1000 / frameIntervalMs.value);
+  saveViewPrefs();
+  restartGlobalPlaybackTimer();
+}
+
+function onIntervalCommit(raw) {
+  const parsed = Number(raw);
+  const clamped = Number.isFinite(parsed)
+    ? Math.min(MAX_INTERVAL_MS, Math.max(MIN_INTERVAL_MS, Math.round(parsed)))
+    : Math.round(frameIntervalMs.value);
+  frameIntervalMs.value = clamped;
+  intervalInput.value = String(clamped);
+  fpsInput.value = formatFps(1000 / clamped);
+  saveViewPrefs();
+  restartGlobalPlaybackTimer();
+}
+
+function onFpsInput(raw) {
+  fpsInput.value = String(raw);
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < MIN_FPS || parsed > MAX_FPS) {
+    return;
+  }
+  frameIntervalMs.value = 1000 / parsed;
+  intervalInput.value = String(Math.round(frameIntervalMs.value));
+  saveViewPrefs();
+  restartGlobalPlaybackTimer();
+}
+
+function onFpsCommit(raw) {
+  const parsed = Number(raw);
+  const clampedFps = Number.isFinite(parsed)
+    ? Math.min(MAX_FPS, Math.max(MIN_FPS, parsed))
+    : 1000 / frameIntervalMs.value;
+  frameIntervalMs.value = 1000 / clampedFps;
+  fpsInput.value = formatFps(clampedFps);
+  intervalInput.value = String(Math.round(frameIntervalMs.value));
+  saveViewPrefs();
+  restartGlobalPlaybackTimer();
+}
+
+async function onToggleDedupe(checked) {
+  const next = Boolean(checked);
+  if (dedupeFrames.value === next) return;
+  if (genericContext.value && fileDirty) {
+    await persistState();
+  }
+  dedupeFrames.value = next;
+  saveViewPrefs();
+  if (genericContext.value) {
+    const creature = buildGenericCreature(genericContext.value, {
+      dedupe: dedupeFrames.value,
+    });
+    await cropGenericCreatureFrames(creature);
+    reviewData.value = {
+      available: true,
+      configOnly: false,
+      count: 1,
+      creatures: [creature],
+    };
+    overridesByCreature.value = {};
+    selectedCreatureId.value = creature.id;
+    animFrameIndex.value = 0;
+    restartGlobalPlaybackTimer();
+  }
+}
+function onZoomInput(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return;
+  previewZoom.value = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(parsed)));
+  saveViewPrefs();
+}
+
+const workbenchStyle = computed(() => ({
+  "--sidebar-width": `${sidebarWidth.value}px`,
+  "--strip-col-width": `${stripColWidth.value}px`,
+  "--strip-box-height": `${stripBoxHeight.value}px`,
+  "--cand-col-width": `${candColWidth.value}px`,
+  "--cand-img-height": `${candImgHeight.value}px`,
+}));
+
+function clampSidebarWidth(next) {
+  const total = rootElRef.value?.clientWidth || 1200;
+  const maxW = Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, total - 420));
+  return Math.min(maxW, Math.max(MIN_SIDEBAR_WIDTH, Math.round(next)));
+}
+
+function saveSidebarWidth() {
+  try {
+    localStorage.setItem(LAYOUT_STORAGE_KEY, String(sidebarWidth.value));
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function loadSidebarWidth() {
+  try {
+    const raw = Number(localStorage.getItem(LAYOUT_STORAGE_KEY));
+    if (Number.isFinite(raw) && raw >= MIN_SIDEBAR_WIDTH) {
+      sidebarWidth.value = Math.min(MAX_SIDEBAR_WIDTH, Math.round(raw));
+    }
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function startSidebarResize(event) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  sidebarDrag = { startX: event.clientX, startWidth: sidebarWidth.value };
+  resizingSidebar.value = true;
+  event.currentTarget.setPointerCapture(event.pointerId);
+}
+
+function moveSidebarResize(event) {
+  if (!sidebarDrag) return;
+  sidebarWidth.value = clampSidebarWidth(
+    sidebarDrag.startWidth + (event.clientX - sidebarDrag.startX)
+  );
+}
+
+function endSidebarResize(event) {
+  if (!sidebarDrag) return;
+  if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+    event.currentTarget.releasePointerCapture(event.pointerId);
+  }
+  sidebarDrag = null;
+  resizingSidebar.value = false;
+  saveSidebarWidth();
+}
+
+function resetSidebarWidth() {
+  sidebarWidth.value = clampSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+  saveSidebarWidth();
+}
+
+function keySidebarResize(event) {
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  event.preventDefault();
+  sidebarWidth.value = clampSidebarWidth(
+    sidebarWidth.value + (event.key === "ArrowRight" ? 24 : -24)
+  );
+  saveSidebarWidth();
+}
+
+loadSidebarWidth();
 
 // Initial launch parameters (prefer shellContext.params when embedded)
 const urlParams = new URLSearchParams(window.location.search);
@@ -173,7 +414,13 @@ const candidateLookup = computed(() => {
 });
 
 const mapScale = computed(() =>
-  currentCreature.value ? computeMapDisplayScale(currentCreature.value) : 1
+  currentCreature.value
+    ? computeMapDisplayScale(
+      currentCreature.value,
+      stripInnerWidth.value,
+      stripInnerHeight.value
+    )
+    : 1
 );
 
 const combatScale = computed(() =>
@@ -181,7 +428,9 @@ const combatScale = computed(() =>
     ? computeMappedCombatDisplayScale(
       currentCreature.value,
       candidateLookup.value,
-      effectiveMapping
+      effectiveMapping,
+      stripInnerWidth.value,
+      stripInnerHeight.value
     )
     : 1
 );
@@ -202,9 +451,13 @@ const pinnedGroupId = computed(() => {
 const displayCandidateGroups = computed(() => {
   const creature = currentCreature.value;
   if (!creature) return [];
+  const shouldDedupe = dedupeFrames.value;
   const groups = [...(creature.candidateGroups || [])]
     .sort((a, b) => a.group - b.group)
     .map((group) => {
+      if (!shouldDedupe) {
+        return { ...group, frames: [...(group.frames || [])] };
+      }
       const hidden = new Set();
       const frames = [];
       for (const frame of group.frames) {
@@ -236,17 +489,12 @@ const usedCandidateKeys = computed(() => {
 });
 
 const selectOptions = computed(() => {
-  if (genericContext.value?.singleFrameEntries?.length) {
-    const baseName = (genericContext.value.leftItem?.name || "").replace(
-      /\.DEF$/i,
-      ""
-    );
-    return genericContext.value.singleFrameEntries.map((entry) => {
-      const rightLabel = (entry.rightName || "").replace(/\.DEF$/i, "");
+  if (genericContext.value?.schemeEntries?.length) {
+    return genericContext.value.schemeEntries.map((entry, index) => {
       const flipTag = entry.flipX ? t("flipTag") : "";
       return {
-        value: entry.leftFrameIndex,
-        label: `${String(entry.frame).padStart(3, "0")} · ${baseName} ${entry.group}:${entry.frame} → ${rightLabel}${flipTag}`,
+        value: entry.key,
+        label: `${String(index + 1).padStart(2, "0")} · ${entry.label}${flipTag}`,
       };
     });
   }
@@ -257,17 +505,17 @@ const selectOptions = computed(() => {
 });
 
 const selectedValue = computed(() => {
-  if (genericContext.value?.singleFrameEntries?.length) {
-    return genericContext.value.singleLeftFrameIndex;
+  if (genericContext.value?.schemeEntries?.length) {
+    return genericContext.value.activeEntryKey || "";
   }
   return currentCreature.value?.id ?? "";
 });
 
 const prevDisabled = computed(() => {
   if (!currentCreature.value) return true;
-  if (genericContext.value?.singleFrameEntries?.length) {
-    const idx = genericContext.value.singleFrameEntries.findIndex(
-      (e) => e.leftFrameIndex === genericContext.value.singleLeftFrameIndex
+  if (genericContext.value?.schemeEntries?.length) {
+    const idx = genericContext.value.schemeEntries.findIndex(
+      (e) => e.key === genericContext.value.activeEntryKey
     );
     return idx <= 0;
   }
@@ -276,10 +524,10 @@ const prevDisabled = computed(() => {
 
 const nextDisabled = computed(() => {
   if (!currentCreature.value) return true;
-  if (genericContext.value?.singleFrameEntries?.length) {
-    const entries = genericContext.value.singleFrameEntries;
+  if (genericContext.value?.schemeEntries?.length) {
+    const entries = genericContext.value.schemeEntries;
     const idx = entries.findIndex(
-      (e) => e.leftFrameIndex === genericContext.value.singleLeftFrameIndex
+      (e) => e.key === genericContext.value.activeEntryKey
     );
     return idx < 0 || idx >= entries.length - 1;
   }
@@ -712,44 +960,54 @@ function flushOnPageHide() {
   }
 }
 
-// Animation timers
+// Unified global animation timer (controls both top strip preview and candidate group previews)
+const hasPlayableAnimations = computed(() => {
+  const hasTop = animFrames.value.length >= 2 && !currentCreature.value?.singleFrame;
+  const hasGroups = displayCandidateGroups.value.some((g) => (g.frames?.length || 0) > 1);
+  return hasTop || hasGroups;
+});
+
 function stopAnimation() {
   if (animTimer !== null) {
     window.clearInterval(animTimer);
     animTimer = null;
   }
-  animPlaying.value = false;
-}
-
-function startAnimation() {
-  if (animPlaying.value || animFrames.value.length < 2) return;
-  animPlaying.value = true;
-  animTimer = window.setInterval(() => {
-    const len = animFrames.value.length;
-    if (len < 2) {
-      stopAnimation();
-      return;
-    }
-    animFrameIndex.value = (animFrameIndex.value + 1) % len;
-  }, ANIMATION_INTERVAL_MS);
-}
-
-function toggleAnimation() {
-  if (animPlaying.value) stopAnimation();
-  else startAnimation();
-}
-
-function restartGroupAnimations() {
   if (groupAnimTimer !== null) {
     window.clearInterval(groupAnimTimer);
     groupAnimTimer = null;
   }
-  if (!displayCandidateGroups.value.some((g) => (g.frames?.length || 0) > 1)) {
+  animPlaying.value = false;
+}
+
+function restartGlobalPlaybackTimer() {
+  if (animTimer !== null) {
+    window.clearInterval(animTimer);
+    animTimer = null;
+  }
+  if (groupAnimTimer !== null) {
+    window.clearInterval(groupAnimTimer);
+    groupAnimTimer = null;
+  }
+  if (!globalPlaying.value || !hasPlayableAnimations.value) {
+    animPlaying.value = false;
     return;
   }
-  groupAnimTimer = window.setInterval(() => {
-    groupTick.value += 1;
-  }, ANIMATION_INTERVAL_MS);
+  animPlaying.value = true;
+  animTimer = window.setInterval(() => {
+    const len = animFrames.value.length;
+    if (!currentCreature.value?.singleFrame && len >= 2) {
+      animFrameIndex.value = (animFrameIndex.value + 1) % len;
+    }
+    if (displayCandidateGroups.value.some((g) => (g.frames?.length || 0) > 1)) {
+      groupTick.value += 1;
+    }
+  }, Math.max(MIN_INTERVAL_MS, Math.round(frameIntervalMs.value)));
+}
+
+function toggleAnimation() {
+  globalPlaying.value = !globalPlaying.value;
+  saveViewPrefs();
+  restartGlobalPlaybackTimer();
 }
 
 watch(
@@ -757,18 +1015,13 @@ watch(
   (creature) => {
     if (!creature) {
       stopAnimation();
-      restartGroupAnimations();
       return;
     }
     if (animationCreatureId !== creature.id) {
-      stopAnimation();
       animationCreatureId = creature.id;
       animFrameIndex.value = 0;
     }
-    if (!creature.singleFrame && animFrames.value.length >= 2) {
-      startAnimation();
-    }
-    restartGroupAnimations();
+    restartGlobalPlaybackTimer();
   },
   { immediate: true }
 );
@@ -951,29 +1204,28 @@ function finishPointerDrag(event, cancelled = false) {
   }
 }
 
-async function navigateSingleFrameEntry(entry) {
+async function navigateGenericSchemeEntry(entry) {
   if (!entry || !genericContext.value) return;
   await persistState();
   pickedCandidate.value = null;
   await loadGenericReviewer({
-    leftFrameIndex: entry.leftFrameIndex,
+    leftId: entry.leftId,
     rightId: entry.rightId,
+    leftName: entry.leftName,
     rightName: entry.rightName,
+    singleFrame: entry.kind === "single",
+    leftFrameIndex: entry.kind === "single" ? entry.leftFrameIndex : null,
   });
-  if (!embedded.value) {
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    window.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" });
-  }
 }
 
 function navigateCreature(offset) {
-  if (genericContext.value?.singleFrameEntries?.length) {
-    const entries = genericContext.value.singleFrameEntries;
+  if (genericContext.value?.schemeEntries?.length) {
+    const entries = genericContext.value.schemeEntries;
     const idx = entries.findIndex(
-      (e) => e.leftFrameIndex === genericContext.value.singleLeftFrameIndex
+      (e) => e.key === genericContext.value.activeEntryKey
     );
     const target = entries[idx + offset];
-    if (target) void navigateSingleFrameEntry(target);
+    if (target) void navigateGenericSchemeEntry(target);
     return;
   }
   const target = reviewData.value?.creatures?.[currentCreatureIndex.value + offset];
@@ -984,22 +1236,18 @@ function navigateCreature(offset) {
   pickedCandidate.value = null;
   void persistState();
   saveUiState();
-  if (!embedded.value) {
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    window.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" });
-  }
   showToast(offset > 0 ? t("toastSavedNext") : t("toastSavedPrev"));
 }
 
 function onSelectChange(value) {
-  if (genericContext.value?.singleFrameEntries?.length) {
-    const targetEntry = genericContext.value.singleFrameEntries.find(
-      (e) => e.leftFrameIndex === value
+  if (genericContext.value?.schemeEntries?.length) {
+    const targetEntry = genericContext.value.schemeEntries.find(
+      (e) => e.key === value
     );
-    if (targetEntry) void navigateSingleFrameEntry(targetEntry);
+    if (targetEntry) void navigateGenericSchemeEntry(targetEntry);
     return;
   }
-  selectedCreatureId.value = value;
+  selectedCreatureId.value = Number(value);
   markStateChanged();
   pickedCandidate.value = null;
   void persistState();
@@ -1100,19 +1348,25 @@ async function loadGenericReviewer(overrides = null) {
       ? Number(genericContext.value.rightItem?.id)
       : initialRightId;
 
+  const hasExplicitSingleFlag =
+    overrides && Object.prototype.hasOwnProperty.call(overrides, "singleFrame");
   const hasOverrideLeftFrame =
     overrides?.leftFrameIndex !== undefined
     && overrides?.leftFrameIndex !== null
     && overrides?.leftFrameIndex !== ""
     && Number.isInteger(Number(overrides.leftFrameIndex));
-  const preferredLeftFrameIndex = hasOverrideLeftFrame
-    ? Number(overrides.leftFrameIndex)
-    : Number.isInteger(genericContext.value?.singleLeftFrameIndex)
-      ? genericContext.value.singleLeftFrameIndex
-      : Number.isInteger(initialLeftFrameIndex)
-        ? initialLeftFrameIndex
-        : NaN;
+  const preferredLeftFrameIndex = hasExplicitSingleFlag
+    ? (overrides.singleFrame && hasOverrideLeftFrame ? Number(overrides.leftFrameIndex) : NaN)
+    : hasOverrideLeftFrame
+      ? Number(overrides.leftFrameIndex)
+      : Number.isInteger(genericContext.value?.singleLeftFrameIndex)
+        ? genericContext.value.singleLeftFrameIndex
+        : Number.isInteger(initialLeftFrameIndex)
+          ? initialLeftFrameIndex
+          : NaN;
   const isSingleFrame = Number.isInteger(preferredLeftFrameIndex);
+
+  const schemeEntries = listGenericSchemeEntries(selection);
 
   const matched = isSingleFrame
     ? findGenericSingleFrame(selection, {
@@ -1138,6 +1392,10 @@ async function loadGenericReviewer(overrides = null) {
     );
   }
 
+  const activeEntryKey = isSingleFrame
+    ? `single:${matched.leftItem.id}:${matched.singleLeftFrameIndex}`
+    : `anim:${matched.leftItem.id}:${matched.rightItem.id}`;
+
   const isReload = Boolean(genericContext.value);
   const ctx = {
     mod,
@@ -1157,11 +1415,27 @@ async function loadGenericReviewer(overrides = null) {
     },
     singleLeftFrameIndex: isSingleFrame ? matched.singleLeftFrameIndex : null,
     singleFrameEntries: isSingleFrame ? matched.singleFrameEntries : null,
+    schemeEntries,
+    activeEntryKey,
     filePath: selection.pairingsPath || "",
     savedAt: new Date().toISOString(),
   };
   genericContext.value = ctx;
-  const creature = buildGenericCreature(ctx);
+  const creature = buildGenericCreature(ctx, { dedupe: dedupeFrames.value });
+
+  const subtitle = creature.name || "";
+  props.shellContext?.onMetaChange?.({
+    title: mapping || creature.name,
+    subtitle,
+    params: {
+      leftId: matched.leftItem.id,
+      rightId: matched.rightItem.id,
+      leftName: matched.leftItem.name || "",
+      rightName: matched.rightItem.name || "",
+      singleFrame: isSingleFrame,
+      leftFrameIndex: isSingleFrame ? matched.singleLeftFrameIndex : null,
+    },
+  });
 
   if (!isReload) {
     summaryStatus.value = t("loadingSummary");
@@ -1383,9 +1657,11 @@ defineExpose({
       !genericContext.value
       || reloadGenericInFlight
       || autosaveInFlight
-      || fileDirty
     ) {
       return;
+    }
+    if (fileDirty) {
+      await persistState();
     }
     reloadGenericInFlight = true;
     try {
@@ -1416,6 +1692,7 @@ defineExpose({
   <div
     ref="rootElRef"
     class="animation-review-root"
+    :style="workbenchStyle"
     :data-preview-rendering="previewRendering"
   >
     <ReviewHeader
@@ -1435,7 +1712,6 @@ defineExpose({
       :show-pattern="!currentCreature?.singleFrame"
       :pattern-disabled="!currentCreature || Boolean(currentCreature?.singleFrame)"
       :export-disabled="!currentCreature"
-      :preview-rendering="previewRendering"
       @select-change="onSelectChange"
       @previous="navigateCreature(-1)"
       @next="navigateCreature(1)"
@@ -1443,48 +1719,171 @@ defineExpose({
       @reset="onReset"
       @pattern="applyPatternToAll"
       @export="exportMappings"
-      @update:preview-rendering="setPreviewRendering($event)"
     />
 
-    <main>
-      <CreatureSummaryBar
-        :creature="currentCreature"
-        :status-message="summaryStatus"
-        :is-alert="summaryAlert"
-      />
+    <div
+      class="pane-resizer"
+      :class="{ dragging: resizingSidebar }"
+      role="separator"
+      aria-orientation="vertical"
+      tabindex="0"
+      :aria-label="t('resizeSidebarAria')"
+      :title="t('resizeTitle')"
+      @pointerdown="startSidebarResize"
+      @pointermove="moveSidebarResize"
+      @pointerup="endSidebarResize"
+      @pointercancel="endSidebarResize"
+      @dblclick="resetSidebarWidth"
+      @keydown="keySidebarResize"
+    />
 
-      <MappingStripPanel
-        ref="mappingStripPanelRef"
-        :creature="currentCreature"
-        :overrides="currentOverrides"
-        :lookup="candidateLookup"
-        :map-scale="mapScale"
-        :combat-scale="combatScale"
-        :anim-frames="animFrames"
-        :anim-frame-index="animFrameIndex"
-        :anim-playing="animPlaying"
-        :pointer-hover-slot-key="pointerHoverSlotKey"
-        @toggle-animation="toggleAnimation"
-        @apply-mapping="applyMapping($event.mapFrame, $event.candidate)"
-        @slot-click="onSlotClick"
-        @slot-hover="highlightedKeys = $event"
-        @strip-scroll="scheduleUiStateSave"
-      />
+    <main class="editor-workspace">
+      <header class="panel-header editor-header">
+        <div class="editor-header-left">
+          <h2>{{ t("editorHeading") }}</h2>
+          <CreatureSummaryBar
+            :creature="currentCreature"
+            :status-message="summaryStatus"
+            :is-alert="summaryAlert"
+          />
+        </div>
+      </header>
 
-      <CandidateGroupsPanel
-        :creature="currentCreature"
-        :groups="displayCandidateGroups"
-        :pinned-group-id="pinnedGroupId"
-        :used-keys="usedCandidateKeys"
-        :highlighted-keys="highlightedKeys"
-        :picked-candidate="pickedCandidate"
-        :dragging-key="draggingKey"
-        :group-tick="groupTick"
-        @toggle-pin="onTogglePin"
-        @apply-group="onApplyGroup"
-        @candidate-click="onCandidateClick"
-        @candidate-pointerdown="onCandidatePointerDown"
-      />
+      <div class="editor-toolbar">
+        <button
+          class="button compact"
+          :class="animPlaying ? 'button-primary' : 'button-secondary'"
+          type="button"
+          :disabled="!hasPlayableAnimations"
+          :title="animPlaying ? t('pauseAllTitle') : t('playAllTitle')"
+          @click="toggleAnimation"
+        >
+          <Pause v-if="animPlaying" :size="13" aria-hidden="true" />
+          <Play v-else :size="13" aria-hidden="true" />
+          <span>{{ animPlaying ? t("pause") : t("play") }}</span>
+        </button>
+
+        <label class="compact-control" :title="t('intervalTitle')">
+          <span>{{ t("intervalLabel") }}</span>
+          <input
+            type="number"
+            min="20"
+            max="1000"
+            step="10"
+            :value="intervalInput"
+            @input="onIntervalInput($event.target.value)"
+            @change="onIntervalCommit($event.target.value)"
+            @blur="onIntervalCommit($event.target.value)"
+          >
+          <span class="unit">ms</span>
+        </label>
+
+        <label class="compact-control" :title="t('fpsTitle')">
+          <span>{{ t("fpsLabel") }}</span>
+          <input
+            type="number"
+            min="1"
+            max="50"
+            step="1"
+            :value="fpsInput"
+            @input="onFpsInput($event.target.value)"
+            @change="onFpsCommit($event.target.value)"
+            @blur="onFpsCommit($event.target.value)"
+          >
+        </label>
+
+        <span class="toolbar-sep" aria-hidden="true" />
+
+        <label class="compact-control zoom-control" :title="t('zoomTitle')">
+          <span>{{ t("zoomLabel") }}</span>
+          <input
+            type="range"
+            min="50"
+            max="200"
+            step="10"
+            :value="previewZoom"
+            @input="onZoomInput($event.target.value)"
+          >
+          <output>{{ previewZoom }}%</output>
+        </label>
+
+        <label
+          class="dedupe-toggle"
+          :class="{ 'is-active': dedupeFrames }"
+          :title="t('dedupeTitle')"
+        >
+          <input
+            type="checkbox"
+            :checked="dedupeFrames"
+            @change="onToggleDedupe($event.target.checked)"
+          >
+          <span>{{ t("dedupeLabel") }}</span>
+        </label>
+
+        <div
+          class="rendering-segmented"
+          role="group"
+          :aria-label="t('renderingAria')"
+        >
+          <button
+            class="rendering-segment"
+            :class="{ 'is-active': previewRendering === 'pixelated' }"
+            type="button"
+            :aria-pressed="String(previewRendering === 'pixelated')"
+            :title="t('renderingPixelatedTitle')"
+            @click="setPreviewRendering('pixelated')"
+          >
+            {{ t("renderingPixelated") }}
+          </button>
+          <button
+            class="rendering-segment"
+            :class="{ 'is-active': previewRendering === 'smooth' }"
+            type="button"
+            :aria-pressed="String(previewRendering === 'smooth')"
+            :title="t('renderingSmoothTitle')"
+            @click="setPreviewRendering('smooth')"
+          >
+            {{ t("renderingSmooth") }}
+          </button>
+        </div>
+      </div>
+
+      <div class="editor-top-pane">
+        <MappingStripPanel
+          ref="mappingStripPanelRef"
+          :creature="currentCreature"
+          :overrides="currentOverrides"
+          :lookup="candidateLookup"
+          :map-scale="mapScale"
+          :combat-scale="combatScale"
+          :anim-frames="animFrames"
+          :anim-frame-index="animFrameIndex"
+          :pointer-hover-slot-key="pointerHoverSlotKey"
+          @apply-mapping="applyMapping($event.mapFrame, $event.candidate)"
+          @slot-click="onSlotClick"
+          @slot-hover="highlightedKeys = $event"
+          @strip-scroll="scheduleUiStateSave"
+        />
+      </div>
+
+      <div class="editor-bottom-pane">
+        <CandidateGroupsPanel
+          :creature="currentCreature"
+          :groups="displayCandidateGroups"
+          :pinned-group-id="pinnedGroupId"
+          :used-keys="usedCandidateKeys"
+          :highlighted-keys="highlightedKeys"
+          :picked-candidate="pickedCandidate"
+          :dragging-key="draggingKey"
+          :group-tick="groupTick"
+          :box-width="candInnerWidth"
+          :box-height="candInnerHeight"
+          @toggle-pin="onTogglePin"
+          @apply-group="onApplyGroup"
+          @candidate-click="onCandidateClick"
+          @candidate-pointerdown="onCandidatePointerDown"
+        />
+      </div>
     </main>
 
     <div

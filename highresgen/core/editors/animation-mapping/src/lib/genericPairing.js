@@ -51,7 +51,7 @@ export function genericImageUrl(mod, item, frameIndex) {
   return `/api/images/${encodeURIComponent(mod)}/${encodeURIComponent(resource)}?variant=original`;
 }
 
-export function buildGenericCreature(context) {
+export function buildGenericCreature(context, { dedupe = true } = {}) {
   const { mod, leftItem, rightItem, animation, pairs } = context;
   const singleLeftFrameIndex = Number.isInteger(context.singleLeftFrameIndex)
     ? context.singleLeftFrameIndex
@@ -118,7 +118,7 @@ export function buildGenericCreature(context) {
   } else {
     for (let index = 0; index < leftFrames.length; ++index) {
       const reference = genericFrameReference(leftItem, index);
-      const hash = leftHashes[index] || `index:${index}`;
+      const hash = dedupe ? (leftHashes[index] || `index:${index}`) : `index:${index}`;
       let mapFrame = targetByHash.get(hash);
       if (!mapFrame) {
         mapFrame = {
@@ -144,7 +144,7 @@ export function buildGenericCreature(context) {
         frameIndex: index,
       });
     }
-    if (mapFrames.length) {
+    if (dedupe && mapFrames.length) {
       const idle = mapFrames.reduce(
         (best, candidate) =>
           candidate.mapFrames.length > best.mapFrames.length ? candidate : best,
@@ -163,7 +163,9 @@ export function buildGenericCreature(context) {
       ) {
         continue;
       }
-      const hash = leftHashes[targetIndex] || `index:${targetIndex}`;
+      const hash = dedupe
+        ? (leftHashes[targetIndex] || `index:${targetIndex}`)
+        : `index:${targetIndex}`;
       const mapFrame = targetByHash.get(hash);
       if (mapFrame && mapFrame.current === null) {
         mapFrame.current = genericFrameReference(rightItem, sourceIndex);
@@ -238,6 +240,71 @@ export function buildGenericCreature(context) {
     mapFrames,
     candidateGroups,
   };
+}
+
+export function listGenericSchemeEntries(selection) {
+  const leftItems = selection?.leftItems || [];
+  const rightItems = selection?.rightItems || [];
+  const leftById = new Map(leftItems.map((item) => [Number(item.id), item]));
+  const rightById = new Map(rightItems.map((item) => [Number(item.id), item]));
+  const animations = selection?.animations || [];
+  const pairs = selection?.pairs || [];
+
+  const entries = [];
+  const animLeftIds = new Set();
+
+  for (const anim of animations) {
+    const left = leftById.get(Number(anim.leftId));
+    const right = rightById.get(Number(anim.rightId));
+    if (!left || !right) continue;
+    const leftBase = String(left.name || "").replace(/\.DEF$/i, "");
+    const rightBase = String(right.name || "").replace(/\.DEF$/i, "");
+    animLeftIds.add(Number(left.id));
+    entries.push({
+      key: `anim:${left.id}:${right.id}`,
+      kind: "animation",
+      leftId: Number(left.id),
+      rightId: Number(right.id),
+      leftName: left.name,
+      rightName: right.name,
+      leftFrameIndex: null,
+      flipX: Boolean(anim.process?.flipX),
+      label: `${leftBase} → ${rightBase}`,
+    });
+  }
+
+  const seenSingle = new Set();
+  for (const pair of pairs) {
+    const leftId = Number(pair.leftId);
+    if (animLeftIds.has(leftId)) continue;
+    const left = leftById.get(leftId);
+    const right = rightById.get(Number(pair.rightId));
+    if (!left || !right) continue;
+    const rightFrameCount = Number(right.sourceFrameCount || right.frames?.length || 0);
+    if (rightFrameCount <= 1) continue;
+    const leftFrameIndex = Number(pair.leftFrameIndex);
+    const key = `single:${leftId}:${leftFrameIndex}`;
+    if (seenSingle.has(key)) continue;
+    seenSingle.add(key);
+    const ref = genericFrameReference(left, leftFrameIndex);
+    const leftBase = String(left.name || "").replace(/\.DEF$/i, "");
+    const rightBase = String(right.name || "").replace(/\.DEF$/i, "");
+    entries.push({
+      key,
+      kind: "single",
+      leftId,
+      rightId: Number(right.id),
+      leftName: left.name,
+      rightName: right.name,
+      leftFrameIndex,
+      group: ref.group,
+      frame: ref.frame,
+      flipX: Boolean(pair.process?.flipX),
+      label: `${leftBase} ${ref.group}:${ref.frame} → ${rightBase}`,
+    });
+  }
+
+  return entries;
 }
 
 export function findGenericSingleFrame(

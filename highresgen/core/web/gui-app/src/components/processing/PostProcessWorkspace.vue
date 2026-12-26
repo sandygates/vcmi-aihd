@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive, ref, watch } from "vue";
+import { computed, nextTick, reactive, ref, watch } from "vue";
 import {
   Copy,
   ExternalLink,
@@ -39,6 +39,8 @@ import PanelResizer from "../common/PanelResizer.vue";
 const emit = defineEmits(["layout-save", "view-state-save", "jump-to-resource"]);
 
 const workspaceRef = ref(null);
+const profileListRef = ref(null);
+const assetListRef = ref(null);
 const leftWidth = ref(280);
 const rightWidth = ref(410);
 let dragState = null;
@@ -236,6 +238,26 @@ function isDiffusionAlgorithm(alg) {
   return s === "seedvr2-3b" || s === "kandinsky-imagesr-2.0-flash";
 }
 
+const schemeDisplayNames = computed(() => {
+  const map = new Map();
+  for (const scheme of artworkState.schemes || []) {
+    if (scheme?.algorithm && scheme?.name) {
+      map.set(scheme.algorithm, scheme.name);
+    }
+  }
+  return map;
+});
+
+function algorithmLabel(alg) {
+  if (!alg) {
+    return "-";
+  }
+  if (alg === "none") {
+    return t("tree.schemeSkip");
+  }
+  return schemeDisplayNames.value.get(alg) || alg;
+}
+
 function effectiveProcessingForAsset(resource) {
   if (!resource) {
     return { sourceKind: "default", sourceName: "", profileName: "", processing: null };
@@ -335,7 +357,7 @@ const scopedAssets = computed(() => {
     }
     if (!q) return true;
     const folderId = artworkState.resourceNodeIds.get(res.id) || "";
-    const hay = `${res.fileName || ""} ${res.path || ""} ${res.algorithm || ""} ${status.profileName} ${folderBreadcrumb(folderId)}`.toLocaleLowerCase();
+    const hay = `${res.fileName || ""} ${res.path || ""} ${res.algorithm || ""} ${algorithmLabel(res.algorithm)} ${status.profileName} ${folderBreadcrumb(folderId)}`.toLocaleLowerCase();
     return hay.includes(q);
   });
 });
@@ -654,6 +676,123 @@ async function unbindFolderFromActive(item) {
   }
 }
 
+function onProfileItemClick(name) {
+  selectProfile(name);
+  profileListRef.value?.focus({ preventScroll: true });
+}
+
+const PROCESSING_NAV_KEYS = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
+function onProfileListKeyDown(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const key = event.key;
+  if (!PROCESSING_NAV_KEYS.has(key)) return;
+  const order = ["__ALL__", ...filteredProfiles.value.map((p) => p.name)];
+  if (!order.length) return;
+  event.preventDefault();
+  const currentKey = isAllOverview.value ? "__ALL__" : (activeProfile.value?.name || "__ALL__");
+  const currentIndex = order.indexOf(currentKey);
+  const pageSize = Math.max(
+    1,
+    Math.floor((profileListRef.value?.clientHeight || 320) / 56)
+  );
+  let nextIndex;
+  if (currentIndex < 0) {
+    nextIndex = key === "ArrowUp" || key === "End" ? order.length - 1 : 0;
+  } else if (key === "ArrowUp") {
+    nextIndex = Math.max(0, currentIndex - 1);
+  } else if (key === "ArrowDown") {
+    nextIndex = Math.min(order.length - 1, currentIndex + 1);
+  } else if (key === "Home") {
+    nextIndex = 0;
+  } else if (key === "End") {
+    nextIndex = order.length - 1;
+  } else if (key === "PageUp") {
+    nextIndex = Math.max(0, currentIndex - pageSize);
+  } else {
+    nextIndex = Math.min(order.length - 1, currentIndex + pageSize);
+  }
+  const targetName = order[nextIndex];
+  if (targetName && targetName !== currentKey) {
+    selectProfile(targetName);
+  }
+  nextTick(() => {
+    const activeEl = profileListRef.value?.querySelector(".processing-scope-item.active");
+    activeEl?.scrollIntoView({ block: "nearest" });
+  });
+}
+
+function scrollActiveAssetIntoView(assetId) {
+  if (!assetId || !assetListRef.value) return;
+  const row = assetListRef.value.querySelector(
+    `[data-asset-id="${CSS.escape(assetId)}"]`
+  );
+  row?.scrollIntoView({ block: "nearest" });
+}
+
+function onAssetListKeyDown(event) {
+  const key = event.key;
+  const ctrl = event.ctrlKey || event.metaKey;
+  if (ctrl && key.toLowerCase() === "a") {
+    if (!scopedAssets.value.length) return;
+    event.preventDefault();
+    selectedAssetIds.value = new Set(scopedAssets.value.map((r) => r.id));
+    if (!activeAssetId.value || !selectedAssetIds.value.has(activeAssetId.value)) {
+      activeAssetId.value = scopedAssets.value[0].id;
+    }
+    processingHydrated = true;
+    emit("view-state-save");
+    return;
+  }
+  if (event.altKey || ctrl) return;
+  if (!PROCESSING_NAV_KEYS.has(key)) return;
+  const list = scopedAssets.value;
+  if (!list.length) return;
+  event.preventDefault();
+  const currentIndex = list.findIndex((r) => r.id === activeAssetId.value);
+  const pageSize = Math.max(
+    1,
+    Math.floor((assetListRef.value?.clientHeight || 360) / 42)
+  );
+  let nextIndex;
+  if (currentIndex < 0) {
+    nextIndex = key === "ArrowUp" || key === "End" ? list.length - 1 : 0;
+  } else if (key === "ArrowUp") {
+    nextIndex = Math.max(0, currentIndex - 1);
+  } else if (key === "ArrowDown") {
+    nextIndex = Math.min(list.length - 1, currentIndex + 1);
+  } else if (key === "Home") {
+    nextIndex = 0;
+  } else if (key === "End") {
+    nextIndex = list.length - 1;
+  } else if (key === "PageUp") {
+    nextIndex = Math.max(0, currentIndex - pageSize);
+  } else {
+    nextIndex = Math.min(list.length - 1, currentIndex + pageSize);
+  }
+  const target = list[nextIndex];
+  if (!target) return;
+  const next = new Set(event.shiftKey ? selectedAssetIds.value : []);
+  if (event.shiftKey && currentIndex >= 0) {
+    const [lo, hi] = currentIndex < nextIndex ? [currentIndex, nextIndex] : [nextIndex, currentIndex];
+    for (let i = lo; i <= hi; ++i) next.add(list[i].id);
+  } else {
+    next.add(target.id);
+  }
+  selectedAssetIds.value = next;
+  activeAssetId.value = target.id;
+  processingHydrated = true;
+  emit("view-state-save");
+  nextTick(() => scrollActiveAssetIntoView(target.id));
+}
+
 function onAssetRowClick(event, resource) {
   const next = new Set(selectedAssetIds.value);
   if (event.ctrlKey || event.metaKey) {
@@ -678,6 +817,7 @@ function onAssetRowClick(event, resource) {
   activeAssetId.value = resource.id;
   processingHydrated = true;
   emit("view-state-save");
+  assetListRef.value?.focus({ preventScroll: true });
 }
 
 async function bindSelectedAssetsToActive() {
@@ -841,14 +981,19 @@ defineExpose({
         </div>
       </template>
 
-      <div class="processing-scope-list">
+      <div
+        ref="profileListRef"
+        class="processing-scope-list"
+        tabindex="0"
+        @keydown="onProfileListKeyDown"
+      >
         <div
           class="processing-scope-item is-plan"
           :class="{ active: isAllOverview }"
           role="button"
-          tabindex="0"
-          @click="selectProfile('__ALL__')"
-          @keydown.enter.prevent="selectProfile('__ALL__')"
+          tabindex="-1"
+          @click="onProfileItemClick('__ALL__')"
+          @keydown.enter.prevent="onProfileItemClick('__ALL__')"
         >
           <div class="processing-scope-item-head">
             <Layers class="processing-scope-icon" :size="14" />
@@ -875,9 +1020,9 @@ defineExpose({
           class="processing-scope-item"
           :class="{ active: !isAllOverview && activeProfile?.name === item.name }"
           role="button"
-          tabindex="0"
-          @click="selectProfile(item.name)"
-          @keydown.enter.prevent="selectProfile(item.name)"
+          tabindex="-1"
+          @click="onProfileItemClick(item.name)"
+          @keydown.enter.prevent="onProfileItemClick(item.name)"
         >
           <div class="processing-scope-item-head">
             <FileCode2 class="processing-scope-icon" :size="14" />
@@ -1039,7 +1184,12 @@ defineExpose({
           <span>{{ t("processing.tabColAlgorithm") }}</span>
           <span>{{ t("processing.tabColEffective") }}</span>
         </div>
-        <div class="processing-assets-body">
+        <div
+          ref="assetListRef"
+          class="processing-assets-body"
+          tabindex="0"
+          @keydown="onAssetListKeyDown"
+        >
           <div v-if="scopedAssets.length === 0" class="processing-scope-empty">
             {{ t("processing.tabNoMatchingAssets") }}
           </div>
@@ -1048,13 +1198,14 @@ defineExpose({
             :key="res.id"
             class="processing-asset-row"
             :class="{ active: selectedAssetIds.has(res.id) }"
+            :data-asset-id="res.id"
             @click="onAssetRowClick($event, res)"
           >
             <div class="processing-asset-name-cell">
               <strong :title="res.path">{{ res.fileName || res.name }}</strong>
               <span class="subtle" :title="res.path">{{ res.path }}</span>
             </div>
-            <span class="processing-asset-alg">{{ res.algorithm || "-" }}</span>
+            <span class="processing-asset-alg" :title="algorithmLabel(res.algorithm)">{{ algorithmLabel(res.algorithm) }}</span>
             <div class="processing-asset-effective">
               <span
                 class="processing-eff-badge"

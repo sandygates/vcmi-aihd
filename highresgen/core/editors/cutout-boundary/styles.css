@@ -309,6 +309,10 @@ button:disabled {
   gap: 5px;
 }
 
+.path-list:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .path-row {
   width: 100%;
   min-height: 36px;

@@ -1,4 +1,5 @@
 <script setup>
+import { nextTick, ref } from "vue";
 import {
   Check,
   Eraser,
@@ -10,7 +11,7 @@ import {
 } from "@lucide/vue";
 import { t } from "../lib/i18n.js";
 
-defineProps({
+const props = defineProps({
   sources: { type: Array, default: () => [] },
   selectedSourceIndex: { type: Number, default: 0 },
   frames: { type: Array, default: () => [] },
@@ -40,6 +41,43 @@ const emit = defineEmits([
   "zoom-fit",
   "zoom-in",
 ]);
+
+const pathListRef = ref(null);
+const PATH_NAV_KEYS = new Set(["ArrowUp", "ArrowDown", "Home", "End"]);
+
+function onPathClick(index) {
+  emit("select-path", index);
+  pathListRef.value?.focus({ preventScroll: true });
+}
+
+function onPathListKeyDown(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const key = event.key;
+  if (!PATH_NAV_KEYS.has(key)) return;
+  const count = props.paths.length;
+  if (!count) return;
+  event.preventDefault();
+  const current = props.selectedPathIndex;
+  let nextIndex;
+  if (current < 0 || current >= count) {
+    nextIndex = key === "ArrowUp" || key === "End" ? count - 1 : 0;
+  } else if (key === "ArrowUp") {
+    nextIndex = Math.max(0, current - 1);
+  } else if (key === "ArrowDown") {
+    nextIndex = Math.min(count - 1, current + 1);
+  } else if (key === "Home") {
+    nextIndex = 0;
+  } else {
+    nextIndex = count - 1;
+  }
+  if (nextIndex !== current) {
+    emit("select-path", nextIndex);
+  }
+  nextTick(() => {
+    const active = pathListRef.value?.querySelector(".path-row.is-selected");
+    active?.scrollIntoView({ block: "nearest" });
+  });
+}
 </script>
 
 <template>
@@ -175,7 +213,13 @@ const emit = defineEmits([
         <h2>{{ t("pathsHeading") }}</h2>
         <span id="path-count">{{ paths.length }}</span>
       </div>
-      <div id="path-list" class="path-list">
+      <div
+        id="path-list"
+        ref="pathListRef"
+        class="path-list"
+        tabindex="0"
+        @keydown="onPathListKeyDown"
+      >
         <div v-if="paths.length === 0" class="path-empty">
           {{ t("pathsEmpty") }}
         </div>
@@ -183,10 +227,11 @@ const emit = defineEmits([
           v-for="(path, index) in paths"
           :key="index"
           type="button"
+          tabindex="-1"
           class="path-row"
           :class="{ 'is-selected': index === selectedPathIndex }"
           :data-kind="path.include ? 'include' : 'exclude'"
-          @click="emit('select-path', index)"
+          @click="onPathClick(index)"
         >
           <span class="path-swatch" />
           <span class="path-label">

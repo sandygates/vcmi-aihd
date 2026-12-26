@@ -326,6 +326,12 @@ body.is-resizing-panes {
   background: var(--surface);
 }
 
+.candidate-table-wrap:focus:not(:focus-visible),
+.resource-picker-tree:focus:not(:focus-visible),
+.resource-file-list:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .pairing-sheet,
 .candidate-sheet {
   width: 100%;
