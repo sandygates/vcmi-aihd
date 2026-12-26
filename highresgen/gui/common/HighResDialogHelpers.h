@@ -65,6 +65,37 @@ QString sourceConfigDirectory(
 	const QString & sourceId,
 	const QString & configName
 );
+/// Returns the Mapping subdirectory for one named configuration.
+QString sourceConfigMappingDirectory(
+	const QString & sourceId,
+	const QString & configName
+);
+/// Returns the Processing subdirectory for one named configuration.
+QString sourceConfigProcessingDirectory(
+	const QString & sourceId,
+	const QString & configName
+);
+/// Returns the ImageProcess subdirectory for direct image processing presets.
+QString sourceConfigImageProcessDirectory(
+	const QString & sourceId,
+	const QString & configName
+);
+/// Returns the canonical path ImageProcess/<name>.json for a direct image processing preset.
+QString sourceConfigImageProcessProfilePath(
+	const QString & sourceId,
+	const QString & configName,
+	const QString & profileName
+);
+/// Validates a single post-processing profile name (filename stem without .json).
+QString validatedProcessingProfileName(const QString & name);
+/// Returns the canonical path Processing/<name>.json for a named post-processing profile.
+QString sourceConfigProcessingProfilePath(
+	const QString & sourceId,
+	const QString & configName,
+	const QString & profileName
+);
+/// Resolves the active default processing JSON file under Processing/ (or legacy root processing.json).
+QString resolveDefaultProcessingFilePath(const QString & configDirectory);
 /// Returns the named configurations available for a source.
 QStringList sourceConfigNames(const QString & sourceId);
 /// Returns the optional localized summary for a named configuration from plan.json.

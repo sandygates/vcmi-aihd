@@ -351,6 +351,88 @@ HighResResourceModel::resourceEdgeFeathersFor(
 	return result;
 }
 
+const HighResGeneration::ResourceProcessingConfig *
+HighResResourceModel::directProcessingConfigForResource(
+	const ResourcePath & resource
+) const
+{
+	const auto found = resourceProcessingOverrides.find(resource);
+	if(found == resourceProcessingOverrides.end())
+		return nullptr;
+	return &found->second;
+}
+
+std::optional<HighResGeneration::ResourceProcessingConfig>
+HighResResourceModel::processingConfigForResource(
+	const ResourcePath & resource
+) const
+{
+	if(const auto * direct = directProcessingConfigForResource(resource))
+		return *direct;
+
+	std::function<bool(
+		const Folder &,
+		const std::optional<HighResGeneration::ResourceProcessingConfig> &,
+		std::optional<HighResGeneration::ResourceProcessingConfig> &
+	)> findInFolder;
+	findInFolder = [&](
+		const Folder & folder,
+		const std::optional<HighResGeneration::ResourceProcessingConfig> & inherited,
+		std::optional<HighResGeneration::ResourceProcessingConfig> & out
+	) -> bool
+	{
+		const auto effective = folder.processing.has_value()
+			? folder.processing
+			: inherited;
+		for(const ResourcePath & file : folder.files)
+		{
+			if(file == resource)
+			{
+				out = effective;
+				return true;
+			}
+		}
+		for(const Folder & child : folder.children)
+		{
+			if(findInFolder(child, effective, out))
+				return true;
+		}
+		return false;
+	};
+
+	for(const Group & group : resourceTreeGroups)
+	{
+		if(group.virtualGroup)
+			continue;
+		for(const ResourcePath & file : group.files)
+		{
+			if(file == resource)
+				return group.processing;
+		}
+		std::optional<HighResGeneration::ResourceProcessingConfig> found;
+		for(const Folder & folder : group.folders)
+		{
+			if(findInFolder(folder, group.processing, found))
+				return found;
+		}
+	}
+	return std::nullopt;
+}
+
+std::map<ResourcePath, HighResGeneration::ResourceProcessingConfig>
+HighResResourceModel::resourceProcessingsFor(
+	const std::vector<ResourcePath> & resources
+) const
+{
+	std::map<ResourcePath, HighResGeneration::ResourceProcessingConfig> result;
+	for(const ResourcePath & resource : resources)
+	{
+		if(const auto config = processingConfigForResource(resource))
+			result.emplace(resource, *config);
+	}
+	return result;
+}
+
 void HighResResourceModel::clearGeneratedState()
 {
 	generatedScaleMasks.clear();

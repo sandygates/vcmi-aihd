@@ -512,6 +512,7 @@ bool processMappingLayers(
 	{
 		std::map<std::string, DecodedImage> images;
 		std::map<std::string, int> layerScales;
+		std::map<std::string, bool> rawSourceLayers;
 		std::vector<std::string> order;
 		for(MappingLayer & layer : layers)
 		{
@@ -522,6 +523,7 @@ bool processMappingLayers(
 				return false;
 			}
 			layerScales[role] = 1;
+			rawSourceLayers[role] = true;
 			order.push_back(role);
 		}
 
@@ -540,6 +542,7 @@ bool processMappingLayers(
 				{
 					images[outputRole] = std::move(image);
 					layerScales[outputRole] = std::max(1, nextScale);
+					rawSourceLayers[outputRole] = false;
 					if(!operation.output.empty())
 						currentRole = outputRole;
 				};
@@ -574,6 +577,7 @@ bool processMappingLayers(
 					);
 					images[blankRole] = std::move(transformed);
 					layerScales[blankRole] = 1;
+					rawSourceLayers[blankRole] = false;
 					currentRole = blankRole;
 				}
 				else if(operation.type == "upscale")
@@ -581,7 +585,42 @@ bool processMappingLayers(
 					const DecodedImage & sourceLayer =
 						requireLayer(images, inputRole);
 					const int inputScale = std::max(1, layerScales[inputRole]);
-					if(executionContext != nullptr && executionContext->upscaleX4)
+					bool reusedGeneratedSource = false;
+					if(inputScale == 1
+						&& rawSourceLayers[inputRole]
+						&& executionContext != nullptr
+						&& executionContext->loadGeneratedSource)
+					{
+						std::string ignoredError;
+						int loadedScale = 0;
+						DecodedImage loaded;
+						if(executionContext->loadGeneratedSource(
+							inputRole,
+							loadedScale,
+							loaded,
+							ignoredError
+						)
+							&& loadedScale > 0
+							&& loaded.width
+								== sourceLayer.width
+									* static_cast<uint32_t>(loadedScale)
+							&& loaded.height
+								== sourceLayer.height
+									* static_cast<uint32_t>(loadedScale)
+							&& loaded.pixels.size()
+								== static_cast<size_t>(loaded.width)
+									* loaded.height
+									* 4)
+						{
+							writeOutputLayer(std::move(loaded), loadedScale);
+							reusedGeneratedSource = true;
+						}
+					}
+					if(reusedGeneratedSource)
+					{
+						// Reused existing generated high-resolution source layer.
+					}
+					else if(executionContext != nullptr && executionContext->upscaleX4)
 					{
 						if(!executionContext->upscaleX4(
 							sourceLayer,
@@ -788,9 +827,141 @@ bool processMappingLayers(
 						requireLayer(images, inputRole),
 						requireLayer(images, operation.guide),
 						transformed,
-						error
+						error,
+						parseBlackBorderOptions(operation.mode, operation.color)
 					))
 						return false;
+					writeOutputLayer(std::move(transformed), layerScales[inputRole]);
+				}
+				else if(operation.type == "fill-color")
+				{
+					const DecodedImage & sourceLayer =
+						requireLayer(images, inputRole);
+					const BlackBorderOptions colorOpt =
+						parseBlackBorderOptions("color", operation.color);
+					const double opacity = std::clamp(operation.opacity, 0.0, 1.0);
+					std::string mode = operation.mode;
+					std::transform(
+						mode.begin(),
+						mode.end(),
+						mode.begin(),
+						[](unsigned char ch)
+						{
+							return static_cast<char>(std::tolower(ch));
+						}
+					);
+					if(mode.empty())
+						mode = "background";
+					transformed = sourceLayer;
+					if(mode == "border")
+					{
+						const int borderScale = operation.scaleWithOutput
+							? std::max(1, outputScale)
+							: std::max(1, layerScales[inputRole]);
+						const uint32_t thickness = static_cast<uint32_t>(
+							std::max(1, scaledGeometry(operation.width, borderScale))
+						);
+						const uint32_t w = transformed.width;
+						const uint32_t h = transformed.height;
+						for(uint32_t y = 0; y < h; ++y)
+						{
+							for(uint32_t x = 0; x < w; ++x)
+							{
+								if(x >= thickness
+									&& x + thickness < w
+									&& y >= thickness
+									&& y + thickness < h)
+								{
+									continue;
+								}
+								const size_t offset =
+									(static_cast<size_t>(y) * w + x) * 4;
+								transformed.pixels[offset + 0] = static_cast<unsigned char>(
+									std::lround(
+										transformed.pixels[offset + 0] * (1.0 - opacity)
+										+ colorOpt.red * opacity
+									)
+								);
+								transformed.pixels[offset + 1] = static_cast<unsigned char>(
+									std::lround(
+										transformed.pixels[offset + 1] * (1.0 - opacity)
+										+ colorOpt.green * opacity
+									)
+								);
+								transformed.pixels[offset + 2] = static_cast<unsigned char>(
+									std::lround(
+										transformed.pixels[offset + 2] * (1.0 - opacity)
+										+ colorOpt.blue * opacity
+									)
+								);
+								transformed.pixels[offset + 3] = static_cast<unsigned char>(
+									std::max<int>(
+										transformed.pixels[offset + 3],
+										static_cast<int>(std::lround(255.0 * opacity))
+									)
+								);
+							}
+						}
+					}
+					else if(mode == "tint")
+					{
+						for(size_t offset = 0; offset + 3 < transformed.pixels.size(); offset += 4)
+						{
+							if(transformed.pixels[offset + 3] == 0)
+								continue;
+							transformed.pixels[offset + 0] = static_cast<unsigned char>(
+								std::lround(
+									transformed.pixels[offset + 0] * (1.0 - opacity)
+									+ colorOpt.red * opacity
+								)
+							);
+							transformed.pixels[offset + 1] = static_cast<unsigned char>(
+								std::lround(
+									transformed.pixels[offset + 1] * (1.0 - opacity)
+									+ colorOpt.green * opacity
+								)
+							);
+							transformed.pixels[offset + 2] = static_cast<unsigned char>(
+								std::lround(
+									transformed.pixels[offset + 2] * (1.0 - opacity)
+									+ colorOpt.blue * opacity
+								)
+							);
+						}
+					}
+					else
+					{
+						for(size_t offset = 0; offset + 3 < transformed.pixels.size(); offset += 4)
+						{
+							const double fgAlpha =
+								static_cast<double>(transformed.pixels[offset + 3]) / 255.0;
+							const double bgAlpha = opacity * (1.0 - fgAlpha);
+							const double outAlpha = fgAlpha + bgAlpha;
+							if(outAlpha <= 1e-6)
+								continue;
+							transformed.pixels[offset + 0] = static_cast<unsigned char>(
+								std::lround(
+									(transformed.pixels[offset + 0] * fgAlpha
+										+ colorOpt.red * bgAlpha) / outAlpha
+								)
+							);
+							transformed.pixels[offset + 1] = static_cast<unsigned char>(
+								std::lround(
+									(transformed.pixels[offset + 1] * fgAlpha
+										+ colorOpt.green * bgAlpha) / outAlpha
+								)
+							);
+							transformed.pixels[offset + 2] = static_cast<unsigned char>(
+								std::lround(
+									(transformed.pixels[offset + 2] * fgAlpha
+										+ colorOpt.blue * bgAlpha) / outAlpha
+								)
+							);
+							transformed.pixels[offset + 3] = static_cast<unsigned char>(
+								std::lround(std::clamp(outAlpha, 0.0, 1.0) * 255.0)
+							);
+						}
+					}
 					writeOutputLayer(std::move(transformed), layerScales[inputRole]);
 				}
 				else if(operation.type == "composite")
@@ -864,6 +1035,7 @@ bool processMappingLayers(
 					images[compositeOutput] = std::move(transformed);
 					layerScales[compositeOutput] =
 						std::max(1, layerScales[backgroundRole]);
+					rawSourceLayers[compositeOutput] = false;
 					currentRole = compositeOutput;
 				}
 				else if(operation.type == "canvas")

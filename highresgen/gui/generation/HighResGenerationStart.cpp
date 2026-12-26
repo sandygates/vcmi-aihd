@@ -267,7 +267,9 @@ QString HighResModDialog::startGenerationInternal(
 		if(refine.empty())
 			return;
 		const QString model = refine.model.trimmed();
-		if(model == HighResSchemeManager::qwen21SchemeId())
+		if(model == HighResSchemeManager::qwenEdit2511SchemeId())
+			requiredRefineSchemes.insert(HighResSchemeManager::qwenEdit2511SchemeId());
+		else if(model == HighResSchemeManager::qwen21SchemeId())
 			requiredRefineSchemes.insert(HighResSchemeManager::qwen21SchemeId());
 		else
 			requiredRefineSchemes.insert(HighResSchemeManager::flux2SchemeId());
@@ -453,6 +455,8 @@ QString HighResModDialog::startGenerationInternal(
 	options.resourceRefines = selectedRefines;
 	options.resourceEdgeFeathers =
 		resourceModel->resourceEdgeFeathersFor(selection.allTargetResources);
+	options.resourceProcessings =
+		resourceModel->resourceProcessingsFor(selection.allTargetResources);
 	if(!selectedRefines.empty() && schemeManager->hasAnyComfySchemeReady())
 	{
 		options.imageRefineComfyDirectory = schemeManager->flux2ComfyDirectory();

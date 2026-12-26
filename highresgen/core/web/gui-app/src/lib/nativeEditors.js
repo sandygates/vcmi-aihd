@@ -1,4 +1,6 @@
+import { createApp } from "vue";
 import { t } from "./i18n.js";
+import ImageProcessEditor from "../components/image-process/ImageProcessEditor.vue";
 
 
   const assetCache = new Map();
@@ -1029,11 +1031,48 @@ import { t } from "./i18n.js";
     };
   }
 
+  // ==================== 5. Image Process 原生 Vue 挂载 ====================
+  async function mountImageProcess(hostEl, context) {
+    hostEl.replaceChildren();
+    const mountEl = document.createElement("div");
+    mountEl.className = "image-process-host";
+    hostEl.appendChild(mountEl);
+
+    let vm = null;
+    const app = createApp(ImageProcessEditor, {
+      params: { ...(context.params || {}) },
+      isActive: context.isActive,
+      onMetaChange: context.setMeta,
+      onDataChanged: context.notifyDataChanged,
+      onCloseSelf: context.closeSelf,
+    });
+    vm = app.mount(mountEl);
+
+    return {
+      updateParams(nextParams) {
+        return vm?.updateParams?.(nextParams || {});
+      },
+      activate() {},
+      deactivate() {},
+      async save() {
+        if (typeof vm?.save === "function") {
+          return vm.save();
+        }
+        return true;
+      },
+      unmount() {
+        app.unmount();
+        hostEl.replaceChildren();
+      },
+    };
+  }
+
   const ADAPTERS = {
     "def-pairing": mountDefPairing,
     "contour": mountContour,
     "animation-mapping": mountAnimationMapping,
     "cutout-boundary": mountCutoutBoundary,
+    "image-process": mountImageProcess,
   };
 
 export async function mountNativeEditor(kind, hostEl, context) {

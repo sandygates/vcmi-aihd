@@ -1508,6 +1508,7 @@ void HighResModDialog::reloadResourceCatalog()
 					}
 
 					buildFallbackResourceTree();
+					loadProcessingProfiles();
 					std::vector<ResourcePath> defResources;
 					QSet<QString> seenKeys;
 					for(const auto & [category, resources] : resourceModel->resourceCatalog)

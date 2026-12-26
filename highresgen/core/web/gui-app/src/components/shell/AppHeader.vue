@@ -38,6 +38,7 @@ function dotColor(kind) {
   if (kind === "def-pairing") return "#1f6f68";
   if (kind === "contour") return "#b97318";
   if (kind === "animation-mapping") return "#5b5bd6";
+  if (kind === "image-process") return "#2563eb";
   return "#c0483a";
 }
 

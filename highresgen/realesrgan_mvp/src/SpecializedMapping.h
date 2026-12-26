@@ -25,12 +25,7 @@ using SpecializedAnimation = MappingAnimation;
 
 using SpecializedAnimationLoader = MappingAnimationLoader;
 using SpecializedUpscaler = MappingUpscaler;
-using SpecializedGeneratedSourceLoader = std::function<bool(
-	const std::string &,
-	int &,
-	DecodedImage &,
-	std::string &
-)>;
+using SpecializedGeneratedSourceLoader = MappingGeneratedSourceLoader;
 
 struct SpecializedMappingContext
 {

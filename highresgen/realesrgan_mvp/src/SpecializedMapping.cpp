@@ -1855,42 +1855,105 @@ bool processMenuKeying(
 			backgroundCrop
 		);
 	}
-	HighResMvp::DecodedImage native;
 	HighResMvp::DecodedImage upscaled;
-	if(!fromQImage(keyed, native, error)
-		|| !upscaleX4(native, context, upscaled, error))
-		return false;
+	bool reusedSource = false;
+	if(context.loadGeneratedSource)
+	{
+		std::string ignoredError;
+		int loadedScale = 0;
+		HighResMvp::DecodedImage loaded;
+		if(context.loadGeneratedSource(
+			source.role,
+			loadedScale,
+			loaded,
+			ignoredError
+		)
+			&& loadedScale > 0
+			&& loaded.width
+				== source.image.width * static_cast<uint32_t>(loadedScale)
+			&& loaded.height
+				== source.image.height * static_cast<uint32_t>(loadedScale)
+			&& loaded.pixels.size()
+				== static_cast<size_t>(loaded.width) * loaded.height * 4)
+		{
+			upscaled = std::move(loaded);
+			reusedSource = true;
+		}
+	}
+	if(!reusedSource)
+	{
+		HighResMvp::DecodedImage native;
+		if(!fromQImage(keyed, native, error)
+			|| !upscaleX4(native, context, upscaled, error))
+			return false;
+	}
 
 	const QSize outputSize(
 		sourceImage.width() * context.outputScale,
 		sourceImage.height() * context.outputScale
 	);
-	const QImage denoised = ImageDenoiser::denoise(
-		toQImage(upscaled).convertToFormat(QImage::Format_RGBA8888)
-	);
-	QImage resized = resizeCentered(denoised, outputSize);
+	const QImage prepared = reusedSource
+		? toQImage(upscaled).convertToFormat(QImage::Format_RGBA8888)
+		: ImageDenoiser::denoise(
+			toQImage(upscaled).convertToFormat(QImage::Format_RGBA8888)
+		);
+	QImage resized = resizeCentered(prepared, outputSize);
 	if(!contentMask.isNull())
 	{
-		HighResMvp::DecodedImage nativeBackground;
-		HighResMvp::DecodedImage upscaledBackground;
-		HighResMvp::DecodedImage finalizedBackground;
-		if(!fromQImage(backgroundImage, nativeBackground, error)
-			|| !upscaleX4(
-				nativeBackground,
-				context,
-				upscaledBackground,
-				error
+		QImage highResolutionBackground;
+		bool reusedBackground = false;
+		if(context.loadGeneratedSource)
+		{
+			std::string ignoredError;
+			int loadedScale = 0;
+			HighResMvp::DecodedImage loadedBg;
+			if(context.loadGeneratedSource(
+				background.role,
+				loadedScale,
+				loadedBg,
+				ignoredError
 			)
-			|| !finalizeAtScale(
-				toQImage(upscaledBackground),
-				backgroundImage.size(),
-				context,
-				finalizedBackground,
-				error
-			))
-			return false;
-
-		const QImage highResolutionBackground = toQImage(finalizedBackground);
+				&& loadedScale > 0
+				&& loadedBg.width
+					== background.image.width * static_cast<uint32_t>(loadedScale)
+				&& loadedBg.height
+					== background.image.height * static_cast<uint32_t>(loadedScale)
+				&& loadedBg.pixels.size()
+					== static_cast<size_t>(loadedBg.width) * loadedBg.height * 4)
+			{
+				const QSize targetBgSize(
+					backgroundImage.width() * context.outputScale,
+					backgroundImage.height() * context.outputScale
+				);
+				highResolutionBackground = resizeCentered(
+					toQImage(loadedBg).convertToFormat(QImage::Format_RGBA8888),
+					targetBgSize
+				);
+				reusedBackground = true;
+			}
+		}
+		if(!reusedBackground)
+		{
+			HighResMvp::DecodedImage nativeBackground;
+			HighResMvp::DecodedImage upscaledBackground;
+			HighResMvp::DecodedImage finalizedBackground;
+			if(!fromQImage(backgroundImage, nativeBackground, error)
+				|| !upscaleX4(
+					nativeBackground,
+					context,
+					upscaledBackground,
+					error
+				)
+				|| !finalizeAtScale(
+					toQImage(upscaledBackground),
+					backgroundImage.size(),
+					context,
+					finalizedBackground,
+					error
+				))
+				return false;
+			highResolutionBackground = toQImage(finalizedBackground);
+		}
 		const QRect outputCrop(
 			QPoint(left * context.outputScale, top * context.outputScale),
 			outputSize
@@ -3578,12 +3641,24 @@ bool processSpecializedMapping(
 				targetLayer = findTargetLayer("target");
 			if(targetLayer != nullptr)
 			{
+				const std::string borderMode = meta
+					.value(QStringLiteral("blackBorderMode"))
+					.toString()
+					.trimmed()
+					.toLower()
+					.toStdString();
+				const std::string borderColor = meta
+					.value(QStringLiteral("blackBorderColor"))
+					.toString()
+					.trimmed()
+					.toStdString();
 				DecodedImage bordered;
 				if(!applyDetectedBlackBorder(
 					output,
 					targetLayer->image,
 					bordered,
-					error
+					error,
+					parseBlackBorderOptions(borderMode, borderColor)
 				))
 				{
 					return false;

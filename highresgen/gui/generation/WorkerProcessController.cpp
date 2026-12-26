@@ -470,9 +470,8 @@ bool WorkerProcessController::start(
 	std::optional<HighResMvp::GenerationProcessingConfig> processingConfig;
 	if(!options.configDirectory.trimmed().isEmpty())
 	{
-		const QString path = QDir(options.configDirectory)
-			.filePath(QStringLiteral("processing.json"));
-		if(QFileInfo(path).isFile())
+		const QString path = resolveDefaultProcessingFilePath(options.configDirectory);
+		if(!path.isEmpty() && QFileInfo(path).isFile())
 		{
 			try
 			{
@@ -1194,6 +1193,31 @@ bool WorkerProcessController::start(
 										toManifestEdgeFeather(frameFeather);
 								}
 							}
+						}
+						if(const auto procIt = options.resourceProcessings.find(resource);
+							procIt != options.resourceProcessings.end())
+						{
+							const auto & proc = procIt->second;
+							HighResMvp::ManifestQuantization q;
+							if(proc.quantizationMode == QStringLiteral("fixed"))
+								q.mode = HighResMvp::QuantizationMode::FIXED;
+							else if(proc.quantizationMode == QStringLiteral("none"))
+								q.mode = HighResMvp::QuantizationMode::NONE;
+							else
+								q.mode = HighResMvp::QuantizationMode::SOURCE;
+							q.bits = std::clamp(proc.quantizationBits, 1, 8);
+							inputDefinition.quantization = q;
+
+							HighResMvp::ManifestDenoise d;
+							d.enabled = proc.denoiseEnabled;
+							d.radius = std::clamp(proc.denoiseRadius, 0, 8);
+							d.spatialSigma = static_cast<float>(
+								std::clamp(proc.denoiseSpatialSigma, 0.05, 50.0)
+							);
+							d.colorSigma = static_cast<float>(
+								std::clamp(proc.denoiseColorSigma, 0.5, 255.0)
+							);
+							inputDefinition.denoise = d;
 						}
 						inputDefinition.output =
 							outputPathForResource(resource, type)

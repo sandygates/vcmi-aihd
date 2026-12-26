@@ -1988,7 +1988,7 @@ GenerationRunSummary runGenerationJob(
 	if(needsSeedVr2Only && needsKandinsky)
 	{
 		throw std::invalid_argument(
-			"A single manifest cannot combine SeedVR2 and Kandinsky-ImageSR-2.0 Flash."
+			"A single manifest cannot combine SeedVR2 and ImageSR-2.0 Flash."
 		);
 	}
 	const bool needsSeedVr2 = needsSeedVr2Only || needsKandinsky;
@@ -2105,7 +2105,7 @@ GenerationRunSummary runGenerationJob(
 			GenerationEventKind::LOG,
 			{},
 			{},
-			std::string(needsKandinsky ? "Kandinsky-ImageSR-2.0 Flash backend: " : "SeedVR2 backend: ")
+			std::string(needsKandinsky ? "ImageSR-2.0 Flash backend: " : "SeedVR2 backend: ")
 				+ currentConfig->seedVr2Backend->name(),
 		});
 	}
@@ -4479,6 +4479,8 @@ GenerationRunSummary runGenerationJob(
 				}
 
 				std::vector<HighResMvp::MappingLayer> layers;
+				auto sourceFramesByRole =
+					std::make_shared<std::map<std::string, FrameReference>>();
 				for(size_t sourceIndex = 0; sourceIndex < sources.size(); ++sourceIndex)
 				{
 					const ResolvedAsset & sourceAsset = *sources[sourceIndex];
@@ -4495,6 +4497,8 @@ GenerationRunSummary runGenerationJob(
 					{
 						sourceFrame = targetFrame;
 					}
+					if(sourceFrame)
+						(*sourceFramesByRole)[source.role] = *sourceFrame;
 
 					HighResMvp::DecodedImage sourceImage;
 					std::string error;
@@ -4529,6 +4533,7 @@ GenerationRunSummary runGenerationJob(
 
 				const auto loadGeneratedSource = [
 					sourcesByRole,
+					sourceFramesByRole,
 					mappingPtr = &mapping,
 					scale,
 					&ensureGeneratedSourcesIndexed,
@@ -4550,11 +4555,23 @@ GenerationRunSummary runGenerationJob(
 					const auto sourceIt = sourcesByRole->find(role);
 					if(sourceIt == sourcesByRole->end()
 						|| sourceIt->second == nullptr
-						|| sourceIt->second->type != ManifestInputType::IMAGE)
+						|| (sourceIt->second->type != ManifestInputType::IMAGE
+							&& sourceIt->second->type != ManifestInputType::ANIMATION))
 					{
 						return false;
 					}
 					const ResolvedAsset & sourceAsset = *sourceIt->second;
+					const bool isAnimationSource =
+						sourceAsset.type == ManifestInputType::ANIMATION;
+					FrameReference animationFrame{0, 0};
+					if(isAnimationSource)
+					{
+						if(const auto frameIt = sourceFramesByRole->find(role);
+							frameIt != sourceFramesByRole->end())
+						{
+							animationFrame = frameIt->second;
+						}
+					}
 					{
 						std::lock_guard lock(generatedPackMutex);
 						ensureGeneratedSourcesIndexed();
@@ -4600,42 +4617,107 @@ GenerationRunSummary runGenerationJob(
 								candidates.push_back(std::move(path));
 							}
 						};
-						if(sourceAsset.definition != nullptr
-							&& !sourceAsset.definition->output.empty())
+						if(isAnimationSource)
 						{
-							try
+							const std::filesystem::path scaleRoot =
+								animationScaleRoot(candidateScale);
+							const std::wstring paddedFrame = animationFrameName(
+								animationFrame.first,
+								animationFrame.second
+							);
+							const std::string unpaddedFrame =
+								std::to_string(animationFrame.first)
+								+ "_"
+								+ std::to_string(animationFrame.second)
+								+ ".png";
+							const auto addAnimationBase = [&](
+								const std::filesystem::path & basePath
+							)
 							{
-								addCandidate(pathToUtf8(checkedRelativeOutput(
-									replaceScaleToken(
-										sourceAsset.definition->output,
-										candidateScale
-									)
+								if(basePath.empty())
+									return;
+								addCandidate(pathToUtf8(
+									scaleRoot / basePath / paddedFrame
+								));
+								addCandidate(pathToUtf8(
+									scaleRoot / basePath / unpaddedFrame
+								));
+							};
+							if(sourceAsset.definition != nullptr
+								&& !sourceAsset.definition->output.empty())
+							{
+								try
+								{
+									addAnimationBase(animationResourceBase(
+										checkedRelativeOutput(
+											replaceScaleToken(
+												sourceAsset.definition->output,
+												candidateScale
+											)
+										)
+									));
+								}
+								catch(const std::invalid_argument &)
+								{
+									// Ignore non-relative custom outputs when scanning generated packs.
+								}
+							}
+							if(!metadataSourceResource.empty())
+							{
+								addAnimationBase(animationResourceBase(
+									HighResMvp::pathFromUtf8(metadataSourceResource)
+								));
+							}
+							addAnimationBase(animationResourceBase(
+								sourceAsset.resourcePath
+							));
+							const std::string stem = lowerAscii(
+								pathToUtf8(sourceAsset.resourcePath.stem())
+							);
+							if(!stem.empty())
+							{
+								addAnimationBase(HighResMvp::pathFromUtf8(stem));
+							}
+						}
+						else
+						{
+							if(sourceAsset.definition != nullptr
+								&& !sourceAsset.definition->output.empty())
+							{
+								try
+								{
+									addCandidate(pathToUtf8(checkedRelativeOutput(
+										replaceScaleToken(
+											sourceAsset.definition->output,
+											candidateScale
+										)
+									)));
+								}
+								catch(const std::invalid_argument &)
+								{
+									// Ignore non-relative custom outputs when scanning generated packs.
+								}
+							}
+							if(!metadataSourceResource.empty())
+							{
+								addCandidate(pathToUtf8(imageOutputFile(
+									HighResMvp::pathFromUtf8(metadataSourceResource),
+									candidateScale
 								)));
 							}
-							catch(const std::invalid_argument &)
-							{
-								// Ignore non-relative custom outputs when scanning generated packs.
-							}
-						}
-						if(!metadataSourceResource.empty())
-						{
 							addCandidate(pathToUtf8(imageOutputFile(
-								HighResMvp::pathFromUtf8(metadataSourceResource),
+								sourceAsset.resourcePath,
 								candidateScale
 							)));
-						}
-						addCandidate(pathToUtf8(imageOutputFile(
-							sourceAsset.resourcePath,
-							candidateScale
-						)));
-						const std::string stem =
-							lowerAscii(pathToUtf8(sourceAsset.resourcePath.stem()));
-						if(!stem.empty())
-						{
-							const std::string scalePrefix =
-								std::to_string(candidateScale) + "x/";
-							addCandidate("data" + scalePrefix + stem + ".png");
-							addCandidate("sprites" + scalePrefix + stem + ".png");
+							const std::string stem =
+								lowerAscii(pathToUtf8(sourceAsset.resourcePath.stem()));
+							if(!stem.empty())
+							{
+								const std::string scalePrefix =
+									std::to_string(candidateScale) + "x/";
+								addCandidate("data" + scalePrefix + stem + ".png");
+								addCandidate("sprites" + scalePrefix + stem + ".png");
+							}
 						}
 
 						for(const std::string & candidateKey : candidates)
@@ -4800,6 +4882,7 @@ GenerationRunSummary runGenerationJob(
 								? HighResMvp::MappingUpscaler{}
 								: HighResMvp::MappingUpscaler{upscaleSpecialized},
 							loadSpecializedAnimation,
+							loadGeneratedSource,
 						};
 						const bool mappingProcessed = specialized
 							? HighResMvp::processSpecializedMapping(

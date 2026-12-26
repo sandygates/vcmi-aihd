@@ -117,6 +117,17 @@ struct ResourceEdgeFeatherOverrides
 	}
 };
 
+struct ResourceProcessingConfig
+{
+	/// Quantization mode: "source", "fixed", or "none".
+	QString quantizationMode = QStringLiteral("source");
+	int quantizationBits = 8;
+	bool denoiseEnabled = false;
+	int denoiseRadius = 2;
+	double denoiseSpatialSigma = 1.8;
+	double denoiseColorSigma = 18.0;
+};
+
 struct ResourcePostRefineConfig
 {
 	std::optional<ResourceRefineConfig> refine;
@@ -308,6 +319,7 @@ struct Options
 	std::map<ResourcePath, ResourceSeedConfig> resourceSeeds;
 	std::map<ResourcePath, ResourcePostRefineConfig> resourceRefines;
 	std::map<ResourcePath, ResourceEdgeFeatherOverrides> resourceEdgeFeathers;
+	std::map<ResourcePath, ResourceProcessingConfig> resourceProcessings;
 	QString imageRefineComfyDirectory;
 	QString imageRefinePythonExecutable;
 	QString imageRefineModelsDirectory;

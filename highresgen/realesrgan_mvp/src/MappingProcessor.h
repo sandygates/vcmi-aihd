@@ -42,12 +42,19 @@ using MappingUpscaler = std::function<bool(
 	DecodedImage &,
 	std::string &
 )>;
+using MappingGeneratedSourceLoader = std::function<bool(
+	const std::string &,
+	int &,
+	DecodedImage &,
+	std::string &
+)>;
 
 struct MappingExecutionContext
 {
 	int outputScale = 1;
 	MappingUpscaler upscaleX4;
 	MappingAnimationLoader loadAnimation;
+	MappingGeneratedSourceLoader loadGeneratedSource;
 };
 
 bool processMappingLayers(

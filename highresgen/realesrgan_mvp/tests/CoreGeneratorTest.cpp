@@ -897,6 +897,69 @@ void testImageOperations()
 	CHECK(borderedPixel(40, 16)[0] == 0);
 	CHECK(borderedPixel(47, 31)[0] == 0);
 
+	// Custom color mode fills detected border strips with the specified RGB color.
+	HighResMvp::ManifestMapping colorBorderMapping = borderMapping;
+	colorBorderMapping.operations.front().mode = "color";
+	colorBorderMapping.operations.front().color = "#123456";
+	HighResMvp::DecodedImage coloredBorder;
+	CHECK(HighResMvp::processMappingLayers(
+		colorBorderMapping,
+		{
+			{"source", borderSource},
+			{"black-border-target", borderGuide},
+		},
+		coloredBorder,
+		error,
+		4
+	));
+	const auto coloredPixel = [&coloredBorder](uint32_t x, uint32_t y)
+	{
+		return coloredBorder.pixels.data() + (static_cast<size_t>(y) * coloredBorder.width + x) * 4;
+	};
+	CHECK(coloredPixel(0, 0)[0] == 0x12);
+	CHECK(coloredPixel(0, 0)[1] == 0x34);
+	CHECK(coloredPixel(0, 0)[2] == 0x56);
+	CHECK(coloredPixel(4, 4)[0] == 210);
+	CHECK(coloredPixel(47, 31)[0] == 0x12);
+
+	// Original mode copies the original near-black border pixels from guide.
+	HighResMvp::DecodedImage tintedBorderGuide = borderGuide;
+	for(uint32_t y = 0; y < tintedBorderGuide.height; ++y)
+	{
+		for(uint32_t x = 0; x < tintedBorderGuide.width; ++x)
+		{
+			const size_t offset = (static_cast<size_t>(y) * tintedBorderGuide.width + x) * 4;
+			if(tintedBorderGuide.pixels[offset + 0] <= 24)
+			{
+				tintedBorderGuide.pixels[offset + 0] = 14;
+				tintedBorderGuide.pixels[offset + 1] = 10;
+				tintedBorderGuide.pixels[offset + 2] = 6;
+			}
+		}
+	}
+	HighResMvp::ManifestMapping origBorderMapping = borderMapping;
+	origBorderMapping.operations.front().mode = "original";
+	HighResMvp::DecodedImage origBordered;
+	CHECK(HighResMvp::processMappingLayers(
+		origBorderMapping,
+		{
+			{"source", borderSource},
+			{"black-border-target", tintedBorderGuide},
+		},
+		origBordered,
+		error,
+		4
+	));
+	const auto origBorderPixel = [&origBordered](uint32_t x, uint32_t y)
+	{
+		return origBordered.pixels.data() + (static_cast<size_t>(y) * origBordered.width + x) * 4;
+	};
+	CHECK(origBorderPixel(0, 0)[0] == 14);
+	CHECK(origBorderPixel(0, 0)[1] == 10);
+	CHECK(origBorderPixel(0, 0)[2] == 6);
+	CHECK(origBorderPixel(4, 4)[0] == 210);
+	CHECK(origBorderPixel(47, 31)[0] == 14);
+
 	// Guide without black borders leaves output unchanged.
 	HighResMvp::DecodedImage borderlessGuide = borderGuide;
 	for(size_t offset = 0; offset < borderlessGuide.pixels.size(); offset += 4)
@@ -5606,6 +5669,205 @@ void testCropUpscaledReusesGeneratedPackSource(
 	CHECK(decodedSmall.pixels[leftIdx + 0] < 60);
 	CHECK(decodedSmall.pixels[rightIdx + 0] > 180);
 	CHECK(decodedSmall.pixels[rightIdx + 2] > 180);
+
+	// Generic precomposed mapping (upscale -> crop -> fit) also reuses the
+	// pre-generated HD pack source without requiring special.crop-upscaled.
+	const std::filesystem::path genericManifestPath = testDir / "manifest_generic.json";
+	{
+		std::ofstream out(genericManifestPath);
+		out << R"({
+  "manifestVersion": 1,
+  "job": {"id": "generic-crop-reuse", "name": "Generic Crop Reuse"},
+  "output": {
+    "directory": "out",
+    "contentDirectory": "content",
+    "resume": true,
+    "overwrite": true,
+    "mod": {"id": "test", "name": "Test"}
+  },
+  "generation": {
+    "scales": [2],
+    "pipeline": {"upscale": "none", "reconstruct": "none"}
+  },
+  "categories": [
+    {
+      "id": "mapping-sources",
+      "algorithm": "skip",
+      "files": [
+        {"id": "hpl", "source": {"path": "src/HPL000KN.PNG"}, "type": "image"}
+      ]
+    },
+    {
+      "id": "generic-small-portraits",
+      "pack": {"path": "mods/generic-small/content.zip", "format": "zip", "deterministic": true},
+      "files": []
+    }
+  ],
+  "mappings": [
+    {
+      "id": "hero-small-generic",
+      "mode": "replace",
+      "scope": "resource",
+      "target": {
+        "resourceId": "DATA/HPS000KN",
+        "kind": "image",
+        "category": "generic-small-portraits"
+      },
+      "sources": [
+        {"category": "mapping-sources", "file": "hpl", "role": "source"}
+      ],
+      "operations": [
+        {"type": "upscale", "input": "source"},
+        {"type": "crop", "input": "source", "x": 2, "y": 3, "width": 9, "height": 6},
+        {"type": "fit", "input": "source", "fit": "stretch", "width": 6, "height": 4, "scaleWithOutput": true}
+      ],
+      "processing": {"algorithm": "precomposed"}
+    }
+  ]
+})";
+	}
+	const HighResMvp::Manifest genericManifest =
+		HighResMvp::loadManifest(genericManifestPath);
+	TestGenerationEvents genericSink;
+	const HighResMvp::GenerationRunSummary genericSummary =
+		HighResMvp::runGenerationJob(genericManifest, {}, genericSink, cancellation);
+	CHECK(genericSummary.exitCode == 0);
+	CHECK(genericSummary.failed == 0);
+	CHECK(genericSummary.generated == 1);
+
+	HighResMvp::ZipArchiveEntries genericSmallEntries;
+	CHECK(HighResMvp::readZipArchive(
+		testDir / "out/mods/generic-small/content.zip",
+		genericSmallEntries,
+		error
+	));
+	const auto foundGenericSmall = genericSmallEntries.find("DATA2X/HPS000KN.PNG");
+	CHECK(foundGenericSmall != genericSmallEntries.end());
+	HighResMvp::DecodedImage decodedGenericSmall;
+	CHECK(HighResMvp::decodeImageFromMemory(
+		foundGenericSmall->second,
+		decodedGenericSmall,
+		error
+	));
+	CHECK(decodedGenericSmall.width == 12);
+	CHECK(decodedGenericSmall.height == 8);
+	CHECK(decodedGenericSmall.pixels[leftIdx + 1] > 180);
+	CHECK(decodedGenericSmall.pixels[leftIdx + 0] < 60);
+	CHECK(decodedGenericSmall.pixels[rightIdx + 0] > 180);
+	CHECK(decodedGenericSmall.pixels[rightIdx + 2] > 180);
+
+	// Direct processMappingLayers check: clean-background invalidates raw source
+	// reuse so upscale runs upscaleX4 on the cleaned image instead of loading
+	// the uncleaned generated pack image.
+	HighResMvp::DecodedImage rawSmall;
+	rawSmall.width = 4;
+	rawSmall.height = 4;
+	rawSmall.quantizationBits = 8;
+	rawSmall.pixels.assign(4u * 4u * 4u, 255);
+	bool generatedLoaderCalled = false;
+	bool upscalerCalled = false;
+	HighResMvp::ManifestMapping cleanMapping;
+	cleanMapping.processing.algorithm = "precomposed";
+	HighResMvp::ManifestMappingOperation cleanOp;
+	cleanOp.type = "clean-background";
+	cleanOp.input = "source";
+	cleanMapping.operations.push_back(cleanOp);
+	HighResMvp::ManifestMappingOperation upscaleOp;
+	upscaleOp.type = "upscale";
+	upscaleOp.input = "source";
+	cleanMapping.operations.push_back(upscaleOp);
+	HighResMvp::MappingExecutionContext cleanCtx;
+	cleanCtx.outputScale = 4;
+	cleanCtx.loadGeneratedSource = [&](
+		const std::string &,
+		int & loadedScale,
+		HighResMvp::DecodedImage & loaded,
+		std::string &
+	)
+	{
+		generatedLoaderCalled = true;
+		loadedScale = 4;
+		loaded.width = 16;
+		loaded.height = 16;
+		loaded.pixels.assign(16u * 16u * 4u, 10);
+		return true;
+	};
+	cleanCtx.upscaleX4 = [&](
+		const HighResMvp::DecodedImage & input,
+		HighResMvp::DecodedImage & out,
+		std::string &
+	)
+	{
+		upscalerCalled = true;
+		out.width = input.width * 4;
+		out.height = input.height * 4;
+		out.pixels.assign(static_cast<size_t>(out.width) * out.height * 4, 200);
+		return true;
+	};
+	HighResMvp::DecodedImage cleanOut;
+	CHECK(HighResMvp::processMappingLayers(
+		cleanMapping,
+		{HighResMvp::MappingLayer{"source", rawSmall}},
+		cleanOut,
+		error,
+		4,
+		&cleanCtx
+	));
+	CHECK(!generatedLoaderCalled);
+	CHECK(upscalerCalled);
+	CHECK(cleanOut.width == 16);
+	CHECK(cleanOut.height == 16);
+	CHECK(cleanOut.pixels[0] == 200);
+
+	// Direct image process fill-color operation (background + border modes).
+	HighResMvp::DecodedImage semiImg;
+	semiImg.width = 6;
+	semiImg.height = 6;
+	semiImg.quantizationBits = 8;
+	semiImg.pixels.assign(6u * 6u * 4u, 0);
+	for(uint32_t y = 2; y < 4; ++y)
+	{
+		for(uint32_t x = 2; x < 4; ++x)
+		{
+			const size_t off = (static_cast<size_t>(y) * 6 + x) * 4;
+			semiImg.pixels[off + 0] = 200;
+			semiImg.pixels[off + 1] = 100;
+			semiImg.pixels[off + 2] = 50;
+			semiImg.pixels[off + 3] = 255;
+		}
+	}
+	HighResMvp::ManifestMapping fillMapping;
+	fillMapping.processing.algorithm = "precomposed";
+	HighResMvp::ManifestMappingOperation fillBgOp;
+	fillBgOp.type = "fill-color";
+	fillBgOp.input = "source";
+	fillBgOp.mode = "background";
+	fillBgOp.color = "#102030";
+	fillBgOp.opacity = 1.0;
+	fillMapping.operations.push_back(fillBgOp);
+	HighResMvp::ManifestMappingOperation fillBorderOp;
+	fillBorderOp.type = "fill-color";
+	fillBorderOp.input = "source";
+	fillBorderOp.mode = "border";
+	fillBorderOp.color = "#ff0088";
+	fillBorderOp.width = 1;
+	fillBorderOp.opacity = 1.0;
+	fillMapping.operations.push_back(fillBorderOp);
+	HighResMvp::DecodedImage fillOut;
+	CHECK(HighResMvp::processMappingLayers(
+		fillMapping,
+		{HighResMvp::MappingLayer{"source", semiImg}},
+		fillOut,
+		error,
+		1
+	));
+	const auto fillPx = [&fillOut](uint32_t x, uint32_t y)
+	{
+		return fillOut.pixels.data() + (static_cast<size_t>(y) * fillOut.width + x) * 4;
+	};
+	CHECK(fillPx(0, 0)[0] == 0xff && fillPx(0, 0)[1] == 0x00 && fillPx(0, 0)[2] == 0x88);
+	CHECK(fillPx(1, 1)[0] == 0x10 && fillPx(1, 1)[1] == 0x20 && fillPx(1, 1)[2] == 0x30);
+	CHECK(fillPx(2, 2)[0] == 200 && fillPx(2, 2)[1] == 100 && fillPx(2, 2)[2] == 50);
 }
 
 void testSpecializedCropUpscaledKeepBlackBorder()
@@ -5702,6 +5964,75 @@ void testSpecializedCropUpscaledKeepBlackBorder()
 	CHECK(pixel(4, 4)[0] > 190);
 	CHECK(pixel(96, 64)[0] > 190);
 	CHECK(pixel(187, 123)[0] > 190);
+
+	// Custom color mode through specialized metadata.
+	mapping.metadataJson =
+		R"({"keepBlackBorder":true,"blackBorderMode":"color","blackBorderColor":"#224466","blackBorderTargetRole":"black-border-target"})";
+	context.metadataJson = mapping.metadataJson;
+	HighResMvp::DecodedImage customColorOutput;
+	CHECK(HighResMvp::processSpecializedMapping(
+		mapping,
+		{
+			{"base", nativeSource},
+			{"black-border-target", targetOriginal},
+		},
+		context,
+		customColorOutput,
+		error
+	));
+	const auto customPixel = [&customColorOutput](uint32_t x, uint32_t y)
+	{
+		return customColorOutput.pixels.data() + (static_cast<size_t>(y) * customColorOutput.width + x) * 4;
+	};
+	CHECK(customPixel(0, 0)[0] == 0x22);
+	CHECK(customPixel(0, 0)[1] == 0x44);
+	CHECK(customPixel(0, 0)[2] == 0x66);
+	CHECK(customPixel(4, 4)[0] > 190);
+
+	// Original border mode through specialized metadata preserves target's tinted dark edge.
+	HighResMvp::DecodedImage tintedTarget = targetOriginal;
+	for(uint32_t x = 0; x < tintedTarget.width; ++x)
+	{
+		for(uint32_t y : {0u, tintedTarget.height - 1u})
+		{
+			const size_t offset = (static_cast<size_t>(y) * tintedTarget.width + x) * 4;
+			tintedTarget.pixels[offset + 0] = 16;
+			tintedTarget.pixels[offset + 1] = 10;
+			tintedTarget.pixels[offset + 2] = 6;
+		}
+	}
+	for(uint32_t y = 0; y < tintedTarget.height; ++y)
+	{
+		for(uint32_t x : {0u, tintedTarget.width - 1u})
+		{
+			const size_t offset = (static_cast<size_t>(y) * tintedTarget.width + x) * 4;
+			tintedTarget.pixels[offset + 0] = 16;
+			tintedTarget.pixels[offset + 1] = 10;
+			tintedTarget.pixels[offset + 2] = 6;
+		}
+	}
+	mapping.metadataJson =
+		R"({"keepBlackBorder":true,"blackBorderMode":"original","blackBorderTargetRole":"black-border-target"})";
+	context.metadataJson = mapping.metadataJson;
+	HighResMvp::DecodedImage originalBorderOutput;
+	CHECK(HighResMvp::processSpecializedMapping(
+		mapping,
+		{
+			{"base", nativeSource},
+			{"black-border-target", tintedTarget},
+		},
+		context,
+		originalBorderOutput,
+		error
+	));
+	const auto origPixel = [&originalBorderOutput](uint32_t x, uint32_t y)
+	{
+		return originalBorderOutput.pixels.data() + (static_cast<size_t>(y) * originalBorderOutput.width + x) * 4;
+	};
+	CHECK(origPixel(0, 0)[0] == 16);
+	CHECK(origPixel(0, 0)[1] == 10);
+	CHECK(origPixel(0, 0)[2] == 6);
+	CHECK(origPixel(4, 4)[0] > 190);
 }
 
 void testSpecializedAdventureFrameShadowTransfer()

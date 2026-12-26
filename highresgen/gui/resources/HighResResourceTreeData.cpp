@@ -460,6 +460,70 @@ QJsonObject serializeEdgeFeatherObject(
 	}
 	return object;
 }
+
+bool parseProcessingObject(
+	const QJsonObject & object,
+	HighResGeneration::ResourceProcessingConfig & out
+)
+{
+	if(object.isEmpty())
+		return false;
+	HighResGeneration::ResourceProcessingConfig cfg;
+	if(object.value(QStringLiteral("quantization")).isObject())
+	{
+		const QJsonObject q = object.value(QStringLiteral("quantization")).toObject();
+		const QString mode = q.value(QStringLiteral("mode"))
+			.toString(QStringLiteral("source"))
+			.trimmed()
+			.toLower();
+		if(mode != QStringLiteral("source")
+			&& mode != QStringLiteral("fixed")
+			&& mode != QStringLiteral("none"))
+			return false;
+		const int bits = q.value(QStringLiteral("bits")).toInt(8);
+		if(bits < 1 || bits > 8)
+			return false;
+		cfg.quantizationMode = mode;
+		cfg.quantizationBits = bits;
+	}
+	if(object.value(QStringLiteral("denoise")).isObject())
+	{
+		const QJsonObject d = object.value(QStringLiteral("denoise")).toObject();
+		cfg.denoiseEnabled = d.value(QStringLiteral("enabled")).toBool(false);
+		const int radius = d.value(QStringLiteral("radius")).toInt(2);
+		if(radius < 0 || radius > 8)
+			return false;
+		const double spatial = d.value(QStringLiteral("spatialSigma")).toDouble(1.8);
+		const double color = d.value(QStringLiteral("colorSigma")).toDouble(18.0);
+		if(!std::isfinite(spatial) || spatial <= 0.0 || spatial > 50.0)
+			return false;
+		if(!std::isfinite(color) || color <= 0.0 || color > 255.0)
+			return false;
+		cfg.denoiseRadius = radius;
+		cfg.denoiseSpatialSigma = spatial;
+		cfg.denoiseColorSigma = color;
+	}
+	out = cfg;
+	return true;
+}
+
+QJsonObject serializeProcessingObject(
+	const HighResGeneration::ResourceProcessingConfig & cfg
+)
+{
+	return QJsonObject{
+		{QStringLiteral("quantization"), QJsonObject{
+			{QStringLiteral("mode"), cfg.quantizationMode},
+			{QStringLiteral("bits"), cfg.quantizationBits},
+		}},
+		{QStringLiteral("denoise"), QJsonObject{
+			{QStringLiteral("enabled"), cfg.denoiseEnabled},
+			{QStringLiteral("radius"), cfg.denoiseRadius},
+			{QStringLiteral("spatialSigma"), std::round(cfg.denoiseSpatialSigma * 100.0) / 100.0},
+			{QStringLiteral("colorSigma"), std::round(cfg.denoiseColorSigma * 100.0) / 100.0},
+		}},
+	};
+}
 }
 
 QString HighResModDialog::resourceTreePath() const
@@ -471,6 +535,510 @@ QString HighResModDialog::resourceTreePath() const
 		.filePath(QStringLiteral("category.json"));
 }
 
+QString HighResModDialog::processingDirectoryPath() const
+{
+	return sourceConfigProcessingDirectory(
+		selectedSourceModId(),
+		selectedConfigName()
+	);
+}
+
+void HighResModDialog::syncProcessingBindingsFromProfiles()
+{
+	std::function<void(ResourceTreeFolder &)> clearFolder;
+	clearFolder = [&clearFolder](ResourceTreeFolder & folder)
+	{
+		folder.processing.reset();
+		folder.processingProfileName.clear();
+		for(ResourceTreeFolder & child : folder.children)
+			clearFolder(child);
+	};
+	for(ResourceTreeGroup & group : resourceModel->resourceTreeGroups)
+	{
+		group.processing.reset();
+		group.processingProfileName.clear();
+		for(ResourceTreeFolder & folder : group.folders)
+			clearFolder(folder);
+	}
+	resourceModel->resourceProcessingOverrides.clear();
+	resourceModel->resourceProcessingProfileNames.clear();
+
+	for(const auto & profile : resourceModel->processingProfiles)
+	{
+		for(const QStringList & folderPath : profile.folders)
+		{
+			if(folderPath.isEmpty())
+				continue;
+			const QString & groupName = folderPath.at(0);
+			auto groupIt = std::find_if(
+				resourceModel->resourceTreeGroups.begin(),
+				resourceModel->resourceTreeGroups.end(),
+				[&groupName](const ResourceTreeGroup & g)
+				{
+					return !g.virtualGroup && g.name == groupName;
+				}
+			);
+			if(groupIt == resourceModel->resourceTreeGroups.end())
+				continue;
+			if(folderPath.size() == 1)
+			{
+				groupIt->processing = profile.config;
+				groupIt->processingProfileName = profile.name;
+				continue;
+			}
+			ResourceTreeFolder * folder = nullptr;
+			std::vector<ResourceTreeFolder> * children = &groupIt->folders;
+			for(int i = 1; i < folderPath.size(); ++i)
+			{
+				const QString & seg = folderPath.at(i);
+				auto it = std::find_if(
+					children->begin(),
+					children->end(),
+					[&seg](const ResourceTreeFolder & f)
+					{
+						return f.name == seg;
+					}
+				);
+				if(it == children->end())
+				{
+					folder = nullptr;
+					break;
+				}
+				folder = &(*it);
+				children = &folder->children;
+			}
+			if(folder != nullptr)
+			{
+				folder->processing = profile.config;
+				folder->processingProfileName = profile.name;
+			}
+		}
+		for(const ResourcePath & resource : profile.resources)
+		{
+			resourceModel->resourceProcessingOverrides.insert_or_assign(
+				resource,
+				profile.config
+			);
+			resourceModel->resourceProcessingProfileNames.insert_or_assign(
+				resource,
+				profile.name
+			);
+		}
+	}
+}
+
+void HighResModDialog::loadProcessingProfiles()
+{
+	resourceModel->processingProfiles.clear();
+	QHash<QString, ResourcePath> catalogLookup;
+	for(const auto & categoryResources : resourceModel->resourceCatalog)
+	{
+		for(const ResourcePath & resource : categoryResources.second)
+			catalogLookup.insert(resourceCacheKey(resource), resource);
+	}
+
+	const auto loadOneProfile = [&catalogLookup](
+		const QString & filePath,
+		const QString & profileName,
+		HighResResourceModel::ProcessingProfile & out
+	) -> bool
+	{
+		QFile file(filePath);
+		if(!file.open(QIODevice::ReadOnly))
+			return false;
+		QJsonParseError parseError;
+		const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
+		if(parseError.error != QJsonParseError::NoError || !doc.isObject())
+		{
+			logGlobal->warn(
+				"HD processing profile: invalid JSON in %s: %s",
+				filePath.toStdString(),
+				parseError.errorString().toStdString()
+			);
+			return false;
+		}
+		const QJsonObject root = doc.object();
+		HighResGeneration::ResourceProcessingConfig parsed;
+		if(!parseProcessingObject(root, parsed))
+		{
+			parsed.quantizationMode = QStringLiteral("none");
+			parsed.quantizationBits = 8;
+			parsed.denoiseEnabled = false;
+		}
+
+		out = {};
+		out.name = profileName;
+		out.filePath = QDir::cleanPath(filePath);
+		if(root.contains(QStringLiteral("default")))
+			out.isDefault = root.value(QStringLiteral("default")).toBool(false);
+		else
+			out.isDefault = profileName.compare(QStringLiteral("processing"), Qt::CaseInsensitive) == 0;
+		out.config = std::move(parsed);
+
+		const QJsonArray folderEntries = root.value(QStringLiteral("folders")).toArray();
+		for(const QJsonValue & val : folderEntries)
+		{
+			QStringList pathParts;
+			if(val.isArray())
+			{
+				for(const QJsonValue & seg : val.toArray())
+				{
+					const QString s = seg.toString().trimmed();
+					if(!s.isEmpty())
+						pathParts.push_back(s);
+				}
+			}
+			else if(val.isObject())
+			{
+				for(const QJsonValue & seg : val.toObject().value(QStringLiteral("path")).toArray())
+				{
+					const QString s = seg.toString().trimmed();
+					if(!s.isEmpty())
+						pathParts.push_back(s);
+				}
+			}
+			if(!pathParts.isEmpty()
+				&& std::find(out.folders.begin(), out.folders.end(), pathParts) == out.folders.end())
+			{
+				out.folders.push_back(std::move(pathParts));
+			}
+		}
+
+		const QJsonArray resourceEntries = root.value(QStringLiteral("resources")).toArray();
+		for(const QJsonValue & val : resourceEntries)
+		{
+			const QJsonObject entry = val.toObject();
+			const QString resourceName = entry.value(QStringLiteral("name")).toString();
+			const int resourceType = entry.value(QStringLiteral("type")).toInt(-1);
+			if(resourceName.isEmpty()
+				|| resourceType < static_cast<int>(EResType::TEXT)
+				|| resourceType > static_cast<int>(EResType::UNDEFINED))
+			{
+				continue;
+			}
+			const ResourcePath requested(
+				resourceName.toStdString(),
+				static_cast<EResType>(resourceType)
+			);
+			const auto found = catalogLookup.constFind(resourceCacheKey(requested));
+			if(found != catalogLookup.constEnd()
+				&& std::find(out.resources.begin(), out.resources.end(), found.value()) == out.resources.end())
+			{
+				out.resources.push_back(found.value());
+			}
+		}
+		return true;
+	};
+
+	const QDir procDir(processingDirectoryPath());
+	bool sawProcessingNamed = false;
+	if(procDir.exists())
+	{
+		const QFileInfoList files = procDir.entryInfoList(
+			{QStringLiteral("*.json")},
+			QDir::Files,
+			QDir::Name | QDir::IgnoreCase
+		);
+		for(const QFileInfo & fi : files)
+		{
+			const QString stem = fi.completeBaseName();
+			if(stem.compare(QStringLiteral("overrides"), Qt::CaseInsensitive) == 0)
+				continue;
+			HighResResourceModel::ProcessingProfile profile;
+			if(loadOneProfile(fi.absoluteFilePath(), stem, profile))
+			{
+				if(stem.compare(QStringLiteral("processing"), Qt::CaseInsensitive) == 0)
+					sawProcessingNamed = true;
+				resourceModel->processingProfiles.push_back(std::move(profile));
+			}
+		}
+	}
+
+	if(!sawProcessingNamed)
+	{
+		const QString legacyRootProcessing = QDir(
+			sourceConfigDirectory(selectedSourceModId(), selectedConfigName())
+		).filePath(QStringLiteral("processing.json"));
+		if(QFileInfo(legacyRootProcessing).isFile())
+		{
+			HighResResourceModel::ProcessingProfile legacyProfile;
+			if(loadOneProfile(legacyRootProcessing, QStringLiteral("processing"), legacyProfile))
+			{
+				legacyProfile.filePath = sourceConfigProcessingProfilePath(
+					selectedSourceModId(),
+					selectedConfigName(),
+					QStringLiteral("processing")
+				);
+				resourceModel->processingProfiles.push_back(std::move(legacyProfile));
+			}
+		}
+	}
+
+	// Ensure at most one default profile.
+	bool seenDefault = false;
+	for(auto & profile : resourceModel->processingProfiles)
+	{
+		if(profile.isDefault)
+		{
+			if(seenDefault)
+				profile.isDefault = false;
+			else
+				seenDefault = true;
+		}
+	}
+
+	if(!resourceModel->processingProfiles.empty())
+		syncProcessingBindingsFromProfiles();
+}
+
+bool HighResModDialog::writeProcessingProfile(
+	const HighResResourceModel::ProcessingProfile & profile,
+	QString & error
+)
+{
+	const QString path = sourceConfigProcessingProfilePath(
+		selectedSourceModId(),
+		selectedConfigName(),
+		profile.name
+	);
+	if(path.isEmpty())
+	{
+		error = tr("Invalid post-processing configuration name.");
+		return false;
+	}
+
+	QJsonObject root = serializeProcessingObject(profile.config);
+	if(profile.isDefault
+		|| profile.name.compare(QStringLiteral("processing"), Qt::CaseInsensitive) == 0)
+	{
+		root.insert(QStringLiteral("default"), profile.isDefault);
+	}
+
+	if(!profile.folders.empty())
+	{
+		std::vector<QStringList> sortedFolders = profile.folders;
+		std::sort(sortedFolders.begin(), sortedFolders.end());
+		sortedFolders.erase(
+			std::unique(sortedFolders.begin(), sortedFolders.end()),
+			sortedFolders.end()
+		);
+		QJsonArray foldersArray;
+		for(const QStringList & folderPath : sortedFolders)
+		{
+			QJsonArray pathJson;
+			for(const QString & seg : folderPath)
+				pathJson.append(seg);
+			foldersArray.append(pathJson);
+		}
+		root.insert(QStringLiteral("folders"), foldersArray);
+	}
+
+	if(!profile.resources.empty())
+	{
+		std::vector<std::pair<QString, ResourcePath>> sortedResources;
+		sortedResources.reserve(profile.resources.size());
+		for(const ResourcePath & res : profile.resources)
+		{
+			sortedResources.emplace_back(
+				QString::fromStdString(res.getOriginalName()).toUpper(),
+				res
+			);
+		}
+		std::sort(
+			sortedResources.begin(),
+			sortedResources.end(),
+			[](const auto & lhs, const auto & rhs)
+			{
+				if(lhs.first != rhs.first)
+					return lhs.first < rhs.first;
+				return static_cast<int>(lhs.second.getType())
+					< static_cast<int>(rhs.second.getType());
+			}
+		);
+		QJsonArray resourcesArray;
+		for(const auto & [name, res] : sortedResources)
+		{
+			resourcesArray.append(QJsonObject{
+				{QStringLiteral("name"), name},
+				{QStringLiteral("type"), static_cast<int>(res.getType())},
+			});
+		}
+		root.insert(QStringLiteral("resources"), resourcesArray);
+	}
+
+	QDir().mkpath(QFileInfo(path).absolutePath());
+	QSaveFile file(path);
+	const QByteArray serialized =
+		QJsonDocument(root).toJson(QJsonDocument::Indented);
+	if(
+		!file.open(QIODevice::WriteOnly)
+		|| file.write(serialized) != serialized.size()
+		|| !file.commit()
+	)
+	{
+		const QString detail = file.errorString();
+		error = detail.isEmpty()
+			? tr("Could not write %1.").arg(path)
+			: tr("Could not write %1: %2").arg(path, detail);
+		return false;
+	}
+	return true;
+}
+
+bool HighResModDialog::writeAllProcessingProfiles(QString & error)
+{
+	// Keep each profile's folder paths synchronized with current resource tree names.
+	QHash<QString, std::vector<QStringList>> foldersByProfile;
+	std::function<void(const ResourceTreeFolder &, QStringList &)> collectFolder;
+	collectFolder = [&collectFolder, &foldersByProfile](
+		const ResourceTreeFolder & node,
+		QStringList & pathParts
+	)
+	{
+		pathParts.push_back(node.name);
+		if(!node.processingProfileName.isEmpty())
+			foldersByProfile[node.processingProfileName.toLower()].push_back(pathParts);
+		for(const ResourceTreeFolder & child : node.children)
+			collectFolder(child, pathParts);
+		pathParts.pop_back();
+	};
+	for(const ResourceTreeGroup & group : resourceModel->resourceTreeGroups)
+	{
+		if(group.virtualGroup)
+			continue;
+		QStringList pathParts{group.name};
+		if(!group.processingProfileName.isEmpty())
+			foldersByProfile[group.processingProfileName.toLower()].push_back(pathParts);
+		for(const ResourceTreeFolder & folder : group.folders)
+			collectFolder(folder, pathParts);
+	}
+
+	for(auto & profile : resourceModel->processingProfiles)
+	{
+		const auto it = foldersByProfile.constFind(profile.name.toLower());
+		const std::vector<QStringList> nextFolders =
+			it != foldersByProfile.constEnd() ? it.value() : std::vector<QStringList>{};
+		if(profile.folders != nextFolders)
+		{
+			profile.folders = nextFolders;
+			if(!writeProcessingProfile(profile, error))
+				return false;
+		}
+	}
+	return true;
+}
+
+bool HighResModDialog::assignFolderProcessingProfile(
+	const QStringList & folderPath,
+	const QString & profileName,
+	QString & error
+)
+{
+	if(folderPath.isEmpty())
+	{
+		error = tr("Invalid folder path.");
+		return false;
+	}
+	QSet<int> dirtyIndices;
+	int targetIndex = -1;
+	for(int i = 0; i < static_cast<int>(resourceModel->processingProfiles.size()); ++i)
+	{
+		auto & profile = resourceModel->processingProfiles[i];
+		const bool isTarget = !profileName.isEmpty()
+			&& profile.name.compare(profileName, Qt::CaseInsensitive) == 0;
+		if(isTarget)
+			targetIndex = i;
+		auto it = std::find(profile.folders.begin(), profile.folders.end(), folderPath);
+		if(it != profile.folders.end() && !isTarget)
+		{
+			profile.folders.erase(it);
+			dirtyIndices.insert(i);
+		}
+	}
+	if(!profileName.isEmpty())
+	{
+		if(targetIndex < 0)
+		{
+			error = tr("Post-processing configuration \"%1\" was not found.").arg(profileName);
+			return false;
+		}
+		auto & target = resourceModel->processingProfiles[targetIndex];
+		if(std::find(target.folders.begin(), target.folders.end(), folderPath) == target.folders.end())
+		{
+			target.folders.push_back(folderPath);
+			dirtyIndices.insert(targetIndex);
+		}
+	}
+	for(int idx : dirtyIndices)
+	{
+		if(!writeProcessingProfile(resourceModel->processingProfiles[idx], error))
+			return false;
+	}
+	syncProcessingBindingsFromProfiles();
+	return true;
+}
+
+bool HighResModDialog::assignResourcesProcessingProfile(
+	const std::vector<ResourcePath> & resources,
+	const QString & profileName,
+	QString & error
+)
+{
+	if(resources.empty())
+		return true;
+	QSet<int> dirtyIndices;
+	int targetIndex = -1;
+	for(int i = 0; i < static_cast<int>(resourceModel->processingProfiles.size()); ++i)
+	{
+		auto & profile = resourceModel->processingProfiles[i];
+		const bool isTarget = !profileName.isEmpty()
+			&& profile.name.compare(profileName, Qt::CaseInsensitive) == 0;
+		if(isTarget)
+			targetIndex = i;
+		if(!isTarget)
+		{
+			const size_t before = profile.resources.size();
+			profile.resources.erase(
+				std::remove_if(
+					profile.resources.begin(),
+					profile.resources.end(),
+					[&resources](const ResourcePath & existing)
+					{
+						return std::find(resources.begin(), resources.end(), existing) != resources.end();
+					}
+				),
+				profile.resources.end()
+			);
+			if(profile.resources.size() != before)
+				dirtyIndices.insert(i);
+		}
+	}
+	if(!profileName.isEmpty())
+	{
+		if(targetIndex < 0)
+		{
+			error = tr("Post-processing configuration \"%1\" was not found.").arg(profileName);
+			return false;
+		}
+		auto & target = resourceModel->processingProfiles[targetIndex];
+		for(const ResourcePath & res : resources)
+		{
+			if(std::find(target.resources.begin(), target.resources.end(), res) == target.resources.end())
+			{
+				target.resources.push_back(res);
+				dirtyIndices.insert(targetIndex);
+			}
+		}
+	}
+	for(int idx : dirtyIndices)
+	{
+		if(!writeProcessingProfile(resourceModel->processingProfiles[idx], error))
+			return false;
+	}
+	syncProcessingBindingsFromProfiles();
+	return true;
+}
+
 
 
 bool HighResModDialog::loadResourceTree()
@@ -479,6 +1047,7 @@ bool HighResModDialog::loadResourceTree()
 	resourceModel->resourceSeedOverrides.clear();
 	resourceModel->resourceRefineOverrides.clear();
 	resourceModel->resourceEdgeFeatherOverrides.clear();
+	resourceModel->resourceProcessingOverrides.clear();
 	const QString path = resourceTreePath();
 	QFile file(path);
 	QString legacyPath;
@@ -737,6 +1306,28 @@ bool HighResModDialog::loadResourceTree()
 					std::move(edgeFeatherConfig)
 				);
 			}
+			if(fileObject.value(QStringLiteral("processing")).isObject())
+			{
+				HighResGeneration::ResourceProcessingConfig parsedProcessing;
+				if(parseProcessingObject(
+					fileObject.value(QStringLiteral("processing")).toObject(),
+					parsedProcessing
+				))
+				{
+					resourceModel->resourceProcessingOverrides.insert_or_assign(
+						resource.value(),
+						std::move(parsedProcessing)
+					);
+				}
+				else
+				{
+					logGlobal->warn(
+						"HD resource tree: ignored invalid processing for %s in %s",
+						resourceName.toStdString(),
+						ownerName.toStdString()
+					);
+				}
+			}
 			files.push_back(resource.value());
 		}
 	};
@@ -800,6 +1391,17 @@ bool HighResModDialog::loadResourceTree()
 			return false;
 		node.marked = nodeObject.value("marked").toBool(false);
 		loadAlgorithm(nodeObject, node.algorithm, node.skipGeneration);
+		if(nodeObject.value(QStringLiteral("processing")).isObject())
+		{
+			HighResGeneration::ResourceProcessingConfig parsedProcessing;
+			if(parseProcessingObject(
+				nodeObject.value(QStringLiteral("processing")).toObject(),
+				parsedProcessing
+			))
+			{
+				node.processing = std::move(parsedProcessing);
+			}
+		}
 		loadFiles(nodeObject.value("files").toArray(), node.files, node.name);
 		const QJsonArray directories = childDirectories(nodeObject);
 		for(const QJsonValue & childValue : directories)
@@ -841,6 +1443,17 @@ bool HighResModDialog::loadResourceTree()
 		group.name = groupName;
 		group.marked = groupObject.value("marked").toBool(false);
 		loadAlgorithm(groupObject, group.algorithm, group.skipGeneration);
+		if(groupObject.value(QStringLiteral("processing")).isObject())
+		{
+			HighResGeneration::ResourceProcessingConfig parsedProcessing;
+			if(parseProcessingObject(
+				groupObject.value(QStringLiteral("processing")).toObject(),
+				parsedProcessing
+			))
+			{
+				group.processing = std::move(parsedProcessing);
+			}
+		}
 		loadFiles(groupObject.value("files").toArray(), group.files, groupName);
 		for(const QJsonValue & folderValue : childDirectories(groupObject))
 		{
@@ -860,6 +1473,7 @@ bool HighResModDialog::loadResourceTree()
 	}
 	resourceModel->resourceTreeRootFiles = std::move(loadedRootFiles);
 	resourceModel->resourceTreeGroups = std::move(loadedGroups);
+	loadProcessingProfiles();
 	return true;
 }
 
@@ -1631,6 +2245,8 @@ bool HighResModDialog::writeResourceTree(QString & error)
 			: tr("Could not write %1: %2").arg(path, detail);
 		return false;
 	}
+	if(!writeAllProcessingProfiles(error))
+		return false;
 	setStatusText(tr("Resource tree saved to %1").arg(path));
 	return true;
 }

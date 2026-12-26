@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from "vue";
+import { SlidersHorizontal } from "@lucide/vue";
 import { t } from "../../lib/i18n.js";
 import {
   artworkState,
@@ -7,6 +8,7 @@ import {
   formatPreviewDetailLine,
   getAnyResource,
 } from "../../stores/artworkStore.js";
+import { openImageProcessTab } from "../../stores/imageProcessStore.js";
 import StudioPanel from "../common/StudioPanel.vue";
 import AiConfigSection from "./AiConfigSection.vue";
 
@@ -111,6 +113,16 @@ const previewSource = computed(() => {
     ? `${res.sourcePath} | ${res.sourceEntry || "-"}`
     : "";
 });
+
+function openDirectImageProcess() {
+  const path = previewPath.value || currentResource.value?.sourceEntry || "";
+  if (!path) return;
+  openImageProcessTab({
+    sourcePath: path,
+    targetPath: path,
+    title: previewName.value || path,
+  });
+}
 </script>
 
 <template>
@@ -122,7 +134,19 @@ const previewSource = computed(() => {
   >
     <div class="properties-body">
       <div class="preview-meta">
-        <strong id="preview-name">{{ previewName }}</strong>
+        <div class="preview-meta-head-row">
+          <strong id="preview-name">{{ previewName }}</strong>
+          <button
+            v-if="currentResource && !currentResource.duplicate && previewPath"
+            class="button secondary compact"
+            type="button"
+            :title="t('imageProcess.openForResourceTitle')"
+            @click="openDirectImageProcess"
+          >
+            <SlidersHorizontal :size="12" />
+            <span>{{ t("imageProcess.openForResourceBtn") }}</span>
+          </button>
+        </div>
         <span id="preview-path">{{ previewPath }}</span>
         <span id="preview-detail">{{ previewDetail }}</span>
         <span id="preview-source">{{ previewSource }}</span>

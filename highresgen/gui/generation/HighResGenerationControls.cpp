@@ -28,15 +28,22 @@
 #include "../../core/web/HighResContourEditorModule.h"
 #include "../../core/web/HighResGuiEditorServer.h"
 #include "../../core/web/HighResWebServer.h"
+#include "../../realesrgan_mvp/src/Manifest.h"
 
 #include "../../../lib/filesystem/Filesystem.h"
 #include "../../../lib/logging/CLogger.h"
 
 #include <QBuffer>
+#include <QFile>
+#include <QFileInfo>
 #include <QMetaObject>
+#include <QSaveFile>
 #include <QScrollBar>
 #include <QThread>
 #include <QUrlQuery>
+
+#include <cmath>
+#include <filesystem>
 
 using namespace HighResUi;
 
@@ -314,6 +321,22 @@ QJsonArray HighResModDialog::guiResourceTreeGroups(
 		return result;
 	};
 
+	const auto encodeProcessing = [](const HighResGeneration::ResourceProcessingConfig & proc)
+	{
+		return QJsonObject{
+			{"quantization", QJsonObject{
+				{"mode", proc.quantizationMode},
+				{"bits", proc.quantizationBits},
+			}},
+			{"denoise", QJsonObject{
+				{"enabled", proc.denoiseEnabled},
+				{"radius", proc.denoiseRadius},
+				{"spatialSigma", std::round(proc.denoiseSpatialSigma * 100.0) / 100.0},
+				{"colorSigma", std::round(proc.denoiseColorSigma * 100.0) / 100.0},
+			}},
+		};
+	};
+
 	std::function<FolderResult(
 		const ResourceTreeFolder &,
 		const QString &,
@@ -369,6 +392,10 @@ QJsonArray HighResModDialog::guiResourceTreeGroups(
 			{"marked", folder.marked},
 			{"children", children},
 		};
+		if(folder.processing.has_value())
+			json["processing"] = encodeProcessing(*folder.processing);
+		if(!folder.processingProfileName.isEmpty())
+			json["processingProfile"] = folder.processingProfileName;
 		return FolderResult{std::move(json), counts};
 	};
 
@@ -394,7 +421,7 @@ QJsonArray HighResModDialog::guiResourceTreeGroups(
 			counts.add(child.counts);
 			children.append(child.json);
 		}
-		groups.append(QJsonObject{
+		QJsonObject groupJson{
 			{"id", QStringLiteral("g%1").arg(groupIndex)},
 			{"name", group.name},
 			{"groupIndex", groupIndex},
@@ -411,7 +438,12 @@ QJsonArray HighResModDialog::guiResourceTreeGroups(
 			{"virtualGroup", group.virtualGroup},
 			{"marked", group.marked},
 			{"children", children},
-		});
+		};
+		if(group.processing.has_value())
+			groupJson["processing"] = encodeProcessing(*group.processing);
+		if(!group.processingProfileName.isEmpty())
+			groupJson["processingProfile"] = group.processingProfileName;
+		groups.append(groupJson);
 	}
 	return groups;
 }
@@ -858,6 +890,28 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 						resourceObject["frameEdgeFeathers"] = frameFeathersObject;
 				}
 			}
+			if(const auto * procConfig = resourceModel->directProcessingConfigForResource(resource))
+			{
+				resourceObject["processing"] = QJsonObject{
+					{"quantization", QJsonObject{
+						{"mode", procConfig->quantizationMode},
+						{"bits", procConfig->quantizationBits},
+					}},
+					{"denoise", QJsonObject{
+						{"enabled", procConfig->denoiseEnabled},
+						{"radius", procConfig->denoiseRadius},
+						{"spatialSigma", std::round(procConfig->denoiseSpatialSigma * 100.0) / 100.0},
+						{"colorSigma", std::round(procConfig->denoiseColorSigma * 100.0) / 100.0},
+					}},
+				};
+			}
+			const auto procProfileIt =
+				resourceModel->resourceProcessingProfileNames.find(resource);
+			if(procProfileIt != resourceModel->resourceProcessingProfileNames.end()
+				&& !procProfileIt->second.isEmpty())
+			{
+				resourceObject["processingProfile"] = procProfileIt->second;
+			}
 			resourceObject["mappingNames"] =
 				QJsonArray::fromStringList(mappingNames);
 			resourceArray.append(resourceObject);
@@ -884,6 +938,56 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 		result["resources"] = resourceArray;
 		result["scales"] = scales;
 		result["defaultSeed"] = HighResGeneration::defaultSeedVr2Seed;
+		const QString procDirPath = processingDirectoryPath();
+		QJsonArray profilesArray;
+		QString defaultProfileName;
+		QJsonObject defaultProfileConfig;
+		for(const auto & profile : resourceModel->processingProfiles)
+		{
+			QJsonArray foldersArray;
+			for(const QStringList & fp : profile.folders)
+			{
+				QJsonArray segs;
+				for(const QString & seg : fp)
+					segs.append(seg);
+				foldersArray.append(segs);
+			}
+			QJsonArray resIdsArray;
+			for(const ResourcePath & res : profile.resources)
+				resIdsArray.append(resourceWebId(res));
+			const QJsonObject cfgJson{
+				{"quantization", QJsonObject{
+					{"mode", profile.config.quantizationMode},
+					{"bits", profile.config.quantizationBits},
+				}},
+				{"denoise", QJsonObject{
+					{"enabled", profile.config.denoiseEnabled},
+					{"radius", profile.config.denoiseRadius},
+					{"spatialSigma", std::round(profile.config.denoiseSpatialSigma * 100.0) / 100.0},
+					{"colorSigma", std::round(profile.config.denoiseColorSigma * 100.0) / 100.0},
+				}},
+			};
+			if(profile.isDefault)
+			{
+				defaultProfileName = profile.name;
+				defaultProfileConfig = cfgJson;
+			}
+			profilesArray.append(QJsonObject{
+				{"name", profile.name},
+				{"path", QDir::toNativeSeparators(profile.filePath)},
+				{"isDefault", profile.isDefault},
+				{"quantization", cfgJson.value(QStringLiteral("quantization"))},
+				{"denoise", cfgJson.value(QStringLiteral("denoise"))},
+				{"folders", foldersArray},
+				{"resourceIds", resIdsArray},
+			});
+		}
+		result["processingDirectory"] = QDir::toNativeSeparators(procDirPath);
+		result["processingProfiles"] = profilesArray;
+		result["defaultProcessingName"] = defaultProfileName;
+		result["hasProcessingConfig"] = !defaultProfileName.isEmpty();
+		if(!defaultProfileName.isEmpty())
+			result["processingConfig"] = defaultProfileConfig;
 		result["generation"] = guiGenerationState();
 		QJsonArray schemes;
 		for(const auto & status : schemeManager->statuses())
@@ -910,6 +1014,653 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 			generationController->state.workerExecutablePath;
 		status = 200;
 		return result;
+	}
+
+	if(action == QStringLiteral("processing"))
+	{
+		const QString operation = payload.value(QStringLiteral("operation"))
+			.toString()
+			.trimmed();
+		const auto encodeProfile = [](const HighResResourceModel::ProcessingProfile & profile)
+		{
+			QJsonArray foldersArray;
+			for(const QStringList & fp : profile.folders)
+			{
+				QJsonArray segs;
+				for(const QString & seg : fp)
+					segs.append(seg);
+				foldersArray.append(segs);
+			}
+			QJsonArray resIdsArray;
+			for(const ResourcePath & res : profile.resources)
+				resIdsArray.append(resourceWebId(res));
+			return QJsonObject{
+				{"name", profile.name},
+				{"path", QDir::toNativeSeparators(profile.filePath)},
+				{"isDefault", profile.isDefault},
+				{"quantization", QJsonObject{
+					{"mode", profile.config.quantizationMode},
+					{"bits", profile.config.quantizationBits},
+				}},
+				{"denoise", QJsonObject{
+					{"enabled", profile.config.denoiseEnabled},
+					{"radius", profile.config.denoiseRadius},
+					{"spatialSigma", std::round(profile.config.denoiseSpatialSigma * 100.0) / 100.0},
+					{"colorSigma", std::round(profile.config.denoiseColorSigma * 100.0) / 100.0},
+				}},
+				{"folders", foldersArray},
+				{"resourceIds", resIdsArray},
+			};
+		};
+		const auto buildProfilesResponse = [this, &encodeProfile]()
+		{
+			QJsonArray profilesArray;
+			QString defaultName;
+			for(const auto & profile : resourceModel->processingProfiles)
+			{
+				if(profile.isDefault)
+					defaultName = profile.name;
+				profilesArray.append(encodeProfile(profile));
+			}
+			return QJsonObject{
+				{"ok", true},
+				{"directory", QDir::toNativeSeparators(processingDirectoryPath())},
+				{"defaultName", defaultName},
+				{"profiles", profilesArray},
+			};
+		};
+		const auto parseAndValidateConfig = [](
+			const QJsonObject & source,
+			HighResGeneration::ResourceProcessingConfig & out,
+			QString & errOut
+		) -> bool
+		{
+			const QJsonObject quantObj = source.value(QStringLiteral("quantization")).toObject();
+			const QString quantMode = quantObj
+				.value(QStringLiteral("mode"))
+				.toString(QStringLiteral("source"))
+				.trimmed()
+				.toLower();
+			if(quantMode != QStringLiteral("source")
+				&& quantMode != QStringLiteral("fixed")
+				&& quantMode != QStringLiteral("none"))
+			{
+				errOut = QStringLiteral("quantization.mode must be source, fixed, or none.");
+				return false;
+			}
+			const int quantBits = quantObj.value(QStringLiteral("bits")).toInt(8);
+			if(quantBits < 1 || quantBits > 8)
+			{
+				errOut = QStringLiteral("quantization.bits must be between 1 and 8.");
+				return false;
+			}
+			const QJsonObject denoiseObj = source.value(QStringLiteral("denoise")).toObject();
+			const bool denoiseEnabled = denoiseObj.value(QStringLiteral("enabled")).toBool(false);
+			const int denoiseRadius = denoiseObj.value(QStringLiteral("radius")).toInt(2);
+			if(denoiseRadius < 0 || denoiseRadius > 8)
+			{
+				errOut = QStringLiteral("denoise.radius must be between 0 and 8.");
+				return false;
+			}
+			const double spatialSigma = denoiseObj.value(QStringLiteral("spatialSigma")).toDouble(1.8);
+			const double colorSigma = denoiseObj.value(QStringLiteral("colorSigma")).toDouble(18.0);
+			if(!std::isfinite(spatialSigma) || spatialSigma <= 0.0 || spatialSigma > 50.0)
+			{
+				errOut = QStringLiteral("denoise.spatialSigma must be between 0 and 50.");
+				return false;
+			}
+			if(!std::isfinite(colorSigma) || colorSigma <= 0.0 || colorSigma > 255.0)
+			{
+				errOut = QStringLiteral("denoise.colorSigma must be between 0 and 255.");
+				return false;
+			}
+			out.quantizationMode = quantMode;
+			out.quantizationBits = quantBits;
+			out.denoiseEnabled = denoiseEnabled;
+			out.denoiseRadius = denoiseRadius;
+			out.denoiseSpatialSigma = std::round(spatialSigma * 100.0) / 100.0;
+			out.denoiseColorSigma = std::round(colorSigma * 100.0) / 100.0;
+			return true;
+		};
+		const auto findProfileIndex = [this](const QString & name) -> int
+		{
+			for(int i = 0; i < static_cast<int>(resourceModel->processingProfiles.size()); ++i)
+			{
+				if(resourceModel->processingProfiles[i].name.compare(name, Qt::CaseInsensitive) == 0)
+					return i;
+			}
+			return -1;
+		};
+
+		if(operation == QStringLiteral("get"))
+		{
+			loadProcessingProfiles();
+			status = 200;
+			return buildProfilesResponse();
+		}
+
+		if(operation == QStringLiteral("create"))
+		{
+			const QString name = validatedProcessingProfileName(
+				payload.value(QStringLiteral("name")).toString()
+			);
+			if(name.isEmpty())
+			{
+				status = 400;
+				return {
+					{"ok", false},
+					{"error", QStringLiteral("Configuration name must be a valid filename without path separators.")},
+				};
+			}
+			if(findProfileIndex(name) >= 0)
+			{
+				status = 409;
+				return {
+					{"ok", false},
+					{"error", QStringLiteral("A post-processing configuration with this name already exists.")},
+				};
+			}
+
+			HighResResourceModel::ProcessingProfile profile;
+			profile.name = name;
+			profile.filePath = sourceConfigProcessingProfilePath(
+				selectedSourceModId(),
+				selectedConfigName(),
+				name
+			);
+			profile.isDefault = payload.value(QStringLiteral("isDefault")).toBool(false);
+
+			const QString copyFrom = payload.value(QStringLiteral("copyFrom")).toString().trimmed();
+			if(!copyFrom.isEmpty())
+			{
+				const int srcIdx = findProfileIndex(copyFrom);
+				if(srcIdx >= 0)
+					profile.config = resourceModel->processingProfiles[srcIdx].config;
+			}
+			if(payload.contains(QStringLiteral("quantization")) || payload.contains(QStringLiteral("denoise")))
+			{
+				QString valErr;
+				if(!parseAndValidateConfig(payload, profile.config, valErr))
+				{
+					status = 400;
+					return {{"ok", false}, {"error", valErr}};
+				}
+			}
+			else if(copyFrom.isEmpty())
+			{
+				profile.config.quantizationMode = QStringLiteral("source");
+				profile.config.quantizationBits = 8;
+				profile.config.denoiseEnabled = true;
+				profile.config.denoiseRadius = 2;
+				profile.config.denoiseSpatialSigma = 1.8;
+				profile.config.denoiseColorSigma = 18.0;
+			}
+
+			QString saveError;
+			if(profile.isDefault)
+			{
+				for(auto & other : resourceModel->processingProfiles)
+				{
+					if(other.isDefault)
+					{
+						other.isDefault = false;
+						if(!writeProcessingProfile(other, saveError))
+						{
+							status = 500;
+							return {{"ok", false}, {"error", saveError}};
+						}
+					}
+				}
+			}
+			if(!writeProcessingProfile(profile, saveError))
+			{
+				status = 500;
+				return {{"ok", false}, {"error", saveError}};
+			}
+			resourceModel->processingProfiles.push_back(profile);
+			std::sort(
+				resourceModel->processingProfiles.begin(),
+				resourceModel->processingProfiles.end(),
+				[](const auto & a, const auto & b)
+				{
+					return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+				}
+			);
+			syncProcessingBindingsFromProfiles();
+			generationOptionsChanged();
+			QJsonObject resp = buildProfilesResponse();
+			resp["profile"] = encodeProfile(profile);
+			status = 200;
+			return resp;
+		}
+
+		if(operation == QStringLiteral("save"))
+		{
+			const QString originalName = payload.value(QStringLiteral("name")).toString().trimmed();
+			const QString requestedNewName = payload.value(QStringLiteral("newName")).toString().trimmed();
+			const QString targetName = validatedProcessingProfileName(
+				requestedNewName.isEmpty() ? originalName : requestedNewName
+			);
+			if(targetName.isEmpty())
+			{
+				status = 400;
+				return {
+					{"ok", false},
+					{"error", QStringLiteral("Configuration name must be a valid filename without path separators.")},
+				};
+			}
+
+			int idx = originalName.isEmpty() ? findProfileIndex(targetName) : findProfileIndex(originalName);
+			const bool isRename = idx >= 0
+				&& targetName.compare(resourceModel->processingProfiles[idx].name, Qt::CaseInsensitive) != 0;
+			if(isRename && findProfileIndex(targetName) >= 0)
+			{
+				status = 409;
+				return {
+					{"ok", false},
+					{"error", QStringLiteral("Another post-processing configuration already uses that name.")},
+				};
+			}
+
+			HighResGeneration::ResourceProcessingConfig parsedCfg;
+			QString valErr;
+			if(!parseAndValidateConfig(payload, parsedCfg, valErr))
+			{
+				status = 400;
+				return {{"ok", false}, {"error", valErr}};
+			}
+
+			QString oldFilePath;
+			if(idx < 0)
+			{
+				HighResResourceModel::ProcessingProfile created;
+				created.name = targetName;
+				created.filePath = sourceConfigProcessingProfilePath(
+					selectedSourceModId(),
+					selectedConfigName(),
+					targetName
+				);
+				resourceModel->processingProfiles.push_back(std::move(created));
+				idx = static_cast<int>(resourceModel->processingProfiles.size()) - 1;
+			}
+			else
+			{
+				oldFilePath = resourceModel->processingProfiles[idx].filePath;
+			}
+
+			auto & profile = resourceModel->processingProfiles[idx];
+			profile.name = targetName;
+			profile.filePath = sourceConfigProcessingProfilePath(
+				selectedSourceModId(),
+				selectedConfigName(),
+				targetName
+			);
+			profile.config = parsedCfg;
+			if(payload.contains(QStringLiteral("isDefault")))
+				profile.isDefault = payload.value(QStringLiteral("isDefault")).toBool(false);
+
+			QSet<int> extraDirty;
+			if(payload.contains(QStringLiteral("folders")) && payload.value(QStringLiteral("folders")).isArray())
+			{
+				std::vector<QStringList> nextFolders;
+				for(const QJsonValue & val : payload.value(QStringLiteral("folders")).toArray())
+				{
+					QStringList parts;
+					for(const QJsonValue & seg : val.toArray())
+					{
+						const QString s = seg.toString().trimmed();
+						if(!s.isEmpty())
+							parts.push_back(s);
+					}
+					if(!parts.isEmpty()
+						&& std::find(nextFolders.begin(), nextFolders.end(), parts) == nextFolders.end())
+					{
+						nextFolders.push_back(std::move(parts));
+					}
+				}
+				profile.folders = std::move(nextFolders);
+				for(int i = 0; i < static_cast<int>(resourceModel->processingProfiles.size()); ++i)
+				{
+					if(i == idx)
+						continue;
+					auto & other = resourceModel->processingProfiles[i];
+					const size_t before = other.folders.size();
+					other.folders.erase(
+						std::remove_if(
+							other.folders.begin(),
+							other.folders.end(),
+							[&profile](const QStringList & fp)
+							{
+								return std::find(profile.folders.begin(), profile.folders.end(), fp) != profile.folders.end();
+							}
+						),
+						other.folders.end()
+					);
+					if(other.folders.size() != before)
+						extraDirty.insert(i);
+				}
+			}
+
+			if(payload.contains(QStringLiteral("resourceIds")) && payload.value(QStringLiteral("resourceIds")).isArray())
+			{
+				const std::vector<ResourcePath> nextResources =
+					guiResourcesByIds(payload.value(QStringLiteral("resourceIds")).toArray());
+				profile.resources = nextResources;
+				for(int i = 0; i < static_cast<int>(resourceModel->processingProfiles.size()); ++i)
+				{
+					if(i == idx)
+						continue;
+					auto & other = resourceModel->processingProfiles[i];
+					const size_t before = other.resources.size();
+					other.resources.erase(
+						std::remove_if(
+							other.resources.begin(),
+							other.resources.end(),
+							[&nextResources](const ResourcePath & res)
+							{
+								return std::find(nextResources.begin(), nextResources.end(), res) != nextResources.end();
+							}
+						),
+						other.resources.end()
+					);
+					if(other.resources.size() != before)
+						extraDirty.insert(i);
+				}
+			}
+
+			if(profile.isDefault)
+			{
+				for(int i = 0; i < static_cast<int>(resourceModel->processingProfiles.size()); ++i)
+				{
+					if(i != idx && resourceModel->processingProfiles[i].isDefault)
+					{
+						resourceModel->processingProfiles[i].isDefault = false;
+						extraDirty.insert(i);
+					}
+				}
+			}
+
+			QString saveError;
+			if(!writeProcessingProfile(profile, saveError))
+			{
+				status = 500;
+				return {{"ok", false}, {"error", saveError}};
+			}
+			for(int otherIdx : extraDirty)
+			{
+				if(!writeProcessingProfile(resourceModel->processingProfiles[otherIdx], saveError))
+				{
+					status = 500;
+					return {{"ok", false}, {"error", saveError}};
+				}
+			}
+			if(isRename && !oldFilePath.isEmpty()
+				&& oldFilePath.compare(profile.filePath, Qt::CaseInsensitive) != 0
+				&& QFileInfo(oldFilePath).isFile())
+			{
+				QFile::remove(oldFilePath);
+			}
+			const QString legacyRootProcessing = QDir(
+				sourceConfigDirectory(selectedSourceModId(), selectedConfigName())
+			).filePath(QStringLiteral("processing.json"));
+			if(QFileInfo(legacyRootProcessing).isFile())
+				QFile::remove(legacyRootProcessing);
+
+			const QJsonObject savedEncoded = encodeProfile(profile);
+			std::sort(
+				resourceModel->processingProfiles.begin(),
+				resourceModel->processingProfiles.end(),
+				[](const auto & a, const auto & b)
+				{
+					return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+				}
+			);
+			syncProcessingBindingsFromProfiles();
+			generationOptionsChanged();
+			QJsonObject resp = buildProfilesResponse();
+			resp["profile"] = savedEncoded;
+			status = 200;
+			return resp;
+		}
+
+		if(operation == QStringLiteral("delete"))
+		{
+			const QString name = payload.value(QStringLiteral("name")).toString().trimmed();
+			const int idx = findProfileIndex(name);
+			if(idx < 0)
+			{
+				status = 404;
+				return {
+					{"ok", false},
+					{"error", QStringLiteral("Post-processing configuration was not found.")},
+				};
+			}
+			const QString filePath = resourceModel->processingProfiles[idx].filePath;
+			if(QFileInfo(filePath).isFile() && !QFile::remove(filePath))
+			{
+				status = 500;
+				return {
+					{"ok", false},
+					{"error", QStringLiteral("Failed to remove post-processing configuration file.")},
+				};
+			}
+			resourceModel->processingProfiles.erase(
+				resourceModel->processingProfiles.begin() + idx
+			);
+			syncProcessingBindingsFromProfiles();
+			generationOptionsChanged();
+			status = 200;
+			return buildProfilesResponse();
+		}
+	}
+
+	if(action == QStringLiteral("image-process"))
+	{
+		const QString operation = payload.value(QStringLiteral("operation"))
+			.toString()
+			.trimmed();
+		const QString dirPath = sourceConfigImageProcessDirectory(
+			currentSourceId,
+			currentConfigName
+		);
+		const auto readProcessDocument = [](const QString & filePath, QJsonObject & outObj) -> bool
+		{
+			QFile file(filePath);
+			if(!file.open(QIODevice::ReadOnly))
+				return false;
+			QJsonParseError err;
+			const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &err);
+			if(err.error != QJsonParseError::NoError || !doc.isObject())
+				return false;
+			outObj = doc.object();
+			return true;
+		};
+		const auto listPresets = [&]() -> QJsonArray
+		{
+			QJsonArray presets;
+			const QDir dir(dirPath);
+			if(!dir.exists())
+				return presets;
+			const QFileInfoList entries = dir.entryInfoList(
+				{QStringLiteral("*.json")},
+				QDir::Files,
+				QDir::Name
+			);
+			for(const QFileInfo & info : entries)
+			{
+				QJsonObject doc;
+				if(!readProcessDocument(info.absoluteFilePath(), doc))
+					continue;
+				const QJsonArray items = doc.value(QStringLiteral("items")).toArray();
+				QStringList opTypes;
+				for(const QJsonValue & iv : items)
+				{
+					const QJsonArray ops = iv.toObject().value(QStringLiteral("operations")).toArray();
+					for(const QJsonValue & ov : ops)
+					{
+						const QString t = ov.toObject().value(QStringLiteral("type")).toString().trimmed();
+						if(!t.isEmpty() && !opTypes.contains(t))
+							opTypes.push_back(t);
+					}
+				}
+				const QJsonObject firstItem = items.isEmpty() ? QJsonObject{} : items.first().toObject();
+				presets.append(QJsonObject{
+					{"name", info.completeBaseName()},
+					{"title", doc.value(QStringLiteral("name")).toString(info.completeBaseName())},
+					{"description", doc.value(QStringLiteral("description")).toString()},
+					{"filePath", QDir::toNativeSeparators(info.absoluteFilePath())},
+					{"itemCount", items.size()},
+					{"firstSource", firstItem.value(QStringLiteral("source")).toString()},
+					{"firstTarget", firstItem.value(QStringLiteral("target")).toString()},
+					{"operationTypes", QJsonArray::fromStringList(opTypes)},
+					{"updatedAtMs", info.lastModified().toMSecsSinceEpoch()},
+				});
+			}
+			return presets;
+		};
+
+		if(operation == QStringLiteral("list"))
+		{
+			status = 200;
+			return {
+				{"ok", true},
+				{"directory", QDir::toNativeSeparators(dirPath)},
+				{"presets", listPresets()},
+			};
+		}
+
+		if(operation == QStringLiteral("get"))
+		{
+			const QString rawName = payload.value(QStringLiteral("name")).toString();
+			const QString safeName = validatedProcessingProfileName(rawName);
+			if(safeName.isEmpty())
+			{
+				status = 400;
+				return {{"ok", false}, {"error", QStringLiteral("Invalid image process preset name.")}};
+			}
+			const QString filePath = sourceConfigImageProcessProfilePath(
+				currentSourceId,
+				currentConfigName,
+				safeName
+			);
+			QJsonObject doc;
+			if(!readProcessDocument(filePath, doc))
+			{
+				status = 404;
+				return {{"ok", false}, {"error", QStringLiteral("Image process preset was not found.")}};
+			}
+			status = 200;
+			return {
+				{"ok", true},
+				{"name", safeName},
+				{"filePath", QDir::toNativeSeparators(filePath)},
+				{"document", doc},
+			};
+		}
+
+		if(operation == QStringLiteral("save"))
+		{
+			const QString rawName = payload.value(QStringLiteral("name")).toString();
+			const QString rawNewName = payload.value(QStringLiteral("newName")).toString().trimmed();
+			const QString safeName = validatedProcessingProfileName(rawName);
+			const QString targetName = rawNewName.isEmpty()
+				? safeName
+				: validatedProcessingProfileName(rawNewName);
+			if(targetName.isEmpty())
+			{
+				status = 400;
+				return {{"ok", false}, {"error", QStringLiteral("Invalid image process preset name.")}};
+			}
+			const QJsonObject incomingDoc = payload.contains(QStringLiteral("document"))
+				? payload.value(QStringLiteral("document")).toObject()
+				: payload;
+			QJsonObject doc;
+			doc["version"] = 1;
+			doc["name"] = incomingDoc.value(QStringLiteral("name")).toString(targetName).trimmed();
+			if(doc["name"].toString().isEmpty())
+				doc["name"] = targetName;
+			const QString desc = incomingDoc.value(QStringLiteral("description")).toString().trimmed();
+			if(!desc.isEmpty())
+				doc["description"] = desc;
+			doc["items"] = incomingDoc.value(QStringLiteral("items")).toArray();
+
+			QDir().mkpath(dirPath);
+			const QString oldPath = safeName.isEmpty()
+				? QString()
+				: sourceConfigImageProcessProfilePath(currentSourceId, currentConfigName, safeName);
+			const QString targetPath = sourceConfigImageProcessProfilePath(
+				currentSourceId,
+				currentConfigName,
+				targetName
+			);
+			if(!oldPath.isEmpty()
+				&& oldPath.compare(targetPath, Qt::CaseInsensitive) != 0
+				&& QFileInfo(targetPath).isFile())
+			{
+				status = 409;
+				return {{"ok", false}, {"error", QStringLiteral("An image process preset with that name already exists.")}};
+			}
+			QFile outFile(targetPath);
+			if(!outFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
+			{
+				status = 500;
+				return {{"ok", false}, {"error", QStringLiteral("Failed to write image process preset file.")}};
+			}
+			outFile.write(QJsonDocument(doc).toJson(QJsonDocument::Indented));
+			outFile.close();
+			if(!oldPath.isEmpty()
+				&& oldPath.compare(targetPath, Qt::CaseInsensitive) != 0
+				&& QFileInfo(oldPath).isFile())
+			{
+				QFile::remove(oldPath);
+			}
+			QString mappingReloadError;
+			mappingModel->load(currentSourceId, currentConfigName, mappingReloadError);
+			generationOptionsChanged();
+			status = 200;
+			return {
+				{"ok", true},
+				{"name", targetName},
+				{"filePath", QDir::toNativeSeparators(targetPath)},
+				{"document", doc},
+				{"presets", listPresets()},
+			};
+		}
+
+		if(operation == QStringLiteral("delete"))
+		{
+			const QString safeName = validatedProcessingProfileName(
+				payload.value(QStringLiteral("name")).toString()
+			);
+			if(safeName.isEmpty())
+			{
+				status = 400;
+				return {{"ok", false}, {"error", QStringLiteral("Invalid image process preset name.")}};
+			}
+			const QString filePath = sourceConfigImageProcessProfilePath(
+				currentSourceId,
+				currentConfigName,
+				safeName
+			);
+			if(!QFileInfo(filePath).isFile())
+			{
+				status = 404;
+				return {{"ok", false}, {"error", QStringLiteral("Image process preset was not found.")}};
+			}
+			if(!QFile::remove(filePath))
+			{
+				status = 500;
+				return {{"ok", false}, {"error", QStringLiteral("Failed to delete image process preset file.")}};
+			}
+			QString mappingReloadError;
+			mappingModel->load(currentSourceId, currentConfigName, mappingReloadError);
+			generationOptionsChanged();
+			status = 200;
+			return {
+				{"ok", true},
+				{"presets", listPresets()},
+			};
+		}
 	}
 
 	if(action == QStringLiteral("generation-status"))

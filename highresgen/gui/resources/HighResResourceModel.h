@@ -33,6 +33,8 @@ public:
 		bool marked = false;
 		bool skipGeneration = false;
 		HighResModGenerator::EAlgorithm algorithm = HighResModGenerator::EAlgorithm::REALESRGAN;
+		std::optional<HighResGeneration::ResourceProcessingConfig> processing;
+		QString processingProfileName;
 	};
 
 	struct Group
@@ -45,6 +47,19 @@ public:
 		bool skipGeneration = false;
 		bool virtualGroup = false;
 		HighResModGenerator::EAlgorithm algorithm = HighResModGenerator::EAlgorithm::REALESRGAN;
+		std::optional<HighResGeneration::ResourceProcessingConfig> processing;
+		QString processingProfileName;
+	};
+
+	/// Named post-processing configuration backed by Processing/<name>.json.
+	struct ProcessingProfile
+	{
+		QString name;
+		QString filePath;
+		bool isDefault = false;
+		HighResGeneration::ResourceProcessingConfig config;
+		std::vector<QStringList> folders;
+		std::vector<ResourcePath> resources;
 	};
 
 	/// Shadowed duplicate resource copy overridden by a higher-priority VCMI source.
@@ -104,6 +119,14 @@ public:
 	) const;
 	std::map<ResourcePath, HighResGeneration::ResourceEdgeFeatherOverrides>
 		resourceEdgeFeathersFor(const std::vector<ResourcePath> & resources) const;
+	const HighResGeneration::ResourceProcessingConfig * directProcessingConfigForResource(
+		const ResourcePath & resource
+	) const;
+	std::optional<HighResGeneration::ResourceProcessingConfig> processingConfigForResource(
+		const ResourcePath & resource
+	) const;
+	std::map<ResourcePath, HighResGeneration::ResourceProcessingConfig>
+		resourceProcessingsFor(const std::vector<ResourcePath> & resources) const;
 	/// Clears caches that depend on the current generated mod contents.
 	void clearGeneratedState();
 
@@ -116,6 +139,9 @@ public:
 	std::map<ResourcePath, HighResGeneration::ResourceSeedConfig> resourceSeedOverrides;
 	std::map<ResourcePath, HighResGeneration::ResourcePostRefineConfig> resourceRefineOverrides;
 	std::map<ResourcePath, HighResGeneration::ResourceEdgeFeatherOverrides> resourceEdgeFeatherOverrides;
+	std::map<ResourcePath, HighResGeneration::ResourceProcessingConfig> resourceProcessingOverrides;
+	std::map<ResourcePath, QString> resourceProcessingProfileNames;
+	std::vector<ProcessingProfile> processingProfiles;
 	/// Source group and output submod directory for each resource in the selected mod.
 	std::map<ResourcePath, QString> resourceSourceGroups;
 	std::map<ResourcePath, QString> resourceOutputDirectories;

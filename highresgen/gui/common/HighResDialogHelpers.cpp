@@ -196,6 +196,144 @@ QString sourceConfigDirectory(
 		.filePath(sourceConfigName(configName));
 }
 
+QString sourceConfigMappingDirectory(
+	const QString & sourceId,
+	const QString & configName
+)
+{
+	return QDir(sourceConfigDirectory(sourceId, configName))
+		.filePath(QStringLiteral("Mapping"));
+}
+
+QString sourceConfigProcessingDirectory(
+	const QString & sourceId,
+	const QString & configName
+)
+{
+	return QDir(sourceConfigDirectory(sourceId, configName))
+		.filePath(QStringLiteral("Processing"));
+}
+
+QString sourceConfigImageProcessDirectory(
+	const QString & sourceId,
+	const QString & configName
+)
+{
+	return QDir(sourceConfigDirectory(sourceId, configName))
+		.filePath(QStringLiteral("ImageProcess"));
+}
+
+QString sourceConfigImageProcessProfilePath(
+	const QString & sourceId,
+	const QString & configName,
+	const QString & profileName
+)
+{
+	const QString safe = validatedProcessingProfileName(profileName);
+	if(safe.isEmpty())
+		return {};
+	return QDir(sourceConfigImageProcessDirectory(sourceId, configName))
+		.filePath(safe + QStringLiteral(".json"));
+}
+
+QString validatedProcessingProfileName(const QString & name)
+{
+	QString normalized = name.trimmed();
+	if(normalized.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive))
+		normalized.chop(5);
+	normalized = normalized.trimmed();
+	if(
+		normalized.isEmpty()
+		|| normalized.size() > 100
+		|| normalized == QStringLiteral(".")
+		|| normalized == QStringLiteral("..")
+		|| normalized.endsWith(QLatin1Char('.'))
+		|| normalized.endsWith(QLatin1Char(' '))
+	)
+	{
+		return {};
+	}
+	const QString invalidCharacters = QStringLiteral("<>:\"/\\|?*");
+	for(const QChar ch : normalized)
+	{
+		if(ch.unicode() < 32 || invalidCharacters.contains(ch))
+			return {};
+	}
+	static const QSet<QString> reservedNames = {
+		QStringLiteral("CON"), QStringLiteral("PRN"), QStringLiteral("AUX"),
+		QStringLiteral("NUL"), QStringLiteral("COM1"), QStringLiteral("COM2"),
+		QStringLiteral("COM3"), QStringLiteral("COM4"), QStringLiteral("COM5"),
+		QStringLiteral("COM6"), QStringLiteral("COM7"), QStringLiteral("COM8"),
+		QStringLiteral("COM9"), QStringLiteral("LPT1"), QStringLiteral("LPT2"),
+		QStringLiteral("LPT3"), QStringLiteral("LPT4"), QStringLiteral("LPT5"),
+		QStringLiteral("LPT6"), QStringLiteral("LPT7"), QStringLiteral("LPT8"),
+		QStringLiteral("LPT9"),
+	};
+	if(reservedNames.contains(normalized.section(QLatin1Char('.'), 0, 0).toUpper()))
+		return {};
+	return normalized;
+}
+
+QString sourceConfigProcessingProfilePath(
+	const QString & sourceId,
+	const QString & configName,
+	const QString & profileName
+)
+{
+	const QString safe = validatedProcessingProfileName(profileName);
+	if(safe.isEmpty())
+		return {};
+	return QDir(sourceConfigProcessingDirectory(sourceId, configName))
+		.filePath(safe + QStringLiteral(".json"));
+}
+
+QString resolveDefaultProcessingFilePath(const QString & configDirectory)
+{
+	const QDir dir(configDirectory);
+	const QDir procDir(dir.filePath(QStringLiteral("Processing")));
+	QString fallbackProcessingJson;
+	if(procDir.exists())
+	{
+		const QFileInfoList entries = procDir.entryInfoList(
+			{QStringLiteral("*.json")},
+			QDir::Files,
+			QDir::Name | QDir::IgnoreCase
+		);
+		for(const QFileInfo & entry : entries)
+		{
+			if(entry.fileName().compare(QStringLiteral("overrides.json"), Qt::CaseInsensitive) == 0)
+				continue;
+			QFile f(entry.absoluteFilePath());
+			if(!f.open(QIODevice::ReadOnly))
+				continue;
+			const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+			if(!doc.isObject())
+				continue;
+			const QJsonObject obj = doc.object();
+			if(obj.contains(QStringLiteral("default")))
+			{
+				if(obj.value(QStringLiteral("default")).toBool(false))
+					return entry.absoluteFilePath();
+			}
+			else if(
+				entry.completeBaseName().compare(
+					QStringLiteral("processing"),
+					Qt::CaseInsensitive
+				) == 0
+			)
+			{
+				fallbackProcessingJson = entry.absoluteFilePath();
+			}
+		}
+		if(!fallbackProcessingJson.isEmpty())
+			return fallbackProcessingJson;
+	}
+	const QString legacy = dir.filePath(QStringLiteral("processing.json"));
+	if(QFileInfo(legacy).isFile())
+		return legacy;
+	return {};
+}
+
 namespace
 {
 void copyDirectoryContentsIfMissing(
@@ -245,6 +383,8 @@ void migrateLegacySourceConfig(const QString & sourceId)
 		sourceId,
 		QStringLiteral("Real-ESRGAN")
 	);
+	const QString realEsrganMappingRoot =
+		QDir(realEsrganRoot).filePath(QStringLiteral("Mapping"));
 	const QDir root(sourceRoot);
 	if(root.exists())
 	{
@@ -272,26 +412,71 @@ void migrateLegacySourceConfig(const QString & sourceId)
 			{
 				copyDirectoryContentsIfMissing(
 					entry.absoluteFilePath(),
-					QDir(realEsrganRoot).filePath(name)
+					QDir(realEsrganMappingRoot).filePath(name)
 				);
 			}
 			else if(
 				entry.isFile()
-				&& (
-					name.compare(
-						QStringLiteral("category.json"),
-						Qt::CaseInsensitive
-					) == 0
-					|| name.compare(
-						QStringLiteral("legacy-def-pairings.json"),
-						Qt::CaseInsensitive
-					) == 0
-				)
+				&& name.compare(
+					QStringLiteral("category.json"),
+					Qt::CaseInsensitive
+				) == 0
 			)
 			{
 				copyFileIfMissing(
 					entry.absoluteFilePath(),
 					QDir(realEsrganRoot).filePath(name)
+				);
+			}
+			else if(
+				entry.isFile()
+				&& name.compare(
+					QStringLiteral("legacy-def-pairings.json"),
+					Qt::CaseInsensitive
+				) == 0
+			)
+			{
+				copyFileIfMissing(
+					entry.absoluteFilePath(),
+					QDir(realEsrganMappingRoot).filePath(name)
+				);
+			}
+			else if(entry.isDir())
+			{
+				const QDir planDir(entry.absoluteFilePath());
+				const QString planMappingDir =
+					planDir.filePath(QStringLiteral("Mapping"));
+				const QString planProcessingDir =
+					planDir.filePath(QStringLiteral("Processing"));
+				for(const QFileInfo & child : planDir.entryInfoList(
+					QDir::Dirs | QDir::NoDotAndDotDot,
+					QDir::Name | QDir::IgnoreCase
+				))
+				{
+					const QString childName = child.fileName();
+					if(
+						childName.compare(QStringLiteral("Mapping"), Qt::CaseInsensitive) == 0
+						|| childName.compare(QStringLiteral("Processing"), Qt::CaseInsensitive) == 0
+					)
+						continue;
+					if(QFileInfo(
+						QDir(child.absoluteFilePath())
+							.filePath(QStringLiteral("MAPPING.JSON"))
+					).isFile())
+					{
+						copyDirectoryContentsIfMissing(
+							child.absoluteFilePath(),
+							QDir(planMappingDir).filePath(childName)
+						);
+					}
+				}
+				copyFileIfMissing(
+					planDir.filePath(QStringLiteral("legacy-def-pairings.json")),
+					QDir(planMappingDir).filePath(QStringLiteral("legacy-def-pairings.json"))
+				);
+				copyFileIfMissing(
+					planDir.filePath(QStringLiteral("processing.json")),
+					QDir(planProcessingDir).filePath(QStringLiteral("processing.json"))
 				);
 			}
 		}
@@ -317,7 +502,7 @@ void migrateLegacySourceConfig(const QString & sourceId)
 		{
 			copyDirectoryContentsIfMissing(
 				directory.absoluteFilePath(),
-				QDir(realEsrganRoot).filePath(directory.fileName())
+				QDir(realEsrganMappingRoot).filePath(directory.fileName())
 			);
 		}
 	}
@@ -329,7 +514,7 @@ void migrateLegacySourceConfig(const QString & sourceId)
 	);
 	copyFileIfMissing(
 		applicationDir.filePath(QStringLiteral("config/def-pairings.json")),
-		QDir(realEsrganRoot).filePath(
+		QDir(realEsrganMappingRoot).filePath(
 			QStringLiteral("legacy-def-pairings.json")
 		)
 	);

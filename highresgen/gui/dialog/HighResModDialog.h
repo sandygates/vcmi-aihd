@@ -194,9 +194,27 @@ private:
 	void updateSessionPaths();
 	void initializeResourceTree();
 	QString resourceTreePath() const;
+	QString processingDirectoryPath() const;
 	bool loadResourceTree();
+	void loadProcessingProfiles();
+	void syncProcessingBindingsFromProfiles();
 	void saveResourceTree();
 	bool writeResourceTree(QString & error);
+	bool writeProcessingProfile(
+		const HighResResourceModel::ProcessingProfile & profile,
+		QString & error
+	);
+	bool writeAllProcessingProfiles(QString & error);
+	bool assignFolderProcessingProfile(
+		const QStringList & folderPath,
+		const QString & profileName,
+		QString & error
+	);
+	bool assignResourcesProcessingProfile(
+		const std::vector<ResourcePath> & resources,
+		const QString & profileName,
+		QString & error
+	);
 	struct DefAnimationAutoDetectChange
 	{
 		ResourcePath resource;

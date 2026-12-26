@@ -31,6 +31,12 @@ import {
   resolveInheritedProcessingForResource,
   saveProcessingProfile,
 } from "../../stores/artworkStore.js";
+import {
+  deleteImageProcess,
+  imageProcessState,
+  openImageProcessTab,
+  refreshImageProcesses,
+} from "../../stores/imageProcessStore.js";
 import { dialogs } from "../../stores/dialogsStore.js";
 import StudioPanel from "../common/StudioPanel.vue";
 import SearchBox from "../common/SearchBox.vue";
@@ -492,13 +498,46 @@ function ensureValidSelection() {
 async function refreshPlanProcessing() {
   loadingList.value = true;
   try {
-    await refreshProcessingProfiles();
+    await Promise.all([
+      refreshProcessingProfiles(),
+      refreshImageProcesses().catch(() => {}),
+    ]);
     processingHydrated = true;
     ensureValidSelection();
   } catch (error) {
     form.error = error?.message || String(error);
   } finally {
     loadingList.value = false;
+  }
+}
+
+async function createNewImageProcessPreset() {
+  const rawPath = await dialogs.prompt({
+    title: t("imageProcess.createPromptTitle"),
+    message: t("imageProcess.createPromptMessage"),
+    placeholder: "DATA/GAMSELBK.PCX",
+    value: "",
+  });
+  if (rawPath === null) return;
+  openImageProcessTab({
+    sourcePath: String(rawPath || "").trim(),
+  });
+}
+
+async function removeImageProcessPreset(preset) {
+  if (!preset?.name) return;
+  const ok = await dialogs.confirm({
+    title: t("imageProcess.deleteTitle"),
+    message: t("imageProcess.deleteConfirm", { name: preset.name }),
+    confirmText: t("common.delete"),
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await deleteImageProcess(preset.name);
+    showTemporaryNotice(t("imageProcess.deletedNotice", { name: preset.name }));
+  } catch (error) {
+    form.error = error?.message || String(error);
   }
 }
 
@@ -1067,6 +1106,60 @@ defineExpose({
                 type="button"
                 :title="t('common.delete')"
                 @click="removeProfile(item)"
+              >
+                <Trash2 :size="12" />
+              </button>
+            </span>
+          </div>
+        </div>
+
+        <div class="processing-scope-group-title imgproc-group-header">
+          <span>{{ t("imageProcess.sectionTitle", { count: imageProcessState.presets.length }) }}</span>
+          <button
+            class="icon-button-mini"
+            type="button"
+            :title="t('imageProcess.newBtn')"
+            @click="createNewImageProcessPreset"
+          >
+            <Plus :size="12" />
+          </button>
+        </div>
+        <div v-if="imageProcessState.presets.length === 0" class="processing-scope-empty">
+          {{ t("imageProcess.sectionEmpty") }}
+        </div>
+        <div
+          v-for="preset in imageProcessState.presets"
+          :key="`imgproc-${preset.name}`"
+          class="processing-scope-item"
+          role="button"
+          tabindex="-1"
+          @click="openImageProcessTab({ name: preset.name, title: preset.title || preset.name })"
+          @keydown.enter.prevent="openImageProcessTab({ name: preset.name, title: preset.title || preset.name })"
+        >
+          <div class="processing-scope-item-head">
+            <SlidersHorizontal class="processing-scope-icon" :size="14" />
+            <span class="processing-scope-name" :title="preset.filePath">{{ preset.title || preset.name }}</span>
+            <span class="processing-status-pill">{{ preset.itemCount }}</span>
+          </div>
+          <div v-if="preset.firstSource" class="processing-scope-item-meta">
+            {{ preset.firstSource }}{{ preset.firstTarget && preset.firstTarget !== preset.firstSource ? ` → ${preset.firstTarget}` : "" }}
+          </div>
+          <div class="processing-scope-item-submeta">
+            <span>{{ (preset.operationTypes || []).join(", ") || t("imageProcess.openTabHint") }}</span>
+            <span class="processing-scope-item-actions" @click.stop>
+              <button
+                class="icon-button-mini"
+                type="button"
+                :title="t('imageProcess.openTabHint')"
+                @click="openImageProcessTab({ name: preset.name, title: preset.title || preset.name })"
+              >
+                <ExternalLink :size="12" />
+              </button>
+              <button
+                class="icon-button-mini is-danger"
+                type="button"
+                :title="t('common.delete')"
+                @click="removeImageProcessPreset(preset)"
               >
                 <Trash2 :size="12" />
               </button>

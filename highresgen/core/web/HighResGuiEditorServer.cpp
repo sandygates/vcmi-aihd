@@ -36,6 +36,15 @@ const QVector<Route> & routes()
 {
 	static const QVector<Route> value{
 		{"GET", "{mod}/bootstrap", "bootstrap", {}, false, true, true},
+		{"GET", "{mod}/processing", "processing", "get", false, false, false},
+		{"POST", "{mod}/processing", "processing", "create", false, false, true},
+		{"PUT", "{mod}/processing", "processing", "save", false, false, true},
+		{"DELETE", "{mod}/processing", "processing", "delete", false, false, true},
+		{"GET", "{mod}/image-processes", "image-process", "list", false, false, false},
+		{"GET", "{mod}/image-processes/{name}", "image-process", "get", false, false, false},
+		{"PUT", "{mod}/image-processes/{name}", "image-process", "save", false, false, true},
+		{"DELETE", "{mod}/image-processes/{name}", "image-process", "delete", false, false, true},
+		{"GET", "{mod}/image-process-asset", "image-process-asset", {}, true, false, false},
 		{"GET", "{mod}/generation/status", "generation-status", {}, false, false, false},
 		{"POST", "{mod}/generation/jobs", "generate", {}, false, false, true},
 		{"PUT", "{mod}/generation/selections", "select", {}, false, false, true},
@@ -57,6 +66,7 @@ const QVector<Route> & routes()
 		{"PUT", "{mod}/resource-tree/refines", "tree", "refine", false, false, true},
 		{"PUT", "{mod}/resource-tree/feathers", "tree", "feather", false, false, true},
 		{"POST", "{mod}/resource-tree/feathers/auto-detect", "tree", "auto-detect-feather", false, false, true},
+		{"PUT", "{mod}/resource-tree/processings", "tree", "processing", false, false, true},
 		{"PUT", "{mod}/resource-tree/algorithms", "tree", "algorithm", false, false, true},
 		{"PUT", "{mod}/resource-tree/marks", "tree", "mark", false, false, true},
 		{"POST", "{mod}/resource-tree/node-moves", "tree", "move-node", false, false, true},
@@ -79,6 +89,18 @@ QByteArray contentTypeForPath(const QString & path)
 		return "text/css; charset=utf-8";
 	if(suffix == QStringLiteral("json"))
 		return "application/json; charset=utf-8";
+	if(suffix == QStringLiteral("svg"))
+		return "image/svg+xml";
+	if(suffix == QStringLiteral("ico"))
+		return "image/x-icon";
+	if(suffix == QStringLiteral("png"))
+		return "image/png";
+	if(suffix == QStringLiteral("jpg") || suffix == QStringLiteral("jpeg"))
+		return "image/jpeg";
+	if(suffix == QStringLiteral("webp"))
+		return "image/webp";
+	if(suffix == QStringLiteral("gif"))
+		return "image/gif";
 	return "text/html; charset=utf-8";
 }
 
@@ -312,6 +334,29 @@ void HighResGuiEditorServer::handleRequest(
 				.toInt(&scaleOk);
 			if(scaleOk && scale > 0)
 				payload["scale"] = scale;
+		}
+		if(queryItems.hasQueryItem(QStringLiteral("path")))
+		{
+			payload["path"] = queryItems.queryItemValue(
+				QStringLiteral("path"),
+				QUrl::FullyDecoded
+			);
+		}
+		if(queryItems.hasQueryItem(QStringLiteral("variant")))
+		{
+			payload["variant"] = queryItems.queryItemValue(
+				QStringLiteral("variant"),
+				QUrl::FullyDecoded
+			);
+		}
+		if(queryItems.hasQueryItem(QStringLiteral("frame")))
+		{
+			bool frameOk = false;
+			const int frame = queryItems
+				.queryItemValue(QStringLiteral("frame"))
+				.toInt(&frameOk);
+			if(frameOk && frame >= 0)
+				payload["frame"] = frame;
 		}
 		if(!matched->operation.isEmpty())
 		{
