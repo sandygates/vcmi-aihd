@@ -247,7 +247,7 @@ const candidates = computed(() => {
   const result = new Map();
   for (const candidate of props.leftItem?.candidates || []) {
     const item = props.rightById.get(candidate.id);
-    if (item && !isSameResource(props.leftItem, item)) {
+    if (item) {
       result.set(candidate.id, {
         ...candidate,
         item,
@@ -259,7 +259,10 @@ const candidates = computed(() => {
     if (
       item
       && !result.has(pair.rightId)
-      && !isSameResource(props.leftItem, item)
+      && (
+        !isSameResource(props.leftItem, item)
+        || Number(pair.leftId) === Number(props.leftItem?.id)
+      )
     ) {
       result.set(pair.rightId, {
         id: pair.rightId,

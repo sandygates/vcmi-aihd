@@ -146,13 +146,23 @@ watch(
   ],
   syncPanel
 );
+
+function onSelect(event) {
+  if (!event.detail?.fromFrame) {
+    emit("select", event.detail.id);
+  }
+}
+
+defineExpose({
+  syncPanel,
+});
 </script>
 
 <template>
   <mapping-panel
     ref="panel"
     class="mapping-panel-host"
-    @select="emit('select', $event.detail.id)"
+    @select="onSelect"
     @select-frame="emit('select-frame', $event.detail)"
     @filter-change="emit('update:filter', $event.detail.filter)"
     @search-change="emit('update:search', $event.detail.search)"

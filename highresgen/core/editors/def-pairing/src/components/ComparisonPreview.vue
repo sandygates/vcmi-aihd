@@ -12,8 +12,11 @@ import {
   Copy,
   FlipHorizontal2,
   Frame,
+  Layers,
   LocateFixed,
+  Maximize2,
 } from "@lucide/vue";
+import CompositePlacementsEditor from "./CompositePlacementsEditor.vue";
 import {
   useDefPairingApi,
 } from "../lib/api";
@@ -68,6 +71,10 @@ const props = defineProps({
     type: Object,
     default: null,
   },
+  guardUnsaved: {
+    type: Function,
+    default: null,
+  },
 });
 
 const emit = defineEmits([
@@ -82,6 +89,8 @@ const PREVIEW_PREFS_STORAGE_KEY = "defPairing.previewPrefs.v1";
 const VALID_COMPARE_MODES = new Set(["side", "overlay", "diff"]);
 const VALID_TARGET_HD_MODES = new Set(["original", "split", "hd", "side-by-side"]);
 const TARGET_HD_SIDE_GAP = 8;
+const PLACEMENT_MOVE_SCALE = 2;
+const MAX_EDITOR_CANVAS_DIM = 2048;
 
 const mode = ref("side");
 const leftImage = ref(null);
@@ -91,14 +100,18 @@ const targetWellsContainer = ref(null);
 const targetWellsWidth = ref(0);
 const leftWell = ref(null);
 const rightWell = ref(null);
+const leftWellSize = ref({ width: 0, height: 0 });
+const rightWellSize = ref({ width: 0, height: 0 });
 const targetPreviewBox = ref(null);
 const diffCanvas = ref(null);
 const cropOverlayCanvas = ref(null);
+const compositePreviewCanvas = ref(null);
 const sourceFit = ref("original");
 const previousSourceFit = ref("original");
 const unpairedSourceFit = ref("original");
 const manualEnteredByUser = ref(false);
 const zoom = ref(100);
+const fitToView = ref(true);
 const showCutout = ref(false);
 const showEdges = ref(false);
 const targetHdMode = ref("split");
@@ -108,7 +121,10 @@ const preferredShowCutout = ref(false);
 const preferredShowEdges = ref(false);
 const leftHdInfo = ref({ available: false, scale: 0, scales: [], updatedAt: 0 });
 const leftHdNaturalSize = ref({ width: 0, height: 0 });
+const rightHdInfo = ref({ available: false, scale: 0, scales: [], updatedAt: 0 });
+const leftEditorPreviewMeta = ref({ isHd: false, scale: 0, canvasWidth: 0, canvasHeight: 0 });
 let hdFetchToken = 0;
+let rightHdFetchToken = 0;
 let targetSplitDragState = null;
 let previewPrefsHydrated = false;
 const draftCrop = ref(null);
@@ -125,8 +141,27 @@ const overlayPan = ref({ x: 0, y: 0 });
 const panningSide = ref("");
 const draggingCrop = ref(false);
 const cropDragViewLock = ref(null);
+const showCompositeEditor = ref(false);
+const compositeManuallyClosed = ref(false);
+const showCompositeOverlay = ref(true);
+const showCompositeBoxes = ref(true);
+const compositeOverlayOpacity = ref(85);
+const draftCompositeBackground = ref("");
+const draftPlacements = ref([]);
+const compositeDirty = ref(false);
+const selectedPlacementIndex = ref(0);
+const draggingPlacement = ref(false);
 let panState = null;
 let cropDragState = null;
+let placementDragState = null;
+let compositeCutoutImage = null;
+let compositeCutoutUrl = "";
+let compositeMaskImage = null;
+let compositeMaskUrl = "";
+let rightHdImageObj = null;
+let rightHdImageUrl = "";
+let compositeHdCutoutCanvas = null;
+let compositeHdCutoutKey = "";
 let wellResizeObserver = null;
 let trimBoundsRequestId = 0;
 
@@ -599,6 +634,7 @@ const interactiveCropBoxStyle = computed(() => {
 });
 
 const cropHandles = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+const placementResizeEdges = ["n", "e", "s", "w"];
 
 const previewLeft = computed(() => {
   return props.leftItem
@@ -861,6 +897,16 @@ const leftHdSource = computed(() => {
   });
 });
 
+const rightHdSource = computed(() => {
+  if (!previewRight.value || !rightHdInfo.value.available) {
+    return "";
+  }
+  return api.hdImageUrl(previewRight.value, displayRightFrame.value, {
+    scale: rightHdInfo.value.scale || undefined,
+    v: rightHdInfo.value.updatedAt || undefined,
+  });
+});
+
 async function refreshHdInfo() {
   const token = ++hdFetchToken;
   const left = previewLeft.value;
@@ -874,6 +920,22 @@ async function refreshHdInfo() {
   if (!nextLeft.available) {
     leftHdNaturalSize.value = { width: 0, height: 0 };
   }
+}
+
+async function refreshRightHdInfo() {
+  const token = ++rightHdFetchToken;
+  const right = previewRight.value;
+  const rightFrame = displayRightFrame.value;
+  const empty = { available: false, scale: 0, scales: [], updatedAt: 0 };
+  const nextRight = right ? await api.fetchHdInfo(right, rightFrame) : empty;
+  if (token !== rightHdFetchToken) {
+    return;
+  }
+  rightHdInfo.value = nextRight;
+  void nextTick(() => {
+    updateCompositePreviewCanvas();
+    updateCropPreviewCanvas();
+  });
 }
 
 function handleLeftHdLoad(event) {
@@ -951,19 +1013,63 @@ const visibleSourceFitModes = computed(() => {
   }));
 });
 
+const fitTargetScale = computed(() => {
+  const natW = targetNaturalSize.value.width;
+  const natH = targetNaturalSize.value.height;
+  if (!natW || !natH || leftWellSize.value.width <= 0 || leftWellSize.value.height <= 0) {
+    return Math.max(0.25, (Number(zoom.value) || 100) / 100);
+  }
+  const wellW = showTargetHdSideBySide.value && mode.value === "side" && targetWellsWidth.value > 0
+    ? Math.max(1, (targetWellsWidth.value - 36 - TARGET_HD_SIDE_GAP) / 2)
+    : Math.max(1, leftWellSize.value.width - 28);
+  const wellH = Math.max(1, leftWellSize.value.height - 28);
+  return Math.max(0.05, Math.min(wellW / natW, wellH / natH));
+});
+
+const maxZoomPercent = computed(() => {
+  const fitPercent = Math.floor(fitTargetScale.value * 100);
+  return Math.max(400, fitPercent);
+});
+
 const previewScale = computed(() => {
-  const percent = Math.min(400, Math.max(25, Number(zoom.value) || 100));
+  const percent = clamp(Number(zoom.value) || 100, 25, maxZoomPercent.value);
   return percent / 100;
 });
 
+const fitSourceScale = computed(() => {
+  if (mode.value === "overlay") {
+    return fitTargetScale.value;
+  }
+  const natW = sourceNaturalSize.value.width;
+  const natH = sourceNaturalSize.value.height;
+  if (!natW || !natH || rightWellSize.value.width <= 0 || rightWellSize.value.height <= 0) {
+    return previewScale.value;
+  }
+  const wellW = Math.max(1, rightWellSize.value.width - 28);
+  const wellH = Math.max(1, rightWellSize.value.height - 28);
+  return Math.max(0.05, Math.min(wellW / natW, wellH / natH));
+});
+
+const targetRenderScale = computed(() => {
+  return fitToView.value ? fitTargetScale.value : previewScale.value;
+});
+
+const sourceRenderScale = computed(() => {
+  return fitToView.value ? fitSourceScale.value : previewScale.value;
+});
+
+const displayedZoomPercent = computed(() => {
+  return Math.round(targetRenderScale.value * 100);
+});
+
 const targetDisplaySize = computed(() => ({
-  width: targetNaturalSize.value.width * previewScale.value,
-  height: targetNaturalSize.value.height * previewScale.value,
+  width: targetNaturalSize.value.width * targetRenderScale.value,
+  height: targetNaturalSize.value.height * targetRenderScale.value,
 }));
 
 const sourceOriginalDisplaySize = computed(() => ({
-  width: sourceNaturalSize.value.width * previewScale.value,
-  height: sourceNaturalSize.value.height * previewScale.value,
+  width: sourceNaturalSize.value.width * sourceRenderScale.value,
+  height: sourceNaturalSize.value.height * sourceRenderScale.value,
 }));
 
 const effectiveSourceFit = computed(() => {
@@ -1203,6 +1309,41 @@ function syncTargetWellsWidth() {
   if (width > 0) {
     targetWellsWidth.value = width;
   }
+  if (leftWell.value) {
+    const lw = leftWell.value.clientWidth;
+    const lh = leftWell.value.clientHeight;
+    if (lw > 0 && lh > 0 && (lw !== leftWellSize.value.width || lh !== leftWellSize.value.height)) {
+      leftWellSize.value = { width: lw, height: lh };
+    }
+  }
+  if (rightWell.value) {
+    const rw = rightWell.value.clientWidth;
+    const rh = rightWell.value.clientHeight;
+    if (rw > 0 && rh > 0 && (rw !== rightWellSize.value.width || rh !== rightWellSize.value.height)) {
+      rightWellSize.value = { width: rw, height: rh };
+    }
+  }
+}
+
+function toggleFitToView() {
+  if (fitToView.value) {
+    zoom.value = clamp(Math.round(targetRenderScale.value * 100), 25, maxZoomPercent.value);
+    fitToView.value = false;
+  } else {
+    fitToView.value = true;
+    resetPan();
+  }
+  savePreviewPrefs();
+}
+
+function onZoomSliderInput(event) {
+  const next = Number(event.target.value);
+  if (!Number.isFinite(next)) {
+    return;
+  }
+  fitToView.value = false;
+  zoom.value = clamp(next, 25, maxZoomPercent.value);
+  savePreviewPrefs();
 }
 
 function panTargetRectForWell(side, well) {
@@ -1464,8 +1605,8 @@ function normalizeCropRect(rect) {
 }
 
 function extractCropProbePixels(image, flipX) {
-  const width = image?.naturalWidth || 0;
-  const height = image?.naturalHeight || 0;
+  const width = image?.naturalWidth || image?.width || 0;
+  const height = image?.naturalHeight || image?.height || 0;
   if (!width || !height) {
     return null;
   }
@@ -1826,7 +1967,10 @@ function syncTargetBlackBorder() {
 }
 
 function computeTrimBoundsFromImage(image, threshold) {
-  if (!image?.complete || !image.naturalWidth || !image.naturalHeight) {
+  const isCanvas = typeof HTMLCanvasElement !== "undefined" && image instanceof HTMLCanvasElement;
+  const width = image?.naturalWidth || image?.width || 0;
+  const height = image?.naturalHeight || image?.height || 0;
+  if ((!isCanvas && !image?.complete) || !width || !height) {
     return null;
   }
   try {
@@ -2080,19 +2224,47 @@ function stopCropDrag(event) {
 
 function updateCropPreviewCanvas() {
   const canvas = cropOverlayCanvas.value;
-  const srcImg = rightImage.value;
+  const origImg = rightImage.value;
   const crop = activeCrop.value;
   const tgtW = targetNaturalSize.value.width;
   const tgtH = targetNaturalSize.value.height;
-  const srcW = srcImg?.naturalWidth || 0;
-  const srcH = srcImg?.naturalHeight || 0;
-  if (!canvas || !srcImg?.complete || !crop || !tgtW || !tgtH || !srcW || !srcH) {
+  const origSrcW = origImg?.naturalWidth || 0;
+  const origSrcH = origImg?.naturalHeight || 0;
+  if (!canvas || !origImg?.complete || !crop || !tgtW || !tgtH || !origSrcW || !origSrcH) {
     return;
   }
-  canvas.width = tgtW;
-  canvas.height = tgtH;
+  const sourceAsset = ensureLeftEditorSourceImage(showCutout.value && hasCutout.value);
+  const drawSrc = sourceAsset?.image || origImg;
+  const srcW = drawSrc.naturalWidth || drawSrc.width || origSrcW;
+  const srcH = drawSrc.naturalHeight || drawSrc.height || origSrcH;
+  if (!srcW || !srcH) {
+    return;
+  }
+
+  const hdRatioX = srcW / origSrcW;
+  const hdRatioY = srcH / origSrcH;
+  const maxScale = Math.max(
+    1,
+    Math.min(MAX_EDITOR_CANVAS_DIM / tgtW, MAX_EDITOR_CANVAS_DIM / tgtH),
+  );
+  const neededScale = Math.max(
+    PLACEMENT_MOVE_SCALE,
+    (crop.width * hdRatioX) / tgtW,
+    (crop.height * hdRatioY) / tgtH,
+  );
+  const renderScale = Math.min(maxScale, neededScale);
+  const canvasW = Math.max(1, Math.round(tgtW * renderScale));
+  const canvasH = Math.max(1, Math.round(tgtH * renderScale));
+  canvas.width = canvasW;
+  canvas.height = canvasH;
+  leftEditorPreviewMeta.value = {
+    isHd: Boolean(sourceAsset?.isHd),
+    scale: sourceAsset?.isHd ? Number(rightHdInfo.value.scale || 0) : 0,
+    canvasWidth: canvasW,
+    canvasHeight: canvasH,
+  };
   const context = canvas.getContext("2d");
-  context.clearRect(0, 0, tgtW, tgtH);
+  context.clearRect(0, 0, canvasW, canvasH);
   const smooth = isSmoothPreviewRendering();
   context.imageSmoothingEnabled = smooth;
   if (smooth) {
@@ -2100,12 +2272,16 @@ function updateCropPreviewCanvas() {
   }
 
   const flipX = cropFlipX.value;
-  const orientedCropX = flipX ? srcW - (crop.x + crop.width) : crop.x;
-  const orientedCropY = crop.y;
+  const scaledCropX = crop.x * hdRatioX;
+  const scaledCropY = crop.y * hdRatioY;
+  const scaledCropW = crop.width * hdRatioX;
+  const scaledCropH = crop.height * hdRatioY;
+  const orientedCropX = flipX ? srcW - (scaledCropX + scaledCropW) : scaledCropX;
+  const orientedCropY = scaledCropY;
   const clipLeft = Math.max(0, orientedCropX);
   const clipTop = Math.max(0, orientedCropY);
-  const clipRight = Math.min(srcW, orientedCropX + crop.width);
-  const clipBottom = Math.min(srcH, orientedCropY + crop.height);
+  const clipRight = Math.min(srcW, orientedCropX + scaledCropW);
+  const clipBottom = Math.min(srcH, orientedCropY + scaledCropH);
   if (clipRight <= clipLeft || clipBottom <= clipTop) {
     return;
   }
@@ -2117,21 +2293,21 @@ function updateCropPreviewCanvas() {
     orientedContext.translate(srcW, 0);
     orientedContext.scale(-1, 1);
   }
-  orientedContext.drawImage(srcImg, 0, 0);
+  orientedContext.drawImage(drawSrc, 0, 0, srcW, srcH);
 
   let scaleX;
   let scaleY;
   let fittedLeft;
   let fittedTop;
   if (isAdventureFrame.value) {
-    const scale = Math.min(tgtW / crop.width, tgtH / crop.height);
+    const scale = Math.min(canvasW / scaledCropW, canvasH / scaledCropH);
     scaleX = scale;
     scaleY = scale;
-    fittedLeft = (tgtW - crop.width * scale) / 2;
-    fittedTop = (tgtH - crop.height * scale) / 2;
+    fittedLeft = (canvasW - scaledCropW * scale) / 2;
+    fittedTop = (canvasH - scaledCropH * scale) / 2;
   } else {
-    scaleX = tgtW / crop.width;
-    scaleY = tgtH / crop.height;
+    scaleX = canvasW / scaledCropW;
+    scaleY = canvasH / scaledCropH;
     fittedLeft = 0;
     fittedTop = 0;
   }
@@ -2171,7 +2347,7 @@ function syncNaturalSizes() {
   }
 }
 
-function selectSourceFit(fit) {
+function applySourceFitSelection(fit) {
   if (fit === "manual") {
     if (!props.pair) {
       return;
@@ -2224,17 +2400,811 @@ function selectSourceFit(fit) {
   }
 }
 
+function selectSourceFit(fit) {
+  if (
+    fit !== "manual"
+    && isManualFit.value
+    && hasPendingManualChanges.value
+    && typeof props.guardUnsaved === "function"
+  ) {
+    props.guardUnsaved(() => applySourceFitSelection(fit));
+    return;
+  }
+  applySourceFitSelection(fit);
+}
+
 function selectCutoutMode(mode) {
   if (props.pair) {
     emit("cutout-mode", mode);
   }
 }
 
-function handlePasteConfig() {
+function applyPasteConfig() {
   stopCropDrag();
+  stopPlacementDrag();
   manualEnteredByUser.value = false;
   draftDirty.value = false;
+  compositeDirty.value = false;
   emit("paste-config");
+}
+
+function handlePasteConfig() {
+  if (hasUnsavedChanges.value && typeof props.guardUnsaved === "function") {
+    props.guardUnsaved(applyPasteConfig);
+    return;
+  }
+  applyPasteConfig();
+}
+
+function roundPlacementNumber(value, step = 0.01) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) {
+    return 0;
+  }
+  const rounded = Math.round(n / step) * step;
+  const fixed = Math.round(rounded * 1000) / 1000;
+  return Math.abs(fixed) < 1e-6 ? 0 : fixed;
+}
+
+function normalizePlacementEntry(raw) {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const width = roundPlacementNumber(raw.width);
+  const height = roundPlacementNumber(raw.height);
+  if (width <= 0 || height <= 0) {
+    return null;
+  }
+  const entry = {
+    x: roundPlacementNumber(raw.x ?? 0),
+    y: roundPlacementNumber(raw.y ?? 0),
+    width: Math.max(0.25, width),
+    height: Math.max(0.25, height),
+  };
+  if (typeof raw.fit === "string" && raw.fit.trim()) {
+    entry.fit = raw.fit.trim().toUpperCase();
+  }
+  if (raw.flipX === true) {
+    entry.flipX = true;
+  }
+  if (raw.flipY === true) {
+    entry.flipY = true;
+  }
+  const rotate = roundPlacementNumber(raw.rotate ?? 0, 0.1);
+  if (Math.abs(rotate) > 1e-4) {
+    entry.rotate = rotate;
+  }
+  const opacity = Number(raw.opacity);
+  if (Number.isFinite(opacity) && opacity >= 0 && opacity < 0.999) {
+    entry.opacity = Math.round(Math.max(0, Math.min(1, opacity)) * 100) / 100;
+  }
+  // Preserve forward-compatible fields (part, source, crop, steps, etc.).
+  for (const key of ["part", "source", "crop", "steps"]) {
+    if (Object.prototype.hasOwnProperty.call(raw, key) && raw[key] !== undefined && raw[key] !== "") {
+      entry[key] = JSON.parse(JSON.stringify(raw[key]));
+    }
+  }
+  return entry;
+}
+
+const configuredPlacements = computed(() => {
+  const rawList = props.pair?.process?.placements;
+  if (!Array.isArray(rawList)) {
+    return [];
+  }
+  return rawList.map(normalizePlacementEntry).filter(Boolean);
+});
+
+const configuredCompositeBackground = computed(() => {
+  const bg = String(props.pair?.process?.background || "").trim().toLowerCase();
+  return bg === "clean-target" || bg === "target" ? "clean-target" : "";
+});
+
+const compositeLayerCount = computed(() => {
+  if (showCompositeEditor.value || compositeDirty.value) {
+    return draftPlacements.value.length;
+  }
+  return configuredPlacements.value.length;
+});
+
+const showCompositePreviewOverlay = computed(() => {
+  return Boolean(
+    props.pair
+    && mode.value !== "diff"
+    && showCompositeEditor.value
+    && showCompositeOverlay.value
+    && draftPlacements.value.length > 0
+    && targetNaturalSize.value.width > 0
+    && targetNaturalSize.value.height > 0
+  );
+});
+
+const showCompositeInteractiveBoxes = computed(() => {
+  return Boolean(
+    props.pair
+    && mode.value !== "diff"
+    && showCompositeEditor.value
+    && showCompositeBoxes.value
+    && draftPlacements.value.length > 0
+    && targetNaturalSize.value.width > 0
+    && targetNaturalSize.value.height > 0
+  );
+});
+
+function syncCompositeStateForCurrentPair() {
+  stopPlacementDrag();
+  draftPlacements.value = configuredPlacements.value.map((item) => ({ ...item }));
+  draftCompositeBackground.value = configuredCompositeBackground.value;
+  compositeDirty.value = false;
+  if (selectedPlacementIndex.value >= draftPlacements.value.length) {
+    selectedPlacementIndex.value = Math.max(0, draftPlacements.value.length - 1);
+  }
+  if (!props.pair) {
+    showCompositeEditor.value = false;
+    compositeManuallyClosed.value = false;
+  } else if (draftPlacements.value.length > 0 && !compositeManuallyClosed.value) {
+    showCompositeEditor.value = true;
+  } else if (draftPlacements.value.length === 0) {
+    showCompositeEditor.value = false;
+  }
+}
+
+function toggleCompositeEditor() {
+  if (!props.pair) {
+    return;
+  }
+  if (showCompositeEditor.value) {
+    showCompositeEditor.value = false;
+    compositeManuallyClosed.value = true;
+    stopPlacementDrag();
+    return;
+  }
+  compositeManuallyClosed.value = false;
+  showCompositeEditor.value = true;
+  if (draftPlacements.value.length === 0) {
+    addCompositePlacement();
+  }
+  void nextTick(updateCompositePreviewCanvas);
+}
+
+function defaultPlacementBox() {
+  const tw = Math.max(1, targetNaturalSize.value.width || 22);
+  const th = Math.max(1, targetNaturalSize.value.height || 12);
+  const marginY = th >= 8 ? 1 : 0;
+  const h = Math.max(1, th - marginY * 2);
+  const w = Math.max(1, Math.min(tw, Math.round(h * 1.3)));
+  return {
+    x: Math.max(0, Math.round((tw - w) / 2)),
+    y: marginY,
+    width: w,
+    height: h,
+  };
+}
+
+function addCompositePlacement() {
+  const list = draftPlacements.value.map((item) => ({ ...item }));
+  let nextBox;
+  if (list.length > 0) {
+    const base = list[Math.min(selectedPlacementIndex.value, list.length - 1)] || list[list.length - 1];
+    const tw = Math.max(1, targetNaturalSize.value.width || 22);
+    const shift = Math.max(1, Math.round(base.width * 0.35));
+    nextBox = {
+      ...base,
+      x: roundPlacementNumber(Math.min(tw - Math.min(base.width, tw), base.x + shift)),
+    };
+  } else {
+    nextBox = defaultPlacementBox();
+  }
+  list.push(nextBox);
+  draftPlacements.value = list;
+  selectedPlacementIndex.value = list.length - 1;
+  compositeDirty.value = true;
+  void nextTick(updateCompositePreviewCanvas);
+}
+
+function distributeCompositePlacements(count) {
+  const n = Math.max(1, Math.min(8, Math.round(Number(count) || 3)));
+  const tw = Math.max(1, targetNaturalSize.value.width || 22);
+  const th = Math.max(1, targetNaturalSize.value.height || 12);
+  const marginY = th >= 8 ? 1 : 0;
+  const boxH = Math.max(1, th - marginY * 2);
+  const existing = draftPlacements.value[selectedPlacementIndex.value] || draftPlacements.value[0];
+  let boxW;
+  if (n === 1) {
+    boxW = existing ? Math.min(tw, existing.width) : Math.max(1, tw - (tw >= 8 ? 2 : 0));
+  } else {
+    const overlapFactor = n >= 3 ? 1.65 : 1.25;
+    boxW = existing && existing.width < tw
+      ? existing.width
+      : Math.max(1, Math.min(tw, Math.round((tw / n) * overlapFactor)));
+  }
+  const next = [];
+  for (let i = 0; i < n; ++i) {
+    const x = n === 1
+      ? Math.round((tw - boxW) / 2)
+      : Math.round((i * (tw - boxW)) / (n - 1));
+    next.push({
+      x,
+      y: marginY,
+      width: boxW,
+      height: boxH,
+    });
+  }
+  draftPlacements.value = next;
+  selectedPlacementIndex.value = 0;
+  compositeDirty.value = true;
+  void nextTick(updateCompositePreviewCanvas);
+}
+
+function duplicateCompositePlacement(index) {
+  const src = draftPlacements.value[index];
+  if (!src) {
+    return;
+  }
+  const list = draftPlacements.value.map((item) => ({ ...item }));
+  const copy = {
+    ...src,
+    x: roundPlacementNumber(src.x + 2),
+  };
+  list.splice(index + 1, 0, copy);
+  draftPlacements.value = list;
+  selectedPlacementIndex.value = index + 1;
+  compositeDirty.value = true;
+  void nextTick(updateCompositePreviewCanvas);
+}
+
+function removeCompositePlacement(index) {
+  const list = draftPlacements.value.filter((_, idx) => idx !== index);
+  draftPlacements.value = list;
+  selectedPlacementIndex.value = Math.max(0, Math.min(selectedPlacementIndex.value, list.length - 1));
+  compositeDirty.value = true;
+  void nextTick(updateCompositePreviewCanvas);
+}
+
+function moveCompositePlacement({ index, delta }) {
+  const nextIndex = index + delta;
+  if (nextIndex < 0 || nextIndex >= draftPlacements.value.length) {
+    return;
+  }
+  const list = draftPlacements.value.map((item) => ({ ...item }));
+  const [moved] = list.splice(index, 1);
+  list.splice(nextIndex, 0, moved);
+  draftPlacements.value = list;
+  selectedPlacementIndex.value = nextIndex;
+  compositeDirty.value = true;
+  void nextTick(updateCompositePreviewCanvas);
+}
+
+function updateCompositeBackground(value) {
+  draftCompositeBackground.value = value === "clean-target" ? "clean-target" : "";
+  compositeDirty.value = true;
+  void nextTick(updateCompositePreviewCanvas);
+}
+
+function updateCompositeField({ index, field, value }) {
+  const list = draftPlacements.value.map((item) => ({ ...item }));
+  const target = list[index];
+  if (!target) {
+    return;
+  }
+  if (field === "x" || field === "y") {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return;
+    target[field] = roundPlacementNumber(n);
+  } else if (field === "width" || field === "height") {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n <= 0) return;
+    target[field] = Math.max(0.25, roundPlacementNumber(n));
+  } else if (field === "fit") {
+    const clean = String(value || "").trim().toUpperCase();
+    if (clean) {
+      target.fit = clean;
+    } else {
+      delete target.fit;
+    }
+  } else if (field === "flipX" || field === "flipY") {
+    if (value) {
+      target[field] = true;
+    } else {
+      delete target[field];
+    }
+  } else if (field === "rotate") {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return;
+    const norm = roundPlacementNumber(n, 0.1);
+    if (Math.abs(norm) > 1e-4) {
+      target.rotate = norm;
+    } else {
+      delete target.rotate;
+    }
+  } else if (field === "opacity") {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return;
+    const clamped = Math.round(Math.max(0, Math.min(1, n)) * 100) / 100;
+    if (clamped < 0.999) {
+      target.opacity = clamped;
+    } else {
+      delete target.opacity;
+    }
+  }
+  draftPlacements.value = list;
+  selectedPlacementIndex.value = index;
+  compositeDirty.value = true;
+  void nextTick(updateCompositePreviewCanvas);
+}
+
+function saveCompositePlacements() {
+  if (!props.pair) {
+    return;
+  }
+  const normalized = draftPlacements.value
+    .map(normalizePlacementEntry)
+    .filter(Boolean);
+  draftPlacements.value = normalized;
+  compositeDirty.value = false;
+  emit("update-process", {
+    background: normalized.length > 0 ? draftCompositeBackground.value : "",
+    placements: normalized.length > 0 ? normalized : null,
+    toastMessage: normalized.length > 0
+      ? t("toastCompositeSaved", { count: normalized.length })
+      : t("toastCompositeCleared"),
+  });
+  void nextTick(updateCompositePreviewCanvas);
+}
+
+function clearCompositePlacements() {
+  if (!props.pair) {
+    return;
+  }
+  draftPlacements.value = [];
+  draftCompositeBackground.value = "";
+  compositeDirty.value = false;
+  showCompositeEditor.value = false;
+  emit("update-process", {
+    background: "",
+    placements: null,
+    toastMessage: t("toastCompositeCleared"),
+  });
+}
+
+function cancelCompositePlacements() {
+  stopPlacementDrag();
+  draftPlacements.value = configuredPlacements.value.map((item) => ({ ...item }));
+  draftCompositeBackground.value = configuredCompositeBackground.value;
+  compositeDirty.value = false;
+  if (draftPlacements.value.length === 0) {
+    showCompositeEditor.value = false;
+  }
+  void nextTick(updateCompositePreviewCanvas);
+}
+
+function placementBoxStyle(placement, index) {
+  const scale = targetRenderScale.value;
+  return {
+    left: `${(Number(placement.x) || 0) * scale}px`,
+    top: `${(Number(placement.y) || 0) * scale}px`,
+    width: `${Math.max(4, (Number(placement.width) || 1) * scale)}px`,
+    height: `${Math.max(4, (Number(placement.height) || 1) * scale)}px`,
+    zIndex: index === selectedPlacementIndex.value ? 14 : 8 + index,
+  };
+}
+
+function startPlacementDrag(index, handle, event) {
+  if (event.pointerType === "mouse" && event.button !== 0) {
+    return;
+  }
+  const item = draftPlacements.value[index];
+  if (!item) {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  selectedPlacementIndex.value = index;
+  const target = event.currentTarget;
+  placementDragState = {
+    index,
+    handle,
+    target,
+    pointerId: event.pointerId,
+    startClientX: event.clientX,
+    startClientY: event.clientY,
+    startRect: {
+      x: Number(item.x) || 0,
+      y: Number(item.y) || 0,
+      width: Math.max(0.25, Number(item.width) || 1),
+      height: Math.max(0.25, Number(item.height) || 1),
+    },
+    scale: Math.max(0.01, targetRenderScale.value),
+  };
+  draggingPlacement.value = true;
+  target?.setPointerCapture?.(event.pointerId);
+}
+
+function movePlacementDrag(event) {
+  if (!placementDragState || event.pointerId !== placementDragState.pointerId) {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  const snap = event.altKey ? 0.25 : (1 / PLACEMENT_MOVE_SCALE);
+  const snapVal = (v) => roundPlacementNumber(Math.round(v / snap) * snap, 0.01);
+  const scale = placementDragState.scale;
+  const dx = (event.clientX - placementDragState.startClientX) / scale;
+  const dy = (event.clientY - placementDragState.startClientY) / scale;
+  const start = placementDragState.startRect;
+  const handle = placementDragState.handle;
+  let { x, y, width, height } = start;
+
+  if (handle === "move") {
+    x = snapVal(start.x + dx);
+    y = snapVal(start.y + dy);
+  } else {
+    const startRight = start.x + start.width;
+    const startBottom = start.y + start.height;
+    const minW = Math.max(0.25, Math.min(snap, start.width));
+    const minH = Math.max(0.25, Math.min(snap, start.height));
+    let nextLeft = start.x;
+    let nextTop = start.y;
+    let nextRight = startRight;
+    let nextBottom = startBottom;
+    if (handle.includes("w")) {
+      nextLeft = Math.min(startRight - minW, snapVal(start.x + dx));
+    }
+    if (handle.includes("e")) {
+      nextRight = Math.max(start.x + minW, snapVal(startRight + dx));
+    }
+    if (handle.includes("n")) {
+      nextTop = Math.min(startBottom - minH, snapVal(start.y + dy));
+    }
+    if (handle.includes("s")) {
+      nextBottom = Math.max(start.y + minH, snapVal(startBottom + dy));
+    }
+    if (event.shiftKey && handle.length === 2 && start.width > 0 && start.height > 0) {
+      const aspect = start.width / start.height;
+      const rawW = Math.max(0.25, nextRight - nextLeft);
+      const rawH = Math.max(0.25, nextBottom - nextTop);
+      const scaleW = rawW / start.width;
+      const scaleH = rawH / start.height;
+      let lockedW;
+      let lockedH;
+      if (Math.abs(scaleW - 1) >= Math.abs(scaleH - 1)) {
+        lockedW = Math.max(minW, snapVal(rawW));
+        lockedH = Math.max(0.25, roundPlacementNumber(lockedW / aspect));
+      } else {
+        lockedH = Math.max(minH, snapVal(rawH));
+        lockedW = Math.max(0.25, roundPlacementNumber(lockedH * aspect));
+      }
+      if (handle.includes("w")) {
+        nextLeft = roundPlacementNumber(startRight - lockedW);
+        nextRight = startRight;
+      } else {
+        nextLeft = start.x;
+        nextRight = roundPlacementNumber(start.x + lockedW);
+      }
+      if (handle.includes("n")) {
+        nextTop = roundPlacementNumber(startBottom - lockedH);
+        nextBottom = startBottom;
+      } else {
+        nextTop = start.y;
+        nextBottom = roundPlacementNumber(start.y + lockedH);
+      }
+    }
+    x = nextLeft;
+    y = nextTop;
+    width = Math.max(0.25, roundPlacementNumber(nextRight - nextLeft));
+    height = Math.max(0.25, roundPlacementNumber(nextBottom - nextTop));
+  }
+
+  const list = draftPlacements.value.map((item) => ({ ...item }));
+  const active = list[placementDragState.index];
+  if (!active) {
+    return;
+  }
+  active.x = x;
+  active.y = y;
+  active.width = width;
+  active.height = height;
+  draftPlacements.value = list;
+  compositeDirty.value = true;
+  void nextTick(updateCompositePreviewCanvas);
+}
+
+function stopPlacementDrag(event) {
+  if (!placementDragState) {
+    return;
+  }
+  if (event && event.pointerId !== placementDragState.pointerId) {
+    return;
+  }
+  if (placementDragState.target?.hasPointerCapture?.(placementDragState.pointerId)) {
+    placementDragState.target.releasePointerCapture(placementDragState.pointerId);
+  }
+  placementDragState = null;
+  draggingPlacement.value = false;
+}
+
+function ensureLoadedRightHdImage() {
+  const url = rightHdSource.value;
+  if (!url) {
+    rightHdImageUrl = "";
+    rightHdImageObj = null;
+    return null;
+  }
+  if (url !== rightHdImageUrl) {
+    rightHdImageUrl = url;
+    rightHdImageObj = null;
+    compositeHdCutoutCanvas = null;
+    compositeHdCutoutKey = "";
+    const img = new Image();
+    img.onload = () => {
+      if (rightHdImageUrl === url) {
+        rightHdImageObj = img;
+        compositeHdCutoutCanvas = null;
+        compositeHdCutoutKey = "";
+        void nextTick(() => {
+          updateCompositePreviewCanvas();
+          updateCropPreviewCanvas();
+        });
+      }
+    };
+    img.src = url;
+  }
+  return rightHdImageObj?.complete && rightHdImageObj.naturalWidth
+    ? rightHdImageObj
+    : null;
+}
+
+function ensureLoadedCutoutMaskImage() {
+  if (!hasCutout.value || !previewRight.value) {
+    return null;
+  }
+  const url = api.cutoutMaskUrl(previewRight.value, displayRightFrame.value);
+  if (!url) {
+    return null;
+  }
+  if (url !== compositeMaskUrl) {
+    compositeMaskUrl = url;
+    compositeMaskImage = null;
+    compositeHdCutoutCanvas = null;
+    compositeHdCutoutKey = "";
+    const img = new Image();
+    img.onload = () => {
+      if (compositeMaskUrl === url) {
+        compositeMaskImage = img;
+        compositeHdCutoutCanvas = null;
+        compositeHdCutoutKey = "";
+        void nextTick(() => {
+          updateCompositePreviewCanvas();
+          updateCropPreviewCanvas();
+        });
+      }
+    };
+    img.src = url;
+  }
+  return compositeMaskImage?.complete && compositeMaskImage.naturalWidth
+    ? compositeMaskImage
+    : null;
+}
+
+function buildHdCutoutCanvas(hdImg, maskImg, cacheKey) {
+  if (compositeHdCutoutCanvas && compositeHdCutoutKey === cacheKey) {
+    return compositeHdCutoutCanvas;
+  }
+  const w = hdImg.naturalWidth;
+  const h = hdImg.naturalHeight;
+  if (!w || !h) {
+    return null;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) {
+    return null;
+  }
+  ctx.drawImage(hdImg, 0, 0, w, h);
+  const srcData = ctx.getImageData(0, 0, w, h);
+
+  const maskCanvas = document.createElement("canvas");
+  maskCanvas.width = w;
+  maskCanvas.height = h;
+  const maskCtx = maskCanvas.getContext("2d", { willReadFrequently: true });
+  if (!maskCtx) {
+    return null;
+  }
+  maskCtx.imageSmoothingEnabled = false;
+  maskCtx.drawImage(maskImg, 0, 0, w, h);
+  const maskData = maskCtx.getImageData(0, 0, w, h).data;
+
+  const pixels = srcData.data;
+  for (let i = 0; i < pixels.length; i += 4) {
+    pixels[i + 3] = Math.round((pixels[i + 3] * maskData[i]) / 255);
+  }
+  ctx.putImageData(srcData, 0, 0);
+  compositeHdCutoutCanvas = canvas;
+  compositeHdCutoutKey = cacheKey;
+  return canvas;
+}
+
+function ensureLeftEditorSourceImage(applyCutout = hasCutout.value) {
+  const hdImg = ensureLoadedRightHdImage();
+  if (applyCutout && hasCutout.value && previewRight.value) {
+    if (hdImg) {
+      const maskImg = ensureLoadedCutoutMaskImage();
+      if (maskImg) {
+        const key = `${rightHdImageUrl}|${compositeMaskUrl}`;
+        const maskedHd = buildHdCutoutCanvas(hdImg, maskImg, key);
+        if (maskedHd) {
+          return { image: maskedHd, isHd: true };
+        }
+      }
+    }
+    const url = api.cutoutUrl(previewRight.value, displayRightFrame.value);
+    if (url !== compositeCutoutUrl) {
+      compositeCutoutUrl = url;
+      compositeCutoutImage = null;
+      const img = new Image();
+      img.onload = () => {
+        if (compositeCutoutUrl === url) {
+          compositeCutoutImage = img;
+          void nextTick(() => {
+            updateCompositePreviewCanvas();
+            updateCropPreviewCanvas();
+          });
+        }
+      };
+      img.src = url;
+    }
+    if (compositeCutoutImage?.complete && compositeCutoutImage.naturalWidth) {
+      return { image: compositeCutoutImage, isHd: false };
+    }
+  }
+  if (hdImg) {
+    return { image: hdImg, isHd: true };
+  }
+  const fallback = rightImage.value;
+  if (fallback?.complete && fallback.naturalWidth) {
+    return { image: fallback, isHd: false };
+  }
+  return null;
+}
+
+function updateCompositePreviewCanvas() {
+  const canvas = compositePreviewCanvas.value;
+  if (!canvas || !showCompositePreviewOverlay.value) {
+    return;
+  }
+  const tw = targetNaturalSize.value.width;
+  const th = targetNaturalSize.value.height;
+  if (!tw || !th) {
+    return;
+  }
+  const sourceAsset = ensureLeftEditorSourceImage(hasCutout.value);
+  const srcImg = sourceAsset?.image || null;
+  if (!srcImg) {
+    return;
+  }
+
+  const srcW = srcImg.naturalWidth || srcImg.width || 0;
+  const srcH = srcImg.naturalHeight || srcImg.height || 0;
+  if (!srcW || !srcH) {
+    return;
+  }
+
+  let sx = 0;
+  let sy = 0;
+  let sw = srcW;
+  let sh = srcH;
+  const effectiveTrim = configuredTrimThreshold.value ?? parseTrimThreshold(props.documentProcess?.trim);
+  if (effectiveTrim !== null) {
+    const bounds = sourceTrimBounds.value || computeTrimBoundsFromImage(srcImg, effectiveTrim);
+    if (bounds && bounds.width > 0 && bounds.height > 0 && bounds.imageWidth > 0 && bounds.imageHeight > 0) {
+      sx = (bounds.x / bounds.imageWidth) * srcW;
+      sy = (bounds.y / bounds.imageHeight) * srcH;
+      sw = (bounds.width / bounds.imageWidth) * srcW;
+      sh = (bounds.height / bounds.imageHeight) * srcH;
+    }
+  }
+
+  let neededScale = Math.max(PLACEMENT_MOVE_SCALE, srcW / tw, srcH / th);
+  for (const item of draftPlacements.value) {
+    const boxW = Math.max(0.25, Number(item.width) || 1);
+    const boxH = Math.max(0.25, Number(item.height) || 1);
+    neededScale = Math.max(neededScale, sw / boxW, sh / boxH);
+  }
+  const maxScale = Math.max(
+    1,
+    Math.min(MAX_EDITOR_CANVAS_DIM / tw, MAX_EDITOR_CANVAS_DIM / th),
+  );
+  const renderScale = Math.min(maxScale, neededScale);
+  const cw = Math.max(1, Math.round(tw * renderScale));
+  const ch = Math.max(1, Math.round(th * renderScale));
+  if (canvas.width !== cw || canvas.height !== ch) {
+    canvas.width = cw;
+    canvas.height = ch;
+  }
+  leftEditorPreviewMeta.value = {
+    isHd: Boolean(sourceAsset?.isHd),
+    scale: sourceAsset?.isHd ? Number(rightHdInfo.value.scale || 0) : 0,
+    canvasWidth: cw,
+    canvasHeight: ch,
+  };
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    return;
+  }
+  ctx.clearRect(0, 0, cw, ch);
+  const smooth = isSmoothPreviewRendering(previewRendering.value);
+  ctx.imageSmoothingEnabled = smooth;
+  if (smooth) {
+    ctx.imageSmoothingQuality = "high";
+  }
+
+  const defaultFit = String(
+    props.pair?.process?.fit || props.documentProcess?.fit || "ASPECT_FIT"
+  ).trim().toUpperCase();
+
+  for (const item of draftPlacements.value) {
+    const bx = (Number(item.x) || 0) * renderScale;
+    const by = (Number(item.y) || 0) * renderScale;
+    const bw = Math.max(1, (Number(item.width) || 1) * renderScale);
+    const bh = Math.max(1, (Number(item.height) || 1) * renderScale);
+    const fitMode = String(item.fit || defaultFit).trim().toUpperCase();
+
+    let drawSx = sx;
+    let drawSy = sy;
+    let drawSw = sw;
+    let drawSh = sh;
+    let drawW = bw;
+    let drawH = bh;
+
+    if (fitMode === "STRETCH" || fitMode === "FILL") {
+      drawW = bw;
+      drawH = bh;
+    } else if (fitMode === "COVER" || fitMode === "CROP" || fitMode === "CROP_FIT") {
+      const boxAspect = bw / bh;
+      const srcAspect = sw / Math.max(1, sh);
+      if (srcAspect > boxAspect) {
+        const croppedW = sh * boxAspect;
+        drawSx = sx + (sw - croppedW) / 2;
+        drawSw = croppedW;
+      } else {
+        const croppedH = sw / boxAspect;
+        drawSy = sy + (sh - croppedH) / 2;
+        drawSh = croppedH;
+      }
+    } else {
+      // ASPECT_FIT / CONTAIN
+      const scale = Math.min(bw / Math.max(1, sw), bh / Math.max(1, sh));
+      drawW = sw * scale;
+      drawH = sh * scale;
+    }
+
+    const opacity = Number.isFinite(Number(item.opacity))
+      ? Math.max(0, Math.min(1, Number(item.opacity)))
+      : 1;
+    const rotateDeg = Number(item.rotate) || 0;
+
+    ctx.save();
+    ctx.globalAlpha = opacity;
+    ctx.translate(bx + bw / 2, by + bh / 2);
+    if (Math.abs(rotateDeg) > 1e-4) {
+      ctx.rotate((rotateDeg * Math.PI) / 180);
+    }
+    ctx.scale(item.flipX ? -1 : 1, item.flipY ? -1 : 1);
+    ctx.drawImage(
+      srcImg,
+      drawSx,
+      drawSy,
+      drawSw,
+      drawSh,
+      -drawW / 2,
+      -drawH / 2,
+      drawW,
+      drawH
+    );
+    ctx.restore();
+  }
 }
 
 function drawContained(context, image, size, flipX = false) {
@@ -2377,6 +3347,7 @@ function savePreviewPrefs() {
       targetHdMode: targetHdMode.value,
       targetSplitPercent: Math.round(targetSplitPercent.value),
       overlayCropOnTarget: Boolean(overlayCropOnTarget.value),
+      fitToView: Boolean(fitToView.value),
     }));
   } catch {
     // Ignore storage failures.
@@ -2509,6 +3480,25 @@ watch(
   { immediate: true }
 );
 
+watch(
+  () => [
+    previewRight.value?.id,
+    previewRight.value?.resourcePath,
+    displayRightFrame.value,
+    props.cacheKey,
+  ],
+  () => {
+    rightHdImageUrl = "";
+    rightHdImageObj = null;
+    compositeMaskUrl = "";
+    compositeMaskImage = null;
+    compositeHdCutoutCanvas = null;
+    compositeHdCutoutKey = "";
+    void refreshRightHdInfo();
+  },
+  { immediate: true }
+);
+
 watch(zoom, (value) => {
   try {
     localStorage.setItem("defPairing.previewZoomV2", String(value));
@@ -2534,6 +3524,8 @@ watch(
     props.pair?.process?.crop?.y,
     props.pair?.process?.crop?.width,
     props.pair?.process?.crop?.height,
+    props.pair?.process?.background,
+    props.pair?.process?.placements,
   ],
   () => {
     if (!hasCutout.value) {
@@ -2544,9 +3536,30 @@ watch(
       showEdges.value = preferredShowEdges.value;
     }
     syncManualStateForCurrentPair();
-    void nextTick(updateCropPreviewCanvas);
+    syncCompositeStateForCurrentPair();
+    void nextTick(() => {
+      updateCropPreviewCanvas();
+      updateCompositePreviewCanvas();
+    });
   },
   { immediate: true }
+);
+
+watch(
+  [
+    showCompositePreviewOverlay,
+    draftPlacements,
+    draftCompositeBackground,
+    sourceTrimBounds,
+    hasCutout,
+    previewRendering,
+    targetNaturalSize,
+    sourceNaturalSize,
+  ],
+  () => {
+    void nextTick(updateCompositePreviewCanvas);
+  },
+  { deep: true }
 );
 
 watch([showCropResultOverlay, activeCrop, cropFlipX, savedKeepBlackBorder, detectedTargetBlackBorder], () => {
@@ -2590,7 +3603,7 @@ onMounted(() => {
     const storedZoom = localStorage.getItem("defPairing.previewZoomV2");
     const savedZoom = storedZoom === null ? Number.NaN : Number(storedZoom);
     if (Number.isFinite(savedZoom)) {
-      zoom.value = Math.min(400, Math.max(25, Math.round(savedZoom)));
+      zoom.value = Math.max(25, Math.round(savedZoom));
     }
     const rawPrefs = localStorage.getItem(PREVIEW_PREFS_STORAGE_KEY);
     if (rawPrefs) {
@@ -2612,6 +3625,9 @@ onMounted(() => {
       }
       if (typeof savedPrefs?.overlayCropOnTarget === "boolean") {
         overlayCropOnTarget.value = savedPrefs.overlayCropOnTarget;
+      }
+      if (typeof savedPrefs?.fitToView === "boolean") {
+        fitToView.value = savedPrefs.fitToView;
       }
       if (VALID_TARGET_HD_MODES.has(savedPrefs?.targetHdMode)) {
         targetHdMode.value = savedPrefs.targetHdMode;
@@ -2647,16 +3663,61 @@ onMounted(() => {
     syncSourceTrimBounds();
     updateDiff();
     updateCropPreviewCanvas();
+    updateCompositePreviewCanvas();
     clampPansToWells();
   });
 });
+
+const hasUnsavedChanges = computed(() => {
+  return Boolean(props.pair && (compositeDirty.value || hasPendingManualChanges.value));
+});
+
+function getUnsavedPartsLabel() {
+  const parts = [];
+  if (compositeDirty.value) {
+    parts.push(t("unsavedPartComposite"));
+  }
+  if (hasPendingManualChanges.value) {
+    parts.push(t("unsavedPartCrop"));
+  }
+  return parts.join(" / ") || t("unsavedPartComposite");
+}
+
+function saveAllUnsaved() {
+  if (!props.pair) {
+    return;
+  }
+  if (compositeDirty.value) {
+    saveCompositePlacements();
+  }
+  if (hasPendingManualChanges.value) {
+    saveManualCrop(false);
+  }
+}
+
+function discardAllUnsaved() {
+  if (compositeDirty.value) {
+    cancelCompositePlacements();
+  }
+  if (hasPendingManualChanges.value) {
+    cancelManualCrop();
+  }
+}
 
 onBeforeUnmount(() => {
   wellResizeObserver?.disconnect();
   wellResizeObserver = null;
   stopPan();
   stopCropDrag();
+  stopPlacementDrag();
   stopTargetSplitDrag();
+});
+
+defineExpose({
+  hasUnsavedChanges: () => hasUnsavedChanges.value,
+  getUnsavedPartsLabel,
+  saveAllUnsaved,
+  discardAllUnsaved,
 });
 </script>
 
@@ -2714,15 +3775,28 @@ onBeforeUnmount(() => {
       >
         <span>Zoom</span>
         <input
-          v-model.number="zoom"
+          :value="Math.min(maxZoomPercent, Math.max(25, displayedZoomPercent))"
           type="range"
           min="25"
-          max="400"
-          step="25"
+          :max="maxZoomPercent"
+          step="5"
           :aria-label="t('zoomTitle')"
+          @input="onZoomSliderInput"
         >
-        <output>{{ zoom }}%</output>
+        <output>{{ displayedZoomPercent }}%</output>
       </label>
+      <button
+        v-if="mode !== 'diff'"
+        class="preview-position-reset preview-control-group"
+        :class="{ 'is-active': fitToView }"
+        type="button"
+        :aria-pressed="fitToView"
+        :title="t('fitToViewTitle')"
+        @click="toggleFitToView"
+      >
+        <Maximize2 />
+        {{ t("fitToView") }}
+      </button>
       <button
         v-if="mode !== 'diff'"
         class="preview-position-reset preview-control-group"
@@ -2776,6 +3850,21 @@ onBeforeUnmount(() => {
       >
         <Frame />
         {{ t("partKeepBlackBorder") }}
+      </button>
+      <button
+        v-if="mode !== 'diff'"
+        class="preview-position-reset preview-control-group"
+        :class="{ 'is-active': showCompositeEditor || compositeLayerCount > 0 }"
+        type="button"
+        :disabled="!pair"
+        :aria-pressed="showCompositeEditor"
+        :title="t('compositeBtnTitle')"
+        @click="toggleCompositeEditor"
+      >
+        <Layers />
+        {{ compositeLayerCount > 0
+          ? t("compositeBtnCount", { count: compositeLayerCount })
+          : t("compositeBtn") }}
       </button>
       <div
         class="segmented preview-control-group"
@@ -2846,8 +3935,39 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
+    <CompositePlacementsEditor
+      v-if="showCompositeEditor && pair && mode !== 'diff'"
+      :background="draftCompositeBackground"
+      :placements="draftPlacements"
+      :selected-index="selectedPlacementIndex"
+      :dirty="compositeDirty"
+      :show-overlay="showCompositeOverlay"
+      :show-boxes="showCompositeBoxes"
+      :overlay-opacity="compositeOverlayOpacity"
+      @update:background="updateCompositeBackground"
+      @update:selected-index="selectedPlacementIndex = $event"
+      @update:show-overlay="showCompositeOverlay = $event"
+      @update:show-boxes="showCompositeBoxes = $event"
+      @update:overlay-opacity="compositeOverlayOpacity = $event"
+      @add="addCompositePlacement"
+      @distribute="distributeCompositePlacements"
+      @duplicate="duplicateCompositePlacement"
+      @remove="removeCompositePlacement"
+      @move="moveCompositePlacement"
+      @update-field="updateCompositeField"
+      @save="saveCompositePlacements"
+      @clear="clearCompositePlacements"
+      @cancel="cancelCompositePlacements"
+    />
+
     <div v-if="showCropToolbar" class="crop-editor-toolbar">
       <div class="crop-inputs-group">
+        <span
+          class="editor-section-title"
+          :title="t('cropEditorTitleTooltip')"
+        >
+          {{ t("cropEditorTitle") }}
+        </span>
         <label class="crop-number-field">
           <span>X</span>
           <input
@@ -3031,6 +4151,23 @@ onBeforeUnmount(() => {
             {{ targetNaturalSize.width }} x {{ targetNaturalSize.height }}
           </span>
           <span
+            v-if="(showCompositePreviewOverlay || showCropResultOverlay) && leftEditorPreviewMeta.canvasWidth && leftEditorPreviewMeta.canvasHeight"
+            class="caption-meta hd-scale-pill"
+          >
+            {{ leftEditorPreviewMeta.isHd
+              ? t("leftEditorResBadgeHd", {
+                moveScale: PLACEMENT_MOVE_SCALE,
+                hdScale: leftEditorPreviewMeta.scale ? `${leftEditorPreviewMeta.scale}x` : "HD",
+                w: leftEditorPreviewMeta.canvasWidth,
+                h: leftEditorPreviewMeta.canvasHeight,
+              })
+              : t("leftEditorResBadge", {
+                moveScale: PLACEMENT_MOVE_SCALE,
+                w: leftEditorPreviewMeta.canvasWidth,
+                h: leftEditorPreviewMeta.canvasHeight,
+              }) }}
+          </span>
+          <span
             v-if="showTargetHdImage && leftHdInfo.scale"
             class="caption-meta hd-scale-pill"
           >
@@ -3117,6 +4254,7 @@ onBeforeUnmount(() => {
               v-if="leftSource"
               ref="targetPreviewBox"
               class="target-preview-box"
+              :class="{ 'has-composite-editor': showCompositeInteractiveBoxes }"
               :style="targetBoxStyle"
             >
               <img
@@ -3144,6 +4282,56 @@ onBeforeUnmount(() => {
                 class="crop-target-overlay"
                 aria-hidden="true"
               />
+              <canvas
+                v-if="showCompositePreviewOverlay"
+                ref="compositePreviewCanvas"
+                class="composite-target-overlay"
+                :style="{ opacity: compositeOverlayOpacity / 100 }"
+                aria-hidden="true"
+              />
+              <template v-if="showCompositeInteractiveBoxes">
+                <div
+                  v-for="(item, index) in draftPlacements"
+                  :key="`placement-box-${index}`"
+                  class="composite-placement-box"
+                  :class="{
+                    'is-selected': index === selectedPlacementIndex,
+                    'is-dragging': draggingPlacement && index === selectedPlacementIndex,
+                  }"
+                  :style="placementBoxStyle(item, index)"
+                  @pointerdown="startPlacementDrag(index, 'move', $event)"
+                  @pointermove="movePlacementDrag"
+                  @pointerup="stopPlacementDrag"
+                  @pointercancel="stopPlacementDrag"
+                  @lostpointercapture="stopPlacementDrag"
+                >
+                  <span class="composite-box-label">{{ index + 1 }}</span>
+                  <template v-if="index === selectedPlacementIndex">
+                    <span
+                      v-for="edge in placementResizeEdges"
+                      :key="`edge-${edge}`"
+                      class="composite-resize-edge"
+                      :class="`is-${edge}`"
+                      @pointerdown="startPlacementDrag(index, edge, $event)"
+                      @pointermove="movePlacementDrag"
+                      @pointerup="stopPlacementDrag"
+                      @pointercancel="stopPlacementDrag"
+                      @lostpointercapture="stopPlacementDrag"
+                    />
+                    <span
+                      v-for="handle in cropHandles"
+                      :key="handle"
+                      class="crop-handle"
+                      :class="`crop-handle-${handle}`"
+                      @pointerdown="startPlacementDrag(index, handle, $event)"
+                      @pointermove="movePlacementDrag"
+                      @pointerup="stopPlacementDrag"
+                      @pointercancel="stopPlacementDrag"
+                      @lostpointercapture="stopPlacementDrag"
+                    />
+                  </template>
+                </div>
+              </template>
               <div
                 v-if="showTargetSplitDivider"
                 class="target-split-divider"

@@ -503,6 +503,7 @@ const MAPPING_PANEL_STYLE = `
 
   .source-copy {
     min-width: 0;
+    flex: 1 1 auto;
     overflow: hidden;
   }
 
@@ -512,6 +513,23 @@ const MAPPING_PANEL_STYLE = `
     font-size: 9px;
     font-weight: 550;
     text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .shared-count-badge {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    padding: 1px 5px;
+    border: 1px solid #b6d8cd;
+    border-radius: 999px;
+    color: var(--primary, #1f6f68);
+    background: #e6f4ef;
+    font-size: 9px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
     white-space: nowrap;
   }
 
@@ -602,6 +620,7 @@ const MP_MESSAGES = {
     savePathTitle: "保存至 {path}",
     saveCurrentTitle: "保存当前配对",
     framesCount: "{count} 帧",
+    sharedTargetsTitle: "共用同一抠图，关联 {count} 处配对",
   },
   en: {
     all: "All",
@@ -641,6 +660,7 @@ const MP_MESSAGES = {
     savePathTitle: "Save to {path}",
     saveCurrentTitle: "Save current pairings",
     framesCount: "{count} frames",
+    sharedTargetsTitle: "Shared cutout across {count} pairings",
   },
 };
 
@@ -733,6 +753,8 @@ class MappingPanel extends HTMLElement {
       pairingsPath: "",
       aiStatusByKey: new Map(),
       showAiStatus: false,
+      columnLabels: null,
+      groupCountMode: "mapped",
       frameImageResolver: null,
       emptyText: "",
     };
@@ -885,11 +907,12 @@ class MappingPanel extends HTMLElement {
     if (this.searchInput) this.searchInput.placeholder = mpT("searchPlaceholder");
     if (this.dedupeLabelElement) this.dedupeLabelElement.textContent = mpT("dedupe");
     if (this.dedupeToggleElement) this.dedupeToggleElement.title = mpT("dedupeTitle");
-    if (this.pathHeader) this.pathHeader.textContent = mpT("colPath");
-    if (this.frameHeader) this.frameHeader.textContent = mpT("colFrame");
-    if (this.picHeader) this.picHeader.textContent = mpT("colPic");
-    if (this.sourceHeader) this.sourceHeader.textContent = mpT("colSource");
-    if (this.aiStatusHeader) this.aiStatusHeader.textContent = mpT("statusCol");
+    const labels = this.state.columnLabels || {};
+    if (this.pathHeader) this.pathHeader.textContent = labels.path || mpT("colPath");
+    if (this.frameHeader) this.frameHeader.textContent = labels.frame || mpT("colFrame");
+    if (this.picHeader) this.picHeader.textContent = labels.pic || mpT("colPic");
+    if (this.sourceHeader) this.sourceHeader.textContent = labels.source || mpT("colSource");
+    if (this.aiStatusHeader) this.aiStatusHeader.textContent = labels.status || mpT("statusCol");
     if (this.filterButtons) {
       for (const [value, button] of this.filterButtons) {
         button.textContent = mpT(value);
@@ -916,6 +939,7 @@ class MappingPanel extends HTMLElement {
       "cacheKey",
       "showAiStatus",
       "aiStatusByKey",
+      "groupCountMode",
     ]) {
       if (
         Object.prototype.hasOwnProperty.call(data, key)
@@ -924,7 +948,11 @@ class MappingPanel extends HTMLElement {
         modelChanged = true;
       }
     }
+    const labelsChanged = Object.prototype.hasOwnProperty.call(data, "columnLabels");
     Object.assign(this.state, data);
+    if (labelsChanged) {
+      this.applyLocalizedChrome();
+    }
     const nextSelection = pairKey(
       this.state.selectedId,
       this.state.selectedFrame
@@ -1255,6 +1283,12 @@ class MappingPanel extends HTMLElement {
       ) {
         return true;
       }
+      if (
+        pair?.searchText
+        && String(pair.searchText).toLocaleLowerCase().includes(query)
+      ) {
+        return true;
+      }
       if (externalPair) {
         const externalText = [
           this.externalMappingNames(externalPair),
@@ -1507,15 +1541,19 @@ class MappingPanel extends HTMLElement {
     const badge = document.createElement("span");
     badge.className = "frame-count-badge";
     const totalFrames = this.frameCountFor(item);
-    badge.textContent = externalCount > 0
-      ? `${mappedCount} (+${externalCount}) / ${totalFrames}`
-      : `${mappedCount} / ${totalFrames}`;
-    if (externalCount > 0) {
-      badge.title = mpT("groupCountTitle", {
-        mapped: mappedCount,
-        external: externalCount,
-        total: totalFrames,
-      });
+    if (this.state.groupCountMode === "visible") {
+      badge.textContent = mpT("framesCount", { count: frames.length });
+    } else {
+      badge.textContent = externalCount > 0
+        ? `${mappedCount} (+${externalCount}) / ${totalFrames}`
+        : `${mappedCount} / ${totalFrames}`;
+      if (externalCount > 0) {
+        badge.title = mpT("groupCountTitle", {
+          mapped: mappedCount,
+          external: externalCount,
+          total: totalFrames,
+        });
+      }
     }
     count.append(badge);
     group.append(path, count);
@@ -1601,6 +1639,17 @@ class MappingPanel extends HTMLElement {
       label.textContent = sourceLabel(right, sourceFrame);
       copy.append(label);
       summary.append(copy);
+      const sharedCount = Number(pair?.sharedCount || 0);
+      if (sharedCount > 1) {
+        const sharedTitle = pair.sharedTooltip
+          || mpT("sharedTargetsTitle", { count: sharedCount });
+        summary.title = sharedTitle;
+        const sharedBadge = document.createElement("span");
+        sharedBadge.className = "shared-count-badge";
+        sharedBadge.textContent = `×${sharedCount}`;
+        sharedBadge.title = sharedTitle;
+        summary.append(sharedBadge);
+      }
       if (externalPair) {
         const externalNames = this.externalMappingNames(externalPair);
         const conflictBadge = document.createElement("span");

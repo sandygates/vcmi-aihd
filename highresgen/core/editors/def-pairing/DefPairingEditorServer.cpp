@@ -2280,18 +2280,20 @@ bool DefPairingEditorServer::activateMapping(
 			parsedMappingObject.value("mapping").toArray())
 		{
 			const QJsonObject mapping = value.toObject();
+			const QString targetRef = mapping.value("target").toString();
+			const QString sourceRef = mapping.value("source").toString();
 			QString targetPhysical;
 			QString targetEntry;
 			QString sourcePhysical;
 			QString sourceEntry;
 			if(
 				splitReference(
-					mapping.value("target").toString(),
+					targetRef,
 					targetPhysical,
 					targetEntry
 				)
 				&& splitReference(
-					mapping.value("source").toString(),
+					sourceRef,
 					sourcePhysical,
 					sourceEntry
 				)
@@ -2303,12 +2305,17 @@ bool DefPairingEditorServer::activateMapping(
 					targetPhysical,
 					targetEntry
 				);
-				if(
-					imageResourceBase(targetPhysical, targetEntry).compare(
-						imageResourceBase(sourcePhysical, sourceEntry),
+				const QString normalizedTarget =
+					normalizedMappingReference(targetRef);
+				const QString normalizedSource =
+					normalizedMappingReference(sourceRef);
+				const bool sameExactFrame =
+					!normalizedTarget.isEmpty()
+					&& normalizedTarget.compare(
+						normalizedSource,
 						Qt::CaseInsensitive
-					) != 0
-				)
+					) == 0;
+				if(!sameExactFrame)
 				{
 					addReference(
 						rightReferences,
@@ -2405,9 +2412,12 @@ bool DefPairingEditorServer::activateMapping(
 				|| pair.leftId >= leftItems.size()
 				|| pair.rightId < 0
 				|| pair.rightId >= rightItems.size()
-				|| isSamePairingItem(
-					leftItems.at(pair.leftId),
-					rightItems.at(pair.rightId)
+				|| (
+					isSamePairingItem(
+						leftItems.at(pair.leftId),
+						rightItems.at(pair.rightId)
+					)
+					&& pair.leftFrame == pair.rightFrame
 				)
 			)
 				continue;
@@ -2430,6 +2440,23 @@ bool DefPairingEditorServer::activateMapping(
 			addCandidate(leftCandidates, animation.leftId, animation.rightId);
 			addCandidate(rightCandidates, animation.rightId, animation.leftId);
 		}
+	}
+	else
+	{
+		leftItems = std::move(directLeftItems);
+		rightItems = std::move(directRightItems);
+		leftCandidates.clear();
+		rightCandidates.clear();
+		leftCandidates.resize(leftItems.size());
+		rightCandidates.resize(rightItems.size());
+		pairs.clear();
+		animationPairs.clear();
+		maskPaths.clear();
+		documentProcess = hasParsedMappingObject
+			? parsedMappingObject.value("process").toObject()
+			: QJsonObject{};
+		scanning = false;
+		scanProgress.store(100);
 	}
 
 	return true;
@@ -3003,8 +3030,6 @@ void DefPairingEditorServer::savePairs(
 			continue;
 		const PairingItem & leftItem = leftItems.at(left.value());
 		const PairingItem & rightItem = rightItems.at(right.value());
-		if(isSamePairingItem(leftItem, rightItem))
-			continue;
 		int leftFrame = object.value("leftFrameIndex").toInt(-1);
 		int rightFrame = object.value("rightFrameIndex").toInt(-1);
 		if(leftFrame < 0 && object.contains("leftGroup"))
@@ -3028,6 +3053,7 @@ void DefPairingEditorServer::savePairs(
 			|| leftFrame >= leftItem.sourceFrameCount
 			|| rightFrame < 0
 			|| rightFrame >= rightItem.sourceFrameCount
+			|| (isSamePairingItem(leftItem, rightItem) && leftFrame == rightFrame)
 		)
 			continue;
 		const QString leftKey = frameKey(
@@ -5042,7 +5068,9 @@ void DefPairingEditorServer::migrateLegacyConfig() const
 	const QString sourceRoot = QDir(configRootPath()).filePath(mod);
 	const QString realEsrganRoot =
 		QDir(sourceRoot).filePath(QStringLiteral("Real-ESRGAN"));
-	QDir().mkpath(realEsrganRoot);
+	const QString realEsrganMappingRoot =
+		QDir(realEsrganRoot).filePath(QStringLiteral("Mapping"));
+	QDir().mkpath(realEsrganMappingRoot);
 
 	const QDir sourceDir(sourceRoot);
 	if(sourceDir.exists())
@@ -5071,26 +5099,65 @@ void DefPairingEditorServer::migrateLegacyConfig() const
 			{
 				copyMissingDirectoryContents(
 					entry.absoluteFilePath(),
-					QDir(realEsrganRoot).filePath(name)
+					QDir(realEsrganMappingRoot).filePath(name)
 				);
 			}
 			else if(
 				entry.isFile()
-				&& (
-					name.compare(
-						QStringLiteral("category.json"),
-						Qt::CaseInsensitive
-					) == 0
-					|| name.compare(
-						QStringLiteral("legacy-def-pairings.json"),
-						Qt::CaseInsensitive
-					) == 0
-				)
+				&& name.compare(
+					QStringLiteral("category.json"),
+					Qt::CaseInsensitive
+				) == 0
 			)
 			{
 				copyFileIfMissing(
 					entry.absoluteFilePath(),
 					QDir(realEsrganRoot).filePath(name)
+				);
+			}
+			else if(
+				entry.isFile()
+				&& name.compare(
+					QStringLiteral("legacy-def-pairings.json"),
+					Qt::CaseInsensitive
+				) == 0
+			)
+			{
+				copyFileIfMissing(
+					entry.absoluteFilePath(),
+					QDir(realEsrganMappingRoot).filePath(name)
+				);
+			}
+			else if(entry.isDir())
+			{
+				const QDir planDir(entry.absoluteFilePath());
+				const QString planMappingDir =
+					planDir.filePath(QStringLiteral("Mapping"));
+				for(const QFileInfo & child : planDir.entryInfoList(
+					QDir::Dirs | QDir::NoDotAndDotDot,
+					QDir::Name | QDir::IgnoreCase
+				))
+				{
+					const QString childName = child.fileName();
+					if(
+						childName.compare(QStringLiteral("Mapping"), Qt::CaseInsensitive) == 0
+						|| childName.compare(QStringLiteral("Processing"), Qt::CaseInsensitive) == 0
+					)
+						continue;
+					if(QFileInfo(
+						QDir(child.absoluteFilePath())
+							.filePath(QStringLiteral("MAPPING.JSON"))
+					).isFile())
+					{
+						copyMissingDirectoryContents(
+							child.absoluteFilePath(),
+							QDir(planMappingDir).filePath(childName)
+						);
+					}
+				}
+				copyFileIfMissing(
+					planDir.filePath(QStringLiteral("legacy-def-pairings.json")),
+					QDir(planMappingDir).filePath(QStringLiteral("legacy-def-pairings.json"))
 				);
 			}
 		}
@@ -5112,7 +5179,7 @@ void DefPairingEditorServer::migrateLegacyConfig() const
 		for(const QFileInfo & directory : directories)
 		{
 			const QString target =
-				QDir(realEsrganRoot).filePath(directory.fileName());
+				QDir(realEsrganMappingRoot).filePath(directory.fileName());
 			copyMissingDirectoryContents(directory.absoluteFilePath(), target);
 		}
 	}
@@ -5128,15 +5195,20 @@ void DefPairingEditorServer::migrateLegacyConfig() const
 		QDir(QCoreApplication::applicationDirPath())
 			.filePath(QStringLiteral("config/def-pairings.json"));
 	const QString targetPairings =
-		QDir(realEsrganRoot)
+		QDir(realEsrganMappingRoot)
 			.filePath(QStringLiteral("legacy-def-pairings.json"));
 	copyFileIfMissing(legacyPairings, targetPairings);
 }
 
 QString DefPairingEditorServer::pairingsPath() const
 {
-	return QDir(modConfigRootPath())
+	const QString canonical = QDir(mappingsRootPath())
 		.filePath(QStringLiteral("legacy-def-pairings.json"));
+	if(QFileInfo(canonical).isFile())
+		return canonical;
+	const QString legacy = QDir(modConfigRootPath())
+		.filePath(QStringLiteral("legacy-def-pairings.json"));
+	return QFileInfo(legacy).isFile() ? legacy : canonical;
 }
 
 QString DefPairingEditorServer::mappingsPath() const
@@ -5169,7 +5241,7 @@ QString DefPairingEditorServer::mappingsPath() const
 
 QString DefPairingEditorServer::mappingsRootPath() const
 {
-	return modConfigRootPath();
+	return QDir(modConfigRootPath()).filePath(QStringLiteral("Mapping"));
 }
 
 QString DefPairingEditorServer::validatedMappingName(
@@ -5520,6 +5592,8 @@ QString DefPairingEditorServer::maskPathForImageResource(
 	const QDir modRoot(
 		QDir(QDir(configRootPath()).filePath(mod)).filePath(config)
 	);
+	const QString mappingSubDir = modRoot.filePath(QStringLiteral("Mapping"));
+	const QDir searchRoot(QFileInfo(mappingSubDir).isDir() ? mappingSubDir : modRoot.absolutePath());
 	const QString relativeMask =
 		QDir::fromNativeSeparators(physicalPath)
 		+ QLatin1Char('/')
@@ -5529,7 +5603,7 @@ QString DefPairingEditorServer::maskPathForImageResource(
 		+ QLatin1Char('_')
 		+ QString::number(frame)
 		+ QStringLiteral(".PNG");
-	const QFileInfoList mappings = modRoot.entryInfoList(
+	const QFileInfoList mappings = searchRoot.entryInfoList(
 		QDir::Dirs | QDir::NoDotAndDotDot,
 		QDir::Name
 	);
@@ -5664,6 +5738,22 @@ QJsonObject DefPairingEditorServer::mappingsDocument() const
 		)
 		{
 			process.remove(QStringLiteral("trim"));
+		}
+		if(
+			process.contains(QStringLiteral("background"))
+			&& process.value(QStringLiteral("background")).toString().trimmed().isEmpty()
+			&& documentProcess.value(QStringLiteral("background")).toString().trimmed().isEmpty()
+		)
+		{
+			process.remove(QStringLiteral("background"));
+		}
+		if(
+			process.contains(QStringLiteral("placements"))
+			&& process.value(QStringLiteral("placements")).toArray().isEmpty()
+			&& documentProcess.value(QStringLiteral("placements")).toArray().isEmpty()
+		)
+		{
+			process.remove(QStringLiteral("placements"));
 		}
 		for(auto it = documentProcess.begin(); it != documentProcess.end(); ++it)
 		{
@@ -5882,13 +5972,13 @@ QJsonObject DefPairingEditorServer::buildData(bool includeFrameHashes) const
 		const QVector<QPair<int, double>> & candidates
 	)
 	{
+		Q_UNUSED(owner);
 		QJsonArray array;
 		for(const auto & [id, score] : candidates)
 		{
 			if(
 				id < 0
 				|| id >= counterpartItems.size()
-				|| isSamePairingItem(owner, counterpartItems.at(id))
 			)
 				continue;
 			array.append(QJsonObject{{"id", id}, {"score", score}});
@@ -6244,8 +6334,6 @@ bool DefPairingEditorServer::applyMappingsDocument(const QJsonObject & object)
 			continue;
 		const PairingItem & left = leftItems.at(leftIt.value());
 		const PairingItem & right = rightItems.at(rightIt.value());
-		if(isSamePairingItem(left, right))
-			continue;
 		const int leftFrame = fastFrameIndex(
 			left,
 			leftFrameMaps.at(leftIt.value()),
@@ -6259,6 +6347,8 @@ bool DefPairingEditorServer::applyMappingsDocument(const QJsonObject & object)
 			sourceFrame
 		);
 		if(leftFrame < 0 || rightFrame < 0)
+			continue;
+		if(isSamePairingItem(left, right) && leftFrame == rightFrame)
 			continue;
 		const quint64 leftKey = (static_cast<quint64>(static_cast<quint32>(left.id)) << 32)
 			| static_cast<quint32>(leftFrame);
@@ -6365,6 +6455,7 @@ bool DefPairingEditorServer::applyMappingsDocument(const QJsonObject & object)
 			if(
 				!left.animation
 				|| !right.animation
+				|| isSamePairingItem(left, right)
 				|| usedAnimationLeft.contains(left.id)
 				|| usedAnimationRight.contains(right.id)
 			)
@@ -6445,8 +6536,6 @@ bool DefPairingEditorServer::applyLegacyPairingsDocument(const QJsonObject & obj
 			continue;
 		const PairingItem & leftItem = leftItems.at(left.value());
 		const PairingItem & rightItem = rightItems.at(right.value());
-		if(isSamePairingItem(leftItem, rightItem))
-			continue;
 		QString cutoutMode = pairing.value("cutoutMode").toString("none");
 		if(cutoutMode != "auto" && cutoutMode != "manual" && cutoutMode != "builtin")
 			cutoutMode = "none";
@@ -6458,6 +6547,7 @@ bool DefPairingEditorServer::applyLegacyPairingsDocument(const QJsonObject & obj
 				|| leftFrame >= leftItem.sourceFrameCount
 				|| rightFrame < 0
 				|| rightFrame >= rightItem.sourceFrameCount
+				|| (isSamePairingItem(leftItem, rightItem) && leftFrame == rightFrame)
 			)
 				return;
 			const QString leftKey = frameKey(

@@ -225,6 +225,10 @@ export function createDefPairingApi(shellContext = null) {
     return imageUrl(item, frameIndex, { variant: "cutout" });
   }
 
+  function cutoutMaskUrl(item, frameIndex) {
+    return imageUrl(item, frameIndex, { variant: "mask" });
+  }
+
   function cutoutEdgeUrl(item, frameIndex) {
     return imageUrl(item, frameIndex, { variant: "edge" });
   }
@@ -309,8 +313,19 @@ export function createDefPairingApi(shellContext = null) {
             : value;
       }
       const frame = next.leftFrame ?? (typeof next.pair === "string" && next.pair.includes(":") ? next.pair.split(":")[1] : null);
+      const nextMeta = {};
       if (frame !== null && frame !== undefined && frame !== "") {
-        shellContext?.onMetaChange?.({ subtitle: `#${frame}` });
+        nextMeta.subtitle = `#${frame}`;
+      }
+      if (state.viewState.left !== null && state.viewState.leftFrame !== null) {
+        nextMeta.params = {
+          pair: `${state.viewState.left}:${state.viewState.leftFrame}`,
+          leftId: state.viewState.left,
+          leftFrame: state.viewState.leftFrame,
+        };
+      }
+      if (Object.keys(nextMeta).length) {
+        shellContext?.onMetaChange?.(nextMeta);
       }
       return;
     }
@@ -365,6 +380,7 @@ export function createDefPairingApi(shellContext = null) {
     frameThumbnailAtlasUrl,
     frameThumbnailAtlasStyle,
     cutoutUrl,
+    cutoutMaskUrl,
     cutoutEdgeUrl,
     hdImageUrl,
     fetchHdInfo,
@@ -391,6 +407,7 @@ export const frameThumbnailUrl = standaloneApi.frameThumbnailUrl;
 export const frameThumbnailAtlasUrl = standaloneApi.frameThumbnailAtlasUrl;
 export const frameThumbnailAtlasStyle = standaloneApi.frameThumbnailAtlasStyle;
 export const cutoutUrl = standaloneApi.cutoutUrl;
+export const cutoutMaskUrl = standaloneApi.cutoutMaskUrl;
 export const cutoutEdgeUrl = standaloneApi.cutoutEdgeUrl;
 export const hdImageUrl = standaloneApi.hdImageUrl;
 export const fetchHdInfo = standaloneApi.fetchHdInfo;

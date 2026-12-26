@@ -69,6 +69,7 @@ const selectedSide = ref("left");
 const contentRevision = ref(0);
 const dataRevision = ref(0);
 const comparisonPreview = ref(null);
+const pairingTable = ref(null);
 const candidatePanel = ref(null);
 const workspace = ref(null);
 const leftPaneWidth = ref(DEFAULT_LEFT_PANE);
@@ -101,6 +102,64 @@ const resourcePicker = ref({
   busy: false,
   error: "",
 });
+const unsavedConfirm = ref({
+  open: false,
+  parts: "",
+  onProceed: null,
+  onCancel: null,
+  flushSave: false,
+});
+
+function hasPendingPreviewChanges() {
+  return Boolean(comparisonPreview.value?.hasUnsavedChanges?.());
+}
+
+function guardUnsaved(action, options = {}) {
+  if (!hasPendingPreviewChanges()) {
+    action?.();
+    return;
+  }
+  unsavedConfirm.value = {
+    open: true,
+    parts: comparisonPreview.value?.getUnsavedPartsLabel?.() || t("unsavedPartComposite"),
+    onProceed: action || null,
+    onCancel: options.onCancel || null,
+    flushSave: Boolean(options.flushSave),
+  };
+}
+
+async function resolveUnsavedConfirm(choice) {
+  const { onProceed, onCancel, flushSave } = unsavedConfirm.value;
+  unsavedConfirm.value = {
+    open: false,
+    parts: "",
+    onProceed: null,
+    onCancel: null,
+    flushSave: false,
+  };
+  if (choice === "cancel") {
+    onCancel?.();
+    return;
+  }
+  if (choice === "save") {
+    comparisonPreview.value?.saveAllUnsaved?.();
+    if (flushSave) {
+      await savePairs(true);
+    }
+  } else if (choice === "discard") {
+    comparisonPreview.value?.discardAllUnsaved?.();
+  }
+  await nextTick();
+  onProceed?.();
+}
+
+function handleBeforeUnload(event) {
+  saveViewPreferences();
+  if (hasPendingPreviewChanges()) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+}
 
 let saveTimer = null;
 let scanTimer = null;
@@ -360,14 +419,17 @@ function restoreSelectionState() {
   }
   const firstCandidate = (item.candidates || []).find(
     (candidate) => !isSameResource(item, rightById.value.get(candidate.id))
-  );
+  ) || (item.candidates || [])[0];
   if (pair) {
     selectedCandidateId.value = pair.rightId;
     selectedRightFrame.value = pair.rightFrameIndex;
   } else if (
     state.rightId !== null
     && rightById.value.has(state.rightId)
-    && !isSameResource(item, rightById.value.get(state.rightId))
+    && (
+      !isSameResource(item, rightById.value.get(state.rightId))
+      || frameCountFor(rightById.value.get(state.rightId)) > 1
+    )
   ) {
     selectedCandidateId.value = state.rightId;
     const right = rightById.value.get(state.rightId);
@@ -384,10 +446,14 @@ function restoreSelectionState() {
   alignSelectedRows();
 }
 
-function selectLeft(leftId) {
+function performSelectLeft(leftId, explicitFrame = null) {
   selectedLeftId.value = leftId;
   const item = leftItems.value.find((candidate) => candidate.id === leftId);
-  selectedLeftFrame.value = firstFrameForFilter(item);
+  const frameCount = frameCountFor(item);
+  selectedLeftFrame.value =
+    Number.isInteger(explicitFrame) && explicitFrame >= 0 && explicitFrame < frameCount
+      ? explicitFrame
+      : firstFrameForFilter(item);
   selectedSide.value = "left";
   const pair = pairForLeftFrame(leftId, selectedLeftFrame.value);
   if (pair) {
@@ -396,7 +462,7 @@ function selectLeft(leftId) {
   } else {
     const firstCandidate = (item?.candidates || []).find(
       (candidate) => !isSameResource(item, rightById.value.get(candidate.id))
-    );
+    ) || (item?.candidates || [])[0];
     selectedCandidateId.value = firstCandidate?.id ?? null;
     selectedRightFrame.value = 0;
   }
@@ -408,7 +474,24 @@ function selectLeft(leftId) {
   persistSelectionState();
 }
 
-function assignPair(
+function selectLeft(leftId, explicitFrame = null) {
+  const item = leftItems.value.find((candidate) => candidate.id === leftId);
+  const frameCount = frameCountFor(item);
+  const nextFrame =
+    Number.isInteger(explicitFrame) && explicitFrame >= 0 && explicitFrame < frameCount
+      ? explicitFrame
+      : firstFrameForFilter(item);
+  const willChange =
+    Number(leftId) !== Number(selectedLeftId.value)
+    || Number(nextFrame) !== Number(selectedLeftFrame.value);
+  if (!willChange) {
+    performSelectLeft(leftId, explicitFrame);
+    return;
+  }
+  guardUnsaved(() => performSelectLeft(leftId, explicitFrame));
+}
+
+function performAssignPair(
   leftId,
   leftFrame,
   rightId,
@@ -420,12 +503,12 @@ function assignPair(
   if (!left || !right) {
     return;
   }
-  if (isSameResource(left, right)) {
+  leftFrame = Number(leftFrame);
+  rightFrame = Number(rightFrame);
+  if (isSameResource(left, right) && leftFrame === rightFrame) {
     showToast(t("errMapToSelf"), true);
     return;
   }
-  leftFrame = Number(leftFrame);
-  rightFrame = Number(rightFrame);
   if (
     leftFrame < 0
     || leftFrame >= frameCountFor(left)
@@ -490,7 +573,30 @@ function assignPair(
   persistSelectionState();
 }
 
-function clearPair(leftId, leftFrame) {
+function assignPair(
+  leftId,
+  leftFrame,
+  rightId,
+  rightFrame,
+  suppliedScore = null
+) {
+  const sameLeft =
+    Number(leftId) === Number(selectedLeftId.value)
+    && Number(leftFrame) === Number(selectedLeftFrame.value);
+  const current = pairForLeftFrame(leftId, Number(leftFrame));
+  const sameBinding =
+    sameLeft
+    && current
+    && Number(current.rightId) === Number(rightId)
+    && Number(current.rightFrameIndex) === Number(rightFrame);
+  if (sameBinding) {
+    performAssignPair(leftId, leftFrame, rightId, rightFrame, suppliedScore);
+    return;
+  }
+  guardUnsaved(() => performAssignPair(leftId, leftFrame, rightId, rightFrame, suppliedScore));
+}
+
+function performClearPair(leftId, leftFrame) {
   if (leftId === null) {
     return;
   }
@@ -507,6 +613,20 @@ function clearPair(leftId, leftFrame) {
     showToast(t("toastUnbound", { name: left.name, frame: Number(leftFrame) + 1 }));
   }
   markDirty();
+}
+
+function clearPair(leftId, leftFrame) {
+  if (leftId === null) {
+    return;
+  }
+  const affectsCurrent =
+    Number(leftId) === Number(selectedLeftId.value)
+    && Number(leftFrame) === Number(selectedLeftFrame.value);
+  if (!affectsCurrent) {
+    performClearPair(leftId, leftFrame);
+    return;
+  }
+  guardUnsaved(() => performClearPair(leftId, leftFrame));
 }
 
 async function setCutoutMode(mode) {
@@ -688,6 +808,43 @@ function updatePairProcess(patch) {
         delete nextProcess.keepBlackBorder;
       }
     }
+    if (Object.prototype.hasOwnProperty.call(patch, "background")) {
+      const bg = typeof patch.background === "string" ? patch.background.trim() : "";
+      if (bg) {
+        nextProcess.background = bg;
+      } else {
+        delete nextProcess.background;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, "placements")) {
+      if (Array.isArray(patch.placements) && patch.placements.length > 0) {
+        nextProcess.placements = cloneJson(patch.placements);
+        // Drop redundant legacy foregroundN inputs that only duplicate this entry's own source.
+        if (Array.isArray(nextProcess.inputs) && nextProcess.inputs.length > 0) {
+          const rightItem = rightItems.value.find((item) => item.id === existing.rightId);
+          const rightFrame = rightItem?.frames?.[existing.rightFrameIndex];
+          const sourceRef = rightItem
+            ? (rightItem.sourcePath
+              ? `${rightItem.sourcePath}|${rightItem.name}:${rightFrame?.group ?? 0}:${rightFrame?.frame ?? existing.rightFrameIndex}`
+              : `${rightItem.name}:${rightFrame?.group ?? 0}:${rightFrame?.frame ?? existing.rightFrameIndex}`)
+            : "";
+          const normalizedSourceRef = sourceRef.replaceAll("\\", "/").toLowerCase();
+          const allRedundant = nextProcess.inputs.every((entry) => {
+            const role = String(entry?.role || "").trim();
+            const ref = String(entry?.source || "").replaceAll("\\", "/").trim().toLowerCase();
+            return /^foreground\d+$/.test(role) && normalizedSourceRef && ref === normalizedSourceRef;
+          });
+          if (allRedundant) {
+            delete nextProcess.inputs;
+          }
+        }
+      } else {
+        delete nextProcess.placements;
+        if (!patch.background) {
+          delete nextProcess.background;
+        }
+      }
+    }
     return {
       ...existing,
       process: nextProcess,
@@ -769,6 +926,12 @@ function describePairConfig(process, cutoutMode) {
       }
     } else if (hasNumericTrim) {
       parts.push(t("fitTrim"));
+    }
+  }
+  if (Array.isArray(process?.placements) && process.placements.length > 0) {
+    parts.push(t("compositePart", { count: process.placements.length }));
+    if (String(process?.background || "").trim().toLowerCase() === "clean-target") {
+      parts.push(t("compositeBgPart"));
     }
   }
   if (process?.flipX === true) {
@@ -872,7 +1035,17 @@ function pastePairConfig() {
     nextProcess = cloneJson(documentProcess.value || {});
     const targetFixedSpecial = String(nextProcess.algorithm || "").startsWith("special.");
     const sourceProcess = copied.process;
-    for (const key of ["fit", "crop", "trim", "flipX", "keepBlackBorder"]) {
+    for (const key of [
+      "fit",
+      "crop",
+      "trim",
+      "flipX",
+      "keepBlackBorder",
+      "background",
+      "placements",
+      "sources",
+      "parts",
+    ]) {
       if (Object.prototype.hasOwnProperty.call(sourceProcess, key)) {
         nextProcess[key] = cloneJson(sourceProcess[key]);
       } else {
@@ -1006,14 +1179,27 @@ function selectCandidate(rightId) {
   persistSelectionState();
 }
 
-function selectFrame({ side, frame }) {
-  selectedSide.value = side === "right" ? "right" : "left";
-  if (selectedSide.value === "right") {
+function selectFrame({ side, frame, leftId = null }) {
+  const targetSide = side === "right" ? "right" : "left";
+  if (targetSide === "right") {
+    selectedSide.value = "right";
     selectedRightFrame.value = Number(frame);
     scrollSelectedRowIntoView("right");
     persistSelectionState();
-  } else {
-    selectedLeftFrame.value = Number(frame);
+    return;
+  }
+  const nextLeftId =
+    leftId !== null && leftId !== undefined && Number.isFinite(Number(leftId))
+      ? Number(leftId)
+      : selectedLeftId.value;
+  const nextFrame = Number(frame);
+  const willChange =
+    Number(nextLeftId) !== Number(selectedLeftId.value)
+    || nextFrame !== Number(selectedLeftFrame.value);
+  const applyLeftFrame = () => {
+    selectedSide.value = "left";
+    selectedLeftId.value = nextLeftId;
+    selectedLeftFrame.value = nextFrame;
     const pair = pairForLeftFrame(
       selectedLeftId.value,
       selectedLeftFrame.value
@@ -1026,15 +1212,38 @@ function selectFrame({ side, frame }) {
       scrollSelectedRowIntoView("left");
     }
     persistSelectionState();
+  };
+  if (!willChange) {
+    applyLeftFrame();
+    return;
   }
+  guardUnsaved(applyLeftFrame);
 }
 
 function setLeftFilter(nextFilter) {
-  filter.value = nextFilter;
-  saveViewPreferences();
-  if (selectedLeft.value) {
-    selectLeft(selectedLeft.value.id);
+  const applyFilter = () => {
+    filter.value = nextFilter;
+    saveViewPreferences();
+    if (selectedLeft.value) {
+      const nextFrame = firstFrameForFilter(selectedLeft.value);
+      if (Number(nextFrame) !== Number(selectedLeftFrame.value)) {
+        performSelectLeft(selectedLeft.value.id, nextFrame);
+      }
+    }
+  };
+  if (selectedLeft.value && hasPendingPreviewChanges()) {
+    const prevFilter = filter.value;
+    filter.value = nextFilter;
+    const nextFrame = firstFrameForFilter(selectedLeft.value);
+    filter.value = prevFilter;
+    if (Number(nextFrame) !== Number(selectedLeftFrame.value)) {
+      guardUnsaved(applyFilter, {
+        onCancel: () => pairingTable.value?.syncPanel?.(),
+      });
+      return;
+    }
   }
+  applyFilter();
 }
 
 function setLeftSearch(nextSearch) {
@@ -1235,7 +1444,7 @@ async function confirmResourcePicker({ side, ids }) {
   }
 }
 
-async function autoMap() {
+async function performAutoMap() {
   setSaveStatus("saving", t("statusAutoMapping"));
   try {
     applyData(await request("api/auto-map", { method: "POST" }));
@@ -1245,6 +1454,12 @@ async function autoMap() {
     setSaveStatus("error", t("statusAutoMapFailed"));
     showToast(error.message, true);
   }
+}
+
+function autoMap() {
+  guardUnsaved(() => {
+    void performAutoMap();
+  });
 }
 
 function pairPayload() {
@@ -1504,15 +1719,16 @@ function openAnimationMapping(animation) {
   const leftItem = leftItems.value.find((item) => item.id === Number(animation.leftId));
   const rightItem = rightItems.value.find((item) => item.id === Number(animation.rightId));
   if (props.shellContext?.embedded && props.shellContext?.onOpenTab) {
-    const baseTitle = (leftItem?.name || mapping || "Animation").replace(/\.\w+$/, "");
+    const baseItemName = (leftItem?.name || "").replace(/\.\w+$/, "");
     const frameRef = singleFrame ? leftItem?.frames?.[leftFrameIndex] : null;
     const frameLabelText = frameRef
       ? `${frameRef.group ?? 0}:${frameRef.frame ?? leftFrameIndex}`
       : String(leftFrameIndex);
-    const title = singleFrame ? `${baseTitle} #${frameLabelText}` : baseTitle;
-    const key = singleFrame
-      ? `animation:${mod}:${config}:${mapping}:${animation.leftId}:${leftFrameIndex}`
-      : `animation:${mod}:${config}:${mapping}:${animation.leftId}:${animation.rightId}`;
+    const schemeTitle = mapping || baseItemName || "Frame Match";
+    const subtitle = singleFrame
+      ? `${baseItemName} #${frameLabelText}`
+      : baseItemName;
+    const key = `animation:${mod}:${config}:${mapping || "default"}`;
     const params = {
       mod,
       config,
@@ -1521,17 +1737,14 @@ function openAnimationMapping(animation) {
       rightId: Number(animation.rightId),
       leftName: leftItem?.name || "",
       rightName: rightItem?.name || "",
+      singleFrame,
+      leftFrameIndex: singleFrame ? leftFrameIndex : null,
     };
-    if (singleFrame) {
-      params.leftFrameIndex = leftFrameIndex;
-    }
     props.shellContext.onOpenTab({
       kind: "animation-mapping",
       key,
-      title,
-      subtitle: singleFrame && rightItem?.name
-        ? rightItem.name.replace(/\.\w+$/, "")
-        : "",
+      title: schemeTitle,
+      subtitle,
       params,
     });
     return;
@@ -1717,7 +1930,7 @@ function openInMain(detail) {
   }
 }
 
-async function openConfigEditor() {
+async function performOpenConfigEditor() {
   configEditorError.value = "";
   try {
     const payload = await request("api/config");
@@ -1727,6 +1940,12 @@ async function openConfigEditor() {
   } catch (error) {
     showToast(error.message, true);
   }
+}
+
+function openConfigEditor() {
+  guardUnsaved(() => {
+    void performOpenConfigEditor();
+  }, { flushSave: true });
 }
 
 async function saveConfigEditor() {
@@ -1765,7 +1984,7 @@ onMounted(() => {
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("storage", handleStorageEvent);
   window.addEventListener("pagehide", saveViewPreferences);
-  window.addEventListener("beforeunload", saveViewPreferences);
+  window.addEventListener("beforeunload", handleBeforeUnload);
 });
 
 onBeforeUnmount(() => {
@@ -1777,11 +1996,18 @@ onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeyDown);
   window.removeEventListener("storage", handleStorageEvent);
   window.removeEventListener("pagehide", saveViewPreferences);
-  window.removeEventListener("beforeunload", saveViewPreferences);
+  window.removeEventListener("beforeunload", handleBeforeUnload);
 });
 
 function onKeyDown(event) {
   if (props.shellContext && !props.shellContext.isActive?.()) {
+    return;
+  }
+  if (unsavedConfirm.value.open) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      void resolveUnsavedConfirm("cancel");
+    }
     return;
   }
   if (
@@ -1865,6 +2091,7 @@ defineExpose({
 <template>
   <main ref="workspace" class="workspace" :style="workspaceStyle">
     <PairingTable
+      ref="pairingTable"
       :items="leftItems"
       :all-count="leftItems.length"
       :right-by-id="rightById"
@@ -1950,6 +2177,7 @@ defineExpose({
         :right-frame="selectedRightFrame"
         :cache-key="contentRevision"
         :copied-config="copiedPairConfig"
+        :guard-unsaved="guardUnsaved"
         @cutout-mode="setCutoutMode"
         @update-process="updatePairProcess"
         @copy-config="copyPairConfig"
@@ -1989,4 +2217,49 @@ defineExpose({
     @close="closeResourcePicker"
     @confirm="confirmResourcePicker"
   />
+
+  <div
+    v-if="unsavedConfirm.open"
+    class="config-editor-backdrop"
+    @click.self="resolveUnsavedConfirm('cancel')"
+  >
+    <section
+      class="config-editor unsaved-confirm-dialog"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="t('unsavedSwitchTitle')"
+    >
+      <header class="config-editor-heading">
+        <div>
+          <strong>{{ t("unsavedSwitchTitle") }}</strong>
+        </div>
+      </header>
+      <div class="unsaved-confirm-body">
+        {{ t("unsavedSwitchMessage", { parts: unsavedConfirm.parts }) }}
+      </div>
+      <footer class="config-editor-footer">
+        <button
+          class="button button-secondary compact-button"
+          type="button"
+          @click="resolveUnsavedConfirm('cancel')"
+        >
+          {{ t("cancel") }}
+        </button>
+        <button
+          class="button button-secondary compact-button unsaved-discard-button"
+          type="button"
+          @click="resolveUnsavedConfirm('discard')"
+        >
+          {{ t("unsavedDiscard") }}
+        </button>
+        <button
+          class="button button-primary compact-button"
+          type="button"
+          @click="resolveUnsavedConfirm('save')"
+        >
+          {{ t("unsavedSaveAndContinue") }}
+        </button>
+      </footer>
+    </section>
+  </div>
 </template>
