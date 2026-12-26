@@ -139,7 +139,7 @@ def parse_args():
     parser.add_argument("--dit-model", required=True)
     parser.add_argument("--vae-model", default="")
     parser.add_argument("--gpu", type=int, default=-1)
-    parser.add_argument("--creativity", type=int, default=4)
+    parser.add_argument("--creativity", type=int, default=3)
     parser.add_argument("--ready-file", default="")
     parser.add_argument("--telemetry-file", default="")
     return parser.parse_args()

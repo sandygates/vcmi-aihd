@@ -650,47 +650,75 @@ void deditherBilateral1x(DecodedImage & image)
 {
 	if(image.width == 0 || image.height == 0)
 		return;
-	const size_t expectedBytes =
-		static_cast<size_t>(image.width) * image.height * 4;
+	const size_t pixelCount =
+		static_cast<size_t>(image.width) * image.height;
+	const size_t expectedBytes = pixelCount * 4;
 	if(image.pixels.size() != expectedBytes)
 		return;
 
-	constexpr float sigmaColor = 36.0f;
-	constexpr float invTwoSigmaColorSq = 1.0f / (2.0f * sigmaColor * sigmaColor);
-	// sigmaSpace = 1.0f -> exp(-(dx^2 + dy^2) / 2)
-	const float spatialWeights[3][3] = {
-		{0.36787944f, 0.60653066f, 0.36787944f},
-		{0.60653066f, 1.0f, 0.60653066f},
-		{0.36787944f, 0.60653066f, 0.36787944f},
+	struct YCbCrPixel
+	{
+		float y = 0.0f;
+		float cb = 0.0f;
+		float cr = 0.0f;
 	};
 
-	const std::vector<unsigned char> source = image.pixels;
 	const int width = static_cast<int>(image.width);
 	const int height = static_cast<int>(image.height);
+	std::vector<YCbCrPixel> current(pixelCount);
+	std::vector<unsigned char> alpha(pixelCount, 0);
+	std::vector<unsigned char> editable(pixelCount, 0);
+
+	for(size_t i = 0; i < pixelCount; ++i)
+	{
+		const unsigned char * px = image.pixels.data() + i * 4;
+		const unsigned char a = px[3];
+		alpha[i] = a;
+		const bool isH3Shadow =
+			(a > 0 && a < 255 && px[0] == 0 && px[1] == 0 && px[2] == 0);
+		editable[i] = (a > 0 && !isH3Shadow) ? 1 : 0;
+
+		const float r = static_cast<float>(px[0]);
+		const float g = static_cast<float>(px[1]);
+		const float b = static_cast<float>(px[2]);
+		current[i] = YCbCrPixel{
+			0.299f * r + 0.587f * g + 0.114f * b,
+			-0.168736f * r - 0.331264f * g + 0.5f * b,
+			0.5f * r - 0.418688f * g - 0.081312f * b,
+		};
+	}
+
+	auto medianOf = [](std::array<float, 8> & values, size_t count) -> float
+	{
+		std::sort(values.begin(), values.begin() + static_cast<ptrdiff_t>(count));
+		if((count & 1u) != 0)
+			return values[count / 2];
+		return 0.5f * (values[count / 2 - 1] + values[count / 2]);
+	};
+
+	// Stage 1: bounded luma-gated 3x3 chroma impulse filter removes isolated off-hue
+	// 256-color palette speckles while preserving 1x1 luminance catchlights and
+	// high-chroma features (dC > 54, e.g. tiny flowers/gems).
+	std::vector<YCbCrPixel> next = current;
+	constexpr float impulseYGate = 28.0f;
+	constexpr float impulseCMin = 12.0f;
+	constexpr float impulseCMax = 54.0f;
+	constexpr float impulseSimDistSq = 14.0f * 14.0f;
 
 	for(int y = 0; y < height; ++y)
 	{
 		const size_t rowBase = static_cast<size_t>(y) * image.width;
 		for(int x = 0; x < width; ++x)
 		{
-			const size_t offset = (rowBase + static_cast<size_t>(x)) * 4;
-			const unsigned char * center = source.data() + offset;
-			const unsigned char centerAlpha = center[3];
-			if(centerAlpha == 0)
+			const size_t idx = rowBase + static_cast<size_t>(x);
+			if(editable[idx] == 0)
 				continue;
-			if(centerAlpha < 255
-				&& center[0] == 0 && center[1] == 0 && center[2] == 0)
-			{
-				continue;
-			}
 
-			const float cr = static_cast<float>(center[0]);
-			const float cg = static_cast<float>(center[1]);
-			const float cb = static_cast<float>(center[2]);
-			float accR = 0.0f;
-			float accG = 0.0f;
-			float accB = 0.0f;
-			float weightSum = 0.0f;
+			const unsigned char ca = alpha[idx];
+			const YCbCrPixel center = current[idx];
+			std::array<float, 8> nbCb{};
+			std::array<float, 8> nbCr{};
+			size_t nbCount = 0;
 
 			for(int dy = -1; dy <= 1; ++dy)
 			{
@@ -698,47 +726,183 @@ void deditherBilateral1x(DecodedImage & image)
 				const size_t nRowBase = static_cast<size_t>(ny) * image.width;
 				for(int dx = -1; dx <= 1; ++dx)
 				{
+					if(dy == 0 && dx == 0)
+						continue;
 					const int nx = std::clamp(x + dx, 0, width - 1);
-					const unsigned char * neighbor =
-						source.data() + (nRowBase + static_cast<size_t>(nx)) * 4;
-					const unsigned char neighborAlpha = neighbor[3];
-					if(neighborAlpha == 0)
+					const size_t nIdx = nRowBase + static_cast<size_t>(nx);
+					const unsigned char na = alpha[nIdx];
+					if(na == 0 || (ca == 255 && na < 255))
 						continue;
-					if(centerAlpha == 255 && neighborAlpha < 255)
-						continue;
-
-					const float nr = static_cast<float>(neighbor[0]);
-					const float ng = static_cast<float>(neighbor[1]);
-					const float nb = static_cast<float>(neighbor[2]);
-					const float dr = nr - cr;
-					const float dg = ng - cg;
-					const float db = nb - cb;
-					const float dist2 =
-						0.55f * dr * dr + 0.84f * dg * dg + 0.36f * db * db;
-					const float weight =
-						spatialWeights[dy + 1][dx + 1]
-						* std::exp(-dist2 * invTwoSigmaColorSq);
-					accR += nr * weight;
-					accG += ng * weight;
-					accB += nb * weight;
-					weightSum += weight;
+					if(std::fabs(current[nIdx].y - center.y) <= impulseYGate)
+					{
+						nbCb[nbCount] = current[nIdx].cb;
+						nbCr[nbCount] = current[nIdx].cr;
+						++nbCount;
+					}
 				}
 			}
 
-			if(weightSum > 1e-6f)
+			if(nbCount >= 4)
 			{
-				unsigned char * dst = image.pixels.data() + offset;
-				dst[0] = static_cast<unsigned char>(
-					std::clamp(std::lround(accR / weightSum), 0L, 255L)
-				);
-				dst[1] = static_cast<unsigned char>(
-					std::clamp(std::lround(accG / weightSum), 0L, 255L)
-				);
-				dst[2] = static_cast<unsigned char>(
-					std::clamp(std::lround(accB / weightSum), 0L, 255L)
-				);
+				std::array<float, 8> sortedCb = nbCb;
+				std::array<float, 8> sortedCr = nbCr;
+				const float medCb = medianOf(sortedCb, nbCount);
+				const float medCr = medianOf(sortedCr, nbCount);
+				const float dCenter =
+					std::hypot(center.cb - medCb, center.cr - medCr);
+				if(dCenter > impulseCMin && dCenter <= impulseCMax)
+				{
+					size_t similarCount = 0;
+					for(size_t k = 0; k < nbCount; ++k)
+					{
+						const float dcb = nbCb[k] - center.cb;
+						const float dcr = nbCr[k] - center.cr;
+						if(dcb * dcb + dcr * dcr < impulseSimDistSq)
+							++similarCount;
+					}
+					if(similarCount <= 1)
+					{
+						next[idx].cb = medCb;
+						next[idx].cr = medCr;
+					}
+				}
 			}
 		}
+	}
+	current.swap(next);
+
+	// sigmaSpace = 1.0f -> exp(-(dx^2 + dy^2) / 2)
+	const float spatialWeights[3][3] = {
+		{0.36787944f, 0.60653066f, 0.36787944f},
+		{0.60653066f, 1.0f, 0.60653066f},
+		{0.36787944f, 0.60653066f, 0.36787944f},
+	};
+
+	// Stage 2: 2-pass adaptive edge-preserving luminance bilateral.
+	// Pass 1 (sigmaY=24) softens general 1x dithering; pass 2 (sigmaY=14) only
+	// smooths residual low-contrast mottling while keeping medium-contrast micro
+	// features (eyes, feathers, roof tiles, helmet relief) intact.
+	constexpr float sigmaYPasses[2] = {24.0f, 14.0f};
+	constexpr float sigmaCForY = 26.0f;
+	constexpr float invTwoSigmaCForYSq = 1.0f / (2.0f * sigmaCForY * sigmaCForY);
+	for(int pass = 0; pass < 2; ++pass)
+	{
+		const float sigmaY = sigmaYPasses[pass];
+		const float invTwoSigmaYSq = 1.0f / (2.0f * sigmaY * sigmaY);
+		next = current;
+		for(int y = 0; y < height; ++y)
+		{
+			const size_t rowBase = static_cast<size_t>(y) * image.width;
+			for(int x = 0; x < width; ++x)
+			{
+				const size_t idx = rowBase + static_cast<size_t>(x);
+				if(editable[idx] == 0)
+					continue;
+				const unsigned char ca = alpha[idx];
+				const YCbCrPixel center = current[idx];
+				float accY = 0.0f;
+				float weightSum = 0.0f;
+
+				for(int dy = -1; dy <= 1; ++dy)
+				{
+					const int ny = std::clamp(y + dy, 0, height - 1);
+					const size_t nRowBase = static_cast<size_t>(ny) * image.width;
+					for(int dx = -1; dx <= 1; ++dx)
+					{
+						const int nx = std::clamp(x + dx, 0, width - 1);
+						const size_t nIdx = nRowBase + static_cast<size_t>(nx);
+						const unsigned char na = alpha[nIdx];
+						if(na == 0 || (ca == 255 && na < 255))
+							continue;
+						const YCbCrPixel neighbor = current[nIdx];
+						const float dyVal = neighbor.y - center.y;
+						const float dcb = neighbor.cb - center.cb;
+						const float dcr = neighbor.cr - center.cr;
+						const float weight =
+							spatialWeights[dy + 1][dx + 1] * std::exp(
+								-dyVal * dyVal * invTwoSigmaYSq
+								- (dcb * dcb + dcr * dcr) * invTwoSigmaCForYSq
+							);
+						accY += neighbor.y * weight;
+						weightSum += weight;
+					}
+				}
+				if(weightSum > 1e-6f)
+					next[idx].y = accY / weightSum;
+			}
+		}
+		current.swap(next);
+	}
+
+	// Stage 3: 2-pass chroma-bounded luma-guided chroma bilateral.
+	constexpr float sigmaYGuide = 22.0f;
+	constexpr float sigmaCChroma = 36.0f;
+	constexpr float invTwoSigmaYGuideSq = 1.0f / (2.0f * sigmaYGuide * sigmaYGuide);
+	constexpr float invTwoSigmaCChromaSq =
+		1.0f / (2.0f * sigmaCChroma * sigmaCChroma);
+	for(int pass = 0; pass < 2; ++pass)
+	{
+		next = current;
+		for(int y = 0; y < height; ++y)
+		{
+			const size_t rowBase = static_cast<size_t>(y) * image.width;
+			for(int x = 0; x < width; ++x)
+			{
+				const size_t idx = rowBase + static_cast<size_t>(x);
+				if(editable[idx] == 0)
+					continue;
+				const unsigned char ca = alpha[idx];
+				const YCbCrPixel center = current[idx];
+				float accCb = 0.0f;
+				float accCr = 0.0f;
+				float weightSum = 0.0f;
+
+				for(int dy = -1; dy <= 1; ++dy)
+				{
+					const int ny = std::clamp(y + dy, 0, height - 1);
+					const size_t nRowBase = static_cast<size_t>(ny) * image.width;
+					for(int dx = -1; dx <= 1; ++dx)
+					{
+						const int nx = std::clamp(x + dx, 0, width - 1);
+						const size_t nIdx = nRowBase + static_cast<size_t>(nx);
+						const unsigned char na = alpha[nIdx];
+						if(na == 0 || (ca == 255 && na < 255))
+							continue;
+						const YCbCrPixel neighbor = current[nIdx];
+						const float dyVal = neighbor.y - center.y;
+						const float dcb = neighbor.cb - center.cb;
+						const float dcr = neighbor.cr - center.cr;
+						const float weight = spatialWeights[dy + 1][dx + 1] * std::exp(
+							-dyVal * dyVal * invTwoSigmaYGuideSq
+							- (dcb * dcb + dcr * dcr) * invTwoSigmaCChromaSq
+						);
+						accCb += neighbor.cb * weight;
+						accCr += neighbor.cr * weight;
+						weightSum += weight;
+					}
+				}
+				if(weightSum > 1e-6f)
+				{
+					next[idx].cb = accCb / weightSum;
+					next[idx].cr = accCr / weightSum;
+				}
+			}
+		}
+		current.swap(next);
+	}
+
+	for(size_t i = 0; i < pixelCount; ++i)
+	{
+		if(editable[i] == 0)
+			continue;
+		const YCbCrPixel px = current[i];
+		const float r = px.y + 1.402f * px.cr;
+		const float g = px.y - 0.344136f * px.cb - 0.714136f * px.cr;
+		const float b = px.y + 1.772f * px.cb;
+		unsigned char * dst = image.pixels.data() + i * 4;
+		dst[0] = static_cast<unsigned char>(std::clamp(std::lround(r), 0L, 255L));
+		dst[1] = static_cast<unsigned char>(std::clamp(std::lround(g), 0L, 255L));
+		dst[2] = static_cast<unsigned char>(std::clamp(std::lround(b), 0L, 255L));
 	}
 }
 

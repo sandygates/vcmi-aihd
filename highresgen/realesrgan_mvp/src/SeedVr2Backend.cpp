@@ -823,6 +823,11 @@ private:
 			arguments.push_back(QStringLiteral("--gpu"));
 			arguments.push_back(QString::number(gpu));
 		}
+		if(backendName == "kandinsky-python")
+		{
+			arguments.push_back(QStringLiteral("--creativity"));
+			arguments.push_back(QStringLiteral("3"));
+		}
 		process->setProgram(QString::fromStdWString(pythonExecutable.wstring()));
 		process->setArguments(arguments);
 		process->start();

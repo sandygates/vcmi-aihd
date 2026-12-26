@@ -2143,15 +2143,54 @@ void testDeditherBilateral1x()
 	CHECK(edge.pixels[8] == 20 && edge.pixels[11] == 255);
 	CHECK(edge.pixels[12] == 220 && edge.pixels[15] == 255);
 
-	// 3. Kandinsky cache key carries the bilateral pre-filter version tag.
+	// 3. Isolated off-hue palette speckle is removed while 1x1 luminance catchlights
+	//    and high-chroma 1px features are preserved.
+	HighResMvp::DecodedImage speckle;
+	speckle.width = 5;
+	speckle.height = 5;
+	speckle.pixels.resize(5 * 5 * 4);
+	for(size_t i = 0; i < 25; ++i)
+	{
+		speckle.pixels[i * 4 + 0] = 92;
+		speckle.pixels[i * 4 + 1] = 106;
+		speckle.pixels[i * 4 + 2] = 187;
+		speckle.pixels[i * 4 + 3] = 255;
+	}
+	// Pink quantization speckle inside blue roof (same luma, off-hue).
+	speckle.pixels[centerOff + 0] = 156;
+	speckle.pixels[centerOff + 1] = 96;
+	speckle.pixels[centerOff + 2] = 168;
+	HighResMvp::deditherBilateral1x(speckle);
+	CHECK(speckle.pixels[centerOff + 0] < 115);
+	CHECK(speckle.pixels[centerOff + 2] > 170);
+
+	// 1x1 white eye catchlight on dark pupil stays bright.
+	HighResMvp::DecodedImage catchlight;
+	catchlight.width = 5;
+	catchlight.height = 5;
+	catchlight.pixels.resize(5 * 5 * 4);
+	for(size_t i = 0; i < 25; ++i)
+	{
+		catchlight.pixels[i * 4 + 0] = 20;
+		catchlight.pixels[i * 4 + 1] = 20;
+		catchlight.pixels[i * 4 + 2] = 20;
+		catchlight.pixels[i * 4 + 3] = 255;
+	}
+	catchlight.pixels[centerOff + 0] = 240;
+	catchlight.pixels[centerOff + 1] = 240;
+	catchlight.pixels[centerOff + 2] = 240;
+	HighResMvp::deditherBilateral1x(catchlight);
+	CHECK(catchlight.pixels[centerOff + 0] >= 235);
+
+	// 4. Kandinsky cache key carries the YCbCr de-dither version tag.
 	const std::string kandKey = HighResMvp::seedVr2CacheKey(
 		L"kandinsky_imagesr_20_flash", 4, 42, "abc"
 	);
 	const std::string seedKey = HighResMvp::seedVr2CacheKey(
 		L"seedvr2_ema_3b_fp8_e4m3fn", 4, 42, "abc"
 	);
-	CHECK(kandKey.find(":bil1x36:") != std::string::npos);
-	CHECK(seedKey.find(":bil1x36:") == std::string::npos);
+	CHECK(kandKey.find(":ycc2414c3:") != std::string::npos);
+	CHECK(seedKey.find(":ycc2414c3:") == std::string::npos);
 }
 
 void testBilateralDenoise()
