@@ -85,6 +85,22 @@ const emit = defineEmits([
   "open-external-mapping",
 ]);
 
+function formatHeadingItemLabel(item, frameIndex) {
+  if (!item) return "";
+  const frameCount = Math.max(1, Number(item.sourceFrameCount || 1));
+  if (item.animation || frameCount > 1) {
+    return `${item.name} #${frameIndex}`;
+  }
+  return item.name || "";
+}
+
+const selectedCompareLabel = computed(() => {
+  const leftText = formatHeadingItemLabel(props.leftItem, props.leftFrame);
+  const rightText = formatHeadingItemLabel(props.rightItem, props.rightFrame);
+  if (leftText && rightText) return `${leftText} → ${rightText}`;
+  return leftText || rightText;
+});
+
 const PREVIEW_PREFS_STORAGE_KEY = "defPairing.previewPrefs.v1";
 const VALID_COMPARE_MODES = new Set(["side", "overlay", "diff"]);
 const VALID_TARGET_HD_MODES = new Set(["original", "split", "hd", "side-by-side"]);
@@ -3727,6 +3743,13 @@ defineExpose({
       <div>
         <strong>{{ t("compareHeading") }}</strong>
       </div>
+      <span
+        v-if="selectedCompareLabel"
+        class="panel-subtle"
+        :title="selectedCompareLabel"
+      >
+        {{ selectedCompareLabel }}
+      </span>
     </div>
     <div class="preview-toolbar">
       <div class="segmented preview-control-group">

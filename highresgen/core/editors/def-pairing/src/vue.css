@@ -164,6 +164,7 @@ body.is-resizing-panes {
 
 .panel-heading > div:first-child {
   min-width: 0;
+  flex: 0 1 auto;
   display: flex;
   align-items: baseline;
   gap: 7px;
@@ -171,12 +172,14 @@ body.is-resizing-panes {
 
 .wire-heading strong,
 .panel-heading strong {
+  flex: none;
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
 }
 
-.panel-heading .panel-count {
+.panel-heading .panel-count,
+.panel-heading .panel-subtle {
   min-width: 0;
   overflow: hidden;
   color: var(--text-muted);
@@ -184,6 +187,11 @@ body.is-resizing-panes {
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.panel-heading .panel-subtle {
+  flex: 0 1 auto;
+  text-align: right;
 }
 
 .wire-heading-actions {

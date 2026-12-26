@@ -155,6 +155,23 @@ const isDuplicatePreview = computed(() =>
   && Boolean(artworkState.preview.conflictId)
 );
 
+const previewSubtle = computed(() => {
+  void artworkState.filesVersion;
+  if (artworkState.preview.multiple) {
+    const count =
+      artworkState.preview.multiCount || artworkState.selectedRowIds.size;
+    return t("preview.multiSelectedName", { count });
+  }
+  if (!artworkState.preview.id) {
+    return "";
+  }
+  return (
+    artworkState.preview.detail?.name
+    || getAnyResource(artworkState.preview.id)?.fileName
+    || artworkState.preview.id
+  );
+});
+
 function modeDisabled(mode) {
   if (artworkState.preview.multiple) {
     return true;
@@ -2424,6 +2441,7 @@ onBeforeUnmount(() => {
     tag="aside"
     panel-class="preview-panel"
     :title="t('preview.heading')"
+    :subtle="previewSubtle"
   >
     <template #controls>
       <div class="panel-toolbar preview-toolbar">

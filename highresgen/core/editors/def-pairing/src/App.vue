@@ -2136,6 +2136,7 @@ defineExpose({
     <CandidatePanel
       ref="candidatePanel"
       :left-item="selectedLeft"
+      :left-frame="selectedLeftFrame"
       :right-by-id="rightById"
       :pairs="pairs"
       :external-pair="currentExternalPair"

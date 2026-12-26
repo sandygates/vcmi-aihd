@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { Columns2, Image as ImageIcon, LayoutPanelLeft, Sparkles } from "@lucide/vue";
 import { t } from "../../lib/i18n.js";
 import {
@@ -11,11 +11,41 @@ import {
   artReplaceState,
   attachMappingPreviewElements,
   detachMappingPreviewElements,
+  isMappingPairUnmapped,
+  mappingItem,
+  selectedMappingPair,
   setMappingCutoutEnabled,
   setMappingHdMode,
   setMappingPreviewZoom,
 } from "../../stores/artReplaceStore.js";
 import StudioPanel from "../common/StudioPanel.vue";
+
+function formatItemLabel(item, frameIndex) {
+  if (!item) return "";
+  const frameCount = Math.max(
+    1,
+    Number(item.sourceFrameCount || item.frames?.length || 1)
+  );
+  if (item.animation || frameCount > 1) {
+    return `${item.name} #${frameIndex}`;
+  }
+  return item.name || "";
+}
+
+const previewSubtle = computed(() => {
+  const pair = selectedMappingPair();
+  if (!pair) return "";
+  const left = mappingItem("left", pair.leftId);
+  if (!left) return "";
+  const leftLabel = formatItemLabel(left, pair.leftFrameIndex);
+  if (isMappingPairUnmapped(pair)) {
+    return leftLabel;
+  }
+  const right = mappingItem("right", pair.rightId);
+  if (!right) return leftLabel;
+  const rightLabel = formatItemLabel(right, pair.rightFrameIndex);
+  return rightLabel ? `${leftLabel} → ${rightLabel}` : leftLabel;
+});
 
 const hdModesRef = ref(null);
 const cutoutToggleRef = ref(null);
@@ -60,6 +90,7 @@ onBeforeUnmount(() => {
     tag="aside"
     panel-class="mapping-preview-panel"
     :title="t('preview.heading')"
+    :subtle="previewSubtle"
   >
     <template #controls>
       <div class="panel-toolbar mapping-preview-toolbar">

@@ -369,6 +369,23 @@ const previewAsset = computed(() => {
   return null;
 });
 
+const activeScopeSubtle = computed(() => {
+  if (activeProfile.value) return activeProfile.value.name;
+  if (isAllOverview.value) return t("processing.tabAllAssetsOverview");
+  return "";
+});
+
+const editorSubtle = computed(() => {
+  const parts = [];
+  if (activeProfile.value) {
+    parts.push(`${activeProfile.value.name}.json`);
+  }
+  if (previewAsset.value) {
+    parts.push(previewAsset.value.fileName || previewAsset.value.name || "");
+  }
+  return parts.filter(Boolean).join(" · ");
+});
+
 const previewAssetOrigUrl = computed(() => {
   const res = previewAsset.value;
   if (!res) return "";
@@ -949,7 +966,7 @@ defineExpose({
     <StudioPanel
       panel-class="processing-scope-panel"
       :title="t('processing.tabProfilesPanelTitle')"
-      :meta="t('processing.tabProfilesCount', { count: profiles.length })"
+      :count="t('processing.tabProfilesCount', { count: profiles.length })"
     >
       <template #controls>
         <div class="panel-controls-stack">
@@ -1071,8 +1088,9 @@ defineExpose({
     <!-- 中栏：已绑定目录 + 受影响素材列表 -->
     <StudioPanel
       panel-class="processing-assets-panel"
-      :title="activeProfile ? t('processing.tabProfileScopeTitle', { name: activeProfile.name }) : t('processing.tabAssetsPanelTitle')"
-      :meta="t('processing.tabAssetsCount', { count: scopedAssets.length })"
+      :title="t('processing.tabAssetsPanelTitle')"
+      :count="t('processing.tabAssetsCount', { count: scopedAssets.length })"
+      :subtle="activeScopeSubtle"
     >
       <template #controls>
         <div class="panel-controls-stack">
@@ -1232,8 +1250,9 @@ defineExpose({
     <!-- 右栏：当前命名配置参数编辑 -->
     <StudioPanel
       panel-class="processing-editor-panel"
-      :title="activeProfile ? `${activeProfile.name}.json` : t('processing.tabEditorTitleEmpty')"
-      :meta="form.dirty ? t('processing.tabUnsaved') : ''"
+      :title="t('processing.tabEditorTitleEmpty')"
+      :count="form.dirty ? t('processing.tabUnsaved') : ''"
+      :subtle="editorSubtle"
     >
       <div class="processing-editor-body">
         <template v-if="activeProfile">

@@ -34,6 +34,18 @@ const previewName = computed(() => {
   );
 });
 
+const propertiesSubtle = computed(() => {
+  if (artworkState.preview.multiple) {
+    const count =
+      artworkState.preview.multiCount || artworkState.selectedRowIds.size;
+    return t("preview.multiSelectedName", { count });
+  }
+  if (!artworkState.preview.id) {
+    return "";
+  }
+  return previewName.value;
+});
+
 const previewPath = computed(() => {
   if (artworkState.preview.multiple) {
     const total =
@@ -105,6 +117,7 @@ const previewSource = computed(() => {
   <StudioPanel
     panel-class="properties-panel"
     :title="t('properties.heading')"
+    :subtle="propertiesSubtle"
     :aria-label="t('properties.heading')"
   >
     <div class="properties-body">

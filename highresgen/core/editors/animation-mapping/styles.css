@@ -452,8 +452,10 @@ p {
 .creature-summary {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
   min-width: 0;
+  flex: 0 1 auto;
   overflow: hidden;
   flex-wrap: nowrap;
 }

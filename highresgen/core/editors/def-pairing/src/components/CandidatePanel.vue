@@ -27,6 +27,10 @@ const props = defineProps({
     type: Object,
     default: null,
   },
+  leftFrame: {
+    type: Number,
+    default: 0,
+  },
   rightById: {
     type: Map,
     required: true,
@@ -352,6 +356,15 @@ const visibleFrameCount = computed(() => {
   return count;
 });
 
+const selectedTargetLabel = computed(() => {
+  const item = props.leftItem;
+  if (!item) return "";
+  if (item.animation || frameCountFor(item) > 1) {
+    return `${item.name} #${props.leftFrame}`;
+  }
+  return item.name || "";
+});
+
 const topSpacerHeight = computed(() => viewportStart.value * ROW_HEIGHT);
 const bottomSpacerHeight = computed(() => {
   return Math.max(
@@ -540,6 +553,13 @@ function onTableKeyDown(event) {
         <strong>{{ t("candidateHeading") }}</strong>
         <span class="panel-count">{{ t("frameCountLabel", { count: visibleFrameCount }) }}</span>
       </div>
+      <span
+        v-if="selectedTargetLabel"
+        class="panel-subtle"
+        :title="selectedTargetLabel"
+      >
+        {{ selectedTargetLabel }}
+      </span>
     </div>
 
     <div class="panel-controls candidate-toolbar">

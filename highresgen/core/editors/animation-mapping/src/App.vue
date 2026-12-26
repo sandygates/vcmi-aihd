@@ -1739,14 +1739,14 @@ defineExpose({
 
     <main class="editor-workspace">
       <header class="panel-header editor-header">
-        <div class="editor-header-left">
+        <div class="panel-header-title">
           <h2>{{ t("editorHeading") }}</h2>
-          <CreatureSummaryBar
-            :creature="currentCreature"
-            :status-message="summaryStatus"
-            :is-alert="summaryAlert"
-          />
         </div>
+        <CreatureSummaryBar
+          :creature="currentCreature"
+          :status-message="summaryStatus"
+          :is-alert="summaryAlert"
+        />
       </header>
 
       <div class="editor-toolbar">
