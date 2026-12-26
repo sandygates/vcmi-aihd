@@ -5467,24 +5467,173 @@ void HighResContourEditorModule::runInteractiveGrabCut(
 		}
 	}
 
-	const int r2 = seedRadius * seedRadius;
-	for(const QPoint & seed : fgSeeds)
+	const QImage rgbCanvas = canvas232x256.convertToFormat(QImage::Format_RGBA8888);
+	double bgR = 0.0;
+	double bgG = 0.0;
+	double bgB = 0.0;
+	int bgCount = 0;
+	for(int y = 0; y < contourCanvasHeight; ++y)
 	{
-		const int y0 = std::max(border, seed.y() - seedRadius);
-		const int y1 = std::min(contourCanvasHeight - 1 - border, seed.y() + seedRadius);
-		const int x0 = std::max(border, seed.x() - seedRadius);
-		const int x1 = std::min(contourCanvasWidth - 1 - border, seed.x() + seedRadius);
+		const uchar * row = rgbCanvas.constScanLine(y);
+		for(int x = 0; x < contourCanvasWidth; ++x)
+		{
+			if(x < border || x >= contourCanvasWidth - border || y < border || y >= contourCanvasHeight - border)
+			{
+				bgR += row[x * 4];
+				bgG += row[x * 4 + 1];
+				bgB += row[x * 4 + 2];
+				++bgCount;
+			}
+		}
+	}
+	if(bgCount > 0)
+	{
+		bgR /= bgCount;
+		bgG /= bgCount;
+		bgB /= bgCount;
+	}
+
+	const auto sampleMeanRgb = [&](int cx, int cy, double & rOut, double & gOut, double & bOut)
+	{
+		rOut = gOut = bOut = 0.0;
+		int cnt = 0;
+		for(int dy = -1; dy <= 1; ++dy)
+		{
+			const int y = std::clamp(cy + dy, 0, contourCanvasHeight - 1);
+			const uchar * row = rgbCanvas.constScanLine(y);
+			for(int dx = -1; dx <= 1; ++dx)
+			{
+				const int x = std::clamp(cx + dx, 0, contourCanvasWidth - 1);
+				rOut += row[x * 4];
+				gOut += row[x * 4 + 1];
+				bOut += row[x * 4 + 2];
+				++cnt;
+			}
+		}
+		if(cnt > 0)
+		{
+			rOut /= cnt;
+			gOut /= cnt;
+			bOut /= cnt;
+		}
+	};
+
+	const auto paintLabelDisk = [&](int cx, int cy, int rad, uchar labelValue)
+	{
+		const int r2 = rad * rad;
+		const int y0 = std::max(border, cy - rad);
+		const int y1 = std::min(contourCanvasHeight - 1 - border, cy + rad);
+		const int x0 = std::max(border, cx - rad);
+		const int x1 = std::min(contourCanvasWidth - 1 - border, cx + rad);
 		for(int y = y0; y <= y1; ++y)
 		{
 			uchar * row = labels.scanLine(y);
-			const int dy = y - seed.y();
+			const int dy = y - cy;
 			for(int x = x0; x <= x1; ++x)
 			{
-				const int dx = x - seed.x();
+				const int dx = x - cx;
 				if(dx * dx + dy * dy <= r2)
-					row[x] = HighResOpenCVGrabCut::Foreground;
+					row[x] = labelValue;
 			}
 		}
+	};
+
+	// Place small foreground and background seeds on opposite sides of the local edge
+	// while keeping the cursor neighborhood unconstrained so GrabCut cuts through the edge
+	// instead of detouring around the cursor.
+	const int edgeSearchRadius = std::clamp(seedRadius, 4, 12);
+	const QPoint primarySeed = fgSeeds.front();
+	int bestEx = primarySeed.x();
+	int bestEy = primarySeed.y();
+	double bestMag = 0.0;
+	double bestGx = 0.0;
+	double bestGy = 0.0;
+	const int sy0 = std::max(border + 1, primarySeed.y() - edgeSearchRadius);
+	const int sy1 = std::min(contourCanvasHeight - 2 - border, primarySeed.y() + edgeSearchRadius);
+	const int sx0 = std::max(border + 1, primarySeed.x() - edgeSearchRadius);
+	const int sx1 = std::min(contourCanvasWidth - 2 - border, primarySeed.x() + edgeSearchRadius);
+	for(int y = sy0; y <= sy1; ++y)
+	{
+		const uchar * rPrev = rgbCanvas.constScanLine(y - 1);
+		const uchar * rCur = rgbCanvas.constScanLine(y);
+		const uchar * rNext = rgbCanvas.constScanLine(y + 1);
+		for(int x = sx0; x <= sx1; ++x)
+		{
+			const int ddx = x - primarySeed.x();
+			const int ddy = y - primarySeed.y();
+			if(ddx * ddx + ddy * ddy > edgeSearchRadius * edgeSearchRadius)
+				continue;
+			double gxSum = 0.0;
+			double gySum = 0.0;
+			double magSq = 0.0;
+			for(int c = 0; c < 3; ++c)
+			{
+				const double gx =
+					-static_cast<double>(rPrev[(x - 1) * 4 + c]) + rPrev[(x + 1) * 4 + c]
+					- 2.0 * rCur[(x - 1) * 4 + c] + 2.0 * rCur[(x + 1) * 4 + c]
+					- rNext[(x - 1) * 4 + c] + rNext[(x + 1) * 4 + c];
+				const double gy =
+					-static_cast<double>(rPrev[(x - 1) * 4 + c]) - 2.0 * rPrev[x * 4 + c] - rPrev[(x + 1) * 4 + c]
+					+ rNext[(x - 1) * 4 + c] + 2.0 * rNext[x * 4 + c] + rNext[(x + 1) * 4 + c];
+				magSq += gx * gx + gy * gy;
+				if(gx * gx + gy * gy > gxSum * gxSum + gySum * gySum)
+				{
+					gxSum = gx;
+					gySum = gy;
+				}
+			}
+			const double distPenalty = 1.0 + 0.12 * std::hypot(ddx, ddy);
+			const double score = std::sqrt(magSq) / distPenalty;
+			if(score > bestMag)
+			{
+				bestMag = score;
+				bestEx = x;
+				bestEy = y;
+				bestGx = gxSum;
+				bestGy = gySum;
+			}
+		}
+	}
+
+	const double gNorm = std::hypot(bestGx, bestGy);
+	if(bestMag > 10.0 && gNorm > 1e-4)
+	{
+		const double nx = bestGx / gNorm;
+		const double ny = bestGy / gNorm;
+		const double sideOffset = 4.5;
+		const int ax = std::clamp(static_cast<int>(std::lround(bestEx + nx * sideOffset)), border + 1, contourCanvasWidth - 2 - border);
+		const int ay = std::clamp(static_cast<int>(std::lround(bestEy + ny * sideOffset)), border + 1, contourCanvasHeight - 2 - border);
+		const int bx = std::clamp(static_cast<int>(std::lround(bestEx - nx * sideOffset)), border + 1, contourCanvasWidth - 2 - border);
+		const int by = std::clamp(static_cast<int>(std::lround(bestEy - ny * sideOffset)), border + 1, contourCanvasHeight - 2 - border);
+
+		double ar = 0.0, ag = 0.0, ab = 0.0;
+		double br = 0.0, bg = 0.0, bb = 0.0;
+		sampleMeanRgb(ax, ay, ar, ag, ab);
+		sampleMeanRgb(bx, by, br, bg, bb);
+		const double distA = std::hypot(ar - bgR, std::hypot(ag - bgG, ab - bgB));
+		const double distB = std::hypot(br - bgR, std::hypot(bg - bgG, bb - bgB));
+		const bool sideAIsFg = std::abs(distA - distB) > 8.0
+			? (distA > distB)
+			: (std::hypot(ax - contourCanvasWidth * 0.5, ay - contourCanvasHeight * 0.5)
+				< std::hypot(bx - contourCanvasWidth * 0.5, by - contourCanvasHeight * 0.5));
+
+		const int fgX = sideAIsFg ? ax : bx;
+		const int fgY = sideAIsFg ? ay : by;
+		const int bgX = sideAIsFg ? bx : ax;
+		const int bgY = sideAIsFg ? by : ay;
+		paintLabelDisk(fgX, fgY, 2, HighResOpenCVGrabCut::Foreground);
+		paintLabelDisk(bgX, bgY, 2, HighResOpenCVGrabCut::Background);
+		// Keep a corridor right around the cursor unconstrained so the min-cut snaps onto the edge.
+		paintLabelDisk(bestEx, bestEy, 1, HighResOpenCVGrabCut::ProbableForeground);
+	}
+	else
+	{
+		setHighResWebJson(
+			response,
+			422,
+			{{"error", QStringLiteral("光标附近无明显边缘")}}
+		);
+		return;
 	}
 
 	const QImage alphaMask = HighResOpenCVGrabCut::refine(canvas232x256, labels, 3);
