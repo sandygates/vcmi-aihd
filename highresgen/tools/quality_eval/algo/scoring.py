@@ -368,6 +368,9 @@ def evaluate_item(
     best_name, best_eval = ordered[0]
     if best_eval["status"] == "VETO":
         auto_winner = "none_acceptable"
+    elif len(ordered) == 1:
+        # An item that only one candidate covers is not a head-to-head win.
+        auto_winner = "single_candidate"
     elif len(ordered) >= 2 and (ordered[0][1]["status"] != "VETO") and (ordered[1][1]["status"] != "VETO") and (ordered[0][1]["final_score"] - ordered[1][1]["final_score"]) < 2.0:
         auto_winner = "tie"
     else:

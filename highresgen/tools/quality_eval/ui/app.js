@@ -1485,6 +1485,9 @@
     document.getElementById("btn-fs-fit")?.addEventListener("click", () => {
       document.querySelector('#zoom-group .btn[data-zoom="fit"]')?.click();
     });
+    document.getElementById("btn-fs-75")?.addEventListener("click", () => {
+      document.querySelector('#zoom-group .btn[data-zoom="0.75"]')?.click();
+    });
     document.getElementById("btn-fs-100")?.addEventListener("click", () => {
       document.querySelector('#zoom-group .btn[data-zoom="1"]')?.click();
     });
