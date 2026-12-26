@@ -16,7 +16,7 @@ import ContextMenu from "../common/ContextMenu.vue";
 const stripRef = ref(null);
 const overflowOpen = ref(false);
 const tabMenu = ref({ open: false, x: 0, y: 0, tabId: null });
-const brandIconUrl = `${import.meta.env.BASE_URL}favicon.svg`;
+const brandIconUrl = `${import.meta.env.BASE_URL}favicon.png`;
 
 const hasDynamicTabs = computed(() => shellTabsState.dynamicTabs.length > 0);
 const activeFixed = computed(() => (

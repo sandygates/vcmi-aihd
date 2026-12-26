@@ -44,6 +44,17 @@ int deferredLauncherQuits = 0;
 bool restoreQuitOnLastWindowClosed = true;
 }
 
+QIcon applicationIcon()
+{
+	QIcon icon;
+	icon.addFile(QStringLiteral(":/highres/app-icon/vcmihighresgen-16.png"), QSize(16, 16));
+	icon.addFile(QStringLiteral(":/highres/app-icon/vcmihighresgen-32.png"), QSize(32, 32));
+	icon.addFile(QStringLiteral(":/highres/app-icon/vcmihighresgen-48.png"), QSize(48, 48));
+	icon.addFile(QStringLiteral(":/highres/app-icon/vcmihighresgen-64.png"), QSize(64, 64));
+	icon.addFile(QStringLiteral(":/highres/app-icon/vcmihighresgen-256.png"), QSize(256, 256));
+	return icon;
+}
+
 void revealInFileBrowser(const QString & path)
 {
 	const QFileInfo info(path);

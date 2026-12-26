@@ -30,6 +30,15 @@ ${rccQmFiles}
 	endif()
 endif()
 
+set(highres_gui_ICON "")
+if(WIN32)
+	set(VCMI_FILE_DESCRIPTION "VCMI AI HD Workbench")
+	set(VCMI_ORIGINAL_FILENAME "vcmihighresgen_gui.exe")
+	set(VCMI_ICON_RESOURCE "IDI_ICON1 ICON \"${CMAKE_CURRENT_SOURCE_DIR}/resources/vcmihighresgen.ico\"")
+	set(highres_gui_ICON "${CMAKE_CURRENT_BINARY_DIR}/vcmihighresgen_gui_versioninfo.rc")
+	configure_file("${CMAKE_SOURCE_DIR}/win/WindowsFileInfo.rc.in" "${highres_gui_ICON}" @ONLY)
+endif()
+
 add_executable(vcmihighresgen_gui
 	"${CMAKE_CURRENT_SOURCE_DIR}/main.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/common/HighResDialogHelpers.cpp"
@@ -78,6 +87,7 @@ add_executable(vcmihighresgen_gui
 	"${CMAKE_CURRENT_SOURCE_DIR}/widgets/HighResWidgetsStatus.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/widgets/HighResWidgetsTree.cpp"
 	"${HIGH_RES_GENERATOR_CORE_DIR}/highresgen-resources.qrc"
+	${highres_gui_ICON}
 	${highres_QM}
 	${highres_TRANSLATION_RESOURCES}
 )

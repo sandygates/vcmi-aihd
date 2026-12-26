@@ -24,6 +24,7 @@
 
 #include <QApplication>
 #include <QElapsedTimer>
+#include <QIcon>
 #include <QTimer>
 
 #include <memory>
@@ -67,6 +68,7 @@ int main(int argc, char * argv[])
 	QElapsedTimer startupTimer;
 	startupTimer.start();
 	QApplication app(argc, argv);
+	app.setWindowIcon(HighResUi::applicationIcon());
 	QCoreApplication::setOrganizationName(QStringLiteral("VCMI"));
 	QCoreApplication::setApplicationName(QStringLiteral("VCMI High Resolution Generator"));
 	QCoreApplication::setApplicationVersion(QStringLiteral("1.0"));

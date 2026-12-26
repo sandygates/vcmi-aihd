@@ -4,4 +4,11 @@
         <file alias="animation.svg">resource-types/animation.svg</file>
         <file alias="packed-images.svg">resource-types/packed-images.svg</file>
     </qresource>
+    <qresource prefix="/highres/app-icon">
+        <file alias="vcmihighresgen-16.png">app-icon/vcmihighresgen-16.png</file>
+        <file alias="vcmihighresgen-32.png">app-icon/vcmihighresgen-32.png</file>
+        <file alias="vcmihighresgen-48.png">app-icon/vcmihighresgen-48.png</file>
+        <file alias="vcmihighresgen-64.png">app-icon/vcmihighresgen-64.png</file>
+        <file alias="vcmihighresgen-256.png">app-icon/vcmihighresgen-256.png</file>
+    </qresource>
 </RCC>

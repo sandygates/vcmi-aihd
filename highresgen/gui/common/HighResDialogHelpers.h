@@ -13,6 +13,7 @@
 
 #include <QColor>
 #include <QDateTime>
+#include <QIcon>
 #include <QImage>
 #include <QString>
 #include <QStringList>
@@ -40,6 +41,8 @@ struct ViewportScroll
 	int vertical = 0;
 };
 
+/// Returns the multi-size application icon for AI HD Studio / Workbench.
+QIcon applicationIcon();
 /// Opens the system file browser at the selected path.
 void revealInFileBrowser(const QString & path);
 /// Keeps QApplication alive while a detached background task is still running.

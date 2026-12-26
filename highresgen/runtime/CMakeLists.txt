@@ -141,6 +141,9 @@ function(highresgen_attach_gui_runtime target)
 			"$<TARGET_FILE_DIR:${target}>/highres/web/def-pairing"
 		COMMAND "${CMAKE_COMMAND}" -E copy_if_different
 			"${HIGH_RES_GENERATOR_CORE_DIR}/web/index.html"
+			"${HIGH_RES_GENERATOR_CORE_DIR}/web/favicon.svg"
+			"${HIGH_RES_GENERATOR_CORE_DIR}/web/favicon.png"
+			"${HIGH_RES_GENERATOR_CORE_DIR}/web/favicon.ico"
 			"${HIGH_RES_GENERATOR_CORE_DIR}/web/gui-placeholder.html"
 			"${HIGH_RES_GENERATOR_CORE_DIR}/web/contour-workbench.js"
 			"${HIGH_RES_GENERATOR_CORE_DIR}/web/contour-workbench.css"
@@ -195,6 +198,9 @@ function(highresgen_install_runtime)
 	install(
 		FILES
 			"${HIGH_RES_GENERATOR_CORE_DIR}/web/index.html"
+			"${HIGH_RES_GENERATOR_CORE_DIR}/web/favicon.svg"
+			"${HIGH_RES_GENERATOR_CORE_DIR}/web/favicon.png"
+			"${HIGH_RES_GENERATOR_CORE_DIR}/web/favicon.ico"
 			"${HIGH_RES_GENERATOR_CORE_DIR}/web/gui-placeholder.html"
 			"${HIGH_RES_GENERATOR_CORE_DIR}/web/contour-workbench.js"
 			"${HIGH_RES_GENERATOR_CORE_DIR}/web/contour-workbench.css"

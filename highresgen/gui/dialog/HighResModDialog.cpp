@@ -358,7 +358,7 @@ HighResModDialog::HighResModDialog(
 	saveTreeButton->setIcon(style()->standardIcon(QStyle::SP_DialogSaveButton));
 	saveTreeButton->setToolTip(tr("Save the resource tree to %1").arg(resourceTreePath()));
 	saveTreeButton->setEnabled(false);
-	advancedButton->setIcon(style()->standardIcon(QStyle::SP_FileDialogDetailedView));
+	advancedButton->setIcon(applicationIcon());
 	advancedButton->setToolTip(tr("Open the HTML resource tree, selection, and preview."));
 	advancedButton->setEnabled(false);
 	connect(advancedButton, &QPushButton::clicked, this, &HighResModDialog::openAdvancedGui);

@@ -593,6 +593,9 @@ bool HighResWebServer::canHandleRequestDirectly(
 	const QString normalizedPath = normalizeRequestPath(path);
 	if(normalizedPath.isEmpty()
 		|| normalizedPath == QStringLiteral("index.html")
+		|| normalizedPath == QStringLiteral("favicon.ico")
+		|| normalizedPath == QStringLiteral("favicon.png")
+		|| normalizedPath == QStringLiteral("favicon.svg")
 		|| normalizedPath == QStringLiteral("api/system/status"))
 	{
 		return true;
@@ -618,6 +621,9 @@ bool HighResWebServer::isImportantRequest(
 	const QString normalizedPath = normalizeRequestPath(path);
 	if(normalizedPath.isEmpty()
 		|| normalizedPath == QStringLiteral("index.html")
+		|| normalizedPath == QStringLiteral("favicon.ico")
+		|| normalizedPath == QStringLiteral("favicon.png")
+		|| normalizedPath == QStringLiteral("favicon.svg")
 		|| normalizedPath == QStringLiteral("api/system/status"))
 	{
 		return method != "GET" && method != "HEAD" && method != "OPTIONS";
@@ -674,6 +680,37 @@ void HighResWebServer::handleRequest(
 				page,
 				"text/html; charset=utf-8"
 			);
+		return;
+	}
+	if(path == QStringLiteral("favicon.ico")
+		|| path == QStringLiteral("favicon.png")
+		|| path == QStringLiteral("favicon.svg"))
+	{
+		if(method != "GET" && method != "HEAD")
+		{
+			setHighResWebNotFound(response);
+			return;
+		}
+		const QByteArray iconBytes = HighResWebAssets::read(
+			HighResWebAssetGroup::Root,
+			path
+		);
+		if(iconBytes.isEmpty())
+		{
+			setHighResWebNotFound(response);
+			return;
+		}
+		QByteArray contentType = "image/x-icon";
+		if(path.endsWith(QStringLiteral(".svg")))
+			contentType = "image/svg+xml";
+		else if(path.endsWith(QStringLiteral(".png")))
+			contentType = "image/png";
+		setHighResWebBytes(
+			response,
+			200,
+			iconBytes,
+			contentType
+		);
 		return;
 	}
 	if(path == QStringLiteral("api/system/status"))
