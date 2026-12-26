@@ -15,6 +15,7 @@ import {
   Layers,
   LocateFixed,
   Maximize2,
+  Scissors,
 } from "@lucide/vue";
 import CompositePlacementsEditor from "./CompositePlacementsEditor.vue";
 import {
@@ -415,6 +416,99 @@ const savedKeepBlackBorder = computed(() => {
   return props.pair?.process?.keepBlackBorder === true;
 });
 
+const savedBlackBorderMode = computed(() => {
+  const raw = String(
+    props.pair?.process?.blackBorderMode
+    ?? props.documentProcess?.blackBorderMode
+    ?? "color"
+  ).trim().toLowerCase();
+  return raw === "original" ? "original" : "color";
+});
+
+const savedBlackBorderColor = computed(() => {
+  const raw = String(
+    props.pair?.process?.blackBorderColor
+    ?? props.documentProcess?.blackBorderColor
+    ?? "#000000"
+  ).trim().toLowerCase();
+  return /^#[0-9a-f]{6}$/.test(raw) ? raw : "#000000";
+});
+
+const detectedBlackBorderLabel = computed(() => {
+  const b = detectedTargetBlackBorder.value;
+  if (!b?.hasBorder) {
+    return t("blackBorderNone");
+  }
+  if (b.top === b.bottom && b.top === b.left && b.top === b.right) {
+    return `${b.top}px`;
+  }
+  const parts = [];
+  if (b.top > 0) parts.push(`T${b.top}`);
+  if (b.bottom > 0) parts.push(`B${b.bottom}`);
+  if (b.left > 0) parts.push(`L${b.left}`);
+  if (b.right > 0) parts.push(`R${b.right}`);
+  return parts.join(" ");
+});
+
+const savedTrimEnabled = computed(() => {
+  return configuredTrimThreshold.value !== null;
+});
+
+const trimBoundsSummary = computed(() => {
+  const b = sourceTrimBounds.value;
+  if (!b || !b.width || !b.height) {
+    return "";
+  }
+  return `${b.width}×${b.height}`;
+});
+
+const trimButtonTitle = computed(() => {
+  const threshold = configuredTrimThreshold.value;
+  const b = sourceTrimBounds.value;
+  if (threshold !== null && b && b.width && b.height && b.imageWidth && b.imageHeight) {
+    const pct = ((b.width * b.height) / (b.imageWidth * b.imageHeight) * 100).toFixed(1);
+    return t("trimToggleDetectedTitle", {
+      threshold,
+      w: b.width,
+      h: b.height,
+      imgW: b.imageWidth,
+      imgH: b.imageHeight,
+      pct,
+    });
+  }
+  return t("trimToggleTitle");
+});
+
+const showTrimBoundsOverlay = computed(() => {
+  return Boolean(
+    savedTrimEnabled.value
+      && effectiveSourceFit.value === "original"
+      && !showInteractiveCropBox.value
+      && sourceTrimBounds.value?.width > 0
+      && sourceTrimBounds.value?.height > 0
+      && sourceTrimBounds.value?.imageWidth > 0
+      && sourceTrimBounds.value?.imageHeight > 0
+  );
+});
+
+const trimBoundsOverlayStyle = computed(() => {
+  const b = sourceTrimBounds.value;
+  if (!showTrimBoundsOverlay.value || !b) {
+    return {};
+  }
+  const rx = b.x / b.imageWidth;
+  const ry = b.y / b.imageHeight;
+  const rw = b.width / b.imageWidth;
+  const rh = b.height / b.imageHeight;
+  const visualRx = savedFlipX.value ? 1 - (rx + rw) : rx;
+  return {
+    left: `${visualRx * 100}%`,
+    top: `${ry * 100}%`,
+    width: `${rw * 100}%`,
+    height: `${rh * 100}%`,
+  };
+});
+
 const savedShadowMode = computed(() => {
   const raw = String(props.pair?.process?.shadowMode || "auto").trim().toLowerCase();
   return ["auto", "guide", "source", "none"].includes(raw) ? raw : "auto";
@@ -465,6 +559,26 @@ const pasteConfigButtonTitle = computed(() => {
   return t("pasteConfigTitle", { source, summary });
 });
 
+function extractOriginalBorderStripUrl(image, sx, sy, sw, sh) {
+  if (!image?.complete || !image.naturalWidth || !image.naturalHeight || sw <= 0 || sh <= 0) {
+    return "";
+  }
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(sw));
+    canvas.height = Math.max(1, Math.round(sh));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      return "";
+    }
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/png");
+  } catch {
+    return "";
+  }
+}
+
 const blackBorderPreviewStrips = computed(() => {
   if (!savedKeepBlackBorder.value) {
     return [];
@@ -475,53 +589,94 @@ const blackBorderPreviewStrips = computed(() => {
   if (!border?.hasBorder || !tgtW || !tgtH) {
     return [];
   }
+  const useOriginal = savedBlackBorderMode.value === "original";
+  const fillColor = savedBlackBorderColor.value;
   const bx0 = (border.boundsLeft / tgtW) * 100;
   const by0 = (border.boundsTop / tgtH) * 100;
   const bw = ((border.boundsRight - border.boundsLeft) / tgtW) * 100;
   const bh = ((border.boundsBottom - border.boundsTop) / tgtH) * 100;
+  const makeStyle = (left, top, width, height, sx, sy, sw, sh) => {
+    const style = {
+      left: `${left}%`,
+      top: `${top}%`,
+      width: `${width}%`,
+      height: `${height}%`,
+    };
+    if (useOriginal) {
+      const url = extractOriginalBorderStripUrl(leftImage.value, sx, sy, sw, sh);
+      if (url) {
+        style.background = "transparent";
+        style.backgroundImage = `url("${url}")`;
+        style.backgroundSize = "100% 100%";
+        style.backgroundRepeat = "no-repeat";
+        style.imageRendering = "pixelated";
+      } else {
+        style.background = "#000000";
+      }
+    } else {
+      style.background = fillColor;
+    }
+    return style;
+  };
   const strips = [];
   if (border.top > 0) {
     strips.push({
       key: "top",
-      style: {
-        left: `${bx0}%`,
-        top: `${by0}%`,
-        width: `${bw}%`,
-        height: `${(border.top / tgtH) * 100}%`,
-      },
+      style: makeStyle(
+        bx0,
+        by0,
+        bw,
+        (border.top / tgtH) * 100,
+        border.boundsLeft,
+        border.boundsTop,
+        border.boundsRight - border.boundsLeft,
+        border.top
+      ),
     });
   }
   if (border.bottom > 0) {
     strips.push({
       key: "bottom",
-      style: {
-        left: `${bx0}%`,
-        top: `${((border.boundsBottom - border.bottom) / tgtH) * 100}%`,
-        width: `${bw}%`,
-        height: `${(border.bottom / tgtH) * 100}%`,
-      },
+      style: makeStyle(
+        bx0,
+        ((border.boundsBottom - border.bottom) / tgtH) * 100,
+        bw,
+        (border.bottom / tgtH) * 100,
+        border.boundsLeft,
+        border.boundsBottom - border.bottom,
+        border.boundsRight - border.boundsLeft,
+        border.bottom
+      ),
     });
   }
   if (border.left > 0) {
     strips.push({
       key: "left",
-      style: {
-        left: `${bx0}%`,
-        top: `${by0}%`,
-        width: `${(border.left / tgtW) * 100}%`,
-        height: `${bh}%`,
-      },
+      style: makeStyle(
+        bx0,
+        by0,
+        (border.left / tgtW) * 100,
+        bh,
+        border.boundsLeft,
+        border.boundsTop,
+        border.left,
+        border.boundsBottom - border.boundsTop
+      ),
     });
   }
   if (border.right > 0) {
     strips.push({
       key: "right",
-      style: {
-        left: `${((border.boundsRight - border.right) / tgtW) * 100}%`,
-        top: `${by0}%`,
-        width: `${(border.right / tgtW) * 100}%`,
-        height: `${bh}%`,
-      },
+      style: makeStyle(
+        ((border.boundsRight - border.right) / tgtW) * 100,
+        by0,
+        (border.right / tgtW) * 100,
+        bh,
+        border.boundsRight - border.right,
+        border.boundsTop,
+        border.right,
+        border.boundsBottom - border.boundsTop
+      ),
     });
   }
   return strips;
@@ -1057,26 +1212,26 @@ const visibleSourceFitModes = computed(() => {
   }));
 });
 
+const MIN_ZOOM_PERCENT = 25;
+const MAX_ZOOM_PERCENT = 1000;
+
 const fitTargetScale = computed(() => {
   const natW = targetNaturalSize.value.width;
   const natH = targetNaturalSize.value.height;
   if (!natW || !natH || leftWellSize.value.width <= 0 || leftWellSize.value.height <= 0) {
-    return Math.max(0.25, (Number(zoom.value) || 100) / 100);
+    return clamp(Number(zoom.value) || 100, MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT) / 100;
   }
   const wellW = showTargetHdSideBySide.value && mode.value === "side" && targetWellsWidth.value > 0
     ? Math.max(1, (targetWellsWidth.value - 36 - TARGET_HD_SIDE_GAP) / 2)
     : Math.max(1, leftWellSize.value.width - 28);
   const wellH = Math.max(1, leftWellSize.value.height - 28);
-  return Math.max(0.05, Math.min(wellW / natW, wellH / natH));
+  return Math.min(MAX_ZOOM_PERCENT / 100, Math.max(0.05, Math.min(wellW / natW, wellH / natH)));
 });
 
-const maxZoomPercent = computed(() => {
-  const fitPercent = Math.floor(fitTargetScale.value * 100);
-  return Math.max(400, fitPercent);
-});
+const maxZoomPercent = computed(() => MAX_ZOOM_PERCENT);
 
 const previewScale = computed(() => {
-  const percent = clamp(Number(zoom.value) || 100, 25, maxZoomPercent.value);
+  const percent = clamp(Number(zoom.value) || 100, MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT);
   return percent / 100;
 });
 
@@ -1091,7 +1246,7 @@ const fitSourceScale = computed(() => {
   }
   const wellW = Math.max(1, rightWellSize.value.width - 28);
   const wellH = Math.max(1, rightWellSize.value.height - 28);
-  return Math.max(0.05, Math.min(wellW / natW, wellH / natH));
+  return Math.min(MAX_ZOOM_PERCENT / 100, Math.max(0.05, Math.min(wellW / natW, wellH / natH)));
 });
 
 const targetRenderScale = computed(() => {
@@ -1371,7 +1526,7 @@ function syncTargetWellsWidth() {
 
 function toggleFitToView() {
   if (fitToView.value) {
-    zoom.value = clamp(Math.round(targetRenderScale.value * 100), 25, maxZoomPercent.value);
+    zoom.value = clamp(Math.round(targetRenderScale.value * 100), MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT);
     fitToView.value = false;
   } else {
     fitToView.value = true;
@@ -1386,7 +1541,7 @@ function onZoomSliderInput(event) {
     return;
   }
   fitToView.value = false;
-  zoom.value = clamp(next, 25, maxZoomPercent.value);
+  zoom.value = clamp(next, MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT);
   savePreviewPrefs();
 }
 
@@ -2043,7 +2198,7 @@ function computeTrimBoundsFromImage(image, threshold) {
 function syncSourceTrimBounds() {
   const needsTrimBounds =
     effectiveSourceFit.value === "trim-fit"
-    || (effectiveSourceFit.value === "cover" && configuredTrimThreshold.value !== null);
+    || configuredTrimThreshold.value !== null;
   const requestId = ++trimBoundsRequestId;
   if (!needsTrimBounds) {
     sourceTrimBounds.value = null;
@@ -2083,6 +2238,60 @@ function toggleFlipX() {
   void nextTick(updateCropPreviewCanvas);
 }
 
+function toggleTrim() {
+  if (!props.pair) {
+    return;
+  }
+  if (savedTrimEnabled.value) {
+    emit("update-process", {
+      trim: false,
+      toastMessage: t("toastTrimOff"),
+    });
+    return;
+  }
+  emit("update-process", {
+    trim: DEFAULT_TRIM_THRESHOLD,
+    crop: null,
+    toastMessage: t("toastTrimOn", { threshold: DEFAULT_TRIM_THRESHOLD }),
+  });
+}
+
+function onTrimThresholdInput(rawValue) {
+  if (!props.pair) {
+    return;
+  }
+  const text = String(rawValue ?? "").trim();
+  if (!text) {
+    return;
+  }
+  const parsed = Number(text);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 255) {
+    return;
+  }
+  if (parsed === configuredTrimThreshold.value) {
+    return;
+  }
+  emit("update-process", {
+    trim: parsed,
+  });
+}
+
+function updateTrimThreshold(rawValue) {
+  if (!props.pair) {
+    return;
+  }
+  const parsed = Number(rawValue);
+  const clamped = Number.isFinite(parsed)
+    ? Math.max(0, Math.min(255, Math.round(parsed)))
+    : DEFAULT_TRIM_THRESHOLD;
+  if (clamped === configuredTrimThreshold.value) {
+    return;
+  }
+  emit("update-process", {
+    trim: clamped,
+  });
+}
+
 function toggleKeepBlackBorder() {
   if (!props.pair) {
     return;
@@ -2108,6 +2317,33 @@ function toggleKeepBlackBorder() {
     toastMessage,
   });
   void nextTick(updateCropPreviewCanvas);
+}
+
+function selectBlackBorderMode(nextMode) {
+  if (!props.pair || !savedKeepBlackBorder.value || nextMode === savedBlackBorderMode.value) {
+    return;
+  }
+  const label = nextMode === "original"
+    ? t("blackBorderModeOriginal")
+    : t("blackBorderModeColor");
+  emit("update-process", {
+    blackBorderMode: nextMode,
+    toastMessage: t("toastBlackBorderMode", { label }),
+  });
+}
+
+function updateBlackBorderColor(rawColor) {
+  if (!props.pair || !savedKeepBlackBorder.value) {
+    return;
+  }
+  const color = String(rawColor || "").trim().toLowerCase();
+  if (!/^#[0-9a-f]{6}$/.test(color) || color === savedBlackBorderColor.value) {
+    return;
+  }
+  emit("update-process", {
+    blackBorderMode: "color",
+    blackBorderColor: color,
+  });
 }
 
 function selectShadowMode(nextMode) {
@@ -2150,6 +2386,12 @@ function saveManualCrop(applyToAnimation = false) {
       ? {
         flipX: savedFlipX.value,
         keepBlackBorder: savedKeepBlackBorder.value,
+        ...(savedKeepBlackBorder.value
+          ? {
+            blackBorderMode: savedBlackBorderMode.value,
+            blackBorderColor: savedBlackBorderColor.value,
+          }
+          : {}),
         ...(isAdventureFrame.value ? { shadowMode: savedShadowMode.value } : {}),
       }
       : {}),
@@ -3348,20 +3590,67 @@ function updateDiff() {
       const ry = rightRect.top + (border.boundsTop / tgtH) * rightRect.height;
       const rw = ((border.boundsRight - border.boundsLeft) / tgtW) * rightRect.width;
       const rh = ((border.boundsBottom - border.boundsTop) / tgtH) * rightRect.height;
-      rightContext.fillStyle = "#000000";
+      const useOriginal = savedBlackBorderMode.value === "original" && leftImage.value?.complete;
+      const drawStrip = (dx, dy, dw, dh, sx, sy, sw, sh) => {
+        if (useOriginal) {
+          rightContext.save();
+          rightContext.imageSmoothingEnabled = false;
+          rightContext.drawImage(leftImage.value, sx, sy, sw, sh, dx, dy, dw, dh);
+          rightContext.restore();
+        } else {
+          rightContext.fillStyle = savedBlackBorderColor.value;
+          rightContext.fillRect(dx, dy, dw, dh);
+        }
+      };
       if (border.top > 0) {
-        rightContext.fillRect(rx, ry, rw, (border.top / tgtH) * rightRect.height);
+        drawStrip(
+          rx,
+          ry,
+          rw,
+          (border.top / tgtH) * rightRect.height,
+          border.boundsLeft,
+          border.boundsTop,
+          border.boundsRight - border.boundsLeft,
+          border.top
+        );
       }
       if (border.bottom > 0) {
         const bh = (border.bottom / tgtH) * rightRect.height;
-        rightContext.fillRect(rx, ry + rh - bh, rw, bh);
+        drawStrip(
+          rx,
+          ry + rh - bh,
+          rw,
+          bh,
+          border.boundsLeft,
+          border.boundsBottom - border.bottom,
+          border.boundsRight - border.boundsLeft,
+          border.bottom
+        );
       }
       if (border.left > 0) {
-        rightContext.fillRect(rx, ry, (border.left / tgtW) * rightRect.width, rh);
+        drawStrip(
+          rx,
+          ry,
+          (border.left / tgtW) * rightRect.width,
+          rh,
+          border.boundsLeft,
+          border.boundsTop,
+          border.left,
+          border.boundsBottom - border.boundsTop
+        );
       }
       if (border.right > 0) {
         const bw = (border.right / tgtW) * rightRect.width;
-        rightContext.fillRect(rx + rw - bw, ry, bw, rh);
+        drawStrip(
+          rx + rw - bw,
+          ry,
+          bw,
+          rh,
+          border.boundsRight - border.right,
+          border.boundsTop,
+          border.right,
+          border.boundsBottom - border.boundsTop
+        );
       }
     }
   }
@@ -3506,7 +3795,7 @@ watch(
   }
 );
 
-watch([mode, displayLeftFrame, displayRightFrame, savedFlipX, savedKeepBlackBorder, detectedTargetBlackBorder], () => {
+watch([mode, displayLeftFrame, displayRightFrame, savedFlipX, savedKeepBlackBorder, savedBlackBorderMode, savedBlackBorderColor, detectedTargetBlackBorder], () => {
   void nextTick(updateDiff);
 });
 
@@ -3664,7 +3953,7 @@ onMounted(() => {
     const storedZoom = localStorage.getItem("defPairing.previewZoomV2");
     const savedZoom = storedZoom === null ? Number.NaN : Number(storedZoom);
     if (Number.isFinite(savedZoom)) {
-      zoom.value = Math.max(25, Math.round(savedZoom));
+      zoom.value = clamp(Math.round(savedZoom), MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT);
     }
     const rawPrefs = localStorage.getItem(PREVIEW_PREFS_STORAGE_KEY);
     if (rawPrefs) {
@@ -3843,15 +4132,18 @@ defineExpose({
       >
         <span>Zoom</span>
         <input
-          :value="Math.min(maxZoomPercent, Math.max(25, displayedZoomPercent))"
+          :value="Math.min(maxZoomPercent, Math.max(MIN_ZOOM_PERCENT, displayedZoomPercent))"
           type="range"
-          min="25"
+          :min="MIN_ZOOM_PERCENT"
           :max="maxZoomPercent"
           step="5"
           :aria-label="t('zoomTitle')"
           @input="onZoomSliderInput"
         >
-        <output>{{ displayedZoomPercent }}%</output>
+        <output
+          :title="t('fitToViewTitle')"
+          @dblclick.prevent="!fitToView && toggleFitToView()"
+        >{{ displayedZoomPercent }}%</output>
       </label>
       <button
         v-if="mode !== 'diff'"
@@ -3893,6 +4185,47 @@ defineExpose({
           {{ option.label }}
         </button>
       </div>
+      <div
+        v-if="mode !== 'diff' && !isManualFit"
+        class="trim-control-group preview-control-group"
+        :class="{ 'is-active': savedTrimEnabled }"
+      >
+        <button
+          class="preview-position-reset trim-toggle-button"
+          :class="{ 'is-active': savedTrimEnabled }"
+          type="button"
+          :disabled="!pair"
+          :aria-pressed="savedTrimEnabled"
+          :title="trimButtonTitle"
+          @click="toggleTrim"
+        >
+          <Scissors />
+          {{ t("partTrim") }}
+        </button>
+        <label
+          v-if="pair && savedTrimEnabled"
+          class="trim-threshold-field"
+          :title="t('trimThresholdTitle')"
+        >
+          <input
+            type="number"
+            min="0"
+            max="255"
+            step="1"
+            :value="configuredTrimThreshold"
+            :aria-label="t('trimThresholdAria')"
+            @input="onTrimThresholdInput($event.target.value)"
+            @change="updateTrimThreshold($event.target.value)"
+          >
+        </label>
+        <span
+          v-if="pair && savedTrimEnabled && trimBoundsSummary"
+          class="trim-bounds-badge"
+          :title="t('trimBoundsTitle')"
+        >
+          {{ trimBoundsSummary }}
+        </span>
+      </div>
       <button
         v-if="mode !== 'diff'"
         class="preview-position-reset preview-control-group"
@@ -3906,19 +4239,63 @@ defineExpose({
         <FlipHorizontal2 />
         {{ t("partFlipX") }}
       </button>
-      <button
+      <div
         v-if="mode !== 'diff'"
-        class="preview-position-reset preview-control-group"
+        class="black-border-control-group preview-control-group"
         :class="{ 'is-active': savedKeepBlackBorder }"
-        type="button"
-        :disabled="!pair"
-        :aria-pressed="savedKeepBlackBorder"
-        :title="keepBlackBorderButtonTitle"
-        @click="toggleKeepBlackBorder"
       >
-        <Frame />
-        {{ t("partKeepBlackBorder") }}
-      </button>
+        <button
+          class="preview-position-reset black-border-toggle-button"
+          :class="{ 'is-active': savedKeepBlackBorder }"
+          type="button"
+          :disabled="!pair"
+          :aria-pressed="savedKeepBlackBorder"
+          :title="keepBlackBorderButtonTitle"
+          @click="toggleKeepBlackBorder"
+        >
+          <Frame />
+          {{ t("partKeepBlackBorder") }}
+        </button>
+        <template v-if="pair && savedKeepBlackBorder">
+          <span
+            class="black-border-width-badge"
+            :class="{ 'is-empty': !detectedTargetBlackBorder?.hasBorder }"
+            :title="t('blackBorderWidthTitle')"
+          >
+            {{ detectedBlackBorderLabel }}
+          </span>
+          <button
+            class="black-border-mode-btn"
+            :class="{ 'is-active': savedBlackBorderMode === 'original' }"
+            type="button"
+            :aria-pressed="savedBlackBorderMode === 'original'"
+            @click="selectBlackBorderMode('original')"
+          >
+            {{ t("blackBorderModeOriginal") }}
+          </button>
+          <button
+            class="black-border-mode-btn"
+            :class="{ 'is-active': savedBlackBorderMode === 'color' }"
+            type="button"
+            :aria-pressed="savedBlackBorderMode === 'color'"
+            @click="selectBlackBorderMode('color')"
+          >
+            {{ t("blackBorderModeColor") }}
+          </button>
+          <label
+            v-if="savedBlackBorderMode === 'color'"
+            class="black-border-color-field"
+            :title="`${t('blackBorderColorTitle')} (${savedBlackBorderColor})`"
+          >
+            <input
+              type="color"
+              :value="savedBlackBorderColor"
+              :aria-label="t('blackBorderColorTitle')"
+              @input="updateBlackBorderColor($event.target.value)"
+            >
+          </label>
+        </template>
+      </div>
       <div
         v-if="mode !== 'diff' && isAdventureFrame"
         class="segmented preview-control-group"
@@ -4531,6 +4908,12 @@ defineExpose({
                 @lostpointercapture="stopCropDrag"
               />
             </div>
+            <div
+              v-if="showTrimBoundsOverlay"
+              class="trim-bounds-window"
+              :style="trimBoundsOverlayStyle"
+              aria-hidden="true"
+            />
             <div
               v-if="showCoverCrop && !showInteractiveCropBox"
               class="cover-crop-window"

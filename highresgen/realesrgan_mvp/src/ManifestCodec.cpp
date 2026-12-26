@@ -494,6 +494,10 @@ Value encodeMapping(const HighResMvp::ManifestMapping & mapping)
 				value.obj()["fit"] = stringValue(operation.fit);
 			if(!operation.anchor.empty())
 				value.obj()["anchor"] = stringValue(operation.anchor);
+			if(!operation.mode.empty())
+				value.obj()["mode"] = stringValue(operation.mode);
+			if(!operation.color.empty())
+				value.obj()["color"] = stringValue(operation.color);
 			if(operation.x != 0.0)
 				value.obj()["x"] = geometryJsonValue(operation.x);
 			if(operation.y != 0.0)

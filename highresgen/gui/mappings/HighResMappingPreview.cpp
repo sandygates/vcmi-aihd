@@ -508,12 +508,24 @@ void HighResMappingPreview::updateFrame(size_t index)
 					.value(QStringLiteral("keepBlackBorder"))
 					.toBool(false))
 			{
+				const QJsonObject meta = parsed.object();
 				HighResMvp::DecodedImage bordered;
 				mappingOk = HighResMvp::applyDetectedBlackBorder(
 					mapped,
 					toDecodedImage(originalTarget),
 					bordered,
-					mappingError
+					mappingError,
+					HighResMvp::parseBlackBorderOptions(
+						meta.value(QStringLiteral("blackBorderMode"))
+							.toString()
+							.trimmed()
+							.toLower()
+							.toStdString(),
+						meta.value(QStringLiteral("blackBorderColor"))
+							.toString()
+							.trimmed()
+							.toStdString()
+					)
 				);
 				if(mappingOk)
 					mapped = std::move(bordered);

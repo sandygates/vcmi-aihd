@@ -553,35 +553,90 @@ export function createMappingPreviewEngine(ctx) {
     const by0 = (border.boundsTop / border.height) * 100;
     const bw = ((border.boundsRight - border.boundsLeft) / border.width) * 100;
     const bh = ((border.boundsBottom - border.boundsTop) / border.height) * 100;
-    const addStrip = (left, top, width, height) => {
+    const borderMode = String(cropOverlay?.pair?.process?.blackBorderMode || "color")
+      .trim()
+      .toLowerCase();
+    const rawColor = String(cropOverlay?.pair?.process?.blackBorderColor || "#000000")
+      .trim()
+      .toLowerCase();
+    const borderColor = /^#[0-9a-f]{6}$/.test(rawColor) ? rawColor : "#000000";
+    const useOriginal = borderMode === "original";
+    const addStrip = (left, top, width, height, sx, sy, sw, sh) => {
       const strip = document.createElement("span");
       strip.className = "mapping-black-border-strip";
       strip.style.left = `${left}%`;
       strip.style.top = `${top}%`;
       strip.style.width = `${width}%`;
       strip.style.height = `${height}%`;
+      if (useOriginal && sw > 0 && sh > 0) {
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(sw));
+          canvas.height = Math.max(1, Math.round(sh));
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(leftImage, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+            strip.style.background = "transparent";
+            strip.style.backgroundImage = `url("${canvas.toDataURL("image/png")}")`;
+            strip.style.backgroundSize = "100% 100%";
+            strip.style.backgroundRepeat = "no-repeat";
+            strip.style.imageRendering = "pixelated";
+          }
+        } catch {
+          strip.style.background = "#000000";
+        }
+      } else {
+        strip.style.background = borderColor;
+      }
       overlay.append(strip);
     };
     if (border.top > 0) {
-      addStrip(bx0, by0, bw, (border.top / border.height) * 100);
+      addStrip(
+        bx0,
+        by0,
+        bw,
+        (border.top / border.height) * 100,
+        border.boundsLeft,
+        border.boundsTop,
+        border.boundsRight - border.boundsLeft,
+        border.top
+      );
     }
     if (border.bottom > 0) {
       addStrip(
         bx0,
         ((border.boundsBottom - border.bottom) / border.height) * 100,
         bw,
-        (border.bottom / border.height) * 100
+        (border.bottom / border.height) * 100,
+        border.boundsLeft,
+        border.boundsBottom - border.bottom,
+        border.boundsRight - border.boundsLeft,
+        border.bottom
       );
     }
     if (border.left > 0) {
-      addStrip(bx0, by0, (border.left / border.width) * 100, bh);
+      addStrip(
+        bx0,
+        by0,
+        (border.left / border.width) * 100,
+        bh,
+        border.boundsLeft,
+        border.boundsTop,
+        border.left,
+        border.boundsBottom - border.boundsTop
+      );
     }
     if (border.right > 0) {
       addStrip(
         ((border.boundsRight - border.right) / border.width) * 100,
         by0,
         (border.right / border.width) * 100,
-        bh
+        bh,
+        border.boundsRight - border.right,
+        border.boundsTop,
+        border.right,
+        border.boundsBottom - border.boundsTop
       );
     }
     host.append(overlay);
@@ -1112,32 +1167,38 @@ export function createMappingPreviewEngine(ctx) {
     state.mappingPreviewFit?.();
   }
 
-  const MAPPING_PREVIEW_ZOOM_LEVELS = [50, 75, 100, 200, 400];
+  const MAPPING_PREVIEW_ZOOM_MIN = 25;
+  const MAPPING_PREVIEW_ZOOM_MAX = 1000;
+  const MAPPING_PREVIEW_ZOOM_AUTO_MIN = 5;
+  const MAPPING_PREVIEW_ZOOM_WHEEL_LEVELS = [
+    25, 50, 75, 100, 125, 150, 200, 250, 300, 400, 500, 600, 700, 800, 900, 1000,
+  ];
 
-  function normalizeMappingPreviewZoom(zoom) {
+  function normalizeMappingPreviewZoom(zoom, { allowBelowMin = false } = {}) {
     const numeric = Number(zoom);
     if (!Number.isFinite(numeric)) {
       return 100;
     }
-    let closest = MAPPING_PREVIEW_ZOOM_LEVELS[0];
-    let bestDistance = Math.abs(numeric - closest);
-    for (const level of MAPPING_PREVIEW_ZOOM_LEVELS) {
-      const distance = Math.abs(numeric - level);
-      if (distance < bestDistance) {
-        closest = level;
-        bestDistance = distance;
-      }
-    }
-    return closest;
+    const minZoom = allowBelowMin
+      ? MAPPING_PREVIEW_ZOOM_AUTO_MIN
+      : MAPPING_PREVIEW_ZOOM_MIN;
+    return Math.min(MAPPING_PREVIEW_ZOOM_MAX, Math.max(minZoom, Math.round(numeric)));
   }
 
-  function setMappingPreviewZoom(zoom) {
-    const normalized = normalizeMappingPreviewZoom(zoom);
-    const index = MAPPING_PREVIEW_ZOOM_LEVELS.indexOf(normalized);
+  function setMappingPreviewZoom(zoom, options = undefined) {
+    const normalized = normalizeMappingPreviewZoom(zoom, options);
     state.mappingPreviewZoom = normalized;
-    elements.mappingPreviewZoom.value = String(index >= 0 ? index : 2);
-    elements.mappingPreviewZoomValue.value = `${normalized}%`;
-    elements.mappingPreviewZoomValue.textContent = `${normalized}%`;
+    const sliderVal = Math.min(
+      MAPPING_PREVIEW_ZOOM_MAX,
+      Math.max(MAPPING_PREVIEW_ZOOM_MIN, normalized)
+    );
+    if (elements.mappingPreviewZoom) {
+      elements.mappingPreviewZoom.value = String(sliderVal);
+    }
+    if (elements.mappingPreviewZoomValue) {
+      elements.mappingPreviewZoomValue.value = `${normalized}%`;
+      elements.mappingPreviewZoomValue.textContent = `${normalized}%`;
+    }
     return normalized;
   }
 
@@ -1145,19 +1206,22 @@ export function createMappingPreviewEngine(ctx) {
     totalWidth,
     imageHeight,
     availableWidth,
-    availableHeight
+    availableHeight,
+    dividerWidth = 2
   ) {
-    let chosen = MAPPING_PREVIEW_ZOOM_LEVELS[0];
-    for (const zoom of MAPPING_PREVIEW_ZOOM_LEVELS) {
-      const scale = zoom / 100;
-      if (
-        totalWidth * scale <= availableWidth
-        && imageHeight * scale <= availableHeight
-      ) {
-        chosen = zoom;
-      }
+    if (
+      !(totalWidth > 0)
+      || !(imageHeight > 0)
+      || !(availableWidth > 0)
+      || !(availableHeight > 0)
+    ) {
+      return 100;
     }
-    return chosen;
+    const usableW = Math.max(1, availableWidth - dividerWidth);
+    const usableH = Math.max(1, availableHeight);
+    const fitScale = Math.min(usableW / totalWidth, usableH / imageHeight);
+    const fitPercent = Math.floor(fitScale * 100);
+    return normalizeMappingPreviewZoom(fitPercent, { allowBelowMin: true });
   }
 
   let cachedScrollbarSize = 0;
@@ -2044,14 +2108,17 @@ export function createMappingPreviewEngine(ctx) {
       const totalBaseWidth = hasHdPane
         ? leftWidth * 2 + rightBaseWidth
         : leftWidth + rightBaseWidth;
+      const dividerWidth = hasHdPane ? 4 : 2;
       if (!state.mappingPreviewZoomManual) {
         setMappingPreviewZoom(
           autoMappingPreviewZoom(
             totalBaseWidth,
             Math.max(leftHeight, rightBaseHeight, alignedBaseHeight),
             availableWidth,
-            availableHeight
-          )
+            availableHeight,
+            dividerWidth
+          ),
+          { allowBelowMin: true }
         );
       }
 
@@ -2496,16 +2563,24 @@ export function createMappingPreviewEngine(ctx) {
       },
       onCtrlWheel: (event) => {
         event.preventDefault();
-        const currentIndex = MAPPING_PREVIEW_ZOOM_LEVELS.indexOf(
-          normalizeMappingPreviewZoom(state.mappingPreviewZoom)
-        );
-        const baseIndex = currentIndex >= 0 ? currentIndex : 2;
-        const nextIndex = Math.min(
-          MAPPING_PREVIEW_ZOOM_LEVELS.length - 1,
-          Math.max(0, baseIndex + (event.deltaY < 0 ? 1 : -1))
-        );
+        const currentPercent = Math.round(Number(state.mappingPreviewZoom) || 100);
+        let nextZoom = currentPercent;
+        if (event.deltaY < 0) {
+          nextZoom = MAPPING_PREVIEW_ZOOM_WHEEL_LEVELS.find((p) => p > currentPercent)
+            ?? MAPPING_PREVIEW_ZOOM_WHEEL_LEVELS[MAPPING_PREVIEW_ZOOM_WHEEL_LEVELS.length - 1];
+        } else {
+          for (let i = MAPPING_PREVIEW_ZOOM_WHEEL_LEVELS.length - 1; i >= 0; i -= 1) {
+            if (MAPPING_PREVIEW_ZOOM_WHEEL_LEVELS[i] < currentPercent) {
+              nextZoom = MAPPING_PREVIEW_ZOOM_WHEEL_LEVELS[i];
+              break;
+            }
+          }
+          if (nextZoom === currentPercent) {
+            nextZoom = MAPPING_PREVIEW_ZOOM_WHEEL_LEVELS[0];
+          }
+        }
         state.mappingPreviewZoomManual = true;
-        setMappingPreviewZoom(MAPPING_PREVIEW_ZOOM_LEVELS[nextIndex]);
+        setMappingPreviewZoom(nextZoom);
         state.mappingPreviewFit?.();
         scheduleViewStateSave();
       },
@@ -2623,7 +2698,8 @@ export function createMappingPreviewEngine(ctx) {
     setMappingPreviewZoom,
     normalizeMappingPreviewZoom,
     disconnectMappingPreviewObserver,
-    MAPPING_PREVIEW_ZOOM_LEVELS,
+    MAPPING_PREVIEW_ZOOM_MIN,
+    MAPPING_PREVIEW_ZOOM_MAX,
     clearImageCache() {
       for (const entry of state.mappingPreviewImageCache.values()) {
         if (entry.url && entry.url.startsWith("blob:")) {

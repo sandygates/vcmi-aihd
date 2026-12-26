@@ -35,10 +35,62 @@ struct DetectedBlackBorder
 	}
 };
 
+struct BlackBorderOptions
+{
+	bool useOriginal = false;
+	unsigned char red = 0;
+	unsigned char green = 0;
+	unsigned char blue = 0;
+};
+
 namespace BlackBorderDetail
 {
 constexpr unsigned char kAlphaThreshold = 128;
 constexpr unsigned char kColorThreshold = 24;
+
+inline bool parseHexByte(char high, char low, unsigned char & value)
+{
+	const auto hexVal = [](char c) -> int
+	{
+		if(c >= '0' && c <= '9')
+			return c - '0';
+		if(c >= 'a' && c <= 'f')
+			return 10 + (c - 'a');
+		if(c >= 'A' && c <= 'F')
+			return 10 + (c - 'A');
+		return -1;
+	};
+	const int hi = hexVal(high);
+	const int lo = hexVal(low);
+	if(hi < 0 || lo < 0)
+		return false;
+	value = static_cast<unsigned char>((hi << 4) | lo);
+	return true;
+}
+
+inline bool parseHexColor(
+	const std::string & text,
+	unsigned char & red,
+	unsigned char & green,
+	unsigned char & blue
+)
+{
+	if(text.size() != 7 || text[0] != '#')
+		return false;
+	unsigned char r = 0;
+	unsigned char g = 0;
+	unsigned char b = 0;
+	if(!parseHexByte(text[1], text[2], r)
+		|| !parseHexByte(text[3], text[4], g)
+		|| !parseHexByte(text[5], text[6], b))
+	{
+		return false;
+	}
+	red = r;
+	green = g;
+	blue = b;
+	return true;
+}
 
 inline bool isValidRgbaImage(const DecodedImage & image)
 {
@@ -73,12 +125,15 @@ inline uint32_t mapBorderCoordinate(
 	));
 }
 
-inline void fillBlackRect(
+inline void fillColorRect(
 	DecodedImage & image,
 	uint32_t left,
 	uint32_t top,
 	uint32_t right,
-	uint32_t bottom
+	uint32_t bottom,
+	unsigned char red,
+	unsigned char green,
+	unsigned char blue
 )
 {
 	const uint32_t clampedLeft = (std::min)(left, image.width);
@@ -90,13 +145,93 @@ inline void fillBlackRect(
 		for(uint32_t x = clampedLeft; x < clampedRight; ++x)
 		{
 			const size_t offset = (static_cast<size_t>(y) * image.width + x) * 4;
-			image.pixels[offset] = 0;
-			image.pixels[offset + 1] = 0;
-			image.pixels[offset + 2] = 0;
+			image.pixels[offset] = red;
+			image.pixels[offset + 1] = green;
+			image.pixels[offset + 2] = blue;
 			image.pixels[offset + 3] = 255;
 		}
 	}
 }
+
+inline void copyGuideBorderRect(
+	DecodedImage & target,
+	const DecodedImage & guide,
+	uint32_t dstLeft,
+	uint32_t dstTop,
+	uint32_t dstRight,
+	uint32_t dstBottom,
+	uint32_t srcLeft,
+	uint32_t srcTop,
+	uint32_t srcRight,
+	uint32_t srcBottom
+)
+{
+	const uint32_t clampedLeft = (std::min)(dstLeft, target.width);
+	const uint32_t clampedRight = (std::min)(dstRight, target.width);
+	const uint32_t clampedTop = (std::min)(dstTop, target.height);
+	const uint32_t clampedBottom = (std::min)(dstBottom, target.height);
+	if(clampedRight <= clampedLeft || clampedBottom <= clampedTop
+		|| srcRight <= srcLeft || srcBottom <= srcTop)
+	{
+		return;
+	}
+	const uint32_t dstW = clampedRight - clampedLeft;
+	const uint32_t dstH = clampedBottom - clampedTop;
+	const uint32_t srcW = srcRight - srcLeft;
+	const uint32_t srcH = srcBottom - srcTop;
+	for(uint32_t y = clampedTop; y < clampedBottom; ++y)
+	{
+		const uint32_t relY = y - clampedTop;
+		const uint32_t gy = (std::min)(
+			srcBottom - 1,
+			srcTop + static_cast<uint32_t>(
+				static_cast<uint64_t>(relY) * srcH / dstH
+			)
+		);
+		for(uint32_t x = clampedLeft; x < clampedRight; ++x)
+		{
+			const uint32_t relX = x - clampedLeft;
+			const uint32_t gx = (std::min)(
+				srcRight - 1,
+				srcLeft + static_cast<uint32_t>(
+					static_cast<uint64_t>(relX) * srcW / dstW
+				)
+			);
+			const size_t srcOff = (static_cast<size_t>(gy) * guide.width + gx) * 4;
+			const size_t dstOff = (static_cast<size_t>(y) * target.width + x) * 4;
+			target.pixels[dstOff] = guide.pixels[srcOff];
+			target.pixels[dstOff + 1] = guide.pixels[srcOff + 1];
+			target.pixels[dstOff + 2] = guide.pixels[srcOff + 2];
+			target.pixels[dstOff + 3] = 255;
+		}
+	}
+}
+}
+
+inline BlackBorderOptions parseBlackBorderOptions(
+	const std::string & mode,
+	const std::string & color
+)
+{
+	BlackBorderOptions options;
+	std::string lowerMode = mode;
+	for(char & c : lowerMode)
+	{
+		if(c >= 'A' && c <= 'Z')
+			c = static_cast<char>(c - 'A' + 'a');
+	}
+	if(lowerMode == "original")
+	{
+		options.useOriginal = true;
+		return options;
+	}
+	BlackBorderDetail::parseHexColor(
+		color,
+		options.red,
+		options.green,
+		options.blue
+	);
+	return options;
 }
 
 /// Detects straight opaque black borders along the outer edges of the opaque bounding box.
@@ -192,7 +327,8 @@ inline bool applyDetectedBlackBorder(
 	const DecodedImage & source,
 	const DecodedImage & guide,
 	DecodedImage & target,
-	std::string & error
+	std::string & error,
+	const BlackBorderOptions & options = {}
 )
 {
 	if(!BlackBorderDetail::isValidRgbaImage(source))
@@ -234,6 +370,47 @@ inline bool applyDetectedBlackBorder(
 	if(outBx1 <= outBx0 || outBy1 <= outBy0)
 		return true;
 
+	const auto applyStrip = [&](
+		uint32_t dstLeft,
+		uint32_t dstTop,
+		uint32_t dstRight,
+		uint32_t dstBottom,
+		uint32_t srcLeft,
+		uint32_t srcTop,
+		uint32_t srcRight,
+		uint32_t srcBottom
+	)
+	{
+		if(options.useOriginal)
+		{
+			BlackBorderDetail::copyGuideBorderRect(
+				target,
+				guide,
+				dstLeft,
+				dstTop,
+				dstRight,
+				dstBottom,
+				srcLeft,
+				srcTop,
+				srcRight,
+				srcBottom
+			);
+		}
+		else
+		{
+			BlackBorderDetail::fillColorRect(
+				target,
+				dstLeft,
+				dstTop,
+				dstRight,
+				dstBottom,
+				options.red,
+				options.green,
+				options.blue
+			);
+		}
+	};
+
 	if(border.top > 0)
 	{
 		const uint32_t topEnd = (std::min)(
@@ -247,7 +424,16 @@ inline bool applyDetectedBlackBorder(
 				)
 			)
 		);
-		BlackBorderDetail::fillBlackRect(target, outBx0, outBy0, outBx1, topEnd);
+		applyStrip(
+			outBx0,
+			outBy0,
+			outBx1,
+			topEnd,
+			border.boundsLeft,
+			border.boundsTop,
+			border.boundsRight,
+			border.boundsTop + border.top
+		);
 	}
 	if(border.bottom > 0)
 	{
@@ -262,12 +448,15 @@ inline bool applyDetectedBlackBorder(
 				)
 			)
 		);
-		BlackBorderDetail::fillBlackRect(
-			target,
+		applyStrip(
 			outBx0,
 			bottomStart,
 			outBx1,
-			outBy1
+			outBy1,
+			border.boundsLeft,
+			border.boundsBottom - border.bottom,
+			border.boundsRight,
+			border.boundsBottom
 		);
 	}
 	if(border.left > 0)
@@ -283,7 +472,16 @@ inline bool applyDetectedBlackBorder(
 				)
 			)
 		);
-		BlackBorderDetail::fillBlackRect(target, outBx0, outBy0, leftEnd, outBy1);
+		applyStrip(
+			outBx0,
+			outBy0,
+			leftEnd,
+			outBy1,
+			border.boundsLeft,
+			border.boundsTop,
+			border.boundsLeft + border.left,
+			border.boundsBottom
+		);
 	}
 	if(border.right > 0)
 	{
@@ -298,7 +496,16 @@ inline bool applyDetectedBlackBorder(
 				)
 			)
 		);
-		BlackBorderDetail::fillBlackRect(target, rightStart, outBy0, outBx1, outBy1);
+		applyStrip(
+			rightStart,
+			outBy0,
+			outBx1,
+			outBy1,
+			border.boundsRight - border.right,
+			border.boundsTop,
+			border.boundsRight,
+			border.boundsBottom
+		);
 	}
 	return true;
 }

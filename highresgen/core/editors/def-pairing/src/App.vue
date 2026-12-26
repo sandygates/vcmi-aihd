@@ -804,8 +804,45 @@ function updatePairProcess(patch) {
         nextProcess.keepBlackBorder = true;
       } else if (documentProcess.value?.keepBlackBorder === true) {
         nextProcess.keepBlackBorder = false;
+        delete nextProcess.blackBorderMode;
+        delete nextProcess.blackBorderColor;
       } else {
         delete nextProcess.keepBlackBorder;
+        delete nextProcess.blackBorderMode;
+        delete nextProcess.blackBorderColor;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, "blackBorderMode")) {
+      const mode = typeof patch.blackBorderMode === "string"
+        ? patch.blackBorderMode.trim().toLowerCase()
+        : "";
+      const docMode = String(documentProcess.value?.blackBorderMode || "color").trim().toLowerCase() || "color";
+      if (mode === "original" || mode === "color") {
+        if (mode === docMode) {
+          delete nextProcess.blackBorderMode;
+        } else {
+          nextProcess.blackBorderMode = mode;
+        }
+        if (mode === "original") {
+          delete nextProcess.blackBorderColor;
+        }
+      } else {
+        delete nextProcess.blackBorderMode;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, "blackBorderColor")) {
+      const color = typeof patch.blackBorderColor === "string"
+        ? patch.blackBorderColor.trim().toLowerCase()
+        : "";
+      const docColor = String(documentProcess.value?.blackBorderColor || "#000000").trim().toLowerCase() || "#000000";
+      if (/^#[0-9a-f]{6}$/.test(color)) {
+        if (color === docColor) {
+          delete nextProcess.blackBorderColor;
+        } else {
+          nextProcess.blackBorderColor = color;
+        }
+      } else {
+        delete nextProcess.blackBorderColor;
       }
     }
     if (Object.prototype.hasOwnProperty.call(patch, "shadowMode")) {
@@ -949,7 +986,15 @@ function describePairConfig(process, cutoutMode) {
     parts.push(t("partFlipX"));
   }
   if (process?.keepBlackBorder === true) {
-    parts.push(t("partKeepBlackBorder"));
+    const bMode = String(process?.blackBorderMode || "").trim().toLowerCase();
+    const bColor = String(process?.blackBorderColor || "").trim().toLowerCase();
+    if (bMode === "original") {
+      parts.push(t("partBlackBorderOriginal"));
+    } else if (/^#[0-9a-f]{6}$/.test(bColor) && bColor !== "#000000") {
+      parts.push(`${t("partKeepBlackBorder")}(${bColor})`);
+    } else {
+      parts.push(t("partKeepBlackBorder"));
+    }
   } else if (process?.keepBlackBorder === false) {
     parts.push(t("partNoBlackBorder"));
   }
@@ -1062,6 +1107,8 @@ function pastePairConfig() {
       "trim",
       "flipX",
       "keepBlackBorder",
+      "blackBorderMode",
+      "blackBorderColor",
       "shadowMode",
       "background",
       "placements",

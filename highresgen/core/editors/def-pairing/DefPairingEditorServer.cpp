@@ -5721,6 +5721,11 @@ QJsonObject DefPairingEditorServer::mappingsDocument() const
 		{
 			process.remove(QStringLiteral("flipX"));
 		}
+		const bool effectiveKeepBlackBorder = process.contains(
+			QStringLiteral("keepBlackBorder")
+		)
+			? process.value(QStringLiteral("keepBlackBorder")).toBool(false)
+			: documentProcess.value(QStringLiteral("keepBlackBorder")).toBool(false);
 		if(
 			process.contains(QStringLiteral("keepBlackBorder"))
 			&& !process.value(QStringLiteral("keepBlackBorder")).toBool(false)
@@ -5728,6 +5733,77 @@ QJsonObject DefPairingEditorServer::mappingsDocument() const
 		)
 		{
 			process.remove(QStringLiteral("keepBlackBorder"));
+		}
+		if(!effectiveKeepBlackBorder)
+		{
+			process.remove(QStringLiteral("blackBorderMode"));
+			process.remove(QStringLiteral("blackBorderColor"));
+		}
+		else
+		{
+			if(process.contains(QStringLiteral("blackBorderMode")))
+			{
+				const QString mode = process.value(QStringLiteral("blackBorderMode"))
+					.toString()
+					.trimmed()
+					.toLower();
+				const QString docMode =
+					documentProcess.value(QStringLiteral("blackBorderMode"))
+						.toString()
+						.trimmed()
+						.toLower();
+				const QString effectiveDocMode = docMode.isEmpty()
+					? QStringLiteral("color")
+					: docMode;
+				if(mode.isEmpty()
+					|| (mode != QStringLiteral("original")
+						&& mode != QStringLiteral("color"))
+					|| mode == effectiveDocMode)
+				{
+					process.remove(QStringLiteral("blackBorderMode"));
+				}
+				else
+				{
+					process[QStringLiteral("blackBorderMode")] = mode;
+				}
+			}
+			const QString effectiveBorderMode = process.contains(
+				QStringLiteral("blackBorderMode")
+			)
+				? process.value(QStringLiteral("blackBorderMode")).toString()
+				: documentProcess.value(QStringLiteral("blackBorderMode"))
+					.toString()
+					.trimmed()
+					.toLower();
+			if(effectiveBorderMode == QStringLiteral("original"))
+			{
+				process.remove(QStringLiteral("blackBorderColor"));
+			}
+			else if(process.contains(QStringLiteral("blackBorderColor")))
+			{
+				const QString color = process.value(QStringLiteral("blackBorderColor"))
+					.toString()
+					.trimmed()
+					.toLower();
+				const QString docColor =
+					documentProcess.value(QStringLiteral("blackBorderColor"))
+						.toString()
+						.trimmed()
+						.toLower();
+				const QString effectiveDocColor = docColor.isEmpty()
+					? QStringLiteral("#000000")
+					: docColor;
+				if(color.size() != 7
+					|| !color.startsWith(QLatin1Char('#'))
+					|| color == effectiveDocColor)
+				{
+					process.remove(QStringLiteral("blackBorderColor"));
+				}
+				else
+				{
+					process[QStringLiteral("blackBorderColor")] = color;
+				}
+			}
 		}
 		if(process.contains(QStringLiteral("shadowMode")))
 		{
@@ -6485,7 +6561,32 @@ bool DefPairingEditorServer::applyMappingsDocument(const QJsonObject & object)
 			if(pairing.process.value(QStringLiteral("flipX")).toBool(false))
 				process[QStringLiteral("flipX")] = true;
 			if(pairing.process.value(QStringLiteral("keepBlackBorder")).toBool(false))
+			{
 				process[QStringLiteral("keepBlackBorder")] = true;
+				const QString borderMode =
+					pairing.process.value(QStringLiteral("blackBorderMode"))
+						.toString()
+						.trimmed()
+						.toLower();
+				if(borderMode == QStringLiteral("original"))
+				{
+					process[QStringLiteral("blackBorderMode")] = borderMode;
+				}
+				else
+				{
+					const QString borderColor =
+						pairing.process.value(QStringLiteral("blackBorderColor"))
+							.toString()
+							.trimmed()
+							.toLower();
+					if(borderColor.size() == 7
+						&& borderColor.startsWith(QLatin1Char('#'))
+						&& borderColor != QStringLiteral("#000000"))
+					{
+						process[QStringLiteral("blackBorderColor")] = borderColor;
+					}
+				}
+			}
 			const QString shadowMode =
 				pairing.process.value(QStringLiteral("shadowMode"))
 					.toString()

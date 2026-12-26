@@ -354,6 +354,8 @@ struct ManifestMappingOperation
 	std::string guide;
 	std::string fit = "contain";
 	std::string anchor;
+	std::string mode;
+	std::string color;
 	double x = 0.0;
 	double y = 0.0;
 	double width = 0.0;

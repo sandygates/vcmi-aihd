@@ -807,6 +807,8 @@ HighResMvp::ManifestMappingOperation parseMappingOperation(
 			"guide",
 			"fit",
 			"anchor",
+			"mode",
+			"color",
 			"x",
 			"y",
 			"width",
@@ -836,6 +838,8 @@ HighResMvp::ManifestMappingOperation parseMappingOperation(
 	if(result.fit.empty())
 		result.fit = "contain";
 	result.anchor = getString(value, "anchor");
+	result.mode = getString(value, "mode");
+	result.color = getString(value, "color");
 	result.x = getNumber(value, "x", 0.0);
 	result.y = getNumber(value, "y", 0.0);
 	result.width = getNumber(value, "width", 0.0);
