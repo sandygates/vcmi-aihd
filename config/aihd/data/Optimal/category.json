@@ -6849,12 +6849,32 @@
                                     "animation": false,
                                     "name": "SPRITES/AVLAUTR0",
                                     "reference": "config/biomes.json:63",
+                                    "refine": {
+                                        "cfg": 1.0,
+                                        "matting": true,
+                                        "model": "qwen-image-edit-2511",
+                                        "preserveColor": true,
+                                        "prompt": "Remaster this classic 1999 isometric fantasy game map tree sprite into crisp high-definition game art (Heroes of Might and Magic III HD Edition level quality). Preserve the exact tree count, layout, proportions, trunk positions, top-left sunlight direction, and exact original color palette of three distinct autumn deciduous trees (top-left dark olive-green leafy tree, right bright yellow-green leafy tree, bottom-left warm golden-orange autumn tree) with slender brown trunks. Replace ALL blocky pixelated edges, mottled blobs and dither dots with delicate airy feathery outer foliage silhouette with fine distinct clustered autumn leaves, slender outer twigs and slight background gaps between leaf clusters, rich layered 3D volumetric foliage, and detailed bark. Keep the trees cleanly isolated on a completely uniform flat solid light gray background with ZERO ground shadow, ZERO cast shadow, ZERO grass, and ZERO extra trees.",
+                                        "resolution": 1024,
+                                        "seed": 42,
+                                        "steps": 8
+                                    },
                                     "type": 2
                                 },
                                 {
                                     "animation": false,
                                     "name": "SPRITES/AVLAUTR1",
                                     "reference": "config/biomes.json:63",
+                                    "refine": {
+                                        "cfg": 1.0,
+                                        "matting": true,
+                                        "model": "qwen-image-edit-2511",
+                                        "preserveColor": true,
+                                        "prompt": "Remaster this classic 1999 isometric fantasy game map tree sprite into crisp high-definition game art (Heroes of Might and Magic III HD Edition level quality). Preserve the exact tree count, layout, proportions, trunk positions, top-left sunlight direction, and exact original color palette of two distinct autumn deciduous trees (warm golden-orange autumn foliage and deep dark-green broadleaf foliage) with slender brown trunks. Replace ALL blocky pixelated edges, mottled blobs and dither dots with delicate airy feathery outer foliage silhouette with fine distinct clustered autumn leaves and slight background gaps between leaf clusters, rich layered 3D volumetric foliage, and detailed bark. Keep the trees cleanly isolated on a completely uniform flat solid light gray background with ZERO ground shadow, ZERO cast shadow, ZERO grass, and ZERO extra trees.",
+                                        "resolution": 1024,
+                                        "seed": 42,
+                                        "steps": 8
+                                    },
                                     "type": 2
                                 },
                                 {
@@ -8506,6 +8526,16 @@
                                     "animation": false,
                                     "name": "SPRITES/AVLPLM10",
                                     "reference": "config/biomes.json:154",
+                                    "refine": {
+                                        "cfg": 1.0,
+                                        "matting": true,
+                                        "model": "qwen-image-edit-2511",
+                                        "preserveColor": true,
+                                        "prompt": "Remaster this classic 1999 isometric fantasy game map tree sprite into crisp high-definition game art (Heroes of Might and Magic III HD Edition level quality). Preserve the exact tree count, layout, proportions, trunk positions, top-left sunlight direction, and exact original color palette of a single small desert palm tree with arching green feathered palm fronds and slender textured brown trunk. Replace ALL blocky pixelated edges, mottled blobs and dither dots with razor-crisp feathery palm frond leaflets cleanly separated along the outer edges, rich layered 3D volumetric foliage, and detailed bark. Keep the trees cleanly isolated on a completely uniform flat solid light gray background with ZERO ground shadow, ZERO cast shadow, ZERO grass, and ZERO extra trees.",
+                                        "resolution": 1024,
+                                        "seed": 42,
+                                        "steps": 8
+                                    },
                                     "type": 2
                                 },
                                 {
@@ -8524,24 +8554,64 @@
                                     "animation": false,
                                     "name": "SPRITES/AVLPLM40",
                                     "reference": "config/biomes.json:154",
+                                    "refine": {
+                                        "cfg": 1.0,
+                                        "matting": true,
+                                        "model": "qwen-image-edit-2511",
+                                        "preserveColor": true,
+                                        "prompt": "Remaster this classic 1999 isometric fantasy game map tree sprite into crisp high-definition game art (Heroes of Might and Magic III HD Edition level quality). Preserve the exact tree count, layout, proportions, trunk positions, top-left sunlight direction, and exact original color palette of a solitary desert palm tree with arching green feathered palm fronds and textured brown trunk. Replace ALL blocky pixelated edges, mottled blobs and dither dots with razor-crisp feathery palm frond leaflets cleanly separated along the outer edges, rich layered 3D volumetric foliage, and detailed bark. Keep the trees cleanly isolated on a completely uniform flat solid light gray background with ZERO ground shadow, ZERO cast shadow, ZERO grass, and ZERO extra trees.",
+                                        "resolution": 1024,
+                                        "seed": 42,
+                                        "steps": 8
+                                    },
                                     "type": 2
                                 },
                                 {
                                     "animation": false,
                                     "name": "SPRITES/AVLPLM50",
                                     "reference": "config/biomes.json:154",
+                                    "refine": {
+                                        "cfg": 1.0,
+                                        "matting": true,
+                                        "model": "qwen-image-edit-2511",
+                                        "preserveColor": true,
+                                        "prompt": "Remaster this classic 1999 isometric fantasy game map tree sprite into crisp high-definition game art (Heroes of Might and Magic III HD Edition level quality). Preserve the exact tree count, layout, proportions, trunk positions, top-left sunlight direction, and exact original color palette of two sparse desert palm trees with arching green feathered palm fronds and slender curved brown trunks. Replace ALL blocky pixelated edges, mottled blobs and dither dots with razor-crisp feathery palm frond leaflets cleanly separated along the outer edges, rich layered 3D volumetric foliage, and detailed bark. Keep the trees cleanly isolated on a completely uniform flat solid light gray background with ZERO ground shadow, ZERO cast shadow, ZERO grass, and ZERO extra trees.",
+                                        "resolution": 1024,
+                                        "seed": 42,
+                                        "steps": 8
+                                    },
                                     "type": 2
                                 },
                                 {
                                     "animation": false,
                                     "name": "SPRITES/AVLPNTR0",
                                     "reference": "config/biomes.json:77",
+                                    "refine": {
+                                        "cfg": 1.0,
+                                        "matting": true,
+                                        "model": "qwen-image-edit-2511",
+                                        "preserveColor": true,
+                                        "prompt": "Remaster this classic 1999 isometric fantasy game map tree sprite into crisp high-definition game art (Heroes of Might and Magic III HD Edition level quality). Preserve the exact tree count, layout, proportions, trunk positions, top-left sunlight direction, and exact original color palette of three dense sturdy dark-green pine conifer trees with fuller rounded-conical clustered evergreen needle boughs and sturdy brown trunks. Replace ALL blocky pixelated edges, mottled blobs and dither dots with crisp natural feathery pine needle clusters and fuller layered dark-green conifer boughs along the outer edges without thinning the silhouettes, rich layered 3D volumetric foliage, and detailed bark. Keep the trees cleanly isolated on a completely uniform flat solid light gray background with ZERO ground shadow, ZERO cast shadow, ZERO grass, and ZERO extra trees.",
+                                        "resolution": 1024,
+                                        "seed": 42,
+                                        "steps": 8
+                                    },
                                     "type": 2
                                 },
                                 {
                                     "animation": false,
                                     "name": "SPRITES/AVLPNTR1",
                                     "reference": "config/biomes.json:77",
+                                    "refine": {
+                                        "cfg": 1.0,
+                                        "matting": true,
+                                        "model": "qwen-image-edit-2511",
+                                        "preserveColor": true,
+                                        "prompt": "Remaster this classic 1999 isometric fantasy game map tree sprite into crisp high-definition game art (Heroes of Might and Magic III HD Edition level quality). Preserve the exact tree count, layout, proportions, trunk positions, top-left sunlight direction, and exact original color palette of three dense sturdy dark-green pine conifer trees with fuller rounded-conical clustered evergreen needle boughs and sturdy brown trunks. Replace ALL blocky pixelated edges, mottled blobs and dither dots with crisp natural feathery pine needle clusters and fuller layered dark-green conifer boughs along the outer edges without thinning the silhouettes, rich layered 3D volumetric foliage, and detailed bark. Keep the trees cleanly isolated on a completely uniform flat solid light gray background with ZERO ground shadow, ZERO cast shadow, ZERO grass, and ZERO extra trees.",
+                                        "resolution": 1024,
+                                        "seed": 42,
+                                        "steps": 8
+                                    },
                                     "type": 2
                                 },
                                 {
@@ -9234,12 +9304,32 @@
                                     "animation": false,
                                     "name": "SPRITES/AVLSNTR0",
                                     "reference": "config/biomes.json:345",
+                                    "refine": {
+                                        "cfg": 1.0,
+                                        "matting": true,
+                                        "model": "qwen-image-edit-2511",
+                                        "preserveColor": true,
+                                        "prompt": "Remaster this classic 1999 isometric fantasy game map tree sprite into crisp high-definition game art (Heroes of Might and Magic III HD Edition level quality). Preserve the exact tree count, layout, proportions, trunk positions, top-left sunlight direction, and exact original color palette of all four distinct snow-laden evergreen pine/fir trees (two closely spaced on the left, one tall in the center, one on the right) with white snow clumps resting naturally on layered dark-green needle branches and brown trunks. Replace ALL blocky pixelated edges, mottled blobs and dither dots with crisp feathery snow-dusted pine bough tips and fine dark evergreen needles protruding cleanly along the outer silhouette, rich layered 3D volumetric foliage, and detailed bark. Keep the trees cleanly isolated on a completely uniform flat solid medium slate-blue-gray background with ZERO ground shadow, ZERO cast shadow, ZERO grass, and ZERO extra trees.",
+                                        "resolution": 1024,
+                                        "seed": 42,
+                                        "steps": 8
+                                    },
                                     "type": 2
                                 },
                                 {
                                     "animation": false,
                                     "name": "SPRITES/AVLSNTR1",
                                     "reference": "config/biomes.json:345",
+                                    "refine": {
+                                        "cfg": 1.0,
+                                        "matting": true,
+                                        "model": "qwen-image-edit-2511",
+                                        "preserveColor": true,
+                                        "prompt": "Remaster this classic 1999 isometric fantasy game map tree sprite into crisp high-definition game art (Heroes of Might and Magic III HD Edition level quality). Preserve the exact tree count, layout, proportions, trunk positions, top-left sunlight direction, and exact original color palette of three distinct snow-laden evergreen pine/fir trees with white snow clumps resting naturally on layered dark-green needle branches and brown trunks. Replace ALL blocky pixelated edges, mottled blobs and dither dots with crisp feathery snow-dusted pine bough tips and fine dark evergreen needles protruding cleanly along the outer silhouette, rich layered 3D volumetric foliage, and detailed bark. Keep the trees cleanly isolated on a completely uniform flat solid medium slate-blue-gray background with ZERO ground shadow, ZERO cast shadow, ZERO grass, and ZERO extra trees.",
+                                        "resolution": 1024,
+                                        "seed": 42,
+                                        "steps": 8
+                                    },
                                     "type": 2
                                 },
                                 {
@@ -9288,18 +9378,48 @@
                                     "animation": false,
                                     "name": "SPRITES/AVLSPTR0",
                                     "reference": "config/biomes.json:246",
+                                    "refine": {
+                                        "cfg": 1.0,
+                                        "matting": true,
+                                        "model": "qwen-image-edit-2511",
+                                        "preserveColor": true,
+                                        "prompt": "Remaster this classic 1999 isometric fantasy game map tree sprite into crisp high-definition game art (Heroes of Might and Magic III HD Edition level quality). Preserve the exact tree count, layout, proportions, trunk positions, top-left sunlight direction, and exact original color palette of a large lush dark-green deciduous oak/broadleaf tree with a smaller green tree beside its lower-left base and slender brown trunks. Replace ALL blocky pixelated edges, mottled blobs and dither dots with delicate airy natural broadleaf foliage outer silhouette with crisp individual leaf clusters and light air gaps around the crown perimeter, rich layered 3D volumetric foliage, and detailed bark. Keep the trees cleanly isolated on a completely uniform flat solid light gray background with ZERO ground shadow, ZERO cast shadow, ZERO grass, and ZERO extra trees.",
+                                        "resolution": 1024,
+                                        "seed": 42,
+                                        "steps": 8
+                                    },
                                     "type": 2
                                 },
                                 {
                                     "animation": false,
                                     "name": "SPRITES/AVLSPTR1",
                                     "reference": "config/biomes.json:246",
+                                    "refine": {
+                                        "cfg": 1.0,
+                                        "matting": true,
+                                        "model": "qwen-image-edit-2511",
+                                        "preserveColor": true,
+                                        "prompt": "Remaster this classic 1999 isometric fantasy game map tree sprite into crisp high-definition game art (Heroes of Might and Magic III HD Edition level quality). Preserve the exact tree count, layout, proportions, trunk positions, top-left sunlight direction, and exact original color palette of a single lush dark-green deciduous oak/broadleaf tree with full layered leaf canopy and sturdy brown trunk. Replace ALL blocky pixelated edges, mottled blobs and dither dots with delicate airy natural broadleaf foliage outer silhouette with crisp individual leaf clusters and light air gaps around the crown perimeter, rich layered 3D volumetric foliage, and detailed bark. Keep the trees cleanly isolated on a completely uniform flat solid light gray background with ZERO ground shadow, ZERO cast shadow, ZERO grass, and ZERO extra trees.",
+                                        "resolution": 1024,
+                                        "seed": 42,
+                                        "steps": 8
+                                    },
                                     "type": 2
                                 },
                                 {
                                     "animation": false,
                                     "name": "SPRITES/AVLSPTR2",
                                     "reference": "config/biomes.json:246",
+                                    "refine": {
+                                        "cfg": 1.0,
+                                        "matting": true,
+                                        "model": "qwen-image-edit-2511",
+                                        "preserveColor": true,
+                                        "prompt": "Remaster this classic 1999 isometric fantasy game map tree sprite into crisp high-definition game art (Heroes of Might and Magic III HD Edition level quality). Preserve the exact tree count, layout, proportions, trunk positions, top-left sunlight direction, and exact original color palette of a single lush dark-green deciduous oak/broadleaf tree with full layered leaf canopy and sturdy brown trunk. Replace ALL blocky pixelated edges, mottled blobs and dither dots with delicate airy natural broadleaf foliage outer silhouette with crisp individual leaf clusters and light air gaps around the crown perimeter, rich layered 3D volumetric foliage, and detailed bark. Keep the trees cleanly isolated on a completely uniform flat solid light gray background with ZERO ground shadow, ZERO cast shadow, ZERO grass, and ZERO extra trees.",
+                                        "resolution": 1024,
+                                        "seed": 42,
+                                        "steps": 8
+                                    },
                                     "type": 2
                                 },
                                 {
@@ -9401,12 +9521,32 @@
                                     "animation": false,
                                     "name": "SPRITES/AVLSWMP0",
                                     "reference": "config/biomes.json:296",
+                                    "refine": {
+                                        "cfg": 1.0,
+                                        "matting": true,
+                                        "model": "qwen-image-edit-2511",
+                                        "preserveColor": true,
+                                        "prompt": "Remaster this classic 1999 isometric fantasy game map tree sprite into crisp high-definition game art (Heroes of Might and Magic III HD Edition level quality). Preserve the exact tree count, layout, proportions, trunk positions, top-left sunlight direction, and exact original color palette of two small tropical swamp trees with dark-green broadleaf foliage, palm fronds and gnarled brown trunks. Replace ALL blocky pixelated edges, mottled blobs and dither dots with crisp feathery palm fronds and natural clustered dark-green swamp leaves along the outer silhouette, rich layered 3D volumetric foliage, and detailed bark. Keep the trees cleanly isolated on a completely uniform flat solid light gray background with ZERO ground shadow, ZERO cast shadow, ZERO grass, and ZERO extra trees.",
+                                        "resolution": 1024,
+                                        "seed": 42,
+                                        "steps": 8
+                                    },
                                     "type": 2
                                 },
                                 {
                                     "animation": false,
                                     "name": "SPRITES/AVLSWMP1",
                                     "reference": "config/biomes.json:296",
+                                    "refine": {
+                                        "cfg": 1.0,
+                                        "matting": true,
+                                        "model": "qwen-image-edit-2511",
+                                        "preserveColor": true,
+                                        "prompt": "Remaster this classic 1999 isometric fantasy game map tree sprite into crisp high-definition game art (Heroes of Might and Magic III HD Edition level quality). Preserve the exact tree count, layout, proportions, trunk positions, top-left sunlight direction, and exact original color palette of two small tropical swamp trees with arched green palm fronds, mossy branches and slender brown trunks. Replace ALL blocky pixelated edges, mottled blobs and dither dots with crisp feathery palm fronds and delicate clustered swamp foliage along the outer silhouette, rich layered 3D volumetric foliage, and detailed bark. Keep the trees cleanly isolated on a completely uniform flat solid light gray background with ZERO ground shadow, ZERO cast shadow, ZERO grass, and ZERO extra trees.",
+                                        "resolution": 1024,
+                                        "seed": 42,
+                                        "steps": 8
+                                    },
                                     "type": 2
                                 },
                                 {
@@ -9491,18 +9631,48 @@
                                     "animation": false,
                                     "name": "SPRITES/AVLTR1D0",
                                     "reference": "config/biomes.json:105",
+                                    "refine": {
+                                        "cfg": 1.0,
+                                        "matting": true,
+                                        "model": "qwen-image-edit-2511",
+                                        "preserveColor": true,
+                                        "prompt": "Remaster this classic 1999 isometric fantasy game map tree sprite into crisp high-definition game art (Heroes of Might and Magic III HD Edition level quality). Preserve the exact tree count, layout, proportions, trunk positions, top-left sunlight direction, and exact original color palette of a solitary lush dark-green deciduous tree with layered broadleaf canopy and brown trunk. Replace ALL blocky pixelated edges, mottled blobs and dither dots with delicate airy natural broadleaf foliage outer silhouette with crisp individual leaf clusters and slight air gaps around the crown, rich layered 3D volumetric foliage, and detailed bark. Keep the trees cleanly isolated on a completely uniform flat solid light gray background with ZERO ground shadow, ZERO cast shadow, ZERO grass, and ZERO extra trees.",
+                                        "resolution": 1024,
+                                        "seed": 42,
+                                        "steps": 8
+                                    },
                                     "type": 2
                                 },
                                 {
                                     "animation": false,
                                     "name": "SPRITES/AVLTR2D0",
                                     "reference": "config/biomes.json:105",
+                                    "refine": {
+                                        "cfg": 1.0,
+                                        "matting": true,
+                                        "model": "qwen-image-edit-2511",
+                                        "preserveColor": true,
+                                        "prompt": "Remaster this classic 1999 isometric fantasy game map tree sprite into crisp high-definition game art (Heroes of Might and Magic III HD Edition level quality). Preserve the exact tree count, layout, proportions, trunk positions, top-left sunlight direction, and exact original color palette of a solitary large dark-green deciduous tree with dense volumetric broadleaf canopy and brown trunk. Replace ALL blocky pixelated edges, mottled blobs and dither dots with delicate airy natural broadleaf foliage outer silhouette with crisp individual leaf clusters and slight air gaps around the crown, rich layered 3D volumetric foliage, and detailed bark. Keep the trees cleanly isolated on a completely uniform flat solid light gray background with ZERO ground shadow, ZERO cast shadow, ZERO grass, and ZERO extra trees.",
+                                        "resolution": 1024,
+                                        "seed": 42,
+                                        "steps": 8
+                                    },
                                     "type": 2
                                 },
                                 {
                                     "animation": false,
                                     "name": "SPRITES/AVLTR3D0",
                                     "reference": "config/biomes.json:105",
+                                    "refine": {
+                                        "cfg": 1.0,
+                                        "matting": true,
+                                        "model": "qwen-image-edit-2511",
+                                        "preserveColor": true,
+                                        "prompt": "Remaster this classic 1999 isometric fantasy game map tree sprite into crisp high-definition game art (Heroes of Might and Magic III HD Edition level quality). Preserve the exact tree count, layout, proportions, trunk positions, top-left sunlight direction, and exact original color palette of a solitary classic dark-green oak tree with rounded broadleaf canopy and sturdy brown trunk. Replace ALL blocky pixelated edges, mottled blobs and dither dots with delicate airy natural broadleaf foliage outer silhouette with crisp individual leaf clusters and slight air gaps around the crown, rich layered 3D volumetric foliage, and detailed bark. Keep the trees cleanly isolated on a completely uniform flat solid light gray background with ZERO ground shadow, ZERO cast shadow, ZERO grass, and ZERO extra trees.",
+                                        "resolution": 1024,
+                                        "seed": 42,
+                                        "steps": 8
+                                    },
                                     "type": 2
                                 },
                                 {
@@ -9546,6 +9716,16 @@
                                     "animation": false,
                                     "name": "SPRITES/AVLWLW30",
                                     "reference": "config/biomes.json:296",
+                                    "refine": {
+                                        "cfg": 1.0,
+                                        "matting": true,
+                                        "model": "qwen-image-edit-2511",
+                                        "preserveColor": true,
+                                        "prompt": "Remaster this classic 1999 isometric fantasy game map tree sprite into crisp high-definition game art (Heroes of Might and Magic III HD Edition level quality). Preserve the exact tree count, layout, proportions, trunk positions, top-left sunlight direction, and exact original color palette of a solitary tall dark-green weeping willow tree with graceful drooping leafy branches and brown trunk. Replace ALL blocky pixelated edges, mottled blobs and dither dots with delicate fine hanging weeping-willow foliage strands and crisp feathery leaves along the outer silhouette, rich layered 3D volumetric foliage, and detailed bark. Keep the trees cleanly isolated on a completely uniform flat solid light gray background with ZERO ground shadow, ZERO cast shadow, ZERO grass, and ZERO extra trees.",
+                                        "resolution": 1024,
+                                        "seed": 42,
+                                        "steps": 8
+                                    },
                                     "type": 2
                                 },
                                 {
@@ -14828,12 +15008,30 @@
                                                 {
                                                     "include": true,
                                                     "points": [
-                                                        [26.5, 10.5],
-                                                        [33.5, 9.5],
-                                                        [40.5, 10.5],
-                                                        [40.5, 22],
-                                                        [33.5, 22.5],
-                                                        [26.5, 22]
+                                                        [
+                                                            26.5,
+                                                            10.5
+                                                        ],
+                                                        [
+                                                            33.5,
+                                                            9.5
+                                                        ],
+                                                        [
+                                                            40.5,
+                                                            10.5
+                                                        ],
+                                                        [
+                                                            40.5,
+                                                            22
+                                                        ],
+                                                        [
+                                                            33.5,
+                                                            22.5
+                                                        ],
+                                                        [
+                                                            26.5,
+                                                            22
+                                                        ]
                                                     ]
                                                 }
                                             ],
@@ -14847,14 +15045,38 @@
                                                 {
                                                     "include": true,
                                                     "points": [
-                                                        [14, 7.5],
-                                                        [20.5, 7],
-                                                        [22, 11],
-                                                        [21, 15.5],
-                                                        [20.5, 20.5],
-                                                        [16, 21],
-                                                        [13, 18],
-                                                        [12.5, 12.5]
+                                                        [
+                                                            14,
+                                                            7.5
+                                                        ],
+                                                        [
+                                                            20.5,
+                                                            7
+                                                        ],
+                                                        [
+                                                            22,
+                                                            11
+                                                        ],
+                                                        [
+                                                            21,
+                                                            15.5
+                                                        ],
+                                                        [
+                                                            20.5,
+                                                            20.5
+                                                        ],
+                                                        [
+                                                            16,
+                                                            21
+                                                        ],
+                                                        [
+                                                            13,
+                                                            18
+                                                        ],
+                                                        [
+                                                            12.5,
+                                                            12.5
+                                                        ]
                                                     ]
                                                 }
                                             ],
@@ -14868,13 +15090,34 @@
                                                 {
                                                     "include": true,
                                                     "points": [
-                                                        [9.5, 17.5],
-                                                        [16.5, 15.5],
-                                                        [18, 21],
-                                                        [17.5, 25],
-                                                        [14, 27],
-                                                        [9.5, 25.5],
-                                                        [8.5, 21]
+                                                        [
+                                                            9.5,
+                                                            17.5
+                                                        ],
+                                                        [
+                                                            16.5,
+                                                            15.5
+                                                        ],
+                                                        [
+                                                            18,
+                                                            21
+                                                        ],
+                                                        [
+                                                            17.5,
+                                                            25
+                                                        ],
+                                                        [
+                                                            14,
+                                                            27
+                                                        ],
+                                                        [
+                                                            9.5,
+                                                            25.5
+                                                        ],
+                                                        [
+                                                            8.5,
+                                                            21
+                                                        ]
                                                     ]
                                                 }
                                             ],
@@ -14888,12 +15131,30 @@
                                                 {
                                                     "include": true,
                                                     "points": [
-                                                        [20.5, 12],
-                                                        [25.5, 12],
-                                                        [26.5, 15.5],
-                                                        [25, 19.5],
-                                                        [21.5, 19.5],
-                                                        [20, 16]
+                                                        [
+                                                            20.5,
+                                                            12
+                                                        ],
+                                                        [
+                                                            25.5,
+                                                            12
+                                                        ],
+                                                        [
+                                                            26.5,
+                                                            15.5
+                                                        ],
+                                                        [
+                                                            25,
+                                                            19.5
+                                                        ],
+                                                        [
+                                                            21.5,
+                                                            19.5
+                                                        ],
+                                                        [
+                                                            20,
+                                                            16
+                                                        ]
                                                     ]
                                                 }
                                             ],
@@ -14907,12 +15168,30 @@
                                                 {
                                                     "include": true,
                                                     "points": [
-                                                        [21, 11],
-                                                        [26.5, 11],
-                                                        [28, 14.5],
-                                                        [27, 19.5],
-                                                        [22, 19.5],
-                                                        [20.5, 15.5]
+                                                        [
+                                                            21,
+                                                            11
+                                                        ],
+                                                        [
+                                                            26.5,
+                                                            11
+                                                        ],
+                                                        [
+                                                            28,
+                                                            14.5
+                                                        ],
+                                                        [
+                                                            27,
+                                                            19.5
+                                                        ],
+                                                        [
+                                                            22,
+                                                            19.5
+                                                        ],
+                                                        [
+                                                            20.5,
+                                                            15.5
+                                                        ]
                                                     ]
                                                 }
                                             ],
@@ -14926,13 +15205,34 @@
                                                 {
                                                     "include": true,
                                                     "points": [
-                                                        [24, 9.5],
-                                                        [29.5, 9],
-                                                        [31.5, 13],
-                                                        [31.5, 18],
-                                                        [28.5, 20.5],
-                                                        [25, 19.5],
-                                                        [23.5, 14.5]
+                                                        [
+                                                            24,
+                                                            9.5
+                                                        ],
+                                                        [
+                                                            29.5,
+                                                            9
+                                                        ],
+                                                        [
+                                                            31.5,
+                                                            13
+                                                        ],
+                                                        [
+                                                            31.5,
+                                                            18
+                                                        ],
+                                                        [
+                                                            28.5,
+                                                            20.5
+                                                        ],
+                                                        [
+                                                            25,
+                                                            19.5
+                                                        ],
+                                                        [
+                                                            23.5,
+                                                            14.5
+                                                        ]
                                                     ]
                                                 }
                                             ],
@@ -14946,12 +15246,30 @@
                                                 {
                                                     "include": true,
                                                     "points": [
-                                                        [15.5, 16.5],
-                                                        [21, 16],
-                                                        [22, 19.5],
-                                                        [21.5, 23.5],
-                                                        [17.5, 24],
-                                                        [15, 21.5]
+                                                        [
+                                                            15.5,
+                                                            16.5
+                                                        ],
+                                                        [
+                                                            21,
+                                                            16
+                                                        ],
+                                                        [
+                                                            22,
+                                                            19.5
+                                                        ],
+                                                        [
+                                                            21.5,
+                                                            23.5
+                                                        ],
+                                                        [
+                                                            17.5,
+                                                            24
+                                                        ],
+                                                        [
+                                                            15,
+                                                            21.5
+                                                        ]
                                                     ]
                                                 }
                                             ],
@@ -14965,16 +15283,46 @@
                                                 {
                                                     "include": true,
                                                     "points": [
-                                                        [23, 18],
-                                                        [27, 15],
-                                                        [32.5, 15.5],
-                                                        [35.5, 19.5],
-                                                        [38, 25],
-                                                        [37, 29.5],
-                                                        [33.5, 33],
-                                                        [28.5, 33.5],
-                                                        [24.5, 30.5],
-                                                        [22, 24.5]
+                                                        [
+                                                            23,
+                                                            18
+                                                        ],
+                                                        [
+                                                            27,
+                                                            15
+                                                        ],
+                                                        [
+                                                            32.5,
+                                                            15.5
+                                                        ],
+                                                        [
+                                                            35.5,
+                                                            19.5
+                                                        ],
+                                                        [
+                                                            38,
+                                                            25
+                                                        ],
+                                                        [
+                                                            37,
+                                                            29.5
+                                                        ],
+                                                        [
+                                                            33.5,
+                                                            33
+                                                        ],
+                                                        [
+                                                            28.5,
+                                                            33.5
+                                                        ],
+                                                        [
+                                                            24.5,
+                                                            30.5
+                                                        ],
+                                                        [
+                                                            22,
+                                                            24.5
+                                                        ]
                                                     ]
                                                 }
                                             ],
@@ -14988,16 +15336,46 @@
                                                 {
                                                     "include": true,
                                                     "points": [
-                                                        [33, 22],
-                                                        [38, 19],
-                                                        [44.5, 19.5],
-                                                        [48, 24],
-                                                        [50.5, 29.5],
-                                                        [49, 33.5],
-                                                        [43.5, 36.5],
-                                                        [37.5, 36],
-                                                        [33.5, 32],
-                                                        [32, 27]
+                                                        [
+                                                            33,
+                                                            22
+                                                        ],
+                                                        [
+                                                            38,
+                                                            19
+                                                        ],
+                                                        [
+                                                            44.5,
+                                                            19.5
+                                                        ],
+                                                        [
+                                                            48,
+                                                            24
+                                                        ],
+                                                        [
+                                                            50.5,
+                                                            29.5
+                                                        ],
+                                                        [
+                                                            49,
+                                                            33.5
+                                                        ],
+                                                        [
+                                                            43.5,
+                                                            36.5
+                                                        ],
+                                                        [
+                                                            37.5,
+                                                            36
+                                                        ],
+                                                        [
+                                                            33.5,
+                                                            32
+                                                        ],
+                                                        [
+                                                            32,
+                                                            27
+                                                        ]
                                                     ]
                                                 }
                                             ],
@@ -15011,15 +15389,42 @@
                                                 {
                                                     "include": true,
                                                     "points": [
-                                                        [35.5, 12],
-                                                        [40.5, 11],
-                                                        [45, 13.5],
-                                                        [46, 19.5],
-                                                        [44.5, 25.5],
-                                                        [41.5, 29],
-                                                        [36.5, 29],
-                                                        [34, 25.5],
-                                                        [33, 19.5]
+                                                        [
+                                                            35.5,
+                                                            12
+                                                        ],
+                                                        [
+                                                            40.5,
+                                                            11
+                                                        ],
+                                                        [
+                                                            45,
+                                                            13.5
+                                                        ],
+                                                        [
+                                                            46,
+                                                            19.5
+                                                        ],
+                                                        [
+                                                            44.5,
+                                                            25.5
+                                                        ],
+                                                        [
+                                                            41.5,
+                                                            29
+                                                        ],
+                                                        [
+                                                            36.5,
+                                                            29
+                                                        ],
+                                                        [
+                                                            34,
+                                                            25.5
+                                                        ],
+                                                        [
+                                                            33,
+                                                            19.5
+                                                        ]
                                                     ]
                                                 }
                                             ],
@@ -15033,14 +15438,38 @@
                                                 {
                                                     "include": true,
                                                     "points": [
-                                                        [30.5, 13],
-                                                        [35.5, 12.5],
-                                                        [40.5, 13],
-                                                        [40.5, 18],
-                                                        [38.5, 21.5],
-                                                        [35.5, 22.5],
-                                                        [32.5, 21.5],
-                                                        [30.5, 18]
+                                                        [
+                                                            30.5,
+                                                            13
+                                                        ],
+                                                        [
+                                                            35.5,
+                                                            12.5
+                                                        ],
+                                                        [
+                                                            40.5,
+                                                            13
+                                                        ],
+                                                        [
+                                                            40.5,
+                                                            18
+                                                        ],
+                                                        [
+                                                            38.5,
+                                                            21.5
+                                                        ],
+                                                        [
+                                                            35.5,
+                                                            22.5
+                                                        ],
+                                                        [
+                                                            32.5,
+                                                            21.5
+                                                        ],
+                                                        [
+                                                            30.5,
+                                                            18
+                                                        ]
                                                     ]
                                                 }
                                             ],
@@ -15054,29 +15483,98 @@
                                                 {
                                                     "include": true,
                                                     "points": [
-                                                        [16, 9],
-                                                        [21, 5.5],
-                                                        [26, 3.5],
-                                                        [27.5, 0],
-                                                        [31, 0],
-                                                        [31.5, 3.5],
-                                                        [34.5, 0],
-                                                        [58, 0],
-                                                        [58, 64],
-                                                        [39, 64],
-                                                        [38.5, 56],
-                                                        [32, 53.5],
-                                                        [23, 49.5],
-                                                        [19, 44.5],
-                                                        [17.5, 37],
-                                                        [17.5, 29],
-                                                        [20, 23.5],
-                                                        [22.5, 19],
-                                                        [23.5, 15.5],
-                                                        [20.5, 15.5],
-                                                        [24.5, 13.5],
-                                                        [24, 11],
-                                                        [19.5, 11]
+                                                        [
+                                                            16,
+                                                            9
+                                                        ],
+                                                        [
+                                                            21,
+                                                            5.5
+                                                        ],
+                                                        [
+                                                            26,
+                                                            3.5
+                                                        ],
+                                                        [
+                                                            27.5,
+                                                            0
+                                                        ],
+                                                        [
+                                                            31,
+                                                            0
+                                                        ],
+                                                        [
+                                                            31.5,
+                                                            3.5
+                                                        ],
+                                                        [
+                                                            34.5,
+                                                            0
+                                                        ],
+                                                        [
+                                                            58,
+                                                            0
+                                                        ],
+                                                        [
+                                                            58,
+                                                            64
+                                                        ],
+                                                        [
+                                                            39,
+                                                            64
+                                                        ],
+                                                        [
+                                                            38.5,
+                                                            56
+                                                        ],
+                                                        [
+                                                            32,
+                                                            53.5
+                                                        ],
+                                                        [
+                                                            23,
+                                                            49.5
+                                                        ],
+                                                        [
+                                                            19,
+                                                            44.5
+                                                        ],
+                                                        [
+                                                            17.5,
+                                                            37
+                                                        ],
+                                                        [
+                                                            17.5,
+                                                            29
+                                                        ],
+                                                        [
+                                                            20,
+                                                            23.5
+                                                        ],
+                                                        [
+                                                            22.5,
+                                                            19
+                                                        ],
+                                                        [
+                                                            23.5,
+                                                            15.5
+                                                        ],
+                                                        [
+                                                            20.5,
+                                                            15.5
+                                                        ],
+                                                        [
+                                                            24.5,
+                                                            13.5
+                                                        ],
+                                                        [
+                                                            24,
+                                                            11
+                                                        ],
+                                                        [
+                                                            19.5,
+                                                            11
+                                                        ]
                                                     ]
                                                 }
                                             ],
@@ -15091,34 +15589,118 @@
                                                 {
                                                     "include": true,
                                                     "points": [
-                                                        [16, 11.5],
-                                                        [20.5, 8.5],
-                                                        [26, 6.5],
-                                                        [31, 4],
-                                                        [34, 0],
-                                                        [58, 0],
-                                                        [58, 25],
-                                                        [55, 29],
-                                                        [50, 32],
-                                                        [52, 42],
-                                                        [55, 50],
-                                                        [56, 58],
-                                                        [52, 64],
-                                                        [44, 64],
-                                                        [43, 56.5],
-                                                        [38, 56],
-                                                        [32, 57.5],
-                                                        [28, 54.5],
-                                                        [28, 48],
-                                                        [29.5, 41],
-                                                        [29.5, 33],
-                                                        [28.5, 26.5],
-                                                        [23.5, 24.5],
-                                                        [21.5, 20.5],
-                                                        [21.5, 16.5],
-                                                        [27.5, 15.5],
-                                                        [27.5, 12.5],
-                                                        [19.5, 11.5]
+                                                        [
+                                                            16,
+                                                            11.5
+                                                        ],
+                                                        [
+                                                            20.5,
+                                                            8.5
+                                                        ],
+                                                        [
+                                                            26,
+                                                            6.5
+                                                        ],
+                                                        [
+                                                            31,
+                                                            4
+                                                        ],
+                                                        [
+                                                            34,
+                                                            0
+                                                        ],
+                                                        [
+                                                            58,
+                                                            0
+                                                        ],
+                                                        [
+                                                            58,
+                                                            25
+                                                        ],
+                                                        [
+                                                            55,
+                                                            29
+                                                        ],
+                                                        [
+                                                            50,
+                                                            32
+                                                        ],
+                                                        [
+                                                            52,
+                                                            42
+                                                        ],
+                                                        [
+                                                            55,
+                                                            50
+                                                        ],
+                                                        [
+                                                            56,
+                                                            58
+                                                        ],
+                                                        [
+                                                            52,
+                                                            64
+                                                        ],
+                                                        [
+                                                            44,
+                                                            64
+                                                        ],
+                                                        [
+                                                            43,
+                                                            56.5
+                                                        ],
+                                                        [
+                                                            38,
+                                                            56
+                                                        ],
+                                                        [
+                                                            32,
+                                                            57.5
+                                                        ],
+                                                        [
+                                                            28,
+                                                            54.5
+                                                        ],
+                                                        [
+                                                            28,
+                                                            48
+                                                        ],
+                                                        [
+                                                            29.5,
+                                                            41
+                                                        ],
+                                                        [
+                                                            29.5,
+                                                            33
+                                                        ],
+                                                        [
+                                                            28.5,
+                                                            26.5
+                                                        ],
+                                                        [
+                                                            23.5,
+                                                            24.5
+                                                        ],
+                                                        [
+                                                            21.5,
+                                                            20.5
+                                                        ],
+                                                        [
+                                                            21.5,
+                                                            16.5
+                                                        ],
+                                                        [
+                                                            27.5,
+                                                            15.5
+                                                        ],
+                                                        [
+                                                            27.5,
+                                                            12.5
+                                                        ],
+                                                        [
+                                                            19.5,
+                                                            11.5
+                                                        ]
                                                     ]
                                                 }
                                             ],

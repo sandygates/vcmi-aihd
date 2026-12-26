@@ -1,0 +1,493 @@
+{
+    "animations": [
+        {
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF",
+            "target": "DATA/H3SPRITE.LOD|IMRL30.DEF"
+        }
+    ],
+    "mapping": [
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:0",
+            "target": "DATA/H3SPRITE.LOD|IMRL30.DEF:0:0"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|IMRL30.DEF:0:1"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:2",
+            "target": "DATA/H3SPRITE.LOD|IMRL30.DEF:0:2"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:3",
+            "target": "DATA/H3SPRITE.LOD|IMRL30.DEF:0:3"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:4",
+            "target": "DATA/H3SPRITE.LOD|IMRL30.DEF:0:4"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:5",
+            "target": "DATA/H3SPRITE.LOD|IMRL30.DEF:0:5"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|IMRL30.DEF:0:6"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 82,
+                    "width": 82,
+                    "x": 0,
+                    "y": 5
+                },
+                "cutout": "MANUAL"
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:0",
+            "target": "DATA/H3SPRITE.LOD|IMRL42.DEF:0:0"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|IMRL42.DEF:0:1"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:2",
+            "target": "DATA/H3SPRITE.LOD|IMRL42.DEF:0:2"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:3",
+            "target": "DATA/H3SPRITE.LOD|IMRL42.DEF:0:3"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:4",
+            "target": "DATA/H3SPRITE.LOD|IMRL42.DEF:0:4"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:5",
+            "target": "DATA/H3SPRITE.LOD|IMRL42.DEF:0:5"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|IMRL42.DEF:0:6"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:0",
+            "target": "DATA/H3SPRITE.LOD|IMRLB.DEF:0:0"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:1",
+            "target": "DATA/H3SPRITE.LOD|IMRLB.DEF:0:1"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:2",
+            "target": "DATA/H3SPRITE.LOD|IMRLB.DEF:0:2"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:3",
+            "target": "DATA/H3SPRITE.LOD|IMRLB.DEF:0:3"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:4",
+            "target": "DATA/H3SPRITE.LOD|IMRLB.DEF:0:4"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:5",
+            "target": "DATA/H3SPRITE.LOD|IMRLB.DEF:0:5"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|IMRLB.DEF:0:6"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "placements": [
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 0,
+                        "y": 1
+                    },
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 4,
+                        "y": 1
+                    },
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 8,
+                        "y": 1
+                    }
+                ],
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:2",
+            "target": "DATA/H3SPRITE.LOD|IMRL22.DEF:0:0"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "placements": [
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 2,
+                        "y": 1
+                    },
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 6,
+                        "y": 1
+                    }
+                ],
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:2",
+            "target": "DATA/H3SPRITE.LOD|IMRL22.DEF:0:1"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "placements": [
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 4,
+                        "y": 1
+                    }
+                ],
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:2",
+            "target": "DATA/H3SPRITE.LOD|IMRL22.DEF:0:2"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "placements": [
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 4,
+                        "y": 1
+                    }
+                ],
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:3",
+            "target": "DATA/H3SPRITE.LOD|IMRL22.DEF:0:3"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "placements": [
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 4,
+                        "y": 1
+                    }
+                ],
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:4",
+            "target": "DATA/H3SPRITE.LOD|IMRL22.DEF:0:4"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "placements": [
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 2,
+                        "y": 1
+                    },
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 6,
+                        "y": 1
+                    }
+                ],
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:4",
+            "target": "DATA/H3SPRITE.LOD|IMRL22.DEF:0:5"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "placements": [
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 0,
+                        "y": 1
+                    },
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 4,
+                        "y": 1
+                    },
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 8,
+                        "y": 1
+                    }
+                ],
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:4",
+            "target": "DATA/H3SPRITE.LOD|IMRL22.DEF:0:6"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "placements": [
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 0,
+                        "y": 1
+                    },
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 4,
+                        "y": 1
+                    },
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 8,
+                        "y": 1
+                    }
+                ],
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:2",
+            "target": "DATA/H3SPRITE.LOD|IMRLS.DEF:0:0"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "placements": [
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 2,
+                        "y": 1
+                    },
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 6,
+                        "y": 1
+                    }
+                ],
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:2",
+            "target": "DATA/H3SPRITE.LOD|IMRLS.DEF:0:1"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "placements": [
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 4,
+                        "y": 1
+                    }
+                ],
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:2",
+            "target": "DATA/H3SPRITE.LOD|IMRLS.DEF:0:2"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "placements": [
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 4,
+                        "y": 1
+                    }
+                ],
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:3",
+            "target": "DATA/H3SPRITE.LOD|IMRLS.DEF:0:3"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "placements": [
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 4,
+                        "y": 1
+                    }
+                ],
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:4",
+            "target": "DATA/H3SPRITE.LOD|IMRLS.DEF:0:4"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "placements": [
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 2,
+                        "y": 1
+                    },
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 6,
+                        "y": 1
+                    }
+                ],
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:4",
+            "target": "DATA/H3SPRITE.LOD|IMRLS.DEF:0:5"
+        },
+        {
+            "process": {
+                "cutout": "MANUAL",
+                "placements": [
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 0,
+                        "y": 1
+                    },
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 4,
+                        "y": 1
+                    },
+                    {
+                        "height": 10,
+                        "width": 14,
+                        "x": 8,
+                        "y": 1
+                    }
+                ],
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|IMRL82.DEF:0:4",
+            "target": "DATA/H3SPRITE.LOD|IMRLS.DEF:0:6"
+        }
+    ],
+    "masks": {
+        "DATA/H3SPRITE.LOD|IMRL82.DEF:0:0": "mask/DATA/H3SPRITE.LOD/IMRL82.DEF/0_0.PNG",
+        "DATA/H3SPRITE.LOD|IMRL82.DEF:0:1": "mask/DATA/H3SPRITE.LOD/IMRL82.DEF/0_1.PNG",
+        "DATA/H3SPRITE.LOD|IMRL82.DEF:0:2": "mask/DATA/H3SPRITE.LOD/IMRL82.DEF/0_2.PNG",
+        "DATA/H3SPRITE.LOD|IMRL82.DEF:0:3": "mask/DATA/H3SPRITE.LOD/IMRL82.DEF/0_3.PNG",
+        "DATA/H3SPRITE.LOD|IMRL82.DEF:0:4": "mask/DATA/H3SPRITE.LOD/IMRL82.DEF/0_4.PNG",
+        "DATA/H3SPRITE.LOD|IMRL82.DEF:0:5": "mask/DATA/H3SPRITE.LOD/IMRL82.DEF/0_5.PNG",
+        "DATA/H3SPRITE.LOD|IMRL82.DEF:0:6": "mask/DATA/H3SPRITE.LOD/IMRL82.DEF/0_6.PNG"
+    },
+    "process": {
+        "cutout": "NONE",
+        "fit": "ASPECT_FIT"
+    },
+    "version": 1
+}

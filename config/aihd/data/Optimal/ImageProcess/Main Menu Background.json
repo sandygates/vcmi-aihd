@@ -1,0 +1,21 @@
+{
+    "version": 1,
+    "name": "Main Menu Background",
+    "description": "从 GAMSELBK.PCX 右中裁切派生 MAINMENU.PCX（带原图像素匹配校验）",
+    "items": [
+        {
+            "source": "DATA/GAMSELBK.PCX",
+            "target": "DATA/MAINMENU.PCX",
+            "operations": [
+                {
+                    "type": "crop",
+                    "x": 460,
+                    "y": 0,
+                    "width": 340,
+                    "height": 600,
+                    "requireExactMatch": true
+                }
+            ]
+        }
+    ]
+}
