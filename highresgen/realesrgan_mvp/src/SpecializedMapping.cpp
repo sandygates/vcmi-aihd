@@ -2524,6 +2524,580 @@ void renderPlacedArea(
 	}
 }
 
+bool isH3ShadowPixel(const unsigned char * pixel)
+{
+	return pixel[3] > 0
+		&& pixel[3] < 255
+		&& pixel[0] == 0
+		&& pixel[1] == 0
+		&& pixel[2] == 0;
+}
+
+void stripH3Shadow(HighResMvp::DecodedImage & image)
+{
+	if(image.width == 0 || image.height == 0
+		|| image.pixels.size()
+			!= static_cast<size_t>(image.width) * image.height * 4)
+		return;
+	for(size_t offset = 0; offset < image.pixels.size(); offset += 4)
+	{
+		if(isH3ShadowPixel(image.pixels.data() + offset))
+		{
+			image.pixels[offset + 0] = 0;
+			image.pixels[offset + 1] = 0;
+			image.pixels[offset + 2] = 0;
+			image.pixels[offset + 3] = 0;
+		}
+	}
+}
+
+struct ShadowProjectionFit
+{
+	bool valid = false;
+	double iou = 0.0;
+	double kx = -0.30;
+	double ky = 0.50;
+	double tx = 0.0;
+	double ty = -2.0;
+	unsigned char coreAlpha = 128;
+};
+
+ShadowProjectionFit fitAdventureShadowProjection(
+	const HighResMvp::DecodedImage & refGuide
+)
+{
+	ShadowProjectionFit fit;
+	if(refGuide.width == 0 || refGuide.height == 0
+		|| refGuide.pixels.size()
+			!= static_cast<size_t>(refGuide.width) * refGuide.height * 4)
+		return fit;
+
+	const PixelRect bodyRect = creatureBodyBounds(refGuide);
+	if(bodyRect.empty())
+		return fit;
+
+	const int width = static_cast<int>(refGuide.width);
+	const int height = static_cast<int>(refGuide.height);
+	const size_t pixelCount = static_cast<size_t>(width) * height;
+	std::vector<unsigned char> oldBody(pixelCount, 0);
+	std::vector<unsigned char> origShadow(pixelCount, 0);
+	std::vector<int> shadowRowCounts(static_cast<size_t>(height), 0);
+	size_t shadowPixels = 0;
+	unsigned char maxShadowAlpha = 0;
+	for(int y = 0; y < height; ++y)
+	{
+		int rowCount = 0;
+		for(int x = 0; x < width; ++x)
+		{
+			const size_t idx = static_cast<size_t>(y) * width + x;
+			const unsigned char * px = refGuide.pixels.data() + idx * 4;
+			if(isH3ShadowPixel(px))
+			{
+				origShadow[idx] = 1;
+				maxShadowAlpha = std::max(maxShadowAlpha, px[3]);
+				++rowCount;
+				++shadowPixels;
+			}
+			else if(px[3] >= 250)
+			{
+				oldBody[idx] = 1;
+			}
+		}
+		shadowRowCounts[static_cast<size_t>(y)] = rowCount;
+	}
+	if(shadowPixels == 0 || maxShadowAlpha == 0)
+		return fit;
+
+	const double groundY = static_cast<double>(bodyRect.y + bodyRect.height);
+	const auto evaluateIoU = [&](double kx, double ky, double tx, double ty)
+	{
+		if(ky <= 0.08)
+			return 0.0;
+		const double invKy = 1.0 / ky;
+		int intersectionCount = 0;
+		int unionCount = 0;
+		for(int y = 0; y < height; ++y)
+		{
+			const double h = (groundY + ty - static_cast<double>(y)) * invKy;
+			const int srcY = static_cast<int>(std::lround(groundY - h));
+			if(h < -1.0 || srcY < 0 || srcY >= height)
+			{
+				unionCount += shadowRowCounts[static_cast<size_t>(y)];
+				continue;
+			}
+			const int xShift = static_cast<int>(std::lround(-tx - kx * h));
+			const size_t rowOffset = static_cast<size_t>(y) * width;
+			const size_t srcRowOffset = static_cast<size_t>(srcY) * width;
+			for(int x = 0; x < width; ++x)
+			{
+				const size_t idx = rowOffset + static_cast<size_t>(x);
+				if(oldBody[idx] != 0)
+					continue;
+				const int srcX = x + xShift;
+				const bool projected =
+					srcX >= 0
+					&& srcX < width
+					&& oldBody[srcRowOffset + static_cast<size_t>(srcX)] != 0;
+				const bool truth = origShadow[idx] != 0;
+				if(projected && truth)
+				{
+					++intersectionCount;
+					++unionCount;
+				}
+				else if(projected || truth)
+				{
+					++unionCount;
+				}
+			}
+		}
+		return unionCount > 0
+			? static_cast<double>(intersectionCount) / static_cast<double>(unionCount)
+			: 0.0;
+	};
+
+	double bestIoU = -1.0;
+	double bestKx = -0.30;
+	double bestKy = 0.50;
+	double bestTx = 0.0;
+	double bestTy = -2.0;
+
+	static constexpr std::array<double, 5> coarseKx{
+		-0.45, -0.375, -0.30, -0.225, -0.15
+	};
+	static constexpr std::array<double, 5> coarseKy{
+		0.35, 0.425, 0.50, 0.575, 0.65
+	};
+	static constexpr std::array<double, 5> coarseTx{
+		-4.0, -2.0, 0.0, 2.0, 4.0
+	};
+	static constexpr std::array<double, 5> coarseTy{
+		-6.0, -4.0, -2.0, 0.0, 2.0
+	};
+	for(const double kx : coarseKx)
+	{
+		for(const double ky : coarseKy)
+		{
+			for(const double tx : coarseTx)
+			{
+				for(const double ty : coarseTy)
+				{
+					const double iou = evaluateIoU(kx, ky, tx, ty);
+					if(iou > bestIoU)
+					{
+						bestIoU = iou;
+						bestKx = kx;
+						bestKy = ky;
+						bestTx = tx;
+						bestTy = ty;
+					}
+				}
+			}
+		}
+	}
+
+	const double centerKx = bestKx;
+	const double centerKy = bestKy;
+	const double centerTx = bestTx;
+	const double centerTy = bestTy;
+	static constexpr std::array<double, 5> fineOffsets{-2.0, -1.0, 0.0, 1.0, 2.0};
+	for(const double okx : fineOffsets)
+	{
+		const double kx = std::clamp(centerKx + okx * 0.025, -0.65, -0.05);
+		for(const double oky : fineOffsets)
+		{
+			const double ky = std::clamp(centerKy + oky * 0.025, 0.15, 0.85);
+			for(const double otx : fineOffsets)
+			{
+				const double tx = centerTx + otx * 0.75;
+				for(const double oty : fineOffsets)
+				{
+					const double ty = centerTy + oty * 0.75;
+					const double iou = evaluateIoU(kx, ky, tx, ty);
+					if(iou > bestIoU)
+					{
+						bestIoU = iou;
+						bestKx = kx;
+						bestKy = ky;
+						bestTx = tx;
+						bestTy = ty;
+					}
+				}
+			}
+		}
+	}
+
+	fit.iou = bestIoU;
+	fit.kx = bestKx;
+	fit.ky = bestKy;
+	fit.tx = bestTx;
+	fit.ty = bestTy;
+	fit.coreAlpha = maxShadowAlpha;
+	fit.valid = bestIoU >= 0.55;
+	return fit;
+}
+
+bool renderProjectedShadow(
+	const HighResMvp::DecodedImage & output,
+	const ShadowProjectionFit & fit,
+	double outputGroundY,
+	double scaleX,
+	double scaleY,
+	std::vector<unsigned char> & shadowAlpha
+)
+{
+	if(!fit.valid || fit.ky <= 0.08 || output.width == 0 || output.height == 0)
+		return false;
+
+	const int width = static_cast<int>(output.width);
+	const int height = static_cast<int>(output.height);
+	const size_t pixelCount = static_cast<size_t>(width) * height;
+	bool hasForeground = false;
+	for(size_t i = 0; i < pixelCount; ++i)
+	{
+		if(output.pixels[i * 4 + 3] > 0)
+		{
+			hasForeground = true;
+			break;
+		}
+	}
+	if(!hasForeground)
+		return false;
+
+	const auto sampleAlpha = [&](int x, int y) -> float
+	{
+		if(x < 0 || x >= width || y < 0 || y >= height)
+			return 0.0f;
+		return static_cast<float>(
+			output.pixels[(static_cast<size_t>(y) * width + x) * 4 + 3]
+		) / 255.0f;
+	};
+
+	std::vector<float> rawShadow(pixelCount, 0.0f);
+	const double invKy = 1.0 / fit.ky;
+	const double scaledTx = fit.tx * scaleX;
+	const double scaledTy = fit.ty * scaleY;
+	const float coreAlpha = static_cast<float>(fit.coreAlpha);
+
+	for(int oy = 0; oy < height; ++oy)
+	{
+		const double h = (outputGroundY + scaledTy - static_cast<double>(oy)) * invKy;
+		if(h < -scaleY)
+			continue;
+		const double srcY = outputGroundY - h;
+		if(srcY < -1.0 || srcY >= static_cast<double>(height))
+			continue;
+		const int y0 = static_cast<int>(std::floor(srcY));
+		const float fy = static_cast<float>(srcY - static_cast<double>(y0));
+		const double xShift = -scaledTx - fit.kx * h;
+		const size_t rowOffset = static_cast<size_t>(oy) * width;
+		for(int ox = 0; ox < width; ++ox)
+		{
+			const double srcX = static_cast<double>(ox) + xShift;
+			if(srcX < -1.0 || srcX >= static_cast<double>(width))
+				continue;
+			const int x0 = static_cast<int>(std::floor(srcX));
+			const float fx = static_cast<float>(srcX - static_cast<double>(x0));
+			const float a00 = sampleAlpha(x0, y0);
+			const float a10 = sampleAlpha(x0 + 1, y0);
+			const float a01 = sampleAlpha(x0, y0 + 1);
+			const float a11 = sampleAlpha(x0 + 1, y0 + 1);
+			const float sampled =
+				(a00 * (1.0f - fx) + a10 * fx) * (1.0f - fy)
+				+ (a01 * (1.0f - fx) + a11 * fx) * fy;
+			rawShadow[rowOffset + static_cast<size_t>(ox)] = sampled * coreAlpha;
+		}
+	}
+
+	const double minScale = std::min(scaleX, scaleY);
+	if(minScale > 1.0)
+	{
+		const double sigma = 0.38 * minScale;
+		const int radius = std::max(1, static_cast<int>(std::ceil(sigma * 2.5)));
+		std::vector<float> kernel(static_cast<size_t>(radius * 2 + 1), 0.0f);
+		float weightSum = 0.0f;
+		const double invTwoSigmaSq = 1.0 / (2.0 * sigma * sigma);
+		for(int k = -radius; k <= radius; ++k)
+		{
+			const float w = static_cast<float>(
+				std::exp(-static_cast<double>(k * k) * invTwoSigmaSq)
+			);
+			kernel[static_cast<size_t>(k + radius)] = w;
+			weightSum += w;
+		}
+		for(float & w : kernel)
+			w /= weightSum;
+
+		std::vector<float> horiz(pixelCount, 0.0f);
+		for(int y = 0; y < height; ++y)
+		{
+			const size_t rowOffset = static_cast<size_t>(y) * width;
+			for(int x = 0; x < width; ++x)
+			{
+				float sum = 0.0f;
+				for(int k = -radius; k <= radius; ++k)
+				{
+					const int sx = x + k;
+					if(sx >= 0 && sx < width)
+					{
+						sum += rawShadow[rowOffset + static_cast<size_t>(sx)]
+							* kernel[static_cast<size_t>(k + radius)];
+					}
+				}
+				horiz[rowOffset + static_cast<size_t>(x)] = sum;
+			}
+		}
+
+		shadowAlpha.resize(pixelCount);
+		for(int y = 0; y < height; ++y)
+		{
+			const size_t rowOffset = static_cast<size_t>(y) * width;
+			for(int x = 0; x < width; ++x)
+			{
+				float sum = 0.0f;
+				for(int k = -radius; k <= radius; ++k)
+				{
+					const int sy = y + k;
+					if(sy >= 0 && sy < height)
+					{
+						sum += horiz[static_cast<size_t>(sy) * width + static_cast<size_t>(x)]
+							* kernel[static_cast<size_t>(k + radius)];
+					}
+				}
+				shadowAlpha[rowOffset + static_cast<size_t>(x)] =
+					static_cast<unsigned char>(
+						std::clamp(
+							std::lround(static_cast<double>(sum)),
+							0L,
+							static_cast<long>(fit.coreAlpha)
+						)
+					);
+			}
+		}
+		return true;
+	}
+
+	shadowAlpha.resize(pixelCount);
+	for(size_t i = 0; i < pixelCount; ++i)
+	{
+		shadowAlpha[i] = static_cast<unsigned char>(
+			std::clamp(
+				std::lround(static_cast<double>(rawShadow[i])),
+				0L,
+				static_cast<long>(fit.coreAlpha)
+			)
+		);
+	}
+	return true;
+}
+
+enum class AdventureShadowMode
+{
+	Auto,
+	Guide,
+	Source,
+	None,
+};
+
+AdventureShadowMode parseAdventureShadowMode(const QJsonObject & data)
+{
+	const QString raw = data
+		.value(QStringLiteral("shadowMode"))
+		.toString()
+		.trimmed()
+		.toLower();
+	if(raw == QStringLiteral("guide"))
+		return AdventureShadowMode::Guide;
+	if(raw == QStringLiteral("source"))
+		return AdventureShadowMode::Source;
+	if(raw == QStringLiteral("none"))
+		return AdventureShadowMode::None;
+	return AdventureShadowMode::Auto;
+}
+
+bool compositeGuideShadow(
+	const HighResMvp::DecodedImage & guide,
+	const HighResMvp::DecodedImage * refGuide,
+	std::optional<double> guideAnchorY,
+	AdventureShadowMode shadowMode,
+	HighResMvp::DecodedImage & output,
+	std::string & error
+)
+{
+	if(shadowMode == AdventureShadowMode::Source
+		|| shadowMode == AdventureShadowMode::None)
+		return true;
+
+	if(guide.width == 0 || guide.height == 0
+		|| guide.pixels.size()
+			!= static_cast<size_t>(guide.width) * guide.height * 4
+		|| output.width == 0 || output.height == 0
+		|| output.pixels.size()
+			!= static_cast<size_t>(output.width) * output.height * 4)
+	{
+		error = "Cannot composite adventure shadow with an invalid image.";
+		return false;
+	}
+
+	const size_t guidePixels =
+		static_cast<size_t>(guide.width) * guide.height;
+	std::vector<unsigned char> shadowAlpha(guidePixels, 0);
+	std::vector<unsigned char> guideBody(guidePixels, 0);
+	bool hasShadow = false;
+	for(size_t i = 0; i < guidePixels; ++i)
+	{
+		const unsigned char * px = guide.pixels.data() + i * 4;
+		if(isH3ShadowPixel(px))
+		{
+			shadowAlpha[i] = px[3];
+			hasShadow = true;
+		}
+		else if(px[3] >= 250)
+		{
+			guideBody[i] = 1;
+		}
+	}
+	if(!hasShadow)
+		return true;
+
+	std::vector<unsigned char> scaledShadowAlpha;
+	const double scaleX =
+		static_cast<double>(output.width) / static_cast<double>(guide.width);
+	const double scaleY =
+		static_cast<double>(output.height) / static_cast<double>(guide.height);
+
+	// Fit the directional ground-shadow projection from the reference guide frame
+	// and project the mapped creature silhouette so shifted or narrower poses never
+	// leave an occluded gap or chopped shadow edge. Fall back to raw guide shadow
+	// when the guide shadow does not follow a planar projection.
+	const HighResMvp::DecodedImage & projectionGuide =
+		refGuide != nullptr ? *refGuide : guide;
+	bool usedProjectedShadow = false;
+	if(shadowMode == AdventureShadowMode::Auto)
+	{
+		const ShadowProjectionFit fit =
+			fitAdventureShadowProjection(projectionGuide);
+		if(fit.valid)
+		{
+			double outputGroundY = 0.0;
+			if(guideAnchorY.has_value())
+			{
+				outputGroundY = *guideAnchorY * scaleY;
+			}
+			else
+			{
+				const PixelRect outputBody = creatureBodyBounds(output);
+				if(!outputBody.empty())
+					outputGroundY = static_cast<double>(outputBody.y + outputBody.height);
+				else
+					outputGroundY = static_cast<double>(output.height);
+			}
+			usedProjectedShadow = renderProjectedShadow(
+				output,
+				fit,
+				outputGroundY,
+				scaleX,
+				scaleY,
+				scaledShadowAlpha
+			);
+		}
+	}
+
+	if(!usedProjectedShadow)
+	{
+		constexpr int seamIterations = 2;
+		for(int iter = 0; iter < seamIterations; ++iter)
+		{
+			std::vector<unsigned char> next = shadowAlpha;
+			for(uint32_t y = 0; y < guide.height; ++y)
+			{
+				for(uint32_t x = 0; x < guide.width; ++x)
+				{
+					const size_t idx = static_cast<size_t>(y) * guide.width + x;
+					if(shadowAlpha[idx] != 0 || guideBody[idx] == 0)
+						continue;
+					unsigned char maxNeighbor = 0;
+					for(int dy = -1; dy <= 1; ++dy)
+					{
+						const int ny = static_cast<int>(y) + dy;
+						if(ny < 0 || ny >= static_cast<int>(guide.height))
+							continue;
+						for(int dx = -1; dx <= 1; ++dx)
+						{
+							if(dx == 0 && dy == 0)
+								continue;
+							const int nx = static_cast<int>(x) + dx;
+							if(nx < 0 || nx >= static_cast<int>(guide.width))
+								continue;
+							maxNeighbor = std::max(
+								maxNeighbor,
+								shadowAlpha[static_cast<size_t>(ny) * guide.width + nx]
+							);
+						}
+					}
+					if(maxNeighbor != 0)
+						next[idx] = maxNeighbor;
+				}
+			}
+			shadowAlpha = std::move(next);
+		}
+
+		HighResMvp::DecodedImage guideShadow;
+		guideShadow.width = guide.width;
+		guideShadow.height = guide.height;
+		guideShadow.quantizationBits = 8;
+		guideShadow.pixels.assign(guidePixels * 4, 0);
+		for(size_t i = 0; i < guidePixels; ++i)
+			guideShadow.pixels[i * 4 + 3] = shadowAlpha[i];
+
+		if(!HighResMvp::resizeAlphaXbrz(
+			guideShadow,
+			output.width,
+			output.height,
+			scaledShadowAlpha,
+			error
+		))
+			return false;
+	}
+
+	const size_t outputPixels =
+		static_cast<size_t>(output.width) * output.height;
+	for(size_t i = 0; i < outputPixels; ++i)
+	{
+		const unsigned char shadowA = scaledShadowAlpha[i];
+		if(shadowA == 0)
+			continue;
+		const size_t offset = i * 4;
+		const unsigned char fgA = output.pixels[offset + 3];
+		if(fgA == 255)
+			continue;
+		if(fgA == 0)
+		{
+			output.pixels[offset + 0] = 0;
+			output.pixels[offset + 1] = 0;
+			output.pixels[offset + 2] = 0;
+			output.pixels[offset + 3] = shadowA;
+			continue;
+		}
+		const double fgAlpha = static_cast<double>(fgA) / 255.0;
+		const double shAlpha = static_cast<double>(shadowA) / 255.0;
+		const double outAlpha = fgAlpha + shAlpha * (1.0 - fgAlpha);
+		const double colorScale = fgAlpha / outAlpha;
+		output.pixels[offset + 0] = static_cast<unsigned char>(
+			std::clamp(std::lround(output.pixels[offset + 0] * colorScale), 0L, 255L)
+		);
+		output.pixels[offset + 1] = static_cast<unsigned char>(
+			std::clamp(std::lround(output.pixels[offset + 1] * colorScale), 0L, 255L)
+		);
+		output.pixels[offset + 2] = static_cast<unsigned char>(
+			std::clamp(std::lround(output.pixels[offset + 2] * colorScale), 0L, 255L)
+		);
+		output.pixels[offset + 3] = static_cast<unsigned char>(
+			std::clamp(std::lround(outAlpha * 255.0), 0L, 255L)
+		);
+	}
+	return true;
+}
+
 bool processAdventureFrame(
 	const HighResMvp::ManifestMapping & mapping,
 	const std::vector<HighResMvp::MappingLayer> & layers,
@@ -2549,10 +3123,13 @@ bool processAdventureFrame(
 	if(data.isEmpty())
 		data = metadata(mapping.metadataJson);
 	const bool flipX = data.value(QStringLiteral("flipX")).toBool(false);
+	const AdventureShadowMode shadowMode = parseAdventureShadowMode(data);
 
 	HighResMvp::DecodedImage currentSource;
 	if(!orientAdventureSource(source.image, flipX, currentSource, error))
 		return false;
+	if(shadowMode != AdventureShadowMode::Source)
+		stripH3Shadow(currentSource);
 
 	const uint32_t outputWidth =
 		guide.image.width * static_cast<uint32_t>(context.outputScale);
@@ -2606,7 +3183,14 @@ bool processAdventureFrame(
 					static_cast<size_t>(outputWidth) * outputHeight * 4,
 					0
 				);
-				return true;
+				return compositeGuideShadow(
+					guide.image,
+					nullptr,
+					std::nullopt,
+					shadowMode,
+					output,
+					error
+				);
 			}
 			constexpr int cropPadding = 4;
 			const int padLeft = std::max(0, clipLeft - cropPadding);
@@ -2677,7 +3261,14 @@ bool processAdventureFrame(
 				outputHeight,
 				output
 			);
-			return true;
+			return compositeGuideShadow(
+				guide.image,
+				nullptr,
+				std::nullopt,
+				shadowMode,
+				output,
+				error
+			);
 		}
 	}
 
@@ -2744,7 +3335,14 @@ bool processAdventureFrame(
 			static_cast<size_t>(outputWidth) * outputHeight * 4,
 			0
 		);
-		return true;
+		return compositeGuideShadow(
+			guide.image,
+			rawRefGuide,
+			std::nullopt,
+			shadowMode,
+			output,
+			error
+		);
 	}
 
 	const PixelRect refSourceBody = creatureBodyBounds(refSource);
@@ -2878,7 +3476,14 @@ bool processAdventureFrame(
 		outputHeight,
 		output
 	);
-	return true;
+	return compositeGuideShadow(
+		guide.image,
+		rawRefGuide,
+		guideAnchorY,
+		shadowMode,
+		output,
+		error
+	);
 }
 }
 

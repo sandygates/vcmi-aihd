@@ -415,6 +415,34 @@ const savedKeepBlackBorder = computed(() => {
   return props.pair?.process?.keepBlackBorder === true;
 });
 
+const savedShadowMode = computed(() => {
+  const raw = String(props.pair?.process?.shadowMode || "auto").trim().toLowerCase();
+  return ["auto", "guide", "source", "none"].includes(raw) ? raw : "auto";
+});
+
+const shadowModeOptions = computed(() => [
+  {
+    value: "auto",
+    label: t("shadowAuto"),
+    title: t("shadowAutoTitle"),
+  },
+  {
+    value: "guide",
+    label: t("shadowGuide"),
+    title: t("shadowGuideTitle"),
+  },
+  {
+    value: "source",
+    label: t("shadowSource"),
+    title: t("shadowSourceTitle"),
+  },
+  {
+    value: "none",
+    label: t("shadowNone"),
+    title: t("shadowNoneTitle"),
+  },
+]);
+
 const keepBlackBorderButtonTitle = computed(() => {
   const border = detectedTargetBlackBorder.value;
   if (border?.hasBorder) {
@@ -2082,6 +2110,22 @@ function toggleKeepBlackBorder() {
   void nextTick(updateCropPreviewCanvas);
 }
 
+function selectShadowMode(nextMode) {
+  if (!props.pair || nextMode === savedShadowMode.value) {
+    return;
+  }
+  const option = shadowModeOptions.value.find((item) => item.value === nextMode);
+  const label = option ? option.label : nextMode;
+  const applyToAnimation = animationPairCount.value > 1;
+  emit("update-process", {
+    shadowMode: nextMode,
+    applyToAnimation,
+    toastMessage: applyToAnimation
+      ? t("toastShadowModeAnim", { label })
+      : t("toastShadowMode", { label }),
+  });
+}
+
 function clearDraftCrop() {
   if (!props.pair) {
     return;
@@ -2106,6 +2150,7 @@ function saveManualCrop(applyToAnimation = false) {
       ? {
         flipX: savedFlipX.value,
         keepBlackBorder: savedKeepBlackBorder.value,
+        ...(isAdventureFrame.value ? { shadowMode: savedShadowMode.value } : {}),
       }
       : {}),
     applyToAnimation,
@@ -3874,6 +3919,24 @@ defineExpose({
         <Frame />
         {{ t("partKeepBlackBorder") }}
       </button>
+      <div
+        v-if="mode !== 'diff' && isAdventureFrame"
+        class="segmented preview-control-group"
+        role="group"
+        :aria-label="t('shadowModeAria')"
+      >
+        <button
+          v-for="option in shadowModeOptions"
+          :key="option.value"
+          type="button"
+          :disabled="!pair"
+          :class="{ 'is-active': savedShadowMode === option.value }"
+          :title="option.title"
+          @click="selectShadowMode(option.value)"
+        >
+          {{ option.label }}
+        </button>
+      </div>
       <button
         v-if="mode !== 'diff'"
         class="preview-position-reset preview-control-group"

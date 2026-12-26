@@ -5704,6 +5704,273 @@ void testSpecializedCropUpscaledKeepBlackBorder()
 	CHECK(pixel(187, 123)[0] > 190);
 }
 
+void testSpecializedAdventureFrameShadowTransfer()
+{
+	auto makeTransparent = [](uint32_t w, uint32_t h)
+	{
+		HighResMvp::DecodedImage image;
+		image.width = w;
+		image.height = h;
+		image.quantizationBits = 8;
+		image.pixels.assign(static_cast<size_t>(w) * h * 4, 0);
+		return image;
+	};
+	auto fillRect = [](
+		HighResMvp::DecodedImage & image,
+		uint32_t x0,
+		uint32_t y0,
+		uint32_t w,
+		uint32_t h,
+		unsigned char r,
+		unsigned char g,
+		unsigned char b,
+		unsigned char a
+	)
+	{
+		for(uint32_t y = y0; y < y0 + h; ++y)
+		{
+			for(uint32_t x = x0; x < x0 + w; ++x)
+			{
+				const size_t off = (static_cast<size_t>(y) * image.width + x) * 4;
+				image.pixels[off + 0] = r;
+				image.pixels[off + 1] = g;
+				image.pixels[off + 2] = b;
+				image.pixels[off + 3] = a;
+			}
+		}
+	};
+
+	// Battle source: opaque body in center, battle shadow extending to the RIGHT.
+	HighResMvp::DecodedImage battleSource = makeTransparent(64, 64);
+	fillRect(battleSource, 22, 16, 20, 32, 200, 90, 40, 255);
+	fillRect(battleSource, 42, 36, 14, 12, 0, 0, 0, 128);
+
+	// Adventure guide: opaque body in center, adventure shadow extending to the LEFT.
+	HighResMvp::DecodedImage adventureGuide = makeTransparent(64, 64);
+	fillRect(adventureGuide, 28, 20, 16, 24, 180, 100, 50, 255);
+	fillRect(adventureGuide, 12, 32, 16, 12, 0, 0, 0, 128);
+	fillRect(adventureGuide, 10, 32, 2, 12, 0, 0, 0, 64);
+
+	HighResMvp::SpecializedMappingContext context;
+	context.outputScale = 4;
+	context.upscaleX4 = [](
+		const HighResMvp::DecodedImage & input,
+		HighResMvp::DecodedImage & out,
+		std::string &
+	)
+	{
+		out.width = input.width * 4;
+		out.height = input.height * 4;
+		out.quantizationBits = 8;
+		out.pixels.resize(static_cast<size_t>(out.width) * out.height * 4);
+		for(uint32_t y = 0; y < out.height; ++y)
+		{
+			for(uint32_t x = 0; x < out.width; ++x)
+			{
+				const size_t src = (static_cast<size_t>(y / 4) * input.width + x / 4) * 4;
+				const size_t dst = (static_cast<size_t>(y) * out.width + x) * 4;
+				std::copy_n(input.pixels.begin() + src, 4, out.pixels.begin() + dst);
+			}
+		}
+		return true;
+	};
+
+	HighResMvp::ManifestMapping mapping;
+	mapping.processing.algorithm = "special.adventure-frame";
+
+	HighResMvp::DecodedImage output;
+	std::string error;
+	CHECK(HighResMvp::processSpecializedMapping(
+		mapping,
+		{
+			{"source", battleSource},
+			{"guide", adventureGuide},
+		},
+		context,
+		output,
+		error
+	));
+	CHECK(output.width == 256);
+	CHECK(output.height == 256);
+
+	const auto px = [&output](uint32_t x, uint32_t y)
+	{
+		return output.pixels.data() + (static_cast<size_t>(y) * output.width + x) * 4;
+	};
+	// Left shadow from guide is preserved (core alpha ~128, pure black).
+	CHECK(px(64, 152)[0] == 0);
+	CHECK(px(64, 152)[1] == 0);
+	CHECK(px(64, 152)[2] == 0);
+	CHECK(px(64, 152)[3] >= 120 && px(64, 152)[3] <= 136);
+	// Right battle shadow is stripped completely.
+	CHECK(px(200, 152)[3] == 0);
+	// Mapped creature body remains opaque warm color on top.
+	CHECK(px(144, 128)[3] == 255);
+	CHECK(px(144, 128)[0] > 180);
+
+	// Explicit crop path also strips battle shadow and transfers guide shadow.
+	mapping.metadataJson = R"({"crop":{"x":12,"y":12,"width":48,"height":48}})";
+	context.metadataJson = mapping.metadataJson;
+	HighResMvp::DecodedImage croppedOutput;
+	CHECK(HighResMvp::processSpecializedMapping(
+		mapping,
+		{
+			{"source", battleSource},
+			{"guide", adventureGuide},
+		},
+		context,
+		croppedOutput,
+		error
+	));
+	const auto cpx = [&croppedOutput](uint32_t x, uint32_t y)
+	{
+		return croppedOutput.pixels.data()
+			+ (static_cast<size_t>(y) * croppedOutput.width + x) * 4;
+	};
+	CHECK(cpx(64, 152)[0] == 0);
+	CHECK(cpx(64, 152)[3] >= 120 && cpx(64, 152)[3] <= 136);
+	CHECK(cpx(220, 160)[3] == 0);
+
+	// Planar HoMM3-style guide shadow (kx=-0.30, ky=0.50) where the mapped body
+	// is narrower/shifted right: inferred projection fills the gap seamlessly up
+	// to the mapped legs with no vertical cut.
+	HighResMvp::DecodedImage planarGuide = makeTransparent(64, 64);
+	fillRect(planarGuide, 26, 20, 14, 36, 180, 100, 50, 255);
+	for(uint32_t y = 38; y < 56; ++y)
+	{
+		const double h = (56.0 - static_cast<double>(y)) / 0.50;
+		for(uint32_t x = 0; x < 64; ++x)
+		{
+			const int srcX = static_cast<int>(std::lround(static_cast<double>(x) + 0.30 * h));
+			const int srcY = static_cast<int>(std::lround(56.0 - h));
+			if(srcX >= 26 && srcX < 40 && srcY >= 20 && srcY < 56)
+			{
+				const size_t off = (static_cast<size_t>(y) * 64 + x) * 4;
+				if(planarGuide.pixels[off + 3] == 0)
+					planarGuide.pixels[off + 3] = 128;
+			}
+		}
+	}
+	HighResMvp::DecodedImage narrowShiftedSource = makeTransparent(64, 64);
+	// Narrower torso centered right of old guide left edge, plus right-side battle shadow.
+	fillRect(narrowShiftedSource, 32, 20, 8, 36, 210, 120, 45, 255);
+	fillRect(narrowShiftedSource, 40, 44, 14, 12, 0, 0, 0, 128);
+	mapping.metadataJson.clear();
+	context.metadataJson.clear();
+	HighResMvp::DecodedImage inferredOutput;
+	CHECK(HighResMvp::processSpecializedMapping(
+		mapping,
+		{
+			{"source", narrowShiftedSource},
+			{"guide", planarGuide},
+		},
+		context,
+		inferredOutput,
+		error
+	));
+	const auto ipx = [&inferredOutput](uint32_t x, uint32_t y)
+	{
+		return inferredOutput.pixels.data()
+			+ (static_cast<size_t>(y) * inferredOutput.width + x) * 4;
+	};
+	// Shadow connects directly left of the mapped legs (around x=116, y=200) without a gap.
+	CHECK(ipx(112, 200)[0] == 0);
+	CHECK(ipx(112, 200)[3] >= 90);
+	// Right-side battle shadow is still stripped completely.
+	CHECK(ipx(210, 200)[3] == 0);
+
+	// shadowMode: "none" strips battle shadow and omits guide shadow.
+	mapping.metadataJson = R"({"shadowMode":"none"})";
+	context.metadataJson = mapping.metadataJson;
+	HighResMvp::DecodedImage noneShadowOutput;
+	CHECK(HighResMvp::processSpecializedMapping(
+		mapping,
+		{
+			{"source", narrowShiftedSource},
+			{"guide", planarGuide},
+		},
+		context,
+		noneShadowOutput,
+		error
+	));
+	const auto nonePx = [&noneShadowOutput](uint32_t x, uint32_t y)
+	{
+		return noneShadowOutput.pixels.data()
+			+ (static_cast<size_t>(y) * noneShadowOutput.width + x) * 4;
+	};
+	CHECK(nonePx(112, 200)[3] == 0);
+	CHECK(nonePx(210, 200)[3] == 0);
+
+	// shadowMode: "source" preserves the battle source shadow on the right.
+	mapping.metadataJson = R"({"shadowMode":"source"})";
+	context.metadataJson = mapping.metadataJson;
+	HighResMvp::DecodedImage sourceShadowOutput;
+	CHECK(HighResMvp::processSpecializedMapping(
+		mapping,
+		{
+			{"source", battleSource},
+			{"guide", adventureGuide},
+		},
+		context,
+		sourceShadowOutput,
+		error
+	));
+	const auto srcShPx = [&sourceShadowOutput](uint32_t x, uint32_t y)
+	{
+		return sourceShadowOutput.pixels.data()
+			+ (static_cast<size_t>(y) * sourceShadowOutput.width + x) * 4;
+	};
+	CHECK(srcShPx(64, 152)[3] == 0);
+	CHECK(srcShPx(188, 152)[3] >= 90);
+
+	// shadowMode: "guide" pastes raw guide shadow without projection inference.
+	mapping.metadataJson = R"({"shadowMode":"guide"})";
+	context.metadataJson = mapping.metadataJson;
+	HighResMvp::DecodedImage guideOnlyOutput;
+	CHECK(HighResMvp::processSpecializedMapping(
+		mapping,
+		{
+			{"source", battleSource},
+			{"guide", adventureGuide},
+		},
+		context,
+		guideOnlyOutput,
+		error
+	));
+	const auto guidePx = [&guideOnlyOutput](uint32_t x, uint32_t y)
+	{
+		return guideOnlyOutput.pixels.data()
+			+ (static_cast<size_t>(y) * guideOnlyOutput.width + x) * 4;
+	};
+	CHECK(guidePx(64, 152)[0] == 0);
+	CHECK(guidePx(64, 152)[3] >= 120);
+	CHECK(guidePx(200, 152)[3] == 0);
+
+	// Shadowless guide (e.g. Phoenix) produces no shadow.
+	HighResMvp::DecodedImage shadowlessGuide = makeTransparent(64, 64);
+	fillRect(shadowlessGuide, 28, 20, 16, 24, 240, 150, 30, 255);
+	mapping.metadataJson.clear();
+	context.metadataJson.clear();
+	HighResMvp::DecodedImage noShadowOutput;
+	CHECK(HighResMvp::processSpecializedMapping(
+		mapping,
+		{
+			{"source", battleSource},
+			{"guide", shadowlessGuide},
+		},
+		context,
+		noShadowOutput,
+		error
+	));
+	const auto npx = [&noShadowOutput](uint32_t x, uint32_t y)
+	{
+		return noShadowOutput.pixels.data()
+			+ (static_cast<size_t>(y) * noShadowOutput.width + x) * 4;
+	};
+	CHECK(npx(64, 152)[3] == 0);
+	CHECK(npx(200, 152)[3] == 0);
+}
+
 void testGenericUpscaledForegroundComposition()
 {
 	auto solidImage = [](uint32_t width, uint32_t height, unsigned char r, unsigned char g, unsigned char b)
@@ -6518,6 +6785,7 @@ int main(int argc, char ** argv)
 		testGenericUpscaledForegroundComposition();
 		testCropUpscaledReusesGeneratedPackSource(directory);
 		testSpecializedCropUpscaledKeepBlackBorder();
+		testSpecializedAdventureFrameShadowTransfer();
 		testDagReusePlacementsAndTransforms(directory);
 		std::filesystem::remove_all(directory);
 		std::cout << "[PASS] core generator tests\n";

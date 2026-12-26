@@ -1299,6 +1299,40 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 						QStringLiteral("expected a boolean")
 					);
 			}
+			QString shadowMode;
+			if(process.contains(QStringLiteral("shadowMode")))
+			{
+				const QJsonValue value =
+					process.value(QStringLiteral("shadowMode"));
+				if(value.isString())
+				{
+					const QString normalized =
+						value.toString().trimmed().toLower();
+					if(normalized == QStringLiteral("auto")
+						|| normalized == QStringLiteral("guide")
+						|| normalized == QStringLiteral("source")
+						|| normalized == QStringLiteral("none"))
+					{
+						shadowMode = normalized;
+					}
+					else if(!normalized.isEmpty())
+					{
+						warnProcessField(
+							QStringLiteral("shadowMode"),
+							QStringLiteral(
+								"expected 'auto', 'guide', 'source', or 'none'"
+							)
+						);
+					}
+				}
+				else if(!value.isNull())
+				{
+					warnProcessField(
+						QStringLiteral("shadowMode"),
+						QStringLiteral("expected a string")
+					);
+				}
+			}
 			std::optional<int> trimThreshold;
 			if(process.contains(QStringLiteral("trim")))
 			{
@@ -2138,6 +2172,8 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				metadata["keepBlackBorder"] = true;
 				metadata["blackBorderTargetRole"] = blackBorderTargetRole;
 			}
+			if(!shadowMode.isEmpty() && shadowMode != QStringLiteral("auto"))
+				metadata["shadowMode"] = shadowMode;
 			if(trimThreshold && !crop.valid)
 				metadata["trim"] = *trimThreshold;
 			if(crop.valid)

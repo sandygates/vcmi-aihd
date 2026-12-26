@@ -5729,6 +5729,25 @@ QJsonObject DefPairingEditorServer::mappingsDocument() const
 		{
 			process.remove(QStringLiteral("keepBlackBorder"));
 		}
+		if(process.contains(QStringLiteral("shadowMode")))
+		{
+			const QString mode = process.value(QStringLiteral("shadowMode"))
+				.toString()
+				.trimmed()
+				.toLower();
+			const QString docMode =
+				documentProcess.value(QStringLiteral("shadowMode"))
+					.toString()
+					.trimmed()
+					.toLower();
+			const QString effectiveDocMode = docMode.isEmpty()
+				? QStringLiteral("auto")
+				: docMode;
+			if(mode.isEmpty() || mode == effectiveDocMode)
+				process.remove(QStringLiteral("shadowMode"));
+			else
+				process[QStringLiteral("shadowMode")] = mode;
+		}
 		if(
 			process.contains(QStringLiteral("trim"))
 			&& (process.value(QStringLiteral("trim")).isNull()
@@ -6467,6 +6486,13 @@ bool DefPairingEditorServer::applyMappingsDocument(const QJsonObject & object)
 				process[QStringLiteral("flipX")] = true;
 			if(pairing.process.value(QStringLiteral("keepBlackBorder")).toBool(false))
 				process[QStringLiteral("keepBlackBorder")] = true;
+			const QString shadowMode =
+				pairing.process.value(QStringLiteral("shadowMode"))
+					.toString()
+					.trimmed()
+					.toLower();
+			if(!shadowMode.isEmpty() && shadowMode != QStringLiteral("auto"))
+				process[QStringLiteral("shadowMode")] = shadowMode;
 			animationPairs.push_back({
 				left.id,
 				right.id,

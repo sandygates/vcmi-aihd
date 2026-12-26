@@ -808,6 +808,17 @@ function updatePairProcess(patch) {
         delete nextProcess.keepBlackBorder;
       }
     }
+    if (Object.prototype.hasOwnProperty.call(patch, "shadowMode")) {
+      const normalized = String(patch.shadowMode || "").trim().toLowerCase();
+      const docMode =
+        String(documentProcess.value?.shadowMode || "auto").trim().toLowerCase()
+        || "auto";
+      if (!normalized || normalized === docMode) {
+        delete nextProcess.shadowMode;
+      } else if (["auto", "guide", "source", "none"].includes(normalized)) {
+        nextProcess.shadowMode = normalized;
+      }
+    }
     if (Object.prototype.hasOwnProperty.call(patch, "background")) {
       const bg = typeof patch.background === "string" ? patch.background.trim() : "";
       if (bg) {
@@ -942,6 +953,16 @@ function describePairConfig(process, cutoutMode) {
   } else if (process?.keepBlackBorder === false) {
     parts.push(t("partNoBlackBorder"));
   }
+  const shadowMode = String(process?.shadowMode || "").trim().toLowerCase();
+  if (shadowMode === "guide") {
+    parts.push(t("partShadowGuide"));
+  } else if (shadowMode === "source") {
+    parts.push(t("partShadowSource"));
+  } else if (shadowMode === "none") {
+    parts.push(t("partShadowNone"));
+  } else if (shadowMode === "auto") {
+    parts.push(t("partShadowAuto"));
+  }
   if (process?.metadata?.preserveAspectRatio === true) {
     parts.push(t("partPreserveAspect"));
   }
@@ -1041,6 +1062,7 @@ function pastePairConfig() {
       "trim",
       "flipX",
       "keepBlackBorder",
+      "shadowMode",
       "background",
       "placements",
       "sources",
