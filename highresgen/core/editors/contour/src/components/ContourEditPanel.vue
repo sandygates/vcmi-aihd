@@ -67,6 +67,16 @@ onBeforeUnmount(() => {
         :aria-label="t('drawToolsAria')"
       >
         <button
+          id="samPointModeButton"
+          type="button"
+          role="radio"
+          aria-checked="false"
+          :title="t('samPointModeTitle')"
+        >
+          <Crosshair :size="14" aria-hidden="true" style="vertical-align: -2px; margin-right: 4px" />
+          <span>{{ t("samPointMode") }}</span>
+        </button>
+        <button
           id="traceModeButton"
           class="is-active"
           type="button"
@@ -85,16 +95,6 @@ onBeforeUnmount(() => {
         >
           <Eraser :size="14" aria-hidden="true" style="vertical-align: -2px; margin-right: 4px" />
           <span>{{ t("eraserMode") }}</span>
-        </button>
-        <button
-          id="samPointModeButton"
-          type="button"
-          role="radio"
-          aria-checked="false"
-          :title="t('samPointModeTitle')"
-        >
-          <Crosshair :size="14" aria-hidden="true" style="vertical-align: -2px; margin-right: 4px" />
-          <span>{{ t("samPointMode") }}</span>
         </button>
       </div>
 
@@ -130,6 +130,93 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </div>
+
+      <span class="toolbar-sep" aria-hidden="true" />
+
+      <div class="field auto-cutout-field">
+        <span class="field-label">{{ t("autoCutoutLabel") }}</span>
+        <div
+          id="autoCutoutGroup"
+          class="auto-cutout-grid"
+          role="group"
+          :aria-label="t('autoCutoutAria')"
+        >
+          <button
+            class="button button-secondary auto-cutout-button"
+            type="button"
+            data-cutout-scheme="birefnet-portrait"
+            :title="t('schemePortraitTitle')"
+          >
+            {{ t("schemePortrait") }}
+          </button>
+          <button
+            class="button button-secondary auto-cutout-button"
+            type="button"
+            data-cutout-scheme="birefnet-general"
+            :title="t('schemeGeneralTitle')"
+          >
+            {{ t("schemeGeneral") }}
+          </button>
+          <button
+            class="button button-secondary auto-cutout-button"
+            type="button"
+            data-cutout-scheme="birefnet-union"
+            :title="t('schemeUnionTitle')"
+          >
+            {{ t("schemeUnion") }}
+          </button>
+          <button
+            class="button button-secondary auto-cutout-button"
+            type="button"
+            data-cutout-scheme="ben2"
+            :title="t('schemeBen2Title')"
+          >
+            {{ t("schemeBen2") }}
+          </button>
+          <button
+            class="button button-secondary auto-cutout-button"
+            type="button"
+            data-cutout-scheme="vitmatte"
+            :title="t('schemeVitMatteTitle')"
+          >
+            {{ t("schemeVitMatte") }}
+          </button>
+          <button
+            class="button button-secondary auto-cutout-button"
+            type="button"
+            data-cutout-scheme="projection"
+            :title="t('schemeProjectionTitle')"
+          >
+            {{ t("schemeProjection") }}
+          </button>
+          <button
+            class="button button-secondary auto-cutout-button"
+            type="button"
+            data-cutout-scheme="grabcut"
+            :title="t('schemeGrabcutTitle')"
+          >
+            {{ t("schemeGrabcut") }}
+          </button>
+          <button
+            class="button button-secondary auto-cutout-button auto-cutout-ai"
+            type="button"
+            data-cutout-scheme="vlm-select"
+            :title="t('schemeVlmSelectTitle')"
+          >
+            {{ t("schemeVlmSelect") }}
+          </button>
+          <button
+            class="button button-secondary auto-cutout-button auto-cutout-ai auto-cutout-span"
+            type="button"
+            data-cutout-scheme="vlm-sam2"
+            :title="t('schemeVlmSam2Title')"
+          >
+            {{ t("schemeVlmSam2") }}
+          </button>
+        </div>
+      </div>
+
+      <span class="toolbar-sep" aria-hidden="true" />
 
       <div class="button-grid">
         <button
@@ -173,75 +260,6 @@ onBeforeUnmount(() => {
           :aria-label="t('adjustHeading')"
         >
           <ContourAdjustmentPanel />
-        </div>
-      </div>
-
-      <span class="toolbar-sep" aria-hidden="true" />
-
-      <div class="field auto-cutout-field">
-        <span class="field-label">{{ t("autoCutoutLabel") }}</span>
-        <div
-          id="autoCutoutGroup"
-          class="auto-cutout-grid"
-          role="group"
-          :aria-label="t('autoCutoutAria')"
-        >
-          <button
-            class="button button-secondary auto-cutout-button"
-            type="button"
-            data-cutout-scheme="birefnet-portrait"
-            :title="t('schemePortraitTitle')"
-          >
-            {{ t("schemePortrait") }}
-          </button>
-          <button
-            class="button button-secondary auto-cutout-button"
-            type="button"
-            data-cutout-scheme="birefnet-general"
-            :title="t('schemeGeneralTitle')"
-          >
-            {{ t("schemeGeneral") }}
-          </button>
-          <button
-            class="button button-secondary auto-cutout-button"
-            type="button"
-            data-cutout-scheme="birefnet-union"
-            :title="t('schemeUnionTitle')"
-          >
-            {{ t("schemeUnion") }}
-          </button>
-          <button
-            class="button button-secondary auto-cutout-button"
-            type="button"
-            data-cutout-scheme="projection"
-            :title="t('schemeProjectionTitle')"
-          >
-            {{ t("schemeProjection") }}
-          </button>
-          <button
-            class="button button-secondary auto-cutout-button"
-            type="button"
-            data-cutout-scheme="grabcut"
-            :title="t('schemeGrabcutTitle')"
-          >
-            {{ t("schemeGrabcut") }}
-          </button>
-          <button
-            class="button button-secondary auto-cutout-button auto-cutout-ai"
-            type="button"
-            data-cutout-scheme="vlm-select"
-            :title="t('schemeVlmSelectTitle')"
-          >
-            {{ t("schemeVlmSelect") }}
-          </button>
-          <button
-            class="button button-secondary auto-cutout-button auto-cutout-ai auto-cutout-span"
-            type="button"
-            data-cutout-scheme="vlm-sam2"
-            :title="t('schemeVlmSam2Title')"
-          >
-            {{ t("schemeVlmSam2") }}
-          </button>
         </div>
       </div>
     </div>

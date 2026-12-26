@@ -1,4 +1,4 @@
-"""Runtime loaders for BiRefNet (ONNX), SAM 2.1 (PyTorch CUDA), and Qwen3-VL-8B (HTTP)."""
+"""Runtime loaders for BiRefNet (ONNX), BEN2 (ONNX), ViTMatte (PyTorch), SAM 2.1, and Qwen3-VL-8B (HTTP)."""
 
 from __future__ import annotations
 
@@ -308,6 +308,29 @@ def find_sam2_model_dir(build_root: Path | None = None) -> Path | None:
     return found.parent if found is not None else None
 
 
+def find_ben2_model(build_root: Path | None = None) -> Path | None:
+    return find_matting_model(
+        (
+            "ben2-base/BEN2_Base.onnx",
+            "ben2-base/ben2_base.onnx",
+            "BEN2_Base.onnx",
+        ),
+        build_root=build_root,
+    )
+
+
+def find_vitmatte_model_dir(build_root: Path | None = None) -> Path | None:
+    found = find_matting_model(
+        (
+            "vitmatte-small/model.safetensors",
+            "vitmatte-small/pytorch_model.bin",
+            "vitmatte-base/model.safetensors",
+        ),
+        build_root=build_root,
+    )
+    return found.parent if found is not None else None
+
+
 class BiRefNetRunner:
     """ONNX Runtime BiRefNet runner preferring CUDA (when available) with multi-session LRU caching."""
 
@@ -477,6 +500,278 @@ class BiRefNetRunner:
 
     def release(self) -> None:
         self._sessions.clear()
+        gc.collect()
+        if "torch" in sys.modules:
+            try:
+                torch = sys.modules["torch"]
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
+
+
+class Ben2Runner:
+    """ONNX Runtime BEN2 (MIT) foreground matting runner with CUDA EP and CPU fallback."""
+
+    def __init__(self, build_root: Path | None = None, prefer_gpu: bool = True) -> None:
+        self.build_root = build_root
+        self.prefer_gpu = bool(prefer_gpu)
+        self._entry: dict[str, Any] | None = None
+        self._model_path: Path | None = None
+        self._last_provider: str = "CPU"
+
+    @property
+    def last_provider(self) -> str:
+        return self._last_provider
+
+    def _want_cuda(self, force_cpu: bool) -> bool:
+        if force_cpu or not self.prefer_gpu:
+            return False
+        env_dev = os.environ.get("VCMI_HD_MATTING_DEVICE", "auto").strip().lower()
+        if env_dev == "cpu":
+            return False
+        ort = _ensure_onnxruntime()
+        return "CUDAExecutionProvider" in ort.get_available_providers()
+
+    def _create_session(self, resolved: Path, use_cuda: bool) -> dict[str, Any]:
+        ort = _ensure_onnxruntime()
+        so = ort.SessionOptions()
+        so.log_severity_level = 3
+
+        if use_cuda:
+            so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+            so.enable_mem_pattern = True
+            cuda_opts = {
+                "device_id": 0,
+                "arena_extend_strategy": "kSameAsRequested",
+                "cudnn_conv_algo_search": "HEURISTIC",
+                "cudnn_conv_use_max_workspace": "0",
+            }
+            sess = ort.InferenceSession(
+                str(resolved),
+                sess_options=so,
+                providers=[("CUDAExecutionProvider", cuda_opts), "CPUExecutionProvider"],
+            )
+            provider = "CUDA" if "CUDAExecutionProvider" in sess.get_providers() else "CPU"
+            run_options = ort.RunOptions()
+            if provider == "CUDA":
+                run_options.add_run_config_entry("memory.enable_memory_arena_shrinkage", "gpu:0")
+        else:
+            so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
+            so.enable_cpu_mem_arena = False
+            so.enable_mem_pattern = False
+            so.intra_op_num_threads = max(4, min(16, (os.cpu_count() or 8) // 2))
+            so.inter_op_num_threads = 1
+            sess = ort.InferenceSession(
+                str(resolved),
+                sess_options=so,
+                providers=["CPUExecutionProvider"],
+            )
+            provider = "CPU"
+            run_options = None
+
+        inp = sess.get_inputs()[0]
+        shape = inp.shape
+        if len(shape) == 4 and isinstance(shape[2], int) and isinstance(shape[3], int):
+            input_hw = (shape[2], shape[3])
+        else:
+            input_hw = (1024, 1024)
+        return {
+            "session": sess,
+            "input_name": inp.name,
+            "input_hw": input_hw,
+            "provider": provider,
+            "run_options": run_options,
+        }
+
+    def _ensure_session(self, model_path: Path, force_cpu: bool = False) -> dict[str, Any]:
+        resolved = model_path.resolve()
+        want_cuda = self._want_cuda(force_cpu)
+        if (
+            self._entry is not None
+            and self._model_path == resolved
+            and ((self._entry["provider"] == "CUDA") == want_cuda or force_cpu)
+        ):
+            return self._entry
+        self.release()
+        try:
+            entry = self._create_session(resolved, want_cuda)
+        except Exception:
+            if not want_cuda:
+                raise
+            gc.collect()
+            entry = self._create_session(resolved, False)
+        self._entry = entry
+        self._model_path = resolved
+        return entry
+
+    def _run_entry(self, entry: dict[str, Any], rgb: Image.Image) -> Image.Image:
+        h, w = entry["input_hw"]
+        resized = rgb if rgb.size == (w, h) else rgb.resize((w, h), Image.Resampling.BILINEAR)
+        # BEN2 ONNX expects [0, 1] RGB without ImageNet mean/std normalization.
+        arr = np.asarray(resized, dtype=np.float32) / 255.0
+        tensor = np.expand_dims(np.transpose(arr, (2, 0, 1)), axis=0).astype(np.float32)
+
+        raw_out = entry["session"].run(
+            None,
+            {entry["input_name"]: tensor},
+            run_options=entry.get("run_options"),
+        )[0]
+        alpha = np.squeeze(raw_out).astype(np.float32)
+        finite_mask = np.isfinite(alpha)
+        if not np.any(finite_mask):
+            raise RuntimeError("BEN2 produced non-finite output.")
+        alpha = np.where(finite_mask, alpha, 0.0)
+        lo = float(alpha.min())
+        hi = float(alpha.max())
+        if hi - lo > 1e-6:
+            alpha = (alpha - lo) / (hi - lo)
+        else:
+            alpha = np.clip(alpha, 0.0, 1.0)
+        mask_u8 = np.clip(np.rint(alpha * 255.0), 0, 255).astype(np.uint8)
+        mask_im = Image.fromarray(mask_u8, mode="L")
+        if mask_im.size != rgb.size:
+            mask_im = mask_im.resize(rgb.size, Image.Resampling.BILINEAR)
+        return mask_im
+
+    def predict(self, image: Image.Image, *, force_cpu: bool = False) -> Image.Image | None:
+        model_path = find_ben2_model(self.build_root)
+        if model_path is None:
+            return None
+        rgb = image.convert("RGB")
+        entry = self._ensure_session(model_path, force_cpu=force_cpu)
+        try:
+            mask_im = self._run_entry(entry, rgb)
+            self._last_provider = entry["provider"]
+            return mask_im
+        except Exception:
+            if entry["provider"] != "CUDA":
+                raise
+            self.release()
+            cpu_entry = self._ensure_session(model_path, force_cpu=True)
+            mask_im = self._run_entry(cpu_entry, rgb)
+            self._last_provider = cpu_entry["provider"]
+            return mask_im
+
+    def release(self) -> None:
+        self._entry = None
+        self._model_path = None
+        gc.collect()
+        if "torch" in sys.modules:
+            try:
+                torch = sys.modules["torch"]
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
+
+
+def build_trimap_from_mask(mask: Image.Image, radius: int | None = None) -> Image.Image:
+    """Build a 3-level (0/128/255) trimap from a coarse foreground mask."""
+    from PIL import ImageFilter
+
+    gray = mask.convert("L")
+    w, h = gray.size
+    if radius is None:
+        radius = max(3, min(14, int(round(min(w, h) * 0.028))))
+    r = max(1, int(radius))
+
+    arr = np.asarray(gray, dtype=np.uint8)
+    bin_im = Image.fromarray(np.where(arr >= 128, 255, 0).astype(np.uint8), mode="L")
+    k = r * 2 + 1
+    fg_eroded = np.asarray(bin_im.filter(ImageFilter.MinFilter(k)), dtype=np.uint8)
+    fg_dilated = np.asarray(bin_im.filter(ImageFilter.MaxFilter(k)), dtype=np.uint8)
+
+    if int((fg_eroded >= 128).sum()) == 0 and r > 1:
+        k_small = max(3, (r // 2) * 2 + 1)
+        fg_eroded = np.asarray(bin_im.filter(ImageFilter.MinFilter(k_small)), dtype=np.uint8)
+
+    trimap = np.full((h, w), 128, dtype=np.uint8)
+    trimap[fg_dilated < 128] = 0
+    trimap[fg_eroded >= 128] = 255
+    # Preserve soft/ambiguous pixels in the original alpha inside the unknown band.
+    soft_band = (arr > 12) & (arr < 243)
+    trimap[soft_band] = 128
+    return Image.fromarray(trimap, mode="L")
+
+
+class VitMatteRunner:
+    """HuggingFace Transformers ViTMatte-Small (Apache-2.0) trimap soft-edge alpha refiner."""
+
+    def __init__(self, build_root: Path | None = None, prefer_gpu: bool = True) -> None:
+        self.build_root = build_root
+        self.prefer_gpu = bool(prefer_gpu)
+        self._model = None
+        self._processor = None
+        self._device: str = "cpu"
+        self._model_dir: Path | None = None
+
+    @property
+    def device(self) -> str:
+        return self._device
+
+    def _ensure_loaded(self) -> None:
+        if self._model is not None:
+            return
+        model_dir = find_vitmatte_model_dir(self.build_root)
+        if model_dir is None:
+            raise FileNotFoundError(
+                "ViTMatte model was not found under build/ai-matting-models/vitmatte-small/"
+            )
+        import torch  # type: ignore
+        from transformers import VitMatteForImageMatting, VitMatteImageProcessor  # type: ignore
+
+        env_dev = os.environ.get("VCMI_HD_MATTING_DEVICE", "auto").strip().lower()
+        use_cuda = self.prefer_gpu and env_dev != "cpu" and torch.cuda.is_available()
+        self._device = "cuda" if use_cuda else "cpu"
+        dtype = torch.float16 if use_cuda else torch.float32
+        if not use_cuda:
+            torch.set_num_threads(max(4, min(10, (os.cpu_count() or 8) // 2)))
+
+        self._processor = VitMatteImageProcessor.from_pretrained(str(model_dir))
+        self._model = (
+            VitMatteForImageMatting.from_pretrained(str(model_dir), dtype=dtype)
+            .to(self._device)
+            .eval()
+        )
+        self._model_dir = model_dir
+
+    def predict(
+        self,
+        image: Image.Image,
+        mask_or_trimap: Image.Image,
+        *,
+        is_trimap: bool = False,
+        trimap_radius: int | None = None,
+    ) -> Image.Image:
+        self._ensure_loaded()
+        import torch  # type: ignore
+
+        rgb = image.convert("RGB")
+        w, h = rgb.size
+        coarse = mask_or_trimap.convert("L")
+        if coarse.size != (w, h):
+            coarse = coarse.resize((w, h), Image.Resampling.BILINEAR)
+        trimap = coarse if is_trimap else build_trimap_from_mask(coarse, radius=trimap_radius)
+
+        inputs = self._processor(images=rgb, trimaps=trimap, return_tensors="pt")
+        dtype = next(self._model.parameters()).dtype
+        inputs = {
+            k: v.to(device=self._device, dtype=dtype if v.is_floating_point() else v.dtype)
+            for k, v in inputs.items()
+        }
+        with torch.no_grad():
+            outputs = self._model(**inputs)
+
+        alpha = outputs.alphas[0, 0].detach().float().cpu().numpy()
+        alpha = alpha[:h, :w]
+        alpha = np.clip(alpha, 0.0, 1.0)
+        mask_u8 = np.clip(np.rint(alpha * 255.0), 0, 255).astype(np.uint8)
+        return Image.fromarray(mask_u8, mode="L")
+
+    def release(self) -> None:
+        self._model = None
+        self._processor = None
         gc.collect()
         if "torch" in sys.modules:
             try:
@@ -669,12 +964,17 @@ def vlm_chat_json(
 
 
 __all__ = [
+    "Ben2Runner",
     "BiRefNetRunner",
     "ManagedLocalVlmServer",
     "Sam2Runner",
+    "VitMatteRunner",
     "VlmConfig",
+    "build_trimap_from_mask",
+    "find_ben2_model",
     "find_birefnet_model",
     "find_sam2_model_dir",
+    "find_vitmatte_model_dir",
     "resolve_default_vlm_config",
     "vlm_chat_json",
 ]

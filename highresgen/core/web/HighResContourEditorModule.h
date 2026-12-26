@@ -189,6 +189,13 @@ private:
 		const QByteArray & body,
 		HighResWebResponse & response
 	);
+	void runInteractiveGrabCut(
+		const QString & pairKey,
+		int frame,
+		const MappingQuery & mq,
+		const QByteArray & body,
+		HighResWebResponse & response
+	);
 	void saveMappingPair(
 		const QString & pairKey,
 		int frame,

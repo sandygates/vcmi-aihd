@@ -356,6 +356,64 @@
 
 > **SD 先高清化后处理实测定论**：即使前置 `SeedVR2` 消除了低清像素块，**SD 1.5 / 2.1 / XL / 3.5（含 `SD 3.5 Large`、`Medium`、`Large-Turbo`）全代际在跨帧轮廓锁定 + 质感搬运任务上仍全面落后于 `FLUX.2-Klein 4B`**：老代际（1.5/XL）外挂 `IP-Adapter Plus` 因 CLIP 向量无像素级空间对齐，必然引发斜长枪串珠畸变与高 denoise 双武器穿帮；**`SD 3.5 Large` 本体与 `Medium / Large-Turbo` 一样原生不支持多图参考（无 `ReferenceLatent`）**，单图 `img2img` 无法读取 `CPKMAN` 参考图导致角色外观与 1999 3D 风格彻底漂移（第三方虽有 `InstantX/SD3.5-Large-IP-Adapter`，但仍属 `SigLIP` 语义向量注入而非像素级潜空间参考，需额外装节点与编码器、仅支持 `Large`、单图 ~70 s+ 且受 Stability 社区营收限制）。**维持淘汰结论，全部不予纳入 `highresgen` 管线。**
 
+### 5.7 OminiControl（FLUX.1-schnell）双图跨帧评测与 FLUX.1 多参考生态调研（2026-12-26）
+
+为验证基于 Apache-2.0 底座 `FLUX.1-schnell` 的轻量化多条件注入方案 **`OminiControl`**（`Yuanshi/OminiControl`，`subject_512.safetensors` + `experimental/canny.safetensors`）能否替代或超越 `FLUX.2-Klein 4B`，在相同 D7 基准（`AVWPIKE 0:0` 轮廓锁定 + `SeedVR2(CPKMAN 2:0)` 质感搬运）与 RTX 4060 8 GB 下（采用 `flux1-schnell-Q4_K_M.gguf` + diffusers `leaf_level` 逐层卸载，峰值分配显存 `0.77 GB`；全量常驻 `7.23 GB` 在 8 GB WDDM 下会触发共享内存换页）完成了 7 组变体同口径实测，统一经 `BiRefNet` 抠图回缩 `256×256` 并使用 `quality_eval`（`multi-model` 与 `mapping` 双模式）评估（产物位于 `E:\VCMI\tmp\dual-image-bench\outputs\omini_*`、`omini_quality_eval_report\` 与 `omini_quality_eval_mapping_report\`）：
+
+- **许可证核查结果**：
+  - `OminiControl` 代码仓库（`Yuanshi9815/OminiControl`）为 **Apache-2.0**，`FLUX.1-schnell` 底座为 **Apache-2.0**；但 HuggingFace 权重仓库 `Yuanshi/OminiControl` **未声明模型权重许可证**（商用合规待确认，记为黄灯 🟡），且 `experimental/canny.safetensors` 官方示例基于非商用的 `FLUX.1-dev` 训练。
+  - 同期复核 `Qwen-Image-2.1` 协议，再次确认为 **`qwen-research` 非商用许可**，维持原有红灯淘汰结论。
+
+| 模型与参数变体 | 条件组合 | 单图耗时 (8 GB) | 前景 IoU ↑ | `quality_eval` (`multi` / `mapping`) | 实际视觉与结构表现 | 选型结论 |
+| --- | --- | ---: | ---: | :---: | --- | --- |
+| **对照：`FLUX.2-Klein 4B` (`SVR d=0.75`)** | 双 `ReferenceLatent` | **9.1 s** | 0.918 | `27.9` (VETO) / **`83.3` (PASS)** | **全场视觉断层第 1**：笔直棕木枪杆、平滑银色单耳枪头、洁白战袍与清晰深蓝太阳徽、1999 3D 质感与 1 px 轮廓锁死兼具 | **维持首选** |
+| `FLUX.1-schnell` 无条件对照 (`SVR d=0.75`) | 仅 Prompt | 21.6 s | 0.875 | `24.9` (VETO) / — | 残留方块像素风，长枪锯齿，战袍变为长蓝黄条纹袍且丢白袍/太阳徽 | 对照基线 |
+| `OminiControl subject_512`（纯文生图 T2I） | 仅 `subject` (`CPKMAN`) | 45.1 s | **0.302** | `17.6` (VETO) / — | 1999 3D 外观、头盔、白袍日徽与棕木枪还原度不错，但无姿态约束直接照搬 `CPKMAN` 站姿，严重偏离 `AVWPIKE` 轮廓 | **淘汰**（丢姿态） |
+| `OminiControl subject_512` (`SVR d=0.75`, `cs=1.0 / 1.3`) | `subject` + `SVR` 初值 | 33.9–34.0 s | 0.885 / 0.881 | `25.5 / 22.9` (VETO) / `77.6` (PASS) | 成功带回 1999 3D 人物与头盔，但斜长枪受 `SVR` 像素台阶影响出现灰金属串珠锯齿，白袍偏灰、日徽略糊；调大 `condition_scale=1.3` 无改善 | 备选对照（`SVR` 初值较保守） |
+| `OminiControl subject_512` (`SVR d=0.875`) | `subject` + `SVR` 初值 | 39.3 s | 0.788 | `20.5` (VETO) / — | 枪杆略微回棕但仍有串珠、枪头锯齿，且脚部与手臂偏离轮廓（IoU 跌破 0.80） | 不推荐（轮廓松动） |
+| `OminiControl subject_512 + canny`（纯噪声 T2I） | `subject` + `canny(SVR)` | 62.7 s | 0.925 | `26.9` (VETO) / `81.1` (PASS) | 无初值下凭 Canny 即可锁死轮廓并带回 1999 3D 头盔/人物/棕木色；不足是 Canny 把低清斜枪锯齿烘焙成节结与上握把细断口，肩部略有斑驳，耗时慢 `FLUX.2-Klein 4B` **6.9×** | **保留备选（需核许可）** |
+| `OminiControl subject_512 + canny` (`SVR d=0.875`) | `subject` + `canny` + `SVR` | 55.0 s | **0.963** | `28.2` (VETO) / `83.1` (PASS) | 轮廓贴合度全场最高（IoU **0.963**）、1999 3D 人物质感较好；不足是斜枪呈灰白金属链节并在左手上方有断口、白袍偏灰，耗时慢 **6.0×** | **保留备选（强锁轮廓，需核许可）** |
+
+> **OminiControl 与 FLUX.1 多参考生态结论**：
+> - **`OminiControl`（`FLUX.1-schnell` + `subject_512` / `canny`）列为 D7 备选方案**（用户目视认可其 1999 3D 外观迁移与高轮廓锁定能力，留作后续备选）：首选仍为 `FLUX.2-Klein 4B`（9.1 s、笔直木枪、Apache-2.0 全链路清晰）；若后续需要比 `FLUX.2-Klein 4B` 更强的边缘硬锁定，可优先调用 `subject_512 + canny`（IoU `0.925–0.963`，单图 `55–63 s`），但商用落地前须向作者确认 HF LoRA 权重许可，并注意 `experimental/canny` 原基于非商用 `FLUX.1-dev` 训练（或改用自行基于 `FLUX.1-schnell` 训练的 Canny LoRA）。
+> - **同期调研排除的 FLUX.1-dev 多参考框架**：`UNO`、`DreamO`、`USO`、`InstantCharacter` 均以非商用的 **`FLUX.1-dev`**（12B）为底座，存在商用合规红线与 8 GB 显存吞吐瓶颈（同类 `FLUX.1-Fill + ACE++` 已实测长枪断节且耗时 73–177 s），不纳入本地实测与商用管线。
+
+### 5.8 地图树木植被重度抖动素材专项高清化评测（`AVLAUTR0` 等 6 树种，7 方案，2026-12-26）
+
+针对大地图树木障碍物（如 `AVLAUTR0` 秋季树 `64×64`、`AVLAUTR3` 秋季树林 `128×96`、`AVLPNTR0` 松树 `64×64`、`AVLSPTR0` 阔叶树 `64×64`、`AVLSNTR0` 雪松 `64×64`、`AVLSWTR4` 沼泽棕榈林 `128×128`）单棵树冠仅约 20 px、叶片全由 256 色高对比抖动噪点构成导致直出超分普遍出现“亮黄彩灯斑点 / 死黑洞 / 迷彩色块”的痛点，在 RTX 4060 8 GB 上对 **7 套方案**（3 套现行直出基线 + `SeedVR2-3B 8×→4×` + 3 套“不透明树体 Alpha 内缩羽化遮罩 + Wavelet `preserveColor` 锁色 + 半透明阴影原封保留”的生成式精修）完成同口径实测、`quality_eval` 客观评测及 4 强全量 `Qwen3-VL-8B` 语义审计（产物位于 `out/tree-hd-20261226/`，含 `report/`、`report_vlm4/`、`contact_sheet.png`、`zoom_all6.png`）：
+
+| 方案 | 参数与思路 | 6 图耗时 / 单图均值 | 客观均分 (`P/W/V`) | `Alpha IoU` / `Halo` | 4 强 VLM 胜率 (`Qwen3-VL-8B`) | 实际目视表现与结论 |
+| --- | --- | ---: | :---: | :---: | :---: | --- |
+| `Real-ESRGAN x4plus` | 现行轻量基线 | 极快 | `39.1` (`0/5/1`) | `0.94–0.98` / `0.000` | — | 无亮斑但树冠糊成水彩/迷彩色块，暗部树干与阴影粘连 |
+| `ImageSR-2-Flash`（现行 `Optimal`） | 现行 `Bilateral1x_s36` 基线 | 极快 | **`70.2`** (`1/5/0`) | `0.94–0.98` / `0.000` | `0/6` *(92–95)* | 雪松（`AVLSNTR0`）与大尺寸棕榈（`AVLSWTR4`）清晰可用；但 `AVLAUTR0/3`、`AVLPNTR0`、`AVLSPTR0` 出现刺眼亮黄/亮绿斑点（松树呈“圣诞彩灯”效果）与死黑洞 |
+| `SeedVR2-3B` | 现行 4× 基线 | 较快 | `65.7` (`1/4/1`) | `0.94–0.98` / `0.000` | — | 油画感高光斑块明显、整体偏暗，松树与秋树同样存在亮斑 |
+| `SeedVR2-3B 8×→4×` | 透明 BFS 填充 → 8× 超分 → Lanczos 缩 4× | 473.4 s *(78.9 s)* | `64.7` (`1/4/1`) | `0.94–0.98` / `0.000` | — | **实测淘汰（典型指标伪高分）**：在 `AVLPNTR0` 凭保留马赛克方块拿到唯一客观 `PASS 78.5`，实际画面残留方块像素块、`AVLAUTR0` 树干底部出红蓝伪影、`AVLAUTR3` 左侧出横向拖影，且耗时偏长 |
+| **`ImageSR + FLUX.2-Klein 4B`（推荐首选）** | **`ReferenceLatent` 4 步 `768` + 树体 `α=255` 内缩 2 px 羽化遮罩 + Wavelet 锁色 + 阴影直通** | **183.6 s（30.6 s）**<br>峰显存 3.72 GB | `28.2` (`0/1/5`)* | `0.94–0.98` / `0.000` | **`6/6` 全胜**<br>*(98–100，0 幻觉)* | **全场视觉断层第 1**：彻底洗净 `AVLAUTR0/3`、`AVLPNTR0`、`AVLSPTR0` 的彩灯斑点与死黑洞，重建出细腻连贯的落叶簇与层叠针叶松枝；精准锁死轮廓、树干与半透明阴影且零人脸/材质幻觉；仅 `AVLSWTR4` 在 `768` 分辨率下微反差略柔于原图与 SD3.5 Turbo |
+| `ImageSR + SD 3.5 Large Turbo` | `img2img d=0.50` 8 步 `1024` + 同遮罩/锁色 | 358.1 s *(稳态 ~22.7 s)*<br>峰显存 4.87 GB | `32.2` (`0/1/5`)* | `0.94–0.98` / `0.000` | `0/6` *(88–92)* | **大尺幅棕榈/雪松强互补**：`AVLSWTR4` 棕榈羽叶锐利明快、`AVLSNTR0` 积雪立体；但因 `denoise=0.50` 从 `ImageSR` 潜空间起跳，`AVLPNTR0` 仍残留亮黄点、`AVLAUTR0` 叶片偏块状 |
+| `ImageSR + SDXL 1.0` | `img2img d=0.50` 25 步 `1024` + 同遮罩/锁色 | 327.0 s *(稳态 ~17.7 s)*<br>峰显存 5.26 GB | `32.9` (`0/1/5`)* | `0.94–0.98` / `0.000` | `0/6` *(78–90)* | 树冠仍偏泥泞油画块且未洗掉 `AVLPNTR0`/`AVLSPTR0` 亮斑，整体弱于 `FLUX.2-Klein 4B` 与 `SD 3.5 Turbo` |
+
+> \*注（**为何 3 套精修在 `multi-model` 客观门控下均触发 5 项 `Lab ΔE p95 ≥ 34.0` VETO**）：原图 1×1 像素网格中纯黑影点与高饱和亮黄点紧邻抖动，`SeedVR2 8×→4×` 因照搬方块马赛克在 `AVLPNTR0` 拿到极低 `ΔE p95 = 20.20`（`PASS 78.5`），而 `FLUX.2-Klein 4B` 正是因为**成功抹除了 1×1 假黄点并重绘成自然连贯针叶**，在逐像素下采样反投影时顶部 5% 噪点像素产生 `ΔE p95 = 35.4–45.1`。同期 `Qwen3-VL-8B` 4 强全量审计给出 **`ImageSR + FLUX.2-Klein 4B` 6/6 全胜（98–100 分，0 人脸/材质幻觉）**，与人工目视结论完全一致。
+>
+> **树木植被落地策略建议**：
+> 1. **分类分流**：将重度抖动小树/密林（`AVLAUTR*`、`AVLPNTR*`、`AVLSPTR*`、`AVLTR*` 等）纳入 `Optimal` 的树木精修流程，统一采用 **`ImageSR-2-Flash` 底图 → `FLUX.2-Klein 4B`（自动提取 `α=255` 树体遮罩内缩 2 px 羽化 + Wavelet `preserveColor` 锁色 + 64/128 阴影像素直通 + 同树种固定 Seed/Prompt）**；无需人工手画轮廓遮罩即可批量落地。
+> 2. **例外保留**：原图尺幅较大、本身抖动少且直出已很锐利的雪松（`AVLSNTR*`）与大型沼泽棕榈（`AVLSWTR*`），可直接沿用 `ImageSR-2-Flash`（配合新版 `YCC_SafeDual_c3` 去抖动），或在追求极限棕榈锐度时将 `FLUX.2` 工作分辨率提至 `1024`。
+> 3. **明确淘汰**：`SeedVR2-3B 8×→4×` 不适用于静态低清重抖动树木素材（产生马赛克与色斑伪影）。
+> 4. **与官方 `HD Edition (3×)` 横向对比（本体 5 树种 `AVLAUTR0`/`AVLAUTR3`/`AVLPNTR0`/`AVLSPTR0`/`AVLSNTR0`，`AVLSWTR4` 为资料片无对应；产物位于 `out/tree-hd-20261226/zoom_all6_with_hd.png` 与 `report_vs_hd/`）**：
+>    - **`quality_eval --mode mapping` + `Qwen3-VL-8B`（5/5 全审）**：`HD Edition (3×)` 客观均分 `58.2`（`0 PASS / 4 WARN / 1 VETO`，`AVLSNTR0` 因细碎白雪点触发平坦区噪声 σ `22.47 >= 8.5` 假 VETO；前景 IoU `0.724–0.877`）、VLM `92–95` 分（`0/5` 胜）；`ImageSR-2-Flash` 客观 `87.1`（`4/1/0`）；`ImageSR + SD 3.5 Turbo` 客观 `84.0`（`5/0/0`）；**`ImageSR + FLUX.2-Klein 4B`** 客观 `74.7`（`0/5/0`，IoU `0.937–0.980`）、**VLM `98–100` 分（`5/5` 全胜，0 幻觉）**。
+>    - **肉眼关键差异与后续突破点**：`ImageSR + FLUX.2-Klein 4B` 在 **4× 分辨率、全资料片覆盖、原版浓郁秋色与构图忠实度**（尤其 `AVLAUTR3`）上胜过或持平 `HD Edition`；但 **`HD Edition` 放弃了 1× 粗块轮廓、重绘出带自然叶隙的细碎羽状外边缘**（因此 `AVLAUTR0`/`AVLSPTR0`/`AVLSNTR0` 视觉更轻盈透气），这暴露了我们当前方案的最后短板——强行沿用 1× 放大的硬块 Alpha 剪影。
+> 5. **进阶实测：开放外缘 + `1024px BiRefNet` 重抠去底色 + 软阴影重构（追平/超越 `HD Edition` 专项，2026-12-26）**：
+>    为攻克稀疏/简单树木的外轮廓“剪纸块状感”，将不透明树体（剥离原阴影）置于高对比棚拍纯色底板（普通树 `(205,210,205)`、雪松 `(110,128,146)`），取消 1× 轮廓裁剪，让模型在 `1024px` 下自由长出羽状细碎叶片/松针，随后在 `1024px` 原分辨率直接跑 **`BiRefNet`** 提取羽状 Alpha，并执行**数学去底色（Color Decontamination）+ 预乘 Lanczos 缩 4× 超采样 + 归一化卷积弱锁色 + 原版软阴影独立回叠**，在 5 树种上同台对决 `HD Edition (3×)`（产物位于 `out/tree-hd-20261226/zoom_open_vs_hd.png`、`halo_check_avlautr0.png`、`report_open_vs_hd/`）：
+>
+>    | 开放外缘方案 | 协议 | 单图耗时 (8 GB) | `mapping` 均分 (`P/W/V`, 胜场) | 多地形边缘去底色 | 与 `HD Edition (3×)` 肉眼终极对比结论 |
+>    | --- | :---: | ---: | :---: | :---: | --- |
+>    | *对照：`HD Edition (官方 3×)`* | 专有 | — | `58.8` (`0/4/1`, 胜 1) | 极净 | 羽状外缘轻盈自然，但仅 3×、无资料片，且改树种/偏冷雾 |
+>    | **`Qwen-Image-Edit-2511 + Lightning 8s`（开放外缘 + BiRefNet）** | **Apache-2.0** | ~108 s *(两阶段)* | `52.2` (**`2/1/2`**, **胜 2**)* | **草地/暗沼泽/亮沙地/雪地 0 光晕** | **全场画质天花板，全面追平并超越 `HD Edition (3×)`**：`AVLAUTR0`（`PASS 88.0`）、`AVLSPTR0`（`PASS 85.7`）、`AVLPNTR0`、`AVLSNTR0` 全部长出 razor-sharp 细碎叶片与松针外缘，4× 清晰度与浓郁秋色保真度胜过 HD Edition；需注意去掉过紧的 `+10 px` 包络硬裁（避免 `AVLAUTR3` 左侧小树平顶） |
+>    | `FLUX.2-Klein 4B`（开放外缘 + BiRefNet） | Apache-2.0 | **~30 s** | `39.2` (`0/2/3`, 胜 0) | 无明显光晕 | 开放轮廓后结构自由度失控：`AVLSPTR0` 吞掉左下小树改画粗弯树干（IoU 跌至 `0.519` VETO）、`AVLPNTR0` 枝条偏灰软 |
+>    | `SD 3.5 Large Turbo`（`Real-ESRGAN` 底图 `d=0.68` + BiRefNet） | Stability Community | ~26 s | — | 干净 | 退化成光滑低多边形卡通色块，丢失细腻叶片，**淘汰** |
+>
+>    > \*注：`report_open_vs_hd` 中 `QwenEdit-2511` 在 `AVLAUTR3` / `AVLSNTR0` 的 2 项 VETO 经全分辨率原图人工目视核查确认属于 `Qwen3-VL-8B` 对密集树冠拼图的“伪文字”误报（原图零文字且边缘极净）；仅发现 `AVLAUTR3` 左缘因 `+10 px` 包络硬裁造成平顶，以及 `AVLSNTR0` 左侧两棵小雪松合并为一棵（原阴影残点可通过改用树体 Alpha 投射软阴影解决）。
+>    > **最终树木分层落地路线**：① **稀疏/简单/重抖动树种**（`AVLAUTR0–2`、`AVLPNTR*`、`AVLSPTR*`、`AVLSNTR*`、`AVLTR*` 等）采用 **`Qwen-Image-Edit-2511 + Lightning 8s`（开放外缘 + 1024px BiRefNet 去底色重抠 + 软阴影重构）**，离线 ~1 小时批量产出可追平/超越 HD Edition 的 4× 资产；② **致密大丛林/多树精灵**（`AVLSWTR*`、`AVLAUTR3` 等）视速度预算选用 `ImageSR-2-Flash` 直出或 **`FLUX.2-Klein 4B` 锁轮廓（v1，~30 s/图）**。
+
 ---
 
 ## 6. 人脸专项修复模型对比（2 套）
@@ -377,12 +435,14 @@
 
 ---
 
-## 7. 前景抠图与轮廓分割模型对比（10 个权重/变体）
+## 7. 前景抠图与轮廓分割模型对比（12 个权重/变体）
 
-在清晰源图映射（特别是 `CPRSMALL` 生物小头像从高清 `TWCRPORT` 抠像）、轮廓编辑器一键自动抠图以及 AI 精修后透明精灵去背场景中，对比测试了多套前景分割与提示式分割模型：
+在清晰源图映射（特别是 `CPRSMALL` 生物小头像从高清 `TWCRPORT` 抠像）、轮廓编辑器一键自动抠图以及 AI 精修后透明精灵去背场景中，对比测试了多套前景分割、Trimap 软边精修与提示式分割模型：
 
 | 模型 / 权重 | 位置 / 格式 | 实测定位与结论 |
 | --- | --- | --- |
+| **BEN2 (`PramaLLC/BEN2`, `BEN2_Base.onnx`)** | `build/ai-matting-models/ben2-base/BEN2_Base.onnx`（ONNX, 222.9 MB, **MIT**）；常驻 Worker `onnxruntime-gpu` CUDA EP（Arena Shrinkage）+ CPU 兜底 | 新一代高精度二分前景抠图模型；**RTX 4060 CUDA 实测**（`512×512` 样本）：冷启动+首推 **`2.81 s`**、稳态热推 **`0.41 s`**（比单路 BiRefNet `0.60 s` 更快、且 1024×1024 纯 `[0,1]` RGB 输入）；毛发与复杂前景边缘清晰，**已接入轮廓编辑器一键自动抠图（`ben2`）并作为 ViTMatte 默认粗蒙版来源之一** |
+| **ViTMatte-Small (`hustvl/vitmatte-small-composition-1k`)** | `build/ai-matting-models/vitmatte-small/`（Safetensors, 103.3 MB, **Apache-2.0**）；常驻 Worker `transformers.VitMatteForImageMatting` CUDA FP16 + CPU 兜底 | 专注 Trimap 未知边缘带（0/128/255）的软边/发丝 Alpha 精修模型；**RTX 4060 CUDA 实测**（`512×512`）：冷启动+首推 **`3.75 s`**、稳态热推 **`0.38 s`**、峰值显存仅 **`178.5 MB`**；支持直接基于画布当前轮廓（或无轮廓时自动以 BEN2/BiRefNet 生成粗蒙版）构造形态学 Trimap 进行精细修边，**已接入轮廓编辑器一键精修（`vitmatte`）** |
 | **SAM 2.1 Hiera-Small (`sam2.1-hiera-small`)** | `build/ai-matting-models/sam2.1-hiera-small/`（Safetensors, 175.8 MB, **Apache-2.0**） | 通过 `transformers.Sam2Model` 运行，支持框选+正负点提示式分割；交互点选常驻 Worker 默认走 **CUDA FP16**（显存仅增 **~143–380 MB**，热编码 **`79 ms`** / 点选解码 **`20–174 ms`** / 边缘图 **`27 ms`**）；与 `Qwen3-VL-8B` 共驻时自动切回 CPU（`0 MB` 显存，加载 `0.20 s` / 推理 `1.46 s`）；**入选交互智能点选、`VLM+SAM2 闭环精抠` 与批处理自动流水线** |
 | **BiRefNet Portrait (`birefnet-portrait-fp16.onnx`)** | 常驻 Worker `onnxruntime-gpu 1.23.2` CUDA EP（`cudnn_conv_use_max_workspace=0` + `memory.enable_memory_arena_shrinkage=gpu:0`，MIT）+ 进程内 C++ ORT CPU 兜底（双会话缓存） | 对人型/肖像前景边缘贴合极佳；**RTX 4060 CUDA 实测**：冷加载+首推 `4.0 s`、稳态 **`0.60 s`**（较原 CPU `15–17 s` 提速 **~28×**），开启 Arena Shrinkage 后单会话常驻显存仅 **`+582–669 MB`**（未开启时高达 `7.1 GB`）；无 Python/CUDA 环境时自动回退 C++ ONNX CPU |
 | **BiRefNet General (`birefnet-general-fp16.onnx`)** | 常驻 Worker `onnxruntime-gpu 1.23.2` CUDA EP（MIT）+ 进程内 C++ ORT CPU 兜底 | 对非人型怪物（龙、狮鹫、元素、武器等）覆盖稳健；与 `portrait` 双会话共驻 CUDA 显存总增量仅 **`~1.25 GB`**，**`BiRefNet 联合` 热推仅 `1.21 s`（同帧缓存命中 `1–3 ms`）**，较原 CPU 反复卸载/重载（`~42 s`）提速 **~35×**；**入选轮廓编辑器一键抠图与 `VLM+SAM2` 细边融合** |
@@ -464,7 +524,7 @@
 | --- | --- | --- |
 | **`Qwen-Image-2.1 Turbo`**（主模型与 VAE） | **Qwen Research License (`qwen-research`)**：仅限非商业科研/评估，禁止商用（仅配套的 `Qwen3-VL-8B` 为 Apache-2.0）。 | `highresgen/gui/schemes/HighResSchemeManager.cpp:1060` **存在协议误标**（误写为 `Apache-2.0`）；现行配置均未启用，商用前应直接移除或替换为 `Qwen-Image-Edit-2511`（Apache-2.0）。 |
 | **`GFPGANv1.4`** | 主仓库 Apache-2.0 明确排除第三方组件，`highresgen/core/GFPGAN-LICENSE.txt` 内含 **StyleGAN2（NVIDIA 非商用协议第 3.3 条）** 与 **DFDNet（CC BY-NC-SA 4.0）**，商业合规普遍判定不可商用。 | `config/aihd/data/Real-ESRGAN/category.json` 中仍有 4 处引用，其余主力方案未用；商用前应禁用/移除，并可一并移除配套的 `DirectML.dll`。 |
-| *历史调研已排除的非商用模型* | `CodeFormer`（S-Lab 非商用）、`FLUX.2-dev` / `FLUX.1-dev` / `FLUX.1-Fill-dev` / `FLUX.1-Kontext-dev`（FLUX 非商用）、`Ada-RefSR`（依赖 `stabilityai/sd-turbo` 非商用社区许可）、`RMBG-2.0`（商业受限）。 | 严禁重新引入商用管线。 |
+| *历史调研已排除的非商用模型* | `CodeFormer`（S-Lab 非商用）、`FLUX.2-dev` / `FLUX.1-dev` / `FLUX.1-Fill-dev` / `FLUX.1-Kontext-dev` 及基于 `FLUX.1-dev` 的多参考框架 `UNO` / `DreamO` / `USO` / `InstantCharacter`（FLUX 非商用）、`Ada-RefSR`（依赖 `stabilityai/sd-turbo` 非商用社区许可）、`RMBG-2.0`（商业受限）。 | 严禁重新引入商用管线。 |
 
 ### 10.2 黄灯：允许商用，但受 Copyleft（强开源传染）或专有分发条款约束
 
@@ -478,7 +538,7 @@
 
 ### 10.3 绿灯：宽松开源，可直接商用（保留版权与声明即可）
 
-- **AI 超分 / 精修 / 抠图 / 质检模型**：`Real-ESRGAN x4plus`（BSD-3-Clause）、`Kandinsky-ImageSR-2.0 Flash`（MIT + FLUX.1-schnell VAE Apache-2.0）、`SeedVR2-3B INT8`（Apache-2.0，含 `numz/ComfyUI-SeedVR2_VideoUpscaler` Apache-2.0）、`FLUX.2-Klein 4B` + `Qwen3-4B` + `FLUX.2 VAE`（均 Apache-2.0）、`Qwen-Image-Edit-2511`（Apache-2.0）、`FireRed-Image-Edit-1.1`（Apache-2.0）、`Step1X-Edit v1.1`（Apache-2.0，实测未入选）、`HiDream-E1.1`（MIT，实测未入选）、`BAGEL-7B-MoT`（Apache-2.0，实测未入选）、`LongCat-Image-Edit-Turbo`（Apache-2.0，实测未入选）、`OmniGen2`（Apache-2.0，实测淘汰）、`BiRefNet`（MIT）、`SAM 2.1 Hiera-Small`（Apache-2.0）、`Qwen3-VL-8B`（Apache-2.0）、`ComfyUI-GGUF`（Apache-2.0）。
+- **AI 超分 / 精修 / 抠图 / 质检模型**：`Real-ESRGAN x4plus`（BSD-3-Clause）、`Kandinsky-ImageSR-2.0 Flash`（MIT + FLUX.1-schnell VAE Apache-2.0）、`SeedVR2-3B INT8`（Apache-2.0，含 `numz/ComfyUI-SeedVR2_VideoUpscaler` Apache-2.0）、`FLUX.2-Klein 4B` + `Qwen3-4B` + `FLUX.2 VAE`（均 Apache-2.0）、`Qwen-Image-Edit-2511`（Apache-2.0）、`FireRed-Image-Edit-1.1`（Apache-2.0）、`Step1X-Edit v1.1`（Apache-2.0，实测未入选）、`HiDream-E1.1`（MIT，实测未入选）、`BAGEL-7B-MoT`（Apache-2.0，实测未入选）、`LongCat-Image-Edit-Turbo`（Apache-2.0，实测未入选）、`OmniGen2`（Apache-2.0，实测淘汰）、`BiRefNet`（MIT）、`BEN2`（MIT）、`ViTMatte-Small`（Apache-2.0）、`SAM 2.1 Hiera-Small`（Apache-2.0）、`Qwen3-VL-8B`（Apache-2.0）、`ComfyUI-GGUF`（Apache-2.0）。
 - **推理与基础依赖**：`ncnn`（BSD-3-Clause）、`realsr-ncnn-vulkan`（MIT）、`ONNX Runtime`（MIT）、`libfacedetection`（BSD-3-Clause）、`cpp-httplib`（MIT）、`stb_image`（MIT/PD）、`Vue 3` / `Vite`（MIT）、`PyTorch`（BSD-3-Clause）、`diffusers` / `transformers` / `safetensors` / `gguf`（Apache-2.0 / MIT）、`SDL3` / `zlib` / `minizip`（zlib）、`Boost`（BSL-1.0）、`LuaJIT`（MIT）、`oneTBB`（Apache-2.0）。
 
 ### 10.4 独立于代码/模型协议的素材版权边界

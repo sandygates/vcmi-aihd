@@ -1205,6 +1205,16 @@ void HighResContourEditorModule::handleRequest(
 			getAiEdgeMap(pairKey, frame, mq, body, response);
 			return;
 		}
+		if(parsePairResourcePath(
+			path,
+			QStringLiteral("api/interactive-grabcut/"),
+			pairKey,
+			frame
+		))
+		{
+			runInteractiveGrabCut(pairKey, frame, mq, body, response);
+			return;
+		}
 		if(parseFramePath(path, QStringLiteral("api/manual-contours/"), frame))
 		{
 			saveManualContour(frame, body, response);
@@ -3477,6 +3487,68 @@ QString findSam2ModelDir(const QString & buildRoot)
 	return {};
 }
 
+QString findBen2ModelPath(const QString & buildRoot)
+{
+	QStringList roots;
+	const QString envDir = qEnvironmentVariable("VCMI_HD_MATTING_MODELS_DIR").trimmed();
+	if(!envDir.isEmpty())
+		roots.push_back(QDir::cleanPath(envDir));
+	if(!buildRoot.isEmpty())
+		roots.push_back(QDir(buildRoot).filePath(QStringLiteral("ai-matting-models")));
+	const QDir appDir(QCoreApplication::applicationDirPath());
+	roots.push_back(appDir.absoluteFilePath(QStringLiteral("highres/matting")));
+	roots.push_back(appDir.absoluteFilePath(QStringLiteral("../../ai-matting-models")));
+	roots.push_back(QDir::current().absoluteFilePath(QStringLiteral("build/ai-matting-models")));
+
+	const QStringList rels{
+		QStringLiteral("ben2-base/BEN2_Base.onnx"),
+		QStringLiteral("ben2-base/ben2_base.onnx"),
+		QStringLiteral("BEN2_Base.onnx"),
+	};
+	for(const QString & root : roots)
+	{
+		const QDir dir(root);
+		for(const QString & rel : rels)
+		{
+			const QString filePath = dir.filePath(rel);
+			if(QFileInfo(filePath).isFile())
+				return QFileInfo(filePath).canonicalFilePath();
+		}
+	}
+	return {};
+}
+
+QString findVitMatteModelDir(const QString & buildRoot)
+{
+	QStringList roots;
+	const QString envDir = qEnvironmentVariable("VCMI_HD_MATTING_MODELS_DIR").trimmed();
+	if(!envDir.isEmpty())
+		roots.push_back(QDir::cleanPath(envDir));
+	if(!buildRoot.isEmpty())
+		roots.push_back(QDir(buildRoot).filePath(QStringLiteral("ai-matting-models")));
+	const QDir appDir(QCoreApplication::applicationDirPath());
+	roots.push_back(appDir.absoluteFilePath(QStringLiteral("highres/matting")));
+	roots.push_back(appDir.absoluteFilePath(QStringLiteral("../../ai-matting-models")));
+	roots.push_back(QDir::current().absoluteFilePath(QStringLiteral("build/ai-matting-models")));
+
+	const QStringList rels{
+		QStringLiteral("vitmatte-small/model.safetensors"),
+		QStringLiteral("vitmatte-small/pytorch_model.bin"),
+		QStringLiteral("vitmatte-base/model.safetensors"),
+	};
+	for(const QString & root : roots)
+	{
+		const QDir dir(root);
+		for(const QString & rel : rels)
+		{
+			const QString filePath = dir.filePath(rel);
+			if(QFileInfo(filePath).isFile())
+				return QFileInfo(filePath).absolutePath();
+		}
+	}
+	return {};
+}
+
 QImage runVlmAutoCutoutProcess(
 	const QString & mode,
 	const QString & buildRoot,
@@ -4177,7 +4249,11 @@ QJsonObject HighResContourEditorModule::autoCutoutSchemes() const
 	const QString repoRoot = findRepoRootForAutoCutout(buildRoot);
 	const QString vlmCfg = findLocalVlmConfigPath();
 	const QString sam2Dir = findSam2ModelDir(buildRoot);
+	const QString ben2Path = findBen2ModelPath(buildRoot);
+	const QString vitMatteDir = findVitMatteModelDir(buildRoot);
 	const bool sam2Ready = !repoRoot.isEmpty() && !sam2Dir.isEmpty();
+	const bool ben2Ready = !repoRoot.isEmpty() && !ben2Path.isEmpty();
+	const bool vitMatteReady = !repoRoot.isEmpty() && !vitMatteDir.isEmpty();
 	const bool vlmSelectReady = !repoRoot.isEmpty() && !vlmCfg.isEmpty();
 	const bool vlmSam2Ready = vlmSelectReady && !sam2Dir.isEmpty();
 	const QString vlmMissingReason = repoRoot.isEmpty()
@@ -4186,7 +4262,27 @@ QJsonObject HighResContourEditorModule::autoCutoutSchemes() const
 	const QString sam2MissingReason = !vlmSelectReady
 		? vlmMissingReason
 		: QStringLiteral("未找到 SAM 2.1 模型（build/ai-matting-models/sam2.1-hiera-small）");
+	const QString ben2MissingReason = repoRoot.isEmpty()
+		? QStringLiteral("未找到自动抠图脚本目录")
+		: QStringLiteral("未找到 BEN2 模型（build/ai-matting-models/ben2-base/BEN2_Base.onnx）");
+	const QString vitMatteMissingReason = repoRoot.isEmpty()
+		? QStringLiteral("未找到自动抠图脚本目录")
+		: QStringLiteral("未找到 ViTMatte 模型（build/ai-matting-models/vitmatte-small）");
 
+	schemes.append(makeEntry(
+		QStringLiteral("ben2"),
+		QStringLiteral("BEN2 抠图"),
+		QStringLiteral("BEN2 前景抠图，毛发与细边缘精度高（MIT）"),
+		ben2Ready,
+		ben2MissingReason
+	));
+	schemes.append(makeEntry(
+		QStringLiteral("vitmatte"),
+		QStringLiteral("ViTMatte 细边"),
+		QStringLiteral("ViTMatte Trimap 软边/发丝精修（基于当前轮廓或自动粗抠，Apache-2.0）"),
+		vitMatteReady,
+		vitMatteMissingReason
+	));
 	schemes.append(makeEntry(
 		QStringLiteral("vlm-select"),
 		QStringLiteral("AI 智能优选"),
@@ -4535,6 +4631,152 @@ void HighResContourEditorModule::runAutoCutout(
 		if(alphaMask.isNull())
 			error = QStringLiteral("GrabCut 未返回有效蒙版。");
 	}
+	else if(scheme == QStringLiteral("ben2"))
+	{
+		label = QStringLiteral("BEN2 抠图");
+		const QString modelPath = findBen2ModelPath(buildRoot);
+		if(modelPath.isEmpty())
+		{
+			setHighResWebJson(
+				response,
+				503,
+				{{"error", QStringLiteral("未找到 BEN2_Base.onnx 模型文件（build/ai-matting-models/ben2-base/）。")}}
+			);
+			return;
+		}
+		const std::lock_guard lock(sam2Session->mutex);
+		if(sam2Session->ensureStarted(buildRoot, error, false))
+		{
+			const QString imgPath = sam2Session->workDir.filePath(
+				QStringLiteral("in_%1.png").arg(workerImageKey)
+			);
+			if(QFileInfo::exists(imgPath) || inferenceInput.save(imgPath, "PNG"))
+			{
+				const QString outMaskPath = sam2Session->workDir.filePath(
+					QStringLiteral("ben2_%1.png").arg(++sam2Session->outputSeq)
+				);
+				QJsonObject workerResp;
+				if(sam2Session->request(
+					buildRoot,
+					{
+						{"cmd", QStringLiteral("ben2")},
+						{"imageKey", workerImageKey},
+						{"imagePath", imgPath},
+						{"outputMaskPath", outMaskPath},
+					},
+					workerResp,
+					error,
+					120000,
+					false
+				))
+				{
+					const QImage rawMask(outMaskPath);
+					QFile::remove(outMaskPath);
+					if(!rawMask.isNull())
+					{
+						alphaMask = rawMask.convertToFormat(QImage::Format_Grayscale8);
+						provider = workerResp.value("provider").toString(QStringLiteral("CUDA"));
+					}
+					else
+					{
+						error = QStringLiteral("BEN2 未返回有效蒙版。");
+					}
+				}
+				else
+				{
+					QFile::remove(outMaskPath);
+				}
+			}
+			else
+			{
+				error = QStringLiteral("无法写入 BEN2 输入图像。");
+			}
+		}
+	}
+	else if(scheme == QStringLiteral("vitmatte"))
+	{
+		label = QStringLiteral("ViTMatte 细边");
+		const QString modelDir = findVitMatteModelDir(buildRoot);
+		if(modelDir.isEmpty())
+		{
+			setHighResWebJson(
+				response,
+				503,
+				{{"error", QStringLiteral("未找到 ViTMatte 模型目录（build/ai-matting-models/vitmatte-small/）。")}}
+			);
+			return;
+		}
+		const std::lock_guard lock(sam2Session->mutex);
+		if(sam2Session->ensureStarted(buildRoot, error, false))
+		{
+			const QString imgPath = sam2Session->workDir.filePath(
+				QStringLiteral("in_%1.png").arg(workerImageKey)
+			);
+			if(QFileInfo::exists(imgPath) || inferenceInput.save(imgPath, "PNG"))
+			{
+				const int seq = ++sam2Session->outputSeq;
+				QString baseMaskPath;
+				const QString baseMaskRaw = payload.value("baseMaskPngBase64").toString();
+				if(!baseMaskRaw.isEmpty())
+				{
+					const QImage baseImg = decodeBase64PngImage(baseMaskRaw);
+					if(!baseImg.isNull())
+					{
+						baseMaskPath = sam2Session->workDir.filePath(
+							QStringLiteral("vitmatte_base_%1.png").arg(seq)
+						);
+						if(!baseImg.convertToFormat(QImage::Format_Grayscale8).save(baseMaskPath, "PNG"))
+							baseMaskPath.clear();
+					}
+				}
+				const QString outMaskPath = sam2Session->workDir.filePath(
+					QStringLiteral("vitmatte_%1.png").arg(seq)
+				);
+				QJsonObject workerReq{
+					{"cmd", QStringLiteral("vitmatte")},
+					{"imageKey", workerImageKey},
+					{"imagePath", imgPath},
+					{"outputMaskPath", outMaskPath},
+				};
+				if(!baseMaskPath.isEmpty())
+					workerReq.insert(QStringLiteral("baseMaskPath"), baseMaskPath);
+
+				QJsonObject workerResp;
+				const bool ok = sam2Session->request(
+					buildRoot,
+					workerReq,
+					workerResp,
+					error,
+					120000,
+					false
+				);
+				if(!baseMaskPath.isEmpty())
+					QFile::remove(baseMaskPath);
+				if(ok)
+				{
+					const QImage rawMask(outMaskPath);
+					QFile::remove(outMaskPath);
+					if(!rawMask.isNull())
+					{
+						alphaMask = rawMask.convertToFormat(QImage::Format_Grayscale8);
+						provider = workerResp.value("provider").toString(QStringLiteral("ViTMatte"));
+					}
+					else
+					{
+						error = QStringLiteral("ViTMatte 未返回有效蒙版。");
+					}
+				}
+				else
+				{
+					QFile::remove(outMaskPath);
+				}
+			}
+			else
+			{
+				error = QStringLiteral("无法写入 ViTMatte 输入图像。");
+			}
+		}
+	}
 	else if(scheme == QStringLiteral("vlm-select"))
 	{
 		label = QStringLiteral("AI 智能优选");
@@ -4633,7 +4875,12 @@ void HighResContourEditorModule::runAutoCutout(
 			).convertToFormat(QImage::Format_Grayscale8);
 
 	// Cache semantic AI edge map immediately so magnetic trace snapping has <2ms access on this frame.
-	if(scheme.startsWith(QStringLiteral("birefnet")) || scheme.startsWith(QStringLiteral("vlm-")))
+	if(
+		scheme.startsWith(QStringLiteral("birefnet"))
+		|| scheme.startsWith(QStringLiteral("vlm-"))
+		|| scheme == QStringLiteral("ben2")
+		|| scheme == QStringLiteral("vitmatte")
+	)
 	{
 		const QByteArray edgePng = pngBytes(computeSobelEdgeMap(mask232x256));
 		if(!edgePng.isEmpty())
@@ -5102,4 +5349,177 @@ void HighResContourEditorModule::getAiEdgeMap(
 		cachedAiEdgeMaps.insert(edgeKey, edgePng);
 	}
 	setHighResWebBytes(response, 200, edgePng, "image/png");
+}
+
+void HighResContourEditorModule::runInteractiveGrabCut(
+	const QString & pairKey,
+	int frame,
+	const MappingQuery & mq,
+	const QByteArray & body,
+	HighResWebResponse & response
+)
+{
+	QJsonParseError parseError;
+	const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
+	if(parseError.error != QJsonParseError::NoError || !document.isObject())
+	{
+		setHighResWebJson(
+			response,
+			400,
+			{{"error", QStringLiteral("Invalid interactive GrabCut payload.")}}
+		);
+		return;
+	}
+
+	const QJsonObject payload = document.object();
+	const bool useHighRes = payload.value("useHighRes").toBool(false);
+	const int seedRadius = std::clamp(payload.value("radius").toInt(10), 4, 24);
+	const int roiExpand = std::clamp(payload.value("roiExpand").toInt(64), 24, 140);
+
+	QVector<QPoint> fgSeeds;
+	if(payload.value("point").isArray())
+	{
+		const QJsonArray pt = payload.value("point").toArray();
+		if(pt.size() >= 2)
+		{
+			fgSeeds.push_back(QPoint(
+				std::clamp(static_cast<int>(std::lround(pt.at(0).toDouble())), 0, contourCanvasWidth - 1),
+				std::clamp(static_cast<int>(std::lround(pt.at(1).toDouble())), 0, contourCanvasHeight - 1)
+			));
+		}
+	}
+	if(payload.value("strokePoints").isArray())
+	{
+		for(const QJsonValue & val : payload.value("strokePoints").toArray())
+		{
+			const QJsonArray pt = val.toArray();
+			if(pt.size() >= 2)
+			{
+				fgSeeds.push_back(QPoint(
+					std::clamp(static_cast<int>(std::lround(pt.at(0).toDouble())), 0, contourCanvasWidth - 1),
+					std::clamp(static_cast<int>(std::lround(pt.at(1).toDouble())), 0, contourCanvasHeight - 1)
+				));
+			}
+		}
+	}
+	if(fgSeeds.isEmpty())
+	{
+		setHighResWebJson(
+			response,
+			400,
+			{{"error", QStringLiteral("Missing seed point for interactive GrabCut.")}}
+		);
+		return;
+	}
+
+	QString error;
+	const HighResUpscale::CacheRequest request = highResRequest(pairKey, frame, mq, error);
+	if(request.source.isNull())
+	{
+		setHighResWebJson(response, 404, {{"error", error}});
+		return;
+	}
+
+	QImage sourceImage = request.source;
+	if(useHighRes)
+	{
+		if(const auto entry = upscaleService->lookup(request))
+		{
+			const QImage cachedHighRes(entry->nativePath);
+			if(!cachedHighRes.isNull())
+				sourceImage = cachedHighRes;
+		}
+	}
+	const QImage canvas232x256 = fitToContourCanvas(sourceImage, true);
+
+	QElapsedTimer timer;
+	timer.start();
+
+	int minX = contourCanvasWidth - 1;
+	int maxX = 0;
+	int minY = contourCanvasHeight - 1;
+	int maxY = 0;
+	for(const QPoint & p : fgSeeds)
+	{
+		minX = std::min(minX, p.x());
+		maxX = std::max(maxX, p.x());
+		minY = std::min(minY, p.y());
+		maxY = std::max(maxY, p.y());
+	}
+	const int border = 3;
+	const int roiLeft = std::max(border, minX - roiExpand);
+	const int roiRight = std::min(contourCanvasWidth - 1 - border, maxX + roiExpand);
+	const int roiTop = std::max(border, minY - roiExpand);
+	const int roiBottom = std::min(contourCanvasHeight - 1 - border, maxY + roiExpand);
+
+	QImage labels(contourCanvasWidth, contourCanvasHeight, QImage::Format_Grayscale8);
+	for(int y = 0; y < contourCanvasHeight; ++y)
+	{
+		uchar * row = labels.scanLine(y);
+		for(int x = 0; x < contourCanvasWidth; ++x)
+		{
+			if(x < border || x >= contourCanvasWidth - border || y < border || y >= contourCanvasHeight - border)
+				row[x] = HighResOpenCVGrabCut::Background;
+			else if(x >= roiLeft && x <= roiRight && y >= roiTop && y <= roiBottom)
+				row[x] = HighResOpenCVGrabCut::ProbableForeground;
+			else
+				row[x] = HighResOpenCVGrabCut::ProbableBackground;
+		}
+	}
+
+	const int r2 = seedRadius * seedRadius;
+	for(const QPoint & seed : fgSeeds)
+	{
+		const int y0 = std::max(border, seed.y() - seedRadius);
+		const int y1 = std::min(contourCanvasHeight - 1 - border, seed.y() + seedRadius);
+		const int x0 = std::max(border, seed.x() - seedRadius);
+		const int x1 = std::min(contourCanvasWidth - 1 - border, seed.x() + seedRadius);
+		for(int y = y0; y <= y1; ++y)
+		{
+			uchar * row = labels.scanLine(y);
+			const int dy = y - seed.y();
+			for(int x = x0; x <= x1; ++x)
+			{
+				const int dx = x - seed.x();
+				if(dx * dx + dy * dy <= r2)
+					row[x] = HighResOpenCVGrabCut::Foreground;
+			}
+		}
+	}
+
+	const QImage alphaMask = HighResOpenCVGrabCut::refine(canvas232x256, labels, 3);
+	if(alphaMask.isNull())
+	{
+		setHighResWebJson(
+			response,
+			422,
+			{{"error", QStringLiteral("交互式 GrabCut 未返回有效蒙版。")}}
+		);
+		return;
+	}
+
+	const HighResMaskContourExtractor::Result extracted =
+		HighResMaskContourExtractor::extractSvgContours(alphaMask);
+	if(extracted.svg.isEmpty() || extracted.paths.isEmpty())
+	{
+		setHighResWebJson(
+			response,
+			422,
+			{{"error", QStringLiteral("交互式 GrabCut 未检测到有效前景轮廓。")}}
+		);
+		return;
+	}
+
+	setHighResWebJson(
+		response,
+		200,
+		{
+			{"ok", true},
+			{"contourSvg", extracted.svg},
+			{"pathCount", static_cast<int>(extracted.paths.size())},
+			{"pointCount", extracted.pointCount},
+			{"foregroundCoverage", extracted.foregroundCoverage},
+			{"elapsedMs", static_cast<qint64>(timer.elapsed())},
+		}
+	);
 }

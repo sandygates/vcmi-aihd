@@ -33,5 +33,41 @@ import { t } from "../lib/i18n.js";
       </label>
       <div id="aiMagneticSnapStatus" class="ai-magnetic-status" role="status" />
     </div>
+    <div class="field contour-algo-field">
+      <span class="field-label">{{ t("contourAlgoHeading") }}</span>
+      <label class="ai-magnetic-toggle" :title="t('ctrlWheelAlgoTitle')">
+        <input id="ctrlWheelAlgoToggle" type="checkbox" checked>
+        <span>{{ t("ctrlWheelAlgo") }}</span>
+      </label>
+      <div id="contourAlgoList" class="contour-algo-list" role="group" :aria-label="t('contourAlgoHeading')">
+        <div class="contour-algo-item" data-algo-row="ridge">
+          <input id="algoEnableRidge" type="checkbox" data-algo-enable="ridge" checked>
+          <button type="button" class="contour-algo-select" data-algo-select="ridge">{{ t("algoRidge") }}</button>
+        </div>
+        <div class="contour-algo-item" data-algo-row="livewire">
+          <input id="algoEnableLivewire" type="checkbox" data-algo-enable="livewire" checked>
+          <button type="button" class="contour-algo-select" data-algo-select="livewire">{{ t("algoLivewire") }}</button>
+        </div>
+        <div class="contour-algo-item" data-algo-row="magicwand">
+          <input id="algoEnableMagicwand" type="checkbox" data-algo-enable="magicwand" checked>
+          <button type="button" class="contour-algo-select" data-algo-select="magicwand">{{ t("algoMagicwand") }}</button>
+        </div>
+        <div class="contour-algo-item" data-algo-row="superpixel">
+          <input id="algoEnableSuperpixel" type="checkbox" data-algo-enable="superpixel" checked>
+          <button type="button" class="contour-algo-select" data-algo-select="superpixel">{{ t("algoSuperpixel") }}</button>
+        </div>
+        <div class="contour-algo-item" data-algo-row="grabcut">
+          <input id="algoEnableGrabcut" type="checkbox" data-algo-enable="grabcut" checked>
+          <button type="button" class="contour-algo-select" data-algo-select="grabcut">{{ t("algoGrabcut") }}</button>
+        </div>
+      </div>
+      <div class="contour-algo-tolerance">
+        <span class="field-label">{{ t("magicWandTolerance") }}</span>
+        <div class="range-row">
+          <input id="magicWandTolerance" type="range" min="6" max="60" step="1" value="22">
+          <span id="magicWandToleranceValue" class="readout">ΔE 22</span>
+        </div>
+      </div>
+    </div>
   </section>
 </template>

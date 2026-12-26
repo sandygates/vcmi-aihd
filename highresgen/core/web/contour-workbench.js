@@ -2,8 +2,8 @@
   const CW_MESSAGES = {
     "zh-CN": {
       pageTitle: "抠图",
-      traceMode: "画线",
-      traceModeTitle: "点击边缘显示引导线，拖动时沿引导线画线",
+      traceMode: "半自动画线",
+      traceModeTitle: "默认自由画线（沿原线往回滑撤销，按空格直线闭合）；靠近断点自动续画；Shift 拉直边；Ctrl 显引导线（空格/右键瞬时提交）",
       mappingLoadFailed: "映射列表载入失败：{error}",
       imageSourceLabel: "图像来源",
       origSource: "原始 source",
@@ -85,6 +85,10 @@
       schemeGeneralTitle: "BiRefNet 通用：通用生物/武器/道具轮廓（MIT）",
       schemeUnion: "BiRefNet 联合",
       schemeUnionTitle: "BiRefNet 联合：肖像与通用并集，减少配饰漏抠（MIT）",
+      schemeBen2: "BEN2",
+      schemeBen2Title: "BEN2 抠图：精细背景去除，毛发与边缘表现优秀（MIT）",
+      schemeVitMatte: "ViTMatte 细边",
+      schemeVitMatteTitle: "ViTMatte 细边：基于当前轮廓（或自动粗抠）生成 Trimap 精修软边与发丝（Apache-2.0）",
       schemeProjection: "投影抠图",
       schemeProjectionTitle: "投影抠图：内置 C++ 投影与背景分离（零显存）",
       schemeGrabcut: "GrabCut",
@@ -119,8 +123,8 @@
     },
     en: {
       pageTitle: "Cutout",
-      traceMode: "Trace",
-      traceModeTitle: "Click edge to preview guide line; drag to trace along it",
+      traceMode: "Semi-Auto Trace",
+      traceModeTitle: "Freehand by default (retrace backward to undo, Space to close with straight line); click near open endpoint to continue; Shift for straight edge; Ctrl for guide (Space/right-click to commit)",
       mappingLoadFailed: "Failed to load mapping list: {error}",
       imageSourceLabel: "Image source",
       origSource: "Original source",
@@ -202,6 +206,10 @@
       schemeGeneralTitle: "BiRefNet General: general creatures, weapons, and props (MIT)",
       schemeUnion: "BiRefNet Union",
       schemeUnionTitle: "BiRefNet Union: union of Portrait & General to retain accessories (MIT)",
+      schemeBen2: "BEN2",
+      schemeBen2Title: "BEN2: crisp foreground matting with strong hair & fine edge fidelity (MIT)",
+      schemeVitMatte: "ViTMatte Edge",
+      schemeVitMatteTitle: "ViTMatte: trimap soft-edge / hair refinement from current contour or coarse mask (Apache-2.0)",
       schemeProjection: "Projection",
       schemeProjectionTitle: "Projection: built-in C++ foreground/background separation (0 VRAM)",
       schemeGrabcut: "GrabCut",
@@ -372,6 +380,10 @@
         snapBias: Number(document.querySelector("#snapBias")?.value) || 4,
         showLowOverlay: Boolean(document.querySelector("#showLowOverlay")?.checked),
         showFactionOverlay: Boolean(document.querySelector("#showFactionOverlay")?.checked),
+        ctrlWheelSwitchAlgo: Boolean(ctrlWheelSwitchAlgo),
+        activeContourAlgo,
+        enabledContourAlgos: { ...enabledContourAlgos },
+        magicWandTolerance: Number(magicWandTolerance) || 22,
         mappingSearch,
         mappingDeduplicateFrames: Boolean(mappingDeduplicateFrames),
         lastPairByScope,
@@ -1183,6 +1195,7 @@
       setAiStatus(pair, "ready");
       syncAiControls();
       if (aiViewActive) {
+        invalidateContourAlgoCaches();
         render();
       }
     }, { once: true });
@@ -1375,6 +1388,7 @@
 
   sourceImageViewButton.addEventListener("click", () => {
     aiViewActive = false;
+    invalidateContourAlgoCaches();
     syncAiControls();
     render();
     saveWorkbenchState();
@@ -1382,6 +1396,7 @@
   aiImageViewButton.addEventListener("click", () => {
     if (aiState === "ready" && aiPreviewImage) {
       aiViewActive = true;
+      invalidateContourAlgoCaches();
       syncAiControls();
       render();
       saveWorkbenchState();
@@ -2017,13 +2032,14 @@
     row.type = "button";
     row.className = "workspace-file-row";
     row.dataset.missing = String(Boolean(missing));
-    row.title = cwT("filePathCopyTitle");
+    const displayValue = missing ? `${path}${cwT("filePathNotCreated")}` : path;
+    row.title = `${label}: ${displayValue}\n${cwT("filePathCopyTitle")}`;
     const labelEl = document.createElement("span");
     labelEl.className = "workspace-file-label";
     labelEl.textContent = label;
     const valueEl = document.createElement("span");
     valueEl.className = "workspace-file-value";
-    valueEl.textContent = missing ? `${path}${cwT("filePathNotCreated")}` : path;
+    valueEl.textContent = displayValue;
     row.append(labelEl, valueEl);
     row.addEventListener("click", async () => {
       try {
@@ -2908,6 +2924,43 @@
       }
       overlayContext.restore();
     }
+    if (isTraceDisplayMode() && !activeTraceStroke && traceHoverEndpoint) {
+      const epPt = traceHoverEndpoint.point;
+      if (traceHoverCursor) {
+        overlayContext.beginPath();
+        overlayContext.moveTo(traceHoverCursor.x, traceHoverCursor.y);
+        overlayContext.lineTo(epPt.x, epPt.y);
+        overlayContext.setLineDash([3, 3]);
+        overlayContext.lineWidth = 1.2;
+        overlayContext.strokeStyle = "#f59e0b";
+        overlayContext.stroke();
+        overlayContext.setLineDash([]);
+      }
+      overlayContext.beginPath();
+      overlayContext.arc(epPt.x, epPt.y, 5.5, 0, Math.PI * 2);
+      overlayContext.lineWidth = 3;
+      overlayContext.strokeStyle = "#123b43";
+      overlayContext.stroke();
+      overlayContext.lineWidth = 1.8;
+      overlayContext.strokeStyle = "#fbbf24";
+      overlayContext.stroke();
+    }
+    if (isTraceDisplayMode() && !activeTraceStroke && traceHoverGuide?.referencePoints?.length >= 2) {
+      const hoverPoints = traceHoverGuide.referencePoints;
+      overlayContext.beginPath();
+      overlayContext.moveTo(hoverPoints[0].x, hoverPoints[0].y);
+      for (let index = 1; index < hoverPoints.length; index += 1) {
+        overlayContext.lineTo(hoverPoints[index].x, hoverPoints[index].y);
+      }
+      overlayContext.lineWidth = 3.5;
+      overlayContext.strokeStyle = "#123b43";
+      overlayContext.stroke();
+      overlayContext.setLineDash([4, 3]);
+      overlayContext.lineWidth = 2;
+      overlayContext.strokeStyle = contourColors.guide;
+      overlayContext.stroke();
+      overlayContext.setLineDash([]);
+    }
     if (isTraceDisplayMode() && activeTraceStroke) {
       const strokePoints = activeTraceStroke.points;
       const referencePoints = activeTraceStroke.referencePoints;
@@ -2942,6 +2995,36 @@
           overlayContext.stroke();
         }
       }
+      if (!autoPreview && activeTraceStroke.continuationSource) {
+        const contPt = activeTraceStroke.continuationSource.point;
+        overlayContext.beginPath();
+        overlayContext.arc(contPt.x, contPt.y, 4.4, 0, Math.PI * 2);
+        overlayContext.lineWidth = 2.6;
+        overlayContext.strokeStyle = "#123b43";
+        overlayContext.stroke();
+        overlayContext.lineWidth = 1.6;
+        overlayContext.strokeStyle = "#22c55e";
+        overlayContext.stroke();
+      }
+      if (!autoPreview && activeTraceStroke.straightAnchor) {
+        const anchor = activeTraceStroke.straightAnchor;
+        const tip = strokePoints[strokePoints.length - 1] || anchor;
+        overlayContext.beginPath();
+        overlayContext.moveTo(anchor.x, anchor.y);
+        overlayContext.lineTo(tip.x, tip.y);
+        overlayContext.setLineDash([4, 3]);
+        overlayContext.lineWidth = 1.8;
+        overlayContext.strokeStyle = "#38bdf8";
+        overlayContext.stroke();
+        overlayContext.setLineDash([]);
+        overlayContext.beginPath();
+        overlayContext.arc(anchor.x, anchor.y, 2.8, 0, Math.PI * 2);
+        overlayContext.fillStyle = "#38bdf8";
+        overlayContext.strokeStyle = "#123b43";
+        overlayContext.lineWidth = 1.2;
+        overlayContext.fill();
+        overlayContext.stroke();
+      }
     }
     if (isTraceDisplayMode() && eraserStroke) {
       const last = eraserStroke.lastPoint;
@@ -2963,6 +3046,1967 @@
     updateContourSvg(closedEdges);
     renderTransientOverlay();
   };
+
+  // ==================== 画线模式：默认自由画线、断点续画提示、沿线回退撤销、Shift 直边辅助、空格直线闭合、Ctrl 引导线 + 瞬时确认 ====================
+  let traceGuideModifierHeld = false;
+  let traceStraightModifierHeld = false;
+  let traceHoverCursor = null;
+  let traceHoverEndpoint = null;
+  let traceHoverGuide = null;
+  let traceHoverGuidePoint = null;
+  let traceSuppressContextMenuUntil = 0;
+  let traceCanvasHintTimer = null;
+
+  // ==================== 多算法快速找轮廓引擎（脊线 / LiveWire / 魔棒 / SLIC 超像素 / 交互式 GrabCut） ====================
+  const CONTOUR_FINDER_ALGOS = [
+    { id: "ridge", zh: "脊线追踪", en: "Ridge Trace" },
+    { id: "livewire", zh: "LiveWire 最短路径", en: "LiveWire" },
+    { id: "magicwand", zh: "颜色魔棒", en: "Magic Wand" },
+    { id: "superpixel", zh: "SLIC 超像素", en: "SLIC Superpixel" },
+    { id: "grabcut", zh: "交互式 GrabCut", en: "Interactive GrabCut" },
+  ];
+
+  let ctrlWheelSwitchAlgo = typeof savedWorkbenchState?.ctrlWheelSwitchAlgo === "boolean"
+    ? savedWorkbenchState.ctrlWheelSwitchAlgo
+    : true;
+  let enabledContourAlgos = {
+    ridge: true,
+    livewire: true,
+    magicwand: true,
+    superpixel: true,
+    grabcut: true,
+  };
+  if (savedWorkbenchState?.enabledContourAlgos && typeof savedWorkbenchState.enabledContourAlgos === "object") {
+    for (const algo of CONTOUR_FINDER_ALGOS) {
+      if (typeof savedWorkbenchState.enabledContourAlgos[algo.id] === "boolean") {
+        enabledContourAlgos[algo.id] = savedWorkbenchState.enabledContourAlgos[algo.id];
+      }
+    }
+    if (!CONTOUR_FINDER_ALGOS.some((a) => enabledContourAlgos[a.id])) {
+      enabledContourAlgos.ridge = true;
+    }
+  }
+  let activeContourAlgo = (
+    typeof savedWorkbenchState?.activeContourAlgo === "string"
+    && CONTOUR_FINDER_ALGOS.some((a) => a.id === savedWorkbenchState.activeContourAlgo && enabledContourAlgos[a.id])
+  )
+    ? savedWorkbenchState.activeContourAlgo
+    : (CONTOUR_FINDER_ALGOS.find((a) => enabledContourAlgos[a.id])?.id || "ridge");
+  let magicWandTolerance = Number.isFinite(Number(savedWorkbenchState?.magicWandTolerance))
+    ? Math.max(6, Math.min(60, Math.round(Number(savedWorkbenchState.magicWandTolerance))))
+    : 22;
+
+  let contourSourceRevision = 0;
+  let contourLabCache = null; // { rev, data: Float32Array }
+  let contourSlicCache = null; // { rev, labels: Int32Array }
+  let contourLivewireCache = null; // { rev, ax, ay, parent: Int32Array }
+  const contourGrabcutCache = new Map(); // key -> Array<Array<{x,y}>>
+  let grabcutDebounceTimer = null;
+  let grabcutRequestSeq = 0;
+
+  function invalidateContourAlgoCaches({ clearGrabcut = false } = {}) {
+    contourSourceRevision += 1;
+    contourLabCache = null;
+    contourSlicCache = null;
+    contourLivewireCache = null;
+    if (clearGrabcut) {
+      contourGrabcutCache.clear();
+    }
+  }
+
+  function contourAlgoLabel(algoId) {
+    const entry = CONTOUR_FINDER_ALGOS.find((a) => a.id === algoId) || CONTOUR_FINDER_ALGOS[0];
+    return cwLang() === "en" ? entry.en : entry.zh;
+  }
+
+  function enabledContourAlgoIds() {
+    const ids = CONTOUR_FINDER_ALGOS.filter((a) => enabledContourAlgos[a.id]).map((a) => a.id);
+    return ids.length > 0 ? ids : ["ridge"];
+  }
+
+  function formatAlgoSwitchBanner(algoId, extra = "") {
+    const ids = enabledContourAlgoIds();
+    const idx = Math.max(0, ids.indexOf(algoId));
+    const label = contourAlgoLabel(algoId);
+    const isEn = cwLang() === "en";
+    const wheelTip = ctrlWheelSwitchAlgo && ids.length > 1
+      ? (isEn ? "Wheel switch · " : "滚轮切换 · ")
+      : "";
+    const commitTip = isEn ? "Space/Right-click commit" : "空格/右键提交";
+    const extraPart = extra ? ` · ${extra}` : "";
+    return isEn
+      ? `Contour [${idx + 1}/${ids.length}]: ${label} (${wheelTip}${commitTip})${extraPart}`
+      : `找轮廓 [${idx + 1}/${ids.length}]：${label}（${wheelTip}${commitTip}）${extraPart}`;
+  }
+
+  function activeSourceRgba232x256() {
+    if (aiViewActive && aiState === "ready" && aiPreviewImage) {
+      const off = document.createElement("canvas");
+      off.width = WIDTH;
+      off.height = HEIGHT;
+      const ctx = off.getContext("2d");
+      ctx.drawImage(aiPreviewImage, 0, 0, WIDTH, HEIGHT);
+      return ctx.getImageData(0, 0, WIDTH, HEIGHT).data;
+    }
+    return sourcePixels;
+  }
+
+  function getCachedLabBuffer() {
+    if (contourLabCache && contourLabCache.rev === contourSourceRevision) {
+      return contourLabCache.data;
+    }
+    const rgba = activeSourceRgba232x256();
+    const count = WIDTH * HEIGHT;
+    const lab = new Float32Array(count * 3);
+    const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+    for (let i = 0; i < count; i += 1) {
+      const p = i * 4;
+      let r = rgba[p] / 255;
+      let g = rgba[p + 1] / 255;
+      let b = rgba[p + 2] / 255;
+      r = r > 0.04045 ? Math.pow((r + 0.055) / 1.055, 2.4) : r / 12.92;
+      g = g > 0.04045 ? Math.pow((g + 0.055) / 1.055, 2.4) : g / 12.92;
+      b = b > 0.04045 ? Math.pow((b + 0.055) / 1.055, 2.4) : b / 12.92;
+      const x = (r * 0.4124564 + g * 0.3575761 + b * 0.1804375) / 0.95047;
+      const y = (r * 0.2126729 + g * 0.7151522 + b * 0.0721750);
+      const z = (r * 0.0193339 + g * 0.1191920 + b * 0.9503041) / 1.08883;
+      const fx = f(x);
+      const fy = f(y);
+      const fz = f(z);
+      const o = i * 3;
+      lab[o] = 116 * fy - 16;
+      lab[o + 1] = 500 * (fx - fy);
+      lab[o + 2] = 200 * (fy - fz);
+    }
+    contourLabCache = { rev: contourSourceRevision, data: lab };
+    return lab;
+  }
+
+  function extractMaskOuterBoundary(maskU8, minArea = 10) {
+    let startX = -1;
+    let startY = -1;
+    let area = 0;
+    for (let y = 0; y < HEIGHT; y += 1) {
+      const row = y * WIDTH;
+      for (let x = 0; x < WIDTH; x += 1) {
+        if (maskU8[row + x]) {
+          area += 1;
+          if (startX < 0) {
+            startX = x;
+            startY = y;
+          }
+        }
+      }
+    }
+    if (startX < 0 || area < minArea) {
+      return [];
+    }
+    // Moore-Neighbor boundary tracing (clockwise from West).
+    const dx = [-1, -1, 0, 1, 1, 1, 0, -1];
+    const dy = [0, -1, -1, -1, 0, 1, 1, 1];
+    const inside = (x, y) => x >= 0 && x < WIDTH && y >= 0 && y < HEIGHT && maskU8[y * WIDTH + x] !== 0;
+
+    let cx = startX;
+    let cy = startY;
+    let backDir = 0; // entered start from west (outside)
+    const raw = [{ x: cx, y: cy }];
+    const maxSteps = Math.min(WIDTH * HEIGHT * 2, 16000);
+    let firstNextX = -1;
+    let firstNextY = -1;
+
+    for (let step = 0; step < maxSteps; step += 1) {
+      let foundDir = -1;
+      for (let k = 1; k <= 8; k += 1) {
+        const dir = (backDir + k) & 7;
+        const nx = cx + dx[dir];
+        const ny = cy + dy[dir];
+        if (inside(nx, ny)) {
+          foundDir = dir;
+          break;
+        }
+      }
+      if (foundDir < 0) {
+        break;
+      }
+      const nx = cx + dx[foundDir];
+      const ny = cy + dy[foundDir];
+      if (step === 0) {
+        firstNextX = nx;
+        firstNextY = ny;
+      } else if (cx === startX && cy === startY && nx === firstNextX && ny === firstNextY) {
+        break;
+      }
+      // Backtrack neighbor is the empty pixel just before foundDir.
+      const prevDir = (foundDir + 7) & 7;
+      const bx = cx + dx[prevDir];
+      const by = cy + dy[prevDir];
+      cx = nx;
+      cy = ny;
+      // Compute direction from new (cx, cy) back to (bx, by).
+      const rdx = bx - cx;
+      const rdy = by - cy;
+      let newBack = 0;
+      for (let d = 0; d < 8; d += 1) {
+        if (dx[d] === rdx && dy[d] === rdy) {
+          newBack = d;
+          break;
+        }
+      }
+      backDir = newBack;
+      raw.push({ x: cx, y: cy });
+    }
+    if (raw.length < 4) {
+      return [];
+    }
+    const simplified = simplifyPoints(raw, 0.85);
+    if (simplified.length < 3) {
+      return [];
+    }
+    const first = simplified[0];
+    const last = simplified[simplified.length - 1];
+    if (Math.hypot(first.x - last.x, first.y - last.y) > 0.5) {
+      simplified.push({ x: first.x, y: first.y });
+    }
+    return simplified;
+  }
+
+  function computeLiveWireGuide(point, anchorOverride = null, continuationSource = null) {
+    let anchor = anchorOverride;
+    let contSrc = continuationSource;
+    if (!anchor) {
+      const nearbyEp = nearestUnconnectedTraceEndpoint(point, traceEndpointSnapRadius());
+      if (nearbyEp) {
+        anchor = nearbyEp.point;
+        contSrc = {
+          segmentIndex: nearbyEp.segmentIndex,
+          endIndex: nearbyEp.endIndex,
+          point: { ...nearbyEp.point },
+        };
+      } else {
+        const openEps = traceEndpoints().filter((ep) => !endpointIsConnected(ep));
+        let bestEp = null;
+        let bestDist = Infinity;
+        for (const ep of openEps) {
+          const d = Math.hypot(ep.point.x - point.x, ep.point.y - point.y);
+          if (d < bestDist) {
+            bestDist = d;
+            bestEp = ep;
+          }
+        }
+        if (bestEp && bestDist <= 140) {
+          anchor = bestEp.point;
+          contSrc = {
+            segmentIndex: bestEp.segmentIndex,
+            endIndex: bestEp.endIndex,
+            point: { ...bestEp.point },
+          };
+        }
+      }
+    }
+    if (!anchor) {
+      // No open endpoint yet: fallback smoothly to ridge trace so hovering still shows a guide.
+      const seed = nearestInitialTraceSeed(point) || nearestTraceSeed(point);
+      const ref = seed ? buildTraceReference(seed) : [];
+      return ref.length >= 2
+        ? { referencePoints: ref, borderGuide: null, continuationSource: null, closed: false, algo: "livewire", fallbackNote: "无端点，按住左键拖动或先画起点" }
+        : null;
+    }
+
+    const ax = Math.max(0, Math.min(WIDTH - 1, Math.round(anchor.x)));
+    const ay = Math.max(0, Math.min(HEIGHT - 1, Math.round(anchor.y)));
+    const tx = Math.max(0, Math.min(WIDTH - 1, Math.round(point.x)));
+    const ty = Math.max(0, Math.min(HEIGHT - 1, Math.round(point.y)));
+    if (Math.hypot(tx - ax, ty - ay) < 2) {
+      return null;
+    }
+
+    const N = WIDTH * HEIGHT;
+    let parent = null;
+    if (
+      contourLivewireCache
+      && contourLivewireCache.rev === contourSourceRevision
+      && contourLivewireCache.ax === ax
+      && contourLivewireCache.ay === ay
+    ) {
+      parent = contourLivewireCache.parent;
+    } else {
+      let maxEdge = 1;
+      for (let i = 0; i < N; i += 1) {
+        if (edgeMap[i] > maxEdge) maxEdge = edgeMap[i];
+      }
+      const invMax = 1 / maxEdge;
+      const pixelCost = new Float32Array(N);
+      for (let i = 0; i < N; i += 1) {
+        const norm = Math.min(1, edgeMap[i] * invMax);
+        const inv = 1 - Math.pow(norm, 0.72);
+        pixelCost[i] = 0.04 + 0.96 * inv * inv;
+      }
+
+      const dist = new Float32Array(N);
+      dist.fill(1e30);
+      parent = new Int32Array(N);
+      parent.fill(-1);
+      const visited = new Uint8Array(N);
+
+      const heapNodes = new Int32Array(N * 2);
+      const heapKeys = new Float32Array(N * 2);
+      let heapSize = 0;
+
+      const push = (node, key) => {
+        if (heapSize >= heapNodes.length) return;
+        let i = heapSize++;
+        heapNodes[i] = node;
+        heapKeys[i] = key;
+        while (i > 0) {
+          const p = (i - 1) >> 1;
+          if (heapKeys[p] <= heapKeys[i]) break;
+          const tn = heapNodes[p]; const tk = heapKeys[p];
+          heapNodes[p] = heapNodes[i]; heapKeys[p] = heapKeys[i];
+          heapNodes[i] = tn; heapKeys[i] = tk;
+          i = p;
+        }
+      };
+      const pop = () => {
+        const top = heapNodes[0];
+        heapSize -= 1;
+        if (heapSize > 0) {
+          heapNodes[0] = heapNodes[heapSize];
+          heapKeys[0] = heapKeys[heapSize];
+          let i = 0;
+          while (true) {
+            const l = (i << 1) + 1;
+            const r = l + 1;
+            let smallest = i;
+            if (l < heapSize && heapKeys[l] < heapKeys[smallest]) smallest = l;
+            if (r < heapSize && heapKeys[r] < heapKeys[smallest]) smallest = r;
+            if (smallest === i) break;
+            const tn = heapNodes[i]; const tk = heapKeys[i];
+            heapNodes[i] = heapNodes[smallest]; heapKeys[i] = heapKeys[smallest];
+            heapNodes[smallest] = tn; heapKeys[smallest] = tk;
+            i = smallest;
+          }
+        }
+        return top;
+      };
+
+      const startIdx = ay * WIDTH + ax;
+      dist[startIdx] = 0;
+      push(startIdx, 0);
+
+      const ndx = [-1, 0, 1, -1, 1, -1, 0, 1];
+      const ndy = [-1, -1, -1, 0, 0, 1, 1, 1];
+      const nstep = [1.4142, 1, 1.4142, 1, 1, 1.4142, 1, 1.4142];
+
+      while (heapSize > 0) {
+        const u = pop();
+        if (visited[u]) continue;
+        visited[u] = 1;
+        const ux = u % WIDTH;
+        const uy = (u - ux) / WIDTH;
+        const du = dist[u];
+        for (let d = 0; d < 8; d += 1) {
+          const nx = ux + ndx[d];
+          const ny = uy + ndy[d];
+          if (nx < 0 || nx >= WIDTH || ny < 0 || ny >= HEIGHT) continue;
+          const v = ny * WIDTH + nx;
+          if (visited[v]) continue;
+          const nd = du + nstep[d] * pixelCost[v];
+          if (nd < dist[v]) {
+            dist[v] = nd;
+            parent[v] = u;
+            push(v, nd);
+          }
+        }
+      }
+      contourLivewireCache = { rev: contourSourceRevision, ax, ay, parent };
+    }
+
+    const startIdx = ay * WIDTH + ax;
+    let cur = ty * WIDTH + tx;
+    const revPath = [];
+    let guard = 0;
+    while (cur >= 0 && guard < 2000) {
+      const px = cur % WIDTH;
+      const py = (cur - px) / WIDTH;
+      revPath.push({ x: px, y: py });
+      if (cur === startIdx) break;
+      cur = parent[cur];
+      guard += 1;
+    }
+    if (revPath.length < 2) {
+      return null;
+    }
+    revPath.reverse();
+    const referencePoints = simplifyPoints(revPath, 0.55);
+    return referencePoints.length >= 2
+      ? { referencePoints, borderGuide: null, continuationSource: contSrc, closed: false, algo: "livewire" }
+      : null;
+  }
+
+  function computeMagicWandGuide(point) {
+    const sx = Math.max(0, Math.min(WIDTH - 1, Math.round(point.x)));
+    const sy = Math.max(0, Math.min(HEIGHT - 1, Math.round(point.y)));
+    const lab = getCachedLabBuffer();
+
+    // Average 3x3 patch around cursor to avoid single-pixel noise.
+    let sL = 0; let sA = 0; let sB = 0; let cnt = 0;
+    for (let dy = -1; dy <= 1; dy += 1) {
+      for (let dx = -1; dx <= 1; dx += 1) {
+        const nx = sx + dx;
+        const ny = sy + dy;
+        if (nx >= 0 && nx < WIDTH && ny >= 0 && ny < HEIGHT) {
+          const o = (ny * WIDTH + nx) * 3;
+          sL += lab[o]; sA += lab[o + 1]; sB += lab[o + 2];
+          cnt += 1;
+        }
+      }
+    }
+    sL /= cnt; sA /= cnt; sB /= cnt;
+
+    const tolSq = magicWandTolerance * magicWandTolerance;
+    const N = WIDTH * HEIGHT;
+    const visited = new Uint8Array(N);
+    const mask = new Uint8Array(N);
+    const queue = new Int32Array(N);
+    let head = 0;
+    let tail = 0;
+    const seedIdx = sy * WIDTH + sx;
+    visited[seedIdx] = 1;
+    mask[seedIdx] = 1;
+    queue[tail++] = seedIdx;
+    let filled = 1;
+    const maxFilled = Math.floor(N * 0.92);
+
+    while (head < tail && filled < maxFilled) {
+      const idx = queue[head++];
+      const x = idx % WIDTH;
+      const y = (idx - x) / WIDTH;
+      if (x > 0) {
+        const n = idx - 1;
+        if (!visited[n]) {
+          visited[n] = 1;
+          const o = n * 3;
+          const dL = lab[o] - sL; const da = lab[o + 1] - sA; const db = lab[o + 2] - sB;
+          if (dL * dL + da * da + db * db <= tolSq) {
+            mask[n] = 1; queue[tail++] = n; filled += 1;
+          }
+        }
+      }
+      if (x + 1 < WIDTH) {
+        const n = idx + 1;
+        if (!visited[n]) {
+          visited[n] = 1;
+          const o = n * 3;
+          const dL = lab[o] - sL; const da = lab[o + 1] - sA; const db = lab[o + 2] - sB;
+          if (dL * dL + da * da + db * db <= tolSq) {
+            mask[n] = 1; queue[tail++] = n; filled += 1;
+          }
+        }
+      }
+      if (y > 0) {
+        const n = idx - WIDTH;
+        if (!visited[n]) {
+          visited[n] = 1;
+          const o = n * 3;
+          const dL = lab[o] - sL; const da = lab[o + 1] - sA; const db = lab[o + 2] - sB;
+          if (dL * dL + da * da + db * db <= tolSq) {
+            mask[n] = 1; queue[tail++] = n; filled += 1;
+          }
+        }
+      }
+      if (y + 1 < HEIGHT) {
+        const n = idx + WIDTH;
+        if (!visited[n]) {
+          visited[n] = 1;
+          const o = n * 3;
+          const dL = lab[o] - sL; const da = lab[o + 1] - sA; const db = lab[o + 2] - sB;
+          if (dL * dL + da * da + db * db <= tolSq) {
+            mask[n] = 1; queue[tail++] = n; filled += 1;
+          }
+        }
+      }
+    }
+
+    if (filled >= maxFilled || filled < 12) {
+      return null;
+    }
+    const loop = extractMaskOuterBoundary(mask, 12);
+    return loop.length >= 4
+      ? { referencePoints: loop, borderGuide: null, continuationSource: null, closed: true, algo: "magicwand" }
+      : null;
+  }
+
+  function getCachedSlicLabels() {
+    if (contourSlicCache && contourSlicCache.rev === contourSourceRevision) {
+      return contourSlicCache.labels;
+    }
+    const lab = getCachedLabBuffer();
+    const S = 18;
+    const compactness = 18;
+    const invS2 = (compactness * compactness) / (S * S);
+    const centersL = [];
+    const centersA = [];
+    const centersB = [];
+    const centersX = [];
+    const centersY = [];
+
+    for (let cy = Math.floor(S / 2); cy < HEIGHT; cy += S) {
+      for (let cx = Math.floor(S / 2); cx < WIDTH; cx += S) {
+        // Nudge initial center to lowest gradient in 3x3 neighborhood.
+        let bx = cx; let by = cy; let bestE = Infinity;
+        for (let dy = -1; dy <= 1; dy += 1) {
+          for (let dx = -1; dx <= 1; dx += 1) {
+            const nx = Math.max(0, Math.min(WIDTH - 1, cx + dx));
+            const ny = Math.max(0, Math.min(HEIGHT - 1, cy + dy));
+            const e = edgeMap[ny * WIDTH + nx];
+            if (e < bestE) {
+              bestE = e; bx = nx; by = ny;
+            }
+          }
+        }
+        const o = (by * WIDTH + bx) * 3;
+        centersL.push(lab[o]);
+        centersA.push(lab[o + 1]);
+        centersB.push(lab[o + 2]);
+        centersX.push(bx);
+        centersY.push(by);
+      }
+    }
+
+    const K = centersX.length;
+    const N = WIDTH * HEIGHT;
+    const labels = new Int32Array(N);
+    const dist = new Float32Array(N);
+    const sumL = new Float64Array(K);
+    const sumA = new Float64Array(K);
+    const sumB = new Float64Array(K);
+    const sumX = new Float64Array(K);
+    const sumY = new Float64Array(K);
+    const counts = new Int32Array(K);
+    const win = S * 2;
+
+    for (let iter = 0; iter < 4; iter += 1) {
+      dist.fill(1e30);
+      for (let k = 0; k < K; k += 1) {
+        const cL = centersL[k]; const cA = centersA[k]; const cB = centersB[k];
+        const cx = centersX[k]; const cy = centersY[k];
+        const x0 = Math.max(0, Math.floor(cx - win));
+        const x1 = Math.min(WIDTH - 1, Math.ceil(cx + win));
+        const y0 = Math.max(0, Math.floor(cy - win));
+        const y1 = Math.min(HEIGHT - 1, Math.ceil(cy + win));
+        for (let y = y0; y <= y1; y += 1) {
+          const dy = y - cy;
+          const dy2 = dy * dy;
+          const row = y * WIDTH;
+          for (let x = x0; x <= x1; x += 1) {
+            const idx = row + x;
+            const o = idx * 3;
+            const dL = lab[o] - cL;
+            const da = lab[o + 1] - cA;
+            const db = lab[o + 2] - cB;
+            const dx = x - cx;
+            const D = dL * dL + da * da + db * db + (dx * dx + dy2) * invS2;
+            if (D < dist[idx]) {
+              dist[idx] = D;
+              labels[idx] = k;
+            }
+          }
+        }
+      }
+      sumL.fill(0); sumA.fill(0); sumB.fill(0); sumX.fill(0); sumY.fill(0); counts.fill(0);
+      for (let y = 0; y < HEIGHT; y += 1) {
+        const row = y * WIDTH;
+        for (let x = 0; x < WIDTH; x += 1) {
+          const idx = row + x;
+          const k = labels[idx];
+          const o = idx * 3;
+          sumL[k] += lab[o];
+          sumA[k] += lab[o + 1];
+          sumB[k] += lab[o + 2];
+          sumX[k] += x;
+          sumY[k] += y;
+          counts[k] += 1;
+        }
+      }
+      for (let k = 0; k < K; k += 1) {
+        const c = counts[k];
+        if (c > 0) {
+          centersL[k] = sumL[k] / c;
+          centersA[k] = sumA[k] / c;
+          centersB[k] = sumB[k] / c;
+          centersX[k] = sumX[k] / c;
+          centersY[k] = sumY[k] / c;
+        }
+      }
+    }
+
+    contourSlicCache = { rev: contourSourceRevision, labels };
+    return labels;
+  }
+
+  function computeSuperpixelGuide(point, strokePoints = null) {
+    const labels = getCachedSlicLabels();
+    const selectedLabels = new Set();
+    const addPt = (pt) => {
+      const x = Math.max(0, Math.min(WIDTH - 1, Math.round(pt.x)));
+      const y = Math.max(0, Math.min(HEIGHT - 1, Math.round(pt.y)));
+      selectedLabels.add(labels[y * WIDTH + x]);
+    };
+    addPt(point);
+    if (Array.isArray(strokePoints) && strokePoints.length > 0) {
+      const step = Math.max(1, Math.floor(strokePoints.length / 24));
+      for (let i = 0; i < strokePoints.length; i += step) {
+        addPt(strokePoints[i]);
+      }
+    }
+    const N = WIDTH * HEIGHT;
+    const mask = new Uint8Array(N);
+    for (let i = 0; i < N; i += 1) {
+      if (selectedLabels.has(labels[i])) {
+        mask[i] = 1;
+      }
+    }
+    const loop = extractMaskOuterBoundary(mask, 8);
+    return loop.length >= 4
+      ? { referencePoints: loop, borderGuide: null, continuationSource: null, closed: true, algo: "superpixel" }
+      : null;
+  }
+
+  function pickClosestContourLoop(paths, point) {
+    if (!Array.isArray(paths) || paths.length === 0) {
+      return [];
+    }
+    let best = paths[0];
+    let bestScore = Infinity;
+    for (const path of paths) {
+      if (!Array.isArray(path) || path.length < 3) continue;
+      let minDist = Infinity;
+      let inside = false;
+      for (let i = 0, j = path.length - 1; i < path.length; j = i++) {
+        const pi = path[i];
+        const pj = path[j];
+        const d = Math.hypot(pi.x - point.x, pi.y - point.y);
+        if (d < minDist) minDist = d;
+        const intersect = ((pi.y > point.y) !== (pj.y > point.y))
+          && (point.x < ((pj.x - pi.x) * (point.y - pi.y)) / ((pj.y - pi.y) || 1e-6) + pi.x);
+        if (intersect) inside = !inside;
+      }
+      const score = inside ? minDist * 0.1 : minDist + 200;
+      if (score < bestScore) {
+        bestScore = score;
+        best = path;
+      }
+    }
+    const loop = best.map((p) => ({ x: p.x, y: p.y }));
+    if (loop.length >= 3) {
+      const f = loop[0];
+      const l = loop[loop.length - 1];
+      if (Math.hypot(f.x - l.x, f.y - l.y) > 0.5) {
+        loop.push({ x: f.x, y: f.y });
+      }
+    }
+    return loop;
+  }
+
+  function scheduleInteractiveGrabCutGuide(point, strokePoints = null) {
+    const gx = Math.round(point.x / 6);
+    const gy = Math.round(point.y / 6);
+    const useHighRes = Boolean(aiViewActive && aiState === "ready");
+    const cacheKey = `${activePairKey}:${frame}:${useHighRes}:${gx}:${gy}`;
+    if (!strokePoints && contourGrabcutCache.has(cacheKey)) {
+      const cachedPaths = contourGrabcutCache.get(cacheKey);
+      const loop = pickClosestContourLoop(cachedPaths, point);
+      return loop.length >= 4
+        ? { referencePoints: loop, borderGuide: null, continuationSource: null, closed: true, algo: "grabcut" }
+        : null;
+    }
+
+    clearTimeout(grabcutDebounceTimer);
+    const reqSeq = ++grabcutRequestSeq;
+    const targetFrame = frame;
+    const targetPoint = { x: point.x, y: point.y };
+    const sampledStroke = Array.isArray(strokePoints) && strokePoints.length > 2
+      ? strokePoints.filter((_, idx) => idx % Math.max(1, Math.floor(strokePoints.length / 8)) === 0).map((p) => [p.x, p.y])
+      : [];
+
+    showTraceCanvasHint(formatAlgoSwitchBanner("grabcut", cwLang() === "en" ? "computing..." : "计算轮廓中..."), "algo");
+    grabcutDebounceTimer = setTimeout(async () => {
+      try {
+        const pairKey = await resolvePairKey();
+        if (!pairKey || reqSeq !== grabcutRequestSeq || frame !== targetFrame || mode !== "trace") {
+          return;
+        }
+        const apiFrame = maskFrameFor(targetFrame);
+        const resp = await fetch(
+          scopedApiUrl(`api/interactive-grabcut/${encodeURIComponent(pairKey)}/${apiFrame}`, pairKey),
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              useHighRes,
+              point: [targetPoint.x, targetPoint.y],
+              strokePoints: sampledStroke,
+              radius: 10,
+            }),
+          }
+        );
+        const data = await resp.json().catch(() => ({}));
+        if (reqSeq !== grabcutRequestSeq || frame !== targetFrame || mode !== "trace" || !traceGuideModifierHeld) {
+          return;
+        }
+        if (!resp.ok || !data.contourSvg) {
+          showTraceCanvasHint(formatAlgoSwitchBanner("grabcut", data.error || "未检测到轮廓"), "algo");
+          return;
+        }
+        const paths = parseSvgContour(data.contourSvg);
+        if (!strokePoints) {
+          if (contourGrabcutCache.size >= 32) {
+            const firstKey = contourGrabcutCache.keys().next().value;
+            contourGrabcutCache.delete(firstKey);
+          }
+          contourGrabcutCache.set(cacheKey, paths);
+        }
+        const loop = pickClosestContourLoop(paths, targetPoint);
+        if (loop.length < 4) {
+          return;
+        }
+        const guideObj = {
+          referencePoints: loop,
+          borderGuide: null,
+          continuationSource: null,
+          closed: true,
+          algo: "grabcut",
+        };
+        if (activeTraceStroke && !activeTraceStroke.freehand) {
+          activeTraceStroke.referencePoints = loop;
+          activeTraceStroke.closedGuide = true;
+          activeTraceStroke.borderGuide = null;
+        } else if (!activeTraceStroke) {
+          traceHoverGuide = guideObj;
+          traceHoverGuidePoint = { ...targetPoint };
+        }
+        const ms = Number(data.elapsedMs || 0);
+        showTraceCanvasHint(formatAlgoSwitchBanner("grabcut", `${ms}ms`), "algo");
+        renderOverlay();
+      } catch {
+        // Ignore transient interactive grabcut errors while hovering.
+      }
+    }, 105);
+
+    return null;
+  }
+
+  function buildRidgeHoverGuide(point) {
+    const continuationEndpoint = nearestUnconnectedTraceEndpoint(
+      point,
+      traceEndpointSnapRadius()
+    );
+    if (continuationEndpoint) {
+      const seed = nearestTraceSeed(continuationEndpoint.point);
+      const referencePoints = seed
+        ? buildTraceReference(
+          seed,
+          continuationEndpoint.segmentIndex,
+          traceEndpointOutwardDirection(continuationEndpoint),
+          endpointKey(continuationEndpoint)
+        )
+        : [];
+      return referencePoints.length >= 2
+        ? {
+          referencePoints,
+          borderGuide: null,
+          continuationSource: {
+            segmentIndex: continuationEndpoint.segmentIndex,
+            endIndex: continuationEndpoint.endIndex,
+            point: { ...continuationEndpoint.point },
+          },
+          closed: false,
+          algo: "ridge",
+        }
+        : null;
+    }
+    const borderGuide = nearestImageBorderGuide(point);
+    if (borderGuide) {
+      const referencePoints = buildBorderGuideReference(borderGuide);
+      return referencePoints.length >= 2
+        ? { referencePoints, borderGuide: borderGuide.side, continuationSource: null, closed: false, algo: "ridge" }
+        : null;
+    }
+    const seed = nearestInitialTraceSeed(point) || nearestTraceSeed(point);
+    const referencePoints = seed ? buildTraceReference(seed) : [];
+    return referencePoints.length >= 2
+      ? { referencePoints, borderGuide: null, continuationSource: null, closed: false, algo: "ridge" }
+      : null;
+  }
+
+  function syncContourAlgoSettingsUi() {
+    const wheelToggle = document.querySelector("#ctrlWheelAlgoToggle");
+    if (wheelToggle) {
+      wheelToggle.checked = Boolean(ctrlWheelSwitchAlgo);
+    }
+    const tolInput = document.querySelector("#magicWandTolerance");
+    const tolVal = document.querySelector("#magicWandToleranceValue");
+    if (tolInput && Number(tolInput.value) !== magicWandTolerance) {
+      tolInput.value = String(magicWandTolerance);
+    }
+    if (tolVal) {
+      tolVal.textContent = `ΔE ${magicWandTolerance}`;
+    }
+    for (const algo of CONTOUR_FINDER_ALGOS) {
+      const row = document.querySelector(`[data-algo-row="${algo.id}"]`);
+      const cb = document.querySelector(`input[data-algo-enable="${algo.id}"]`);
+      const btn = document.querySelector(`button[data-algo-select="${algo.id}"]`);
+      const enabled = Boolean(enabledContourAlgos[algo.id]);
+      const active = activeContourAlgo === algo.id;
+      if (cb) cb.checked = enabled;
+      if (row) {
+        row.classList.toggle("is-active", active);
+        row.classList.toggle("is-disabled", !enabled);
+      }
+      if (btn) {
+        btn.disabled = !enabled;
+        btn.classList.toggle("is-active", active);
+      }
+    }
+  }
+
+  function refreshActiveContourGuideNow() {
+    if (mode !== "trace") {
+      return;
+    }
+    clearTimeout(grabcutDebounceTimer);
+    grabcutRequestSeq += 1;
+    if (activeTraceStroke && !activeTraceStroke.freehand) {
+      regenerateTraceGuide(activeTraceStroke.lastCursor);
+      return;
+    }
+    if (traceGuideModifierHeld && traceHoverCursor) {
+      traceHoverGuidePoint = { ...traceHoverCursor };
+      traceHoverGuide = buildHoverTraceGuide(traceHoverCursor);
+      renderOverlay();
+    }
+  }
+
+  function selectContourAlgo(nextAlgoId, { announce = true } = {}) {
+    if (!CONTOUR_FINDER_ALGOS.some((a) => a.id === nextAlgoId) || !enabledContourAlgos[nextAlgoId]) {
+      return;
+    }
+    activeContourAlgo = nextAlgoId;
+    syncContourAlgoSettingsUi();
+    updateTraceModeHint();
+    saveWorkbenchState();
+    if (announce && mode === "trace") {
+      const msg = formatAlgoSwitchBanner(activeContourAlgo);
+      showTraceCanvasHint(msg, "algo", traceGuideModifierHeld ? 0 : 2200);
+      setStatus(msg);
+    }
+    refreshActiveContourGuideNow();
+  }
+
+  function cycleContourAlgo(delta) {
+    const ids = enabledContourAlgoIds();
+    if (ids.length <= 1) {
+      if (mode === "trace") {
+        showTraceCanvasHint(formatAlgoSwitchBanner(ids[0]), "algo", 1800);
+      }
+      return;
+    }
+    const curIdx = Math.max(0, ids.indexOf(activeContourAlgo));
+    const nextIdx = (curIdx + (delta >= 0 ? 1 : -1) + ids.length) % ids.length;
+    selectContourAlgo(ids[nextIdx], { announce: true });
+  }
+
+  function bindContourAlgoSettingsControls() {
+    const wheelToggle = document.querySelector("#ctrlWheelAlgoToggle");
+    wheelToggle?.addEventListener("change", () => {
+      ctrlWheelSwitchAlgo = Boolean(wheelToggle.checked);
+      syncContourAlgoSettingsUi();
+      saveWorkbenchState();
+      updateTraceModeHint();
+    });
+
+    const tolInput = document.querySelector("#magicWandTolerance");
+    tolInput?.addEventListener("input", () => {
+      magicWandTolerance = Math.max(6, Math.min(60, Math.round(Number(tolInput.value) || 22)));
+      syncContourAlgoSettingsUi();
+      saveWorkbenchState();
+      if (activeContourAlgo === "magicwand") {
+        refreshActiveContourGuideNow();
+      }
+    });
+
+    for (const algo of CONTOUR_FINDER_ALGOS) {
+      const cb = document.querySelector(`input[data-algo-enable="${algo.id}"]`);
+      cb?.addEventListener("change", () => {
+        const nextChecked = Boolean(cb.checked);
+        const remaining = CONTOUR_FINDER_ALGOS.filter((a) =>
+          a.id === algo.id ? nextChecked : Boolean(enabledContourAlgos[a.id])
+        );
+        if (remaining.length === 0) {
+          cb.checked = true;
+          return;
+        }
+        enabledContourAlgos[algo.id] = nextChecked;
+        if (!enabledContourAlgos[activeContourAlgo]) {
+          activeContourAlgo = remaining[0].id;
+        }
+        syncContourAlgoSettingsUi();
+        saveWorkbenchState();
+        refreshActiveContourGuideNow();
+      });
+
+      const btn = document.querySelector(`button[data-algo-select="${algo.id}"]`);
+      btn?.addEventListener("click", () => {
+        selectContourAlgo(algo.id, { announce: true });
+      });
+    }
+    syncContourAlgoSettingsUi();
+  }
+
+  function traceEndpointSnapRadius() {
+    return Math.max(11, Math.round(snapRadius * 1.4));
+  }
+
+  function ensureTraceCanvasHint() {
+    let el = document.querySelector("#traceCanvasHint");
+    if (!el) {
+      const host = document.querySelector("#viewport") || document.querySelector("#workspace");
+      if (host) {
+        if (getComputedStyle(host).position === "static") {
+          host.style.position = "relative";
+        }
+        el = document.createElement("div");
+        el.id = "traceCanvasHint";
+        el.className = "trace-canvas-hint";
+        el.setAttribute("role", "status");
+        el.setAttribute("aria-live", "polite");
+        host.append(el);
+      }
+    }
+    return el;
+  }
+
+  function showTraceCanvasHint(message, kind = "endpoint", autoHideMs = 0) {
+    clearTimeout(traceCanvasHintTimer);
+    traceCanvasHintTimer = null;
+    if (mode !== "trace" || !message) {
+      hideTraceCanvasHint();
+      return;
+    }
+    const el = ensureTraceCanvasHint();
+    if (!el) {
+      return;
+    }
+    el.textContent = message;
+    el.dataset.kind = kind;
+    el.classList.add("is-visible");
+    if (autoHideMs > 0) {
+      traceCanvasHintTimer = setTimeout(() => {
+        el.classList.remove("is-visible");
+      }, autoHideMs);
+    }
+  }
+
+  function hideTraceCanvasHint() {
+    clearTimeout(traceCanvasHintTimer);
+    traceCanvasHintTimer = null;
+    const el = document.querySelector("#traceCanvasHint");
+    if (el) {
+      el.classList.remove("is-visible");
+    }
+  }
+
+  function buildHoverTraceGuide(point) {
+    if (mode !== "trace" || activeTraceStroke || !point) {
+      return null;
+    }
+    if (activeContourAlgo === "livewire") {
+      return computeLiveWireGuide(point);
+    }
+    if (activeContourAlgo === "magicwand") {
+      return computeMagicWandGuide(point);
+    }
+    if (activeContourAlgo === "superpixel") {
+      return computeSuperpixelGuide(point);
+    }
+    if (activeContourAlgo === "grabcut") {
+      return scheduleInteractiveGrabCutGuide(point);
+    }
+    return buildRidgeHoverGuide(point);
+  }
+
+  function clearTraceHoverGuide({ renderNow = true } = {}) {
+    const hadGuide = Boolean(traceHoverGuide) || Boolean(traceHoverEndpoint);
+    traceHoverGuide = null;
+    traceHoverGuidePoint = null;
+    traceHoverEndpoint = null;
+    hideTraceCanvasHint();
+    if (hadGuide && renderNow) {
+      renderOverlay();
+    }
+    return hadGuide;
+  }
+
+  function findOpenTraceEndpointPair(preferredSegmentIndex = -1) {
+    const openEndpoints = traceEndpoints().filter((ep) => !endpointIsConnected(ep));
+    if (openEndpoints.length < 2) {
+      return null;
+    }
+    const openByKey = new Map(openEndpoints.map((ep) => [endpointKey(ep), ep]));
+    const adj = new Map();
+    const linkKeys = (a, b) => {
+      if (!adj.has(a)) adj.set(a, new Set());
+      if (!adj.has(b)) adj.set(b, new Set());
+      adj.get(a).add(b);
+      adj.get(b).add(a);
+    };
+    traceSegments.forEach((seg, segIdx) => {
+      if (seg.length >= 2) {
+        linkKeys(`${segIdx}:0`, `${segIdx}:${seg.length - 1}`);
+      }
+    });
+    for (const link of traceLinks) {
+      if (link?.source && link?.target) {
+        linkKeys(endpointKey(link.source), endpointKey(link.target));
+      }
+    }
+
+    const visited = new Set();
+    const candidates = [];
+    for (const [startKey] of openByKey) {
+      if (visited.has(startKey)) {
+        continue;
+      }
+      const queue = [startKey];
+      visited.add(startKey);
+      const compOpen = [];
+      let maxSegIdx = -1;
+      let hasPreferred = false;
+      while (queue.length > 0) {
+        const key = queue.shift();
+        const segIdx = Number(key.split(":")[0]);
+        if (Number.isFinite(segIdx)) {
+          if (segIdx > maxSegIdx) maxSegIdx = segIdx;
+          if (segIdx === preferredSegmentIndex) hasPreferred = true;
+        }
+        if (openByKey.has(key)) {
+          compOpen.push(openByKey.get(key));
+        }
+        for (const next of adj.get(key) ?? []) {
+          if (!visited.has(next)) {
+            visited.add(next);
+            queue.push(next);
+          }
+        }
+      }
+      if (compOpen.length === 2) {
+        candidates.push({
+          pair: compOpen,
+          hasPreferred,
+          maxSegIdx,
+        });
+      }
+    }
+    if (candidates.length === 0) {
+      return null;
+    }
+    candidates.sort((a, b) => {
+      if (a.hasPreferred !== b.hasPreferred) {
+        return a.hasPreferred ? -1 : 1;
+      }
+      return b.maxSegIdx - a.maxSegIdx;
+    });
+    return candidates[0].pair;
+  }
+
+  function appendStraightClosingSegment(endpointA, endpointB) {
+    const startPt = endpointA.point;
+    const endPt = endpointB.point;
+    const dx = endPt.x - startPt.x;
+    const dy = endPt.y - startPt.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 1.5) {
+      traceLinks.push({
+        kind: "direct",
+        source: { segmentIndex: endpointA.segmentIndex, endIndex: endpointA.endIndex },
+        target: { segmentIndex: endpointB.segmentIndex, endIndex: endpointB.endIndex },
+        points: [{ x: startPt.x, y: startPt.y }, { x: endPt.x, y: endPt.y }],
+      });
+      return;
+    }
+    const steps = Math.max(2, Math.ceil(dist / 1.5));
+    const straightPoints = [];
+    for (let i = 0; i <= steps; i += 1) {
+      const ratio = i / steps;
+      straightPoints.push({
+        x: startPt.x + dx * ratio,
+        y: startPt.y + dy * ratio,
+      });
+    }
+    const closingSegIdx = traceSegments.length;
+    traceSegments.push(straightPoints);
+    traceLinks.push({
+      kind: "direct",
+      source: { segmentIndex: endpointA.segmentIndex, endIndex: endpointA.endIndex },
+      target: { segmentIndex: closingSegIdx, endIndex: 0 },
+      points: [{ x: startPt.x, y: startPt.y }, { ...straightPoints[0] }],
+    });
+    traceLinks.push({
+      kind: "direct",
+      source: { segmentIndex: closingSegIdx, endIndex: straightPoints.length - 1 },
+      target: { segmentIndex: endpointB.segmentIndex, endIndex: endpointB.endIndex },
+      points: [{ ...straightPoints[straightPoints.length - 1] }, { x: endPt.x, y: endPt.y }],
+    });
+  }
+
+  function closeFreehandContourWithStraightLine() {
+    if (mode !== "trace" || traceGuideModifierHeld) {
+      return false;
+    }
+    if (activeTraceStroke && !activeTraceStroke.freehand) {
+      return false;
+    }
+
+    let preferredSegIdx = -1;
+    let committedActive = false;
+
+    if (activeTraceStroke) {
+      const stroke = activeTraceStroke;
+      cancelTraceLongPress();
+      activeTraceStroke = null;
+      if (stroke.points.length >= 2) {
+        pushTraceUndo();
+        committedActive = true;
+        if (traceSegments.length === 0) {
+          traceSegments = [];
+          traceLinks = [];
+          traceSegmentCount = 0;
+        }
+        const newSegIdx = traceSegments.length;
+        preferredSegIdx = newSegIdx;
+        appendTraceStroke(smoothTraceStroke(stroke.points));
+        connectContinuedTraceStroke(stroke, newSegIdx);
+        autoConnectNearbyTraceEndpoints(newSegIdx);
+      } else if (stroke.continuationSource) {
+        preferredSegIdx = stroke.continuationSource.segmentIndex;
+      } else {
+        renderOverlay();
+        return false;
+      }
+    }
+
+    const openPair = findOpenTraceEndpointPair(preferredSegIdx);
+    if (!openPair) {
+      if (committedActive) {
+        tracePath = buildTraceDrawingPoints();
+        traceSegmentCount = traceSegments.length;
+        linkCycle = null;
+        points = simplifyPoints(tracePath, 0.9);
+        sourcePoints = [];
+        snappedPoints = [];
+        selectedIndex = -1;
+        updateMaskFromContour();
+        render();
+        scheduleSave();
+        elements.overlayCanvas.style.cursor = "crosshair";
+        showTraceCanvasHint("轮廓已自动闭合", "connected", 2000);
+        setStatus("轮廓已闭合。", "saved");
+        return true;
+      }
+      return false;
+    }
+
+    if (!committedActive) {
+      pushTraceUndo();
+    }
+    appendStraightClosingSegment(openPair[0], openPair[1]);
+    traceHoverEndpoint = null;
+    tracePath = buildTraceDrawingPoints();
+    traceSegmentCount = traceSegments.length;
+    linkCycle = null;
+    points = simplifyPoints(tracePath, 0.9);
+    sourcePoints = [];
+    snappedPoints = [];
+    selectedIndex = -1;
+    updateMaskFromContour();
+    render();
+    scheduleSave();
+    elements.overlayCanvas.style.cursor = "crosshair";
+    showTraceCanvasHint("已用直线闭合轮廓（可按 Ctrl+Z 撤销）", "connected", 2200);
+    setStatus("已用直线连接最后一段并闭合轮廓。", "saved");
+    return true;
+  }
+
+  function exitActiveTraceGuideMode({ silent = false } = {}) {
+    if (!activeTraceStroke) {
+      return false;
+    }
+    const wasGuide = !activeTraceStroke.freehand
+      || activeTraceStroke.referencePoints.length > 0
+      || activeTraceStroke.autoPreview
+      || Boolean(activeTraceStroke.borderGuide);
+    cancelTraceLongPress();
+    activeTraceStroke.freehand = true;
+    activeTraceStroke.referencePoints = [];
+    activeTraceStroke.borderGuide = null;
+    activeTraceStroke.autoPreview = false;
+    if (wasGuide) {
+      renderOverlay();
+      if (!silent) {
+        setStatus("已退出引导线模式，切回自由画线（再按 Ctrl 可重新进入引导线模式）。");
+      }
+    }
+    return wasGuide;
+  }
+
+  function updateStraightSegmentToPoint(point) {
+    if (!activeTraceStroke?.straightAnchor) {
+      return;
+    }
+    const anchor = activeTraceStroke.straightAnchor;
+    const baseLen = Math.max(1, Number(activeTraceStroke.straightBaseLength || 1));
+    activeTraceStroke.points.length = Math.min(activeTraceStroke.points.length, baseLen);
+    const dx = point.x - anchor.x;
+    const dy = point.y - anchor.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist >= 0.6) {
+      const steps = Math.max(1, Math.ceil(dist / 1.5));
+      for (let step = 1; step <= steps; step += 1) {
+        const ratio = step / steps;
+        activeTraceStroke.points.push({
+          x: anchor.x + dx * ratio,
+          y: anchor.y + dy * ratio,
+          snapped: false,
+        });
+      }
+    }
+    activeTraceStroke.lastCursor = { ...point };
+    renderOverlay();
+  }
+
+  function tryBacktrackActiveStroke(point) {
+    if (!activeTraceStroke || activeTraceStroke.straightAnchor) {
+      return false;
+    }
+    const pts = activeTraceStroke.points;
+    if (pts.length < 3) {
+      return false;
+    }
+    const tip = pts[pts.length - 1];
+    const distToTip = Math.hypot(point.x - tip.x, point.y - tip.y);
+    if (distToTip < 0.8) {
+      return false;
+    }
+    // Walk backward from the current tip along at most 32 px of arc length so
+    // retracing backward rewinds smoothly without ever jumping across a closing loop.
+    let arcLen = 0;
+    let bestIdx = -1;
+    let bestDist = Infinity;
+    for (let i = pts.length - 2; i >= 0; i -= 1) {
+      const next = pts[i + 1];
+      const cur = pts[i];
+      arcLen += Math.hypot(next.x - cur.x, next.y - cur.y);
+      if (arcLen > 32) {
+        break;
+      }
+      const d = Math.hypot(point.x - cur.x, point.y - cur.y);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    const retractRadius = activeTraceStroke.freehand
+      ? 4.5
+      : Math.max(5.5, snapRadius * 0.9);
+    if (bestIdx >= 0 && bestDist <= retractRadius && bestDist + 0.45 < distToTip) {
+      cancelTraceLongPress();
+      pts.length = bestIdx + 1;
+      activeTraceStroke.lastCursor = { ...point };
+      if (!activeTraceStroke.backtrackNotified) {
+        activeTraceStroke.backtrackNotified = true;
+        setStatus("已沿原线往回撤销，继续拖动即可重画。");
+      }
+      renderOverlay();
+      return true;
+    }
+    activeTraceStroke.backtrackNotified = false;
+    return false;
+  }
+
+  function commitClosedGuideLoop(loopPoints, algoLabel) {
+    if (!Array.isArray(loopPoints) || loopPoints.length < 4) {
+      return false;
+    }
+    pushTraceUndo();
+    const cleaned = loopPoints.map((pt) => ({ x: pt.x, y: pt.y }));
+    const first = cleaned[0];
+    const last = cleaned[cleaned.length - 1];
+    if (Math.hypot(first.x - last.x, first.y - last.y) <= 1.2) {
+      cleaned.pop();
+    }
+    if (cleaned.length < 3) {
+      return false;
+    }
+    const segIdx = traceSegments.length;
+    traceSegments.push(cleaned);
+    traceLinks.push({
+      kind: "direct",
+      source: { segmentIndex: segIdx, endIndex: cleaned.length - 1 },
+      target: { segmentIndex: segIdx, endIndex: 0 },
+      points: [{ ...cleaned[cleaned.length - 1] }, { ...cleaned[0] }],
+    });
+    tracePath = buildTraceDrawingPoints();
+    traceSegmentCount = traceSegments.length;
+    linkCycle = null;
+    points = simplifyPoints(tracePath, 0.9);
+    sourcePoints = [];
+    snappedPoints = [];
+    selectedIndex = -1;
+    updateMaskFromContour();
+    render();
+    scheduleSave();
+    elements.overlayCanvas.style.cursor = "crosshair";
+    showTraceCanvasHint(`已瞬时提交 ${algoLabel} 闭合轮廓`, "connected", 1800);
+    setStatus(`已瞬时提交 ${algoLabel} 闭合轮廓。`, "saved");
+    return true;
+  }
+
+  function commitActiveGuideInstantly() {
+    if (mode !== "trace") {
+      return false;
+    }
+    if (
+      activeTraceStroke
+      && !activeTraceStroke.freehand
+      && activeTraceStroke.referencePoints.length >= 2
+    ) {
+      cancelTraceLongPress();
+      const refPts = activeTraceStroke.referencePoints;
+      if (activeTraceStroke.closedGuide && refPts.length >= 4) {
+        activeTraceStroke = null;
+        return commitClosedGuideLoop(refPts, contourAlgoLabel(activeContourAlgo));
+      }
+      activeTraceStroke.autoPreview = false;
+      activeTraceStroke.straightAnchor = null;
+      activeTraceStroke.straightBaseLength = 0;
+      if (activeTraceStroke.points.length > 2) {
+        // Keep the prefix already drawn before Ctrl was pressed, then append the
+        // remaining portion of the guide line starting from the current stroke tip.
+        const tip = activeTraceStroke.points[activeTraceStroke.points.length - 1];
+        let nearestIdx = 0;
+        let nearestDist = Infinity;
+        for (let i = 0; i < refPts.length; i += 1) {
+          const d = Math.hypot(refPts[i].x - tip.x, refPts[i].y - tip.y);
+          if (d < nearestDist) {
+            nearestDist = d;
+            nearestIdx = i;
+          }
+        }
+        const tail = refPts.slice(nearestIdx + 1);
+        for (const refPt of tail) {
+          activeTraceStroke.points.push({ x: refPt.x, y: refPt.y, snapped: true });
+        }
+      } else {
+        activeTraceStroke.points = refPts.map((refPt) => ({
+          x: refPt.x,
+          y: refPt.y,
+          snapped: true,
+        }));
+      }
+      const lastPt = activeTraceStroke.points[activeTraceStroke.points.length - 1];
+      activeTraceStroke.lastCursor = { x: lastPt.x, y: lastPt.y };
+      finishTraceStroke();
+      elements.overlayCanvas.style.cursor = "crosshair";
+      showTraceCanvasHint("已瞬时提交引导线轮廓", "connected", 1800);
+      setStatus("已瞬时提交引导线轮廓。", "saved");
+      return true;
+    }
+    if (
+      !activeTraceStroke
+      && traceGuideModifierHeld
+      && traceHoverGuide?.referencePoints?.length >= 2
+    ) {
+      const guide = traceHoverGuide;
+      const refPts = guide.referencePoints;
+      clearTraceHoverGuide({ renderNow: false });
+      if (guide.closed && refPts.length >= 4) {
+        return commitClosedGuideLoop(refPts, contourAlgoLabel(guide.algo || activeContourAlgo));
+      }
+      activeTraceStroke = {
+        lastCursor: { ...refPts[refPts.length - 1] },
+        gestureStart: { ...refPts[0] },
+        referencePoints: refPts,
+        borderGuide: guide.borderGuide || null,
+        autoPreview: false,
+        freehand: false,
+        straightAnchor: null,
+        straightBaseLength: 0,
+        continuationSource: guide.continuationSource || null,
+        points: refPts.map((refPt) => ({
+          x: refPt.x,
+          y: refPt.y,
+          snapped: true,
+        })),
+      };
+      finishTraceStroke();
+      elements.overlayCanvas.style.cursor = "crosshair";
+      showTraceCanvasHint("已瞬时提交预览引导线轮廓", "connected", 1800);
+      setStatus("已瞬时提交预览引导线轮廓。", "saved");
+      return true;
+    }
+    return false;
+  }
+
+  // Base engine passes (event.ctrlKey || event.metaKey) as the 2nd parameter;
+  // invert its meaning so freehand is the default and Ctrl enables guide-line mode.
+  beginTraceStroke = function beginTraceStrokeFreehandDefault(point, ctrlHeld = false) {
+    // Unify click continuation radius with hover highlight radius so clicking
+    // whenever the endpoint ring is shown always continues that open endpoint.
+    const nearbyEndpoint = nearestUnconnectedTraceEndpoint(point, traceEndpointSnapRadius());
+    if (nearbyEndpoint) {
+      beginTraceContinuation(nearbyEndpoint, ctrlHeld);
+      return;
+    }
+    cancelTraceLongPress();
+    clearTraceHoverGuide({ renderNow: false });
+    const guideMode = Boolean(ctrlHeld);
+    const freehand = !guideMode;
+    let borderGuide = null;
+    let seed = null;
+    let referencePoints = [];
+    let closedGuide = false;
+    if (guideMode) {
+      if (activeContourAlgo === "ridge") {
+        borderGuide = nearestImageBorderGuide(point);
+        seed = borderGuide
+          ? null
+          : (nearestInitialTraceSeed(point) || nearestTraceSeed(point));
+        referencePoints = borderGuide
+          ? buildBorderGuideReference(borderGuide)
+          : seed
+            ? buildTraceReference(seed)
+            : [];
+      } else {
+        const res = activeContourAlgo === "livewire"
+          ? computeLiveWireGuide(point)
+          : activeContourAlgo === "magicwand"
+            ? computeMagicWandGuide(point)
+            : activeContourAlgo === "superpixel"
+              ? computeSuperpixelGuide(point)
+              : scheduleInteractiveGrabCutGuide(point);
+        referencePoints = res?.referencePoints || [];
+        closedGuide = Boolean(res?.closed);
+      }
+    }
+    const startPoint = guideMode ? (borderGuide?.projected || seed) : null;
+    const firstPoint = startPoint
+      ? { x: startPoint.x, y: startPoint.y, snapped: true }
+      : { x: point.x, y: point.y, snapped: false };
+    const startStraight = freehand && traceStraightModifierHeld;
+    activeTraceStroke = {
+      lastCursor: { ...point },
+      gestureStart: { ...point },
+      referencePoints,
+      closedGuide,
+      borderGuide: borderGuide?.side || null,
+      autoPreview: false,
+      freehand,
+      straightAnchor: startStraight ? { x: firstPoint.x, y: firstPoint.y } : null,
+      straightBaseLength: startStraight ? 1 : 0,
+      backtrackNotified: false,
+      points: [firstPoint],
+    };
+    renderOverlay();
+    setStatus(
+      startStraight
+        ? "直边辅助模式：拖动拉出直线，松开 Shift 确认线段。"
+        : freehand
+          ? "自由画线模式：沿原线往回滑可撤销，按住 Shift 拉直边，按住 Ctrl 显引导线。"
+          : borderGuide
+            ? "引导线模式：已显示图片外框引导线；按空格/右键瞬时提交，拖动沿线描边，松开 Ctrl 退出。"
+            : seed
+              ? `引导线模式：已生成 ${referencePoints.length} 点轮廓引导线；按空格/右键瞬时提交，拖动沿线描边，松开 Ctrl 退出。`
+              : "引导线模式：附近未检测到明显边缘，移动鼠标靠近轮廓即可显示引导线。"
+    );
+  };
+
+  beginTraceContinuation = function beginTraceContinuationFreehandDefault(endpoint, ctrlHeld = false) {
+    cancelTraceLongPress();
+    clearTraceHoverGuide({ renderNow: false });
+    const guideMode = Boolean(ctrlHeld);
+    const freehand = !guideMode;
+    let referencePoints = [];
+    if (guideMode) {
+      const seed = nearestTraceSeed(endpoint.point);
+      referencePoints = seed
+        ? buildTraceReference(
+          seed,
+          endpoint.segmentIndex,
+          traceEndpointOutwardDirection(endpoint),
+          endpointKey(endpoint)
+        )
+        : [];
+    }
+    const startStraight = freehand && traceStraightModifierHeld;
+    activeTraceStroke = {
+      lastCursor: { ...endpoint.point },
+      gestureStart: { ...endpoint.point },
+      referencePoints,
+      borderGuide: null,
+      autoPreview: false,
+      freehand,
+      straightAnchor: startStraight ? { x: endpoint.point.x, y: endpoint.point.y } : null,
+      straightBaseLength: startStraight ? 1 : 0,
+      backtrackNotified: false,
+      continuationSource: {
+        segmentIndex: endpoint.segmentIndex,
+        endIndex: endpoint.endIndex,
+        point: { ...endpoint.point },
+      },
+      points: [{
+        x: endpoint.point.x,
+        y: endpoint.point.y,
+        snapped: true,
+      }],
+    };
+    renderOverlay();
+    showTraceCanvasHint(
+      guideMode
+        ? "已自动接续原断点（引导线模式 · 空格/右键瞬时提交）"
+        : "已自动接续原断点 · 拖动续画，按空格直线闭合",
+      "connected",
+      2400
+    );
+    setStatus(
+      startStraight
+        ? "已自动接续原断点（直边辅助）：拖动拉出直线，松开 Shift 确认，按空格闭合。"
+        : freehand
+          ? "已自动接续原断点（自由续画 · 往回滑可撤销 · 按空格直线闭合）。"
+          : "已自动接续原断点（引导线模式）：按空格/右键瞬时提交或沿线拖动，松开 Ctrl 退回自由画线。"
+    );
+  };
+
+  regenerateTraceGuide = function regenerateTraceGuideForCtrl(point = null) {
+    if (!activeTraceStroke) {
+      return false;
+    }
+    const cursor = point || activeTraceStroke.lastCursor;
+    activeTraceStroke.closedGuide = false;
+
+    if (activeContourAlgo === "livewire") {
+      const anchor = activeTraceStroke.points[activeTraceStroke.points.length - 1]
+        || activeTraceStroke.continuationSource?.point
+        || null;
+      const res = computeLiveWireGuide(cursor, anchor, activeTraceStroke.continuationSource || null);
+      activeTraceStroke.borderGuide = null;
+      activeTraceStroke.referencePoints = res?.referencePoints || [];
+      renderOverlay();
+      showTraceCanvasHint(formatAlgoSwitchBanner("livewire", res?.fallbackNote || ""), "algo");
+      setStatus(formatAlgoSwitchBanner("livewire", res?.fallbackNote || ""));
+      return activeTraceStroke.referencePoints.length >= 2;
+    }
+    if (activeContourAlgo === "magicwand") {
+      const res = computeMagicWandGuide(cursor);
+      activeTraceStroke.borderGuide = null;
+      activeTraceStroke.referencePoints = res?.referencePoints || [];
+      activeTraceStroke.closedGuide = Boolean(res?.closed);
+      renderOverlay();
+      showTraceCanvasHint(formatAlgoSwitchBanner("magicwand", `ΔE ${magicWandTolerance}`), "algo");
+      setStatus(formatAlgoSwitchBanner("magicwand", `ΔE ${magicWandTolerance}`));
+      return activeTraceStroke.referencePoints.length >= 2;
+    }
+    if (activeContourAlgo === "superpixel") {
+      const res = computeSuperpixelGuide(cursor, activeTraceStroke.points);
+      activeTraceStroke.borderGuide = null;
+      activeTraceStroke.referencePoints = res?.referencePoints || [];
+      activeTraceStroke.closedGuide = Boolean(res?.closed);
+      renderOverlay();
+      showTraceCanvasHint(formatAlgoSwitchBanner("superpixel"), "algo");
+      setStatus(formatAlgoSwitchBanner("superpixel"));
+      return activeTraceStroke.referencePoints.length >= 2;
+    }
+    if (activeContourAlgo === "grabcut") {
+      const res = scheduleInteractiveGrabCutGuide(cursor, activeTraceStroke.points);
+      activeTraceStroke.borderGuide = null;
+      activeTraceStroke.referencePoints = res?.referencePoints || [];
+      activeTraceStroke.closedGuide = Boolean(res?.closed);
+      renderOverlay();
+      return activeTraceStroke.referencePoints.length >= 2;
+    }
+
+    const continuation = activeTraceStroke.continuationSource;
+    if (!continuation) {
+      const borderGuide = nearestImageBorderGuide(cursor);
+      if (borderGuide) {
+        activeTraceStroke.borderGuide = borderGuide.side;
+        activeTraceStroke.referencePoints = buildBorderGuideReference(borderGuide);
+        renderOverlay();
+        showTraceCanvasHint(formatAlgoSwitchBanner("ridge", "图片外框"), "algo");
+        setStatus("引导线模式：已显示图片外框引导线；按空格/右键瞬时提交，松开 Ctrl 退出。");
+        return true;
+      }
+    }
+    activeTraceStroke.borderGuide = null;
+    const strokePoints = activeTraceStroke.points;
+    const previous = strokePoints[strokePoints.length - 1] || null;
+    const previousPrevious = strokePoints[strokePoints.length - 2] || null;
+    const previousDirection = previous && previousPrevious
+      ? normalizeDirection(
+        previous.x - previousPrevious.x,
+        previous.y - previousPrevious.y
+      )
+      : null;
+    const seed = (
+      nearestTraceSeed(cursor, previous, previousDirection)
+      || nearestInitialTraceSeed(cursor)
+    );
+    if (!seed) {
+      activeTraceStroke.referencePoints = [];
+      renderOverlay();
+      showTraceCanvasHint(formatAlgoSwitchBanner("ridge", "靠近边缘显示路径"), "algo");
+      setStatus("引导线模式：当前位置附近未检测到明显边缘，移动鼠标靠近轮廓即可显示引导线。");
+      return false;
+    }
+    activeTraceStroke.referencePoints = buildTraceReference(
+      seed,
+      continuation?.segmentIndex ?? -1,
+      continuation ? traceEndpointOutwardDirection(continuation) : null,
+      continuation ? endpointKey(continuation) : null
+    );
+    renderOverlay();
+    showTraceCanvasHint(formatAlgoSwitchBanner("ridge"), "algo");
+    setStatus(
+      `引导线模式：已显示 ${activeTraceStroke.referencePoints.length} 点轮廓路径（按空格/右键瞬时提交，松开 Ctrl 退出）。`
+    );
+    return true;
+  };
+
+  extendTraceStroke = function extendTraceStrokeFreehandDefault(point, ctrlHeld = false) {
+    if (!activeTraceStroke) {
+      return;
+    }
+    const guideMode = Boolean(ctrlHeld);
+    const freehand = !guideMode;
+    if (activeTraceStroke.freehand && guideMode) {
+      activeTraceStroke.straightAnchor = null;
+      activeTraceStroke.straightBaseLength = 0;
+      activeTraceStroke.freehand = false;
+      regenerateTraceGuide(point);
+    } else if (!activeTraceStroke.freehand && freehand) {
+      exitActiveTraceGuideMode();
+    } else {
+      activeTraceStroke.freehand = freehand;
+    }
+
+    if (freehand && traceStraightModifierHeld) {
+      if (!activeTraceStroke.straightAnchor) {
+        const tip = activeTraceStroke.points[activeTraceStroke.points.length - 1] || point;
+        activeTraceStroke.straightAnchor = { x: tip.x, y: tip.y };
+        activeTraceStroke.straightBaseLength = activeTraceStroke.points.length;
+      }
+      updateStraightSegmentToPoint(point);
+      return;
+    }
+    if (activeTraceStroke.straightAnchor) {
+      activeTraceStroke.straightAnchor = null;
+      activeTraceStroke.straightBaseLength = 0;
+    }
+
+    if (tryBacktrackActiveStroke(point)) {
+      return;
+    }
+
+    const start = activeTraceStroke.lastCursor;
+    const distance = Math.hypot(point.x - start.x, point.y - start.y);
+    const steps = Math.max(1, Math.ceil(distance / 1.5));
+    for (let step = 1; step <= steps; step += 1) {
+      const ratio = step / steps;
+      const cursor = {
+        x: start.x + (point.x - start.x) * ratio,
+        y: start.y + (point.y - start.y) * ratio,
+      };
+      const previous = activeTraceStroke.points[
+        activeTraceStroke.points.length - 1
+      ];
+      const previousPrevious = activeTraceStroke.points[
+        activeTraceStroke.points.length - 2
+      ];
+      const previousDirection = previousPrevious
+        ? {
+          x: previous.x - previousPrevious.x,
+          y: previous.y - previousPrevious.y,
+        }
+        : null;
+      const previousLength = previousDirection
+        ? Math.hypot(previousDirection.x, previousDirection.y)
+        : 0;
+      if (previousDirection && previousLength > 0.001) {
+        previousDirection.x /= previousLength;
+        previousDirection.y /= previousLength;
+      }
+      let candidate = null;
+      if (freehand) {
+        candidate = { x: cursor.x, y: cursor.y, snapped: false };
+      } else if (activeTraceStroke.referencePoints.length >= 2) {
+        const referenceHit = nearestPolylinePoint(
+          cursor,
+          activeTraceStroke.referencePoints
+        );
+        if (
+          referenceHit
+          && referenceHit.distance <= Math.max(4, snapRadius * 1.5)
+        ) {
+          candidate = {
+            x: referenceHit.x,
+            y: referenceHit.y,
+            snapped: true,
+          };
+        } else {
+          candidate = { x: cursor.x, y: cursor.y, snapped: false };
+        }
+      } else {
+        const seed = nearestTraceSeed(cursor, previous, previousDirection);
+        candidate = seed
+          ? { x: seed.x, y: seed.y, snapped: true }
+          : { x: cursor.x, y: cursor.y, snapped: false };
+      }
+      if (Math.hypot(candidate.x - previous.x, candidate.y - previous.y) >= 0.6) {
+        activeTraceStroke.points.push(candidate);
+      }
+    }
+    activeTraceStroke.lastCursor = { ...point };
+    renderOverlay();
+  };
+
+  elements.overlayCanvas.addEventListener("pointerdown", (event) => {
+    traceGuideModifierHeld = Boolean(event.ctrlKey || event.metaKey);
+    traceStraightModifierHeld = Boolean(event.shiftKey);
+    if (mode !== "trace") {
+      return;
+    }
+    if (event.button === 2 && traceGuideModifierHeld) {
+      if (commitActiveGuideInstantly()) {
+        traceSuppressContextMenuUntil = Date.now() + 400;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    }
+  }, true);
+
+  elements.overlayCanvas.addEventListener("contextmenu", (event) => {
+    if (
+      mode === "trace"
+      && (event.ctrlKey || event.metaKey || traceGuideModifierHeld || Date.now() < traceSuppressContextMenuUntil)
+    ) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+
+  elements.overlayCanvas.addEventListener("pointermove", (event) => {
+    const point = eventPoint(event);
+    traceHoverCursor = point;
+    traceGuideModifierHeld = Boolean(event.ctrlKey || event.metaKey);
+    traceStraightModifierHeld = Boolean(event.shiftKey);
+    if (mode !== "trace" || activeTraceStroke) {
+      return;
+    }
+
+    const nextHoverEp = nearestUnconnectedTraceEndpoint(point, traceEndpointSnapRadius());
+    const prevKey = traceHoverEndpoint ? endpointKey(traceHoverEndpoint) : "";
+    const nextKey = nextHoverEp ? endpointKey(nextHoverEp) : "";
+    let needsRender = false;
+    if (prevKey !== nextKey || Boolean(nextHoverEp)) {
+      traceHoverEndpoint = nextHoverEp;
+      needsRender = true;
+    }
+    if (prevKey !== nextKey) {
+      if (nextHoverEp) {
+        showTraceCanvasHint(
+          traceGuideModifierHeld
+            ? "靠近原断点：点击或按空格/右键将自动接续此断点"
+            : "靠近原断点：点击将自动接续此断点（按空格可直线闭合）",
+          "endpoint"
+        );
+        setStatus("靠近未连接端点：按下左键将自动接续原断点继续绘制。");
+      } else if (!traceGuideModifierHeld) {
+        hideTraceCanvasHint();
+      }
+    }
+
+    if (!traceGuideModifierHeld) {
+      if (traceHoverGuide) {
+        traceHoverGuide = null;
+        traceHoverGuidePoint = null;
+        needsRender = true;
+      }
+      if (needsRender) {
+        renderOverlay();
+      }
+      return;
+    }
+    if (
+      !traceHoverGuidePoint
+      || Math.hypot(point.x - traceHoverGuidePoint.x, point.y - traceHoverGuidePoint.y) >= 1
+    ) {
+      traceHoverGuidePoint = { ...point };
+      traceHoverGuide = buildHoverTraceGuide(point);
+      if (activeContourAlgo !== "grabcut") {
+        const extra = activeContourAlgo === "magicwand"
+          ? `ΔE ${magicWandTolerance}`
+          : (traceHoverGuide?.fallbackNote || "");
+        showTraceCanvasHint(formatAlgoSwitchBanner(activeContourAlgo, extra), "algo");
+      }
+      needsRender = true;
+    }
+    if (needsRender) {
+      renderOverlay();
+    }
+  }, true);
+
+  elements.viewport.addEventListener("wheel", (event) => {
+    if (mode !== "trace" || !ctrlWheelSwitchAlgo) {
+      return;
+    }
+    if (!(event.ctrlKey || event.metaKey)) {
+      return;
+    }
+    if (Math.abs(event.deltaY) < 0.01 && Math.abs(event.deltaX) < 0.01) {
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    traceGuideModifierHeld = true;
+    const delta = event.deltaY !== 0 ? event.deltaY : event.deltaX;
+    cycleContourAlgo(delta > 0 ? 1 : -1);
+  }, { capture: true, passive: false });
+
+  elements.overlayCanvas.addEventListener("pointerleave", () => {
+    traceHoverCursor = null;
+    clearTraceHoverGuide();
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Shift") {
+      traceStraightModifierHeld = true;
+      if (
+        !event.repeat
+        && mode === "trace"
+        && activeTraceStroke
+        && activeTraceStroke.freehand
+        && !activeTraceStroke.straightAnchor
+      ) {
+        const tip = activeTraceStroke.points[activeTraceStroke.points.length - 1]
+          || activeTraceStroke.lastCursor;
+        activeTraceStroke.straightAnchor = { x: tip.x, y: tip.y };
+        activeTraceStroke.straightBaseLength = activeTraceStroke.points.length;
+        renderOverlay();
+        setStatus("直边辅助：已锁定起点，拖动拉出直线，松开 Shift 确认线段。");
+      }
+      return;
+    }
+    if (event.code === "Space" || event.key === " ") {
+      if (mode !== "trace") {
+        return;
+      }
+      const origin = typeof event.composedPath === "function"
+        ? event.composedPath()[0]
+        : event.target;
+      if (
+        origin instanceof HTMLInputElement
+        || origin instanceof HTMLTextAreaElement
+        || origin instanceof HTMLSelectElement
+        || origin?.isContentEditable
+      ) {
+        return;
+      }
+      if (commitActiveGuideInstantly() || closeFreehandContourWithStraightLine()) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+      return;
+    }
+    if (event.key !== "Control" && event.key !== "Meta") {
+      return;
+    }
+    traceGuideModifierHeld = true;
+    if (event.repeat || mode !== "trace") {
+      return;
+    }
+    if (activeTraceStroke) {
+      if (activeTraceStroke.freehand) {
+        activeTraceStroke.straightAnchor = null;
+        activeTraceStroke.straightBaseLength = 0;
+        activeTraceStroke.freehand = false;
+        const ok = regenerateTraceGuide(activeTraceStroke.lastCursor);
+        if (ok) {
+          activeTraceStroke.gestureStart = { ...activeTraceStroke.lastCursor };
+          scheduleTraceLongPress(activeTraceStroke.lastCursor);
+        }
+      }
+      return;
+    }
+    if (traceHoverCursor) {
+      traceHoverGuidePoint = { ...traceHoverCursor };
+      traceHoverGuide = buildHoverTraceGuide(traceHoverCursor);
+      if (activeContourAlgo !== "grabcut") {
+        const extra = activeContourAlgo === "magicwand"
+          ? `ΔE ${magicWandTolerance}`
+          : (traceHoverGuide?.fallbackNote || "");
+        showTraceCanvasHint(formatAlgoSwitchBanner(activeContourAlgo, extra), "algo");
+      }
+      renderOverlay();
+      setStatus(
+        traceHoverGuide
+          ? `${formatAlgoSwitchBanner(activeContourAlgo)}（松开 Ctrl 退出）`
+          : `${formatAlgoSwitchBanner(activeContourAlgo)}（移动鼠标靠近目标区域，松开 Ctrl 退出）`
+      );
+    }
+  }, true);
+
+  document.addEventListener("keyup", (event) => {
+    if (event.key === "Shift") {
+      traceStraightModifierHeld = Boolean(event.shiftKey);
+      if (!traceStraightModifierHeld && activeTraceStroke?.straightAnchor) {
+        activeTraceStroke.straightAnchor = null;
+        activeTraceStroke.straightBaseLength = 0;
+        renderOverlay();
+        setStatus("已固定直线段，可继续自由画线（再按 Shift 接下一条直边，按 Ctrl 切引导线）。");
+      }
+      return;
+    }
+    if (event.key !== "Control" && event.key !== "Meta") {
+      return;
+    }
+    traceGuideModifierHeld = Boolean(event.ctrlKey || event.metaKey);
+    if (traceGuideModifierHeld) {
+      return;
+    }
+    if (mode === "trace" || activeTraceStroke) {
+      // Prevent the legacy base-engine keyup handler from forcing guide mode on Ctrl release.
+      event.stopImmediatePropagation();
+    }
+    if (activeTraceStroke) {
+      exitActiveTraceGuideMode();
+      return;
+    }
+    if (clearTraceHoverGuide()) {
+      setStatus("已退出引导线模式，回到自由画线。");
+    }
+  }, true);
+
+  window.addEventListener("blur", () => {
+    traceGuideModifierHeld = false;
+    traceStraightModifierHeld = false;
+    clearTraceHoverGuide();
+    if (activeTraceStroke?.straightAnchor) {
+      activeTraceStroke.straightAnchor = null;
+      activeTraceStroke.straightBaseLength = 0;
+    }
+    if (activeTraceStroke && !activeTraceStroke.freehand) {
+      exitActiveTraceGuideMode({ silent: true });
+    }
+  });
 
   const canvasViewport = elements.viewport.querySelector(".canvas-viewport");
   if (!canvasViewport) {
@@ -3194,6 +5238,9 @@
   let onSamModeChanged = null;
   const originalSetMode = setMode;
   setMode = (nextMode) => {
+    if (nextMode !== "trace") {
+      clearTraceHoverGuide({ renderNow: false });
+    }
     if (nextMode === "sam") {
       mode = "sam";
       elements.traceModeButton?.setAttribute("aria-checked", "false");
@@ -3214,6 +5261,10 @@
     if (samPanel) {
       samPanel.hidden = nextMode !== "sam";
     }
+    const eraserPanel = ensureEraserQuickPanel();
+    if (eraserPanel) {
+      eraserPanel.hidden = nextMode !== "eraser";
+    }
     elements.overlayCanvas.classList.toggle(
       "is-eraser-mode",
       nextMode === "eraser"
@@ -3227,6 +5278,9 @@
     }
     if (typeof onSamModeChanged === "function") {
       onSamModeChanged(nextMode === "sam");
+    }
+    if (typeof updateTraceModeHint === "function") {
+      updateTraceModeHint();
     }
     saveWorkbenchState();
   };
@@ -3318,6 +5372,58 @@
   window.addEventListener("pagehide", saveWorkbenchState);
   window.addEventListener("beforeunload", saveWorkbenchState);
 
+  function ensureEraserQuickPanel() {
+    let panel = document.querySelector("#eraserQuickPanel");
+    if (panel) {
+      return panel;
+    }
+    const anchor = document.querySelector("#samPointPanel")
+      || document.querySelector(".edit-panel .segmented");
+    if (!anchor) {
+      return null;
+    }
+    const isEn = cwLang() === "en";
+    const initialVal = Number(elements.eraserRadius?.value) || 8;
+    panel = document.createElement("div");
+    panel.id = "eraserQuickPanel";
+    panel.className = "eraser-quick-panel";
+    panel.hidden = mode !== "eraser";
+    panel.setAttribute("role", "group");
+    panel.setAttribute("aria-label", isEn ? "Eraser size" : "橡皮大小");
+    panel.innerHTML = `
+      <span class="eraser-quick-label">${isEn ? "Size" : "大小"}</span>
+      <input id="eraserQuickRadius" class="eraser-quick-range" type="range" min="2" max="24" step="1" value="${initialVal}">
+      <span id="eraserQuickRadiusValue" class="eraser-quick-value">${initialVal} px</span>
+    `;
+    anchor.insertAdjacentElement("afterend", panel);
+
+    const quickInput = panel.querySelector("#eraserQuickRadius");
+    const quickValue = panel.querySelector("#eraserQuickRadiusValue");
+    const syncQuickFromMain = () => {
+      const v = Number(elements.eraserRadius?.value) || 8;
+      if (quickInput && Number(quickInput.value) !== v) {
+        quickInput.value = String(v);
+      }
+      if (quickValue) {
+        quickValue.textContent = `${v} px`;
+      }
+    };
+    quickInput?.addEventListener("input", () => {
+      const v = Number(quickInput.value) || 8;
+      if (quickValue) {
+        quickValue.textContent = `${v} px`;
+      }
+      if (elements.eraserRadius && Number(elements.eraserRadius.value) !== v) {
+        elements.eraserRadius.value = String(v);
+        elements.eraserRadius.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    elements.eraserRadius?.addEventListener("input", syncQuickFromMain);
+    syncQuickFromMain();
+    return panel;
+  }
+
+  ensureEraserQuickPanel();
   elements.overlayCanvas.addEventListener("pointermove", positionEraserCursor);
   elements.overlayCanvas.addEventListener("pointerenter", positionEraserCursor);
   elements.overlayCanvas.addEventListener("pointerleave", () => {
@@ -3358,6 +5464,16 @@
       id: "birefnet-union",
       labelKey: "schemeUnion",
       titleKey: "schemeUnionTitle",
+    },
+    {
+      id: "ben2",
+      labelKey: "schemeBen2",
+      titleKey: "schemeBen2Title",
+    },
+    {
+      id: "vitmatte",
+      labelKey: "schemeVitMatte",
+      titleKey: "schemeVitMatteTitle",
     },
     {
       id: "projection",
@@ -3522,17 +5638,48 @@
     syncAutoCutoutButtons();
     setAutoCutoutStatus(cwT("runningScheme", { label }), "running");
     setStatus(cwT("runningSchemeStatus", { label }));
+    const startedAt = Date.now();
+    const isHeavyAiScheme = schemeId === "ben2"
+      || schemeId === "vitmatte"
+      || schemeId.startsWith("birefnet")
+      || schemeId.startsWith("vlm-");
+    const elapsedTimer = isHeavyAiScheme
+      ? setInterval(() => {
+        if (!autoCutoutBusy || autoCutoutBusyScheme !== schemeId) {
+          return;
+        }
+        const sec = Math.floor((Date.now() - startedAt) / 1000);
+        if (sec >= 2) {
+          const msg = cwLang() === "en"
+            ? `Initializing / running ${label} (${sec}s)...`
+            : `正在初始化/运行 ${label}（首次加载模型稍慢，已耗时 ${sec}s）...`;
+          setAutoCutoutStatus(msg, "running");
+          setStatus(msg);
+        }
+      }, 600)
+      : null;
 
     try {
+      const requestBody = {
+        scheme: schemeId,
+        useHighRes,
+      };
+      if (schemeId === "vitmatte") {
+        updateMaskFromContour();
+        let fgPixels = 0;
+        for (let i = 0; i < contourMask.length; i += 1) {
+          if (contourMask[i] >= 128) fgPixels += 1;
+        }
+        if (fgPixels >= 32 && fgPixels < contourMask.length * 0.99) {
+          requestBody.baseMaskPngBase64 = currentMaskBase64Png();
+        }
+      }
       const response = await fetch(
         scopedApiUrl(`api/auto-cutout/${encodeURIComponent(pairKey)}/${apiFrame}`, pairKey),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            scheme: schemeId,
-            useHighRes,
-          }),
+          body: JSON.stringify(requestBody),
         }
       );
       const result = await response.json().catch(() => ({}));
@@ -3543,11 +5690,7 @@
         return;
       }
       const paths = parseSvgContour(result.contourSvg);
-      // "replace" already pushed the pre-click snapshot (with previous contour & SAM prompts)
-      // when the user placed the point/box; "add"/"subtract" push history right before applying.
-      if (op !== "replace") {
-        pushUndo();
-      }
+      pushUndo();
       applySvgContours(paths);
       updateMaskFromContour();
       editRevision += 1;
@@ -3597,7 +5740,10 @@
           reason: reasonNote,
         })
       );
-      if (aiMagneticEnabled && (schemeId.startsWith("birefnet") || schemeId.startsWith("vlm-"))) {
+      if (
+        aiMagneticEnabled
+        && (schemeId.startsWith("birefnet") || schemeId.startsWith("vlm-") || schemeId === "ben2" || schemeId === "vitmatte")
+      ) {
         void loadAiEdgeMapForCurrentFrame({ force: true });
       }
     } catch (error) {
@@ -3606,6 +5752,9 @@
         setStatus(cwT("cutoutFailedStatus", { label, error: error.message }), "error");
       }
     } finally {
+      if (elapsedTimer !== null) {
+        clearInterval(elapsedTimer);
+      }
       autoCutoutBusy = false;
       autoCutoutBusyScheme = "";
       syncAutoCutoutButtons();
@@ -3626,6 +5775,8 @@
       autoCutoutFrameContext = frame;
       setAutoCutoutStatus("", "");
       syncAutoCutoutButtons();
+      clearTraceHoverGuide({ renderNow: false });
+      invalidateContourAlgoCaches({ clearGrabcut: true });
       clearSamPromptState({ silent: true });
       if (mode === "sam") {
         void prewarmSam2ForCurrentFrame();
@@ -4446,6 +6597,7 @@
     originalBuildEdgeMapForAi();
     rgbEdgeMapSnapshot = new Float32Array(edgeMap);
     applyBlendedEdgeMap();
+    invalidateContourAlgoCaches();
   };
 
   async function loadAiEdgeMapForCurrentFrame({ force = false } = {}) {
@@ -4514,6 +6666,195 @@
       setAiMagneticStatus("已切换回原图颜色梯度吸附");
     }
   });
+
+  // ==================== 工具栏操作说明弹层与底部快捷提示 ====================
+  function ensureTraceModeHintEl() {
+    let el = document.querySelector("#traceModeHint");
+    if (!el) {
+      const samHint = document.querySelector("#samPointHint");
+      const metaRow = document.querySelector(".workspace-footer .footer-meta-row");
+      if (samHint || metaRow) {
+        el = document.createElement("span");
+        el.id = "traceModeHint";
+        el.className = "trace-mode-hint";
+        if (samHint) {
+          samHint.insertAdjacentElement("beforebegin", el);
+        } else {
+          metaRow.append(el);
+        }
+      }
+    }
+    return el;
+  }
+
+  function updateTraceModeHint() {
+    const el = ensureTraceModeHintEl();
+    if (!el) {
+      return;
+    }
+    const isEn = cwLang() === "en";
+    if (mode === "trace") {
+      const algoName = contourAlgoLabel(activeContourAlgo);
+      const wheelPart = ctrlWheelSwitchAlgo
+        ? (isEn ? ` · Ctrl+Wheel switch (${algoName})` : ` · Ctrl+滚轮切算法（${algoName}）`)
+        : "";
+      el.textContent = isEn
+        ? `Semi-Auto Trace: Freehand · Retrace undo · Shift straight · Space close · Ctrl guide${wheelPart}`
+        : `半自动画线：自由画线 · 往回滑撤销 · 靠近断点续画 · Shift 直边 · 空格闭合 · Ctrl 引导线${wheelPart}`;
+    } else if (mode === "eraser") {
+      el.textContent = isEn
+        ? "Drag to erase contour · Broken ends become yellow endpoints (switch to Semi-Auto Trace to continue)"
+        : "拖动擦除轮廓线 · 擦断处变黄色端点，切回半自动画线靠近断点自动续画";
+    } else {
+      el.textContent = "";
+    }
+  }
+
+  function renderContourHelpContent(popover) {
+    const isEn = cwLang() === "en";
+    if (isEn) {
+      popover.innerHTML = `
+        <div class="help-popover-title">Contour Cutout Shortcuts &amp; Guide</div>
+        <div class="help-popover-section">
+          <h3>Smart Click (SAM 2.1)</h3>
+          <ul class="help-popover-list">
+            <li><span class="help-key">Select Subject</span><span class="help-desc">Left (+) / Right (−) / Drag box; re-segments whole subject</span></li>
+            <li><span class="help-key">Add / Erase</span><span class="help-desc">Left click/box to union part; Right click to subtract background</span></li>
+            <li><span class="help-key">Clear / <kbd>Esc</kbd></span><span class="help-desc">Clear prompt dots/box (undoable); Esc cancels drag box</span></li>
+          </ul>
+        </div>
+        <div class="help-popover-section">
+          <h3>Semi-Auto Trace (Default Freehand)</h3>
+          <ul class="help-popover-list">
+            <li><span class="help-key">Left Drag</span><span class="help-desc">Freehand draw along cursor</span></li>
+            <li><span class="help-key">Retrace Back</span><span class="help-desc">Slide backward along current stroke to undo tail</span></li>
+            <li><span class="help-key">Near Endpoint</span><span class="help-desc">Highlights yellow endpoint; click to auto-continue</span></li>
+            <li><span class="help-key">Hold <kbd>Shift</kbd></span><span class="help-desc">Straight edge helper; release Shift to lock segment</span></li>
+            <li><span class="help-key"><kbd>Space</kbd></span><span class="help-desc">Close current/open contour with a final straight line</span></li>
+            <li><span class="help-key">Hold <kbd>Ctrl</kbd></span><span class="help-desc">Show contour guide line; release Ctrl to exit (repeatable)</span></li>
+            <li><span class="help-key"><kbd>Ctrl</kbd>+Wheel</span><span class="help-desc">Cycle contour algorithms: Ridge / LiveWire / Magic Wand / SLIC / GrabCut (toggle in Params)</span></li>
+            <li><span class="help-key"><kbd>Ctrl</kbd>+<kbd>Space</kbd> / Right</span><span class="help-desc">Instantly commit full guide line (skip 0.5s hold)</span></li>
+          </ul>
+        </div>
+        <div class="help-popover-section">
+          <h3>Navigation &amp; General</h3>
+          <ul class="help-popover-list">
+            <li><span class="help-key"><kbd>↑</kbd> / <kbd>↓</kbd></span><span class="help-desc">Switch previous / next item in the left list</span></li>
+            <li><span class="help-key"><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd></span><span class="help-desc">Undo / Redo (trace, eraser, and SAM prompts)</span></li>
+            <li><span class="help-key"><kbd>Ctrl</kbd>+<kbd>S</kbd></span><span class="help-desc">Save contour SVG and cutout mask PNG</span></li>
+            <li><span class="help-key"><kbd>T</kbd> / <kbd>E</kbd> / <kbd>Ctrl</kbd>+Wheel</span><span class="help-desc">Switch Semi-Auto Trace / Eraser; zoom canvas</span></li>
+          </ul>
+        </div>
+      `;
+      return;
+    }
+    popover.innerHTML = `
+      <div class="help-popover-title">轮廓抠图操作与快捷键说明</div>
+      <div class="help-popover-section">
+        <h3>智能点选（SAM 2.1）</h3>
+        <ul class="help-popover-list">
+          <li><span class="help-key">重选主体</span><span class="help-desc">左键前景(+)、右键背景(−)、拖拽蓝框，累积提示重算完整主体</span></li>
+          <li><span class="help-key">增补 / 挖除</span><span class="help-desc">保留现有轮廓：左键点/框漏抠部件并入，右键点多余背景挖除</span></li>
+          <li><span class="help-key">清点 / <kbd>Esc</kbd></span><span class="help-desc">仅清空提示点与蓝框（支持撤销）；拖拽蓝框中途按 Esc 取消</span></li>
+        </ul>
+      </div>
+      <div class="help-popover-section">
+        <h3>半自动画线（默认自由模式）</h3>
+        <ul class="help-popover-list">
+          <li><span class="help-key">左键拖动</span><span class="help-desc">默认自由画线，完全跟随鼠标轨迹</span></li>
+          <li><span class="help-key">沿线往回滑</span><span class="help-desc">无需按退格键，顺着刚画的线往回走自动撤销尾段</span></li>
+          <li><span class="help-key">靠近断点点击</span><span class="help-desc">悬停黄色未连接端点时高亮提示，点击自动接续原断点</span></li>
+          <li><span class="help-key">按住 <kbd>Shift</kbd></span><span class="help-desc">直边辅助：锁定起点拉出直线，松开 Shift 固定并继续</span></li>
+          <li><span class="help-key">自由模式 <kbd>Space</kbd></span><span class="help-desc">最后一段用直线直接闭合当前或未闭合轮廓</span></li>
+          <li><span class="help-key">按住 <kbd>Ctrl</kbd></span><span class="help-desc">显示轮廓引导线并沿边追踪，松开 Ctrl 立即退出，可反复切换</span></li>
+          <li><span class="help-key"><kbd>Ctrl</kbd>+滚轮</span><span class="help-desc">循环切换找轮廓算法：脊线追踪 / LiveWire / 颜色魔棒 / SLIC 超像素 / 交互式 GrabCut（可在「参数」开关）</span></li>
+          <li><span class="help-key"><kbd>Ctrl</kbd>+<kbd>Space</kbd> / 右键</span><span class="help-desc">瞬时提交整条预览引导线（悬停或画线中途均可，免等 0.5 秒）</span></li>
+        </ul>
+      </div>
+      <div class="help-popover-section">
+        <h3>橡皮、列表与全局快捷键</h3>
+        <ul class="help-popover-list">
+          <li><span class="help-key">橡皮拖动</span><span class="help-desc">擦断轮廓线并生成黄色端点，可在「参数」调整橡皮大小</span></li>
+          <li><span class="help-key"><kbd>↑</kbd> / <kbd>↓</kbd></span><span class="help-desc">上下切换左侧列表帧（自动滚动定位）</span></li>
+          <li><span class="help-key"><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd></span><span class="help-desc">撤销 / 重做（覆盖半自动画线、橡皮、重选主体点位/蓝框与清点）</span></li>
+          <li><span class="help-key"><kbd>Ctrl</kbd>+<kbd>S</kbd></span><span class="help-desc">保存当前帧轮廓 SVG 与透明蒙版 PNG</span></li>
+          <li><span class="help-key"><kbd>T</kbd> / <kbd>E</kbd> / <kbd>Ctrl</kbd>+滚轮</span><span class="help-desc">切换半自动画线 / 橡皮；缩放画布</span></li>
+        </ul>
+      </div>
+    `;
+  }
+
+  function ensureContourHelpControls() {
+    if (document.querySelector("#contourHelpButton")) {
+      return;
+    }
+    const paramsAnchor = document.querySelector(".params-popover-anchor");
+    if (!paramsAnchor) {
+      return;
+    }
+    const anchor = document.createElement("div");
+    anchor.className = "help-popover-anchor";
+
+    const btn = document.createElement("button");
+    btn.id = "contourHelpButton";
+    btn.type = "button";
+    btn.className = "button button-secondary help-toggle-button";
+    btn.setAttribute("aria-haspopup", "dialog");
+    btn.setAttribute("aria-expanded", "false");
+
+    const popover = document.createElement("div");
+    popover.id = "contourHelpPopover";
+    popover.className = "help-popover";
+    popover.setAttribute("role", "dialog");
+    popover.hidden = true;
+
+    const syncLabel = () => {
+      const isEn = cwLang() === "en";
+      btn.textContent = isEn ? "? Help" : "? 说明";
+      btn.title = isEn
+        ? "Show contour editing shortcuts and usage guide"
+        : "查看轮廓抠图操作说明与快捷键";
+      popover.setAttribute("aria-label", isEn ? "Contour Help" : "轮廓抠图操作说明");
+      renderContourHelpContent(popover);
+    };
+    syncLabel();
+
+    const setOpen = (open) => {
+      popover.hidden = !open;
+      btn.classList.toggle("is-active", open);
+      btn.setAttribute("aria-expanded", String(open));
+      if (open) {
+        syncLabel();
+      }
+    };
+
+    btn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      setOpen(popover.hidden);
+    });
+    window.addEventListener("pointerdown", (event) => {
+      if (popover.hidden) {
+        return;
+      }
+      const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+      if (path.includes(anchor) || anchor.contains(event.target)) {
+        return;
+      }
+      setOpen(false);
+    }, true);
+    window.addEventListener("keydown", (event) => {
+      if (!popover.hidden && event.key === "Escape") {
+        setOpen(false);
+      }
+    });
+
+    anchor.append(btn, popover);
+    paramsAnchor.insertAdjacentElement("afterend", anchor);
+  }
+
+  bindContourAlgoSettingsControls();
+  ensureContourHelpControls();
+  updateTraceModeHint();
 
   restoreWorkbenchControls();
   void refreshAutoCutoutSchemes();

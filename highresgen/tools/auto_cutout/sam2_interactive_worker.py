@@ -18,9 +18,11 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 from .models import (
+    Ben2Runner,
     BiRefNetRunner,
     ManagedLocalVlmServer,
     Sam2Runner,
+    VitMatteRunner,
     find_sam2_model_dir,
     resolve_default_vlm_config,
 )
@@ -434,6 +436,8 @@ class UnifiedCutoutWorker:
         self.build_root = build_root
         self.sam2 = InteractiveSam2Engine(build_root=build_root)
         self.birefnet = BiRefNetRunner(build_root=build_root, max_sessions=2, prefer_gpu=True)
+        self.ben2 = Ben2Runner(build_root=build_root, prefer_gpu=True)
+        self.vitmatte = VitMatteRunner(build_root=build_root, prefer_gpu=True)
         self._vlm_sam2: Sam2Runner | None = None
         self._vlm_server: ManagedLocalVlmServer | None = None
         self._vlm_config_key: str = ""
@@ -474,6 +478,8 @@ class UnifiedCutoutWorker:
     def _release_gpu_and_vlm_locked(self) -> None:
         self._stop_vlm_locked()
         self.birefnet.release()
+        self.ben2.release()
+        self.vitmatte.release()
         self.sam2.release()
         if self._vlm_sam2 is not None:
             self._vlm_sam2.release()
@@ -576,6 +582,97 @@ class UnifiedCutoutWorker:
             "elapsedMs": int((time.monotonic() - t0) * 1000),
         }
 
+    def _handle_ben2_locked(self, req: dict[str, Any]) -> dict[str, Any]:
+        image_key = str(req.get("imageKey", ""))
+        image_path = Path(str(req["imagePath"]))
+        output_mask_path = Path(str(req["outputMaskPath"]))
+
+        t0 = time.monotonic()
+        cid = self._mask_cache_id(image_key, image_path, "ben2")
+        cached = self._get_cached_mask_locked(cid)
+        if cached is not None:
+            output_mask_path.parent.mkdir(parents=True, exist_ok=True)
+            cached.convert("L").save(output_mask_path)
+            provider = "CUDA(Cache)" if self.ben2.last_provider == "CUDA" else "Cache"
+            return {
+                "ok": True,
+                "provider": provider,
+                "cacheHit": True,
+                "elapsedMs": int((time.monotonic() - t0) * 1000),
+            }
+
+        if self._vlm_server is not None:
+            self._stop_vlm_locked()
+        rgb = Image.open(image_path).convert("RGB")
+        mask = self.ben2.predict(rgb)
+        if mask is None:
+            return {"ok": False, "error": "未找到 BEN2_Base.onnx 模型文件（build/ai-matting-models/ben2-base/）。"}
+        self._put_cached_mask_locked(cid, mask)
+        output_mask_path.parent.mkdir(parents=True, exist_ok=True)
+        mask.convert("L").save(output_mask_path)
+        return {
+            "ok": True,
+            "provider": self.ben2.last_provider,
+            "cacheHit": False,
+            "elapsedMs": int((time.monotonic() - t0) * 1000),
+        }
+
+    def _handle_vitmatte_locked(self, req: dict[str, Any]) -> dict[str, Any]:
+        image_key = str(req.get("imageKey", ""))
+        image_path = Path(str(req["imagePath"]))
+        output_mask_path = Path(str(req["outputMaskPath"]))
+        base_mask_raw = str(req.get("baseMaskPath", "")).strip()
+
+        t0 = time.monotonic()
+        if self._vlm_server is not None:
+            self._stop_vlm_locked()
+        rgb = Image.open(image_path).convert("RGB")
+
+        coarse_mask: Image.Image | None = None
+        seed_source = "current"
+        if base_mask_raw:
+            base_p = Path(base_mask_raw)
+            if base_p.is_file():
+                cand = Image.open(base_p).convert("L")
+                arr = np.asarray(cand, dtype=np.uint8)
+                fg_ratio = float((arr >= 128).mean())
+                if 0.002 <= fg_ratio <= 0.995:
+                    coarse_mask = cand
+
+        if coarse_mask is None:
+            # No active contour mask provided (or empty): seed a coarse mask using BEN2 or BiRefNet union.
+            m_ben = self._get_cached_mask_locked(self._mask_cache_id(image_key, image_path, "ben2"))
+            if m_ben is None:
+                m_ben = self.ben2.predict(rgb)
+                if m_ben is not None:
+                    self._put_cached_mask_locked(self._mask_cache_id(image_key, image_path, "ben2"), m_ben)
+            if m_ben is not None:
+                coarse_mask = m_ben
+                seed_source = "BEN2"
+            else:
+                m_p, _, _ = self._predict_birefnet_variant_locked(rgb, image_key, image_path, "portrait")
+                m_g, _, _ = self._predict_birefnet_variant_locked(rgb, image_key, image_path, "general")
+                if m_p is not None and m_g is not None:
+                    coarse_mask = _max_combine(m_p, m_g)
+                    seed_source = "BiRefNet"
+                elif m_p is not None or m_g is not None:
+                    coarse_mask = m_p or m_g
+                    seed_source = "BiRefNet"
+
+        if coarse_mask is None:
+            return {"ok": False, "error": "ViTMatte 需要初始轮廓或 BEN2/BiRefNet 粗蒙版作为 Trimap 来源。"}
+
+        refined = self.vitmatte.predict(rgb, coarse_mask, is_trimap=False)
+        output_mask_path.parent.mkdir(parents=True, exist_ok=True)
+        refined.convert("L").save(output_mask_path)
+        dev = "CUDA" if self.vitmatte.device == "cuda" else "CPU"
+        return {
+            "ok": True,
+            "provider": f"ViTMatte({dev})+{seed_source}",
+            "seedSource": seed_source,
+            "elapsedMs": int((time.monotonic() - t0) * 1000),
+        }
+
     def _handle_vlm_cutout_locked(self, req: dict[str, Any]) -> dict[str, Any]:
         mode = str(req.get("mode", "")).strip().lower()
         if mode not in ("vlm-select", "vlm-sam2"):
@@ -618,6 +715,8 @@ class UnifiedCutoutWorker:
 
         # Release CUDA models before VLM (~6 GB VRAM) runs so RTX 4060 8 GB never spills to shared RAM.
         self.birefnet.release()
+        self.ben2.release()
+        self.vitmatte.release()
         self.sam2.release()
         self._ensure_vlm_locked(vlm_config)
 
@@ -669,6 +768,10 @@ class UnifiedCutoutWorker:
                 return {"ok": True, "device": self.sam2._device, "model": self.sam2._model_name}, False
             if cmd == "birefnet":
                 return self._handle_birefnet_locked(req), False
+            if cmd == "ben2":
+                return self._handle_ben2_locked(req), False
+            if cmd == "vitmatte":
+                return self._handle_vitmatte_locked(req), False
             if cmd == "vlm_cutout":
                 return self._handle_vlm_cutout_locked(req), False
             if cmd in ("prewarm", "edge_map", "segment"):
