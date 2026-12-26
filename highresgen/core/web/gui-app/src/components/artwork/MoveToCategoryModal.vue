@@ -177,6 +177,7 @@ onBeforeUnmount(() => {
           :class="{
             active: entry.id === selectedNodeId,
             'is-current': entry.id === artworkState.selectedNodeId,
+            'is-builtin': entry.configuredRoot,
           }"
           role="option"
           :aria-selected="String(entry.id === selectedNodeId)"

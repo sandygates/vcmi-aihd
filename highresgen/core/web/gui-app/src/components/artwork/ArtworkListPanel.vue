@@ -17,6 +17,7 @@ import {
   duplicateNodeDisplayName,
   formatResourceSeedCell,
   isDuplicateNodeSelected,
+  isFileStructureRoot,
   openMoveResourcesModal,
   openProcessingModalForResources,
   queueResourceMetadata,
@@ -163,7 +164,7 @@ const subtleNodeLabel = computed(() => {
     ? (
       node.duplicateNode
         ? duplicateNodeDisplayName(node)
-        : node.virtualGroup
+        : isFileStructureRoot(node)
           ? t("tree.fileStructure")
           : node.name || ""
     )

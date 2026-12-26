@@ -16,6 +16,8 @@ import {
   duplicateNodeDisplayName,
   expandAllTreeNodes,
   formatDuplicateDiffMeta,
+  isBuiltInCategoryNode,
+  isFileStructureRoot,
   moveResourcesToCategoryNode,
   openProcessingModalForNode,
   promptAddGroup,
@@ -211,7 +213,7 @@ function nodeDisplayName(node) {
   if (node.duplicateNode) {
     return duplicateNodeDisplayName(node);
   }
-  return node.virtualGroup ? t("tree.fileStructure") : node.name;
+  return isFileStructureRoot(node) ? t("tree.fileStructure") : node.name;
 }
 
 function nodeNameTooltip(node) {
@@ -860,6 +862,7 @@ defineExpose({
           class="tree-row"
           :class="{
             active: node.id === artworkState.selectedNodeId,
+            'is-builtin': isBuiltInCategoryNode(node),
             'drop-target': dragState.targetId === node.id && dragState.mode === 'target',
             'drop-before': dragState.targetId === node.id && dragState.mode === 'before',
             'drop-after': dragState.targetId === node.id && dragState.mode === 'after',

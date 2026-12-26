@@ -389,7 +389,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="resource-picker-tree">
             <button
-              class="resource-tree-row"
+              class="resource-tree-row is-builtin"
               :class="{ 'is-active': state.selectedNodeId === ALL_NODE_ID }"
               type="button"
               style="padding-left: 7px"
@@ -404,7 +404,10 @@ onBeforeUnmount(() => {
               v-for="{ node, depth } in flatTree"
               :key="node.id"
               class="resource-tree-row"
-              :class="{ 'is-active': state.selectedNodeId === node.id }"
+              :class="{
+                'is-active': state.selectedNodeId === node.id,
+                'is-builtin': Boolean(node.builtIn),
+              }"
               type="button"
               :style="{ paddingLeft: (7 + depth * 16) + 'px' }"
               @click="state.selectedNodeId = node.id"

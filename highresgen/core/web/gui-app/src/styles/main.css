@@ -735,9 +735,20 @@ body.row-resizing {
 
 .panel-heading > div:first-child {
   min-width: 0;
+  flex: 0 1 auto;
   display: flex;
   align-items: baseline;
   gap: 7px;
+}
+
+.panel-heading strong {
+  flex: none;
+  white-space: nowrap;
+}
+
+.panel-heading > .subtle {
+  flex: 0 1 auto;
+  text-align: right;
 }
 
 .panel-actions {
@@ -1052,6 +1063,10 @@ body.row-resizing {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.tree-row.is-builtin .tree-name {
+  font-weight: 700;
 }
 
 .tree-scheme,
@@ -2567,6 +2582,10 @@ body.mapping-panel-resizing {
   opacity: 0.78;
 }
 
+.move-category-item.is-builtin .move-category-name {
+  font-weight: 700;
+}
+
 .move-category-name {
   flex: 1;
   min-width: 0;
@@ -3817,6 +3836,10 @@ body.column-resizing {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.resource-tree-row.is-builtin .resource-tree-name {
+  font-weight: 700;
 }
 
 .resource-tree-count {

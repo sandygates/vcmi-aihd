@@ -38,6 +38,9 @@ void HighResModDialog::rebuildResourceTreeWidget()
 	{
 		allResourcesRoot = new QTreeWidgetItem(categoryTree);
 		allResourcesRoot->setText(0, resourceModel->resourceTreeRootName);
+		QFont rootFont = allResourcesRoot->font(0);
+		rootFont.setBold(true);
+		allResourcesRoot->setFont(0, rootFont);
 		allResourcesRoot->setData(0, GroupIndexRole, -1);
 		allResourcesRoot->setData(0, GroupNameRole, resourceModel->resourceTreeRootName);
 		allResourcesRoot->setFlags(allResourcesRoot->flags() | Qt::ItemIsUserCheckable);
@@ -78,6 +81,12 @@ void HighResModDialog::rebuildResourceTreeWidget()
 			? new QTreeWidgetItem(parentItem)
 			: new QTreeWidgetItem(categoryTree);
 		groupItem->setText(0, group.name);
+		if(group.virtualGroup)
+		{
+			QFont groupFont = groupItem->font(0);
+			groupFont.setBold(true);
+			groupItem->setFont(0, groupFont);
+		}
 		groupItem->setData(0, GroupIndexRole, static_cast<int>(groupIndex));
 		groupItem->setData(0, GroupNameRole, group.name);
 		groupItem->setData(0, TotalResourcesRole, static_cast<int>(group.files.size()));

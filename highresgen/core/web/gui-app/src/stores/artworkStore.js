@@ -343,6 +343,23 @@ export const isDuplicateNodeSelected = computed(() => {
   );
 });
 
+export function isFileStructureRoot(node) {
+  return Boolean(
+    node?.virtualGroup
+    && !node?.duplicateNode
+    && (!Array.isArray(node.path) || node.path.length === 0)
+  );
+}
+
+export function isBuiltInCategoryNode(node) {
+  return Boolean(
+    node?.configuredRoot
+    || node?.virtualRoot
+    || isFileStructureRoot(node)
+    || node?.duplicateNode
+  );
+}
+
 export function duplicateNodeDisplayName(node) {
   if (!node?.duplicateNode) {
     return node?.name || "";
@@ -640,7 +657,7 @@ export function filteredTree() {
   const filterNode = (node, includeSubtree = false) => {
     const nodeDisplayName = node.duplicateNode
       ? duplicateNodeDisplayName(node)
-      : node.virtualGroup
+      : isFileStructureRoot(node)
         ? t("tree.fileStructure")
         : String(node.name || "");
     const selfMatches = nodeDisplayName.toLocaleLowerCase().includes(query);

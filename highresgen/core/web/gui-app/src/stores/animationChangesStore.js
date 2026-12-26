@@ -46,7 +46,18 @@ export function buildFilteredChangeTree(treeRoot, changeIdSet, t) {
   const matchedIds = new Set();
   const visit = (node, parentPath) => {
     if (!node) return null;
-    const name = node.virtualGroup
+    const isFileStructureRoot = Boolean(
+      node.virtualGroup
+      && !node.duplicateNode
+      && (!Array.isArray(node.path) || node.path.length === 0)
+    );
+    const builtIn = Boolean(
+      node.configuredRoot
+      || node.virtualRoot
+      || isFileStructureRoot
+      || node.duplicateNode
+    );
+    const name = isFileStructureRoot
       ? t("tree.fileStructure")
       : String(node.name || "");
     const path = parentPath ? `${parentPath} / ${name}` : name;
@@ -73,6 +84,7 @@ export function buildFilteredChangeTree(treeRoot, changeIdSet, t) {
       id: String(node.id || path),
       name,
       path,
+      builtIn,
       count: directIds.length,
       totalCount: subtreeIds.size,
       subtreeIds,
@@ -95,6 +107,7 @@ export function buildFilteredChangeTree(treeRoot, changeIdSet, t) {
           id: String(treeRoot.id || "root"),
           name: String(treeRoot.name || t("tree.rootFallback")),
           path: String(treeRoot.name || t("tree.rootFallback")),
+          builtIn: true,
           count: directRootIds.length,
           totalCount: directRootIds.length,
           subtreeIds: new Set(directRootIds),
@@ -118,6 +131,7 @@ export function buildFilteredChangeTree(treeRoot, changeIdSet, t) {
       id: "__other__",
       name: otherLabel,
       path: otherLabel,
+      builtIn: true,
       count: unmatchedIds.length,
       totalCount: unmatchedIds.length,
       subtreeIds: new Set(unmatchedIds),
