@@ -13,6 +13,7 @@
 	path = client/lib/discord-presence
 	url = https://github.com/vcmi/discord-presence.git
 	branch = vcmi
-[submodule "ncnn"]
-	path = highresgen/core/ncnn
-	url = https://github.com/Tencent/ncnn.git
+[submodule "highresgen"]
+	path = highresgen
+	url = https://github.com/UpResAI/vcmi-ai-hd.git
+	branch = main

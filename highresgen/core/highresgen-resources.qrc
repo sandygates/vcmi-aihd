@@ -1,5 +1,0 @@
-<RCC>
-    <qresource prefix="/highres">
-        <file alias="non-cacheable-content-hashes.json">resources/non-cacheable-content-hashes.json</file>
-    </qresource>
-</RCC>
