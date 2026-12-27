@@ -351,12 +351,23 @@ const MAPPING_PANEL_STYLE = `
   }
 
   .pair-row td {
-    background: #dfe7e6;
+    background: #efede7;
+    border-bottom-color: #cbc7bc;
+    color: #363e47;
     font-weight: 700;
   }
 
+  .pair-row:hover td {
+    background: #e9e6de;
+  }
+
   .pair-row.is-active td {
-    background: #d5e3e0;
+    background: #e5e1d6;
+    color: #26313d;
+  }
+
+  .pair-row.is-active td:first-child {
+    box-shadow: inset 3px 0 0 #948b78;
   }
 
   .pair-row {
@@ -368,7 +379,7 @@ const MAPPING_PANEL_STYLE = `
   }
 
   .frame-count-badge {
-    color: var(--text-faint, #677378);
+    color: #6d747d;
     font-size: 9px;
     font-variant-numeric: tabular-nums;
   }
@@ -378,39 +389,47 @@ const MAPPING_PANEL_STYLE = `
   }
 
   .frame-row td {
-    background: #fbfcfd;
+    background: #ffffff;
   }
 
   .frame-row:hover td {
-    background: var(--surface-muted, #edf3f1);
+    background: var(--surface-muted, #f5f7f9);
   }
 
   .frame-row.is-multi-selected td {
-    background: #e1f0fa;
+    background: #cde6fb;
   }
 
   .frame-row.is-multi-selected td:first-child {
-    box-shadow: inset 3px 0 0 #2b6d9d;
+    box-shadow: inset 3px 0 0 #2563eb;
   }
 
   .frame-row.is-multi-selected:hover td {
-    background: #d5e8f6;
+    background: #bddcf8;
   }
 
   .frame-row.is-active td {
-    background: var(--primary-soft, #dcefe8);
+    background: #c5e8e1;
+  }
+
+  .frame-row.is-active:hover td {
+    background: #b6e2d9;
   }
 
   .frame-row.is-multi-selected.is-active td {
-    background: #cbe6df;
+    background: #a8d9ee;
+  }
+
+  .frame-row.is-multi-selected.is-active:hover td {
+    background: #96cfe8;
   }
 
   .frame-row.is-multi-selected.is-active td:first-child {
-    box-shadow: inset 3px 0 0 var(--primary, #24735d);
+    box-shadow: inset 4px 0 0 var(--primary, #1f6f68);
   }
 
   .frame-row.is-active td:first-child {
-    box-shadow: inset 3px 0 0 var(--primary, #24735d);
+    box-shadow: inset 3px 0 0 var(--primary, #1f6f68);
   }
 
   .frame-row.is-low .frame-cell {
@@ -427,15 +446,32 @@ const MAPPING_PANEL_STYLE = `
   }
 
   .frame-row.is-external-mapped.is-active td {
-    background: #dce7f5;
+    background: #c6def7;
+    color: #1b436e;
+  }
+
+  .frame-row.is-external-mapped.is-active:hover td {
+    background: #b6d4f4;
   }
 
   .frame-row.is-external-mapped.is-active td:first-child {
-    box-shadow: inset 3px 0 0 #2b6d9d;
+    box-shadow: inset 3px 0 0 #24578a;
   }
 
   .frame-row.is-conflict td {
     background: #fdf2f0;
+  }
+
+  .frame-row.is-conflict:hover td {
+    background: #fbe6e2;
+  }
+
+  .frame-row.is-conflict.is-active td {
+    background: #f8d5d0;
+  }
+
+  .frame-row.is-conflict.is-active:hover td {
+    background: #f4c6bf;
   }
 
   .frame-row.is-conflict.is-active td:first-child {

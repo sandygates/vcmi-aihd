@@ -430,12 +430,12 @@ body.is-resizing-panes {
 
 .pairing-sheet tbody tr.is-active,
 .candidate-sheet tbody tr.is-active {
-  background: var(--primary-soft);
+  background: #c5e8e1;
 }
 
-.pairing-sheet tbody .frame-row.is-active,
-.candidate-sheet tbody .frame-row.is-active {
-  box-shadow: inset 2px 0 0 var(--primary);
+.pairing-sheet tbody .frame-row.is-active td:first-child,
+.candidate-sheet tbody .frame-row.is-active td:first-child {
+  box-shadow: inset 3px 0 0 var(--primary);
 }
 
 .pairing-sheet tbody tr.is-low .path-cell span {
@@ -477,25 +477,46 @@ body.is-resizing-panes {
 }
 
 .pairing-sheet .pair-row.is-active td {
-  background: #e7edf4;
+  background: #e5e1d6;
+}
+
+.pairing-sheet .pair-row.is-active td:first-child {
+  box-shadow: inset 3px 0 0 #948b78;
+}
+
+.candidate-sheet .candidate-row td {
+  background: #efede7;
+  border-bottom-color: #cbc7bc;
+  color: #363e47;
+  font-weight: 700;
+}
+
+.candidate-sheet .candidate-row:hover td {
+  background: #e9e6de;
 }
 
 .candidate-sheet .candidate-row.is-active td {
-  background: #f0f1f3;
+  background: #e5e1d6;
+  color: #26313d;
+}
+
+.candidate-sheet .candidate-row.is-active td:first-child {
+  box-shadow: inset 3px 0 0 #948b78;
 }
 
 .group-row td {
   height: 26px;
-  background: var(--surface-strong);
-  color: var(--text);
+  background: #efede7;
+  border-bottom-color: #cbc7bc;
+  color: #363e47;
   font-weight: 750;
 }
 
 .subgroup-row td {
   height: 23px;
   padding-left: 12px;
-  background: var(--surface-muted);
-  color: var(--text-muted);
+  background: #f6f4ef;
+  color: #5c636b;
   font-size: 9px;
   font-weight: 700;
 }
@@ -1695,7 +1716,7 @@ body.is-resizing-panes {
   height: 30px;
   padding-top: 2px;
   padding-bottom: 2px;
-  background: #fbfcfd;
+  background: #ffffff;
 }
 
 .frame-row:hover td {
@@ -1703,7 +1724,15 @@ body.is-resizing-panes {
 }
 
 .frame-row.is-active td {
-  background: var(--primary-soft);
+  background: #c5e8e1;
+}
+
+.frame-row.is-active:hover td {
+  background: #b6e2d9;
+}
+
+.frame-row.is-active td:first-child {
+  box-shadow: inset 3px 0 0 var(--primary);
 }
 
 .frame-row.is-mapped .frame-cell {

@@ -2011,6 +2011,7 @@ body.row-resizing {
 
 .mapping-sticky-overlay > .mapping-frame-group {
   pointer-events: auto;
+  box-shadow: 0 1px 2px rgba(38, 49, 61, 0.08);
 }
 
 .mapping-virtual-spacer {
@@ -2029,9 +2030,9 @@ body.row-resizing {
 .mapping-frame-group {
   height: 29px;
   box-sizing: border-box;
-  border-bottom: 1px solid var(--line-strong);
-  background: #e8edef;
-  color: var(--text-muted);
+  border-bottom: 1px solid #cbc7bc;
+  background: #efede7;
+  color: #555c65;
   font-size: 10px;
   cursor: pointer;
   user-select: none;
@@ -2056,11 +2057,21 @@ body.row-resizing {
 }
 
 .mapping-frame-row.active {
-  background: var(--primary-soft);
+  background: #c5e8e1;
+  color: #143330;
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+
+.mapping-frame-row.active:hover {
+  background: #b6e2d9;
 }
 
 .mapping-frame-row.unmapped {
   color: var(--text-muted);
+}
+
+.mapping-frame-row.unmapped.active {
+  color: #254d49;
 }
 
 .mapping-frame-row.external-mapped {
@@ -2073,11 +2084,30 @@ body.row-resizing {
 }
 
 .mapping-frame-row.external-mapped.active {
-  background: #dce8f7;
+  background: #c6def7;
+  color: #1b436e;
+  box-shadow: inset 3px 0 0 #24578a;
+}
+
+.mapping-frame-row.external-mapped.active:hover {
+  background: #b6d4f4;
 }
 
 .mapping-frame-row.mapping-conflict {
   background: #fdf2f0;
+}
+
+.mapping-frame-row.mapping-conflict:hover {
+  background: #fbe6e2;
+}
+
+.mapping-frame-row.mapping-conflict.active {
+  background: #f8d5d0;
+  box-shadow: inset 3px 0 0 #b42d20;
+}
+
+.mapping-frame-row.mapping-conflict.active:hover {
+  background: #f4c6bf;
 }
 
 .mapping-table-cell.mapping-unmapped-cell {
@@ -2109,7 +2139,7 @@ body.row-resizing {
 }
 
 .mapping-frame-group .mapping-table-cell {
-  border-right-color: var(--line-strong);
+  border-right-color: #d6d2c7;
 }
 
 .mapping-frame-row > :last-child,
@@ -2132,13 +2162,13 @@ body.row-resizing {
 }
 
 .mapping-table-cell.mapping-group-path {
-  color: var(--primary-strong);
-  font-weight: 650;
+  color: #363e47;
+  font-weight: 700;
 }
 
 .mapping-table-cell.mapping-group-count {
   justify-content: center;
-  color: var(--text-faint);
+  color: #6d747d;
   font-variant-numeric: tabular-nums;
 }
 
@@ -2163,6 +2193,10 @@ body.row-resizing {
   font-size: 10px;
 }
 
+.mapping-frame-row.active .mapping-table-cell.mapping-mode-cell {
+  color: #25524d;
+}
+
 .mapping-preview-heading {
   align-items: center;
   flex-wrap: wrap;
@@ -2172,9 +2206,9 @@ body.row-resizing {
   width: 100%;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px 8px;
 }
 
 .mapping-preview-cutout-toggle {
