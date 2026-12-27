@@ -118,46 +118,262 @@ void HighResModDialog::chooseWorkerExecutable()
 }
 
 
-QString HighResModDialog::availableDiskSpaceError(qint64 estimatedBytes) const
+QString HighResModDialog::availableDiskSpaceError(
+	const EffectiveGenerationSelection & selection,
+	const std::map<ResourcePath, HighResModGenerator::EAlgorithm> & resourceAlgorithms,
+	const std::set<HighResModGenerator::EAlgorithm> & targetAlgorithms
+) const
 {
-	HighResModGenerator::EAlgorithm storageAlgorithm = selectedAlgorithm();
-	const auto algorithms = selectedResourceAlgorithms();
-	if(!algorithms.empty())
-		storageAlgorithm = algorithms.begin()->second;
-	const QString targetPath = generatedModPathForSelection(storageAlgorithm);
-	QString storagePath = targetPath;
-	while(!QFileInfo::exists(storagePath))
+	struct VolumeRequirement
 	{
-		const QString parentPath = QFileInfo(storagePath).absolutePath();
-		if(parentPath == storagePath)
-			break;
-		storagePath = parentPath;
+		QStorageInfo storage;
+		QString path;
+		qint64 outputBytes = 0;
+		qint64 maxPackingWorkingBytes = 0;
+		qint64 tempWorkingBytes = 0;
+		qint64 logReserveBytes = 0;
+		bool isOutputVolume = false;
+		bool isTempVolume = false;
+	};
+
+	QHash<QString, VolumeRequirement> volumes;
+	QStringList volumeOrder;
+	auto touchVolume = [&](const QString & path) -> VolumeRequirement *
+	{
+		const QStorageInfo storage = storageInfoForPath(path);
+		if(!storage.isValid() || !storage.isReady())
+		{
+			logGlobal->warn(
+				"HD mod generation: unable to query free disk space for %s",
+				path.toStdString()
+			);
+			return nullptr;
+		}
+		const QString key = storageVolumeKey(storage);
+		if(!volumes.contains(key))
+		{
+			VolumeRequirement requirement;
+			requirement.storage = storage;
+			requirement.path = path;
+			volumes.insert(key, requirement);
+			volumeOrder.push_back(key);
+		}
+		return &volumes[key];
+	};
+
+	std::map<HighResModGenerator::EAlgorithm, QString> algorithmVolumeKeys;
+	for(const auto algorithm : targetAlgorithms)
+	{
+		const QString targetPath = generatedModPathForSelection(algorithm);
+		if(VolumeRequirement * requirement = touchVolume(targetPath))
+		{
+			requirement->isOutputVolume = true;
+			algorithmVolumeKeys.emplace(
+				algorithm,
+				storageVolumeKey(requirement->storage)
+			);
+		}
 	}
 
-	const QStorageInfo storage(storagePath);
-	if(!storage.isValid() || !storage.isReady())
+	const auto defaultAlgorithm = selectedAlgorithm();
+	const auto categoryPaths =
+		resourceModel->resourceCategoryPathsFor(selection.allTargetResources);
+	const auto resourceOutputDirectories =
+		resourceModel->resourceOutputDirectoriesFor(selection.allTargetResources);
+	const auto & workloads = generationController->state.currentResourceWorkloads;
+
+	struct PackKey
 	{
-		logGlobal->warn("HD mod generation: unable to query free disk space for %s", storagePath.toStdString());
-		return {};
+		HighResModGenerator::EAlgorithm algorithm =
+			HighResModGenerator::EAlgorithm::REALESRGAN;
+		QString packPath;
+
+		bool operator<(const PackKey & other) const
+		{
+			if(algorithm != other.algorithm)
+				return algorithm < other.algorithm;
+			return packPath.compare(other.packPath, Qt::CaseInsensitive) < 0;
+		}
+	};
+	std::map<PackKey, qint64> packNewBytes;
+	qint64 assignedOutputBytes = 0;
+	for(const ResourcePath & resource : selection.allTargetResources)
+	{
+		const auto algoIt = resourceAlgorithms.find(resource);
+		const auto algorithm = algoIt == resourceAlgorithms.end()
+			? defaultAlgorithm
+			: algoIt->second;
+		qint64 bytes = 0;
+		if(const auto workloadIt = workloads.find(resource);
+			workloadIt != workloads.end())
+		{
+			bytes = std::max<qint64>(0, workloadIt->second.bytes);
+		}
+
+		QString packPath;
+		if(const auto outIt = resourceOutputDirectories.find(resource);
+			outIt != resourceOutputDirectories.end())
+		{
+			packPath = outIt->second.isEmpty()
+				? QStringLiteral("content.zip")
+				: outIt->second + QStringLiteral("/content.zip");
+		}
+		else if(const auto catIt = categoryPaths.find(resource);
+			catIt != categoryPaths.end())
+		{
+			packPath = categoryPathPackPath(catIt->second);
+		}
+		else
+		{
+			packPath = categoryPathPackPath({
+				HighResModGenerator::categoryKey(
+					HighResModGenerator::categoryForResource(resource)
+				)
+			});
+		}
+		packNewBytes[{algorithm, packPath}] += bytes;
+		if(const auto keyIt = algorithmVolumeKeys.find(algorithm);
+			keyIt != algorithmVolumeKeys.end())
+		{
+			volumes[keyIt->second].outputBytes += bytes;
+			assignedOutputBytes += bytes;
+		}
 	}
 
-	const qint64 reserve = std::max<qint64>(256ll * 1024 * 1024, estimatedBytes / 10);
-	const qint64 requiredBytes = std::max<qint64>(0, estimatedBytes) + reserve;
-	const qint64 availableBytes = storage.bytesAvailable();
-	if(availableBytes < requiredBytes)
+	if(assignedOutputBytes == 0
+		&& generationController->state.currentEstimateBytes > 0
+		&& !algorithmVolumeKeys.empty())
 	{
-		return tr("The generated mod needs about %1 including working space, but only %2 is available on %3.")
-			.arg(formatEstimatedSize(requiredBytes))
-			.arg(formatEstimatedSize(availableBytes))
-			.arg(storage.displayName());
+		VolumeRequirement & primary = volumes[algorithmVolumeKeys.begin()->second];
+		primary.outputBytes = generationController->state.currentEstimateBytes;
+		primary.maxPackingWorkingBytes =
+			std::max(primary.maxPackingWorkingBytes, primary.outputBytes);
 	}
 
-	logGlobal->info(
-		"HD mod generation: disk check passed for %s; required=%lld available=%lld",
-		storagePath.toStdString(),
-		static_cast<long long>(requiredBytes),
-		static_cast<long long>(availableBytes)
-	);
+	for(const auto & [packKey, categoryNewBytes] : packNewBytes)
+	{
+		const auto keyIt = algorithmVolumeKeys.find(packKey.algorithm);
+		if(keyIt == algorithmVolumeKeys.end())
+			continue;
+		const QString fullPackPath = QDir(
+			generatedModPathForSelection(packKey.algorithm)
+		).filePath(packKey.packPath);
+		const QFileInfo existingPack(fullPackPath);
+		const qint64 existingPackBytes = existingPack.isFile()
+			? std::max<qint64>(0, existingPack.size())
+			: 0;
+		// During ZIP packing, staged files and pack.zip.tmp coexist with any existing pack.zip.
+		const qint64 packingWorkingBytes = categoryNewBytes + existingPackBytes;
+		VolumeRequirement & volume = volumes[keyIt->second];
+		volume.maxPackingWorkingBytes = std::max(
+			volume.maxPackingWorkingBytes,
+			packingWorkingBytes
+		);
+	}
+
+	const bool usesExternalTempWorkers =
+		!selection.refines.empty()
+		|| targetAlgorithms.contains(HighResModGenerator::EAlgorithm::SEEDVR2_3B)
+		|| targetAlgorithms.contains(
+			HighResModGenerator::EAlgorithm::KANDINSKY_IMAGESR_20_FLASH
+		);
+	if(usesExternalTempWorkers)
+	{
+		constexpr qint64 externalTempWorkingBytes = 512ll * 1024 * 1024;
+		if(VolumeRequirement * tempVolume = touchVolume(QDir::tempPath()))
+		{
+			tempVolume->isTempVolume = true;
+			tempVolume->tempWorkingBytes = std::max(
+				tempVolume->tempWorkingBytes,
+				externalTempWorkingBytes
+			);
+		}
+	}
+
+	const QString logDirectory = HighResUi::generationLogDirectory();
+	const QStorageInfo logStorage = storageInfoForPath(logDirectory);
+	if(logStorage.isValid() && logStorage.isReady())
+	{
+		const QString logKey = storageVolumeKey(logStorage);
+		if(!volumes.contains(logKey))
+		{
+			VolumeRequirement requirement;
+			requirement.storage = logStorage;
+			requirement.path = logDirectory;
+			requirement.logReserveBytes = 64ll * 1024 * 1024;
+			volumes.insert(logKey, requirement);
+			volumeOrder.push_back(logKey);
+		}
+	}
+
+	for(const QString & key : volumeOrder)
+	{
+		const VolumeRequirement & volume = volumes[key];
+		qint64 requiredBytes = 0;
+		if(volume.isOutputVolume)
+		{
+			const qint64 workingBytes = std::max(
+				volume.maxPackingWorkingBytes,
+				volume.tempWorkingBytes
+			);
+			const qint64 reserve = std::max<qint64>(
+				256ll * 1024 * 1024,
+				volume.outputBytes / 10
+			);
+			requiredBytes = volume.outputBytes + workingBytes + reserve;
+		}
+		else if(volume.isTempVolume)
+		{
+			requiredBytes = volume.tempWorkingBytes;
+		}
+		else
+		{
+			requiredBytes = volume.logReserveBytes;
+		}
+
+		const qint64 availableBytes = volume.storage.bytesAvailable();
+		const QString label = storageVolumeLabel(volume.storage, volume.path);
+		if(availableBytes < requiredBytes)
+		{
+			logGlobal->warn(
+				"HD mod generation: insufficient disk space on %s; required=%lld available=%lld (output=%lld working=%lld temp=%lld)",
+				label.toStdString(),
+				static_cast<long long>(requiredBytes),
+				static_cast<long long>(availableBytes),
+				static_cast<long long>(volume.outputBytes),
+				static_cast<long long>(volume.maxPackingWorkingBytes),
+				static_cast<long long>(volume.tempWorkingBytes)
+			);
+			if(volume.isOutputVolume)
+			{
+				return tr("The generated mod needs about %1 including working space, but only %2 is available on %3.")
+					.arg(formatEstimatedSize(requiredBytes))
+					.arg(formatEstimatedSize(availableBytes))
+					.arg(label);
+			}
+			if(volume.isTempVolume)
+			{
+				return tr("Temporary working files need at least %1, but only %2 is available on %3.")
+					.arg(formatEstimatedSize(requiredBytes))
+					.arg(formatEstimatedSize(availableBytes))
+					.arg(label);
+			}
+			return tr("Generation logs need at least %1, but only %2 is available on %3.")
+				.arg(formatEstimatedSize(requiredBytes))
+				.arg(formatEstimatedSize(availableBytes))
+				.arg(label);
+		}
+
+		logGlobal->info(
+			"HD mod generation: disk check passed for %s; required=%lld available=%lld (output=%lld working=%lld temp=%lld)",
+			label.toStdString(),
+			static_cast<long long>(requiredBytes),
+			static_cast<long long>(availableBytes),
+			static_cast<long long>(volume.outputBytes),
+			static_cast<long long>(volume.maxPackingWorkingBytes),
+			static_cast<long long>(volume.tempWorkingBytes)
+		);
+	}
 	return {};
 }
 
@@ -352,7 +568,9 @@ QString HighResModDialog::startGenerationInternal(
 	if(!estimateUpToDate)
 		updateEstimateSync();
 	const QString diskSpaceError = availableDiskSpaceError(
-		generationController->state.currentEstimateBytes
+		selection,
+		resourceAlgorithms,
+		targetAlgorithms
 	);
 	if(!diskSpaceError.isEmpty())
 		return failStart(

@@ -1973,6 +1973,35 @@ GenerationRunSummary runGenerationJob(
 
 	const std::filesystem::path outputDirectory =
 		resolveManifestPath(manifest, manifest.output.directory);
+	{
+		std::filesystem::path probe = outputDirectory;
+		std::error_code probeError;
+		while(!probe.empty() && !std::filesystem::exists(probe, probeError))
+		{
+			const std::filesystem::path parent = probe.parent_path();
+			if(parent == probe)
+				break;
+			probe = parent;
+		}
+		if(!probe.empty())
+		{
+			std::error_code spaceError;
+			const std::filesystem::space_info space =
+				std::filesystem::space(probe, spaceError);
+			constexpr std::uintmax_t minFreeBytes = 16ull * 1024 * 1024;
+			if(!spaceError
+				&& space.available != static_cast<std::uintmax_t>(-1)
+				&& space.available < minFreeBytes)
+			{
+				throw std::runtime_error(
+					"Insufficient disk space in " + pathToUtf8(outputDirectory)
+					+ ": available " + std::to_string(space.available)
+					+ " bytes, minimum required " + std::to_string(minFreeBytes)
+					+ " bytes."
+				);
+			}
+		}
+	}
 	const std::filesystem::path workDirectory =
 		manifest.output.workDirectory.empty()
 		? outputDirectory / L".work"

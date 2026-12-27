@@ -12,6 +12,7 @@
 
 #include "HighResSchemeDialog.h"
 
+#include "../common/HighResDialogHelpers.h"
 #include "HighResSchemeManager.h"
 
 #include <QDesktopServices>
@@ -288,10 +289,14 @@ void HighResSchemeDialog::refresh()
 	const QString previousId = selectedSchemeId();
 	const QLocale locale;
 	locationLabel->setText(QDir::toNativeSeparators(manager->modelDirectory()));
-	const QStorageInfo storage(manager->modelDirectory());
+	const QStorageInfo storage = HighResUi::storageInfoForPath(manager->modelDirectory());
 	freeSpaceLabel->setText(
 		storage.isValid() && storage.isReady()
-			? tr("%1 free").arg(locale.formattedDataSize(storage.bytesAvailable()))
+			? tr("%1 free (%2)")
+				.arg(
+					locale.formattedDataSize(storage.bytesAvailable()),
+					HighResUi::storageVolumeLabel(storage, manager->modelDirectory())
+				)
 			: tr("Space unavailable")
 	);
 	changeDirectoryButton->setEnabled(!manager->isDownloading());
@@ -599,6 +604,25 @@ void HighResSchemeDialog::updateDetails()
 	lines.push_back(tr("Features: %1").arg(scheme->features));
 	lines.push_back(tr("Speed: %1").arg(scheme->speed));
 	lines.push_back(tr("Quality: %1").arg(scheme->quality));
+	if(!scheme->builtIn && !scheme->systemRequirement && status.canInstall)
+	{
+		const auto diskReq = manager->estimateDiskSpaceForScheme(scheme->id);
+		if(diskReq.totalRequiredBytes > 0)
+		{
+			const QLocale locale;
+			QString diskLine = tr("Required disk space: ~%1 (including dependencies and temporary space)")
+				.arg(locale.formattedDataSize(diskReq.totalRequiredBytes));
+			if(diskReq.storageAvailable)
+			{
+				diskLine += diskReq.sufficient
+					? tr(" | Available: %1 on %2")
+						.arg(locale.formattedDataSize(diskReq.availableBytes), diskReq.volumeLabel)
+					: tr(" | Available: %1 on %2 (insufficient)")
+						.arg(locale.formattedDataSize(diskReq.availableBytes), diskReq.volumeLabel);
+			}
+			lines.push_back(diskLine);
+		}
+	}
 	lines.push_back(tr("Status: %1 | Tags: %2").arg(status.message, scheme->tags));
 	lines.push_back(tr("Model: %1").arg(scheme->modelName));
 	if(!scheme->builtIn && !scheme->files.isEmpty())
@@ -641,6 +665,8 @@ void HighResSchemeDialog::installScheme(const QString & id)
 		);
 		return;
 	}
+	feedbackLabel->setStyleSheet(QStringLiteral("color: #aa372d;"));
+	feedbackLabel->setText(error);
 	QMessageBox::warning(this, tr("Scheme download"), error);
 }
 

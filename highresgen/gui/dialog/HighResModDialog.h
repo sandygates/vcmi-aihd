@@ -313,7 +313,11 @@ private:
 	void scheduleEstimate();
 	void updateEstimate();
 	void updateEstimateSync();
-	QString availableDiskSpaceError(qint64 estimatedBytes) const;
+	QString availableDiskSpaceError(
+		const EffectiveGenerationSelection & selection,
+		const std::map<ResourcePath, HighResModGenerator::EAlgorithm> & resourceAlgorithms,
+		const std::set<HighResModGenerator::EAlgorithm> & targetAlgorithms
+	) const;
 	void refreshGenerationStatus();
 	void refreshGenerationStatusAsync();
 	void refreshDiagnostics();

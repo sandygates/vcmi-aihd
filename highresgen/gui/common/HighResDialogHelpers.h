@@ -15,6 +15,7 @@
 #include <QDateTime>
 #include <QIcon>
 #include <QImage>
+#include <QStorageInfo>
 #include <QString>
 #include <QStringList>
 
@@ -137,6 +138,15 @@ QString formatRunStartTime(const QDateTime & time);
 /// Initializes the VCMI base filesystem if needed and checks that core Heroes III
 /// game data files are present.
 bool ensureGameDataAvailable(QString & error);
+/// Resolves QStorageInfo by walking up to the nearest existing ancestor directory.
+QStorageInfo storageInfoForPath(const QString & path);
+/// Returns a normalized comparison key identifying the mounted volume of storage.
+QString storageVolumeKey(const QStorageInfo & storage);
+/// Formats a user-facing volume label (e.g. "D:\\ (Data)" or "D:\\").
+QString storageVolumeLabel(
+	const QStorageInfo & storage,
+	const QString & fallbackPath = {}
+);
 ViewportScroll captureViewportScroll(const QAbstractScrollArea * view);
 bool viewportAtBottom(const QAbstractScrollArea * view);
 void restoreViewportScroll(

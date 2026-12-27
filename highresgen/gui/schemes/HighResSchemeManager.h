@@ -73,6 +73,7 @@ public:
 		bool builtIn = false;
 		bool systemRequirement = false;
 		qint64 estimatedRuntimeBytes = 0;
+		qint64 estimatedRuntimeTempBytes = 0;
 		QStringList dependencies;
 		QVector<SchemeFile> files;
 
@@ -95,6 +96,19 @@ public:
 		bool installStandaloneAction = false;
 		QStringList missingDependencies;
 		QString message;
+	};
+
+	struct DiskSpaceRequirement
+	{
+		qint64 downloadBytes = 0;
+		qint64 runtimeBytes = 0;
+		qint64 peakWorkingBytes = 0;
+		qint64 totalRequiredBytes = 0;
+		qint64 availableBytes = -1;
+		bool storageAvailable = false;
+		bool sufficient = true;
+		QString volumeLabel;
+		QStringList planSchemeIds;
 	};
 
 	explicit HighResSchemeManager(QObject * parent = nullptr);
@@ -122,6 +136,8 @@ public:
 	QStringList missingDependencies(const QString & schemeId) const;
 	QStringList directDependents(const QString & schemeId) const;
 	QStringList installedDependents(const QString & schemeId) const;
+	DiskSpaceRequirement estimateDiskSpaceForScheme(const QString & schemeId) const;
+	DiskSpaceRequirement estimateDiskSpaceForPlan(const QStringList & plan) const;
 	void refreshSystemRequirements();
 
 	QString modelDirectoryFor(HighResModGenerator::EAlgorithm algorithm) const;

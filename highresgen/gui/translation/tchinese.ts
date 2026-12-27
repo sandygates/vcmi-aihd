@@ -1474,7 +1474,17 @@ Source: %4</source>
     <message>
         <location filename="../generation/HighResGenerationStart.cpp" line="149" />
         <source>The generated mod needs about %1 including working space, but only %2 is available on %3.</source>
-        <translation>產生模組（含临時工作空間）大約需要 %1，但 %3 僅剩 %2 可用空間。</translation>
+        <translation>產生模組（含臨時工作空間）大約需要 %1，但 %3 僅剩 %2 可用空間。</translation>
+    </message>
+    <message>
+        <location filename="../generation/HighResGenerationStart.cpp" line="331" />
+        <source>Temporary working files need at least %1, but only %2 is available on %3.</source>
+        <translation>暫存工作檔案至少需要 %1，但 %3 僅剩 %2 可用空間。</translation>
+    </message>
+    <message>
+        <location filename="../generation/HighResGenerationStart.cpp" line="337" />
+        <source>Generation logs need at least %1, but only %2 is available on %3.</source>
+        <translation>產生日誌至少需要 %1，但 %3 僅剩 %2 可用空間。</translation>
     </message>
     <message>
         <location filename="../generation/HighResGenerationStart.cpp" line="216" />
@@ -2416,6 +2426,11 @@ Source: %4</source>
         <translation>可用 %1</translation>
     </message>
     <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="295" />
+        <source>%1 free (%2)</source>
+        <translation>可用 %1（%2）</translation>
+    </message>
+    <message>
         <location filename="../schemes/HighResSchemeDialog.cpp" line="212" />
         <source>Space unavailable</source>
         <translation>空間資訊不可用</translation>
@@ -2474,6 +2489,21 @@ Source: %4</source>
         <location filename="../schemes/HighResSchemeDialog.cpp" line="375" />
         <source>Quality: %1</source>
         <translation>畫質：%1</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="596" />
+        <source>Required disk space: ~%1 (including dependencies and temporary space)</source>
+        <translation>所需磁碟空間：約 %1（含相依元件及暫存空間）</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="601" />
+        <source> | Available: %1 on %2</source>
+        <translation> | 可用：%1（%2）</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeDialog.cpp" line="603" />
+        <source> | Available: %1 on %2 (insufficient)</source>
+        <translation> | 可用：%1（%2，空間不足）</translation>
     </message>
     <message>
         <location filename="../schemes/HighResSchemeDialog.cpp" line="376" />
@@ -2929,6 +2959,16 @@ Source: %4</source>
         <location filename="../schemes/HighResSchemeManager.cpp" line="1551" />
         <source>Not enough disk space in %1. Need %2, available %3.</source>
         <translation>%1 磁碟空間不足。需要 %2，可用 %3。</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeManager.cpp" line="2304" />
+        <source>Not enough disk space in %1. Installing %2 needs about %3 (including dependencies and temporary space), but only %4 is available.</source>
+        <translation>%1 磁碟空間不足。安裝 %2 大約需要 %3（含相依元件及暫存空間），但僅剩 %4 可用空間。</translation>
+    </message>
+    <message>
+        <location filename="../schemes/HighResSchemeManager.cpp" line="2315" />
+        <source>Not enough disk space in %1. Need about %2 (including temporary space), but only %3 is available.</source>
+        <translation>%1 磁碟空間不足。大約需要 %2（含暫存空間），但僅剩 %3 可用空間。</translation>
     </message>
     <message>
         <location filename="../schemes/HighResSchemeManager.cpp" line="1584" />

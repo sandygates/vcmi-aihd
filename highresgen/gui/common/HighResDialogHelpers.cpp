@@ -1088,6 +1088,50 @@ bool ensureGameDataAvailable(QString & error)
 	return true;
 }
 
+QStorageInfo storageInfoForPath(const QString & path)
+{
+	QString probePath = path.trimmed();
+	if(probePath.isEmpty())
+		return {};
+	probePath = QDir::cleanPath(QFileInfo(probePath).absoluteFilePath());
+	while(!probePath.isEmpty() && !QFileInfo::exists(probePath))
+	{
+		const QString parentPath = QDir::cleanPath(QFileInfo(probePath).absolutePath());
+		if(parentPath == probePath)
+			break;
+		probePath = parentPath;
+	}
+	return QStorageInfo(probePath);
+}
+
+QString storageVolumeKey(const QStorageInfo & storage)
+{
+	if(!storage.isValid())
+		return {};
+	return QDir::cleanPath(QDir::fromNativeSeparators(storage.rootPath()))
+		.toCaseFolded();
+}
+
+QString storageVolumeLabel(
+	const QStorageInfo & storage,
+	const QString & fallbackPath
+)
+{
+	if(!storage.isValid())
+		return QDir::toNativeSeparators(fallbackPath);
+	const QString root = QDir::toNativeSeparators(storage.rootPath()).trimmed();
+	const QString name = storage.name().trimmed();
+	if(!root.isEmpty() && !name.isEmpty()
+		&& name.compare(root, Qt::CaseInsensitive) != 0)
+	{
+		return QStringLiteral("%1 (%2)").arg(root, name);
+	}
+	if(!root.isEmpty())
+		return root;
+	const QString display = storage.displayName().trimmed();
+	return display.isEmpty() ? QDir::toNativeSeparators(fallbackPath) : display;
+}
+
 ViewportScroll captureViewportScroll(const QAbstractScrollArea * view)
 {
 	if(view == nullptr)

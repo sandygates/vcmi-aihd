@@ -12,7 +12,9 @@
 
 #include "HighResSchemeManager.h"
 
+#include "../common/HighResDialogHelpers.h"
 #include "../../core/generation/HighResAlgorithmCatalog.h"
+#include "../../../lib/logging/CLogger.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -31,7 +33,8 @@
 
 namespace
 {
-constexpr qint64 storageReserveBytes = 64ll * 1024 * 1024;
+constexpr qint64 minStorageReserveBytes = 256ll * 1024 * 1024;
+constexpr qint64 pythonCudaRuntimeTempBytes = 3584ll * 1024 * 1024;
 
 HighResSchemeManager::SchemeFile modelMirrorFile(
 	const QString & fileName,
@@ -348,13 +351,20 @@ def write_log(log_path, text):
         stream.write(text.rstrip() + "\n")
 
 
-def run_command(log_path, command, cwd=None):
+def run_command(log_path, command, cwd=None, temp_dir=None):
     command = [str(part) for part in command]
     write_log(log_path, "+ " + subprocess.list2cmdline(command))
     environment = os.environ.copy()
     environment["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+    environment["PIP_NO_CACHE_DIR"] = "1"
     environment["PYTHONUTF8"] = "1"
     environment["PYTHONIOENCODING"] = "utf-8"
+    if temp_dir is not None:
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        temp_str = str(temp_dir)
+        environment["TMP"] = temp_str
+        environment["TEMP"] = temp_str
+        environment["TMPDIR"] = temp_str
     with log_path.open("ab") as log_stream:
         completed = subprocess.run(
             command,
@@ -378,91 +388,99 @@ def main():
     models_dir = Path(args.models_dir)
     runtime_dir = models_dir / "kandinsky-runtime"
     runtime_dir.mkdir(parents=True, exist_ok=True)
+    temp_dir = runtime_dir / "_tmp"
     log_path = runtime_dir / "install.log"
     venv_dir = runtime_dir / "venv"
     venv_python = venv_dir / "Scripts" / "python.exe"
     backend_dir = runtime_dir / "backend"
 
-    if not venv_python.is_file():
-        emit("venv", "Creating Kandinsky Python virtual environment...")
-        run_command(log_path, [sys.executable, "-m", "venv", str(venv_dir)])
+    try:
+        if not venv_python.is_file():
+            emit("venv", "Creating Kandinsky Python virtual environment...")
+            run_command(log_path, [sys.executable, "-m", "venv", str(venv_dir)], temp_dir=temp_dir)
 
-    emit("pytorch", "Installing CUDA PyTorch for ImageSR-2.0 Flash...")
-    run_command(
-        log_path,
-        [
-            venv_python,
-            "-m",
-            "pip",
-            "install",
-            "--prefer-binary",
-            "--index-url",
-            "https://download.pytorch.org/whl/cu126",
-            "torch",
-        ],
-    )
-    emit("dependencies", "Installing Kandinsky diffusers and GGUF dependencies...")
-    run_command(
-        log_path,
-        [
-            venv_python,
-            "-m",
-            "pip",
-            "install",
-            "--prefer-binary",
-            "diffusers>=0.41.0",
-            "transformers>=5.20,<6",
-            "accelerate>=0.31.0",
-            "safetensors>=0.8.0",
-            "gguf>=0.19,<1",
-            "huggingface-hub>=1.0",
-            "numpy>=1.26",
-            "Pillow>=10.0",
-        ],
-    )
-    if not (backend_dir / "kandinsky_image_sr" / "__init__.py").is_file():
-        emit("backend", "Downloading ImageSR runtime sources...")
-        archive = runtime_dir / "kandinsky-image-sr.zip"
-        request = urllib.request.Request(
-            BACKEND_URL,
-            headers={"User-Agent": "VCMI-HighResGenerator/1.0"},
+        emit("pytorch", "Installing CUDA PyTorch for ImageSR-2.0 Flash...")
+        run_command(
+            log_path,
+            [
+                venv_python,
+                "-m",
+                "pip",
+                "install",
+                "--no-cache-dir",
+                "--prefer-binary",
+                "--index-url",
+                "https://download.pytorch.org/whl/cu126",
+                "torch",
+            ],
+            temp_dir=temp_dir,
         )
-        with urllib.request.urlopen(request, timeout=120) as resp, archive.open("wb") as out:
-            shutil.copyfileobj(resp, out, 1024 * 1024)
-        extract_dir = runtime_dir / "_extract"
-        if extract_dir.exists():
-            shutil.rmtree(extract_dir)
-        with zipfile.ZipFile(archive, "r") as zf:
-            zf.extractall(extract_dir)
-        src_pkg = next(extract_dir.glob("*/src/kandinsky_image_sr"))
-        backend_dir.mkdir(parents=True, exist_ok=True)
-        target_pkg = backend_dir / "kandinsky_image_sr"
-        if target_pkg.exists():
-            shutil.rmtree(target_pkg)
-        shutil.copytree(src_pkg, target_pkg)
-        shutil.rmtree(extract_dir, ignore_errors=True)
-        archive.unlink(missing_ok=True)
+        emit("dependencies", "Installing Kandinsky diffusers and GGUF dependencies...")
+        run_command(
+            log_path,
+            [
+                venv_python,
+                "-m",
+                "pip",
+                "install",
+                "--no-cache-dir",
+                "--prefer-binary",
+                "diffusers>=0.41.0",
+                "transformers>=5.20,<6",
+                "accelerate>=0.31.0",
+                "safetensors>=0.8.0",
+                "gguf>=0.19,<1",
+                "huggingface-hub>=1.0",
+                "numpy>=1.26",
+                "Pillow>=10.0",
+            ],
+            temp_dir=temp_dir,
+        )
+        if not (backend_dir / "kandinsky_image_sr" / "__init__.py").is_file():
+            emit("backend", "Downloading ImageSR runtime sources...")
+            archive = runtime_dir / "kandinsky-image-sr.zip"
+            request = urllib.request.Request(
+                BACKEND_URL,
+                headers={"User-Agent": "VCMI-HighResGenerator/1.0"},
+            )
+            with urllib.request.urlopen(request, timeout=120) as resp, archive.open("wb") as out:
+                shutil.copyfileobj(resp, out, 1024 * 1024)
+            extract_dir = runtime_dir / "_extract"
+            if extract_dir.exists():
+                shutil.rmtree(extract_dir)
+            with zipfile.ZipFile(archive, "r") as zf:
+                zf.extractall(extract_dir)
+            src_pkg = next(extract_dir.glob("*/src/kandinsky_image_sr"))
+            backend_dir.mkdir(parents=True, exist_ok=True)
+            target_pkg = backend_dir / "kandinsky_image_sr"
+            if target_pkg.exists():
+                shutil.rmtree(target_pkg)
+            shutil.copytree(src_pkg, target_pkg)
+            shutil.rmtree(extract_dir, ignore_errors=True)
+            archive.unlink(missing_ok=True)
 
-    emit("verify", "Verifying ImageSR-2.0 Flash CUDA runtime...")
-    env = os.environ.copy()
-    env["PYTHONPATH"] = str(backend_dir)
-    check = subprocess.run(
-        [
-            str(venv_python),
-            "-c",
-            "import torch, diffusers, gguf, kandinsky_image_sr; assert torch.cuda.is_available()",
-        ],
-        env=env,
-        capture_output=True,
-        text=True,
-    )
-    if check.returncode != 0:
-        raise RuntimeError(check.stderr or check.stdout or "Verification failed")
-    (runtime_dir / "ready.json").write_text(
-        json.dumps({"ready": True, "timestamp": time.time()}, indent=2),
-        encoding="utf-8",
-    )
-    emit("done", "ImageSR-2.0 Flash environment ready.")
+        emit("verify", "Verifying ImageSR-2.0 Flash CUDA runtime...")
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(backend_dir)
+        check = subprocess.run(
+            [
+                str(venv_python),
+                "-c",
+                "import torch, diffusers, gguf, kandinsky_image_sr; assert torch.cuda.is_available()",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if check.returncode != 0:
+            raise RuntimeError(check.stderr or check.stdout or "Verification failed")
+        (runtime_dir / "ready.json").write_text(
+            json.dumps({"ready": True, "timestamp": time.time()}, indent=2),
+            encoding="utf-8",
+        )
+        emit("done", "ImageSR-2.0 Flash environment ready.")
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":
@@ -510,13 +528,20 @@ def write_log(log_path, text):
         stream.write(text.rstrip() + "\n")
 
 
-def run_command(log_path, command, cwd=None):
+def run_command(log_path, command, cwd=None, temp_dir=None):
     command = [str(part) for part in command]
     write_log(log_path, "+ " + subprocess.list2cmdline(command))
     environment = os.environ.copy()
     environment["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+    environment["PIP_NO_CACHE_DIR"] = "1"
     environment["PYTHONUTF8"] = "1"
     environment["PYTHONIOENCODING"] = "utf-8"
+    if temp_dir is not None:
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        temp_str = str(temp_dir)
+        environment["TMP"] = temp_str
+        environment["TEMP"] = temp_str
+        environment["TMPDIR"] = temp_str
     with log_path.open("ab") as log_stream:
         completed = subprocess.run(
             command,
@@ -563,110 +588,120 @@ def main():
 
     models_dir = Path(cli.models_dir).resolve()
     runtime_dir = models_dir / "seedvr2-runtime"
+    temp_dir = runtime_dir / "_tmp"
     backend_dir = runtime_dir / "backend"
     venv_dir = runtime_dir / "venv"
     log_path = runtime_dir / "install.log"
     runtime_dir.mkdir(parents=True, exist_ok=True)
     write_log(log_path, "\n=== VCMI SeedVR2 environment setup ===")
 
-    marker_path = backend_dir / ".vcmi_backend_commit"
-    marker_matches = (
-        marker_path.is_file()
-        and marker_path.read_text(encoding="utf-8").strip() == BACKEND_COMMIT
-        and (backend_dir / "inference_cli.py").is_file()
-    )
-    if not marker_matches:
-        emit("backend", "Downloading SeedVR2 backend source...")
-        archive_path = runtime_dir / "seedvr2-backend.zip"
-        if not archive_path.is_file() or not zipfile.is_zipfile(archive_path):
-            download_file(log_path, BACKEND_URL, archive_path)
-        extract_dir = runtime_dir / "backend-extract"
-        if extract_dir.exists():
-            shutil.rmtree(extract_dir)
-        with zipfile.ZipFile(archive_path) as archive:
-            archive.extractall(extract_dir)
-        roots = [entry for entry in extract_dir.iterdir() if entry.is_dir()]
-        if len(roots) != 1:
-            raise RuntimeError("The SeedVR2 backend archive has an unexpected layout.")
-        if backend_dir.exists():
-            shutil.rmtree(backend_dir)
-        shutil.move(str(roots[0]), str(backend_dir))
-        shutil.rmtree(extract_dir, ignore_errors=True)
-        marker_path.write_text(BACKEND_COMMIT + "\n", encoding="utf-8")
+    try:
+        marker_path = backend_dir / ".vcmi_backend_commit"
+        marker_matches = (
+            marker_path.is_file()
+            and marker_path.read_text(encoding="utf-8").strip() == BACKEND_COMMIT
+            and (backend_dir / "inference_cli.py").is_file()
+        )
+        if not marker_matches:
+            emit("backend", "Downloading SeedVR2 backend source...")
+            archive_path = runtime_dir / "seedvr2-backend.zip"
+            if not archive_path.is_file() or not zipfile.is_zipfile(archive_path):
+                download_file(log_path, BACKEND_URL, archive_path)
+            extract_dir = runtime_dir / "backend-extract"
+            if extract_dir.exists():
+                shutil.rmtree(extract_dir)
+            with zipfile.ZipFile(archive_path) as archive:
+                archive.extractall(extract_dir)
+            roots = [entry for entry in extract_dir.iterdir() if entry.is_dir()]
+            if len(roots) != 1:
+                raise RuntimeError("The SeedVR2 backend archive has an unexpected layout.")
+            if backend_dir.exists():
+                shutil.rmtree(backend_dir)
+            shutil.move(str(roots[0]), str(backend_dir))
+            shutil.rmtree(extract_dir, ignore_errors=True)
+            archive_path.unlink(missing_ok=True)
+            marker_path.write_text(BACKEND_COMMIT + "\n", encoding="utf-8")
 
-    if cli.worker_script:
-        worker_source = Path(cli.worker_script)
-        if worker_source.is_file():
-            shutil.copy2(worker_source, backend_dir / "vcmi_seedvr2_worker.py")
+        if cli.worker_script:
+            worker_source = Path(cli.worker_script)
+            if worker_source.is_file():
+                shutil.copy2(worker_source, backend_dir / "vcmi_seedvr2_worker.py")
 
-    venv_python = venv_dir / "Scripts" / "python.exe"
-    if not venv_python.is_file():
-        emit("venv", "Creating the SeedVR2 Python environment...")
-        run_command(log_path, [sys.executable, "-m", "venv", venv_dir])
+        venv_python = venv_dir / "Scripts" / "python.exe"
+        if not venv_python.is_file():
+            emit("venv", "Creating the SeedVR2 Python environment...")
+            run_command(log_path, [sys.executable, "-m", "venv", venv_dir], temp_dir=temp_dir)
 
-    emit("torch", "Installing CUDA PyTorch (this can take several minutes)...")
-    run_command(
-        log_path,
-        [
-            venv_python,
-            "-m",
-            "pip",
-            "install",
-            "--retries",
-            "10",
-            "--timeout",
-            "300",
-            "torch==2.9.1",
-            "torchvision==0.24.1",
-            "--index-url",
-            "https://download.pytorch.org/whl/cu126",
-        ],
-    )
+        emit("torch", "Installing CUDA PyTorch (this can take several minutes)...")
+        run_command(
+            log_path,
+            [
+                venv_python,
+                "-m",
+                "pip",
+                "install",
+                "--no-cache-dir",
+                "--retries",
+                "10",
+                "--timeout",
+                "300",
+                "torch==2.9.1",
+                "torchvision==0.24.1",
+                "--index-url",
+                "https://download.pytorch.org/whl/cu126",
+            ],
+            temp_dir=temp_dir,
+        )
 
-    emit("dependencies", "Installing SeedVR2 Python dependencies...")
-    run_command(
-        log_path,
-        [
-            venv_python,
-            "-m",
-            "pip",
-            "install",
-            "--retries",
-            "10",
-            "--timeout",
-            "300",
-            "safetensors==0.8.0",
-            "tqdm==4.67.1",
-            "psutil==7.2.2",
-            "einops==0.8.2",
-            "omegaconf==2.3.0",
-            "diffusers==0.36.0",
-            "rotary_embedding_torch==0.6.5",
-            "opencv-python==4.11.0.86",
-        ],
-    )
+        emit("dependencies", "Installing SeedVR2 Python dependencies...")
+        run_command(
+            log_path,
+            [
+                venv_python,
+                "-m",
+                "pip",
+                "install",
+                "--no-cache-dir",
+                "--retries",
+                "10",
+                "--timeout",
+                "300",
+                "safetensors==0.8.0",
+                "tqdm==4.67.1",
+                "psutil==7.2.2",
+                "einops==0.8.2",
+                "omegaconf==2.3.0",
+                "diffusers==0.36.0",
+                "rotary_embedding_torch==0.6.5",
+                "opencv-python==4.11.0.86",
+            ],
+            temp_dir=temp_dir,
+        )
 
-    emit("verify", "Verifying the SeedVR2 CUDA runtime...")
-    run_command(
-        log_path,
-        [
-            venv_python,
-            "-c",
-            "import cv2, safetensors, inference_cli, diffusers, torchvision, torch; assert torch.cuda.is_available(), 'CUDA is not available'; print(torch.__version__)",
-        ],
-        cwd=backend_dir,
-    )
+        emit("verify", "Verifying the SeedVR2 CUDA runtime...")
+        run_command(
+            log_path,
+            [
+                venv_python,
+                "-c",
+                "import cv2, safetensors, inference_cli, diffusers, torchvision, torch; assert torch.cuda.is_available(), 'CUDA is not available'; print(torch.__version__)",
+            ],
+            cwd=backend_dir,
+            temp_dir=temp_dir,
+        )
 
-    ready = {
-        "backendCommit": BACKEND_COMMIT,
-        "torch": "2.9.1+cu126",
-        "torchvision": "0.24.1+cu126",
-    }
-    (runtime_dir / "ready.json").write_text(
-        json.dumps(ready, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    emit("done", "SeedVR2 environment ready.")
+        ready = {
+            "backendCommit": BACKEND_COMMIT,
+            "torch": "2.9.1+cu126",
+            "torchvision": "0.24.1+cu126",
+        }
+        (runtime_dir / "ready.json").write_text(
+            json.dumps(ready, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        emit("done", "SeedVR2 environment ready.")
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":
@@ -719,13 +754,20 @@ def write_log(log_path, text):
         stream.write(text.rstrip() + "\n")
 
 
-def run_command(log_path, command, cwd=None):
+def run_command(log_path, command, cwd=None, temp_dir=None):
     command = [str(part) for part in command]
     write_log(log_path, "+ " + subprocess.list2cmdline(command))
     environment = os.environ.copy()
     environment["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+    environment["PIP_NO_CACHE_DIR"] = "1"
     environment["PYTHONUTF8"] = "1"
     environment["PYTHONIOENCODING"] = "utf-8"
+    if temp_dir is not None:
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        temp_str = str(temp_dir)
+        environment["TMP"] = temp_str
+        environment["TEMP"] = temp_str
+        environment["TMPDIR"] = temp_str
     with log_path.open("ab") as log_stream:
         completed = subprocess.run(
             command,
@@ -783,6 +825,7 @@ def extract_github_archive(log_path, url, archive_path, extract_dir, target_dir,
     target_dir.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(roots[0]), str(target_dir))
     shutil.rmtree(extract_dir, ignore_errors=True)
+    archive_path.unlink(missing_ok=True)
     marker_path.write_text(commit + "\n", encoding="utf-8")
 
 
@@ -813,6 +856,7 @@ def main():
 
     models_dir = Path(cli.models_dir).resolve()
     runtime_dir = models_dir / "flux2-runtime"
+    temp_dir = runtime_dir / "_tmp"
     comfy_dir = runtime_dir / "comfyui"
     gguf_dir = comfy_dir / "custom_nodes" / "ComfyUI-GGUF"
     venv_dir = runtime_dir / "venv"
@@ -820,98 +864,105 @@ def main():
     runtime_dir.mkdir(parents=True, exist_ok=True)
     write_log(log_path, "\n=== VCMI FLUX.2-Klein environment setup ===")
 
-    extract_github_archive(
-        log_path,
-        COMFY_URL,
-        runtime_dir / "comfyui.zip",
-        runtime_dir / "comfyui-extract",
-        comfy_dir,
-        ".vcmi_comfy_commit",
-        COMFY_COMMIT,
-        "Downloading ComfyUI backend source...",
-    )
-    extract_github_archive(
-        log_path,
-        GGUF_URL,
-        runtime_dir / "comfyui-gguf.zip",
-        runtime_dir / "gguf-extract",
-        gguf_dir,
-        ".vcmi_gguf_commit",
-        GGUF_COMMIT,
-        "Downloading ComfyUI-GGUF loader...",
-    )
+    try:
+        extract_github_archive(
+            log_path,
+            COMFY_URL,
+            runtime_dir / "comfyui.zip",
+            runtime_dir / "comfyui-extract",
+            comfy_dir,
+            ".vcmi_comfy_commit",
+            COMFY_COMMIT,
+            "Downloading ComfyUI backend source...",
+        )
+        extract_github_archive(
+            log_path,
+            GGUF_URL,
+            runtime_dir / "comfyui-gguf.zip",
+            runtime_dir / "gguf-extract",
+            gguf_dir,
+            ".vcmi_gguf_commit",
+            GGUF_COMMIT,
+            "Downloading ComfyUI-GGUF loader...",
+        )
 
-    venv_python = venv_dir / "Scripts" / "python.exe"
-    if not venv_python.is_file():
-        emit("venv", "Creating the FLUX.2 Python environment...")
-        run_command(log_path, [sys.executable, "-m", "venv", venv_dir])
+        venv_python = venv_dir / "Scripts" / "python.exe"
+        if not venv_python.is_file():
+            emit("venv", "Creating the FLUX.2 Python environment...")
+            run_command(log_path, [sys.executable, "-m", "venv", venv_dir], temp_dir=temp_dir)
 
-    emit("torch", "Installing CUDA PyTorch (this can take several minutes)...")
-    run_command(
-        log_path,
-        [
-            venv_python,
-            "-m",
-            "pip",
-            "install",
-            "--retries",
-            "10",
-            "--timeout",
-            "300",
-            "torch==2.9.1",
-            "torchvision==0.24.1",
-            "--index-url",
-            "https://download.pytorch.org/whl/cu126",
-        ],
-    )
+        emit("torch", "Installing CUDA PyTorch (this can take several minutes)...")
+        run_command(
+            log_path,
+            [
+                venv_python,
+                "-m",
+                "pip",
+                "install",
+                "--no-cache-dir",
+                "--retries",
+                "10",
+                "--timeout",
+                "300",
+                "torch==2.9.1",
+                "torchvision==0.24.1",
+                "--index-url",
+                "https://download.pytorch.org/whl/cu126",
+            ],
+            temp_dir=temp_dir,
+        )
 
-    emit("dependencies", "Installing FLUX.2 and ComfyUI Python dependencies...")
-    packages = collect_comfy_requirements(comfy_dir / "requirements.txt")
-    run_command(
-        log_path,
-        [
-            venv_python,
-            "-m",
-            "pip",
-            "install",
-            "--retries",
-            "10",
-            "--timeout",
-            "300",
-            *packages,
-        ],
-    )
+        emit("dependencies", "Installing FLUX.2 and ComfyUI Python dependencies...")
+        packages = collect_comfy_requirements(comfy_dir / "requirements.txt")
+        run_command(
+            log_path,
+            [
+                venv_python,
+                "-m",
+                "pip",
+                "install",
+                "--no-cache-dir",
+                "--retries",
+                "10",
+                "--timeout",
+                "300",
+                *packages,
+            ],
+            temp_dir=temp_dir,
+        )
 
-    emit("verify", "Verifying the shared ComfyUI CUDA runtime...")
-    verify_code = (
-        "import sys, torch, folder_paths, comfy.options; "
-        "assert torch.cuda.is_available(), 'CUDA is not available'; "
-        "sys.argv = ['main.py', '--lowvram']; "
-        "comfy.options.enable_args_parsing(); "
-        "import comfy_kitchen, nodes; "
-        "from comfy_extras.nodes_flux import EmptyFlux2LatentImage, Flux2Scheduler; "
-        "from comfy_extras.nodes_custom_sampler import CFGGuider, KSamplerSelect, RandomNoise, SamplerCustomAdvanced; "
-        "from comfy_extras.nodes_edit_model import ReferenceLatent; "
-        "from comfy_extras.nodes_qwen import TextEncodeQwenImage21, QwenImage21Cache; "
-        "from comfy_extras.nodes_bg_removal import LoadBackgroundRemovalModel, RemoveBackground; "
-        "sys.path.insert(0, 'custom_nodes'); "
-        "gguf_pkg = __import__('ComfyUI-GGUF'); "
-        "assert 'UnetLoaderGGUF' in gguf_pkg.NODE_CLASS_MAPPINGS; "
-        "print(torch.__version__)"
-    )
-    run_command(log_path, [venv_python, "-c", verify_code], cwd=comfy_dir)
+        emit("verify", "Verifying the shared ComfyUI CUDA runtime...")
+        verify_code = (
+            "import sys, torch, folder_paths, comfy.options; "
+            "assert torch.cuda.is_available(), 'CUDA is not available'; "
+            "sys.argv = ['main.py', '--lowvram']; "
+            "comfy.options.enable_args_parsing(); "
+            "import comfy_kitchen, nodes; "
+            "from comfy_extras.nodes_flux import EmptyFlux2LatentImage, Flux2Scheduler; "
+            "from comfy_extras.nodes_custom_sampler import CFGGuider, KSamplerSelect, RandomNoise, SamplerCustomAdvanced; "
+            "from comfy_extras.nodes_edit_model import ReferenceLatent; "
+            "from comfy_extras.nodes_qwen import TextEncodeQwenImage21, QwenImage21Cache; "
+            "from comfy_extras.nodes_bg_removal import LoadBackgroundRemovalModel, RemoveBackground; "
+            "sys.path.insert(0, 'custom_nodes'); "
+            "gguf_pkg = __import__('ComfyUI-GGUF'); "
+            "assert 'UnetLoaderGGUF' in gguf_pkg.NODE_CLASS_MAPPINGS; "
+            "print(torch.__version__)"
+        )
+        run_command(log_path, [venv_python, "-c", verify_code], cwd=comfy_dir, temp_dir=temp_dir)
 
-    ready = {
-        "comfyCommit": COMFY_COMMIT,
-        "ggufCommit": GGUF_COMMIT,
-        "torch": "2.9.1+cu126",
-        "torchvision": "0.24.1+cu126",
-    }
-    (runtime_dir / "ready.json").write_text(
-        json.dumps(ready, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    emit("done", "FLUX.2 environment ready.")
+        ready = {
+            "comfyCommit": COMFY_COMMIT,
+            "ggufCommit": GGUF_COMMIT,
+            "torch": "2.9.1+cu126",
+            "torchvision": "0.24.1+cu126",
+        }
+        (runtime_dir / "ready.json").write_text(
+            json.dumps(ready, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        emit("done", "FLUX.2 environment ready.")
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":
@@ -1121,6 +1172,7 @@ void HighResSchemeManager::buildCatalog()
 	);
 	comfyRuntime.modelName = QStringLiteral("ComfyUI + ComfyUI-GGUF + PyTorch 2.9.1+cu126");
 	comfyRuntime.estimatedRuntimeBytes = 6ll * 1024 * 1024 * 1024;
+	comfyRuntime.estimatedRuntimeTempBytes = pythonCudaRuntimeTempBytes;
 	comfyRuntime.dependencies = QStringList{nvidiaDriverSchemeId(), pythonRuntimeSchemeId()};
 	comfyRuntime.requirements = tr("Requires NVIDIA CUDA 12.6 Driver and Python 3.12 Runtime. Installs an isolated virtual environment (~6 GiB) shared by all ComfyUI-based refine and matting models.");
 	comfyRuntime.features = tr("Provides one shared ComfyUI + GGUF CUDA backend so FLUX.2-Klein 4B, Qwen-Image-2.1 Turbo, and BiRefNet do not duplicate PyTorch or ComfyUI.");
@@ -1208,6 +1260,7 @@ void HighResSchemeManager::buildCatalog()
 	);
 	seedVr2.dependencies = QStringList{nvidiaDriverSchemeId(), pythonRuntimeSchemeId()};
 	seedVr2.estimatedRuntimeBytes = 6ll * 1024 * 1024 * 1024;
+	seedVr2.estimatedRuntimeTempBytes = pythonCudaRuntimeTempBytes;
 	seedVr2.requirements = tr("Requires NVIDIA CUDA 12.6 Driver and Python 3.12 Runtime. Installs the isolated SeedVR2 Python CUDA environment and about 3.69 GiB of model weights.");
 	seedVr2.features = tr("One-step diffusion reconstruction that generates natural texture and structure instead of only sharpening edges.");
 	seedVr2.speed = tr("Slowest available scheme; best for small, high-value batches.");
@@ -1264,6 +1317,7 @@ void HighResSchemeManager::buildCatalog()
 	);
 	kandinskyFlash.dependencies = QStringList{nvidiaDriverSchemeId(), pythonRuntimeSchemeId()};
 	kandinskyFlash.estimatedRuntimeBytes = 6ll * 1024 * 1024 * 1024;
+	kandinskyFlash.estimatedRuntimeTempBytes = pythonCudaRuntimeTempBytes;
 	kandinskyFlash.requirements = tr("Requires NVIDIA CUDA 12.6 Driver and Python 3.12 Runtime. Installs the isolated Kandinsky Python CUDA environment (Diffusers >= 0.41, GGUF) and about 2.20 GiB of model weights.");
 	kandinskyFlash.features = tr("Prompt-free one-step 2B diffusion upscaler with shared latent grid and wavelet low-frequency color preservation.");
 	kandinskyFlash.speed = tr("2-3x faster than SeedVR2-3B on 8 GiB GPUs (about 0.6s per sprite/portrait, 14s per 3200x1496 town background).");
@@ -2129,46 +2183,157 @@ bool HighResSchemeManager::setModelDirectory(
 	return true;
 }
 
+HighResSchemeManager::DiskSpaceRequirement
+HighResSchemeManager::estimateDiskSpaceForScheme(const QString & schemeId) const
+{
+	return estimateDiskSpaceForPlan(resolveInstallOrder(schemeId));
+}
+
+HighResSchemeManager::DiskSpaceRequirement
+HighResSchemeManager::estimateDiskSpaceForPlan(const QStringList & plan) const
+{
+	DiskSpaceRequirement requirement;
+	requirement.planSchemeIds = plan;
+
+	qint64 cumulativePersistent = 0;
+	qint64 peakContentBytes = 0;
+	for(const QString & id : plan)
+	{
+		const Scheme * scheme = schemeById(id);
+		if(scheme == nullptr || scheme->builtIn || scheme->systemRequirement)
+			continue;
+
+		qint64 stepDownload = 0;
+		for(const SchemeFile & file : scheme->files)
+		{
+			if(!fileMatches(QDir(modelsDirectory).filePath(file.fileName), file))
+				stepDownload += std::max<qint64>(0, file.bytes);
+		}
+		const bool needsRuntime = scheme->estimatedRuntimeBytes > 0
+			&& (scheme->id == pythonRuntimeSchemeId()
+				? !managedPythonRuntimeReady()
+				: !runtimeReadyFor(*scheme));
+		const qint64 stepRuntime = needsRuntime ? scheme->estimatedRuntimeBytes : 0;
+		const qint64 stepTemp = needsRuntime ? scheme->estimatedRuntimeTempBytes : 0;
+
+		requirement.downloadBytes += stepDownload;
+		requirement.runtimeBytes += stepRuntime;
+
+		// Simulate peak usage for this step: prior persistent files + this step's downloads,
+		// runtime install, and isolated temporary files (cleaned before the next step starts).
+		const qint64 stepPeak =
+			cumulativePersistent + stepDownload + stepRuntime + stepTemp;
+		peakContentBytes = std::max(peakContentBytes, stepPeak);
+
+		// Standalone Python removes its downloaded archive after extracting.
+		const qint64 persistentDownload =
+			scheme->id == pythonRuntimeSchemeId() ? 0 : stepDownload;
+		cumulativePersistent += persistentDownload + stepRuntime;
+	}
+
+	if(peakContentBytes > 0)
+	{
+		const qint64 reserve = std::max<qint64>(
+			minStorageReserveBytes,
+			peakContentBytes / 20
+		);
+		requirement.totalRequiredBytes = peakContentBytes + reserve;
+		requirement.peakWorkingBytes = std::max<qint64>(
+			0,
+			requirement.totalRequiredBytes
+				- (requirement.downloadBytes + requirement.runtimeBytes)
+		);
+	}
+
+	const QStorageInfo storage = HighResUi::storageInfoForPath(modelsDirectory);
+	if(storage.isValid() && storage.isReady())
+	{
+		requirement.storageAvailable = true;
+		requirement.availableBytes = storage.bytesAvailable();
+		requirement.volumeLabel =
+			HighResUi::storageVolumeLabel(storage, modelsDirectory);
+		requirement.sufficient =
+			requirement.availableBytes >= requirement.totalRequiredBytes;
+	}
+	else
+	{
+		requirement.volumeLabel = QDir::toNativeSeparators(modelsDirectory);
+	}
+	return requirement;
+}
+
 bool HighResSchemeManager::checkDiskSpaceForPlan(
 	const QStringList & plan,
 	QString & error
 ) const
 {
-	QStorageInfo storage(modelsDirectory);
-	if(!storage.isValid() || !storage.isReady())
-		storage = QStorageInfo(QFileInfo(modelsDirectory).absolutePath());
-	if(!storage.isValid() || !storage.isReady())
+	const DiskSpaceRequirement req = estimateDiskSpaceForPlan(plan);
+	if(req.totalRequiredBytes <= 0)
 		return true;
+	if(!req.storageAvailable)
+	{
+		logGlobal->warn(
+			"HD software install: unable to query free disk space for %s",
+			modelsDirectory.toStdString()
+		);
+		return true;
+	}
 
-	qint64 required = storageReserveBytes;
+	if(req.sufficient)
+	{
+		logGlobal->info(
+			"HD software install: disk check passed for %s (%s); required=%lld available=%lld (download=%lld runtime=%lld working=%lld)",
+			modelsDirectory.toStdString(),
+			req.volumeLabel.toStdString(),
+			static_cast<long long>(req.totalRequiredBytes),
+			static_cast<long long>(req.availableBytes),
+			static_cast<long long>(req.downloadBytes),
+			static_cast<long long>(req.runtimeBytes),
+			static_cast<long long>(req.peakWorkingBytes)
+		);
+		return true;
+	}
+
+	logGlobal->warn(
+		"HD software install: insufficient disk space in %s (%s); required=%lld available=%lld (download=%lld runtime=%lld working=%lld)",
+		modelsDirectory.toStdString(),
+		req.volumeLabel.toStdString(),
+		static_cast<long long>(req.totalRequiredBytes),
+		static_cast<long long>(req.availableBytes),
+		static_cast<long long>(req.downloadBytes),
+		static_cast<long long>(req.runtimeBytes),
+		static_cast<long long>(req.peakWorkingBytes)
+	);
+
+	const QLocale locale;
+	const QString locationText = QStringLiteral("%1 [%2]")
+		.arg(QDir::toNativeSeparators(modelsDirectory), req.volumeLabel);
+	QStringList componentNames;
 	for(const QString & id : plan)
 	{
 		const Scheme * scheme = schemeById(id);
-		if(scheme == nullptr)
-			continue;
-		for(const SchemeFile & file : scheme->files)
-		{
-			if(!fileMatches(QDir(modelsDirectory).filePath(file.fileName), file))
-				required += std::max<qint64>(0, file.bytes);
-		}
-		if(scheme->estimatedRuntimeBytes > 0
-			&& (scheme->id == pythonRuntimeSchemeId()
-				? !managedPythonRuntimeReady()
-				: !runtimeReadyFor(*scheme)))
-		{
-			required += scheme->estimatedRuntimeBytes;
-		}
+		if(scheme != nullptr && !scheme->builtIn && !scheme->systemRequirement)
+			componentNames.push_back(scheme->name);
 	}
-	if(storage.bytesAvailable() >= required)
-		return true;
-
-	const QLocale locale;
-	error = tr("Not enough disk space in %1. Need %2, available %3.")
-		.arg(
-			QDir::toNativeSeparators(modelsDirectory),
-			locale.formattedDataSize(required),
-			locale.formattedDataSize(storage.bytesAvailable())
-		);
+	if(componentNames.size() > 1)
+	{
+		error = tr("Not enough disk space in %1. Installing %2 needs about %3 (including dependencies and temporary space), but only %4 is available.")
+			.arg(
+				locationText,
+				componentNames.join(QStringLiteral(", ")),
+				locale.formattedDataSize(req.totalRequiredBytes),
+				locale.formattedDataSize(req.availableBytes)
+			);
+	}
+	else
+	{
+		error = tr("Not enough disk space in %1. Need about %2 (including temporary space), but only %3 is available.")
+			.arg(
+				locationText,
+				locale.formattedDataSize(req.totalRequiredBytes),
+				locale.formattedDataSize(req.availableBytes)
+			);
+	}
 	return false;
 }
 
@@ -2623,8 +2788,12 @@ void HighResSchemeManager::finishSchemeInstall()
 		{
 			continue;
 		}
+		QStringList remainingPlan{nextId};
+		for(const QString & queuedId : pendingInstallQueue)
+			remainingPlan.push_back(queuedId);
 		QString nextError;
-		if(!beginInstallSingle(nextId, nextError))
+		if(!checkDiskSpaceForPlan(remainingPlan, nextError)
+			|| !beginInstallSingle(nextId, nextError))
 		{
 			pendingInstallQueue.clear();
 			errors.insert(nextId, nextError);
