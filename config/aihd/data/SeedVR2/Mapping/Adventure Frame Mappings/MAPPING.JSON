@@ -49586,8 +49586,7 @@
                     "width": 138,
                     "x": 139,
                     "y": 125
-                },
-                "trim": 16
+                }
             },
             "source": "DATA/H3SPRITE.LOD|CCAVLR.DEF:4:1",
             "target": "DATA/H3SPRITE.LOD|AVWATTAK.DEF:0:20"
@@ -49620,9 +49619,8 @@
     ],
     "masks": {},
     "process": {
-        "algorithm": "special.adventure-frame",
-        "sourceRole": "source",
-        "targetRole": "guide"
+        "fit": "ASPECT_FIT",
+        "shadowMode": "auto"
     },
     "version": 1
 }

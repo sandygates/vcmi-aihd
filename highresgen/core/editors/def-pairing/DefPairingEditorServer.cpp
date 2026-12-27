@@ -5332,7 +5332,7 @@ void DefPairingEditorServer::sendH3ShadowPreview(
 			dstH,
 			Qt::IgnoreAspectRatio,
 			Qt::SmoothTransformation
-		);
+		).convertToFormat(QImage::Format_Grayscale8);
 		std::vector<unsigned char> out(static_cast<size_t>(dstW) * dstH, 0);
 		for(int y = 0; y < dstH; ++y)
 		{

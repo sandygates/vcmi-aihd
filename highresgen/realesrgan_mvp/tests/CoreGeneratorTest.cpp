@@ -6261,8 +6261,9 @@ void testGenericH3ShadowOperations()
 		return inferredOutput.pixels.data()
 			+ (static_cast<size_t>(y) * inferredOutput.width + x) * 4;
 	};
-	CHECK(ipx(112, 200)[0] == 0);
-	CHECK(ipx(112, 200)[3] >= 90);
+	// Shadow connects directly left of the mapped legs (body x=[128, 160), y=[80, 224)) without a gap.
+	CHECK(ipx(120, 200)[0] == 0);
+	CHECK(ipx(120, 200)[3] >= 90);
 	CHECK(ipx(210, 200)[3] == 0);
 
 	// shadowMode: "none" strips battle shadow and omits guide shadow.
@@ -6283,7 +6284,7 @@ void testGenericH3ShadowOperations()
 		return noneShadowOutput.pixels.data()
 			+ (static_cast<size_t>(y) * noneShadowOutput.width + x) * 4;
 	};
-	CHECK(nonePx(112, 200)[3] == 0);
+	CHECK(nonePx(120, 200)[3] == 0);
 	CHECK(nonePx(210, 200)[3] == 0);
 
 	// shadowMode: "source" preserves the battle source shadow on the right.
