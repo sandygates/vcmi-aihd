@@ -10,7 +10,7 @@
 #pragma once
 
 #include "../HighResGenerationTypes.h"
-#include "../../../../lib/filesystem/ResourcePath.h"
+#include "lib/filesystem/ResourcePath.h"
 
 #include <map>
 #include <string>

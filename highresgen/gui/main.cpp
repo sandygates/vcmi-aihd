@@ -13,14 +13,13 @@
 #include "common/HighResLocalization.h"
 #include "dialog/HighResModDialog.h"
 
-#include "../../lib/CConsoleHandler.h"
-#include "../../lib/GameLibrary.h"
-#include "../../lib/VCMIDirs.h"
-#include "../../lib/filesystem/Filesystem.h"
-#include "../../lib/logging/CBasicLogConfigurator.h"
-#include "../../lib/logging/CLogger.h"
-#include "../../vcmiqt/convpathqstring.h"
-#include "../../vcmiqt/launcherdirs.h"
+#include "lib/CConsoleHandler.h"
+#include "lib/VCMIDirs.h"
+#include "lib/filesystem/Filesystem.h"
+#include "lib/logging/CBasicLogConfigurator.h"
+#include "lib/logging/CLogger.h"
+#include "vcmiqt/convpathqstring.h"
+#include "vcmiqt/launcherdirs.h"
 
 #include <QApplication>
 #include <QElapsedTimer>

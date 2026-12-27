@@ -13,7 +13,7 @@
 #include "../common/HighResDialogHelpers.h"
 #include "../dialog/HighResModDialog.h"
 #include "../widgets/HighResWidgets.h"
-#include "../../../client/filters/xBRZ/xbrz.h"
+#include "xbrz.h"
 
 #include <QKeyEvent>
 #include <QKeySequence>

@@ -10,8 +10,8 @@
 #include "StdInc.h"
 
 #include "HighResGenerationInternal.h"
-#include "../../../../lib/json/JsonNode.h"
-#include "../../../../lib/VCMIDirs.h"
+#include "lib/json/JsonNode.h"
+#include "lib/VCMIDirs.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>

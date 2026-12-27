@@ -15,14 +15,11 @@
 
 #include "../../../common/TerrainTileResources.h"
 
-#include "../../../../lib/VCMIDirs.h"
-#include "../../../../lib/constants/EntityIdentifiers.h"
-#include "../../../../lib/filesystem/Filesystem.h"
-#include "../../../../lib/json/JsonNode.h"
-#include "../../../../lib/logging/CLogger.h"
-#include "../../../../lib/mapping/MapFeaturesH3M.h"
-#include "../../../../lib/mapping/MapFormat.h"
-#include "../../../../lib/modding/ModScope.h"
+#include "lib/VCMIDirs.h"
+#include "lib/filesystem/Filesystem.h"
+#include "lib/json/JsonNode.h"
+#include "lib/logging/CLogger.h"
+#include "lib/modding/ModScope.h"
 
 #include <QDir>
 #include <QDirIterator>

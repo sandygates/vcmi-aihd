@@ -36,7 +36,7 @@ if(WIN32)
 	set(VCMI_ORIGINAL_FILENAME "vcmihighresgen_gui.exe")
 	set(VCMI_ICON_RESOURCE "IDI_ICON1 ICON \"${CMAKE_CURRENT_SOURCE_DIR}/resources/vcmihighresgen.ico\"")
 	set(highres_gui_ICON "${CMAKE_CURRENT_BINARY_DIR}/vcmihighresgen_gui_versioninfo.rc")
-	configure_file("${CMAKE_SOURCE_DIR}/win/WindowsFileInfo.rc.in" "${highres_gui_ICON}" @ONLY)
+	configure_file("${HIGH_RES_GENERATOR_DIR}/cmake/WindowsFileInfo.rc.in" "${highres_gui_ICON}" @ONLY)
 endif()
 
 add_executable(vcmihighresgen_gui
@@ -103,7 +103,7 @@ endif()
 target_include_directories(vcmihighresgen_gui PRIVATE
 	"${CMAKE_CURRENT_SOURCE_DIR}"
 	"${HIGH_RES_GENERATOR_CORE_DIR}"
-	"${CMAKE_SOURCE_DIR}"
+	"${VCMI_ROOT_DIR}"
 )
 target_link_libraries(vcmihighresgen_gui
 	PRIVATE

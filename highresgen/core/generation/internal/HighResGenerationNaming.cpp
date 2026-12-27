@@ -12,7 +12,7 @@
 #include "HighResGenerationInternal.h"
 #include "../HighResAlgorithmCatalog.h"
 #include "../HighResModGenerator.h"
-#include "../../../../lib/VCMIDirs.h"
+#include "lib/VCMIDirs.h"
 namespace HighResGenerationInternal
 {
 QString csvField(QString value)

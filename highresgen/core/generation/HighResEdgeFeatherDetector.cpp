@@ -12,10 +12,10 @@
 
 #include "HighResEdgeFeatherDetector.h"
 
-#include "../../../lib/VCMIDirs.h"
-#include "../../../lib/filesystem/Filesystem.h"
-#include "../../../lib/filesystem/ISimpleResourceLoader.h"
-#include "../../../lib/json/JsonNode.h"
+#include "lib/VCMIDirs.h"
+#include "lib/filesystem/Filesystem.h"
+#include "lib/filesystem/ISimpleResourceLoader.h"
+#include "lib/json/JsonNode.h"
 
 #include <QDir>
 #include <QDirIterator>

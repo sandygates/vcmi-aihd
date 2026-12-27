@@ -12,10 +12,10 @@
 
 #include "HighResModCatalog.h"
 
-#include "../../../lib/filesystem/Filesystem.h"
-#include "../../../lib/json/JsonNode.h"
-#include "../../../lib/logging/CLogger.h"
-#include "../../../lib/texts/Languages.h"
+#include "lib/filesystem/Filesystem.h"
+#include "lib/json/JsonNode.h"
+#include "lib/logging/CLogger.h"
+#include "lib/texts/Languages.h"
 
 #include <QDir>
 #include <QDirIterator>

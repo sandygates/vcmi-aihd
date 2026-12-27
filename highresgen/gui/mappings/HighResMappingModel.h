@@ -10,7 +10,7 @@
 #pragma once
 
 #include "../../realesrgan_mvp/src/Manifest.h"
-#include "../../../lib/filesystem/ResourcePath.h"
+#include "lib/filesystem/ResourcePath.h"
 
 #include <QSet>
 #include <QString>

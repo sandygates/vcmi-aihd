@@ -1202,7 +1202,7 @@ function h3ShadowRequestPayload() {
     shadowMode: savedShadowMode.value,
     flipX: savedFlipX.value,
     fit,
-    ...(savedBackground.value ? { background: savedBackground.value } : {}),
+    background: savedBackground.value,
     ...(crop ? { crop } : {}),
     ...(trim !== null ? { trim } : {}),
     previewScale: 4,
@@ -1278,6 +1278,7 @@ watch(
     previewRight.value?.id ?? null,
     displayRightFrame.value,
     savedFlipX.value,
+    savedBackground.value,
     props.pair?.process?.fit ?? "",
     configuredTrimThreshold.value,
     activeCrop.value
@@ -1286,7 +1287,7 @@ watch(
     Boolean(cropDragViewLock.value),
     props.cacheKey,
   ],
-  ([enabled, , , , , , , , , , dragging], [prevEnabled]) => {
+  ([enabled, , , , , , , , , , , dragging], [prevEnabled]) => {
     if (dragging) {
       return;
     }

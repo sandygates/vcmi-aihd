@@ -19,11 +19,11 @@
 #include "../../realesrgan_mvp/src/PathUtils.h"
 #include "../../realesrgan_mvp/src/SpecializedMapping.h"
 
-#include "../../../lib/filesystem/CArchiveLoader.h"
-#include "../../../lib/filesystem/CZipLoader.h"
-#include "../../../lib/filesystem/Filesystem.h"
-#include "../../../lib/filesystem/ISimpleResourceLoader.h"
-#include "../../../lib/modding/ModScope.h"
+#include "lib/filesystem/CArchiveLoader.h"
+#include "lib/filesystem/CZipLoader.h"
+#include "lib/filesystem/Filesystem.h"
+#include "lib/filesystem/ISimpleResourceLoader.h"
+#include "lib/modding/ModScope.h"
 
 #include <QCoreApplication>
 #include <QDir>

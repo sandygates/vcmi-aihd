@@ -10,9 +10,9 @@
 
 #pragma once
 
-#include "../../../Global.h"
+#include "Global.h"
 
-#include "../../../lib/filesystem/ResourcePath.h"
+#include "lib/filesystem/ResourcePath.h"
 
 #include <QByteArray>
 #include <QHash>

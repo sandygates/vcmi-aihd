@@ -71,9 +71,9 @@ if(NOT GFPGAN_MODEL_PATH AND VCMI_DOWNLOAD_GFPGAN_MODEL)
 	endif()
 endif()
 
-# Runtime paths are defined here, but target-specific packaging commands are
-# attached from the worker directory after the worker target exists.
-function(highresgen_attach_worker_runtime target)
+# Runtime paths are defined here; inference runtimes are attached to the GUI target
+# so models and ONNX/DirectML DLLs are always deployed alongside the executables.
+function(highresgen_attach_inference_runtime target)
 	add_dependencies(${target} highresgen-runtime)
 	add_custom_command(
 		TARGET ${target} POST_BUILD
@@ -130,6 +130,31 @@ function(highresgen_attach_worker_runtime target)
 endfunction()
 
 function(highresgen_attach_gui_runtime target)
+	highresgen_attach_inference_runtime(${target})
+	if(HIGHRES_STANDALONE)
+		add_custom_command(
+			TARGET ${target} POST_BUILD
+			COMMAND "${CMAKE_COMMAND}" -E make_directory
+				"$<TARGET_FILE_DIR:${target}>/config"
+			COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+				"${VCMI_ROOT_DIR}/config/filesystem.json"
+				"$<TARGET_FILE_DIR:${target}>/config/filesystem.json"
+			COMMENT "Copying VCMI filesystem.json for standalone mode"
+			VERBATIM
+		)
+	endif()
+	add_custom_command(
+		TARGET ${target} POST_BUILD
+		COMMAND "${CMAKE_COMMAND}" -E make_directory
+			"$<TARGET_FILE_DIR:${target}>/highres"
+		COMMAND "${CMAKE_COMMAND}" -E remove_directory
+			"$<TARGET_FILE_DIR:${target}>/highres/config"
+		COMMAND "${CMAKE_COMMAND}" -P "${HIGH_RES_GENERATOR_DIR}/cmake/CreateLink.cmake"
+			"${HIGH_RES_GENERATOR_DIR}/config"
+			"$<TARGET_FILE_DIR:${target}>/highres/config"
+		COMMENT "Linking high-resolution config directory"
+		VERBATIM
+	)
 	add_custom_command(
 		TARGET ${target} POST_BUILD
 		COMMAND "${CMAKE_COMMAND}" -E make_directory
@@ -174,7 +199,6 @@ endfunction()
 function(highresgen_install_runtime)
 	install(
 		TARGETS
-			vcmihighresgen_worker
 			vcmihighresgen_gui
 			highres_realesrgan_core
 		DESTINATION "${BIN_DIR}"
@@ -192,9 +216,19 @@ function(highresgen_install_runtime)
 	)
 	install(
 		FILES
-			"${CMAKE_SOURCE_DIR}/highresgen/realesrgan_mvp/special-data/cprsmall-mask-atlas.png"
+			"${HIGH_RES_GENERATOR_DIR}/realesrgan_mvp/special-data/cprsmall-mask-atlas.png"
 		DESTINATION "${BIN_DIR}/special-data"
 	)
+	install(
+		DIRECTORY "${HIGH_RES_GENERATOR_DIR}/config/"
+		DESTINATION "${DATA_DIR}/config"
+	)
+	if(HIGHRES_STANDALONE)
+		install(
+			FILES "${VCMI_ROOT_DIR}/config/filesystem.json"
+			DESTINATION "${DATA_DIR}/config"
+		)
+	endif()
 	install(
 		FILES
 			"${HIGH_RES_GENERATOR_CORE_DIR}/web/index.html"

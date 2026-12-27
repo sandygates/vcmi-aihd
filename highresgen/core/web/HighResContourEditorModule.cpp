@@ -13,13 +13,14 @@
 #include "HighResContourEditorModule.h"
 #include "HighResMappingRevision.h"
 #include "HighResWebAssets.h"
+#include "../../common/HighResConfigPaths.h"
 #include "../generation/HighResModGenerator.h"
 #include "../generation/upscale/HighResUpscaleService.h"
 #include "../segmentation/BiRefNetSegmenter.h"
 #include "../segmentation/MaskContourExtractor.h"
 #include "../segmentation/OpenCVGrabCut.h"
 #include "../segmentation/ProjectionCutout.h"
-#include "../../../lib/VCMIDirs.h"
+#include "lib/VCMIDirs.h"
 
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -66,7 +67,7 @@ QStringList mappingConfigurationFiles()
 {
 	const QDir applicationDir(QCoreApplication::applicationDirPath());
 	const QStringList roots{
-		applicationDir.absoluteFilePath(QStringLiteral("config/aihd")),
+		HighResConfigPaths::aihdRootDirectory(),
 		applicationDir.absoluteFilePath(QStringLiteral("config/mappings")),
 	};
 	QStringList files;
@@ -828,7 +829,7 @@ QString HighResContourEditorModule::resolveMappingFile(
 
 	const QStringList files = mappingConfigurationFiles();
 	const QDir applicationDir(QCoreApplication::applicationDirPath());
-	const QDir aihdRoot(applicationDir.absoluteFilePath(QStringLiteral("config/aihd")));
+	const QDir aihdRoot(HighResConfigPaths::aihdRootDirectory());
 	const QDir legacyRoot(applicationDir.absoluteFilePath(QStringLiteral("config/mappings")));
 
 	QStringList expectedRelative;
@@ -2018,8 +2019,7 @@ QJsonObject HighResContourEditorModule::mappingList() const
 
 		const QDir mappingDirectory = QFileInfo(path).dir();
 		const QDir applicationDir(QCoreApplication::applicationDirPath());
-		QString mappingName = applicationDir
-			.absoluteFilePath(QStringLiteral("config/aihd"));
+		QString mappingName = HighResConfigPaths::aihdRootDirectory();
 		mappingName = QDir::fromNativeSeparators(
 			QDir(mappingName).relativeFilePath(mappingDirectory.absolutePath())
 		);

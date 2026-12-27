@@ -10,7 +10,7 @@
 
 #pragma once
 
-#include "../../../../lib/filesystem/ResourcePath.h"
+#include "lib/filesystem/ResourcePath.h"
 #include "../../web/HighResWebModule.h"
 
 #include <QByteArray>

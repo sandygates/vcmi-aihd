@@ -9,6 +9,7 @@
  */
 
 #include "CutoutBoundaryConfig.h"
+#include "../../common/HighResConfigPaths.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -40,8 +41,9 @@ namespace HighResCutoutBoundary
 {
 QString configPath()
 {
-	return QDir(QCoreApplication::applicationDirPath())
-		.filePath(QStringLiteral("config/highres-cutout-boundaries.json"));
+	return HighResConfigPaths::configFilePath(
+		QStringLiteral("highres-cutout-boundaries.json")
+	);
 }
 
 bool parse(const QJsonObject & document, BoundaryMap & boundaries, QString & error)

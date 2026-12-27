@@ -12,16 +12,16 @@
 #include "../HighResModGenerator.h"
 #include "../internal/HighResGenerationInternal.h"
 
+#include "../../../common/HighResConfigPaths.h"
 #include "../../composition/FlagPortComposer.h"
 #include "../../composition/ForegroundComposer.h"
 #include "../../resources/AdventureDirectionOverrides.h"
 
-#include "../../../../lib/VCMIDirs.h"
-#include "../../../../lib/constants/EntityIdentifiers.h"
-#include "../../../../lib/filesystem/Filesystem.h"
-#include "../../../../lib/json/JsonNode.h"
-#include "../../../../lib/logging/CLogger.h"
-#include "../../../../lib/modding/ModScope.h"
+#include "lib/VCMIDirs.h"
+#include "lib/filesystem/Filesystem.h"
+#include "lib/json/JsonNode.h"
+#include "lib/logging/CLogger.h"
+#include "lib/modding/ModScope.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -67,7 +67,8 @@ const std::map<int, ResourcePath> & flagPortSourceAnimations()
 
 			try
 			{
-				if(std::stoi(tokens[5]) != static_cast<int>(Obj::CREATURE_GENERATOR1))
+				constexpr int h3ObjectIdCreatureGenerator1 = 17; // Obj::CREATURE_GENERATOR1
+				if(std::stoi(tokens[5]) != h3ObjectIdCreatureGenerator1)
 					continue;
 
 				const int subID = std::stoi(tokens[6]);
@@ -125,7 +126,10 @@ std::map<std::string, AdventureAnimationSourceInfo> adventureAnimationCatalog()
 		return result;
 
 	std::map<int, std::pair<ResourcePath, std::string>> combatAnimations;
-	QStringList configDirectories = {QDir(QCoreApplication::applicationDirPath()).filePath("config")};
+	QStringList configDirectories = {
+		HighResConfigPaths::configDirectory(),
+		QDir(QCoreApplication::applicationDirPath()).filePath("config")
+	};
 	for(const auto & dataPath : VCMIDirs::get().dataPaths())
 		configDirectories.push_back(pathToQString(dataPath / "config"));
 	configDirectories.removeDuplicates();
@@ -198,7 +202,8 @@ std::map<std::string, AdventureAnimationSourceInfo> adventureAnimationCatalog()
 
 		try
 		{
-			if(std::stoi(tokens[5]) != static_cast<int>(Obj::MONSTER))
+			constexpr int h3ObjectIdMonster = 54; // Obj::MONSTER
+			if(std::stoi(tokens[5]) != h3ObjectIdMonster)
 				continue;
 
 			const auto source = combatAnimations.find(std::stoi(tokens[6]));
@@ -243,7 +248,10 @@ std::map<std::string, ResourcePath> adventureAnimationSources()
 std::map<std::string, AdventureFrameMappingConfig> loadAdventureFrameMappings()
 {
 	std::map<std::string, AdventureFrameMappingConfig> result;
-	QStringList configDirectories = {QDir(QCoreApplication::applicationDirPath()).filePath("config")};
+	QStringList configDirectories = {
+		HighResConfigPaths::configDirectory(),
+		QDir(QCoreApplication::applicationDirPath()).filePath("config")
+	};
 	for(const auto & dataPath : VCMIDirs::get().dataPaths())
 		configDirectories.push_back(pathToQString(dataPath / "config"));
 	configDirectories.removeDuplicates();
@@ -380,7 +388,10 @@ ResourcePath animationResourceFromJson(const QString & value)
 UnSpecialtyFrameMappingConfig loadUnSpecialtyFrameMappings()
 {
 	UnSpecialtyFrameMappingConfig result;
-	QStringList configDirectories = {QDir(QCoreApplication::applicationDirPath()).filePath("config")};
+	QStringList configDirectories = {
+		HighResConfigPaths::configDirectory(),
+		QDir(QCoreApplication::applicationDirPath()).filePath("config")
+	};
 	for(const auto & dataPath : VCMIDirs::get().dataPaths())
 		configDirectories.push_back(pathToQString(dataPath / "config"));
 	configDirectories.removeDuplicates();

@@ -13,14 +13,11 @@
 
 #include "../internal/HighResGenerationInternal.h"
 
-#include "../../../../lib/VCMIDirs.h"
-#include "../../../../lib/constants/EntityIdentifiers.h"
-#include "../../../../lib/filesystem/Filesystem.h"
-#include "../../../../lib/json/JsonNode.h"
-#include "../../../../lib/logging/CLogger.h"
-#include "../../../../lib/mapping/MapFeaturesH3M.h"
-#include "../../../../lib/mapping/MapFormat.h"
-#include "../../../../lib/modding/ModScope.h"
+#include "lib/VCMIDirs.h"
+#include "lib/filesystem/Filesystem.h"
+#include "lib/json/JsonNode.h"
+#include "lib/logging/CLogger.h"
+#include "lib/modding/ModScope.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -315,9 +312,18 @@ bool containsEntityIdentifier(const JsonNode & node, const std::set<std::string>
 	return false;
 }
 
+struct RoeEntityCounts
+{
+	int factionsCount = 8;
+	int heroesCount = 128;
+	int artifactsCount = 127;
+	int creaturesCount = 118;
+	static constexpr int firstExpansionMapObjectIndex = 162; // MapObjectBaseID::RANDOM_MONSTER_L5
+};
+
 struct ExpansionConfigContext
 {
-	MapFormatFeaturesH3M roeFeatures;
+	RoeEntityCounts roeFeatures;
 	std::set<std::string> creatures;
 };
 
@@ -370,7 +376,7 @@ bool isExpansionConfigEntity(
 	if(startsWith(QStringLiteral("factions")))
 		return atOrAbove(context.roeFeatures.factionsCount);
 	if(startsWith(QStringLiteral("objects")))
-		return atOrAbove(static_cast<int>(MapObjectBaseID::RANDOM_MONSTER_L5))
+		return atOrAbove(RoeEntityCounts::firstExpansionMapObjectIndex)
 			|| containsEntityIdentifier(node, context.creatures);
 	if(path == QStringLiteral("campaignsets.json"))
 		return entity == QStringLiteral("ab") || entity == QStringLiteral("sod");
@@ -459,7 +465,6 @@ const ResourceCategoryMap & resourceCategoryMap()
 		configDirectories.removeDuplicates();
 
 		ExpansionConfigContext expansionContext;
-		expansionContext.roeFeatures = MapFormatFeaturesH3M::find(EMapFormat::ROE, 0);
 		for(const QString & configDirectory : configDirectories)
 		{
 			QDirIterator iterator(

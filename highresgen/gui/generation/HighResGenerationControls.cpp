@@ -30,8 +30,8 @@
 #include "../../core/web/HighResWebServer.h"
 #include "../../realesrgan_mvp/src/Manifest.h"
 
-#include "../../../lib/filesystem/Filesystem.h"
-#include "../../../lib/logging/CLogger.h"
+#include "lib/filesystem/Filesystem.h"
+#include "lib/logging/CLogger.h"
 
 #include <QBuffer>
 #include <QFile>

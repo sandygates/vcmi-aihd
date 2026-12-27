@@ -10,7 +10,7 @@
 #include "StdInc.h"
 
 #include "HighResGenerationInternal.h"
-#include "../../../../lib/VCMIDirs.h"
+#include "lib/VCMIDirs.h"
 #include <algorithm>
 
 namespace HighResGenerationInternal

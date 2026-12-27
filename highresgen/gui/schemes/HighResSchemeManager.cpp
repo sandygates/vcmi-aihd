@@ -14,7 +14,7 @@
 
 #include "../common/HighResDialogHelpers.h"
 #include "../../core/generation/HighResAlgorithmCatalog.h"
-#include "../../../lib/logging/CLogger.h"
+#include "lib/logging/CLogger.h"
 
 #include <QCryptographicHash>
 #include <QDir>

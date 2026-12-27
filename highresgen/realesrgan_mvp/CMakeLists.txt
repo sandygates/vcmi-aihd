@@ -32,7 +32,7 @@ endif()
 get_filename_component(_mvp_copy_stale_script "${CMAKE_CURRENT_SOURCE_DIR}/../runtime/CopyDirIfStale.cmake" ABSOLUTE)
 set(CPRSMALL_MASK_ATLAS "${CMAKE_CURRENT_SOURCE_DIR}/special-data/cprsmall-mask-atlas.png")
 set(STB_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../core/ncnn/src")
-set(SHARED_JSON_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../client/lib/discord-presence/src")
+set(SHARED_JSON_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third-party/nlohmann")
 set(HIGHRES_REALESRGAN_INPROCESS_TARGET "")
 
 if(TARGET vcmiHighResRealEsrganInference)
@@ -147,11 +147,11 @@ add_library(highres_realesrgan_runtime STATIC
 
 if(NOT TARGET highres_xbrz)
 	add_library(highres_xbrz STATIC
-		"${CMAKE_CURRENT_SOURCE_DIR}/../../client/filters/xBRZ/xbrz.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../third-party/xBRZ/xbrz.cpp"
 	)
 	target_include_directories(highres_xbrz
 		PUBLIC
-			"${CMAKE_CURRENT_SOURCE_DIR}/../../client/filters/xBRZ"
+			"${CMAKE_CURRENT_SOURCE_DIR}/../third-party/xBRZ"
 	)
 endif()
 

@@ -12,8 +12,8 @@
 #include "HighResGenerationInternal.h"
 #include "../../composition/InterfaceKeying.h"
 #include "../../resources/AnimationFrameMapping.h"
-#include "../../../../lib/VCMIDirs.h"
-#include "../../../../client/filters/xBRZ/xbrz.h"
+#include "lib/VCMIDirs.h"
+#include "xbrz.h"
 
 #include <QCryptographicHash>
 #include <QPainter>

@@ -9,8 +9,8 @@
  */
 #pragma once
 
-#include "../../Global.h"
+#include "Global.h"
 
 #include <QtWidgets>
 
-#include "../../vcmiqt/convpathqstring.h"
+#include "vcmiqt/convpathqstring.h"

@@ -17,8 +17,8 @@
 
 #include "../../core/editors/animation-mapping/AnimationMappingEditorServer.h"
 #include "../../core/web/HighResWebAccessLog.h"
-#include "../../../lib/filesystem/Filesystem.h"
-#include "../../../lib/modding/ModScope.h"
+#include "lib/filesystem/Filesystem.h"
+#include "lib/modding/ModScope.h"
 
 #include <QElapsedTimer>
 #include <QMetaObject>

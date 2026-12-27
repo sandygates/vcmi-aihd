@@ -30,10 +30,10 @@ target_include_directories(vcmiHighResImageCore
 	PUBLIC
 		"${CMAKE_CURRENT_SOURCE_DIR}"
 	PRIVATE
-		"${CMAKE_SOURCE_DIR}"
-		"${CMAKE_SOURCE_DIR}/include"
-		"${CMAKE_SOURCE_DIR}/lib"
-		"${CMAKE_SOURCE_DIR}/vcmiqt"
+		"${VCMI_ROOT_DIR}"
+		"${VCMI_ROOT_DIR}/include"
+		"${VCMI_ROOT_DIR}/lib"
+		"${VCMI_ROOT_DIR}/vcmiqt"
 		${VCMI_HIGH_RES_QT_INCLUDE_DIRS}
 )
 target_link_libraries(vcmiHighResImageCore
@@ -90,8 +90,8 @@ target_include_directories(vcmiHighResFaceRestoration
 		"${CMAKE_CURRENT_SOURCE_DIR}"
 		${VCMI_HIGH_RES_QT_INCLUDE_DIRS}
 	PRIVATE
-		"${CMAKE_SOURCE_DIR}"
-		"${CMAKE_SOURCE_DIR}/include"
+		"${VCMI_ROOT_DIR}"
+		"${VCMI_ROOT_DIR}/include"
 )
 target_link_libraries(vcmiHighResFaceRestoration
 	PUBLIC
@@ -160,12 +160,11 @@ if(VCMI_HIGH_RES_FACE_RUNTIME_TARGET)
 	endif()
 endif()
 
-# Generation owns inference and generator orchestration.
+# Generation owns inference, asset discovery, repository management, and benchmark helpers.
 set(VCMI_HIGH_RES_GENERATION_SOURCES
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/animation/HighResAnimationCatalog.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/animation/HighResDefAnimationDecoder.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/animation/HighResDefAnimationDecoder.h"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/backend/HighResBackendPipeline.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/catalog/HighResResourceCategories.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/catalog/HighResResourceCategoryRules.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/catalog/HighResResourceCategoryRules.h"
@@ -182,8 +181,6 @@ set(VCMI_HIGH_RES_GENERATION_SOURCES
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResAlgorithmCatalog.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResEdgeFeatherDetector.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResEdgeFeatherDetector.h"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationState.h"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationRuntimeState.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResGenerationTypes.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/HighResModGenerator.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/internal/HighResGenerationCommon.h"
@@ -195,30 +192,9 @@ set(VCMI_HIGH_RES_GENERATION_SOURCES
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/lifecycle/HighResGenerationLifecycle.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/legacy/HighResPcxDecoder.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/legacy/HighResPcxDecoder.h"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/output/HighResGenerationOutput.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/output/HighResGenerationModRepository.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/output/HighResGenerationPaths.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/pipeline/HighResBackendBenchmark.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/pipeline/HighResDirectCoordinator.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/pipeline/HighResDirectCoordinator.h"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/pipeline/HighResMemoryBudget.h"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/pipeline/HighResDirectAnimation.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/pipeline/HighResDirectForeground.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/pipeline/HighResDirectFrame.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/pipeline/HighResDirectFrame.h"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/pipeline/HighResDirectPipeline.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/pipeline/HighResDirectRun.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/pipeline/HighResDirectRuntime.h"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/pipeline/HighResDirectTypes.h"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/pipeline/HighResDirectStages.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/pipeline/HighResDirectTaskTypes.h"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/pipeline/HighResTaskQueue.h"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/preparation/HighResGenerationPreparation.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/preparation/HighResInferenceSetup.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/preparation/HighResInterfacePreparation.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/reporting/HighResGenerationProgress.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/reporting/HighResGenerationReporting.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/generation/reporting/HighResGenerationTiming.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/upscale/HighResUpscaleCache.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/upscale/HighResUpscaleCache.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/generation/upscale/HighResUpscaleService.cpp"
@@ -230,7 +206,7 @@ set_target_properties(vcmiHighResGeneration PROPERTIES AUTOMOC ON)
 target_include_directories(vcmiHighResGeneration
 	PUBLIC
 		"${CMAKE_CURRENT_SOURCE_DIR}"
-		"${CMAKE_SOURCE_DIR}"
+		"${VCMI_ROOT_DIR}"
 		${VCMI_HIGH_RES_QT_INCLUDE_DIRS}
 	PRIVATE
 		"${CMAKE_CURRENT_SOURCE_DIR}/ncnn/src"

@@ -373,8 +373,8 @@ if (NOT ENABLE_MINIMAL_LIB)
 endif()
 
 # Version.cpp is a generated file
-list(APPEND lib_SRCS ${CMAKE_BINARY_DIR}/Version.cpp)
-set_source_files_properties(${CMAKE_BINARY_DIR}/Version.cpp
+list(APPEND lib_SRCS ${PROJECT_BINARY_DIR}/Version.cpp)
+set_source_files_properties(${PROJECT_BINARY_DIR}/Version.cpp
 	PROPERTIES GENERATED TRUE
 )
 
@@ -935,8 +935,8 @@ endif()
 
 target_include_directories(vcmiMain
 	PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
-	PUBLIC ${CMAKE_SOURCE_DIR}
-	PUBLIC ${CMAKE_SOURCE_DIR}/include
+	PUBLIC ${PROJECT_SOURCE_DIR}
+	PUBLIC ${PROJECT_SOURCE_DIR}/include
 )
 
 if(MINGW)

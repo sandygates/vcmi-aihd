@@ -16,12 +16,11 @@
 #include "../../composition/ForegroundComposer.h"
 #include "../../imaging/ImageDenoiser.h"
 
-#include "../../../../lib/constants/EntityIdentifiers.h"
-#include "../../../../lib/filesystem/CArchiveLoader.h"
-#include "../../../../lib/filesystem/CZipLoader.h"
-#include "../../../../lib/filesystem/Filesystem.h"
-#include "../../../../lib/logging/CLogger.h"
-#include "../../../../lib/modding/ModScope.h"
+#include "lib/filesystem/CArchiveLoader.h"
+#include "lib/filesystem/CZipLoader.h"
+#include "lib/filesystem/Filesystem.h"
+#include "lib/logging/CLogger.h"
+#include "lib/modding/ModScope.h"
 
 #include <QDirIterator>
 #include <QFile>

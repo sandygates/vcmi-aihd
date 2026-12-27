@@ -17,17 +17,14 @@
 #include "../../imaging/ImageQuantizer.h"
 #include "../../resources/AdventureDirectionOverrides.h"
 #include "../../resources/AnimationFrameMapping.h"
-#include "../../../../client/filters/xBRZ/xbrz.h"
-#include "../../../../lib/VCMIDirs.h"
+#include "xbrz.h"
+#include "lib/VCMIDirs.h"
 
-#include "../../../../lib/ScopeGuard.h"
-#include "../../../../lib/constants/EntityIdentifiers.h"
-#include "../../../../lib/filesystem/Filesystem.h"
-#include "../../../../lib/json/JsonNode.h"
-#include "../../../../lib/logging/CLogger.h"
-#include "../../../../lib/mapping/MapFeaturesH3M.h"
-#include "../../../../lib/mapping/MapFormat.h"
-#include "../../../../lib/modding/ModScope.h"
+#include "lib/ScopeGuard.h"
+#include "lib/filesystem/Filesystem.h"
+#include "lib/json/JsonNode.h"
+#include "lib/logging/CLogger.h"
+#include "lib/modding/ModScope.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>

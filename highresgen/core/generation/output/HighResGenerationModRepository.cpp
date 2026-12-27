@@ -10,10 +10,11 @@
 #include "StdInc.h"
 
 #include "../HighResAlgorithmCatalog.h"
+#include "../inference/GFPGANFaceRestorer.h"
 #include "../internal/HighResGenerationCommon.h"
 
-#include "../../../../lib/filesystem/CZipLoader.h"
-#include "../../../../lib/texts/TextOperations.h"
+#include "lib/filesystem/CZipLoader.h"
+#include "lib/texts/TextOperations.h"
 
 #include <QMutex>
 #include <QMutexLocker>

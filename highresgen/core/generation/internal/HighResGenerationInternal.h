@@ -14,7 +14,7 @@
 #include "../animation/HighResDefAnimationDecoder.h"
 #include "../legacy/HighResPcxDecoder.h"
 #include "../../composition/ForegroundComposer.h"
-#include "../../../../lib/filesystem/ResourcePath.h"
+#include "lib/filesystem/ResourcePath.h"
 
 #include <QByteArray>
 #include <QImage>

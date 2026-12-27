@@ -15,7 +15,7 @@
 #include "HighResWebAssets.h"
 #include "HighResWebModule.h"
 #include "third-party/cpp-httplib/httplib.h"
-#include "../../../lib/logging/CLogger.h"
+#include "lib/logging/CLogger.h"
 
 #include <QCoreApplication>
 #include <QDateTime>

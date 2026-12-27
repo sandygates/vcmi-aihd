@@ -16,15 +16,14 @@
 #include "../widgets/HighResWidgets.h"
 
 #include "DefAnimationClassifier.h"
-#include "../../../lib/VCMIDirs.h"
-#include "../../../lib/filesystem/CArchiveLoader.h"
-#include "../../../lib/filesystem/CZipLoader.h"
-#include "../../../lib/filesystem/Filesystem.h"
-#include "../../../lib/json/JsonNode.h"
-#include "../../../lib/logging/CLogger.h"
-#include "../../../lib/modding/ModDescription.h"
-#include "../../../lib/modding/ModScope.h"
-#include "../../../vcmiqt/convpathqstring.h"
+#include "lib/VCMIDirs.h"
+#include "lib/filesystem/CArchiveLoader.h"
+#include "lib/filesystem/CZipLoader.h"
+#include "lib/filesystem/Filesystem.h"
+#include "lib/json/JsonNode.h"
+#include "lib/logging/CLogger.h"
+#include "lib/modding/ModScope.h"
+#include "vcmiqt/convpathqstring.h"
 
 #include <QComboBox>
 #include <QCryptographicHash>

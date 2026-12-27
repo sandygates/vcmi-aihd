@@ -20,9 +20,8 @@
 #include "../schemes/HighResSchemeManager.h"
 #include "../widgets/HighResWidgets.h"
 #include "../../core/generation/HighResAlgorithmCatalog.h"
-#include "../../../lib/filesystem/Filesystem.h"
-#include "../../../lib/GameLibrary.h"
-#include "../../../lib/logging/CLogger.h"
+#include "lib/filesystem/Filesystem.h"
+#include "lib/logging/CLogger.h"
 #include "HighResModDialog.h"
 
 #include "../../core/editors/animation-mapping/AnimationMappingEditorServer.h"
@@ -32,8 +31,8 @@
 #include "../../core/web/HighResGuiEditorServer.h"
 #include "../../core/web/HighResWebServer.h"
 
-#include "../../../client/filters/xBRZ/xbrz.h"
-#include "../../../vcmiqt/convpathqstring.h"
+#include "xbrz.h"
+#include "vcmiqt/convpathqstring.h"
 
 #include <QAbstractItemModel>
 #include <QActionGroup>
@@ -1322,16 +1321,6 @@ HighResModDialog::HighResModDialog(
 			generationController->state.benchmarkFailed = true;
 			setStatusText(tr("Performance benchmark failed; using reference timing."));
 			updateStartButtonState();
-		}
-	);
-	connect(
-		generationController->generator,
-		&HighResModGenerator::calibrationUpdated,
-		this,
-		[this](double, double, double)
-		{
-			if(generationController->state.benchmarkSucceeded)
-				scheduleEstimate();
 		}
 	);
 	setBusy(false);

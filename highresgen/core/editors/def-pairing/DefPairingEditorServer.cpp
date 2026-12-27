@@ -12,13 +12,14 @@
 
 #include "DefPairingEditorServer.h"
 
-#include "../../../../lib/filesystem/CArchiveLoader.h"
-#include "../../../../lib/filesystem/CZipLoader.h"
-#include "../../../../lib/filesystem/Filesystem.h"
-#include "../../../../lib/filesystem/ISimpleResourceLoader.h"
-#include "../../../../lib/modding/ModScope.h"
-#include "../../../../lib/VCMIDirs.h"
-#include "../../../../vcmiqt/convpathqstring.h"
+#include "../../../common/HighResConfigPaths.h"
+#include "lib/filesystem/CArchiveLoader.h"
+#include "lib/filesystem/CZipLoader.h"
+#include "lib/filesystem/Filesystem.h"
+#include "lib/filesystem/ISimpleResourceLoader.h"
+#include "lib/modding/ModScope.h"
+#include "lib/VCMIDirs.h"
+#include "vcmiqt/convpathqstring.h"
 #include "../../composition/CleanBackgroundCore.h"
 #include "../../composition/FlagPortComposer.h"
 #include "../../composition/FlagPortMaskBuilder.h"
@@ -5419,9 +5420,9 @@ void DefPairingEditorServer::sendH3ShadowPreview(
 		);
 	}
 	composed = unpackContiguousRgba(outRgba, outW, outH);
-	const QString rawBg = object.value(QStringLiteral("background"))
-		.toString(documentProcess.value(QStringLiteral("background")).toString())
-		.trimmed();
+	const QString rawBg = object.contains(QStringLiteral("background"))
+		? object.value(QStringLiteral("background")).toString().trimmed()
+		: documentProcess.value(QStringLiteral("background")).toString().trimmed();
 	const QString bgLower = rawBg.toLower();
 	if(!rawBg.isEmpty()
 		&& bgLower != QStringLiteral("clean-target")
@@ -6098,8 +6099,7 @@ QByteArray DefPairingEditorServer::resourceData(const QString & path) const
 
 QString DefPairingEditorServer::configRootPath() const
 {
-	return QDir(QCoreApplication::applicationDirPath())
-		.filePath(QStringLiteral("config/aihd"));
+	return HighResConfigPaths::aihdRootDirectory();
 }
 
 QString DefPairingEditorServer::modConfigRootPath() const

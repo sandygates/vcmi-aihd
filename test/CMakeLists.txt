@@ -47,9 +47,6 @@ set(test_SRCS
 
 		render/OptionalImageLoaderTest.cpp
 
-		highres/AnimationFrameMappingTest.cpp
-		highres/H3PaletteTest.cpp
-
 		game/BattleSpellCastTest.cpp
 		game/HeroLevelUpTest.cpp
 		game/HeroRecruitmentTest.cpp
@@ -294,50 +291,6 @@ if(ENABLE_NULLKILLER2_AI)
 		nullkiller2/NullkillerTest.h
 		nullkiller2/ScriptedMovementClient.h
 	)
-endif()
-
-if(TARGET Qt6::Gui OR TARGET Qt5::Gui)
-	list(APPEND test_SRCS
-		highres/FlagPortComposerTest.cpp
-		highres/ForegroundComposerTest.cpp
-		highres/HighResMaskTest.cpp
-		highres/MaskContourExtractorTest.cpp
-		highres/ImageDenoiserTest.cpp
-		highres/ImageQuantizerTest.cpp
-		highres/HeroInfoSkillIconsTest.cpp
-		highres/SpellIntComposerTest.cpp
-		highres/InterfaceKeyingTest.cpp
-		highres/SpecializedMappingTest.cpp
-		highres/HighResDirectFrameModeTest.cpp
-		highres/HighResDirectCoordinatorTest.cpp
-		highres/HighResEstimationPredictorTest.cpp
-		highres/HighResGenerationMetadataTest.cpp
-		highres/HighResDirectRuntimeTest.cpp
-		../../highresgen/core/generation/pipeline/HighResDirectCoordinator.cpp
-		../../highresgen/core/generation/estimation/HighResEstimationPredictor.cpp
-		../../highresgen/core/generation/internal/HighResGenerationMetadata.cpp
-		../../highresgen/core/generation/animation/HighResDefAnimationDecoder.cpp
-		../../highresgen/core/generation/legacy/HighResPcxDecoder.cpp
-		../../highresgen/realesrgan_mvp/src/SpecializedMapping.cpp
-	)
-	if(NOT TARGET vcmiHighResImageCore)
-		list(APPEND test_SRCS
-		../../highresgen/core/composition/FlagPortComposer.cpp
-		../../highresgen/core/composition/FlagPortMaskBuilder.cpp
-		../../highresgen/core/composition/ForegroundComposer.cpp
-		../../highresgen/core/composition/HeroInfoSkillIcons.cpp
-		../../highresgen/core/composition/InterfaceKeying.cpp
-		../../highresgen/core/composition/SpellIntComposer.cpp
-		../../highresgen/core/composition/UnSpecialtyComposer.cpp
-		../../highresgen/core/composition/CutoutBoundaryConfig.cpp
-		../../highresgen/core/imaging/HighResMask.cpp
-		../../highresgen/core/imaging/ImageDenoiser.cpp
-		../../highresgen/core/segmentation/GrabCutRefiner.cpp
-		../../highresgen/core/segmentation/MaskContourExtractor.cpp
-		../../highresgen/core/segmentation/OpenCVGrabCut.cpp
-		../../highresgen/core/segmentation/ProjectionCutout.cpp
-		)
-	endif()
 endif()
 
 assign_source_group(${test_SRCS} ${test_HEADERS})

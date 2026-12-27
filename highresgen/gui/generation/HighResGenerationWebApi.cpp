@@ -21,13 +21,13 @@
 #include "../../core/generation/HighResEdgeFeatherDetector.h"
 #include "../../core/web/HighResWebTypes.h"
 
-#include "../../../client/filters/xBRZ/xbrz.h"
-#include "../../../lib/VCMIDirs.h"
-#include "../../../lib/filesystem/CArchiveLoader.h"
-#include "../../../lib/filesystem/CZipLoader.h"
-#include "../../../lib/filesystem/Filesystem.h"
-#include "../../../lib/modding/ModScope.h"
-#include "../../../vcmiqt/convpathqstring.h"
+#include "xbrz.h"
+#include "lib/VCMIDirs.h"
+#include "lib/filesystem/CArchiveLoader.h"
+#include "lib/filesystem/CZipLoader.h"
+#include "lib/filesystem/Filesystem.h"
+#include "lib/modding/ModScope.h"
+#include "vcmiqt/convpathqstring.h"
 
 #include <QBuffer>
 #include <QFile>

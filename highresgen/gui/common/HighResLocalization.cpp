@@ -11,11 +11,11 @@
 
 #include "HighResLocalization.h"
 
-#include "../../../lib/VCMIDirs.h"
-#include "../../../lib/json/JsonNode.h"
-#include "../../../lib/logging/CLogger.h"
-#include "../../../lib/texts/Languages.h"
-#include "../../../vcmiqt/convpathqstring.h"
+#include "lib/VCMIDirs.h"
+#include "lib/json/JsonNode.h"
+#include "lib/logging/CLogger.h"
+#include "lib/texts/Languages.h"
+#include "vcmiqt/convpathqstring.h"
 
 #include <QCoreApplication>
 #include <QDir>

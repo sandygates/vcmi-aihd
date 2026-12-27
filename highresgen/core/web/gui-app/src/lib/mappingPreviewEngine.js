@@ -2875,7 +2875,7 @@ export function createMappingPreviewEngine(ctx) {
           shadowMode: effectiveShadowMode,
           flipX: pair?.process?.flipX === true,
           fit: fitVal,
-          ...(effectiveBg ? { background: effectiveBg } : {}),
+          background: effectiveBg,
           ...(explicitCrop ? { crop: explicitCrop } : {}),
           ...(trimVal !== null ? { trim: trimVal } : {}),
           previewScale: 4,

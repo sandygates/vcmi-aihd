@@ -15,13 +15,13 @@
 #include "../widgets/HighResWidgets.h"
 
 #include "../../core/generation/HighResAlgorithmCatalog.h"
-#include "../../../client/filters/xBRZ/xbrz.h"
-#include "../../../lib/GameLibrary.h"
-#include "../../../lib/VCMIDirs.h"
-#include "../../../lib/filesystem/Filesystem.h"
-#include "../../../lib/logging/CLogger.h"
-#include "../../../lib/modding/ModScope.h"
-#include "../../../vcmiqt/convpathqstring.h"
+#include "../../common/HighResConfigPaths.h"
+#include "xbrz.h"
+#include "lib/VCMIDirs.h"
+#include "lib/filesystem/Filesystem.h"
+#include "lib/logging/CLogger.h"
+#include "lib/modding/ModScope.h"
+#include "vcmiqt/convpathqstring.h"
 
 #include <QCryptographicHash>
 #include <QAbstractScrollArea>
@@ -184,11 +184,8 @@ QString sourceConfigName(const QString & configName)
 
 QString sourceConfigRootDirectory(const QString & sourceId)
 {
-	return QDir(QCoreApplication::applicationDirPath())
-		.filePath(
-			QStringLiteral("config/aihd/%1")
-				.arg(sourceConfigDirectoryName(sourceId))
-		);
+	return QDir(HighResConfigPaths::aihdRootDirectory())
+		.filePath(sourceConfigDirectoryName(sourceId));
 }
 
 QString sourceConfigDirectory(
@@ -1047,7 +1044,8 @@ bool ensureGameDataAvailable(QString & error)
 	{
 		if(!CResourceHandler::getCurrent().hasLoader(ModScope::scopeBuiltin()))
 		{
-			initializeBaseFilesystem(false);
+			CResourceHandler::initialize();
+			CResourceHandler::load("config/filesystem.json", false);
 			logGlobal->debug("VCMI base filesystem initialized");
 		}
 	}

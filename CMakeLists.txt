@@ -92,6 +92,7 @@ else()
 	endif()
 	option(ENABLE_LAUNCHER "Enable compilation of launcher" ON)
 	option(ENABLE_HIGH_RES_GENERATOR "Build the standalone high-resolution graphics generator" ON)
+	option(ENABLE_VCMIQT "Enable compilation of vcmiqt helper library" OFF)
 endif()
 
 if(IOS)
@@ -699,7 +700,7 @@ if(WIN32 AND USING_CONAN AND EXISTS "${CONAN_RUNTIME_LIBS_FILE}")
 	endif()
 endif()
 
-if(ENABLE_LAUNCHER OR ENABLE_EDITOR OR ENABLE_HIGH_RES_GENERATOR)
+if(ENABLE_LAUNCHER OR ENABLE_EDITOR OR ENABLE_HIGH_RES_GENERATOR OR ENABLE_VCMIQT)
 	if(ANDROID)
 		# required by Qt, see Qt5AndroidSupport.cmake
 		set(QT_ANDROID_APPLICATION_BINARY vcmilauncher)
@@ -831,7 +832,7 @@ else()
 endif()
 
 # common Qt paths
-if(ENABLE_LAUNCHER OR ENABLE_EDITOR OR ENABLE_HIGH_RES_GENERATOR)
+if(ENABLE_LAUNCHER OR ENABLE_EDITOR OR ENABLE_HIGH_RES_GENERATOR OR ENABLE_VCMIQT)
 	get_target_property(qmakePath Qt${QT_VERSION_MAJOR}::qmake IMPORTED_LOCATION)
 	get_filename_component(qtBinDir "${qmakePath}/../" ABSOLUTE)
 endif()
@@ -860,11 +861,11 @@ if (ENABLE_CLIENT OR ENABLE_SERVER)
 	add_subdirectory(server)
 endif()
 
-if(ENABLE_LAUNCHER OR ENABLE_EDITOR OR ENABLE_HIGH_RES_GENERATOR)
+if(ENABLE_LAUNCHER OR ENABLE_EDITOR OR ENABLE_HIGH_RES_GENERATOR OR ENABLE_VCMIQT)
 	add_subdirectory(vcmiqt)
 endif()
 
-if(WIN32 AND ENABLE_HIGH_RES_GENERATOR AND NOT ENABLE_SINGLE_APP_BUILD)
+if(WIN32 AND ENABLE_HIGH_RES_GENERATOR AND NOT ENABLE_SINGLE_APP_BUILD AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/highresgen/CMakeLists.txt")
 	add_subdirectory(highresgen)
 endif()
 
@@ -910,7 +911,7 @@ if(ANDROID)
 	file(WRITE "${ANDROID_PACKAGE_SOURCE_DIR}/vcmi-app/gradle.properties"
 "SDL_JAVA_SRC_DIR=${SDL_JAVA_SRC_DIR}
 androidNdkPath=${CMAKE_ANDROID_NDK}
-signingRoot=${CMAKE_SOURCE_DIR}/CI/android
+signingRoot=${PROJECT_SOURCE_DIR}/CI/android
 ${ANDROID_GRADLE_PROPERTIES_MULTILINE}"
 	)
 
@@ -918,7 +919,7 @@ ${ANDROID_GRADLE_PROPERTIES_MULTILINE}"
 		set(stlLibName "${CMAKE_SHARED_LIBRARY_PREFIX}${ANDROID_STL}${CMAKE_SHARED_LIBRARY_SUFFIX}")
 		vcmi_install_libs_symlink("${CMAKE_SYSROOT}/usr/lib/${ANDROID_SYSROOT_LIB_SUBDIR}/${stlLibName}")
 	endif()
-else()
+elseif(PROJECT_IS_TOP_LEVEL)
 	install(DIRECTORY scripts DESTINATION ${DATA_DIR})
 	install(DIRECTORY config DESTINATION ${DATA_DIR})
 	if (ENABLE_CLIENT OR ENABLE_SERVER)
@@ -938,6 +939,7 @@ endif()
 #       Packaging section             #
 #######################################
 
+if(PROJECT_IS_TOP_LEVEL)
 # This needs to be removed in future when successfully set OpenSign CI step for binaries signing to avoid resigning MS Redist / UCRT
 if(MSVC)
 	SET(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ${BIN_DIR})
@@ -1088,3 +1090,4 @@ else()
 endif()
 
 include(CPack)
+endif()

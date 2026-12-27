@@ -12,7 +12,7 @@
 #include "../HighResModGenerator.h"
 #include "../internal/HighResGenerationInternal.h"
 
-#include "../../../../lib/VCMIDirs.h"
+#include "lib/VCMIDirs.h"
 
 #include <QBuffer>
 #include <QDir>
@@ -55,7 +55,7 @@ void HighResModGenerator::benchmark(const QString & modelDirectory)
 	};
 	if(canceled())
 		return;
-	if(running.load() || realEsrganPool.empty())
+	if(realEsrganPool.empty())
 	{
 		failBenchmark(tr("Cannot benchmark while generation is running."));
 		return;

@@ -12,7 +12,8 @@
 
 #include "AnimationMappingEditorServer.h"
 
-#include "../../../../lib/VCMIDirs.h"
+#include "../../../common/HighResConfigPaths.h"
+#include "lib/VCMIDirs.h"
 #include "../../web/HighResWebAssets.h"
 
 #include <QBuffer>
@@ -508,8 +509,9 @@ QByteArray AnimationMappingEditorServer::resourceData(const QString & path) cons
 
 QString AnimationMappingEditorServer::configPath() const
 {
-	return QDir(QCoreApplication::applicationDirPath())
-		.filePath(QStringLiteral("config/highres-adventure-frame-mappings.json"));
+	return HighResConfigPaths::configFilePath(
+		QStringLiteral("highres-adventure-frame-mappings.json")
+	);
 }
 
 QJsonObject AnimationMappingEditorServer::loadConfigReviewData(QString & error) const

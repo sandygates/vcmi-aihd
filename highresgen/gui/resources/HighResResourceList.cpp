@@ -14,11 +14,11 @@
 #include "../dialog/HighResModDialog.h"
 #include "../widgets/HighResWidgets.h"
 
-#include "../../../lib/filesystem/CArchiveLoader.h"
-#include "../../../lib/filesystem/Filesystem.h"
-#include "../../../lib/modding/ModScope.h"
-#include "../../../lib/VCMIDirs.h"
-#include "../../../vcmiqt/convpathqstring.h"
+#include "lib/filesystem/CArchiveLoader.h"
+#include "lib/filesystem/Filesystem.h"
+#include "lib/modding/ModScope.h"
+#include "lib/VCMIDirs.h"
+#include "vcmiqt/convpathqstring.h"
 
 #include <QIcon>
 

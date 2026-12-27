@@ -10,7 +10,7 @@
 
 #pragma once
 
-#include "../../../lib/logging/CLogger.h"
+#include "lib/logging/CLogger.h"
 
 #include <QObject>
 #include <QString>

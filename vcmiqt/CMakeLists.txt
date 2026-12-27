@@ -34,7 +34,7 @@ if(WIN32)
 	set(VCMI_ORIGINAL_FILENAME "${VCMI_QT_OUTPUT_NAME}.dll")
 	set(VCMI_ICON_RESOURCE "")
 	set(vcmiqt_ICON "${CMAKE_CURRENT_BINARY_DIR}/VCMI_vcmiqt_versioninfo.rc")
-	configure_file("${CMAKE_SOURCE_DIR}/win/WindowsFileInfo.rc.in" "${vcmiqt_ICON}" @ONLY)
+	configure_file("${PROJECT_SOURCE_DIR}/win/WindowsFileInfo.rc.in" "${vcmiqt_ICON}" @ONLY)
 	target_sources(vcmiqt PRIVATE ${vcmiqt_ICON})
 	set_target_properties(vcmiqt
 		PROPERTIES

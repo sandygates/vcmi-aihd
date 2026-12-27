@@ -12,12 +12,13 @@
 #include "HighResMappingModel.h"
 
 #include "../common/HighResDialogHelpers.h"
+#include "../../common/HighResConfigPaths.h"
 
 #include "../../core/generation/HighResModGenerator.h"
 #include "../../core/generation/internal/HighResGenerationInternal.h"
 #include "../../realesrgan_mvp/src/SpecializedMapping.h"
-#include "../../../lib/VCMIDirs.h"
-#include "../../../lib/json/JsonNode.h"
+#include "lib/VCMIDirs.h"
+#include "lib/json/JsonNode.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -87,8 +88,9 @@ bool readJsonObject(
 
 QString userMappingPath()
 {
-	return QDir(QCoreApplication::applicationDirPath())
-		.filePath(QStringLiteral("config/highres-user-mappings.json"));
+	return HighResConfigPaths::configFilePath(
+		QStringLiteral("highres-user-mappings.json")
+	);
 }
 
 QJsonObject resourcePathJson(const ResourcePath & resource)

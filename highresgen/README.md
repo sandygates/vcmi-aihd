@@ -1,76 +1,67 @@
-# 独立高分辨率资源生成器
+# 独立高分辨率资源生成器（VCMI High Resolution Generator）
 
-本目录负责独立的高分辨率图形生成应用程序。
+本仓库负责面向 VCMI / 《英雄无敌 3》的高分辨率图形与 AI 高清 Mod 生成工具，支持**两种构建与发布模式**：
 
-构建目标（Targets）：
+1. **与 VCMI 联合构建与发布**：作为 VCMI fork 仓库下的 `highresgen/` Git Submodule，复用 VCMI 主工程的 `vcmi` / `vcmiqt` 目标与安装流程，随 VCMI 一同发布。
+2. **独立构建与独立发布**：单独检出本仓库作为顶层 CMake 工程，通过 `VCMI_SOURCE_DIR`（默认探测同级 `../vcmi`，或通过 `VCMI_GIT_REPOSITORY` + `VCMI_GIT_TAG` 拉取）以 **`ENABLE_MINIMAL_LIB=ON`** 仅编译 VCMI 最小基础库（VFS/LOD/ZIP、JSON、日志、目录与 `vcmiqt`，完全跳过游戏引擎、战斗、AI、Lua、SDL、FFmpeg、TBB），产出可独立运行的绿色包 / ZIP 发布包。
 
-- `vcmihighresgen_gui`：Qt Widgets 前端界面。
+## 构建目标（Targets）
+
+- `vcmihighresgen_gui`：Qt Widgets 前端界面与内嵌 Web 工作区服务。
 - `highres_realesrgan_core`：在独立进程中执行生成的核心程序。
-- `vcmihighresgen_worker`：为保持兼容性而保留的旧版 worker 进程。
 - `vcmiHighResImageCore`：图像处理、合成与分割模块。
-- `vcmiHighResGeneration`：生成编排与模型推理模块。
-- `vcmiHighResEditors`：浏览器编辑器后端模块。
-- `vcmiHighResGeneratorCore`：供上述可执行文件共同链接的聚合目标。
+- `vcmiHighResGeneration`：资产发现、分类、仓库状态、估算与基准测试模块。
+- `vcmiHighResEditors`：浏览器编辑器后端模块（`cpp-httplib`）。
+- `vcmiHighResGeneratorCore`：供 GUI 链接的聚合目标。
+- `vcmihighrestest` / `highres_realesrgan_core_tests`：单元测试（开启 `HIGHRES_BUILD_TESTS=ON` 时构建）。
 
-目录结构：
+## 目录结构
 
-- `core/generation/`：公共生成器 API 及其内部共享依赖。
-- `core/generation/animation/`：动画目录与映射审核数据。
-- `core/generation/backend/`：外部推理后端进程编排。
-- `core/generation/catalog/`：资源发现与分类归属。
-- `core/generation/estimation/`：资源工作量与输出体积估算。
-- `core/generation/inference/`：Real-ESRGAN 与 GFPGAN 推理后端。
-- `core/generation/internal/`：各生成流水线共享的内部辅助工具。
-- `core/generation/legacy/`：原生 DEF 解码器。
-- `core/generation/lifecycle/`：生成器启动、取消、完成与清理流程。
-- `core/generation/output/`：输出路径、Mod 状态、收尾处理与 manifest 写入。
-- `core/generation/pipeline/`：直连流水线的运行时队列、执行器、动画源准备、图像阶段与后端基准测试。
-- `core/generation/preparation/`：源图解码与推理前准备。
-- `core/generation/reporting/`：进度、预计剩余时间（ETA）、耗时统计、日志与运行摘要。
-- `core/composition/`：特定资源类型的合成与调色板逻辑。
-- `core/imaging/`：共享图像处理辅助模块。
-- `core/segmentation/`：遮罩细化与抠图算法。
-- `core/resources/`：资源元数据与帧映射表。
-- `core/editors/animation-mapping/`：动画映射编辑器。
-- `core/editors/cutout-boundary/`：抠图边界编辑器。
-- `core/tools/`：离线分析脚本。
-- `tools/quality_eval/`：通用高清质量评判标准（`STANDARDS.md` / `standards.json`）、分层算法引擎（`algo/`）与多候选交互对比 UI（`ui/`），为本项目所有图片对比与选型评比的默认工具。
-- `core/ncnn/`、`core/facedetection/` 与 `core/gfpgan/`：第三方依赖源码。
-- `dependencies/`：ncnn 与 ONNX Runtime 的依赖查找配置。
+- `cmake/`：独立打包（`HighResPackaging.cmake`）、Windows 目录链接脚本（`CreateLink.cmake`）与 EXE 版本信息模板（`WindowsFileInfo.rc.in`）。
+- `config/`：`aihd/` 下的 4 套高清方案配置（`Real-ESRGAN`、`ImageSR-2-Flash`、`Optimal`、`SeedVR2`）与兼容映射配置。
+- `core/`：图像处理、合成、分割、推理后端（Real-ESRGAN / GFPGAN / BiRefNet）、资产目录、仓库管理、浏览器编辑器后端以及 `ncnn` 子模块（固定 `20261020` 版本 `7e36d25cb153092ba87a60530455c7376fedf452`）。
+- `gui/`：Qt Widgets 主界面、生成控制器、映射预览、方案管理与多语言翻译。
+- `pipeline_next/`：零外部依赖的 8 阶段线性生成流水线内核。
+- `realesrgan_mvp/`：独立生成核心进程 `highres_realesrgan_core` 与 Python 推理 worker（SeedVR2 / Kandinsky ImageSR / FLUX.2-Klein）。
+- `runtime/`：Real-ESRGAN、ONNX Runtime DirectML、可选 GFPGAN 与 Web 静态资产的构建后复制及安装规则。
+- `dependencies/`：ncnn 与 ONNX Runtime DirectML 依赖查找配置。
+- `third-party/`：自包含的 `xBRZ`（GPL-3.0）与 `nlohmann/json.hpp`。
+- `tools/`：`quality_eval/` 质量评测框架与 `auto_cutout/` 抠图工具。
+- `tests/`：单元测试与测试夹具（`testdata/`）。
+- `conanfile.py`：独立模式最小 Conan 依赖清单（仅 Boost、ZLIB、minizip、libiconv、Qt5、GTest）。
 
-公共生成选项与结果类型定义在 `core/generation/HighResGenerationTypes.h`；生成器类 API 定义在 `HighResModGenerator.h`。其实现按职责拆分为多个模块，而非堆叠在单个编译单元中。内部共享私有依赖位于 `internal/HighResGenerationCommon.h`。
+## 运行机制
 
-- `gui/dialog/`：主窗口及其生命周期管理。
-- `gui/generation/`：生成状态管理与 worker 进程控制。
-- `gui/resources/`：资源发现、资源树持久化、树交互与列表展示。
-- `gui/preview/`：预览状态与渲染。
-- `gui/widgets/`：可复用的 Qt 控件。
-- `gui/common/`：通用格式化、资源键与应用程序辅助工具。
-- `gui/mappings/`：旧版映射 JSON 转换与映射选择器。
-- `realesrgan_mvp/`：当前的低依赖生成核心。
-- `worker/`：旧版命令行生成进程。
-- `runtime/`：Real-ESRGAN 与 GFPGAN 运行时打包配置。
+- GUI 默认在自身同级目录查找 `highres_realesrgan_core.exe`（支持 `VCMI_HIGH_RES_REALESRGAN_CORE` 覆盖），通过 `--control-pipe` 全双工命名管道发送强类型 `GenerationJob` 并消费进度/事件。
+- VCMI Launcher 在同级目录或 `highresgen/` 查找 `vcmihighresgen_gui.exe`（支持 `VCMI_HIGH_RES_GENERATOR_GUI` 覆盖）。
+- 配置目录按以下顺序解析：`VCMI_HIGHRES_CONFIG_DIR` → `<exeDir>/config`（独立发布 / VCMI 安装包）→ `<exeDir>/highres/config`（联合开发期目录链接）。
+- 默认启动精简模式；传入 `--advanced` 进入完整工作台模式，`--simple` 进入精简模式。
 
-各应用与库目录均包含独立的 `CMakeLists.txt`，内部源码分组由对应的目标自行维护。
+## 构建与发布
 
-ncnn 子模块固定在 `20261020` 版本（`7e36d25cb153092ba87a60530455c7376fedf452`），嵌套的 `glslang` 子模块跟随该 ncnn 版本所记录的提交。
-
-GUI 默认会在自身同级目录下查找 `highres_realesrgan_core.exe`，也可通过环境变量 `VCMI_HIGH_RES_REALESRGAN_CORE` 或配置项 `VCMI/HighResGenerator/coreExecutable` 覆盖该路径。启动器（launcher）会在自身同级目录下查找 `vcmihighresgen_gui.exe`，并支持通过 `VCMI_HIGH_RES_GENERATOR_GUI` 覆盖。
-
-GUI 通过 `GenerationWorkerClient` 发送强类型的 `GenerationJob`。客户端会以 `--control-pipe` 参数启动 `highres_realesrgan_core.exe`，并在单条全双工命名管道上交换带帧边界的 JSON 消息。通信协议涵盖带版本号的能力握手、任务提交、含剩余时间的进度上报、资源级事件、任务取消与终止事件。
-
-默认启动的 GUI 是完整的资源选择窗口；运行 `vcmihighresgen_gui.exe --simple` 可打开精简版生成窗口。两个窗口均通过同一套新核心适配器来启动和取消生成任务。
-
-每个选中的配置目录均可通过 `processing.json` 定义输出后处理参数。`config/aihd/data/Real-ESRGAN/processing.json` 包含默认的源色深量化与双边降噪设置。SeedVR2 配置刻意不提供处理配置文件，从而跳过量化和降噪，直接输出完整的 8 位色彩。
-
-核心进程仍然支持通过 `--manifest` 接收外部 JSON 输入。生成产物由核心进程直接写出，GUI 负责消费状态事件并记录会话日志。归档内的输入资源以“归档路径 + 条目名”的形式传递，核心进程直接读取而无需在 GUI 侧建立临时输入暂存目录。已生成的图像缓存仅保存在当前任务的内存中。
-
-高级 GUI 会列出已配置的映射（包括 `Adventure Frame Mappings`），并按分组提供复选框。勾选的分组会被转换为通用 manifest 映射，其源动画则作为 `skip` 分类输入传入。配置中的 `process` 条目支持 `fit`、`cutout`、`flipX`、`trim` 与 `crop`，无需单独的动画映射格式。抠图多边形会被列为前景抠图映射：每个配置的前景源会展开到具体目标，审核后的轮廓会被转换为通用遮罩操作。映射窗口可同时预览目标原图与通用映射后的结果。
-
-构建命令：
+### 1. 在 VCMI 联合工程中构建（Windows）
 
 ```powershell
-cmake --build build --config Debug --target vcmihighresgen_gui
+cmake --build build --config Debug --target vcmihighresgen_gui -- /m
 ```
 
-GUI 目标依赖于 `highres_realesrgan_core`。当 Qt 依赖包仅提供 Debug 产物时，请使用 Debug 配置构建独立 GUI。
+### 2. 独立构建与独立发布（Windows）
+
+```powershell
+# 1) 如尚未准备依赖，可用精简版 conanfile.py 安装最小依赖
+conan install . --output-folder=conan-msvc --build=missing
+
+# 2) 配置独立工程（默认自动探测同级 ../vcmi，也可显式指定 -DVCMI_SOURCE_DIR 或 -DVCMI_GIT_REPOSITORY）
+cmake -S . -B build `
+  -DCMAKE_TOOLCHAIN_FILE=conan-msvc/conan_toolchain.cmake `
+  -DVCMI_SOURCE_DIR=D:/DEV/src/vcmi `
+  -DHIGHRES_BUILD_TESTS=ON
+
+# 3) 编译并运行单元测试
+cmake --build build --config Debug --target vcmihighresgen_gui vcmihighrestest -- /m
+ctest --test-dir build -C Debug --output-on-failure
+
+# 4) 生成独立发布目录或 ZIP 安装包
+cmake --install build --config Release --prefix dist/vcmi-highresgen
+cpack --config build/CPackConfig.cmake -C Release
+```

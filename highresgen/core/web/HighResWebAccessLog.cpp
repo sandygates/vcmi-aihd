@@ -12,8 +12,8 @@
 
 #include "HighResWebAccessLog.h"
 
-#include "../../../lib/VCMIDirs.h"
-#include "../../../vcmiqt/convpathqstring.h"
+#include "lib/VCMIDirs.h"
+#include "vcmiqt/convpathqstring.h"
 
 #include <QDir>
 #include <QFileInfo>
