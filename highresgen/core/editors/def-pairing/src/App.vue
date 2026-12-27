@@ -363,6 +363,96 @@ function persistSelectionState() {
   saveViewPreferences();
 }
 
+function targetMatchesLeftSearch(item, frameIndex) {
+  const query = search.value.trim().toLocaleLowerCase();
+  if (!query) {
+    return true;
+  }
+  if ((item?.name || "").toLocaleLowerCase().includes(query)) {
+    return true;
+  }
+  const pair = pairForLeftFrame(item.id, frameIndex);
+  if (pair) {
+    const right = rightById.value.get(Number(pair.rightId));
+    if (
+      right
+      && `${right.name || ""}:${frameLabel(right, Number(pair.rightFrameIndex))}`
+        .toLocaleLowerCase()
+        .includes(query)
+    ) {
+      return true;
+    }
+  }
+  const external = externalPairs.value.get(framePairKey(item.id, frameIndex));
+  if (external) {
+    const externalNames = Array.isArray(external.mappingNames) && external.mappingNames.length
+      ? external.mappingNames.join(", ")
+      : String(external.mappingName || "");
+    const externalText = [
+      externalNames,
+      external.sourceName || "",
+      external.source || "",
+      "其他映射",
+    ]
+      .join(" ")
+      .toLocaleLowerCase();
+    if (externalText.includes(query)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function ensureTargetVisibleInLeftList(item, frameIndex) {
+  if (!item) {
+    return;
+  }
+  const pair = pairForLeftFrame(item.id, frameIndex);
+  if (!pair && (filter.value === "mapped" || filter.value === "low")) {
+    filter.value = "all";
+  } else if (pair && filter.value === "unpaired") {
+    filter.value = "all";
+  } else if (pair && filter.value === "low" && Number(pair.score) >= LOW_CONFIDENCE) {
+    filter.value = "all";
+  }
+  if (!targetMatchesLeftSearch(item, frameIndex)) {
+    search.value = "";
+  }
+}
+
+function parsePairParams(params = {}) {
+  if (!params || typeof params !== "object") {
+    return { leftId: null, leftFrame: null };
+  }
+  if (typeof params.pair === "string" && params.pair.includes(":")) {
+    const [rawLeftId, rawLeftFrame] = params.pair.split(":");
+    const leftId = Number(rawLeftId);
+    const leftFrame = Number(rawLeftFrame);
+    if (Number.isInteger(leftId) && leftId >= 0) {
+      return {
+        leftId,
+        leftFrame: Number.isInteger(leftFrame) && leftFrame >= 0 ? leftFrame : 0,
+      };
+    }
+  }
+  const rawLeftId = params.leftId;
+  if (rawLeftId !== null && rawLeftId !== undefined && rawLeftId !== "") {
+    const leftId = Number(rawLeftId);
+    if (Number.isInteger(leftId) && leftId >= 0) {
+      const rawLeftFrame = params.leftFrame;
+      const leftFrame =
+        rawLeftFrame !== null && rawLeftFrame !== undefined && rawLeftFrame !== ""
+          ? Number(rawLeftFrame)
+          : 0;
+      return {
+        leftId,
+        leftFrame: Number.isInteger(leftFrame) && leftFrame >= 0 ? leftFrame : 0,
+      };
+    }
+  }
+  return { leftId: null, leftFrame: null };
+}
+
 function restoreSelectionState() {
   const locationState = viewStateFromLocation();
   const hasExplicitLocationSelection =
@@ -415,7 +505,9 @@ function restoreSelectionState() {
   const pair = pairForLeftFrame(item.id, selectedLeftFrame.value);
   const hasLocationSelection =
     state.leftId !== null || state.rightId !== null;
-  if (hasLocationSelection && !pair && filter.value === "mapped") {
+  if (hasExplicitLocationSelection) {
+    ensureTargetVisibleInLeftList(item, selectedLeftFrame.value);
+  } else if (hasLocationSelection && !pair && filter.value === "mapped") {
     filter.value = "all";
   }
   const firstCandidate = (item.candidates || []).find(
@@ -1012,8 +1104,11 @@ function updatePairProcess(patch) {
     }
     if (Object.prototype.hasOwnProperty.call(patch, "background")) {
       const bg = typeof patch.background === "string" ? patch.background.trim() : "";
+      const docBg = String(documentProcess.value?.background || "").trim();
       if (bg) {
         nextProcess.background = bg;
+      } else if (docBg) {
+        nextProcess.background = "";
       } else {
         delete nextProcess.background;
       }
@@ -1042,7 +1137,7 @@ function updatePairProcess(patch) {
         }
       } else {
         delete nextProcess.placements;
-        if (!patch.background) {
+        if (!patch.background && !String(documentProcess.value?.background || "").trim()) {
           delete nextProcess.background;
         }
       }
@@ -1154,8 +1249,15 @@ function describePairConfig(process, cutoutMode) {
   }
   if (Array.isArray(process?.placements) && process.placements.length > 0) {
     parts.push(t("compositePart", { count: process.placements.length }));
-    if (String(process?.background || "").trim().toLowerCase() === "clean-target") {
+  }
+  const rawBg = String(process?.background || "").trim();
+  if (rawBg) {
+    const bgLower = rawBg.toLowerCase();
+    if (bgLower === "clean-target" || bgLower === "target") {
       parts.push(t("compositeBgPart"));
+    } else {
+      const shortBg = rawBg.includes("|") ? rawBg.slice(rawBg.lastIndexOf("|") + 1) : rawBg;
+      parts.push(t("compositeBgResourcePart", { label: shortBg }));
     }
   }
   if (process?.flipX === true) {
@@ -1408,14 +1510,18 @@ function scrollSelectedRowIntoView(side) {
       candidatePanel.value?.revealSelectedFrame();
       return;
     }
-    const mappingRoot = document.querySelector("mapping-panel")?.shadowRoot;
+    if (pairingTable.value?.revealSelectedFrame?.()) {
+      return;
+    }
+    const root = workspace.value || document;
+    const mappingRoot = root.querySelector("mapping-panel")?.shadowRoot;
     const row =
       mappingRoot?.querySelector(".frame-row.is-active")
       || mappingRoot?.querySelector(".pair-row.is-active");
     if (!row) {
       return;
     }
-    const scroller = row.closest(".sheet-wrap");
+    const scroller = row.closest(".table-wrap") || row.closest(".sheet-wrap");
     if (scroller) {
       revealRowInScroller(row, scroller);
     } else {
@@ -1426,21 +1532,26 @@ function scrollSelectedRowIntoView(side) {
 
 function alignSelectedRows() {
   void nextTick(() => {
+    pairingTable.value?.revealSelectedFrame?.();
     candidatePanel.value?.revealSelectedFrame();
     requestAnimationFrame(() => {
-      const mappingRoot = document.querySelector("mapping-panel")?.shadowRoot;
+      pairingTable.value?.revealSelectedFrame?.();
+      candidatePanel.value?.revealSelectedFrame();
+      const root = workspace.value || document;
+      const mappingRoot = root.querySelector("mapping-panel")?.shadowRoot;
       const leftRow =
         mappingRoot?.querySelector(".frame-row.is-active")
         || mappingRoot?.querySelector(".pair-row.is-active");
       const rightRow =
-        document.querySelector(".candidate-pane .frame-row.is-active")
-        || document.querySelector(
+        root.querySelector(".candidate-pane .frame-row.is-active")
+        || root.querySelector(
           ".candidate-pane .candidate-sheet tbody tr.is-active"
         );
       if (!leftRow) {
         return;
       }
-      const leftScroller = leftRow.closest(".sheet-wrap");
+      const leftScroller =
+        leftRow.closest(".table-wrap") || leftRow.closest(".sheet-wrap");
       const rightScroller = rightRow?.closest(".candidate-table-wrap") || null;
       if (!leftScroller || !rightRow || !rightScroller) {
         if (leftScroller) {
@@ -2356,17 +2467,39 @@ function updateParams(nextParams = {}) {
   if (!nextParams || typeof nextParams !== "object") {
     return;
   }
-  if (typeof nextParams.pair === "string" && nextParams.pair.includes(":")) {
-    const [rawLeftId, rawLeftFrame] = nextParams.pair.split(":");
-    const leftId = Number(rawLeftId);
-    const leftFrame = Number(rawLeftFrame);
-    if (
-      Number.isInteger(leftId)
-      && leftItems.value.some((item) => item.id === leftId)
-    ) {
-      selectLeft(leftId, Number.isInteger(leftFrame) ? leftFrame : 0);
-    }
+  const { leftId, leftFrame } = parsePairParams(nextParams);
+  if (leftId === null) {
+    return;
   }
+  const targetFrame = leftFrame ?? 0;
+  const item = leftItems.value.find((candidate) => candidate.id === leftId);
+  if (!item) {
+    updateViewState({
+      pair: framePairKey(leftId, targetFrame),
+      left: null,
+      leftFrame: null,
+      right: null,
+      rightFrame: null,
+      side: "left",
+    });
+    return;
+  }
+  const clampedFrame = Math.min(
+    Math.max(0, targetFrame),
+    frameCountFor(item) - 1
+  );
+  const applySelection = () => {
+    ensureTargetVisibleInLeftList(item, clampedFrame);
+    performSelectLeft(leftId, clampedFrame);
+  };
+  const willChange =
+    Number(leftId) !== Number(selectedLeftId.value)
+    || Number(clampedFrame) !== Number(selectedLeftFrame.value);
+  if (!willChange) {
+    applySelection();
+    return;
+  }
+  guardUnsaved(applySelection);
 }
 
 function activate(info = {}) {

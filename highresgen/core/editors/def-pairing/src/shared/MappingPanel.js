@@ -924,9 +924,16 @@ class MappingPanel extends HTMLElement {
       this.rebuildModel();
     }
     if (!this.resizeObserver && typeof ResizeObserver !== "undefined") {
-      this.resizeObserver = new ResizeObserver(
-        () => this.scheduleWindowRender()
-      );
+      this.resizeObserver = new ResizeObserver(() => {
+        if (this.pendingScrollKey && this.tableWrap.clientHeight > 0) {
+          const key = this.pendingScrollKey;
+          this.pendingScrollKey = "";
+          this.revealIndex(this.rowIndexByKey.get(key));
+          this.renderWindow(true);
+          return;
+        }
+        this.scheduleWindowRender();
+      });
       this.resizeObserver.observe(this.tableWrap);
     }
     if (!this._unsubLang && window.VcmiHighresI18n?.onChange) {
@@ -1611,6 +1618,28 @@ class MappingPanel extends HTMLElement {
     });
   }
 
+  revealSelected() {
+    if (
+      this.state.selectedId === null
+      || this.state.selectedId === undefined
+    ) {
+      return false;
+    }
+    const key = pairKey(this.state.selectedId, this.state.selectedFrame);
+    const index = this.rowIndexByKey.get(key);
+    if (index === undefined || !this.tableWrap) {
+      return false;
+    }
+    if (this.tableWrap.clientHeight <= 0) {
+      this.pendingScrollKey = key;
+      return false;
+    }
+    this.pendingScrollKey = "";
+    this.revealIndex(index);
+    this.renderWindow(true);
+    return true;
+  }
+
   revealIndex(index) {
     if (index === undefined || !this.tableWrap) {
       return;
@@ -2139,20 +2168,23 @@ class MappingPanel extends HTMLElement {
     this.countElement.textContent = multiActive
       ? `${mpT("framesCount", { count: this.visibleRows.length })}${mpT("selectedCountSuffix", { count: checkedCount })}`
       : mpT("framesCount", { count: this.visibleRows.length });
-    const maximumScroll = Math.max(
-      0,
-      HEADER_HEIGHT + this.modelRows.length * ROW_HEIGHT
-        - this.tableWrap.clientHeight
-    );
-    this.tableWrap.scrollTop = Math.min(
-      this.tableWrap.scrollTop,
-      maximumScroll
-    );
+    const hasHeight = this.tableWrap.clientHeight > 0;
+    if (hasHeight) {
+      const maximumScroll = Math.max(
+        0,
+        HEADER_HEIGHT + this.modelRows.length * ROW_HEIGHT
+          - this.tableWrap.clientHeight
+      );
+      this.tableWrap.scrollTop = Math.min(
+        this.tableWrap.scrollTop,
+        maximumScroll
+      );
+    }
     const activeFocusedRow = this.shadowRoot?.activeElement?.closest?.(".frame-row");
     const preservedFocusKey = activeFocusedRow?.dataset?.pairKey || "";
     const scrollKey = this.pendingScrollKey || this.focusPairKey;
     const focusKey = this.focusPairKey || preservedFocusKey;
-    if (scrollKey) {
+    if (scrollKey && hasHeight) {
       this.revealIndex(this.rowIndexByKey.get(scrollKey));
     }
     this.renderWindow(force);
@@ -2164,7 +2196,9 @@ class MappingPanel extends HTMLElement {
       row?.focus({ preventScroll: true });
     }
     this.focusPairKey = "";
-    this.pendingScrollKey = "";
+    if (hasHeight) {
+      this.pendingScrollKey = "";
+    }
     this.lastRowClick = null;
     this.lastRowDoubleClick = { key: "", time: 0 };
   }

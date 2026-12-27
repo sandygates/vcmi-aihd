@@ -104,6 +104,12 @@ function opacityPercent(placement) {
           >
             <option value="">{{ t("compositeBgTransparent") }}</option>
             <option value="clean-target">{{ t("compositeBgCleanTarget") }}</option>
+            <option
+              v-if="background && background !== 'clean-target'"
+              :value="background"
+            >
+              {{ background.includes('|') ? background.slice(background.lastIndexOf('|') + 1) : background }}
+            </option>
           </select>
         </label>
         <button

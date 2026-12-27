@@ -448,7 +448,8 @@ QImage alphaChannelImage(const QImage & image)
 
 QImage buildMenuContentMask(
 	const QImage & sourceImage,
-	const QImage & backgroundImage
+	const QImage & backgroundImage,
+	int colorThreshold = 48
 )
 {
 	const QImage source = sourceImage.convertToFormat(QImage::Format_RGBA8888);
@@ -457,7 +458,7 @@ QImage buildMenuContentMask(
 	if(source.isNull() || background.isNull() || source.size() != background.size())
 		return {};
 
-	constexpr int colorThreshold = 48;
+	colorThreshold = std::clamp(colorThreshold, 1, 255);
 	const int width = source.width();
 	const int height = source.height();
 	const size_t pixelCount = static_cast<size_t>(width) * height;
@@ -1893,7 +1894,8 @@ bool processMenuKeying(
 			backgroundImage.copy(crop).convertToFormat(QImage::Format_RGBA8888);
 		contentMask = buildMenuContentMask(
 			sourceImage,
-			backgroundCrop
+			backgroundCrop,
+			operation->threshold > 0 ? operation->threshold : 48
 		);
 	}
 	HighResMvp::DecodedImage upscaled;

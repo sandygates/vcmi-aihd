@@ -1768,23 +1768,63 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 
 			const QJsonObject processMetadata =
 				process.value(QStringLiteral("metadata")).toObject();
-			QString backgroundMode = process
+			QString rawBackground = process
 				.value(QStringLiteral("background"))
 				.toString()
-				.trimmed()
-				.toLower();
-			if(backgroundMode.isEmpty())
+				.trimmed();
+			if(rawBackground.isEmpty())
 			{
-				backgroundMode = processMetadata
+				rawBackground = processMetadata
 					.value(QStringLiteral("backgroundMode"))
 					.toString()
-					.trimmed()
-					.toLower();
+					.trimmed();
 			}
+			const QString backgroundMode = rawBackground.toLower();
 			const bool usesCleanTargetBackground =
 				!specializedAlgorithm
 				&& (backgroundMode == QStringLiteral("clean-target")
 					|| backgroundMode == QStringLiteral("target"));
+			const bool usesResourceBackground =
+				!specializedAlgorithm
+				&& !rawBackground.isEmpty()
+				&& !usesCleanTargetBackground;
+			if(usesResourceBackground)
+			{
+				ConfigReference bgSource;
+				if(!parseReference(rawBackground, bgSource)
+					|| !resolveReference(bgSource))
+				{
+					logGlobal->warn(
+						"HD mapping background resource is unavailable in %s: %s",
+						mappingFile.toStdString(),
+						rawBackground.toStdString()
+					);
+					continue;
+				}
+				resolvePhysicalReference(bgSource);
+				const bool hasBgRole = std::any_of(
+					definition.sources.begin(),
+					definition.sources.end(),
+					[](const HighResMappingSource & existing)
+					{
+						return existing.role == "background";
+					}
+				);
+				if(!hasBgRole)
+				{
+					definition.sources.push_back(HighResMappingSource{
+						bgSource.resource,
+						bgSource.resource.getType() == EResType::ANIMATION
+							? HighResMvp::ManifestInputType::ANIMATION
+							: HighResMvp::ManifestInputType::IMAGE,
+						"background",
+						bgSource.groupIndex,
+						bgSource.frameIndex,
+						bgSource.physicalPath,
+						bgSource.entry,
+					});
+				}
+			}
 			QJsonArray configuredPlacements =
 				process.value(QStringLiteral("placements")).toArray();
 			if(configuredPlacements.isEmpty())
@@ -2404,7 +2444,9 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				};
 
 				const bool useCompositePlacements =
-					usesCleanTargetBackground || !configuredPlacements.isEmpty();
+					usesCleanTargetBackground
+					|| usesResourceBackground
+					|| !configuredPlacements.isEmpty();
 				if(useCompositePlacements)
 				{
 					std::string bgRole;
@@ -2431,6 +2473,27 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 						resizeBg.height = targetSize.height();
 						resizeBg.scaleWithOutput = isPrecomposedGeneric;
 						definition.mapping.operations.push_back(std::move(resizeBg));
+					}
+					else if(usesResourceBackground)
+					{
+						bgRole = "background";
+						if(isPrecomposedGeneric)
+						{
+							HighResMvp::ManifestMappingOperation upscaleBg;
+							upscaleBg.type = "upscale";
+							upscaleBg.input = bgRole;
+							definition.mapping.operations.push_back(
+								std::move(upscaleBg)
+							);
+						}
+						HighResMvp::ManifestMappingOperation fitBg;
+						fitBg.type = "fit";
+						fitBg.input = bgRole;
+						fitBg.fit = "cover";
+						fitBg.width = targetSize.width();
+						fitBg.height = targetSize.height();
+						fitBg.scaleWithOutput = isPrecomposedGeneric;
+						definition.mapping.operations.push_back(std::move(fitBg));
 					}
 					else
 					{
@@ -2462,6 +2525,17 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 						}
 						const std::string outLayer = "part:" + cacheKey;
 						std::string cur = rawRole;
+						if(stripH3Shadow && rawRole == sourceRole.toStdString())
+						{
+							HighResMvp::ManifestMappingOperation stripShadowOp;
+							stripShadowOp.type = "strip-h3-shadow";
+							stripShadowOp.input = cur;
+							stripShadowOp.output = outLayer;
+							definition.mapping.operations.push_back(
+								std::move(stripShadowOp)
+							);
+							cur = outLayer;
+						}
 						if(isPrecomposedGeneric)
 						{
 							HighResMvp::ManifestMappingOperation upscaleOp;
@@ -3148,6 +3222,9 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				mkOp.y = op.value(QStringLiteral("y")).toInt(0);
 				mkOp.horizontal = op.value(QStringLiteral("horizontal")).toBool(true);
 				mkOp.vertical = op.value(QStringLiteral("vertical")).toBool(true);
+				const int threshold = op.value(QStringLiteral("threshold")).toInt(48);
+				if(threshold > 0 && threshold <= 255)
+					mkOp.threshold = threshold;
 				definition.mapping.operations.push_back(std::move(mkOp));
 			}
 			else

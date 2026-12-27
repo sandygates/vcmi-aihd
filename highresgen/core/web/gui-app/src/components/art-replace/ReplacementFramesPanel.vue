@@ -46,6 +46,13 @@ const activeSchemeName = computed(() => (
   || ""
 ));
 
+const activeSchemePath = computed(() => {
+  const name = activeSchemeName.value;
+  if (!name) return "";
+  const matched = artReplaceState.mappings.find((m) => m.name === name);
+  return matched?.path || name;
+});
+
 const allPairs = computed(() => allMappingPairs());
 const visiblePairs = computed(() => filteredMappingPairs(allPairs.value));
 const groups = computed(() => groupedMappingPairs(visiblePairs.value));
@@ -574,6 +581,7 @@ onBeforeUnmount(() => {
     :title="t('mapping.framesHeading')"
     :count="pairCountText"
     :subtle="activeSchemeName"
+    :subtle-title="activeSchemePath"
   >
     <template #controls>
       <div class="panel-controls mapping-frames-controls">

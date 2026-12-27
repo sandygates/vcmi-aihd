@@ -51,7 +51,7 @@ const propertiesSubtle = computed(() => {
   if (!artworkState.preview.id) {
     return "";
   }
-  return previewName.value;
+  return previewPath.value || previewName.value;
 });
 
 const previewPath = computed(() => {

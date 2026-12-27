@@ -3705,9 +3705,15 @@ void HighResModDialog::guiBinaryRequest(
 			const QString outputModPath = generatedModPathForSelection(
 				resourceModel->algorithmForResource(resolved)
 			);
+			const QString ext = resolved.getType() == EResType::ANIMATION
+				? QStringLiteral(".DEF")
+				: QStringLiteral(".PCX");
+			QString lookupName = QString::fromStdString(resolved.getName());
+			if(!lookupName.endsWith(ext, Qt::CaseInsensitive))
+				lookupName += ext;
 			const auto generated = HighResModGenerator::findGeneratedResourceFrame(
 				outputModPath,
-				QString::fromStdString(resolved.getName()),
+				lookupName,
 				static_cast<int>(groupIdx.value_or(0)),
 				static_cast<int>(frameIdx.value_or(0)),
 				preferredScale,

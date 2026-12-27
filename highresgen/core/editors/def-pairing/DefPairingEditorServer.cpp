@@ -5414,6 +5414,74 @@ void DefPairingEditorServer::sendH3ShadowPreview(
 		);
 	}
 	composed = unpackContiguousRgba(outRgba, outW, outH);
+	const QString rawBg = object.value(QStringLiteral("background"))
+		.toString(documentProcess.value(QStringLiteral("background")).toString())
+		.trimmed();
+	const QString bgLower = rawBg.toLower();
+	if(!rawBg.isEmpty()
+		&& bgLower != QStringLiteral("clean-target")
+		&& bgLower != QStringLiteral("target"))
+	{
+		QString bgResource = rawBg;
+		const int pipePos = bgResource.indexOf(QLatin1Char('|'));
+		if(pipePos > 0)
+		{
+			const QString physicalPart = bgResource.left(pipePos);
+			QString restPart = bgResource.mid(pipePos + 1);
+			int bgGroup = 0;
+			int bgFrame = 0;
+			const int lastColon = restPart.lastIndexOf(QLatin1Char(':'));
+			const int prevColon = lastColon > 0 ? restPart.lastIndexOf(QLatin1Char(':'), lastColon - 1) : -1;
+			if(prevColon > 0)
+			{
+				bool gOk = false;
+				bool fOk = false;
+				const int parsedG = restPart.mid(prevColon + 1, lastColon - prevColon - 1).toInt(&gOk);
+				const int parsedF = restPart.mid(lastColon + 1).toInt(&fOk);
+				if(gOk && fOk && parsedG >= 0 && parsedF >= 0)
+				{
+					bgGroup = parsedG;
+					bgFrame = parsedF;
+					restPart = restPart.left(prevColon);
+				}
+			}
+			std::map<size_t, std::vector<QImage>> bgGroups;
+			HighResModGenerator::ResourceInfo bgInfo;
+			QString bgResolved;
+			QString bgError;
+			if(loadArchiveGroups(physicalPart, restPart, bgGroups, bgInfo, bgResolved, bgError))
+			{
+				const auto gIt = bgGroups.find(static_cast<size_t>(bgGroup));
+				if(gIt != bgGroups.end()
+					&& bgFrame >= 0
+					&& bgFrame < static_cast<int>(gIt->second.size())
+					&& !gIt->second.at(bgFrame).isNull())
+				{
+					const QImage bgImg = gIt->second.at(bgFrame).convertToFormat(QImage::Format_RGBA8888);
+					const double bgScale = std::max(
+						static_cast<double>(outW) / std::max(1, bgImg.width()),
+						static_cast<double>(outH) / std::max(1, bgImg.height())
+					);
+					const QImage bgScaled = bgImg.scaled(
+						std::max(1, static_cast<int>(std::lround(bgImg.width() * bgScale))),
+						std::max(1, static_cast<int>(std::lround(bgImg.height() * bgScale))),
+						Qt::IgnoreAspectRatio,
+						Qt::SmoothTransformation
+					);
+					QImage bgCanvas = bgScaled.copy(
+						std::max(0, (bgScaled.width() - outW) / 2),
+						std::max(0, (bgScaled.height() - outH) / 2),
+						outW,
+						outH
+					).convertToFormat(QImage::Format_RGBA8888);
+					QPainter bgPainter(&bgCanvas);
+					bgPainter.drawImage(0, 0, composed);
+					bgPainter.end();
+					composed = std::move(bgCanvas);
+				}
+			}
+		}
+	}
 
 	// Build diagnostic overlay comparing original guide shadow (cyan), new shadow (magenta),
 	// overlap (violet), and the fitted groundY baseline (amber).

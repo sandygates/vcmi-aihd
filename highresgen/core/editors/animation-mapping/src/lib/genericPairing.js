@@ -223,7 +223,7 @@ export function buildGenericCreature(context, { dedupe = true } = {}) {
     : null;
   return {
     id: singleLeftFrameIndex !== null ? singleLeftFrameIndex : leftItem.id,
-    name: singleRef ? `${mapAnimation} #${singleRef.frame}` : mapAnimation,
+    name: singleRef ? `${mapAnimation} #${singleLeftFrameIndex}` : mapAnimation,
     mapAnimation: singleRef
       ? `${mapAnimation} ${singleRef.group}:${singleRef.frame}`
       : mapAnimation,

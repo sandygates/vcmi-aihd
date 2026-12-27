@@ -1,304 +1,3301 @@
 {
-    "version": 1,
-    "process": {
-        "algorithm": "special.un-specialty",
-        "mode": "compose",
-        "sourceRole": "foreground",
-        "canvas": "target",
-        "inputs": [
-            {
-                "role": "background",
-                "source": "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:0"
-            }
-        ],
-        "metadata": {
-            "mappingType": "specialty-composition"
+    "animations": [
+        {
+            "process": {
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF"
+        },
+        {
+            "process": {
+                "shadowMode": "none"
+            },
+            "source": "DATA/H3SPRITE.LOD|CLCBOW.DEF",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF"
         }
-    },
+    ],
     "mapping": [
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:6", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:0"},
-        {"process": {"crop": {"x": 157, "y": 190, "width": 79, "height": 79}}, "source": "DATA/H3SPRITE.LOD|CLCBOW.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:1"},
-        {"process": {"crop": {"x": 168, "y": 172, "width": 99, "height": 99}}, "source": "DATA/H3SPRITE.LOD|CGRIFF.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:2"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:18", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:3"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:42", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:4"},
-        {"process": {"crop": {"x": 156, "y": 182, "width": 89, "height": 89}}, "source": "DATA/H3SPRITE.LOD|CSWORD.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:5"},
-        {"process": {"crop": {"x": 163, "y": 176, "width": 106, "height": 106}}, "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:6"},
-        {"process": {"crop": {"x": 168, "y": 164, "width": 104, "height": 104}}, "source": "DATA/H3SPRITE.LOD|CCAVLR.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:7"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:84", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:8"},
-        {"process": {"crop": {"x": 1, "y": -1, "width": 73, "height": 73}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:41", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:9"},
-        {"process": {"crop": {"x": 4, "y": 1, "width": 68, "height": 68}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:45", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:10"},
-        {"process": {"crop": {"x": 2, "y": -1, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:20", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:11"},
-        {"process": {"crop": {"x": 154, "y": 184, "width": 89, "height": 89}}, "source": "DATA/H3SPRITE.LOD|CMONKK.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:12"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:13"},
-        {"process": {"crop": {"x": 2, "y": -3, "width": 72, "height": 72}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:48", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:14"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:72", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:16"},
-        {"process": {"crop": {"x": 163, "y": 200, "width": 70, "height": 70}}, "source": "DATA/H3SPRITE.LOD|CDWARF.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:17"},
-        {"process": {"crop": {"x": 143, "y": 161, "width": 107, "height": 107}}, "source": "DATA/H3SPRITE.LOD|CTREE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:19"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:81", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:20"},
-        {"process": {"crop": {"x": 155, "y": 186, "width": 84, "height": 84}}, "source": "DATA/H3SPRITE.LOD|CELF.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:21"},
-        {"process": {"crop": {"x": 165, "y": 160, "width": 108, "height": 108}}, "source": "DATA/H3SPRITE.LOD|CUNICO.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:22"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:9", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:23"},
-        {"process": {"crop": {"x": 2, "y": -2, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:55", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:24"},
-        {"process": {"crop": {"x": 2, "y": -1, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:37", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:25"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:75", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:26"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:84", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:27"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:28"},
-        {"process": {"crop": {"x": 3, "y": -1, "width": 69, "height": 69}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:51", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:29"},
-        {"process": {"crop": {"x": 3, "y": 1, "width": 72, "height": 72}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:16", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:30"},
-        {"process": {"crop": {"x": 169, "y": 174, "width": 99, "height": 99}}, "source": "DATA/H3SPRITE.LOD|CPEGAS.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:31"},
-        {"process": {"crop": {"x": 159, "y": 193, "width": 77, "height": 77}}, "source": "DATA/H3SPRITE.LOD|CGARGO.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:32"},
-        {"process": {"crop": {"x": 152, "y": 172, "width": 96, "height": 96}}, "source": "DATA/H3SPRITE.LOD|CGENIE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:33"},
-        {"process": {"crop": {"x": 156, "y": 186, "width": 82, "height": 82}}, "source": "DATA/H3SPRITE.LOD|CSGOLE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:34"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:72", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:35"},
-        {"process": {"crop": {"x": 163, "y": 176, "width": 106, "height": 106}}, "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:36"},
-        {"process": {"crop": {"x": 174, "y": 181, "width": 87, "height": 87}}, "source": "DATA/H3SPRITE.LOD|CNAGA.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:37"},
-        {"process": {"crop": {"x": 152, "y": 172, "width": 96, "height": 96}}, "source": "DATA/H3SPRITE.LOD|CGENIE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:39"},
-        {"process": {"crop": {"x": 3, "y": 2, "width": 69, "height": 69}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:60", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:40"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:27", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:41"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:42"},
-        {"process": {"crop": {"x": 3, "y": -1, "width": 69, "height": 69}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:51", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:43"},
-        {"process": {"crop": {"x": 148, "y": 173, "width": 97, "height": 97}}, "source": "DATA/H3SPRITE.LOD|CMAGE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:44"},
-        {"process": {"crop": {"x": 3, "y": 0, "width": 70, "height": 70}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:19", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:45"},
-        {"process": {"crop": {"x": 4, "y": -2, "width": 69, "height": 69}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:53", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:46"},
-        {"process": {"crop": {"x": 173, "y": 189, "width": 91, "height": 91}}, "source": "DATA/H3SPRITE.LOD|CHHOUN.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:48"},
-        {"process": {"crop": {"x": 151, "y": 176, "width": 94, "height": 94}}, "source": "DATA/H3SPRITE.LOD|CEFREE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:49"},
-        {"process": {"crop": {"x": 146, "y": 168, "width": 99, "height": 99}}, "source": "DATA/H3SPRITE.LOD|COHDEM.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:50"},
-        {"process": {"crop": {"x": 162, "y": 200, "width": 67, "height": 67}}, "source": "DATA/H3SPRITE.LOD|CIMP.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:51"},
-        {"process": {"crop": {"x": 156, "y": 187, "width": 81, "height": 81}}, "source": "DATA/H3SPRITE.LOD|CGOG.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:53"},
-        {"process": {"crop": {"x": 163, "y": 176, "width": 106, "height": 106}}, "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:54"},
-        {"process": {"crop": {"x": 148, "y": 173, "width": 98, "height": 98}}, "source": "DATA/H3SPRITE.LOD|CPFIEN.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:55"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:75", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:56"},
-        {"process": {"crop": {"x": 3, "y": 4, "width": 69, "height": 69}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:22", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:57"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:27", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:58"},
-        {"process": {"crop": {"x": 4, "y": 1, "width": 68, "height": 68}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:45", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:59"},
-        {"process": {"crop": {"x": 2, "y": -1, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:43", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:61"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:62"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|UN44.DEF:0:63", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:63"},
-        {"process": {"crop": {"x": 156, "y": 183, "width": 84, "height": 84}}, "source": "DATA/H3SPRITE.LOD|CZOMBI.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:64"},
-        {"process": {"crop": {"x": 154, "y": 182, "width": 87, "height": 87}}, "source": "DATA/H3SPRITE.LOD|CVAMP.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:65"},
-        {"process": {"crop": {"x": 148, "y": 174, "width": 96, "height": 96}}, "source": "DATA/H3SPRITE.LOD|CLICH.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:66"},
-        {"process": {"crop": {"x": 150, "y": 177, "width": 92, "height": 92}}, "source": "DATA/H3SPRITE.LOD|CWIGHT.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:67"},
-        {"process": {"crop": {"x": 164, "y": 167, "width": 106, "height": 106}}, "source": "DATA/H3SPRITE.LOD|CBKNIG.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:68"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:39", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:69"},
-        {"process": {"crop": {"x": 152, "y": 185, "width": 88, "height": 88}}, "source": "DATA/H3SPRITE.LOD|CSKELE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:71"},
-        {"process": {"crop": {"x": 3, "y": 4, "width": 69, "height": 69}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:24", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:72"},
-        {"process": {"crop": {"x": 3, "y": 1, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:23", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:73"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:74"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:75"},
-        {"process": {"crop": {"x": 2, "y": 1, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:39", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:76"},
-        {"process": {"crop": {"x": 2, "y": 3, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:46", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:77"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:39", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:78"},
-        {"process": {"crop": {"x": 150, "y": 180, "width": 90, "height": 90}}, "source": "DATA/H3SPRITE.LOD|CHARPY.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:80"},
-        {"process": {"crop": {"x": 163, "y": 176, "width": 106, "height": 106}}, "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:81"},
-        {"process": {"crop": {"x": 149, "y": 174, "width": 94, "height": 94}}, "source": "DATA/H3SPRITE.LOD|CMINOT.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:82"},
-        {"process": {"crop": {"x": 151, "y": 180, "width": 85, "height": 85}}, "source": "DATA/H3SPRITE.LOD|CBEHOL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:83"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:9", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:85"},
-        {"process": {"crop": {"x": 166, "y": 170, "width": 101, "height": 101}}, "source": "DATA/H3SPRITE.LOD|CMCORE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:86"},
-        {"process": {"crop": {"x": 151, "y": 178, "width": 91, "height": 91}}, "source": "DATA/H3SPRITE.LOD|CTROGL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:87"},
-        {"process": {"crop": {"x": 3, "y": 6, "width": 68, "height": 68}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:38", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:88"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:27", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:89"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:90"},
-        {"process": {"crop": {"x": 3, "y": 6, "width": 68, "height": 68}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:38", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:91"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:92"},
-        {"process": {"crop": {"x": 3, "y": 1, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:23", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:93"},
-        {"process": {"crop": {"x": 2, "y": 3, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:46", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:95"},
-        {"process": {"crop": {"x": 144, "y": 164, "width": 104, "height": 104}}, "source": "DATA/H3SPRITE.LOD|CCYCLR.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:96"},
-        {"process": {"crop": {"x": 163, "y": 176, "width": 106, "height": 106}}, "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:97"},
-        {"process": {"crop": {"x": 159, "y": 194, "width": 75, "height": 75}}, "source": "DATA/H3SPRITE.LOD|CORC.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:98"},
-        {"process": {"crop": {"x": 166, "y": 165, "width": 103, "height": 103}}, "source": "DATA/H3SPRITE.LOD|CROC.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:99"},
-        {"process": {"crop": {"x": 163, "y": 200, "width": 68, "height": 68}}, "source": "DATA/H3SPRITE.LOD|CGOBLI.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:100"},
-        {"process": {"crop": {"x": 154, "y": 182, "width": 86, "height": 86}}, "source": "DATA/H3SPRITE.LOD|COGRE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:101"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:69", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:102"},
-        {"process": {"crop": {"x": 174, "y": 179, "width": 89, "height": 89}}, "source": "DATA/H3SPRITE.LOD|CBWLFR.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:103"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:104"},
-        {"process": {"crop": {"x": 154, "y": 182, "width": 86, "height": 86}}, "source": "DATA/H3SPRITE.LOD|COGRE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:105"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:9", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:106"},
-        {"process": {"crop": {"x": 4, "y": -2, "width": 69, "height": 69}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:53", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:107"},
-        {"process": {"crop": {"x": 2, "y": 3, "width": 70, "height": 70}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:44", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:108"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:69", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:109"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:110"},
-        {"process": {"crop": {"x": 172, "y": 186, "width": 93, "height": 93}}, "source": "DATA/H3SPRITE.LOD|CBASIL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:112"},
-        {"process": {"crop": {"x": 158, "y": 192, "width": 78, "height": 78}}, "source": "DATA/H3SPRITE.LOD|CGNOLL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:113"},
-        {"process": {"crop": {"x": 154, "y": 183, "width": 85, "height": 85}}, "source": "DATA/H3SPRITE.LOD|CPLIZA.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:114"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:72", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:115"},
-        {"process": {"crop": {"x": 171, "y": 185, "width": 96, "height": 96}}, "source": "DATA/H3SPRITE.LOD|CCGORG.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:116"},
-        {"process": {"crop": {"x": 158, "y": 185, "width": 79, "height": 79}}, "source": "DATA/H3SPRITE.LOD|CDRFLY.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:117"},
-        {"process": {"crop": {"x": 163, "y": 176, "width": 106, "height": 106}}, "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:118"},
-        {"process": {"crop": {"x": 174, "y": 183, "width": 86, "height": 86}}, "source": "DATA/H3SPRITE.LOD|CWYVER.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:119"},
-        {"process": {"crop": {"x": 4, "y": 1, "width": 68, "height": 68}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:45", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:120"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:27", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:121"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:18", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:122"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:84", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:123"},
-        {"process": {"crop": {"x": 2, "y": 3, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:46", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:124"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:125"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:75", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:126"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:127"},
-        {"process": {"crop": {"x": 133, "y": 144, "width": 125, "height": 125}}, "source": "DATA/H3SPRITE.LOD|CMAGEL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:128"},
-        {"process": {"crop": {"x": 147, "y": 170, "width": 99, "height": 99}}, "source": "DATA/H3SPRITE.LOD|CEELEM.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:129"},
-        {"process": {"crop": {"x": 146, "y": 166, "width": 101, "height": 101}}, "source": "DATA/H3SPRITE.LOD|CFELEM.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:130"},
-        {"process": {"crop": {"x": 168, "y": 170, "width": 100, "height": 100}}, "source": "DATA/H3SPRITE.LOD|CWELEM.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:131"},
-        {"process": {"crop": {"x": 133, "y": 144, "width": 125, "height": 125}}, "source": "DATA/H3SPRITE.LOD|CMAGEL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:132"},
-        {"process": {"crop": {"x": 147, "y": 170, "width": 99, "height": 99}}, "source": "DATA/H3SPRITE.LOD|CEELEM.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:133"},
-        {"process": {"crop": {"x": 146, "y": 166, "width": 101, "height": 101}}, "source": "DATA/H3SPRITE.LOD|CFELEM.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:134"},
-        {"process": {"crop": {"x": 168, "y": 170, "width": 100, "height": 100}}, "source": "DATA/H3SPRITE.LOD|CWELEM.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:135"},
-        {"process": {"crop": {"x": 5, "y": 3, "width": 66, "height": 66}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:13", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:136"},
-        {"process": {"crop": {"x": 5, "y": 2, "width": 67, "height": 67}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:53", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:137"},
-        {"process": {"crop": {"x": 5, "y": 2, "width": 66, "height": 66}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:15", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:138"},
-        {"process": {"crop": {"x": 4, "y": 2, "width": 67, "height": 67}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:46", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:139"},
-        {"process": {"crop": {"x": 2, "y": -1, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:43", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:140"},
-        {"process": {"crop": {"x": 2, "y": 1, "width": 69, "height": 69}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:47", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:141"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|UN44.DEF:0:144", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:144"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:47", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:145"},
-        {"process": {"crop": {"x": 156, "y": 182, "width": 89, "height": 89}}, "source": "DATA/H3SPRITE.LOD|CSWORD.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:146"},
-        {"process": {"crop": {"x": 147, "y": 172, "width": 97, "height": 97}}, "source": "DATA/H3SPRITE.LOD|CENCH.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:147"},
-        {"process": {"crop": {"x": 156, "y": 185, "width": 83, "height": 83}}, "source": "DATA/H3SPRITE.LOD|CSHARP.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:148"},
-        {"process": {"crop": {"x": 166, "y": 164, "width": 107, "height": 107}}, "source": "DATA/H3SPRITE.LOD|CABEHE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:149"},
-        {"process": {"crop": {"x": 164, "y": 167, "width": 106, "height": 106}}, "source": "DATA/H3SPRITE.LOD|CBKNIG.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:150"},
-        {"process": {"crop": {"x": 163, "y": 154, "width": 113, "height": 113}}, "source": "DATA/H3SPRITE.LOD|CCDRGN.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:151"},
-        {"process": {"crop": {"x": 156, "y": 182, "width": 89, "height": 89}}, "source": "DATA/H3SPRITE.LOD|CSWORD.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:152"},
-        {"process": {"crop": {"x": 163, "y": 154, "width": 113, "height": 113}}, "source": "DATA/H3SPRITE.LOD|CCDRGN.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:153"},
-        {"process": {"crop": {"x": 154, "y": 182, "width": 86, "height": 86}}, "source": "DATA/H3SPRITE.LOD|COGRE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:154"},
-        {"process": {"crop": {"x": 142, "y": 157, "width": 111, "height": 111}}, "source": "DATA/H3SPRITE.LOD|CDEVIL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:155"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:6", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:0"},
-        {"process": {"crop": {"x": 157, "y": 190, "width": 79, "height": 79}}, "source": "DATA/H3SPRITE.LOD|CLCBOW.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:1"},
-        {"process": {"crop": {"x": 168, "y": 172, "width": 99, "height": 99}}, "source": "DATA/H3SPRITE.LOD|CGRIFF.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:2"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:18", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:3"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:42", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:4"},
-        {"process": {"crop": {"x": 156, "y": 182, "width": 89, "height": 89}}, "source": "DATA/H3SPRITE.LOD|CSWORD.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:5"},
-        {"process": {"crop": {"x": 163, "y": 176, "width": 106, "height": 106}}, "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:6"},
-        {"process": {"crop": {"x": 168, "y": 164, "width": 104, "height": 104}}, "source": "DATA/H3SPRITE.LOD|CCAVLR.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:7"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:84", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:8"},
-        {"process": {"crop": {"x": 1, "y": -1, "width": 73, "height": 73}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:41", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:9"},
-        {"process": {"crop": {"x": 4, "y": 1, "width": 68, "height": 68}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:45", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:10"},
-        {"process": {"crop": {"x": 2, "y": -1, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:20", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:11"},
-        {"process": {"crop": {"x": 154, "y": 184, "width": 89, "height": 89}}, "source": "DATA/H3SPRITE.LOD|CMONKK.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:12"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:13"},
-        {"process": {"crop": {"x": 2, "y": -3, "width": 72, "height": 72}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:48", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:14"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:72", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:16"},
-        {"process": {"crop": {"x": 163, "y": 200, "width": 70, "height": 70}}, "source": "DATA/H3SPRITE.LOD|CDWARF.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:17"},
-        {"process": {"crop": {"x": 143, "y": 161, "width": 107, "height": 107}}, "source": "DATA/H3SPRITE.LOD|CTREE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:19"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:81", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:20"},
-        {"process": {"crop": {"x": 155, "y": 186, "width": 84, "height": 84}}, "source": "DATA/H3SPRITE.LOD|CELF.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:21"},
-        {"process": {"crop": {"x": 165, "y": 160, "width": 108, "height": 108}}, "source": "DATA/H3SPRITE.LOD|CUNICO.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:22"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:9", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:23"},
-        {"process": {"crop": {"x": 2, "y": -2, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:55", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:24"},
-        {"process": {"crop": {"x": 2, "y": -1, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:37", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:25"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:75", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:26"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:84", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:27"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:28"},
-        {"process": {"crop": {"x": 3, "y": -1, "width": 69, "height": 69}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:51", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:29"},
-        {"process": {"crop": {"x": 3, "y": 1, "width": 72, "height": 72}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:16", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:30"},
-        {"process": {"crop": {"x": 169, "y": 174, "width": 99, "height": 99}}, "source": "DATA/H3SPRITE.LOD|CPEGAS.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:31"},
-        {"process": {"crop": {"x": 159, "y": 193, "width": 77, "height": 77}}, "source": "DATA/H3SPRITE.LOD|CGARGO.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:32"},
-        {"process": {"crop": {"x": 152, "y": 172, "width": 96, "height": 96}}, "source": "DATA/H3SPRITE.LOD|CGENIE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:33"},
-        {"process": {"crop": {"x": 156, "y": 186, "width": 82, "height": 82}}, "source": "DATA/H3SPRITE.LOD|CSGOLE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:34"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:72", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:35"},
-        {"process": {"crop": {"x": 163, "y": 176, "width": 106, "height": 106}}, "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:36"},
-        {"process": {"crop": {"x": 174, "y": 181, "width": 87, "height": 87}}, "source": "DATA/H3SPRITE.LOD|CNAGA.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:37"},
-        {"process": {"crop": {"x": 152, "y": 172, "width": 96, "height": 96}}, "source": "DATA/H3SPRITE.LOD|CGENIE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:39"},
-        {"process": {"crop": {"x": 3, "y": 2, "width": 69, "height": 69}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:60", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:40"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:27", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:41"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:42"},
-        {"process": {"crop": {"x": 3, "y": -1, "width": 69, "height": 69}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:51", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:43"},
-        {"process": {"crop": {"x": 148, "y": 173, "width": 97, "height": 97}}, "source": "DATA/H3SPRITE.LOD|CMAGE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:44"},
-        {"process": {"crop": {"x": 3, "y": 0, "width": 70, "height": 70}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:19", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:45"},
-        {"process": {"crop": {"x": 4, "y": -2, "width": 69, "height": 69}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:53", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:46"},
-        {"process": {"crop": {"x": 173, "y": 189, "width": 91, "height": 91}}, "source": "DATA/H3SPRITE.LOD|CHHOUN.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:48"},
-        {"process": {"crop": {"x": 151, "y": 176, "width": 94, "height": 94}}, "source": "DATA/H3SPRITE.LOD|CEFREE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:49"},
-        {"process": {"crop": {"x": 146, "y": 168, "width": 99, "height": 99}}, "source": "DATA/H3SPRITE.LOD|COHDEM.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:50"},
-        {"process": {"crop": {"x": 162, "y": 200, "width": 67, "height": 67}}, "source": "DATA/H3SPRITE.LOD|CIMP.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:51"},
-        {"process": {"crop": {"x": 156, "y": 187, "width": 81, "height": 81}}, "source": "DATA/H3SPRITE.LOD|CGOG.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:53"},
-        {"process": {"crop": {"x": 163, "y": 176, "width": 106, "height": 106}}, "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:54"},
-        {"process": {"crop": {"x": 148, "y": 173, "width": 98, "height": 98}}, "source": "DATA/H3SPRITE.LOD|CPFIEN.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:55"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:75", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:56"},
-        {"process": {"crop": {"x": 3, "y": 4, "width": 69, "height": 69}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:22", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:57"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:27", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:58"},
-        {"process": {"crop": {"x": 4, "y": 1, "width": 68, "height": 68}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:45", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:59"},
-        {"process": {"crop": {"x": 2, "y": -1, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:43", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:61"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:62"},
-        {"process": {"crop": {"x": 156, "y": 183, "width": 84, "height": 84}}, "source": "DATA/H3SPRITE.LOD|CZOMBI.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:64"},
-        {"process": {"crop": {"x": 154, "y": 182, "width": 87, "height": 87}}, "source": "DATA/H3SPRITE.LOD|CVAMP.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:65"},
-        {"process": {"crop": {"x": 148, "y": 174, "width": 96, "height": 96}}, "source": "DATA/H3SPRITE.LOD|CLICH.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:66"},
-        {"process": {"crop": {"x": 150, "y": 177, "width": 92, "height": 92}}, "source": "DATA/H3SPRITE.LOD|CWIGHT.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:67"},
-        {"process": {"crop": {"x": 164, "y": 167, "width": 106, "height": 106}}, "source": "DATA/H3SPRITE.LOD|CBKNIG.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:68"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:39", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:69"},
-        {"process": {"crop": {"x": 152, "y": 185, "width": 88, "height": 88}}, "source": "DATA/H3SPRITE.LOD|CSKELE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:71"},
-        {"process": {"crop": {"x": 3, "y": 4, "width": 69, "height": 69}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:24", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:72"},
-        {"process": {"crop": {"x": 3, "y": 1, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:23", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:73"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:74"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:75"},
-        {"process": {"crop": {"x": 2, "y": 1, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:39", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:76"},
-        {"process": {"crop": {"x": 2, "y": 3, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:46", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:77"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:39", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:78"},
-        {"process": {"crop": {"x": 150, "y": 180, "width": 90, "height": 90}}, "source": "DATA/H3SPRITE.LOD|CHARPY.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:80"},
-        {"process": {"crop": {"x": 163, "y": 176, "width": 106, "height": 106}}, "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:81"},
-        {"process": {"crop": {"x": 149, "y": 174, "width": 94, "height": 94}}, "source": "DATA/H3SPRITE.LOD|CMINOT.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:82"},
-        {"process": {"crop": {"x": 151, "y": 180, "width": 85, "height": 85}}, "source": "DATA/H3SPRITE.LOD|CBEHOL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:83"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:9", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:85"},
-        {"process": {"crop": {"x": 166, "y": 170, "width": 101, "height": 101}}, "source": "DATA/H3SPRITE.LOD|CMCORE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:86"},
-        {"process": {"crop": {"x": 151, "y": 178, "width": 91, "height": 91}}, "source": "DATA/H3SPRITE.LOD|CTROGL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:87"},
-        {"process": {"crop": {"x": 3, "y": 6, "width": 68, "height": 68}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:38", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:88"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:27", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:89"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:90"},
-        {"process": {"crop": {"x": 3, "y": 6, "width": 68, "height": 68}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:38", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:91"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:92"},
-        {"process": {"crop": {"x": 3, "y": 1, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:23", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:93"},
-        {"process": {"crop": {"x": 2, "y": 3, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:46", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:95"},
-        {"process": {"crop": {"x": 144, "y": 164, "width": 104, "height": 104}}, "source": "DATA/H3SPRITE.LOD|CCYCLR.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:96"},
-        {"process": {"crop": {"x": 163, "y": 176, "width": 106, "height": 106}}, "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:97"},
-        {"process": {"crop": {"x": 159, "y": 194, "width": 75, "height": 75}}, "source": "DATA/H3SPRITE.LOD|CORC.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:98"},
-        {"process": {"crop": {"x": 166, "y": 165, "width": 103, "height": 103}}, "source": "DATA/H3SPRITE.LOD|CROC.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:99"},
-        {"process": {"crop": {"x": 163, "y": 200, "width": 68, "height": 68}}, "source": "DATA/H3SPRITE.LOD|CGOBLI.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:100"},
-        {"process": {"crop": {"x": 154, "y": 182, "width": 86, "height": 86}}, "source": "DATA/H3SPRITE.LOD|COGRE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:101"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:69", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:102"},
-        {"process": {"crop": {"x": 174, "y": 179, "width": 89, "height": 89}}, "source": "DATA/H3SPRITE.LOD|CBWLFR.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:103"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:104"},
-        {"process": {"crop": {"x": 154, "y": 182, "width": 86, "height": 86}}, "source": "DATA/H3SPRITE.LOD|COGRE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:105"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:9", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:106"},
-        {"process": {"crop": {"x": 4, "y": -2, "width": 69, "height": 69}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:53", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:107"},
-        {"process": {"crop": {"x": 2, "y": 3, "width": 70, "height": 70}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:44", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:108"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:69", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:109"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:110"},
-        {"process": {"crop": {"x": 172, "y": 186, "width": 93, "height": 93}}, "source": "DATA/H3SPRITE.LOD|CBASIL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:112"},
-        {"process": {"crop": {"x": 158, "y": 192, "width": 78, "height": 78}}, "source": "DATA/H3SPRITE.LOD|CGNOLL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:113"},
-        {"process": {"crop": {"x": 154, "y": 183, "width": 85, "height": 85}}, "source": "DATA/H3SPRITE.LOD|CPLIZA.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:114"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:72", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:115"},
-        {"process": {"crop": {"x": 171, "y": 185, "width": 96, "height": 96}}, "source": "DATA/H3SPRITE.LOD|CCGORG.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:116"},
-        {"process": {"crop": {"x": 158, "y": 185, "width": 79, "height": 79}}, "source": "DATA/H3SPRITE.LOD|CDRFLY.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:117"},
-        {"process": {"crop": {"x": 163, "y": 176, "width": 106, "height": 106}}, "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:118"},
-        {"process": {"crop": {"x": 174, "y": 183, "width": 86, "height": 86}}, "source": "DATA/H3SPRITE.LOD|CWYVER.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:119"},
-        {"process": {"crop": {"x": 4, "y": 1, "width": 68, "height": 68}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:45", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:120"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:27", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:121"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:18", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:122"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:84", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:123"},
-        {"process": {"crop": {"x": 2, "y": 3, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:46", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:124"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:125"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:75", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:126"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:127"},
-        {"process": {"crop": {"x": 133, "y": 144, "width": 125, "height": 125}}, "source": "DATA/H3SPRITE.LOD|CMAGEL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:128"},
-        {"process": {"crop": {"x": 147, "y": 170, "width": 99, "height": 99}}, "source": "DATA/H3SPRITE.LOD|CEELEM.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:129"},
-        {"process": {"crop": {"x": 146, "y": 166, "width": 101, "height": 101}}, "source": "DATA/H3SPRITE.LOD|CFELEM.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:130"},
-        {"process": {"crop": {"x": 168, "y": 170, "width": 100, "height": 100}}, "source": "DATA/H3SPRITE.LOD|CWELEM.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:131"},
-        {"process": {"crop": {"x": 133, "y": 144, "width": 125, "height": 125}}, "source": "DATA/H3SPRITE.LOD|CMAGEL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:132"},
-        {"process": {"crop": {"x": 147, "y": 170, "width": 99, "height": 99}}, "source": "DATA/H3SPRITE.LOD|CEELEM.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:133"},
-        {"process": {"crop": {"x": 146, "y": 166, "width": 101, "height": 101}}, "source": "DATA/H3SPRITE.LOD|CFELEM.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:134"},
-        {"process": {"crop": {"x": 168, "y": 170, "width": 100, "height": 100}}, "source": "DATA/H3SPRITE.LOD|CWELEM.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:135"},
-        {"process": {"crop": {"x": 5, "y": 3, "width": 66, "height": 66}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:13", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:136"},
-        {"process": {"crop": {"x": 5, "y": 2, "width": 67, "height": 67}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:53", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:137"},
-        {"process": {"crop": {"x": 5, "y": 2, "width": 66, "height": 66}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:15", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:138"},
-        {"process": {"crop": {"x": 4, "y": 2, "width": 67, "height": 67}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:46", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:139"},
-        {"process": {"crop": {"x": 2, "y": -1, "width": 71, "height": 71}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:43", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:140"},
-        {"process": {"crop": {"x": 2, "y": 1, "width": 69, "height": 69}}, "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:47", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:141"},
-        {"process": {"algorithm": "special.upscale-crop-fit", "inputs": [], "metadata": {}, "mode": "replace", "sourceRole": "base"}, "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:47", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:145"},
-        {"process": {"crop": {"x": 156, "y": 182, "width": 89, "height": 89}}, "source": "DATA/H3SPRITE.LOD|CSWORD.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:146"},
-        {"process": {"crop": {"x": 147, "y": 172, "width": 97, "height": 97}}, "source": "DATA/H3SPRITE.LOD|CENCH.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:147"},
-        {"process": {"crop": {"x": 156, "y": 185, "width": 83, "height": 83}}, "source": "DATA/H3SPRITE.LOD|CSHARP.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:148"},
-        {"process": {"crop": {"x": 166, "y": 164, "width": 107, "height": 107}}, "source": "DATA/H3SPRITE.LOD|CABEHE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:149"},
-        {"process": {"crop": {"x": 164, "y": 167, "width": 106, "height": 106}}, "source": "DATA/H3SPRITE.LOD|CBKNIG.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:150"},
-        {"process": {"crop": {"x": 163, "y": 154, "width": 113, "height": 113}}, "source": "DATA/H3SPRITE.LOD|CCDRGN.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:151"},
-        {"process": {"crop": {"x": 156, "y": 182, "width": 89, "height": 89}}, "source": "DATA/H3SPRITE.LOD|CSWORD.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:152"},
-        {"process": {"crop": {"x": 163, "y": 154, "width": 113, "height": 113}}, "source": "DATA/H3SPRITE.LOD|CCDRGN.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:153"},
-        {"process": {"crop": {"x": 154, "y": 182, "width": 86, "height": 86}}, "source": "DATA/H3SPRITE.LOD|COGRE.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:154"},
-        {"process": {"crop": {"x": 142, "y": 157, "width": 111, "height": 111}}, "source": "DATA/H3SPRITE.LOD|CDEVIL.DEF:2:0", "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:155"}
-    ]
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:0"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 79,
+                    "width": 79,
+                    "x": 157,
+                    "y": 190
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CLCBOW.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:1"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 99,
+                    "width": 99,
+                    "x": 168,
+                    "y": 172
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CGRIFF.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:2"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:18",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:3"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:42",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:4"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 89,
+                    "width": 89,
+                    "x": 156,
+                    "y": 182
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CSWORD.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:5"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 106,
+                    "width": 106,
+                    "x": 163,
+                    "y": 176
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:6"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 104,
+                    "width": 104,
+                    "x": 168,
+                    "y": 164
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CCAVLR.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:7"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:84",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:8"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 73,
+                    "width": 73,
+                    "x": 1,
+                    "y": -1
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:41",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:9"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 68,
+                    "width": 68,
+                    "x": 4,
+                    "y": 1
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:45",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:10"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 2,
+                    "y": -1
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:20",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:11"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 89,
+                    "width": 89,
+                    "x": 154,
+                    "y": 184
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CMONKK.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:12"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:13"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 72,
+                    "width": 72,
+                    "x": 2,
+                    "y": -3
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:48",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:14"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:72",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:16"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 70,
+                    "width": 70,
+                    "x": 163,
+                    "y": 200
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CDWARF.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:17"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 107,
+                    "width": 107,
+                    "x": 143,
+                    "y": 161
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CTREE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:19"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:81",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:20"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 84,
+                    "width": 84,
+                    "x": 155,
+                    "y": 186
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CELF.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:21"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 108,
+                    "width": 108,
+                    "x": 165,
+                    "y": 160
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CUNICO.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:22"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:9",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:23"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 2,
+                    "y": -2
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:55",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:24"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 2,
+                    "y": -1
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:37",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:25"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:75",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:26"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:84",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:27"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:28"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 69,
+                    "width": 69,
+                    "x": 3,
+                    "y": -1
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:51",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:29"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 72,
+                    "width": 72,
+                    "x": 3,
+                    "y": 1
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:16",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:30"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 99,
+                    "width": 99,
+                    "x": 169,
+                    "y": 174
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CPEGAS.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:31"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 77,
+                    "width": 77,
+                    "x": 159,
+                    "y": 193
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CGARGO.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:32"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 96,
+                    "width": 96,
+                    "x": 152,
+                    "y": 172
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CGENIE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:33"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 82,
+                    "width": 82,
+                    "x": 156,
+                    "y": 186
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CSGOLE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:34"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:72",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:35"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 106,
+                    "width": 106,
+                    "x": 163,
+                    "y": 176
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:36"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 87,
+                    "width": 87,
+                    "x": 174,
+                    "y": 181
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CNAGA.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:37"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 96,
+                    "width": 96,
+                    "x": 152,
+                    "y": 172
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CGENIE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:39"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 69,
+                    "width": 69,
+                    "x": 3,
+                    "y": 2
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:60",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:40"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:27",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:41"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:42"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 69,
+                    "width": 69,
+                    "x": 3,
+                    "y": -1
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:51",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:43"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 97,
+                    "width": 97,
+                    "x": 148,
+                    "y": 173
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CMAGE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:44"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 70,
+                    "width": 70,
+                    "x": 3,
+                    "y": 0
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:19",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:45"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 69,
+                    "width": 69,
+                    "x": 4,
+                    "y": -2
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:53",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:46"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 94,
+                    "width": 94,
+                    "x": 151,
+                    "y": 176
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CEFREE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:49"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 99,
+                    "width": 99,
+                    "x": 146,
+                    "y": 168
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|COHDEM.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:50"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 67,
+                    "width": 67,
+                    "x": 162,
+                    "y": 200
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CIMP.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:51"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 81,
+                    "width": 81,
+                    "x": 156,
+                    "y": 187
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CGOG.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:53"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 106,
+                    "width": 106,
+                    "x": 163,
+                    "y": 176
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:54"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 98,
+                    "width": 98,
+                    "x": 148,
+                    "y": 173
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CPFIEN.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:55"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:75",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:56"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 69,
+                    "width": 69,
+                    "x": 3,
+                    "y": 4
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:22",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:57"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:27",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:58"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 68,
+                    "width": 68,
+                    "x": 4,
+                    "y": 1
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:45",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:59"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 2,
+                    "y": -1
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:43",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:61"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:62"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|UN44.DEF:0:63",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:63"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 84,
+                    "width": 84,
+                    "x": 156,
+                    "y": 183
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CZOMBI.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:64"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 87,
+                    "width": 87,
+                    "x": 154,
+                    "y": 182
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CVAMP.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:65"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 96,
+                    "width": 96,
+                    "x": 148,
+                    "y": 174
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CLICH.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:66"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 92,
+                    "width": 92,
+                    "x": 150,
+                    "y": 177
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CWIGHT.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:67"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 106,
+                    "width": 106,
+                    "x": 164,
+                    "y": 167
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CBKNIG.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:68"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:39",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:69"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 88,
+                    "width": 88,
+                    "x": 152,
+                    "y": 185
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CSKELE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:71"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 69,
+                    "width": 69,
+                    "x": 3,
+                    "y": 4
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:24",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:72"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 3,
+                    "y": 1
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:23",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:73"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:74"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:75"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 2,
+                    "y": 1
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:39",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:76"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 2,
+                    "y": 3
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:46",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:77"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:39",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:78"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 90,
+                    "width": 90,
+                    "x": 150,
+                    "y": 180
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CHARPY.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:80"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 106,
+                    "width": 106,
+                    "x": 163,
+                    "y": 176
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:81"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 94,
+                    "width": 94,
+                    "x": 149,
+                    "y": 174
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CMINOT.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:82"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 85,
+                    "width": 85,
+                    "x": 151,
+                    "y": 180
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CBEHOL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:83"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:9",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:85"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 101,
+                    "width": 101,
+                    "x": 166,
+                    "y": 170
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CMCORE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:86"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 91,
+                    "width": 91,
+                    "x": 151,
+                    "y": 178
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CTROGL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:87"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 68,
+                    "width": 68,
+                    "x": 3,
+                    "y": 6
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:38",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:88"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:27",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:89"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:90"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 68,
+                    "width": 68,
+                    "x": 3,
+                    "y": 6
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:38",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:91"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:92"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 3,
+                    "y": 1
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:23",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:93"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 2,
+                    "y": 3
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:46",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:95"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 104,
+                    "width": 104,
+                    "x": 144,
+                    "y": 164
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CCYCLR.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:96"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 106,
+                    "width": 106,
+                    "x": 163,
+                    "y": 176
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:97"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 75,
+                    "width": 75,
+                    "x": 159,
+                    "y": 194
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CORC.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:98"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 103,
+                    "width": 103,
+                    "x": 166,
+                    "y": 165
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CROC.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:99"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 68,
+                    "width": 68,
+                    "x": 163,
+                    "y": 200
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CGOBLI.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:100"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 86,
+                    "width": 86,
+                    "x": 154,
+                    "y": 182
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:101"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:69",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:102"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 89,
+                    "width": 89,
+                    "x": 174,
+                    "y": 179
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CBWLFR.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:103"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:104"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 86,
+                    "width": 86,
+                    "x": 154,
+                    "y": 182
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:105"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:9",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:106"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 69,
+                    "width": 69,
+                    "x": 4,
+                    "y": -2
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:53",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:107"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 70,
+                    "width": 70,
+                    "x": 2,
+                    "y": 3
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:44",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:108"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:69",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:109"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:110"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 93,
+                    "width": 93,
+                    "x": 172,
+                    "y": 186
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CBASIL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:112"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 78,
+                    "width": 78,
+                    "x": 158,
+                    "y": 192
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CGNOLL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:113"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 85,
+                    "width": 85,
+                    "x": 154,
+                    "y": 183
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CPLIZA.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:114"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:72",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:115"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 96,
+                    "width": 96,
+                    "x": 171,
+                    "y": 185
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CCGORG.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:116"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 79,
+                    "width": 79,
+                    "x": 158,
+                    "y": 185
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CDRFLY.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:117"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 106,
+                    "width": 106,
+                    "x": 163,
+                    "y": 176
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:118"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 86,
+                    "width": 86,
+                    "x": 174,
+                    "y": 183
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CWYVER.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:119"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 68,
+                    "width": 68,
+                    "x": 4,
+                    "y": 1
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:45",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:120"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:27",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:121"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:18",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:122"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:84",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:123"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 2,
+                    "y": 3
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:46",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:124"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:125"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:75",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:126"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:127"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 125,
+                    "width": 125,
+                    "x": 133,
+                    "y": 144
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CMAGEL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:128"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 99,
+                    "width": 99,
+                    "x": 147,
+                    "y": 170
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CEELEM.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:129"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 101,
+                    "width": 101,
+                    "x": 146,
+                    "y": 166
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CFELEM.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:130"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 100,
+                    "width": 100,
+                    "x": 168,
+                    "y": 170
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CWELEM.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:131"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 125,
+                    "width": 125,
+                    "x": 133,
+                    "y": 144
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CMAGEL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:132"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 99,
+                    "width": 99,
+                    "x": 147,
+                    "y": 170
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CEELEM.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:133"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 101,
+                    "width": 101,
+                    "x": 146,
+                    "y": 166
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CFELEM.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:134"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 100,
+                    "width": 100,
+                    "x": 168,
+                    "y": 170
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CWELEM.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:135"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 66,
+                    "width": 66,
+                    "x": 5,
+                    "y": 3
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:13",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:136"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 67,
+                    "width": 67,
+                    "x": 5,
+                    "y": 2
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:53",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:137"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 66,
+                    "width": 66,
+                    "x": 5,
+                    "y": 2
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:15",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:138"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 67,
+                    "width": 67,
+                    "x": 4,
+                    "y": 2
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:46",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:139"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 2,
+                    "y": -1
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:43",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:140"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 69,
+                    "width": 69,
+                    "x": 2,
+                    "y": 1
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:47",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:141"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|UN44.DEF:0:144",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:144"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:47",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:145"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 89,
+                    "width": 89,
+                    "x": 156,
+                    "y": 182
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CSWORD.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:146"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 97,
+                    "width": 97,
+                    "x": 147,
+                    "y": 172
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CENCH.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:147"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 83,
+                    "width": 83,
+                    "x": 156,
+                    "y": 185
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CSHARP.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:148"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 107,
+                    "width": 107,
+                    "x": 166,
+                    "y": 164
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CABEHE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:149"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 106,
+                    "width": 106,
+                    "x": 164,
+                    "y": 167
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CBKNIG.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:150"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 113,
+                    "width": 113,
+                    "x": 163,
+                    "y": 154
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CCDRGN.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:151"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 89,
+                    "width": 89,
+                    "x": 156,
+                    "y": 182
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CSWORD.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:152"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 113,
+                    "width": 113,
+                    "x": 163,
+                    "y": 154
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CCDRGN.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:153"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 86,
+                    "width": 86,
+                    "x": 154,
+                    "y": 182
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:154"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 111,
+                    "width": 111,
+                    "x": 142,
+                    "y": 157
+                },
+                "shadowMode": "guide"
+            },
+            "source": "DATA/H3SPRITE.LOD|CDEVIL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:155"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:6",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:0"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 79,
+                    "width": 79,
+                    "x": 157,
+                    "y": 190
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CLCBOW.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:1"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 99,
+                    "width": 99,
+                    "x": 168,
+                    "y": 172
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CGRIFF.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:2"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:18",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:3"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:42",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:4"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 89,
+                    "width": 89,
+                    "x": 156,
+                    "y": 182
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CSWORD.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:5"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 106,
+                    "width": 106,
+                    "x": 163,
+                    "y": 176
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:6"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 104,
+                    "width": 104,
+                    "x": 168,
+                    "y": 164
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CCAVLR.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:7"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:84",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:8"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 73,
+                    "width": 73,
+                    "x": 1,
+                    "y": -1
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:41",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:9"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 68,
+                    "width": 68,
+                    "x": 4,
+                    "y": 1
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:45",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:10"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 2,
+                    "y": -1
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:20",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:11"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 89,
+                    "width": 89,
+                    "x": 154,
+                    "y": 184
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CMONKK.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:12"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:13"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 72,
+                    "width": 72,
+                    "x": 2,
+                    "y": -3
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:48",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:14"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:72",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:16"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 70,
+                    "width": 70,
+                    "x": 163,
+                    "y": 200
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CDWARF.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:17"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 107,
+                    "width": 107,
+                    "x": 143,
+                    "y": 161
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CTREE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:19"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:81",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:20"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 84,
+                    "width": 84,
+                    "x": 155,
+                    "y": 186
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CELF.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:21"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 108,
+                    "width": 108,
+                    "x": 165,
+                    "y": 160
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CUNICO.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:22"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:9",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:23"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 2,
+                    "y": -2
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:55",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:24"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 2,
+                    "y": -1
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:37",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:25"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:75",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:26"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:84",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:27"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:28"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 69,
+                    "width": 69,
+                    "x": 3,
+                    "y": -1
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:51",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:29"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 72,
+                    "width": 72,
+                    "x": 3,
+                    "y": 1
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:16",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:30"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 99,
+                    "width": 99,
+                    "x": 169,
+                    "y": 174
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CPEGAS.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:31"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 77,
+                    "width": 77,
+                    "x": 159,
+                    "y": 193
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CGARGO.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:32"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 96,
+                    "width": 96,
+                    "x": 152,
+                    "y": 172
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CGENIE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:33"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 82,
+                    "width": 82,
+                    "x": 156,
+                    "y": 186
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CSGOLE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:34"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:72",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:35"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 106,
+                    "width": 106,
+                    "x": 163,
+                    "y": 176
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:36"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 87,
+                    "width": 87,
+                    "x": 174,
+                    "y": 181
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CNAGA.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:37"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 96,
+                    "width": 96,
+                    "x": 152,
+                    "y": 172
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CGENIE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:39"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 69,
+                    "width": 69,
+                    "x": 3,
+                    "y": 2
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:60",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:40"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:27",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:41"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:42"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 69,
+                    "width": 69,
+                    "x": 3,
+                    "y": -1
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:51",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:43"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 97,
+                    "width": 97,
+                    "x": 148,
+                    "y": 173
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CMAGE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:44"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 70,
+                    "width": 70,
+                    "x": 3,
+                    "y": 0
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:19",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:45"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 69,
+                    "width": 69,
+                    "x": 4,
+                    "y": -2
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:53",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:46"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 91,
+                    "width": 91,
+                    "x": 173,
+                    "y": 189
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CHHOUN.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:48"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 94,
+                    "width": 94,
+                    "x": 151,
+                    "y": 176
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CEFREE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:49"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 99,
+                    "width": 99,
+                    "x": 146,
+                    "y": 168
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|COHDEM.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:50"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 67,
+                    "width": 67,
+                    "x": 162,
+                    "y": 200
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CIMP.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:51"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 81,
+                    "width": 81,
+                    "x": 156,
+                    "y": 187
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CGOG.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:53"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 106,
+                    "width": 106,
+                    "x": 163,
+                    "y": 176
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:54"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 98,
+                    "width": 98,
+                    "x": 148,
+                    "y": 173
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CPFIEN.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:55"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:75",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:56"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 69,
+                    "width": 69,
+                    "x": 3,
+                    "y": 4
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:22",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:57"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:27",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:58"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 68,
+                    "width": 68,
+                    "x": 4,
+                    "y": 1
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:45",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:59"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 2,
+                    "y": -1
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:43",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:61"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:62"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 84,
+                    "width": 84,
+                    "x": 156,
+                    "y": 183
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CZOMBI.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:64"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 87,
+                    "width": 87,
+                    "x": 154,
+                    "y": 182
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CVAMP.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:65"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 96,
+                    "width": 96,
+                    "x": 148,
+                    "y": 174
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CLICH.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:66"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 92,
+                    "width": 92,
+                    "x": 150,
+                    "y": 177
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CWIGHT.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:67"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 106,
+                    "width": 106,
+                    "x": 164,
+                    "y": 167
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CBKNIG.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:68"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:39",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:69"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 88,
+                    "width": 88,
+                    "x": 152,
+                    "y": 185
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CSKELE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:71"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 69,
+                    "width": 69,
+                    "x": 3,
+                    "y": 4
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:24",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:72"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 3,
+                    "y": 1
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:23",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:73"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:74"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:75"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 2,
+                    "y": 1
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:39",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:76"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 2,
+                    "y": 3
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:46",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:77"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:39",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:78"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 90,
+                    "width": 90,
+                    "x": 150,
+                    "y": 180
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CHARPY.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:80"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 106,
+                    "width": 106,
+                    "x": 163,
+                    "y": 176
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:81"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 94,
+                    "width": 94,
+                    "x": 149,
+                    "y": 174
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CMINOT.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:82"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 85,
+                    "width": 85,
+                    "x": 151,
+                    "y": 180
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CBEHOL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:83"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:9",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:85"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 101,
+                    "width": 101,
+                    "x": 166,
+                    "y": 170
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CMCORE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:86"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 91,
+                    "width": 91,
+                    "x": 151,
+                    "y": 178
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CTROGL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:87"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 68,
+                    "width": 68,
+                    "x": 3,
+                    "y": 6
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:38",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:88"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:27",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:89"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:90"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 68,
+                    "width": 68,
+                    "x": 3,
+                    "y": 6
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:38",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:91"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:92"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 3,
+                    "y": 1
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:23",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:93"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 2,
+                    "y": 3
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:46",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:95"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 104,
+                    "width": 104,
+                    "x": 144,
+                    "y": 164
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CCYCLR.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:96"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 106,
+                    "width": 106,
+                    "x": 163,
+                    "y": 176
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:97"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 75,
+                    "width": 75,
+                    "x": 159,
+                    "y": 194
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CORC.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:98"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 103,
+                    "width": 103,
+                    "x": 166,
+                    "y": 165
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CROC.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:99"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 68,
+                    "width": 68,
+                    "x": 163,
+                    "y": 200
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CGOBLI.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:100"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 86,
+                    "width": 86,
+                    "x": 154,
+                    "y": 182
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:101"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:69",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:102"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 89,
+                    "width": 89,
+                    "x": 174,
+                    "y": 179
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CBWLFR.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:103"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:104"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 86,
+                    "width": 86,
+                    "x": 154,
+                    "y": 182
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:105"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:9",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:106"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 69,
+                    "width": 69,
+                    "x": 4,
+                    "y": -2
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:53",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:107"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 70,
+                    "width": 70,
+                    "x": 2,
+                    "y": 3
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:44",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:108"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:69",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:109"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:110"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 93,
+                    "width": 93,
+                    "x": 172,
+                    "y": 186
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CBASIL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:112"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 78,
+                    "width": 78,
+                    "x": 158,
+                    "y": 192
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CGNOLL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:113"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 85,
+                    "width": 85,
+                    "x": 154,
+                    "y": 183
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CPLIZA.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:114"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:72",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:115"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 96,
+                    "width": 96,
+                    "x": 171,
+                    "y": 185
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CCGORG.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:116"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 79,
+                    "width": 79,
+                    "x": 158,
+                    "y": 185
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CDRFLY.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:117"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 106,
+                    "width": 106,
+                    "x": 163,
+                    "y": 176
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:118"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 86,
+                    "width": 86,
+                    "x": 174,
+                    "y": 183
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CWYVER.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:119"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 68,
+                    "width": 68,
+                    "x": 4,
+                    "y": 1
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:45",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:120"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:27",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:121"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:18",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:122"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:84",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:123"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 2,
+                    "y": 3
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:46",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:124"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:78",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:125"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:75",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:126"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:36",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:127"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 125,
+                    "width": 125,
+                    "x": 133,
+                    "y": 144
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CMAGEL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:128"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 99,
+                    "width": 99,
+                    "x": 147,
+                    "y": 170
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CEELEM.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:129"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 101,
+                    "width": 101,
+                    "x": 146,
+                    "y": 166
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CFELEM.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:130"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 100,
+                    "width": 100,
+                    "x": 168,
+                    "y": 170
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CWELEM.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:131"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 125,
+                    "width": 125,
+                    "x": 133,
+                    "y": 144
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CMAGEL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:132"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 99,
+                    "width": 99,
+                    "x": 147,
+                    "y": 170
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CEELEM.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:133"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 101,
+                    "width": 101,
+                    "x": 146,
+                    "y": 166
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CFELEM.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:134"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 100,
+                    "width": 100,
+                    "x": 168,
+                    "y": 170
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CWELEM.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:135"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 66,
+                    "width": 66,
+                    "x": 5,
+                    "y": 3
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:13",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:136"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 67,
+                    "width": 67,
+                    "x": 5,
+                    "y": 2
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:53",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:137"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 66,
+                    "width": 66,
+                    "x": 5,
+                    "y": 2
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:15",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:138"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 67,
+                    "width": 67,
+                    "x": 4,
+                    "y": 2
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:46",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:139"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 71,
+                    "width": 71,
+                    "x": 2,
+                    "y": -1
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:43",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:140"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 69,
+                    "width": 69,
+                    "x": 2,
+                    "y": 1
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:47",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:141"
+        },
+        {
+            "process": {
+                "background": "",
+                "fit": "COVER",
+                "shadowMode": "off"
+            },
+            "source": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:47",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:145"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 89,
+                    "width": 89,
+                    "x": 156,
+                    "y": 182
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CSWORD.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:146"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 97,
+                    "width": 97,
+                    "x": 147,
+                    "y": 172
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CENCH.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:147"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 83,
+                    "width": 83,
+                    "x": 156,
+                    "y": 185
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CSHARP.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:148"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 107,
+                    "width": 107,
+                    "x": 166,
+                    "y": 164
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CABEHE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:149"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 106,
+                    "width": 106,
+                    "x": 164,
+                    "y": 167
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CBKNIG.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:150"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 113,
+                    "width": 113,
+                    "x": 163,
+                    "y": 154
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CCDRGN.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:151"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 89,
+                    "width": 89,
+                    "x": 156,
+                    "y": 182
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CSWORD.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:152"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 113,
+                    "width": 113,
+                    "x": 163,
+                    "y": 154
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CCDRGN.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:153"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 86,
+                    "width": 86,
+                    "x": 154,
+                    "y": 182
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|COGRE.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:154"
+        },
+        {
+            "process": {
+                "crop": {
+                    "height": 111,
+                    "width": 111,
+                    "x": 142,
+                    "y": 157
+                }
+            },
+            "source": "DATA/H3SPRITE.LOD|CDEVIL.DEF:2:0",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:155"
+        },
+        {
+            "process": {
+                "shadowMode": "guide",
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|CHHOUN.DEF:12:2",
+            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:48"
+        }
+    ],
+    "masks": {
+    },
+    "process": {
+        "background": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:0",
+        "cutout": "NONE",
+        "fit": "ASPECT_FIT",
+        "shadowMode": "none"
+    },
+    "version": 1
 }

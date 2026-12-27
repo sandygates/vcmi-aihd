@@ -582,12 +582,21 @@ import ImageProcessEditor from "../components/image-process/ImageProcessEditor.v
     appMount.id = "app";
     bodyEl.appendChild(appMount);
 
+    const resolvedPair = context.params.pair
+      || (
+        context.params.leftId !== undefined
+        && context.params.leftId !== null
+        && context.params.leftId !== ""
+          ? `${context.params.leftId}:${context.params.leftFrame ?? 0}`
+          : ""
+      );
+
     const handle = mod.mount(appMount, {
       embedded: true,
       mod: context.params.mod || "data",
       config: context.params.config || "Real-ESRGAN",
       mapping: context.params.mapping || "",
-      pair: context.params.pair || "",
+      pair: resolvedPair,
       isActive: context.isActive,
       onOpenTab: context.openDynamicTab,
       onJumpResource: context.jumpToResource,

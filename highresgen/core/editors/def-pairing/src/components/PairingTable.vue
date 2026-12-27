@@ -162,8 +162,13 @@ function onSelect(event) {
   }
 }
 
+function revealSelectedFrame() {
+  return Boolean(panel.value?.revealSelected?.());
+}
+
 defineExpose({
   syncPanel,
+  revealSelectedFrame,
 });
 </script>
 

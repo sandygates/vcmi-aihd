@@ -7,6 +7,7 @@ export function createMappingPreviewEngine(ctx) {
     persisted,
     elements,
     imageApiUrl,
+    resourceRefImageApiUrl,
     defPairingApiUrl,
     selectedMappingPair,
     mappingItem,
@@ -262,6 +263,15 @@ export function createMappingPreviewEngine(ctx) {
     return entry.promise;
   }
 
+  function resolveMappingResourceBackground(pair) {
+    const raw = String(pair?.process?.background || "").trim();
+    const lower = raw.toLowerCase();
+    if (!raw || lower === "clean-target" || lower === "target") {
+      return "";
+    }
+    return raw;
+  }
+
   function mappingPreviewFit(pair) {
     const process = pair?.process;
     const algorithm = String(process?.algorithm || "").trim();
@@ -275,6 +285,9 @@ export function createMappingPreviewEngine(ctx) {
       && process?.crop
       && typeof process.crop === "object"
     ) {
+      if (resolveMappingResourceBackground(pair)) {
+        return { mode: "contain", label: "ASPECT FIT" };
+      }
       return { mode: "fill", label: "CROP" };
     }
     if (!explicitFit && algorithm === "special.foreground" && cutout !== "MANUAL") {
@@ -1880,11 +1893,29 @@ export function createMappingPreviewEngine(ctx) {
         cropOverlay.window.style.top = `${cropTop}px`;
         cropOverlay.window.style.width = `${cropW}px`;
         cropOverlay.window.style.height = `${cropH}px`;
+        if (cropOverlay.resourceBgImage) {
+          cropOverlay.resourceBgImage.hidden = false;
+          cropOverlay.resourceBgImage.style.left = `${cropLeft}px`;
+          cropOverlay.resourceBgImage.style.top = `${cropTop}px`;
+          cropOverlay.resourceBgImage.style.right = "auto";
+          cropOverlay.resourceBgImage.style.bottom = "auto";
+          cropOverlay.resourceBgImage.style.width = `${cropW}px`;
+          cropOverlay.resourceBgImage.style.height = `${cropH}px`;
+        }
       } else {
         resetRightImageRect();
         if (cropOverlay) {
           cropOverlay.stage.classList.toggle("has-cover-crop", false);
           cropOverlay.window.hidden = true;
+          if (cropOverlay.resourceBgImage) {
+            cropOverlay.resourceBgImage.hidden = false;
+            cropOverlay.resourceBgImage.style.left = "0";
+            cropOverlay.resourceBgImage.style.top = "0";
+            cropOverlay.resourceBgImage.style.right = "";
+            cropOverlay.resourceBgImage.style.bottom = "";
+            cropOverlay.resourceBgImage.style.width = "100%";
+            cropOverlay.resourceBgImage.style.height = "100%";
+          }
         }
       }
       updateMappingBlackBorderOverlay(
@@ -2083,7 +2114,8 @@ export function createMappingPreviewEngine(ctx) {
       : unmapped
         ? { mode: "fill", label: t("mapping.unmapped") }
         : mappingPreviewFit(pair);
-    const [leftSource, rightSource, targetHdInfo] = await Promise.all([
+    const resourceBgRef = !unmapped ? resolveMappingResourceBackground(pair) : "";
+    const [leftSource, rightSource, targetHdInfo, resourceBgSource] = await Promise.all([
       cachedMappingPreviewImage(
         mappingPreviewUrl("original", left, pair.leftFrameIndex)
       ),
@@ -2097,6 +2129,9 @@ export function createMappingPreviewEngine(ctx) {
           )
         ),
       fetchMappingHdInfo(left, pair.leftFrameIndex),
+      resourceBgRef && typeof resourceRefImageApiUrl === "function"
+        ? cachedMappingPreviewImage(resourceRefImageApiUrl(resourceBgRef))
+        : Promise.resolve(""),
     ]);
     if (renderToken !== state.mappingPreviewRenderToken) {
       return;
@@ -2190,6 +2225,18 @@ export function createMappingPreviewEngine(ctx) {
           : t("mapping.unmapped"),
       }
     );
+    let resourceBgImage = null;
+    if (resourceBgSource && !unmapped) {
+      resourceBgImage = document.createElement("img");
+      resourceBgImage.className = "mapping-resource-bg-image";
+      resourceBgImage.src = resourceBgSource;
+      resourceBgImage.alt = "";
+      resourceBgImage.draggable = false;
+      resourceBgImage.setAttribute("aria-hidden", "true");
+      rightFigure
+        .querySelector(".mapping-preview-surface")
+        .append(resourceBgImage);
+    }
     const cropWindow = document.createElement("div");
     cropWindow.className = "mapping-cover-crop-window";
     cropWindow.hidden = true;
@@ -2328,6 +2375,7 @@ export function createMappingPreviewEngine(ctx) {
       pair,
       stage,
       window: cropWindow,
+      resourceBgImage,
       flagPortTargetFrameRect: null,
     };
     elements.mappingPreviewStage.append(viewport, footer);

@@ -5,6 +5,7 @@ import {
   imageApiUrl as buildImageApiUrl,
   mappingFrameReference,
   requestJson,
+  resourceRefImageApiUrl as buildResourceRefImageApiUrl,
 } from "../lib/api.js";
 import { createMappingPreviewEngine } from "../lib/mappingPreviewEngine.js";
 import {
@@ -105,6 +106,10 @@ export function defPairingApiUrl(path, params = {}) {
 
 export function imageApiUrl(item, frameIndex, params = {}) {
   return buildImageApiUrl(studioState.mod, studioState.config, item, frameIndex, params);
+}
+
+export function resourceRefImageApiUrl(ref, params = {}) {
+  return buildResourceRefImageApiUrl(studioState.mod, studioState.config, ref, params);
 }
 
 export function isMappingPairUnmapped(pair) {
@@ -269,11 +274,15 @@ export function mappingModeLabel(pair) {
     }
     return t("mapping.modeBuiltin");
   }
+  const bgRef = String(pair?.process?.background || "").trim();
+  const hasBg = Boolean(bgRef);
   if (
     pair?.process?.fit
     || (typeof pair?.process?.trim === "number" && Number.isInteger(pair.process.trim))
+    || hasBg
   ) {
-    return previewEngine?.mappingPreviewFit(pair)?.label || t("mapping.modeNone");
+    const baseLabel = previewEngine?.mappingPreviewFit(pair)?.label || t("mapping.modeNone");
+    return hasBg ? `${baseLabel} + BG` : baseLabel;
   }
   return t("mapping.modeNone");
 }
@@ -426,6 +435,7 @@ export function attachMappingPreviewElements(elRefs) {
     persisted: artReplacePersisted,
     elements: elRefs,
     imageApiUrl,
+    resourceRefImageApiUrl,
     defPairingApiUrl,
     selectedMappingPair,
     mappingItem,
@@ -729,6 +739,7 @@ export function openDefPairingEditor() {
     mapping: artReplaceState.selectedMappingName,
   };
   if (pair) {
+    params.pair = `${pair.leftId}:${pair.leftFrameIndex}`;
     params.leftId = pair.leftId;
     params.leftFrame = pair.leftFrameIndex;
   }

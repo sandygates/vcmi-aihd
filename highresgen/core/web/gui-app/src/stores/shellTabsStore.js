@@ -256,6 +256,7 @@ async function mountTabIfNeeded(tab) {
   });
   tab.paneEl.replaceChildren(loading);
 
+  const mountParamsRevision = tab.paramsRevision || 0;
   try {
     const controller = await mountNativeEditor(tab.kind, tab.paneEl, {
       tabId: tab.id,
@@ -314,6 +315,9 @@ async function mountTabIfNeeded(tab) {
     if (shellTabsState.activeTabId === tab.id) {
       controller?.activate?.({ stale: false });
     }
+    if ((tab.paramsRevision || 0) !== mountParamsRevision) {
+      controller?.updateParams?.({ ...tab.params });
+    }
   } catch (error) {
     tab.mounting = false;
     if (!findTab(tab.id)) return;
@@ -345,6 +349,7 @@ export function openDynamicTab({
   const existing = shellTabsState.dynamicTabs.find((tab) => tab.key === key);
   if (existing) {
     existing.params = { ...existing.params, ...params };
+    existing.paramsRevision = (existing.paramsRevision || 0) + 1;
     if (subtitle) existing.subtitle = subtitle;
     activateDynamicTab(existing.id);
     if (existing.mounted) {

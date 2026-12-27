@@ -2400,22 +2400,27 @@
     return container;
   }
 
-  function describeArchiveReference(reference) {
+  function describeArchiveReference(reference, frameIndex = null) {
     if (!reference) {
       return "";
     }
-    const location = `${reference.entry}:${reference.group}:${reference.frame}`;
+    const coord = `${reference.group}:${reference.frame}`;
+    const hasIndex = Number.isInteger(frameIndex) && frameIndex >= 0;
+    const location = hasIndex
+      ? `${reference.entry} #${frameIndex} (${coord})`
+      : `${reference.entry}:${coord}`;
     return reference.file
       ? `${reference.file} › ${location}`
       : String(reference.reference || location);
   }
 
-  function workspaceFileRow(label, path, missing = false) {
+  function workspaceFileRow(label, path, missing = false, displayOverride = "") {
     const row = document.createElement("button");
     row.type = "button";
     row.className = "workspace-file-row";
     row.dataset.missing = String(Boolean(missing));
-    const displayValue = missing ? `${path}${cwT("filePathNotCreated")}` : path;
+    const shownPath = displayOverride || path;
+    const displayValue = missing ? `${shownPath}${cwT("filePathNotCreated")}` : shownPath;
     row.title = `${label}: ${displayValue}\n${cwT("filePathCopyTitle")}`;
     const labelEl = document.createElement("span");
     labelEl.className = "workspace-file-label";
@@ -2435,7 +2440,7 @@
     return row;
   }
 
-  function renderWorkspaceFilePath(info) {
+  function renderWorkspaceFilePath(info, frameValue = null) {
     const container = ensureWorkspaceFilePath();
     if (!container) {
       return;
@@ -2446,9 +2451,13 @@
       updateSaveButton();
       return;
     }
-    const sourceText = describeArchiveReference(info.source);
+    const frameIndex = Number.isInteger(Number(frameValue)) && Number(frameValue) >= 0
+      ? Number(frameValue)
+      : null;
+    const sourceCopyText = describeArchiveReference(info.source);
+    const sourceDisplayText = describeArchiveReference(info.source, frameIndex);
     container.replaceChildren(
-      workspaceFileRow(cwT("filePathSource"), sourceText),
+      workspaceFileRow(cwT("filePathSource"), sourceCopyText, false, sourceDisplayText),
       workspaceFileRow(
         cwT("filePathContour"),
         String(info.contourPath || ""),
@@ -2456,7 +2465,7 @@
       )
     );
     container.title = [
-      `${cwT("filePathSource")}: ${sourceText}`,
+      `${cwT("filePathSource")}: ${sourceDisplayText}`,
       `${cwT("filePathTarget")}: ${describeArchiveReference(info.target)}`,
       `${cwT("filePathContour")}: ${info.contourPath || ""}`,
       `${cwT("filePathMask")}: ${info.maskPath || ""}`,
@@ -2487,7 +2496,7 @@
       if (!response.ok) {
         throw new Error(info.error || `HTTP ${response.status}`);
       }
-      renderWorkspaceFilePath(info);
+      renderWorkspaceFilePath(info, maskFrameFor(frameValue));
     } catch (error) {
       if (seq !== workspaceFileSeq) {
         return;

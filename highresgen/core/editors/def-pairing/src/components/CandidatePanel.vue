@@ -10,6 +10,7 @@ import {
 import { Link2, Plus, WandSparkles } from "@lucide/vue";
 import { t } from "../lib/i18n.js";
 import {
+  formatHeadingItemLabel,
   frameLabel,
   framePairKey,
   isSameResource,
@@ -363,12 +364,15 @@ const visibleFrameCount = computed(() => {
 });
 
 const selectedTargetLabel = computed(() => {
-  const item = props.leftItem;
-  if (!item) return "";
-  if (item.animation || frameCountFor(item) > 1) {
-    return `${item.name} #${props.leftFrame}`;
-  }
-  return item.name || "";
+  return formatHeadingItemLabel(props.leftItem, props.leftFrame, {
+    fullPath: false,
+  });
+});
+
+const selectedTargetTitle = computed(() => {
+  return formatHeadingItemLabel(props.leftItem, props.leftFrame, {
+    fullPath: true,
+  });
 });
 
 const topSpacerHeight = computed(() => viewportStart.value * ROW_HEIGHT);
@@ -569,11 +573,11 @@ function onTableKeyDown(event) {
         <span class="panel-count">{{ t("frameCountLabel", { count: visibleFrameCount }) }}</span>
       </div>
       <span
-        v-if="selectedTargetLabel"
+        v-if="isMultiSelect || selectedTargetLabel"
         class="panel-subtle"
-        :title="selectedTargetLabel"
+        :title="isMultiSelect ? t('multiSelectHeadingLabel', { count: multiSelectCount }) : selectedTargetTitle"
       >
-        {{ selectedTargetLabel }}
+        {{ isMultiSelect ? t("multiSelectHeadingLabel", { count: multiSelectCount }) : selectedTargetLabel }}
       </span>
     </div>
 

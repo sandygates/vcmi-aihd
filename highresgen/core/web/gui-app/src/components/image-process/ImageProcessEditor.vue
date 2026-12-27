@@ -1,12 +1,10 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   ArrowDown,
   ArrowUp,
-  Check,
   Copy,
   Crop,
-  Eye,
   FlipHorizontal2,
   FolderOpen,
   Layers,
@@ -15,7 +13,6 @@ import {
   Plus,
   RotateCw,
   Save,
-  Sliders,
   Square,
   Trash2,
   ZoomIn,
@@ -47,6 +44,16 @@ const props = defineProps({
 const DARK_BORDER_MAX_RGB = 24;
 const DARK_BORDER_MIN_ALPHA = 240;
 
+const ALL_OP_CATALOG = [
+  { type: "crop", icon: Crop },
+  { type: "menu-keying", icon: Layers },
+  { type: "keep-black-border", icon: Square },
+  { type: "flip", icon: FlipHorizontal2 },
+  { type: "rotate", icon: RotateCw },
+  { type: "fit", icon: Maximize2 },
+  { type: "fill-color", icon: PaintBucket },
+];
+
 const presetName = ref("");
 const savedPresetName = ref("");
 const description = ref("");
@@ -59,28 +66,46 @@ const errorText = ref("");
 const dirty = ref(false);
 const showJsonPreview = ref(false);
 
-const viewMode = ref("edit"); // "edit" | "result" | "split"
+const viewMode = ref("split"); // "split" | "compare" | "edit" | "result"
+const keyingPreviewMode = ref("after"); // "after" | "mask" | "before"
+const compareLeftSource = ref("target-hd"); // "target-hd" | "target-orig" | "before-hd"
+const compareSplitPercent = ref(50);
 const preferHd = ref(true);
 const frameIndex = ref(0);
-const zoom = ref(1);
+const zoomMode = ref("fit"); // "fit" | "manual"
+const manualZoom = ref(1);
 const keyingOverlayOpacity = ref(1);
 
 const sourceImg = ref(null);
 const sourceOrigImg = ref(null);
 const sourceIsHd = ref(false);
 const targetOrigImg = ref(null);
+const targetHdImg = ref(null);
+const targetIsHd = ref(false);
 const bgImg = ref(null);
+const bgOrigImg = ref(null);
 const bgIsHd = ref(false);
 
 const resultCanvasRef = ref(null);
 const editCanvasRef = ref(null);
+const compareLeftCanvasRef = ref(null);
+const compareRightCanvasRef = ref(null);
 const stageWrapRef = ref(null);
+const stageSize = ref({ width: 800, height: 520 });
+
+const editCanvasDisplaySize = ref({ width: 0, height: 0 });
+const resultCanvasDisplaySize = ref({ width: 0, height: 0 });
+const compareCanvasDisplaySize = ref({ width: 0, height: 0 });
+const resultNaturalSize = ref({ width: 0, height: 0 });
+const editNaturalSize = ref({ width: 0, height: 0 });
 
 const detectedBorder = ref({ top: 0, right: 0, bottom: 0, left: 0, hasBorder: false });
 const exactMatchState = ref(null); // null | true | false
+const keyingMaskStats = ref(null); // { fgPercent, bgPercent }
 
 let dragOp = null;
 let loadToken = 0;
+let resizeObserver = null;
 
 function makeDefaultItem(sourcePath = "", targetPath = "") {
   return {
@@ -114,6 +139,17 @@ function normalizeItem(raw) {
 
 const currentItem = computed(() => items.value[selectedItemIndex.value] || null);
 
+const selectedItemPathLabel = computed(() => {
+  const item = currentItem.value;
+  if (!item) return "";
+  const src = String(item.source || "").trim();
+  const tgt = String(item.target || "").trim();
+  if (!item.selfTarget && tgt && tgt !== src) {
+    return src ? `${src} → ${tgt}` : tgt;
+  }
+  return src;
+});
+
 const filteredItems = computed(() => {
   const q = itemSearch.value.trim().toLowerCase();
   return items.value
@@ -139,6 +175,111 @@ const resourcePathOptions = computed(() => {
   return list;
 });
 
+function findOp(type) {
+  const item = currentItem.value;
+  if (!item) return null;
+  if (type === "fit") {
+    return item.operations.find((op) => op.type === "fit" || op.type === "resize") || null;
+  }
+  return item.operations.find((op) => op.type === type) || null;
+}
+
+function isOpActive(type) {
+  const op = findOp(type);
+  return Boolean(op && op.enabled !== false);
+}
+
+function defaultOpPayload(type) {
+  const sw = sourceOrigImg.value?.naturalWidth || 100;
+  const sh = sourceOrigImg.value?.naturalHeight || 100;
+  const tw = targetOrigImg.value?.naturalWidth || sw;
+  const th = targetOrigImg.value?.naturalHeight || sh;
+  if (type === "crop") {
+    return { type: "crop", x: 0, y: 0, width: Math.min(sw, tw), height: Math.min(sh, th), requireExactMatch: false, enabled: true };
+  }
+  if (type === "keep-black-border") {
+    return { type: "keep-black-border", mode: "color", color: "#000000", enabled: true };
+  }
+  if (type === "menu-keying") {
+    return { type: "menu-keying", background: "DATA/GAMSELBK.PCX", x: 400, y: 300, horizontal: true, vertical: true, threshold: 48, enabled: true };
+  }
+  if (type === "flip") {
+    return { type: "flip", horizontal: true, vertical: false, enabled: true };
+  }
+  if (type === "rotate") {
+    return { type: "rotate", angle: 90, enabled: true };
+  }
+  if (type === "fit") {
+    return { type: "fit", fit: "ASPECT_FIT", width: tw, height: th, enabled: true };
+  }
+  if (type === "fill-color") {
+    return { type: "fill-color", mode: "background", color: "#000000", width: 1, opacity: 1, enabled: true };
+  }
+  return { type, enabled: true };
+}
+
+function toggleOpEnabled(type, checked) {
+  const item = currentItem.value;
+  if (!item) return;
+  const existing = findOp(type);
+  if (checked) {
+    if (existing) {
+      existing.enabled = true;
+    } else {
+      item.operations.push(defaultOpPayload(type));
+    }
+  } else if (existing) {
+    existing.enabled = false;
+  }
+  markDirty();
+  if (type === "menu-keying") {
+    void reloadCurrentImages();
+  }
+}
+
+const orderedOpSlots = computed(() => {
+  const item = currentItem.value;
+  if (!item) return [];
+  const enabledSlots = [];
+  const disabledSlots = [];
+  const seenTypes = new Set();
+
+  // First: existing operations in their actual execution order.
+  item.operations.forEach((op, idx) => {
+    const canonicalType = op.type === "resize" ? "fit" : op.type;
+    seenTypes.add(canonicalType);
+    const meta = ALL_OP_CATALOG.find((c) => c.type === canonicalType) || { type: canonicalType, icon: Crop };
+    const slot = {
+      key: `${canonicalType}-${idx}`,
+      type: canonicalType,
+      icon: meta.icon,
+      op,
+      opIndex: idx,
+      active: op.enabled !== false,
+    };
+    if (slot.active) {
+      enabledSlots.push(slot);
+    } else {
+      disabledSlots.push(slot);
+    }
+  });
+
+  // Then: remaining available operations (OFF by default, toggleable with 1 click).
+  for (const meta of ALL_OP_CATALOG) {
+    if (seenTypes.has(meta.type)) continue;
+    disabledSlots.push({
+      key: `avail-${meta.type}`,
+      type: meta.type,
+      icon: meta.icon,
+      op: null,
+      opIndex: -1,
+      active: false,
+    });
+  }
+
+  return [...enabledSlots, ...disabledSlots];
+});
+
 const activeCropOp = computed(() => {
   const item = currentItem.value;
   if (!item) return null;
@@ -149,6 +290,38 @@ const activeMenuKeyingOp = computed(() => {
   const item = currentItem.value;
   if (!item) return null;
   return item.operations.find((op) => op.enabled !== false && op.type === "menu-keying") || null;
+});
+
+const activeOpsSummary = computed(() => {
+  const item = currentItem.value;
+  if (!item) return "";
+  const active = item.operations.filter((op) => op.enabled !== false);
+  if (!active.length) return t("imageProcess.summaryNone");
+  return active.map((op) => {
+    if (op.type === "crop") {
+      return `${opLabel("crop")} (${op.x},${op.y} ${op.width}×${op.height}${op.requireExactMatch ? " · " + t("imageProcess.exactShort") : ""})`;
+    }
+    if (op.type === "menu-keying") {
+      return `${opLabel("menu-keying")} @ (${op.x},${op.y}) ±${op.threshold || 48}`;
+    }
+    if (op.type === "keep-black-border") {
+      return `${opLabel("keep-black-border")} (${op.mode === "original" ? t("imageProcess.borderOriginal") : (op.color || "#000000")})`;
+    }
+    if (op.type === "flip") {
+      const dirs = [op.horizontal ? "H" : "", op.vertical ? "V" : ""].filter(Boolean).join("+");
+      return `${opLabel("flip")}${dirs ? `(${dirs})` : ""}`;
+    }
+    if (op.type === "rotate") {
+      return `${opLabel("rotate")}(${op.angle || 0}°)`;
+    }
+    if (op.type === "fit" || op.type === "resize") {
+      return `${opLabel("fit")}(${op.width}×${op.height})`;
+    }
+    if (op.type === "fill-color") {
+      return `${opLabel("fill-color")}(${op.color || "#000000"})`;
+    }
+    return opLabel(op.type);
+  }).join(" → ");
 });
 
 const detectedBorderLabel = computed(() => {
@@ -183,13 +356,14 @@ function buildDocument() {
       if (item.enabled === false) {
         out.enabled = false;
       }
-      out.operations = item.operations.map((op) => {
-        const clean = { ...op };
-        if (clean.enabled !== false) {
+      // Only persist enabled operations (disabled toggles are omitted to keep JSON clean).
+      out.operations = item.operations
+        .filter((op) => op.enabled !== false)
+        .map((op) => {
+          const clean = { ...op };
           delete clean.enabled;
-        }
-        return clean;
-      });
+          return clean;
+        });
       return out;
     }),
   };
@@ -300,6 +474,88 @@ function detectStraightBlackBorder(img) {
   };
 }
 
+// Mirrors C++ SpecializedMapping.cpp buildMenuContentMask (threshold + 3x3 dilate + small hole fill)
+function computeMenuContentMask1x(srcOrig, bgOrig, left, top, threshold = 48) {
+  if (!srcOrig || !bgOrig) return null;
+  const w = srcOrig.naturalWidth;
+  const h = srcOrig.naturalHeight;
+  if (w <= 0 || h <= 0) return null;
+  if (left < 0 || top < 0 || left + w > bgOrig.naturalWidth || top + h > bgOrig.naturalHeight) {
+    return null;
+  }
+  const c1 = document.createElement("canvas");
+  c1.width = w;
+  c1.height = h;
+  const ctx1 = c1.getContext("2d", { willReadFrequently: true });
+  ctx1.drawImage(srcOrig, 0, 0);
+  const srcData = ctx1.getImageData(0, 0, w, h).data;
+
+  const c2 = document.createElement("canvas");
+  c2.width = w;
+  c2.height = h;
+  const ctx2 = c2.getContext("2d", { willReadFrequently: true });
+  ctx2.drawImage(bgOrig, left, top, w, h, 0, 0, w, h);
+  const bgData = ctx2.getImageData(0, 0, w, h).data;
+
+  const n = w * h;
+  const fg = new Uint8Array(n);
+  const thr = Math.max(1, Math.min(255, Math.round(Number(threshold) || 48)));
+  for (let i = 0; i < n; i++) {
+    const o = i * 4;
+    if (srcData[o + 3] === 0) continue;
+    const diff = Math.max(
+      Math.abs(srcData[o] - bgData[o]),
+      Math.abs(srcData[o + 1] - bgData[o + 1]),
+      Math.abs(srcData[o + 2] - bgData[o + 2])
+    );
+    if (diff >= thr) fg[i] = 255;
+  }
+
+  // 3x3 dilate
+  const dilated = new Uint8Array(fg);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (fg[y * w + x] === 0) continue;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = y + dy;
+        if (ny < 0 || ny >= h) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx;
+          if (nx < 0 || nx >= w) continue;
+          dilated[ny * w + nx] = 255;
+        }
+      }
+    }
+  }
+
+  // Fill small interior holes
+  const maxHole = Math.max(64, Math.min(256, Math.floor(n / 320)));
+  const visited = new Uint8Array(n);
+  const queue = new Int32Array(n);
+  for (let start = 0; start < n; start++) {
+    if (dilated[start] !== 0 || visited[start]) continue;
+    let head = 0;
+    let tail = 0;
+    queue[tail++] = start;
+    visited[start] = 1;
+    let touchesBorder = false;
+    while (head < tail) {
+      const idx = queue[head++];
+      const x = idx % w;
+      const y = (idx - x) / w;
+      if (x === 0 || y === 0 || x === w - 1 || y === h - 1) touchesBorder = true;
+      if (x > 0 && dilated[idx - 1] === 0 && !visited[idx - 1]) { visited[idx - 1] = 1; queue[tail++] = idx - 1; }
+      if (x + 1 < w && dilated[idx + 1] === 0 && !visited[idx + 1]) { visited[idx + 1] = 1; queue[tail++] = idx + 1; }
+      if (y > 0 && dilated[idx - w] === 0 && !visited[idx - w]) { visited[idx - w] = 1; queue[tail++] = idx - w; }
+      if (y + 1 < h && dilated[idx + w] === 0 && !visited[idx + w]) { visited[idx + w] = 1; queue[tail++] = idx + w; }
+    }
+    if (!touchesBorder && tail <= maxHole) {
+      for (let k = 0; k < tail; k++) dilated[queue[k]] = 255;
+    }
+  }
+  return { mask: dilated, width: w, height: h };
+}
+
 function checkExactMatch() {
   const crop = activeCropOp.value;
   const sImg = sourceOrigImg.value;
@@ -353,23 +609,31 @@ async function reloadCurrentImages() {
     sourceImg.value = null;
     sourceOrigImg.value = null;
     targetOrigImg.value = null;
+    targetHdImg.value = null;
+    targetIsHd.value = false;
     bgImg.value = null;
+    bgOrigImg.value = null;
     detectedBorder.value = { top: 0, right: 0, bottom: 0, left: 0, hasBorder: false };
     exactMatchState.value = null;
+    keyingMaskStats.value = null;
     scheduleRender();
     return;
   }
   const f = Math.max(0, Math.trunc(Number(frameIndex.value) || 0));
   const tgtPath = item.selfTarget ? item.source : (item.target || item.source);
+  const sameSrcTgt = tgtPath.toLowerCase() === item.source.toLowerCase();
   const mk = activeMenuKeyingOp.value;
   const bgPath = mk ? (mk.background || "DATA/GAMSELBK.PCX") : "";
 
-  const [origS, hdS, origT, origBg, hdBg] = await Promise.all([
+  const [origS, hdS, origT, hdT, origBg, hdBg] = await Promise.all([
     loadImage(imageProcessAssetUrl(item.source, "original", f)),
     preferHd.value ? loadImage(imageProcessAssetUrl(item.source, "ai", f)) : Promise.resolve(null),
-    tgtPath.toLowerCase() === item.source.toLowerCase()
+    sameSrcTgt
       ? Promise.resolve(null)
       : loadImage(imageProcessAssetUrl(tgtPath, "original", f)),
+    sameSrcTgt
+      ? Promise.resolve(null)
+      : loadImage(imageProcessAssetUrl(tgtPath, "ai", f)),
     bgPath ? loadImage(imageProcessAssetUrl(bgPath, "original", 0)) : Promise.resolve(null),
     bgPath && preferHd.value ? loadImage(imageProcessAssetUrl(bgPath, "ai", 0)) : Promise.resolve(null),
   ]);
@@ -379,6 +643,9 @@ async function reloadCurrentImages() {
   sourceImg.value = hdS || origS;
   sourceIsHd.value = Boolean(hdS);
   targetOrigImg.value = origT || origS;
+  targetHdImg.value = sameSrcTgt ? hdS : hdT;
+  targetIsHd.value = Boolean(targetHdImg.value);
+  bgOrigImg.value = origBg;
   bgImg.value = hdBg || origBg;
   bgIsHd.value = Boolean(hdBg);
   detectedBorder.value = detectStraightBlackBorder(targetOrigImg.value);
@@ -395,13 +662,37 @@ function sourceScaleFactor() {
 
 function bgScaleFactor() {
   const b = bgImg.value;
-  if (!b) return 1;
-  // Standard H3 GAMSELBK is 800x600; infer scale from source scale or ratio.
-  if (bgIsHd.value && b.naturalWidth >= 1600) {
-    return Math.max(1, Math.round(b.naturalWidth / 800));
-  }
-  return 1;
+  const bo = bgOrigImg.value;
+  if (!b || !bo || !bo.naturalWidth) return 1;
+  return Math.max(1, b.naturalWidth / bo.naturalWidth);
 }
+
+function computeDisplayDims(natW, natH, paneCount) {
+  if (!natW || !natH) return { width: 0, height: 0 };
+  if (zoomMode.value === "manual") {
+    return {
+      width: Math.max(1, Math.round(natW * manualZoom.value)),
+      height: Math.max(1, Math.round(natH * manualZoom.value)),
+    };
+  }
+  const availW = Math.max(240, (stageSize.value.width - 36 - (paneCount > 1 ? 20 : 0)) / paneCount);
+  const availH = Math.max(220, stageSize.value.height - 56);
+  const scale = Math.min(availW / natW, availH / natH, 4);
+  return {
+    width: Math.max(1, Math.round(natW * scale)),
+    height: Math.max(1, Math.round(natH * scale)),
+  };
+}
+
+const effectiveZoomPercent = computed(() => {
+  if (zoomMode.value === "manual") {
+    return Math.round(manualZoom.value * 100);
+  }
+  const nat = editNaturalSize.value.width;
+  const disp = editCanvasDisplaySize.value.width;
+  if (!nat || !disp) return 100;
+  return Math.round((disp / nat) * 100);
+});
 
 function renderPipelineCanvas() {
   const item = currentItem.value;
@@ -411,31 +702,126 @@ function renderPipelineCanvas() {
 
   const scale = sourceScaleFactor();
   const mk = activeMenuKeyingOp.value;
-  if (mk && bgImg.value) {
+  if (mk && bgImg.value && bgOrigImg.value) {
     const bImg = bgImg.value;
+    const bOrig = bgOrigImg.value;
     const bScale = bgScaleFactor();
-    const out = document.createElement("canvas");
-    out.width = bImg.naturalWidth;
-    out.height = bImg.naturalHeight;
-    const ctx = out.getContext("2d");
-    ctx.drawImage(bImg, 0, 0);
-    let left = Number(mk.x) || 0;
-    let top = Number(mk.y) || 0;
+    let left = Math.round(Number(mk.x) || 0);
+    let top = Math.round(Number(mk.y) || 0);
     if (mk.horizontal) left -= Math.floor(oImg.naturalWidth / 2);
     if (mk.vertical) top -= Math.floor(oImg.naturalHeight / 2);
-    ctx.save();
-    ctx.globalAlpha = keyingOverlayOpacity.value;
+
+    const maskInfo = computeMenuContentMask1x(oImg, bOrig, left, top, mk.threshold ?? 48);
+    if (maskInfo) {
+      let fgCount = 0;
+      for (let i = 0; i < maskInfo.mask.length; i++) {
+        if (maskInfo.mask[i] !== 0) fgCount++;
+      }
+      const total = Math.max(1, maskInfo.mask.length);
+      keyingMaskStats.value = {
+        fgPercent: Math.round((fgCount / total) * 100),
+        bgPercent: Math.round(((total - fgCount) / total) * 100),
+      };
+    } else {
+      keyingMaskStats.value = null;
+    }
+
+    // Render zoomed local crop around the button (with small context margin on background)
+    const pad = 16;
+    const cropLeft = Math.max(0, left - pad);
+    const cropTop = Math.max(0, top - pad);
+    const cropRight = Math.min(bOrig.naturalWidth, left + oImg.naturalWidth + pad);
+    const cropBottom = Math.min(bOrig.naturalHeight, top + oImg.naturalHeight + pad);
+    const outW = Math.max(1, Math.round((cropRight - cropLeft) * bScale));
+    const outH = Math.max(1, Math.round((cropBottom - cropTop) * bScale));
+
+    const out = document.createElement("canvas");
+    out.width = outW;
+    out.height = outH;
+    const ctx = out.getContext("2d", { willReadFrequently: true });
     ctx.drawImage(
-      sImg,
-      left * bScale,
-      top * bScale,
-      oImg.naturalWidth * bScale,
-      oImg.naturalHeight * bScale
+      bImg,
+      cropLeft * bScale,
+      cropTop * bScale,
+      outW,
+      outH,
+      0,
+      0,
+      outW,
+      outH
     );
-    ctx.restore();
+
+    const btnW = Math.max(1, Math.round(oImg.naturalWidth * bScale));
+    const btnH = Math.max(1, Math.round(oImg.naturalHeight * bScale));
+    const btnX = Math.round((left - cropLeft) * bScale);
+    const btnY = Math.round((top - cropTop) * bScale);
+
+    // Prepare button pixels at background scale
+    const btnCanvas = document.createElement("canvas");
+    btnCanvas.width = btnW;
+    btnCanvas.height = btnH;
+    const btnCtx = btnCanvas.getContext("2d", { willReadFrequently: true });
+    btnCtx.drawImage(sImg, 0, 0, btnW, btnH);
+
+    if (keyingPreviewMode.value === "before" || !maskInfo) {
+      ctx.drawImage(btnCanvas, btnX, btnY);
+      // Draw subtle dashed box showing raw button rectangle
+      ctx.save();
+      ctx.strokeStyle = "rgba(248, 113, 113, 0.85)";
+      ctx.lineWidth = Math.max(1, bScale * 0.6);
+      ctx.setLineDash([4 * bScale, 3 * bScale]);
+      ctx.strokeRect(btnX, btnY, btnW, btnH);
+      ctx.restore();
+      return out;
+    }
+
+    const bgPatch = ctx.getImageData(btnX, btnY, btnW, btnH);
+    const btnImgData = btnCtx.getImageData(0, 0, btnW, btnH);
+    const bd = btnImgData.data;
+    const pd = bgPatch.data;
+    const mask = maskInfo.mask;
+    const mw = maskInfo.width;
+    const mh = maskInfo.height;
+
+    for (let y = 0; y < btnH; y++) {
+      const my = Math.min(mh - 1, Math.floor((y * mh) / btnH));
+      for (let x = 0; x < btnW; x++) {
+        const mx = Math.min(mw - 1, Math.floor((x * mw) / btnW));
+        const isFg = mask[my * mw + mx] !== 0;
+        const o = (y * btnW + x) * 4;
+        if (keyingPreviewMode.value === "mask") {
+          if (isFg) {
+            // Green tint = kept foreground button content
+            bd[o] = Math.round(bd[o] * 0.55 + 34 * 0.45);
+            bd[o + 1] = Math.round(bd[o + 1] * 0.55 + 197 * 0.45);
+            bd[o + 2] = Math.round(bd[o + 2] * 0.55 + 94 * 0.45);
+          } else {
+            // Red tint = background-like area replaced by HD GAMSELBK
+            bd[o] = Math.round(bd[o] * 0.45 + 239 * 0.55);
+            bd[o + 1] = Math.round(bd[o + 1] * 0.45 + 68 * 0.55);
+            bd[o + 2] = Math.round(bd[o + 2] * 0.45 + 68 * 0.55);
+          }
+        } else if (!isFg) {
+          // "after": replace background-like pixels with HD background crop
+          bd[o] = pd[o];
+          bd[o + 1] = pd[o + 1];
+          bd[o + 2] = pd[o + 2];
+        }
+      }
+    }
+    btnCtx.putImageData(btnImgData, 0, 0);
+    ctx.drawImage(btnCanvas, btnX, btnY);
+    if (keyingPreviewMode.value === "mask") {
+      ctx.save();
+      ctx.strokeStyle = "rgba(250, 204, 21, 0.9)";
+      ctx.lineWidth = Math.max(1, bScale * 0.6);
+      ctx.strokeRect(btnX, btnY, btnW, btnH);
+      ctx.restore();
+    }
     return out;
   }
 
+  keyingMaskStats.value = null;
   let cur = document.createElement("canvas");
   cur.width = sImg.naturalWidth;
   cur.height = sImg.naturalHeight;
@@ -573,18 +959,91 @@ function renderPipelineCanvas() {
   return cur;
 }
 
+function renderCompareLeftCanvas(resWidth, resHeight) {
+  const out = document.createElement("canvas");
+  out.width = Math.max(1, resWidth);
+  out.height = Math.max(1, resHeight);
+  const ctx = out.getContext("2d");
+
+  const mk = activeMenuKeyingOp.value;
+  if (mk && bgImg.value && bgOrigImg.value && sourceImg.value && sourceOrigImg.value) {
+    // For menu-keying, left comparison side shows the raw button (no background replacement)
+    // using either HD or 1x original depending on compareLeftSource.
+    const useOrig = compareLeftSource.value === "target-orig";
+    const bRef = useOrig ? bgOrigImg.value : bgImg.value;
+    const sRef = useOrig ? sourceOrigImg.value : sourceImg.value;
+    const bOrig = bgOrigImg.value;
+    const oImg = sourceOrigImg.value;
+    const bScale = useOrig ? 1 : bgScaleFactor();
+    let left = Math.round(Number(mk.x) || 0);
+    let top = Math.round(Number(mk.y) || 0);
+    if (mk.horizontal) left -= Math.floor(oImg.naturalWidth / 2);
+    if (mk.vertical) top -= Math.floor(oImg.naturalHeight / 2);
+    const pad = 16;
+    const cropLeft = Math.max(0, left - pad);
+    const cropTop = Math.max(0, top - pad);
+    const cropRight = Math.min(bOrig.naturalWidth, left + oImg.naturalWidth + pad);
+    const cropBottom = Math.min(bOrig.naturalHeight, top + oImg.naturalHeight + pad);
+    const srcW = Math.max(1, Math.round((cropRight - cropLeft) * bScale));
+    const srcH = Math.max(1, Math.round((cropBottom - cropTop) * bScale));
+    ctx.imageSmoothingEnabled = !useOrig;
+    ctx.drawImage(bRef, cropLeft * bScale, cropTop * bScale, srcW, srcH, 0, 0, out.width, out.height);
+    const sx = out.width / (cropRight - cropLeft);
+    const sy = out.height / (cropBottom - cropTop);
+    ctx.drawImage(
+      sRef,
+      (left - cropLeft) * sx,
+      (top - cropTop) * sy,
+      oImg.naturalWidth * sx,
+      oImg.naturalHeight * sy
+    );
+    return out;
+  }
+
+  let refImg = null;
+  if (compareLeftSource.value === "target-hd") {
+    refImg = targetHdImg.value || targetOrigImg.value;
+  } else if (compareLeftSource.value === "target-orig") {
+    refImg = targetOrigImg.value;
+  } else {
+    refImg = sourceImg.value || sourceOrigImg.value;
+  }
+  if (refImg) {
+    ctx.imageSmoothingEnabled = compareLeftSource.value !== "target-orig";
+    ctx.drawImage(refImg, 0, 0, out.width, out.height);
+  }
+  return out;
+}
+
 let renderRaf = 0;
 function scheduleRender() {
   cancelAnimationFrame(renderRaf);
   renderRaf = requestAnimationFrame(() => {
     checkExactMatch();
+    const paneCount = viewMode.value === "split" ? 2 : 1;
     const resCanvas = renderPipelineCanvas();
-    if (resultCanvasRef.value && resCanvas) {
-      resultCanvasRef.value.width = resCanvas.width;
-      resultCanvasRef.value.height = resCanvas.height;
-      const ctx = resultCanvasRef.value.getContext("2d");
-      ctx.clearRect(0, 0, resCanvas.width, resCanvas.height);
-      ctx.drawImage(resCanvas, 0, 0);
+    if (resCanvas) {
+      resultNaturalSize.value = { width: resCanvas.width, height: resCanvas.height };
+      resultCanvasDisplaySize.value = computeDisplayDims(resCanvas.width, resCanvas.height, paneCount);
+      if (resultCanvasRef.value) {
+        resultCanvasRef.value.width = resCanvas.width;
+        resultCanvasRef.value.height = resCanvas.height;
+        const ctx = resultCanvasRef.value.getContext("2d");
+        ctx.clearRect(0, 0, resCanvas.width, resCanvas.height);
+        ctx.drawImage(resCanvas, 0, 0);
+      }
+      if (compareRightCanvasRef.value && compareLeftCanvasRef.value) {
+        compareRightCanvasRef.value.width = resCanvas.width;
+        compareRightCanvasRef.value.height = resCanvas.height;
+        compareRightCanvasRef.value.getContext("2d").drawImage(resCanvas, 0, 0);
+
+        const leftCanvas = renderCompareLeftCanvas(resCanvas.width, resCanvas.height);
+        compareLeftCanvasRef.value.width = leftCanvas.width;
+        compareLeftCanvasRef.value.height = leftCanvas.height;
+        compareLeftCanvasRef.value.getContext("2d").drawImage(leftCanvas, 0, 0);
+
+        compareCanvasDisplaySize.value = computeDisplayDims(resCanvas.width, resCanvas.height, 1);
+      }
     }
     if (editCanvasRef.value) {
       const mk = activeMenuKeyingOp.value;
@@ -612,6 +1071,8 @@ function scheduleRender() {
           );
           ctx.restore();
         }
+        editNaturalSize.value = { width: base.naturalWidth, height: base.naturalHeight };
+        editCanvasDisplaySize.value = computeDisplayDims(base.naturalWidth, base.naturalHeight, paneCount);
       }
     }
   });
@@ -619,11 +1080,10 @@ function scheduleRender() {
 
 // Interactive crop & menu-keying overlay geometry (in native 1x coordinates)
 const editLogicalSize = computed(() => {
-  if (activeMenuKeyingOp.value && bgImg.value) {
-    const bScale = bgScaleFactor();
+  if (activeMenuKeyingOp.value && bgOrigImg.value) {
     return {
-      width: Math.round(bgImg.value.naturalWidth / bScale),
-      height: Math.round(bgImg.value.naturalHeight / bScale),
+      width: bgOrigImg.value.naturalWidth,
+      height: bgOrigImg.value.naturalHeight,
     };
   }
   if (sourceOrigImg.value) {
@@ -663,6 +1123,31 @@ const cropBoxStyle = computed(() => {
     height: `${((Number(crop.height) || 1) / logical.height) * 100}%`,
   };
 });
+
+function zoomIn() {
+  const cur = effectiveZoomPercent.value / 100;
+  zoomMode.value = "manual";
+  manualZoom.value = Math.min(8, +(cur * 1.25).toFixed(2));
+  scheduleRender();
+}
+
+function zoomOut() {
+  const cur = effectiveZoomPercent.value / 100;
+  zoomMode.value = "manual";
+  manualZoom.value = Math.max(0.1, +(cur / 1.25).toFixed(2));
+  scheduleRender();
+}
+
+function zoomFit() {
+  zoomMode.value = "fit";
+  scheduleRender();
+}
+
+function zoomActual() {
+  zoomMode.value = "manual";
+  manualZoom.value = 1;
+  scheduleRender();
+}
 
 function startCropDrag(mode, event) {
   const crop = activeCropOp.value;
@@ -709,8 +1194,28 @@ function startKeyingDrag(event) {
   };
 }
 
+function startCompareDrag(event) {
+  const box = event.currentTarget;
+  if (!box) return;
+  event.preventDefault();
+  const rect = box.getBoundingClientRect();
+  const updateFromClientX = (clientX) => {
+    const pct = ((clientX - rect.left) / Math.max(1, rect.width)) * 100;
+    compareSplitPercent.value = Math.round(Math.max(0, Math.min(100, pct)));
+  };
+  updateFromClientX(event.clientX);
+  dragOp = {
+    kind: "compare",
+    updateFromClientX,
+  };
+}
+
 function onPointerMove(event) {
   if (!dragOp) return;
+  if (dragOp.kind === "compare") {
+    dragOp.updateFromClientX(event.clientX);
+    return;
+  }
   const dx = Math.round(((event.clientX - dragOp.startClientX) / Math.max(1, dragOp.rectWidth)) * dragOp.logicalW);
   const dy = Math.round(((event.clientY - dragOp.startClientY) / Math.max(1, dragOp.rectHeight)) * dragOp.logicalH);
   if (dragOp.kind === "keying" && activeMenuKeyingOp.value) {
@@ -779,57 +1284,14 @@ function removeItem(idx) {
   void reloadCurrentImages();
 }
 
-function addOperation(type) {
-  const item = currentItem.value;
-  if (!item) return;
-  const sw = sourceOrigImg.value?.naturalWidth || 100;
-  const sh = sourceOrigImg.value?.naturalHeight || 100;
-  const tw = targetOrigImg.value?.naturalWidth || sw;
-  const th = targetOrigImg.value?.naturalHeight || sh;
-  let op;
-  if (type === "crop") {
-    op = { type: "crop", x: 0, y: 0, width: Math.min(sw, tw), height: Math.min(sh, th), requireExactMatch: false, enabled: true };
-  } else if (type === "keep-black-border") {
-    op = { type: "keep-black-border", mode: "color", color: "#000000", enabled: true };
-  } else if (type === "menu-keying") {
-    op = { type: "menu-keying", background: "DATA/GAMSELBK.PCX", x: 400, y: 300, horizontal: true, vertical: true, enabled: true };
-  } else if (type === "flip") {
-    op = { type: "flip", horizontal: true, vertical: false, enabled: true };
-  } else if (type === "rotate") {
-    op = { type: "rotate", angle: 90, enabled: true };
-  } else if (type === "fit") {
-    op = { type: "fit", fit: "ASPECT_FIT", width: tw, height: th, enabled: true };
-  } else if (type === "fill-color") {
-    op = { type: "fill-color", mode: "background", color: "#000000", width: 1, opacity: 1, enabled: true };
-  } else {
-    return;
-  }
-  item.operations.push(op);
-  markDirty();
-  if (type === "menu-keying") {
-    void reloadCurrentImages();
-  }
-}
-
 function moveOperation(idx, delta) {
   const item = currentItem.value;
-  if (!item) return;
+  if (!item || idx < 0) return;
   const next = idx + delta;
   if (next < 0 || next >= item.operations.length) return;
   const [moved] = item.operations.splice(idx, 1);
   item.operations.splice(next, 0, moved);
   markDirty();
-}
-
-function removeOperation(idx) {
-  const item = currentItem.value;
-  if (!item) return;
-  const removed = item.operations[idx];
-  item.operations.splice(idx, 1);
-  markDirty();
-  if (removed?.type === "menu-keying") {
-    void reloadCurrentImages();
-  }
 }
 
 function alignCrop(anchor) {
@@ -861,6 +1323,12 @@ function opLabel(type) {
   const key = `imageProcess.op.${type}`;
   const label = t(key);
   return label === key ? type : label;
+}
+
+function opDesc(type) {
+  const key = `imageProcess.opDesc.${type}`;
+  const label = t(key);
+  return label === key ? "" : label;
 }
 
 async function save() {
@@ -981,6 +1449,7 @@ async function hydrateFromParams(nextParams) {
     selectedItemIndex.value = 0;
     dirty.value = false;
   }
+  zoomMode.value = "fit";
   syncTabMeta();
   await reloadCurrentImages();
 }
@@ -1033,7 +1502,7 @@ watch([preferHd, frameIndex], () => {
   void reloadCurrentImages();
 });
 
-watch([viewMode, keyingOverlayOpacity], () => {
+watch([viewMode, keyingOverlayOpacity, keyingPreviewMode, compareLeftSource], () => {
   scheduleRender();
 });
 
@@ -1041,11 +1510,25 @@ onMounted(() => {
   window.addEventListener("pointermove", onPointerMove);
   window.addEventListener("pointerup", onPointerUp);
   window.addEventListener("keydown", onKeyDown);
+  if (stageWrapRef.value && typeof ResizeObserver !== "undefined") {
+    resizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const w = Math.round(entry.contentRect.width);
+        const h = Math.round(entry.contentRect.height);
+        if (w > 0 && h > 0) {
+          stageSize.value = { width: w, height: h };
+          scheduleRender();
+        }
+      }
+    });
+    resizeObserver.observe(stageWrapRef.value);
+  }
   void hydrateFromParams(props.params);
 });
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(renderRaf);
+  resizeObserver?.disconnect();
   window.removeEventListener("pointermove", onPointerMove);
   window.removeEventListener("pointerup", onPointerUp);
   window.removeEventListener("keydown", onKeyDown);
@@ -1155,10 +1638,16 @@ defineExpose({
               → {{ item.target }}
             </div>
             <div class="imgproc-item-ops">
-              <span v-for="(op, oi) in item.operations" :key="oi" class="imgproc-op-chip" :class="{ disabled: op.enabled === false }">
+              <span
+                v-for="(op, oi) in item.operations.filter(o => o.enabled !== false)"
+                :key="oi"
+                class="imgproc-op-chip"
+              >
                 {{ opLabel(op.type) }}
               </span>
-              <span v-if="!item.operations.length" class="imgproc-op-chip empty">{{ t("imageProcess.noOps") }}</span>
+              <span v-if="!item.operations.some(o => o.enabled !== false)" class="imgproc-op-chip empty">
+                {{ t("imageProcess.noOps") }}
+              </span>
             </div>
             <div class="imgproc-item-actions" @click.stop>
               <button class="icon-button-mini" type="button" :title="t('imageProcess.duplicateItem')" @click="duplicateItem(idx)">
@@ -1214,27 +1703,10 @@ defineExpose({
           </label>
         </div>
 
-        <div class="imgproc-stage-toolbar">
-          <div class="imgproc-seg">
-            <button type="button" :class="{ active: viewMode === 'edit' }" @click="viewMode = 'edit'">
-              {{ t("imageProcess.viewEdit") }}
-            </button>
-            <button type="button" :class="{ active: viewMode === 'result' }" @click="viewMode = 'result'">
-              {{ t("imageProcess.viewResult") }}
-            </button>
-            <button type="button" :class="{ active: viewMode === 'split' }" @click="viewMode = 'split'">
-              {{ t("imageProcess.viewSideBySide") }}
-            </button>
-          </div>
-          <label class="imgproc-check-inline">
-            <input v-model="preferHd" type="checkbox" />
-            <span>{{ t("imageProcess.preferHd") }}</span>
-          </label>
-          <span v-if="sourceOrigImg" class="imgproc-meta-pill">
-            {{ sourceIsHd ? t("imageProcess.hdBadge") : t("imageProcess.origBadge") }}
-            {{ sourceOrigImg.naturalWidth }}×{{ sourceOrigImg.naturalHeight }}
-            <template v-if="sourceImg && sourceIsHd">({{ sourceImg.naturalWidth }}×{{ sourceImg.naturalHeight }})</template>
-          </span>
+        <!-- Active summary banner so user immediately sees what is happening -->
+        <div class="imgproc-summary-bar">
+          <span class="imgproc-summary-label">{{ t("imageProcess.currentFlow") }}:</span>
+          <strong class="imgproc-summary-text">{{ activeOpsSummary }}</strong>
           <span
             v-if="activeCropOp && exactMatchState !== null"
             class="imgproc-meta-pill"
@@ -1242,15 +1714,52 @@ defineExpose({
           >
             {{ exactMatchState ? t("imageProcess.exactMatchOk") : t("imageProcess.exactMatchDiff") }}
           </span>
+          <span v-if="activeMenuKeyingOp && keyingMaskStats" class="imgproc-meta-pill ok">
+            {{ t("imageProcess.keyingStats", keyingMaskStats) }}
+          </span>
+        </div>
+
+        <div class="imgproc-stage-toolbar">
+          <div class="imgproc-seg">
+            <button type="button" :class="{ active: viewMode === 'split' }" @click="viewMode = 'split'">
+              {{ t("imageProcess.viewSideBySide") }}
+            </button>
+            <button type="button" :class="{ active: viewMode === 'compare' }" @click="viewMode = 'compare'">
+              {{ t("imageProcess.viewCompareSlider") }}
+            </button>
+            <button type="button" :class="{ active: viewMode === 'edit' }" @click="viewMode = 'edit'">
+              {{ t("imageProcess.viewEdit") }}
+            </button>
+            <button type="button" :class="{ active: viewMode === 'result' }" @click="viewMode = 'result'">
+              {{ t("imageProcess.viewResult") }}
+            </button>
+          </div>
+          <label class="imgproc-check-inline">
+            <input v-model="preferHd" type="checkbox" />
+            <span>{{ t("imageProcess.preferHd") }}</span>
+          </label>
+          <span v-if="sourceOrigImg" class="imgproc-meta-pill" :class="sourceIsHd ? 'ok' : ''">
+            {{ t("imageProcess.srcShort") }}: {{ sourceIsHd ? t("imageProcess.hdBadge") : t("imageProcess.origBadge") }}
+            {{ sourceImg ? `${sourceImg.naturalWidth}×${sourceImg.naturalHeight}` : `${sourceOrigImg.naturalWidth}×${sourceOrigImg.naturalHeight}` }}
+          </span>
+          <span v-if="targetOrigImg" class="imgproc-meta-pill" :class="targetIsHd ? 'ok' : ''">
+            {{ t("imageProcess.tgtShort") }}: {{ targetIsHd ? t("imageProcess.hdBadge") : t("imageProcess.origBadge") }}
+            {{ targetHdImg ? `${targetHdImg.naturalWidth}×${targetHdImg.naturalHeight}` : `${targetOrigImg.naturalWidth}×${targetOrigImg.naturalHeight}` }}
+          </span>
           <div class="imgproc-zoom-controls">
-            <button class="icon-button-mini" type="button" @click="zoom = Math.max(0.25, +(zoom - 0.25).toFixed(2))">
+            <button class="icon-button-mini" type="button" @click="zoomOut">
               <ZoomOut :size="13" />
             </button>
-            <span>{{ Math.round(zoom * 100) }}%</span>
-            <button class="icon-button-mini" type="button" @click="zoom = Math.min(8, +(zoom + 0.25).toFixed(2))">
+            <span>{{ effectiveZoomPercent }}%</span>
+            <button class="icon-button-mini" type="button" @click="zoomIn">
               <ZoomIn :size="13" />
             </button>
-            <button class="icon-button-mini" type="button" @click="zoom = 1">1:1</button>
+            <button class="imgproc-mini-btn" :class="{ active: zoomMode === 'fit' }" type="button" @click="zoomFit">
+              {{ t("imageProcess.zoomFit") }}
+            </button>
+            <button class="imgproc-mini-btn" :class="{ active: zoomMode === 'manual' && manualZoom === 1 }" type="button" @click="zoomActual">
+              1:1
+            </button>
           </div>
         </div>
 
@@ -1263,13 +1772,19 @@ defineExpose({
           <div v-else class="imgproc-stage-panes" :class="`mode-${viewMode}`">
             <div v-show="viewMode === 'edit' || viewMode === 'split'" class="imgproc-pane">
               <div class="imgproc-pane-label">
-                {{ activeMenuKeyingOp ? t("imageProcess.keyingCanvasLabel") : t("imageProcess.sourceCanvasLabel") }}
+                <span>{{ activeMenuKeyingOp ? t("imageProcess.keyingCanvasLabel") : t("imageProcess.sourceCanvasLabel") }}</span>
                 <label v-if="activeMenuKeyingOp" class="imgproc-opacity-slider">
                   <span>{{ t("imageProcess.overlayOpacity") }}</span>
                   <input v-model.number="keyingOverlayOpacity" type="range" min="0.1" max="1" step="0.05" />
                 </label>
               </div>
-              <div class="imgproc-canvas-box" :style="{ transform: `scale(${zoom})`, transformOrigin: 'top left' }">
+              <div
+                class="imgproc-canvas-box"
+                :style="{
+                  width: editCanvasDisplaySize.width ? `${editCanvasDisplaySize.width}px` : 'auto',
+                  height: editCanvasDisplaySize.height ? `${editCanvasDisplaySize.height}px` : 'auto',
+                }"
+              >
                 <canvas ref="editCanvasRef" class="imgproc-canvas checkerboard" />
                 <!-- Interactive Crop Box -->
                 <div
@@ -1298,9 +1813,115 @@ defineExpose({
               </div>
             </div>
 
+            <div v-show="viewMode === 'compare'" class="imgproc-pane">
+              <div class="imgproc-pane-label">
+                <span>{{ t("imageProcess.compareLeftLabel") }}</span>
+                <div class="imgproc-seg small">
+                  <button
+                    type="button"
+                    :class="{ active: compareLeftSource === 'target-hd' }"
+                    @click="compareLeftSource = 'target-hd'"
+                  >
+                    {{ targetIsHd ? t("imageProcess.compareTargetHd") : t("imageProcess.compareTargetHdFallback") }}
+                  </button>
+                  <button
+                    type="button"
+                    :class="{ active: compareLeftSource === 'target-orig' }"
+                    @click="compareLeftSource = 'target-orig'"
+                  >
+                    {{ t("imageProcess.compareTargetOrig") }}
+                  </button>
+                  <button
+                    v-if="!activeMenuKeyingOp"
+                    type="button"
+                    :class="{ active: compareLeftSource === 'before-hd' }"
+                    @click="compareLeftSource = 'before-hd'"
+                  >
+                    {{ t("imageProcess.compareSourceHd") }}
+                  </button>
+                </div>
+                <span class="imgproc-meta-pill">VS {{ t("imageProcess.resultCanvasLabel") }}</span>
+                <input
+                  v-model.number="compareSplitPercent"
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  class="imgproc-compare-range"
+                />
+                <span>{{ compareSplitPercent }}%</span>
+              </div>
+              <div
+                class="imgproc-canvas-box imgproc-compare-box"
+                :style="{
+                  width: compareCanvasDisplaySize.width ? `${compareCanvasDisplaySize.width}px` : 'auto',
+                  height: compareCanvasDisplaySize.height ? `${compareCanvasDisplaySize.height}px` : 'auto',
+                }"
+                @pointerdown="startCompareDrag"
+              >
+                <canvas ref="compareRightCanvasRef" class="imgproc-canvas checkerboard" />
+                <div
+                  class="imgproc-compare-clip"
+                  :style="{ clipPath: `inset(0 ${100 - compareSplitPercent}% 0 0)` }"
+                >
+                  <canvas ref="compareLeftCanvasRef" class="imgproc-canvas checkerboard" />
+                </div>
+                <div
+                  class="imgproc-compare-divider"
+                  :style="{ left: `${compareSplitPercent}%` }"
+                />
+                <span class="imgproc-compare-tag left">
+                  {{
+                    compareLeftSource === "target-orig"
+                      ? t("imageProcess.compareTargetOrig")
+                      : compareLeftSource === "before-hd"
+                        ? t("imageProcess.compareSourceHd")
+                        : (targetIsHd ? t("imageProcess.compareTargetHd") : t("imageProcess.compareTargetOrig"))
+                  }}
+                </span>
+                <span class="imgproc-compare-tag right">{{ t("imageProcess.resultCanvasLabel") }}</span>
+              </div>
+            </div>
+
             <div v-show="viewMode === 'result' || viewMode === 'split'" class="imgproc-pane">
-              <div class="imgproc-pane-label">{{ t("imageProcess.resultCanvasLabel") }}</div>
-              <div class="imgproc-canvas-box" :style="{ transform: `scale(${zoom})`, transformOrigin: 'top left' }">
+              <div class="imgproc-pane-label">
+                <span>
+                  {{ activeMenuKeyingOp ? t("imageProcess.keyingResultLabel") : t("imageProcess.resultCanvasLabel") }}
+                  <template v-if="resultNaturalSize.width">
+                    ({{ resultNaturalSize.width }}×{{ resultNaturalSize.height }})
+                  </template>
+                </span>
+                <div v-if="activeMenuKeyingOp" class="imgproc-seg small">
+                  <button
+                    type="button"
+                    :class="{ active: keyingPreviewMode === 'after' }"
+                    @click="keyingPreviewMode = 'after'"
+                  >
+                    {{ t("imageProcess.keyingModeAfter") }}
+                  </button>
+                  <button
+                    type="button"
+                    :class="{ active: keyingPreviewMode === 'mask' }"
+                    @click="keyingPreviewMode = 'mask'"
+                  >
+                    {{ t("imageProcess.keyingModeMask") }}
+                  </button>
+                  <button
+                    type="button"
+                    :class="{ active: keyingPreviewMode === 'before' }"
+                    @click="keyingPreviewMode = 'before'"
+                  >
+                    {{ t("imageProcess.keyingModeBefore") }}
+                  </button>
+                </div>
+              </div>
+              <div
+                class="imgproc-canvas-box"
+                :style="{
+                  width: resultCanvasDisplaySize.width ? `${resultCanvasDisplaySize.width}px` : 'auto',
+                  height: resultCanvasDisplaySize.height ? `${resultCanvasDisplaySize.height}px` : 'auto',
+                }"
+              >
                 <canvas ref="resultCanvasRef" class="imgproc-canvas checkerboard" />
               </div>
             </div>
@@ -1308,216 +1929,226 @@ defineExpose({
         </div>
       </section>
 
-      <!-- Right: Operation Pipeline -->
+      <!-- Right: Toggleable Operation Switches & Config -->
       <aside v-if="currentItem" class="imgproc-right">
         <div class="imgproc-panel-head">
-          <strong>{{ t("imageProcess.pipelineTitle") }}</strong>
-        </div>
-
-        <div class="imgproc-add-ops">
-          <button class="imgproc-add-btn" type="button" @click="addOperation('crop')">
-            <Crop :size="12" /> {{ opLabel("crop") }}
-          </button>
-          <button class="imgproc-add-btn" type="button" @click="addOperation('keep-black-border')">
-            <Square :size="12" /> {{ opLabel("keep-black-border") }}
-          </button>
-          <button class="imgproc-add-btn" type="button" @click="addOperation('menu-keying')">
-            <Layers :size="12" /> {{ opLabel("menu-keying") }}
-          </button>
-          <button class="imgproc-add-btn" type="button" @click="addOperation('flip')">
-            <FlipHorizontal2 :size="12" /> {{ opLabel("flip") }}
-          </button>
-          <button class="imgproc-add-btn" type="button" @click="addOperation('rotate')">
-            <RotateCw :size="12" /> {{ opLabel("rotate") }}
-          </button>
-          <button class="imgproc-add-btn" type="button" @click="addOperation('fit')">
-            <Maximize2 :size="12" /> {{ opLabel("fit") }}
-          </button>
-          <button class="imgproc-add-btn" type="button" @click="addOperation('fill-color')">
-            <PaintBucket :size="12" /> {{ opLabel("fill-color") }}
-          </button>
+          <div class="imgproc-panel-head-title">
+            <strong>{{ t("imageProcess.pipelineTitle") }}</strong>
+            <span class="imgproc-meta-pill">
+              {{ currentItem.operations.filter(o => o.enabled !== false).length }} / {{ ALL_OP_CATALOG.length }}
+            </span>
+          </div>
+          <span
+            v-if="selectedItemPathLabel"
+            class="imgproc-panel-subtle"
+            :title="selectedItemPathLabel"
+          >
+            {{ selectedItemPathLabel }}
+          </span>
         </div>
 
         <div class="imgproc-op-list">
-          <div v-if="!currentItem.operations.length" class="imgproc-empty-ops">
-            {{ t("imageProcess.emptyPipelineHint") }}
-          </div>
-
           <div
-            v-for="(op, idx) in currentItem.operations"
-            :key="idx"
+            v-for="slot in orderedOpSlots"
+            :key="slot.key"
             class="imgproc-op-card"
-            :class="{ disabled: op.enabled === false }"
+            :class="{ 'is-active': slot.active, disabled: !slot.active }"
           >
             <div class="imgproc-op-card-head">
-              <label class="imgproc-check-inline">
+              <label class="imgproc-switch-label">
                 <input
                   type="checkbox"
-                  :checked="op.enabled !== false"
-                  @change="op.enabled = $event.target.checked; markDirty();"
+                  class="imgproc-toggle-input"
+                  :checked="slot.active"
+                  @change="toggleOpEnabled(slot.type, $event.target.checked)"
                 />
-                <strong>{{ idx + 1 }}. {{ opLabel(op.type) }}</strong>
+                <span class="imgproc-toggle-track" />
+                <component :is="slot.icon" :size="13" />
+                <strong>{{ opLabel(slot.type) }}</strong>
               </label>
-              <div class="imgproc-op-card-btns">
-                <button class="icon-button-mini" type="button" :disabled="idx === 0" @click="moveOperation(idx, -1)">
+              <div v-if="slot.active && slot.opIndex >= 0" class="imgproc-op-card-btns">
+                <button
+                  class="icon-button-mini"
+                  type="button"
+                  :disabled="slot.opIndex === 0"
+                  @click="moveOperation(slot.opIndex, -1)"
+                >
                   <ArrowUp :size="12" />
                 </button>
-                <button class="icon-button-mini" type="button" :disabled="idx === currentItem.operations.length - 1" @click="moveOperation(idx, 1)">
+                <button
+                  class="icon-button-mini"
+                  type="button"
+                  :disabled="slot.opIndex === currentItem.operations.length - 1"
+                  @click="moveOperation(slot.opIndex, 1)"
+                >
                   <ArrowDown :size="12" />
                 </button>
-                <button class="icon-button-mini danger" type="button" @click="removeOperation(idx)">
-                  <Trash2 :size="12" />
-                </button>
               </div>
             </div>
 
-            <!-- Crop fields -->
-            <div v-if="op.type === 'crop'" class="imgproc-op-fields">
-              <div class="imgproc-grid-4">
-                <label>X <input v-model.number="op.x" type="number" class="imgproc-num" @input="markDirty" /></label>
-                <label>Y <input v-model.number="op.y" type="number" class="imgproc-num" @input="markDirty" /></label>
-                <label>W <input v-model.number="op.width" type="number" min="1" class="imgproc-num" @input="markDirty" /></label>
-                <label>H <input v-model.number="op.height" type="number" min="1" class="imgproc-num" @input="markDirty" /></label>
-              </div>
-              <div class="imgproc-quick-row">
-                <button class="imgproc-mini-btn" type="button" @click="alignCrop('target-size')">{{ t("imageProcess.alignTargetSize") }}</button>
-                <button class="imgproc-mini-btn" type="button" @click="alignCrop('top-left')">{{ t("imageProcess.alignTopLeft") }}</button>
-                <button class="imgproc-mini-btn" type="button" @click="alignCrop('center')">{{ t("imageProcess.alignCenter") }}</button>
-                <button class="imgproc-mini-btn" type="button" @click="alignCrop('right-center')">{{ t("imageProcess.alignRightCenter") }}</button>
-              </div>
-              <label class="imgproc-check-inline">
-                <input v-model="op.requireExactMatch" type="checkbox" @change="markDirty" />
-                <span>{{ t("imageProcess.requireExactMatch") }}</span>
-              </label>
-            </div>
+            <div v-if="opDesc(slot.type)" class="imgproc-op-desc">{{ opDesc(slot.type) }}</div>
 
-            <!-- Keep Black Border fields -->
-            <div v-else-if="op.type === 'keep-black-border'" class="imgproc-op-fields">
-              <div class="imgproc-border-row">
-                <span class="imgproc-meta-pill">{{ t("imageProcess.detectedBorder") }}: {{ detectedBorderLabel }}</span>
-                <div class="imgproc-seg small">
+            <!-- Expanded config form when toggle is ON -->
+            <template v-if="slot.active && slot.op">
+              <!-- Crop fields -->
+              <div v-if="slot.type === 'crop'" class="imgproc-op-fields">
+                <div class="imgproc-grid-4">
+                  <label>X <input v-model.number="slot.op.x" type="number" class="imgproc-num" @input="markDirty" /></label>
+                  <label>Y <input v-model.number="slot.op.y" type="number" class="imgproc-num" @input="markDirty" /></label>
+                  <label>W <input v-model.number="slot.op.width" type="number" min="1" class="imgproc-num" @input="markDirty" /></label>
+                  <label>H <input v-model.number="slot.op.height" type="number" min="1" class="imgproc-num" @input="markDirty" /></label>
+                </div>
+                <div class="imgproc-quick-row">
+                  <button class="imgproc-mini-btn" type="button" @click="alignCrop('target-size')">{{ t("imageProcess.alignTargetSize") }}</button>
+                  <button class="imgproc-mini-btn" type="button" @click="alignCrop('top-left')">{{ t("imageProcess.alignTopLeft") }}</button>
+                  <button class="imgproc-mini-btn" type="button" @click="alignCrop('center')">{{ t("imageProcess.alignCenter") }}</button>
+                  <button class="imgproc-mini-btn" type="button" @click="alignCrop('right-center')">{{ t("imageProcess.alignRightCenter") }}</button>
+                </div>
+                <label class="imgproc-check-inline">
+                  <input v-model="slot.op.requireExactMatch" type="checkbox" @change="markDirty" />
+                  <span>{{ t("imageProcess.requireExactMatch") }}</span>
+                </label>
+              </div>
+
+              <!-- Keep Black Border fields -->
+              <div v-else-if="slot.type === 'keep-black-border'" class="imgproc-op-fields">
+                <div class="imgproc-border-row">
+                  <span class="imgproc-meta-pill">{{ t("imageProcess.detectedBorder") }}: {{ detectedBorderLabel }}</span>
+                  <div class="imgproc-seg small">
+                    <button
+                      type="button"
+                      :class="{ active: slot.op.mode === 'original' }"
+                      @click="slot.op.mode = 'original'; markDirty();"
+                    >
+                      {{ t("imageProcess.borderOriginal") }}
+                    </button>
+                    <button
+                      type="button"
+                      :class="{ active: slot.op.mode !== 'original' }"
+                      @click="slot.op.mode = 'color'; markDirty();"
+                    >
+                      {{ t("imageProcess.borderColor") }}
+                    </button>
+                  </div>
+                  <input
+                    v-if="slot.op.mode !== 'original'"
+                    v-model="slot.op.color"
+                    type="color"
+                    class="imgproc-color"
+                    @input="markDirty"
+                  />
+                </div>
+              </div>
+
+              <!-- Menu-Keying fields -->
+              <div v-else-if="slot.type === 'menu-keying'" class="imgproc-op-fields">
+                <label class="imgproc-path-field">
+                  <span>{{ t("imageProcess.keyingBackground") }}</span>
+                  <input
+                    v-model="slot.op.background"
+                    list="imgproc-resource-paths"
+                    type="text"
+                    class="imgproc-input"
+                    placeholder="DATA/GAMSELBK.PCX"
+                    @change="markDirty(); reloadCurrentImages();"
+                  />
+                </label>
+                <div class="imgproc-grid-2">
+                  <label>X <input v-model.number="slot.op.x" type="number" class="imgproc-num" @input="markDirty" /></label>
+                  <label>Y <input v-model.number="slot.op.y" type="number" class="imgproc-num" @input="markDirty" /></label>
+                </div>
+                <div class="imgproc-quick-row">
+                  <label class="imgproc-check-inline">
+                    <input v-model="slot.op.horizontal" type="checkbox" @change="markDirty" />
+                    <span>{{ t("imageProcess.centerHorizontal") }}</span>
+                  </label>
+                  <label class="imgproc-check-inline">
+                    <input v-model="slot.op.vertical" type="checkbox" @change="markDirty" />
+                    <span>{{ t("imageProcess.centerVertical") }}</span>
+                  </label>
+                </div>
+                <label class="imgproc-slider-row">
+                  <span>{{ t("imageProcess.keyingThreshold") }}: <strong>{{ slot.op.threshold ?? 48 }}</strong></span>
+                  <input
+                    :value="slot.op.threshold ?? 48"
+                    type="range"
+                    min="4"
+                    max="160"
+                    step="1"
+                    @input="slot.op.threshold = Number($event.target.value); markDirty();"
+                  />
+                </label>
+              </div>
+
+              <!-- Flip fields -->
+              <div v-else-if="slot.type === 'flip'" class="imgproc-op-fields">
+                <div class="imgproc-quick-row">
+                  <label class="imgproc-check-inline">
+                    <input v-model="slot.op.horizontal" type="checkbox" @change="markDirty" />
+                    <span>{{ t("imageProcess.flipHorizontal") }}</span>
+                  </label>
+                  <label class="imgproc-check-inline">
+                    <input v-model="slot.op.vertical" type="checkbox" @change="markDirty" />
+                    <span>{{ t("imageProcess.flipVertical") }}</span>
+                  </label>
+                </div>
+              </div>
+
+              <!-- Rotate fields -->
+              <div v-else-if="slot.type === 'rotate'" class="imgproc-op-fields">
+                <div class="imgproc-quick-row">
+                  <button class="imgproc-mini-btn" type="button" @click="slot.op.angle = 90; markDirty();">90°</button>
+                  <button class="imgproc-mini-btn" type="button" @click="slot.op.angle = 180; markDirty();">180°</button>
+                  <button class="imgproc-mini-btn" type="button" @click="slot.op.angle = 270; markDirty();">270°</button>
+                  <input v-model.number="slot.op.angle" type="number" step="1" class="imgproc-num" @input="markDirty" />
+                </div>
+              </div>
+
+              <!-- Resize / Fit fields -->
+              <div v-else-if="slot.type === 'fit'" class="imgproc-op-fields">
+                <div class="imgproc-grid-2">
+                  <label>W <input v-model.number="slot.op.width" type="number" min="1" class="imgproc-num" @input="markDirty" /></label>
+                  <label>H <input v-model.number="slot.op.height" type="number" min="1" class="imgproc-num" @input="markDirty" /></label>
+                </div>
+                <div class="imgproc-quick-row">
+                  <select v-model="slot.op.fit" class="imgproc-select" @change="markDirty">
+                    <option value="ASPECT_FIT">{{ t("imageProcess.fitContain") }}</option>
+                    <option value="COVER">{{ t("imageProcess.fitCover") }}</option>
+                    <option value="STRETCH">{{ t("imageProcess.fitStretch") }}</option>
+                  </select>
                   <button
+                    v-if="targetOrigImg"
+                    class="imgproc-mini-btn"
                     type="button"
-                    :class="{ active: op.mode === 'original' }"
-                    @click="op.mode = 'original'; markDirty();"
+                    @click="slot.op.width = targetOrigImg.naturalWidth; slot.op.height = targetOrigImg.naturalHeight; markDirty();"
                   >
-                    {{ t("imageProcess.borderOriginal") }}
-                  </button>
-                  <button
-                    type="button"
-                    :class="{ active: op.mode !== 'original' }"
-                    @click="op.mode = 'color'; markDirty();"
-                  >
-                    {{ t("imageProcess.borderColor") }}
+                    {{ t("imageProcess.useTargetSize") }}
                   </button>
                 </div>
-                <input
-                  v-if="op.mode !== 'original'"
-                  v-model="op.color"
-                  type="color"
-                  class="imgproc-color"
-                  @input="markDirty"
-                />
               </div>
-            </div>
 
-            <!-- Menu-Keying fields -->
-            <div v-else-if="op.type === 'menu-keying'" class="imgproc-op-fields">
-              <label class="imgproc-path-field">
-                <span>{{ t("imageProcess.keyingBackground") }}</span>
-                <input
-                  v-model="op.background"
-                  list="imgproc-resource-paths"
-                  type="text"
-                  class="imgproc-input"
-                  placeholder="DATA/GAMSELBK.PCX"
-                  @change="markDirty(); reloadCurrentImages();"
-                />
-              </label>
-              <div class="imgproc-grid-2">
-                <label>X <input v-model.number="op.x" type="number" class="imgproc-num" @input="markDirty" /></label>
-                <label>Y <input v-model.number="op.y" type="number" class="imgproc-num" @input="markDirty" /></label>
+              <!-- Fill Color fields -->
+              <div v-else-if="slot.type === 'fill-color'" class="imgproc-op-fields">
+                <div class="imgproc-quick-row">
+                  <select v-model="slot.op.mode" class="imgproc-select" @change="markDirty">
+                    <option value="background">{{ t("imageProcess.fillBackground") }}</option>
+                    <option value="border">{{ t("imageProcess.fillBorder") }}</option>
+                    <option value="tint">{{ t("imageProcess.fillTint") }}</option>
+                  </select>
+                  <input v-model="slot.op.color" type="color" class="imgproc-color" @input="markDirty" />
+                </div>
+                <div class="imgproc-grid-2">
+                  <label v-if="slot.op.mode === 'border'">
+                    {{ t("imageProcess.borderWidth") }}
+                    <input v-model.number="slot.op.width" type="number" min="1" class="imgproc-num" @input="markDirty" />
+                  </label>
+                  <label>
+                    {{ t("imageProcess.opacity") }} ({{ Math.round((slot.op.opacity ?? 1) * 100) }}%)
+                    <input v-model.number="slot.op.opacity" type="range" min="0" max="1" step="0.05" @input="markDirty" />
+                  </label>
+                </div>
               </div>
-              <div class="imgproc-quick-row">
-                <label class="imgproc-check-inline">
-                  <input v-model="op.horizontal" type="checkbox" @change="markDirty" />
-                  <span>{{ t("imageProcess.centerHorizontal") }}</span>
-                </label>
-                <label class="imgproc-check-inline">
-                  <input v-model="op.vertical" type="checkbox" @change="markDirty" />
-                  <span>{{ t("imageProcess.centerVertical") }}</span>
-                </label>
-              </div>
-            </div>
-
-            <!-- Flip fields -->
-            <div v-else-if="op.type === 'flip'" class="imgproc-op-fields">
-              <div class="imgproc-quick-row">
-                <label class="imgproc-check-inline">
-                  <input v-model="op.horizontal" type="checkbox" @change="markDirty" />
-                  <span>{{ t("imageProcess.flipHorizontal") }}</span>
-                </label>
-                <label class="imgproc-check-inline">
-                  <input v-model="op.vertical" type="checkbox" @change="markDirty" />
-                  <span>{{ t("imageProcess.flipVertical") }}</span>
-                </label>
-              </div>
-            </div>
-
-            <!-- Rotate fields -->
-            <div v-else-if="op.type === 'rotate'" class="imgproc-op-fields">
-              <div class="imgproc-quick-row">
-                <button class="imgproc-mini-btn" type="button" @click="op.angle = 90; markDirty();">90°</button>
-                <button class="imgproc-mini-btn" type="button" @click="op.angle = 180; markDirty();">180°</button>
-                <button class="imgproc-mini-btn" type="button" @click="op.angle = 270; markDirty();">270°</button>
-                <input v-model.number="op.angle" type="number" step="1" class="imgproc-num" @input="markDirty" />
-              </div>
-            </div>
-
-            <!-- Resize / Fit fields -->
-            <div v-else-if="op.type === 'fit' || op.type === 'resize'" class="imgproc-op-fields">
-              <div class="imgproc-grid-2">
-                <label>W <input v-model.number="op.width" type="number" min="1" class="imgproc-num" @input="markDirty" /></label>
-                <label>H <input v-model.number="op.height" type="number" min="1" class="imgproc-num" @input="markDirty" /></label>
-              </div>
-              <div class="imgproc-quick-row">
-                <select v-model="op.fit" class="imgproc-select" @change="markDirty">
-                  <option value="ASPECT_FIT">{{ t("imageProcess.fitContain") }}</option>
-                  <option value="COVER">{{ t("imageProcess.fitCover") }}</option>
-                  <option value="STRETCH">{{ t("imageProcess.fitStretch") }}</option>
-                </select>
-                <button
-                  v-if="targetOrigImg"
-                  class="imgproc-mini-btn"
-                  type="button"
-                  @click="op.width = targetOrigImg.naturalWidth; op.height = targetOrigImg.naturalHeight; markDirty();"
-                >
-                  {{ t("imageProcess.useTargetSize") }}
-                </button>
-              </div>
-            </div>
-
-            <!-- Fill Color fields -->
-            <div v-else-if="op.type === 'fill-color'" class="imgproc-op-fields">
-              <div class="imgproc-quick-row">
-                <select v-model="op.mode" class="imgproc-select" @change="markDirty">
-                  <option value="background">{{ t("imageProcess.fillBackground") }}</option>
-                  <option value="border">{{ t("imageProcess.fillBorder") }}</option>
-                  <option value="tint">{{ t("imageProcess.fillTint") }}</option>
-                </select>
-                <input v-model="op.color" type="color" class="imgproc-color" @input="markDirty" />
-              </div>
-              <div class="imgproc-grid-2">
-                <label v-if="op.mode === 'border'">
-                  {{ t("imageProcess.borderWidth") }}
-                  <input v-model.number="op.width" type="number" min="1" class="imgproc-num" @input="markDirty" />
-                </label>
-                <label>
-                  {{ t("imageProcess.opacity") }} ({{ Math.round((op.opacity ?? 1) * 100) }}%)
-                  <input v-model.number="op.opacity" type="range" min="0" max="1" step="0.05" @input="markDirty" />
-                </label>
-              </div>
-            </div>
+            </template>
           </div>
         </div>
 

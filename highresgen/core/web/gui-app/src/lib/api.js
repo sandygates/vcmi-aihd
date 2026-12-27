@@ -72,6 +72,37 @@ export function imageApiUrl(mod, config, item, frameIndex, params = {}) {
   return `${url.pathname}${url.search}`;
 }
 
+export function resourceRefToImagePath(ref) {
+  const text = String(ref || "").trim();
+  if (!text) {
+    return "";
+  }
+  const normalized = text.replaceAll("\\", "/");
+  const frameMatch = normalized.match(/^(.*):(\d+):(\d+)$/);
+  if (frameMatch) {
+    return `${frameMatch[1].replace(/[/:|]/g, "*")}*${frameMatch[2]}_${frameMatch[3]}`;
+  }
+  return normalized.replace(/[/:|]/g, "*");
+}
+
+export function resourceRefImageApiUrl(mod, config, ref, params = {}) {
+  const resource = resourceRefToImagePath(ref);
+  if (!resource) {
+    return "";
+  }
+  const url = new URL(
+    `/api/images/${encodeURIComponent(mod || "data")}/${encodeURIComponent(resource)}`,
+    window.location.origin
+  );
+  url.searchParams.set("config", config || "Real-ESRGAN");
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== "") {
+      url.searchParams.set(key, String(value));
+    }
+  }
+  return `${url.pathname}${url.search}`;
+}
+
 export function previewImageUrl(mod, config, id, variant, frame = 0, scale = 0, version = "") {
   const params = new URLSearchParams();
   if (scale > 0) {

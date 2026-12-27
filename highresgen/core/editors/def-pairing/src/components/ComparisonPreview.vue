@@ -25,6 +25,7 @@ import {
 } from "@lucide/vue";
 import CompositePlacementsEditor from "./CompositePlacementsEditor.vue";
 import {
+  formatHeadingItemLabel,
   useDefPairingApi,
 } from "../lib/api";
 import { t } from "../lib/i18n.js";
@@ -98,20 +99,23 @@ const emit = defineEmits([
   "open-external-mapping",
 ]);
 
-function formatHeadingItemLabel(item, frameIndex) {
-  if (!item) return "";
-  const frameCount = Math.max(1, Number(item.sourceFrameCount || 1));
-  if (item.animation || frameCount > 1) {
-    return `${item.name} #${frameIndex}`;
-  }
-  return item.name || "";
+function buildSelectedCompareLabel({ fullPath = false } = {}) {
+  const leftText = formatHeadingItemLabel(props.leftItem, props.leftFrame, {
+    fullPath,
+  });
+  const rightText = formatHeadingItemLabel(props.rightItem, props.rightFrame, {
+    fullPath,
+  });
+  if (leftText && rightText) return `${leftText} → ${rightText}`;
+  return leftText || rightText;
 }
 
 const selectedCompareLabel = computed(() => {
-  const leftText = formatHeadingItemLabel(props.leftItem, props.leftFrame);
-  const rightText = formatHeadingItemLabel(props.rightItem, props.rightFrame);
-  if (leftText && rightText) return `${leftText} → ${rightText}`;
-  return leftText || rightText;
+  return buildSelectedCompareLabel({ fullPath: false });
+});
+
+const selectedCompareTitle = computed(() => {
+  return buildSelectedCompareLabel({ fullPath: true });
 });
 
 const PREVIEW_PREFS_STORAGE_KEY = "defPairing.previewPrefs.v1";
@@ -307,8 +311,177 @@ const isAspectFitCrop = computed(() => {
     .toUpperCase()
     .replaceAll("-", "_")
     .replaceAll(" ", "_");
-  return explicitFit === "ASPECT_FIT" || explicitFit === "CONTAIN";
+  if (explicitFit === "ASPECT_FIT" || explicitFit === "CONTAIN") {
+    return true;
+  }
+  return !explicitFit && Boolean(savedBackground.value);
 });
+
+function shortResourceBackgroundLabel(ref) {
+  const text = String(ref || "").trim();
+  if (!text) return "";
+  return text.includes("|") ? text.slice(text.lastIndexOf("|") + 1) : text;
+}
+
+const savedBackground = computed(() => {
+  if (!props.pair) {
+    return "";
+  }
+  const proc = props.pair.process || {};
+  if (Object.prototype.hasOwnProperty.call(proc, "background")) {
+    return String(proc.background || "").trim();
+  }
+  return String(props.documentProcess?.background || "").trim();
+});
+
+const savedResourceBackground = computed(() => {
+  const bg = savedBackground.value;
+  const lower = bg.toLowerCase();
+  return bg && lower !== "clean-target" && lower !== "target" ? bg : "";
+});
+
+const documentResourceBackground = computed(() => {
+  const bg = String(props.documentProcess?.background || "").trim();
+  const lower = bg.toLowerCase();
+  return bg && lower !== "clean-target" && lower !== "target" ? bg : "";
+});
+
+const resourceBgPreviewSrc = computed(() => {
+  return savedResourceBackground.value
+    ? api.resourceRefImageUrl(savedResourceBackground.value)
+    : "";
+});
+
+let resourceBgLoadedUrl = "";
+let resourceBgImageObj = null;
+
+function ensureLoadedResourceBgImage(ref = savedResourceBackground.value) {
+  const raw = String(ref || "").trim();
+  const lower = raw.toLowerCase();
+  if (!raw || lower === "clean-target" || lower === "target") {
+    resourceBgLoadedUrl = "";
+    resourceBgImageObj = null;
+    return null;
+  }
+  const url = api.resourceRefImageUrl(raw);
+  if (!url) {
+    return null;
+  }
+  if (url !== resourceBgLoadedUrl) {
+    resourceBgLoadedUrl = url;
+    resourceBgImageObj = null;
+    const img = new Image();
+    img.onload = () => {
+      if (resourceBgLoadedUrl === url) {
+        resourceBgImageObj = img;
+        void nextTick(() => {
+          updateCropPreviewCanvas();
+          updateCompositePreviewCanvas();
+          updateDiff();
+        });
+      }
+    };
+    img.src = url;
+  }
+  return resourceBgImageObj?.complete && resourceBgImageObj.naturalWidth
+    ? resourceBgImageObj
+    : null;
+}
+
+function drawImageCover(ctx, image, dx, dy, dw, dh) {
+  const iw = image?.naturalWidth || image?.width || 0;
+  const ih = image?.naturalHeight || image?.height || 0;
+  if (!iw || !ih || dw <= 0 || dh <= 0) {
+    return;
+  }
+  const srcAspect = iw / ih;
+  const dstAspect = dw / dh;
+  let sx = 0;
+  let sy = 0;
+  let sw = iw;
+  let sh = ih;
+  if (srcAspect > dstAspect) {
+    sw = ih * dstAspect;
+    sx = (iw - sw) / 2;
+  } else if (srcAspect < dstAspect) {
+    sh = iw / dstAspect;
+    sy = (ih - sh) / 2;
+  }
+  ctx.drawImage(image, sx, sy, sw, sh, dx, dy, dw, dh);
+}
+
+function stripH3ShadowOnCanvas(canvas) {
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return;
+  const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const d = imgData.data;
+  let changed = false;
+  for (let i = 0; i < d.length; i += 4) {
+    const a = d[i + 3];
+    if (a > 0 && a <= 160 && d[i] <= 16 && d[i + 1] <= 16 && d[i + 2] <= 16) {
+      d[i] = 0;
+      d[i + 1] = 0;
+      d[i + 2] = 0;
+      d[i + 3] = 0;
+      changed = true;
+    }
+  }
+  if (changed) {
+    ctx.putImageData(imgData, 0, 0);
+  }
+}
+
+const sourceResourceBgStyle = computed(() => {
+  if (!resourceBgPreviewSrc.value) {
+    return {};
+  }
+  if (showInteractiveCropBox.value && activeCrop.value) {
+    return interactiveCropBoxStyle.value;
+  }
+  if (showCoverCrop.value && !showInteractiveCropBox.value) {
+    const style = cropWindowStyle.value;
+    return {
+      ...style,
+      left: style.left || "50%",
+      top: style.top || "50%",
+      transform: "translate(-50%, -50%)",
+    };
+  }
+  return {};
+});
+
+function onBackgroundSelectChange(event) {
+  if (!props.pair) {
+    return;
+  }
+  const value = String(event?.target?.value ?? "");
+  if (value === "__custom__") {
+    const initial = savedResourceBackground.value || documentResourceBackground.value || "DATA/H3SPRITE.LOD|SECSK82.DEF:0:0";
+    const entered = window.prompt(t("bgCustomPrompt"), initial);
+    if (entered === null) {
+      event.target.value = savedBackground.value;
+      return;
+    }
+    const clean = String(entered).trim();
+    emit("update-process", {
+      background: clean,
+      toastMessage: clean
+        ? t("toastBgUpdated", { label: shortResourceBackgroundLabel(clean) })
+        : t("toastBgCleared"),
+    });
+    return;
+  }
+  const clean = value.trim();
+  const label = clean === "clean-target"
+    ? t("compositeBgPart")
+    : shortResourceBackgroundLabel(clean);
+  emit("update-process", {
+    background: clean,
+    toastMessage: clean
+      ? t("toastBgUpdated", { label })
+      : t("toastBgCleared"),
+  });
+}
 
 const FLAGPORT_DEFAULTS = {
   removeFlag: true,
@@ -952,6 +1125,7 @@ function h3ShadowRequestPayload() {
     shadowMode: savedShadowMode.value,
     flipX: savedFlipX.value,
     fit,
+    ...(savedBackground.value ? { background: savedBackground.value } : {}),
     ...(crop ? { crop } : {}),
     ...(trim !== null ? { trim } : {}),
     previewScale: 4,
@@ -3179,6 +3353,11 @@ function updateCropPreviewCanvas() {
     context.imageSmoothingQuality = "high";
   }
 
+  const bgImg = ensureLoadedResourceBgImage();
+  if (bgImg) {
+    drawImageCover(context, bgImg, 0, 0, canvasW, canvasH);
+  }
+
   const flipX = cropFlipX.value;
   const scaledCropX = crop.x * hdRatioX;
   const scaledCropY = crop.y * hdRatioY;
@@ -3202,6 +3381,13 @@ function updateCropPreviewCanvas() {
     orientedContext.scale(-1, 1);
   }
   orientedContext.drawImage(drawSrc, 0, 0, srcW, srcH);
+  if (
+    savedShadowMode.value === "none"
+    || savedShadowMode.value === "auto"
+    || savedShadowMode.value === "guide"
+  ) {
+    stripH3ShadowOnCanvas(oriented);
+  }
 
   let scaleX;
   let scaleY;
@@ -3404,8 +3590,12 @@ const configuredPlacements = computed(() => {
 });
 
 const configuredCompositeBackground = computed(() => {
-  const bg = String(props.pair?.process?.background || "").trim().toLowerCase();
-  return bg === "clean-target" || bg === "target" ? "clean-target" : "";
+  const bg = savedBackground.value;
+  const lower = bg.toLowerCase();
+  if (lower === "clean-target" || lower === "target") {
+    return "clean-target";
+  }
+  return bg;
 });
 
 const compositeLayerCount = computed(() => {
@@ -3585,7 +3775,10 @@ function moveCompositePlacement({ index, delta }) {
 }
 
 function updateCompositeBackground(value) {
-  draftCompositeBackground.value = value === "clean-target" ? "clean-target" : "";
+  const clean = String(value || "").trim();
+  const lower = clean.toLowerCase();
+  draftCompositeBackground.value =
+    lower === "clean-target" || lower === "target" ? "clean-target" : clean;
   compositeDirty.value = true;
   void nextTick(updateCompositePreviewCanvas);
 }
@@ -4049,6 +4242,11 @@ function updateCompositePreviewCanvas() {
     ctx.imageSmoothingQuality = "high";
   }
 
+  const compositeBgImg = ensureLoadedResourceBgImage(draftCompositeBackground.value);
+  if (compositeBgImg) {
+    drawImageCover(ctx, compositeBgImg, 0, 0, cw, ch);
+  }
+
   const defaultFit = String(
     props.pair?.process?.fit || props.documentProcess?.fit || "ASPECT_FIT"
   ).trim().toUpperCase();
@@ -4177,6 +4375,17 @@ function updateDiff() {
     willReadFrequently: true,
   });
   const leftRect = drawContained(leftContext, leftImage.value, size);
+  const diffBgImg = ensureLoadedResourceBgImage();
+  if (diffBgImg && leftRect) {
+    drawImageCover(
+      rightContext,
+      diffBgImg,
+      leftRect.left,
+      leftRect.top,
+      leftRect.width,
+      leftRect.height
+    );
+  }
   const rightRect = drawContained(
     rightContext,
     rightImage.value,
@@ -4523,7 +4732,7 @@ watch(
   { deep: true }
 );
 
-watch([showCropResultOverlay, activeCrop, cropFlipX, savedKeepBlackBorder, detectedTargetBlackBorder], () => {
+watch([showCropResultOverlay, activeCrop, cropFlipX, savedKeepBlackBorder, detectedTargetBlackBorder, savedBackground, savedShadowMode], () => {
   void nextTick(updateCropPreviewCanvas);
 });
 
@@ -4700,7 +4909,7 @@ defineExpose({
       <span
         v-if="isMultiSelect || selectedCompareLabel"
         class="panel-subtle"
-        :title="isMultiSelect ? t('multiSelectHeadingLabel', { count: multiSelectCount }) : selectedCompareLabel"
+        :title="isMultiSelect ? t('multiSelectHeadingLabel', { count: multiSelectCount }) : selectedCompareTitle"
       >
         {{ isMultiSelect ? t("multiSelectHeadingLabel", { count: multiSelectCount }) : selectedCompareLabel }}
       </span>
@@ -5042,6 +5251,46 @@ defineExpose({
             <ChevronDown v-else />
           </button>
         </template>
+      </div>
+      <div
+        v-if="mode !== 'diff'"
+        class="bg-control-group preview-control-group"
+        :class="{ 'is-active': Boolean(savedBackground) }"
+        :title="t('bgControlTitle')"
+      >
+        <span class="bg-control-label">
+          <img
+            v-if="resourceBgPreviewSrc"
+            class="bg-control-thumb"
+            :src="resourceBgPreviewSrc"
+            alt=""
+            aria-hidden="true"
+          >
+          {{ t("bgControlLabel") }}
+        </span>
+        <select
+          class="bg-control-select"
+          :disabled="!pair"
+          :value="savedBackground"
+          :aria-label="t('bgControlTitle')"
+          @change="onBackgroundSelectChange"
+        >
+          <option value="">{{ t("bgNoneOption") }}</option>
+          <option value="clean-target">{{ t("compositeBgCleanTarget") }}</option>
+          <option
+            v-if="documentResourceBackground"
+            :value="documentResourceBackground"
+          >
+            {{ shortResourceBackgroundLabel(documentResourceBackground) }}
+          </option>
+          <option
+            v-if="savedResourceBackground && savedResourceBackground !== documentResourceBackground"
+            :value="savedResourceBackground"
+          >
+            {{ shortResourceBackgroundLabel(savedResourceBackground) }}
+          </option>
+          <option value="__custom__">{{ t("bgCustomOption") }}</option>
+        </select>
       </div>
       <button
         v-if="mode !== 'diff'"
@@ -5900,6 +6149,15 @@ defineExpose({
             :class="{ 'has-crop-editor': showInteractiveCropBox }"
             :style="sourcePreviewBoxStyle"
           >
+            <img
+              v-if="resourceBgPreviewSrc"
+              class="source-resource-bg-image"
+              :style="sourceResourceBgStyle"
+              :src="resourceBgPreviewSrc"
+              alt=""
+              aria-hidden="true"
+              draggable="false"
+            >
             <img
               ref="rightImage"
               class="source-preview-image source-fit-image"

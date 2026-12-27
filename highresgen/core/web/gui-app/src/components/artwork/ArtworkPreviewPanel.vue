@@ -170,9 +170,12 @@ const previewSubtle = computed(() => {
   if (!artworkState.preview.id) {
     return "";
   }
+  const resource = getAnyResource(artworkState.preview.id);
   return (
-    artworkState.preview.detail?.name
-    || getAnyResource(artworkState.preview.id)?.fileName
+    artworkState.preview.detail?.path
+    || resource?.path
+    || artworkState.preview.detail?.name
+    || resource?.fileName
     || artworkState.preview.id
   );
 });

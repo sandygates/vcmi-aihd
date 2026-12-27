@@ -387,7 +387,12 @@ const editorSubtle = computed(() => {
     parts.push(`${activeProfile.value.name}.json`);
   }
   if (previewAsset.value) {
-    parts.push(previewAsset.value.fileName || previewAsset.value.name || "");
+    parts.push(
+      previewAsset.value.path
+      || previewAsset.value.fileName
+      || previewAsset.value.name
+      || ""
+    );
   }
   return parts.filter(Boolean).join(" · ");
 });
@@ -1184,6 +1189,7 @@ defineExpose({
       :title="t('processing.tabAssetsPanelTitle')"
       :count="t('processing.tabAssetsCount', { count: scopedAssets.length })"
       :subtle="activeScopeSubtle"
+      :subtle-title="activeProfile?.path || activeScopeSubtle"
     >
       <template #controls>
         <div class="panel-controls-stack">

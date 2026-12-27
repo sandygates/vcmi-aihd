@@ -158,17 +158,35 @@ const selectionSummaryText = computed(() => {
     : t("files.selectedSummary", { count: artworkState.selectedIds.size });
 });
 
+function treeNodeLabel(node) {
+  if (!node) return "";
+  if (node.duplicateNode) return duplicateNodeDisplayName(node);
+  if (isFileStructureRoot(node)) return t("tree.fileStructure");
+  return node.name || "";
+}
+
+function treeNodePath(nodeId) {
+  const parts = [];
+  const visited = new Set();
+  let cursor = nodeId;
+  while (cursor && !visited.has(cursor)) {
+    visited.add(cursor);
+    const node = artworkState.nodes.get(cursor);
+    if (!node || node.id === "root" || node.virtualRoot) {
+      break;
+    }
+    const label = treeNodeLabel(node);
+    if (label) {
+      parts.unshift(label);
+    }
+    cursor = artworkState.parents.get(cursor);
+  }
+  return parts.join(" / ");
+}
+
 const subtleNodeLabel = computed(() => {
-  const node = artworkState.nodes.get(artworkState.selectedNodeId);
-  const nodeLabel = node
-    ? (
-      node.duplicateNode
-        ? duplicateNodeDisplayName(node)
-        : isFileStructureRoot(node)
-          ? t("tree.fileStructure")
-          : node.name || ""
-    )
-    : "";
+  void artworkState.treeVersion;
+  const nodeLabel = treeNodePath(artworkState.selectedNodeId);
   if (artworkState.search) {
     return t("files.searchHeader", { query: artworkState.search });
   }

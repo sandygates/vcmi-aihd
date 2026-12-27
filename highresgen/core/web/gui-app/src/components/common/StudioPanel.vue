@@ -4,6 +4,7 @@ defineProps({
   count: { type: String, default: "" },
   summary: { type: String, default: "" },
   subtle: { type: String, default: "" },
+  subtleTitle: { type: String, default: "" },
   tag: { type: String, default: "section" },
   panelClass: { type: String, default: "" },
   ariaLabel: { type: String, default: "" },
@@ -23,7 +24,7 @@ defineProps({
         <span v-if="count">{{ count }}</span>
         <span v-if="summary">{{ summary }}</span>
       </div>
-      <span v-if="subtle" class="subtle" :title="subtle">{{ subtle }}</span>
+      <span v-if="subtle" class="subtle" :title="subtleTitle || subtle">{{ subtle }}</span>
     </div>
     <slot name="controls" />
     <slot />

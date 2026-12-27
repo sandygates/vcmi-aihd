@@ -34,7 +34,7 @@ defineExpose({
 <template>
   <section class="canvas-panel">
     <div class="canvas-toolbar">
-      <div id="image-meta" class="image-meta">{{ imageMeta }}</div>
+      <div id="image-meta" class="image-meta" :title="imageMeta">{{ imageMeta }}</div>
       <div class="canvas-toolbar-controls">
         <div
           class="segmented rendering-toggle"

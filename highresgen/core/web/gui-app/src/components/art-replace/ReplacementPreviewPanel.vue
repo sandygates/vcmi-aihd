@@ -14,6 +14,7 @@ import {
   attachMappingPreviewElements,
   detachMappingPreviewElements,
   isMappingPairUnmapped,
+  mappingFrameLabel,
   mappingItem,
   resetMappingPreviewFit,
   selectedMappingPair,
@@ -27,32 +28,50 @@ import {
 } from "../../stores/artReplaceStore.js";
 import StudioPanel from "../common/StudioPanel.vue";
 
-function formatItemLabel(item, frameIndex) {
+function itemDisplayPath(item, { fullPath = false } = {}) {
   if (!item) return "";
+  const sourcePath = String(item.sourcePath || "").replaceAll("\\", "/").trim();
+  const name = String(item.name || "").trim();
+  if (!sourcePath) return name;
+  if (!name) return sourcePath;
+  const lowerSrc = sourcePath.toLowerCase();
+  const lowerName = name.toLowerCase();
+  if (lowerSrc === lowerName || lowerSrc.endsWith(`/${lowerName}`)) {
+    return sourcePath;
+  }
+  return fullPath ? `${sourcePath}|${name}` : name;
+}
+
+function formatItemLabel(item, frameIndex, { fullPath = false } = {}) {
+  if (!item) return "";
+  const pathText = itemDisplayPath(item, { fullPath });
   const frameCount = Math.max(
     1,
     Number(item.sourceFrameCount || item.frames?.length || 1)
   );
   if (item.animation || frameCount > 1) {
-    return `${item.name} #${frameIndex}`;
+    return `${pathText} ${mappingFrameLabel(item, frameIndex)}`;
   }
-  return item.name || "";
+  return pathText;
 }
 
-const previewSubtle = computed(() => {
+function buildPreviewSubtle({ fullPath = false } = {}) {
   const pair = selectedMappingPair();
   if (!pair) return "";
   const left = mappingItem("left", pair.leftId);
   if (!left) return "";
-  const leftLabel = formatItemLabel(left, pair.leftFrameIndex);
+  const leftLabel = formatItemLabel(left, pair.leftFrameIndex, { fullPath });
   if (isMappingPairUnmapped(pair)) {
     return leftLabel;
   }
   const right = mappingItem("right", pair.rightId);
   if (!right) return leftLabel;
-  const rightLabel = formatItemLabel(right, pair.rightFrameIndex);
+  const rightLabel = formatItemLabel(right, pair.rightFrameIndex, { fullPath });
   return rightLabel ? `${leftLabel} → ${rightLabel}` : leftLabel;
-});
+}
+
+const previewSubtle = computed(() => buildPreviewSubtle({ fullPath: false }));
+const previewSubtleTitle = computed(() => buildPreviewSubtle({ fullPath: true }));
 
 const hdModesRef = ref(null);
 const cutoutToggleRef = ref(null);
@@ -106,6 +125,7 @@ onBeforeUnmount(() => {
     panel-class="mapping-preview-panel"
     :title="t('preview.heading')"
     :subtle="previewSubtle"
+    :subtle-title="previewSubtleTitle"
   >
     <template #controls>
       <div class="panel-toolbar mapping-preview-toolbar">

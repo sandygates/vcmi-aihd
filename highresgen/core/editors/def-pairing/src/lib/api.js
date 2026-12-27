@@ -31,6 +31,38 @@ export function sourceLabel(item, frameIndex) {
   return `${item?.name || ""}:${frameLabel(item, frameIndex)}`;
 }
 
+export function itemDisplayPath(item, { fullPath = false } = {}) {
+  if (!item) {
+    return "";
+  }
+  const sourcePath = String(item.sourcePath || "").replaceAll("\\", "/").trim();
+  const name = String(item.name || "").trim();
+  if (!sourcePath) {
+    return name;
+  }
+  if (!name) {
+    return sourcePath;
+  }
+  const lowerSrc = sourcePath.toLowerCase();
+  const lowerName = name.toLowerCase();
+  if (lowerSrc === lowerName || lowerSrc.endsWith(`/${lowerName}`)) {
+    return sourcePath;
+  }
+  return fullPath ? `${sourcePath}|${name}` : name;
+}
+
+export function formatHeadingItemLabel(item, frameIndex, { fullPath = false } = {}) {
+  if (!item) {
+    return "";
+  }
+  const pathText = itemDisplayPath(item, { fullPath });
+  const frameCount = Math.max(1, Number(item.sourceFrameCount || 1));
+  if (item.animation || frameCount > 1) {
+    return `${pathText} #${frameIndex} (${frameLabel(item, frameIndex)})`;
+  }
+  return pathText;
+}
+
 export function framePairKey(leftId, leftFrame) {
   return `${leftId}:${leftFrame}`;
 }
@@ -63,6 +95,19 @@ function imageResourcePath(item, frameIndex = null) {
   }
   const reference = frameReference(item, frameIndex);
   return `${item.resourcePath}*${reference.group}_${reference.frame}`;
+}
+
+export function resourceRefToImagePath(ref) {
+  const text = String(ref || "").trim();
+  if (!text) {
+    return "";
+  }
+  const normalized = text.replaceAll("\\", "/");
+  const frameMatch = normalized.match(/^(.*):(\d+):(\d+)$/);
+  if (frameMatch) {
+    return `${frameMatch[1].replace(/[/:|]/g, "*")}*${frameMatch[2]}_${frameMatch[3]}`;
+  }
+  return normalized.replace(/[/:|]/g, "*");
 }
 
 export function formatBytes(bytes) {
@@ -175,6 +220,24 @@ export function createDefPairingApi(shellContext = null) {
 
   function imageUrl(item, frameIndex = null, parameters = {}) {
     const resource = imageResourcePath(item, frameIndex);
+    if (!resource) {
+      return "";
+    }
+    const url = new URL(
+      `/api/images/${encodeURIComponent(currentModId())}/${encodeURIComponent(resource)}`,
+      location.origin,
+    );
+    url.searchParams.set("config", currentConfigName());
+    for (const [key, value] of Object.entries(parameters)) {
+      if (value !== undefined && value !== null && value !== "") {
+        url.searchParams.set(key, String(value));
+      }
+    }
+    return url.toString();
+  }
+
+  function resourceRefImageUrl(ref, parameters = {}) {
+    const resource = resourceRefToImagePath(ref);
     if (!resource) {
       return "";
     }
@@ -312,16 +375,21 @@ export function createDefPairingApi(shellContext = null) {
             ? null
             : value;
       }
-      const frame = next.leftFrame ?? (typeof next.pair === "string" && next.pair.includes(":") ? next.pair.split(":")[1] : null);
+      const pairStr = typeof state.viewState.pair === "string"
+        ? state.viewState.pair
+        : "";
+      const pairParts = pairStr.includes(":") ? pairStr.split(":") : [];
+      const resolvedLeft = numberOrNull(state.viewState.left ?? pairParts[0]);
+      const resolvedLeftFrame = numberOrNull(state.viewState.leftFrame ?? pairParts[1]);
       const nextMeta = {};
-      if (frame !== null && frame !== undefined && frame !== "") {
-        nextMeta.subtitle = `#${frame}`;
+      if (resolvedLeftFrame !== null) {
+        nextMeta.subtitle = `#${resolvedLeftFrame}`;
       }
-      if (state.viewState.left !== null && state.viewState.leftFrame !== null) {
+      if (resolvedLeft !== null && resolvedLeftFrame !== null) {
         nextMeta.params = {
-          pair: `${state.viewState.left}:${state.viewState.leftFrame}`,
-          leftId: state.viewState.left,
-          leftFrame: state.viewState.leftFrame,
+          pair: `${resolvedLeft}:${resolvedLeftFrame}`,
+          leftId: resolvedLeft,
+          leftFrame: resolvedLeftFrame,
         };
       }
       if (Object.keys(nextMeta).length) {
@@ -374,6 +442,7 @@ export function createDefPairingApi(shellContext = null) {
     setMappingNameInLocation,
     request,
     imageUrl,
+    resourceRefImageUrl,
     previewUrl,
     frameUrl,
     frameThumbnailUrl,
@@ -401,6 +470,7 @@ export const mappingNameFromLocation = standaloneApi.mappingNameFromLocation;
 export const setMappingNameInLocation = standaloneApi.setMappingNameInLocation;
 export const request = standaloneApi.request;
 export const imageUrl = standaloneApi.imageUrl;
+export const resourceRefImageUrl = standaloneApi.resourceRefImageUrl;
 export const previewUrl = standaloneApi.previewUrl;
 export const frameUrl = standaloneApi.frameUrl;
 export const frameThumbnailUrl = standaloneApi.frameThumbnailUrl;
