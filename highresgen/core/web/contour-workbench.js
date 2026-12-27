@@ -3,7 +3,7 @@
     "zh-CN": {
       pageTitle: "抠图",
       traceMode: "半自动画线",
-      traceModeTitle: "默认自由画线（沿原线往回滑撤销，路过端点自动吸附并连通，按空格直线闭合）；靠近断点自动续画；Shift 拉直边；Ctrl 显引导线（滚轮/右键切换算法，空格瞬时提交）",
+      traceModeTitle: "默认自由画线（沿原线往回滑撤销，路过端点自动吸附并连通，按空格直线闭合）；靠近断点自动续画；Shift 拉直边；Alt 显引导线（滚轮/右键切换算法，左键单击或 Enter 瞬时提交，拖动沿线描边）",
       mappingLoadFailed: "映射列表载入失败：{error}",
       imageSourceLabel: "图像来源",
       origSource: "原始 source",
@@ -137,7 +137,7 @@
     en: {
       pageTitle: "Cutout",
       traceMode: "Semi-Auto Trace",
-      traceModeTitle: "Freehand by default (retrace backward to undo, auto-snaps & connects when passing endpoints, Space to close with straight line); click near open endpoint to continue; Shift for straight edge; Ctrl for guide (Wheel/Right-click switch algo, Space to commit)",
+      traceModeTitle: "Freehand by default (retrace backward to undo, auto-snaps & connects when passing endpoints, Space to close with straight line); click near open endpoint to continue; Shift for straight edge; Alt for guide (Wheel/Right-click switch algo, Left-click or Enter to commit, drag to trace)",
       mappingLoadFailed: "Failed to load mapping list: {error}",
       imageSourceLabel: "Image source",
       origSource: "Original source",
@@ -412,7 +412,7 @@
         snapBias: Number(document.querySelector("#snapBias")?.value) || 4,
         showLowOverlay: Boolean(document.querySelector("#showLowOverlay")?.checked),
         showFactionOverlay: Boolean(document.querySelector("#showFactionOverlay")?.checked),
-        ctrlWheelSwitchAlgo: Boolean(ctrlWheelSwitchAlgo),
+        altWheelSwitchAlgo: Boolean(altWheelSwitchAlgo),
         activeContourAlgo,
         lastUsedContourAlgo,
         contourAlgoOrder: [...contourAlgoOrder],
@@ -3539,7 +3539,7 @@
     renderTransientOverlay();
   };
 
-  // ==================== 画线模式：默认自由画线、断点续画提示、沿线回退撤销、Shift 直边辅助、空格直线闭合、Ctrl 引导线 + 瞬时确认 ====================
+  // ==================== 画线模式：默认自由画线、断点续画提示、沿线回退撤销、Shift 直边辅助、空格直线闭合、Alt 引导线 + 左键单击/Enter 瞬时确认 ====================
   let traceGuideModifierHeld = false;
   let traceStraightModifierHeld = false;
   let traceHoverCursor = null;
@@ -3558,9 +3558,11 @@
     { id: "grabcut", zh: "交互式 GrabCut", en: "Interactive GrabCut" },
   ];
 
-  let ctrlWheelSwitchAlgo = typeof savedWorkbenchState?.ctrlWheelSwitchAlgo === "boolean"
-    ? savedWorkbenchState.ctrlWheelSwitchAlgo
-    : true;
+  let altWheelSwitchAlgo = typeof savedWorkbenchState?.altWheelSwitchAlgo === "boolean"
+    ? savedWorkbenchState.altWheelSwitchAlgo
+    : (typeof savedWorkbenchState?.ctrlWheelSwitchAlgo === "boolean"
+      ? savedWorkbenchState.ctrlWheelSwitchAlgo
+      : true);
   let enabledContourAlgos = {
     ridge: true,
     livewire: true,
@@ -3983,11 +3985,13 @@
     const label = contourAlgoLabel(algoId);
     const isEn = cwLang() === "en";
     const wheelTip = ids.length > 1
-      ? (ctrlWheelSwitchAlgo
+      ? (altWheelSwitchAlgo
         ? (isEn ? "Wheel/Right-click switch · " : "滚轮/右键切换 · ")
         : (isEn ? "Right-click switch · " : "右键切换 · "))
       : "";
-    const commitTip = isEn ? "Space commit" : "空格提交";
+    const commitTip = activeTraceStroke
+      ? (isEn ? "Enter commit" : "Enter 提交")
+      : (isEn ? "Click/Enter commit" : "左键单击/Enter 提交");
     const extraPart = extra ? ` · ${extra}` : "";
     return isEn
       ? `Contour [${idx + 1}/${ids.length}]: ${label} (${wheelTip}${commitTip})${extraPart}`
@@ -4778,6 +4782,7 @@
           if (activeTraceStroke && !activeTraceStroke.freehand) {
             activeTraceStroke.referencePoints = [];
             activeTraceStroke.closedGuide = false;
+    activeTraceStroke.guideAlgo = activeContourAlgo;
           } else if (!activeTraceStroke) {
             traceHoverGuide = null;
           }
@@ -4873,7 +4878,7 @@
   function syncContourAlgoSettingsUi() {
     const wheelToggle = document.querySelector("#ctrlWheelAlgoToggle");
     if (wheelToggle) {
-      wheelToggle.checked = Boolean(ctrlWheelSwitchAlgo);
+      wheelToggle.checked = Boolean(altWheelSwitchAlgo);
     }
     const nearInput = document.querySelector("#guideNearRadius");
     const nearVal = document.querySelector("#guideNearRadiusValue");
@@ -5011,7 +5016,7 @@
   function bindContourAlgoSettingsControls() {
     const wheelToggle = document.querySelector("#ctrlWheelAlgoToggle");
     wheelToggle?.addEventListener("change", () => {
-      ctrlWheelSwitchAlgo = Boolean(wheelToggle.checked);
+      altWheelSwitchAlgo = Boolean(wheelToggle.checked);
       syncContourAlgoSettingsUi();
       saveWorkbenchState();
       updateTraceModeHint();
@@ -5136,7 +5141,7 @@
   }
 
   // Disable legacy 0.5s hold-to-commit guide behavior; users commit explicitly via
-  // Ctrl+Space or by dragging along the guide, and switch algorithms via Ctrl+Wheel / Ctrl+Right-Click.
+  // Alt+Left-Click (hover), Alt+Enter, or dragging along the guide, and switch algorithms via Alt+Wheel / Alt+Right-Click.
   scheduleTraceLongPress = function disabledTraceLongPress() {
     cancelTraceLongPress();
   };
@@ -5604,7 +5609,7 @@
     if (wasGuide) {
       renderOverlay();
       if (!silent) {
-        setStatus("已退出引导线模式，切回自由画线（再按 Ctrl 可重新进入引导线模式）。");
+        setStatus("已退出引导线模式，切回自由画线（再按 Alt 可重新进入引导线模式）。");
       }
     }
     return wasGuide;
@@ -5758,16 +5763,18 @@
     ) {
       cancelTraceLongPress();
       const refPts = activeTraceStroke.referencePoints;
-      recordLastUsedContourAlgo(activeContourAlgo);
+      const commitAlgo = activeTraceStroke.guideAlgo || activeContourAlgo;
+      activeTraceStroke.startedFromGuideClickCandidate = false;
+      recordLastUsedContourAlgo(commitAlgo);
       if (activeTraceStroke.closedGuide && refPts.length >= 4) {
         activeTraceStroke = null;
-        return commitClosedGuideLoop(refPts, contourAlgoLabel(activeContourAlgo));
+        return commitClosedGuideLoop(refPts, contourAlgoLabel(commitAlgo));
       }
       activeTraceStroke.autoPreview = false;
       activeTraceStroke.straightAnchor = null;
       activeTraceStroke.straightBaseLength = 0;
       if (activeTraceStroke.points.length > 2) {
-        // Keep the prefix already drawn before Ctrl was pressed, then append the
+        // Keep the prefix already drawn before Alt was pressed, then append the
         // remaining portion of the guide line starting from the current stroke tip.
         const tip = activeTraceStroke.points[activeTraceStroke.points.length - 1];
         let nearestIdx = 0;
@@ -5842,6 +5849,16 @@
         return;
       }
       const stroke = activeTraceStroke;
+      if (
+        stroke.startedFromGuideClickCandidate
+        && !stroke.draggedBeyondClickThreshold
+        && !stroke.freehand
+        && stroke.referencePoints.length >= 2
+      ) {
+        stroke.startedFromGuideClickCandidate = false;
+        commitActiveGuideInstantly();
+        return;
+      }
       let finalTarget = stroke.snappedTargetEndpoint || null;
       const selfCloseLoop = Boolean(stroke.selfCloseLoop);
 
@@ -5984,25 +6001,25 @@
     };
 
   // Base engine passes (event.ctrlKey || event.metaKey) as the 2nd parameter;
-  // invert its meaning so freehand is the default and Ctrl enables guide-line mode.
-  beginTraceStroke = function beginTraceStrokeFreehandDefault(point, ctrlHeld = false) {
+  // ignore that legacy argument and use Alt (traceGuideModifierHeld) for PS-aligned guide-line mode.
+  beginTraceStroke = function beginTraceStrokeFreehandDefault(point, _legacyCtrlHeld = false) {
     // Unify click continuation radius with hover highlight radius so clicking
     // whenever the endpoint ring is shown always continues that open endpoint.
+    const guideMode = Boolean(traceGuideModifierHeld);
     const nearbyEndpoint = nearestUnconnectedTraceEndpoint(point, traceEndpointSnapRadius());
     if (nearbyEndpoint) {
-      beginTraceContinuation(nearbyEndpoint, ctrlHeld);
+      beginTraceContinuation(nearbyEndpoint, guideMode);
       return;
     }
     cancelTraceLongPress();
     const inheritedHoverGuide = (
-      Boolean(ctrlHeld)
+      guideMode
       && traceHoverGuide?.referencePoints?.length >= 2
       && minDistanceToPolyline(point, traceHoverGuide.referencePoints) <= guideHoldTolerance()
     )
       ? traceHoverGuide
       : null;
     clearTraceHoverGuide({ renderNow: false });
-    const guideMode = Boolean(ctrlHeld);
     const freehand = !guideMode;
     let borderGuide = null;
     let seed = null;
@@ -6043,6 +6060,10 @@
     activeTraceStroke = {
       lastCursor: { ...point },
       gestureStart: { ...point },
+      pointerDownPoint: { ...point },
+      startedFromGuideClickCandidate: guideMode && referencePoints.length >= 2,
+      draggedBeyondClickThreshold: false,
+      guideAlgo: inheritedHoverGuide?.algo || activeContourAlgo,
       referencePoints,
       closedGuide,
       borderGuide: borderGuide?.side || null,
@@ -6063,26 +6084,26 @@
       startStraight
         ? "直边辅助模式：拖动拉出直线，松开 Shift 确认线段。"
         : freehand
-          ? "自由画线模式：沿原线往回滑可撤销，按住 Shift 拉直边，按住 Ctrl 显引导线。"
+          ? "自由画线模式：沿原线往回滑可撤销，按住 Shift 拉直边，按住 Alt 显引导线。"
           : borderGuide
-            ? "引导线模式：已显示图片外框引导线；滚轮/右键切换算法，按空格瞬时提交，拖动沿线描边，松开 Ctrl 退出。"
+            ? "引导线模式：已显示图片外框引导线；滚轮/右键切换算法，左键单击或按 Enter 瞬时提交，拖动沿线描边，松开 Alt 退出。"
             : seed
-              ? `引导线模式：已生成 ${referencePoints.length} 点轮廓引导线；滚轮/右键切换算法，按空格瞬时提交，拖动沿线描边，松开 Ctrl 退出。`
+              ? `引导线模式：已生成 ${referencePoints.length} 点轮廓引导线；滚轮/右键切换算法，左键单击或按 Enter 瞬时提交，拖动沿线描边，松开 Alt 退出。`
               : "引导线模式：附近未检测到明显边缘，移动鼠标靠近轮廓即可显示引导线。"
     );
   };
 
-  beginTraceContinuation = function beginTraceContinuationFreehandDefault(endpoint, ctrlHeld = false) {
+  beginTraceContinuation = function beginTraceContinuationFreehandDefault(endpoint, _legacyCtrlHeld = false) {
     cancelTraceLongPress();
+    const guideMode = Boolean(traceGuideModifierHeld);
     const inheritedHoverGuide = (
-      Boolean(ctrlHeld)
+      guideMode
       && traceHoverGuide?.referencePoints?.length >= 2
       && minDistanceToPolyline(endpoint.point, traceHoverGuide.referencePoints) <= guideHoldTolerance()
     )
       ? traceHoverGuide
       : null;
     clearTraceHoverGuide({ renderNow: false });
-    const guideMode = Boolean(ctrlHeld);
     const freehand = !guideMode;
     let referencePoints = [];
     let closedGuide = false;
@@ -6113,6 +6134,10 @@
     activeTraceStroke = {
       lastCursor: { ...endpoint.point },
       gestureStart: { ...endpoint.point },
+      pointerDownPoint: { ...endpoint.point },
+      startedFromGuideClickCandidate: guideMode && referencePoints.length >= 2,
+      draggedBeyondClickThreshold: false,
+      guideAlgo: inheritedHoverGuide?.algo || activeContourAlgo,
       referencePoints,
       closedGuide,
       borderGuide: null,
@@ -6140,7 +6165,7 @@
     renderOverlay();
     showTraceCanvasHint(
       guideMode
-        ? "已自动接续原断点（引导线模式 · 滚轮/右键切算法 · 空格提交）"
+        ? "已自动接续原断点（引导线模式 · 滚轮/右键切算法 · 左键单击/Enter 提交）"
         : "已自动接续原断点 · 拖动续画，按空格直线闭合",
       "connected",
       2400
@@ -6150,7 +6175,7 @@
         ? "已自动接续原断点（直边辅助）：拖动拉出直线，松开 Shift 确认，按空格闭合。"
         : freehand
           ? "已自动接续原断点（自由续画 · 往回滑可撤销 · 按空格直线闭合）。"
-          : "已自动接续原断点（引导线模式）：滚轮/右键切算法，按空格瞬时提交或沿线拖动，松开 Ctrl 退回自由画线。"
+          : "已自动接续原断点（引导线模式）：滚轮/右键切算法，左键单击或按 Enter 瞬时提交，拖动沿线描边，松开 Alt 退回自由画线。"
     );
   };
 
@@ -6160,6 +6185,7 @@
     }
     const cursor = point || activeTraceStroke.lastCursor;
     activeTraceStroke.closedGuide = false;
+    activeTraceStroke.guideAlgo = activeContourAlgo;
 
     if (activeContourAlgo === "livewire") {
       const tip = activeTraceStroke.points[activeTraceStroke.points.length - 1] || null;
@@ -6219,7 +6245,7 @@
           activeTraceStroke.referencePoints = clippedBorder.referencePoints;
           renderOverlay();
           showTraceCanvasHint(formatAlgoSwitchBanner("ridge", "图片外框"), "algo");
-          setStatus("引导线模式：已显示图片外框引导线；滚轮/右键切算法，按空格瞬时提交，松开 Ctrl 退出。");
+          setStatus("引导线模式：已显示图片外框引导线；滚轮/右键切算法，按 Enter 瞬时提交，松开 Alt 退出。");
           return true;
         }
       }
@@ -6266,17 +6292,29 @@
     }
     showTraceCanvasHint(formatAlgoSwitchBanner("ridge"), "algo");
     setStatus(
-      `引导线模式：已显示 ${activeTraceStroke.referencePoints.length} 点轮廓路径（滚轮/右键切算法，按空格瞬时提交，松开 Ctrl 退出）。`
+      `引导线模式：已显示 ${activeTraceStroke.referencePoints.length} 点轮廓路径（滚轮/右键切算法，按 Enter 瞬时提交，松开 Alt 退出）。`
     );
     return true;
   };
 
-  extendTraceStroke = function extendTraceStrokeFreehandDefault(point, ctrlHeld = false) {
+  extendTraceStroke = function extendTraceStrokeFreehandDefault(point, _legacyCtrlHeld = false) {
     if (!activeTraceStroke) {
       return;
     }
-    const guideMode = Boolean(ctrlHeld);
+    const guideMode = Boolean(traceGuideModifierHeld);
     const freehand = !guideMode;
+    if (
+      activeTraceStroke.startedFromGuideClickCandidate
+      && !activeTraceStroke.draggedBeyondClickThreshold
+      && guideMode
+    ) {
+      const clickOrigin = activeTraceStroke.pointerDownPoint || activeTraceStroke.gestureStart;
+      const clickTol = Math.max(1.5, Math.min(4.5, 5 / Math.max(0.25, Number(zoom) || 1)));
+      if (clickOrigin && Math.hypot(point.x - clickOrigin.x, point.y - clickOrigin.y) <= clickTol) {
+        return;
+      }
+      activeTraceStroke.draggedBeyondClickThreshold = true;
+    }
     if (activeTraceStroke.freehand && guideMode) {
       activeTraceStroke.straightAnchor = null;
       activeTraceStroke.straightBaseLength = 0;
@@ -6420,7 +6458,7 @@
 
   let traceRightButtonWasDown = false;
 
-  // In trace mode, right-click ONLY switches contour algorithms when Ctrl/guide mode is active
+  // In trace mode, right-click ONLY switches contour algorithms when Alt/guide mode is active
   // and must never trigger finishPointer (window mouseup/pointerup), stroke extension, or context menu.
   window.addEventListener("mouseup", (event) => {
     if (mode !== "trace" || event.button !== 2) {
@@ -6458,8 +6496,15 @@
     }
   }, true);
 
+  elements.overlayCanvas.addEventListener("dblclick", (event) => {
+    if (mode === "trace" && event.altKey) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+
   elements.overlayCanvas.addEventListener("pointerdown", (event) => {
-    traceGuideModifierHeld = Boolean(event.ctrlKey || event.metaKey);
+    traceGuideModifierHeld = Boolean(event.altKey);
     traceStraightModifierHeld = Boolean(event.shiftKey);
     if (mode !== "trace") {
       return;
@@ -6486,7 +6531,7 @@
   elements.overlayCanvas.addEventListener("pointermove", (event) => {
     const point = eventPoint(event);
     traceHoverCursor = point;
-    traceGuideModifierHeld = Boolean(event.ctrlKey || event.metaKey);
+    traceGuideModifierHeld = Boolean(event.altKey);
     traceStraightModifierHeld = Boolean(event.shiftKey);
     const rightDownNow = (event.buttons & 2) !== 0;
     if (rightDownNow && !traceRightButtonWasDown && mode === "trace") {
@@ -6526,7 +6571,7 @@
       if (nextHoverEp) {
         showTraceCanvasHint(
           traceGuideModifierHeld
-            ? "靠近原断点：点击或按空格将自动接续此断点（滚轮/右键切算法）"
+            ? "靠近原断点：左键单击/Enter 秒吃接续，拖动沿线描边（滚轮/右键切算法）"
             : "靠近原断点：点击将自动接续此断点（按空格可直线闭合）",
           "endpoint"
         );
@@ -6582,20 +6627,24 @@
   }, true);
 
   elements.viewport.addEventListener("wheel", (event) => {
-    if (!(event.ctrlKey || event.metaKey)) {
+    if (Math.abs(event.deltaY) < 0.01 && Math.abs(event.deltaX) < 0.01) {
       return;
     }
-    if (Math.abs(event.deltaY) < 0.01 && Math.abs(event.deltaX) < 0.01) {
+    const delta = event.deltaY !== 0 ? event.deltaY : event.deltaX;
+    if (event.altKey && !event.ctrlKey && !event.metaKey) {
+      if (mode === "trace" && altWheelSwitchAlgo) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        traceGuideModifierHeld = true;
+        cycleContourAlgo(delta > 0 ? 1 : -1);
+      }
+      return;
+    }
+    if (!(event.ctrlKey || event.metaKey)) {
       return;
     }
     event.preventDefault();
     event.stopImmediatePropagation();
-    const delta = event.deltaY !== 0 ? event.deltaY : event.deltaX;
-    if (mode === "trace" && ctrlWheelSwitchAlgo) {
-      traceGuideModifierHeld = true;
-      cycleContourAlgo(delta > 0 ? 1 : -1);
-      return;
-    }
     const currentPercent = Math.round(
       Math.max(MIN_FIT_CANVAS_ZOOM, Math.min(MAX_CANVAS_ZOOM, Number(zoom) || 1)) * 100
     );
@@ -6648,6 +6697,27 @@
       return;
     }
     if (event.code === "Space" || event.key === " ") {
+      if (mode !== "trace" || event.altKey) {
+        return;
+      }
+      const origin = typeof event.composedPath === "function"
+        ? event.composedPath()[0]
+        : event.target;
+      if (
+        origin instanceof HTMLInputElement
+        || origin instanceof HTMLTextAreaElement
+        || origin instanceof HTMLSelectElement
+        || origin?.isContentEditable
+      ) {
+        return;
+      }
+      if (closeFreehandContourWithStraightLine()) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+      return;
+    }
+    if (event.key === "Enter") {
       if (mode !== "trace") {
         return;
       }
@@ -6662,14 +6732,21 @@
       ) {
         return;
       }
-      if (commitActiveGuideInstantly() || closeFreehandContourWithStraightLine()) {
+      if (
+        (traceGuideModifierHeld || (activeTraceStroke && !activeTraceStroke.freehand))
+        && commitActiveGuideInstantly()
+      ) {
         event.preventDefault();
         event.stopImmediatePropagation();
       }
       return;
     }
-    if (event.key !== "Control" && event.key !== "Meta") {
+    if (event.key !== "Alt") {
       return;
+    }
+    if (mode === "trace" || activeTraceStroke) {
+      // Prevent Windows browsers (Edge/Chrome/Firefox) from shifting focus to the menu bar on Alt press.
+      event.preventDefault();
     }
     traceGuideModifierHeld = true;
     if (event.repeat || mode !== "trace") {
@@ -6702,7 +6779,7 @@
       renderOverlay();
       setStatus(
         traceHoverGuide
-          ? `${formatAlgoSwitchBanner(activeContourAlgo)}（松开 Ctrl 退出）`
+          ? `${formatAlgoSwitchBanner(activeContourAlgo)}（松开 Alt 退出）`
           : `${formatAlgoSwitchBanner(activeContourAlgo, noNearbyEdgeHintText())}`
       );
     }
@@ -6722,21 +6799,28 @@
           elements.overlayCanvas.style.cursor = "crosshair";
         } else {
           renderOverlay();
-          setStatus("已固定直线段，可继续自由画线（再按 Shift 接下一条直边，按 Ctrl 切引导线）。");
+          setStatus("已固定直线段，可继续自由画线（再按 Shift 接下一条直边，按 Alt 切引导线）。");
         }
       }
       return;
     }
-    if (event.key !== "Control" && event.key !== "Meta") {
+    if (event.key === "Control" || event.key === "Meta") {
+      if (mode === "trace" || activeTraceStroke) {
+        // Prevent the legacy base-engine keyup handler from forcing guide mode on Ctrl release.
+        event.stopImmediatePropagation();
+      }
       return;
     }
-    traceGuideModifierHeld = Boolean(event.ctrlKey || event.metaKey);
+    if (event.key !== "Alt") {
+      return;
+    }
+    traceGuideModifierHeld = Boolean(event.altKey);
     if (traceGuideModifierHeld) {
       return;
     }
     if (mode === "trace" || activeTraceStroke) {
-      // Prevent the legacy base-engine keyup handler from forcing guide mode on Ctrl release.
-      event.stopImmediatePropagation();
+      // Prevent Windows browser menu-bar activation when releasing Alt after guide mode.
+      event.preventDefault();
     }
     resetContourAlgoToDefault();
     if (activeTraceStroke) {
@@ -8713,12 +8797,12 @@
     const isEn = cwLang() === "en";
     if (mode === "trace") {
       const algoName = contourAlgoLabel(activeContourAlgo);
-      const wheelPart = ctrlWheelSwitchAlgo
-        ? (isEn ? ` · Ctrl+Wheel/Right-click switch (${algoName})` : ` · Ctrl+滚轮/右键切算法（${algoName}）`)
-        : (isEn ? ` · Ctrl+Right-click switch (${algoName})` : ` · Ctrl+右键切算法（${algoName}）`);
+      const wheelPart = altWheelSwitchAlgo
+        ? (isEn ? ` · Alt+Wheel/Right-click switch (${algoName})` : ` · Alt+滚轮/右键切算法（${algoName}）`)
+        : (isEn ? ` · Alt+Right-click switch (${algoName})` : ` · Alt+右键切算法（${algoName}）`);
       el.textContent = isEn
-        ? `Semi-Auto Trace: Freehand · Pass endpoint auto-snaps & connects · Retrace undo · Shift straight · Space close · Ctrl guide${wheelPart}`
-        : `半自动画线：自由画线 · 路过端点自动吸附连通 · 往回滑撤销 · Shift 直边 · 空格闭合 · Ctrl 引导线${wheelPart}`;
+        ? `Semi-Auto Trace: Freehand · Pass endpoint auto-snaps · Retrace undo · Shift straight · Space close · Alt guide (Click/Enter commit)${wheelPart}`
+        : `半自动画线：自由画线 · 路过端点自动吸附 · 往回滑撤销 · Shift 直边 · 空格闭合 · Alt 引导线（左键单击/Enter 提交）${wheelPart}`;
     } else if (mode === "eraser") {
       el.textContent = isEn
         ? "Drag to erase contour · Broken ends become yellow endpoints (switch to Semi-Auto Trace to continue)"
@@ -8749,9 +8833,9 @@
             <li><span class="help-key">Near / Pass Endpoint</span><span class="help-desc">Click near open endpoint to continue; passing an endpoint while drawing auto-snaps &amp; connects</span></li>
             <li><span class="help-key">Hold <kbd>Shift</kbd></span><span class="help-desc">Straight edge helper (snaps to endpoints); release Shift to lock/connect</span></li>
             <li><span class="help-key"><kbd>Space</kbd></span><span class="help-desc">Close current/open contour with a final straight line</span></li>
-            <li><span class="help-key">Hold <kbd>Ctrl</kbd></span><span class="help-desc">Show contour guide line; release Ctrl to exit (repeatable)</span></li>
-            <li><span class="help-key"><kbd>Ctrl</kbd>+Wheel / Right</span><span class="help-desc">Cycle contour algorithms: Ridge / LiveWire / Magic Wand / SLIC / GrabCut (hover or mid-stroke)</span></li>
-            <li><span class="help-key"><kbd>Ctrl</kbd>+<kbd>Space</kbd></span><span class="help-desc">Instantly commit full guide line (hover or mid-stroke; hold never auto-commits)</span></li>
+            <li><span class="help-key">Hold <kbd>Alt</kbd></span><span class="help-desc">Show contour guide line (PS-style modifier); release Alt to exit (repeatable)</span></li>
+            <li><span class="help-key"><kbd>Alt</kbd>+Wheel / Right</span><span class="help-desc">Cycle contour algorithms: Ridge / LiveWire / Magic Wand / SLIC / GrabCut (hover or mid-stroke)</span></li>
+            <li><span class="help-key"><kbd>Alt</kbd>+Click / <kbd>Enter</kbd></span><span class="help-desc">Instantly commit full guide line (Alt+Left-click on hover, or Enter mid-stroke; drag to trace along guide)</span></li>
           </ul>
         </div>
         <div class="help-popover-section">
@@ -8784,9 +8868,9 @@
           <li><span class="help-key">靠近 / 路过端点</span><span class="help-desc">悬停黄色断点点击可自动续画；画线途中路过端点会自动吸附并连通</span></li>
           <li><span class="help-key">按住 <kbd>Shift</kbd></span><span class="help-desc">直边辅助：锁定起点拉出直线（靠近端点自动吸附），松开 Shift 固定或连通</span></li>
           <li><span class="help-key">自由模式 <kbd>Space</kbd></span><span class="help-desc">最后一段用直线直接闭合当前或未闭合轮廓</span></li>
-          <li><span class="help-key">按住 <kbd>Ctrl</kbd></span><span class="help-desc">显示轮廓引导线并沿边追踪，松开 Ctrl 立即退出，可反复切换</span></li>
-          <li><span class="help-key"><kbd>Ctrl</kbd>+滚轮 / 右键</span><span class="help-desc">循环切换找轮廓算法：脊线追踪 / LiveWire / 颜色魔棒 / SLIC 超像素 / 交互式 GrabCut（悬停或画线中途按住 Ctrl 均可）</span></li>
-          <li><span class="help-key"><kbd>Ctrl</kbd>+<kbd>Space</kbd></span><span class="help-desc">瞬时提交整条预览引导线（悬停或画线中途均可，长按不再自动固化）</span></li>
+          <li><span class="help-key">按住 <kbd>Alt</kbd></span><span class="help-desc">显示轮廓引导线并沿边追踪（与 PS 习惯一致），松开 Alt 立即退出，可反复切换</span></li>
+          <li><span class="help-key"><kbd>Alt</kbd>+滚轮 / 右键</span><span class="help-desc">循环切换找轮廓算法：脊线追踪 / LiveWire / 颜色魔棒 / SLIC 超像素 / 交互式 GrabCut（悬停或画线中途按住 Alt 均可）</span></li>
+          <li><span class="help-key"><kbd>Alt</kbd>+左键单击 / <kbd>Enter</kbd></span><span class="help-desc">瞬时提交整条预览引导线（悬停可直接 Alt+左键单击秒吃，画线中途按 Enter 提交；按住左键拖动仍可沿线描边）</span></li>
         </ul>
       </div>
       <div class="help-popover-section">
