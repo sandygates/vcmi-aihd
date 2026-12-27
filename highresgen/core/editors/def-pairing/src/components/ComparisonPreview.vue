@@ -6215,7 +6215,7 @@ defineExpose({
                 draggable="false"
               >
               <canvas
-                v-if="showCropResultOverlay && !showH3ShadowComposedImage"
+                v-if="showCropResultOverlay && !showH3ShadowComposedImage && !showCompositePreviewOverlay"
                 ref="cropOverlayCanvas"
                 class="crop-target-overlay"
                 :style="{ opacity: targetResultOverlayOpacity / 100 }"
