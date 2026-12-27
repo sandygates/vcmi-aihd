@@ -938,6 +938,9 @@ target_include_directories(vcmiMain
 	PUBLIC ${PROJECT_SOURCE_DIR}
 	PUBLIC ${PROJECT_SOURCE_DIR}/include
 )
+if(ENABLE_STATIC_LIBS)
+	target_compile_definitions(vcmiMain PUBLIC VCMI_DLL_STATIC)
+endif()
 
 if(MINGW)
 	# Link Windows system libs: WinSock2 (ws2_32) + socket extensions (mswsock) + Debug Help API (dbghelp)
