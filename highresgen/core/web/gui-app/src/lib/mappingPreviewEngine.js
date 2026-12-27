@@ -267,9 +267,6 @@ export function createMappingPreviewEngine(ctx) {
     const algorithm = String(process?.algorithm || "").trim();
     const cutout = String(process?.cutout || "").trim().toUpperCase();
     const explicitFit = String(process?.fit || "").trim();
-    if (algorithm === "special.adventure-frame") {
-      return { mode: "fill", label: "ADVENTURE FIT" };
-    }
     if (!explicitFit && algorithm === "special.upscale-crop-fit") {
       return { mode: "cover", label: "CROP FIT" };
     }
@@ -322,8 +319,7 @@ export function createMappingPreviewEngine(ctx) {
     return Boolean(
       process
       && (
-        process.algorithm === "special.adventure-frame"
-        || process.flipX === true
+        process.flipX === true
         || (
           process.trim !== undefined
           && process.trim !== null
@@ -674,251 +670,6 @@ export function createMappingPreviewEngine(ctx) {
     };
   }
 
-  function unitePreviewRects(lhs, rhs) {
-    if (!lhs) return rhs;
-    if (!rhs) return lhs;
-    const left = Math.min(lhs.x, rhs.x);
-    const top = Math.min(lhs.y, rhs.y);
-    const right = Math.max(lhs.x + lhs.width, rhs.x + rhs.width);
-    const bottom = Math.max(lhs.y + lhs.height, rhs.y + rhs.height);
-    return { x: left, y: top, width: right - left, height: bottom - top };
-  }
-
-  function creatureBodyBoundsFromPixels(data, width, height) {
-    let threshold = 200;
-    let bounds = alphaBoundsFromPixels(data, width, height, threshold);
-    if (!bounds) {
-      threshold = 16;
-      bounds = alphaBoundsFromPixels(data, width, height, threshold);
-    }
-    if (!bounds) {
-      threshold = 0;
-      bounds = alphaBoundsFromPixels(data, width, height, threshold);
-    }
-    if (!bounds) {
-      return null;
-    }
-    const bw = bounds.width;
-    const bh = bounds.height;
-    const visited = new Uint8Array(bw * bh);
-    const components = [];
-    let largestArea = 0;
-    let largestRect = null;
-    const stack = [];
-    for (let y = 0; y < bh; ++y) {
-      for (let x = 0; x < bw; ++x) {
-        const start = y * bw + x;
-        if (visited[start]) continue;
-        const ix = bounds.x + x;
-        const iy = bounds.y + y;
-        if (data[(iy * width + ix) * 4 + 3] <= threshold) continue;
-        let area = 0;
-        let minX = ix;
-        let minY = iy;
-        let maxX = ix;
-        let maxY = iy;
-        stack.length = 0;
-        stack.push(start);
-        visited[start] = 1;
-        while (stack.length) {
-          const pos = stack.pop();
-          const px = pos % bw;
-          const py = (pos - px) / bw;
-          const cx = bounds.x + px;
-          const cy = bounds.y + py;
-          if (cx < minX) minX = cx;
-          if (cy < minY) minY = cy;
-          if (cx > maxX) maxX = cx;
-          if (cy > maxY) maxY = cy;
-          area += 1;
-          for (let dy = -1; dy <= 1; ++dy) {
-            for (let dx = -1; dx <= 1; ++dx) {
-              if (dx === 0 && dy === 0) continue;
-              const nx = px + dx;
-              const ny = py + dy;
-              if (nx < 0 || nx >= bw || ny < 0 || ny >= bh) continue;
-              const next = ny * bw + nx;
-              if (visited[next]) continue;
-              const ncx = bounds.x + nx;
-              const ncy = bounds.y + ny;
-              if (data[(ncy * width + ncx) * 4 + 3] <= threshold) continue;
-              visited[next] = 1;
-              stack.push(next);
-            }
-          }
-        }
-        const rect = {
-          x: minX,
-          y: minY,
-          width: maxX - minX + 1,
-          height: maxY - minY + 1,
-        };
-        components.push({ area, rect });
-        if (area > largestArea) {
-          largestArea = area;
-          largestRect = rect;
-        }
-      }
-    }
-    const minArea = Math.max(4, Math.floor(largestArea / 20));
-    let combined = null;
-    for (const component of components) {
-      if (component.area >= minArea) {
-        combined = unitePreviewRects(combined, component.rect);
-      }
-    }
-    return combined || largestRect;
-  }
-
-  function adventureFrameTransformForPair(pair, leftImage, rightImage) {
-    const flipX = pair.process?.flipX === true;
-    const cacheKey =
-      `${state.mappingLoadRevision}:${pair.leftId}:${pair.rightId}:${flipX ? 1 : 0}`;
-    const cached = state.adventureFrameTransformCache.get(cacheKey);
-    if (cached) {
-      return cached;
-    }
-    const promise = (async () => {
-      const leftItem = mappingItem("left", pair.leftId);
-      const rightItem = mappingItem("right", pair.rightId);
-      const groupPairs = (state.mappingData?.pairs || []).filter(
-        (candidate) => (
-          Number(candidate.leftId) === Number(pair.leftId)
-          && Number(candidate.rightId) === Number(pair.rightId)
-        )
-      );
-      const sourceStats = new Map();
-      for (const candidate of groupPairs) {
-        const rf = Number(candidate.rightFrameIndex);
-        const lf = Number(candidate.leftFrameIndex);
-        const entry = sourceStats.get(rf);
-        if (!entry) {
-          sourceStats.set(rf, { count: 1, firstLeft: lf });
-        } else {
-          entry.count += 1;
-          if (lf < entry.firstLeft) {
-            entry.firstLeft = lf;
-          }
-        }
-      }
-      let refRightFrame = Number(pair.rightFrameIndex);
-      let refLeftFrame = Number(pair.leftFrameIndex);
-      let bestCount = -1;
-      for (const [rf, stats] of sourceStats.entries()) {
-        if (
-          stats.count > bestCount
-          || (stats.count === bestCount && stats.firstLeft < refLeftFrame)
-        ) {
-          bestCount = stats.count;
-          refRightFrame = rf;
-          refLeftFrame = stats.firstLeft;
-        }
-      }
-      const loadFrame = async (item, frameIndex, fallback) => {
-        if (!item) return fallback;
-        const url = await cachedMappingPreviewImage(
-          mappingPreviewUrl("original", item, frameIndex)
-        );
-        return (await loadPreviewImageElement(url)) || fallback;
-      };
-      const refLeft = Number(pair.leftFrameIndex) === refLeftFrame
-        ? leftImage
-        : await loadFrame(leftItem, refLeftFrame, leftImage);
-      const refRight = Number(pair.rightFrameIndex) === refRightFrame
-        ? rightImage
-        : await loadFrame(rightItem, refRightFrame, rightImage);
-      const refGuidePixels = extractPreviewPixels(refLeft, false);
-      const refSourcePixels = extractPreviewPixels(refRight, flipX);
-      if (!refGuidePixels || !refSourcePixels) {
-        return null;
-      }
-      const refGuideBody = creatureBodyBoundsFromPixels(
-        refGuidePixels.data,
-        refGuidePixels.width,
-        refGuidePixels.height
-      );
-      const refSourceBody = creatureBodyBoundsFromPixels(
-        refSourcePixels.data,
-        refSourcePixels.width,
-        refSourcePixels.height
-      );
-      if (!refGuideBody || !refSourceBody) {
-        return null;
-      }
-      let baseScale = Math.min(
-        refGuideBody.width / refSourceBody.width,
-        refGuideBody.height / refSourceBody.height
-      );
-      let guideAnchorX = refGuideBody.x + refGuideBody.width / 2;
-      let guideAnchorY = refGuideBody.y + refGuideBody.height;
-      const sourceAnchorX = refSourceBody.x + refSourceBody.width / 2;
-      const sourceAnchorY = refSourceBody.y + refSourceBody.height;
-
-      let unionBody = refSourceBody;
-      for (const rf of sourceStats.keys()) {
-        if (rf === refRightFrame) continue;
-        const frameImg = rf === Number(pair.rightFrameIndex)
-          ? rightImage
-          : await loadFrame(rightItem, rf, null);
-        if (!frameImg) continue;
-        if (
-          frameImg.naturalWidth !== refSourcePixels.width
-          || frameImg.naturalHeight !== refSourcePixels.height
-        ) {
-          continue;
-        }
-        const framePixels = extractPreviewPixels(frameImg, flipX);
-        if (!framePixels) continue;
-        const frameBody = creatureBodyBoundsFromPixels(
-          framePixels.data,
-          framePixels.width,
-          framePixels.height
-        );
-        if (frameBody) {
-          unionBody = unitePreviewRects(unionBody, frameBody);
-        }
-      }
-      const guideWidth = refGuidePixels.width;
-      const guideHeight = refGuidePixels.height;
-      const maxFittingScale = Math.min(
-        guideWidth / unionBody.width,
-        guideHeight / unionBody.height
-      );
-      if (baseScale > maxFittingScale) {
-        baseScale = maxFittingScale;
-      }
-      const mappedLeft =
-        guideAnchorX + (unionBody.x - sourceAnchorX) * baseScale;
-      const mappedRight =
-        guideAnchorX + (unionBody.x + unionBody.width - sourceAnchorX) * baseScale;
-      const mappedTop =
-        guideAnchorY + (unionBody.y - sourceAnchorY) * baseScale;
-      const mappedBottom =
-        guideAnchorY + (unionBody.y + unionBody.height - sourceAnchorY) * baseScale;
-      if (mappedLeft < 0) {
-        guideAnchorX -= mappedLeft;
-      } else if (mappedRight > guideWidth) {
-        guideAnchorX -= mappedRight - guideWidth;
-      }
-      if (mappedTop < 0) {
-        guideAnchorY -= mappedTop;
-      } else if (mappedBottom > guideHeight) {
-        guideAnchorY -= mappedBottom - guideHeight;
-      }
-      return {
-        baseScale,
-        guideAnchorX,
-        guideAnchorY,
-        sourceAnchorX,
-        sourceAnchorY,
-        refSourceWidth: refSourcePixels.width,
-        refSourceHeight: refSourcePixels.height,
-      };
-    })();
-    state.adventureFrameTransformCache.set(cacheKey, promise);
-    return promise;
-  }
-
   function mappingExplicitCrop(process, allowOutOfBounds = false) {
     const crop = process?.crop;
     if (!crop || typeof crop !== "object") {
@@ -948,7 +699,7 @@ export function createMappingPreviewEngine(ctx) {
     pair,
     leftImage,
     rightImage,
-    asyncAdventureTransform = null
+    flagPortTargetFrameRect = null
   ) {
     const targetWidth = leftImage?.naturalWidth || 0;
     const targetHeight = leftImage?.naturalHeight || 0;
@@ -961,65 +712,34 @@ export function createMappingPreviewEngine(ctx) {
     const flipX = process?.flipX === true;
     const sourceFit = mappingPreviewFit(pair);
 
-    if (process?.algorithm === "special.adventure-frame") {
-      const explicitCrop = mappingExplicitCrop(process, true);
-      if (explicitCrop) {
-        const orientedX = flipX
-          ? sourceWidth - (explicitCrop.x + explicitCrop.width)
-          : explicitCrop.x;
-        const baseScale = Math.min(
-          targetWidth / explicitCrop.width,
-          targetHeight / explicitCrop.height
-        );
-        return {
-          showCropWindow: true,
-          flipX,
-          sourceScaleX: baseScale,
-          sourceScaleY: baseScale,
-          crop: {
-            x: orientedX,
-            y: explicitCrop.y,
-            width: explicitCrop.width,
-            height: explicitCrop.height,
-          },
-          cropResolution: {
-            width: explicitCrop.width,
-            height: explicitCrop.height,
-          },
-        };
-      }
-      if (asyncAdventureTransform && asyncAdventureTransform.baseScale > 0) {
-        const baseScale = asyncAdventureTransform.baseScale;
-        const frameSourceAnchorX =
-          asyncAdventureTransform.sourceAnchorX
-          + (sourceWidth - asyncAdventureTransform.refSourceWidth) / 2;
-        const frameSourceAnchorY =
-          asyncAdventureTransform.sourceAnchorY
-          + (sourceHeight - asyncAdventureTransform.refSourceHeight);
-        const cropW = targetWidth / baseScale;
-        const cropH = targetHeight / baseScale;
-        const orientedX =
-          frameSourceAnchorX - asyncAdventureTransform.guideAnchorX / baseScale;
-        const orientedY =
-          frameSourceAnchorY - asyncAdventureTransform.guideAnchorY / baseScale;
-        return {
-          showCropWindow: true,
-          flipX,
-          sourceScaleX: baseScale,
-          sourceScaleY: baseScale,
-          crop: {
-            x: orientedX,
-            y: orientedY,
-            width: cropW,
-            height: cropH,
-          },
-          cropResolution: {
-            width: Math.max(1, Math.round(cropW)),
-            height: Math.max(1, Math.round(cropH)),
-          },
-        };
-      }
-      return flipX ? { showCropWindow: false, flipX: true } : null;
+    if (
+      process?.algorithm === "special.flagport"
+      && state.mappingPreviewFlagPortGuide
+      && flagPortTargetFrameRect
+      && Number(flagPortTargetFrameRect.width) > 0
+      && Number(flagPortTargetFrameRect.height) > 0
+    ) {
+      const rx = Number(flagPortTargetFrameRect.x);
+      const ry = Number(flagPortTargetFrameRect.y);
+      const rw = Number(flagPortTargetFrameRect.width);
+      const rh = Number(flagPortTargetFrameRect.height);
+      const orientedX = flipX ? sourceWidth - (rx + rw) : rx;
+      return {
+        showCropWindow: true,
+        flipX,
+        sourceScaleX: targetWidth / rw,
+        sourceScaleY: targetHeight / rh,
+        crop: {
+          x: orientedX,
+          y: ry,
+          width: rw,
+          height: rh,
+        },
+        cropResolution: {
+          width: Math.max(1, Math.round(rw)),
+          height: Math.max(1, Math.round(rh)),
+        },
+      };
     }
 
     const allowOutOfBounds = process?.algorithm !== "special.crop-upscaled";
@@ -1130,46 +850,6 @@ export function createMappingPreviewEngine(ctx) {
     }
 
     return flipX ? { showCropWindow: false, flipX: true } : null;
-  }
-
-  async function applyMappingProcessPreview(
-    pair,
-    leftFigure,
-    rightFigure,
-    renderToken,
-    cropOverlay
-  ) {
-    if (
-      pair?.process?.algorithm !== "special.adventure-frame"
-      || mappingExplicitCrop(pair.process, true)
-    ) {
-      return;
-    }
-    const leftImage = leftFigure.querySelector("img");
-    const rightImage = rightFigure.querySelector("img");
-    if (!leftImage || !rightImage) {
-      return;
-    }
-    await Promise.all([
-      mappingImageDimensions(leftImage),
-      mappingImageDimensions(rightImage),
-    ]);
-    if (renderToken !== state.mappingPreviewRenderToken) {
-      return;
-    }
-    const transform = await adventureFrameTransformForPair(
-      pair,
-      leftImage,
-      rightImage
-    );
-    if (renderToken !== state.mappingPreviewRenderToken) {
-      return;
-    }
-    if (cropOverlay) {
-      cropOverlay.asyncAdventureTransform = transform;
-    }
-    rightFigure.classList.remove("is-processing");
-    state.mappingPreviewFit?.();
   }
 
   const MAPPING_PREVIEW_ZOOM_MIN = 25;
@@ -1998,12 +1678,18 @@ export function createMappingPreviewEngine(ctx) {
       if (!rightImage) {
         return;
       }
-      rightImage.style.left = "";
-      rightImage.style.top = "";
-      rightImage.style.right = "";
-      rightImage.style.bottom = "";
-      rightImage.style.width = "";
-      rightImage.style.height = "";
+      const targets = [
+        rightImage,
+        ...rightFigure.querySelectorAll(".mapping-flagport-mask-overlay"),
+      ];
+      for (const el of targets) {
+        el.style.left = "";
+        el.style.top = "";
+        el.style.right = "";
+        el.style.bottom = "";
+        el.style.width = "";
+        el.style.height = "";
+      }
     };
     const cachedBounds = state.mappingPreviewBounds;
     if (reuseCachedBounds && cachedBounds.width > 0 && cachedBounds.height > 0) {
@@ -2051,15 +1737,21 @@ export function createMappingPreviewEngine(ctx) {
           cropOverlay.pair,
           leftImage,
           rightImage,
-          cropOverlay.asyncAdventureTransform
+          cropOverlay.flagPortTargetFrameRect
         )
         : null;
       const showCropWindow = Boolean(
         cropOverlay && rightImage && overlay?.showCropWindow && overlay.crop
       );
       if (rightImage) {
-        rightImage.classList.toggle("is-flipped-x", Boolean(overlay?.flipX));
-        rightImage.dataset.fit = showCropWindow ? "fill" : sourceFit.mode;
+        const syncedImgs = [
+          rightImage,
+          ...rightFigure.querySelectorAll(".mapping-flagport-mask-overlay"),
+        ];
+        for (const el of syncedImgs) {
+          el.classList.toggle("is-flipped-x", Boolean(overlay?.flipX));
+          el.dataset.fit = showCropWindow ? "fill" : sourceFit.mode;
+        }
       }
 
       if (rightWidth > 0 && rightHeight > 0) {
@@ -2155,12 +1847,18 @@ export function createMappingPreviewEngine(ctx) {
           || imgDisplayW !== rightDisplayPanelWidth
           || imgDisplayH !== rightDisplayPanelHeight
         ) {
-          rightImage.style.left = `${imgOffsetX}px`;
-          rightImage.style.top = `${imgOffsetY}px`;
-          rightImage.style.right = "auto";
-          rightImage.style.bottom = "auto";
-          rightImage.style.width = `${imgDisplayW}px`;
-          rightImage.style.height = `${imgDisplayH}px`;
+          const syncedImgs = [
+            rightImage,
+            ...rightFigure.querySelectorAll(".mapping-flagport-mask-overlay"),
+          ];
+          for (const el of syncedImgs) {
+            el.style.left = `${imgOffsetX}px`;
+            el.style.top = `${imgOffsetY}px`;
+            el.style.right = "auto";
+            el.style.bottom = "auto";
+            el.style.width = `${imgDisplayW}px`;
+            el.style.height = `${imgDisplayH}px`;
+          }
         } else {
           resetRightImageRect();
         }
@@ -2334,6 +2032,9 @@ export function createMappingPreviewEngine(ctx) {
     if (elements.mappingPreviewFlagPortMaskToggle) {
       elements.mappingPreviewFlagPortMaskToggle.hidden = !isFlagPort;
     }
+    if (elements.mappingPreviewFlagPortGuideToggle) {
+      elements.mappingPreviewFlagPortGuideToggle.hidden = !isFlagPort;
+    }
     if (elements.mappingPreviewCutout) {
       elements.mappingPreviewCutout.checked =
         hasCutout && state.mappingPreviewMode === "cutout";
@@ -2496,10 +2197,7 @@ export function createMappingPreviewEngine(ctx) {
     rightFigure
       .querySelector(".mapping-preview-surface")
       .append(cropWindow);
-    const needsAsyncAdventureFrame = !unmapped
-      && pair?.process?.algorithm === "special.adventure-frame"
-      && !mappingExplicitCrop(pair.process, true);
-    rightFigure.classList.toggle("is-processing", needsAsyncAdventureFrame);
+    rightFigure.classList.remove("is-processing");
     const currentPairKey = mappingPairKey(pair);
     const pendingPreview = persisted.pendingMapping;
     let isSamePair = currentPairKey === state.mappingPreviewPairKey;
@@ -2630,7 +2328,7 @@ export function createMappingPreviewEngine(ctx) {
       pair,
       stage,
       window: cropWindow,
-      asyncAdventureTransform: null,
+      flagPortTargetFrameRect: null,
     };
     elements.mappingPreviewStage.append(viewport, footer);
     fitMappingSideBySidePreview(
@@ -2646,13 +2344,6 @@ export function createMappingPreviewEngine(ctx) {
       Boolean(hdFigure)
     );
     if (!unmapped) {
-      void applyMappingProcessPreview(
-        pair,
-        leftFigure,
-        rightFigure,
-        renderToken,
-        cropOverlay
-      );
       if (isFlagPort && typeof defPairingApiUrl === "function") {
         const mappingName = state.mappingLoadedName || state.selectedMappingName || "";
         const docFlagPort = state.mappingData?.documentProcess?.flagport;
@@ -2740,9 +2431,21 @@ export function createMappingPreviewEngine(ctx) {
               maskImg.src = payload.maskOverlayDataUrl;
               maskImg.alt = `${rightLabel} FlagPort mask`;
               maskImg.draggable = false;
-              rightSurface.append(maskImg);
+              const cropWin = rightSurface.querySelector(".mapping-cover-crop-window");
+              if (cropWin) {
+                rightSurface.insertBefore(maskImg, cropWin);
+              } else {
+                rightSurface.append(maskImg);
+              }
             }
           }
+          if (cropOverlay) {
+            cropOverlay.flagPortTargetFrameRect =
+              !payload.metrics?.fallbackToGuide
+                ? (payload.metrics?.targetFrameRect || null)
+                : null;
+          }
+          state.mappingPreviewFit?.();
           if (payload.metrics && elements.mappingPreviewProcess) {
             const m = payload.metrics;
             const summary = m.fallbackToGuide
@@ -2832,7 +2535,6 @@ export function createMappingPreviewEngine(ctx) {
       }
       state.mappingPreviewImageCache.clear();
       state.flagPortPreviewCache?.clear();
-      state.adventureFrameTransformCache.clear();
     },
   };
 }

@@ -3645,15 +3645,24 @@ void HighResModDialog::guiBinaryRequest(
 
 		const QString entryName = QFileInfo(rawPath).fileName();
 		ResourcePath parsed(entryName.toStdString());
-		const EResType resType = parsed.getType();
-		if(resType == EResType::OTHER)
+		const EResType parsedType = parsed.getType();
+		QVector<EResType> typesToTry;
+		if(parsedType != EResType::OTHER)
 		{
-			setHighResWebJson(
-				response,
-				404,
-				{{"ok", false}, {"error", QStringLiteral("Unsupported image resource path.")}}
-			);
-			return;
+			typesToTry.push_back(parsedType);
+		}
+		else
+		{
+			if(rawPath.startsWith(QStringLiteral("SPRITES/"), Qt::CaseInsensitive))
+			{
+				typesToTry.push_back(EResType::ANIMATION);
+				typesToTry.push_back(EResType::IMAGE);
+			}
+			else
+			{
+				typesToTry.push_back(EResType::IMAGE);
+				typesToTry.push_back(EResType::ANIMATION);
+			}
 		}
 		QStringList candidates{
 			rawPath,
@@ -3664,15 +3673,20 @@ void HighResModDialog::guiBinaryRequest(
 		ResourcePath resolved;
 		HighResModGenerator::ResourceInfo info;
 		bool found = false;
-		for(const QString & cand : candidates)
+		for(const EResType resType : typesToTry)
 		{
-			const ResourcePath candidate(cand.toStdString(), resType);
-			if(HighResModGenerator::inspectResource(candidate, info))
+			for(const QString & cand : candidates)
 			{
-				resolved = candidate;
-				found = true;
-				break;
+				const ResourcePath candidate(cand.toStdString(), resType);
+				if(HighResModGenerator::inspectResource(candidate, info))
+				{
+					resolved = candidate;
+					found = true;
+					break;
+				}
 			}
+			if(found)
+				break;
 		}
 		if(!found)
 		{

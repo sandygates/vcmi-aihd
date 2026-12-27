@@ -1879,9 +1879,6 @@
     const algorithm = String(process?.algorithm || "").trim();
     const cutout = String(process?.cutout || "").trim().toUpperCase();
     const explicitFit = String(process?.fit || "").trim();
-    if (algorithm === "special.adventure-frame") {
-      return { mode: "fill", label: "ADVENTURE FIT" };
-    }
     if (!explicitFit && algorithm === "special.upscale-crop-fit") {
       return { mode: "cover", label: "CROP FIT" };
     }

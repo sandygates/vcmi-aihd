@@ -27,8 +27,12 @@ import { showTemporaryNotice } from "../../stores/studioStore.js";
 import { dialogs } from "../../stores/dialogsStore.js";
 import {
   deleteImageProcess,
+  findMatchingImageProcessPreset,
   imageProcessAssetUrl,
+  imageProcessState,
   loadImageProcess,
+  normalizeImageProcessMatchKey,
+  refreshImageProcesses,
   saveImageProcess,
 } from "../../stores/imageProcessStore.js";
 
@@ -912,25 +916,57 @@ async function removePreset() {
 async function hydrateFromParams(nextParams) {
   const p = nextParams || props.params || {};
   errorText.value = "";
-  if (p.name) {
+  try {
+    await refreshImageProcesses();
+  } catch {
+    // Ignore preset list preload error.
+  }
+
+  let targetPresetName = String(p.name || "").trim();
+  const focusPath = String(p.focusPath || p.sourcePath || "").trim();
+  if (!targetPresetName && focusPath) {
+    const matched = findMatchingImageProcessPreset(focusPath);
+    if (matched?.preset?.name) {
+      targetPresetName = matched.preset.name;
+    }
+  }
+
+  if (targetPresetName) {
     loading.value = true;
     try {
-      const data = await loadImageProcess(p.name);
+      const data = await loadImageProcess(targetPresetName);
       const doc = data.document || {};
-      savedPresetName.value = data.name || p.name;
-      presetName.value = doc.name || data.name || p.name;
+      savedPresetName.value = data.name || targetPresetName;
+      presetName.value = doc.name || data.name || targetPresetName;
       description.value = doc.description || "";
       const loadedItems = Array.isArray(doc.items) && doc.items.length
         ? doc.items.map(normalizeItem)
         : [makeDefaultItem(p.sourcePath || "", p.targetPath || "")];
       items.value = loadedItems;
-      selectedItemIndex.value = 0;
+
+      let matchIdx = 0;
+      const focusKey = normalizeImageProcessMatchKey(focusPath);
+      if (focusKey) {
+        const targetHit = loadedItems.findIndex(
+          (it) => normalizeImageProcessMatchKey(it.target || it.source) === focusKey
+        );
+        if (targetHit >= 0) {
+          matchIdx = targetHit;
+        } else {
+          const sourceHit = loadedItems.findIndex(
+            (it) => normalizeImageProcessMatchKey(it.source) === focusKey
+          );
+          if (sourceHit >= 0) matchIdx = sourceHit;
+        }
+      }
+      selectedItemIndex.value = matchIdx;
       dirty.value = false;
     } catch (err) {
       errorText.value = err?.message || String(err);
       savedPresetName.value = "";
-      presetName.value = p.name;
+      presetName.value = targetPresetName;
       items.value = [makeDefaultItem(p.sourcePath || "", p.targetPath || "")];
+      selectedItemIndex.value = 0;
     } finally {
       loading.value = false;
     }
@@ -947,6 +983,23 @@ async function hydrateFromParams(nextParams) {
   }
   syncTabMeta();
   await reloadCurrentImages();
+}
+
+async function onSwitchPreset(event) {
+  const nextName = String(event.target.value || "").trim();
+  if (!nextName || nextName === savedPresetName.value) return;
+  if (dirty.value) {
+    const ok = await dialogs.confirm({
+      title: t("tabs.dirtyTitle"),
+      message: t("imageProcess.switchDirtyConfirm"),
+      confirmText: t("common.confirm"),
+    });
+    if (!ok) {
+      event.target.value = savedPresetName.value;
+      return;
+    }
+  }
+  await hydrateFromParams({ name: nextName });
 }
 
 function onKeyDown(event) {
@@ -1013,6 +1066,19 @@ defineExpose({
     <!-- Top toolbar -->
     <header class="imgproc-topbar">
       <div class="imgproc-topbar-fields">
+        <label v-if="imageProcessState.presets.length" class="imgproc-field-inline">
+          <span>{{ t("imageProcess.switchPreset") }}</span>
+          <select
+            class="imgproc-select preset-picker"
+            :value="savedPresetName"
+            @change="onSwitchPreset"
+          >
+            <option value="">{{ t("imageProcess.newPresetOption") }}</option>
+            <option v-for="pr in imageProcessState.presets" :key="pr.name" :value="pr.name">
+              {{ pr.title || pr.name }} ({{ pr.itemCount }})
+            </option>
+          </select>
+        </label>
         <label class="imgproc-field-inline">
           <span>{{ t("imageProcess.presetName") }}</span>
           <input

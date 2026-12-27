@@ -1,14 +1,20 @@
 <script setup>
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import { SlidersHorizontal } from "@lucide/vue";
 import { t } from "../../lib/i18n.js";
+import { studioState } from "../../stores/studioStore.js";
 import {
   artworkState,
   formatDuplicateDiffMeta,
   formatPreviewDetailLine,
   getAnyResource,
 } from "../../stores/artworkStore.js";
-import { openImageProcessTab } from "../../stores/imageProcessStore.js";
+import {
+  findMatchingImageProcessPreset,
+  imageProcessState,
+  openImageProcessTab,
+  refreshImageProcesses,
+} from "../../stores/imageProcessStore.js";
 import StudioPanel from "../common/StudioPanel.vue";
 import AiConfigSection from "./AiConfigSection.vue";
 
@@ -114,13 +120,53 @@ const previewSource = computed(() => {
     : "";
 });
 
-function openDirectImageProcess() {
-  const path = previewPath.value || currentResource.value?.sourceEntry || "";
+watch(
+  () => `${studioState.mod}:${studioState.config}:${studioState.loaded}`,
+  () => {
+    if (studioState.loaded) {
+      void refreshImageProcesses().catch(() => {});
+    }
+  },
+  { immediate: true }
+);
+
+const resourceImageProcessPath = computed(() => {
+  const detail = artworkState.preview.detail;
+  const res = currentResource.value;
+  const rawPath = previewPath.value || "";
+  const entry = detail?.sourceEntry || res?.sourceEntry || "";
+  if (rawPath && /\.(pcx|def|png|bmp|tga)$/i.test(rawPath)) {
+    return rawPath;
+  }
+  if (entry) {
+    const prefix = rawPath.includes("/") ? `${rawPath.slice(0, rawPath.lastIndexOf("/") + 1)}` : "";
+    return entry.includes("/") ? entry : `${prefix}${entry}`;
+  }
+  return rawPath;
+});
+
+const matchedImageProcess = computed(() => {
+  void imageProcessState.presets;
+  const p = resourceImageProcessPath.value || previewPath.value;
+  if (!p) return null;
+  return findMatchingImageProcessPreset(p);
+});
+
+async function openDirectImageProcess() {
+  const path = resourceImageProcessPath.value || previewPath.value;
   if (!path) return;
+  try {
+    await refreshImageProcesses();
+  } catch {
+    // Continue even if preset list fails to load.
+  }
+  const matched = findMatchingImageProcessPreset(path);
   openImageProcessTab({
+    name: matched?.preset?.name || "",
     sourcePath: path,
     targetPath: path,
-    title: previewName.value || path,
+    focusPath: path,
+    title: matched?.preset?.title || matched?.preset?.name || previewName.value || path,
   });
 }
 </script>
@@ -138,13 +184,20 @@ function openDirectImageProcess() {
           <strong id="preview-name">{{ previewName }}</strong>
           <button
             v-if="currentResource && !currentResource.duplicate && previewPath"
-            class="button secondary compact"
+            class="button compact"
+            :class="matchedImageProcess ? 'primary' : 'secondary'"
             type="button"
             :title="t('imageProcess.openForResourceTitle')"
             @click="openDirectImageProcess"
           >
             <SlidersHorizontal :size="12" />
-            <span>{{ t("imageProcess.openForResourceBtn") }}</span>
+            <span>
+              {{
+                matchedImageProcess
+                  ? `${t("imageProcess.openForResourceBtn")} · ${matchedImageProcess.preset.title || matchedImageProcess.preset.name}`
+                  : t("imageProcess.openForResourceBtn")
+              }}
+            </span>
           </button>
         </div>
         <span id="preview-path">{{ previewPath }}</span>

@@ -21,6 +21,7 @@
 #include "../../../../vcmiqt/convpathqstring.h"
 #include "../../composition/FlagPortComposer.h"
 #include "../../composition/FlagPortMaskBuilder.h"
+#include "../../composition/H3ShadowCore.h"
 #include "../../generation/HighResModGenerator.h"
 #include "../../generation/animation/HighResDefAnimationDecoder.h"
 #include "../../third-party/cpp-httplib/httplib.h"
@@ -1834,6 +1835,11 @@ void DefPairingEditorServer::handleEditorRequest(
 		if(path == QStringLiteral("api/flagport-preview"))
 		{
 			sendFlagPortPreview(response, body);
+			return;
+		}
+		if(path == QStringLiteral("api/h3shadow-preview"))
+		{
+			sendH3ShadowPreview(response, body);
 			return;
 		}
 	}
@@ -4971,6 +4977,62 @@ void DefPairingEditorServer::sendFlagPortPreview(
 		}
 	}
 
+	const auto & d = composition.diagnostics;
+	QImage guideOverlay(sourceImage.size(), QImage::Format_RGBA8888);
+	guideOverlay.fill(Qt::transparent);
+	if(!d.fallbackToGuide && d.frameInSourceWidth > 0.0 && d.frameInSourceHeight > 0.0)
+	{
+		QImage placedGuide(sourceImage.size(), QImage::Format_RGBA8888);
+		placedGuide.fill(Qt::transparent);
+		{
+			QPainter painter(&placedGuide);
+			painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
+			painter.drawImage(
+				QRectF(
+					d.frameInSourceX,
+					d.frameInSourceY,
+					d.frameInSourceWidth,
+					d.frameInSourceHeight
+				),
+				guideImage.convertToFormat(QImage::Format_RGBA8888)
+			);
+		}
+		const int w = guideOverlay.width();
+		const int h = guideOverlay.height();
+		for(int y = 0; y < h; ++y)
+		{
+			const uchar * srcRow = placedGuide.constScanLine(y);
+			uchar * outRow = guideOverlay.scanLine(y);
+			for(int x = 0; x < w; ++x)
+			{
+				const int offset = x * 4;
+				const uchar alpha = srcRow[offset + 3];
+				if(alpha < 96)
+					continue;
+				const bool isEdge =
+					x == 0 || y == 0 || x + 1 == w || y + 1 == h
+					|| srcRow[(x - 1) * 4 + 3] < 96
+					|| srcRow[(x + 1) * 4 + 3] < 96
+					|| placedGuide.constScanLine(y - 1)[offset + 3] < 96
+					|| placedGuide.constScanLine(y + 1)[offset + 3] < 96;
+				if(isEdge)
+				{
+					outRow[offset + 0] = 16;
+					outRow[offset + 1] = 220;
+					outRow[offset + 2] = 140;
+					outRow[offset + 3] = 245;
+				}
+				else
+				{
+					outRow[offset + 0] = static_cast<uchar>((static_cast<int>(srcRow[offset + 0]) * 2 + 16) / 3);
+					outRow[offset + 1] = static_cast<uchar>((static_cast<int>(srcRow[offset + 1]) * 2 + 210) / 3);
+					outRow[offset + 2] = static_cast<uchar>((static_cast<int>(srcRow[offset + 2]) * 2 + 135) / 3);
+					outRow[offset + 3] = 95;
+				}
+			}
+		}
+	}
+
 	const auto toDataUrl = [](const QImage & img) -> QString
 	{
 		if(img.isNull())
@@ -4981,11 +5043,11 @@ void DefPairingEditorServer::sendFlagPortPreview(
 		return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(bytes.toBase64());
 	};
 
-	const auto & d = composition.diagnostics;
 	sendJson(response, 200, {
 		{"ok", true},
 		{"composedDataUrl", toDataUrl(composed)},
 		{"maskOverlayDataUrl", toDataUrl(maskOverlay)},
+		{"guideOverlayDataUrl", toDataUrl(guideOverlay)},
 		{"sourceWidth", sourceImage.width()},
 		{"sourceHeight", sourceImage.height()},
 		{"guideWidth", guideImage.width()},
@@ -4998,12 +5060,469 @@ void DefPairingEditorServer::sendFlagPortPreview(
 			{"alignmentOffsetY", std::round(d.alignmentOffsetY * 100.0) / 100.0},
 			{"sourceScale", std::round(d.sourceScale * 1000.0) / 1000.0},
 			{"effectivePlacement", HighResFlagPortComposer::placementModeToString(d.effectivePlacement)},
+			{"targetFrameRect", QJsonObject{
+				{"x", std::round(d.frameInSourceX * 100.0) / 100.0},
+				{"y", std::round(d.frameInSourceY * 100.0) / 100.0},
+				{"width", std::round(d.frameInSourceWidth * 100.0) / 100.0},
+				{"height", std::round(d.frameInSourceHeight * 100.0) / 100.0},
+			}},
 			{"flagPixels", d.flagPixels},
 			{"extendedPolePixels", d.extendedPolePixels},
 			{"shadowPixels", d.shadowPixels},
 			{"filledPixels", d.filledPixels},
 			{"colorCorrected", d.colorCorrected},
 			{"fallbackToGuide", d.fallbackToGuide},
+		}},
+	});
+}
+
+void DefPairingEditorServer::sendH3ShadowPreview(
+	httplib::Response & response,
+	const QByteArray & body
+)
+{
+	QJsonParseError parseError;
+	const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
+	if(parseError.error != QJsonParseError::NoError || !document.isObject())
+	{
+		sendJson(response, 400, {
+			{"ok", false},
+			{"error", QStringLiteral("Invalid H3 shadow preview request body.")},
+		});
+		return;
+	}
+
+	const QJsonObject object = document.object();
+	const int leftId = object.value(QStringLiteral("leftId")).toInt(-1);
+	const int leftFrame = object.value(QStringLiteral("leftFrame")).toInt(0);
+	const int rightId = object.value(QStringLiteral("rightId")).toInt(-1);
+	const int rightFrame = object.value(QStringLiteral("rightFrame")).toInt(0);
+
+	PairingItem * leftItem = mutableItemForSide(QStringLiteral("left"), leftId);
+	PairingItem * rightItem = mutableItemForSide(QStringLiteral("right"), rightId);
+	QString error;
+	if(leftItem == nullptr || rightItem == nullptr
+		|| leftFrame < 0 || rightFrame < 0
+		|| !ensureItemFrames(*leftItem, error)
+		|| !ensureItemFrames(*rightItem, error)
+		|| leftFrame >= leftItem->framePngs.size()
+		|| rightFrame >= rightItem->framePngs.size())
+	{
+		sendJson(response, 404, {
+			{"ok", false},
+			{"error", error.isEmpty()
+				? QStringLiteral("H3 shadow preview frames are unavailable.")
+				: error},
+		});
+		return;
+	}
+
+	QImage guideImage = QImage::fromData(leftItem->framePngs.at(leftFrame), "PNG");
+	QImage sourceImage = QImage::fromData(rightItem->framePngs.at(rightFrame), "PNG");
+	if(guideImage.isNull() || sourceImage.isNull())
+	{
+		sendJson(response, 500, {
+			{"ok", false},
+			{"error", QStringLiteral("Failed to decode source or guide frame.")},
+		});
+		return;
+	}
+	guideImage = guideImage.convertToFormat(QImage::Format_RGBA8888);
+	sourceImage = sourceImage.convertToFormat(QImage::Format_RGBA8888);
+
+	const QString rawShadowMode = object.value(QStringLiteral("shadowMode"))
+		.toString(documentProcess.value(QStringLiteral("shadowMode")).toString(QStringLiteral("auto")))
+		.trimmed()
+		.toLower();
+	const HighResH3Shadow::Mode shadowMode =
+		HighResH3Shadow::parseMode(rawShadowMode.toStdString(), HighResH3Shadow::Mode::Auto);
+	const bool flipX = object.value(QStringLiteral("flipX")).toBool(false);
+	const QString fitRaw = object.value(QStringLiteral("fit"))
+		.toString(documentProcess.value(QStringLiteral("fit")).toString(QStringLiteral("ASPECT_FIT")))
+		.trimmed()
+		.toUpper()
+		.replace(QLatin1Char('-'), QLatin1Char('_'))
+		.replace(QLatin1Char(' '), QLatin1Char('_'));
+	const int previewScale = std::clamp(
+		object.value(QStringLiteral("previewScale")).toInt(4),
+		1,
+		4
+	);
+
+	const auto packContiguousRgba = [](const QImage & img) -> std::vector<unsigned char>
+	{
+		const int w = img.width();
+		const int h = img.height();
+		std::vector<unsigned char> buf(static_cast<size_t>(w) * h * 4, 0);
+		for(int y = 0; y < h; ++y)
+		{
+			std::memcpy(
+				buf.data() + static_cast<size_t>(y) * w * 4,
+				img.constScanLine(y),
+				static_cast<size_t>(w) * 4
+			);
+		}
+		return buf;
+	};
+	const auto unpackContiguousRgba = [](
+		const std::vector<unsigned char> & buf,
+		int w,
+		int h
+	) -> QImage
+	{
+		QImage img(w, h, QImage::Format_RGBA8888);
+		for(int y = 0; y < h; ++y)
+		{
+			std::memcpy(
+				img.scanLine(y),
+				buf.data() + static_cast<size_t>(y) * w * 4,
+				static_cast<size_t>(w) * 4
+			);
+		}
+		return img;
+	};
+
+	const std::vector<unsigned char> guideRgba = packContiguousRgba(guideImage);
+	std::vector<unsigned char> sourceRgba = packContiguousRgba(sourceImage);
+	const size_t sourceShadowPixels = HighResH3Shadow::countShadowPixelsRgba(
+		sourceRgba.data(),
+		static_cast<uint32_t>(sourceImage.width()),
+		static_cast<uint32_t>(sourceImage.height())
+	);
+	const size_t guideShadowPixels = HighResH3Shadow::countShadowPixelsRgba(
+		guideRgba.data(),
+		static_cast<uint32_t>(guideImage.width()),
+		static_cast<uint32_t>(guideImage.height())
+	);
+
+	if(shadowMode == HighResH3Shadow::Mode::Auto
+		|| shadowMode == HighResH3Shadow::Mode::Guide
+		|| shadowMode == HighResH3Shadow::Mode::None)
+	{
+		HighResH3Shadow::stripShadowRgba(
+			sourceRgba.data(),
+			static_cast<uint32_t>(sourceImage.width()),
+			static_cast<uint32_t>(sourceImage.height())
+		);
+	}
+	QImage workingSource = unpackContiguousRgba(
+		sourceRgba,
+		sourceImage.width(),
+		sourceImage.height()
+	);
+
+	bool hasCrop = false;
+	if(object.value(QStringLiteral("crop")).isObject())
+	{
+		const QJsonObject cropObj = object.value(QStringLiteral("crop")).toObject();
+		const int cx = static_cast<int>(std::lround(cropObj.value(QStringLiteral("x")).toDouble()));
+		const int cy = static_cast<int>(std::lround(cropObj.value(QStringLiteral("y")).toDouble()));
+		const int cw = static_cast<int>(std::lround(cropObj.value(QStringLiteral("width")).toDouble()));
+		const int ch = static_cast<int>(std::lround(cropObj.value(QStringLiteral("height")).toDouble()));
+		if(cw > 0 && ch > 0)
+		{
+			hasCrop = true;
+			QImage cropped(cw, ch, QImage::Format_RGBA8888);
+			cropped.fill(Qt::transparent);
+			QPainter painter(&cropped);
+			painter.drawImage(-cx, -cy, workingSource);
+			painter.end();
+			workingSource = std::move(cropped);
+		}
+	}
+	if(!hasCrop && object.contains(QStringLiteral("trim")) && object.value(QStringLiteral("trim")).isDouble())
+	{
+		const int threshold = std::clamp(object.value(QStringLiteral("trim")).toInt(0), 0, 255);
+		const std::vector<unsigned char> workRgba = packContiguousRgba(workingSource);
+		const HighResH3Shadow::BodyRect bounds = HighResH3Shadow::alphaBoundsRgba(
+			workRgba.data(),
+			static_cast<uint32_t>(workingSource.width()),
+			static_cast<uint32_t>(workingSource.height()),
+			static_cast<unsigned char>(threshold)
+		);
+		if(!bounds.empty())
+			workingSource = workingSource.copy(bounds.x, bounds.y, bounds.width, bounds.height);
+	}
+
+	const int outW = std::max(1, guideImage.width() * previewScale);
+	const int outH = std::max(1, guideImage.height() * previewScale);
+	QImage composed(outW, outH, QImage::Format_RGBA8888);
+	composed.fill(Qt::transparent);
+	if(workingSource.width() > 0 && workingSource.height() > 0)
+	{
+		QPainter painter(&composed);
+		painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+		QRectF targetRect(0.0, 0.0, static_cast<double>(outW), static_cast<double>(outH));
+		if(fitRaw == QStringLiteral("STRETCH") || fitRaw == QStringLiteral("FILL"))
+		{
+			// Full output rect.
+		}
+		else if(fitRaw == QStringLiteral("COVER")
+			|| fitRaw == QStringLiteral("CROP")
+			|| fitRaw == QStringLiteral("CROP_FIT"))
+		{
+			const double s = std::max(
+				static_cast<double>(outW) / workingSource.width(),
+				static_cast<double>(outH) / workingSource.height()
+			);
+			const double dw = workingSource.width() * s;
+			const double dh = workingSource.height() * s;
+			targetRect = QRectF((outW - dw) / 2.0, (outH - dh) / 2.0, dw, dh);
+		}
+		else if(fitRaw == QStringLiteral("WIDTH_FIT") || fitRaw == QStringLiteral("FIT_WIDTH"))
+		{
+			const double s = std::min(
+				static_cast<double>(outW) / workingSource.width(),
+				static_cast<double>(outH) / workingSource.height()
+			);
+			const double dw = workingSource.width() * s;
+			const double dh = workingSource.height() * s;
+			targetRect = QRectF((outW - dw) / 2.0, (outH - dh) / 2.0, dw, dh);
+		}
+		else
+		{
+			const double s = std::min(
+				static_cast<double>(outW) / workingSource.width(),
+				static_cast<double>(outH) / workingSource.height()
+			);
+			const double dw = workingSource.width() * s;
+			const double dh = workingSource.height() * s;
+			targetRect = QRectF((outW - dw) / 2.0, (outH - dh) / 2.0, dw, dh);
+		}
+		painter.drawImage(targetRect, workingSource);
+		painter.end();
+	}
+	if(flipX)
+		composed = composed.mirrored(true, false);
+
+	std::vector<unsigned char> outRgba = packContiguousRgba(composed);
+	const HighResH3Shadow::ProjectionFit fit = HighResH3Shadow::fitProjectionRgba(
+		guideRgba.data(),
+		static_cast<uint32_t>(guideImage.width()),
+		static_cast<uint32_t>(guideImage.height())
+	);
+	const HighResH3Shadow::BodyRect outputBody = HighResH3Shadow::findCreatureBodyBoundsRgba(
+		outRgba.data(),
+		static_cast<uint32_t>(outW),
+		static_cast<uint32_t>(outH)
+	);
+	const double outputGroundY = !outputBody.empty()
+		? static_cast<double>(outputBody.y + outputBody.height)
+		: static_cast<double>(outH);
+
+	const auto scaleAlphaMask = [](
+		const std::vector<unsigned char> & srcAlpha,
+		int srcW,
+		int srcH,
+		int dstW,
+		int dstH
+	) -> std::vector<unsigned char>
+	{
+		QImage maskImg(srcW, srcH, QImage::Format_Grayscale8);
+		for(int y = 0; y < srcH; ++y)
+		{
+			std::memcpy(
+				maskImg.scanLine(y),
+				srcAlpha.data() + static_cast<size_t>(y) * srcW,
+				static_cast<size_t>(srcW)
+			);
+		}
+		const QImage scaled = maskImg.scaled(
+			dstW,
+			dstH,
+			Qt::IgnoreAspectRatio,
+			Qt::SmoothTransformation
+		);
+		std::vector<unsigned char> out(static_cast<size_t>(dstW) * dstH, 0);
+		for(int y = 0; y < dstH; ++y)
+		{
+			std::memcpy(
+				out.data() + static_cast<size_t>(y) * dstW,
+				scaled.constScanLine(y),
+				static_cast<size_t>(dstW)
+			);
+		}
+		return out;
+	};
+
+	std::vector<unsigned char> appliedShadowAlpha;
+	bool fallbackToGuide = false;
+	QString effectiveMode = QStringLiteral("none");
+	if(shadowMode == HighResH3Shadow::Mode::Source)
+	{
+		effectiveMode = QStringLiteral("source");
+	}
+	else if(shadowMode == HighResH3Shadow::Mode::Auto
+		|| shadowMode == HighResH3Shadow::Mode::Guide)
+	{
+		if(guideShadowPixels > 0)
+		{
+			bool usedProjected = false;
+			if(shadowMode == HighResH3Shadow::Mode::Auto && fit.valid)
+			{
+				usedProjected = HighResH3Shadow::renderProjectedShadowRgba(
+					outRgba.data(),
+					static_cast<uint32_t>(outW),
+					static_cast<uint32_t>(outH),
+					fit,
+					outputGroundY,
+					static_cast<double>(previewScale),
+					static_cast<double>(previewScale),
+					appliedShadowAlpha
+				);
+				if(usedProjected)
+					effectiveMode = QStringLiteral("projected");
+			}
+			if(!usedProjected)
+			{
+				if(shadowMode == HighResH3Shadow::Mode::Auto)
+					fallbackToGuide = true;
+				std::vector<unsigned char> dilatedGuide;
+				if(HighResH3Shadow::extractSeamDilatedGuideShadowRgba(
+					guideRgba.data(),
+					static_cast<uint32_t>(guideImage.width()),
+					static_cast<uint32_t>(guideImage.height()),
+					dilatedGuide
+				))
+				{
+					appliedShadowAlpha = scaleAlphaMask(
+						dilatedGuide,
+						guideImage.width(),
+						guideImage.height(),
+						outW,
+						outH
+					);
+					effectiveMode = QStringLiteral("guide");
+				}
+			}
+		}
+	}
+
+	size_t outputShadowPixels = 0;
+	if(!appliedShadowAlpha.empty())
+	{
+		for(const unsigned char a : appliedShadowAlpha)
+		{
+			if(a > 8)
+				++outputShadowPixels;
+		}
+		HighResH3Shadow::blendShadowUnderRgba(
+			outRgba.data(),
+			static_cast<uint32_t>(outW),
+			static_cast<uint32_t>(outH),
+			appliedShadowAlpha
+		);
+	}
+	composed = unpackContiguousRgba(outRgba, outW, outH);
+
+	// Build diagnostic overlay comparing original guide shadow (cyan), new shadow (magenta),
+	// overlap (violet), and the fitted groundY baseline (amber).
+	std::vector<unsigned char> rawGuideShadow(
+		static_cast<size_t>(guideImage.width()) * guideImage.height(),
+		0
+	);
+	for(size_t i = 0; i < rawGuideShadow.size(); ++i)
+	{
+		const unsigned char * px = guideRgba.data() + i * 4;
+		if(HighResH3Shadow::isShadowPixel(px))
+			rawGuideShadow[i] = px[3];
+	}
+	const std::vector<unsigned char> scaledGuideShadow = scaleAlphaMask(
+		rawGuideShadow,
+		guideImage.width(),
+		guideImage.height(),
+		outW,
+		outH
+	);
+	QImage shadowOverlay(outW, outH, QImage::Format_RGBA8888);
+	shadowOverlay.fill(Qt::transparent);
+	for(int y = 0; y < outH; ++y)
+	{
+		uchar * dst = shadowOverlay.scanLine(y);
+		const size_t rowOffset = static_cast<size_t>(y) * outW;
+		for(int x = 0; x < outW; ++x)
+		{
+			const size_t idx = rowOffset + static_cast<size_t>(x);
+			const bool hasOld = scaledGuideShadow[idx] > 12;
+			const bool hasNew = !appliedShadowAlpha.empty() && appliedShadowAlpha[idx] > 12;
+			uchar * outPx = dst + x * 4;
+			if(hasOld && hasNew)
+			{
+				outPx[0] = 168;
+				outPx[1] = 85;
+				outPx[2] = 247;
+				outPx[3] = 170;
+			}
+			else if(hasNew)
+			{
+				outPx[0] = 244;
+				outPx[1] = 63;
+				outPx[2] = 94;
+				outPx[3] = 195;
+			}
+			else if(hasOld)
+			{
+				outPx[0] = 34;
+				outPx[1] = 211;
+				outPx[2] = 238;
+				outPx[3] = 165;
+			}
+		}
+	}
+	const int groundLineY = std::clamp(
+		static_cast<int>(std::lround(outputGroundY)),
+		0,
+		outH - 1
+	);
+	uchar * line = shadowOverlay.scanLine(groundLineY);
+	for(int x = 0; x < outW; ++x)
+	{
+		if((x / 4) % 2 == 0)
+		{
+			uchar * outPx = line + x * 4;
+			outPx[0] = 251;
+			outPx[1] = 191;
+			outPx[2] = 36;
+			outPx[3] = 235;
+		}
+	}
+
+	const auto toDataUrl = [](const QImage & img) -> QString
+	{
+		if(img.isNull())
+			return {};
+		const QByteArray bytes = encodePng(img);
+		if(bytes.isEmpty())
+			return {};
+		return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(bytes.toBase64());
+	};
+
+	sendJson(response, 200, {
+		{"ok", true},
+		{"composedDataUrl", toDataUrl(composed)},
+		{"shadowOverlayDataUrl", toDataUrl(shadowOverlay)},
+		{"guideWidth", guideImage.width()},
+		{"guideHeight", guideImage.height()},
+		{"outputWidth", outW},
+		{"outputHeight", outH},
+		{"shadowMode", QString::fromLatin1(HighResH3Shadow::modeToString(shadowMode))},
+		{"metrics", QJsonObject{
+			{"hasGuideShadow", guideShadowPixels > 0},
+			{"hasSourceShadow", sourceShadowPixels > 0},
+			{"guideShadowPixels", static_cast<qint64>(guideShadowPixels)},
+			{"sourceShadowPixels", static_cast<qint64>(sourceShadowPixels)},
+			{"outputShadowPixels", static_cast<qint64>(outputShadowPixels)},
+			{"effectiveMode", effectiveMode},
+			{"fallbackToGuide", fallbackToGuide},
+			{"fitValid", fit.valid},
+			{"iou", std::round(fit.iou * 10000.0) / 10000.0},
+			{"kx", std::round(fit.kx * 1000.0) / 1000.0},
+			{"ky", std::round(fit.ky * 1000.0) / 1000.0},
+			{"tx", std::round(fit.tx * 100.0) / 100.0},
+			{"ty", std::round(fit.ty * 100.0) / 100.0},
+			{"groundY", std::round(fit.groundY * 100.0) / 100.0},
+			{"outputGroundY", std::round(outputGroundY * 100.0) / 100.0},
+			{"coreAlpha", static_cast<int>(fit.coreAlpha)},
 		}},
 	});
 }
@@ -6152,9 +6671,15 @@ QJsonObject DefPairingEditorServer::mappingsDocument() const
 					.trimmed()
 					.toLower();
 			const QString effectiveDocMode = docMode.isEmpty()
-				? QStringLiteral("auto")
+				? QStringLiteral("off")
 				: docMode;
-			if(mode.isEmpty() || mode == effectiveDocMode)
+			const bool validMode =
+				mode == QStringLiteral("auto")
+				|| mode == QStringLiteral("guide")
+				|| mode == QStringLiteral("source")
+				|| mode == QStringLiteral("none")
+				|| mode == QStringLiteral("off");
+			if(mode.isEmpty() || !validMode || mode == effectiveDocMode)
 				process.remove(QStringLiteral("shadowMode"));
 			else
 				process[QStringLiteral("shadowMode")] = mode;
@@ -6958,7 +7483,11 @@ bool DefPairingEditorServer::applyMappingsDocument(const QJsonObject & object)
 					.toString()
 					.trimmed()
 					.toLower();
-			if(!shadowMode.isEmpty() && shadowMode != QStringLiteral("auto"))
+			if(shadowMode == QStringLiteral("auto")
+				|| shadowMode == QStringLiteral("guide")
+				|| shadowMode == QStringLiteral("source")
+				|| shadowMode == QStringLiteral("none")
+				|| shadowMode == QStringLiteral("off"))
 				process[QStringLiteral("shadowMode")] = shadowMode;
 			animationPairs.push_back({
 				left.id,

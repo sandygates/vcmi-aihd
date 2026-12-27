@@ -6035,7 +6035,7 @@ void testSpecializedCropUpscaledKeepBlackBorder()
 	CHECK(origPixel(4, 4)[0] > 190);
 }
 
-void testSpecializedAdventureFrameShadowTransfer()
+void testGenericH3ShadowOperations()
 {
 	auto makeTransparent = [](uint32_t w, uint32_t h)
 	{
@@ -6082,9 +6082,9 @@ void testSpecializedAdventureFrameShadowTransfer()
 	fillRect(adventureGuide, 12, 32, 16, 12, 0, 0, 0, 128);
 	fillRect(adventureGuide, 10, 32, 2, 12, 0, 0, 0, 64);
 
-	HighResMvp::SpecializedMappingContext context;
-	context.outputScale = 4;
-	context.upscaleX4 = [](
+	HighResMvp::MappingExecutionContext execCtx;
+	execCtx.outputScale = 4;
+	execCtx.upscaleX4 = [](
 		const HighResMvp::DecodedImage & input,
 		HighResMvp::DecodedImage & out,
 		std::string &
@@ -6106,65 +6106,124 @@ void testSpecializedAdventureFrameShadowTransfer()
 		return true;
 	};
 
-	HighResMvp::ManifestMapping mapping;
-	mapping.processing.algorithm = "special.adventure-frame";
+	const auto makeGenericShadowMapping = [](
+		const std::string & shadowMode,
+		bool withCrop,
+		bool flipX = false
+	)
+	{
+		HighResMvp::ManifestMapping mapping;
+		mapping.generic = true;
+		mapping.mode = "compose";
+		if(shadowMode != "source")
+		{
+			HighResMvp::ManifestMappingOperation stripOp;
+			stripOp.type = "strip-h3-shadow";
+			stripOp.input = "source";
+			mapping.operations.push_back(std::move(stripOp));
+		}
+		{
+			HighResMvp::ManifestMappingOperation upscaleOp;
+			upscaleOp.type = "upscale";
+			upscaleOp.input = "source";
+			mapping.operations.push_back(std::move(upscaleOp));
+		}
+		if(withCrop)
+		{
+			HighResMvp::ManifestMappingOperation cropOp;
+			cropOp.type = "crop";
+			cropOp.input = "source";
+			cropOp.x = 12;
+			cropOp.y = 12;
+			cropOp.width = 48;
+			cropOp.height = 48;
+			mapping.operations.push_back(std::move(cropOp));
+		}
+		{
+			HighResMvp::ManifestMappingOperation fitOp;
+			fitOp.type = "fit";
+			fitOp.input = "source";
+			fitOp.fit = "contain";
+			fitOp.width = 64;
+			fitOp.height = 64;
+			fitOp.scaleWithOutput = true;
+			mapping.operations.push_back(std::move(fitOp));
+		}
+		if(flipX)
+		{
+			HighResMvp::ManifestMappingOperation flipOp;
+			flipOp.type = "flip";
+			flipOp.input = "source";
+			flipOp.horizontal = true;
+			mapping.operations.push_back(std::move(flipOp));
+		}
+		if(shadowMode == "auto" || shadowMode == "guide")
+		{
+			HighResMvp::ManifestMappingOperation compOp;
+			compOp.type = "composite-h3-shadow";
+			compOp.input = "source";
+			compOp.guide = "shadow-guide";
+			compOp.mode = shadowMode;
+			mapping.operations.push_back(std::move(compOp));
+		}
+		return mapping;
+	};
 
+	// Auto mode with non-planar guide falls back to guide shadow and strips battle shadow.
 	HighResMvp::DecodedImage output;
 	std::string error;
-	CHECK(HighResMvp::processSpecializedMapping(
-		mapping,
+	CHECK(HighResMvp::processMappingLayers(
+		makeGenericShadowMapping("auto", false),
 		{
 			{"source", battleSource},
-			{"guide", adventureGuide},
+			{"shadow-guide", adventureGuide},
 		},
-		context,
 		output,
-		error
+		error,
+		4,
+		&execCtx
 	));
 	CHECK(output.width == 256);
 	CHECK(output.height == 256);
-
 	const auto px = [&output](uint32_t x, uint32_t y)
 	{
 		return output.pixels.data() + (static_cast<size_t>(y) * output.width + x) * 4;
 	};
-	// Left shadow from guide is preserved (core alpha ~128, pure black).
 	CHECK(px(64, 152)[0] == 0);
 	CHECK(px(64, 152)[1] == 0);
 	CHECK(px(64, 152)[2] == 0);
 	CHECK(px(64, 152)[3] >= 120 && px(64, 152)[3] <= 136);
-	// Right battle shadow is stripped completely.
 	CHECK(px(200, 152)[3] == 0);
-	// Mapped creature body remains opaque warm color on top.
-	CHECK(px(144, 128)[3] == 255);
-	CHECK(px(144, 128)[0] > 180);
+	CHECK(px(128, 128)[3] == 255);
+	CHECK(px(128, 128)[0] > 180);
 
-	// Explicit crop path also strips battle shadow and transfers guide shadow.
-	mapping.metadataJson = R"({"crop":{"x":12,"y":12,"width":48,"height":48}})";
-	context.metadataJson = mapping.metadataJson;
+	// Explicit crop + flipX path also strips battle shadow and transfers guide shadow.
 	HighResMvp::DecodedImage croppedOutput;
-	CHECK(HighResMvp::processSpecializedMapping(
-		mapping,
+	CHECK(HighResMvp::processMappingLayers(
+		makeGenericShadowMapping("auto", true, true),
 		{
 			{"source", battleSource},
-			{"guide", adventureGuide},
+			{"shadow-guide", adventureGuide},
 		},
-		context,
 		croppedOutput,
-		error
+		error,
+		4,
+		&execCtx
 	));
 	const auto cpx = [&croppedOutput](uint32_t x, uint32_t y)
 	{
 		return croppedOutput.pixels.data()
 			+ (static_cast<size_t>(y) * croppedOutput.width + x) * 4;
 	};
+	// After crop(12,12,48,48) + flipX, body occupies x=[96, 203); x=64 is in left guide shadow.
 	CHECK(cpx(64, 152)[0] == 0);
 	CHECK(cpx(64, 152)[3] >= 120 && cpx(64, 152)[3] <= 136);
 	CHECK(cpx(220, 160)[3] == 0);
+	CHECK(cpx(144, 128)[3] == 255);
+	CHECK(cpx(144, 128)[0] > 180);
 
 	// Planar HoMM3-style guide shadow (kx=-0.30, ky=0.50) where the mapped body
-	// is narrower/shifted right: inferred projection fills the gap seamlessly up
-	// to the mapped legs with no vertical cut.
+	// is narrower/shifted right: inferred projection fills the gap seamlessly.
 	HighResMvp::DecodedImage planarGuide = makeTransparent(64, 64);
 	fillRect(planarGuide, 26, 20, 14, 36, 180, 100, 50, 255);
 	for(uint32_t y = 38; y < 56; ++y)
@@ -6183,46 +6242,41 @@ void testSpecializedAdventureFrameShadowTransfer()
 		}
 	}
 	HighResMvp::DecodedImage narrowShiftedSource = makeTransparent(64, 64);
-	// Narrower torso centered right of old guide left edge, plus right-side battle shadow.
 	fillRect(narrowShiftedSource, 32, 20, 8, 36, 210, 120, 45, 255);
 	fillRect(narrowShiftedSource, 40, 44, 14, 12, 0, 0, 0, 128);
-	mapping.metadataJson.clear();
-	context.metadataJson.clear();
 	HighResMvp::DecodedImage inferredOutput;
-	CHECK(HighResMvp::processSpecializedMapping(
-		mapping,
+	CHECK(HighResMvp::processMappingLayers(
+		makeGenericShadowMapping("auto", false),
 		{
 			{"source", narrowShiftedSource},
-			{"guide", planarGuide},
+			{"shadow-guide", planarGuide},
 		},
-		context,
 		inferredOutput,
-		error
+		error,
+		4,
+		&execCtx
 	));
 	const auto ipx = [&inferredOutput](uint32_t x, uint32_t y)
 	{
 		return inferredOutput.pixels.data()
 			+ (static_cast<size_t>(y) * inferredOutput.width + x) * 4;
 	};
-	// Shadow connects directly left of the mapped legs (around x=116, y=200) without a gap.
 	CHECK(ipx(112, 200)[0] == 0);
 	CHECK(ipx(112, 200)[3] >= 90);
-	// Right-side battle shadow is still stripped completely.
 	CHECK(ipx(210, 200)[3] == 0);
 
 	// shadowMode: "none" strips battle shadow and omits guide shadow.
-	mapping.metadataJson = R"({"shadowMode":"none"})";
-	context.metadataJson = mapping.metadataJson;
 	HighResMvp::DecodedImage noneShadowOutput;
-	CHECK(HighResMvp::processSpecializedMapping(
-		mapping,
+	CHECK(HighResMvp::processMappingLayers(
+		makeGenericShadowMapping("none", false),
 		{
 			{"source", narrowShiftedSource},
-			{"guide", planarGuide},
+			{"shadow-guide", planarGuide},
 		},
-		context,
 		noneShadowOutput,
-		error
+		error,
+		4,
+		&execCtx
 	));
 	const auto nonePx = [&noneShadowOutput](uint32_t x, uint32_t y)
 	{
@@ -6233,18 +6287,17 @@ void testSpecializedAdventureFrameShadowTransfer()
 	CHECK(nonePx(210, 200)[3] == 0);
 
 	// shadowMode: "source" preserves the battle source shadow on the right.
-	mapping.metadataJson = R"({"shadowMode":"source"})";
-	context.metadataJson = mapping.metadataJson;
 	HighResMvp::DecodedImage sourceShadowOutput;
-	CHECK(HighResMvp::processSpecializedMapping(
-		mapping,
+	CHECK(HighResMvp::processMappingLayers(
+		makeGenericShadowMapping("source", false),
 		{
 			{"source", battleSource},
-			{"guide", adventureGuide},
+			{"shadow-guide", adventureGuide},
 		},
-		context,
 		sourceShadowOutput,
-		error
+		error,
+		4,
+		&execCtx
 	));
 	const auto srcShPx = [&sourceShadowOutput](uint32_t x, uint32_t y)
 	{
@@ -6255,18 +6308,17 @@ void testSpecializedAdventureFrameShadowTransfer()
 	CHECK(srcShPx(188, 152)[3] >= 90);
 
 	// shadowMode: "guide" pastes raw guide shadow without projection inference.
-	mapping.metadataJson = R"({"shadowMode":"guide"})";
-	context.metadataJson = mapping.metadataJson;
 	HighResMvp::DecodedImage guideOnlyOutput;
-	CHECK(HighResMvp::processSpecializedMapping(
-		mapping,
+	CHECK(HighResMvp::processMappingLayers(
+		makeGenericShadowMapping("guide", false),
 		{
 			{"source", battleSource},
-			{"guide", adventureGuide},
+			{"shadow-guide", adventureGuide},
 		},
-		context,
 		guideOnlyOutput,
-		error
+		error,
+		4,
+		&execCtx
 	));
 	const auto guidePx = [&guideOnlyOutput](uint32_t x, uint32_t y)
 	{
@@ -6280,18 +6332,17 @@ void testSpecializedAdventureFrameShadowTransfer()
 	// Shadowless guide (e.g. Phoenix) produces no shadow.
 	HighResMvp::DecodedImage shadowlessGuide = makeTransparent(64, 64);
 	fillRect(shadowlessGuide, 28, 20, 16, 24, 240, 150, 30, 255);
-	mapping.metadataJson.clear();
-	context.metadataJson.clear();
 	HighResMvp::DecodedImage noShadowOutput;
-	CHECK(HighResMvp::processSpecializedMapping(
-		mapping,
+	CHECK(HighResMvp::processMappingLayers(
+		makeGenericShadowMapping("auto", false),
 		{
 			{"source", battleSource},
-			{"guide", shadowlessGuide},
+			{"shadow-guide", shadowlessGuide},
 		},
-		context,
 		noShadowOutput,
-		error
+		error,
+		4,
+		&execCtx
 	));
 	const auto npx = [&noShadowOutput](uint32_t x, uint32_t y)
 	{
@@ -7116,7 +7167,7 @@ int main(int argc, char ** argv)
 		testGenericUpscaledForegroundComposition();
 		testCropUpscaledReusesGeneratedPackSource(directory);
 		testSpecializedCropUpscaledKeepBlackBorder();
-		testSpecializedAdventureFrameShadowTransfer();
+		testGenericH3ShadowOperations();
 		testDagReusePlacementsAndTransforms(directory);
 		std::filesystem::remove_all(directory);
 		std::cout << "[PASS] core generator tests\n";

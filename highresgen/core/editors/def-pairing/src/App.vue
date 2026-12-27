@@ -848,11 +848,11 @@ function updatePairProcess(patch) {
     if (Object.prototype.hasOwnProperty.call(patch, "shadowMode")) {
       const normalized = String(patch.shadowMode || "").trim().toLowerCase();
       const docMode =
-        String(documentProcess.value?.shadowMode || "auto").trim().toLowerCase()
-        || "auto";
+        String(documentProcess.value?.shadowMode || "off").trim().toLowerCase()
+        || "off";
       if (!normalized || normalized === docMode) {
         delete nextProcess.shadowMode;
-      } else if (["auto", "guide", "source", "none"].includes(normalized)) {
+      } else if (["auto", "guide", "source", "none", "off"].includes(normalized)) {
         nextProcess.shadowMode = normalized;
       }
     }
@@ -1087,6 +1087,8 @@ function describePairConfig(process, cutoutMode) {
     parts.push(t("partShadowNone"));
   } else if (shadowMode === "auto") {
     parts.push(t("partShadowAuto"));
+  } else if (shadowMode === "off") {
+    parts.push(t("partShadowOff"));
   }
   if (String(process?.algorithm || "").trim() === "special.flagport") {
     parts.push(t("partFlagport"));

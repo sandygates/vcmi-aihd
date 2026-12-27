@@ -53,6 +53,10 @@ struct Diagnostics
 	double alignmentOffsetY = 0.0;
 	double sourceScale = 1.0;
 	PlacementMode effectivePlacement = PlacementMode::Bounds;
+	double frameInSourceX = 0.0;
+	double frameInSourceY = 0.0;
+	double frameInSourceWidth = 0.0;
+	double frameInSourceHeight = 0.0;
 	int flagPixels = 0;
 	int extendedPolePixels = 0;
 	int shadowPixels = 0;

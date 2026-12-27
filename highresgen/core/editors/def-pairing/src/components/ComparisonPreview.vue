@@ -20,6 +20,7 @@ import {
   Maximize2,
   RotateCcw,
   Scissors,
+  Sun,
 } from "@lucide/vue";
 import CompositePlacementsEditor from "./CompositePlacementsEditor.vue";
 import {
@@ -290,8 +291,13 @@ const activeCutoutMode = computed(() => {
   return algorithm.startsWith("special.") ? "builtin" : "none";
 });
 
-const isAdventureFrame = computed(() => {
-  return props.pair?.process?.algorithm === "special.adventure-frame";
+const isAspectFitCrop = computed(() => {
+  const explicitFit = String(props.pair?.process?.fit || "")
+    .trim()
+    .toUpperCase()
+    .replaceAll("-", "_")
+    .replaceAll(" ", "_");
+  return explicitFit === "ASPECT_FIT" || explicitFit === "CONTAIN";
 });
 
 const FLAGPORT_DEFAULTS = {
@@ -356,10 +362,12 @@ const flagPortPlacementOptions = computed(() => [
 
 const showFlagPortPanel = ref(true);
 const showFlagPortMask = ref(true);
+const showFlagPortGuideAlign = ref(true);
 const showFlagPortComposed = ref(true);
 const flagPortComposedOpacity = ref(100);
 const flagPortLoading = ref(false);
 const flagPortPreview = ref(null);
+const flagPortAlignDrag = ref(null);
 const flagPortPreviewCache = new Map();
 let flagPortFetchToken = 0;
 let flagPortDebounceTimer = null;
@@ -487,6 +495,157 @@ const showFlagPortMaskImage = computed(() => {
   );
 });
 
+const flagPortAlignLayout = computed(() => {
+  const rect = flagPortPreview.value?.metrics?.targetFrameRect;
+  const srcW = Number(sourceNaturalSize.value?.width || 0);
+  const srcH = Number(sourceNaturalSize.value?.height || 0);
+  const target = targetDisplaySize.value;
+  if (
+    !isFlagPort.value
+    || !showFlagPortGuideAlign.value
+    || showInteractiveCropBox.value
+    || flagPortPreview.value?.metrics?.fallbackToGuide
+    || !rect
+    || srcW <= 0
+    || srcH <= 0
+    || !target.width
+    || !target.height
+  ) {
+    return null;
+  }
+  const rx = Number(rect.x);
+  const ry = Number(rect.y);
+  const rw = Number(rect.width);
+  const rh = Number(rect.height);
+  if (!(rw > 0) || !(rh > 0)) {
+    return null;
+  }
+  const scaleX = target.width / rw;
+  const scaleY = target.height / rh;
+  const displayWidth = srcW * scaleX;
+  const displayHeight = srcH * scaleY;
+  const visualRx = savedFlipX.value ? srcW - (rx + rw) : rx;
+  const left = visualRx * scaleX;
+  const top = ry * scaleY;
+  const centerX = left + target.width / 2;
+  const centerY = top + target.height / 2;
+  return {
+    scaleX,
+    scaleY,
+    displayWidth,
+    displayHeight,
+    left,
+    top,
+    width: target.width,
+    height: target.height,
+    centerX,
+    centerY,
+    offsetX: displayWidth / 2 - centerX,
+    offsetY: displayHeight / 2 - centerY,
+  };
+});
+
+const showFlagPortAlignFrameBox = computed(() => {
+  return Boolean(flagPortAlignLayout.value);
+});
+
+const flagPortAlignFrameStyle = computed(() => {
+  const layout = flagPortAlignLayout.value;
+  if (!layout) {
+    return {};
+  }
+  const dragDx = flagPortAlignDrag.value?.dxPx || 0;
+  const dragDy = flagPortAlignDrag.value?.dyPx || 0;
+  return {
+    left: `${layout.left + dragDx}px`,
+    top: `${layout.top + dragDy}px`,
+    width: `${layout.width}px`,
+    height: `${layout.height}px`,
+  };
+});
+
+function startFlagPortAlignDrag(event) {
+  if (event.pointerType === "mouse" && event.button !== 0) {
+    return;
+  }
+  const layout = flagPortAlignLayout.value;
+  const rect = flagPortPreview.value?.metrics?.targetFrameRect;
+  if (!layout || !rect || !props.pair) {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  const guideW = Number(flagPortPreview.value?.guideWidth || targetNaturalSize.value.width || 50);
+  const guideScale = Number(flagPortPreview.value?.metrics?.guideScale || 1);
+  const composedScaleX = Number(rect.width) > 0 ? (guideW * guideScale) / Number(rect.width) : 1;
+  const guideH = Number(flagPortPreview.value?.guideHeight || targetNaturalSize.value.height || 50);
+  const composedScaleY = Number(rect.height) > 0 ? (guideH * guideScale) / Number(rect.height) : 1;
+  flagPortAlignDrag.value = {
+    pointerId: event.pointerId,
+    target: event.currentTarget,
+    startClientX: event.clientX,
+    startClientY: event.clientY,
+    baseOffsetX: savedFlagPortOptions.value.offsetX,
+    baseOffsetY: savedFlagPortOptions.value.offsetY,
+    pxPerSourceX: layout.scaleX,
+    pxPerSourceY: layout.scaleY,
+    composedScaleX,
+    composedScaleY,
+    dxPx: 0,
+    dyPx: 0,
+    previewOffsetX: savedFlagPortOptions.value.offsetX,
+    previewOffsetY: savedFlagPortOptions.value.offsetY,
+  };
+  event.currentTarget?.setPointerCapture?.(event.pointerId);
+}
+
+function moveFlagPortAlignDrag(event) {
+  const drag = flagPortAlignDrag.value;
+  if (!drag || event.pointerId !== drag.pointerId) {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  const dxPx = event.clientX - drag.startClientX;
+  const dyPx = event.clientY - drag.startClientY;
+  const dxSrc = (savedFlipX.value ? -dxPx : dxPx) / Math.max(1e-6, drag.pxPerSourceX);
+  const dySrc = dyPx / Math.max(1e-6, drag.pxPerSourceY);
+  drag.dxPx = dxPx;
+  drag.dyPx = dyPx;
+  drag.previewOffsetX = clamp(
+    Math.round(drag.baseOffsetX - dxSrc * drag.composedScaleX),
+    -256,
+    256
+  );
+  drag.previewOffsetY = clamp(
+    Math.round(drag.baseOffsetY - dySrc * drag.composedScaleY),
+    -256,
+    256
+  );
+}
+
+function stopFlagPortAlignDrag(event) {
+  const drag = flagPortAlignDrag.value;
+  if (!drag || (event?.pointerId !== undefined && event.pointerId !== drag.pointerId)) {
+    return;
+  }
+  if (drag.target?.hasPointerCapture?.(drag.pointerId)) {
+    drag.target.releasePointerCapture(drag.pointerId);
+  }
+  const nextX = drag.previewOffsetX;
+  const nextY = drag.previewOffsetY;
+  const changed = nextX !== drag.baseOffsetX || nextY !== drag.baseOffsetY;
+  flagPortAlignDrag.value = null;
+  if (changed && props.pair && isFlagPort.value) {
+    emit("update-process", {
+      flagport: {
+        offsetX: nextX,
+        offsetY: nextY,
+      },
+    });
+  }
+}
+
 function toggleFlagPort() {
   if (!props.pair) {
     return;
@@ -578,9 +737,6 @@ function resolveConfiguredSourceFit(pair) {
   const algorithm = String(process?.algorithm || "").trim();
   const cutout = String(process?.cutout || "").trim().toUpperCase();
   const explicitFit = String(process?.fit || "").trim();
-  if (!explicitFit && algorithm === "special.adventure-frame") {
-    return "fill";
-  }
   if (!explicitFit && algorithm === "special.upscale-crop-fit") {
     return "cover";
   }
@@ -740,8 +896,178 @@ const trimBoundsOverlayStyle = computed(() => {
 });
 
 const savedShadowMode = computed(() => {
-  const raw = String(props.pair?.process?.shadowMode || "auto").trim().toLowerCase();
-  return ["auto", "guide", "source", "none"].includes(raw) ? raw : "auto";
+  const raw = String(props.pair?.process?.shadowMode || "").trim().toLowerCase();
+  return ["auto", "guide", "source", "none"].includes(raw) ? raw : "off";
+});
+
+const isH3ShadowEnabled = computed(() => {
+  return Boolean(props.pair) && savedShadowMode.value !== "off";
+});
+
+const showH3ShadowPanel = ref(true);
+const showH3ShadowComposed = ref(true);
+const showH3ShadowOverlay = ref(false);
+const h3ShadowComposedOpacity = ref(100);
+const h3ShadowLoading = ref(false);
+const h3ShadowPreview = ref(null);
+const h3ShadowPreviewCache = new Map();
+let h3ShadowFetchToken = 0;
+let h3ShadowDebounceTimer = null;
+
+function h3ShadowRequestPayload() {
+  if (!isH3ShadowEnabled.value || !previewLeft.value || !previewRight.value) {
+    return null;
+  }
+  const crop = activeCrop.value
+    ? {
+      x: Math.round(activeCrop.value.x),
+      y: Math.round(activeCrop.value.y),
+      width: Math.max(1, Math.round(activeCrop.value.width)),
+      height: Math.max(1, Math.round(activeCrop.value.height)),
+    }
+    : null;
+  const fit = String(props.pair?.process?.fit || "ASPECT_FIT").trim() || "ASPECT_FIT";
+  const trim = !crop && configuredTrimThreshold.value !== null
+    ? configuredTrimThreshold.value
+    : null;
+  return {
+    leftId: previewLeft.value.id,
+    leftFrame: displayLeftFrame.value,
+    rightId: previewRight.value.id,
+    rightFrame: displayRightFrame.value,
+    shadowMode: savedShadowMode.value,
+    flipX: savedFlipX.value,
+    fit,
+    ...(crop ? { crop } : {}),
+    ...(trim !== null ? { trim } : {}),
+    previewScale: 4,
+  };
+}
+
+async function fetchH3ShadowPreviewNow() {
+  const payloadReq = h3ShadowRequestPayload();
+  if (!payloadReq) {
+    h3ShadowPreview.value = null;
+    h3ShadowLoading.value = false;
+    return;
+  }
+  const key = `${props.cacheKey}:${JSON.stringify(payloadReq)}`;
+  const cached = h3ShadowPreviewCache.get(key);
+  if (cached) {
+    h3ShadowPreview.value = cached;
+    h3ShadowLoading.value = false;
+    return;
+  }
+  const token = ++h3ShadowFetchToken;
+  h3ShadowLoading.value = true;
+  try {
+    const payload = await api.request("api/h3shadow-preview", {
+      method: "POST",
+      body: JSON.stringify(payloadReq),
+    });
+    if (token !== h3ShadowFetchToken) {
+      return;
+    }
+    if (h3ShadowPreviewCache.size >= 64) {
+      const oldestKey = h3ShadowPreviewCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        h3ShadowPreviewCache.delete(oldestKey);
+      }
+    }
+    h3ShadowPreviewCache.set(key, payload);
+    h3ShadowPreview.value = payload;
+  } catch {
+    if (token === h3ShadowFetchToken) {
+      h3ShadowPreview.value = null;
+    }
+  } finally {
+    if (token === h3ShadowFetchToken) {
+      h3ShadowLoading.value = false;
+    }
+  }
+}
+
+function scheduleH3ShadowPreview(immediate = false) {
+  clearTimeout(h3ShadowDebounceTimer);
+  if (!isH3ShadowEnabled.value) {
+    h3ShadowFetchToken += 1;
+    h3ShadowPreview.value = null;
+    h3ShadowLoading.value = false;
+    return;
+  }
+  if (immediate) {
+    void fetchH3ShadowPreviewNow();
+    return;
+  }
+  h3ShadowDebounceTimer = setTimeout(() => {
+    void fetchH3ShadowPreviewNow();
+  }, 80);
+}
+
+watch(
+  () => [
+    isH3ShadowEnabled.value,
+    savedShadowMode.value,
+    previewLeft.value?.id ?? null,
+    displayLeftFrame.value,
+    previewRight.value?.id ?? null,
+    displayRightFrame.value,
+    savedFlipX.value,
+    props.pair?.process?.fit ?? "",
+    configuredTrimThreshold.value,
+    activeCrop.value
+      ? `${Math.round(activeCrop.value.x)},${Math.round(activeCrop.value.y)},${Math.round(activeCrop.value.width)},${Math.round(activeCrop.value.height)}`
+      : "",
+    Boolean(cropDragViewLock.value),
+    props.cacheKey,
+  ],
+  ([enabled, , , , , , , , , , dragging], [prevEnabled]) => {
+    if (dragging) {
+      return;
+    }
+    scheduleH3ShadowPreview(enabled && !prevEnabled);
+  },
+  { immediate: true }
+);
+
+const showH3ShadowComposedImage = computed(() => {
+  return Boolean(
+    isH3ShadowEnabled.value
+    && showH3ShadowComposed.value
+    && h3ShadowPreview.value?.composedDataUrl
+    && !showFlagPortComposedImage.value
+    && !showCompositePreviewOverlay.value
+    && !cropDragViewLock.value
+  );
+});
+
+const h3ShadowComposedImageStyle = computed(() => {
+  const opacity = clamp(Number(h3ShadowComposedOpacity.value), 0, 100) / 100;
+  if (showTargetHdOverlay.value && effectiveTargetHdMode.value === "split") {
+    const percent = clamp(targetSplitPercent.value, 0, 100);
+    return {
+      opacity,
+      clipPath: `inset(0 ${100 - percent}% 0 0)`,
+    };
+  }
+  return { opacity };
+});
+
+const showH3ShadowDiagnosticOverlay = computed(() => {
+  return Boolean(
+    isH3ShadowEnabled.value
+    && showH3ShadowOverlay.value
+    && h3ShadowPreview.value?.shadowOverlayDataUrl
+    && !showCompositePreviewOverlay.value
+  );
+});
+
+const h3ShadowEffectiveLabel = computed(() => {
+  const eff = String(h3ShadowPreview.value?.metrics?.effectiveMode || "");
+  if (eff === "projected") return t("shadowEffectiveProjected");
+  if (eff === "guide") return t("shadowEffectiveGuide");
+  if (eff === "source") return t("shadowEffectiveSource");
+  return t("shadowEffectiveNone");
 });
 
 const shadowModeOptions = computed(() => [
@@ -957,7 +1283,7 @@ const cropScaleInfo = computed(() => {
   }
   const scaleX = targetNaturalSize.value.width / activeCrop.value.width;
   const scaleY = targetNaturalSize.value.height / activeCrop.value.height;
-  if (isAdventureFrame.value) {
+  if (isAspectFitCrop.value) {
     const uniform = Math.min(scaleX, scaleY);
     return { x: uniform, y: uniform, nonUniform: false };
   }
@@ -1621,6 +1947,12 @@ const sourceDisplaySize = computed(() => {
       height: sourceNaturalSize.value.height * scale,
     };
   }
+  if (flagPortAlignLayout.value) {
+    return {
+      width: flagPortAlignLayout.value.displayWidth,
+      height: flagPortAlignLayout.value.displayHeight,
+    };
+  }
   const fit = effectiveSourceFit.value;
   if (fit === "original") {
     return sourceOriginalDisplaySize.value;
@@ -1658,6 +1990,10 @@ const sourcePreviewBoxStyle = computed(() => {
     const offset = manualCropCenterOffset.value;
     style["--pan-x"] = `${pan.x + offset.x}px`;
     style["--pan-y"] = `${pan.y + offset.y}px`;
+  } else if (flagPortAlignLayout.value) {
+    const pan = activePan("right");
+    style["--pan-x"] = `${pan.x + flagPortAlignLayout.value.offsetX}px`;
+    style["--pan-y"] = `${pan.y + flagPortAlignLayout.value.offsetY}px`;
   } else if (trimmedCoverLayout.value) {
     const pan = activePan("right");
     style["--pan-x"] = `${pan.x + trimmedCoverLayout.value.offsetX}px`;
@@ -1667,7 +2003,11 @@ const sourcePreviewBoxStyle = computed(() => {
 });
 
 const sourceFitImageStyle = computed(() => {
-  if (effectiveSourceFit.value !== "trim-fit" || showInteractiveCropBox.value) {
+  if (
+    flagPortAlignLayout.value
+    || effectiveSourceFit.value !== "trim-fit"
+    || showInteractiveCropBox.value
+  ) {
     return {};
   }
   const bounds = sourceTrimBounds.value;
@@ -2576,6 +2916,26 @@ function updateBlackBorderColor(rawColor) {
   });
 }
 
+function toggleH3Shadow() {
+  if (!props.pair) {
+    return;
+  }
+  const nextMode = isH3ShadowEnabled.value ? "off" : "auto";
+  if (nextMode !== "off") {
+    showH3ShadowPanel.value = true;
+  }
+  const applyToAnimation = animationPairCount.value > 1;
+  emit("update-process", {
+    shadowMode: nextMode,
+    applyToAnimation,
+    toastMessage: nextMode === "off"
+      ? (applyToAnimation ? t("toastShadowOffAnim") : t("toastShadowOff"))
+      : (applyToAnimation
+        ? t("toastShadowModeAnim", { label: t("shadowAuto") })
+        : t("toastShadowMode", { label: t("shadowAuto") })),
+  });
+}
+
 function selectShadowMode(nextMode) {
   if (!props.pair || nextMode === savedShadowMode.value) {
     return;
@@ -2622,7 +2982,7 @@ function saveManualCrop(applyToAnimation = false) {
             blackBorderColor: savedBlackBorderColor.value,
           }
           : {}),
-        ...(isAdventureFrame.value ? { shadowMode: savedShadowMode.value } : {}),
+        ...(isH3ShadowEnabled.value ? { shadowMode: savedShadowMode.value } : {}),
       }
       : {}),
     applyToAnimation,
@@ -2832,7 +3192,7 @@ function updateCropPreviewCanvas() {
   let scaleY;
   let fittedLeft;
   let fittedTop;
-  if (isAdventureFrame.value) {
+  if (isAspectFitCrop.value) {
     const scale = Math.min(canvasW / scaledCropW, canvasH / scaledCropH);
     scaleX = scale;
     scaleY = scale;
@@ -4286,6 +4646,7 @@ function discardAllUnsaved() {
 
 onBeforeUnmount(() => {
   clearTimeout(flagPortDebounceTimer);
+  clearTimeout(h3ShadowDebounceTimer);
   wellResizeObserver?.disconnect();
   wellResizeObserver = null;
   stopPan();
@@ -4568,22 +4929,50 @@ defineExpose({
         </template>
       </div>
       <div
-        v-if="mode !== 'diff' && isAdventureFrame"
-        class="segmented preview-control-group"
-        role="group"
-        :aria-label="t('shadowModeAria')"
+        v-if="mode !== 'diff'"
+        class="flagport-control-group preview-control-group"
+        :class="{ 'is-active': isH3ShadowEnabled }"
       >
         <button
-          v-for="option in shadowModeOptions"
-          :key="option.value"
+          class="preview-position-reset flagport-toggle-button"
+          :class="{ 'is-active': isH3ShadowEnabled }"
           type="button"
           :disabled="!pair"
-          :class="{ 'is-active': savedShadowMode === option.value }"
-          :title="option.title"
-          @click="selectShadowMode(option.value)"
+          :aria-pressed="isH3ShadowEnabled"
+          :title="t('shadowToggleTitle')"
+          @click="toggleH3Shadow"
         >
-          {{ option.label }}
+          <Sun />
+          {{ t("shadowToggle") }}
         </button>
+        <template v-if="pair && isH3ShadowEnabled">
+          <span
+            v-if="h3ShadowPreview?.metrics"
+            class="flagport-iou-pill"
+            :class="{ 'is-warn': h3ShadowPreview.metrics.fallbackToGuide }"
+            :title="h3ShadowPreview.metrics.fallbackToGuide
+              ? t('shadowFallbackWarn')
+              : (h3ShadowPreview.metrics.hasGuideShadow
+                ? t('shadowMetricIou', { v: (h3ShadowPreview.metrics.iou * 100).toFixed(1) })
+                : t('shadowNoGuideShadow'))"
+          >
+            {{ h3ShadowPreview.metrics.fallbackToGuide
+              ? t("shadowFallbackWarn")
+              : (h3ShadowPreview.metrics.hasGuideShadow
+                ? `${(h3ShadowPreview.metrics.iou * 100).toFixed(0)}%`
+                : t("shadowNoGuideShadow")) }}
+          </span>
+          <button
+            class="flagport-expand-button"
+            type="button"
+            :aria-expanded="showH3ShadowPanel"
+            :title="t('shadowPanelToggleTitle')"
+            @click="showH3ShadowPanel = !showH3ShadowPanel"
+          >
+            <ChevronUp v-if="showH3ShadowPanel" />
+            <ChevronDown v-else />
+          </button>
+        </template>
       </div>
       <button
         v-if="mode !== 'diff'"
@@ -4694,9 +5083,14 @@ defineExpose({
             <input v-model="showFlagPortMask" type="checkbox">
             <span>{{ t("flagportShowMask") }}</span>
           </label>
+          <label class="crop-check-field" :title="t('flagportShowGuideAlignTitle')">
+            <input v-model="showFlagPortGuideAlign" type="checkbox">
+            <span>{{ t("flagportShowGuideAlign") }}</span>
+          </label>
           <span class="flagport-legend" aria-hidden="true">
             <span class="flagport-legend-dot is-flag" />{{ t("flagportLegendFlag") }}
             <span class="flagport-legend-dot is-shadow" />{{ t("flagportLegendShadow") }}
+            <span class="flagport-legend-dot is-guide" />{{ t("flagportLegendGuide") }}
           </span>
           <label class="crop-check-field" :title="t('flagportShowComposedTitle')">
             <input v-model="showFlagPortComposed" type="checkbox">
@@ -4826,6 +5220,124 @@ defineExpose({
               {{ flagPortPreview.metrics.colorCorrected
                 ? t("flagportMetricFillPxColor", { count: flagPortPreview.metrics.filledPixels })
                 : t("flagportMetricFillPx", { count: flagPortPreview.metrics.filledPixels }) }}
+            </span>
+          </template>
+        </div>
+      </div>
+    </div>
+
+    <div
+      v-if="mode !== 'diff' && pair && isH3ShadowEnabled && showH3ShadowPanel"
+      class="flagport-panel"
+      role="region"
+      :aria-label="t('shadowPanelTitle')"
+    >
+      <div class="flagport-panel-row">
+        <span class="flagport-panel-title">
+          <Sun />
+          {{ t("shadowPanelTitle") }}
+        </span>
+        <div
+          class="segmented flagport-placement-group"
+          role="group"
+          :aria-label="t('shadowModeAria')"
+        >
+          <button
+            v-for="option in shadowModeOptions"
+            :key="option.value"
+            type="button"
+            :class="{ 'is-active': savedShadowMode === option.value }"
+            :title="option.title"
+            @click="selectShadowMode(option.value)"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+
+        <label class="flagport-check" :title="t('shadowShowComposedTitle')">
+          <input v-model="showH3ShadowComposed" type="checkbox">
+          <span>{{ t("shadowShowComposed") }}</span>
+        </label>
+        <label
+          v-if="showH3ShadowComposed"
+          class="flagport-opacity-slider"
+          :title="t('shadowOpacityTitle')"
+        >
+          <input
+            v-model.number="h3ShadowComposedOpacity"
+            type="range"
+            min="0"
+            max="100"
+            step="5"
+          >
+          <span>{{ h3ShadowComposedOpacity }}%</span>
+        </label>
+
+        <label class="flagport-check" :title="t('shadowShowOverlayTitle')">
+          <input v-model="showH3ShadowOverlay" type="checkbox">
+          <span>{{ t("shadowShowOverlay") }}</span>
+        </label>
+        <span v-if="showH3ShadowOverlay" class="flagport-legend">
+          <span class="flagport-legend-dot is-shadow-old" />{{ t("shadowLegendOld") }}
+          <span class="flagport-legend-dot is-shadow-new" />{{ t("shadowLegendNew") }}
+          <span class="flagport-legend-dot is-shadow-overlap" />{{ t("shadowLegendOverlap") }}
+          <span class="flagport-legend-dot is-shadow-ground" />{{ t("shadowLegendGround") }}
+        </span>
+      </div>
+
+      <div class="flagport-panel-row flagport-panel-row-secondary">
+        <div class="flagport-metrics-group">
+          <span v-if="h3ShadowLoading" class="flagport-metric-badge">
+            {{ t("shadowLoading") }}
+          </span>
+          <template v-else-if="h3ShadowPreview?.metrics">
+            <span
+              class="flagport-metric-badge"
+              :class="{ 'is-warn': h3ShadowPreview.metrics.fallbackToGuide }"
+            >
+              {{ h3ShadowPreview.metrics.fallbackToGuide
+                ? t("shadowFallbackWarn")
+                : h3ShadowEffectiveLabel }}
+            </span>
+            <span
+              v-if="h3ShadowPreview.metrics.hasGuideShadow"
+              class="flagport-metric-badge"
+              :class="{ 'is-warn': !h3ShadowPreview.metrics.fitValid }"
+            >
+              {{ t("shadowMetricIou", { v: (h3ShadowPreview.metrics.iou * 100).toFixed(1) }) }}
+            </span>
+            <span
+              v-if="h3ShadowPreview.metrics.hasGuideShadow"
+              class="flagport-metric-badge"
+            >
+              {{ t("shadowMetricSlope", {
+                kx: Number(h3ShadowPreview.metrics.kx).toFixed(3),
+                ky: Number(h3ShadowPreview.metrics.ky).toFixed(3),
+              }) }}
+            </span>
+            <span
+              v-if="h3ShadowPreview.metrics.hasGuideShadow"
+              class="flagport-metric-badge"
+            >
+              {{ t("shadowMetricOffset", {
+                tx: Number(h3ShadowPreview.metrics.tx).toFixed(1),
+                ty: Number(h3ShadowPreview.metrics.ty).toFixed(1),
+              }) }}
+            </span>
+            <span
+              v-if="h3ShadowPreview.metrics.hasGuideShadow"
+              class="flagport-metric-badge"
+            >
+              {{ t("shadowMetricGround", {
+                y: Number(h3ShadowPreview.metrics.groundY).toFixed(1),
+              }) }}
+            </span>
+            <span class="flagport-metric-badge">
+              {{ t("shadowMetricPixels", {
+                src: h3ShadowPreview.metrics.sourceShadowPixels,
+                guide: h3ShadowPreview.metrics.guideShadowPixels,
+                out: h3ShadowPreview.metrics.outputShadowPixels,
+              }) }}
             </span>
           </template>
         </div>
@@ -5211,8 +5723,23 @@ defineExpose({
                 alt=""
                 draggable="false"
               >
+              <img
+                v-if="showH3ShadowComposedImage"
+                class="flagport-composed-overlay"
+                :style="h3ShadowComposedImageStyle"
+                :src="h3ShadowPreview.composedDataUrl"
+                alt=""
+                draggable="false"
+              >
+              <img
+                v-if="showH3ShadowDiagnosticOverlay"
+                class="h3shadow-diagnostic-overlay"
+                :src="h3ShadowPreview.shadowOverlayDataUrl"
+                alt=""
+                draggable="false"
+              >
               <canvas
-                v-if="showCropResultOverlay"
+                v-if="showCropResultOverlay && !showH3ShadowComposedImage"
                 ref="cropOverlayCanvas"
                 class="crop-target-overlay"
                 aria-hidden="true"
@@ -5329,7 +5856,7 @@ defineExpose({
               class="source-preview-image source-fit-image"
               :class="{ 'is-flipped-x': savedFlipX }"
               :style="sourceFitImageStyle"
-              :data-fit="effectiveSourceFit"
+              :data-fit="flagPortAlignLayout ? 'fill' : effectiveSourceFit"
               :src="rightSource"
               alt=""
               draggable="false"
@@ -5341,7 +5868,7 @@ defineExpose({
               :class="{ 'is-flipped-x': savedFlipX }"
               :style="sourceFitImageStyle"
               :src="edgeSource"
-              :data-fit="effectiveSourceFit"
+              :data-fit="flagPortAlignLayout ? 'fill' : effectiveSourceFit"
               alt=""
               draggable="false"
             >
@@ -5351,10 +5878,31 @@ defineExpose({
               :class="{ 'is-flipped-x': savedFlipX }"
               :style="sourceFitImageStyle"
               :src="flagPortPreview.maskOverlayDataUrl"
-              :data-fit="effectiveSourceFit"
+              :data-fit="flagPortAlignLayout ? 'fill' : effectiveSourceFit"
               alt=""
               draggable="false"
             >
+            <div
+              v-if="showFlagPortAlignFrameBox"
+              class="flagport-align-frame-box"
+              :class="{ 'is-dragging': Boolean(flagPortAlignDrag) }"
+              :style="flagPortAlignFrameStyle"
+              :title="t('flagportAlignFrameDragTitle')"
+              @pointerdown="startFlagPortAlignDrag"
+              @pointermove="moveFlagPortAlignDrag"
+              @pointerup="stopFlagPortAlignDrag"
+              @pointercancel="stopFlagPortAlignDrag"
+              @lostpointercapture="stopFlagPortAlignDrag"
+            >
+              <span class="flagport-align-frame-tag">
+                {{ flagPortAlignDrag
+                  ? `Δ(${flagPortAlignDrag.previewOffsetX}, ${flagPortAlignDrag.previewOffsetY})`
+                  : t("flagportAlignFrameTag", {
+                    w: flagPortPreview?.guideWidth || targetNaturalSize.width,
+                    h: flagPortPreview?.guideHeight || targetNaturalSize.height,
+                  }) }}
+              </span>
+            </div>
             <div
               v-if="showInteractiveCropBox"
               class="interactive-crop-box"
@@ -5397,7 +5945,7 @@ defineExpose({
               aria-hidden="true"
             />
             <div
-              v-if="showCoverCrop && !showInteractiveCropBox"
+              v-if="showCoverCrop && !showInteractiveCropBox && !showFlagPortAlignFrameBox"
               class="cover-crop-window"
               :style="cropWindowStyle"
               aria-hidden="true"

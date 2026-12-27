@@ -19,6 +19,7 @@ import {
   selectedMappingPair,
   setMappingCutoutEnabled,
   setMappingFlagPortComposed,
+  setMappingFlagPortGuide,
   setMappingFlagPortMask,
   setMappingHdMode,
   setMappingPreviewZoom,
@@ -58,6 +59,7 @@ const cutoutToggleRef = ref(null);
 const cutoutInputRef = ref(null);
 const flagPortComposedToggleRef = ref(null);
 const flagPortMaskToggleRef = ref(null);
+const flagPortGuideToggleRef = ref(null);
 const zoomInputRef = ref(null);
 const zoomValueRef = ref(null);
 const stageRef = ref(null);
@@ -83,6 +85,7 @@ onMounted(() => {
     mappingPreviewCutout: cutoutInputRef.value,
     mappingPreviewFlagPortComposedToggle: flagPortComposedToggleRef.value,
     mappingPreviewFlagPortMaskToggle: flagPortMaskToggleRef.value,
+    mappingPreviewFlagPortGuideToggle: flagPortGuideToggleRef.value,
     mappingPreviewZoom: zoomInputRef.value,
     mappingPreviewZoomValue: zoomValueRef.value,
     mappingPreviewStage: stageRef.value,
@@ -194,6 +197,19 @@ onBeforeUnmount(() => {
               @change="setMappingFlagPortMask($event.target.checked)"
             >
             <span>{{ t("mapping.flagportMaskToggle") }}</span>
+          </label>
+          <label
+            ref="flagPortGuideToggleRef"
+            class="mapping-preview-cutout-toggle"
+            :title="t('mapping.flagportGuideToggleTitle')"
+            hidden
+          >
+            <input
+              type="checkbox"
+              :checked="artReplaceState.mappingPreviewFlagPortGuide"
+              @change="setMappingFlagPortGuide($event.target.checked)"
+            >
+            <span>{{ t("mapping.flagportGuideToggle") }}</span>
           </label>
           <div class="preview-zoom-group mapping-preview-zoom-group">
             <label

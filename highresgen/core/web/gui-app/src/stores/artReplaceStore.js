@@ -40,6 +40,7 @@ export const artReplaceState = reactive({
   mappingPreviewMode: "cutout",
   mappingPreviewFlagPortComposed: true,
   mappingPreviewFlagPortMask: true,
+  mappingPreviewFlagPortGuide: true,
   mappingPreviewHdMode: "split",
   mappingPreviewHasTargetHd: false,
   mappingPreviewShowCutoutToggle: false,
@@ -55,7 +56,6 @@ export const artReplaceState = reactive({
   mappingPreviewResizeObserver: null,
   mappingPreviewImageCache: new Map(),
   flagPortPreviewCache: new Map(),
-  adventureFrameTransformCache: new Map(),
   mappingAtlasCache: new Map(),
   atlasVersion: 0,
   previewTitle: "",
@@ -513,6 +513,11 @@ export function setMappingFlagPortComposed(enabled) {
 
 export function setMappingFlagPortMask(enabled) {
   artReplaceState.mappingPreviewFlagPortMask = Boolean(enabled);
+  void renderMappingPreview();
+}
+
+export function setMappingFlagPortGuide(enabled) {
+  artReplaceState.mappingPreviewFlagPortGuide = Boolean(enabled);
   void renderMappingPreview();
 }
 

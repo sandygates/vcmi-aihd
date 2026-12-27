@@ -1586,6 +1586,8 @@ void validateManifest(const GenerationJob & manifest)
 		"menu-keying",
 		"crop-upscaled",
 		"keep-black-border",
+		"strip-h3-shadow",
+		"composite-h3-shadow",
 		"upscale",
 		"clean-background",
 		"blank",
@@ -1728,6 +1730,11 @@ void validateManifest(const GenerationJob & manifest)
 					fail(
 						"mapping.operations.guide",
 						"keep-black-border requires a guide layer."
+					);
+				if(operation.type == "composite-h3-shadow" && operation.guide.empty())
+					fail(
+						"mapping.operations.guide",
+						"composite-h3-shadow requires a guide layer."
 					);
 				if(operation.type == "contour")
 				{

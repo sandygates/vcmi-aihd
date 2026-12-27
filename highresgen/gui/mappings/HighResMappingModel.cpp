@@ -1435,12 +1435,16 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 					{
 						shadowMode = normalized;
 					}
+					else if(normalized == QStringLiteral("off"))
+					{
+						shadowMode.clear();
+					}
 					else if(!normalized.isEmpty())
 					{
 						warnProcessField(
 							QStringLiteral("shadowMode"),
 							QStringLiteral(
-								"expected 'auto', 'guide', 'source', or 'none'"
+								"expected 'auto', 'guide', 'source', 'none', or 'off'"
 							)
 						);
 					}
@@ -2142,6 +2146,47 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 					}
 				}
 			}
+			const bool stripH3Shadow =
+				!specializedAlgorithm
+				&& (shadowMode == QStringLiteral("auto")
+					|| shadowMode == QStringLiteral("guide")
+					|| shadowMode == QStringLiteral("none"));
+			const bool compositeH3Shadow =
+				!specializedAlgorithm
+				&& (shadowMode == QStringLiteral("auto")
+					|| shadowMode == QStringLiteral("guide"));
+			QString shadowGuideRole;
+			if(compositeH3Shadow)
+			{
+				shadowGuideRole = !targetRole.isEmpty()
+					? targetRole
+					: (!blackBorderTargetRole.isEmpty()
+						? blackBorderTargetRole
+						: QStringLiteral("shadow-guide"));
+				const std::string roleStd = shadowGuideRole.toStdString();
+				const bool roleExists = std::any_of(
+					definition.sources.begin(),
+					definition.sources.end(),
+					[&roleStd](const HighResMappingSource & existing)
+					{
+						return existing.role == roleStd;
+					}
+				);
+				if(!roleExists)
+				{
+					definition.sources.push_back(HighResMappingSource{
+						target.resource,
+						targetIsAnimation
+							? HighResMvp::ManifestInputType::ANIMATION
+							: HighResMvp::ManifestInputType::IMAGE,
+						roleStd,
+						targetIsAnimation ? target.groupIndex : std::nullopt,
+						targetIsAnimation ? target.frameIndex : std::nullopt,
+						{},
+						{},
+					});
+				}
+			}
 			const bool isPrecomposedGeneric =
 				!specializedAlgorithm
 				&& (configuredAlgorithm.isEmpty()
@@ -2251,6 +2296,15 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 					const std::string & backgroundRole
 				)
 				{
+					if(primaryLayer && stripH3Shadow)
+					{
+						HighResMvp::ManifestMappingOperation stripShadowOp;
+						stripShadowOp.type = "strip-h3-shadow";
+						stripShadowOp.input = fgRole;
+						definition.mapping.operations.push_back(
+							std::move(stripShadowOp)
+						);
+					}
 					if(isPrecomposedGeneric)
 					{
 						HighResMvp::ManifestMappingOperation upscaleOp;
@@ -2690,6 +2744,21 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 					std::move(flipOperation)
 				);
 			}
+			if(!specializedAlgorithm && compositeH3Shadow)
+			{
+				HighResMvp::ManifestMappingOperation shadowOperation;
+				shadowOperation.type = "composite-h3-shadow";
+				shadowOperation.input = configuredOperations.isEmpty()
+					? (!finalCompositeRole.empty()
+						? finalCompositeRole
+						: sourceRole.toStdString())
+					: std::string{};
+				shadowOperation.guide = shadowGuideRole.toStdString();
+				shadowOperation.mode = shadowMode.toStdString();
+				definition.mapping.operations.push_back(
+					std::move(shadowOperation)
+				);
+			}
 			if(!specializedAlgorithm && keepBlackBorder)
 			{
 				HighResMvp::ManifestMappingOperation borderOperation;
@@ -2763,7 +2832,7 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				if(!blackBorderColor.isEmpty())
 					metadata["blackBorderColor"] = blackBorderColor;
 			}
-			if(!shadowMode.isEmpty() && shadowMode != QStringLiteral("auto"))
+			if(!shadowMode.isEmpty())
 				metadata["shadowMode"] = shadowMode;
 			if(!flagportConfig.isEmpty())
 				metadata["flagport"] = flagportConfig;
@@ -2811,93 +2880,6 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 
 		for(auto & [targetName, configured] : configuredGroups)
 		{
-			struct AdventureReferenceCandidate
-			{
-				size_t count = 0;
-				std::pair<size_t, size_t> firstTarget{0, 0};
-			};
-			std::map<std::pair<size_t, size_t>, AdventureReferenceCandidate>
-				adventureSourceStats;
-			for(const HighResMappingDefinition & definition : configured.mappings)
-			{
-				if(definition.mapping.processing.algorithm != "special.adventure-frame")
-					continue;
-				const auto sourceIt = std::find_if(
-					definition.sources.begin(),
-					definition.sources.end(),
-					[](const HighResMappingSource & candidate)
-					{
-						return candidate.role == "source";
-					}
-				);
-				if(sourceIt == definition.sources.end())
-					continue;
-				const std::pair<size_t, size_t> sourceKey{
-					sourceIt->groupIndex.value_or(0),
-					sourceIt->frameIndex.value_or(0),
-				};
-				const std::pair<size_t, size_t> targetKey{
-					definition.mapping.target.groupIndex.value_or(0),
-					definition.mapping.target.frameIndex.value_or(0),
-				};
-				auto [it, inserted] = adventureSourceStats.emplace(
-					sourceKey,
-					AdventureReferenceCandidate{1, targetKey}
-				);
-				if(!inserted)
-				{
-					++it->second.count;
-					if(targetKey < it->second.firstTarget)
-						it->second.firstTarget = targetKey;
-				}
-			}
-			if(!adventureSourceStats.empty())
-			{
-				auto bestIt = adventureSourceStats.begin();
-				for(auto it = adventureSourceStats.begin();
-					it != adventureSourceStats.end();
-					++it)
-				{
-					if(it->second.count > bestIt->second.count
-						|| (it->second.count == bestIt->second.count
-							&& it->second.firstTarget < bestIt->second.firstTarget))
-					{
-						bestIt = it;
-					}
-				}
-				QJsonArray mappedSourceFrames;
-				for(const auto & [sourceKey, stats] : adventureSourceStats)
-				{
-					Q_UNUSED(stats);
-					mappedSourceFrames.append(QJsonArray{
-						static_cast<qint64>(sourceKey.first),
-						static_cast<qint64>(sourceKey.second),
-					});
-				}
-				for(HighResMappingDefinition & definition : configured.mappings)
-				{
-					if(definition.mapping.processing.algorithm != "special.adventure-frame")
-						continue;
-					const QJsonDocument parsed = QJsonDocument::fromJson(
-						QByteArray::fromStdString(definition.mapping.metadataJson)
-					);
-					QJsonObject metadata = parsed.isObject()
-						? parsed.object()
-						: QJsonObject{};
-					metadata[QStringLiteral("referenceSourceGroup")] =
-						static_cast<qint64>(bestIt->first.first);
-					metadata[QStringLiteral("referenceSourceFrame")] =
-						static_cast<qint64>(bestIt->first.second);
-					metadata[QStringLiteral("referenceTargetGroup")] =
-						static_cast<qint64>(bestIt->second.firstTarget.first);
-					metadata[QStringLiteral("referenceTargetFrame")] =
-						static_cast<qint64>(bestIt->second.firstTarget.second);
-					metadata[QStringLiteral("mappedSourceFrames")] =
-						mappedSourceFrames;
-					definition.mapping.metadataJson = metadataJson(metadata);
-				}
-			}
-
 			HighResMappingGroup * existing = nullptr;
 			for(HighResMappingGroup & group : mappingGroups)
 			{
@@ -3323,6 +3305,52 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 						mOp.width = std::max(1, op.value(QStringLiteral("width")).toInt(1));
 						mOp.opacity = std::clamp(op.value(QStringLiteral("opacity")).toDouble(1.0), 0.0, 1.0);
 						mOp.scaleWithOutput = true;
+						definition.mapping.operations.push_back(std::move(mOp));
+					}
+					else if(opType == QStringLiteral("strip-h3-shadow"))
+					{
+						HighResMvp::ManifestMappingOperation mOp;
+						mOp.type = "strip-h3-shadow";
+						mOp.input = "source";
+						definition.mapping.operations.push_back(std::move(mOp));
+					}
+					else if(opType == QStringLiteral("composite-h3-shadow"))
+					{
+						const bool hasShadowGuide = std::any_of(
+							definition.sources.begin(),
+							definition.sources.end(),
+							[](const HighResMappingSource & existing)
+							{
+								return existing.role == "shadow-guide";
+							}
+						);
+						if(!hasShadowGuide)
+						{
+							definition.sources.push_back(HighResMappingSource{
+								target.resource,
+								targetIsAnimation
+									? HighResMvp::ManifestInputType::ANIMATION
+									: HighResMvp::ManifestInputType::IMAGE,
+								"shadow-guide",
+								targetIsAnimation ? target.groupIndex : std::nullopt,
+								targetIsAnimation ? target.frameIndex : std::nullopt,
+								target.physicalPath,
+								target.entry,
+							});
+						}
+						HighResMvp::ManifestMappingOperation mOp;
+						mOp.type = "composite-h3-shadow";
+						mOp.input = "source";
+						mOp.guide = "shadow-guide";
+						const QString sMode = op.value(QStringLiteral("mode"))
+							.toString(QStringLiteral("auto"))
+							.trimmed()
+							.toLower();
+						if(sMode == QStringLiteral("auto")
+							|| sMode == QStringLiteral("guide")
+							|| sMode == QStringLiteral("source")
+							|| sMode == QStringLiteral("none"))
+							mOp.mode = sMode.toStdString();
 						definition.mapping.operations.push_back(std::move(mOp));
 					}
 					else if(opType == QStringLiteral("keep-black-border"))

@@ -1493,9 +1493,15 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 					continue;
 				const QJsonArray items = doc.value(QStringLiteral("items")).toArray();
 				QStringList opTypes;
+				QJsonArray itemRefs;
 				for(const QJsonValue & iv : items)
 				{
-					const QJsonArray ops = iv.toObject().value(QStringLiteral("operations")).toArray();
+					const QJsonObject itemObj = iv.toObject();
+					itemRefs.append(QJsonObject{
+						{"source", itemObj.value(QStringLiteral("source")).toString()},
+						{"target", itemObj.value(QStringLiteral("target")).toString()},
+					});
+					const QJsonArray ops = itemObj.value(QStringLiteral("operations")).toArray();
 					for(const QJsonValue & ov : ops)
 					{
 						const QString t = ov.toObject().value(QStringLiteral("type")).toString().trimmed();
@@ -1512,6 +1518,7 @@ QJsonObject HighResModDialog::guiRequestForCurrentSource(
 					{"itemCount", items.size()},
 					{"firstSource", firstItem.value(QStringLiteral("source")).toString()},
 					{"firstTarget", firstItem.value(QStringLiteral("target")).toString()},
+					{"items", itemRefs},
 					{"operationTypes", QJsonArray::fromStringList(opTypes)},
 					{"updatedAtMs", info.lastModified().toMSecsSinceEpoch()},
 				});

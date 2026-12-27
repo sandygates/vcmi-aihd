@@ -3565,32 +3565,6 @@ GenerationRunSummary runGenerationJob(
 	// Pre-analyze animation cache dependencies so each cached DEF is released
 	// immediately after its last dependent mapping completes, and pull forward
 	// subsequent mappings that share the same source animation cache key.
-	const auto isJsonInteger = [](const discord::json::Value * field) -> bool
-	{
-		if(field == nullptr || !field->is_number())
-			return false;
-		const double num = field->num();
-		return num == static_cast<double>(static_cast<int64_t>(num));
-	};
-	const auto hasValidAdventureCrop = [&](const discord::json::Value * metaObj) -> bool
-	{
-		if(metaObj == nullptr || !metaObj->is_object())
-			return false;
-		const discord::json::Value * crop = metaObj->get("crop");
-		if(crop == nullptr || !crop->is_object())
-			return false;
-		const discord::json::Value * x = crop->get("x");
-		const discord::json::Value * y = crop->get("y");
-		const discord::json::Value * w = crop->get("width");
-		const discord::json::Value * h = crop->get("height");
-		return isJsonInteger(x)
-			&& isJsonInteger(y)
-			&& isJsonInteger(w)
-			&& isJsonInteger(h)
-			&& static_cast<int64_t>(w->num()) > 0
-			&& static_cast<int64_t>(h->num()) > 0;
-	};
-
 	std::vector<size_t> activeMappings;
 	activeMappings.reserve(manifest.mappings.size());
 	std::vector<std::vector<std::string>> mappingAnimDeps(manifest.mappings.size());
@@ -3660,65 +3634,7 @@ GenerationRunSummary runGenerationJob(
 		};
 
 		const std::string & alg = mapping.processing.algorithm;
-		if(alg == "special.adventure-frame")
-		{
-			if(!hasValidAdventureCrop(metaObj))
-			{
-				std::vector<FrameReference> srcFrames;
-				bool srcAll = false;
-				if(metaObj != nullptr)
-				{
-					const discord::json::Value * rg = metaObj->get("referenceSourceGroup");
-					const discord::json::Value * rf = metaObj->get("referenceSourceFrame");
-					if(isJsonInteger(rg) && isJsonInteger(rf)
-						&& rg->num() >= 0 && rf->num() >= 0)
-					{
-						srcFrames.emplace_back(
-							static_cast<size_t>(rg->num()),
-							static_cast<size_t>(rf->num())
-						);
-					}
-					const discord::json::Value * mapped = metaObj->get("mappedSourceFrames");
-					if(mapped != nullptr && mapped->is_array())
-					{
-						for(const discord::json::Value & entry : mapped->arr())
-						{
-							if(entry.is_array() && entry.arr().size() == 2
-								&& isJsonInteger(&entry.arr()[0])
-								&& isJsonInteger(&entry.arr()[1])
-								&& entry.arr()[0].num() >= 0
-								&& entry.arr()[1].num() >= 0)
-							{
-								srcFrames.emplace_back(
-									static_cast<size_t>(entry.arr()[0].num()),
-									static_cast<size_t>(entry.arr()[1].num())
-								);
-							}
-						}
-					}
-				}
-				if(srcFrames.empty())
-					srcAll = true;
-				addAnimDep("source", srcAll, srcFrames, true);
-
-				std::vector<FrameReference> guideFrames;
-				if(metaObj != nullptr)
-				{
-					const discord::json::Value * rg = metaObj->get("referenceTargetGroup");
-					const discord::json::Value * rf = metaObj->get("referenceTargetFrame");
-					if(isJsonInteger(rg) && isJsonInteger(rf)
-						&& rg->num() >= 0 && rf->num() >= 0)
-					{
-						guideFrames.emplace_back(
-							static_cast<size_t>(rg->num()),
-							static_cast<size_t>(rf->num())
-						);
-					}
-				}
-				addAnimDep("guide", guideFrames.empty(), guideFrames, false);
-			}
-		}
-		else if(alg == "special.spellint")
+		if(alg == "special.spellint")
 		{
 			addAnimDep("source", true, {}, true);
 			addAnimDep("guide", true, {}, false);

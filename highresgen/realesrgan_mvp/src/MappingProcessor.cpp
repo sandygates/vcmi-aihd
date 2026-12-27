@@ -8,6 +8,7 @@
  *
  */
 #include "MappingProcessor.h"
+#include "../../core/composition/H3ShadowCore.h"
 
 #include <algorithm>
 #include <array>
@@ -831,6 +832,141 @@ bool processMappingLayers(
 						parseBlackBorderOptions(operation.mode, operation.color)
 					))
 						return false;
+					writeOutputLayer(std::move(transformed), layerScales[inputRole]);
+				}
+				else if(operation.type == "strip-h3-shadow")
+				{
+					transformed = requireLayer(images, inputRole);
+					if(transformed.width == 0 || transformed.height == 0
+						|| transformed.pixels.size()
+							!= static_cast<size_t>(transformed.width)
+								* transformed.height * 4)
+					{
+						error = "Cannot strip H3 shadow from an invalid image.";
+						return false;
+					}
+					HighResH3Shadow::stripShadowRgba(
+						transformed.pixels.data(),
+						transformed.width,
+						transformed.height
+					);
+					writeOutputLayer(std::move(transformed), layerScales[inputRole]);
+				}
+				else if(operation.type == "composite-h3-shadow")
+				{
+					if(operation.guide.empty())
+					{
+						error = "Composite-h3-shadow operation requires a guide layer.";
+						return false;
+					}
+					transformed = requireLayer(images, inputRole);
+					const DecodedImage & guide = requireLayer(images, operation.guide);
+					if(guide.width == 0 || guide.height == 0
+						|| guide.pixels.size()
+							!= static_cast<size_t>(guide.width) * guide.height * 4
+						|| transformed.width == 0 || transformed.height == 0
+						|| transformed.pixels.size()
+							!= static_cast<size_t>(transformed.width)
+								* transformed.height * 4)
+					{
+						error = "Cannot composite H3 shadow with an invalid image.";
+						return false;
+					}
+					const HighResH3Shadow::Mode shadowMode =
+						HighResH3Shadow::parseMode(
+							operation.mode,
+							HighResH3Shadow::Mode::Auto
+						);
+					if((shadowMode == HighResH3Shadow::Mode::Auto
+							|| shadowMode == HighResH3Shadow::Mode::Guide)
+						&& HighResH3Shadow::countShadowPixelsRgba(
+							guide.pixels.data(),
+							guide.width,
+							guide.height
+						) > 0)
+					{
+						std::vector<unsigned char> scaledShadowAlpha;
+						const double scaleX =
+							static_cast<double>(transformed.width)
+							/ static_cast<double>(guide.width);
+						const double scaleY =
+							static_cast<double>(transformed.height)
+							/ static_cast<double>(guide.height);
+						bool usedProjected = false;
+						if(shadowMode == HighResH3Shadow::Mode::Auto)
+						{
+							const HighResH3Shadow::ProjectionFit fit =
+								HighResH3Shadow::fitProjectionRgba(
+									guide.pixels.data(),
+									guide.width,
+									guide.height
+								);
+							if(fit.valid)
+							{
+								const HighResH3Shadow::BodyRect outputBody =
+									HighResH3Shadow::findCreatureBodyBoundsRgba(
+										transformed.pixels.data(),
+										transformed.width,
+										transformed.height
+									);
+								const double outputGroundY = !outputBody.empty()
+									? static_cast<double>(
+										outputBody.y + outputBody.height
+									)
+									: static_cast<double>(transformed.height);
+								usedProjected =
+									HighResH3Shadow::renderProjectedShadowRgba(
+										transformed.pixels.data(),
+										transformed.width,
+										transformed.height,
+										fit,
+										outputGroundY,
+										scaleX,
+										scaleY,
+										scaledShadowAlpha
+									);
+							}
+						}
+						if(!usedProjected)
+						{
+							std::vector<unsigned char> guideShadowAlpha;
+							if(HighResH3Shadow::extractSeamDilatedGuideShadowRgba(
+								guide.pixels.data(),
+								guide.width,
+								guide.height,
+								guideShadowAlpha
+							))
+							{
+								DecodedImage guideShadow;
+								guideShadow.width = guide.width;
+								guideShadow.height = guide.height;
+								guideShadow.quantizationBits = 8;
+								guideShadow.pixels.assign(
+									guideShadowAlpha.size() * 4,
+									0
+								);
+								for(size_t i = 0; i < guideShadowAlpha.size(); ++i)
+									guideShadow.pixels[i * 4 + 3] = guideShadowAlpha[i];
+								if(!resizeAlphaXbrz(
+									guideShadow,
+									transformed.width,
+									transformed.height,
+									scaledShadowAlpha,
+									error
+								))
+									return false;
+							}
+						}
+						if(!scaledShadowAlpha.empty())
+						{
+							HighResH3Shadow::blendShadowUnderRgba(
+								transformed.pixels.data(),
+								transformed.width,
+								transformed.height,
+								scaledShadowAlpha
+							);
+						}
+					}
 					writeOutputLayer(std::move(transformed), layerScales[inputRole]);
 				}
 				else if(operation.type == "fill-color")

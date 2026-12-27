@@ -901,6 +901,10 @@ Composition composeForUpscaling(
 			rounded(-selectedGuideOffsetY) + userOffset.y()
 		);
 		copyImage(highLayer, sourcePosition, highResolution);
+		result.diagnostics.frameInSourceX = -static_cast<double>(sourcePosition.x());
+		result.diagnostics.frameInSourceY = -static_cast<double>(sourcePosition.y());
+		result.diagnostics.frameInSourceWidth = static_cast<double>(composedSize.width());
+		result.diagnostics.frameInSourceHeight = static_cast<double>(composedSize.height());
 	}
 	else
 	{
@@ -917,6 +921,16 @@ Composition composeForUpscaling(
 			targetBounds.y() + targetBounds.height() - scaledSource.height() + userOffset.y()
 		);
 		copyImage(highLayer, sourcePosition, scaledSource);
+		const double actualScaleX = static_cast<double>(scaledSize.width()) / sourceBounds.width();
+		const double actualScaleY = static_cast<double>(scaledSize.height()) / sourceBounds.height();
+		result.diagnostics.frameInSourceX =
+			sourceBounds.x() - static_cast<double>(sourcePosition.x()) / actualScaleX;
+		result.diagnostics.frameInSourceY =
+			sourceBounds.y() - static_cast<double>(sourcePosition.y()) / actualScaleY;
+		result.diagnostics.frameInSourceWidth =
+			static_cast<double>(composedSize.width()) / actualScaleX;
+		result.diagnostics.frameInSourceHeight =
+			static_cast<double>(composedSize.height()) / actualScaleY;
 	}
 	if(!guideFlagMask.isNull())
 	{

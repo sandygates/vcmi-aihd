@@ -338,6 +338,10 @@ input:focus-visible,
   width: 220px;
 }
 
+.imgproc-select.preset-picker {
+  width: 200px;
+}
+
 .imgproc-item-list {
   flex: 1;
   overflow-y: auto;
@@ -2047,13 +2051,27 @@ body.row-resizing {
 }
 
 .mapping-flagport-composed-overlay,
-.mapping-flagport-mask-overlay {
+.mapping-flagport-mask-overlay,
+.mapping-flagport-guide-overlay {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
   z-index: 2;
+}
+
+.mapping-flagport-guide-overlay {
+  z-index: 3;
+}
+
+.mapping-flagport-align-box {
+  position: absolute;
+  z-index: 4;
+  border: 1.5px dashed rgba(16, 220, 140, 0.96);
+  box-shadow: 0 0 0 1px rgba(15, 23, 34, 0.5), inset 0 0 0 1px rgba(15, 23, 34, 0.3);
+  pointer-events: none;
+  box-sizing: border-box;
 }
 
 .mapping-flagport-composed-overlay {

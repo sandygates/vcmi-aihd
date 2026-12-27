@@ -177,7 +177,7 @@ Qt GUI 日志写入 VCMI 用户日志目录下的 `AIHD_HighResGenerator.log`；
 
 DEF 动画分类会逐帧解码动画，并在 `SPRITES2X`、`SPRITES3X` 和/或 `SPRITES4X` 下写出高清帧图像及 VCMI JSON 动画布局。生成的资源名统一使用大写主文件名与大写 `.PNG` 或 `.JSON` 扩展名；`mod.json` 则因 VCMI 规范要求保持小写。
 
-冒险地图生物动画复用对应的战斗动画作为高清来源。经人工审核的“战斗帧 → 地图帧”映射保存在 `config/aihd/data/<配置方案>/Adventure Frame Mappings/MAPPING.JSON`。每个目标帧对应一条 `mapping` 记录，使用如 `DATA/H3SPRITE.LOD|AVWPIKE.DEF:0:0` 的物理归档引用。共享 `process` 块使用 `"algorithm": "special.adventure-frame"`，以 `"sourceRole": "source"` 与 `"targetRole": "guide"` 按参考帧的生物不透明主体统一计算整组动画的固定缩放比例与脚部锚点（保持与原图生物大小一致、避免帧间忽大忽小），同时剔除战斗源帧中方向不一致的阴影，并由参考引导帧自动拟合 H3 地面阴影投影方向，按高清映射后的主体轮廓自动推理补全完整阴影合成在主体下方（避免姿态/位置偏移导致的断影与截断，无法拟合时回退至原引导阴影）；镜像条目额外增加 `"flipX": true`，也支持通过 `process.crop` 在 `/mapping/def-pairing` 中手动微调截取框。
+冒险地图生物动画复用对应的战斗动画作为高清来源。经人工审核的“战斗帧 → 地图帧”映射保存在 `config/aihd/data/<配置方案>/Mapping/Adventure Frame Mappings/MAPPING.JSON`。每个目标帧对应一条 `mapping` 记录，使用如 `DATA/H3SPRITE.LOD|AVWPIKE.DEF:0:0` 的物理归档引用，并直接走通用映射管线：共享 `process` 块配置 `"fit": "ASPECT_FIT"` 与 `"shadowMode": "auto"`，每条记录显式配置手动 `crop` 截取框（可在 `/mapping/def-pairing` 中使用“自动适配裁剪框”生成并微调），镜像条目额外增加 `"flipX": true`。启用通用 `process.shadowMode`（`auto` / `guide` / `source` / `none` / `off`）后，管线会自动在超分前剥离源图中的 H3 半透明纯黑阴影，并在缩放与镜像后由目标引导帧自动拟合 H3 地面阴影投影方向，按高清主体轮廓补全完整阴影合成在主体下方（无法拟合时回退至 xBRZ 缩放的原引导阴影）；`/mapping/def-pairing` 工作站还提供 H3 阴影实时合成预览、拟合 IoU/投影参数与诊断叠层可视化。
 
 配置映射的 `process` 还支持可选的整型 `crop` 裁剪矩形：
 
