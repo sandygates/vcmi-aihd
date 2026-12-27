@@ -405,18 +405,19 @@ QImage build(
 )
 {
 	const QImage source = sourceImage.convertToFormat(QImage::Format_RGBA8888);
-	if(source.isNull()
-		|| width <= 0
-		|| height <= 0
-		|| paletteIndices.size() != static_cast<size_t>(width) * height)
-	{
+	if(source.isNull() || width <= 0 || height <= 0)
 		return {};
-	}
+
+	const bool hasPaletteIndices =
+		paletteIndices.size() == static_cast<size_t>(width) * height;
+	if(!paletteIndices.empty() && !hasPaletteIndices)
+		return {};
 
 	const size_t pixelCount = static_cast<size_t>(source.width()) * source.height();
 	std::vector<uchar> mask(pixelCount);
-	const std::vector<Component> components =
-		findRedComponents(paletteIndices, width, height, left, top);
+	const std::vector<Component> components = hasPaletteIndices
+		? findRedComponents(paletteIndices, width, height, left, top)
+		: std::vector<Component>{};
 	const std::vector<BoundaryHit> boundaries = findBoundaries(source);
 
 	struct PoleCandidate

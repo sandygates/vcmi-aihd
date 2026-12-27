@@ -227,6 +227,10 @@ private:
 		int frame,
 		bool showEdges
 	);
+	void sendFlagPortPreview(
+		httplib::Response & response,
+		const QByteArray & body
+	);
 	void sendJson(httplib::Response & response, int status, const QJsonObject & payload);
 	void sendBytes(
 		httplib::Response & response,

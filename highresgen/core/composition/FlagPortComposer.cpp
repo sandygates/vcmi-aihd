@@ -248,8 +248,19 @@ QImage mapRemovalMaskToGuide(
 	return result;
 }
 
-void fillMaskedPixelsFromGuide(QImage & source, const QImage & guide, const QImage & mask)
+void fillMaskedPixelsFromGuide(
+	QImage & source,
+	const QImage & guide,
+	const QImage & mask,
+	bool allowColorCorrection = true,
+	int * filledPixelsOut = nullptr,
+	bool * colorCorrectedOut = nullptr
+)
 {
+	if(filledPixelsOut)
+		*filledPixelsOut = 0;
+	if(colorCorrectedOut)
+		*colorCorrectedOut = false;
 	if(source.isNull() || guide.isNull() || mask.isNull()
 		|| source.size() != guide.size() || source.size() != mask.size())
 		return;
@@ -276,7 +287,7 @@ void fillMaskedPixelsFromGuide(QImage & source, const QImage & guide, const QIma
 
 	bool correctColor = false;
 	std::array<double, 3> colorScale = {{1.0, 1.0, 1.0}};
-	if(fillCount > 0.0)
+	if(allowColorCorrection && fillCount > 0.0)
 	{
 		for(double & channel : fillColor)
 			channel /= fillCount;
@@ -334,6 +345,11 @@ void fillMaskedPixelsFromGuide(QImage & source, const QImage & guide, const QIma
 			}
 		}
 	}
+
+	if(filledPixelsOut)
+		*filledPixelsOut = static_cast<int>(fillCount);
+	if(colorCorrectedOut)
+		*colorCorrectedOut = correctColor;
 
 	source.detach();
 	for(int y = 0; y < source.height(); ++y)
@@ -466,6 +482,7 @@ struct GuideAlignment
 	double scale = 1.0;
 	double offsetX = 0.0;
 	double offsetY = 0.0;
+	double iou = 0.0;
 };
 
 std::optional<GuideAlignment> alignGuideToSource(
@@ -572,13 +589,107 @@ std::optional<GuideAlignment> alignGuideToSource(
 	result.scale = static_cast<double>(bestHeight) / guideBounds.height();
 	result.offsetX = bestX - result.scale * guideBounds.x();
 	result.offsetY = bestY - result.scale * guideBounds.y();
+	result.iou = bestIou;
 	return result;
 }
 }
 
 namespace HighResFlagPortComposer
 {
-Composition composeForUpscaling(const QImage & source, const QImage & guide, const QImage & removalMask)
+QString placementModeToString(PlacementMode mode)
+{
+	switch(mode)
+	{
+		case PlacementMode::Iou:
+			return QStringLiteral("iou");
+		case PlacementMode::Bounds:
+			return QStringLiteral("bounds");
+		case PlacementMode::Auto:
+		default:
+			return QStringLiteral("auto");
+	}
+}
+
+PlacementMode parsePlacementMode(const QString & value)
+{
+	const QString normalized = value.trimmed().toLower();
+	if(normalized == QStringLiteral("iou"))
+		return PlacementMode::Iou;
+	if(normalized == QStringLiteral("bounds"))
+		return PlacementMode::Bounds;
+	return PlacementMode::Auto;
+}
+
+Options parseOptions(const QJsonObject & json, const Options & base)
+{
+	Options result = base;
+	if(json.isEmpty())
+		return result;
+
+	if(json.value(QStringLiteral("removeFlag")).isBool())
+		result.removeFlag = json.value(QStringLiteral("removeFlag")).toBool();
+	if(json.value(QStringLiteral("removeShadow")).isBool())
+		result.removeShadow = json.value(QStringLiteral("removeShadow")).toBool();
+	if(json.value(QStringLiteral("fillHoles")).isBool())
+		result.fillHoles = json.value(QStringLiteral("fillHoles")).toBool();
+	if(json.value(QStringLiteral("colorCorrectFill")).isBool())
+		result.colorCorrectFill = json.value(QStringLiteral("colorCorrectFill")).toBool();
+	if(json.value(QStringLiteral("placementMode")).isString())
+		result.placementMode = parsePlacementMode(json.value(QStringLiteral("placementMode")).toString());
+	if(json.value(QStringLiteral("shrinkThreshold")).isDouble())
+	{
+		const double raw = json.value(QStringLiteral("shrinkThreshold")).toDouble();
+		if(std::isfinite(raw))
+			result.shrinkThreshold = std::clamp(std::round(raw * 100.0) / 100.0, 0.10, 2.00);
+	}
+	if(json.value(QStringLiteral("offsetX")).isDouble())
+	{
+		const double raw = json.value(QStringLiteral("offsetX")).toDouble();
+		if(std::isfinite(raw))
+			result.offsetX = std::clamp(static_cast<int>(std::lround(raw)), -256, 256);
+	}
+	if(json.value(QStringLiteral("offsetY")).isDouble())
+	{
+		const double raw = json.value(QStringLiteral("offsetY")).toDouble();
+		if(std::isfinite(raw))
+			result.offsetY = std::clamp(static_cast<int>(std::lround(raw)), -256, 256);
+	}
+	if(json.value(QStringLiteral("restoreAlpha")).isBool())
+		result.restoreAlpha = json.value(QStringLiteral("restoreAlpha")).toBool();
+	return result;
+}
+
+QJsonObject optionsToJson(const Options & options, bool omitDefaults)
+{
+	const Options defaults;
+	QJsonObject obj;
+	if(!omitDefaults || options.removeFlag != defaults.removeFlag)
+		obj[QStringLiteral("removeFlag")] = options.removeFlag;
+	if(!omitDefaults || options.removeShadow != defaults.removeShadow)
+		obj[QStringLiteral("removeShadow")] = options.removeShadow;
+	if(!omitDefaults || options.fillHoles != defaults.fillHoles)
+		obj[QStringLiteral("fillHoles")] = options.fillHoles;
+	if(!omitDefaults || options.colorCorrectFill != defaults.colorCorrectFill)
+		obj[QStringLiteral("colorCorrectFill")] = options.colorCorrectFill;
+	if(!omitDefaults || options.placementMode != defaults.placementMode)
+		obj[QStringLiteral("placementMode")] = placementModeToString(options.placementMode);
+	if(!omitDefaults || std::abs(options.shrinkThreshold - defaults.shrinkThreshold) > 1e-6)
+		obj[QStringLiteral("shrinkThreshold")] = std::round(options.shrinkThreshold * 100.0) / 100.0;
+	if(!omitDefaults || options.offsetX != defaults.offsetX)
+		obj[QStringLiteral("offsetX")] = options.offsetX;
+	if(!omitDefaults || options.offsetY != defaults.offsetY)
+		obj[QStringLiteral("offsetY")] = options.offsetY;
+	if(!omitDefaults || options.restoreAlpha != defaults.restoreAlpha)
+		obj[QStringLiteral("restoreAlpha")] = options.restoreAlpha;
+	return obj;
+}
+
+Composition composeForUpscaling(
+	const QImage & source,
+	const QImage & guide,
+	const QImage & removalMask,
+	const Options & options
+)
 {
 	Composition result;
 	result.guideSize = guide.size();
@@ -586,27 +697,63 @@ Composition composeForUpscaling(const QImage & source, const QImage & guide, con
 	if(highResolution.isNull())
 	{
 		result.image = guide;
+		result.diagnostics.fallbackToGuide = true;
 		return result;
 	}
 
-	QImage effectiveRemovalMask = removalMask;
-	clearMaskedPixels(highResolution, effectiveRemovalMask);
+	QImage effectiveRemovalMask;
+	if(options.removeFlag && !removalMask.isNull())
+	{
+		effectiveRemovalMask = removalMask.convertToFormat(QImage::Format_RGBA8888);
+		if(effectiveRemovalMask.size() == highResolution.size())
+		{
+			for(int y = 0; y < highResolution.height(); ++y)
+			{
+				const uchar * highRow = highResolution.constScanLine(y);
+				const uchar * maskRow = effectiveRemovalMask.constScanLine(y);
+				for(int x = 0; x < highResolution.width(); ++x)
+				{
+					if(maskRow[x * 4 + 3] != 0 && highRow[x * 4 + 3] != 0)
+						++result.diagnostics.flagPixels;
+				}
+			}
+		}
+		clearMaskedPixels(highResolution, effectiveRemovalMask);
+	}
+
+	QImage shadowMask(highResolution.size(), QImage::Format_RGBA8888);
+	shadowMask.fill(Qt::transparent);
 	for(int y = 0; y < highResolution.height(); ++y)
 	{
 		uchar * highRow = highResolution.scanLine(y);
+		uchar * shadowRow = shadowMask.scanLine(y);
 		for(int x = 0; x < highResolution.width(); ++x)
 		{
 			const uchar alpha = highRow[x * 4 + 3];
 			if(alpha != 0 && alpha != 255)
-				highRow[x * 4 + 3] = 0;
+			{
+				if(options.removeShadow)
+				{
+					highRow[x * 4 + 3] = 0;
+					shadowRow[x * 4 + 0] = 255;
+					shadowRow[x * 4 + 1] = 255;
+					shadowRow[x * 4 + 2] = 255;
+					shadowRow[x * 4 + 3] = 255;
+					++result.diagnostics.shadowPixels;
+				}
+			}
 		}
 	}
+	result.shadowMask = std::move(shadowMask);
 
-	QRect sourceBounds = alphaBounds(highResolution, 255);
+	const int sourceAlphaThreshold = options.removeShadow ? 255 : 1;
+	QRect sourceBounds = alphaBounds(highResolution, sourceAlphaThreshold);
 	const QRect guideBounds = alphaBounds(guide, 1);
 	if(sourceBounds.isEmpty() || guideBounds.isEmpty())
 	{
+		result.effectiveRemovalMask = std::move(effectiveRemovalMask);
 		result.image = guide;
+		result.diagnostics.fallbackToGuide = true;
 		return result;
 	}
 
@@ -617,43 +764,75 @@ Composition composeForUpscaling(const QImage & source, const QImage & guide, con
 	);
 	if(!alignment)
 	{
+		result.effectiveRemovalMask = std::move(effectiveRemovalMask);
 		result.image = guide;
+		result.diagnostics.fallbackToGuide = true;
 		return result;
 	}
+	result.diagnostics.guideScale = alignment->scale;
+	result.diagnostics.alignmentIou = alignment->iou;
+	result.diagnostics.alignmentOffsetX = alignment->offsetX;
+	result.diagnostics.alignmentOffsetY = alignment->offsetY;
+
 	const QImage & alignedGuide = alignment->alignedGuide;
-	const std::vector<QPoint> extendedTailPixels = extendPoleTailThroughTransparentGuide(
-		effectiveRemovalMask,
-		highResolution,
-		alignedGuide
-	);
-	if(!extendedTailPixels.empty())
+	if(options.removeFlag && !effectiveRemovalMask.isNull())
 	{
-		for(const QPoint & point : extendedTailPixels)
-			highResolution.setPixelColor(point, Qt::transparent);
-		sourceBounds = alphaBounds(highResolution, 255);
-		if(sourceBounds.isEmpty())
+		const std::vector<QPoint> extendedTailPixels = extendPoleTailThroughTransparentGuide(
+			effectiveRemovalMask,
+			highResolution,
+			alignedGuide
+		);
+		if(!extendedTailPixels.empty())
 		{
-			result.image = guide;
-			return result;
+			for(const QPoint & point : extendedTailPixels)
+			{
+				if(highResolution.pixelColor(point).alpha() != 0)
+					++result.diagnostics.flagPixels;
+				highResolution.setPixelColor(point, Qt::transparent);
+			}
+			result.diagnostics.extendedPolePixels = static_cast<int>(extendedTailPixels.size());
+			sourceBounds = alphaBounds(highResolution, sourceAlphaThreshold);
+			if(sourceBounds.isEmpty())
+			{
+				result.effectiveRemovalMask = std::move(effectiveRemovalMask);
+				result.image = guide;
+				result.diagnostics.fallbackToGuide = true;
+				return result;
+			}
 		}
 	}
 	const double selectedGuideScale = alignment->scale;
 	const double selectedGuideOffsetX = alignment->offsetX;
 	const double selectedGuideOffsetY = alignment->offsetY;
-	const QImage guideFlagMask = mapRemovalMaskToGuide(
-		effectiveRemovalMask,
-		guide.size(),
-		selectedGuideScale,
-		selectedGuideOffsetX,
-		selectedGuideOffsetY
-	);
-	fillMaskedPixelsFromGuide(highResolution, alignedGuide, effectiveRemovalMask);
-	sourceBounds = alphaBounds(highResolution, 255);
-	if(sourceBounds.isEmpty())
+	const QImage guideFlagMask = options.removeFlag
+		? mapRemovalMaskToGuide(
+			effectiveRemovalMask,
+			guide.size(),
+			selectedGuideScale,
+			selectedGuideOffsetX,
+			selectedGuideOffsetY
+		)
+		: QImage();
+	if(options.removeFlag && options.fillHoles && !effectiveRemovalMask.isNull())
 	{
-		result.image = guide;
-		return result;
+		fillMaskedPixelsFromGuide(
+			highResolution,
+			alignedGuide,
+			effectiveRemovalMask,
+			options.colorCorrectFill,
+			&result.diagnostics.filledPixels,
+			&result.diagnostics.colorCorrected
+		);
+		sourceBounds = alphaBounds(highResolution, sourceAlphaThreshold);
+		if(sourceBounds.isEmpty())
+		{
+			result.effectiveRemovalMask = std::move(effectiveRemovalMask);
+			result.image = guide;
+			result.diagnostics.fallbackToGuide = true;
+			return result;
+		}
 	}
+	result.effectiveRemovalMask = std::move(effectiveRemovalMask);
 
 	QRect guideMainBounds;
 	const QImage guidePixels = guide.convertToFormat(QImage::Format_RGBA8888);
@@ -662,7 +841,7 @@ Composition composeForUpscaling(const QImage & source, const QImage & guide, con
 		for(int x = 0; x < guidePixels.width(); ++x)
 		{
 			if(guidePixels.pixelColor(x, y).alpha() == 0
-				|| guideFlagMask.pixelColor(x, y).alpha() != 0)
+				|| (!guideFlagMask.isNull() && guideFlagMask.pixelColor(x, y).alpha() != 0))
 				continue;
 			guideMainBounds = guideMainBounds.isNull()
 				? QRect(x, y, 1, 1)
@@ -681,6 +860,7 @@ Composition composeForUpscaling(const QImage & source, const QImage & guide, con
 	if(baseLayer.isNull() || highLayer.isNull())
 	{
 		result.image = guide;
+		result.diagnostics.fallbackToGuide = true;
 		return result;
 	}
 	baseLayer.fill(Qt::transparent);
@@ -701,15 +881,24 @@ Composition composeForUpscaling(const QImage & source, const QImage & guide, con
 		static_cast<double>(targetBounds.width()) / sourceBounds.width(),
 		static_cast<double>(targetBounds.height()) / sourceBounds.height()
 	);
+	result.diagnostics.sourceScale = sourceScale;
+	const double shrinkThreshold = std::clamp(options.shrinkThreshold, 0.1, 2.0);
+	const bool useIouPlacement =
+		options.placementMode == PlacementMode::Iou
+		|| (options.placementMode == PlacementMode::Auto && sourceScale < shrinkThreshold);
+	result.diagnostics.effectivePlacement =
+		useIouPlacement ? PlacementMode::Iou : PlacementMode::Bounds;
+
 	const QImage scaledGuide = resizeNearest(guide, composedSize);
 	copyImage(baseLayer, QPoint(0, 0), scaledGuide);
+	const QPoint userOffset(options.offsetX, options.offsetY);
 	// When an extra protruding spire or ornament makes sourceBounds much larger than the guide,
 	// fitting sourceBounds into targetBounds shrinks the whole building; place using IoU alignment instead.
-	if(sourceScale < 0.82)
+	if(useIouPlacement)
 	{
 		const QPoint sourcePosition(
-			rounded(-selectedGuideOffsetX),
-			rounded(-selectedGuideOffsetY)
+			rounded(-selectedGuideOffsetX) + userOffset.x(),
+			rounded(-selectedGuideOffsetY) + userOffset.y()
 		);
 		copyImage(highLayer, sourcePosition, highResolution);
 	}
@@ -724,31 +913,39 @@ Composition composeForUpscaling(const QImage & source, const QImage & guide, con
 			scaledSize
 		);
 		const QPoint sourcePosition(
-			targetBounds.x() + (targetBounds.width() - scaledSource.width()) / 2,
-			targetBounds.y() + targetBounds.height() - scaledSource.height()
+			targetBounds.x() + (targetBounds.width() - scaledSource.width()) / 2 + userOffset.x(),
+			targetBounds.y() + targetBounds.height() - scaledSource.height() + userOffset.y()
 		);
 		copyImage(highLayer, sourcePosition, scaledSource);
 	}
-	const QImage scaledGuideFlagMask = resizeNearest(guideFlagMask, composedSize);
-	for(int y = 0; y < baseLayer.height(); ++y)
+	if(!guideFlagMask.isNull())
 	{
-		uchar * baseRow = baseLayer.scanLine(y);
-		const uchar * highRow = highLayer.constScanLine(y);
-		const uchar * flagRow = scaledGuideFlagMask.constScanLine(y);
-		for(int x = 0; x < baseLayer.width(); ++x)
+		const QImage scaledGuideFlagMask = resizeNearest(guideFlagMask, composedSize);
+		for(int y = 0; y < baseLayer.height(); ++y)
 		{
-			const int offset = x * 4;
-			if(flagRow[offset + 3] == 0 || highRow[offset + 3] != 0)
-				continue;
-			baseRow[offset + 0] = 0;
-			baseRow[offset + 1] = 0;
-			baseRow[offset + 2] = 0;
-			baseRow[offset + 3] = 0;
+			uchar * baseRow = baseLayer.scanLine(y);
+			const uchar * highRow = highLayer.constScanLine(y);
+			const uchar * flagRow = scaledGuideFlagMask.constScanLine(y);
+			for(int x = 0; x < baseLayer.width(); ++x)
+			{
+				const int offset = x * 4;
+				if(flagRow[offset + 3] == 0 || highRow[offset + 3] != 0)
+					continue;
+				baseRow[offset + 0] = 0;
+				baseRow[offset + 1] = 0;
+				baseRow[offset + 2] = 0;
+				baseRow[offset + 3] = 0;
+			}
 		}
 	}
 	compositeAtop(baseLayer, highLayer);
 	result.image = std::move(baseLayer);
 	return result;
+}
+
+Composition composeForUpscaling(const QImage & source, const QImage & guide, const QImage & removalMask)
+{
+	return composeForUpscaling(source, guide, removalMask, Options{});
 }
 
 QImage buildOutputMask(const QImage & guide, const QSize & outputSize)
@@ -831,28 +1028,52 @@ QImage buildOutputMask(const QImage & guide, const QSize & outputSize)
 		.convertToFormat(QImage::Format_RGBA8888);
 }
 
-QImage composePreview(const QImage & source, const QImage & guide, const QImage & removalMask)
+QImage composePreview(
+	const QImage & source,
+	const QImage & guide,
+	const QImage & removalMask,
+	const Options & options,
+	Composition * compositionOut
+)
 {
-	const Composition composition = composeForUpscaling(source, guide, removalMask);
+	Composition composition = composeForUpscaling(source, guide, removalMask, options);
 	if(composition.image.isNull())
+	{
+		if(compositionOut)
+			*compositionOut = std::move(composition);
 		return {};
+	}
 	const QSize outputSize = guide.size() * outputScale;
 	QImage result = composition.image.scaled(
 		outputSize,
 		Qt::IgnoreAspectRatio,
 		Qt::SmoothTransformation
 	).convertToFormat(QImage::Format_RGBA8888);
-	const QImage guideMask = buildOutputMask(guide, outputSize);
-	if(guideMask.isNull())
-		return {};
-	result.detach();
-	for(int y = 0; y < result.height(); ++y)
+	if(options.restoreAlpha)
 	{
-		uchar * row = result.scanLine(y);
-		const uchar * maskRow = guideMask.constScanLine(y);
-		for(int x = 0; x < result.width(); ++x)
-			row[x * 4 + 3] = maskRow[x * 4 + 3];
+		const QImage guideMask = buildOutputMask(guide, outputSize);
+		if(guideMask.isNull())
+		{
+			if(compositionOut)
+				*compositionOut = std::move(composition);
+			return {};
+		}
+		result.detach();
+		for(int y = 0; y < result.height(); ++y)
+		{
+			uchar * row = result.scanLine(y);
+			const uchar * maskRow = guideMask.constScanLine(y);
+			for(int x = 0; x < result.width(); ++x)
+				row[x * 4 + 3] = maskRow[x * 4 + 3];
+		}
 	}
+	if(compositionOut)
+		*compositionOut = std::move(composition);
 	return result;
+}
+
+QImage composePreview(const QImage & source, const QImage & guide, const QImage & removalMask)
+{
+	return composePreview(source, guide, removalMask, Options{}, nullptr);
 }
 }

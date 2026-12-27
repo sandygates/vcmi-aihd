@@ -38,6 +38,8 @@ export const artReplaceState = reactive({
   mappingSearch: "",
   selectedPairKey: "",
   mappingPreviewMode: "cutout",
+  mappingPreviewFlagPortComposed: true,
+  mappingPreviewFlagPortMask: true,
   mappingPreviewHdMode: "split",
   mappingPreviewHasTargetHd: false,
   mappingPreviewShowCutoutToggle: false,
@@ -52,6 +54,7 @@ export const artReplaceState = reactive({
   mappingPreviewRenderToken: 0,
   mappingPreviewResizeObserver: null,
   mappingPreviewImageCache: new Map(),
+  flagPortPreviewCache: new Map(),
   adventureFrameTransformCache: new Map(),
   mappingAtlasCache: new Map(),
   atlasVersion: 0,
@@ -260,6 +263,7 @@ export function mappingModeLabel(pair) {
   if (mode === "auto") return t("mapping.modeAuto");
   if (mode === "builtin") {
     if (pair?.process?.algorithm === "special.upscale-crop-fit") return "CROP FIT";
+    if (pair?.process?.algorithm === "special.flagport") return t("mapping.flagportModeLabel");
     if (pair?.process?.algorithm === "special.foreground") {
       return previewEngine?.mappingPreviewFit(pair)?.label || t("mapping.modeBuiltin");
     }
@@ -422,6 +426,7 @@ export function attachMappingPreviewElements(elRefs) {
     persisted: artReplacePersisted,
     elements: elRefs,
     imageApiUrl,
+    defPairingApiUrl,
     selectedMappingPair,
     mappingItem,
     isMappingPairUnmapped,
@@ -498,6 +503,16 @@ export function setMappingCutoutEnabled(enabled) {
   artReplaceState.mappingPreviewMode = mode;
   artReplacePersisted.preferredMappingPreviewMode = mode;
   onLayoutSave?.();
+  void renderMappingPreview();
+}
+
+export function setMappingFlagPortComposed(enabled) {
+  artReplaceState.mappingPreviewFlagPortComposed = Boolean(enabled);
+  void renderMappingPreview();
+}
+
+export function setMappingFlagPortMask(enabled) {
+  artReplaceState.mappingPreviewFlagPortMask = Boolean(enabled);
   void renderMappingPreview();
 }
 

@@ -7,6 +7,7 @@ export function createMappingPreviewEngine(ctx) {
     persisted,
     elements,
     imageApiUrl,
+    defPairingApiUrl,
     selectedMappingPair,
     mappingItem,
     isMappingPairUnmapped,
@@ -149,6 +150,10 @@ export function createMappingPreviewEngine(ctx) {
       const percent = Math.min(100, Math.max(0, Number(rawPercent)));
       persisted.mappingPreviewSplitPercent = percent;
       baseImage.style.clipPath = `inset(0 ${100 - percent}% 0 0)`;
+      const flagPortOverlay = surface.querySelector(".mapping-flagport-composed-overlay");
+      if (flagPortOverlay) {
+        flagPortOverlay.style.clipPath = `inset(0 ${100 - percent}% 0 0)`;
+      }
       hdImage.style.clipPath = `inset(0 0 0 ${percent}%)`;
       divider.style.left = `${percent}%`;
       divider.setAttribute("aria-valuenow", percent.toFixed(0));
@@ -2314,11 +2319,20 @@ export function createMappingPreviewEngine(ctx) {
       && Boolean(pair?.hasCutout)
       && cutoutMode !== "none"
       && cutoutMode !== "builtin";
+    const isFlagPort =
+      !unmapped
+      && String(pair?.process?.algorithm || "").trim() === "special.flagport";
     state.mappingPreviewMode = hasCutout
       ? persisted.preferredMappingPreviewMode
       : "original";
     if (elements.mappingPreviewCutoutToggle) {
       elements.mappingPreviewCutoutToggle.hidden = !hasCutout;
+    }
+    if (elements.mappingPreviewFlagPortComposedToggle) {
+      elements.mappingPreviewFlagPortComposedToggle.hidden = !isFlagPort;
+    }
+    if (elements.mappingPreviewFlagPortMaskToggle) {
+      elements.mappingPreviewFlagPortMaskToggle.hidden = !isFlagPort;
     }
     if (elements.mappingPreviewCutout) {
       elements.mappingPreviewCutout.checked =
@@ -2639,6 +2653,116 @@ export function createMappingPreviewEngine(ctx) {
         renderToken,
         cropOverlay
       );
+      if (isFlagPort && typeof defPairingApiUrl === "function") {
+        const mappingName = state.mappingLoadedName || state.selectedMappingName || "";
+        const docFlagPort = state.mappingData?.documentProcess?.flagport;
+        const pairFlagPort = pair?.process?.flagport;
+        const mergedOptions = {
+          ...(docFlagPort && typeof docFlagPort === "object" ? docFlagPort : {}),
+          ...(pairFlagPort && typeof pairFlagPort === "object" ? pairFlagPort : {}),
+        };
+        const cacheKey = [
+          mappingName,
+          pair.leftId,
+          pair.leftFrameIndex,
+          pair.rightId,
+          pair.rightFrameIndex,
+          JSON.stringify(mergedOptions),
+        ].join(":");
+        const loadFlagPortPreview = async () => {
+          let payload = state.flagPortPreviewCache?.get(cacheKey);
+          if (!payload) {
+            const url = defPairingApiUrl("/mapping/def-pairing/api/flagport-preview", {
+              mapping: mappingName,
+            });
+            const response = await fetch(url, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                leftId: pair.leftId,
+                leftFrame: pair.leftFrameIndex,
+                rightId: pair.rightId,
+                rightFrame: pair.rightFrameIndex,
+                options: mergedOptions,
+              }),
+            });
+            if (!response.ok) return null;
+            payload = await response.json().catch(() => null);
+            if (!payload || payload.ok === false) return null;
+            if (state.flagPortPreviewCache) {
+              if (state.flagPortPreviewCache.size >= 64) {
+                const oldest = state.flagPortPreviewCache.keys().next().value;
+                if (oldest !== undefined) state.flagPortPreviewCache.delete(oldest);
+              }
+              state.flagPortPreviewCache.set(cacheKey, payload);
+            }
+          }
+          return payload;
+        };
+        void loadFlagPortPreview().then((payload) => {
+          if (!payload || renderToken !== state.mappingPreviewRenderToken) {
+            return;
+          }
+          if (state.mappingPreviewFlagPortComposed && payload.composedDataUrl) {
+            const leftSurface = leftFigure.querySelector(".mapping-preview-surface");
+            if (leftSurface) {
+              const composedImg = document.createElement("img");
+              composedImg.className = "mapping-flagport-composed-overlay";
+              composedImg.src = payload.composedDataUrl;
+              composedImg.alt = `${leftLabel} FlagPort`;
+              composedImg.draggable = false;
+              if (hasTargetHd && activeHdMode === "hd") {
+                composedImg.style.opacity = "0";
+              } else if (hasTargetHd && activeHdMode === "split") {
+                const pct = Math.min(100, Math.max(0, Number(persisted.mappingPreviewSplitPercent ?? 50)));
+                composedImg.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
+              }
+              const hdImg = leftSurface.querySelector(".mapping-preview-hd-image");
+              if (hdImg) {
+                leftSurface.insertBefore(composedImg, hdImg);
+              } else {
+                leftSurface.append(composedImg);
+              }
+            }
+          }
+          if (state.mappingPreviewFlagPortMask && payload.maskOverlayDataUrl) {
+            const rightSurface = rightFigure.querySelector(".mapping-preview-surface");
+            if (rightSurface) {
+              const baseRightImg = rightSurface.querySelector("img");
+              const maskImg = document.createElement("img");
+              maskImg.className = "mapping-flagport-mask-overlay";
+              if (baseRightImg?.dataset?.fit) {
+                maskImg.dataset.fit = baseRightImg.dataset.fit;
+              }
+              if (baseRightImg?.classList?.contains("is-flipped-x")) {
+                maskImg.classList.add("is-flipped-x");
+              }
+              maskImg.src = payload.maskOverlayDataUrl;
+              maskImg.alt = `${rightLabel} FlagPort mask`;
+              maskImg.draggable = false;
+              rightSurface.append(maskImg);
+            }
+          }
+          if (payload.metrics && elements.mappingPreviewProcess) {
+            const m = payload.metrics;
+            const summary = m.fallbackToGuide
+              ? t("mapping.flagportFallbackWarn")
+              : t("mapping.flagportMetricsLine", {
+                iou: (Number(m.alignmentIou || 0) * 100).toFixed(1),
+                scale: Number(m.guideScale || 1).toFixed(2),
+                placement: m.effectivePlacement === "iou"
+                  ? t("mapping.flagportPlacementIou")
+                  : t("mapping.flagportPlacementBounds"),
+                flagPx: Number(m.flagPixels || 0),
+                shadowPx: Number(m.shadowPixels || 0),
+                fillPx: Number(m.filledPixels || 0),
+              });
+            elements.mappingPreviewProcess.textContent = elements.mappingPreviewProcess.textContent
+              ? `${summary} | ${elements.mappingPreviewProcess.textContent}`
+              : summary;
+          }
+        });
+      }
     }
     elements.mappingPreviewTitle.textContent =
       `${leftLabel} -> ${rightDisplayLabel}`;
@@ -2707,6 +2831,7 @@ export function createMappingPreviewEngine(ctx) {
         }
       }
       state.mappingPreviewImageCache.clear();
+      state.flagPortPreviewCache?.clear();
       state.adventureFrameTransformCache.clear();
     },
   };

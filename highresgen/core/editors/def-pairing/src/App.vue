@@ -856,6 +856,85 @@ function updatePairProcess(patch) {
         nextProcess.shadowMode = normalized;
       }
     }
+    let nextCutoutMode = existing.cutoutMode || "none";
+    if (Object.prototype.hasOwnProperty.call(patch, "flagportEnabled")) {
+      const docAlgo = String(documentProcess.value?.algorithm || "").trim();
+      if (patch.flagportEnabled) {
+        nextProcess.algorithm = "special.flagport";
+        nextCutoutMode = "builtin";
+        delete nextProcess.cutout;
+      } else {
+        delete nextProcess.flagport;
+        if (docAlgo === "special.flagport") {
+          nextProcess.algorithm = "precomposed";
+          nextCutoutMode = "none";
+        } else if (docAlgo.startsWith("special.")) {
+          nextProcess.algorithm = docAlgo;
+          nextCutoutMode = "builtin";
+        } else {
+          delete nextProcess.algorithm;
+          nextCutoutMode = "none";
+        }
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, "flagport")) {
+      const defaults = {
+        removeFlag: true,
+        removeShadow: true,
+        fillHoles: true,
+        colorCorrectFill: true,
+        placementMode: "auto",
+        shrinkThreshold: 0.82,
+        offsetX: 0,
+        offsetY: 0,
+        restoreAlpha: true,
+      };
+      const normalizeFlagport = (raw, base) => {
+        const merged = { ...base };
+        if (!raw || typeof raw !== "object") return merged;
+        for (const key of ["removeFlag", "removeShadow", "fillHoles", "colorCorrectFill", "restoreAlpha"]) {
+          if (typeof raw[key] === "boolean") merged[key] = raw[key];
+        }
+        if (typeof raw.placementMode === "string") {
+          const mode = raw.placementMode.trim().toLowerCase();
+          if (["auto", "iou", "bounds"].includes(mode)) merged.placementMode = mode;
+        }
+        if (Number.isFinite(Number(raw.shrinkThreshold))) {
+          merged.shrinkThreshold = Math.round(Math.min(2, Math.max(0.1, Number(raw.shrinkThreshold))) * 100) / 100;
+        }
+        if (Number.isFinite(Number(raw.offsetX))) {
+          merged.offsetX = Math.min(256, Math.max(-256, Math.round(Number(raw.offsetX))));
+        }
+        if (Number.isFinite(Number(raw.offsetY))) {
+          merged.offsetY = Math.min(256, Math.max(-256, Math.round(Number(raw.offsetY))));
+        }
+        return merged;
+      };
+      const docOpts = normalizeFlagport(documentProcess.value?.flagport, defaults);
+      if (patch.flagport === null) {
+        const diff = {};
+        for (const key of Object.keys(defaults)) {
+          if (defaults[key] !== docOpts[key]) diff[key] = defaults[key];
+        }
+        if (Object.keys(diff).length) {
+          nextProcess.flagport = diff;
+        } else {
+          delete nextProcess.flagport;
+        }
+      } else if (patch.flagport && typeof patch.flagport === "object") {
+        const currentOpts = normalizeFlagport(nextProcess.flagport, docOpts);
+        const mergedOpts = normalizeFlagport(patch.flagport, currentOpts);
+        const diff = {};
+        for (const key of Object.keys(defaults)) {
+          if (mergedOpts[key] !== docOpts[key]) diff[key] = mergedOpts[key];
+        }
+        if (Object.keys(diff).length) {
+          nextProcess.flagport = diff;
+        } else {
+          delete nextProcess.flagport;
+        }
+      }
+    }
     if (Object.prototype.hasOwnProperty.call(patch, "background")) {
       const bg = typeof patch.background === "string" ? patch.background.trim() : "";
       if (bg) {
@@ -895,6 +974,7 @@ function updatePairProcess(patch) {
     }
     return {
       ...existing,
+      cutoutMode: nextCutoutMode,
       process: nextProcess,
     };
   };
@@ -1008,6 +1088,19 @@ function describePairConfig(process, cutoutMode) {
   } else if (shadowMode === "auto") {
     parts.push(t("partShadowAuto"));
   }
+  if (String(process?.algorithm || "").trim() === "special.flagport") {
+    parts.push(t("partFlagport"));
+    const fp = process?.flagport;
+    if (fp && typeof fp === "object") {
+      if (fp.removeFlag === false) parts.push(t("partFlagportNoFlag"));
+      if (fp.removeShadow === false) parts.push(t("partFlagportNoShadow"));
+      if (fp.fillHoles === false) parts.push(t("partFlagportNoFill"));
+      if (fp.restoreAlpha === false) parts.push(t("partFlagportNoAlpha"));
+      if (fp.placementMode === "iou") parts.push(t("flagportPlacementIou"));
+      else if (fp.placementMode === "bounds") parts.push(t("flagportPlacementBounds"));
+      if (fp.offsetX || fp.offsetY) parts.push(`Δ(${fp.offsetX || 0},${fp.offsetY || 0})`);
+    }
+  }
   if (process?.metadata?.preserveAspectRatio === true) {
     parts.push(t("partPreserveAspect"));
   }
@@ -1110,6 +1203,7 @@ function pastePairConfig() {
       "blackBorderMode",
       "blackBorderColor",
       "shadowMode",
+      "flagport",
       "background",
       "placements",
       "sources",
@@ -1121,7 +1215,11 @@ function pastePairConfig() {
         delete nextProcess[key];
       }
     }
-    if (!targetFixedSpecial && copied.cutoutMode !== "builtin") {
+    if (String(sourceProcess?.algorithm || "").trim() === "special.flagport") {
+      nextProcess.algorithm = "special.flagport";
+      delete nextProcess.cutout;
+      nextCutoutMode = "builtin";
+    } else if (!targetFixedSpecial && copied.cutoutMode !== "builtin") {
       if (Object.prototype.hasOwnProperty.call(sourceProcess, "cutout")) {
         nextProcess.cutout = sourceProcess.cutout;
       } else {

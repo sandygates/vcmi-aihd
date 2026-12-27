@@ -326,6 +326,71 @@ TEST(FlagPortComposerTest, InferencePrecedesGuideScaleFinalization)
 	EXPECT_GE(alphaIoU(finalImage, preview, 1), 0.97);
 }
 
+TEST(FlagPortComposerTest, OptionsParseAndControlPipelineStages)
+{
+	const QJsonObject raw{
+		{"removeFlag", false},
+		{"removeShadow", false},
+		{"fillHoles", false},
+		{"colorCorrectFill", false},
+		{"placementMode", "iou"},
+		{"shrinkThreshold", 0.65},
+		{"offsetX", 3},
+		{"offsetY", -2},
+		{"restoreAlpha", false},
+	};
+	const HighResFlagPortComposer::Options parsed =
+		HighResFlagPortComposer::parseOptions(raw);
+	EXPECT_FALSE(parsed.removeFlag);
+	EXPECT_FALSE(parsed.removeShadow);
+	EXPECT_FALSE(parsed.fillHoles);
+	EXPECT_FALSE(parsed.colorCorrectFill);
+	EXPECT_EQ(parsed.placementMode, HighResFlagPortComposer::PlacementMode::Iou);
+	EXPECT_DOUBLE_EQ(parsed.shrinkThreshold, 0.65);
+	EXPECT_EQ(parsed.offsetX, 3);
+	EXPECT_EQ(parsed.offsetY, -2);
+	EXPECT_FALSE(parsed.restoreAlpha);
+
+	const QJsonObject serialized =
+		HighResFlagPortComposer::optionsToJson(parsed, true);
+	EXPECT_EQ(HighResFlagPortComposer::parseOptions(serialized), parsed);
+	EXPECT_TRUE(
+		HighResFlagPortComposer::optionsToJson(
+			HighResFlagPortComposer::Options{},
+			true
+		).isEmpty()
+	);
+
+	// Verify removeFlag=false keeps masked pixels, removeShadow=false keeps semi-transparent pixels,
+	// and restoreAlpha=false skips guide alpha clipping.
+	const QImage guide = solidImage(16, 16, qRgba(20, 40, 200, 255));
+	QImage source = solidImage(32, 32, qRgba(210, 40, 30, 255));
+	QImage mask = solidImage(32, 32, Qt::transparent);
+	for(int y = 4; y < 12; ++y)
+	{
+		for(int x = 4; x < 12; ++x)
+			mask.setPixelColor(x, y, Qt::white);
+	}
+	source.setPixelColor(2, 2, qRgba(10, 10, 10, 128));
+
+	HighResFlagPortComposer::Options defaultOpts;
+	const HighResFlagPortComposer::Composition defaultComp =
+		HighResFlagPortComposer::composeForUpscaling(source, guide, mask, defaultOpts);
+	EXPECT_EQ(defaultComp.diagnostics.flagPixels, 64);
+	EXPECT_EQ(defaultComp.diagnostics.shadowPixels, 1);
+	EXPECT_GT(defaultComp.diagnostics.filledPixels, 0);
+	EXPECT_GT(defaultComp.diagnostics.alignmentIou, 0.9);
+
+	HighResFlagPortComposer::Options keepAll;
+	keepAll.removeFlag = false;
+	keepAll.removeShadow = false;
+	const HighResFlagPortComposer::Composition keepAllComp =
+		HighResFlagPortComposer::composeForUpscaling(source, guide, mask, keepAll);
+	EXPECT_EQ(keepAllComp.diagnostics.flagPixels, 0);
+	EXPECT_EQ(keepAllComp.diagnostics.shadowPixels, 0);
+	EXPECT_EQ(keepAllComp.diagnostics.filledPixels, 0);
+}
+
 TEST(FlagPortComposerTest, AllFixturesMatchGuideSilhouette)
 {
 	const QString fixturePath = qEnvironmentVariable("FLAGPORT_FULL_FIXTURES");

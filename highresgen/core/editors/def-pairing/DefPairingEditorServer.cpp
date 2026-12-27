@@ -19,6 +19,8 @@
 #include "../../../../lib/modding/ModScope.h"
 #include "../../../../lib/VCMIDirs.h"
 #include "../../../../vcmiqt/convpathqstring.h"
+#include "../../composition/FlagPortComposer.h"
+#include "../../composition/FlagPortMaskBuilder.h"
 #include "../../generation/HighResModGenerator.h"
 #include "../../generation/animation/HighResDefAnimationDecoder.h"
 #include "../../third-party/cpp-httplib/httplib.h"
@@ -1827,6 +1829,11 @@ void DefPairingEditorServer::handleEditorRequest(
 		if(path == QStringLiteral("api/config"))
 		{
 			saveConfig(response, body);
+			return;
+		}
+		if(path == QStringLiteral("api/flagport-preview"))
+		{
+			sendFlagPortPreview(response, body);
 			return;
 		}
 	}
@@ -4673,6 +4680,334 @@ void DefPairingEditorServer::sendCutoutPreview(
 	sendBytes(response, 200, encodePng(output), "image/png");
 }
 
+void DefPairingEditorServer::sendFlagPortPreview(
+	httplib::Response & response,
+	const QByteArray & body
+)
+{
+	QJsonParseError parseError;
+	const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
+	if(parseError.error != QJsonParseError::NoError || !document.isObject())
+	{
+		sendJson(response, 400, {
+			{"ok", false},
+			{"error", QStringLiteral("Invalid FlagPort preview request body.")},
+		});
+		return;
+	}
+
+	const QJsonObject object = document.object();
+	const int leftId = object.value(QStringLiteral("leftId")).toInt(-1);
+	const int leftFrame = object.value(QStringLiteral("leftFrame")).toInt(0);
+	const int rightId = object.value(QStringLiteral("rightId")).toInt(-1);
+	const int rightFrame = object.value(QStringLiteral("rightFrame")).toInt(0);
+
+	PairingItem * leftItem = mutableItemForSide(QStringLiteral("left"), leftId);
+	PairingItem * rightItem = mutableItemForSide(QStringLiteral("right"), rightId);
+	QString error;
+	if(leftItem == nullptr || rightItem == nullptr
+		|| leftFrame < 0 || rightFrame < 0
+		|| !ensureItemFrames(*leftItem, error)
+		|| !ensureItemFrames(*rightItem, error)
+		|| leftFrame >= leftItem->framePngs.size()
+		|| rightFrame >= rightItem->framePngs.size())
+	{
+		sendJson(response, 404, {
+			{"ok", false},
+			{"error", error.isEmpty()
+				? QStringLiteral("FlagPort preview frames are unavailable.")
+				: error},
+		});
+		return;
+	}
+
+	const QImage guideImage = QImage::fromData(leftItem->framePngs.at(leftFrame), "PNG");
+	const QImage sourceImage = QImage::fromData(rightItem->framePngs.at(rightFrame), "PNG");
+	if(guideImage.isNull() || sourceImage.isNull())
+	{
+		sendJson(response, 500, {
+			{"ok", false},
+			{"error", QStringLiteral("Failed to decode source or guide frame.")},
+		});
+		return;
+	}
+
+	const HighResFlagPortComposer::Options docOptions =
+		HighResFlagPortComposer::parseOptions(
+			documentProcess.value(QStringLiteral("flagport")).toObject()
+		);
+	const HighResFlagPortComposer::Options options =
+		object.contains(QStringLiteral("options")) && object.value(QStringLiteral("options")).isObject()
+			? HighResFlagPortComposer::parseOptions(
+				object.value(QStringLiteral("options")).toObject(),
+				HighResFlagPortComposer::Options{}
+			)
+			: docOptions;
+
+	const int targetFrameIndex =
+		leftFrame < leftItem->frameReferences.size()
+			? leftItem->frameReferences.at(leftFrame).second
+			: leftFrame;
+
+	QImage removalMask;
+	if(options.removeFlag)
+	{
+		QByteArray rawDefBytes;
+		const QFileInfo localFile(rightItem->localPath);
+		const QString localSuffix = localFile.suffix().toLower();
+		const bool archiveSource =
+			localFile.isFile()
+			&& !rightItem->sourceEntry.isEmpty()
+			&& (localSuffix == QStringLiteral("lod")
+				|| localSuffix == QStringLiteral("pac")
+				|| localSuffix == QStringLiteral("zip"));
+		const QString providerSourcePath = rightItem->resource
+			? resourceSourcePath(*rightItem->resource)
+			: QString();
+		const QString providerPath = rightItem->resource
+			? localResourcePath(*rightItem->resource)
+			: QString();
+		const bool useProvider =
+			rightItem->resource
+			&& !providerPath.isEmpty()
+			&& normalizedMappingPart(providerSourcePath)
+				== normalizedMappingPart(rightItem->sourcePath);
+
+		const auto tryLoadProviderDef = [&]()
+		{
+			if(!rightItem->resource || rightItem->resource->getType() != EResType::ANIMATION)
+				return;
+			try
+			{
+				const ISimpleResourceLoader * loader =
+					CResourceHandler::get(ModScope::scopeBuiltin());
+				if(!loader || !loader->existsResource(*rightItem->resource))
+					return;
+				const auto stream = loader->load(*rightItem->resource);
+				if(!stream)
+					return;
+				const auto raw = stream->readAll();
+				if(raw.second > 0 && raw.second <= std::numeric_limits<int>::max())
+				{
+					rawDefBytes = QByteArray(
+						reinterpret_cast<const char *>(raw.first.get()),
+						static_cast<int>(raw.second)
+					);
+				}
+			}
+			catch(const std::exception & ex)
+			{
+				logGlobal->warn("FlagPort preview: failed to read provider DEF %s: %s", rightItem->fileName.toStdString(), ex.what());
+			}
+		};
+
+		if(useProvider)
+		{
+			tryLoadProviderDef();
+		}
+		else if(archiveSource && rightItem->sourceEntry.endsWith(QStringLiteral(".def"), Qt::CaseInsensitive))
+		{
+			try
+			{
+				const ResourcePath entryResource(rightItem->sourceEntry.toStdString());
+				std::unique_ptr<CInputStream> stream;
+				if(localSuffix == QStringLiteral("zip"))
+				{
+					const CZipLoader loader(
+						std::string(),
+						boost::filesystem::path(rightItem->localPath.toStdWString())
+					);
+					if(loader.existsResource(entryResource))
+						stream = loader.load(entryResource);
+				}
+				else
+				{
+					const CArchiveLoader loader(
+						std::string(),
+						boost::filesystem::path(rightItem->localPath.toStdWString())
+					);
+					if(loader.existsResource(entryResource))
+						stream = loader.load(entryResource);
+				}
+				if(stream)
+				{
+					const auto raw = stream->readAll();
+					if(raw.second > 0 && raw.second <= std::numeric_limits<int>::max())
+					{
+						rawDefBytes = QByteArray(
+							reinterpret_cast<const char *>(raw.first.get()),
+							static_cast<int>(raw.second)
+						);
+					}
+				}
+			}
+			catch(const std::exception & ex)
+			{
+				logGlobal->warn("FlagPort preview: failed to read archive DEF %s: %s", rightItem->sourceEntry.toStdString(), ex.what());
+			}
+		}
+		else if(localFile.isFile() && localSuffix == QStringLiteral("def"))
+		{
+			QFile file(rightItem->localPath);
+			if(file.open(QIODevice::ReadOnly))
+				rawDefBytes = file.readAll();
+		}
+		else if(rightItem->resource)
+		{
+			tryLoadProviderDef();
+		}
+
+		if(!rawDefBytes.isEmpty())
+		{
+			std::map<size_t, std::vector<QImage>> decodedGroups;
+			std::map<size_t, std::vector<QImage>> flagRemovalMasks;
+			QString decodeError;
+			if(HighResGenerationInternal::decodeDefAnimation(
+				rawDefBytes,
+				decodedGroups,
+				decodeError,
+				&flagRemovalMasks,
+				targetFrameIndex
+			))
+			{
+				const QPair<int, int> ref =
+					rightFrame < rightItem->frameReferences.size()
+						? rightItem->frameReferences.at(rightFrame)
+						: QPair<int, int>{0, rightFrame};
+				const auto groupIt = flagRemovalMasks.find(static_cast<size_t>(ref.first));
+				if(groupIt != flagRemovalMasks.end()
+					&& ref.second >= 0
+					&& static_cast<size_t>(ref.second) < groupIt->second.size())
+				{
+					removalMask = groupIt->second.at(static_cast<size_t>(ref.second));
+				}
+			}
+		}
+
+		if(removalMask.isNull())
+		{
+			removalMask = HighResFlagPortMaskBuilder::build(
+				sourceImage,
+				{},
+				sourceImage.width(),
+				sourceImage.height(),
+				0,
+				0,
+				targetFrameIndex
+			);
+		}
+	}
+
+	HighResFlagPortComposer::Composition composition;
+	const QImage composed = HighResFlagPortComposer::composePreview(
+		sourceImage,
+		guideImage,
+		removalMask,
+		options,
+		&composition
+	);
+
+	QImage maskOverlay(sourceImage.size(), QImage::Format_RGBA8888);
+	maskOverlay.fill(Qt::transparent);
+	const QImage shadowMask = composition.shadowMask.isNull()
+		? QImage()
+		: composition.shadowMask.convertToFormat(QImage::Format_RGBA8888);
+	const QImage flagMask = composition.effectiveRemovalMask.isNull()
+		? QImage()
+		: composition.effectiveRemovalMask.convertToFormat(QImage::Format_RGBA8888);
+	const bool hasShadowMask = !shadowMask.isNull() && shadowMask.size() == maskOverlay.size();
+	const bool hasFlagMask = !flagMask.isNull() && flagMask.size() == maskOverlay.size();
+
+	if(hasShadowMask)
+	{
+		for(int y = 0; y < maskOverlay.height(); ++y)
+		{
+			const uchar * shadowRow = shadowMask.constScanLine(y);
+			uchar * outRow = maskOverlay.scanLine(y);
+			for(int x = 0; x < maskOverlay.width(); ++x)
+			{
+				if(shadowRow[x * 4 + 3] == 0)
+					continue;
+				outRow[x * 4 + 0] = 56;
+				outRow[x * 4 + 1] = 189;
+				outRow[x * 4 + 2] = 248;
+				outRow[x * 4 + 3] = 150;
+			}
+		}
+	}
+	if(hasFlagMask)
+	{
+		const int w = maskOverlay.width();
+		const int h = maskOverlay.height();
+		for(int y = 0; y < h; ++y)
+		{
+			const uchar * flagRow = flagMask.constScanLine(y);
+			uchar * outRow = maskOverlay.scanLine(y);
+			for(int x = 0; x < w; ++x)
+			{
+				if(flagRow[x * 4 + 3] == 0)
+					continue;
+				const bool isEdge =
+					x == 0 || y == 0 || x + 1 == w || y + 1 == h
+					|| flagRow[(x - 1) * 4 + 3] == 0
+					|| flagRow[(x + 1) * 4 + 3] == 0
+					|| flagMask.constScanLine(y - 1)[x * 4 + 3] == 0
+					|| flagMask.constScanLine(y + 1)[x * 4 + 3] == 0;
+				if(isEdge)
+				{
+					outRow[x * 4 + 0] = 255;
+					outRow[x * 4 + 1] = 224;
+					outRow[x * 4 + 2] = 102;
+					outRow[x * 4 + 3] = 245;
+				}
+				else
+				{
+					outRow[x * 4 + 0] = 255;
+					outRow[x * 4 + 1] = 48;
+					outRow[x * 4 + 2] = 112;
+					outRow[x * 4 + 3] = 175;
+				}
+			}
+		}
+	}
+
+	const auto toDataUrl = [](const QImage & img) -> QString
+	{
+		if(img.isNull())
+			return {};
+		const QByteArray bytes = encodePng(img);
+		if(bytes.isEmpty())
+			return {};
+		return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(bytes.toBase64());
+	};
+
+	const auto & d = composition.diagnostics;
+	sendJson(response, 200, {
+		{"ok", true},
+		{"composedDataUrl", toDataUrl(composed)},
+		{"maskOverlayDataUrl", toDataUrl(maskOverlay)},
+		{"sourceWidth", sourceImage.width()},
+		{"sourceHeight", sourceImage.height()},
+		{"guideWidth", guideImage.width()},
+		{"guideHeight", guideImage.height()},
+		{"options", HighResFlagPortComposer::optionsToJson(options, false)},
+		{"metrics", QJsonObject{
+			{"guideScale", std::round(d.guideScale * 1000.0) / 1000.0},
+			{"alignmentIou", std::round(d.alignmentIou * 10000.0) / 10000.0},
+			{"alignmentOffsetX", std::round(d.alignmentOffsetX * 100.0) / 100.0},
+			{"alignmentOffsetY", std::round(d.alignmentOffsetY * 100.0) / 100.0},
+			{"sourceScale", std::round(d.sourceScale * 1000.0) / 1000.0},
+			{"effectivePlacement", HighResFlagPortComposer::placementModeToString(d.effectivePlacement)},
+			{"flagPixels", d.flagPixels},
+			{"extendedPolePixels", d.extendedPolePixels},
+			{"shadowPixels", d.shadowPixels},
+			{"filledPixels", d.filledPixels},
+			{"colorCorrected", d.colorCorrected},
+			{"fallbackToGuide", d.fallbackToGuide},
+		}},
+	});
+}
+
 void DefPairingEditorServer::sendJson(
 	httplib::Response & response,
 	int status,
@@ -5823,6 +6158,37 @@ QJsonObject DefPairingEditorServer::mappingsDocument() const
 				process.remove(QStringLiteral("shadowMode"));
 			else
 				process[QStringLiteral("shadowMode")] = mode;
+		}
+		const QString effectiveAlgorithm = process.contains(QStringLiteral("algorithm"))
+			? process.value(QStringLiteral("algorithm")).toString().trimmed()
+			: documentProcess.value(QStringLiteral("algorithm")).toString().trimmed();
+		if(effectiveAlgorithm != QStringLiteral("special.flagport"))
+		{
+			process.remove(QStringLiteral("flagport"));
+		}
+		else if(process.contains(QStringLiteral("flagport")))
+		{
+			const HighResFlagPortComposer::Options docOpts =
+				HighResFlagPortComposer::parseOptions(
+					documentProcess.value(QStringLiteral("flagport")).toObject()
+				);
+			const HighResFlagPortComposer::Options pairOpts =
+				HighResFlagPortComposer::parseOptions(
+					process.value(QStringLiteral("flagport")).toObject(),
+					docOpts
+				);
+			const QJsonObject docJson = HighResFlagPortComposer::optionsToJson(docOpts, false);
+			const QJsonObject pairJson = HighResFlagPortComposer::optionsToJson(pairOpts, false);
+			QJsonObject diff;
+			for(auto it = pairJson.begin(); it != pairJson.end(); ++it)
+			{
+				if(docJson.value(it.key()) != it.value())
+					diff[it.key()] = it.value();
+			}
+			if(diff.isEmpty())
+				process.remove(QStringLiteral("flagport"));
+			else
+				process[QStringLiteral("flagport")] = diff;
 		}
 		if(
 			process.contains(QStringLiteral("trim"))

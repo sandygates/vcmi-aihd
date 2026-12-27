@@ -1675,12 +1675,12 @@ bool processFlagPort(
 )
 {
 	const HighResMvp::MappingLayer & guide = requireLayer(layers, "guide");
-	HighResMvp::MappingAnimationPtr sourceAnimation;
-	if(!context.loadAnimation
-		|| !context.loadAnimation("source", sourceAnimation, error)
-		|| !sourceAnimation)
-		return false;
-	HighResMvp::SpecializedFrame sourceFrame{0, 0};
+	const QJsonObject meta = metadata(mapping.metadataJson);
+	const HighResFlagPortComposer::Options options =
+		HighResFlagPortComposer::parseOptions(
+			meta.value(QStringLiteral("flagport")).toObject()
+		);
+
 	const auto sourceDefinition = std::find_if(
 		mapping.sources.begin(),
 		mapping.sources.end(),
@@ -1689,38 +1689,77 @@ bool processFlagPort(
 			return source.role == "source";
 		}
 	);
-	if(sourceDefinition != mapping.sources.end()
-		&& sourceDefinition->groupIndex
-		&& sourceDefinition->frameIndex)
-		sourceFrame = {*sourceDefinition->groupIndex, *sourceDefinition->frameIndex};
-	const auto source = sourceAnimation->find(sourceFrame);
-	if(source == sourceAnimation->end())
+	QImage sourceImage;
+	std::vector<unsigned char> paletteIndices;
+	HighResMvp::MappingAnimationPtr sourceAnimation;
+	std::string animError;
+	if(context.loadAnimation
+		&& context.loadAnimation("source", sourceAnimation, animError)
+		&& sourceAnimation)
 	{
-		error = "FlagPort source frame is unavailable.";
+		HighResMvp::SpecializedFrame sourceFrame{0, 0};
+		if(sourceDefinition != mapping.sources.end()
+			&& sourceDefinition->groupIndex
+			&& sourceDefinition->frameIndex)
+			sourceFrame = {*sourceDefinition->groupIndex, *sourceDefinition->frameIndex};
+		const auto source = sourceAnimation->find(sourceFrame);
+		if(source == sourceAnimation->end())
+		{
+			error = "FlagPort source frame is unavailable.";
+			return false;
+		}
+		sourceImage = toQImage(source->second.image);
+		if(source->second.paletteIndices.size()
+			== static_cast<size_t>(source->second.image.width)
+				* source->second.image.height)
+		{
+			paletteIndices = source->second.paletteIndices;
+		}
+	}
+	else
+	{
+		const auto sourceLayerIt = std::find_if(
+			layers.begin(),
+			layers.end(),
+			[](const HighResMvp::MappingLayer & layer)
+			{
+				return layer.role == "source";
+			}
+		);
+		if(sourceLayerIt != layers.end())
+		{
+			sourceImage = toQImage(sourceLayerIt->image);
+		}
+		else
+		{
+			error = animError.empty()
+				? "FlagPort source frame is unavailable."
+				: animError;
+			return false;
+		}
+	}
+	if(sourceImage.isNull())
+	{
+		error = "FlagPort source image is unavailable.";
 		return false;
 	}
-	if(source->second.paletteIndices.size()
-		!= static_cast<size_t>(source->second.image.width)
-			* source->second.image.height)
-	{
-		error = "FlagPort source palette indices are missing.";
-		return false;
-	}
-	const QImage sourceImage = toQImage(source->second.image);
 	const QImage guideImage = toQImage(guide.image);
-	const QImage removalMask = HighResFlagPortMaskBuilder::build(
-		sourceImage,
-		source->second.paletteIndices,
-		static_cast<int>(source->second.image.width),
-		static_cast<int>(source->second.image.height),
-		0,
-		0,
-		static_cast<int>(mapping.target.frameIndex.value_or(0))
-	);
+	const QImage removalMask = options.removeFlag
+		? HighResFlagPortMaskBuilder::build(
+			sourceImage,
+			paletteIndices,
+			sourceImage.width(),
+			sourceImage.height(),
+			0,
+			0,
+			static_cast<int>(mapping.target.frameIndex.value_or(0))
+		)
+		: QImage();
 	const auto composition = HighResFlagPortComposer::composeForUpscaling(
 		sourceImage,
 		guideImage,
-		removalMask
+		removalMask,
+		options
 	);
 	HighResMvp::DecodedImage upscaledSource;
 	if(composition.image.isNull())
@@ -1741,8 +1780,10 @@ bool processFlagPort(
 		guideImage.size() * 4
 	);
 	HighResMvp::DecodedImage x4Decoded;
-	if(!fromQImage(x4, x4Decoded, error)
-		|| !restoreUpscaledAlpha(guide.image, x4Decoded, error))
+	if(!fromQImage(x4, x4Decoded, error))
+		return false;
+	if(options.restoreAlpha
+		&& !restoreUpscaledAlpha(guide.image, x4Decoded, error))
 		return false;
 	return finalizeAtScale(
 		toQImage(x4Decoded),

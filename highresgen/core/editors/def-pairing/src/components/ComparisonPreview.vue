@@ -8,13 +8,17 @@ import {
   watch,
 } from "vue";
 import {
+  ChevronDown,
+  ChevronUp,
   ClipboardPaste,
   Copy,
+  Flag,
   FlipHorizontal2,
   Frame,
   Layers,
   LocateFixed,
   Maximize2,
+  RotateCcw,
   Scissors,
 } from "@lucide/vue";
 import CompositePlacementsEditor from "./CompositePlacementsEditor.vue";
@@ -289,6 +293,232 @@ const activeCutoutMode = computed(() => {
 const isAdventureFrame = computed(() => {
   return props.pair?.process?.algorithm === "special.adventure-frame";
 });
+
+const FLAGPORT_DEFAULTS = {
+  removeFlag: true,
+  removeShadow: true,
+  fillHoles: true,
+  colorCorrectFill: true,
+  placementMode: "auto",
+  shrinkThreshold: 0.82,
+  offsetX: 0,
+  offsetY: 0,
+  restoreAlpha: true,
+};
+
+const isFlagPort = computed(() => {
+  if (!props.pair) {
+    return false;
+  }
+  const pairAlgo = String(props.pair?.process?.algorithm || "").trim();
+  if (pairAlgo) {
+    return pairAlgo === "special.flagport";
+  }
+  return String(props.documentProcess?.algorithm || "").trim() === "special.flagport";
+});
+
+const savedFlagPortOptions = computed(() => {
+  const normalize = (raw, base) => {
+    const out = { ...base };
+    if (!raw || typeof raw !== "object") return out;
+    for (const key of ["removeFlag", "removeShadow", "fillHoles", "colorCorrectFill", "restoreAlpha"]) {
+      if (typeof raw[key] === "boolean") out[key] = raw[key];
+    }
+    if (typeof raw.placementMode === "string") {
+      const m = raw.placementMode.trim().toLowerCase();
+      if (["auto", "iou", "bounds"].includes(m)) out.placementMode = m;
+    }
+    if (Number.isFinite(Number(raw.shrinkThreshold))) {
+      out.shrinkThreshold = Math.round(Math.min(2, Math.max(0.1, Number(raw.shrinkThreshold))) * 100) / 100;
+    }
+    if (Number.isFinite(Number(raw.offsetX))) {
+      out.offsetX = Math.min(256, Math.max(-256, Math.round(Number(raw.offsetX))));
+    }
+    if (Number.isFinite(Number(raw.offsetY))) {
+      out.offsetY = Math.min(256, Math.max(-256, Math.round(Number(raw.offsetY))));
+    }
+    return out;
+  };
+  const docOpts = normalize(props.documentProcess?.flagport, FLAGPORT_DEFAULTS);
+  return normalize(props.pair?.process?.flagport, docOpts);
+});
+
+const flagPortOptionsModified = computed(() => {
+  const opts = savedFlagPortOptions.value;
+  return Object.keys(FLAGPORT_DEFAULTS).some((key) => opts[key] !== FLAGPORT_DEFAULTS[key]);
+});
+
+const flagPortPlacementOptions = computed(() => [
+  { value: "auto", label: t("flagportPlacementAuto"), title: t("flagportPlacementAutoTitle") },
+  { value: "iou", label: t("flagportPlacementIou"), title: t("flagportPlacementIouTitle") },
+  { value: "bounds", label: t("flagportPlacementBounds"), title: t("flagportPlacementBoundsTitle") },
+]);
+
+const showFlagPortPanel = ref(true);
+const showFlagPortMask = ref(true);
+const showFlagPortComposed = ref(true);
+const flagPortComposedOpacity = ref(100);
+const flagPortLoading = ref(false);
+const flagPortPreview = ref(null);
+const flagPortPreviewCache = new Map();
+let flagPortFetchToken = 0;
+let flagPortDebounceTimer = null;
+
+function flagPortCacheKey(leftId, leftFrame, rightId, rightFrame, options, cacheRev) {
+  return `${leftId}:${leftFrame}:${rightId}:${rightFrame}:${cacheRev}:${JSON.stringify(options)}`;
+}
+
+async function fetchFlagPortPreviewNow() {
+  if (!isFlagPort.value || !previewLeft.value || !previewRight.value) {
+    flagPortPreview.value = null;
+    flagPortLoading.value = false;
+    return;
+  }
+  const leftId = previewLeft.value.id;
+  const leftFrame = displayLeftFrame.value;
+  const rightId = previewRight.value.id;
+  const rightFrame = displayRightFrame.value;
+  const options = { ...savedFlagPortOptions.value };
+  const key = flagPortCacheKey(leftId, leftFrame, rightId, rightFrame, options, props.cacheKey);
+  const cached = flagPortPreviewCache.get(key);
+  if (cached) {
+    flagPortPreview.value = cached;
+    flagPortLoading.value = false;
+    return;
+  }
+  const token = ++flagPortFetchToken;
+  flagPortLoading.value = true;
+  try {
+    const payload = await api.request("api/flagport-preview", {
+      method: "POST",
+      body: JSON.stringify({
+        leftId,
+        leftFrame,
+        rightId,
+        rightFrame,
+        options,
+      }),
+    });
+    if (token !== flagPortFetchToken) {
+      return;
+    }
+    if (flagPortPreviewCache.size >= 64) {
+      const oldestKey = flagPortPreviewCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        flagPortPreviewCache.delete(oldestKey);
+      }
+    }
+    flagPortPreviewCache.set(key, payload);
+    flagPortPreview.value = payload;
+  } catch {
+    if (token === flagPortFetchToken) {
+      flagPortPreview.value = null;
+    }
+  } finally {
+    if (token === flagPortFetchToken) {
+      flagPortLoading.value = false;
+    }
+  }
+}
+
+function scheduleFlagPortPreview(immediate = false) {
+  clearTimeout(flagPortDebounceTimer);
+  if (!isFlagPort.value) {
+    flagPortFetchToken += 1;
+    flagPortPreview.value = null;
+    flagPortLoading.value = false;
+    return;
+  }
+  if (immediate) {
+    void fetchFlagPortPreviewNow();
+    return;
+  }
+  flagPortDebounceTimer = setTimeout(() => {
+    void fetchFlagPortPreviewNow();
+  }, 80);
+}
+
+watch(
+  () => [
+    isFlagPort.value,
+    previewLeft.value?.id ?? null,
+    displayLeftFrame.value,
+    previewRight.value?.id ?? null,
+    displayRightFrame.value,
+    JSON.stringify(savedFlagPortOptions.value),
+    props.cacheKey,
+  ],
+  ([enabled], [prevEnabled]) => {
+    scheduleFlagPortPreview(enabled && !prevEnabled);
+  },
+  { immediate: true }
+);
+
+const showFlagPortComposedImage = computed(() => {
+  return Boolean(
+    isFlagPort.value
+    && showFlagPortComposed.value
+    && flagPortPreview.value?.composedDataUrl
+    && !showCropResultOverlay.value
+    && !showCompositePreviewOverlay.value
+  );
+});
+
+const flagPortComposedImageStyle = computed(() => {
+  const opacity = clamp(Number(flagPortComposedOpacity.value), 0, 100) / 100;
+  if (showTargetHdOverlay.value && effectiveTargetHdMode.value === "split") {
+    const percent = clamp(targetSplitPercent.value, 0, 100);
+    return {
+      opacity,
+      clipPath: `inset(0 ${100 - percent}% 0 0)`,
+    };
+  }
+  if (showTargetHdOverlay.value && effectiveTargetHdMode.value === "hd") {
+    return { opacity: 0 };
+  }
+  return { opacity };
+});
+
+const showFlagPortMaskImage = computed(() => {
+  return Boolean(
+    isFlagPort.value
+    && showFlagPortMask.value
+    && flagPortPreview.value?.maskOverlayDataUrl
+  );
+});
+
+function toggleFlagPort() {
+  if (!props.pair) {
+    return;
+  }
+  const nextEnabled = !isFlagPort.value;
+  if (nextEnabled) {
+    showFlagPortPanel.value = true;
+  }
+  emit("update-process", {
+    flagportEnabled: nextEnabled,
+    toastMessage: nextEnabled ? t("toastFlagportOn") : t("toastFlagportOff"),
+  });
+}
+
+function updateFlagPortOption(key, value) {
+  if (!props.pair || !isFlagPort.value) {
+    return;
+  }
+  emit("update-process", {
+    flagport: { [key]: value },
+  });
+}
+
+function resetFlagPortOptions() {
+  if (!props.pair || !isFlagPort.value) {
+    return;
+  }
+  emit("update-process", {
+    flagport: null,
+    toastMessage: t("toastFlagportReset"),
+  });
+}
 
 const allowsNegativeCrop = computed(() => {
   return props.pair?.process?.algorithm !== "special.crop-upscaled";
@@ -4055,6 +4285,7 @@ function discardAllUnsaved() {
 }
 
 onBeforeUnmount(() => {
+  clearTimeout(flagPortDebounceTimer);
   wellResizeObserver?.disconnect();
   wellResizeObserver = null;
   stopPan();
@@ -4297,6 +4528,46 @@ defineExpose({
         </template>
       </div>
       <div
+        v-if="mode !== 'diff'"
+        class="flagport-control-group preview-control-group"
+        :class="{ 'is-active': isFlagPort }"
+      >
+        <button
+          class="preview-position-reset flagport-toggle-button"
+          :class="{ 'is-active': isFlagPort }"
+          type="button"
+          :disabled="!pair"
+          :aria-pressed="isFlagPort"
+          :title="t('flagportToggleTitle')"
+          @click="toggleFlagPort"
+        >
+          <Flag />
+          {{ t("flagportToggle") }}
+        </button>
+        <template v-if="pair && isFlagPort">
+          <span
+            v-if="flagPortPreview?.metrics"
+            class="flagport-iou-pill"
+            :class="{ 'is-warn': flagPortPreview.metrics.fallbackToGuide }"
+            :title="flagPortPreview.metrics.fallbackToGuide ? t('flagportFallbackWarn') : t('flagportMetricIou', { v: (flagPortPreview.metrics.alignmentIou * 100).toFixed(1) })"
+          >
+            {{ flagPortPreview.metrics.fallbackToGuide
+              ? t("flagportFallbackWarn")
+              : `${(flagPortPreview.metrics.alignmentIou * 100).toFixed(0)}%` }}
+          </span>
+          <button
+            class="flagport-expand-button"
+            type="button"
+            :aria-expanded="showFlagPortPanel"
+            :title="t('flagportPanelToggleTitle')"
+            @click="showFlagPortPanel = !showFlagPortPanel"
+          >
+            <ChevronUp v-if="showFlagPortPanel" />
+            <ChevronDown v-else />
+          </button>
+        </template>
+      </div>
+      <div
         v-if="mode !== 'diff' && isAdventureFrame"
         class="segmented preview-control-group"
         role="group"
@@ -4366,6 +4637,199 @@ defineExpose({
         <ClipboardPaste />
         {{ t("pasteConfig") }}
       </button>
+    </div>
+
+    <div
+      v-if="isFlagPort && showFlagPortPanel && pair && mode !== 'diff'"
+      class="flagport-editor-panel"
+    >
+      <div class="flagport-editor-row">
+        <span class="editor-section-title">{{ t("flagportPanelTitle") }}</span>
+        <div class="flagport-toggles-group">
+          <label class="crop-check-field" :title="t('flagportRemoveFlagTitle')">
+            <input
+              type="checkbox"
+              :checked="savedFlagPortOptions.removeFlag"
+              @change="updateFlagPortOption('removeFlag', $event.target.checked)"
+            >
+            <span>{{ t("flagportRemoveFlag") }}</span>
+          </label>
+          <label class="crop-check-field" :title="t('flagportRemoveShadowTitle')">
+            <input
+              type="checkbox"
+              :checked="savedFlagPortOptions.removeShadow"
+              @change="updateFlagPortOption('removeShadow', $event.target.checked)"
+            >
+            <span>{{ t("flagportRemoveShadow") }}</span>
+          </label>
+          <label class="crop-check-field" :title="t('flagportFillHolesTitle')">
+            <input
+              type="checkbox"
+              :checked="savedFlagPortOptions.fillHoles"
+              :disabled="!savedFlagPortOptions.removeFlag"
+              @change="updateFlagPortOption('fillHoles', $event.target.checked)"
+            >
+            <span>{{ t("flagportFillHoles") }}</span>
+          </label>
+          <label class="crop-check-field" :title="t('flagportColorCorrectTitle')">
+            <input
+              type="checkbox"
+              :checked="savedFlagPortOptions.colorCorrectFill"
+              :disabled="!savedFlagPortOptions.removeFlag || !savedFlagPortOptions.fillHoles"
+              @change="updateFlagPortOption('colorCorrectFill', $event.target.checked)"
+            >
+            <span>{{ t("flagportColorCorrect") }}</span>
+          </label>
+          <label class="crop-check-field" :title="t('flagportRestoreAlphaTitle')">
+            <input
+              type="checkbox"
+              :checked="savedFlagPortOptions.restoreAlpha"
+              @change="updateFlagPortOption('restoreAlpha', $event.target.checked)"
+            >
+            <span>{{ t("flagportRestoreAlpha") }}</span>
+          </label>
+        </div>
+        <div class="flagport-view-group">
+          <label class="crop-check-field" :title="t('flagportShowMaskTitle')">
+            <input v-model="showFlagPortMask" type="checkbox">
+            <span>{{ t("flagportShowMask") }}</span>
+          </label>
+          <span class="flagport-legend" aria-hidden="true">
+            <span class="flagport-legend-dot is-flag" />{{ t("flagportLegendFlag") }}
+            <span class="flagport-legend-dot is-shadow" />{{ t("flagportLegendShadow") }}
+          </span>
+          <label class="crop-check-field" :title="t('flagportShowComposedTitle')">
+            <input v-model="showFlagPortComposed" type="checkbox">
+            <span>{{ t("flagportShowComposed") }}</span>
+          </label>
+          <label
+            v-if="showFlagPortComposed"
+            class="flagport-opacity-field"
+            :title="t('flagportOpacityTitle')"
+          >
+            <input
+              v-model.number="flagPortComposedOpacity"
+              type="range"
+              min="0"
+              max="100"
+              step="5"
+            >
+            <span>{{ flagPortComposedOpacity }}%</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="flagport-editor-row">
+        <div class="flagport-placement-group">
+          <div
+            class="segmented"
+            role="group"
+            :aria-label="t('flagportPlacementAria')"
+          >
+            <button
+              v-for="opt in flagPortPlacementOptions"
+              :key="opt.value"
+              type="button"
+              :class="{ 'is-active': savedFlagPortOptions.placementMode === opt.value }"
+              :title="opt.title"
+              @click="updateFlagPortOption('placementMode', opt.value)"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+          <label
+            v-if="savedFlagPortOptions.placementMode === 'auto'"
+            class="crop-number-field flagport-threshold-field"
+            :title="t('flagportThresholdTitle')"
+          >
+            <span>{{ t("flagportThresholdLabel") }}</span>
+            <input
+              type="number"
+              min="0.1"
+              max="2.0"
+              step="0.02"
+              :value="savedFlagPortOptions.shrinkThreshold"
+              @change="updateFlagPortOption('shrinkThreshold', Number($event.target.value))"
+            >
+          </label>
+          <label class="crop-number-field" :title="t('flagportOffsetXTitle')">
+            <span>ΔX</span>
+            <input
+              type="number"
+              min="-256"
+              max="256"
+              step="1"
+              :value="savedFlagPortOptions.offsetX"
+              @change="updateFlagPortOption('offsetX', Number($event.target.value))"
+            >
+          </label>
+          <label class="crop-number-field" :title="t('flagportOffsetYTitle')">
+            <span>ΔY</span>
+            <input
+              type="number"
+              min="-256"
+              max="256"
+              step="1"
+              :value="savedFlagPortOptions.offsetY"
+              @change="updateFlagPortOption('offsetY', Number($event.target.value))"
+            >
+          </label>
+          <button
+            v-if="flagPortOptionsModified"
+            class="preview-image-toggle flagport-reset-btn"
+            type="button"
+            :title="t('flagportResetDefaultsTitle')"
+            @click="resetFlagPortOptions"
+          >
+            <RotateCcw />
+            {{ t("flagportResetDefaults") }}
+          </button>
+        </div>
+
+        <div class="flagport-metrics-group">
+          <span v-if="flagPortLoading" class="flagport-metric-badge">
+            {{ t("flagportLoading") }}
+          </span>
+          <template v-else-if="flagPortPreview?.metrics">
+            <span
+              v-if="flagPortPreview.metrics.fallbackToGuide"
+              class="flagport-metric-badge is-warn"
+            >
+              {{ t("flagportFallbackWarn") }}
+            </span>
+            <span class="flagport-metric-badge">
+              {{ t("flagportMetricIou", { v: (flagPortPreview.metrics.alignmentIou * 100).toFixed(1) }) }}
+            </span>
+            <span class="flagport-metric-badge">
+              {{ t("flagportMetricScale", { v: Number(flagPortPreview.metrics.guideScale).toFixed(2) }) }}
+            </span>
+            <span class="flagport-metric-badge">
+              {{ flagPortPreview.metrics.effectivePlacement === "iou"
+                ? t("flagportMetricPlacementIou")
+                : t("flagportMetricPlacementBounds") }}
+            </span>
+            <span class="flagport-metric-badge">
+              {{ flagPortPreview.metrics.extendedPolePixels > 0
+                ? t("flagportMetricFlagPxExt", {
+                  count: flagPortPreview.metrics.flagPixels,
+                  ext: flagPortPreview.metrics.extendedPolePixels,
+                })
+                : t("flagportMetricFlagPx", { count: flagPortPreview.metrics.flagPixels }) }}
+            </span>
+            <span class="flagport-metric-badge">
+              {{ t("flagportMetricShadowPx", { count: flagPortPreview.metrics.shadowPixels }) }}
+            </span>
+            <span
+              v-if="savedFlagPortOptions.removeFlag && savedFlagPortOptions.fillHoles"
+              class="flagport-metric-badge"
+            >
+              {{ flagPortPreview.metrics.colorCorrected
+                ? t("flagportMetricFillPxColor", { count: flagPortPreview.metrics.filledPixels })
+                : t("flagportMetricFillPx", { count: flagPortPreview.metrics.filledPixels }) }}
+            </span>
+          </template>
+        </div>
+      </div>
     </div>
 
     <div
@@ -4739,6 +5203,14 @@ defineExpose({
                 draggable="false"
                 @load="handleLeftHdLoad"
               >
+              <img
+                v-if="showFlagPortComposedImage"
+                class="flagport-composed-overlay"
+                :style="flagPortComposedImageStyle"
+                :src="flagPortPreview.composedDataUrl"
+                alt=""
+                draggable="false"
+              >
               <canvas
                 v-if="showCropResultOverlay"
                 ref="cropOverlayCanvas"
@@ -4869,6 +5341,16 @@ defineExpose({
               :class="{ 'is-flipped-x': savedFlipX }"
               :style="sourceFitImageStyle"
               :src="edgeSource"
+              :data-fit="effectiveSourceFit"
+              alt=""
+              draggable="false"
+            >
+            <img
+              v-if="showFlagPortMaskImage"
+              class="flagport-mask-overlay source-fit-image"
+              :class="{ 'is-flipped-x': savedFlipX }"
+              :style="sourceFitImageStyle"
+              :src="flagPortPreview.maskOverlayDataUrl"
               :data-fit="effectiveSourceFit"
               alt=""
               draggable="false"

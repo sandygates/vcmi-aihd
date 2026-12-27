@@ -18,6 +18,8 @@ import {
   resetMappingPreviewFit,
   selectedMappingPair,
   setMappingCutoutEnabled,
+  setMappingFlagPortComposed,
+  setMappingFlagPortMask,
   setMappingHdMode,
   setMappingPreviewZoom,
   toggleMappingPreviewFit,
@@ -54,6 +56,8 @@ const previewSubtle = computed(() => {
 const hdModesRef = ref(null);
 const cutoutToggleRef = ref(null);
 const cutoutInputRef = ref(null);
+const flagPortComposedToggleRef = ref(null);
+const flagPortMaskToggleRef = ref(null);
 const zoomInputRef = ref(null);
 const zoomValueRef = ref(null);
 const stageRef = ref(null);
@@ -77,6 +81,8 @@ onMounted(() => {
     ],
     mappingPreviewCutoutToggle: cutoutToggleRef.value,
     mappingPreviewCutout: cutoutInputRef.value,
+    mappingPreviewFlagPortComposedToggle: flagPortComposedToggleRef.value,
+    mappingPreviewFlagPortMaskToggle: flagPortMaskToggleRef.value,
     mappingPreviewZoom: zoomInputRef.value,
     mappingPreviewZoomValue: zoomValueRef.value,
     mappingPreviewStage: stageRef.value,
@@ -162,6 +168,32 @@ onBeforeUnmount(() => {
               @change="setMappingCutoutEnabled($event.target.checked)"
             >
             <span>{{ t("mapping.cutoutToggle") }}</span>
+          </label>
+          <label
+            ref="flagPortComposedToggleRef"
+            class="mapping-preview-cutout-toggle"
+            :title="t('mapping.flagportComposedToggleTitle')"
+            hidden
+          >
+            <input
+              type="checkbox"
+              :checked="artReplaceState.mappingPreviewFlagPortComposed"
+              @change="setMappingFlagPortComposed($event.target.checked)"
+            >
+            <span>{{ t("mapping.flagportComposedToggle") }}</span>
+          </label>
+          <label
+            ref="flagPortMaskToggleRef"
+            class="mapping-preview-cutout-toggle"
+            :title="t('mapping.flagportMaskToggleTitle')"
+            hidden
+          >
+            <input
+              type="checkbox"
+              :checked="artReplaceState.mappingPreviewFlagPortMask"
+              @change="setMappingFlagPortMask($event.target.checked)"
+            >
+            <span>{{ t("mapping.flagportMaskToggle") }}</span>
           </label>
           <div class="preview-zoom-group mapping-preview-zoom-group">
             <label

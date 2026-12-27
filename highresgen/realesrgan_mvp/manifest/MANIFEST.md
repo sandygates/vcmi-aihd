@@ -331,7 +331,7 @@ highres_realesrgan_core.exe --manifest path/to/job.json
 - `special.foreground`：结合已有引导轮廓合成 X4 源图。用于 `ILCK82 -> ILCK*` 与 `IMRL82 -> IMRL*`。
 - `special.creature-small`：应用预计算的 BiRefNet 轮廓图集执行 `TWCRPORT -> CPRSMALL`；不含该图集的构建回退至旧版引导抠图/拒绝路径。
 - `special.spellint`：为 `SPELLINT` 执行 `SPELLSCR` 帧偏移、背景提取、X4 推理、确定性目标缩放与合成。
-- `special.flagport`：移除源图旗帜、将巢穴与引导图合成、执行 X4 推理并恢复引导 alpha 遮罩。
+- `special.flagport`：移除源图旗帜/旗杆与半透明阴影、按引导图回填空洞并执行 IoU 轮廓对齐合成，随后执行 X4 推理并按 xBRZ 恢复引导 alpha 遮罩；支持 `process.flagport` 可选配置对象（`removeFlag`、`removeShadow`、`fillHoles`、`colorCorrectFill`、`placementMode`: `'auto'|'iou'|'bounds'`、`shrinkThreshold`、`offsetX`、`offsetY`、`restoreAlpha`），亦可用于任意映射的 DEF 或静态源图。
 - `special.hero-info-icons`：使用 6 个高分辨率 `PSKILL` 帧重新合成 `ADSTATHR` 中的 5 个主属性图标区域。
 - `special.menu-keying`：在 X4 推理前按配置菜单背景对 `config/mainmenu.json` 布局项执行抠像。
 - `special.crop-upscaled`：对共享源图执行 X4 超分并裁剪目标矩形，用于共享背景 `GAMSELBK -> MAINMENU`。

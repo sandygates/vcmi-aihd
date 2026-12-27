@@ -1453,6 +1453,22 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 					);
 				}
 			}
+			QJsonObject flagportConfig;
+			if(process.contains(QStringLiteral("flagport")))
+			{
+				const QJsonValue value = process.value(QStringLiteral("flagport"));
+				if(value.isObject())
+				{
+					flagportConfig = value.toObject();
+				}
+				else if(!value.isNull())
+				{
+					warnProcessField(
+						QStringLiteral("flagport"),
+						QStringLiteral("expected an object")
+					);
+				}
+			}
 			std::optional<int> trimThreshold;
 			if(process.contains(QStringLiteral("trim")))
 			{
@@ -2078,6 +2094,8 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				.trimmed();
 			if(usesCleanTargetBackground && targetRole.isEmpty())
 				targetRole = QStringLiteral("background");
+			if(configuredAlgorithm == QStringLiteral("special.flagport") && targetRole.isEmpty())
+				targetRole = QStringLiteral("guide");
 			if((specializedAlgorithm || usesCleanTargetBackground) && !targetRole.isEmpty())
 			{
 				definition.sources.push_back(HighResMappingSource{
@@ -2747,6 +2765,8 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 			}
 			if(!shadowMode.isEmpty() && shadowMode != QStringLiteral("auto"))
 				metadata["shadowMode"] = shadowMode;
+			if(!flagportConfig.isEmpty())
+				metadata["flagport"] = flagportConfig;
 			if(trimThreshold && !crop.valid)
 				metadata["trim"] = *trimThreshold;
 			if(crop.valid)
