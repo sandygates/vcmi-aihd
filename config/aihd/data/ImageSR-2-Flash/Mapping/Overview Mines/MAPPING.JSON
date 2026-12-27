@@ -1,12 +1,10 @@
 {
-    "version": 1,
-    "process": {
-        "fit": "ASPECT_FIT",
-        "cutout": "NONE",
-        "algorithm": "special.flagport",
-        "sourceRole": "source",
-        "targetRole": "guide"
-    },
+    "animations": [
+        {
+            "source": "DATA/H3SPRITE.LOD|AVMSAWG0.DEF",
+            "target": "DATA/H3SPRITE.LOD|OVMINES.DEF"
+        }
+    ],
     "mapping": [
         {
             "source": "DATA/H3SPRITE.LOD|AVMSAWG0.DEF:0:0",
@@ -36,5 +34,18 @@
             "source": "DATA/H3SPRITE.LOD|AVMGOLD0.DEF:0:0",
             "target": "DATA/H3SPRITE.LOD|OVMINES.DEF:0:6"
         }
-    ]
+    ],
+    "masks": {
+    },
+    "process": {
+        "algorithm": "special.flagport",
+        "cutout": "NONE",
+        "fit": "ASPECT_FIT",
+        "flagport": {
+            "restoreAlpha": false
+        },
+        "sourceRole": "source",
+        "targetRole": "guide"
+    },
+    "version": 1
 }

@@ -1289,7 +1289,20 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 			QJsonObject process = rootProcess;
 			for(const QString & key : entryProcess.keys())
 			{
-				process[key] = entryProcess.value(key);
+				if(key == QStringLiteral("flagport")
+					&& process.value(key).isObject()
+					&& entryProcess.value(key).isObject())
+				{
+					QJsonObject mergedFlagport = process.value(key).toObject();
+					const QJsonObject entryFlagport = entryProcess.value(key).toObject();
+					for(auto it = entryFlagport.begin(); it != entryFlagport.end(); ++it)
+						mergedFlagport[it.key()] = it.value();
+					process[key] = mergedFlagport;
+				}
+				else
+				{
+					process[key] = entryProcess.value(key);
+				}
 			}
 			const std::string fit = normalizedFit(
 				process.value(QStringLiteral("fit")).toString()

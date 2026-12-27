@@ -5,7 +5,10 @@
         "cutout": "NONE",
         "algorithm": "special.flagport",
         "sourceRole": "source",
-        "targetRole": "guide"
+        "targetRole": "guide",
+        "flagport": {
+            "restoreAlpha": false
+        }
     },
     "mapping": [
         {
