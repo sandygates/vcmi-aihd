@@ -259,6 +259,7 @@ function savePersistedViewState() {
         || "",
       zoom: artReplaceState.mappingPreviewZoom,
       zoomManual: Boolean(artReplaceState.mappingPreviewZoomManual),
+      panVersion: 2,
       panX: Number.isFinite(artReplaceState.mappingPreviewPanX)
         ? artReplaceState.mappingPreviewPanX
         : 0.5,
@@ -353,6 +354,7 @@ function loadPersistedViewState() {
       pairKey: String(saved.mappingPreview.pairKey || ""),
       zoom: positiveFinite(saved.mappingPreview.zoom),
       zoomManual: Boolean(saved.mappingPreview.zoomManual),
+      panVersion: Number(saved.mappingPreview.panVersion || 0),
       panX: nonNegativeFinite(saved.mappingPreview.panX),
       panY: nonNegativeFinite(saved.mappingPreview.panY),
     };

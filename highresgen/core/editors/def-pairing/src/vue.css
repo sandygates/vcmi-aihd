@@ -864,10 +864,10 @@ body.is-resizing-panes {
 }
 
 .screenshot-stage[data-mode="side"] .screenshot-side:last-of-type .target-preview-box {
-  left: 4px;
+  left: 50%;
   transform:
     translate(
-      var(--pan-x, 0px),
+      calc(-50% + var(--pan-x, 0px)),
       calc(-50% + var(--pan-y, 0px))
     );
 }

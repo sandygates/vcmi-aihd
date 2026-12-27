@@ -19,6 +19,7 @@
 #include "../../../../lib/modding/ModScope.h"
 #include "../../../../lib/VCMIDirs.h"
 #include "../../../../vcmiqt/convpathqstring.h"
+#include "../../composition/CleanBackgroundCore.h"
 #include "../../composition/FlagPortComposer.h"
 #include "../../composition/FlagPortMaskBuilder.h"
 #include "../../composition/H3ShadowCore.h"
@@ -614,10 +615,8 @@ QString explicitCutoutFromProcess(const QJsonObject & process)
 		.toString()
 		.trimmed()
 		.toLower();
-	if(cutout == QStringLiteral("manual"))
+	if(cutout == QStringLiteral("manual") || cutout == QStringLiteral("auto"))
 		return QStringLiteral("manual");
-	if(cutout == QStringLiteral("auto"))
-		return QStringLiteral("auto");
 	return QStringLiteral("none");
 }
 
@@ -1840,6 +1839,11 @@ void DefPairingEditorServer::handleEditorRequest(
 		if(path == QStringLiteral("api/h3shadow-preview"))
 		{
 			sendH3ShadowPreview(response, body);
+			return;
+		}
+		if(path == QStringLiteral("api/clean-background-preview"))
+		{
+			sendCleanBackgroundPreview(response, body);
 			return;
 		}
 	}
@@ -3087,9 +3091,10 @@ void DefPairingEditorServer::savePairs(
 			.toString(QStringLiteral("none"))
 			.trimmed()
 			.toLower();
+		if(cutoutMode == QStringLiteral("auto"))
+			cutoutMode = QStringLiteral("manual");
 		if(
-			cutoutMode != QStringLiteral("auto")
-			&& cutoutMode != QStringLiteral("manual")
+			cutoutMode != QStringLiteral("manual")
 			&& cutoutMode != QStringLiteral("builtin")
 		)
 			cutoutMode = QStringLiteral("none");
@@ -5595,6 +5600,132 @@ void DefPairingEditorServer::sendH3ShadowPreview(
 	});
 }
 
+void DefPairingEditorServer::sendCleanBackgroundPreview(
+	httplib::Response & response,
+	const QByteArray & body
+)
+{
+	QJsonParseError parseError;
+	const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
+	if(parseError.error != QJsonParseError::NoError || !document.isObject())
+	{
+		sendJson(response, 400, {
+			{"ok", false},
+			{"error", QStringLiteral("Invalid clean background preview request body.")},
+		});
+		return;
+	}
+
+	const QJsonObject object = document.object();
+	const int leftId = object.value(QStringLiteral("leftId")).toInt(-1);
+	const int leftFrame = object.value(QStringLiteral("leftFrame")).toInt(0);
+
+	PairingItem * leftItem = mutableItemForSide(QStringLiteral("left"), leftId);
+	QString error;
+	if(leftItem == nullptr
+		|| leftFrame < 0
+		|| !ensureItemFrames(*leftItem, error)
+		|| leftFrame >= leftItem->framePngs.size())
+	{
+		sendJson(response, 404, {
+			{"ok", false},
+			{"error", error.isEmpty()
+				? QStringLiteral("Clean background preview frame is unavailable.")
+				: error},
+		});
+		return;
+	}
+
+	QImage baseImage = QImage::fromData(leftItem->framePngs.at(leftFrame), "PNG");
+	if(baseImage.isNull())
+	{
+		sendJson(response, 500, {
+			{"ok", false},
+			{"error", QStringLiteral("Failed to decode target frame.")},
+		});
+		return;
+	}
+	baseImage = baseImage.convertToFormat(QImage::Format_RGBA8888);
+
+	const int w = baseImage.width();
+	const int h = baseImage.height();
+	const auto packContiguousRgba = [](const QImage & img) -> std::vector<unsigned char>
+	{
+		const int width = img.width();
+		const int height = img.height();
+		std::vector<unsigned char> buf(static_cast<size_t>(width) * height * 4, 0);
+		for(int y = 0; y < height; ++y)
+		{
+			std::memcpy(
+				buf.data() + static_cast<size_t>(y) * width * 4,
+				img.constScanLine(y),
+				static_cast<size_t>(width) * 4
+			);
+		}
+		return buf;
+	};
+
+	const std::vector<unsigned char> baseRgba = packContiguousRgba(baseImage);
+	std::vector<std::vector<unsigned char>> siblingStorage;
+	siblingStorage.reserve(static_cast<size_t>(leftItem->framePngs.size()));
+	std::vector<const unsigned char *> siblingPtrs;
+	siblingPtrs.reserve(static_cast<size_t>(leftItem->framePngs.size()));
+	for(int i = 0; i < leftItem->framePngs.size(); ++i)
+	{
+		if(i == leftFrame)
+			continue;
+		QImage sibling = QImage::fromData(leftItem->framePngs.at(i), "PNG");
+		if(sibling.isNull() || sibling.width() != w || sibling.height() != h)
+			continue;
+		sibling = sibling.convertToFormat(QImage::Format_RGBA8888);
+		siblingStorage.push_back(packContiguousRgba(sibling));
+		siblingPtrs.push_back(siblingStorage.back().data());
+	}
+
+	HighResCleanBackground::Result result;
+	if(!HighResCleanBackground::reconstructCleanBackgroundRgba(
+		baseRgba.data(),
+		static_cast<uint32_t>(w),
+		static_cast<uint32_t>(h),
+		siblingPtrs,
+		result
+	))
+	{
+		sendJson(response, 500, {
+			{"ok", false},
+			{"error", QStringLiteral("Failed to reconstruct clean background.")},
+		});
+		return;
+	}
+
+	QImage cleanImage(w, h, QImage::Format_RGBA8888);
+	for(int y = 0; y < h; ++y)
+	{
+		std::memcpy(
+			cleanImage.scanLine(y),
+			result.pixels.data() + static_cast<size_t>(y) * w * 4,
+			static_cast<size_t>(w) * 4
+		);
+	}
+	const QByteArray pngBytes = encodePng(cleanImage);
+	const QString dataUrl = pngBytes.isEmpty()
+		? QString()
+		: QStringLiteral("data:image/png;base64,") + QString::fromLatin1(pngBytes.toBase64());
+
+	sendJson(response, 200, {
+		{"ok", true},
+		{"cleanBackgroundDataUrl", dataUrl},
+		{"width", w},
+		{"height", h},
+		{"metrics", QJsonObject{
+			{"candidateFrames", static_cast<qint64>(result.candidateFrameCount)},
+			{"knownBackgroundPixels", static_cast<qint64>(result.knownBackgroundPixels)},
+			{"inpaintedPixels", static_cast<qint64>(result.inpaintedPixels)},
+			{"totalPixels", static_cast<qint64>(static_cast<size_t>(w) * h)},
+		}},
+	});
+}
+
 void DefPairingEditorServer::sendJson(
 	httplib::Response & response,
 	int status,
@@ -7627,7 +7758,9 @@ bool DefPairingEditorServer::applyLegacyPairingsDocument(const QJsonObject & obj
 		const PairingItem & leftItem = leftItems.at(left.value());
 		const PairingItem & rightItem = rightItems.at(right.value());
 		QString cutoutMode = pairing.value("cutoutMode").toString("none");
-		if(cutoutMode != "auto" && cutoutMode != "manual" && cutoutMode != "builtin")
+		if(cutoutMode == "auto")
+			cutoutMode = "manual";
+		if(cutoutMode != "manual" && cutoutMode != "builtin")
 			cutoutMode = "none";
 		const QJsonObject process = pairing.value("process").toObject();
 		const auto appendFrame = [&](int leftFrame, int rightFrame)

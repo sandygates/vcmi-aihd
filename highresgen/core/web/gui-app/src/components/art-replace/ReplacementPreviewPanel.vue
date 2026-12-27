@@ -19,9 +19,12 @@ import {
   resetMappingPreviewFit,
   selectedMappingPair,
   setMappingCutoutEnabled,
+  setMappingCompositePreview,
   setMappingFlagPortComposed,
   setMappingFlagPortGuide,
   setMappingFlagPortMask,
+  setMappingH3ShadowComposed,
+  setMappingH3ShadowOverlay,
   setMappingHdMode,
   setMappingPreviewZoom,
   toggleMappingPreviewFit,
@@ -79,6 +82,9 @@ const cutoutInputRef = ref(null);
 const flagPortComposedToggleRef = ref(null);
 const flagPortMaskToggleRef = ref(null);
 const flagPortGuideToggleRef = ref(null);
+const h3ShadowComposedToggleRef = ref(null);
+const h3ShadowOverlayToggleRef = ref(null);
+const compositeToggleRef = ref(null);
 const zoomInputRef = ref(null);
 const zoomValueRef = ref(null);
 const stageRef = ref(null);
@@ -105,6 +111,9 @@ onMounted(() => {
     mappingPreviewFlagPortComposedToggle: flagPortComposedToggleRef.value,
     mappingPreviewFlagPortMaskToggle: flagPortMaskToggleRef.value,
     mappingPreviewFlagPortGuideToggle: flagPortGuideToggleRef.value,
+    mappingPreviewH3ShadowComposedToggle: h3ShadowComposedToggleRef.value,
+    mappingPreviewH3ShadowOverlayToggle: h3ShadowOverlayToggleRef.value,
+    mappingPreviewCompositeToggle: compositeToggleRef.value,
     mappingPreviewZoom: zoomInputRef.value,
     mappingPreviewZoomValue: zoomValueRef.value,
     mappingPreviewStage: stageRef.value,
@@ -230,6 +239,45 @@ onBeforeUnmount(() => {
               @change="setMappingFlagPortGuide($event.target.checked)"
             >
             <span>{{ t("mapping.flagportGuideToggle") }}</span>
+          </label>
+          <label
+            ref="h3ShadowComposedToggleRef"
+            class="mapping-preview-cutout-toggle"
+            :title="t('mapping.h3ShadowComposedToggleTitle')"
+            hidden
+          >
+            <input
+              type="checkbox"
+              :checked="artReplaceState.mappingPreviewH3ShadowComposed"
+              @change="setMappingH3ShadowComposed($event.target.checked)"
+            >
+            <span>{{ t("mapping.h3ShadowComposedToggle") }}</span>
+          </label>
+          <label
+            ref="h3ShadowOverlayToggleRef"
+            class="mapping-preview-cutout-toggle"
+            :title="t('mapping.h3ShadowOverlayToggleTitle')"
+            hidden
+          >
+            <input
+              type="checkbox"
+              :checked="artReplaceState.mappingPreviewH3ShadowOverlay"
+              @change="setMappingH3ShadowOverlay($event.target.checked)"
+            >
+            <span>{{ t("mapping.h3ShadowOverlayToggle") }}</span>
+          </label>
+          <label
+            ref="compositeToggleRef"
+            class="mapping-preview-cutout-toggle"
+            :title="t('mapping.compositePreviewToggleTitle')"
+            hidden
+          >
+            <input
+              type="checkbox"
+              :checked="artReplaceState.mappingPreviewComposite"
+              @change="setMappingCompositePreview($event.target.checked)"
+            >
+            <span>{{ t("mapping.compositePreviewToggle") }}</span>
           </label>
           <div class="preview-zoom-group mapping-preview-zoom-group">
             <label

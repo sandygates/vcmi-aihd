@@ -10,6 +10,7 @@
 #include "SpecializedMapping.h"
 #include "ImageCodec.h"
 
+#include "../../core/composition/CleanBackgroundCore.h"
 #include "../../core/composition/FlagPortComposer.h"
 #include "../../core/composition/FlagPortMaskBuilder.h"
 #include "../../core/composition/ForegroundComposer.h"
@@ -923,266 +924,57 @@ QImage reconstructCleanBackground(
 	if(base.isNull())
 		return {};
 
-	const int width = base.width();
-	const int height = base.height();
-	if(width < 8 || height < 8)
-		return base;
+	const uint32_t width = static_cast<uint32_t>(base.width());
+	const uint32_t height = static_cast<uint32_t>(base.height());
+	std::vector<unsigned char> basePixels(
+		static_cast<size_t>(width) * height * 4,
+		0
+	);
+	for(uint32_t y = 0; y < height; ++y)
+	{
+		std::memcpy(
+			basePixels.data() + static_cast<size_t>(y) * width * 4,
+			base.constScanLine(static_cast<int>(y)),
+			static_cast<size_t>(width) * 4
+		);
+	}
 
-	std::vector<QImage> candidateFrames;
-	candidateFrames.push_back(base);
+	std::vector<const unsigned char *> siblingFrames;
 	if(animation != nullptr)
 	{
+		siblingFrames.reserve(animation->size());
 		for(const auto & [frameKey, layer] : *animation)
 		{
 			Q_UNUSED(frameKey);
-			const QImage frame = toQImage(layer.image).convertToFormat(
-				QImage::Format_RGBA8888
-			);
-			if(frame.isNull() || frame.size() != base.size())
-				continue;
-			// Deduplicate identical animation frames so repeated icons cannot outvote background pixels.
-			const bool duplicate = std::any_of(
-				candidateFrames.begin(),
-				candidateFrames.end(),
-				[&frame](const QImage & existing)
-				{
-					return existing == frame;
-				}
-			);
-			if(duplicate)
-				continue;
-
-			// Only combine frames that share the same card perimeter palette as the target.
-			// Use the median perimeter pixel difference so icons touching top/bottom edges on
-			// small tiles (e.g. TSRESOUR 22x15) do not reject sibling frames.
-			std::vector<double> perimeterDiffs;
-			perimeterDiffs.reserve(static_cast<size_t>(width + height) * 2);
-			const auto samplePerimeterDiff = [&base, &frame, &perimeterDiffs](int x, int y)
+			if(layer.image.width == width
+				&& layer.image.height == height
+				&& layer.image.pixels.size() == basePixels.size())
 			{
-				const uchar * a = base.constScanLine(y) + x * 4;
-				const uchar * b = frame.constScanLine(y) + x * 4;
-				const double diff = (
-					std::abs(static_cast<int>(a[0]) - static_cast<int>(b[0]))
-					+ std::abs(static_cast<int>(a[1]) - static_cast<int>(b[1]))
-					+ std::abs(static_cast<int>(a[2]) - static_cast<int>(b[2]))
-				) / 3.0;
-				perimeterDiffs.push_back(diff);
-			};
-			for(int x = 0; x < width; ++x)
-			{
-				samplePerimeterDiff(x, 0);
-				samplePerimeterDiff(x, height - 1);
-			}
-			for(int y = 1; y < height - 1; ++y)
-			{
-				samplePerimeterDiff(0, y);
-				samplePerimeterDiff(width - 1, y);
-			}
-			if(!perimeterDiffs.empty())
-			{
-				std::sort(perimeterDiffs.begin(), perimeterDiffs.end());
-				if(perimeterDiffs[perimeterDiffs.size() / 2] <= 18.0)
-					candidateFrames.push_back(frame);
+				siblingFrames.push_back(layer.image.pixels.data());
 			}
 		}
 	}
 
-	const bool preserveBorder = std::min(width, height) >= 24;
-	const int inset = preserveBorder ? 1 : 0;
-	const int ringDepth = std::clamp(std::min(width, height) / 10, 2, 6);
-	std::array<std::vector<int>, 3> ringSamples;
-	std::vector<int> ringRgSamples;
-	std::vector<int> ringBgSamples;
-	for(const QImage & frame : candidateFrames)
+	HighResCleanBackground::Result result;
+	if(!HighResCleanBackground::reconstructCleanBackgroundRgba(
+		basePixels.data(),
+		width,
+		height,
+		siblingFrames,
+		result
+	))
 	{
-		for(int y = inset; y < height - inset; ++y)
-		{
-			const uchar * row = frame.constScanLine(y);
-			for(int x = inset; x < width - inset; ++x)
-			{
-				if(y >= inset + ringDepth
-					&& y < height - inset - ringDepth
-					&& x >= inset + ringDepth
-					&& x < width - inset - ringDepth)
-				{
-					continue;
-				}
-				const int r = row[x * 4 + 0];
-				const int g = row[x * 4 + 1];
-				const int b = row[x * 4 + 2];
-				ringSamples[0].push_back(r);
-				ringSamples[1].push_back(g);
-				ringSamples[2].push_back(b);
-				ringRgSamples.push_back(r - g);
-				ringBgSamples.push_back(b - g);
-			}
-		}
-	}
-	if(ringSamples[0].empty())
 		return base;
-
-	const auto medianAndMad = [](std::vector<int> & samples) -> std::pair<double, double>
-	{
-		std::sort(samples.begin(), samples.end());
-		const int median = samples[samples.size() / 2];
-		std::vector<int> deviations;
-		deviations.reserve(samples.size());
-		for(const int value : samples)
-			deviations.push_back(std::abs(value - median));
-		std::sort(deviations.begin(), deviations.end());
-		return {
-			static_cast<double>(median),
-			static_cast<double>(deviations[deviations.size() / 2]),
-		};
-	};
-
-	std::array<double, 3> bgMedian{};
-	std::array<double, 3> bgStd{};
-	for(int c = 0; c < 3; ++c)
-	{
-		const auto [median, mad] = medianAndMad(ringSamples[c]);
-		bgMedian[c] = median;
-		bgStd[c] = std::max(mad * 1.4826, 7.0);
-	}
-	const auto [rgMedian, rgMad] = medianAndMad(ringRgSamples);
-	const auto [bgDiffMedian, bgDiffMad] = medianAndMad(ringBgSamples);
-	const double rgTolerance = std::max(rgMad * 3.5, 18.0);
-	const double bgDiffTolerance = std::max(bgDiffMad * 3.5, 18.0);
-	const double bgChroma = std::max({
-		std::abs(bgMedian[0] - bgMedian[1]),
-		std::abs(bgMedian[1] - bgMedian[2]),
-		std::abs(bgMedian[0] - bgMedian[2]),
-	});
-	const bool neutralBackground = bgChroma < 14.0;
-
-	QImage clean = base.copy();
-	const size_t pixelCount = static_cast<size_t>(width) * height;
-	std::vector<uchar> known(pixelCount, 0);
-	std::vector<int> queue;
-	queue.reserve(pixelCount);
-
-	const int minimumAgreement = candidateFrames.size() >= 3 ? 2 : 1;
-	for(int y = 0; y < height; ++y)
-	{
-		uchar * dstRow = clean.scanLine(y);
-		for(int x = 0; x < width; ++x)
-		{
-			const size_t idx = static_cast<size_t>(y) * width + x;
-			if(preserveBorder && (y == 0 || y == height - 1 || x == 0 || x == width - 1))
-			{
-				known[idx] = 1;
-				queue.push_back(static_cast<int>(idx));
-				continue;
-			}
-
-			std::vector<std::array<int, 3>> valid;
-			valid.reserve(candidateFrames.size());
-			for(const QImage & frame : candidateFrames)
-			{
-				const uchar * px = frame.constScanLine(y) + x * 4;
-				const int r = px[0];
-				const int g = px[1];
-				const int b = px[2];
-				double z2 = 0.0;
-				for(int c = 0; c < 3; ++c)
-				{
-					const double d = (px[c] - bgMedian[c]) / (bgStd[c] * 1.8);
-					z2 += d * d;
-				}
-				const double chroma = std::max({
-					std::abs(r - g),
-					std::abs(g - b),
-					std::abs(r - b),
-				});
-				const bool hueOk = std::abs((r - g) - rgMedian) <= rgTolerance
-					&& std::abs((b - g) - bgDiffMedian) <= bgDiffTolerance;
-				if(z2 <= 3.6 && hueOk && (!neutralBackground || chroma <= 16.0))
-					valid.push_back({r, g, b});
-			}
-			if(static_cast<int>(valid.size()) >= minimumAgreement)
-			{
-				std::vector<std::array<int, 3>> bestCluster;
-				for(const auto & anchor : valid)
-				{
-					std::vector<std::array<int, 3>> cluster;
-					for(const auto & candidate : valid)
-					{
-						const int maxDiff = std::max({
-							std::abs(anchor[0] - candidate[0]),
-							std::abs(anchor[1] - candidate[1]),
-							std::abs(anchor[2] - candidate[2]),
-						});
-						if(maxDiff <= 12)
-							cluster.push_back(candidate);
-					}
-					if(cluster.size() > bestCluster.size())
-						bestCluster = std::move(cluster);
-				}
-				if(static_cast<int>(bestCluster.size()) >= minimumAgreement)
-				{
-					for(int c = 0; c < 3; ++c)
-					{
-						std::vector<int> values;
-						values.reserve(bestCluster.size());
-						for(const auto & sample : bestCluster)
-							values.push_back(sample[c]);
-						std::sort(values.begin(), values.end());
-						dstRow[x * 4 + c] = static_cast<uchar>(values[values.size() / 2]);
-					}
-					dstRow[x * 4 + 3] = 255;
-					known[idx] = 1;
-					queue.push_back(static_cast<int>(idx));
-				}
-			}
-		}
 	}
 
-	static const std::array<QPoint, 4> offsets{
-		QPoint{-1, 0},
-		QPoint{1, 0},
-		QPoint{0, -1},
-		QPoint{0, 1},
-	};
-	for(size_t head = 0; head < queue.size(); ++head)
+	QImage clean(base.size(), QImage::Format_RGBA8888);
+	for(uint32_t y = 0; y < height; ++y)
 	{
-		const int idx = queue[head];
-		const int x = idx % width;
-		const int y = idx / width;
-		for(const QPoint & offset : offsets)
-		{
-			const int nx = x + offset.x();
-			const int ny = y + offset.y();
-			if(nx < 0 || ny < 0 || nx >= width || ny >= height)
-				continue;
-			const size_t nidx = static_cast<size_t>(ny) * width + nx;
-			if(known[nidx])
-				continue;
-
-			int sum[3]{0, 0, 0};
-			int count = 0;
-			for(const QPoint & back : offsets)
-			{
-				const int kx = nx + back.x();
-				const int ky = ny + back.y();
-				if(kx < 0 || ky < 0 || kx >= width || ky >= height)
-					continue;
-				if(!known[static_cast<size_t>(ky) * width + kx])
-					continue;
-				const uchar * px = clean.constScanLine(ky) + kx * 4;
-				for(int c = 0; c < 3; ++c)
-					sum[c] += px[c];
-				++count;
-			}
-			if(count == 0)
-				continue;
-
-			uchar * dst = clean.scanLine(ny) + nx * 4;
-			for(int c = 0; c < 3; ++c)
-				dst[c] = static_cast<uchar>(sum[c] / count);
-			dst[3] = 255;
-			known[nidx] = 1;
-			queue.push_back(static_cast<int>(nidx));
-		}
+		std::memcpy(
+			clean.scanLine(static_cast<int>(y)),
+			result.pixels.data() + static_cast<size_t>(y) * width * 4,
+			static_cast<size_t>(width) * 4
+		);
 	}
 	return clean;
 }

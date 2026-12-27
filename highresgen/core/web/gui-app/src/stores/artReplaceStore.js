@@ -42,6 +42,9 @@ export const artReplaceState = reactive({
   mappingPreviewFlagPortComposed: true,
   mappingPreviewFlagPortMask: true,
   mappingPreviewFlagPortGuide: true,
+  mappingPreviewH3ShadowComposed: true,
+  mappingPreviewH3ShadowOverlay: false,
+  mappingPreviewComposite: true,
   mappingPreviewHdMode: "split",
   mappingPreviewHasTargetHd: false,
   mappingPreviewShowCutoutToggle: false,
@@ -57,6 +60,8 @@ export const artReplaceState = reactive({
   mappingPreviewResizeObserver: null,
   mappingPreviewImageCache: new Map(),
   flagPortPreviewCache: new Map(),
+  h3ShadowPreviewCache: new Map(),
+  cleanBgPreviewCache: new Map(),
   mappingAtlasCache: new Map(),
   atlasVersion: 0,
   previewTitle: "",
@@ -264,8 +269,7 @@ export function mappingModeLabel(pair) {
     return t("mapping.unmapped");
   }
   const mode = String(pair?.cutoutMode || "none").toLowerCase();
-  if (mode === "manual") return t("mapping.modeManual");
-  if (mode === "auto") return t("mapping.modeAuto");
+  if (mode === "manual" || mode === "auto") return t("mapping.modeManual");
   if (mode === "builtin") {
     if (pair?.process?.algorithm === "special.upscale-crop-fit") return "CROP FIT";
     if (pair?.process?.algorithm === "special.flagport") return t("mapping.flagportModeLabel");
@@ -528,6 +532,21 @@ export function setMappingFlagPortMask(enabled) {
 
 export function setMappingFlagPortGuide(enabled) {
   artReplaceState.mappingPreviewFlagPortGuide = Boolean(enabled);
+  void renderMappingPreview();
+}
+
+export function setMappingH3ShadowComposed(enabled) {
+  artReplaceState.mappingPreviewH3ShadowComposed = Boolean(enabled);
+  void renderMappingPreview();
+}
+
+export function setMappingH3ShadowOverlay(enabled) {
+  artReplaceState.mappingPreviewH3ShadowOverlay = Boolean(enabled);
+  void renderMappingPreview();
+}
+
+export function setMappingCompositePreview(enabled) {
+  artReplaceState.mappingPreviewComposite = Boolean(enabled);
   void renderMappingPreview();
 }
 

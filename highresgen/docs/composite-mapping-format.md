@@ -82,7 +82,8 @@
       "head": {
         "source": "main",
         "crop": { "x": 10, "y": 0, "width": 40, "height": 40 },
-        "cutout": "AUTO"
+        "cutout": "MANUAL",
+        "mask": "mask/DATA/H3SPRITE.LOD/IMRL82.DEF/0_2_head.PNG"
       }
     },
     "background": "clean-target",
@@ -129,7 +130,7 @@
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `source` | `string` | `"main"` | 引用 `process.sources` 的键（或直接写资源引用） |
-| `cutout` | `"NONE"` / `"AUTO"` / `"MANUAL"` | 继承 `process.cutout` | 该片段的抠图方式 |
+| `cutout` | `"NONE"` / `"MANUAL"` | 继承 `process.cutout` | 该片段的抠图方式（历史 `"AUTO"` 自动按 `"MANUAL"` 处理） |
 | `mask` | `string` | 按源图在顶层 `masks` 中查找 | 手工遮罩 PNG 的相对路径 |
 | `crop` | `{ x, y, width, height }` | 无 | 源图 1× 坐标系裁切框 |
 | `trim` | `0..255` / `false` / `null` | 继承 `process.trim` | 裁去透明边的 Alpha 阈值 |

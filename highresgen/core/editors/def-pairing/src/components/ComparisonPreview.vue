@@ -249,7 +249,6 @@ const PROCESS_FIT_BY_MODE = {
 
 const cutoutModes = [
   { value: "none", labelKey: "cutoutNone", titleKey: "cutoutNoneTitle" },
-  { value: "auto", labelKey: "cutoutAuto", titleKey: "cutoutAutoTitle" },
   { value: "manual", labelKey: "cutoutManual", titleKey: "cutoutManualTitle" },
 ];
 
@@ -296,7 +295,10 @@ const activeCutoutMode = computed(() => {
     return "none";
   }
   const mode = String(props.pair.cutoutMode || "").toLowerCase();
-  if (mode === "builtin" || mode === "manual" || mode === "auto" || mode === "none") {
+  if (mode === "auto") {
+    return "manual";
+  }
+  if (mode === "builtin" || mode === "manual" || mode === "none") {
     return mode;
   }
   const algorithm = String(props.pair.process?.algorithm || "").trim();
@@ -354,14 +356,89 @@ const resourceBgPreviewSrc = computed(() => {
 
 let resourceBgLoadedUrl = "";
 let resourceBgImageObj = null;
+const cleanBgPreviewCache = new Map();
+let cleanBgActiveKey = "";
+let cleanBgImageObj = null;
+let cleanBgFetchToken = 0;
+
+function ensureLoadedCleanBgImage() {
+  if (!previewLeft.value) {
+    cleanBgActiveKey = "";
+    cleanBgImageObj = null;
+    return null;
+  }
+  const leftId = previewLeft.value.id;
+  const leftFrame = displayLeftFrame.value;
+  const key = `${leftId}:${leftFrame}:${props.cacheKey}`;
+  if (key === cleanBgActiveKey && cleanBgImageObj?.complete && cleanBgImageObj.naturalWidth) {
+    return cleanBgImageObj;
+  }
+  const cached = cleanBgPreviewCache.get(key);
+  if (cached?.image?.complete && cached.image.naturalWidth) {
+    cleanBgActiveKey = key;
+    cleanBgImageObj = cached.image;
+    return cached.image;
+  }
+  if (key === cleanBgActiveKey && cached?.loading) {
+    return null;
+  }
+  cleanBgActiveKey = key;
+  cleanBgImageObj = null;
+  const token = ++cleanBgFetchToken;
+  const entry = { loading: true, image: null, dataUrl: "" };
+  if (cleanBgPreviewCache.size >= 64) {
+    const oldestKey = cleanBgPreviewCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      cleanBgPreviewCache.delete(oldestKey);
+    }
+  }
+  cleanBgPreviewCache.set(key, entry);
+  void api.request("api/clean-background-preview", {
+    method: "POST",
+    body: JSON.stringify({ leftId, leftFrame }),
+  }).then((payload) => {
+    if (token !== cleanBgFetchToken || cleanBgActiveKey !== key) {
+      return;
+    }
+    const dataUrl = String(payload?.cleanBackgroundDataUrl || "");
+    if (!dataUrl) {
+      entry.loading = false;
+      return;
+    }
+    entry.dataUrl = dataUrl;
+    const img = new Image();
+    img.onload = () => {
+      entry.loading = false;
+      entry.image = img;
+      if (cleanBgActiveKey === key) {
+        cleanBgImageObj = img;
+        void nextTick(() => {
+          updateCompositePreviewCanvas();
+          updateCropPreviewCanvas();
+          updateDiff();
+        });
+      }
+    };
+    img.onerror = () => {
+      entry.loading = false;
+    };
+    img.src = dataUrl;
+  }).catch(() => {
+    entry.loading = false;
+  });
+  return null;
+}
 
 function ensureLoadedResourceBgImage(ref = savedResourceBackground.value) {
   const raw = String(ref || "").trim();
   const lower = raw.toLowerCase();
-  if (!raw || lower === "clean-target" || lower === "target") {
+  if (!raw) {
     resourceBgLoadedUrl = "";
     resourceBgImageObj = null;
     return null;
+  }
+  if (lower === "clean-target" || lower === "target") {
+    return ensureLoadedCleanBgImage();
   }
   const url = api.resourceRefImageUrl(raw);
   if (!url) {
@@ -1549,17 +1626,17 @@ const manualCropCenterOffset = computed(() => {
   }
   const scale = manualSourceScale.value;
   const visual = flipCropX(crop);
-  const y = (srcH / 2 - (visual.y + visual.height / 2)) * scale;
-  if (mode.value === "side") {
-    const targetWidth = targetDisplaySize.value.width || (visual.width * scale);
-    return {
-      x: (targetWidth - visual.width * scale) / 2 - visual.x * scale,
-      y,
-    };
+  const overlapsSource =
+    visual.x + visual.width > 0
+    && visual.x < srcW
+    && visual.y + visual.height > 0
+    && visual.y < srcH;
+  if (!overlapsSource) {
+    return { x: 0, y: 0 };
   }
   return {
     x: (srcW / 2 - (visual.x + visual.width / 2)) * scale,
-    y,
+    y: (srcH / 2 - (visual.y + visual.height / 2)) * scale,
   };
 });
 
@@ -1980,12 +2057,55 @@ const previewScale = computed(() => {
   return percent / 100;
 });
 
+const originalForegroundBounds = computed(() => {
+  if (
+    effectiveSourceFit.value !== "original"
+    || showInteractiveCropBox.value
+    || flagPortAlignLayout.value
+  ) {
+    return null;
+  }
+  const bounds = sourceTrimBounds.value;
+  const srcW = sourceNaturalSize.value.width;
+  const srcH = sourceNaturalSize.value.height;
+  if (
+    !bounds
+    || !srcW
+    || !srcH
+    || !bounds.width
+    || !bounds.height
+    || !bounds.imageWidth
+    || !bounds.imageHeight
+  ) {
+    return null;
+  }
+  const rx = bounds.x / bounds.imageWidth;
+  const ry = bounds.y / bounds.imageHeight;
+  const rw = bounds.width / bounds.imageWidth;
+  const rh = bounds.height / bounds.imageHeight;
+  const width = srcW * rw;
+  const height = srcH * rh;
+  if (width <= 0 || height <= 0) {
+    return null;
+  }
+  const visualRx = savedFlipX.value ? 1 - (rx + rw) : rx;
+  return {
+    x: visualRx * srcW,
+    y: ry * srcH,
+    width,
+    height,
+    centerX: (visualRx + rw / 2) * srcW,
+    centerY: (ry + rh / 2) * srcH,
+  };
+});
+
 const fitSourceScale = computed(() => {
   if (mode.value === "overlay") {
     return fitTargetScale.value;
   }
-  const natW = sourceNaturalSize.value.width;
-  const natH = sourceNaturalSize.value.height;
+  const fg = originalForegroundBounds.value;
+  const natW = fg ? fg.width : sourceNaturalSize.value.width;
+  const natH = fg ? fg.height : sourceNaturalSize.value.height;
   if (!natW || !natH || rightWellSize.value.width <= 0 || rightWellSize.value.height <= 0) {
     return previewScale.value;
   }
@@ -2187,6 +2307,14 @@ const sourcePreviewBoxStyle = computed(() => {
     const pan = activePan("right");
     style["--pan-x"] = `${pan.x + trimmedCoverLayout.value.offsetX}px`;
     style["--pan-y"] = `${pan.y + trimmedCoverLayout.value.offsetY}px`;
+  } else if (originalForegroundBounds.value) {
+    const pan = activePan("right");
+    const fg = originalForegroundBounds.value;
+    const scale = sourceRenderScale.value;
+    const offsetX = (sourceNaturalSize.value.width / 2 - fg.centerX) * scale;
+    const offsetY = (sourceNaturalSize.value.height / 2 - fg.centerY) * scale;
+    style["--pan-x"] = `${pan.x + offsetX}px`;
+    style["--pan-y"] = `${pan.y + offsetY}px`;
   }
   return style;
 });
@@ -2955,16 +3083,21 @@ function computeTrimBoundsFromImage(image, threshold) {
 }
 
 function syncSourceTrimBounds() {
-  const needsTrimBounds =
+  const needsCutoutProbe =
     effectiveSourceFit.value === "trim-fit"
     || configuredTrimThreshold.value !== null;
+  const needsTrimBounds =
+    needsCutoutProbe
+    || effectiveSourceFit.value === "original";
   const requestId = ++trimBoundsRequestId;
   if (!needsTrimBounds) {
     sourceTrimBounds.value = null;
     return;
   }
-  const threshold = activeTrimThreshold.value;
-  if (hasCutout.value && !showCutout.value && previewRight.value) {
+  const threshold = needsCutoutProbe
+    ? activeTrimThreshold.value
+    : DEFAULT_TRIM_THRESHOLD;
+  if (needsCutoutProbe && hasCutout.value && !showCutout.value && previewRight.value) {
     const probeImage = new Image();
     probeImage.onload = () => {
       if (requestId !== trimBoundsRequestId) {
@@ -2984,7 +3117,10 @@ function syncSourceTrimBounds() {
     );
     return;
   }
-  sourceTrimBounds.value = computeTrimBoundsFromImage(rightImage.value, threshold);
+  const detected = computeTrimBoundsFromImage(rightImage.value, threshold);
+  sourceTrimBounds.value = detected || (
+    !needsCutoutProbe ? computeTrimBoundsFromImage(rightImage.value, 0) : null
+  );
 }
 
 function toggleFlipX() {
@@ -3353,7 +3489,7 @@ function updateCropPreviewCanvas() {
     context.imageSmoothingQuality = "high";
   }
 
-  const bgImg = ensureLoadedResourceBgImage();
+  const bgImg = ensureLoadedResourceBgImage(savedBackground.value);
   if (bgImg) {
     drawImageCover(context, bgImg, 0, 0, canvasW, canvasH);
   }
@@ -4193,18 +4329,48 @@ function updateCompositePreviewCanvas() {
     return;
   }
 
+  let effectiveSrc = srcImg;
   let sx = 0;
   let sy = 0;
   let sw = srcW;
   let sh = srcH;
-  const effectiveTrim = configuredTrimThreshold.value ?? parseTrimThreshold(props.documentProcess?.trim);
-  if (effectiveTrim !== null) {
-    const bounds = sourceTrimBounds.value || computeTrimBoundsFromImage(srcImg, effectiveTrim);
-    if (bounds && bounds.width > 0 && bounds.height > 0 && bounds.imageWidth > 0 && bounds.imageHeight > 0) {
-      sx = (bounds.x / bounds.imageWidth) * srcW;
-      sy = (bounds.y / bounds.imageHeight) * srcH;
-      sw = (bounds.width / bounds.imageWidth) * srcW;
-      sh = (bounds.height / bounds.imageHeight) * srcH;
+  const pairCrop = configuredCrop.value;
+  const origSrcW = sourceNaturalSize.value.width || rightImage.value?.naturalWidth || 0;
+  const origSrcH = sourceNaturalSize.value.height || rightImage.value?.naturalHeight || 0;
+  if (pairCrop && pairCrop.width > 0 && pairCrop.height > 0 && origSrcW > 0 && origSrcH > 0) {
+    const ratioX = srcW / origSrcW;
+    const ratioY = srcH / origSrcH;
+    const cropCanvasW = Math.max(1, Math.round(pairCrop.width * ratioX));
+    const cropCanvasH = Math.max(1, Math.round(pairCrop.height * ratioY));
+    const cropped = document.createElement("canvas");
+    cropped.width = cropCanvasW;
+    cropped.height = cropCanvasH;
+    const cropCtx = cropped.getContext("2d");
+    if (cropCtx) {
+      cropCtx.clearRect(0, 0, cropCanvasW, cropCanvasH);
+      cropCtx.drawImage(
+        srcImg,
+        Math.round(-pairCrop.x * ratioX),
+        Math.round(-pairCrop.y * ratioY),
+        srcW,
+        srcH
+      );
+      effectiveSrc = cropped;
+      sx = 0;
+      sy = 0;
+      sw = cropCanvasW;
+      sh = cropCanvasH;
+    }
+  } else {
+    const effectiveTrim = configuredTrimThreshold.value ?? parseTrimThreshold(props.documentProcess?.trim);
+    if (effectiveTrim !== null) {
+      const bounds = sourceTrimBounds.value || computeTrimBoundsFromImage(srcImg, effectiveTrim);
+      if (bounds && bounds.width > 0 && bounds.height > 0 && bounds.imageWidth > 0 && bounds.imageHeight > 0) {
+        sx = (bounds.x / bounds.imageWidth) * srcW;
+        sy = (bounds.y / bounds.imageHeight) * srcH;
+        sw = (bounds.width / bounds.imageWidth) * srcW;
+        sh = (bounds.height / bounds.imageHeight) * srcH;
+      }
     }
   }
 
@@ -4300,7 +4466,7 @@ function updateCompositePreviewCanvas() {
     }
     ctx.scale(item.flipX ? -1 : 1, item.flipY ? -1 : 1);
     ctx.drawImage(
-      srcImg,
+      effectiveSrc,
       drawSx,
       drawSy,
       drawSw,
@@ -4595,6 +4761,14 @@ watch(
 );
 
 watch(
+  () => displayRightFrame.value,
+  () => {
+    stopPan();
+    rightPan.value = { x: 0, y: 0 };
+  }
+);
+
+watch(
   () => [
     mode.value,
     effectiveTargetHdMode.value,
@@ -4606,6 +4780,8 @@ watch(
     sourceDisplaySize.value.height,
     manualCropCenterOffset.value.x,
     manualCropCenterOffset.value.y,
+    originalForegroundBounds.value?.centerX,
+    originalForegroundBounds.value?.centerY,
   ],
   () => {
     void nextTick(() => {
@@ -4720,11 +4896,14 @@ watch(
     showCompositePreviewOverlay,
     draftPlacements,
     draftCompositeBackground,
+    configuredCrop,
     sourceTrimBounds,
     hasCutout,
     previewRendering,
     targetNaturalSize,
     sourceNaturalSize,
+    () => previewLeft.value?.id ?? null,
+    displayLeftFrame,
   ],
   () => {
     void nextTick(updateCompositePreviewCanvas);

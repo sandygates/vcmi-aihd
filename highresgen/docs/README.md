@@ -17,6 +17,7 @@
 | `manifest-spec.md` | Manifest v1、打包、映射与校验规范（目前位于 [../realesrgan_mvp/manifest/MANIFEST.md](../realesrgan_mvp/manifest/MANIFEST.md)） | 待迁移整理 |
 | `image-processing.md` | 图像算法、特化合成规则、H3 调色板、缓存与耗时估算（目前分散在 [../core/README.md](../core/README.md)） | 待拆分整理 |
 | [web-workspace.md](web-workspace.md) | **Web 工作区与页面设计**：统一 Vite 8 + Vue 3.5 前端架构、离线静态资源与 i18n 规范、主工作区（游戏素材 / 配图替换）布局、4 个原生 Shadow DOM 子编辑器与后端 API 协议 | 已完成 |
+| [TODO.md](TODO.md) | **待办清单（TODO）**：后续功能演进与资产修复待办（含双图姿势迁移能力接入、弩车特长图标朝向修正等） | 持续维护 |
 
 ## 推荐阅读顺序
 

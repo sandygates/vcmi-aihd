@@ -1329,11 +1329,13 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 				);
 				continue;
 			}
-			const QString configuredCutout = process
+			QString configuredCutout = process
 				.value(QStringLiteral("cutout"))
 				.toString()
 				.trimmed()
 				.toUpper();
+			if(configuredCutout == QStringLiteral("AUTO"))
+				configuredCutout = QStringLiteral("MANUAL");
 			const QJsonArray configuredInputs =
 				process.value(QStringLiteral("inputs")).toArray();
 			const QJsonArray configuredOperations =
@@ -2074,6 +2076,8 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 						.toString(configuredCutout)
 						.trimmed()
 						.toUpper();
+					if(spec.cutout == QStringLiteral("AUTO"))
+						spec.cutout = QStringLiteral("MANUAL");
 					spec.crop = parseCropValue(partObj.value(QStringLiteral("crop")));
 					spec.trim = trimThreshold;
 					if(partObj.contains(QStringLiteral("trim")))
@@ -2365,14 +2369,7 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 						upscaleOp.input = fgRole;
 						definition.mapping.operations.push_back(std::move(upscaleOp));
 					}
-					if(configuredCutout == QStringLiteral("AUTO"))
-					{
-						HighResMvp::ManifestMappingOperation cutoutOp;
-						cutoutOp.type = "cutout";
-						cutoutOp.input = fgRole;
-						definition.mapping.operations.push_back(std::move(cutoutOp));
-					}
-					else if(configuredCutout == QStringLiteral("MANUAL")
+					if(configuredCutout == QStringLiteral("MANUAL")
 						&& !fgMaskRole.empty())
 					{
 						HighResMvp::ManifestMappingOperation applyMask;
@@ -2545,16 +2542,7 @@ bool HighResMappingModel::loadConfiguredMappings(QString & error)
 							definition.mapping.operations.push_back(std::move(upscaleOp));
 							cur = outLayer;
 						}
-						if(partCutout == QStringLiteral("AUTO"))
-						{
-							HighResMvp::ManifestMappingOperation cutoutOp;
-							cutoutOp.type = "cutout";
-							cutoutOp.input = cur;
-							cutoutOp.output = outLayer;
-							definition.mapping.operations.push_back(std::move(cutoutOp));
-							cur = outLayer;
-						}
-						else if(partCutout == QStringLiteral("MANUAL")
+						if(partCutout == QStringLiteral("MANUAL")
 							&& !partMaskRole.empty())
 						{
 							HighResMvp::ManifestMappingOperation applyMask;

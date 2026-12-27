@@ -635,12 +635,16 @@ function performAssignPair(
     : { ...(documentProcess.value || {}) };
   const effectiveAlgorithm = String(effectiveProcess.algorithm || "").trim();
   const defaultCutout = String(effectiveProcess.cutout || "").toLowerCase();
-  const effectiveCutoutMode = current?.cutoutMode
-    || (
-      effectiveAlgorithm.startsWith("special.")
-      && !(effectiveAlgorithm === "special.foreground" && defaultCutout === "manual")
-        ? "builtin"
-        : (defaultCutout === "auto" || defaultCutout === "manual" ? defaultCutout : "none")
+  const effectiveCutoutMode = current?.cutoutMode === "auto"
+    ? "manual"
+    : (
+      current?.cutoutMode
+      || (
+        effectiveAlgorithm.startsWith("special.")
+        && !(effectiveAlgorithm === "special.foreground" && defaultCutout === "manual")
+          ? "builtin"
+          : (defaultCutout === "auto" || defaultCutout === "manual" ? "manual" : "none")
+      )
     );
   next.set(leftKey, {
     leftId,
@@ -722,7 +726,8 @@ function clearPair(leftId, leftFrame) {
   guardUnsaved(() => performClearPair(leftId, leftFrame));
 }
 
-async function setCutoutMode(mode) {
+async function setCutoutMode(rawMode) {
+  const mode = rawMode === "auto" ? "manual" : rawMode;
   if (multiSelectedTargets.value.length > 1) {
     if (mode === "manual") {
       return;
@@ -1306,9 +1311,7 @@ function describePairConfig(process, cutoutMode) {
   }
   if (cutoutMode === "builtin") {
     parts.push(t("cutoutBuiltin"));
-  } else if (cutoutMode === "auto") {
-    parts.push(t("cutoutAuto"));
-  } else if (cutoutMode === "manual") {
+  } else if (cutoutMode === "auto" || cutoutMode === "manual") {
     parts.push(t("cutoutManual"));
   } else if (cutoutMode === "none" && String(process?.algorithm || "") === "precomposed") {
     parts.push(t("cutoutNone"));
@@ -1378,7 +1381,10 @@ function buildPastedPair(pair, copied) {
   const sameScope = copied.mappingScope === candidateStorageScope.value;
   if (sameScope) {
     nextProcess = cloneJson(copied.process);
-    nextCutoutMode = copied.cutoutMode || "none";
+    if (String(nextProcess?.cutout || "").trim().toUpperCase() === "AUTO") {
+      nextProcess.cutout = "MANUAL";
+    }
+    nextCutoutMode = copied.cutoutMode === "auto" ? "manual" : (copied.cutoutMode || "none");
   } else {
     nextProcess = cloneJson(documentProcess.value || {});
     const targetFixedSpecial = String(nextProcess.algorithm || "").startsWith("special.");
@@ -1410,11 +1416,12 @@ function buildPastedPair(pair, copied) {
       nextCutoutMode = "builtin";
     } else if (!targetFixedSpecial && copied.cutoutMode !== "builtin") {
       if (Object.prototype.hasOwnProperty.call(sourceProcess, "cutout")) {
-        nextProcess.cutout = sourceProcess.cutout;
+        const normalized = String(sourceProcess.cutout || "").trim().toUpperCase();
+        nextProcess.cutout = normalized === "AUTO" ? "MANUAL" : sourceProcess.cutout;
       } else {
         delete nextProcess.cutout;
       }
-      nextCutoutMode = copied.cutoutMode || "none";
+      nextCutoutMode = copied.cutoutMode === "auto" ? "manual" : (copied.cutoutMode || "none");
     }
   }
   return {

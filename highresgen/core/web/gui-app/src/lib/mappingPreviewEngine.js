@@ -151,9 +151,10 @@ export function createMappingPreviewEngine(ctx) {
       const percent = Math.min(100, Math.max(0, Number(rawPercent)));
       persisted.mappingPreviewSplitPercent = percent;
       baseImage.style.clipPath = `inset(0 ${100 - percent}% 0 0)`;
-      const flagPortOverlay = surface.querySelector(".mapping-flagport-composed-overlay");
-      if (flagPortOverlay) {
-        flagPortOverlay.style.clipPath = `inset(0 ${100 - percent}% 0 0)`;
+      for (const overlayEl of surface.querySelectorAll(
+        ".mapping-flagport-composed-overlay, .mapping-h3shadow-composed-overlay, .mapping-h3shadow-diagnostic-overlay, .mapping-composite-preview-overlay"
+      )) {
+        overlayEl.style.clipPath = `inset(0 ${100 - percent}% 0 0)`;
       }
       hdImage.style.clipPath = `inset(0 0 0 ${percent}%)`;
       divider.style.left = `${percent}%`;
@@ -263,13 +264,250 @@ export function createMappingPreviewEngine(ctx) {
     return entry.promise;
   }
 
+  function resolveEffectiveBackground(pair) {
+    const proc = pair?.process || {};
+    if (Object.prototype.hasOwnProperty.call(proc, "background")) {
+      return String(proc.background || "").trim();
+    }
+    return String(state.mappingData?.documentProcess?.background || "").trim();
+  }
+
+  function isCleanTargetBackground(rawBg) {
+    const lower = String(rawBg || "").trim().toLowerCase();
+    return lower === "clean-target" || lower === "target";
+  }
+
   function resolveMappingResourceBackground(pair) {
-    const raw = String(pair?.process?.background || "").trim();
-    const lower = raw.toLowerCase();
-    if (!raw || lower === "clean-target" || lower === "target") {
+    const raw = resolveEffectiveBackground(pair);
+    if (!raw || isCleanTargetBackground(raw)) {
       return "";
     }
     return raw;
+  }
+
+  function resolveEffectiveShadowMode(pair) {
+    const proc = pair?.process || {};
+    const hasPair = Object.prototype.hasOwnProperty.call(proc, "shadowMode");
+    const raw = hasPair
+      ? String(proc.shadowMode || "").trim().toLowerCase()
+      : String(state.mappingData?.documentProcess?.shadowMode || "").trim().toLowerCase();
+    return ["auto", "guide", "source", "none"].includes(raw) ? raw : "off";
+  }
+
+  function resolveEffectivePlacements(pair) {
+    if (Array.isArray(pair?.process?.placements) && pair.process.placements.length) {
+      return pair.process.placements;
+    }
+    if (
+      Array.isArray(state.mappingData?.documentProcess?.placements)
+      && state.mappingData.documentProcess.placements.length
+    ) {
+      return state.mappingData.documentProcess.placements;
+    }
+    return [];
+  }
+
+  function resolveEffectiveTrimThreshold(pair) {
+    const parseTrim = (val) => {
+      if (val === false || val === null || val === undefined) return null;
+      const n = Number(val);
+      if (Number.isInteger(n) && n >= 0 && n <= 255) return n;
+      return null;
+    };
+    const proc = pair?.process || {};
+    if (Object.prototype.hasOwnProperty.call(proc, "trim")) {
+      return parseTrim(proc.trim);
+    }
+    return parseTrim(state.mappingData?.documentProcess?.trim);
+  }
+
+  function drawImageCoverCanvas(ctx, image, dx, dy, dw, dh) {
+    const iw = image?.naturalWidth || image?.width || 0;
+    const ih = image?.naturalHeight || image?.height || 0;
+    if (!iw || !ih || dw <= 0 || dh <= 0) return;
+    const srcAspect = iw / ih;
+    const dstAspect = dw / dh;
+    let sx = 0;
+    let sy = 0;
+    let sw = iw;
+    let sh = ih;
+    if (srcAspect > dstAspect) {
+      sw = ih * dstAspect;
+      sx = (iw - sw) / 2;
+    } else if (srcAspect < dstAspect) {
+      sh = iw / dstAspect;
+      sy = (ih - sh) / 2;
+    }
+    ctx.drawImage(image, sx, sy, sw, sh, dx, dy, dw, dh);
+  }
+
+  function buildCompositePreviewCanvas({
+    targetWidth,
+    targetHeight,
+    sourceImg,
+    bgImg,
+    bgIsCleanTarget,
+    pair,
+    placements,
+    smooth,
+  }) {
+    if (!targetWidth || !targetHeight || !sourceImg?.naturalWidth || !sourceImg?.naturalHeight) {
+      return null;
+    }
+    const srcW = sourceImg.naturalWidth;
+    const srcH = sourceImg.naturalHeight;
+    let effectiveSrc = sourceImg;
+    let sx = 0;
+    let sy = 0;
+    let sw = srcW;
+    let sh = srcH;
+
+    const explicitCrop = mappingExplicitCrop(pair?.process, true);
+    if (explicitCrop) {
+      const cropped = document.createElement("canvas");
+      cropped.width = explicitCrop.width;
+      cropped.height = explicitCrop.height;
+      const cCtx = cropped.getContext("2d");
+      if (cCtx) {
+        cCtx.clearRect(0, 0, explicitCrop.width, explicitCrop.height);
+        cCtx.drawImage(sourceImg, -explicitCrop.x, -explicitCrop.y, srcW, srcH);
+        effectiveSrc = cropped;
+        sx = 0;
+        sy = 0;
+        sw = explicitCrop.width;
+        sh = explicitCrop.height;
+      }
+    } else {
+      const trimThr = resolveEffectiveTrimThreshold(pair);
+      if (trimThr !== null) {
+        const probe = extractPreviewPixels(sourceImg, false);
+        const bounds = probe
+          ? alphaBoundsFromPixels(probe.data, probe.width, probe.height, trimThr)
+          : null;
+        if (bounds && bounds.width > 0 && bounds.height > 0) {
+          sx = bounds.x;
+          sy = bounds.y;
+          sw = bounds.width;
+          sh = bounds.height;
+        }
+      }
+    }
+
+    const activePlacements = placements.length
+      ? placements
+      : [
+        {
+          x: 0,
+          y: 0,
+          width: targetWidth,
+          height: targetHeight,
+          flipX: pair?.process?.flipX === true,
+        },
+      ];
+
+    let neededScale = Math.max(2, srcW / targetWidth, srcH / targetHeight);
+    for (const item of activePlacements) {
+      const bw = Math.max(0.25, Number(item.width) || 1);
+      const bh = Math.max(0.25, Number(item.height) || 1);
+      neededScale = Math.max(neededScale, sw / bw, sh / bh);
+    }
+    const maxScale = Math.max(
+      1,
+      Math.min(1024 / targetWidth, 1024 / targetHeight)
+    );
+    const renderScale = Math.min(maxScale, neededScale);
+    const cw = Math.max(1, Math.round(targetWidth * renderScale));
+    const ch = Math.max(1, Math.round(targetHeight * renderScale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = cw;
+    canvas.height = ch;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.imageSmoothingEnabled = smooth;
+    if (smooth) {
+      ctx.imageSmoothingQuality = "high";
+    }
+
+    if (bgImg?.complete && bgImg.naturalWidth) {
+      if (bgIsCleanTarget) {
+        ctx.drawImage(bgImg, 0, 0, cw, ch);
+      } else {
+        drawImageCoverCanvas(ctx, bgImg, 0, 0, cw, ch);
+      }
+    }
+
+    const defaultFit = String(
+      pair?.process?.fit || state.mappingData?.documentProcess?.fit || "ASPECT_FIT"
+    ).trim().toUpperCase();
+
+    for (let index = 0; index < activePlacements.length; ++index) {
+      const item = activePlacements[index];
+      const bx = (Number(item.x) || 0) * renderScale;
+      const by = (Number(item.y) || 0) * renderScale;
+      const bw = Math.max(1, (Number(item.width) || targetWidth) * renderScale);
+      const bh = Math.max(1, (Number(item.height) || targetHeight) * renderScale);
+      const fitMode = String(item.fit || defaultFit).trim().toUpperCase();
+
+      let drawSx = sx;
+      let drawSy = sy;
+      let drawSw = sw;
+      let drawSh = sh;
+      let drawW = bw;
+      let drawH = bh;
+
+      if (fitMode === "STRETCH" || fitMode === "FILL") {
+        drawW = bw;
+        drawH = bh;
+      } else if (fitMode === "COVER" || fitMode === "CROP" || fitMode === "CROP_FIT") {
+        const boxAspect = bw / bh;
+        const srcAspect = sw / Math.max(1, sh);
+        if (srcAspect > boxAspect) {
+          const croppedW = sh * boxAspect;
+          drawSx = sx + (sw - croppedW) / 2;
+          drawSw = croppedW;
+        } else {
+          const croppedH = sw / boxAspect;
+          drawSy = sy + (sh - croppedH) / 2;
+          drawSh = croppedH;
+        }
+      } else {
+        const scale = Math.min(bw / Math.max(1, sw), bh / Math.max(1, sh));
+        drawW = sw * scale;
+        drawH = sh * scale;
+      }
+
+      const opacity = Number.isFinite(Number(item.opacity))
+        ? Math.max(0, Math.min(1, Number(item.opacity)))
+        : 1;
+      const rotateDeg = Number(item.rotate) || 0;
+      const flipX = Object.prototype.hasOwnProperty.call(item, "flipX")
+        ? Boolean(item.flipX)
+        : (index === 0 && pair?.process?.flipX === true);
+      const flipY = Boolean(item.flipY);
+
+      ctx.save();
+      ctx.globalAlpha = opacity;
+      ctx.translate(bx + bw / 2, by + bh / 2);
+      if (Math.abs(rotateDeg) > 1e-4) {
+        ctx.rotate((rotateDeg * Math.PI) / 180);
+      }
+      ctx.scale(flipX ? -1 : 1, flipY ? -1 : 1);
+      ctx.drawImage(
+        effectiveSrc,
+        drawSx,
+        drawSy,
+        drawSw,
+        drawSh,
+        -drawW / 2,
+        -drawH / 2,
+        drawW,
+        drawH
+      );
+      ctx.restore();
+    }
+    return canvas;
   }
 
   function mappingPreviewFit(pair) {
@@ -821,12 +1059,25 @@ export function createMappingPreviewEngine(ctx) {
           && rect.width === sourceWidth
           && rect.height === sourceHeight;
         if (!isFullSource) {
+          const useTargetAspectFrame =
+            !hasExplicitCrop || sourceFit.mode === "cover";
+          const frameWidth = useTargetAspectFrame
+            ? targetWidth / scaleX
+            : rect.width;
+          const frameHeight = useTargetAspectFrame
+            ? targetHeight / scaleY
+            : rect.height;
           return {
             showCropWindow: true,
             flipX,
             sourceScaleX: scaleX,
             sourceScaleY: scaleY,
-            crop: rect,
+            crop: {
+              x: rect.x + (rect.width - frameWidth) / 2,
+              y: rect.y + (rect.height - frameHeight) / 2,
+              width: frameWidth,
+              height: frameHeight,
+            },
             cropResolution: {
               width: rect.width,
               height: rect.height,
@@ -954,17 +1205,25 @@ export function createMappingPreviewEngine(ctx) {
     dividerW = 2,
     rightPanelW = leftPanelW,
     rightPanelH = leftPanelH,
-    hasExtraLeft = false
+    hasExtraLeft = false,
+    rightPreferredW = rightPanelW,
+    rightScrollThresholdW = rightPanelW,
+    rightScrollThresholdH = rightPanelH
   ) {
     const sb = nativeScrollbarSize();
     const slot = sb + 2;
     const safeAvailW = Math.max(40, Math.floor(availW));
     const safeAvailH = Math.max(40, Math.floor(availH));
-    const maxPanelH = Math.max(leftPanelH, rightPanelH);
+    const rightCapW = rightPreferredW > 0
+      ? Math.min(rightPanelW, rightPreferredW)
+      : rightPanelW;
+    const rightMinNeedW = Math.min(rightCapW, Math.max(1, rightScrollThresholdW));
+    const rightMinNeedH = Math.min(rightPanelH, Math.max(1, rightScrollThresholdH));
+    const maxNeedH = Math.max(leftPanelH, rightMinNeedH);
     const totalDividerW = hasExtraLeft ? dividerW * 2 : dividerW;
-    const totalPanelW = (hasExtraLeft ? leftPanelW * 2 : leftPanelW) + rightPanelW;
-    let needX = totalPanelW + totalDividerW > safeAvailW;
-    let needY = maxPanelH > safeAvailH;
+    const totalNeedW = (hasExtraLeft ? leftPanelW * 2 : leftPanelW) + rightMinNeedW;
+    let needX = totalNeedW + totalDividerW > safeAvailW;
+    let needY = maxNeedH > safeAvailH;
     const computePanes = (contentW, contentH) => {
       const usableW = Math.max(hasExtraLeft ? 3 : 2, contentW - totalDividerW);
       let extraLeftPaneW = 0;
@@ -972,19 +1231,19 @@ export function createMappingPreviewEngine(ctx) {
       let rightPaneW;
       if (hasExtraLeft) {
         const thirdW = Math.max(1, Math.floor(usableW / 3));
-        if (leftPanelW * 2 + rightPanelW <= usableW) {
+        if (leftPanelW * 2 + rightCapW <= usableW) {
           extraLeftPaneW = leftPanelW;
           leftPaneW = leftPanelW;
-          rightPaneW = rightPanelW;
+          rightPaneW = rightCapW;
         } else if (leftPanelW <= thirdW) {
           extraLeftPaneW = leftPanelW;
           leftPaneW = leftPanelW;
           rightPaneW = Math.min(
-            rightPanelW,
+            rightCapW,
             Math.max(1, usableW - extraLeftPaneW - leftPaneW)
           );
-        } else if (rightPanelW <= thirdW) {
-          rightPaneW = rightPanelW;
+        } else if (rightCapW <= thirdW) {
+          rightPaneW = rightCapW;
           const remain = Math.max(2, usableW - rightPaneW);
           extraLeftPaneW = Math.min(
             leftPanelW,
@@ -997,22 +1256,25 @@ export function createMappingPreviewEngine(ctx) {
         } else {
           extraLeftPaneW = thirdW;
           leftPaneW = thirdW;
-          rightPaneW = Math.max(1, usableW - extraLeftPaneW - leftPaneW);
+          rightPaneW = Math.min(
+            rightCapW,
+            Math.max(1, usableW - extraLeftPaneW - leftPaneW)
+          );
         }
       } else {
         const halfW = Math.max(1, Math.floor(usableW / 2));
-        if (leftPanelW + rightPanelW <= usableW) {
+        if (leftPanelW + rightCapW <= usableW) {
           leftPaneW = leftPanelW;
-          rightPaneW = rightPanelW;
+          rightPaneW = rightCapW;
         } else if (leftPanelW <= halfW) {
           leftPaneW = leftPanelW;
-          rightPaneW = Math.min(rightPanelW, Math.max(1, usableW - leftPaneW));
-        } else if (rightPanelW <= halfW) {
-          rightPaneW = rightPanelW;
+          rightPaneW = Math.min(rightCapW, Math.max(1, usableW - leftPaneW));
+        } else if (rightCapW <= halfW) {
+          rightPaneW = rightCapW;
           leftPaneW = Math.min(leftPanelW, Math.max(1, usableW - rightPaneW));
         } else {
           leftPaneW = halfW;
-          rightPaneW = Math.max(1, usableW - halfW);
+          rightPaneW = Math.min(rightCapW, Math.max(1, usableW - halfW));
         }
       }
       const leftPaneH = Math.min(leftPanelH, Math.max(1, contentH));
@@ -1026,8 +1288,8 @@ export function createMappingPreviewEngine(ctx) {
       panes = computePanes(contentW, contentH);
       needX = (hasExtraLeft && leftPanelW > panes.extraLeftPaneW)
         || leftPanelW > panes.leftPaneW
-        || rightPanelW > panes.rightPaneW;
-      needY = leftPanelH > panes.leftPaneH || rightPanelH > panes.rightPaneH;
+        || rightMinNeedW > panes.rightPaneW;
+      needY = leftPanelH > panes.leftPaneH || rightMinNeedH > panes.rightPaneH;
     }
     const extraLeftMaxOffsetX = hasExtraLeft
       ? Math.max(0, leftPanelW - panes.extraLeftPaneW)
@@ -1209,12 +1471,32 @@ export function createMappingPreviewEngine(ctx) {
         }
         leftPane.style.marginTop = leftMarginTop > 0 ? `${leftMarginTop}px` : "";
         rightPane.style.marginTop = rightMarginTop > 0 ? `${rightMarginTop}px` : "";
+        if (extraLeftDivider) {
+          extraLeftDivider.style.marginTop = leftMarginTop > 0 ? `${leftMarginTop}px` : "";
+          extraLeftDivider.style.height = `${syncState.leftPaneH}px`;
+        }
+        if (divider) {
+          const dividerHeight = Math.max(
+            leftMarginTop + syncState.leftPaneH,
+            rightMarginTop + syncState.rightPaneH
+          );
+          divider.style.marginTop = "";
+          divider.style.height = `${dividerHeight}px`;
+        }
       } else {
         if (hasExtraLeft) {
           extraLeftPane.style.marginTop = "";
         }
         leftPane.style.marginTop = "";
         rightPane.style.marginTop = "";
+        if (extraLeftDivider) {
+          extraLeftDivider.style.marginTop = "";
+          extraLeftDivider.style.height = `${syncState.paneH}px`;
+        }
+        if (divider) {
+          divider.style.marginTop = "";
+          divider.style.height = `${syncState.paneH}px`;
+        }
       }
     };
 
@@ -1276,6 +1558,11 @@ export function createMappingPreviewEngine(ctx) {
       const rightPanelW = options.rightPanelW || panelW;
       const rightPanelH = options.rightPanelH || panelH;
       const dividerW = options.gapW ?? (divider ? 2 : 0);
+      const rightPreferredW = options.rightAlignLeftX !== undefined
+        ? Math.max(1, rightPanelW - Math.max(0, Math.round(options.rightAlignLeftX)))
+        : rightPanelW;
+      const rightScrollThresholdW = options.rightScrollThresholdW ?? rightPanelW;
+      const rightScrollThresholdH = options.rightScrollThresholdH ?? rightPanelH;
       const metrics = computeDualPaneLayout(
         availW,
         availH,
@@ -1284,7 +1571,10 @@ export function createMappingPreviewEngine(ctx) {
         dividerW,
         rightPanelW,
         rightPanelH,
-        hasExtraLeft
+        hasExtraLeft,
+        rightPreferredW,
+        rightScrollThresholdW,
+        rightScrollThresholdH
       );
       const leftFocusX = options.leftFocusX ?? panelW / 2;
       const leftFocusY = options.leftFocusY ?? panelH / 2;
@@ -1312,10 +1602,15 @@ export function createMappingPreviewEngine(ctx) {
         metrics.leftMaxOffsetX,
         Math.max(0, Math.round(leftFocusX - metrics.leftPaneW / 2))
       );
-      syncState.rightFocusOffsetX = Math.min(
-        metrics.rightMaxOffsetX,
-        Math.max(0, Math.round(rightFocusX - metrics.rightPaneW / 2))
-      );
+      syncState.rightFocusOffsetX = options.rightAlignLeftX !== undefined
+        ? Math.min(
+          metrics.rightMaxOffsetX,
+          Math.max(0, Math.round(options.rightAlignLeftX))
+        )
+        : Math.min(
+          metrics.rightMaxOffsetX,
+          Math.max(0, Math.round(rightFocusX - metrics.rightPaneW / 2))
+        );
       syncState.leftFocusOffsetY = Math.min(
         metrics.leftMaxOffsetY,
         Math.max(0, Math.round(leftFocusY - metrics.leftPaneH / 2))
@@ -1425,7 +1720,7 @@ export function createMappingPreviewEngine(ctx) {
     scrollX.addEventListener("scroll", () => {
       if (
         syncState.lastBarScrollX >= 0
-        && scrollX.scrollLeft === syncState.lastBarScrollX
+        && Math.abs(scrollX.scrollLeft - syncState.lastBarScrollX) <= 2
       ) {
         syncState.lastBarScrollX = -1;
         return;
@@ -1449,7 +1744,7 @@ export function createMappingPreviewEngine(ctx) {
     scrollY.addEventListener("scroll", () => {
       if (
         syncState.lastBarScrollY >= 0
-        && scrollY.scrollTop === syncState.lastBarScrollY
+        && Math.abs(scrollY.scrollTop - syncState.lastBarScrollY) <= 2
       ) {
         syncState.lastBarScrollY = -1;
         return;
@@ -1815,9 +2110,12 @@ export function createMappingPreviewEngine(ctx) {
       }
 
       const { availableWidth, availableHeight } = measureAvailable();
+      const rightAutoBaseWidth = showCropWindow
+        ? Math.max(cropBaseWidth, rightBaseWidth - cropBaseLeft)
+        : rightBaseWidth;
       const totalBaseWidth = hasHdPane
-        ? leftWidth * 2 + rightBaseWidth
-        : leftWidth + rightBaseWidth;
+        ? leftWidth * 2 + rightAutoBaseWidth
+        : leftWidth + rightAutoBaseWidth;
       const dividerWidth = hasHdPane ? 4 : 2;
       if (!state.mappingPreviewZoomManual) {
         setMappingPreviewZoom(
@@ -1902,11 +2200,28 @@ export function createMappingPreviewEngine(ctx) {
           cropOverlay.resourceBgImage.style.width = `${cropW}px`;
           cropOverlay.resourceBgImage.style.height = `${cropH}px`;
         }
+        if (cropOverlay.sourceBoundsWindow) {
+          const sourceExtendsInsideSurface =
+            imgOffsetX !== 0
+            || imgOffsetY !== 0
+            || imgDisplayW !== rightDisplayPanelWidth
+            || imgDisplayH !== rightDisplayPanelHeight;
+          cropOverlay.sourceBoundsWindow.hidden = !sourceExtendsInsideSurface;
+          if (sourceExtendsInsideSurface) {
+            cropOverlay.sourceBoundsWindow.style.left = `${imgOffsetX}px`;
+            cropOverlay.sourceBoundsWindow.style.top = `${imgOffsetY}px`;
+            cropOverlay.sourceBoundsWindow.style.width = `${imgDisplayW}px`;
+            cropOverlay.sourceBoundsWindow.style.height = `${imgDisplayH}px`;
+          }
+        }
       } else {
         resetRightImageRect();
         if (cropOverlay) {
           cropOverlay.stage.classList.toggle("has-cover-crop", false);
           cropOverlay.window.hidden = true;
+          if (cropOverlay.sourceBoundsWindow) {
+            cropOverlay.sourceBoundsWindow.hidden = true;
+          }
           if (cropOverlay.resourceBgImage) {
             cropOverlay.resourceBgImage.hidden = false;
             cropOverlay.resourceBgImage.style.left = "0";
@@ -1947,6 +2262,9 @@ export function createMappingPreviewEngine(ctx) {
           leftFocusY: displayHeight / 2,
           rightFocusX,
           rightFocusY,
+          rightAlignLeftX: showCropWindow ? cropRect.left : undefined,
+          rightScrollThresholdW: showCropWindow ? cropRect.width : undefined,
+          rightScrollThresholdH: showCropWindow ? cropRect.height : undefined,
           alignFocusY: showCropWindow,
           gapW: showCropWindow ? 2 : undefined,
         }
@@ -2050,7 +2368,20 @@ export function createMappingPreviewEngine(ctx) {
       && cutoutMode !== "builtin";
     const isFlagPort =
       !unmapped
-      && String(pair?.process?.algorithm || "").trim() === "special.flagport";
+      && String(
+        pair?.process?.algorithm || state.mappingData?.documentProcess?.algorithm || ""
+      ).trim() === "special.flagport";
+    const effectiveBg = !unmapped ? resolveEffectiveBackground(pair) : "";
+    const usesCleanTargetBg = !unmapped && isCleanTargetBackground(effectiveBg);
+    const effectivePlacements = !unmapped ? resolveEffectivePlacements(pair) : [];
+    const hasCompositePreview =
+      !unmapped && !isFlagPort && (effectivePlacements.length > 0 || usesCleanTargetBg);
+    const effectiveShadowMode = !unmapped ? resolveEffectiveShadowMode(pair) : "off";
+    const isH3Shadow =
+      !unmapped
+      && !isFlagPort
+      && !hasCompositePreview
+      && effectiveShadowMode !== "off";
     state.mappingPreviewMode = hasCutout
       ? persisted.preferredMappingPreviewMode
       : "original";
@@ -2065,6 +2396,15 @@ export function createMappingPreviewEngine(ctx) {
     }
     if (elements.mappingPreviewFlagPortGuideToggle) {
       elements.mappingPreviewFlagPortGuideToggle.hidden = !isFlagPort;
+    }
+    if (elements.mappingPreviewH3ShadowComposedToggle) {
+      elements.mappingPreviewH3ShadowComposedToggle.hidden = !isH3Shadow;
+    }
+    if (elements.mappingPreviewH3ShadowOverlayToggle) {
+      elements.mappingPreviewH3ShadowOverlayToggle.hidden = !isH3Shadow;
+    }
+    if (elements.mappingPreviewCompositeToggle) {
+      elements.mappingPreviewCompositeToggle.hidden = !hasCompositePreview;
     }
     if (elements.mappingPreviewCutout) {
       elements.mappingPreviewCutout.checked =
@@ -2241,9 +2581,13 @@ export function createMappingPreviewEngine(ctx) {
     cropWindow.className = "mapping-cover-crop-window";
     cropWindow.hidden = true;
     cropWindow.setAttribute("aria-hidden", "true");
+    const sourceBoundsWindow = document.createElement("div");
+    sourceBoundsWindow.className = "mapping-source-bounds-window";
+    sourceBoundsWindow.hidden = true;
+    sourceBoundsWindow.setAttribute("aria-hidden", "true");
     rightFigure
       .querySelector(".mapping-preview-surface")
-      .append(cropWindow);
+      .append(cropWindow, sourceBoundsWindow);
     rightFigure.classList.remove("is-processing");
     const currentPairKey = mappingPairKey(pair);
     const pendingPreview = persisted.pendingMapping;
@@ -2260,12 +2604,14 @@ export function createMappingPreviewEngine(ctx) {
       if (state.mappingPreviewZoomManual && pendingPreview.zoom !== null) {
         setMappingPreviewZoom(pendingPreview.zoom);
       }
-      state.mappingPreviewPanX = pendingPreview.panX !== null
-        ? clamp01(pendingPreview.panX)
-        : 0.5;
-      state.mappingPreviewPanY = pendingPreview.panY !== null
-        ? clamp01(pendingPreview.panY)
-        : 0.5;
+      state.mappingPreviewPanX =
+        pendingPreview.panVersion === 2 && pendingPreview.panX !== null
+          ? clamp01(pendingPreview.panX)
+          : 0.5;
+      state.mappingPreviewPanY =
+        pendingPreview.panVersion === 2 && pendingPreview.panY !== null
+          ? clamp01(pendingPreview.panY)
+          : 0.5;
       state.mappingPreviewBounds = { width: 0, height: 0 };
       isSamePair = true;
     } else if (!isSamePair) {
@@ -2375,6 +2721,7 @@ export function createMappingPreviewEngine(ctx) {
       pair,
       stage,
       window: cropWindow,
+      sourceBoundsWindow,
       resourceBgImage,
       flagPortTargetFrameRect: null,
     };
@@ -2513,6 +2860,217 @@ export function createMappingPreviewEngine(ctx) {
               : summary;
           }
         });
+      } else if (isH3Shadow && typeof defPairingApiUrl === "function") {
+        const mappingName = state.mappingLoadedName || state.selectedMappingName || "";
+        const explicitCrop = mappingExplicitCrop(pair?.process, true);
+        const trimVal = !explicitCrop ? resolveEffectiveTrimThreshold(pair) : null;
+        const fitVal = String(
+          pair?.process?.fit || state.mappingData?.documentProcess?.fit || "ASPECT_FIT"
+        ).trim() || "ASPECT_FIT";
+        const reqPayload = {
+          leftId: pair.leftId,
+          leftFrame: pair.leftFrameIndex,
+          rightId: pair.rightId,
+          rightFrame: pair.rightFrameIndex,
+          shadowMode: effectiveShadowMode,
+          flipX: pair?.process?.flipX === true,
+          fit: fitVal,
+          ...(effectiveBg ? { background: effectiveBg } : {}),
+          ...(explicitCrop ? { crop: explicitCrop } : {}),
+          ...(trimVal !== null ? { trim: trimVal } : {}),
+          previewScale: 4,
+        };
+        const cacheKey = `${mappingName}:${JSON.stringify(reqPayload)}`;
+        const loadH3ShadowPreview = async () => {
+          let payload = state.h3ShadowPreviewCache?.get(cacheKey);
+          if (!payload) {
+            const url = defPairingApiUrl("/mapping/def-pairing/api/h3shadow-preview", {
+              mapping: mappingName,
+            });
+            const response = await fetch(url, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(reqPayload),
+            });
+            if (!response.ok) return null;
+            payload = await response.json().catch(() => null);
+            if (!payload || payload.ok === false) return null;
+            if (state.h3ShadowPreviewCache) {
+              if (state.h3ShadowPreviewCache.size >= 64) {
+                const oldest = state.h3ShadowPreviewCache.keys().next().value;
+                if (oldest !== undefined) state.h3ShadowPreviewCache.delete(oldest);
+              }
+              state.h3ShadowPreviewCache.set(cacheKey, payload);
+            }
+          }
+          return payload;
+        };
+        void loadH3ShadowPreview().then((payload) => {
+          if (!payload || renderToken !== state.mappingPreviewRenderToken) {
+            return;
+          }
+          const leftSurface = leftFigure.querySelector(".mapping-preview-surface");
+          const applyLeftOverlayStyle = (el) => {
+            if (hasTargetHd && activeHdMode === "hd") {
+              el.style.opacity = "0";
+            } else if (hasTargetHd && activeHdMode === "split") {
+              const pct = Math.min(100, Math.max(0, Number(persisted.mappingPreviewSplitPercent ?? 50)));
+              el.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
+            }
+          };
+          if (leftSurface) {
+            const hdImg = leftSurface.querySelector(".mapping-preview-hd-image");
+            if (state.mappingPreviewH3ShadowComposed && payload.composedDataUrl) {
+              const composedImg = document.createElement("img");
+              composedImg.className = "mapping-h3shadow-composed-overlay";
+              composedImg.src = payload.composedDataUrl;
+              composedImg.alt = `${leftLabel} H3 shadow`;
+              composedImg.draggable = false;
+              applyLeftOverlayStyle(composedImg);
+              leftSurface.classList.add("has-algorithm-preview");
+              if (hdImg) {
+                leftSurface.insertBefore(composedImg, hdImg);
+              } else {
+                leftSurface.append(composedImg);
+              }
+            }
+            if (state.mappingPreviewH3ShadowOverlay && payload.shadowOverlayDataUrl) {
+              const diagImg = document.createElement("img");
+              diagImg.className = "mapping-h3shadow-diagnostic-overlay";
+              diagImg.src = payload.shadowOverlayDataUrl;
+              diagImg.alt = `${leftLabel} H3 shadow mask`;
+              diagImg.draggable = false;
+              applyLeftOverlayStyle(diagImg);
+              if (hdImg) {
+                leftSurface.insertBefore(diagImg, hdImg);
+              } else {
+                leftSurface.append(diagImg);
+              }
+            }
+          }
+          if (payload.metrics && elements.mappingPreviewProcess) {
+            const m = payload.metrics;
+            const eff = String(m.effectiveMode || "none");
+            const modeLabel = eff === "projected"
+              ? t("mapping.h3ShadowModeProjected")
+              : eff === "guide"
+                ? t("mapping.h3ShadowModeGuide")
+                : eff === "source"
+                  ? t("mapping.h3ShadowModeSource")
+                  : t("mapping.h3ShadowModeNone");
+            const summary = eff === "projected" && m.fitValid
+              ? t("mapping.h3ShadowMetricsLineIou", {
+                mode: modeLabel,
+                iou: (Number(m.iou || 0) * 100).toFixed(1),
+                guidePx: Number(m.guideShadowPixels || 0),
+                outPx: Number(m.outputShadowPixels || 0),
+              })
+              : t("mapping.h3ShadowMetricsLine", {
+                mode: modeLabel,
+                guidePx: Number(m.guideShadowPixels || 0),
+                outPx: Number(m.outputShadowPixels || 0),
+              });
+            elements.mappingPreviewProcess.textContent = elements.mappingPreviewProcess.textContent
+              ? `${summary} | ${elements.mappingPreviewProcess.textContent}`
+              : summary;
+          }
+        });
+      } else if (hasCompositePreview && state.mappingPreviewComposite) {
+        const mappingName = state.mappingLoadedName || state.selectedMappingName || "";
+        const loadCleanBgPayload = async () => {
+          if (!usesCleanTargetBg || typeof defPairingApiUrl !== "function") {
+            return null;
+          }
+          const cacheKey = `${mappingName}:${pair.leftId}:${pair.leftFrameIndex}`;
+          let payload = state.cleanBgPreviewCache?.get(cacheKey);
+          if (!payload) {
+            const url = defPairingApiUrl("/mapping/def-pairing/api/clean-background-preview", {
+              mapping: mappingName,
+            });
+            const response = await fetch(url, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                leftId: pair.leftId,
+                leftFrame: pair.leftFrameIndex,
+              }),
+            });
+            if (!response.ok) return null;
+            payload = await response.json().catch(() => null);
+            if (!payload || payload.ok === false) return null;
+            if (state.cleanBgPreviewCache) {
+              if (state.cleanBgPreviewCache.size >= 64) {
+                const oldest = state.cleanBgPreviewCache.keys().next().value;
+                if (oldest !== undefined) state.cleanBgPreviewCache.delete(oldest);
+              }
+              state.cleanBgPreviewCache.set(cacheKey, payload);
+            }
+          }
+          return payload;
+        };
+        const renderCompositeOverlay = async () => {
+          const [targetImgEl, sourceImgEl, cleanBgPayload, resBgImgEl] = await Promise.all([
+            loadPreviewImageElement(leftSource),
+            loadPreviewImageElement(rightSource),
+            loadCleanBgPayload(),
+            resourceBgSource ? loadPreviewImageElement(resourceBgSource) : Promise.resolve(null),
+          ]);
+          if (renderToken !== state.mappingPreviewRenderToken) {
+            return;
+          }
+          const cleanBgImgEl = cleanBgPayload?.cleanBackgroundDataUrl
+            ? await loadPreviewImageElement(cleanBgPayload.cleanBackgroundDataUrl)
+            : null;
+          if (renderToken !== state.mappingPreviewRenderToken) {
+            return;
+          }
+          if (!targetImgEl || !sourceImgEl) {
+            return;
+          }
+          const smooth = elements.mappingPreviewStage?.dataset?.previewRendering === "smooth";
+          const compositeCanvas = buildCompositePreviewCanvas({
+            targetWidth: targetImgEl.naturalWidth,
+            targetHeight: targetImgEl.naturalHeight,
+            sourceImg: sourceImgEl,
+            bgImg: cleanBgImgEl || resBgImgEl,
+            bgIsCleanTarget: Boolean(cleanBgImgEl),
+            pair,
+            placements: effectivePlacements,
+            smooth,
+          });
+          if (!compositeCanvas) {
+            return;
+          }
+          compositeCanvas.className = "mapping-composite-preview-overlay";
+          compositeCanvas.setAttribute("aria-hidden", "true");
+          if (hasTargetHd && activeHdMode === "hd") {
+            compositeCanvas.style.opacity = "0";
+          } else if (hasTargetHd && activeHdMode === "split") {
+            const pct = Math.min(100, Math.max(0, Number(persisted.mappingPreviewSplitPercent ?? 50)));
+            compositeCanvas.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
+          }
+          const leftSurface = leftFigure.querySelector(".mapping-preview-surface");
+          if (leftSurface) {
+            leftSurface.classList.add("has-algorithm-preview");
+            const hdImg = leftSurface.querySelector(".mapping-preview-hd-image");
+            if (hdImg) {
+              leftSurface.insertBefore(compositeCanvas, hdImg);
+            } else {
+              leftSurface.append(compositeCanvas);
+            }
+          }
+          if (cleanBgPayload?.metrics && elements.mappingPreviewProcess) {
+            const m = cleanBgPayload.metrics;
+            const summary = t("mapping.cleanBgMetricsLine", {
+              frames: Number(m.candidateFrames || 1),
+              inpainted: Number(m.inpaintedPixels || 0),
+            });
+            elements.mappingPreviewProcess.textContent = elements.mappingPreviewProcess.textContent
+              ? `${summary} | ${elements.mappingPreviewProcess.textContent}`
+              : summary;
+          }
+        };
+        void renderCompositeOverlay();
       }
     }
     elements.mappingPreviewTitle.textContent =
@@ -2583,6 +3141,8 @@ export function createMappingPreviewEngine(ctx) {
       }
       state.mappingPreviewImageCache.clear();
       state.flagPortPreviewCache?.clear();
+      state.h3ShadowPreviewCache?.clear();
+      state.cleanBgPreviewCache?.clear();
     },
   };
 }
