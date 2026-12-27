@@ -587,19 +587,6 @@
         {
             "process": {
                 "crop": {
-                    "height": 106,
-                    "width": 106,
-                    "x": 163,
-                    "y": 176
-                },
-                "shadowMode": "guide"
-            },
-            "source": "DATA/H3SPRITE.LOD|SMBAL.DEF:2:0",
-            "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:54"
-        },
-        {
-            "process": {
-                "crop": {
                     "height": 98,
                     "width": 98,
                     "x": 148,
@@ -1375,105 +1362,113 @@
         {
             "process": {
                 "crop": {
-                    "height": 125,
-                    "width": 125,
-                    "x": 133,
-                    "y": 144
+                    "height": 46,
+                    "width": 46,
+                    "x": 2,
+                    "y": 0
                 },
-                "shadowMode": "guide"
+                "cutout": "MANUAL",
+                "shadowMode": "off"
             },
-            "source": "DATA/H3SPRITE.LOD|CMAGEL.DEF:2:0",
+            "source": "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:122",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:128"
         },
         {
             "process": {
                 "crop": {
-                    "height": 99,
-                    "width": 99,
-                    "x": 147,
-                    "y": 170
+                    "height": 58,
+                    "width": 58,
+                    "x": 0,
+                    "y": 2
                 },
-                "shadowMode": "guide"
+                "cutout": "MANUAL",
+                "shadowMode": "off"
             },
-            "source": "DATA/H3SPRITE.LOD|CEELEM.DEF:2:0",
+            "source": "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:115",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:129"
         },
         {
             "process": {
                 "crop": {
-                    "height": 101,
-                    "width": 101,
-                    "x": 146,
-                    "y": 166
+                    "height": 58,
+                    "width": 58,
+                    "x": 0,
+                    "y": 0
                 },
-                "shadowMode": "guide"
+                "cutout": "MANUAL",
+                "shadowMode": "off"
             },
-            "source": "DATA/H3SPRITE.LOD|CFELEM.DEF:2:0",
+            "source": "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:116",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:130"
         },
         {
             "process": {
                 "crop": {
-                    "height": 100,
-                    "width": 100,
-                    "x": 168,
-                    "y": 170
+                    "height": 58,
+                    "width": 58,
+                    "x": 0,
+                    "y": 0
                 },
-                "shadowMode": "guide"
+                "cutout": "MANUAL",
+                "shadowMode": "off"
             },
-            "source": "DATA/H3SPRITE.LOD|CWELEM.DEF:2:0",
+            "source": "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:117",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:131"
         },
         {
             "process": {
                 "crop": {
-                    "height": 125,
-                    "width": 125,
-                    "x": 133,
-                    "y": 144
+                    "height": 46,
+                    "width": 46,
+                    "x": 2,
+                    "y": 0
                 },
-                "shadowMode": "guide"
+                "cutout": "MANUAL",
+                "shadowMode": "off"
             },
-            "source": "DATA/H3SPRITE.LOD|CMAGEL.DEF:2:0",
+            "source": "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:122",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:132"
         },
         {
             "process": {
                 "crop": {
-                    "height": 99,
-                    "width": 99,
-                    "x": 147,
-                    "y": 170
+                    "height": 58,
+                    "width": 58,
+                    "x": 0,
+                    "y": 2
                 },
-                "shadowMode": "guide"
+                "cutout": "MANUAL",
+                "shadowMode": "off"
             },
-            "source": "DATA/H3SPRITE.LOD|CEELEM.DEF:2:0",
+            "source": "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:115",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:133"
         },
         {
             "process": {
                 "crop": {
-                    "height": 101,
-                    "width": 101,
-                    "x": 146,
-                    "y": 166
+                    "height": 58,
+                    "width": 58,
+                    "x": 0,
+                    "y": 0
                 },
-                "shadowMode": "guide"
+                "cutout": "MANUAL",
+                "shadowMode": "off"
             },
-            "source": "DATA/H3SPRITE.LOD|CFELEM.DEF:2:0",
+            "source": "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:116",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:134"
         },
         {
             "process": {
                 "crop": {
-                    "height": 100,
-                    "width": 100,
-                    "x": 168,
-                    "y": 170
+                    "height": 58,
+                    "width": 58,
+                    "x": 0,
+                    "y": 0
                 },
-                "shadowMode": "guide"
+                "cutout": "MANUAL",
+                "shadowMode": "off"
             },
-            "source": "DATA/H3SPRITE.LOD|CWELEM.DEF:2:0",
+            "source": "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:117",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:135"
         },
         {
@@ -1588,40 +1583,43 @@
         {
             "process": {
                 "crop": {
-                    "height": 97,
-                    "width": 97,
-                    "x": 147,
-                    "y": 172
+                    "height": 58,
+                    "width": 58,
+                    "x": 0,
+                    "y": 0
                 },
-                "shadowMode": "guide"
+                "cutout": "MANUAL",
+                "shadowMode": "off"
             },
-            "source": "DATA/H3SPRITE.LOD|CENCH.DEF:2:0",
+            "source": "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:138",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:147"
         },
         {
             "process": {
                 "crop": {
-                    "height": 83,
-                    "width": 83,
-                    "x": 156,
-                    "y": 185
+                    "height": 58,
+                    "width": 58,
+                    "x": 0,
+                    "y": 0
                 },
-                "shadowMode": "guide"
+                "cutout": "MANUAL",
+                "shadowMode": "off"
             },
-            "source": "DATA/H3SPRITE.LOD|CSHARP.DEF:2:0",
+            "source": "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:139",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:148"
         },
         {
             "process": {
                 "crop": {
-                    "height": 107,
-                    "width": 107,
-                    "x": 166,
-                    "y": 164
+                    "height": 58,
+                    "width": 58,
+                    "x": 0,
+                    "y": 2
                 },
-                "shadowMode": "guide"
+                "cutout": "MANUAL",
+                "shadowMode": "off"
             },
-            "source": "DATA/H3SPRITE.LOD|CABEHE.DEF:2:0",
+            "source": "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:99",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:149"
         },
         {
@@ -1640,14 +1638,15 @@
         {
             "process": {
                 "crop": {
-                    "height": 113,
-                    "width": 113,
-                    "x": 163,
-                    "y": 154
+                    "height": 58,
+                    "width": 58,
+                    "x": 0,
+                    "y": 0
                 },
-                "shadowMode": "guide"
+                "cutout": "MANUAL",
+                "shadowMode": "off"
             },
-            "source": "DATA/H3SPRITE.LOD|CCDRGN.DEF:2:0",
+            "source": "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:135",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:151"
         },
         {
@@ -1666,14 +1665,15 @@
         {
             "process": {
                 "crop": {
-                    "height": 113,
-                    "width": 113,
-                    "x": 163,
-                    "y": 154
+                    "height": 58,
+                    "width": 58,
+                    "x": 0,
+                    "y": 0
                 },
-                "shadowMode": "guide"
+                "cutout": "MANUAL",
+                "shadowMode": "off"
             },
-            "source": "DATA/H3SPRITE.LOD|CCDRGN.DEF:2:0",
+            "source": "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:135",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:153"
         },
         {
@@ -1692,14 +1692,15 @@
         {
             "process": {
                 "crop": {
-                    "height": 111,
-                    "width": 111,
-                    "x": 142,
-                    "y": 157
+                    "height": 58,
+                    "width": 58,
+                    "x": 0,
+                    "y": 0
                 },
-                "shadowMode": "guide"
+                "cutout": "MANUAL",
+                "shadowMode": "off"
             },
-            "source": "DATA/H3SPRITE.LOD|CDEVIL.DEF:2:0",
+            "source": "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:56",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:155"
         },
         {
@@ -2187,18 +2188,6 @@
             },
             "source": "DATA/H3SPRITE.LOD|SPELLS.DEF:0:53",
             "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:46"
-        },
-        {
-            "process": {
-                "crop": {
-                    "height": 91,
-                    "width": 91,
-                    "x": 173,
-                    "y": 189
-                }
-            },
-            "source": "DATA/H3SPRITE.LOD|CHHOUN.DEF:2:0",
-            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:48"
         },
         {
             "process": {
@@ -3287,9 +3276,25 @@
             },
             "source": "DATA/H3SPRITE.LOD|CHHOUN.DEF:12:2",
             "target": "DATA/H3SPRITE.LOD|UN32.DEF:0:48"
+        },
+        {
+            "process": {
+                "trim": 16
+            },
+            "source": "DATA/H3SPRITE.LOD|CHHOUN.DEF:12:2",
+            "target": "DATA/H3SPRITE.LOD|UN44.DEF:0:48"
         }
     ],
     "masks": {
+        "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:115": "mask/DATA/H3SPRITE.LOD/TWCRPORT.DEF/0_115.PNG",
+        "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:116": "mask/DATA/H3SPRITE.LOD/TWCRPORT.DEF/0_116.PNG",
+        "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:117": "mask/DATA/H3SPRITE.LOD/TWCRPORT.DEF/0_117.PNG",
+        "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:122": "mask/DATA/H3SPRITE.LOD/TWCRPORT.DEF/0_122.PNG",
+        "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:135": "mask/DATA/H3SPRITE.LOD/TWCRPORT.DEF/0_135.PNG",
+        "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:138": "mask/DATA/H3SPRITE.LOD/TWCRPORT.DEF/0_138.PNG",
+        "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:139": "mask/DATA/H3SPRITE.LOD/TWCRPORT.DEF/0_139.PNG",
+        "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:56": "mask/DATA/H3SPRITE.LOD/TWCRPORT.DEF/0_56.PNG",
+        "DATA/H3SPRITE.LOD|TWCRPORT.DEF:0:99": "mask/DATA/H3SPRITE.LOD/TWCRPORT.DEF/0_99.PNG"
     },
     "process": {
         "background": "DATA/H3SPRITE.LOD|SECSK82.DEF:0:0",
