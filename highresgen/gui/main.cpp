@@ -25,6 +25,7 @@
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QIcon>
+#include <QMessageBox>
 #include <QTimer>
 
 #include <memory>
@@ -99,6 +100,29 @@ int main(int argc, char * argv[])
 		QCoreApplication::arguments().join(QLatin1Char(' ')).toStdString()
 	);
 	HighResLocalization::initializeFromEnvironment(QCoreApplication::arguments());
+
+	QString gameDataError;
+	if(!HighResUi::ensureGameDataAvailable(gameDataError))
+	{
+		logGlobal->error(
+			"Startup game data check failed after %lld ms: %s (userDataPath=%s)",
+			startupTimer.elapsed(),
+			gameDataError.toStdString(),
+			VCMIDirs::get().userDataPath().string()
+		);
+		QMessageBox::critical(
+			nullptr,
+			QCoreApplication::translate("HighResModDialog", "AI HD Tool (Generate HD Mod)"),
+			QCoreApplication::translate("HighResModDialog", "Failed to initialize VCMI resources: %1").arg(gameDataError)
+		);
+		CResourceHandler::destroy();
+		qInstallMessageHandler(nullptr);
+		return 1;
+	}
+	logGlobal->info(
+		"Startup game data check passed in %lld ms",
+		startupTimer.elapsed()
+	);
 
 	bool startInAdvancedMode = false;
 	for(const QString & arg : QCoreApplication::arguments())

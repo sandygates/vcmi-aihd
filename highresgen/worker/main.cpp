@@ -16,6 +16,7 @@
 #include "../../lib/VCMIDirs.h"
 #include "../../lib/filesystem/Filesystem.h"
 #include "../../lib/logging/CBasicLogConfigurator.h"
+#include "../../lib/modding/ModScope.h"
 #include "../../vcmiqt/launcherdirs.h"
 
 #include <QCommandLineOption>
@@ -315,7 +316,28 @@ int main(int argc, char * argv[])
 	}
 	catch(const std::exception & exception)
 	{
+		CResourceHandler::destroy();
 		return fail(QStringLiteral("Failed to initialize VCMI resources: %1").arg(exception.what()));
+	}
+
+	const ISimpleResourceLoader * baseLoader =
+		CResourceHandler::getCurrent().hasLoader(ModScope::scopeBuiltin())
+			? CResourceHandler::get(ModScope::scopeBuiltin())
+			: nullptr;
+	if(baseLoader == nullptr || !baseLoader->existsResource(ResourcePath("DATA/GENRLTXT.TXT")))
+	{
+		CResourceHandler::destroy();
+		return fail(QStringLiteral("Heroes III game data was not found. Please install or import the game data in VCMI Launcher first."));
+	}
+	if(!baseLoader->existsResource(ResourcePath("DATA/PLAYERS.PAL")))
+	{
+		CResourceHandler::destroy();
+		return fail(QStringLiteral("Heroes III data files (Data/H3bitmap.lod) are incomplete or corrupted. Please reinstall or reimport the game data in VCMI Launcher."));
+	}
+	if(!baseLoader->existsResource(ResourcePath("SPRITES/DEFAULT.DEF")))
+	{
+		CResourceHandler::destroy();
+		return fail(QStringLiteral("Heroes III data files (Data/H3sprite.lod) are incomplete or corrupted. Please reinstall or reimport the game data in VCMI Launcher."));
 	}
 
 	std::vector<ResourcePath> affectedResources = HighResModGenerator::cutoutAffectedResources();

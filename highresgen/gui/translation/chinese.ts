@@ -958,6 +958,16 @@
         <translation>未找到《英雄无敌3》游戏数据，请先在 VCMI 启动器中安装或导入游戏数据。</translation>
     </message>
     <message>
+        <location filename="../common/HighResDialogHelpers.cpp" line="1077" />
+        <source>Heroes III data files (Data/H3bitmap.lod) are incomplete or corrupted. Please reinstall or reimport the game data in VCMI Launcher.</source>
+        <translation>《英雄无敌3》游戏数据文件（Data/H3bitmap.lod）不完整或已损坏，请在 VCMI 启动器中重新安装或导入游戏数据。</translation>
+    </message>
+    <message>
+        <location filename="../common/HighResDialogHelpers.cpp" line="1085" />
+        <source>Heroes III data files (Data/H3sprite.lod) are incomplete or corrupted. Please reinstall or reimport the game data in VCMI Launcher.</source>
+        <translation>《英雄无敌3》游戏数据文件（Data/H3sprite.lod）不完整或已损坏，请在 VCMI 启动器中重新安装或导入游戏数据。</translation>
+    </message>
+    <message>
         <location filename="../dialog/HighResModDialog.cpp" line="1491" />
         <source>Auto (%1)</source>
         <translation>自动（%1）</translation>

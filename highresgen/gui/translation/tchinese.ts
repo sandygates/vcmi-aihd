@@ -958,6 +958,16 @@
         <translation>未找到《魔法門之英雄無敵 III》遊戲資料，請先在 VCMI 啟動器中安裝或匯入遊戲資料。</translation>
     </message>
     <message>
+        <location filename="../common/HighResDialogHelpers.cpp" line="1077" />
+        <source>Heroes III data files (Data/H3bitmap.lod) are incomplete or corrupted. Please reinstall or reimport the game data in VCMI Launcher.</source>
+        <translation>《魔法門之英雄無敵 III》遊戲資料檔案（Data/H3bitmap.lod）不完整或已損毀，請在 VCMI 啟動器中重新安裝或匯入遊戲資料。</translation>
+    </message>
+    <message>
+        <location filename="../common/HighResDialogHelpers.cpp" line="1085" />
+        <source>Heroes III data files (Data/H3sprite.lod) are incomplete or corrupted. Please reinstall or reimport the game data in VCMI Launcher.</source>
+        <translation>《魔法門之英雄無敵 III》遊戲資料檔案（Data/H3sprite.lod）不完整或已損毀，請在 VCMI 啟動器中重新安裝或匯入遊戲資料。</translation>
+    </message>
+    <message>
         <location filename="../dialog/HighResModDialog.cpp" line="1491" />
         <source>Auto (%1)</source>
         <translation>自動（%1）</translation>

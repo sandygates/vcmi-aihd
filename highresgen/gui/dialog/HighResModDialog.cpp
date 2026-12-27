@@ -1379,14 +1379,7 @@ void HighResModDialog::beginVcmiInitialization()
 			std::unique_ptr<HighResModCatalog> catalog;
 			try
 			{
-				initializeBaseFilesystem(false);
-				logGlobal->debug("VCMI base filesystem initialized");
-				const auto * baseLoader = CResourceHandler::get();
-				if(baseLoader == nullptr || !baseLoader->existsResource(ResourcePath("DATA/GENRLTXT.TXT")))
-				{
-					error = tr("Heroes III game data was not found. Please install or import the game data in VCMI Launcher first.");
-				}
-				else
+				if(HighResUi::ensureGameDataAvailable(error))
 				{
 					if(!alive->load(std::memory_order_acquire))
 						return;

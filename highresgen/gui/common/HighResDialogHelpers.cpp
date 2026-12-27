@@ -16,7 +16,11 @@
 
 #include "../../core/generation/HighResAlgorithmCatalog.h"
 #include "../../../client/filters/xBRZ/xbrz.h"
+#include "../../../lib/GameLibrary.h"
 #include "../../../lib/VCMIDirs.h"
+#include "../../../lib/filesystem/Filesystem.h"
+#include "../../../lib/logging/CLogger.h"
+#include "../../../lib/modding/ModScope.h"
 #include "../../../vcmiqt/convpathqstring.h"
 
 #include <QCryptographicHash>
@@ -1034,6 +1038,54 @@ QString formatRunStartTime(const QDateTime & time)
 	return locale.toString(time.date(), QLocale::ShortFormat)
 		+ QLatin1Char(' ')
 		+ locale.toString(time.time(), QLocale::LongFormat);
+}
+
+bool ensureGameDataAvailable(QString & error)
+{
+	error.clear();
+	try
+	{
+		if(!CResourceHandler::getCurrent().hasLoader(ModScope::scopeBuiltin()))
+		{
+			initializeBaseFilesystem(false);
+			logGlobal->debug("VCMI base filesystem initialized");
+		}
+	}
+	catch(const std::exception & exception)
+	{
+		error = QString::fromUtf8(exception.what());
+		return false;
+	}
+
+	const ISimpleResourceLoader * baseLoader =
+		CResourceHandler::getCurrent().hasLoader(ModScope::scopeBuiltin())
+			? CResourceHandler::get(ModScope::scopeBuiltin())
+			: nullptr;
+	if(baseLoader == nullptr || !baseLoader->existsResource(ResourcePath("DATA/GENRLTXT.TXT")))
+	{
+		error = QCoreApplication::translate(
+			"HighResModDialog",
+			"Heroes III game data was not found. Please install or import the game data in VCMI Launcher first."
+		);
+		return false;
+	}
+	if(!baseLoader->existsResource(ResourcePath("DATA/PLAYERS.PAL")))
+	{
+		error = QCoreApplication::translate(
+			"HighResModDialog",
+			"Heroes III data files (Data/H3bitmap.lod) are incomplete or corrupted. Please reinstall or reimport the game data in VCMI Launcher."
+		);
+		return false;
+	}
+	if(!baseLoader->existsResource(ResourcePath("SPRITES/DEFAULT.DEF")))
+	{
+		error = QCoreApplication::translate(
+			"HighResModDialog",
+			"Heroes III data files (Data/H3sprite.lod) are incomplete or corrupted. Please reinstall or reimport the game data in VCMI Launcher."
+		);
+		return false;
+	}
+	return true;
 }
 
 ViewportScroll captureViewportScroll(const QAbstractScrollArea * view)

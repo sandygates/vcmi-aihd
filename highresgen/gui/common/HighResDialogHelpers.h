@@ -134,6 +134,9 @@ QStringList parseCsvLine(const QString & line);
 QString formatEstimatedSize(qint64 bytes);
 QString formatEstimatedDuration(qint64 milliseconds);
 QString formatRunStartTime(const QDateTime & time);
+/// Initializes the VCMI base filesystem if needed and checks that core Heroes III
+/// game data files are present.
+bool ensureGameDataAvailable(QString & error);
 ViewportScroll captureViewportScroll(const QAbstractScrollArea * view);
 bool viewportAtBottom(const QAbstractScrollArea * view);
 void restoreViewportScroll(
