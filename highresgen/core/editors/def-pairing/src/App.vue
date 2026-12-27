@@ -86,6 +86,7 @@ const saveStatus = ref({
 });
 const pairingsPath = ref("");
 const copiedPairConfig = ref(null);
+const multiSelectedTargets = ref([]);
 const toast = ref({
   visible: false,
   error: false,
@@ -630,6 +631,80 @@ function clearPair(leftId, leftFrame) {
 }
 
 async function setCutoutMode(mode) {
+  if (multiSelectedTargets.value.length > 1) {
+    if (mode === "manual") {
+      return;
+    }
+    const docProcess = documentProcess.value || {};
+    const docAlgorithm = String(docProcess.algorithm || "").trim();
+    const docHasBuiltin = docAlgorithm.startsWith("special.");
+    const next = new Map(pairs.value);
+    let updatedCount = 0;
+    for (const target of multiSelectedTargets.value) {
+      const key = framePairKey(target.leftId, target.leftFrame);
+      const candidate = next.get(key);
+      if (!candidate) continue;
+      const currentAlgorithm = String(candidate.process?.algorithm || "").trim();
+      const builtinAlgorithm = docHasBuiltin
+        ? docAlgorithm
+        : (currentAlgorithm.startsWith("special.") ? currentAlgorithm : "");
+      if (mode === "builtin" && !builtinAlgorithm) {
+        continue;
+      }
+      if (candidate.cutoutMode === mode) {
+        continue;
+      }
+      const nextProcess = { ...(candidate.process || {}) };
+      if (mode === "builtin") {
+        nextProcess.algorithm = builtinAlgorithm;
+        if (Object.prototype.hasOwnProperty.call(docProcess, "cutout")) {
+          nextProcess.cutout = docProcess.cutout;
+        } else {
+          delete nextProcess.cutout;
+        }
+        if (Object.prototype.hasOwnProperty.call(docProcess, "operations")) {
+          nextProcess.operations = docProcess.operations;
+        } else if (Array.isArray(nextProcess.operations) && nextProcess.operations.length === 0) {
+          delete nextProcess.operations;
+        }
+        if (Object.prototype.hasOwnProperty.call(docProcess, "inputs")) {
+          nextProcess.inputs = docProcess.inputs;
+        } else if (Array.isArray(nextProcess.inputs) && nextProcess.inputs.length === 0) {
+          delete nextProcess.inputs;
+        }
+        if (Object.prototype.hasOwnProperty.call(docProcess, "mode")) {
+          nextProcess.mode = docProcess.mode;
+        } else if (nextProcess.mode === "replace") {
+          delete nextProcess.mode;
+        }
+      } else {
+        if (currentAlgorithm.startsWith("special.") || docHasBuiltin) {
+          nextProcess.algorithm = "precomposed";
+        }
+        if (docHasBuiltin) {
+          if (Array.isArray(docProcess.operations) && docProcess.operations.length > 0) {
+            nextProcess.operations = [];
+          }
+          if (Array.isArray(docProcess.inputs) && docProcess.inputs.length > 0) {
+            nextProcess.inputs = [];
+          }
+          if (String(docProcess.mode || "").toLowerCase() === "compose") {
+            nextProcess.mode = "replace";
+          }
+        }
+        nextProcess.cutout = mode.toUpperCase();
+      }
+      next.set(key, { ...candidate, cutoutMode: mode, process: nextProcess });
+      updatedCount += 1;
+    }
+    if (updatedCount > 0) {
+      pairs.value = next;
+      markDirty();
+      showToast(t("toastBatchUpdatedCount", { count: updatedCount }));
+    }
+    return;
+  }
+
   const pair = currentPair.value;
   if (!pair || selectedLeftId.value === null) {
     showToast(t("errSelectMappedFrame"), true);
@@ -981,7 +1056,16 @@ function updatePairProcess(patch) {
 
   const next = new Map(pairs.value);
   let updatedCount = 0;
-  if (patch.applyToAnimation) {
+  const isBatchMulti = multiSelectedTargets.value.length > 1;
+  if (isBatchMulti) {
+    for (const target of multiSelectedTargets.value) {
+      const key = framePairKey(target.leftId, target.leftFrame);
+      const candidate = next.get(key);
+      if (!candidate) continue;
+      next.set(key, applyProcessPatch(candidate));
+      updatedCount += 1;
+    }
+  } else if (patch.applyToAnimation) {
     for (const [key, candidate] of pairs.value) {
       if (candidate.leftId !== pair.leftId) {
         continue;
@@ -994,9 +1078,21 @@ function updatePairProcess(patch) {
     next.set(key, applyProcessPatch(pair));
     updatedCount = 1;
   }
+  if (updatedCount === 0) {
+    return;
+  }
   pairs.value = next;
   markDirty();
-  if (patch.toastMessage) {
+  if (isBatchMulti) {
+    if (patch.toastMessage) {
+      const msg = patch.toastMessage.includes("{count}")
+        ? patch.toastMessage.replace("{count}", String(updatedCount))
+        : t("toastBatchWithMessage", { message: patch.toastMessage, count: updatedCount });
+      showToast(msg);
+    } else {
+      showToast(t("toastBatchUpdatedCount", { count: updatedCount }));
+    }
+  } else if (patch.toastMessage) {
     showToast(patch.toastMessage.replace("{count}", String(updatedCount)));
   }
 }
@@ -1174,18 +1270,7 @@ function copyPairConfig() {
   showToast(t("toastCopiedConfig", { label, summary }));
 }
 
-function pastePairConfig() {
-  const pair = currentPair.value;
-  const left = selectedLeft.value;
-  const copied = copiedPairConfig.value;
-  if (!pair || !left) {
-    showToast(t("errSelectMappedFrame"), true);
-    return;
-  }
-  if (!copied || !copied.process || typeof copied.process !== "object") {
-    showToast(t("errCopyConfigFirst"), true);
-    return;
-  }
+function buildPastedPair(pair, copied) {
   let nextProcess;
   let nextCutoutMode = pair.cutoutMode || "none";
   const sameScope = copied.mappingScope === candidateStorageScope.value;
@@ -1230,17 +1315,72 @@ function pastePairConfig() {
       nextCutoutMode = copied.cutoutMode || "none";
     }
   }
-  const next = new Map(pairs.value);
-  next.set(framePairKey(pair.leftId, pair.leftFrameIndex), {
+  return {
     ...pair,
     cutoutMode: nextCutoutMode,
     process: nextProcess,
-  });
-  pairs.value = next;
-  markDirty();
-  const targetLabel = `${left.name} ${frameLabel(left, pair.leftFrameIndex)}`;
-  const summary = describePairConfig(nextProcess, nextCutoutMode);
-  showToast(t("toastPastedConfig", { target: targetLabel, summary }));
+  };
+}
+
+function onMultiSelectChange(detail) {
+  const targets = Array.isArray(detail?.targets) ? detail.targets : [];
+  multiSelectedTargets.value = targets.length > 1 ? targets : [];
+}
+
+function pastePairConfig(targets = null) {
+  const copied = copiedPairConfig.value;
+  if (!copied || !copied.process || typeof copied.process !== "object") {
+    showToast(t("errCopyConfigFirst"), true);
+    return;
+  }
+
+  const targetList = Array.isArray(targets) && targets.length > 0
+    ? targets
+    : (currentPair.value
+      ? [{ leftId: currentPair.value.leftId, leftFrame: currentPair.value.leftFrameIndex }]
+      : []);
+
+  if (targetList.length === 0) {
+    showToast(t("errSelectMappedFrame"), true);
+    return;
+  }
+
+  const applyPaste = () => {
+    const next = new Map(pairs.value);
+    let pastedCount = 0;
+    let lastPasted = null;
+    for (const target of targetList) {
+      const key = framePairKey(target.leftId, target.leftFrame);
+      const existing = next.get(key);
+      if (!existing) continue;
+      const updated = buildPastedPair(existing, copied);
+      next.set(key, updated);
+      pastedCount += 1;
+      lastPasted = updated;
+    }
+    if (pastedCount === 0 || !lastPasted) {
+      showToast(t("errSelectMappedFrame"), true);
+      return;
+    }
+    pairs.value = next;
+    markDirty();
+    const summary = describePairConfig(lastPasted.process, lastPasted.cutoutMode);
+    if (pastedCount === 1) {
+      const leftItem = leftItems.value.find((item) => item.id === lastPasted.leftId);
+      const targetLabel = leftItem
+        ? `${leftItem.name} ${frameLabel(leftItem, lastPasted.leftFrameIndex)}`
+        : `${lastPasted.leftId}:${lastPasted.leftFrameIndex}`;
+      showToast(t("toastPastedConfig", { target: targetLabel, summary }));
+    } else {
+      showToast(t("toastPastedConfigBatch", { count: pastedCount, summary }));
+    }
+  };
+
+  if (Array.isArray(targets) && targets.length > 0) {
+    guardUnsaved(applyPaste);
+  } else {
+    applyPaste();
+  }
 }
 
 function revealRowInScroller(row, scroller) {
@@ -2279,11 +2419,14 @@ defineExpose({
       :selected-frame="selectedLeftFrame"
       :save-status="saveStatus"
       :pairings-path="pairingsPath"
+      :copied-config="copiedPairConfig"
       @select="selectLeft"
       @update:filter="setLeftFilter"
       @update:search="setLeftSearch"
       @update:deduplicate-frames="setLeftDeduplicate"
       @add="addMapping"
+      @paste-config="pastePairConfig($event.targets)"
+      @multi-select-change="onMultiSelectChange"
       @edit-config="openConfigEditor"
       @open-animation="openAnimationMapping"
       @open-main="openInMain"
@@ -2314,6 +2457,7 @@ defineExpose({
       :cache-key="dataRevision"
       :selected-frame="selectedRightFrame"
       :storage-scope="candidateStorageScope"
+      :multi-select-count="multiSelectedTargets.length"
       @select-candidate="selectCandidate"
       @bind="assignPair(
         selectedLeftId,
@@ -2351,10 +2495,11 @@ defineExpose({
         :cache-key="contentRevision"
         :copied-config="copiedPairConfig"
         :guard-unsaved="guardUnsaved"
+        :multi-select-count="multiSelectedTargets.length"
         @cutout-mode="setCutoutMode"
         @update-process="updatePairProcess"
         @copy-config="copyPairConfig"
-        @paste-config="pastePairConfig"
+        @paste-config="pastePairConfig(multiSelectedTargets.length > 1 ? multiSelectedTargets : null)"
         @open-external-mapping="openExternalMapping"
       />
     </aside>

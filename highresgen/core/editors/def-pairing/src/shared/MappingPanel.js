@@ -163,6 +163,16 @@ const MAPPING_PANEL_STYLE = `
     color: var(--danger, #a93d38);
   }
 
+  .action-button.paste-config.has-targets:not(:disabled) {
+    border-color: var(--primary, #1f6f68);
+    background: var(--primary, #1f6f68);
+    color: #fff;
+  }
+
+  .action-button.paste-config.has-targets:not(:disabled):hover {
+    filter: brightness(0.95);
+  }
+
   .action-button:disabled {
     cursor: default;
     opacity: 0.42;
@@ -375,8 +385,28 @@ const MAPPING_PANEL_STYLE = `
     background: var(--surface-muted, #edf3f1);
   }
 
+  .frame-row.is-multi-selected td {
+    background: #e1f0fa;
+  }
+
+  .frame-row.is-multi-selected td:first-child {
+    box-shadow: inset 3px 0 0 #2b6d9d;
+  }
+
+  .frame-row.is-multi-selected:hover td {
+    background: #d5e8f6;
+  }
+
   .frame-row.is-active td {
     background: var(--primary-soft, #dcefe8);
+  }
+
+  .frame-row.is-multi-selected.is-active td {
+    background: #cbe6df;
+  }
+
+  .frame-row.is-multi-selected.is-active td:first-child {
+    box-shadow: inset 3px 0 0 var(--primary, #24735d);
   }
 
   .frame-row.is-active td:first-child {
@@ -597,6 +627,14 @@ const MP_MESSAGES = {
     animationTitle: "进入选帧匹配",
     animationSingleTitle: "进入单帧选帧匹配（在对应源 DEF 中选帧）",
     add: "添加",
+    paste: "粘贴",
+    pasteCount: "粘贴 ({count})",
+    pasteEmptyTitle: "请先在右侧预览栏复制一个映射的处理配置",
+    pasteBatchTitle: "将 {source} 的配置（{summary}）批量粘贴到已选中的 {count} 条配对",
+    pasteCurrentTitle: "将 {source} 的配置（{summary}）粘贴到当前选中的配对（按住 Ctrl/Shift 可多选）",
+    pasteNeedMappedTitle: "请先选中至少一条已配对的条目",
+    multiDisabledTitle: "多选模式下不可用，单击单条退出多选",
+    selectedCountSuffix: " · 已选 {count}",
     clear: "解绑",
     clearTarget: "解绑 {id}:{frame}",
     clearSelected: "解绑选中的配对",
@@ -637,6 +675,14 @@ const MP_MESSAGES = {
     animationTitle: "Open Frame Match",
     animationSingleTitle: "Open single-frame Frame Match",
     add: "Add",
+    paste: "Paste",
+    pasteCount: "Paste ({count})",
+    pasteEmptyTitle: "Copy a mapping config from the right preview toolbar first",
+    pasteBatchTitle: "Paste config from {source} ({summary}) to {count} selected pairings",
+    pasteCurrentTitle: "Paste config from {source} ({summary}) to the selected pairing (Ctrl/Shift-click to multi-select)",
+    pasteNeedMappedTitle: "Select at least one paired entry",
+    multiDisabledTitle: "Unavailable in multi-select mode; click a single row to exit",
+    selectedCountSuffix: " · {count} selected",
     clear: "Unbind",
     clearTarget: "Unbind {id}:{frame}",
     clearSelected: "Unbind selected pairing",
@@ -747,6 +793,8 @@ class MappingPanel extends HTMLElement {
       showFilters: true,
       showSearch: true,
       showActions: true,
+      enableMultiSelect: false,
+      copiedConfig: null,
       deduplicateFrames: false,
       animations: new Map(),
       saveStatus: { kind: "", text: "" },
@@ -771,6 +819,8 @@ class MappingPanel extends HTMLElement {
     this.pendingScrollKey = "";
     this.lastRowClick = null;
     this.lastRowDoubleClick = { key: "", time: 0 };
+    this.checkedKeys = new Set();
+    this.selectionAnchorKey = "";
     this.shadow = this.attachShadow({ mode: "open" });
     this.shadow.innerHTML = `
       <style>${MAPPING_PANEL_STYLE}</style>
@@ -799,6 +849,10 @@ class MappingPanel extends HTMLElement {
             <button class="action-button add" type="button">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
               <span class="btn-label">${mpT("add")}</span>
+            </button>
+            <button class="action-button paste-config" type="button" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11v6"/><path d="m9 14 3 3 3-3"/></svg>
+              <span class="btn-label">${mpT("paste")}</span>
             </button>
             <button class="action-button clear" type="button">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"/><line x1="8" x2="8" y1="2" y2="5"/><line x1="2" x2="5" y1="8" y2="8"/><line x1="16" x2="16" y1="19" y2="22"/><line x1="19" x2="22" y1="16" y2="16"/></svg>
@@ -837,9 +891,11 @@ class MappingPanel extends HTMLElement {
     this.editConfigButton = this.shadow.querySelector(".edit-config");
     this.animationButton = this.shadow.querySelector(".animation");
     this.addButton = this.shadow.querySelector(".add");
+    this.pasteButton = this.shadow.querySelector(".paste-config");
     this.clearButton = this.shadow.querySelector(".clear");
     this.animationLabelElement = this.animationButton.querySelector(".btn-label");
     this.addLabelElement = this.addButton.querySelector(".btn-label");
+    this.pasteLabelElement = this.pasteButton.querySelector(".btn-label");
     this.clearLabelElement = this.clearButton.querySelector(".btn-label");
     this.searchInput = this.shadow.querySelector("input");
     this.dedupeInput = this.shadow.querySelector(".dedupe-toggle-input");
@@ -948,8 +1004,18 @@ class MappingPanel extends HTMLElement {
         modelChanged = true;
       }
     }
+    const previousPath = this.state.pairingsPath;
     const labelsChanged = Object.prototype.hasOwnProperty.call(data, "columnLabels");
     Object.assign(this.state, data);
+    if (previousPath && this.state.pairingsPath && previousPath !== this.state.pairingsPath) {
+      this.checkedKeys.clear();
+      this.selectionAnchorKey = "";
+    }
+    const hadMulti = this.checkedKeys.size;
+    this.pruneCheckedKeys();
+    if (hadMulti !== this.checkedKeys.size) {
+      this.emitMultiSelectChange();
+    }
     if (labelsChanged) {
       this.applyLocalizedChrome();
     }
@@ -1042,6 +1108,30 @@ class MappingPanel extends HTMLElement {
       }
     });
     this.addButton.addEventListener("click", () => this.emit("add"));
+    this.pasteButton.addEventListener("click", () => {
+      if (!this.state.copiedConfig) {
+        return;
+      }
+      const targets = this.checkedMappedPairs();
+      if (targets.length > 0) {
+        this.emit("paste-config", {
+          targets: targets.map((pair) => ({
+            leftId: Number(pair.leftId),
+            leftFrame: Number(pair.leftFrameIndex),
+          })),
+        });
+        return;
+      }
+      const current = this.selectedPair();
+      if (current) {
+        this.emit("paste-config", {
+          targets: [{
+            leftId: Number(current.leftId),
+            leftFrame: Number(current.leftFrameIndex),
+          }],
+        });
+      }
+    });
     this.clearButton.addEventListener("click", () => {
       const pair = this.selectedPair();
       if (pair) {
@@ -1055,6 +1145,77 @@ class MappingPanel extends HTMLElement {
 
   pairFor(leftId, leftFrame) {
     return this.state.pairs.get(pairKey(leftId, leftFrame)) || null;
+  }
+
+  pruneCheckedKeys() {
+    if (this.checkedKeys.size === 0) {
+      return;
+    }
+    const pairs = this.state.pairs;
+    if (!(pairs instanceof Map) || pairs.size === 0) {
+      this.checkedKeys.clear();
+      return;
+    }
+    for (const key of [...this.checkedKeys]) {
+      if (!pairs.has(key)) {
+        this.checkedKeys.delete(key);
+      }
+    }
+  }
+
+  checkedMappedPairs() {
+    this.pruneCheckedKeys();
+    const result = [];
+    for (const key of this.checkedKeys) {
+      const pair = this.state.pairs.get(key);
+      if (pair) {
+        result.push(pair);
+      }
+    }
+    return result;
+  }
+
+  emitMultiSelectChange() {
+    const pairs = this.checkedMappedPairs();
+    this.emit("multi-select-change", {
+      count: pairs.length,
+      targets: pairs.map((pair) => ({
+        leftId: Number(pair.leftId),
+        leftFrame: Number(pair.leftFrameIndex),
+      })),
+    });
+  }
+
+  clearMultiSelection() {
+    if (this.checkedKeys.size === 0) {
+      return;
+    }
+    this.checkedKeys.clear();
+    this.emitMultiSelectChange();
+  }
+
+  toggleCheckedRange(fromKey, toKey, checkState = true, replace = false) {
+    if (replace) {
+      this.checkedKeys.clear();
+    }
+    const startIndex = this.visibleRows.findIndex((row) => row.key === fromKey);
+    const endIndex = this.visibleRows.findIndex((row) => row.key === toKey);
+    if (startIndex < 0 || endIndex < 0) {
+      const target = this.visibleRows.find((row) => row.key === toKey);
+      if (target?.pair) {
+        if (checkState) this.checkedKeys.add(toKey);
+        else this.checkedKeys.delete(toKey);
+      }
+      return;
+    }
+    const low = Math.min(startIndex, endIndex);
+    const high = Math.max(startIndex, endIndex);
+    for (let i = low; i <= high; ++i) {
+      const row = this.visibleRows[i];
+      if (!row?.pair) continue;
+      if (checkState) this.checkedKeys.add(row.key);
+      else this.checkedKeys.delete(row.key);
+    }
   }
 
   externalPairFor(leftId, leftFrame) {
@@ -1491,10 +1652,33 @@ class MappingPanel extends HTMLElement {
     if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       event.preventDefault();
       event.stopPropagation();
-      this.moveSelection(event.key === "ArrowDown" ? 1 : -1);
+      const delta = event.key === "ArrowDown" ? 1 : -1;
+      if (this.state.enableMultiSelect && event.shiftKey) {
+        const currentKey = pairKey(this.state.selectedId, this.state.selectedFrame);
+        const currentIndex = this.visibleRows.findIndex((row) => row.key === currentKey);
+        const baseIndex = currentIndex >= 0 ? currentIndex : 0;
+        const nextIndex = Math.max(0, Math.min(this.visibleRows.length - 1, baseIndex + delta));
+        const nextRow = this.visibleRows[nextIndex];
+        if (nextRow) {
+          if (!this.selectionAnchorKey) {
+            this.selectionAnchorKey = currentKey;
+          }
+          this.toggleCheckedRange(this.selectionAnchorKey, nextRow.key, true, true);
+          this.emitMultiSelectChange();
+          this.focusPairKey = nextRow.key;
+          this.emitFrameSelection(nextRow.item, nextRow.frameIndex, nextRow.pair);
+          this.render({ force: true });
+        }
+        return;
+      }
+      this.clearMultiSelection();
+      this.selectionAnchorKey = "";
+      this.moveSelection(delta);
     } else if (event.key === "Home" || event.key === "End") {
       event.preventDefault();
       event.stopPropagation();
+      this.clearMultiSelection();
+      this.selectionAnchorKey = "";
       const row = event.key === "Home"
         ? this.visibleRows[0]
         : this.visibleRows[this.visibleRows.length - 1];
@@ -1502,9 +1686,32 @@ class MappingPanel extends HTMLElement {
         this.focusPairKey = row.key;
         this.emitFrameSelection(row.item, row.frameIndex, row.pair);
       }
+    } else if (
+      this.state.enableMultiSelect
+      && (event.ctrlKey || event.metaKey)
+      && event.key.toLowerCase() === "a"
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.checkedKeys.clear();
+      for (const row of this.visibleRows) {
+        if (row.pair) {
+          this.checkedKeys.add(row.key);
+        }
+      }
+      this.emitMultiSelectChange();
+      this.render({ force: true });
+    } else if (this.state.enableMultiSelect && event.key === "Escape") {
+      if (this.checkedKeys.size > 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.clearMultiSelection();
+        this.render({ force: true });
+      }
     } else if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       event.stopPropagation();
+      this.clearMultiSelection();
       this.emitFrameSelection(item, frameIndex, pair);
     }
   }
@@ -1568,7 +1775,30 @@ class MappingPanel extends HTMLElement {
       statusCell.append(statusBadge);
       group.append(statusCell);
     }
-    group.addEventListener("click", () => {
+    group.addEventListener("click", (event) => {
+      if (this.state.enableMultiSelect && (event.ctrlKey || event.metaKey || event.shiftKey)) {
+        const mappedFrames = frames.filter((entry) => Boolean(entry.pair));
+        if (mappedFrames.length > 0) {
+          if (!event.ctrlKey && !event.metaKey) {
+            this.checkedKeys.clear();
+          }
+          const allSelected = mappedFrames.every((entry) =>
+            this.checkedKeys.has(pairKey(item.id, entry.frameIndex))
+          );
+          for (const entry of mappedFrames) {
+            const entryKey = pairKey(item.id, entry.frameIndex);
+            if (allSelected && (event.ctrlKey || event.metaKey)) {
+              this.checkedKeys.delete(entryKey);
+            } else {
+              this.checkedKeys.add(entryKey);
+            }
+          }
+          this.emitMultiSelectChange();
+          this.render({ force: true });
+          return;
+        }
+      }
+      this.clearMultiSelection();
       this.emit("select", { id: Number(item.id) });
       this.recordRowClick(`group:${item.id}`, {
         kind: "group",
@@ -1613,6 +1843,10 @@ class MappingPanel extends HTMLElement {
     );
     row.classList.toggle("is-external-mapped", !pair && Boolean(externalPair));
     row.classList.toggle("is-conflict", Boolean(pair && externalPair));
+    row.classList.toggle(
+      "is-multi-selected",
+      Boolean(this.state.enableMultiSelect && this.checkedKeys.size > 1 && this.checkedKeys.has(key))
+    );
     row.tabIndex = 0;
 
     const pathCell = document.createElement("td");
@@ -1684,6 +1918,55 @@ class MappingPanel extends HTMLElement {
     }
     row.addEventListener("click", (event) => {
       event.stopPropagation();
+      if (this.state.enableMultiSelect) {
+        const activeKey = pairKey(this.state.selectedId, this.state.selectedFrame);
+        if (event.shiftKey && pair) {
+          const anchor = this.selectionAnchorKey || activeKey || key;
+          this.selectionAnchorKey = anchor;
+          this.toggleCheckedRange(anchor, key, true, !(event.ctrlKey || event.metaKey));
+          this.emitMultiSelectChange();
+          this.emitFrameSelection(item, frameIndex, pair);
+          this.render({ force: true });
+          return;
+        }
+        if ((event.ctrlKey || event.metaKey) && pair) {
+          if (this.checkedKeys.size === 0 && this.state.pairs.has(activeKey)) {
+            this.checkedKeys.add(activeKey);
+          }
+          const wasSelected = this.checkedKeys.has(key);
+          if (wasSelected) {
+            this.checkedKeys.delete(key);
+          } else {
+            this.checkedKeys.add(key);
+          }
+          let focusItem = item;
+          let focusFrame = frameIndex;
+          let focusPair = pair;
+          if (this.checkedKeys.size === 1) {
+            const [remainingKey] = [...this.checkedKeys];
+            const remainingRow = this.visibleRows.find((r) => r.key === remainingKey);
+            this.checkedKeys.clear();
+            if (remainingRow) {
+              focusItem = remainingRow.item;
+              focusFrame = remainingRow.frameIndex;
+              focusPair = remainingRow.pair;
+              this.selectionAnchorKey = remainingRow.key;
+            }
+          } else if (this.checkedKeys.size === 0) {
+            this.selectionAnchorKey = key;
+          } else {
+            this.selectionAnchorKey = key;
+          }
+          this.emitMultiSelectChange();
+          if (!wasSelected || focusItem !== item || focusFrame !== frameIndex) {
+            this.emitFrameSelection(focusItem, focusFrame, focusPair);
+          }
+          this.render({ force: true });
+          return;
+        }
+        this.clearMultiSelection();
+        this.selectionAnchorKey = key;
+      }
       this.emitFrameSelection(item, frameIndex, pair);
       this.recordRowClick(key, {
         kind: "frame",
@@ -1795,14 +2078,52 @@ class MappingPanel extends HTMLElement {
       ? mpT("animationSingleTitle")
       : mpT("animationTitle");
     this.addButton.hidden = !showActions;
+    const showMultiSelect = Boolean(this.state.enableMultiSelect);
+    const checkedPairs = showMultiSelect ? this.checkedMappedPairs() : [];
+    const checkedCount = checkedPairs.length;
+    const multiActive = checkedCount > 1;
+    this.animationButton.disabled = !animation || multiActive;
+    if (multiActive) {
+      this.animationButton.title = mpT("multiDisabledTitle");
+    }
     this.clearButton.hidden = !showActions;
     this.aiStatusHeader.hidden = !this.state.showAiStatus;
     this.addButton.disabled = false;
     const selectedPair = this.selectedPair();
-    this.clearButton.disabled = !selectedPair;
-    this.clearButton.title = selectedPair
-      ? mpT("clearTarget", { id: this.state.selectedId, frame: this.state.selectedFrame })
-      : mpT("clearSelected");
+    if (this.pasteButton) {
+      const showPaste = showActions && showMultiSelect;
+      this.pasteButton.hidden = !showPaste;
+      const copied = this.state.copiedConfig;
+      this.pasteButton.classList.toggle("has-targets", multiActive);
+      if (this.pasteLabelElement) {
+        this.pasteLabelElement.textContent = multiActive
+          ? mpT("pasteCount", { count: checkedCount })
+          : mpT("paste");
+      }
+      this.pasteButton.disabled = !copied || (!multiActive && !selectedPair);
+      if (!copied) {
+        this.pasteButton.title = mpT("pasteEmptyTitle");
+      } else if (multiActive) {
+        this.pasteButton.title = mpT("pasteBatchTitle", {
+          source: copied.sourceLabel || "",
+          summary: copied.summary || "",
+          count: checkedCount,
+        });
+      } else if (selectedPair) {
+        this.pasteButton.title = mpT("pasteCurrentTitle", {
+          source: copied.sourceLabel || "",
+          summary: copied.summary || "",
+        });
+      } else {
+        this.pasteButton.title = mpT("pasteNeedMappedTitle");
+      }
+    }
+    this.clearButton.disabled = !selectedPair || multiActive;
+    this.clearButton.title = multiActive
+      ? mpT("multiDisabledTitle")
+      : (selectedPair
+        ? mpT("clearTarget", { id: this.state.selectedId, frame: this.state.selectedFrame })
+        : mpT("clearSelected"));
 
     const status = this.state.saveStatus || {};
     this.saveStatusElement.hidden =
@@ -1815,7 +2136,9 @@ class MappingPanel extends HTMLElement {
       ? mpT("savePathTitle", { path: this.state.pairingsPath })
       : mpT("saveCurrentTitle");
 
-    this.countElement.textContent = mpT("framesCount", { count: this.visibleRows.length });
+    this.countElement.textContent = multiActive
+      ? `${mpT("framesCount", { count: this.visibleRows.length })}${mpT("selectedCountSuffix", { count: checkedCount })}`
+      : mpT("framesCount", { count: this.visibleRows.length });
     const maximumScroll = Math.max(
       0,
       HEADER_HEIGHT + this.modelRows.length * ROW_HEIGHT

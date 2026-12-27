@@ -73,6 +73,10 @@ const props = defineProps({
     type: String,
     default: "",
   },
+  copiedConfig: {
+    type: Object,
+    default: null,
+  },
 });
 
 const emit = defineEmits([
@@ -81,6 +85,8 @@ const emit = defineEmits([
   "update:search",
   "update:deduplicate-frames",
   "add",
+  "paste-config",
+  "multi-select-change",
   "edit-config",
   "open-animation",
   "open-main",
@@ -115,6 +121,8 @@ function syncPanel() {
     showFilters: true,
     showSearch: true,
     showActions: true,
+    enableMultiSelect: true,
+    copiedConfig: props.copiedConfig,
     saveStatus: props.saveStatus,
     pairingsPath: props.pairingsPath,
   });
@@ -143,6 +151,7 @@ watch(
     props.cacheKey,
     props.saveStatus,
     props.pairingsPath,
+    props.copiedConfig,
   ],
   syncPanel
 );
@@ -168,6 +177,8 @@ defineExpose({
     @search-change="emit('update:search', $event.detail.search)"
     @dedupe-change="emit('update:deduplicate-frames', Boolean($event.detail.deduplicateFrames))"
     @add="emit('add')"
+    @paste-config="emit('paste-config', $event.detail)"
+    @multi-select-change="emit('multi-select-change', $event.detail)"
     @edit-config="emit('edit-config')"
     @open-animation="emit('open-animation', $event.detail)"
     @row-dblclick="emit('open-main', $event.detail)"

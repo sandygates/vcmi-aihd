@@ -63,7 +63,13 @@ const props = defineProps({
     type: String,
     default: "",
   },
+  multiSelectCount: {
+    type: Number,
+    default: 0,
+  },
 });
+
+const isMultiSelect = computed(() => props.multiSelectCount > 1);
 
 const emit = defineEmits([
   "select-candidate",
@@ -464,12 +470,18 @@ defineExpose({
 });
 
 function selectFrame(candidate, frame) {
+  if (isMultiSelect.value) {
+    return;
+  }
   emit("select-candidate", candidate.id);
   emit("select-frame", { side: "right", frame });
   tableWrap.value?.focus({ preventScroll: true });
 }
 
 function selectCandidate(candidate) {
+  if (isMultiSelect.value) {
+    return;
+  }
   emit("select-candidate", candidate.id);
   const frames = visibleFrameIndices(candidate.item);
   const frame = frames.find((frameIndex) => {
@@ -491,6 +503,9 @@ const CANDIDATE_NAV_KEYS = new Set([
 ]);
 
 function onTableKeyDown(event) {
+  if (isMultiSelect.value) {
+    return;
+  }
   if (event.altKey || event.ctrlKey || event.metaKey) {
     return;
   }
@@ -562,12 +577,17 @@ function onTableKeyDown(event) {
       </span>
     </div>
 
+    <div v-if="isMultiSelect" class="multi-select-banner" role="status">
+      {{ t("multiSelectCandidateNotice", { count: multiSelectCount }) }}
+    </div>
+
     <div class="panel-controls candidate-toolbar">
       <label class="search-box">
         <span>{{ t("search") }}</span>
         <input
           v-model="search"
           type="search"
+          :disabled="isMultiSelect"
           :placeholder="t('searchPlaceholder')"
         >
       </label>
@@ -575,8 +595,8 @@ function onTableKeyDown(event) {
         <button
           class="button button-secondary compact-button"
           type="button"
-          :disabled="!leftItem"
-          :title="t('autoMapTitle')"
+          :disabled="!leftItem || isMultiSelect"
+          :title="isMultiSelect ? t('multiSelectDisabledHint') : t('autoMapTitle')"
           @click="emit('auto-map')"
         >
           <WandSparkles />
@@ -585,6 +605,8 @@ function onTableKeyDown(event) {
         <button
           class="button button-secondary compact-button"
           type="button"
+          :disabled="isMultiSelect"
+          :title="isMultiSelect ? t('multiSelectDisabledHint') : undefined"
           @click="emit('add')"
         >
           <Plus />
@@ -593,12 +615,14 @@ function onTableKeyDown(event) {
         <button
           class="button button-primary compact-button"
           type="button"
-          :disabled="!leftItem || selectedCandidateId === null || Boolean(externalPair)"
-          :title="externalPair
-            ? t('bindDisabledExternal', {
-              names: (externalPair.mappingNames || [externalPair.mappingName]).filter(Boolean).join(', '),
-            })
-            : t('bindTitle')"
+          :disabled="!leftItem || selectedCandidateId === null || Boolean(externalPair) || isMultiSelect"
+          :title="isMultiSelect
+            ? t('multiSelectDisabledHint')
+            : (externalPair
+              ? t('bindDisabledExternal', {
+                names: (externalPair.mappingNames || [externalPair.mappingName]).filter(Boolean).join(', '),
+              })
+              : t('bindTitle'))"
           @click="emit('bind', selectedCandidateId)"
         >
           <Link2 />
@@ -613,6 +637,7 @@ function onTableKeyDown(event) {
             ]"
             :key="option[0]"
             type="button"
+            :disabled="isMultiSelect"
             :class="{ 'is-active': mappedFilter === option[0] }"
             @click="selectMappedFilter(option[0])"
           >
@@ -626,6 +651,7 @@ function onTableKeyDown(event) {
           <input
             v-model="deduplicateFrames"
             type="checkbox"
+            :disabled="isMultiSelect"
           >
           <span>{{ t("dedupe") }}</span>
         </label>
@@ -635,7 +661,8 @@ function onTableKeyDown(event) {
     <div
       ref="tableWrap"
       class="candidate-table-wrap"
-      tabindex="0"
+      :class="{ 'is-multi-disabled': isMultiSelect }"
+      :tabindex="isMultiSelect ? -1 : 0"
       @keydown="onTableKeyDown"
       @scroll.passive="handleScroll"
     >

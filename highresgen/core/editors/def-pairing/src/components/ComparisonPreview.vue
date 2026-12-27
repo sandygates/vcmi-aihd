@@ -12,6 +12,7 @@ import {
   ChevronUp,
   ClipboardPaste,
   Copy,
+  Eye,
   Flag,
   FlipHorizontal2,
   Frame,
@@ -81,7 +82,13 @@ const props = defineProps({
     type: Function,
     default: null,
   },
+  multiSelectCount: {
+    type: Number,
+    default: 0,
+  },
 });
+
+const isMultiSelect = computed(() => props.multiSelectCount > 1);
 
 const emit = defineEmits([
   "cutout-mode",
@@ -152,7 +159,8 @@ let previewPrefsHydrated = false;
 const draftCrop = ref(null);
 const draftDirty = ref(false);
 const lockCropAspect = ref(true);
-const overlayCropOnTarget = ref(false);
+const showTargetResultOverlay = ref(true);
+const targetResultOverlayOpacity = ref(100);
 const targetNaturalSize = ref({ width: 0, height: 0 });
 const sourceNaturalSize = ref({ width: 0, height: 0 });
 const sourceTrimBounds = ref(null);
@@ -292,7 +300,9 @@ const activeCutoutMode = computed(() => {
 });
 
 const isAspectFitCrop = computed(() => {
-  const explicitFit = String(props.pair?.process?.fit || "")
+  const explicitFit = String(
+    props.pair?.process?.fit || props.documentProcess?.fit || ""
+  )
     .trim()
     .toUpperCase()
     .replaceAll("-", "_")
@@ -363,8 +373,6 @@ const flagPortPlacementOptions = computed(() => [
 const showFlagPortPanel = ref(true);
 const showFlagPortMask = ref(true);
 const showFlagPortGuideAlign = ref(true);
-const showFlagPortComposed = ref(true);
-const flagPortComposedOpacity = ref(100);
 const flagPortLoading = ref(false);
 const flagPortPreview = ref(null);
 const flagPortAlignDrag = ref(null);
@@ -465,15 +473,14 @@ watch(
 const showFlagPortComposedImage = computed(() => {
   return Boolean(
     isFlagPort.value
-    && showFlagPortComposed.value
+    && showTargetResultOverlay.value
     && flagPortPreview.value?.composedDataUrl
-    && !showCropResultOverlay.value
     && !showCompositePreviewOverlay.value
   );
 });
 
 const flagPortComposedImageStyle = computed(() => {
-  const opacity = clamp(Number(flagPortComposedOpacity.value), 0, 100) / 100;
+  const opacity = clamp(Number(targetResultOverlayOpacity.value), 0, 100) / 100;
   if (showTargetHdOverlay.value && effectiveTargetHdMode.value === "split") {
     const percent = clamp(targetSplitPercent.value, 0, 100);
     return {
@@ -565,6 +572,9 @@ const flagPortAlignFrameStyle = computed(() => {
 });
 
 function startFlagPortAlignDrag(event) {
+  if (isMultiSelect.value) {
+    return;
+  }
   if (event.pointerType === "mouse" && event.button !== 0) {
     return;
   }
@@ -896,8 +906,12 @@ const trimBoundsOverlayStyle = computed(() => {
 });
 
 const savedShadowMode = computed(() => {
-  const raw = String(props.pair?.process?.shadowMode || "").trim().toLowerCase();
-  return ["auto", "guide", "source", "none"].includes(raw) ? raw : "off";
+  const pairRaw = String(props.pair?.process?.shadowMode || "").trim().toLowerCase();
+  if (["auto", "guide", "source", "none", "off"].includes(pairRaw)) {
+    return pairRaw;
+  }
+  const docRaw = String(props.documentProcess?.shadowMode || "").trim().toLowerCase();
+  return ["auto", "guide", "source", "none"].includes(docRaw) ? docRaw : "off";
 });
 
 const isH3ShadowEnabled = computed(() => {
@@ -905,9 +919,7 @@ const isH3ShadowEnabled = computed(() => {
 });
 
 const showH3ShadowPanel = ref(true);
-const showH3ShadowComposed = ref(true);
 const showH3ShadowOverlay = ref(false);
-const h3ShadowComposedOpacity = ref(100);
 const h3ShadowLoading = ref(false);
 const h3ShadowPreview = ref(null);
 const h3ShadowPreviewCache = new Map();
@@ -926,7 +938,9 @@ function h3ShadowRequestPayload() {
       height: Math.max(1, Math.round(activeCrop.value.height)),
     }
     : null;
-  const fit = String(props.pair?.process?.fit || "ASPECT_FIT").trim() || "ASPECT_FIT";
+  const fit = String(
+    props.pair?.process?.fit || props.documentProcess?.fit || "ASPECT_FIT"
+  ).trim() || "ASPECT_FIT";
   const trim = !crop && configuredTrimThreshold.value !== null
     ? configuredTrimThreshold.value
     : null;
@@ -1033,7 +1047,7 @@ watch(
 const showH3ShadowComposedImage = computed(() => {
   return Boolean(
     isH3ShadowEnabled.value
-    && showH3ShadowComposed.value
+    && showTargetResultOverlay.value
     && h3ShadowPreview.value?.composedDataUrl
     && !showFlagPortComposedImage.value
     && !showCompositePreviewOverlay.value
@@ -1042,7 +1056,7 @@ const showH3ShadowComposedImage = computed(() => {
 });
 
 const h3ShadowComposedImageStyle = computed(() => {
-  const opacity = clamp(Number(h3ShadowComposedOpacity.value), 0, 100) / 100;
+  const opacity = clamp(Number(targetResultOverlayOpacity.value), 0, 100) / 100;
   if (showTargetHdOverlay.value && effectiveTargetHdMode.value === "split") {
     const percent = clamp(targetSplitPercent.value, 0, 100);
     return {
@@ -1072,16 +1086,6 @@ const h3ShadowEffectiveLabel = computed(() => {
 
 const shadowModeOptions = computed(() => [
   {
-    value: "auto",
-    label: t("shadowAuto"),
-    title: t("shadowAutoTitle"),
-  },
-  {
-    value: "guide",
-    label: t("shadowGuide"),
-    title: t("shadowGuideTitle"),
-  },
-  {
     value: "source",
     label: t("shadowSource"),
     title: t("shadowSourceTitle"),
@@ -1090,6 +1094,16 @@ const shadowModeOptions = computed(() => [
     value: "none",
     label: t("shadowNone"),
     title: t("shadowNoneTitle"),
+  },
+  {
+    value: "guide",
+    label: t("shadowGuide"),
+    title: t("shadowGuideTitle"),
+  },
+  {
+    value: "auto",
+    label: t("shadowAuto"),
+    title: t("shadowAutoTitle"),
   },
 ]);
 
@@ -1298,7 +1312,8 @@ const showCropToolbar = computed(() => {
 
 const showInteractiveCropBox = computed(() => {
   return Boolean(
-    showCropToolbar.value
+    !isMultiSelect.value
+      && showCropToolbar.value
       && activeCrop.value
       && sourceNaturalSize.value.width > 0
       && sourceNaturalSize.value.height > 0
@@ -1309,7 +1324,7 @@ const showCropResultOverlay = computed(() => {
   return Boolean(
     showCropToolbar.value
       && activeCrop.value
-      && overlayCropOnTarget.value
+      && showTargetResultOverlay.value
       && targetNaturalSize.value.width > 0
       && targetNaturalSize.value.height > 0
   );
@@ -3414,7 +3429,8 @@ const showCompositePreviewOverlay = computed(() => {
 
 const showCompositeInteractiveBoxes = computed(() => {
   return Boolean(
-    props.pair
+    !isMultiSelect.value
+    && props.pair
     && mode.value !== "diff"
     && showCompositeEditor.value
     && showCompositeBoxes.value
@@ -4286,7 +4302,12 @@ function savePreviewPrefs() {
       showEdges: Boolean(preferredShowEdges.value),
       targetHdMode: targetHdMode.value,
       targetSplitPercent: Math.round(targetSplitPercent.value),
-      overlayCropOnTarget: Boolean(overlayCropOnTarget.value),
+      showTargetResultOverlay: Boolean(showTargetResultOverlay.value),
+      targetResultOverlayOpacity: clamp(
+        Math.round(Number(targetResultOverlayOpacity.value) || 0),
+        0,
+        100
+      ),
       fitToView: Boolean(fitToView.value),
     }));
   } catch {
@@ -4506,7 +4527,7 @@ watch([showCropResultOverlay, activeCrop, cropFlipX, savedKeepBlackBorder, detec
   void nextTick(updateCropPreviewCanvas);
 });
 
-watch(overlayCropOnTarget, () => {
+watch([showTargetResultOverlay, targetResultOverlayOpacity], () => {
   savePreviewPrefs();
 });
 
@@ -4563,8 +4584,15 @@ onMounted(() => {
           showEdges.value = savedPrefs.showEdges;
         }
       }
-      if (typeof savedPrefs?.overlayCropOnTarget === "boolean") {
-        overlayCropOnTarget.value = savedPrefs.overlayCropOnTarget;
+      if (typeof savedPrefs?.showTargetResultOverlay === "boolean") {
+        showTargetResultOverlay.value = savedPrefs.showTargetResultOverlay;
+      }
+      if (Number.isFinite(Number(savedPrefs?.targetResultOverlayOpacity))) {
+        targetResultOverlayOpacity.value = clamp(
+          Math.round(Number(savedPrefs.targetResultOverlayOpacity)),
+          0,
+          100
+        );
       }
       if (typeof savedPrefs?.fitToView === "boolean") {
         fitToView.value = savedPrefs.fitToView;
@@ -4670,11 +4698,11 @@ defineExpose({
         <strong>{{ t("compareHeading") }}</strong>
       </div>
       <span
-        v-if="selectedCompareLabel"
+        v-if="isMultiSelect || selectedCompareLabel"
         class="panel-subtle"
-        :title="selectedCompareLabel"
+        :title="isMultiSelect ? t('multiSelectHeadingLabel', { count: multiSelectCount }) : selectedCompareLabel"
       >
-        {{ selectedCompareLabel }}
+        {{ isMultiSelect ? t("multiSelectHeadingLabel", { count: multiSelectCount }) : selectedCompareLabel }}
       </span>
     </div>
     <div class="preview-toolbar">
@@ -4687,6 +4715,7 @@ defineExpose({
           ]"
           :key="option[0]"
           type="button"
+          :disabled="isMultiSelect"
           :class="{ 'is-active': mode === option[0] }"
           @click="selectMode(option[0])"
         >
@@ -4700,6 +4729,7 @@ defineExpose({
       >
         <button
           type="button"
+          :disabled="isMultiSelect"
           :class="{ 'is-active': previewRendering === 'pixelated' }"
           :aria-pressed="String(previewRendering === 'pixelated')"
           :title="t('renderingPixelatedTitle')"
@@ -4709,6 +4739,7 @@ defineExpose({
         </button>
         <button
           type="button"
+          :disabled="isMultiSelect"
           :class="{ 'is-active': previewRendering === 'smooth' }"
           :aria-pressed="String(previewRendering === 'smooth')"
           :title="t('renderingSmoothTitle')"
@@ -4720,6 +4751,7 @@ defineExpose({
       <label
         v-if="mode !== 'diff'"
         class="preview-zoom-control preview-control-group"
+        :class="{ 'is-disabled': isMultiSelect }"
         :title="t('zoomTitle')"
       >
         <span>Zoom</span>
@@ -4729,12 +4761,13 @@ defineExpose({
           :min="MIN_ZOOM_PERCENT"
           :max="maxZoomPercent"
           step="5"
+          :disabled="isMultiSelect"
           :aria-label="t('zoomTitle')"
           @input="onZoomSliderInput"
         >
         <output
           :title="t('fitToViewTitle')"
-          @dblclick.prevent="!fitToView && toggleFitToView()"
+          @dblclick.prevent="!isMultiSelect && !fitToView && toggleFitToView()"
         >{{ displayedZoomPercent }}%</output>
       </label>
       <button
@@ -4742,6 +4775,7 @@ defineExpose({
         class="preview-position-reset preview-control-group"
         :class="{ 'is-active': fitToView }"
         type="button"
+        :disabled="isMultiSelect"
         :aria-pressed="fitToView"
         :title="t('fitToViewTitle')"
         @click="toggleFitToView"
@@ -4753,12 +4787,46 @@ defineExpose({
         v-if="mode !== 'diff'"
         class="preview-position-reset preview-control-group"
         type="button"
+        :disabled="isMultiSelect"
         :title="t('resetPosTitle')"
         @click="resetPan"
       >
         <LocateFixed />
         {{ t("resetPos") }}
       </button>
+      <div
+        v-if="mode !== 'diff'"
+        class="flagport-control-group preview-control-group"
+        :class="{ 'is-active': showTargetResultOverlay }"
+      >
+        <button
+          class="preview-position-reset flagport-toggle-button"
+          :class="{ 'is-active': showTargetResultOverlay }"
+          type="button"
+          :disabled="!pair || isMultiSelect"
+          :aria-pressed="showTargetResultOverlay"
+          :title="isMultiSelect ? t('multiSelectDisabledHint') : t('resultOverlayToggleTitle')"
+          @click="showTargetResultOverlay = !showTargetResultOverlay"
+        >
+          <Eye />
+          {{ t("resultOverlayToggle") }}
+        </button>
+        <label
+          v-if="pair && showTargetResultOverlay && !isMultiSelect"
+          class="result-overlay-opacity-field"
+          :title="t('resultOverlayOpacityTitle')"
+        >
+          <input
+            v-model.number="targetResultOverlayOpacity"
+            type="range"
+            min="0"
+            max="100"
+            step="5"
+            :aria-label="t('resultOverlayOpacityTitle')"
+          >
+          <span>{{ targetResultOverlayOpacity }}%</span>
+        </label>
+      </div>
       <div
         v-if="showSourceFitControls && mode !== 'diff'"
         class="source-fit-toolbar preview-control-group"
@@ -4769,9 +4837,9 @@ defineExpose({
           v-for="option in visibleSourceFitModes"
           :key="option.value"
           type="button"
-          :disabled="option.value === 'manual' && !pair"
+          :disabled="option.value === 'manual' && (!pair || isMultiSelect)"
           :class="{ 'is-active': sourceFit === option.value }"
-          :title="option.title"
+          :title="option.value === 'manual' && isMultiSelect ? t('multiSelectDisabledHint') : option.title"
           @click="selectSourceFit(option.value)"
         >
           {{ option.label }}
@@ -4811,7 +4879,7 @@ defineExpose({
           >
         </label>
         <span
-          v-if="pair && savedTrimEnabled && trimBoundsSummary"
+          v-if="!isMultiSelect && pair && savedTrimEnabled && trimBoundsSummary"
           class="trim-bounds-badge"
           :title="t('trimBoundsTitle')"
         >
@@ -4850,6 +4918,7 @@ defineExpose({
         </button>
         <template v-if="pair && savedKeepBlackBorder">
           <span
+            v-if="!isMultiSelect"
             class="black-border-width-badge"
             :class="{ 'is-empty': !detectedTargetBlackBorder?.hasBorder }"
             :title="t('blackBorderWidthTitle')"
@@ -4907,7 +4976,7 @@ defineExpose({
         </button>
         <template v-if="pair && isFlagPort">
           <span
-            v-if="flagPortPreview?.metrics"
+            v-if="!isMultiSelect && flagPortPreview?.metrics"
             class="flagport-iou-pill"
             :class="{ 'is-warn': flagPortPreview.metrics.fallbackToGuide }"
             :title="flagPortPreview.metrics.fallbackToGuide ? t('flagportFallbackWarn') : t('flagportMetricIou', { v: (flagPortPreview.metrics.alignmentIou * 100).toFixed(1) })"
@@ -4947,7 +5016,7 @@ defineExpose({
         </button>
         <template v-if="pair && isH3ShadowEnabled">
           <span
-            v-if="h3ShadowPreview?.metrics"
+            v-if="!isMultiSelect && h3ShadowPreview?.metrics"
             class="flagport-iou-pill"
             :class="{ 'is-warn': h3ShadowPreview.metrics.fallbackToGuide }"
             :title="h3ShadowPreview.metrics.fallbackToGuide
@@ -4979,9 +5048,9 @@ defineExpose({
         class="preview-position-reset preview-control-group"
         :class="{ 'is-active': showCompositeEditor || compositeLayerCount > 0 }"
         type="button"
-        :disabled="!pair"
-        :aria-pressed="showCompositeEditor"
-        :title="t('compositeBtnTitle')"
+        :disabled="!pair || isMultiSelect"
+        :aria-pressed="showCompositeEditor && !isMultiSelect"
+        :title="isMultiSelect ? t('multiSelectDisabledHint') : t('compositeBtnTitle')"
         @click="toggleCompositeEditor"
       >
         <Layers />
@@ -4998,9 +5067,9 @@ defineExpose({
           v-for="option in visibleCutoutModes"
           :key="option.value"
           type="button"
-          :disabled="!pair"
+          :disabled="!pair || (isMultiSelect && option.value === 'manual')"
           :class="{ 'is-active': activeCutoutMode === option.value }"
-          :title="option.title || option.label"
+          :title="isMultiSelect && option.value === 'manual' ? t('multiSelectDisabledHint') : (option.title || option.label)"
           @click="selectCutoutMode(option.value)"
         >
           {{ option.label }}
@@ -5009,8 +5078,8 @@ defineExpose({
       <button
         class="preview-position-reset preview-control-group"
         type="button"
-        :disabled="!pair"
-        :title="t('copyConfigTitle')"
+        :disabled="!pair || isMultiSelect"
+        :title="isMultiSelect ? t('multiSelectDisabledHint') : t('copyConfigTitle')"
         @click="emit('copy-config')"
       >
         <Copy />
@@ -5018,14 +5087,27 @@ defineExpose({
       </button>
       <button
         class="preview-position-reset preview-control-group"
+        :class="{ 'is-active': isMultiSelect && Boolean(copiedConfig) }"
         type="button"
-        :disabled="!pair || !copiedConfig"
-        :title="pasteConfigButtonTitle"
+        :disabled="(!pair && !isMultiSelect) || !copiedConfig"
+        :title="isMultiSelect && copiedConfig
+          ? t('pasteConfigBatchTitle', {
+            source: copiedConfig.sourceLabel || t('copiedItemFallback'),
+            summary: copiedConfig.summary || t('defaultConfig'),
+            count: multiSelectCount,
+          })
+          : pasteConfigButtonTitle"
         @click="handlePasteConfig"
       >
         <ClipboardPaste />
-        {{ t("pasteConfig") }}
+        {{ isMultiSelect
+          ? t("pasteConfigCount", { count: multiSelectCount })
+          : t("pasteConfig") }}
       </button>
+    </div>
+
+    <div v-if="isMultiSelect" class="multi-select-banner" role="status">
+      {{ t("multiSelectPreviewNotice", { count: multiSelectCount }) }}
     </div>
 
     <div
@@ -5078,7 +5160,7 @@ defineExpose({
             <span>{{ t("flagportRestoreAlpha") }}</span>
           </label>
         </div>
-        <div class="flagport-view-group">
+        <div v-if="!isMultiSelect" class="flagport-view-group">
           <label class="crop-check-field" :title="t('flagportShowMaskTitle')">
             <input v-model="showFlagPortMask" type="checkbox">
             <span>{{ t("flagportShowMask") }}</span>
@@ -5092,24 +5174,6 @@ defineExpose({
             <span class="flagport-legend-dot is-shadow" />{{ t("flagportLegendShadow") }}
             <span class="flagport-legend-dot is-guide" />{{ t("flagportLegendGuide") }}
           </span>
-          <label class="crop-check-field" :title="t('flagportShowComposedTitle')">
-            <input v-model="showFlagPortComposed" type="checkbox">
-            <span>{{ t("flagportShowComposed") }}</span>
-          </label>
-          <label
-            v-if="showFlagPortComposed"
-            class="flagport-opacity-field"
-            :title="t('flagportOpacityTitle')"
-          >
-            <input
-              v-model.number="flagPortComposedOpacity"
-              type="range"
-              min="0"
-              max="100"
-              step="5"
-            >
-            <span>{{ flagPortComposedOpacity }}%</span>
-          </label>
         </div>
       </div>
 
@@ -5181,7 +5245,10 @@ defineExpose({
         </div>
 
         <div class="flagport-metrics-group">
-          <span v-if="flagPortLoading" class="flagport-metric-badge">
+          <span v-if="isMultiSelect" class="flagport-metric-badge is-batch">
+            {{ t("multiSelectBatchTargetBadge", { count: multiSelectCount }) }}
+          </span>
+          <span v-else-if="flagPortLoading" class="flagport-metric-badge">
             {{ t("flagportLoading") }}
           </span>
           <template v-else-if="flagPortPreview?.metrics">
@@ -5228,17 +5295,14 @@ defineExpose({
 
     <div
       v-if="mode !== 'diff' && pair && isH3ShadowEnabled && showH3ShadowPanel"
-      class="flagport-panel"
+      class="flagport-editor-panel"
       role="region"
       :aria-label="t('shadowPanelTitle')"
     >
-      <div class="flagport-panel-row">
-        <span class="flagport-panel-title">
-          <Sun />
-          {{ t("shadowPanelTitle") }}
-        </span>
+      <div class="flagport-editor-row">
+        <span class="editor-section-title">{{ t("shadowPanelTitle") }}</span>
         <div
-          class="segmented flagport-placement-group"
+          class="segmented"
           role="group"
           :aria-label="t('shadowModeAria')"
         >
@@ -5254,40 +5318,24 @@ defineExpose({
           </button>
         </div>
 
-        <label class="flagport-check" :title="t('shadowShowComposedTitle')">
-          <input v-model="showH3ShadowComposed" type="checkbox">
-          <span>{{ t("shadowShowComposed") }}</span>
-        </label>
-        <label
-          v-if="showH3ShadowComposed"
-          class="flagport-opacity-slider"
-          :title="t('shadowOpacityTitle')"
-        >
-          <input
-            v-model.number="h3ShadowComposedOpacity"
-            type="range"
-            min="0"
-            max="100"
-            step="5"
-          >
-          <span>{{ h3ShadowComposedOpacity }}%</span>
-        </label>
+        <div v-if="!isMultiSelect" class="flagport-view-group">
+          <label class="crop-check-field" :title="t('shadowShowOverlayTitle')">
+            <input v-model="showH3ShadowOverlay" type="checkbox">
+            <span>{{ t("shadowShowOverlay") }}</span>
+          </label>
+          <span v-if="showH3ShadowOverlay" class="flagport-legend" aria-hidden="true">
+            <span class="flagport-legend-dot is-shadow-old" />{{ t("shadowLegendOld") }}
+            <span class="flagport-legend-dot is-shadow-new" />{{ t("shadowLegendNew") }}
+            <span class="flagport-legend-dot is-shadow-overlap" />{{ t("shadowLegendOverlap") }}
+            <span class="flagport-legend-dot is-shadow-ground" />{{ t("shadowLegendGround") }}
+          </span>
+        </div>
 
-        <label class="flagport-check" :title="t('shadowShowOverlayTitle')">
-          <input v-model="showH3ShadowOverlay" type="checkbox">
-          <span>{{ t("shadowShowOverlay") }}</span>
-        </label>
-        <span v-if="showH3ShadowOverlay" class="flagport-legend">
-          <span class="flagport-legend-dot is-shadow-old" />{{ t("shadowLegendOld") }}
-          <span class="flagport-legend-dot is-shadow-new" />{{ t("shadowLegendNew") }}
-          <span class="flagport-legend-dot is-shadow-overlap" />{{ t("shadowLegendOverlap") }}
-          <span class="flagport-legend-dot is-shadow-ground" />{{ t("shadowLegendGround") }}
-        </span>
-      </div>
-
-      <div class="flagport-panel-row flagport-panel-row-secondary">
         <div class="flagport-metrics-group">
-          <span v-if="h3ShadowLoading" class="flagport-metric-badge">
+          <span v-if="isMultiSelect" class="flagport-metric-badge is-batch">
+            {{ t("multiSelectBatchTargetBadge", { count: multiSelectCount }) }}
+          </span>
+          <span v-else-if="h3ShadowLoading" class="flagport-metric-badge">
             {{ t("shadowLoading") }}
           </span>
           <template v-else-if="h3ShadowPreview?.metrics">
@@ -5375,7 +5423,7 @@ defineExpose({
     </div>
 
     <CompositePlacementsEditor
-      v-if="showCompositeEditor && pair && mode !== 'diff'"
+      v-if="!isMultiSelect && showCompositeEditor && pair && mode !== 'diff'"
       :background="draftCompositeBackground"
       :placements="draftPlacements"
       :selected-index="selectedPlacementIndex"
@@ -5399,7 +5447,7 @@ defineExpose({
       @cancel="cancelCompositePlacements"
     />
 
-    <div v-if="showCropToolbar" class="crop-editor-toolbar">
+    <div v-if="!isMultiSelect && showCropToolbar" class="crop-editor-toolbar">
       <div class="crop-inputs-group">
         <span
           class="editor-section-title"
@@ -5461,10 +5509,6 @@ defineExpose({
         </span>
       </div>
       <div class="crop-actions-group">
-        <label class="crop-check-field" :title="t('cropOverlayTargetTitle')">
-          <input v-model="overlayCropOnTarget" type="checkbox">
-          <span>{{ t("cropOverlayTarget") }}</span>
-        </label>
         <button
           class="preview-image-toggle"
           type="button"
@@ -5512,7 +5556,10 @@ defineExpose({
       </div>
     </div>
 
-    <div v-if="hasCutout || hasTargetHd" class="preview-image-toolbar">
+    <div
+      v-if="!isMultiSelect && (hasCutout || hasTargetHd)"
+      class="preview-image-toolbar"
+    >
       <template v-if="hasCutout">
         <span class="preview-image-status">{{ t("cutoutAvailable") }}</span>
         <button
@@ -5573,6 +5620,7 @@ defineExpose({
 
     <div
       class="comparison-stage screenshot-stage"
+      :class="{ 'is-multi-disabled': isMultiSelect }"
       :data-mode="mode"
       :data-preview-rendering="previewRendering"
     >
@@ -5742,6 +5790,7 @@ defineExpose({
                 v-if="showCropResultOverlay && !showH3ShadowComposedImage"
                 ref="cropOverlayCanvas"
                 class="crop-target-overlay"
+                :style="{ opacity: targetResultOverlayOpacity / 100 }"
                 aria-hidden="true"
               />
               <canvas
@@ -5885,9 +5934,9 @@ defineExpose({
             <div
               v-if="showFlagPortAlignFrameBox"
               class="flagport-align-frame-box"
-              :class="{ 'is-dragging': Boolean(flagPortAlignDrag) }"
+              :class="{ 'is-dragging': Boolean(flagPortAlignDrag), 'is-readonly': isMultiSelect }"
               :style="flagPortAlignFrameStyle"
-              :title="t('flagportAlignFrameDragTitle')"
+              :title="isMultiSelect ? t('multiSelectDisabledHint') : t('flagportAlignFrameDragTitle')"
               @pointerdown="startFlagPortAlignDrag"
               @pointermove="moveFlagPortAlignDrag"
               @pointerup="stopFlagPortAlignDrag"
