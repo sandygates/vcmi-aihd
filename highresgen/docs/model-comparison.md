@@ -563,9 +563,37 @@
 
 ### 10.3 绿灯：宽松开源，可直接商用（保留版权与声明即可）
 
-- **AI 超分 / 精修 / 抠图 / 质检模型**：`Real-ESRGAN x4plus`（BSD-3-Clause）、`Kandinsky-ImageSR-2.0 Flash`（MIT + FLUX.1-schnell VAE Apache-2.0）、`SeedVR2-3B INT8`（Apache-2.0，含 `numz/ComfyUI-SeedVR2_VideoUpscaler` Apache-2.0）、`FLUX.2-Klein 4B` + `Qwen3-4B` + `FLUX.2 VAE`（均 Apache-2.0）、`Qwen-Image-Edit-2511`（Apache-2.0）、`FireRed-Image-Edit-1.1`（Apache-2.0）、`Step1X-Edit v1.1`（Apache-2.0，实测未入选）、`HiDream-E1.1`（MIT，实测未入选）、`BAGEL-7B-MoT`（Apache-2.0，实测未入选）、`LongCat-Image-Edit-Turbo`（Apache-2.0，实测未入选）、`OmniGen2`（Apache-2.0，实测淘汰）、`BiRefNet`（MIT）、`BEN2`（MIT）、`ViTMatte-Small`（Apache-2.0）、`SAM 2.1 Hiera-Small`（Apache-2.0）、`Qwen3-VL-8B`（Apache-2.0）、`ComfyUI-GGUF`（Apache-2.0）。
+- **AI 超分 / 精修 / 抠图 / 质检 / 生成式视频模型**：`Real-ESRGAN x4plus`（BSD-3-Clause）、`Kandinsky-ImageSR-2.0 Flash`（MIT + FLUX.1-schnell VAE Apache-2.0）、`SeedVR2-3B INT8`（Apache-2.0，含 `numz/ComfyUI-SeedVR2_VideoUpscaler` Apache-2.0）、`FLUX.2-Klein 4B` + `Qwen3-4B` + `FLUX.2 VAE`（均 Apache-2.0）、`Wan2.2-TI2V-5B` + `Wan2.2 VAE` + `UMT5-XXL`（均 Apache-2.0）、`Qwen-Image-Edit-2511`（Apache-2.0）、`FireRed-Image-Edit-1.1`（Apache-2.0）、`Step1X-Edit v1.1`（Apache-2.0，实测未入选）、`HiDream-E1.1`（MIT，实测未入选）、`BAGEL-7B-MoT`（Apache-2.0，实测未入选）、`LongCat-Image-Edit-Turbo`（Apache-2.0，实测未入选）、`OmniGen2`（Apache-2.0，实测淘汰）、`BiRefNet`（MIT）、`BEN2`（MIT）、`ViTMatte-Small`（Apache-2.0）、`SAM 2.1 Hiera-Small`（Apache-2.0）、`Qwen3-VL-8B`（Apache-2.0）、`ComfyUI-GGUF`（Apache-2.0）。
 - **推理与基础依赖**：`ncnn`（BSD-3-Clause）、`realsr-ncnn-vulkan`（MIT）、`ONNX Runtime`（MIT）、`libfacedetection`（BSD-3-Clause）、`cpp-httplib`（MIT）、`stb_image`（MIT/PD）、`Vue 3` / `Vite`（MIT）、`PyTorch`（BSD-3-Clause）、`diffusers` / `transformers` / `safetensors` / `gguf`（Apache-2.0 / MIT）、`SDL3` / `zlib` / `minizip`（zlib）、`Boost`（BSL-1.0）、`LuaJIT`（MIT）、`oneTBB`（Apache-2.0）。
 
 ### 10.4 独立于代码/模型协议的素材版权边界
 
 - 《英雄无敌 3》（Heroes of Might and Magic III）原版美术素材版权归 **Ubisoft** 所有。即使全部代码与 AI 模型均满足商用许可，**也不得直接售卖基于原版素材生成的高清贴图包/Mod**；合规边界是仅分发工具软件本身（由用户对其合法拥有的原版游戏文件在本地生成），或将工具用于自有版权资产。
+
+---
+
+## 11. 生成式游戏启动动画专项实测（`FLUX.2-Klein 4B` + `Wan2.2-TI2V-5B`，2026-12-27）
+
+为验证在消费级 **RTX 4060 Laptop（8 GB 显存 / 32 GB 内存）** 上离线基于游戏自带视频（`H3INTRO.BIK`、`H3X1intr.bik`、`NWCLOGO.BIK`）生成高质量、多风格 VCMI 启动动画（VP9+Opus `.webm`）的完整工程管线，采用 **ComfyUI 0.46.0 进程内调用 + 两阶段文本编码卸载 + 独立子进程显存隔离**，完成累计 **183 项 GPU 任务（0 报错）** 的系统横评与全风格实测（产物与交互对比页位于 `out/intro-video-overnight-20261227/index.html`）。
+
+### 11.1 模型栈与 8 GB 显存实测性能基准
+
+| 模型组件 | 协议 | 典型任务规格 | 实测耗时 (8 GB) | 峰值显存 | 说明 |
+| --- | :---: | --- | ---: | ---: | --- |
+| **`FLUX.2-Klein 4B (Q4_K_M)`**（两阶段先编 `qwen_3_4b` 再卸载） | Apache-2.0 | `832×480` / `1280×704`, 4 步 | **6.5 s / 13.3 s** | **3.35 / 4.31 GiB** | 须包裹 `torch.inference_mode()` 避免每图泄漏 ~1.8 GiB；两阶段卸载后无模型换出，极速稳健 |
+| **`UMT5-XXL FP8`**（一次性批量预编缓存 `.pt`） | Apache-2.0 | 38 条视频提示词 | 402 s *(一次性)* | CPU/低显存卸载 | 编码落盘后彻底卸载，后续多小时视频生成零文本编码开销 |
+| **`Wan2.2-TI2V-5B (Q4_K_M)`** + `wan2.2_vae`（I2V, 20 步） | **Apache-2.0** | `832×480 × 81f / 97f / 121f` @ 24fps | **194 s / 234 s / 309 s** | **4.94 / 5.03 / 4.52 GiB** | 快速多风格探索主力，单套 4 镜 14.8s 片头仅 ~15.5 分钟 |
+| **`Wan2.2-TI2V-5B (Q4_K_M)`**（**原生 720p I2V**, 20 步） | **Apache-2.0** | **`1280×704 × 81f / 97f`** @ 24fps | **533–547 s (9.0m) / 671 s** | **5.10 / 5.41 GiB** | 搭配 `VAEDecodeTiled` 稳压 5.1 GiB；**4 镜完整 720p 电影片头仅 ~36 分钟** |
+| **`Wan2.2-TI2V-5B (Q4_K_M)`**（FLF 首尾帧锚定转场） | Apache-2.0 | `832×480 × 81f`, 20 步 | ~195 s | ~4.94 GiB | 潜空间同时锚定首尾帧 `noise_mask=0`，实测可跑通一镜到底无缝形变串联 |
+| **`Wan2.2-TI2V-5B (Q4_K_M)`**（V2V 视频重绘） | Apache-2.0 | `832×480 × 49f / 81f` @ 16fps | 121 s / 199 s | 5.11 / 4.84 GiB | 仅适用慢速人物近景（`d≈0.58`）；高速/低模怪兽镜头各档 `denoise` 均易扭曲 |
+| **`SeedVR2-3B INT8`**（整片 480p→720p 视频超分） | Apache-2.0 | `1280×720 × 81f / 355f`（17f 分块） | 334 s / 1437 s (**4.05 s/f**) | 4.65–4.83 GiB | 单镜清晰锐利，但对已叠化整片跨镜交界处偶发绿色色斑；总耗时与原生 720p 基本打平 |
+
+### 11.2 四项关键技术路线横评结论
+
+1. **老游戏 CG 必经 `FLUX.2` 首帧重绘**：直接把原版 `360p` 帧或 `SeedVR2` `720p` 帧送入 `Wan2.2` I2V，均因 1999 低多边形解剖结构不足导致黑龙等主体严重崩坏；先经 `FLUX.2-Klein 4B`（6.5–13.3 s）重绘现代结构与光影后再走 `Wan2.2 I2V`，质量跃升两个代差。
+2. **720p 生产路线首选 `Wan2.2 原生 1280×704`**：在 8 GB 显卡上，原生 `1280×704 × 81f`（537 s）与 `480p (194 s) + SeedVR2-3B 720p (334 s) = 528 s` 耗时几乎持平，但原生 720p 光影层次与胶片质感更自然、无切模型开销、且规避了 `SeedVR2` 跨镜头叠化分块色斑。若需用 `SeedVR2` 超分多镜成片，必须“先逐镜超分再叠化”。
+3. **风格与参数边界**：
+   - 8 大实测风格（`S1` 1999 复古重制、`S2` 3A 写实大片、`S3` 史诗厚涂油画、`S4` 暗黑哥特剧场动画、`S5` 传奇金箔史书浮雕、`S6` 东方暗黑水墨朱砂、`S7` HD-2D 高清像素、`S8` 魂系灰烬史诗）全部在 `480p` 与 `原生 720p` 下验证通过，并产出 `6 镜原生 720p 导演剪辑版`（17.96 s）、`NWCLOGO` 原生 720p 重制及 `FLF 一镜到底` 原型；
+   - 高饱和油画风格（`S3`）在 `cfg=5.0` 下偶发火焰过曝白斑，降至 `cfg=4.0–4.2` 即可彻底消除；`S5` 金箔雕花边框需在正/负向提示词显式禁字以防自发拼错拉丁字母；
+   - `12 步 / cfg=4.5` 极速档可提速 34%（128 s vs 194 s），适合快速草稿预览；正式出片锁定 `20 步 / shift=8.0 / uni_pc / simple`。
+4. **工程交付形态**：全部产物通过 `PyAV` 混入原版 `H3INTRO.BIK` / `NWCLOGO.BIK` 交响音轨并编码为 VCMI 原生兼容的 **VP9 + Opus `.webm`**，无需改动引擎即可通过 Mod `Content/Video/H3INTRO.webm`（及 `NWCLOGO.webm`）直接加载。
