@@ -20,6 +20,10 @@
 #include <QImage>
 #include <QPixmap>
 
+#ifdef ENABLE_LIBWEBP
+#include <webp/decode.h>
+#endif
+
 #ifdef ENABLE_SINGLE_APP_BUILD
 namespace MapEditor {
 #endif
@@ -30,13 +34,32 @@ namespace BitmapHandler
 	
 	QImage loadBitmapFromDir(const std::string & path, const std::string & fname, bool setKey=true);
 
-	bool isPCX(const ui8 * header)//check whether file can be PCX according to header
+	bool isPCX(const ui8 * header, size_t size)//check whether file can be PCX according to header
 	{
-		ui32 fSize  = read_le_u32(header + 0);
-		ui32 width  = read_le_u32(header + 4);
-		ui32 height = read_le_u32(header + 8);
-		return fSize == width * height || fSize == width * height * 3;
+		if(size < 12)
+			return false;
+
+		const ui64 fSize  = read_le_u32(header + 0);
+		const ui64 width  = read_le_u32(header + 4);
+		const ui64 height = read_le_u32(header + 8);
+		return width > 0 && height > 0 && (fSize == width * height || fSize == width * height * 3);
 	}
+
+#ifdef ENABLE_LIBWEBP
+	QImage loadWebP(const ui8 * data, size_t size)
+	{
+		int width = 0;
+		int height = 0;
+		if(!WebPGetInfo(data, size, &width, &height) || width <= 0 || height <= 0)
+			return QImage();
+
+		uint8_t * decoded = WebPDecodeRGBA(data, size, &width, &height);
+		if(!decoded)
+			return QImage();
+
+		return QImage(decoded, width, height, width * 4, QImage::Format_RGBA8888, [](void * ptr) { WebPFree(ptr); }, decoded);
+	}
+#endif
 
 	enum Epcxformat
 	{
@@ -106,7 +129,7 @@ namespace BitmapHandler
 		auto fullpath = CResourceHandler::get()->getResourceName(ResourcePath(path + fname, EResType::IMAGE));
 		auto readFile = CResourceHandler::get()->load(ResourcePath(path + fname, EResType::IMAGE))->readAll();
 		
-		if(isPCX(readFile.first.get()))
+		if(isPCX(readFile.first.get(), readFile.second))
 		{//H3-style PCX
 			auto image = BitmapHandler::loadH3PCX(readFile.first.get(), readFile.second);
 			if(!image.isNull())
@@ -129,6 +152,10 @@ namespace BitmapHandler
 			QImage image;
 			QByteArray byteArray(reinterpret_cast<const char *>(readFile.first.get()), readFile.second);
 			image.loadFromData(byteArray);
+#ifdef ENABLE_LIBWEBP
+			if(image.isNull())
+				image = loadWebP(readFile.first.get(), readFile.second);
+#endif
 			if(!image.isNull())
 			{
 				if(image.bitPlaneCount() == 1)

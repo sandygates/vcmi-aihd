@@ -148,7 +148,7 @@ The file extension determines how the resource is loaded.
 
 | Extension | Rendering |
 | --- | --- |
-| `.png` `.pcx` `.bmp` (or any non-animation image) | Static image.  Downscaled to fit the viewport width if wider. |
+| `.png` `.webp` `.pcx` `.bmp` (or any non-animation image) | Static image.  Downscaled to fit the viewport width if wider. |
 | `.def` `.json` (no `#N` suffix) | Animation; all frames played as a looping ~6 fps animation. |
 | `.def` `.json#N` | Single static frame `N` from the animation. |
 | `.bik` `.smk` `.webm` `.mp4` | Looped video; downscaled automatically if too wide. |

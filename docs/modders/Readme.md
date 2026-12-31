@@ -14,7 +14,7 @@ Example of how directory structure of your mod may look like:
             mod.json
             Content/
                 config/  - json configuration files
-                data/    - unorganized files, mostly bitmap images (.bmp, .png, .pcx)
+                data/    - unorganized files, mostly bitmap images (.bmp, .png, .webp, .pcx)
                 maps/    - h3m maps added or modified by mod
                 music/   - music files. Mp3 and ogg/vorbis are supported
                 sounds/  - sound files, in wav format.

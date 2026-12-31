@@ -24,7 +24,7 @@ class JsonSerializeFormat;
  * Campaign: .h3c
  * Map: .h3m
  * Font: .fnt
- * Image: .bmp, .jpg, .pcx, .png, .tga
+ * Image: .bmp, .jpg, .pcx, .png, .tga, .webp
  * Sound: .wav .82m
  * Video: .smk, .bik .ogv .webm
  * Music: .mp3, .ogg

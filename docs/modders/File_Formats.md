@@ -9,11 +9,12 @@ In most cases, VCMI supports formats that were supported by Heroes III, with add
 For images VCMI supports:
 
 - png. Recommended for usage in mods
+- webp. Supports lossy and lossless compression with alpha transparency, useful for reducing mod size (especially high-resolution assets)
 - bmp. While this format is supported, bmp images have no compressions leading to large file sizes
 - pcx (h3 version). Note that this is format that is specific to Heroes III and has nothing in common with widely known .pcx format. Files in this format generally can only be found inside of .lod archive of Heroes III and are usually extracted as .bmp files
 
 Transparency support:
-VCMI supports transparency (alpha) channel, both in png and in bmp images. There may be cases where transparency is not fully supported. If you discover such cases, please report them.
+VCMI supports transparency (alpha) channel in png, webp, and bmp images. There may be cases where transparency is not fully supported. If you discover such cases, please report them.
 
 For performance reasons, please use alpha channel only in places where transparency is actually required and remove alpha channel from image othervice
 

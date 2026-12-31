@@ -25,12 +25,15 @@ namespace BitmapHandler
 	SDL_Surface * loadBitmapFromDir(const ImagePath & path);
 }
 
-bool isPCX(const ui8 *header)//check whether file can be PCX according to header
+bool isPCX(const ui8 * header, size_t size)//check whether file can be PCX according to header
 {
-	ui32 fSize  = read_le_u32(header + 0);
-	ui32 width  = read_le_u32(header + 4);
-	ui32 height = read_le_u32(header + 8);
-	return fSize == width*height || fSize == width*height*3;
+	if (size < 12)
+		return false;
+
+	const ui64 fSize  = read_le_u32(header + 0);
+	const ui64 width  = read_le_u32(header + 4);
+	const ui64 height = read_le_u32(header + 8);
+	return width > 0 && height > 0 && (fSize == width * height || fSize == width * height * 3);
 }
 
 enum Epcxformat
@@ -117,7 +120,7 @@ SDL_Surface * BitmapHandler::loadBitmapFromDir(const ImagePath & path)
 	try {
 		auto readFile = CResourceHandler::get()->load(path)->readAll();
 
-		if (isPCX(readFile.first.get()))
+		if (isPCX(readFile.first.get(), readFile.second))
 		{//H3-style PCX
 			ret = loadH3PCX(readFile.first.get(), readFile.second);
 			if (!ret)

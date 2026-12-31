@@ -55,6 +55,7 @@ in {
       boost
       git
       libsquish
+      libwebp
       cmake
       pkg-config
       generator

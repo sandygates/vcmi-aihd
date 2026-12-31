@@ -114,6 +114,7 @@ EResType EResTypeHelper::getTypeFromExtension(std::string extension)
 		{".PCX",   EResType::IMAGE},
 		{".PNG",   EResType::IMAGE},
 		{".TGA",   EResType::IMAGE},
+		{".WEBP",  EResType::IMAGE},
 		{".WAV",   EResType::SOUND},
 		{".82M",   EResType::SOUND},
 		{".MP3",   EResType::SOUND},

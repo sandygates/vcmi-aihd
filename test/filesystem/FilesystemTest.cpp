@@ -82,4 +82,26 @@ TEST(ResourcePathTest, KeepsExtensionOfDifferentType)
 	EXPECT_EQ(ResourcePath("Fonts/CALLI10R.FNT.txt").getName(), "FONTS/CALLI10R.FNT");
 }
 
+TEST(ResourcePathTest, RecognizesWebpAsImage)
+{
+	EXPECT_EQ(EResTypeHelper::getTypeFromExtension(".webp"), EResType::IMAGE);
+	EXPECT_EQ(EResTypeHelper::getTypeFromExtension(".WEBP"), EResType::IMAGE);
+
+	const ResourcePath webpPath("Data/customPortrait.webp");
+	const ResourcePath pngPath("Data/customPortrait.png");
+	EXPECT_EQ(webpPath.getType(), EResType::IMAGE);
+	EXPECT_EQ(webpPath.getName(), "DATA/CUSTOMPORTRAIT");
+	EXPECT_EQ(webpPath, pngPath);
+}
+
+TEST_F(FilesystemTest, FindsWebpImageByExtensionlessImagePath)
+{
+	CFilesystemLoader loader("Data/", getDirectory());
+	ASSERT_TRUE(loader.createResource("Data/modTexture.webp"));
+
+	EXPECT_TRUE(loader.existsResource(ImagePath::builtin("Data/modTexture")));
+	EXPECT_TRUE(loader.existsResource(ImagePath::builtin("Data/modTexture.png")));
+	EXPECT_TRUE(loader.existsResource(ImagePath::builtin("Data/modTexture.webp")));
+}
+
 }
